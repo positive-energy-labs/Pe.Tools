@@ -1,9 +1,3 @@
-/**
- * The lifted kernels price the synthetic network of `apps/web/src/ducts/losses.test.ts` leg by
- * leg, with explicit flows and no tree: unit 100 -> duct 1 -> elbow 2 -> duct 3 (tap 4 at 5 ft)
- * -> transition 5 -> grille 6 (200 cfm, 0.05); tap 4 -> duct 7 -> terminal 8 (100 cfm, 0.08).
- * Expected values were computed independently in Python from the same grids (handcalc.py).
- */
 import { expect, it } from "vite-plus/test";
 
 import type { Grids } from "../loss-grid.ts";
@@ -25,7 +19,6 @@ const grids: Grids = {
   "SR4-3": tableGrids["SR4-3"]!,
 };
 
-// This file's sizes read as bare numbers ("8"), not the shared `round`'s `8"ø`.
 type Size = Pick<Conn, "shape" | "size" | "diameterIn" | "widthIn" | "heightIn">;
 const round = (d: number): Size => ({ shape: "round", size: `${d}`, diameterIn: d });
 const conn = (
@@ -128,7 +121,6 @@ it("splits a tapped duct into Cs legs (passed) and a Cb leg (left by)", () => {
     leg: "Cb",
     flows: { through: 100, branch: 100, upstreamMain: 300, downstreamMain: 200 },
   });
-  // A tap with no branch flow is passed without a leg.
   expect(
     splitTappedDuct({
       duct: duct3,
@@ -257,7 +249,6 @@ it("prices the synthetic network leg by leg to the independently computed totals
   });
   expect(t8[3]!.lossInWg).toBeCloseTo(0.0509751, 6);
   expect(sum(t8)).toBeCloseTo(T8, 7);
-  // Equivalent feet: a duct is its own length, a rule leg converts at the feeding duct's rate, a typed drop stays in-wg.
   const eq = equivalentFeet(t8);
   expect(eq[0]).toBe(10);
   expect(eq[1]).toBeCloseTo(0.0110481 / (0.0152039 / 10 / 1), 1);
@@ -265,8 +256,6 @@ it("prices the synthetic network leg by leg to the independently computed totals
 });
 
 it("counts a pressure-gaining fitting as 0 ft and keeps its signed loss", () => {
-  // FC-23's return run on cloud Chadds (2026-10-29): ER5-1 branch Cb -2.649 at 144 fpm, fed by a
-  // 16 cfm duct at 0.000585 in-wg/100 ft, priced -0.003423 in-wg and converted to -584.8 ft.
   const duct: PricedLeg = {
     kind: "duct",
     elementId: 1,

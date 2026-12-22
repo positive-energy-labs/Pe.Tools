@@ -17,7 +17,6 @@ import { useRead } from "./use-read";
 
 type DigestDiff = HostOpResponse<"document.sync.compare">;
 
-/** Two sync occurrences (Timeline sync rows) compared from host storage: no path, no Revit call. */
 async function compareSyncs(
   ids: { before: string; after: string },
   signal: AbortSignal,

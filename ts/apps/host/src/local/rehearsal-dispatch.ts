@@ -20,7 +20,6 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   request: unknown,
   target: ExecutionTarget,
 ) {
-  // A rehearsal retains evidence even when its model transaction rolls back.
   yield* writerFromContext;
   if (target.kind !== "document")
     return yield* refused("read.target", 409, "A rehearsal runs on one exact open document.");
@@ -28,7 +27,6 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   if (!parsed.success)
     return yield* refused("read.invalid", 400, `rehearsal.run: ${z.prettifyError(parsed.error)}`);
   const { alternative, run, recipeSha256, placement } = parsed.data;
-  // Resolve the C# PlacementRehearsalRecipe defaults once, before dispatch.
   const design = rehearsedPlacementSchema.nullable().safeParse(
     parsed.data.kind === "placement-commit"
       ? {

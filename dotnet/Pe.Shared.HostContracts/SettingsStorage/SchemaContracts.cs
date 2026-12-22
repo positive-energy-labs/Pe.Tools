@@ -1,22 +1,20 @@
+using System.ComponentModel;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Pe.Shared.StorageRuntime.Capabilities;
 
 namespace Pe.Shared.HostContracts.SettingsStorage;
 
-/// <summary>A settings library addressed by the `$schema` URL its specs carry.</summary>
+[Description("A settings library addressed by the `$schema` URL its specs carry.")]
 public record SchemaRequest(string SchemaUrl);
 
-/// <summary>
-///     The one field-options read: a value-domain key (an <c>x-options.key</c>) and the context
-///     values its <c>dependsOn</c> names.
-/// </summary>
+[Description("The one field-options read: a value-domain key (an x-options.key) and the context\nvalues its dependsOn names.\n            ")]
 public record FieldOptionsRequest(
     string Key,
     Dictionary<string, string>? Context = null
 );
 
-/// <summary>Semantic validation of one spec by the library its `$schema` names; structural validation stays in the host.</summary>
+[Description("Semantic validation of one spec by the library its `$schema` names; structural validation stays in the host.")]
 public record SettingsValidateRequest(
     string SchemaUrl,
     string RawContent,

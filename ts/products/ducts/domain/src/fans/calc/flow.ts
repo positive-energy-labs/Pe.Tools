@@ -1,54 +1,22 @@
-/**
- * Flow on a walk (MAP, Flow on a path): a terminal's flow from the confirmed slot (missing is a
- * `no-flow` blocker); a leg carries the sum of the ends this fan reaches through it; a fan's own
- * stated flow is an input; otherwise its terminal sum is a result, never written
- * (docs/features/ducts/LEDGER.md, Q1 B). A side-stream unit (MUAS into a return) carries
- * its design parameter flow, split across receiving fan ports by the asserted policy.
- * A-INFLOW (counsel 2026-10-28, reversible): on an ordinary fan (no side-stream design flow) an
- * end at another fan's port or merge is a source joining this stream, not an outlet: it demands
- * no share, carries the other unit's flow (parameter, else complete served sum, else missing) on the
- * legs only it reaches, and raises `no-flow` when unknown.
- * R-SHARE (ducts LEDGER 2026-10-29, "receiving units' design flows weight the split"): a terminal
- * beyond a sibling's junction is shared. Each sibling draws its own resolved design flow from it,
- * carried on the legs from that junction out to the terminal, so a shared section carries the sum
- * of its consumers while this fan's own legs carry only this fan's share. That share is the fan's
- * own flow where the side balances (chain mode); otherwise the terminal's stated flow less the
- * siblings' draws. The stated flow is then a cross-check (build.ts notes a disagreement).
- * Consumers only: a sibling reached at its own inlet port draws. One reached at its discharge (a
- * co-supplier into this fan's grilles) still carries nothing, as R-SIB ruled; no ruling covers it.
- */
 import type { Blocker, FanPortRef } from "./types.ts";
 import { isSegment, lineage, type Walk } from "./walk.ts";
 import type { AssumedFlow } from "./assumed-flow.ts";
 
 export interface FlowOptions {
   terminalFlowNote?: string;
-  /** A terminal's resolved design flow (`inputs.terminals`); null is a `no-flow` blocker. */
   terminalCfm: (elementId: number) => number | null;
-  /**
-   * A unit's resolved design flow (`inputs.units[].cfm`, from run, Work or its live Revit parameter),
-   * with its provenance. At the unit's own port it is the share this fan delivers there
-   * (ducts LEDGER 2026-10-29, receiving units' design flows weight the split); at a merge into the
-   * unit's stream it is that stream's whole flow, never this fan's share.
-   */
   unitCfm?: (unitId: number) => { cfm: number; source: string } | null;
   sideStream?: { cfm: number; source: string } | null;
   splitPolicy?: "even" | "proportional";
   receivingDesignCfm?: Readonly<Record<number, number | null>>;
   receivingAssumedCfm?: ReadonlyMap<string, AssumedFlow>;
-  /** Chain mode: only this end carries flow (`cfm`), every other end carries nothing. */
   only?: { end: number; cfm: number | null; source: string };
-  /** A-INFLOW: the fan has no side-stream design flow, so other-fan ends are sources, not shares. */
   ordinary?: boolean;
-  /** R-SHARE: a sibling consumer's resolved design flow; null when unknown (a `no-flow` on the sibling). */
   siblingCfm?: (fan: FanPortRef) => { cfm: number; source: string } | null;
-  /** `elementLabeler` over the walked graph; provenance names units this way, never by id. */
   name?: (id: number) => string;
 }
 
-/** R-SHARE: one sibling's draw on one shared terminal, from the sibling's junction out. */
 interface Draw {
-  /** The sibling end's index, and the shared terminal end's. */
   sibling: number;
   terminal: number;
   junction: number;
@@ -64,14 +32,10 @@ interface Inflow {
 }
 
 export interface Flows {
-  /** Per end: cfm, or null when it needs one and has none. */
   end: (number | null)[];
   endSource: (string | null)[];
-  /** Per leg key `${state}>${out}`: null if any contributor is unknown; never a partial sum. */
   leg: Map<string, { cfm: number | null; ends: number; missing: string[]; sources: Set<string> }>;
-  /** A-INFLOW sources, by end index; empty on side-stream fans and in chain mode. */
   inflows: Inflow[];
-  /** R-SHARE draws, one per sibling and shared terminal. */
   draws: Draw[];
 }
 
@@ -84,17 +48,12 @@ export function flowsOf(
 ): Flows {
   const isFanEnd = (e: Walk["ends"][number]) =>
     e.end.kind === "roster-fan-port" || e.end.kind === "joins-other-fan";
-  // A receiving unit reached at its own port takes its design flow there. One reached by a merge
-  // into its stream (FC-23's 1200 cfm return, which MUAS-1's supply joins) is not this fan's
-  // share: that end takes the remainder.
   const portShare = (e: Walk["ends"][number]) =>
     e.end.kind === "roster-fan-port" && e.end.fan && e.end.elementId === e.end.fan.unitId
       ? (opts.unitCfm?.(e.end.fan.unitId) ?? undefined)
       : undefined;
   const typedAt = (e: Walk["ends"][number]): number | undefined => portShare(e)?.cfm;
   const unitId = w.states[0]!.el.id;
-  // A source is reached at the other fan's roster discharge port (or at an unnamed merge); an end
-  // at another fan's inlet, or a landing on a foreign network, is still this fan's outlet share.
   const isSource = (e: Walk["ends"][number]) =>
     e.end.kind === "roster-fan-port"
       ? !!e.end.fan && e.end.fan.portIndex === e.end.connector
@@ -119,8 +78,6 @@ export function flowsOf(
     const node = w.states[e.state]!.el;
     return isSegment(node) ? null : opts.terminalCfm(node.id);
   };
-  // R-SHARE: the terminals beyond each sibling's junction, and the sibling's draw split over them
-  // by their stated flows (evenly when any is missing).
   const draws: Draw[] = [];
   w.ends.forEach((e, i) => {
     if (!consumer(e)) return;
@@ -150,11 +107,9 @@ export function flowsOf(
         ? null
         : on.reduce((a, d) => a + d.cfm!, 0);
   };
-  // This fan's share of a terminal: all of it, or (shared) what the siblings leave of its stated flow.
   const shareAt = (e: Walk["ends"][number], k: number) => {
     const stated = terminalAt(e);
     const drawn = drawOn(k);
-    // An unknown sibling draw also withholds the remaining terminal share.
     if (drawn == null) return null;
     if (!drawn || stated == null) return stated;
     return stated >= drawn ? stated - drawn : null;
@@ -259,8 +214,6 @@ export function flowsOf(
   });
 
   const leg: Flows["leg"] = new Map();
-  // An inflow joins at the junction where its branch leaves the outlets' legs: it is carried on
-  // the legs only inflows reach; the outlet legs beyond the junction already sum their terminals.
   const inflowEnds = new Set(inflows.map((x) => x.end));
   const outletKeys = new Set<string>();
   w.ends.forEach((e, i) => {
@@ -292,8 +245,6 @@ export function flowsOf(
       leg.set(key, at);
     });
   });
-  // R-SHARE: a sibling's draw rides the legs from its junction out to the shared terminal; an
-  // unknown draw withholds them with a `no-flow` on the sibling (its design flow sizes them).
   const unknown = new Map<number, string>();
   for (const d of draws) {
     const s = w.ends[d.sibling]!;
@@ -330,13 +281,6 @@ export function flowsOf(
   return { end, endSource, leg, inflows, draws };
 }
 
-/**
- * R-SHARE: a sibling sharing this side's terminals is reached at its own port (the stream is ducted
- * to it; one known only beyond a class change or merge, as FC-23 meets RV-7 past takeoff 13926753,
- * is fed by another stream), cut back to a junction past this fan. At its inlet it is a co-consumer
- * of an intake; at its discharge a co-supplier (FANS-W2-COSUPPLY): either way its design flow is its
- * part of the shared terminal's stated flow, and rides only the legs from the junction out.
- */
 const consumer = (e: Walk["ends"][number]) =>
   e.end.kind === "sibling-fan" &&
   !!e.end.fan &&
@@ -344,12 +288,10 @@ const consumer = (e: Walk["ends"][number]) =>
   e.reached != null &&
   e.state !== 0;
 
-/** R-SHARE: end `i` is a terminal some sibling consumer's junction lies on the way to. */
 export const sharedTerminal = (w: Walk, i: number) =>
   w.ends[i]!.end.kind === "terminal" &&
   w.ends.some((e) => consumer(e) && lineage(w, w.ends[i]!.state).includes(e.state));
 
-/** Flow entering state `s`: the sum over every leg leaving it (null if any is null). */
 export function stateFlow(f: Flows, s: number): number | null {
   let sum = 0;
   for (const [key, v] of f.leg) {

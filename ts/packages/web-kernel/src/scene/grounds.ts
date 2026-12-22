@@ -7,17 +7,12 @@ import type { IssueState, LayerFrame, Paint, PaintOf, SceneInstance } from "./ty
 
 export const WHITE = Object.freeze(new THREE.Color(1, 1, 1));
 export const BLACK = Object.freeze(new THREE.Color(0, 0, 0));
-/** Keep the context ceiling representably translucent after upload to a float32 uniform. */
 export const CONTEXT_OPACITY_LIMIT = 0.95;
-/** Crease angle of context lines: one weight, one angle, not a dial. */
 export const CONTEXT_CREASE_DEG = 35;
-/** OKLCH lightness of the 1st, 2nd and 3rd system of one kind, most legible first (dark values
- * provisional, 2026-10-26). Fixed per theme: never a step from the previous system. */
 export const SYSTEM_LIGHTNESS = {
   light: [0.46, 0.58, 0.7],
   dark: [0.78, 0.68, 0.58],
 } as const;
-/** Mask colours encode channels, not visible hues. */
 export const OUTLINE_CHANNEL = {
   selected: new THREE.Color(1, 0, 0),
   lit: new THREE.Color(0, 1, 0),
@@ -31,39 +26,25 @@ export const GROUND_MATERIAL = {
   forceSinglePass: true,
 };
 
-/** Line roles share transparency, depth custody and fog, including shader-extended strands. */
 export const sceneLineMaterial = (params: ConstructorParameters<typeof LineMaterial>[0] = {}) =>
   new LineMaterial({ transparent: true, depthWrite: false, fog: true, ...params });
-/** Measured datums stay quiet and never write subject depth. */
 export const datumMaterial = () =>
   new THREE.LineBasicMaterial({ transparent: true, opacity: 0.24, depthWrite: false });
-/** Filled proposals share the subject ground policy without obscuring later marks. */
 export const markMaterial = (color: THREE.Color) =>
   new THREE.MeshBasicMaterial({ ...GROUND_MATERIAL, color });
-/** Hidden strokes still participate in the batch; their rest alpha contributes no ink. */
 export const HIDDEN_STROKE_ALPHA = 0;
-/** Until the renderer supplies theme context, continuation uniforms use neutral context ink. */
 export const DEFAULT_CONTEXT_INK = Object.freeze(new THREE.Color(0.6, 0.6, 0.6));
 
-/**
- * The scene's look, one typed spec: every default a judgment call is here, and each is a dev knob
- * (`#/knobs`). A colour of "theme" is derived below from kit tokens; a role name is that token.
- * Starting rationale lives in the design-system ledger; real-model tuning remains re-openable.
- */
 export const LOOK = defineKnobs("scene", "ts/packages/web-kernel/src/scene/grounds.ts", {
   subject: {
     colour: colour("Subject ink", "theme"),
-    // It also caps the stub opacity (was depth.everythingTranslucent).
     opacity: num("Subject opacity", 0.98, [0.05, 1, 0.01]),
     stubOpacity: num("Stub opacity", 0.35, [0.05, 1, 0.01]),
     stubGroundMix: num("Stub mix toward ground", 0.25, [0, 1, 0.01]),
-    // The far end of a stub's colour gradient reads as context, not as nothing (was 0.06, an alpha fade).
     stubEndAlpha: num("Stub context-end alpha × opacity", 0.5, [0, 1, 0.01]),
   },
   depth: {
     rim: num("Duct rim contrast", 0.18, [0, 0.8, 0.01]),
-    // One rule for selected, lit, hover and damage: behind real subject geometry, a highlight
-    // keeps its hue at this alpha and width, constant however many layers are in front.
     occludedAlpha: num("Occluded highlight alpha", 0.35, [0, 1, 0.01]),
     occludedWidth: num("Occluded highlight width ×", 0.6, [0.2, 1, 0.05]),
   },
@@ -75,7 +56,6 @@ export const LOOK = defineKnobs("scene", "ts/packages/web-kernel/src/scene/groun
     edgeAngle: num("Envelope crease angle", 35, [1, 90, 1], "live", "deg"),
   },
   obstacle: {
-    // What a subject ran into: never the shell's ink (envelope) nor hover's (lit).
     colour: colour("Obstacle ink", "caution"),
   },
   ports: {
@@ -105,9 +85,7 @@ export const LOOK = defineKnobs("scene", "ts/packages/web-kernel/src/scene/groun
   veil: {
     colour: colour("Context ink", "theme"),
     nearFt: num("Full within", 0, [0, 20, 0.25], "live", "ft"),
-    // 2026-10-26 ruling: context alpha is the linear falloff squared, lines and glass alike.
     curve: num("Curve exponent", 2, [0.25, 8, 0.05]),
-    // The reach (veil far = stub fade) is the page's Nearby radius, else VEIL_DEFAULT_REACH_FT.
     fill: num("Context glass fill", 0.25, [0.01, CONTEXT_OPACITY_LIMIT, 0.01]),
     lineAlpha: num("Context line alpha at subject", 0.75, [0.05, 1, 0.01]),
   },
@@ -147,7 +125,7 @@ export const LOOK = defineKnobs("scene", "ts/packages/web-kernel/src/scene/groun
     preset: choice("Picture preset preview", "page", ["page", ...SCENE_PRESETS]),
     context: choice("Context preset", "all", ["all", "walls", "structural", "none"]),
     lighting: bool("Lighting fixtures", true),
-    // TODO: docs/features/routes/LEDGER.md#s7-f641824eaf Filter capture by stable category IDs; these controls filter drawn context and stubs (never subjects).
+    // TODO: 2026-12-21 Filter capture by stable category IDs when the controls start scoping subjects.
     hiddenCategories: set("Hidden context categories"),
   },
   section: {
@@ -174,13 +152,11 @@ export const markAlpha = (
 };
 export const damageAlpha = (look = LOOK.read()) => look.damage.alpha;
 
-/** Without a `paintOf`: the captured focus is the subject, everything else context. */
 export const paintOf = (instance: SceneInstance, of?: PaintOf): Paint =>
   of?.(instance) ?? { tier: instance.focus ? "subject" : "context" };
 export const isLit = (at: LayerFrame) =>
   !!at.selected || !!at.lit || at.state === "hover" || at.state === "focus";
 
-/** `#rrggbb` as is; any other word but "theme" is a kit token role. */
 const inkOr = (value: string, mount: Element, theme: () => THREE.Color) =>
   /^#[\da-f]{6}$/i.test(value)
     ? new THREE.Color(value)
@@ -188,7 +164,6 @@ const inkOr = (value: string, mount: Element, theme: () => THREE.Color) =>
       ? theme()
       : inkOf(value, mount);
 
-/** Read the stage tokens once per theme or look, shared by its clear colour, veil and fog. */
 export function sceneGrounds(mount: Element, look: Look) {
   const ground = inkOf("artifact", mount),
     ink = inkOf("ink", mount);

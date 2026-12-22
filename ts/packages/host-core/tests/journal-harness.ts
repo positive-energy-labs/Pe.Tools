@@ -1,9 +1,3 @@
-/**
- * The journal's Gate 3 harness, shared by `journal-stop` and `journal-commands`: real `:memory:`
- * SQLite (the desktop pe.db DDL and triggers), the in-memory Revit wire, and a thin wire Fleet
- * over `RevitTransport` (serial slot per session, cancel bypassing it, `GET /op/:id` recovery,
- * evidence = the raw reply bytes put into `BlobStore`). No mocks.
- */
 import { eq, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { Context, Effect, Exit, Layer, Ref, Scope, Semaphore, Stream } from "effect";
@@ -44,15 +38,6 @@ import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
 
 const decoder = new TextDecoder();
 
-/* ── A wire Fleet over the in-memory transport ─────────────────────────────────────────────── */
-
-/**
- * `forged`: op keys whose live reply names a hash the BlobStore never received (a lying Fleet).
- * `beforeSend`: a one-shot effect per op key, run as the send starts and before its id is
- * registered, i.e. inside the window between the journal's dispatch stamp and the wire.
- * `wire` records what reached the Fleet: every `dispatch` and `opState` request id, and only the
- * cancels that reached a known id (by contract an unknown id is a no-op).
- */
 interface Wire {
   readonly sent: string[];
   readonly reads: string[];
@@ -159,8 +144,6 @@ const wireFleet = (
             });
           }).pipe(
             Effect.flatMap((reply) => decode(reply.status, reply.body)),
-            // As the production Fleet: a lost read is no answer about the write. `dispatched`
-            // says whether the GET itself left, never whether Revit admitted the op.
             Effect.catchTag("TransportLost", (error) =>
               Effect.succeed<Dispatched>({
                 outcome: {
@@ -179,7 +162,6 @@ const wireFleet = (
             if (!session) return;
             wire.cancels.push(requestId);
             cancelledBeforeSend.add(requestId);
-            // No slot: cancel never waits behind the in-flight `POST /op/run`.
             yield* transport
               .exchange(session, {
                 method: "POST",
@@ -190,8 +172,6 @@ const wireFleet = (
       });
     }),
   );
-
-/* ── Harness ───────────────────────────────────────────────────────────────────────────────── */
 
 export const SESSION = "sess-1";
 export const DOC = "doc:rvt-1" as DocumentKey;
@@ -232,7 +212,6 @@ export const bootHost = (
       record: (dep) => Effect.sync(() => void deps.push(dep)),
       consume: () => Effect.void,
     });
-    // The ports and the Fleet outlive any one journal, as pe.db and Revit outlive a host process.
     const ports = Context.merge(
       yield* Layer.build(
         wireFleet(documents, wire, forged, beforeSend).pipe(Layer.provideMerge(memory.layer)),
@@ -243,11 +222,9 @@ export const bootHost = (
       Layer.provide(
         Layer.succeed(HostContributions, { ...HostContributions.none, steps: options.steps ?? [] }),
       ),
-      // One route registry per host process, as `hostCoreLayer` builds it.
       Layer.provideMerge(workRoutesLayer),
       Layer.provide(Layer.succeedContext(ports)),
     );
-    /** One host process: the journal's services in their own scope, over the shared ports. */
     const start = Effect.gen(function* () {
       const scope = yield* Scope.fork(yield* Effect.scope);
       return {
@@ -270,15 +247,12 @@ export const bootHost = (
     };
   });
 export type Host = Effect.Success<ReturnType<typeof bootHost>>;
-/** A host restart: this journal stops (its runs are interrupted), a fresh one boots on the same
- *  pe.db and Revit wire, and nothing in memory (runs, parked recoveries, `Command`s) survives. */
 export const restart = (host: Host) =>
   host.stop.pipe(
     Effect.andThen(host.start),
     Effect.map((next): Host => ({ ...host, ...next })),
   );
 
-/** Everything a harness call may need: the journal's four services, the reads, and the caller. */
 type HostR =
   | RequestIdentity
   | ActionJournal
@@ -326,7 +300,6 @@ export const asWrite =
     );
 export const docTarget: ExecutionTarget = { kind: "document", key: DOC, fence };
 
-/** Helper command for tests: resolves exact session/document target and executes one or more steps. */
 export const testCommand = (
   key: string,
   steps: ReadonlyArray<{
@@ -430,7 +403,6 @@ export const attempts = (host: Host, commandId: string) =>
 export const refusal = <A>(effect: Effect.Effect<A, { readonly problem: string }>) =>
   effect.pipe(Effect.match({ onFailure: (error) => error.problem, onSuccess: () => "admitted" }));
 
-/** Every row count `pe.db` keeps for commands: a refusal before admission moves none of them. */
 export const journalRows = (host: Host) =>
   Context.get(host.ctx, AuthorityDb)
     .read((db) => {

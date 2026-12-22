@@ -11,7 +11,6 @@ import { submitCommand, useCommand } from "#/work/use-command";
 import { OpForm, requestOf } from "./form";
 import { isMutation, type HostOperationCatalogEntry } from "./manifest";
 
-/** What `ops.read` answers: the native read's value with what was asked and how long it took. */
 const readValue = z.object({
   op: z.string(),
   request: z.unknown(),
@@ -53,7 +52,6 @@ export function Operation({
   const [text, setText] = useState("{}"),
     [value, setValue] = useState<Value | null>(null),
     [failure, setFailure] = useState<string | null>(null);
-  // `ops.read` is a native read, not a journaled command: the send door picks its transport from the handle.
   const read = useCommand(submitCommand);
   const selected = operations?.find((entry) => entry.key === op);
 
@@ -108,7 +106,6 @@ export function Operation({
               target={target}
             />
           </section>
-          {/* The outcome shares the button's row, so a landing refusal moves nothing below it. */}
           <div className="flex min-h-row items-center gap-2">
             <Button
               label="Run operation read"
@@ -120,7 +117,6 @@ export function Operation({
               busy={read.pending}
               onPress={() =>
                 void Promise.resolve()
-                  // `requestOf` is the request's only parser: text that is not JSON is refused here.
                   .then(() =>
                     read.run({ key: "ops.read" }, target, {
                       op: selected,

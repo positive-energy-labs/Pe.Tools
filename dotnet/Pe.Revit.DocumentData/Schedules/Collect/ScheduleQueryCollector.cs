@@ -256,8 +256,6 @@ public static class ScheduleQueryCollector {
             var comparableContexts = contexts
                 .Where(context => context.IsComparable)
                 .ToList();
-            // One cache per schedule, shared by subject comparable reads and binding resolution:
-            // both phases resolve parameters on the same source elements.
             var resolutionCache = new ScheduleParameterResolutionCache(doc);
             var subjectContexts = bodySection == null
                 ? []
@@ -283,7 +281,6 @@ public static class ScheduleQueryCollector {
                 out projectRowsMs
             );
             if (projection.IncludeBindings && contexts.Count != 0) {
-                // Post-projection so only surviving rows pay resolution cost.
                 projectedRows = Measure(
                     () => ResolveRowBindings(doc, projectedRows, selectedContexts, subjectElements, resolutionCache),
                     out bindingsMs
@@ -536,9 +533,6 @@ public static class ScheduleQueryCollector {
                 specTypeId,
                 ScheduleCollectorSupport.BuildEffectiveUnits(doc, bodySection, visibleColumnNumber, field, specTypeId),
                 ScheduleCollectorSupport.GetMultipleValueTexts(field),
-                // HasSchedulableField matters here: subjects can never produce comparable values for
-                // synthetic fields like Count, so treating them as comparable makes BindRow demand a
-                // match no subject can supply and every row in the schedule goes Unbound.
                 ScheduleCollectorSupport.IsComparableField(field) && field.HasSchedulableField
             ));
             visibleColumnNumber++;
@@ -671,11 +665,6 @@ public static class ScheduleQueryCollector {
         return rows;
     }
 
-    /// <summary>
-    ///     Explains an Unbound row: for each comparable column, how many subjects matched the row's
-    ///     cell text, with subject-side sample values for the columns nobody matched. This is the
-    ///     diagnostic that turns "HeuristicMismatch" into an actionable formatting delta.
-    /// </summary>
     private static List<ScheduleRenderedCellIssue> ExplainRowMismatch(
         int rowNumber,
         IReadOnlyList<string> values,
@@ -759,9 +748,6 @@ public static class ScheduleQueryCollector {
             );
         }
 
-        // A column only participates in binding if at least one subject actually produced a value
-        // for it. Synthetic columns (Count reports a schedulable field with an invalid parameter id)
-        // render cell text no subject read can ever match — requiring them unbinds every row.
         var subjectValueColumns = subjectContexts
             .SelectMany(subject => subject.ValuesByColumn.Keys)
             .ToHashSet();

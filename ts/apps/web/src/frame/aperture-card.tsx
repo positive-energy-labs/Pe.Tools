@@ -1,8 +1,3 @@
-/**
- * The Aperture gateway lane (ADR 0068): the one provider setup T3 does not do itself. Pe keeps only
- * the gateway address; T3's settings hold the provider instances it provisions. Standard
- * subscriptions stay in T3's own provider settings, linked here, never repeated.
- */
 import { useEffect, useId, useState, useTransition } from "react";
 import type { z } from "zod";
 import type { httpRoutes } from "@pe/host-contracts/agent/pe-api";

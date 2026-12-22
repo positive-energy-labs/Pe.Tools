@@ -5,18 +5,11 @@ import ts from "typescript";
 import { expect, test } from "vite-plus/test";
 
 const repo = resolve(import.meta.dirname, "../../../..");
-/** The host modules that append facts: only a dep one of them names ever moves a read. */
 const HOMES = "ts/packages/host-core/src/homes/index.ts";
 const PUBLISHERS = ["ts/apps/host/src/feed.ts", "ts/apps/host/src/pe-services.ts", HOMES];
-/**
- * A tier watcher names every tier it sees, so a setting publisher's variable tier covers each
- * literal tier a reader names. Every other literal (a home key, a capture store) needs its own
- * publisher: a generic home watcher does not watch a home nobody declared (P09a: `pods`).
- */
 const ANY_LITERAL = new Set(["settings"]);
 
 type Use = { method: string; arg: string | null; at: string };
-/** Each `feedDep.<method>` use: its first argument when it is a string literal, `*` when not. */
 function feedDepUses(file: string, text: string): Use[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const uses: Use[] = [];
@@ -36,7 +29,6 @@ function feedDepUses(file: string, text: string): Use[] {
     }
     ts.forEachChild(node, visit);
   };
-  // Homes also records read dependencies. Only count the publisher's expansion functions.
   if (file === HOMES) {
     for (const statement of source.statements) {
       if (ts.isFunctionDeclaration(statement) && statement.name?.text === "settingFileDep")
@@ -49,10 +41,6 @@ function feedDepUses(file: string, text: string): Use[] {
   return uses;
 }
 
-/**
- * A `feedDep` method spelled from other methods (`ofFile`, `ofHome`) stands for the uses in its own
- * body, read from the contract itself: a composed dep is checked as the deps it can return.
- */
 function composedUses(text: string): Map<string, Use[]> {
   const source = ts.createSourceFile("feed.ts", text, ts.ScriptTarget.Latest, true);
   const composed = new Map<string, Use[]>();
@@ -82,13 +70,11 @@ function composedUses(text: string): Map<string, Use[]> {
   visit(source);
   return composed;
 }
-/** Each use of a composed method becomes the uses it composes, at the caller's site. */
 const expand = (uses: Use[], composed: Map<string, Use[]>): Use[] =>
   uses.flatMap(
     (use) => composed.get(use.method)?.map((inner) => ({ ...inner, at: use.at })) ?? [use],
   );
 
-/** A reader's dep no publisher names: a read holding it would never be told it moved. */
 function unpublished(readers: Use[], publishers: Use[]): string[] {
   return readers
     .filter(
@@ -113,7 +99,6 @@ test("the guard refuses a read dep no publisher names", () => {
   const read = (text: string) => unpublished(feedDepUses("r.ts", text), publish);
   expect(read(`feedDep.home(key); feedDep.settings("firm", o); feedDep.machine;`)).toEqual([]);
   expect(read(`feedDep.capture("kept");`)).toEqual([]);
-  // Mutant (P09a): a literal home no watcher declares is not covered by the generic home watcher.
   expect(read(`feedDep.home("pods");`)).toHaveLength(1);
   expect(read(`feedDep.capture("family", id);`)).toHaveLength(1);
   expect(read(`feedDep.inventory;`)).toHaveLength(1);

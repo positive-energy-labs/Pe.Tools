@@ -4,12 +4,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Revit.Tests.Proofs;
 
-/// <summary>
-///     Documents how `ducts.heal` meets a pinned element (counsel 2026-10-22: a pin is user intent, never unpinned).
-///     A union that would move or replace a pinned duct is refused with a plain reason and the document is left as it
-///     was; the same union, unpinned, heals. The fixture is built in code from the year's Mechanical-Default template:
-///     five 12 in round ducts and four elbows in a ring, open at one 2 in collinear gap, so both ends share a system.
-/// </summary>
 [TestFixture]
 public sealed class DuctHealPinnedProofTests {
     private const double Gap = 2.0 / 12;
@@ -62,7 +56,6 @@ public sealed class DuctHealPinnedProofTests {
         }
     }
 
-    /// <summary>Ducts A (0,0)-(10,0) and B (10+gap,0)-(20,0), joined the long way round through C, D, E and four elbows.</summary>
     internal static (Duct Left, Duct Right) Ring(Document doc) {
         using var t = new Transaction(doc, "duct heal pinned proof: ring");
         _ = t.Start();
@@ -101,7 +94,6 @@ public sealed class DuctHealPinnedProofTests {
         _ = t.Commit();
     }
 
-    /// <summary>Every duct and duct fitting: id, pin, connector origins and whether each is connected (by connector id: Revit enumerates them in no stable order).</summary>
     private static string State(Document doc) =>
         string.Join("\n", new FilteredElementCollector(doc).WherePasses(new ElementMulticategoryFilter(new List<BuiltInCategory> {
                 BuiltInCategory.OST_DuctCurves, BuiltInCategory.OST_DuctFitting

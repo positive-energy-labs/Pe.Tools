@@ -8,10 +8,7 @@ export interface SqliteMigration {
 }
 
 export interface ApplyMigrationsOptions {
-  /**
-   * Trigger names that MUST exist in `sqlite_master` after migrations complete.
-   * Guards against SQLite table-rebuild migrations silently dropping triggers.
-   */
+  // FOOTGUN: SQLite table rebuilds can silently drop triggers when the original table is removed.
   readonly expectedTriggers?: readonly string[];
 }
 
@@ -36,7 +33,6 @@ CREATE TABLE IF NOT EXISTS _pe_schema (
 );
 `;
 
-/** Deterministic SHA-256 fingerprint over the ordered migration IDs and DDL SQL. */
 function migrationSetFingerprint(migrations: readonly SqliteMigration[]): string {
   const hash = createHash("sha256");
   for (const migration of migrations) {
@@ -48,11 +44,6 @@ function migrationSetFingerprint(migrations: readonly SqliteMigration[]): string
   return hash.digest("hex");
 }
 
-/**
- * Check whether an existing database matches the expected migration IDs and SQL fingerprint.
- * An uninitialized database returns `empty`; any pre-existing schema with retired/missing IDs
- * or a differing SQL fingerprint returns `mismatch`.
- */
 export function inspectSchemaFingerprint(
   raw: DatabaseSync,
   migrations: readonly SqliteMigration[],
@@ -92,11 +83,6 @@ export function inspectSchemaFingerprint(
   return { kind: "current" };
 }
 
-/**
- * Apply embedded SQL migrations idempotently via `_pe_migrations`, running each
- * pending migration inside a `BEGIN IMMEDIATE ... COMMIT` transaction, then
- * verify that every expected trigger is present in `sqlite_master`.
- */
 export function applyEmbeddedMigrations(
   raw: DatabaseSync,
   migrations: readonly SqliteMigration[],
@@ -139,7 +125,6 @@ export function applyEmbeddedMigrations(
     const commit = nested ? "RELEASE pe_migration" : "COMMIT";
     raw.exec(nested ? "SAVEPOINT pe_migration" : "BEGIN IMMEDIATE");
     try {
-      // A competing opener may have migrated while this connection waited for the lock.
       if (hasMigration.get(migration.id)) {
         raw.exec(commit);
         skipped.push(migration.id);
@@ -153,9 +138,7 @@ export function applyEmbeddedMigrations(
     } catch (error) {
       try {
         raw.exec(nested ? "ROLLBACK TO pe_migration; RELEASE pe_migration" : "ROLLBACK");
-      } catch {
-        // Preserve the primary migration failure.
-      }
+      } catch {}
       throw toPeSqliteError(`migrate:${migration.id}`, error);
     }
   }

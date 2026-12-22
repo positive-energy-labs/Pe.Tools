@@ -1,11 +1,5 @@
 namespace Pe.Revit.DocumentData.Schedules.Collect;
 
-/// <summary>
-///     Amortizes per-(element × column) parameter resolution for schedule subject reads. Mirrors
-///     ScheduleCollectorSupport.ResolveParameter semantics exactly, but materializes each source element's
-///     parameter-id map once (instead of enumerating Element.Parameters per column) and resolves each
-///     ParameterElement's name once per schedule (instead of doc.GetElement per element × column).
-/// </summary>
 internal sealed class ScheduleParameterResolutionCache {
     private readonly Document _doc;
     private readonly Dictionary<long, string?> _parameterElementNames = new();
@@ -44,7 +38,7 @@ internal sealed class ScheduleParameterResolutionCache {
         foreach (var parameter in source.Parameters.Cast<Parameter>()) {
             var id = parameter.Id.Value();
             if (!map.ContainsKey(id))
-                map[id] = parameter; // first wins, matching the FirstOrDefault the cache replaces
+                map[id] = parameter;
         }
 
         this._parametersBySourceId[sourceId] = map;

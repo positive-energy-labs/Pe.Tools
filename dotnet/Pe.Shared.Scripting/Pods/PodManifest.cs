@@ -59,11 +59,6 @@ public static class PodManifestValidator {
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    /// <summary>
-    ///     The one text decoding of pod.json bytes: strict UTF-8, where a single leading UTF-8 BOM is framing
-    ///     (as File.ReadAllText reads it); anything else, a second BOM included, reaches the JSON parser.
-    ///     Callers keep the original bytes for hashes and receipts; nothing here rewrites them.
-    /// </summary>
     public static PodManifestValidationResult ValidateUtf8(byte[] bytes) {
         if (bytes is null)
             throw new ArgumentNullException(nameof(bytes));

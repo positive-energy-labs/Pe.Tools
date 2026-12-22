@@ -3,10 +3,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Shared.Portable.Tests.RevitData;
 
-/// <summary>
-///     The native duct write guard's judgment (<see cref="DuctEvidenceJudge" />): a write refuses before any change when
-///     an element it touches reads differently now than in the reads its proposal decided from.
-/// </summary>
 [TestFixture]
 public sealed class DuctEvidenceTests {
     private static readonly DuctEvidenceOpening Opening = new("doc-key", "source-key", new DuctEvidenceFence("incarnation-1", "open-1", 0), 7);

@@ -1,6 +1,3 @@
-// Read-only. Walks one run: the selection's system if something is selected, otherwise the system with the most
-// elements. Reports each fitting with connector flow and the loss parameter it carries, or null when it carries none.
-
 public sealed class InspectRun : PeScriptContainer
 {
     public override void Execute()
@@ -12,6 +9,7 @@ public sealed class InspectRun : PeScriptContainer
             .FirstOrDefault();
         if (system == null) { Result(new { unavailable = "This document has no duct systems." }); return; }
 
+        var networkCalcs = Probe.UsesNetworkBasedDuctCalcs(doc);
         var fittings = (system.DuctNetwork?.Cast<Element>() ?? Enumerable.Empty<Element>())
             .OfType<FamilyInstance>()
             .Where(fi => fi.Category?.Id.Value == (long)BuiltInCategory.OST_DuctFitting)
@@ -22,7 +20,7 @@ public sealed class InspectRun : PeScriptContainer
                 name = Probe.NameOf(fi),
                 loss = Probe.LossParameter(fi)?.AsDouble(),
                 lossParameter = Probe.LossParameter(fi)?.Definition.Name,
-                connectors = Probe.Connectors(fi).Select(c => new { direction = c.Direction.ToString(), flow = SafeFlow(c) }).ToList()
+                connectors = Probe.Connectors(fi).Select(c => new { direction = c.Direction.ToString(), flow = Probe.SafeFlow(c, networkCalcs) }).ToList()
             })
             .ToList();
 
@@ -51,10 +49,5 @@ public sealed class InspectRun : PeScriptContainer
             }
         }
         return null;
-    }
-
-    private static double? SafeFlow(Connector c)
-    {
-        try { return c.Flow; } catch { return null; }
     }
 }

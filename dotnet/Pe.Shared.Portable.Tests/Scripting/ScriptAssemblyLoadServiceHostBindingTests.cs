@@ -7,7 +7,6 @@ using System.Runtime.Loader;
 
 namespace Pe.Shared.Portable.Tests.Scripting;
 
-/// <summary>Pe.Revit.Tests already references Pe.Revit.Space, so only the live J4 drive verifies script-first loading in Revit.</summary>
 [TestFixture]
 public sealed class ScriptAssemblyLoadServiceHostBindingTests {
     [Test]
@@ -18,12 +17,6 @@ public sealed class ScriptAssemblyLoadServiceHostBindingTests {
         var runtimeName = $"WitnessScriptRuntime_{suffix}";
         var payloadDir = CreateTempDir($"pe-alc-dev-{suffix}");
 
-        // Mirrors the Revit 2025 dev-lane failure path: PayloadHost.LoadDev calls Assembly.LoadFrom on
-        // Pe.App.dll (loading into AssemblyLoadContext.Default), while an earlier-registered resolver
-        // (Revit's RevitAssemblyResolver or a loaded add-in under --all-addins) resolves by simple name
-        // from AppDomain.CurrentDomain.GetAssemblies() before LoadFrom's own fallback runs. Subscribing
-        // to AssemblyLoadContext.Default.Resolving ensures this handler runs ahead of LoadFrom even
-        // inside a VSTest host that has already called Assembly.LoadFrom.
         Func<AssemblyLoadContext, AssemblyName, Assembly?> earlyDefaultResolver = (_, name) => {
             if (!string.Equals(name.Name, depName, StringComparison.OrdinalIgnoreCase))
                 return null;
@@ -77,12 +70,10 @@ public sealed class ScriptAssemblyLoadServiceHostBindingTests {
                 """,
                 MetadataReference.CreateFromImage(depBytes));
 
-            // Dev lane: PayloadHost.LoadDev loads the payload into AssemblyLoadContext.Default via LoadFrom.
             var hostAssembly = Assembly.LoadFrom(hostPath);
             Assert.That(AssemblyLoadContext.GetLoadContext(hostAssembly), Is.SameAs(AssemblyLoadContext.Default));
             Assert.That(IsLoaded(depName), Is.False, "Precondition: Pe.Space sibling is not yet loaded.");
 
-            // Step 1: Script executes first and uses the payload sibling.
             var diagnostics = new List<ScriptDiagnostic>();
             var loader = new ScriptAssemblyLoadService();
             object? scriptBox;
@@ -93,7 +84,6 @@ public sealed class ScriptAssemblyLoadServiceHostBindingTests {
                 scriptBox = runner.GetMethod("MakeBox")!.Invoke(null, null);
             }
 
-            // Step 2: Native Space op binds the same dependency in AssemblyLoadContext.Default.
             var nativeOp = hostAssembly.GetType($"{hostName}.NativeSpaceOp", throwOnError: true)!;
             string hostResult;
             try {
@@ -219,7 +209,6 @@ public sealed class ScriptAssemblyLoadServiceHostBindingTests {
                 Assert.That(asm.GetType("PodScript.Runner")!.GetMethod("Run")!.Invoke(null, null), Is.EqualTo("v1"));
             }
 
-            // Overwrite the user pod DLL in place — proves the file handle was never locked into the host context.
             var v2Bytes = CompileLibrary(podLibName, $"namespace {podLibName}; public static class Calc {{ public static string Version() => \"v2\"; }}");
             File.WriteAllBytes(podLibPath, v2Bytes);
 
@@ -353,11 +342,9 @@ public sealed class ScriptAssemblyLoadServiceHostBindingTests {
             if (Directory.Exists(path))
                 Directory.Delete(path, recursive: true);
         } catch {
-            // Host-loaded dlls on Windows may stay mapped; Linux allows unlink.
         }
     }
 
-    /// <summary>Mirrors <c>Pe.Revit.Loader.PayloadHost.PayloadLoadContext</c> (non-collectible payload dir loader).</summary>
     private sealed class SimPayloadLoadContext(string payloadDir)
         : AssemblyLoadContext($"pe-payload-sim:{Path.GetFileName(payloadDir)}", isCollectible: false) {
         protected override Assembly? Load(AssemblyName name) {

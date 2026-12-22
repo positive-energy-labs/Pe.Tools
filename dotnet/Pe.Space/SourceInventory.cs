@@ -1,12 +1,10 @@
 namespace Pe.Space;
 
-/// <summary>Whether a link placed inside a document is brought along when that document is linked into another host.</summary>
 public enum LinkAttachmentKind {
     Attachment,
     Overlay
 }
 
-/// <summary>One direct link placement observed inside a parent document.</summary>
 public sealed record LinkPlacementNode<TDoc>(
     long LinkInstanceId,
     string UniqueId,
@@ -19,7 +17,6 @@ public sealed record LinkPlacementNode<TDoc>(
     bool IsNestedInHost = false
 );
 
-/// <summary>A top-level loaded link placement ready for geometry acquisition.</summary>
 public sealed record DiscoveredLoadedLink<TDoc>(
     long LinkInstanceId,
     string PlacementChainUniqueId,
@@ -29,7 +26,6 @@ public sealed record DiscoveredLoadedLink<TDoc>(
     string DocumentKey
 );
 
-/// <summary>An unread top-level or nested attached link placement disclosed so no geometry is silently absent.</summary>
 public sealed record DiscoveredUnreadLink(
     long? LinkInstanceId,
     string PlacementChainUniqueId,
@@ -40,18 +36,11 @@ public sealed record DiscoveredUnreadLink(
     RevisionUnavailableReason RevisionReason
 );
 
-/// <summary>Result of recursively discovering top-level and nested attached links from a host document.</summary>
 public sealed record DiscoveredSources<TDoc>(
     IReadOnlyList<DiscoveredLoadedLink<TDoc>> Loaded,
     IReadOnlyList<DiscoveredUnreadLink> Unread
 );
 
-/// <summary>
-///     Single owner of recursive link discovery and unread/nested omission disclosure.
-///     Top-level loaded links are returned for acquisition; nested attached links inside loaded links
-///     are discovered recursively (with cycle and depth guards) and disclosed with <see cref="CoverageReason.Nested" />
-///     and composed host transforms so no nested placement can silently disappear.
-/// </summary>
 public static class SourceInventory {
     public const int DefaultMaxDepth = 8;
 
@@ -111,7 +100,6 @@ public static class SourceInventory {
         List<DiscoveredUnreadLink> unread
     ) where TDoc : class {
         foreach (var child in readLinks(parentDocument)) {
-            // In Revit, AttachmentType.Overlay links are never brought along into the parent's host document.
             if (child.Attachment == LinkAttachmentKind.Overlay) continue;
 
             var chain = $"{parentChain}/{child.UniqueId}";

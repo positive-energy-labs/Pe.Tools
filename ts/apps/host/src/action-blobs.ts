@@ -6,7 +6,6 @@ import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop
 
 type BlobRef = z.infer<typeof blobRefSchema>;
 
-// PictureCaptures owns PNG observations. This store owns arbitrary command input/output bytes.
 export async function put(
   bytes: Uint8Array,
   fileName: string,

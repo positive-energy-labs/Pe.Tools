@@ -15,15 +15,10 @@ import {
 } from "./plugin-types.ts";
 
 export interface DesktopPrincipalVerifierOptions {
-  /** Bound loopback port of this host; required for direct-loopback T3 bearer admission. */
   readonly port?: number | (() => number);
-  /** `T3PluginHost.authenticateRequest` when mounted as a T3 plugin. */
   readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
-  /** `T3PluginHost.resolveMcpSession` when mounted as a T3 plugin. */
   readonly resolveMcpSession?: (bearer: string) => Promise<T3McpSession | undefined>;
-  /** `T3PluginHost.onRunLifecycle` when mounted as a T3 plugin. */
   readonly onRunLifecycle?: (cb: (event: T3RunLifecycleEvent) => void) => void | (() => void);
-  /** Optional lookup mapping a Web `Request` back to the raw Node `IncomingMessage`. */
   readonly rawRequestOf?: (request: Request) => IncomingMessage | undefined;
 }
 
@@ -63,10 +58,6 @@ function toIncomingMessageShim(request: Request): IncomingMessage {
   } as unknown as IncomingMessage;
 }
 
-/**
- * Scoped desktop `PrincipalVerifier` Layer wrapping T3's `authenticateRequest`, `resolveMcpSession`,
- * and `onRunLifecycle`. Never fails: any auth outage resolves to `{ kind: "rejected" }`.
- */
 export function desktopPrincipalVerifierLayer(
   options: DesktopPrincipalVerifierOptions = {},
 ): Layer.Layer<PrincipalVerifier> {
@@ -112,8 +103,6 @@ export function desktopPrincipalVerifierLayer(
             : via === "local"
               ? "127.0.0.1"
               : undefined;
-          // A T3 thread bearer is honored only on direct loopback (no proxy/forwarding headers,
-          // exact `127.0.0.1:<port>` Host) and never from a browser request.
           if (
             via !== "local" ||
             boundPort === undefined ||
@@ -160,7 +149,6 @@ export function desktopPrincipalVerifierLayer(
         if (auth.kind !== "authenticated") return { kind: "rejected" };
         const dpop = auth.sessionKind === "dpop-access-token";
         const device = dpop ? pairingIdSchema.safeParse(auth.pairingId).data : undefined;
-        // An older issuer cannot distinguish owners. Never write as a shared DPoP human.
         if (dpop && !device && auth.role === "owner") return { kind: "rejected" };
         return {
           kind: "person",

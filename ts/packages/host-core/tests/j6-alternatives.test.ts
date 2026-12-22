@@ -1,8 +1,3 @@
-/**
- * J6 · Fork a decision, on the real composed host (`hostCoreLayer`) over `:memory:` pe.db with its
- * production migrations and a durable blob store reopened by the next boot. No mocks: the Revit
- * wire is the in-memory transport, counted, and every Work write goes through the real journal.
- */
 import {
   bindWork,
   canonicalTargetKey,
@@ -61,7 +56,6 @@ const readingBytes = (view: ScheduleView) => ({
 
 const feedSink = Layer.succeed(FeedDeps, { record: () => Effect.void, consume: () => Effect.void });
 
-/** One host process over `durable`: its own scope, a counted Revit wire, retention of 3 points. */
 const boot = (durable: DurableStorage) =>
   Effect.gen(function* () {
     const memory = createInMemoryTestLayer({ serviceName: "j6", durable });
@@ -113,7 +107,6 @@ const put = (key: WorkKey, doc: unknown) =>
     return yield* (yield* WorkWrite).put(key, { doc, expectedRevision: revision }, yield* by);
   });
 
-/** Every live Work, exactly: revision and canonical bytes. */
 const liveSnapshot = Effect.gen(function* () {
   const read = yield* WorkRead;
   const out: Record<string, { revision: number; json: string }> = {};
@@ -135,7 +128,6 @@ effectTest(
       let host = yield* boot(durable);
       let run = on(host);
 
-      // ── Live design before the decision: fan and duct Work, a script, a crossing pin. ──
       yield* run(put(fans, { fans: { F1: { cfm: 400 } } }));
       yield* run(put(ducts, { runs: { R1: { size: "12x10" } } }));
       yield* run(put(scripts, { source: "route(F1, R1)" }));
@@ -152,7 +144,6 @@ effectTest(
         }),
       );
 
-      // ── One type parameter through two views resolves to one owner and six elements. ──
       const fromGrid = resolveCell({ reading: grid.reading, row: 1, column: 1 }, VIEWS);
       const fromEquipment = resolveCell({ reading: equipment.reading, row: 4, column: 1 }, VIEWS);
       if (fromGrid.kind !== "target" || fromEquipment.kind !== "target")
@@ -168,7 +159,6 @@ effectTest(
       expect(new Set(fromGrid.occurrences.map((o) => o.reading))).toEqual(
         new Set([grid.reading, equipment.reading]),
       );
-      // A grouped `<varies>` instance cell and a family lacking the parameter refuse by name.
       expect(resolveCell({ reading: grid.reading, row: 1, column: 3 }, VIEWS)).toMatchObject({
         kind: "refused",
         code: "grouped-varies",
@@ -178,7 +168,6 @@ effectTest(
         code: "parameter-missing",
       });
 
-      // ── Fork A, B and C from the one point; C names A as its design parent. ──
       const alternatives = (h: Host) =>
         on(h)(
           Effect.gen(function* () {
@@ -229,7 +218,6 @@ effectTest(
       });
       expect(docOf(c1, fans)).toEqual({ fans: { F1: { cfm: 500 } } });
 
-      // ── B's own edits go past 256 revisions; each one is immutable and retained. ──
       for (let i = 0; i < 300; i++)
         b = yield* revise(b, {
           expectedRevision: b.revision,
@@ -241,7 +229,6 @@ effectTest(
       });
       expect(bFinal.revision).toBe(302);
 
-      // ── Restart: a new host process over the same pe.db and blob bytes. ──
       yield* host.stop;
       host = yield* boot(durable);
       run = on(host);
@@ -266,7 +253,6 @@ effectTest(
         VIEWS.map((v) => v.reading).sort(),
       );
 
-      // ── Live Work moves on: 300 edits prune its undo history; the point itself is pruned. ──
       for (let i = 0; i < 300; i++) yield* run(put(scripts, { source: `live ${i}` }));
       yield* run(put(scripts, { source: "route(F1, R1)" }));
       expect(
@@ -288,7 +274,6 @@ effectTest(
       expect(Option.isNone(yield* run(history.at(point.id)))).toBe(true);
       expect(yield* run(reopened.get(b0.alternativeId))).toEqual(bOpen);
 
-      // ── By hand, through the other view: the same target, plus an unrelated instance field. ──
       const notes = resolveCell({ reading: equipment.reading, row: 4, column: 2 }, VIEWS);
       if (notes.kind !== "target") throw Error("Notes must resolve");
       expect(notes.target.scope).toBe("instance");
@@ -309,7 +294,6 @@ effectTest(
       yield* run(stage(fromEquipment.target, fromEquipment.name, "5.5 A"));
       yield* run(stage(notes.target, notes.name, "check belt"));
 
-      // ── Adopt B: the exact conflict, and not one byte of live Work moved. ──
       const before = yield* run(liveSnapshot);
       const siblings = {
         a: yield* run(reopened.get(a1.alternativeId)),
@@ -336,7 +320,6 @@ effectTest(
       });
       expect(yield* run(liveSnapshot)).toEqual(before);
 
-      // ── Resolve explicitly (take B's value) and retry. ──
       const adopted = yield* adopt([
         {
           work: values,
@@ -357,7 +340,6 @@ effectTest(
       expect(stagedAt(equipment, 4, 2, live)).toBe("check belt");
       expect(stagedAt(grid, 2, 1, live)).toBeNull();
 
-      // The fork and its siblings stand unchanged; Revit saw nothing.
       const bAfter = yield* run(reopened.get(b0.alternativeId));
       expect({ ...bAfter, adoptions: [] }).toEqual({ ...bOpen, adoptions: [] });
       expect(bAfter.adoptions).toHaveLength(1);
@@ -388,7 +370,6 @@ effectTest("WorkWrite.putAll publishes every Work or none", () =>
     const fresh = (key: WorkKey, doc: unknown) =>
       ({ key, update: { doc, expectedRevision: before[key.route]!.revision } }) as const;
 
-    // A stale second Work refuses the whole publication: the first is not written.
     const stale = yield* putAll([
       fresh(fans, { fans: ["F-2"] }),
       { key: ducts, update: { doc: { ducts: ["D-2"] }, expectedRevision: 0 } },
@@ -396,7 +377,6 @@ effectTest("WorkWrite.putAll publishes every Work or none", () =>
     expect(stale.problem).toBe("work.stale");
     expect(yield* run(liveSnapshot)).toEqual(before);
 
-    // A second Work its route refuses (a key that is not its target's) refuses all.
     const badKey = yield* putAll([
       fresh(fans, { fans: ["F-2"] }),
       fresh(values, { targets: { wrong: { target: null, name: null, value: "1" } } }),
@@ -404,7 +384,6 @@ effectTest("WorkWrite.putAll publishes every Work or none", () =>
     expect(badKey.problem).toBe("work.invalid");
     expect(yield* run(liveSnapshot)).toEqual(before);
 
-    // One publication names each Work once.
     const twice = yield* putAll([fresh(fans, { fans: ["F-2"] }), fresh(fans, { fans: ["F-3"] })]);
     expect(twice.problem).toBe("work.invalid");
     expect(yield* run(liveSnapshot)).toEqual(before);
@@ -455,19 +434,16 @@ effectTest(
           ),
         ),
       );
-      // A hand edit after P1, captured by P2.
       yield* TestClock.adjust(10);
       yield* run(put(fans, { fans: { F1: { cfm: 999 } } }));
       const p2 = yield* record;
 
-      // A child on another point than its parent's is unrepresentable: refused, nothing stored.
       const mismatch = yield* Effect.flip(
         fork("C", p2.id, { alternativeId: a.alternativeId, revision: 1 }),
       );
       expect(mismatch).toMatchObject({ problem: "alternative.parent-base", status: 409 });
       expect((yield* run(store.list(DOC))).map((alt) => alt.name)).toEqual(["A"]);
 
-      // On the parent's point, the child shares the parent's base and adopts only design edits.
       const c = yield* fork("C", p1.id, { alternativeId: a.alternativeId, revision: 1 });
       expect(c.basePointId).toBe(p1.id);
       expect(c.base).toEqual((yield* run(store.get(a.alternativeId))).base);

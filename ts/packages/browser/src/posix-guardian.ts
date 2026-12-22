@@ -55,7 +55,6 @@ async function terminateGroup(pid: number, deadline: number): Promise<void> {
     });
     const active = stdout.split("\n").some((row) => {
       const [group, state] = row.trim().split(/\s+/);
-      // A zombie has exited and cannot write to the profile. Its parent owns reaping it.
       return Number(group) === pid && state && !state.startsWith("Z");
     });
     if (!active) return;
@@ -92,7 +91,6 @@ export async function runPosixGuardian(configFile: string): Promise<void> {
     try {
       await once(browser, "spawn");
       if (config.debuggingPipe) {
-        // Pass CDP through to Chrome without keeping a second copy of each pipe open.
         closeSync(3);
         closeSync(4);
       }

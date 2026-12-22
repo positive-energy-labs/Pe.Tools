@@ -7,19 +7,12 @@ using RevitDocument = Pe.Revit.Operations.RevitDocument;
 
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>
-///     Read-only ops over the two records Revit keeps of what went wrong or what the person did: the session
-///     journal and the document's review warnings. Static, so <see cref="OpRegistry.RegisterFromLoadedPeAssemblies" />
-///     finds them without a handler instance.
-/// </summary>
 internal static class RevitJournalOps {
     private const int DefaultMaxLines = 200;
     private const int MaxLinesCap = 2000;
 
-    // Journal timestamps look like `' C 05-Oct-2026 12:14:41.123;` and sit on comment lines or ahead of a Jrn.* call.
     private static readonly Regex JournalStamp = new(@"\b\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3}\b", RegexOptions.Compiled);
 
-    // Kind by line shape, first match wins; a line that fits none is `other`.
     private static readonly (string Kind, Func<string, bool> Matches)[] JournalKinds = [
         ("error", line => line.Contains("Error dialog", StringComparison.Ordinal)),
         ("command", line => line.StartsWith("Jrn.Command", StringComparison.Ordinal)),
@@ -57,7 +50,6 @@ internal static class RevitJournalOps {
             .Select(line => new RevitJournalRow(line.Index, JournalStamp.Match(line.Text) is { Success: true } m ? m.Value : null, Classify(line.Text), line.Text))
             .Where(row => kinds.Count == 0 || kinds.Contains(row.Kind))
             .ToList();
-        // Skip, not TakeLast: net48 (Revit 2023/2024) has no TakeLast.
         var page = request.AfterLine is null ? rows.Skip(Math.Max(0, rows.Count - maxLines)) : rows.Take(maxLines);
         return new RevitJournalTailData(path, lines.Count, page.ToList());
     }
@@ -65,7 +57,7 @@ internal static class RevitJournalOps {
     private static string Classify(string line) =>
         JournalKinds.FirstOrDefault(kind => kind.Matches(line)).Kind ?? "other";
 
-    // Revit holds the journal open for writing; share both ways or the open fails.
+    // FOOTGUN: Revit holds its journal open for writing. Opening without shared read and write access fails.
     private static List<string> ReadSharedLines(string path) {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var reader = new StreamReader(stream);

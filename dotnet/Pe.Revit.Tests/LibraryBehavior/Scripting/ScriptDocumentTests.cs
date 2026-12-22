@@ -98,7 +98,6 @@ public sealed class ScriptDocumentTests {
     private static string Words(ExecuteRevitScriptData result) =>
         string.Join("; ", result.Diagnostics.Select(diagnostic => $"{diagnostic.Stage} {diagnostic.Severity}: {diagnostic.Message}"));
 
-    /// <summary>Two saved blank projects this test owns: the active target, and a sibling open beside it.</summary>
     private static (Document Target, Document Sibling) OpenPair(UIApplication uiApplication) {
         var token = Guid.NewGuid().ToString("N").Substring(0, 8);
         Document Open(string role, bool activate) {

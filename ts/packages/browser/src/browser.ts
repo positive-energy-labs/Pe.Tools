@@ -19,9 +19,7 @@ export interface Viewport {
 }
 export interface OpenBrowserOptions {
   mode?: "headless" | "visible";
-  /** Install and open this URL in a visible Chrome app window with Window Controls Overlay. */
   app?: string;
-  /** Initial CSS-pixel page viewport, set by sizing the real window. Default 1600x900. */
   viewport?: Viewport;
   executablePath?: string;
   profile?: string;
@@ -29,9 +27,7 @@ export interface OpenBrowserOptions {
   args?: string[];
   timeoutMs?: number;
   lifetime?: "caller" | "session";
-  /** Caller-owned browser and keeper use inherited pipes exclusively. */
   privateControl?: boolean;
-  /** Private caller-owned browsing with device and document permissions reduced. */
   restrictedContent?: boolean;
 }
 export interface AttachBrowserOptions {
@@ -51,7 +47,6 @@ export interface SessionInfo {
   pid?: number;
   executablePath?: string;
   browserVersion?: string;
-  /** Driveable page target in the installed app window, when launched with app. */
   targetId?: string;
   viewport?: Viewport;
   profile?: string;
@@ -88,7 +83,6 @@ export interface BrowserSession {
   protocol(): Promise<Record<string, unknown>>;
   close(): Promise<void>;
   disconnect(): Promise<void>;
-  /** Privileged browser protocol access. Attached custody is not a raw-CDP security sandbox. */
   sendRaw(
     method: string,
     params?: Record<string, unknown>,
@@ -97,7 +91,6 @@ export interface BrowserSession {
 }
 export interface ObserveOptions {
   targetId: string;
-  /** Match an exact name or a dot-delimited prefix, and enable each named domain. */
   methods?: readonly string[];
   durationMs?: number;
   timeoutMs?: number;
@@ -146,10 +139,7 @@ async function start(
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await writeFile(configFile, JSON.stringify(full), { mode: 0o600 });
   const receiptFile = join(directory, "session.json");
-  // A session keeper outlives its launcher; on Windows that means leaving the launcher's job too.
   const outside = config.lifetime === "session" && process.platform === "win32";
-  // A hardened Windows machine can refuse process creation through WMI. The plain detached keeper still
-  // works there unless the launcher sits in a kill-on-close job, which only a task runner gives it.
   const outsidePid = outside
     ? await createOutsideJob(directory, worker.command, worker.args).catch((error: Error) => {
         console.error(
@@ -277,8 +267,7 @@ export async function attachBrowser(options: AttachBrowserOptions): Promise<Brow
       });
     const { revitSessionEndpoint } = await import("./revit-session.ts");
     const { revitSession, ...attach } = options;
-    // Every WebView2 in the Revit process sees the same port argument. The caller must still
-    // select the intended page using its URL and target ID.
+    // FOOTGUN: WebView2 applies one debugging port to every view in the Revit process. The port alone can select the wrong page.
     const origin = await revitSessionEndpoint(revitSession);
     const endpoint = await getBrowserEndpoint(origin);
     const websocket = new URL(endpoint);
@@ -344,7 +333,6 @@ export async function listBrowsers(options: { home?: string } = {}): Promise<Ses
     const id = entry.name;
     let session: BrowserSession | undefined;
     try {
-      // Profiles and unrelated directories are not sessions; an existing bad receipt is an error.
       if (!(await readSessionReceipt(join(home.path, id, "session.json"), true))) continue;
       session = await connectBrowser(id, options);
       result.push(session.info);

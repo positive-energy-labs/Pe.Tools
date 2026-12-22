@@ -93,7 +93,6 @@ function sealPeDoor(id: keyof typeof peRoutes, expected?: HostDoorKind) {
   return { id, ...route, kind };
 }
 
-/** Resolve a mount against the generated contract before the router can serve it. */
 export function hostDoor(id: string, kind: HostDoorKind) {
   if (!isPeRouteId(id)) throw Error(`Undeclared host route '${id}'`);
   return sealPeDoor(id, kind);
@@ -143,7 +142,6 @@ function peMountId(method: string, path: string) {
   return match.id;
 }
 
-/** A mixed-owner mount uses the linked catalog's lifetime when it doesn't name its own. */
 export function requirePeMount(method: string, path: string, expected?: HostDoorKind) {
   return sealPeDoor(peMountId(method, path), expected);
 }
@@ -191,7 +189,6 @@ type CommandDependencies = PodDependencies &
     findings?: FindingsRuntimeValue;
   };
 
-/** The offer as this host's own executors take it: `HeavyReadCache`, kept captures, roots, and files. */
 export interface Offer extends HostOffer {
   readonly cache: HeavyReadCache["Service"];
 }
@@ -224,7 +221,6 @@ export interface CommandRuntime {
   readonly subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope>;
 }
 
-/** The HTTP host and embedded runtimes acquire the same pure `CoreCommand` registry over `@pe/host-core`. */
 export function bindCommandRuntime(
   journal: ActionJournal["Service"],
   fleet: RevitFleet["Service"],
@@ -360,7 +356,6 @@ export function bindCommandRuntime(
             }),
     }).pipe(
       Effect.flatMap((cmd) => journal.execute(cmd, admission.input, by, journalOptions)),
-      // Both admission and the journal's pre-spawn document check use this host's fresh roster.
       Effect.provideService(MachineOwner, deps.machine),
     );
   };

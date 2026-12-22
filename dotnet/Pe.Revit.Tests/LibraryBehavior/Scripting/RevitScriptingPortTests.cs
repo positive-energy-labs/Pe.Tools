@@ -10,7 +10,6 @@ using Pe.Shared.Scripting.Execution;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Test pods are created by name in the user home, where a person's new pod goes.</summary>
 file static class UserPods {
     public static string Root(string workspaceKey) => ScriptingWorkspaceLocations.ResolveWorkspaceRoot(workspaceKey);
     public static string ProjectFile(string workspaceKey) => Path.Combine(Root(workspaceKey), RevitScriptingStorageLocations.ProjectFileName);
@@ -40,7 +39,6 @@ public sealed class RevitScriptingPortTests {
             var receipt = result.Artifacts!.Single(artifact => artifact.Name == "receipt.json");
             Assert.That(File.ReadAllText(output.FullPath), Does.Contain("pod-output"));
             Assert.That(Path.GetDirectoryName(output.FullPath), Is.EqualTo(Path.GetDirectoryName(receipt.FullPath)));
-            // The run is state\Runs\<pod-id>\<runId>, the same shape every apply writes; the pod holds no output.
             Assert.That(Path.GetDirectoryName(Path.GetDirectoryName(receipt.FullPath)), Is.EqualTo(runs));
             Assert.That(Directory.Exists(Path.Combine(root, "output")), Is.False);
             var source = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(receipt.FullPath)!, "input.json")))["source"]!;
@@ -91,7 +89,6 @@ public sealed class RevitScriptingPortTests {
             ] }
             """);
         var snapshot = Captured();
-        // Compilation uses the captured bytes even if a concurrent edit breaks the live helper or entrypoint.
         File.WriteAllText(Path.Combine(root, "lib", "Tally.cs"), "#error stale capture");
         File.Delete(Path.Combine(checks, "census.csx"));
         var runIndex = 0;
@@ -175,8 +172,6 @@ public sealed class RevitScriptingPortTests {
 
         Assert.That(generated, Does.Contain("<HintPath>C:\\temp\\my-lib.dll</HintPath>"));
         Assert.That(generated, Does.Contain("""<PackageReference Include="Example.Package" Version="1.2.3" />"""));
-        // A person's own reference to a Pe assembly wins over this machine's: the override hook for pointing a
-        // script at a rebuilt dll. The machine entry for that assembly is dropped, never doubled.
         Assert.That(generated, Does.Contain("<HintPath>C:\\temp\\my-scripting-build.dll</HintPath>"));
         Assert.That(generated, Does.Not.Contain($"<HintPath>{runtimeAssemblyPath}</HintPath>"));
     }
@@ -342,8 +337,6 @@ public sealed class RevitScriptingPortTests {
             );
 
             try {
-                // Read by reflection: the references are Roslyn types of the payload's load context, and calling
-                // the getter by its signature from this assembly throws MissingMethodException in a fresh Revit.
                 var references = (System.Collections.IEnumerable)scope.GetType().GetProperty("MetadataReferences")!.GetValue(scope)!;
                 var paths = references.Cast<object>()
                     .Select(reference => reference.GetType().GetProperty("FilePath")?.GetValue(reference) as string)
@@ -509,8 +502,6 @@ public sealed class RevitScriptingPortTests {
             && diagnostic.Message.Contains("Execute() returns void", StringComparison.Ordinal)), Is.True);
     }
 
-    // A commit Error must roll back, never be resolved by changing content (here: the offered DeleteElements resolution,
-    // which the general non-modal policy would apply and commit); in a fresh run a modal would hang the test.
     [Test]
     public void Transact_commit_error_rolls_back_without_changing_the_model(UIApplication uiApplication) {
         var document = EnsureActiveProjectDocument(uiApplication);
@@ -910,7 +901,6 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void A_pod_execution_without_the_host_captured_bundle_is_rejected(UIApplication uiApplication) {
-        // Native code reads no pod folder: the host captures the pod and hands over its bytes.
         var result = CreateExecutionService(uiApplication).Execute(uiApplication.ActiveUIDocument?.Document,
             new ExecuteRevitScriptRequest(SourcePath: "src/SampleScript.cs", WorkspaceKey: $"test-no-bundle-{Guid.NewGuid():N}"),
             "test-no-bundle");
@@ -957,7 +947,6 @@ public sealed class RevitScriptingPortTests {
                 }
                 """
             );
-            // C1 (docs/features/pods/LEDGER.md): helpers are .cs; only the selected .csx compiles.
             Directory.CreateDirectory(Path.Combine(workspaceRoot, "lib"));
             File.WriteAllText(Path.Combine(workspaceRoot, "lib", "PageHelper.cs"),
                 "public static class PageHelper { public const string Message = \"page helper ran\"; }");
@@ -995,7 +984,6 @@ public sealed class RevitScriptingPortTests {
     }
 
     [Test]
-    // An entrypoint compiles with its own source closure, so the broken file is one it uses.
     public void Pod_execution_fails_when_a_helper_fails_compilation(UIApplication uiApplication) {
         var workspaceKey = $"test-pod-broken-{Guid.NewGuid():N}";
         var workspaceRoot = UserPods.Root(workspaceKey);
@@ -1081,10 +1069,6 @@ public sealed class RevitScriptingPortTests {
         return uiApplication.OpenAndActivateDocument(projectPath).Document;
     }
 
-    /// <summary>
-    ///     What the host captures and hands to native execution: every file of the pod, by forward-slash path.
-    ///     Native code reads no pod folder; it asks the host only which folder holds the captured manifest's id.
-    /// </summary>
     private static ScriptPodSourceBundle CapturedBundle(string workspaceKey) {
         var root = UserPods.Root(workspaceKey);
         return new ScriptPodSourceBundle(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
@@ -1125,7 +1109,6 @@ public sealed class RevitScriptingPortTests {
             if (Directory.Exists(workspaceRoot))
                 Directory.Delete(workspaceRoot, true);
         } catch {
-            // Best effort temp cleanup.
         }
     }
 }

@@ -21,7 +21,6 @@ public sealed class PodRunInputTests {
         this._podIds.Clear();
         this._home = Path.Combine(Path.GetTempPath(), "pe-input-home-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(this._home, "Pods"));
-        // Admit only this test's home, never the person's host or its authored Pods.
         this._pods = new ScriptPodPreparationService((key, request) => {
             if (key != "pod.capture") throw new InvalidOperationException($"Unexpected admission: {key}");
             var id = JObject.FromObject(request).Value<string>("pod")!;
@@ -70,7 +69,6 @@ public sealed class PodRunInputTests {
     public void Family_apply_refusal_cancel_and_input_failure_leave_full_native_state_unchanged(UIApplication ui) {
         var (pod, source, applySpec) = NewPod(ApplySpec);
         var (blockedPod, blockedSource, _) = NewPod(ApplySpec);
-        // A file where the pod's run folder would go: the run input cannot be written, so nothing may run.
         var blockedRuns = Path.Combine(ProductRuntimeLayout.Current.State.RunsPath, blockedSource.Root.Id!);
         Document? document = null;
         try {
@@ -97,8 +95,6 @@ public sealed class PodRunInputTests {
         } finally { RevitFamilyFixtureHarness.CloseDocument(document); DeletePod(pod); DeletePod(blockedPod); File.Delete(blockedRuns); }
     }
 
-    // ADR 0060: a run input is a stored record, so it names its document by the SDK key and carries the exact open
-    // as the full fence beside it. Process evidence stays its own field.
     [Test]
     public void A_native_run_input_names_its_document_by_key_with_the_fence_beside_it(UIApplication ui) {
         var (pod, source, applySpec) = NewPod(ApplySpec);
@@ -129,11 +125,6 @@ public sealed class PodRunInputTests {
         }
     }
 
-    // ADR 0037 rule 6, on the real run writer: a native apply through the engine edge writes its input, its
-    // outputs and its receipt under <state root>\state\Runs\<pod-id>\<run-id>, and no byte into the pod, which
-    // may sit in a home other people share. Written by the homes crusade and owed one Revit run.
-    // Mutant: put the run back under the pod (`PodRuns.NewRunFolder` to `Path.Combine(<pod folder>, "output", RunId())`)
-    // fails the snapshot assert and the state-path assert.
     [Test]
     public void A_native_run_writes_under_machine_state_and_no_byte_into_the_pod(UIApplication ui) {
         var (pod, source, applySpec) = NewPod(ApplySpec);
@@ -241,10 +232,6 @@ public sealed class PodRunInputTests {
         Assert.That(FamilyState(document), Is.EqualTo(baseline));
     });
 
-    /// <summary>
-    ///     A pod whose member presets its first section from a dependency, so the run must keep the root and the
-    ///     dependency bytes. The composed JSON is the effective input every caller passes.
-    /// </summary>
     private (string Folder, PodComposedSource Source, string Composed) NewPod(string spec) {
         var pods = this._pods;
         var id = "input-proof-" + Guid.NewGuid().ToString("N");
@@ -258,7 +245,6 @@ public sealed class PodRunInputTests {
         member.AddFirst(new JProperty("$preset", "@local/base.json"));
         File.WriteAllText(Path.Combine(folder, "settings", "base.json"), new JObject(first) + "  \r\n", new UTF8Encoding(true));
         File.WriteAllText(Path.Combine(folder, "settings", "input.json"), member.ToString(), new UTF8Encoding(false));
-        // Setup and composition failures are also covered by the temp-home teardown.
         try {
             var composition = pods.Compose(id, "settings/input.json", null);
             Assert.That(composition.Composed, Is.Not.Null, string.Join("; ", composition.Diagnostics.Select(d => d.Message)));
@@ -276,7 +262,6 @@ public sealed class PodRunInputTests {
         var podId = receipt["podId"]!.Value<string>()!;
         var pod = Path.Combine(this._home, "Pods", podId);
         Assert.Multiple(() => {
-            // The run is machine state, keyed on the pod id; the pod itself holds no output.
             Assert.That(Path.GetDirectoryName(run), Is.EqualTo(Path.Combine(ProductRuntimeLayout.Current.State.RunsPath, podId)));
             Assert.That(Directory.Exists(Path.Combine(pod, "output")), Is.False);
             Assert.That(receipt["outcome"]!.Value<string>(), Is.EqualTo(outcome));

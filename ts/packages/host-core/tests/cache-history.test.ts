@@ -114,7 +114,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         const codec = jsonCacheCodec<{ readonly source: string }>();
         const scope = "doc:legacy-coexist";
 
-        // Seed a pre-existing legacy `"schedule"` row + child `reading_element` row in CacheDb.
         const legacyPayload = new TextEncoder().encode(JSON.stringify({ source: "legacy" }));
         const legacyBlob = yield* a.blobs.put(legacyPayload, false);
         yield* a.cacheDb.tx("seed-legacy-schedule", (tx) => {
@@ -145,12 +144,10 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
             .all();
         });
 
-        // HeavyReadCache.latest("schedule", ...) ignores the legacy non-`hrc:` row.
         expect(Option.isNone(yield* a.cache.latest(HEAVY_READ_KINDS.schedule, scope, codec))).toBe(
           true,
         );
 
-        // Storing a HeavyReadCache `"schedule"` entry does not collide with the legacy row.
         const hrcKey = cacheKey(HEAVY_READ_KINDS.schedule, scope, "rev:1");
         yield* a.cache.put(hrcKey, codec, { source: "hrc" });
         const latestHrc = yield* a.cache.latest(HEAVY_READ_KINDS.schedule, scope, codec);
@@ -159,8 +156,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           expect(latestHrc.value.value).toEqual({ source: "hrc" });
         }
 
-        // `invalidateScope(scope)` without `kind` removes ONLY `hrc:%` rows, leaving legacy rows
-        // and their `reading_element` children intact.
         const removed = yield* a.cache.invalidateScope(scope);
         expect(removed).toBe(1);
         expect(Option.isNone(yield* a.cache.get(hrcKey, codec))).toBe(true);
@@ -191,7 +186,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         const scopeA = "doc:model-a";
         const scopeB = "doc:model-b";
 
-        // Put v1 then v2 at the same TestClock instant (monotonic sequence tie-breaker).
         const k1 = cacheKey(HEAVY_READ_KINDS.takeoff, scopeA, "digest-1");
         const k2 = cacheKey(HEAVY_READ_KINDS.takeoff, scopeA, "digest-2");
         const put1 = yield* a.cache.put(k1, jsonCodec, { version: 1 });
@@ -200,7 +194,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         expect(put1.reused).toBe(false);
         expect(put2.reused).toBe(false);
 
-        // `latest` returns newest entry regardless of digest ("show last capture, marked stale").
         const latestOpt = yield* a.cache.latest(HEAVY_READ_KINDS.takeoff, scopeA, jsonCodec);
         expect(Option.isSome(latestOpt)).toBe(true);
         if (Option.isSome(latestOpt)) {
@@ -209,7 +202,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           expect(latestOpt.value.reused).toBe(true);
         }
 
-        // Throwing codec.decode is treated as a cache miss (Option.none), never fatal.
         const throwingCodec: CacheCodec<{ readonly version: number }> = {
           encode: jsonCodec.encode,
           decode: () => {
@@ -221,7 +213,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           Option.isNone(yield* a.cache.latest(HEAVY_READ_KINDS.takeoff, scopeA, throwingCodec)),
         ).toBe(true);
 
-        // Corrupt underlying CAS blob -> treated as a cache miss (Option.none), never fatal.
         a.controls.cacheBlobs.corrupt(
           put2.blob.sha256,
           new TextEncoder().encode("corrupted-bytes"),
@@ -230,11 +221,9 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         expect(
           Option.isNone(yield* a.cache.latest(HEAVY_READ_KINDS.takeoff, scopeA, jsonCodec)),
         ).toBe(true);
-        // Intact entry k1 is unaffected.
         const hit1 = yield* a.cache.get(k1, jsonCodec);
         expect(Option.isSome(hit1)).toBe(true);
 
-        // Binary payload (3D Space PSC1 .bin) roundtrip.
         const pscBytes = new Uint8Array([0x50, 0x53, 0x43, 0x31, 0x00, 0x01, 0xff, 0x42]);
         const binKey = cacheKey(HEAVY_READ_KINDS.spaceScene, scopeA, "scene-rev-7");
         const binPut = yield* a.cache.put(binKey, bytesCacheCodec, pscBytes);
@@ -245,7 +234,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           expect([...binHit.value.value]).toEqual([...pscBytes]);
         }
 
-        // Scope invalidation (kind-filtered, then full scope) + untouched scope & Host B isolation.
         const otherScopeKey = cacheKey(HEAVY_READ_KINDS.takeoff, scopeB, "other-1");
         yield* a.cache.put(otherScopeKey, jsonCodec, { version: 99 });
         yield* b.cache.put(k1, jsonCodec, { version: 777 });
@@ -259,7 +247,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         expect(removedRemaining).toBe(1);
         expect(Option.isNone(yield* a.cache.get(binKey, bytesCacheCodec))).toBe(true);
 
-        // Scope B in Host A and Host B's own cache are untouched.
         expect(Option.isSome(yield* a.cache.get(otherScopeKey, jsonCodec))).toBe(true);
         const hostBHit = yield* b.cache.get(k1, jsonCodec);
         expect(Option.isSome(hostBHit)).toBe(true);
@@ -306,7 +293,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         const fansWorkKey = bindWork("fans", docA);
         const otherDocWorkKey = bindWork("rooms", docOther);
 
-        // Seed Work rows in Host A AuthorityDb.
         yield* a.authority.tx("seed-work", (tx) => {
           tx.insert(peDbSchema.subject)
             .values([
@@ -342,7 +328,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
             .all();
         });
 
-        // Off-path keep: returns immediately; second keep on same (read, argsKey) supersedes first.
         yield* a.history.keep(
           docA,
           {
@@ -381,7 +366,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         expect(p1.atMs).toBe(500);
         expect(p1.reason).toEqual({ kind: "captured" });
 
-        // Mutate live Work in AuthorityDb AFTER recording p1 — `at(p1.id)` must still return p1's snapshot!
         yield* a.authority.tx("mutate-work-after-p1", (tx) => {
           tx.update(peDbSchema.subject)
             .set({
@@ -399,16 +383,13 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         expect(p2.seq).toBe(2);
         expect(p2.atMs).toBe(1500);
 
-        // `list` returns ordered points (newest first) scoped to docA only.
         const listedA = yield* a.history.list(docA);
         expect(listedA.map((p) => p.id)).toEqual([p2.id, p1.id]);
         expect(yield* a.history.list(docOther)).toEqual([]);
 
-        // Host B sees zero points from Host A (two-instance isolation).
         expect(yield* b.history.list(docA)).toEqual([]);
         expect(Option.isNone(yield* b.history.at(p1.id))).toBe(true);
 
-        // `at(p1.id)` serves stored publications & historical Work (zero re-reads from Revit/homes/live Work).
         const snap1 = yield* a.history.at(p1.id);
         expect(Option.isSome(snap1)).toBe(true);
         if (Option.isSome(snap1)) {
@@ -422,7 +403,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           expect(roomsWork?.doc).toEqual({ rooms: [{ id: "r1", cfm: 400 }] });
         }
 
-        // `at(p2.id)` reflects the post-write Work (cfm: 999).
         const snap2 = yield* a.history.at(p2.id);
         expect(Option.isSome(snap2)).toBe(true);
         if (Option.isSome(snap2)) {
@@ -430,8 +410,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           expect(roomsWork?.doc).toEqual({ rooms: [{ id: "r1", cfm: 999 }] });
         }
 
-        // A corrupt publication blob is a gap scoped to that answer: never served, and never hiding
-        // the point's other answers or its Work.
         const pubAnswerBytes = new TextEncoder().encode(
           JSON.stringify(makeAnswer({ count: 12 }, 2, "eval-2")),
         );
@@ -448,7 +426,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           rooms: [{ id: "r1", cfm: 400 }],
         });
 
-        // Fencing AuthorityDb refuses new `record()` calls cleanly with Refused(409, "history.unavailable").
         yield* a.controls.authority.setFence({ open: false, reason: "discarded" });
         const fencedExit = yield* Effect.exit(
           a.history.record(docA, { kind: "restore", from: p1.id }),
@@ -461,7 +438,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           expect(err?.problem).toBe("history.unavailable");
         }
 
-        // Write fence helper rejects x-pe-history-point with 409 history.read-only.
         const fenceExit = yield* Effect.exit(
           requireLive(new Headers({ [HISTORY_POINT_HEADER]: p1.id })),
         );
@@ -517,7 +493,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         const history = Context.get(ctx, CheckpointHistory);
         const doc = docKey("worker-defect");
 
-        // First keep triggers a defect inside BlobStore.put; worker MUST stay alive.
         yield* history.keep(
           doc,
           {
@@ -528,7 +503,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           },
           [],
         );
-        // Second keep + record must succeed cleanly without hanging.
         yield* history.keep(
           doc,
           {
@@ -610,7 +584,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
     "CheckpointHistory enforces configurable maxPointsPerDocument pruning and atomic maxBytes refusal",
     () =>
       Effect.gen(function* () {
-        // 1. Per-document retention cap prunes oldest points atomically while keeping newest intact.
         const pruneCtx = yield* boundedHistory({ maxPointsPerDocument: 3 });
         const pruneHistory = Context.get(pruneCtx, CheckpointHistory);
         const doc = docKey("retention-cap");
@@ -639,7 +612,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           expect(Option.isSome(yield* pruneHistory.at(keptId))).toBe(true);
         }
 
-        // 2. Hard maxBytes cap refuses atomically with 507 history.storage-full and leaves zero partial rows.
         const byteCtx = yield* boundedHistory({ maxBytes: 4_000, maxPointsPerDocument: 100 });
         const byteHistory = Context.get(byteCtx, CheckpointHistory);
         const byteAuthority = Context.get(byteCtx, AuthorityDb);
@@ -685,7 +657,6 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
             .from(peDbSchema.kv)
             .where(eq(peDbSchema.kv.ns, "history_point"))
             .all().length,
-          // A refused seal writes no answer row, not even a `withdrawn` one.
           pubs: db
             .select({ key: peDbSchema.kv.key })
             .from(peDbSchema.kv)
@@ -844,7 +815,6 @@ describe("Immutable partial Space pictures cache by digest within their own boun
       const kept = yield* held(cache, keys);
       expect(kept.slice(0, 8)).toEqual(Array(8).fill(false));
       expect(kept.slice(8)).toEqual(Array(32).fill(true));
-      // The bound is per kind: other disposable reads stay inside the shared pool.
       expect(Option.isSome(yield* cache.get(schedule, jsonCacheCodec<{ rows: number }>()))).toBe(
         true,
       );

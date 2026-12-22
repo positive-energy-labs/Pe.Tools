@@ -35,23 +35,18 @@ import { useWork, type WorkBinding, type WorkOutcome } from "./use-work";
 type Place<R extends RouteKey> = ReturnType<typeof usePlace<R>>;
 type Doc = z.ZodType<Record<string, unknown>>;
 
-/** A route's Work: its document's schema and how History names its edits. */
 export interface RouteWork<R extends RouteKey, S extends Doc> {
   readonly schema: S;
   readonly restoreLabel: string;
   readonly describeEdit?: (history: unknown) => { readonly label?: string } | undefined;
-  /** Where the Work lives when the Place does not say: a Pod member's file. */
   readonly bind?: (page: Place<R>["page"]) => WorkBinding;
 }
 
-/** What `<WorkRoute>` hands a route's screen: its Place, its Work, and the doors onto both. */
 export interface WorkSurface<R extends RouteKey, S extends Doc = Doc> {
   readonly place: Place<R>;
   readonly work: ReturnType<typeof useWork<S>>;
   readonly workState: ReadingState<z.output<S>>;
-  /** Why this view writes nothing: a recorded snapshot is read-only. */
   readonly readOnly: string | null;
-  /** Why a native write is refused before it is planned. */
   readonly writeRefusal: string | null;
   readonly notice: string | null;
   readonly say: (notice: string | null) => void;
@@ -61,23 +56,15 @@ export interface WorkSurface<R extends RouteKey, S extends Doc = Doc> {
     history?: unknown,
   ) => Promise<{ readonly code?: string; readonly message: string } | null>;
   readonly cellAt: (path: readonly [string, ...string[]]) => ReturnType<typeof workCellAt>;
-  /** The band's status from the Work and the route's primary read. */
   readonly statusOf: (
     primary: Pick<ReadResult<unknown>, "error" | "status" | "data">,
     loading: string,
   ) => NonNullable<WorkView["status"]>;
 }
 
-/** What a route's screen answers: its panes as plain JSX, and what the frame says around them. */
 export interface WorkView {
-  /**
-   * What the displayed read ran on: the only source of the native observation fence. A view that
-   * names none offers no Select or Selection Box.
-   */
   readonly ranOn?: RanOn | null;
-  /** The displayed read is being replaced; its observation is withdrawn meanwhile. */
   readonly stale?: boolean;
-  /** The Works the displayed reads took: the Timeline steps them beside the route's own. */
   readonly works?: readonly WorkKey[];
   readonly context?: ReactNode;
   readonly status?: {
@@ -87,7 +74,6 @@ export interface WorkView {
     readonly readiness?: "ready" | "pending" | "blocked";
   };
   readonly verbs?: readonly ReactNode[];
-  /** The subject the panes may open and close (`openSet`). */
   readonly subject?: AdmittedSubject | null;
   readonly attention?: {
     readonly selected: readonly SubjectKey[];
@@ -104,10 +90,6 @@ type OpenSet =
   | { readonly kind: "all" }
   | { readonly kind: "ids"; readonly ids: readonly SubjectRefCode[] };
 
-/**
- * The door onto a Place's subject field: every pick is one field move, no pane keeps its own. An
- * id that is no subject code is dropped here, as the host would refuse the field that held it.
- */
 export function openSet<V extends OpenSet>(
   value: V,
   write: (next: { kind: "all" } | { kind: "ids"; ids: SubjectRefCode[] }) => unknown,
@@ -142,7 +124,6 @@ export function openSet<V extends OpenSet>(
 }
 
 type Pose = Omit<PicturePage, "selected" | "issue">;
-/** A picture's page over a Place: its pose fields, and the first selected subject. */
 export function picturePose(
   pose: Pose,
   selected: readonly string[],
@@ -169,7 +150,6 @@ const OBSERVED_WORK_KEYS = new Set([
   "consent",
 ]);
 
-/** Strip host-stamped cell fields (`edit.by`/`at`/`base`, `invalid`) before re-applying recorded Work. */
 function stripWorkStamps(value: unknown, parentKey?: string): unknown {
   if (Array.isArray(value)) return value.map((item) => stripWorkStamps(item));
   if (!value || typeof value !== "object") return value;
@@ -184,11 +164,6 @@ function stripWorkStamps(value: unknown, parentKey?: string): unknown {
 
 const noWork = z.record(z.string(), z.unknown());
 
-/**
- * The owner of a Work route (ADR 0071): its Place, its Work, the Timeline with shared undo and
- * redo, the recorded history, and the native observation fence of what it displays. The route
- * supplies `screen`, a hook that reads what it shows and answers its panes as plain JSX.
- */
 export function WorkRoute<R extends RouteKey, S extends Doc = Doc>(props: {
   readonly route: R;
   readonly work?: RouteWork<R, S>;
@@ -229,7 +204,6 @@ function Owner<R extends RouteKey, S extends Doc>({
 
   const surface: WorkSurface<R, S> = {
     place,
-    // With no declared Work the binding is null and the Work stays closed.
     work: work as ReturnType<typeof useWork<S>>,
     readOnly,
     writeRefusal: readOnly ?? (place.target ? null : "Open a Revit project document"),
@@ -286,7 +260,6 @@ function Owner<R extends RouteKey, S extends Doc>({
     readOnly: Boolean(recorded),
   });
   const steps = Boolean(tool || view.works);
-  // The key presses the band's command, so it shows the same busy and outcome as the button.
   const step = (direction: "undo" | "redo") => () => void press(`--pe.work.${direction}`, "human");
   useKeys(
     [
@@ -353,7 +326,6 @@ function Owner<R extends RouteKey, S extends Doc>({
     });
     if (!outcome.ok) say(outcome.error);
   };
-  // Recorded points are a document Work's history; a file's Work has none.
   const points = binding && "target" in binding && (
     <RecordedPoints
       document={document}
@@ -392,7 +364,6 @@ function Owner<R extends RouteKey, S extends Doc>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pairs],
   );
-  // The fence is the displayed read's own (`ranOn`), never the document list's opening of now.
   const observation = {
     scope: observationOf({ document, ranOn: view.ranOn, stale: view.stale }),
     ...(view.attention ? { references } : {}),
@@ -414,8 +385,6 @@ function Owner<R extends RouteKey, S extends Doc>({
             <SituationBand
               context={
                 <>
-                  {/* A Work route reserves its revision before the Work arrives, so no track moves;
-                      it leads, so a long context is what the band cuts. */}
                   {steps ? (
                     <span data-revision>
                       {work.revision === undefined ? "" : `r${work.revision}`}

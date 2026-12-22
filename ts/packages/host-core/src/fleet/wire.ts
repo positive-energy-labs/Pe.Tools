@@ -44,7 +44,6 @@ export const sdkEventsPath = (
       })}`
     : BridgeWireRoutes.Events;
 
-/** All verdicts the SDK bridge HTTP wire and fake transport can emit. */
 const WIRE_VERDICTS = [...BridgeWireVerdictsAll, "running"] as const;
 
 const opWireBaseFields = {
@@ -104,7 +103,6 @@ const sseDocumentWireSchema = Schema.Struct({
   projectHome: optionalNullableString,
   isModified: Schema.optional(Schema.NullOr(Schema.Boolean)),
   stamp: Schema.optional(Schema.Struct({ isModified: Schema.Boolean })),
-  /** SDK `LiveDocument.Hosts`: the documents that load this one; empty on a session document. */
   hosts: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
 });
 
@@ -219,9 +217,7 @@ function promoteLateFrame(
     ) {
       return late;
     }
-  } catch {
-    // Ignore malformed late payload and keep outer frame.
-  }
+  } catch {}
   return frame;
 }
 
@@ -233,9 +229,6 @@ export const isUnknownRequestFrame = (
   frame.verdict === "refused" &&
   frame.code === BridgeWireCodes.UnknownRequest;
 
-// ProductOpDispatcher.ResolveSdkDocument (ProductOpDispatcher.cs:187–198) enforces the
-// requested fence before execution. Pe.Revit.Sdk 0.1.0-beta.242 omits ranOn on success
-// (DocRoutes.cs:1033–1046). Any supplied report must identify that exact opening.
 export function acceptsReportedOpening(
   target: DocumentActTarget,
   report: ReportedOpening,
@@ -252,11 +245,8 @@ function decodeReportedOpening(value: unknown): ReportedOpening {
 
 export type ClassifiedWireReply = ReportedOpening & {
   readonly outcome: AttemptOutcome;
-  /** True when the outcome is terminal and MUST have persisted wire evidence in BlobStore. */
   readonly requiresEvidence: boolean;
-  /** True when the wire reply is matched and its raw bytes are worth storing in BlobStore. */
   readonly storeEvidence: boolean;
-  /** True when Revit says the attempt is still unsettled (`started`/`running`/`abandoned`/post-dispatch `timed-out`) and the per-session serial slot must stay held. */
   readonly awaitsSettlement: boolean;
 };
 
@@ -269,7 +259,6 @@ export function classifyWireReply(
     readonly isRecoveryRead: boolean;
   },
 ): ClassifiedWireReply {
-  // Bridge-level pre-admission guard refusals (e.g. RequestTooLarge) carry no requestId on POST /op/run.
   if (
     !expected.isRecoveryRead &&
     frame.verdict === "refused" &&
@@ -288,7 +277,6 @@ export function classifyWireReply(
     };
   }
 
-  // RequestIdUnusable is refused before reading the key; no receipt can exist under that id.
   if (
     frame.requestId === expected.requestId &&
     frame.verdict === "refused" &&
@@ -306,7 +294,6 @@ export function classifyWireReply(
     };
   }
 
-  // Strict identity check: mismatched requestId or key can never settle this attempt.
   const idMatches = frame.requestId === expected.requestId;
   const keyMatches =
     expected.key === undefined || frame.key === undefined || frame.key === expected.key;

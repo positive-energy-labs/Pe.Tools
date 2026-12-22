@@ -19,12 +19,6 @@ internal static class WebViewRuntimeResolver {
         return roots;
     }
 
-    /**
-     * Resolves WebView2 runtime discovery. Returns null when the standard Evergreen
-     * registry lookup succeeds (normal desktop), or falls back to the newest valid
-     * on-disk EdgeWebView version folder when registry metadata is skewed (e.g. Windows
-     * Sandbox registering pv=158 while version 159 is on disk). Throws if none works.
-     */
     internal static string? ResolveBrowserExecutableFolder() =>
         ResolveBrowserExecutableFolder(
             DefaultRuntimeRoots(),

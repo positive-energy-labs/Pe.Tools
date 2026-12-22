@@ -1,8 +1,3 @@
-/**
- * The faces over the one collection (SPEC rows 9–14, 16, 25–31, 38, 39, 42, 43). A Table is the List face
- * as a `grid` whose rows are cells; a Palette is the List in the overlay's dialog; a Menu is the List in a
- * popover. The search box is plain (COHESION List spec cuts): keywords and the match count.
- */
 import {
   useId,
   useRef,
@@ -16,7 +11,6 @@ import { EMPTY, type Collection, type Entry, type Key } from "./collection.ts";
 import { CONTROL, useListKeys } from "./keys.ts";
 import { Scroll, useBody, useOwner } from "./scroll.tsx";
 
-/** `sub` wraps under the title, up to two lines (row 25 as amended); `failed` underlines the title (row 28). */
 export type RowParts = { title: ReactNode; failed?: boolean } & {
   [slot in "lead" | "sub" | "meta" | "trail"]?: ReactNode;
 };
@@ -24,11 +18,9 @@ export type Column<T> = {
   field: string;
   cell: (item: T) => ReactNode;
   width?: string;
-  /** `end` aligns the head with the cells (numbers). */
   align?: "end";
   damage?: (item: T) => string | null;
 };
-/** `search` words name the box and hint it; a table's box always shows, so it takes words only. */
 type Words = { label: string; placeholder?: string };
 type Base<T> = { of: Collection<T>; label: string; empty?: ReactNode };
 type ListProps<T> = Base<T> & {
@@ -42,7 +34,7 @@ const ARIA = { asc: "ascending", desc: "descending", none: undefined } as const;
 const ROW = "pe-row min-h-row items-center gap-2 border-b border-line whitespace-nowrap";
 const HEAD = `${ROW} flex group pe-head pointer-events-auto sticky bg-(--on) font-strong`;
 const BODY_ROW = `${ROW} absolute inset-x-0 top-0`;
-const RIDE = "pointer-events-none absolute inset-x-0 top-0"; // the block a sticky head rides in
+const RIDE = "pointer-events-none absolute inset-x-0 top-0";
 const BAR =
   "pe-bar sticky top-0 flex min-h-row items-center gap-1 bg-(--recess) px-gutter shadow-(--shadow-well)";
 const SUB = "line-clamp-2 whitespace-normal text-ink-2";
@@ -53,7 +45,6 @@ const FOLD = (
 );
 const still = (el?: HTMLElement | null) => el?.focus({ preventScroll: true });
 
-/** A face mounts its own `Scroll` when no ancestor owns scrolling. */
 function Owned<T>(p: ListProps<T> | TableProps<T>) {
   const face = <Face {...p} />;
   return useOwner() === undefined ? <Scroll className="h-full">{face}</Scroll> : face;
@@ -63,7 +54,6 @@ export const Table: <T>(p: TableProps<T>) => ReactNode = Owned;
 
 function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "columns">>) {
   const { of, row, columns: cols } = p;
-  // A list's box hides on seven rows or fewer (L693); a palette's, or one given words, never does.
   const [s, said] = [p.search, typeof p.search === "object" ? p.search : { label: "Search" }];
   const search = !!cols || (!!s && (s !== true || of.total > 7));
   const [base, root, box] = [useId(), useRef<HTMLDivElement>(null), useRef<HTMLInputElement>(null)];
@@ -75,11 +65,9 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
   const dir = (field: string) => (of.sort?.field === field ? of.sort.dir : undefined);
   const press = (field: string) =>
     of.setSort(dir(field) === "desc" ? null : { field, dir: dir(field) ? "desc" : "asc" });
-  // A head with a subject is a row too: Enter picks it; its chevron and the arrows fold it.
   const fold = (e: Entry<T>) => e.kind === "head" && !subject?.(e.node.item);
   const side = (open: boolean) => () =>
     at?.kind === "head" && at.open !== open && of.toggle(at.node.key);
-  // Escape is not bound: on the rows it propagates to the overlay or pane.
   useListKeys(root, {
     ArrowDown: () => of.move(1),
     ArrowUp: () => of.move(-1),
@@ -94,18 +82,15 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
   });
   useListKeys(box, {
     ArrowDown: () => (still(root.current), of.move(1)),
-    // The top result runs (row 11); with none, Enter goes through.
     Enter: () => of.view.some((e) => e.kind === "row" && (of.pick(e.node.key), true)),
-    // Two stages (row 14 as cut): clear the keywords, then let Escape through to the overlay or pane.
     Escape: () => !!q.keywords && of.setQuery({ ...q, keywords: "" }, "now"),
   });
-  // `/` belongs to the focused pane; text fields keep it, since react-hotkeys ignores inputs for `/` (L132)
   useListKeys(pane, { "/": () => still(box.current) });
   const focus = (e: FocusEvent<HTMLElement>) => {
     if (e.target !== e.currentTarget || of.cursor != null || !e.target.matches(":focus-visible"))
       return;
-    const under = (f.v.scrollOffset ?? 0) + f.v.options.scrollPaddingStart; // below the stuck stack
-    const it = f.v.getVirtualItemForOffset(under); // first keyboard focus: no scroll (L77, L972)
+    const under = (f.v.scrollOffset ?? 0) + f.v.options.scrollPaddingStart;
+    const it = f.v.getVirtualItemForOffset(under);
     const i = Math.min(it ? it.index + +(it.start < under) : 0, of.view.length - 1);
     of.setCursor(of.view[i]?.node.key ?? null);
   };
@@ -123,7 +108,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
               pane.current = el?.closest("[data-pane]") ?? null;
             }}
             {...{ type: "search", "aria-label": said.label, placeholder: said.placeholder }}
-            data-control // write's field frame, at rest too
+            data-control
             className="min-w-16 flex-1"
             value={q.keywords}
             onChange={(e) => of.setQuery({ ...q, keywords: e.target.value }, "idle")}
@@ -155,7 +140,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
               >
                 <button
                   {...{ type: "button", onClick: () => press(field) }}
-                  disabled={!fields?.some((x) => x.id === field)} // only a declared field sorts
+                  disabled={!fields?.some((x) => x.id === field)}
                   className="border border-transparent text-ink-2 enabled:hover:border-line-2"
                 >
                   {fields?.find((x) => x.id === field)?.label ?? field}
@@ -170,9 +155,9 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
             const e = of.view[i]!;
             const { key, item } = e.node;
             const head = e.kind === "head" ? e : null;
-            const no = !head && refused?.(item); // its reason is one hover away (L258)
+            const no = !head && refused?.(item);
             const bad =
-              !head && (marks?.(item).damage ?? cols?.map((c) => c.damage?.(item)).find(Boolean)); // every column rolls up (row 37)
+              !head && (marks?.(item).damage ?? cols?.map((c) => c.damage?.(item)).find(Boolean));
             const parts: RowParts | undefined = head
               ? {
                   lead: FOLD,
@@ -202,7 +187,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
                 style={head ? undefined : f.place(i, start)}
                 onClick={(ev) => {
                   const t = ev.target as Element;
-                  if (t.closest(CONTROL)) return; // an embedded control's press is its own
+                  if (t.closest(CONTROL)) return;
                   if (!head || (subject?.(item) && !t.closest("[data-fold]")))
                     return of.pick(key, ev.shiftKey);
                   of.toggle(key);
@@ -242,7 +227,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
       </div>
       {of.total === 0
         ? p.empty
-        : of.shown === 0 && ( // seam: write's `Empty` (COHESION 11) draws both stories
+        : of.shown === 0 && (
             <p>
               0 of {of.total}{" "}
               <button type="button" onClick={() => of.setQuery({ ...EMPTY, v: q.v }, "now")}>
@@ -254,13 +239,6 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
   );
 }
 
-/**
- * The palette (row 38): a List over the caller's `mode: "fuzzy"` collection, groups as heads, with
- * the caller's chrome (`children`) under the rows. Given an `id` it sits in the overlay's
- * light-dismiss dialog, opening by id like every dialog (COHESION 9), and the caller's `onPick`
- * closes it; given none it fills its parent inline. The dialog's `minmax(0,1fr)` column truncates a
- * wide row; virtual rows are absolute, so in a dialog the palette takes a fixed 32rem width.
- */
 export function Palette<T>(p: ListProps<T> & Shut & { children?: ReactNode }) {
   const face = (
     <div className={`flex min-h-0 max-w-full flex-col gap-1 ${p.id ? "max-h-96 w-128" : "flex-1"}`}>
@@ -279,16 +257,6 @@ export function Palette<T>(p: ListProps<T> & Shut & { children?: ReactNode }) {
 type Shut = { id?: string; onClose?: () => void };
 type Trigger = ComponentProps<typeof Popover>["trigger"];
 
-/**
- * A menu (rows 39, 42, 43) is the List over the caller's collection and row function, like `Palette`,
- * in the overlay's click popover right after its `trigger`: groups are heads, meta and lead are row
- * parts, the current value is `selected`, each item's action is the caller's `onPick`. A context menu
- * passes no trigger and opens by `id` with `showPopover({ source })` from the thing right-clicked
- * (COHESION 15). Keyboard open enters the rows; pointer open leaves focus on the trigger. A pick hides
- * the popover first, so the platform restores focus to the trigger (no ring after a pointer pick), then
- * runs; any close calls `onClose`. `search` makes it a picker: 20rem, initial focus in the box. The
- * rows are absolute (virtual), so a menu cannot size to its labels and takes a fixed width.
- */
 export function Menu<T>(p: ListProps<T> & Shut & { search?: true; trigger?: Trigger }) {
   const [root, { of }] = [useRef<HTMLDivElement>(null), p];
   const pick = (key: Key, range?: boolean) => {

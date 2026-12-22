@@ -19,10 +19,8 @@ import { Effect } from "effect";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 import { homeSdkRequest } from "../revit-home.ts";
 
-/** Config slice needed to launch `pe-revit` without reading module globals. */
 export type SdkCliLaunchConfig = Pick<DesktopHostConfigValue, "lane" | "sourceRoot" | "revitState">;
 
-/** SDK supervisor requests and Revit requests share one UUID, but have different refusal evidence. */
 export const SDK_REQUEST_ID = "<request-id>";
 
 interface SdkEnvelopeShape<T = unknown> {
@@ -59,7 +57,6 @@ function withStderr(error: unknown, stderr: string): Error {
   return tail ? new Error(`${failure.message}; stderr: ${tail}`) : failure;
 }
 
-/** Build the `pe-revit` CLI invocation from explicit desktop config (zero module globals). */
 export function peRevitLaunchForConfig(
   config: SdkCliLaunchConfig,
 ): PeRevitLaunch & { readonly env?: NodeJS.ProcessEnv } {
@@ -74,7 +71,6 @@ export function peRevitLaunchForConfig(
     : launch;
 }
 
-/** Run `pe-revit` CLI and return validated raw JSON stdout text as an Effect. */
 export const runPeRevitCliWithConfig = Effect.fn("DesktopSdkCli.runRaw")(function* (
   config: SdkCliLaunchConfig,
   args: readonly string[],
@@ -100,7 +96,6 @@ export const runPeRevitCliWithConfig = Effect.fn("DesktopSdkCli.runRaw")(functio
   });
 });
 
-/** Spawn `pe-revit` and return its parsed envelope as an Effect (config-parameterized, zero globals). */
 export const sdkEnvelope = <T, R = unknown>(
   config: SdkCliLaunchConfig,
   args: readonly string[],
@@ -134,10 +129,6 @@ export const sdkEnvelope = <T, R = unknown>(
     });
   });
 
-/**
- * Pure SDK reply classifier for document and session verbs.
- * Single canonical owner shared across desktop CLI step dispatch and conformance tests.
- */
 export function classifyRevitCliReply(
   rawArgv: readonly string[],
   args: readonly string[],
@@ -171,7 +162,6 @@ export function classifyRevitCliReply(
       ? `Revit${args.includes("--year") ? ` ${args[args.indexOf("--year") + 1]}` : ""} already has a session, so nothing was started. Use that session or stop it first. (${sdkSaid})`
       : sdkSaid;
 
-  // An unresponsive queue admitted nothing. An abandoned op may still finish.
   if (envelope.diagnostics.some((d) => d.code === "op.queue-unresponsive"))
     return { kind: "unknown", dispatched: false, message: said };
   if (envelope.diagnostics.some((d) => d.code === "doc.missing-links"))
@@ -209,11 +199,6 @@ export function classifyRevitCliReply(
   return { kind: "unknown", dispatched: hasLegs, message: said };
 }
 
-/**
- * Pure classifier for `pe-revit op result` recovery envelopes.
- * Enforces terminal `failed`/`refused` invariants: requires `response != null`
- * (or `op.unknown-request` for pre-dispatch refusal, or `abandoned` + `op.process-dead` for doc ops).
- */
 export function classifyRevitCliOpState(
   requestId: string,
   envelope: SdkEnvelopeShape<SdkOpRead>,
@@ -255,7 +240,6 @@ export function classifyRevitCliOpState(
     };
   }
 
-  // Abandoned with its Revit alive: the op is still running on the API thread (`AbandonedStillRunning`).
   if (result.state === "abandoned" && !isSupervisor)
     return {
       kind: "unknown",
@@ -328,7 +312,6 @@ export function classifyRevitCliOpState(
   };
 }
 
-/** Cancel a running SDK CLI step by requestId. */
 export const cancelSdkStep = Effect.fn("DesktopSdkCli.cancel")(function* (
   config: SdkCliLaunchConfig,
   requestId: string,

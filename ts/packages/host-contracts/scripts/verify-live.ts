@@ -1,4 +1,3 @@
-/** Verify the checked-in native keys against one exact, running Revit bridge attachment. */
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "../src/contracts/session-contracts.ts";

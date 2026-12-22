@@ -3,10 +3,6 @@ import { holdingsReadingSchema } from "./holdings-reading.ts";
 import { workAdmissionSchema } from "./work-journal-door.ts";
 
 import { sdkSessionSelectionSchema } from "./sdk-session.ts";
-/**
- * Reading — anything observed from Revit, the host, or disk. One subject, one observation time,
- * one lifecycle. Receipts, inventory, files and captures are Reading kinds.
- */
 import { z } from "zod";
 import { appliedScopeSchema } from "./families.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
@@ -16,7 +12,6 @@ export { shellActResultSchema, shellActSchema } from "./shell-state.ts";
 
 export { addressSchema, type Address } from "./target.ts";
 
-/** One subject observed once: the document it describes, its version, and when it was seen. */
 export const observationSchema = z.object({
   at: addressSchema,
   version: z.string().nullable(),
@@ -26,13 +21,6 @@ export const observationSchema = z.object({
 export { familiesReadProgressSchema } from "./families-progress.ts";
 export { holdingsReadingSchema } from "./holdings-reading.ts";
 
-/* ── The lifecycle every Reading has ──────────────────────────────────────────────────────── */
-
-/**
- * A response for a previous Target cannot land in the current Reading, and a response started
- * before a known invalidation cannot erase it: `previous` carries the last good observation
- * through loading, staleness and failure so a View never has to invent one.
- */
 export type Reading<T> =
   | { state: "absent" }
   | { state: "loading"; requestId: string; deadline: number; previous?: T }
@@ -40,22 +28,17 @@ export type Reading<T> =
   | { state: "stale"; previous: T; reason: "dirtied" | "gap" | "target-changed" | "disconnected" }
   | { state: "failed"; message: string; previous?: T };
 
-/* ── Requests: what a Reading is a reading OF ─────────────────────────────────────────────── */
-
-/** Owner addresses, not a second state model. Projection inputs participate in identity. */
 const sdkReadingFields = {
   kind: z.literal("sdk"),
   tail: z.number().int().min(1).max(500).optional(),
   year: z.string().min(1).optional(),
   all: z.boolean().optional(),
 };
-/** Machine-wide readings; `sessions` takes an optional session to narrow the list to one. */
 export const sdkMachineReadingSchema = z.strictObject({
   ...sdkReadingFields,
   read: z.enum(["sessions", "doctor", "recents"]),
   session: sdkSessionSelectionSchema.optional(),
 });
-/** Per-session readings name their Revit session; the host never picks one for the caller. */
 export const sdkSessionReadingSchema = z.strictObject({
   ...sdkReadingFields,
   read: z.enum(["documents", "dialogs", "logs", "ops"]),
@@ -68,7 +51,6 @@ export const sdkReadingSchema = z.discriminatedUnion("read", [
 ]);
 
 export const readingRequestSchema = z.discriminatedUnion("kind", [
-  /** Every thread's remembered documents and unfinished Work, one owner-backed batch. */
   z.strictObject({ kind: z.literal("thread-work") }),
   z.strictObject({ kind: z.literal("machine") }),
   sdkReadingSchema,
@@ -82,22 +64,13 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
       admission: workAdmissionSchema.optional(),
     }),
   ]),
-  /**
-   * One Work's accepted writes, in acceptance order: each `event` frame is one host-stamped
-   * `WorkWriteAck` (author, press, forward and inverse patches, revision). A subscription replays
-   * the host's retained window first, so a duplicate is possible and a revision jump is a gap.
-   */
   z.strictObject({
     kind: z.literal("work-acks"),
     work: workKeySchema,
     admission: workAdmissionSchema.optional(),
   }),
   z.strictObject({ kind: z.literal("thread-pointers"), thread: z.string().min(1).max(200) }),
-  /** Session rows joined to their Pe-owned target heads. */
   z.strictObject({ kind: z.literal("families-reading"), work: workKeySchema }),
-  /**
-   * The families matrix envelope identifies the last completed body for this document and filter.
-   */
   z.strictObject({
     kind: z.literal("families-matrix"),
     target: documentKeySchema,
@@ -114,17 +87,10 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
       .optional(),
     target: documentKeySchema.optional(),
     id: z.string().min(1).max(200).optional(),
-    /** Full receipts for one Work, including results. Unscoped lists carry ActionStatus only. */
     work: workKeySchema.optional(),
-    /** Timeline needs outcomes, not native payloads and prepared snapshots. */
     detail: z.literal("status").optional(),
     tool: z.string().optional(),
   }),
-  /**
-   * One value domain's options (an `x-options.key`) read from one document, with the context
-   * values its `dependsOn` names. A LiveDocument key's value names its document, so the host
-   * marks it changed; a HostOnly key's value does not, so it carries no mark.
-   */
   z.strictObject({
     kind: z.literal("field-options"),
     target: documentKeySchema,
@@ -134,16 +100,13 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("inventory") }),
   z.strictObject({ kind: z.literal("shell") }),
   z.strictObject({ kind: z.literal("world") }),
-  /** The host's own liveness. Polled by the host on its own 5s timer, never by a client. */
   z.strictObject({ kind: z.literal("host-status") }),
-  /** The one capability catalogue, optionally narrowed to one open document. */
   z.strictObject({
     kind: z.literal("capabilities"),
     doc: z.string().min(1).optional(),
     session: z.string().min(1).optional(),
     changesOnly: z.literal(true).optional(),
   }),
-  /** The generated operation catalogue, optionally for one bridge session or the session that holds one document. */
   z.strictObject({
     kind: z.literal("ops-catalog"),
     session: z.string().min(1).optional(),
@@ -153,15 +116,10 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
     kind: z.literal("schedule-reading"),
     target: documentKeySchema.optional(),
     subject: z.enum(["catalog", "work", "history", "saved"]),
-    /** The workspace id for `work` and `history`, the basis id for `saved`. */
     id: z.string().min(1).optional(),
   }),
 ]);
 
-/**
- * Filled only by the generated product assembly, from each declaration's retained readings. A
- * product adds nothing here by hand.
- */
 export interface ProductReadings {}
 export type ReadingRequest =
   | z.infer<typeof readingRequestSchema>
@@ -175,7 +133,6 @@ export const readingKey = (request: ReadingRequest): string => {
   return canonicalRouteInput(request);
 };
 
-/** Named resources invalidated by shared actions; route-local aliases are typed by each manifest. */
 export type ActionReadingKey =
   | "snapshot"
   | "receipts"

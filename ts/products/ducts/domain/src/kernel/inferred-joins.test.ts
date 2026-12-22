@@ -1,9 +1,3 @@
-/**
- * Reading C#'s measured neighbourhood (model health, ducts LEDGER 2026-10-29): the geometry itself
- * is proved in dotnet `DuctHealthTests`. Here: a measured open port is an end-to-end candidate in
- * elements the read holds, a measured tap face lands on a duct, ends of different classifications
- * stay out without an accept ruling, a reject drops a pair, and candidates rank nearest first.
- */
 import { expect, it } from "vite-plus/test";
 
 import { issueOf } from "../snapshot.fixture.ts";
@@ -172,7 +166,6 @@ it("preserves the -1e-6 ft (-12e-6 in) axial alignment tolerance and excludes un
   const a = duct(1, [0, 0, 0], [10, 0, 0]);
   const b = duct(2, [10.03, 0, 0], [20, 0, 0]);
   b.connectors[0] = { ...b.connectors[0]!, peer: { kind: "unresolved" } };
-  // Unresolved and excluded peers are never vacant and must never enter auto-join candidates.
   expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, false)]), graph(a, b))).toEqual([]);
   expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, true)]), graph(a, b))).toEqual([]);
   b.connectors[0] = {

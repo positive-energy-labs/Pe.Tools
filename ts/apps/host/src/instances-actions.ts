@@ -74,9 +74,7 @@ import { resolveStartProject } from "./session-route.ts";
 const isCloudSource = (source: string) => /^(cld:\/\/|cloud:)/i.test(source);
 
 export type InstancesActionDependencies = {
-  /** Immutable desktop host configuration (replaces deleted `host-ownership.ts` globals). */
   config?: DesktopHostConfigValue;
-  /** Where Pea's copies go; the product's pea-work folder by default. */
   peaWork?: string;
   downloadVersion?: CloudVersionDownloader;
 };
@@ -129,7 +127,6 @@ function checkSdkAdoption(
     );
 }
 
-/** Dispatch one `pe-revit-cli` step through `ActionJournal` (persisted request-ID recovery & cancel). */
 const runSdkStep = <T = unknown>(
   step: StepRunner,
   key: string,
@@ -161,8 +158,6 @@ const recoverControlStep = (
       ),
     );
     if (finalStep === null) {
-      // Main control step was never dispatched because `${key}.adopt` went unknown;
-      // settle the persisted adopt step so the action never stays parked forever.
       const adopt = yield* recovery.contributedOpState("pe-revit-cli", p.adoptStepId!);
       yield* stepResult({ ...adopt, stepId: p.adoptStepId! });
       return yield* productRefusal(
@@ -201,7 +196,6 @@ function sessionReceiptPath(session: ControlledObservation) {
   return receipt.receiptPath;
 }
 
-/** The SDK documents of exactly one process incarnation; any other answer refuses. */
 const listDocuments = Effect.fn("Instances.listDocuments")(function* (
   config: SdkCliLaunchConfig,
   selection: SdkSessionSelection,
@@ -255,7 +249,6 @@ const matchesAct = (
   row: { key?: string | null; fence?: DocumentActTarget["fence"] | null },
 ) => act.key === row.key && !!row.fence && sameOpenFence(act.fence, row.fence);
 
-/** Resolve an act fleet-wide, then assert the selected process and the admitted fence. */
 function assertLifecycleAct(
   roster: readonly AttachmentRead[],
   process: Pick<Target["process"], "pid" | "processStartUtc">,
@@ -280,8 +273,6 @@ function assertLifecycleAct(
     );
 }
 
-// Portable commands and steps have no desktop dependency in their signature. Refuse when
-// invoked outside a desktop host, never infer an empty roster or consult another host.
 const lifecycleRoster = Effect.fnUntraced(function* (problem: string) {
   const machine = yield* Effect.serviceOption(MachineOwner);
   if (Option.isNone(machine))
@@ -295,7 +286,6 @@ const lifecycleRoster = Effect.fnUntraced(function* (problem: string) {
     );
 });
 
-/** Desktop `verifyDocumentFence` wired into `makeRevitLaunchStep` adjacent to `pe-revit` spawn. */
 export const verifyDesktopDocumentFence = (
   proc: { readonly pid: number; readonly processStartUtc: string },
   document: DocumentActTarget,
@@ -306,7 +296,6 @@ export const verifyDesktopDocumentFence = (
     ),
   );
 
-/** One fresh SDK selection per bind. A displayed Machine row cannot certify a mutation. */
 const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
   function* (
     config: SdkCliLaunchConfig,
@@ -460,7 +449,6 @@ const bindControl = <I>(
     };
   });
 
-/** Adoption is the SDK's operation. Its exact response must keep the originally observed process. */
 const controlledRequest = Effect.fn("Instances.controlledRequest")(function* (
   step: StepRunner,
   key: string,
@@ -576,7 +564,6 @@ const bindLaunch = Effect.fn("Instances.bindLaunch")(function* (
       );
     const root = join(deps.peaWork ?? config.stateTree().peaWork, id!);
     destination = join(root, cloudVersion ? "model.rvt" : `model${extname(source).toLowerCase()}`);
-    // Prepared state is volatile. These exact paths, slot and source digest survive even a crash before start.
     footprint.push({ kind: "directory", path: root }, { kind: "file", path: destination });
     if (!cloudVersion) yield* productIO("file.source", () => plainPath(source));
   }
@@ -604,7 +591,6 @@ const bindLaunch = Effect.fn("Instances.bindLaunch")(function* (
   };
 });
 
-// Validate the existing ancestor before creating anything below it.
 async function ensureCopyHome(path: string): Promise<void> {
   try {
     await plainPath(path, true);
@@ -624,7 +610,6 @@ async function verifyCopy(path: string, expected?: string) {
   return { path, ...bytes };
 }
 
-// Never rename over a collision or sweep the folder. Even failed opens can leave edited work.
 async function copyDocument(
   deps: InstancesActionDependencies,
   p: LaunchPrepared,
@@ -692,8 +677,6 @@ const startSession = Effect.fn("Instances.startSession")(function* (
   };
 });
 
-// The SDK may return before the new process appears in the host's fleet. Wait only for
-// that incarnation, never for a display refresh or for any session of the same year.
 const inspectCopy = Effect.fn("Instances.inspectCopy")(function* (
   step: StepRunner,
   target: Target,
@@ -725,7 +708,6 @@ const inspectCopy = Effect.fn("Instances.inspectCopy")(function* (
       sha256: copy.sha256,
     };
     const response = yield* step
-      // The inspection's journaled UUID selects the one directory on both sides.
       .native({
         key,
         sessionId: socket.session,
@@ -779,8 +761,6 @@ const openDocument = Effect.fn("Instances.open")(function* (
       links: spec.copy && spec.cloudVersion ? "refuse" : spec.links,
       reload: !!reload,
       unsynced: !template && !reload && isCloudSource(opened) ? "keep" : undefined,
-      // An SDK source expects "new" only for detached creation. Detached windowed
-      // opens cannot check missing links until after activation.
       window: copy && detach ? "headless" : undefined,
       expectDoc: reload ?? (template || (copy && detach) ? "new" : "absent"),
     }),
@@ -816,7 +796,6 @@ const openDocument = Effect.fn("Instances.open")(function* (
     native.isDetached !== detach ||
     native.isWorkshared !== detach ||
     native.isFamily !== (extname(opened) === ".rfa") ||
-    // Revit 2026 on SDK beta.249 reports an empty central path on both reads of a detached draft.
     native.centralPath !== document.document.centralPath ||
     (native.centralPath !== null &&
       !(

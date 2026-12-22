@@ -4,7 +4,6 @@ import type { Plugin } from "vite-plus";
 import { checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
 import { devManifest } from "./dev-manifest.ts";
 
-/** The dev server marks the same leaf; packaged production assets stay unchanged. */
 export function devIcons(): Plugin {
   const files: Record<string, [string, string]> = {
     "/favicon.ico": ["favicon-dev.ico", "image/x-icon"],

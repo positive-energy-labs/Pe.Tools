@@ -1,14 +1,3 @@
-/**
- * The per-Revit lifecycle, one hook for the Running desk and the machine drawer: `useLifecycle`
- * returns the verbs (hr only when the SDK says `shape.reload === "hot"`, and Stop) and the outcome
- * line, as two slots a session row places. A verb arms by opening its consequence beside it (an
- * overlay popover); Escape, a click away or cancel disarms. Every verb is an `instances.*` semantic
- * action; the SDK resolves the Revit from the selection (pid for an icon-started Revit, id
- * otherwise). Nothing is edit first (ADR 0016).
- *
- * Stop and hr both arm first and offer explicit keep (`--unsaved keep`) and discard
- * (`--unsaved discard`) inside their popovers, with no implicit discard.
- */
 import { useState, type ReactNode } from "react";
 import {
   instancesActions,
@@ -34,7 +23,6 @@ export const PidChip = ({ pid }: { pid: number }) => (
   <Chip hint="process id; the SDK addresses a Revit with no session name by it">pid {pid}</Chip>
 );
 
-/** An armed verb: its press opens what it will do; the commit inside is the only filled blue. */
 function Arm(p: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -101,7 +89,6 @@ function Arm(p: {
 
 type Command = "restart" | "stop";
 
-/** Validate the exact incarnation and policy before binding a kernel lifecycle verb. */
 function lifecycleRequest(command: Command, session: MachineSession, unsaved: "keep" | "discard") {
   const refusal = executionRefusal(session.row);
   if (refusal) throw Error(refusal);
@@ -122,9 +109,7 @@ export function useLifecycle({
   hr = true,
 }: {
   session: MachineSession;
-  /** Present, every verb refuses with it. */
   refusal?: string | null;
-  /** False where hr is not offered (the drawer and the tray keep it on the Running list). */
   hr?: boolean;
 }): { verbs: ReactNode; strip: ReactNode } {
   const [stopOpen, setStopOpen] = useState(false);

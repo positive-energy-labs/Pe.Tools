@@ -299,8 +299,6 @@ internal static class ElectricalCollectorSupport {
             source,
             ParameterId: parameter?.Id.Value(),
             RawValue: parameter == null ? null : GetRawValue(parameter),
-            // Parameter.IsReadOnly ONLY — UserModifiable reports false for writable built-ins
-            // (Mark, Type Comments) whose Set() succeeds; proven in ScheduleCellBindingProofTests.
             IsReadOnly: parameter?.IsReadOnly
         );
     }

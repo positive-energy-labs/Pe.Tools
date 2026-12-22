@@ -1,17 +1,3 @@
-/**
- * J9 · Learn from rehearsal, through the real desktop host doors: a loopback host over its own
- * on-disk pe.db and CAS, the real built `Pe.Space.Runner`, and a scripted Revit wire standing in for
- * the native producer (its `rehearsal.run` reply is the generated `RehearsalOutcome`, its region
- * staged as the C# `SpaceStaging` writer stages it). Restarted over the same state.
- *
- * - `/call rehearsal.run` goes through the one rehearsal dispatch: the host binds the run id, never
- *   a recipe digest; the outcome is kept (the run row, then a confirmed run's region) and the answer
- *   carries no private staging receipt.
- * - Observed lookups (live, by basis, by exact ID, at a point) never return the trial capture.
- * - A point sealed after the rehearsal attests the observed model state, never the trial's.
- *
- * Durable rows are read straight from pe.db, never through the doors under test.
- */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,19 +26,16 @@ import { converted } from "../../../packages/host-core/tests/j11-fixtures.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 
 const human = mintContext({ kind: "human", via: "local" });
-/** The producer's digest of the recipe it ran, as native computes it (never the host's). */
 const recipeOf = (body: { kind: string; ductHeal?: unknown }) =>
   sha(new TextEncoder().encode(JSON.stringify([body.kind, body.ductHeal])));
 const OWN_BASIS = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
 
-/** Every rehearsal row pe.db holds, by namespace. */
 const rehearsalRows = (host: { dbPath: string }) =>
   peDbAll<{ ns: string; key: string; value: string }>(
     host,
     "SELECT ns, key, value FROM kv WHERE ns = 'rehearsal_run' AND instr(key,'/')=0 ORDER BY ns, key",
   );
 
-/** A point as pe.db sealed it: its attested model state and Space watermark. */
 const sealed = (host: { dbPath: string }, point: string) => {
   const row = peDbGet<{ value: string }>(
     host,
@@ -75,7 +58,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       doc: DOC,
       fence: FENCE,
       sessions: true,
-      // The link `occupiedSnapshot` reads is loaded at revision 5, placed rotated and reflected.
       roster: () => LINKED,
       reply: (key, body) => {
         if (key.startsWith("revit.detail.space-")) return pendingScene;
@@ -110,7 +92,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     return res.json;
   };
   try {
-    // ── Reality: one observed capture, a question it answers, a point, an alternative. ──
     const occupied = stage(host.stateDir, {
       snapshot: occupiedSnapshot(),
       chunks: [beam.chunk.bytes],
@@ -142,7 +123,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     expect(sealed(host, p0.id).basisId).toMatch(/^[0-9a-f]{64}$/);
     const alt = await post("/pe/alternatives", { document: DOC, point: p0.id, name: "Heal" });
 
-    // ── Rehearse alternative @0 through the one dispatch; the region is kept, not returned. ──
     const region = stage(host.stateDir, trialRegion());
     pendingRegion = region.receipt;
     const request = {
@@ -169,7 +149,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       region: null,
       createdUniqueIds: [TRIAL_DUCT],
     });
-    // The catalog row the host serves for this key is its own, and its schema holds the answer.
     const served = tsOnlyOperationCatalog.find((r) => r.key === "rehearsal.run")!;
     expect([served.origin, served.responseTypeName]).toEqual(["host-local", "RehearsalOutcome"]);
     expect(
@@ -177,7 +156,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
         ?.message,
     ).toBeUndefined();
     expect(existsSync(region.folder), "host takes Revit's staging folder").toBe(false);
-    // The host bound the run id; it never asserted a recipe digest.
     expect(rehearsed).toEqual([{ ...request, run: ran.json.run }]);
     const kept = rehearsalRows(host);
     const row = JSON.parse(kept.find((r) => r.ns === "rehearsal_run")!.value);
@@ -192,8 +170,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     const trialId = row.observationId;
     expect(trialId).toMatch(/^[0-9a-f]{64}$/);
     expect(trialId).not.toBe(observedId);
-    // Another recipe on the same revision is not its rehearsal: refused by name, its staged region
-    // dropped, the run kept but never confirmed for it. (Edit the alternative to rehearse another.)
     const strayRegion = stage(host.stateDir, trialRegion());
     pendingRegion = strayRegion.receipt;
     const other = await call("rehearsal.run", {
@@ -210,7 +186,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
         .sort(),
     ).toEqual(["confirmed", "refused"]);
     pendingRegion = null;
-    // The same recipe again, with uncertain restoration: kept as an incident, never an answer.
     pendingOver = {
       restoration: {
         ...rehearsalOutcome({
@@ -230,16 +205,12 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     expect(doubted.json).toMatchObject({ state: "incident" });
     pendingOver = {};
 
-    // ── A point sealed after the rehearsal attests the observed model state. ──
     const p1 = await post("/pe/history", { kind: "captured", document: DOC });
-    // The trial capture committed before this seal (the watermark covers it), at another model
-    // state; the point still attests the observed one.
     expect(sealed(host, p1.id).observedThrough).toBeGreaterThan(
       sealed(host, p0.id).observedThrough,
     );
     expect(sealed(host, p1.id).basisId).toBe(sealed(host, p0.id).basisId);
 
-    // ── A new question about the rehearsed alternative, offline from the kept region. ──
     const inside = {
       kind: "slice",
       slice: {
@@ -281,7 +252,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
         },
         provenance: { observationId: trialId },
       });
-      // The handle names the duct inside that rehearsal.
       expect(
         answered.json.answer.elements.map((e: { handle: unknown }) => e.handle),
       ).toContainEqual(
@@ -296,11 +266,9 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
         "gap",
         "outside-reach",
       ]);
-      // The same question about reality never sees the trial.
       const real = await call("space.query", { basis: OWN_BASIS, question: inside });
       expect(real.json.provenance?.observationId).toBe(observedId);
       expect(JSON.stringify(real.json)).not.toContain(TRIAL_DUCT);
-      // Refused by name: another revision, a run that is not confirmed, a run never kept.
       for (const [selector, code] of [
         [ofRun(ran.json.run, 1), "rehearsal.other-alternative"],
         [ofRun(doubted.json.run), "rehearsal.not-confirmed"],
@@ -309,12 +277,10 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
         const refused = await call("space.query", { ...selector, question: inside });
         expect([refused.status, refused.json?.error?.code]).toEqual([409, code]);
       }
-      // Asked offline: no Revit exchange at all.
       expect(host.wire.keys().length).toBe(wire);
       return answered.json;
     };
     const rehearsedAnswer = await askRehearsed();
-    // Only replayable regions are published for rehearsals.
     const trialPicture = {
       kind: "scene",
       scene: {
@@ -336,7 +302,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     ]);
 
     const checkBars = async () => {
-      // (a) Observed lookups never return the trial capture: live, by basis, by exact ID, at a point.
       const live = await call("space.query", { documentKey: DOC, question: route });
       expect([live.json.status, live.json.provenance.observationId]).toEqual([
         "answered",
@@ -364,10 +329,8 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     };
     await checkBars();
 
-    // ── Restart over the same pe.db and CAS: the same rows, the same bars. ──
     const rowsBefore = rehearsalRows(host);
     await host.close();
-    // The disposable cache goes too: the rehearsed answer re-derives from durable evidence alone.
     rmSync(join(host.stateDir, "disposable"), { recursive: true, force: true });
     for (const name of ["cache.db", "cache.db-wal", "cache.db-shm"])
       rmSync(join(host.stateDir, name), { force: true });
@@ -376,7 +339,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     await checkBars();
     expect(withoutTimings(await askRehearsed())).toEqual(withoutTimings(rehearsedAnswer));
 
-    // Build admission must resolve the stored origin even after the disposable cache is gone.
     const build = (observationId: string) =>
       host.http(
         "/actions",

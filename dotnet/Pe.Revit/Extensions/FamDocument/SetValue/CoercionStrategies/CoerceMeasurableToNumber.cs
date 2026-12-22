@@ -2,44 +2,20 @@ using Pe.Revit.Global;
 
 namespace Pe.Revit.Extensions.FamDocument.SetValue.CoercionStrategies;
 
-/// <summary>
-///     Coercion strategy for converting measurable parameters (Mass, Length, Volume, etc.) to unitless Number parameters.
-///     Applies standard engineering unit conversions based on the source parameter's data type.
-///     Common conversions:
-///     - Mass → pounds (lb)
-///     - Length → feet (ft)
-///     - Area → square feet (sf)
-///     - Volume → cubic feet (cf)
-///     - Force → pounds-force (lbf)
-///     - Electrical → standard US units
-/// </summary>
 public class CoerceMeasurableToNumber : ICoercionStrategy {
-    /// <summary>
-    ///     Mapping of Revit SpecTypeId to target display units for conversion to Number.
-    ///     Uses common US engineering units as defaults.
-    ///     Uses ForgeTypeId for compile-time safety and version independence.
-    /// </summary>
     private static readonly Dictionary<ForgeTypeId, ForgeTypeId> DefaultTargetUnits = new() {
-        // ═══════════════════════════════════════════════════════════
-        // COMMON DISCIPLINE
-        // ═══════════════════════════════════════════════════════════
 
-        // Length & Distance (Revit internal unit: feet)
         { SpecTypeId.Length, UnitTypeId.Feet },
         { SpecTypeId.Distance, UnitTypeId.Feet },
 
-        // Area (Revit internal unit: square feet)
         { SpecTypeId.Area, UnitTypeId.SquareFeet },
 
-        // Volume (Revit internal unit: cubic feet)
         { SpecTypeId.Volume, UnitTypeId.CubicFeet },
 
-        // Angle
         { SpecTypeId.Angle, UnitTypeId.Degrees },
         { SpecTypeId.RotationAngle, UnitTypeId.Degrees },
         { SpecTypeId.SiteAngle, UnitTypeId.Degrees },
 
-        // Other Common
         { SpecTypeId.Slope, UnitTypeId.RiseDividedBy12Inches },
         { SpecTypeId.Speed, UnitTypeId.FeetPerSecond },
         { SpecTypeId.Time, UnitTypeId.Seconds },
@@ -47,11 +23,7 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.CostPerArea, UnitTypeId.CurrencyPerSquareFoot },
         { SpecTypeId.Currency, UnitTypeId.Currency },
 
-        // ═══════════════════════════════════════════════════════════
-        // STRUCTURAL DISCIPLINE
-        // ═══════════════════════════════════════════════════════════
 
-        // Mass & Weight
         { SpecTypeId.Mass, UnitTypeId.PoundsMass },
         { SpecTypeId.Weight, UnitTypeId.PoundsForce },
         { SpecTypeId.MassPerUnitArea, UnitTypeId.PoundsMassPerSquareFoot },
@@ -59,7 +31,6 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.WeightPerUnitLength, UnitTypeId.PoundsForcePerFoot },
         { SpecTypeId.UnitWeight, UnitTypeId.PoundsForcePerCubicFoot },
 
-        // Force
         { SpecTypeId.Force, UnitTypeId.PoundsForce },
         { SpecTypeId.LinearForce, UnitTypeId.PoundsForcePerFoot },
         { SpecTypeId.AreaForce, UnitTypeId.PoundsForcePerSquareFoot },
@@ -67,14 +38,12 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.LinearForceScale, UnitTypeId.PoundsForcePerFoot },
         { SpecTypeId.AreaForceScale, UnitTypeId.PoundsForcePerSquareFoot },
 
-        // Moment
         { SpecTypeId.Moment, UnitTypeId.PoundForceFeet },
         { SpecTypeId.LinearMoment, UnitTypeId.PoundForceFeetPerFoot },
         { SpecTypeId.MomentScale, UnitTypeId.PoundForceFeet },
         { SpecTypeId.LinearMomentScale, UnitTypeId.PoundForceFeetPerFoot },
         { SpecTypeId.MomentOfInertia, UnitTypeId.FeetToTheFourthPower },
 
-        // Structural Dimensions
         { SpecTypeId.SectionDimension, UnitTypeId.Feet },
         { SpecTypeId.SectionArea, UnitTypeId.SquareFeet },
         { SpecTypeId.SectionModulus, UnitTypeId.CubicFeet },
@@ -82,7 +51,6 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.WarpingConstant, UnitTypeId.FeetToTheSixthPower },
         { SpecTypeId.SurfaceAreaPerUnitLength, UnitTypeId.SquareFeetPerFoot },
 
-        // Reinforcement
         { SpecTypeId.BarDiameter, UnitTypeId.Inches },
         { SpecTypeId.ReinforcementLength, UnitTypeId.Feet },
         { SpecTypeId.ReinforcementSpacing, UnitTypeId.Feet },
@@ -92,7 +60,6 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.ReinforcementVolume, UnitTypeId.CubicFeet },
         { SpecTypeId.CrackWidth, UnitTypeId.Inches },
 
-        // Structural Analysis
         { SpecTypeId.Displacement, UnitTypeId.Inches },
         { SpecTypeId.Rotation, UnitTypeId.Radians },
         { SpecTypeId.Stress, UnitTypeId.PoundsForcePerSquareInch },
@@ -102,7 +69,6 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.RotationalPointSpringCoefficient, UnitTypeId.KipFeetPerDegree },
         { SpecTypeId.RotationalLineSpringCoefficient, UnitTypeId.KipFeetPerDegreePerFoot },
 
-        // Structural Dynamics
         { SpecTypeId.Acceleration, UnitTypeId.FeetPerSecondSquared },
         { SpecTypeId.StructuralVelocity, UnitTypeId.FeetPerSecond },
         { SpecTypeId.StructuralFrequency, UnitTypeId.Hertz },
@@ -110,12 +76,8 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.Pulsation, UnitTypeId.RadiansPerSecond },
         { SpecTypeId.Energy, UnitTypeId.PoundForceFeet },
 
-        // Structural Material Properties
         { SpecTypeId.ThermalExpansionCoefficient, UnitTypeId.InverseDegreesFahrenheit },
 
-        // ═══════════════════════════════════════════════════════════
-        // ELECTRICAL DISCIPLINE
-        // ═══════════════════════════════════════════════════════════
 
         { SpecTypeId.ElectricalPotential, UnitTypeId.Volts },
         { SpecTypeId.Current, UnitTypeId.Amperes },
@@ -132,7 +94,6 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.CostRatePower, UnitTypeId.CurrencyPerWatt },
         { SpecTypeId.DemandFactor, UnitTypeId.Fixed },
 
-        // Lighting
         { SpecTypeId.Illuminance, UnitTypeId.Footcandles },
         { SpecTypeId.Luminance, UnitTypeId.CandelasPerSquareMeter },
         { SpecTypeId.LuminousFlux, UnitTypeId.Lumens },
@@ -140,14 +101,10 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.Efficacy, UnitTypeId.LumensPerWatt },
         { SpecTypeId.ColorTemperature, UnitTypeId.Kelvin },
 
-        // Electrical Sizes
         { SpecTypeId.CableTraySize, UnitTypeId.Inches },
         { SpecTypeId.ConduitSize, UnitTypeId.Inches },
         { SpecTypeId.WireDiameter, UnitTypeId.Inches },
 
-        // ═══════════════════════════════════════════════════════════
-        // HVAC DISCIPLINE
-        // ═══════════════════════════════════════════════════════════
 
         { SpecTypeId.AirFlow, UnitTypeId.CubicFeetPerMinute },
         { SpecTypeId.HvacPressure, UnitTypeId.PoundsForcePerSquareInch },
@@ -184,9 +141,6 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.Factor, UnitTypeId.Fixed },
         { SpecTypeId.AngularSpeed, UnitTypeId.RevolutionsPerMinute },
 
-        // ═══════════════════════════════════════════════════════════
-        // PIPING DISCIPLINE
-        // ═══════════════════════════════════════════════════════════
 
         { SpecTypeId.Flow, UnitTypeId.UsGallonsPerMinute },
         { SpecTypeId.PipingPressure, UnitTypeId.PoundsForcePerSquareInch },
@@ -206,9 +160,6 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.PipingMassPerTime, UnitTypeId.PoundsMassPerHour },
         { SpecTypeId.PipeMassPerUnitLength, UnitTypeId.PoundsMassPerFoot },
 
-        // ═══════════════════════════════════════════════════════════
-        // ENERGY ANALYSIS DISCIPLINE
-        // ═══════════════════════════════════════════════════════════
 
         { SpecTypeId.HvacEnergy, UnitTypeId.BritishThermalUnits },
         { SpecTypeId.HeatCapacityPerArea, UnitTypeId.BritishThermalUnitsPerSquareFootDegreeFahrenheit },
@@ -222,16 +173,12 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         { SpecTypeId.IsothermalMoistureCapacity, UnitTypeId.PoundsMassPerPoundDegreeFahrenheit },
         { SpecTypeId.ThermalGradientCoefficientForMoistureCapacity, UnitTypeId.InverseDegreesFahrenheit },
 
-        // ═══════════════════════════════════════════════════════════
-        // INFRASTRUCTURE DISCIPLINE
-        // ═══════════════════════════════════════════════════════════
 
         { SpecTypeId.Stationing, UnitTypeId.Feet },
         { SpecTypeId.StationingInterval, UnitTypeId.Feet }
     };
 
     public bool CanMap(CoercionContext context) {
-        // Only handle measurable → number conversions
         var isTargetDouble = context.TargetStorageType == StorageType.Double;
         var isTargetNumber = context.TargetDataType == SpecTypeId.Number;
         var hasSourceDataType = context.SourceDataType != null;
@@ -243,7 +190,6 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
         if (!hasSourceDataType) return false;
         if (!isSourceMeasurable) return false;
 
-        // Check if we have a default target unit for this source type (single lookup)
         return hasDefaultUnit;
     }
 
@@ -259,8 +205,6 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
 
         var sourceValue = context.SourceValue as double? ?? 0;
 
-        // Revit stores mass internally as kilograms
-        // ConvertFromInternalUnits converts from internal (kg) to target unit (lb)
         double convertedValue;
         try {
             convertedValue = UnitUtils.ConvertFromInternalUnits(sourceValue, targetUnit);
@@ -269,7 +213,6 @@ public class CoerceMeasurableToNumber : ICoercionStrategy {
                 $"Failed to convert {sourceValue} from internal units to {targetUnit.TypeId}: {ex.Message}", ex);
         }
 
-        // Set the converted value as a unitless number
         var fm = context.FamilyManager;
         try {
             fm.Set(context.TargetParam, convertedValue);

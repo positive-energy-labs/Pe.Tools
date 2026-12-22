@@ -4,20 +4,11 @@ using Pe.Space.Routing;
 
 namespace Pe.Revit.Placement;
 
-// Engine: intent -> Pe.Space routes -> PathDtos. CorridorRouter is the only clearance owner: it searches and
-// verifies every candidate over one shared acquisition of every element and link in the corridor. The trunk is
-// routed first; each branch then leaves the trunk's planned face (a keep-out it names as its connection, Trap 2)
-// and is searched all the way to its real end at the terminal. That terminal (Clearance.Mating) stays an obstacle for
-// every searched run and bend; only the final approach onto its connector may meet it, and only behind the connector
-// face itself (Mating carries the real connector origin; a near-connect end stops Draft.Setback short of it).
-// Only CLEAR routes are drafted.
-// Report: the route-grammar voice (per-path verdicts with named blockers, ENDPOINT gaps, VERDICT).
 internal static class Engine
 {
-    // Throws a named-blocker refusal when the trunk has no CLEAR route.
     public static SolveDto Solve(Document doc, Intent it, Action<string> Say)
     {
-        double lvlZ = it.Level.ProjectElevation; // internal-origin frame (matches geometry); see DuctPlacer.Scout
+        double lvlZ = it.Level.ProjectElevation;
         double zTrunk = lvlZ + it.TrunkElevFt;
         Say($"SOLVE '{it.Name}' level={it.Level.Name} sys={it.System.Name} trunk {it.TrunkWFt * 12:F0}x{it.TrunkHFt * 12:F0}in z={zTrunk:F2} ({it.TrunkElevFt:F2} above level); branches {it.BranchDiaFt * 12:F0}in-dia");
 
@@ -58,7 +49,6 @@ internal static class Engine
                     ? PlacementFailureKind.Collision
                     : PlacementFailureKind.UnresolvedCheck;
             Say("TRUNK REFUSED: " + why);
-            // Holds for a caught refusal too: DuctPlacer.Solve owns the unit that deleted the old draft.
             throw new PlacementRefusedException(
                 "SOLVE FAILED (this solve's unit rolled back; previous draft intact): " + why,
                 failureKind: failureKind,
@@ -89,7 +79,6 @@ internal static class Engine
         Say($"TRUNK CLEAR: len {route.LengthFt:F1} ft, {route.Polyline.Length - 2} bends; acquisition {trunk.AcquisitionMs:F0} ms, {trunk.Evidence.Acquisition.Count} elements read");
 
         var bodies = new CorridorRouter(trunkRequest).Envelope(route.Polyline);
-        // Accepted sibling branches are planned bodies for every branch after them, never self (Clearance.Check).
         var siblings = new List<double[]>();
         var routeTerminals = new HashSet<SubjectExclusion>(
             terms.Select(t => Clearance.SubjectOf(doc, t.c.Owner)));
@@ -99,8 +88,6 @@ internal static class Engine
             if (TakeoffOn(route.Polyline, t.c.Origin, 2 * trunkSize + it.BranchDiaFt + it.ClearanceFt) is not { } tap
                 || space.Tap(bodies, tap.Centre, tap.Out) is not { } port)
             { Say($"BRANCH {t.id} REFUSED: no level trunk run is long enough for a takeoff clear of its elbows — skipped"); continue; }
-            // The draft starts on the trunk centreline (conversion emits the tap) and ends at the connector, or
-            // Draft.Setback short of it for an occupied terminal or connect=false. The search reaches that exact end.
             var o = t.c.Origin;
             var near = t.occupied || !it.Connect ? Draft.Setback : 0;
             double[] finish = [o.X + outward[0] * near, o.Y + outward[1] * near, o.Z + outward[2] * near];
@@ -155,8 +142,6 @@ internal static class Engine
         return $"{Report.Word(best.Verdict)}: {best.Reason}{(blocker != null ? $" — blocker {blocker}" : "")}. Cheapest levers: trunk.elevationFt, a keepOut, endpoints, then clearanceIn.";
     }
 
-    // The point on a level trunk run nearest the terminal in plan, kept `margin` from both run ends, and the
-    // horizontal outward axis toward the terminal.
     static (double[] Centre, double[] Out)? TakeoffOn(double[][] trunk, XYZ terminal, double margin)
     {
         (double[] Centre, double[] Out)? best = null;
@@ -180,7 +165,6 @@ internal static class Engine
         return best;
     }
 
-    // Drop repeated points and merge collinear runs so every drafted piece meets the next at a real bend.
     static List<double[]> Simplify(IEnumerable<double[]> points)
     {
         var result = new List<double[]>();
@@ -220,7 +204,6 @@ internal static class Engine
     }
 }
 
-// ---------- the feedback voice: Space verdicts per path, endpoint honesty, VERDICT ----------
 internal static class Report
 {
     public static string Word(RouteVerdict v) => v switch
@@ -228,7 +211,6 @@ internal static class Report
         RouteVerdict.Clear => "CLEAR", RouteVerdict.Blocked => "BLOCKED", _ => "UNKNOWN",
     };
 
-    // Records each verdict on its path and prints one line per path.
     public static void Apply(IReadOnlyList<Checked> results, Action<string> Say)
     {
         foreach (var r in results)
@@ -241,9 +223,6 @@ internal static class Report
         }
     }
 
-    // Endpoint honesty: when trunk.from/to was declared as {"element": id}, measure the gap from
-    // the trunk's path end to that element's nearest physical connector. A run that floats 18 ft
-    // above its fan while every clearance line reads clean is NOT done — say so, with the fix.
     public static void EndpointGaps(Document doc, SolveDto s, Action<string> Say)
     {
         var trunk = s.Paths.FirstOrDefault(p => p.Kind == "trunk");

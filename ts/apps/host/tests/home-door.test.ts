@@ -2,11 +2,6 @@ import { storedFiles } from "@pe/host-contracts/node/kinds";
 import { sha256Hex } from "@pe/host-contracts/node/kinds";
 import { homes } from "@pe/host-internal/target-homes";
 
-/**
- * The desktop Homes door on a real temp home, real `pe.db` and real files (ADR 0072 seam 5): a
- * settings save is a `home_write` row by logical address, undo and the Timeline key on `seq`, and
- * an Aperture clear whose T3 apply fails puts the tier file back and says so.
- */
 import {
   AuthorityDb,
   workAuthor,
@@ -85,7 +80,6 @@ describe("desktop Homes door", () => {
     const second = await save(page("b"), ribbonFile().sha256);
     const third = await save(page("a"), ribbonFile().sha256);
     expect([second.ok, third.ok]).toEqual([true, true]);
-    // No OS path is recorded: the row names the file by its home id and relative path.
     const log = await homeWriteLog(services);
     expect(log.map((w) => [w.seq, w.at.tier, w.at.relPath, w.undoneBySeq])).toEqual([
       [1, "user", "Settings/toolbar.json", null],
@@ -94,7 +88,6 @@ describe("desktop Homes door", () => {
     ]);
     expect(JSON.stringify(log)).not.toContain(user.root);
 
-    // The file holds A again, as after write 1: the Timeline still offers write 3, not a hidden save.
     const before = await timeline();
     expect(before.rows.map((r) => ("seq" in r ? [r.seq, r.undoable] : r))).toEqual([
       [1, false],
@@ -132,7 +125,6 @@ describe("desktop Homes door", () => {
     expect(middle.undo).toMatchObject({ ref: { homeWrite: 2 }, refusal: null });
     await homeWriteTimelineSource.step("undo", middle.undo!.ref, by);
     expect((ribbonFile().json as { ribbon: string }).ribbon).toBe(page("a"));
-    // A first save undoes to absence.
     await homeWriteTimelineSource.step("undo", (await timeline()).undo!.ref, by);
     expect(ribbonFile().sha256).toBeNull();
     expect((await homeWriteLog(services)).map((w) => [w.seq, w.undoneBySeq, w.undoOfSeq])).toEqual([
@@ -143,7 +135,6 @@ describe("desktop Homes door", () => {
       [5, null, 2],
       [6, null, 1],
     ]);
-    // Every save left its file whole: no staged temp file survives beside it, first save included.
     const settings = dirname(ribbonFile().path!);
     expect(
       existsSync(settings) ? readdirSync(settings).filter((n) => n.endsWith(".tmp")) : [],
@@ -259,7 +250,6 @@ describe("desktop Homes door", () => {
       read: async () => ({ "aperture-messages-0123456789": { driver: "claudeAgent" } }),
       apply: async (mutations) => {
         applied.push(mutations);
-        // T3 sees the user tier already cleared when it is asked to change.
         expect((aperture().json as { gateway: unknown }).gateway).toBe(false);
         throw new Error("settings not loaded");
       },
@@ -325,7 +315,6 @@ describe("desktop Homes door", () => {
         (n) => n.startsWith(`${basename(path)}.`) && n.endsWith(".tmp"),
       );
 
-    // First save publishes atomically and leaves no temp file beside the target.
     const fresh = fileIn("fresh.json");
     const wrote = storedFiles.writeHome(fresh, '{"a":1}', null);
     expect(wrote).toEqual({
@@ -336,7 +325,6 @@ describe("desktop Homes door", () => {
     });
     expect([readFileSync(fresh.path, "utf8"), temps(fresh.path)]).toEqual(['{"a":1}', []]);
 
-    // A file already there is a conflict naming its hash; nothing is touched or staged.
     expect(storedFiles.writeHome(fresh, '{"a":2}', null)).toEqual({
       ok: false,
       kind: "conflict",
@@ -344,7 +332,6 @@ describe("desktop Homes door", () => {
     });
     expect([readFileSync(fresh.path, "utf8"), temps(fresh.path)]).toEqual(['{"a":1}', []]);
 
-    // Overwrite with matching expectedSha256 succeeds and respects `{ restPrior: false }` (P-022a).
     const updated = storedFiles.writeHome(fresh, '{"a":2}', sha256Hex('{"a":1}'), {
       restPrior: false,
     });
@@ -356,7 +343,6 @@ describe("desktop Homes door", () => {
     });
     expect([readFileSync(fresh.path, "utf8"), temps(fresh.path)]).toEqual(['{"a":2}', []]);
 
-    // Stale expectedSha256 on an existing file conflicts without altering bytes.
     const raced = fileIn("raced.json");
     writeFileSync(raced.path, "theirs");
     expect(storedFiles.writeHome(raced, "mine", null)).toEqual({

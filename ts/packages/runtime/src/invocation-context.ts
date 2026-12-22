@@ -15,41 +15,18 @@ import { stateTree } from "@pe/host-contracts/node/service-identity";
 import type { CliDoOutboxRecord, InvocationRecord } from "./invocation-context.browser.ts";
 export type { CliDoOutboxRecord, InvocationRecord } from "./invocation-context.browser.ts";
 
-/**
- * How Node code reaches a Pe host (ADR 0072, P-009). There is no ambient per-request context: no
- * ambient async context, on any platform. Two transports exist, and the URL a caller holds picks one:
- *
- * - **Out of process** (the `pea` CLI, stdio MCP, a harness child): a plain HTTP call to the bound
- *   host carrying this process's own caller context (`HOST_CONTEXT_VARIABLE`, the terminal token).
- * - **In process** (an MCP tool the host itself runs): the host binds the request's verified
- *   identity to a private `http://<id>.pe.invalid` origin (`bindHostOrigin`) and hands the tool
- *   that origin as its base URL. A request to it never touches the network: it is handed to the
- *   bound handler (the host's `@pe/host-core` `InProcDoor`) under that identity. `.invalid` never
- *   resolves (RFC 6761), so a leaked origin fails closed rather than reaching another server.
- */
-
 export const PE_AGENT_SHELL_VARIABLE = "PE_AGENT_SHELL";
-
-/* ── In-process host origins ──────────────────────────────────────────────────────────────── */
 
 const HOST_ORIGIN_SUFFIX = ".pe.invalid";
 type HostOriginHandler = (request: Request) => Promise<Response>;
-/** Bound origin → handler. An entry lives exactly as long as its binder holds it (one tool call). */
 const hostOrigins = new Map<string, HostOriginHandler>();
-/** Pending admissions of in-process callers: memory only, released with their origin. */
 const hostOriginOutbox = new Map<string, Map<string, InvocationRecord>>();
 
 export interface HostOrigin {
-  /** `http://<id>.pe.invalid`: the base URL the bound caller passes to every Pe client. */
   readonly baseUrl: string;
-  /** Unbinds the origin; a request to it afterwards rejects. Idempotent. */
   readonly release: () => void;
 }
 
-/**
- * Binds `handle` to a fresh private origin. Every `contextFetch` to that origin becomes
- * `handle(request)`, with the request's URL unchanged; the handler maps it onto its own door.
- */
 export function bindHostOrigin(handle: HostOriginHandler): HostOrigin {
   const origin = `http://${randomUUID()}${HOST_ORIGIN_SUFFIX}`;
   hostOrigins.set(origin, handle);
@@ -63,13 +40,10 @@ export function bindHostOrigin(handle: HostOriginHandler): HostOrigin {
   };
 }
 
-/** The bound origin a host-slot string names, if any (action-client slots embed their base URL). */
 const boundOutbox = (slot: string) => {
   for (const [origin, outbox] of hostOriginOutbox) if (slot.includes(origin)) return outbox;
   return undefined;
 };
-
-/* ── Out-of-process action outbox (CLI) ───────────────────────────────────────────────────── */
 
 function terminalToken() {
   return credentialRegistry.read(
@@ -83,7 +57,6 @@ function capturedContextHash() {
     .digest("hex");
 }
 function outboxFile(slot: string) {
-  // The caller's slot already includes the host base. A new root must find old pending intent.
   const hash = createHash("sha256").update(slot).digest("hex");
   return outboxKind.in(stateTree(runtimeRoot()), resolveLaneAndRoot().serviceName, hash);
 }
@@ -111,7 +84,6 @@ const assertOutboxOwner = (id: string, contextHash: string | undefined) => {
       `Unacknowledged action '${id}' belongs to a different or unproven captured caller context; its original bytes remain retained`,
     );
 };
-/** An outbox entry can be resumed only by the context that wrote it. */
 export function readOutbox(slot: string): InvocationRecord | undefined {
   const bound = boundOutbox(slot);
   if (bound) return bound.get(slot);
@@ -130,7 +102,6 @@ export function writeOutbox(slot: string, value?: InvocationRecord): void {
     return;
   }
   const file = outboxFile(slot);
-  // Clearing or acknowledging pending bytes cannot transfer their original causal authority.
   readOutbox(slot);
   if (!value) return unlinkMissingOk(file.path);
   updateState(file, () =>
@@ -156,7 +127,6 @@ const doOutboxFile = (hostBaseUrl: string, actionId: string) =>
       .update(JSON.stringify([hostBaseUrl.replace(/\/+$/, ""), actionId]))
       .digest("hex"),
   );
-/** Reads a caller-bound CLI Do outbox record; fails closed if another context owns it. */
 export function readDoOutbox(hostBaseUrl: string, actionId: string): CliDoOutboxRecord | undefined {
   if (hostOrigins.has(hostBaseUrl)) return undefined;
   const read = readFile(doOutboxFile(hostBaseUrl, actionId));
@@ -165,7 +135,6 @@ export function readDoOutbox(hostBaseUrl: string, actionId: string): CliDoOutbox
   assertOutboxOwner(read.value.actionId, read.value.contextHash);
   return read.value;
 }
-/** Atomically reserves a caller-bound Do outbox slot (temp + hard-link `EEXIST`); never overwrites. */
 export function claimDoOutbox(
   hostBaseUrl: string,
   actionId: string,
@@ -193,7 +162,6 @@ export function claimDoOutbox(
     unlinkMissingOk(tmp);
   }
 }
-/** Clears a CLI Do outbox record ONLY when owner `contextHash` and `firstSentAt` still match. */
 export function clearDoOutbox(hostBaseUrl: string, actionId: string, firstSentAt: string): void {
   if (
     !hostOrigins.has(hostBaseUrl) &&
@@ -202,13 +170,6 @@ export function clearDoOutbox(hostBaseUrl: string, actionId: string, firstSentAt
     unlinkMissingOk(doOutboxFile(hostBaseUrl, actionId).path);
 }
 
-/* ── The one fetch ────────────────────────────────────────────────────────────────────────── */
-
-/**
- * A bound in-process origin goes to its handler; a loopback host call carries this process's
- * caller context and runtime owner; anything else (external docs, assets) is a plain fetch that
- * never receives operator identity.
- */
 export const contextFetch: typeof fetch = (input, init) => {
   const address = input instanceof Request ? input.url : String(input);
   const url = URL.parse(address);
@@ -231,6 +192,5 @@ export const contextFetch: typeof fetch = (input, init) => {
   return globalThis.fetch(input, { ...init, headers });
 };
 
-/** Whether a host call from here carries a caller context, and so may have a thread of its own. */
 export const carriesCallerContext = (): boolean =>
   Boolean(process.env[HOST_CONTEXT_VARIABLE]?.trim());

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 
 namespace Pe.Shared.RevitData;
@@ -22,5 +23,5 @@ public sealed record RibbonCommandRow(
 
 public sealed record RibbonCommandPostRequest(string CommandId);
 
-/// <summary>Revit accepted the command into its post queue.</summary>
+[Description("Revit accepted the command into its post queue.")]
 public sealed record RibbonCommandPostData(string CommandId);

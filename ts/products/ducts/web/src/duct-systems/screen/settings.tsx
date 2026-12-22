@@ -12,7 +12,6 @@ const AIR_WORDS: Record<DuctAirType, string> = {
   unknown: "Unknown / mixed",
 };
 
-/** This ducts-owned palette never reaches Revit. */
 export function SystemColours({ work }: { work: LossesWork }) {
   const colours = coloursOf(work.doc);
   const cell = work.doc?.systemColours ?? {};

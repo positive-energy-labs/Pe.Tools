@@ -164,7 +164,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     Effect.map(Context.pick(HomesService, ContentStore, AuthorityDb, RunRegistry)),
   );
   const hostState = config.stateTree;
-  // Promise-shaped route callbacks share the route scope, including in-flight bridge reads.
   const callbacks = yield* FiberSet.make();
   const forkCallback = yield* FiberSet.runtime(callbacks)();
   const runRouteEffect = yield* FiberSet.runtimePromise(callbacks)();
@@ -176,14 +175,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const log = (entry: Effect.Effect<void>) => {
     forkCallback(entry);
   };
-  // J5: Revit spools every sync attempt while the host may be down. Import at boot and on each roster.
   const importSyncs = syncImporter(
     join(config.rootPath, "cache", "sync-spool"),
     runPort,
     Context.make(AuthorityDb, yield* AuthorityDb).pipe(Context.add(BlobStore, yield* BlobStore)),
   );
-  // Discover `projectHome` once per live non-family document opening via `project.home.get`
-  // so `FleetDocument.projectHome` stays populated for project-tier settings & Pod Do-scripts.
   const probedProjectHomes = new Set<string>();
   yield* Effect.forkScoped(
     Stream.runForEach(fleet.events, (event) =>
@@ -222,10 +218,8 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       }),
     ),
   );
-  /** A fact whose key is the canonical dep it moves. */
   const canonical = (dep: FeedDep) => facts.append({ kind: "reading", key: dep, dep });
   const pictures = yield* PictureCaptureStore;
-  // Unbound is a working state (ADR 0037 rule 2): the host starts, and the feed says where it looked.
   const rootsOwner = acquireContentRoots();
   yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
   for (const line of homeLogLines(contentHomesFound())) yield* Effect.logInfo(line);
@@ -251,8 +245,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     },
   });
   bindPodIndex(content.lifecycle);
-  // Thread lifecycle and canonical thread IDs are owned externally by T3 (`t3.db`), so Pe does not
-  // maintain a shadow thread registry here; validate only a bounded, safe non-empty thread ID.
   const pointers = openThreadPointers(
     hostState(),
     (id) =>
@@ -280,9 +272,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     value: NonNullable<NoticeSources["machine"]>;
   };
   let committedMachine: Census | undefined;
-  /** A finished census awaiting the commit that lands its frame with its rows. */
   let pendingMachine: Census | undefined;
-  // A census still describes the shell when nothing it read moved since.
   const holds = (census: Census) =>
     shell.matches(census.inputs) && census.roster === inventoryInput.current;
   const censusInputs = () => {
@@ -340,8 +330,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     if (!following) return;
     timer ??= setTimeout(() => {
       timer = undefined;
-      // A Register that cannot commit this time keeps what it shows and tries again on the next
-      // change; it never takes the host down.
       try {
         commitRegister();
         registerFailing = false;
@@ -449,7 +437,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   });
   contributionChanged = () => {
     contributionPublication = catalog.changed({ kind: "content" });
-    // The Pods home's members are what `local:pod.*` leaves read: their change is its fact.
     canonical(feedDep.home("pods"));
   };
   const authorityDb = yield* AuthorityDb;
@@ -517,7 +504,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       script: async (key, scope, page) =>
         resolvePodActScript(key, page, scope.documentKey ? await scopedPointer(scope) : undefined),
     },
-    // Bytes, not a list: a member read waits for any rebuild a change signal started.
     contributionRead: async (key, hash) => {
       await content.settled();
       return content.member(key, hash);
@@ -560,7 +546,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       [...keys].map((key) => routes.workspace.documentWorkHistory(key)),
     );
     const syncs = await runPort(timelineSyncs([...keys]).pipe(Effect.provideContext(designs)));
-    // History points, alternatives and pins, joined by ID from their durable owners (zero Revit).
     const design = identified
       ? await runPort(timelineDesign([...keys]).pipe(Effect.provideContext(designs)))
       : undefined;
@@ -577,7 +562,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     const domains = new Set(transfer.frames.map((frame) => frame.domain));
     if (domains.has("Machine")) canonical(feedDep.machine);
     if (domains.has("Inventory")) canonical(feedDep.inventory);
-    // The automatic thread-work diagnostic follows every transfer, including Work.
     canonical(feedDep.shell);
   });
   yield* Effect.addFinalizer(() =>
@@ -601,7 +585,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     const roster = inventoryInput.committed;
     return (value) => {
       if (!shell.matches(inputs) || roster !== inventoryInput.current) return;
-      // The Register publisher commits Machine and its rows together.
       pendingMachine = { inputs: { Inventory: inputs.Inventory }, roster, value };
       changed();
     };

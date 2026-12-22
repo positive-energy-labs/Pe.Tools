@@ -16,15 +16,6 @@ const captureView = createCaptureViewTool(async (host, documentKey, session) => 
   });
 });
 
-/**
- * The project home of an open document, as the host resolves it from the document's pointer.
- * SHIM: borrows the host's settings-tiers read (the owner accepted the reuse, 2026-11-30) for its
- * project-tier `home`. No setting owner exists for document parses, and borrowing a real owner
- * would read files this caller does not need, so it names `read-document`, a
- * settings file that never exists: the read costs one missing-file probe per home. Replace it
- * with a host homes read (`targetHomes` behind a local op) when a second caller needs a document's
- * homes, or when those probes show up on a slow shared drive.
- */
 async function documentProjectHome(
   hostBaseUrl: string,
   documentKey: string,
@@ -42,14 +33,6 @@ const readDocument = createReadDocumentTool(
   (host) => (documentKey) => documentProjectHome(host.baseUrl, documentKey),
 );
 
-/**
- * Pea's product surface: three capability doors over ONE catalog (`pe_find` ranks it, `pe_read`
- * runs rows that do not mutate, `pe_do` runs the main act), and the media
- * and docs helpers that do not fit a JSON row. Session lifecycle is in the catalog like everything
- * else. Document calls require an explicit key.
- */
-// Keyed by each tool's own id, spelled out so the keys are known at compile time (a test holds
-// each key to its tool's id): `peaToolLabels` must then name every one.
 export const peaProductTools = {
   pe_find: peFind,
   pe_read: peRead,
@@ -64,8 +47,6 @@ export const peaProductTools = {
   revit_docs_fetch: revitDocsFetch,
 };
 
-/** What a person reads for each of Pe's tools in a chat. A tool registered above without a
- *  label here does not compile. */
 export const peaToolLabels: Readonly<Record<keyof typeof peaProductTools, string>> = {
   pe_find: "Find a capability",
   pe_read: "Read",

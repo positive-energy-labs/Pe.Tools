@@ -18,15 +18,10 @@ const reads = z.partialRecord(domain, shellBasisSchema);
 
 export const shellRunsSchema = z.strictObject({
   rows: z.array(registerRowSchema),
-  /** The revision a person last read of each row. */
   seen: z.record(z.string(), counter),
   delivery: z.strictObject({
     tray: z.boolean(),
     looking: z.array(z.string()),
-    /**
-     * The Place Pea last opened for each conversation, numbered per host start so a window
-     * showing that conversation follows each open once. Memory only: a restart forgets it.
-     */
     shown: z.record(z.string(), z.strictObject({ place: z.uuid(), n: counter })),
   }),
 });
@@ -59,23 +54,8 @@ const openPlaceActSchema = placeOpenIdentitySchema.extend({
   ]),
 });
 export type OpenPlaceAct = z.infer<typeof openPlaceActSchema>;
-/**
- * Place acts carry no row: each is the person's (or Pea's), made when they made it, and the host
- * applies it to the row as it stands (`PlaceStore.tla`). The row is the one store of a Place's
- * fields; a window's address only names the Place.
- */
 const placeActSchemas = [
-  /**
-   * An opener: a link with fields and no live Place (a paste, a bookmark, a Page's link, Pea's
-   * open). The route's Place policy determines the binding and whether copies are allowed.
-   * The host updates named fields on the newest Place in that binding or enrolls one as `requestId`.
-   * Replays return the recorded outcome within the named host start. A named document must be open.
-   */
   openPlaceActSchema,
-  /**
-   * Place `id` is now on `document`. The fields its old document owned reset to their defaults;
-   * nothing is remembered per document.
-   */
   z.strictObject({
     kind: z.literal("retarget-place"),
     reads: placeReads,
@@ -83,12 +63,6 @@ const placeActSchemas = [
     document: documentKeySchema,
     at,
   }),
-  /**
-   * A person's (or Pea's) field change on Place `id`: each named field set to its value, or reset
-   * (`null`; a field whose default is `null` resets either way). `on` is the document the person saw the Place on and `basis` the length of the Save As
-   * journal their window had seen: the host saves the patch while the row is on `on`, as the Save
-   * Ases after `basis` renamed it, and refuses it `moved` otherwise. A patch never moves a Place.
-   */
   z.strictObject({
     kind: z.literal("patch-place"),
     reads: placeReads,

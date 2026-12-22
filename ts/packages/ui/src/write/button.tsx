@@ -11,21 +11,17 @@ import {
   type Presser,
 } from "./command.ts";
 
-/** Native attributes pass through (`commandfor`/`command`, `aria-*`, `data-*`), so a write button can open a popover or dialog. */
 type Pass = Omit<Attrs<HTMLButtonElement>, "disabled" | "title" | "className" | "onClick" | "name">;
 type Look = Pass & {
-  /** The accessible name; also the face unless `children` gives a rich one (thumbnail, key hint, two lines). */
   label: string;
   children?: ReactNode;
   icon?: ReactNode;
   iconOnly?: boolean;
   kind?: "quiet" | "framed" | "commit";
   nav?: "back" | "forward" | "out";
-  /** Overlay's hint; a refusal or an icon-only label takes the same slot (COHESION 8). */
   hint?: string;
   refusal?: string | null;
 };
-/** The consumer's reviewed command supplies the body; Apply runs `apply` on the originating name. */
 export type Plan = { sentence: string; rows: readonly ReactNode[]; apply: Act };
 type Local = { onPress?: () => void; busy?: boolean; pressed?: boolean };
 type Shared = { name: CommandName } & (
@@ -50,7 +46,6 @@ function Face(p: Look & Local & { ref?: Ref<HTMLButtonElement>; name?: CommandNa
       {...{ "aria-busy": p.busy || undefined, "aria-disabled": inert || undefined }}
       data-control={p.kind ?? "framed"}
       className="relative"
-      // aria-disabled keeps focus and the hint; a prevented click also stops the native command.
       onClick={(e) => (inert ? e.preventDefault() : p.onPress?.())}
     >
       <span className="inline-flex items-center gap-1">
@@ -64,7 +59,6 @@ function Face(p: Look & Local & { ref?: Ref<HTMLButtonElement>; name?: CommandNa
   return hint ? <Hint text={hint} trigger={face} /> : face({});
 }
 
-/** The thrown or long reason, one press away. */
 export const OutcomeDetails = (p: { detail?: string | null }) =>
   p.detail ? (
     <details className="open:basis-full">
@@ -76,8 +70,6 @@ export const OutcomeDetails = (p: { detail?: string | null }) =>
 const blank = { kind: "advisory", text: "" } as const;
 const tone: Record<string, string> = { ok: "done", refused: "caution", error: "caution" };
 
-/** The one outcome line: inline, never a toast; Pea's presses wear the pea word. Cut, its whole
- *  text is its hint on hover and on focus (RW2). */
 export function OutcomeLine(
   p: Outcome | { kind: "busy"; text: string; detail?: never; by?: never },
 ) {
@@ -99,7 +91,6 @@ export function OutcomeLine(
   );
 }
 
-/** Local press (`onPress`), or a named command the human, the tutorial and Pea press alike. */
 export function Button(p: ButtonProps) {
   return "name" in p ? <Named {...p} /> : <Face {...p} />;
 }
@@ -111,7 +102,6 @@ function Named(p: Look & Shared) {
     pop?.showPopover({ source: ref.current! });
     pop?.querySelector<HTMLElement>("[data-control=commit]")?.focus();
   };
-  // Armed until apply or cancel (row 12): Escape or a click away only closes the review.
   const end = () => (ref.current?.focus(), setPlan(undefined));
   const act: Act =
     "act" in p
@@ -126,7 +116,6 @@ function Named(p: Look & Shared) {
   return (
     <>
       <Face {...p} {...{ ref, busy: !!s.busy, pressed: plan && true }} />
-      {/* The slot is always there and takes the row's rest, so a landing outcome moves nothing (W7). */}
       <OutcomeLine {...(s.outcome ?? blank)} />
       {plan && (
         <Popover id={id} label={p.label} trigger={() => null}>

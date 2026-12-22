@@ -1,6 +1,5 @@
 namespace Pe.Space;
 
-/// <summary>An operation-local index over focus element bounds, never their Revit objects.</summary>
 public sealed class SceneFocusIndex {
     private sealed record Node(Aabb Box, Node? Left, Node? Right);
     private readonly Node? _root;

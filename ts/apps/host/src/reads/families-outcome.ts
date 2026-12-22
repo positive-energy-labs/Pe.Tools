@@ -1,5 +1,4 @@
-/** Presentation of the single semantic Families Apply result. */
-// TODO: F3a live write proof remains owed: Broan reload refused system compatibility (7524f854-2853-4b41-9929-d551a7d8319e); see .artifacts/accept/u2-f3a/RESULTS.md.
+// TODO: 2026-12-21 Verify Broan reload after resolving system compatibility refusal 7524f854-2853-4b41-9929-d551a7d8319e.
 import {
   familyApplyResultSchema,
   writePreviewSchema,
@@ -25,7 +24,6 @@ const receiptsOf = (action: ApplyReceipt) =>
     ? applyResults(action.result).flatMap((result) => result.native.receipts)
     : [];
 
-/** Counts and the common artifact parent, straight from the host result. */
 export function applyTally(action: ApplyReceipt) {
   const receipts = receiptsOf(action);
   const dirs = [

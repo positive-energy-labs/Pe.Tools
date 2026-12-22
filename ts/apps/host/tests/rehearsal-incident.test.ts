@@ -31,8 +31,6 @@ import {
 
 const rollbackError = "The rollback group did not close cleanly.";
 const stepFailure = "Recipe interrupted after the level commit.";
-// Separate fixture IDs from the earlier confirmation. The Windows proof checks the
-// native survivor by both keys. Here the host must retain that pairing through reopen.
 const survivor = {
   elementId: 900002,
   uniqueId: "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-000dbba2",
@@ -198,7 +196,6 @@ async function proveIncident({
     expect(only.json).toMatchObject({ ...evidence, alternative: fresh, region: null });
     expect(existsSync(staged.folder)).toBe(false);
 
-    // Drive the real duct product's Work preparation, preview and journal settlement.
     const by = await settle(
       writer({
         requestId: crypto.randomUUID(),

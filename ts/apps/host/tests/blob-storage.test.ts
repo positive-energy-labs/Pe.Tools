@@ -47,7 +47,6 @@ for (const level of ["root", "blobs", "sha256", "shard", "leaf"] as const) {
         const path = authority.pathOf(sha256);
         const disposable = join(dir, "disposable");
         const cache = makeDesktopCacheBlobStore(disposable);
-        // A new address in the same shard would write through a directory alias.
         const other = level === "leaf" ? bytes : Buffer.from("other-37");
         const digest = sha256Hex(other);
         const prefix = sha256.slice(0, 2);
@@ -64,7 +63,6 @@ for (const level of ["root", "blobs", "sha256", "shard", "leaf"] as const) {
         if (level === "leaf") symlinkSync(path, link);
         else directoryLink(join(retained, suffix), link);
 
-        // The exact retained root may be a link, but links below it are never storage.
         if (level !== "root") {
           const alias = join(dir, "alias");
           directoryLink(disposable, alias);

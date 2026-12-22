@@ -2,7 +2,6 @@ using Newtonsoft.Json.Linq;
 
 namespace Pe.App.Analytics;
 
-// TS owns the schema. ReceiptEnvelopeTests validates these names against its registry.
 internal static class ReceiptEventIds {
     internal const string AppBoot = "app_boot";
     internal const string DocumentOpen = "revit_document_open";
@@ -22,7 +21,6 @@ internal static class ReceiptEventIds {
     };
 }
 
-/// <summary>No durable delivery queue. An unavailable host costs at most 64 pending facts.</summary>
 internal sealed class NativeReceiptBuffer {
     private readonly Queue<JObject> _pending = new();
     private readonly object _gate = new();

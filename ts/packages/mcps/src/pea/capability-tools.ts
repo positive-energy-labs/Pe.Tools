@@ -26,7 +26,6 @@ import { peSourceTree } from "./source-tree.ts";
 
 type DocumentRequest = z.infer<typeof documentRequestSchema>;
 
-/** The compressed map: counts per kind and a few rows per kind. Map before territory. */
 function capabilityMap(rows: readonly Agent.Capability[], perKind = 4) {
   const kinds = Agent.capabilityKindSchema.options.map((kind) => {
     const of = rows.filter((row) => row.kind === kind).sort((a, b) => b.rank - a.rank);
@@ -40,7 +39,6 @@ function capabilityMap(rows: readonly Agent.Capability[], perKind = 4) {
   return { total: rows.length, kinds: kinds.filter((entry) => entry.count > 0) };
 }
 
-/** Dispatch a discoverable HTTP entry through its declared method and schema. */
 async function callCatalogRoute(
   base: string,
   key: string,
@@ -71,7 +69,6 @@ const requireDocumentKey = (needs: string, key: string | undefined) => {
     throw Error("Target choose: missing. Pass documentKey from pe_find.");
 };
 
-/** `<home>/<path>` as the file Work of `route`; a file whose home holds another route refuses. */
 function fileWorkKey(address: string, route: string) {
   const cut = address.indexOf("/");
   const file = Agent.fileAddressSchema.safeParse({
@@ -207,7 +204,6 @@ const runInputSchema = z.object({
 });
 type RunInput = z.infer<typeof runInputSchema>;
 
-// MCP tools require an object at the top level; the two strict arms still validate separately.
 const peDoInputSchema = z
   .strictObject({
     ...runInputSchema.shape,
@@ -248,8 +244,6 @@ export const peDo = createTool({
   inputSchema: peDoInputSchema,
   execute: async (input, context) => {
     if (input.kind === "page") {
-      // A harness re-invocation has a new MCP request id, so it is a new action.
-      // Only submitAction's transport retries retain that id and mark a re-send.
       const row = await submitAction(
         {
           id: requestIdentity(context),
@@ -329,7 +323,6 @@ export const pePageAppend = createTool({
     event: z.record(z.string(), z.unknown()),
     documentKey: z.string().min(1).optional(),
   }),
-  // The row names the document Pea worked on, as a Page's own row names its load's (ADR 0062).
   execute: ({ key, event, documentKey }, { host }) =>
     createPeClient(host.baseUrl, fetch).call("page.append", {
       params: { slug: Agent.pageSlugOf(key)! },
@@ -378,7 +371,7 @@ async function executeTool(
     };
   }
   // TODO: docs/features/routes/LEDGER.md#s7-6f559ec645 with no Target, a row that needs a document is absent from the catalog and refuses as
-  // "Unknown capability" instead of "no document" (ACP spike 2026-09-26, REPORT2.md reduced run).
+  // TODO: 2026-12-21 Report a missing document when a document-bound capability disappears from the catalog without a target.
   if (!row) return refuse(input.key, `Unknown capability '${input.key}'. Find keys with pe_find.`);
   const caller = host.caller;
   if (
@@ -460,11 +453,9 @@ async function dispatch(
   const payload: Record<string, unknown> =
     coerced && typeof coerced === "object" ? (coerced as Record<string, unknown>) : {};
   const scopeTarget: ResolvedTarget = { session: null };
-  // Linked catalog, not row.kind, owns execution; `op:` keys returned earlier, so this is a Pe route.
   if (linkedCatalog().entries.get(row.key)?.discovery?.key === row.key) {
     const response = await callCatalogRoute(host.baseUrl, row.key, payload, fetch);
     const result = await response.json();
-    // A link the model may hand on names the host's real address, never the call's private origin.
     if (response.ok && result.artifact?.url)
       result.artifact.url = new URL(result.artifact.url, host.publicBaseUrl).toString();
     return {
@@ -500,7 +491,6 @@ async function dispatch(
       throw Error(`This Pea door does not handle ${row.key}.`);
     case "document":
     case "recent": {
-      // Reading a document pointer is its mention: the facts a first hop needs, read now.
       if (!catalog) throw Error("A document row needs the catalog it was read from.");
       return { ok: true, target: scopeTarget, result: mentionOf(row, catalog) };
     }
@@ -527,7 +517,6 @@ async function dispatch(
     }
     case "route-doc":
     case "route-command": {
-      // The host checks the route lease again when opening, reading or setting a Place.
       const view = row.source === "browser Page" ? /^route:(.+)\.(view|set)$/.exec(row.key) : null;
       const route = view?.[1];
       if (view && route) {
@@ -545,7 +534,6 @@ async function dispatch(
           const facing = face === undefined ? undefined : Agent.routeFacingSchema.parse(face);
           if (facing && named !== undefined) throw Error("facing opens the tool: omit place.");
           const builtin = Agent.builtinViewRoute(route);
-          // A valid unnamed patch seeds the open. Otherwise let the host judge it on the Place.
           const subject =
             named === undefined && builtin
               ? Agent.routeAddress(builtin).agent.patch.safeParse(rest).data
@@ -617,7 +605,6 @@ async function dispatch(
       if (parsed && row.source === "route graph")
         return { ok: true, target: scopeTarget, result: await routeGraph(host, parsed.route) };
       if (!parsed) throw new Error(`Malformed route key '${row.key}'.`);
-      // A route whose Work is one file (`routeNeeds` "nothing") is named by that file, not a document.
       const fileWork = row.needs === "nothing";
       if (fileWork && input.file === undefined)
         throw new Error(
@@ -640,7 +627,6 @@ async function dispatch(
         if (parsed.route === Agent.familiesRouteState.route && !("isError" in result))
           result.hint =
             "This is authored Work. Read route:families.view for the currently visible matrix or past reading; no matrix read is started.";
-        // ponytail: families is the only route keyed by loaded Revit types; generalize when a second route needs it
         if (parsed.route !== Agent.familiesRouteState.route || "isError" in result)
           return { ok: !("isError" in result), target: scope.target, result };
         const familyScope = Agent.familiesRouteState.schema.safeParse(result.doc).data?.scope.edit
@@ -783,7 +769,6 @@ function parseTarget(value: unknown): ResolvedTarget | null {
   };
 }
 
-/** One stateless evaluation of a registered host read (`reads.value`). */
 async function valueOnce(host: PeaToolHost, read: string, args: unknown) {
   const res = await createPeClient(host.baseUrl, fetch).response("reads.value", {
     body: { read, args },
@@ -805,7 +790,6 @@ async function valueOnce(host: PeaToolHost, read: string, args: unknown) {
   };
 }
 
-/** Pea's undo and redo go through the host Timeline's one step door (ADR 0042). */
 async function timelineStep(
   host: PeaToolHost,
   route: string,
@@ -877,7 +861,6 @@ async function routeFetch(
   return payload;
 }
 
-/** The one capability read: `GET /pe/capabilities`. */
 export async function readCatalog(
   url: string,
   scope: HostSessionScope = {},

@@ -1,10 +1,3 @@
-/**
- * The /ducts subject is a Revit system, never a group (pressure-drop ledger, 2026-10-21). A system
- * spans every group it is in (`groups[].systemNames`). Shared groups are sections, not membership:
- * only owned elements and shared pricing paths belong to the subject. What blocks it is the runs from a fan to the
- * system's terminals, the system's own elements (its open ends), and the units on those runs.
- * Everything else inside a shared group is the other systems' and never blocks this one.
- */
 import { markOf } from "./terminal-flows.ts";
 import { groupTree, pathTo } from "./topology.ts";
 import type { DuctSnapshot } from "./types.ts";
@@ -12,15 +5,12 @@ import type { DuctSnapshot } from "./types.ts";
 type Snapshot = Pick<DuctSnapshot, "groups" | "nodes" | "segments"> &
   Partial<Pick<DuctSnapshot, "systems">>;
 
-/** The picker's name for the groups no Revit system claims. */
 export const NO_SYSTEM = "no system";
 
-/** One pickable system: its name, classification, groups, and the tags of the units rooting them. */
 export interface SystemEntry {
   name: string;
   classification: string | null;
   groups: string[];
-  /** Unit tags (else family) of the groups' roots, in a person's words. */
   units: string[];
   terminals: number;
 }
@@ -30,13 +20,11 @@ const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: "base
 const ownedBy = (name: string, systemName: string | null | undefined) =>
   name === NO_SYSTEM ? !systemName : systemName === name;
 
-/** The groups a system is in, in snapshot order; `no system` is the groups no system claims. */
 export const groupsOfSystem = (snapshot: Pick<DuctSnapshot, "groups">, name: string) =>
   snapshot.groups.filter((g) =>
     name === NO_SYSTEM ? g.systemNames.length === 0 : g.systemNames.includes(name),
   );
 
-/** Every system the snapshot's groups carry, by name (SA 2 before SA 19), `no system` last. */
 export function systemsOf(snapshot: Snapshot): SystemEntry[] {
   const nodes = new Map(snapshot.nodes.map((n) => [n.id, n]));
   const classOf = new Map((snapshot.systems ?? []).map((s) => [s.name, s.classification]));
@@ -74,25 +62,17 @@ export function systemsOf(snapshot: Snapshot): SystemEntry[] {
 
 export interface SystemScope {
   name: string;
-  /** Every group the system is in. */
   groups: readonly string[];
-  /** The groups that hold one of the system's terminals or elements: the ones whose runs price it. */
   pricing: ReadonlySet<string>;
-  /** Per group, the other systems it carries; absent when the group is the system's alone. */
   shared: ReadonlyMap<string, readonly string[]>;
-  /** The system's terminals. */
   terminals: ReadonlySet<number>;
-  /** The units on the runs that price the system. */
   units: ReadonlySet<number>;
-  /** What can block the system: its runs (fan to its terminals), its own elements, its units. */
   prices: ReadonlySet<number>;
-  /** Owned elements and shared fan-to-terminal paths, including their units. */
   members: ReadonlySet<number>;
 }
 
 const scopes = new WeakMap<object, Map<string, SystemScope>>();
 
-/** The system's groups and what in them prices it; cached per snapshot. */
 export function systemScope(snapshot: DuctSnapshot, name: string): SystemScope {
   const cache = scopes.get(snapshot) ?? scopes.set(snapshot, new Map()).get(snapshot)!;
   const hit = cache.get(name);
@@ -116,7 +96,6 @@ export function systemScope(snapshot: DuctSnapshot, name: string): SystemScope {
     const tree = groupTree(snapshot, g.id);
     for (const t of tree.terminals)
       if (terminals.has(t)) for (const id of pathTo(tree.parent, t)) prices.add(id);
-    // The units whose port feeds one of those runs; a group the walk roots at none keeps its roots.
     const ports = [tree.root, ...tree.extraRoots].filter((p) => p?.equipment != null);
     const fed = ports.filter((p) => prices.has(p!.element)).map((p) => p!.equipment!);
     for (const u of fed.length ? fed : g.rootIds) units.add(u);
@@ -142,10 +121,6 @@ export function systemScope(snapshot: DuctSnapshot, name: string): SystemScope {
   return scope;
 }
 
-/**
- * "SA 19 · FC-17": each group of a system named by the system and the units rooting it; two that
- * read the same are numbered ("SA 19 · no fan 2"), never told apart by a group id.
- */
 export function sectionNames(
   snapshot: Pick<DuctSnapshot, "groups" | "nodes">,
   system: string,
@@ -169,10 +144,6 @@ export function sectionNames(
   );
 }
 
-/**
- * Each open system's section names, in open order: a group two open systems share is named once,
- * by the first system that opened it.
- */
 export function sectionsOf(
   snapshot: Pick<DuctSnapshot, "groups" | "nodes">,
   systems: readonly string[],
@@ -185,12 +156,6 @@ export function sectionsOf(
 
 const unions = new WeakMap<object, Map<string, SystemScope>>();
 
-/**
- * The open systems over a snapshot as one scope; none open is the whole document (null). Groups
- * run in open order, de-duplicated, so a shared group shows once, under the first system that
- * opened it, and `shared` names its other systems from there. `name` labels the union; actions
- * that need one active system derive it at the page boundary.
- */
 export function scopeOf(snapshot: DuctSnapshot, systems: readonly string[]): SystemScope | null {
   if (!systems.length) return null;
   if (systems.length === 1) return systemScope(snapshot, systems[0]!);

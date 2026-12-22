@@ -1,10 +1,3 @@
-/**
- * One crossing of one host-bound picture. Opened by `{ask}` it resolves ONE `space.query` scene
- * answer from the host (binding picture digest, selection, and omissions as one unit), lets the
- * person orbit, cut, pick a subject face and an obstruction point, sweep through Pe.Space, and pin;
- * opened by `{pin}` it shows what was pinned with every missing or corrupt retained input named,
- * and allows re-sweeping without hiding the fresh sweep behind the saved measurement.
- */
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import type { SceneSection, spacePinReadSchema } from "@pe/host-contracts/agent";
@@ -47,10 +40,8 @@ import {
 
 export type CrossingAddress = { pin: string } | { ask: SpaceAsk & { question: { kind: "scene" } } };
 type PinRead = z.output<typeof spacePinReadSchema>;
-/** A pick's face normal; none on a section cap, which cannot start a crossing (no outward side). */
 type Picked = { point: Point; normal: Point | null; key: string };
 type Gap = { kind?: unknown; reason?: unknown };
-/** One sweep of one question; `asks` counts presses so a re-sweep is a new answer, not a stale one. */
 type Swept = { key: string; asks: number; answer?: SweepAnswer; gap?: Gap; error?: unknown };
 const CUT_PADDING_FT = 3;
 const PROFILE: SweptProfile = { widthFt: 1, heightFt: 1, clearanceFt: 0 };
@@ -79,7 +70,6 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   const pinId = "pin" in address ? address.pin : null;
   const pinned = usePin(pinId);
   const saved = pinned?.read?.pin ?? null;
-  // The one design selection: an opened question is asked of it; a pin keeps its observed bytes.
   const design = useDesign();
   const proposed = design.kind === "proposed";
 
@@ -106,14 +96,12 @@ export function Crossing({ address }: { address: CrossingAddress }) {
       ? { basis: scene.receipt.basis, observationIds: [...scene.receipt.observationIds] }
       : null);
 
-  // Interactive state, replaced wholesale by a pin on reopen.
   const [picks, setPicks] = useState<Picked[]>([]);
   const [cut, setCut] = useState<SceneSection | null>(null);
   const [view, setView] = useState<ViewState>({ hidden: new Set(), isolated: null });
   const subject = saved?.subject ?? picks[0]?.key ?? null;
   const [profile, setProfile] = useState<SweptProfile>(PROFILE);
   const used = saved?.measurement.by === "host" ? saved.measurement.clearance : profile;
-  // Start in free air off the subject's outward face normal so the swept volume never begins inside it.
   const path = useMemo<Point[] | null>(
     () =>
       saved
@@ -126,8 +114,6 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   const length = path ? pathLength(path) : 0;
   const stationFt = saved?.stationFt ?? length / 2;
   const section = saved?.section ?? cut;
-  // A pin's saved bytes are observed reality: a proposed sweep over them would answer one design
-  // under the picture of another, so it is refused by name instead.
   const designRefusal =
     saved && proposed ? "A pin shows observed reality; open its question to ask a design" : null;
   const ask = useMemo(
@@ -138,7 +124,6 @@ export function Crossing({ address }: { address: CrossingAddress }) {
     [selection, path, length, used, design, designRefusal],
   );
   const askKey = ask && JSON.stringify(ask);
-  // One answer per question and design: returning to a design shows its answer again, unchanged.
   const [swept, setSwept] = useState<Readonly<Record<string, Swept>>>({});
   const sweep = askKey ? (swept[askKey] ?? null) : null;
   const runSweep = async () => {
@@ -157,7 +142,6 @@ export function Crossing({ address }: { address: CrossingAddress }) {
       keep({ key: askKey, asks, error });
     }
   };
-  // Fresh sweep always surfaces over saved measurement so re-sweeping a pin is never hidden.
   const measurement: Measurement | null = sweep?.answer
     ? sweptMeasurement(sweep.answer, used)
     : (saved?.measurement ?? null);
@@ -311,7 +295,6 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           saved?.selection.basis.key ??
           null
         }
-        // The host refuses to pin a proposed picture (`space.pin-alternative`): a pin is observed.
         drawn={saved ? { origin: "observed" } : drawn}
         refusal={designRefusal}
       />
@@ -510,7 +493,6 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   );
 }
 
-/** What was checked, in its own tone: the path and its profile, never "subject clear". */
 const MeasurementLine = ({ label }: { label: ReturnType<typeof measurementLabel> }) => (
   <span data-tone={label.tone}>{label.text}</span>
 );

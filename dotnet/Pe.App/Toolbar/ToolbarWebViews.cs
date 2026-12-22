@@ -71,8 +71,6 @@ internal sealed class ToolbarWebViews : IDisposable {
         this._focus = null;
     }
 
-    // Revit's UI theme (not Windows') as the scheme every Pe WebView prefers, so a Page that follows prefers-color-scheme
-    // copies Revit, strip and pane alike.
     internal static CoreWebView2PreferredColorScheme RevitColorScheme =>
         UIThemeManager.CurrentTheme == UITheme.Dark
             ? CoreWebView2PreferredColorScheme.Dark
@@ -83,7 +81,6 @@ internal sealed class ToolbarWebViews : IDisposable {
         this.Find?.FollowRevitTheme();
         foreach (var view in this._strips.Values.Select(strip => strip.Page).Append(this.Pane.Page))
             view?.FollowRevitTheme();
-        // Revit swaps its ribbon brushes after this event; read them once that settles.
         _ = this.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () => {
             foreach (var strip in this._strips.Values) strip.ApplyTheme();
         });
@@ -135,8 +132,7 @@ internal sealed class ToolbarWebViews : IDisposable {
     }
 }
 
-// Shared controller setup. Setting WebView2.Source before initialization would start its default
-// environment instead of using the one owned by ToolbarWebViews.
+// FOOTGUN: Setting WebView2.Source before initialization starts the default environment and bypasses the shared controller setup.
 internal sealed class ToolbarPageView : HostedPageControl {
     private sealed record Navigation(Uri Host, Uri? Frontend, string Session, int Generation) {
         internal bool Allows(Uri destination) =>
@@ -182,7 +178,6 @@ internal sealed class ToolbarPageView : HostedPageControl {
         (!this.IsStrip || source?.Query == this._destination?.Query);
 
     internal event Action<bool>? NavigationSettled;
-    // A navigation to a new document was accepted (a reload included), before that document can use this view.
     internal event Action? NavigationAccepted;
 
     internal bool IsReadyFor(Uri destination) =>
@@ -239,7 +234,6 @@ internal sealed class ToolbarPageView : HostedPageControl {
         }
     }
 
-    // Only the verified Host can name its checkout frontend. Inspect its SPA redirect without following it.
     private static async Task<Uri?> FrontendAsync(Uri host, CancellationToken ct) {
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(host, "/"));
@@ -253,7 +247,6 @@ internal sealed class ToolbarPageView : HostedPageControl {
     private async void Initialize(object sender, RoutedEventArgs args) {
         this.Loaded -= this.Initialize;
         try {
-            // Let the visual acquire its HWND before starting the WPF WebView2 controller.
             await Dispatcher.Yield(DispatcherPriority.Loaded);
             if (this._disposed) return;
             await this._owner.Environment.InitializeAsync(this);
@@ -281,7 +274,6 @@ internal sealed class ToolbarPageView : HostedPageControl {
         }
     }
 
-    // Each live view sets its own profile's scheme; no profile handle outlives its view.
     internal void FollowRevitTheme() {
         try {
             if (!this._disposed) this._page?.SetTheme(ToolbarWebViews.RevitColorScheme);

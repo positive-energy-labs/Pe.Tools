@@ -1,8 +1,3 @@
-/**
- * Command handles (ADR 0042): the one minted name for a command, read from the generated table.
- * Apart from `handle.ts` because a Pod bundle reaches this module through `route()`: it imports the
- * generated table and types only, never the native catalog or a schema. `handle.ts` re-exports it.
- */
 import type { z } from "zod";
 import { opEffect } from "../../generated/host-ops.generated.ts";
 import type { OpKey, OpRequestOf, OpResponseOf } from "../operation-types.ts";
@@ -23,21 +18,16 @@ export interface CommandHandle<
   readonly key: K;
   readonly effect: E;
   readonly plan?: CommandHandle<string, I, unknown, "Read" | "TransactRead">;
-  /** K6: the door picks the transport from this. */
   readonly via: "command" | { route: string };
-  /** Type only: no schema reaches the browser through a command handle. */
   readonly _input?: I;
   readonly _output?: O;
 }
 
-/** Product contracts contribute their command types through their own registration modules. */
 export interface ProductCommands {}
 type Commands = typeof builtinHostActions & ProductCommands;
 type Routes = typeof httpRoutes;
 type Row<K extends CommandKey> = (typeof commandTable)[K];
-/** The generated table (K1) names every key: semantic commands, raw native commands, pe-api routes. */
 export type { CommandKey };
-/** A semantic command's own schema first, then the native DTO, then the pe-api route. */
 type CommandInput<K extends CommandKey> = K extends keyof Commands
   ? z.input<Commands[K]["input"]>
   : K extends OpKey
@@ -55,7 +45,6 @@ type CommandOutput<K extends CommandKey> = K extends keyof Commands
       ? PeRouteOutput<Routes, K>
       : unknown;
 type CommandEffect<K extends CommandKey> = Extract<Row<K>["effect"], Effect>;
-/** A sealed write's plan is required on its handle, so a verb declaration can demand `present`. */
 type Planned<K extends CommandKey, I> =
   Row<K> extends { plan: string }
     ? { readonly plan: CommandHandle<string, I, unknown, "Read" | "TransactRead"> }

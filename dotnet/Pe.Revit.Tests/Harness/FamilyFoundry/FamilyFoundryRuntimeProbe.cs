@@ -5,8 +5,6 @@ internal static class FamilyFoundryRuntimeProbe {
         if (!familyDocument.IsFamilyDocument)
             throw new InvalidOperationException("Expected a family document.");
 
-        // Reopened RFAs are already regenerated and are intentionally inspected read-only. Revit forbids an
-        // explicit Regenerate outside a transaction, while apply-time callers may already own one.
         if (familyDocument.IsModifiable)
             familyDocument.Regenerate();
 
@@ -33,11 +31,6 @@ internal static class FamilyFoundryRuntimeProbe {
             connectors.Count);
     }
 
-    /// <summary>
-    ///     Reads the family-global settings the portable `settings` section names, plus the room calculation
-    ///     point and the embedded size-table names. `FamilySizeTableManager` is the only door to table data,
-    ///     so asking it for the names is the one independent check available without exporting every table.
-    /// </summary>
     private static RuntimeFamilySettingsProbe CollectSettings(Document familyDocument) {
         var family = familyDocument.OwnerFamily;
         var points = new FilteredElementCollector(familyDocument)
@@ -59,7 +52,6 @@ internal static class FamilyFoundryRuntimeProbe {
             ReadBoolean(family, BuiltInParameter.FAMILY_ALLOW_CUT_WITH_VOIDS),
             ReadInteger(family, BuiltInParameter.FAMILY_CONTENT_PART_TYPE),
 #if REVIT2026_OR_GREATER
-            // Revit 2026 removed the OmniClass parameter; see FamilyModelSettings.OmniClass.
             null,
 #else
             family?.get_Parameter(BuiltInParameter.OMNICLASS_CODE)?.AsString(),

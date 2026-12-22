@@ -1,4 +1,3 @@
-/** Worker files are a disk boundary: decode strings, then mint their state scope again. */
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { stateTree } from "@pe/host-contracts/node/service-identity";

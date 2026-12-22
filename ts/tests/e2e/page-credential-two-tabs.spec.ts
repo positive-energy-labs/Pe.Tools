@@ -77,7 +77,6 @@ async function openPage(tab: BrowserPage, origin: string, previous: string | nul
   assert.equal(navigation.errorText, undefined);
   return wait(
     async () => {
-      // Both tabs publish their text after every event. Match this frame's document too.
       const id = await tab.evaluate(
         (pageSlug) =>
           document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)
@@ -92,7 +91,6 @@ async function openPage(tab: BrowserPage, origin: string, previous: string | nul
 }
 
 async function write(tab: BrowserPage, origin: string, documentId: string) {
-  // Observe the SPA's actual mounted frame. Native focus restoration requires a Revit pane.
   await tab.evaluate((pageSlug) => {
     const frame = document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)!;
     function observe(event: MessageEvent) {
@@ -218,7 +216,6 @@ async function verifyWork(tab: BrowserPage, service: string, reopened: boolean) 
           body: data ?? undefined,
         });
         if (!response.ok) throw Error(`${endpoint}: ${response.status} ${await response.text()}`);
-        // Decode in the parent realm so the browser driver receives a plain object.
         return JSON.parse(await response.text());
       },
       slug,
@@ -411,8 +408,6 @@ async function visit(reopened: boolean) {
       await verifyWork(first, wire.service(), false);
       await verifyPageCalls(first, origin);
       await observeFocus(first, slug);
-      // A hidden shell pauses its feed. Check the acknowledged Place as soon as the tab
-      // is visible again, then run the same handoff from the foreground.
       for (const [tab, visibility] of [
         [second, "hidden"],
         [first, "visible"],

@@ -13,10 +13,6 @@ import type { z } from "zod";
 
 export type CatalogReading = z.infer<typeof ductCatalogReadingSchema>;
 
-/**
- * Pure POSIX containment check for a catalog table's `source.file` relative to its catalog folder.
- * Refuses absolute paths, backslashes, drive prefixes, and `..` escapes without touching `node:path`.
- */
 function sourcePath(sourceFile: string): string | null {
   if (
     !sourceFile ||
@@ -62,7 +58,6 @@ const readFolder = Effect.fn("Ducts.readCatalog")(function* (
   return tables;
 });
 
-/** One request's resolved tiers, including project homes with no settings file. */
 export const readDuctCatalogs = (
   homes: HomeRead["Service"],
   tiers: readonly SettingTier[],

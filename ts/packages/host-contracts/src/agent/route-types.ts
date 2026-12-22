@@ -1,25 +1,17 @@
 import { z } from "zod";
 import { subjectRefCodeSchema } from "./subject-ref.ts";
 import type { RouteStateSpec, RouteWriteAdmission } from "./route-state.ts";
-
-export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined
-  ? T
-  : T extends (...args: never[]) => unknown
-    ? T
-    : T extends object
-      ? { readonly [K in keyof T]: Immutable<T[K]> }
-      : T;
+import type { Immutable } from "./immutable.ts";
+export type { Immutable } from "./immutable.ts";
 
 export type Many<T> =
   | { readonly kind: "ids"; readonly ids: readonly T[]; readonly active?: T }
   | { readonly kind: "all" };
 
-/** A route attention place (a rule, a cell, a thread): route-owned text, never a SubjectRef. */
 export const focusSelectionSchema = z
   .array(z.strictObject({ kind: z.literal("focus"), id: z.string().min(1) }))
   .default([]);
 
-/** A subject field holds SubjectRef codes; every id decodes through the one codec. */
 export const subjectSchema = (max: number) =>
   z.discriminatedUnion("kind", [
     z.strictObject({
@@ -52,3 +44,5 @@ export interface HostWorkRegistration {
 }
 
 export const workFingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+export type { WorkPath } from "./command.ts";

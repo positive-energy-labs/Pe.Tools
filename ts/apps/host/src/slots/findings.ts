@@ -34,19 +34,11 @@ import type { RouteWorkspace } from "@pe/runtime";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 import { fleetCurrentDocumentEffect } from "../fleet-helpers.ts";
 
-/*
- * The host side of findings (ADR 0035 rule 9, ADR 0042 rule 5): four catalog doors over one Work per
- * document under owner key `findings`. `say` mints the id and stamps `said`; `rule` reaches only
- * `verdict`; `retract` removes the record; `list` is a Read. None is a ModelWrite. Clock and IDs
- * come from `FindingsRuntime` in the Host Layer (zero module globals).
- */
-
 export interface FindingsRuntimeValue {
   readonly clock: { readonly now: () => string };
   readonly ids: { readonly mint: () => string };
 }
 
-/** Injectable clock and ID generator provided by the Host Layer for `findings.*` commands. */
 export class FindingsRuntime extends Context.Reference<FindingsRuntimeValue>("pe/FindingsRuntime", {
   defaultValue: () => ({
     clock: { now: () => new Date().toISOString() },
@@ -107,7 +99,6 @@ export const findingsExecutors = (
     Effect.gen(function* () {
       if (!workspace) return yield* productRefusal("Work storage is unavailable");
       const byAuthor = workAuthor(ctx.by.caller)?.by;
-      // This command is also reachable through /actions, outside the Work route permission.
       if (write && byAuthor === undefined)
         return yield* productRefusal("Writing findings requires a Work author", "findings.caller");
       const target = ctx.target;

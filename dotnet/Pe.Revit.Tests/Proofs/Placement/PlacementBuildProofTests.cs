@@ -11,12 +11,6 @@ using static Pe.Revit.Tests.PlacementFixture;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     J11 Revit-backed placement build proofs (Settled Decision #1, FE #3 lookalike preservation,
-///     FE #4 terminal loop-back guard, live target recheck, Keep, and Save+Reopen).
-///     Runs through the single native bridge owner (<see cref="PlacementBuildOps.Execute" /> ->
-///     <see cref="DuctPlacer.ExecuteBuild" />).
-/// </summary>
 public sealed class PlacementBuildProofTests {
     [Test]
     public void Manual_conversion_refuses_late_blocker_with_zero_residue_and_preserves_unrelated_lookalike_placeholder(UIApplication ui) {
@@ -78,7 +72,6 @@ public sealed class PlacementBuildProofTests {
             IntentJson: f.Intent(terminals: [terminalId])));
         Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted));
 
-        // Drag branch start off trunk so takeoff joint fails during conversion.
         var branch = f.Placeholders.Single(d => Mark(d) == $"{terminalId}#0");
         var end = LineOf(branch).GetEndPoint(1);
         f.Edit(() => ((LocationCurve)branch.Location).Curve = Line.CreateBound(new XYZ(LineOf(branch).GetEndPoint(0).X, 3, end.Z), end));
@@ -123,7 +116,6 @@ public sealed class PlacementBuildProofTests {
         var start = ends[0].A;
         var over = ends[^1].A.Z;
 
-        // Route the first run straight back through the connected terminal body before rising and coming back down onto it.
         XYZ[] loopBack = [start, new(start.X, port.Y + 4, start.Z), new(start.X, port.Y + 4, over), ends[^1].A, port];
         f.Edit(() => {
             for (var i = 0; i < branchIds.Length; i++)
@@ -148,11 +140,9 @@ public sealed class PlacementBuildProofTests {
         Assert.That(f.Fittings, Is.Empty);
         Assert.That(f.Port(terminalId).IsConnected, Is.False);
 
-        // Also prove VerbRoute.BranchTo never flips a side-facing terminal's outward normal into its body.
         var sideTerminalId = PlaceSideFacingTerminal(f, ui, x: 10, y: 10);
         var sidePort = f.Port(sideTerminalId);
         Assert.That(sidePort.CoordinateSystem.BasisZ.X, Is.GreaterThan(0.99), "connector faces +X");
-        // Trunk runs behind the terminal at x = 0..4 (on the -X side).
         var preview = f.Write(() => f.Verbs().StartAt(2, 0).Toward(2, 20).BranchTo(sideTerminalId, stubFt: 1.5).Commit());
         var stubPlaceholder = f.Placeholders.Where(d => Mark(d)!.StartsWith($"{sideTerminalId}#")).OrderBy(Index).Last();
         var stubLine = LineOf(stubPlaceholder);
@@ -184,7 +174,6 @@ public sealed class PlacementBuildProofTests {
             Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted));
             Assert.That(solved.TargetRecheck.Passed, Is.True);
 
-            // Inject late blocker -> refuse cleanly -> remove blocker -> convert manually.
             Pipe? lateBlocker = null;
             f.Edit(() => lateBlocker = f.CrossPipe(0, f.Z));
             var blocked = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
@@ -233,7 +222,6 @@ public sealed class PlacementBuildProofTests {
             f.Doc.Save();
         }
 
-        // Reopen saved document and prove kept elements + terminal connection survive intact.
         using (var reopened = new PlacementFixture(ui, root, savedPath)) {
             Assert.That(reopened.Record, Is.Null);
             Assert.That(reopened.Placeholders, Is.Empty);
@@ -246,8 +234,6 @@ public sealed class PlacementBuildProofTests {
         }
     }
 
-    // own-cut-astra-keep-stamps: Keep proves the converted increment before it releases ownership. Each tamper between
-    // Convert and Keep refuses Keep, rolls its unit back and leaves the increment recorded, untagged and replaceable.
     [Test]
     public void Keep_refuses_after_a_blocker_is_inserted_between_convert_and_keep(UIApplication ui) =>
         KeepRefusesAfterTamper(ui, PlacementFailureKind.Collision, f => f.Edit(() => f.CrossPipe(0, f.Z)));
@@ -262,7 +248,6 @@ public sealed class PlacementBuildProofTests {
     [Test]
     public void Keep_refuses_after_a_non_holder_member_is_deleted_between_convert_and_keep(UIApplication ui) =>
         KeepRefusesAfterTamper(ui, PlacementFailureKind.StaleDraft, f => f.Edit(() => {
-            // The record's holder is its first member by UniqueId (DraftIdentity.Record); delete another one.
             var nonHolder = DraftIdentity.Members(f.Doc).OrderBy(e => e.UniqueId, StringComparer.Ordinal).Skip(1).First();
             f.Doc.Delete(nonHolder.Id);
         }));
@@ -300,8 +285,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag), Is.Empty, "nothing was retagged as kept");
     }
 
-    // owner-preland-1: a replacing call never deletes a converted, unkept increment the designer edited. It refuses
-    // draft-edited naming the member, deletes nothing and leaves the record; an unchanged increment stays replaceable.
     [Test]
     public void Re_solving_a_converted_increment_after_a_designer_move_refuses_and_keeps_the_move(UIApplication ui) =>
         EditedIncrementSurvives(ui, PlacementBuildAction.Solve, PlacementBuildMode.Manual, (f, duct) => {
@@ -316,7 +299,6 @@ public sealed class PlacementBuildProofTests {
             return d => d.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM).AsDouble().ToString("F6");
         });
 
-    // preland-astra-01 #4: designer metadata and a same-size duct type swap are edits a replacing call never deletes.
     [Test]
     public void Re_solving_a_converted_increment_after_a_designer_comment_refuses_and_keeps_the_comment(UIApplication ui) =>
         EditedIncrementSurvives(ui, PlacementBuildAction.Solve, PlacementBuildMode.Manual, (_, duct) => {
@@ -351,8 +333,6 @@ public sealed class PlacementBuildProofTests {
             "Keep never overwrites the designer's comment with its kept tag");
     }
 
-    // preland-astra-01 #2: rehearse A, drag a placeholder (same generation), convert without citing the run, then Keep
-    // citing A refuses: the increment records the placeholder content it was converted from, and it is not A.
     [Test]
     public void Keep_citing_a_rehearsed_draft_keeps_only_an_increment_converted_from_that_draft(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -361,7 +341,7 @@ public sealed class PlacementBuildProofTests {
         var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
             PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent(), ExpectedDocumentKey: docKey));
         Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted), solved.Report);
-        var rehearsed = DuctPlacer.CurrentDraft(f.Doc)!;   // what a convert-the-current-draft rehearsal records
+        var rehearsed = DuctPlacer.CurrentDraft(f.Doc)!;
         f.Edit(() => ElementTransformUtils.MoveElement(f.Doc, f.Placeholders.First().Id, new XYZ(0, 0.5, 0)));
         var dragged = DuctPlacer.CurrentDraft(f.Doc)!;
         Assert.That(dragged.Generation, Is.EqualTo(rehearsed.Generation), "a drag keeps the generation");
@@ -381,7 +361,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(f.Snapshot(), Is.EqualTo(before), "the refused Keep changes nothing");
         Assert.That(f.Record, Is.Not.Null, "the increment stays recorded and replaceable");
 
-        // The lineage it does record (read across conversion and commit) is what Keep binds.
         var lineage = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
             PlacementBuildAction.Keep, levelKey, ExpectedDocumentKey: docKey,
             ExpectedGeneration: dragged.Generation, ExpectedDraftDigest: dragged.Digest));
@@ -396,7 +375,6 @@ public sealed class PlacementBuildProofTests {
             PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual,
             IntentJson: f.Intent(y: 3), ExpectedDocumentKey: docKey, ExpectedGeneration: converted.Generation));
         Assert.That(replaced.State, Is.EqualTo(PlacementBuildState.Drafted), replaced.Report);
-        // preland-astra-01 #3: the pinned replacement names the draft it checked apart from the one it made.
         Assert.That(replaced.CheckedGeneration, Is.EqualTo(converted.Generation));
         Assert.That(replaced.Generation, Is.Not.EqualTo(converted.Generation));
         Assert.That(converted.PlacedUniqueIds.Select(u => f.Doc.GetElement(u)), Is.All.Null, "the unchanged increment was replaced");
@@ -422,7 +400,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(f.Record!.Generation.ToString("D"), Is.EqualTo(solved.Generation));
     }
 
-    /// <summary>Solve and manually convert a lone trunk (one converted duct, no branch) through the build owner.</summary>
     private static (string DocKey, string LevelKey, PlacementBuildOutcome Converted) ConvertTrunk(PlacementFixture f) {
         var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
         var levelKey = f.Level.Id.Value().ToString();
@@ -437,8 +414,6 @@ public sealed class PlacementBuildProofTests {
         return (docKey, levelKey, converted);
     }
 
-    /// <summary>Convert, let the designer edit one converted duct (the edit returns how to read it back), then run a
-    /// replacing call: it refuses draft-edited naming that duct, the model is untouched and the edit stands.</summary>
     private static void EditedIncrementSurvives(UIApplication ui, PlacementBuildAction action, PlacementBuildMode mode,
         Func<PlacementFixture, Duct, Func<Duct, string>> edit) {
         using var f = new PlacementFixture(ui);
@@ -471,7 +446,6 @@ public sealed class PlacementBuildProofTests {
         var levelKey = f.Level.Id.Value().ToString();
         var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
 
-        // (1) Existing draft + late blocker -> automatic mode refuses with zero residue and retains draft + lookalike.
         var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
             PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual,
             IntentJson: f.Intent(terminals: [terminalId])));
@@ -492,7 +466,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(f.Snapshot(), Is.EqualTo(beforeDraft));
         lookalike("Automatic refusal on existing draft");
 
-        // (2) Remove blocker -> automatic mode atomically converts AND keeps, preserving lookalike.
         f.Edit(() => f.Doc.Delete(blocker!.Id));
         var autoKept = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
             PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Automatic,
@@ -544,7 +517,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(incompatible.TargetRecheck.CheckedTerminals.Single().SystemCompatible, Is.False);
         Assert.That(f.Snapshot(), Is.EqualTo(beforeReturn));
 
-        // Keep refuses an unconverted draft without changing any tag.
         var drafted = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
             PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent()));
         Assert.That(drafted.State, Is.EqualTo(PlacementBuildState.Drafted));
@@ -556,7 +528,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(refusedKeep.DraftRetained, Is.True);
         Assert.That(f.Snapshot(), Is.EqualTo(beforeKeep));
 
-        // F1: Manual Convert refuses non-empty IntentJson before opening any transaction.
         var manualWithIntent = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
             PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent()));
         Assert.That(manualWithIntent.State, Is.EqualTo(PlacementBuildState.Refused));
@@ -564,7 +535,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(manualWithIntent.Reason, Does.Contain("Manual conversion"));
         Assert.That(f.Snapshot(), Is.EqualTo(beforeKeep));
 
-        // F2: ExpectedTerminalIds=[termA] against a draft targeting termB refuses pre-transaction as TargetInvalid.
         var termA = f.Terminal(x: 6);
         var termB = f.Terminal(x: 14);
         var solvedB = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
@@ -592,8 +562,6 @@ public sealed class PlacementBuildProofTests {
         var levelKey = f.Level.Id.Value().ToString();
         var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
 
-        // Fresh automatic build with a blocker in the corridor and no prior draft: must roll back completely
-        // (zero placeholders, zero ducts, zero fittings, Generation == null, DraftRetained == false, lookalike untouched).
         Pipe? blocker = null;
         f.Edit(() => blocker = f.CrossPipe(0, f.Z));
         var beforeFresh = f.Snapshot();
@@ -614,7 +582,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(f.Port(terminalId).IsConnected, Is.False);
         lookalike("Refused fresh Automatic Convert with IntentJson");
 
-        // Remove blocker -> fresh automatic build atomically solves, converts, and keeps while preserving lookalike.
         f.Edit(() => f.Doc.Delete(blocker!.Id));
         var keptFresh = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
             PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Automatic,

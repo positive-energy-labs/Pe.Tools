@@ -21,7 +21,6 @@ import { bindPageCatalog } from "./pages-route.ts";
 import { type HostWork } from "./pe-routes.ts";
 import { projectRevitCommandRows } from "./revit-command-rows.ts";
 
-/** The same opening scopes both a catalog answer and its change subscription. */
 export function catalogOpening(roster: FleetRoster, scope: HostSessionScope) {
   if (!scope.documentKey) return;
   const found = resolveRoster(roster, scope, "native");
@@ -29,7 +28,6 @@ export function catalogOpening(roster: FleetRoster, scope: HostSessionScope) {
     return { kind: "document" as const, ...found.document.act, session: found.sessionId };
 }
 
-/** Catalog readings follow the document opening admitted by `@pe/host-core` `RevitFleet`. */
 export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
   readRecents,
   fleet,
@@ -129,8 +127,6 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     readRecents: () => runRouteEffect(readRecents),
     registrations,
     revitCommands,
-    // A catalog read used to start a census pass of its own (`session list --all` plus holdings per
-    // session: 1 to 3 s here, far more with a big cloud model) although the poll already ran one.
     machine: (yield* MachineOwner).current,
     content: async () => {
       return content.read();
@@ -138,7 +134,6 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     pageScope: scopedBinding,
     pages: scopedPages,
   });
-  // A Page's own event stream carries its document's catalog changes (pe.followCatalog).
   let current = yield* fleet.roster;
   const observers = new Set<() => void>();
   bindPageCatalog((notify, scope) => {

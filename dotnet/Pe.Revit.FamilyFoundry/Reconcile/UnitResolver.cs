@@ -3,19 +3,9 @@ using Pe.Revit.Parameters;
 
 namespace Pe.Revit.FamilyFoundry.Reconcile;
 
-/// <summary>
-///     Critic F5: `Diff` compares values through units, never through strings. Given the parameter a value
-///     belongs to, parse the text to a double in that parameter's unit system. Return false when the text is
-///     not numeric for that parameter (Text, Material, ...), and the diff falls back to ordinal.
-///     A measured value `{ value, unit }` is read in its own unit, never re-joined into text.
-/// </summary>
 public delegate bool UnitResolver(string parameter, PortableValue value, out double internalValue);
 
 public static class UnitResolvers {
-    /// <summary>
-    ///     No Revit: the portable grammar for lengths and angles, plain numbers and Yes/No for the rest.
-    ///     `1' - 0"` and `12in` are the same length here; `280 CFM` is not numeric and compares ordinal.
-    /// </summary>
     public static bool Portable(string parameter, PortableValue portable, out double value) {
         var text = portable.Text;
         value = 0;
@@ -29,11 +19,6 @@ public static class UnitResolvers {
         return v.Number.HasValue;
     }
 
-    /// <summary>
-    ///     Revit-backed: `UnitValueResolver.TryParse(units, spec, text)` with the spec of the named parameter in
-    ///     the document (GROUNDING gotcha 19). Falls back to <see cref="Portable" /> for a parameter the
-    ///     document does not carry yet (an Add).
-    /// </summary>
     public static UnitResolver Revit(Document document) {
         var units = document.GetUnits();
         return (string parameter, PortableValue portable, out double value) => {

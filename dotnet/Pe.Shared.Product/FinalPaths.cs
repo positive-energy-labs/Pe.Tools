@@ -5,13 +5,8 @@ using System.Text;
 
 namespace Pe.Shared.Product;
 
-/// <summary>
-///     A directory's Windows identity: the final path of an open handle, every link and short (8.3) name resolved.
-///     Used by digest authorization and checkpoint locks, and by the project-home rule to tell the firm home from a
-///     project's <c>Pe.Tools</c> folder (<see cref="ProductPathing.AcceptProjectHome" />).
-/// </summary>
 public static class FinalPaths {
-    private const uint BackupSemantics = 0x02000000; // CreateFile opens directories with this flag.
+    private const uint BackupSemantics = 0x02000000;
 
     public static string DirectoryPrefix(string path) => path.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
 

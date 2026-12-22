@@ -11,7 +11,6 @@ const oxlint = createRequire(createRequire(import.meta.url).resolve("vite-plus/p
   .replace(/package\.json$/, "bin/oxlint");
 const plugin = resolve(tsRoot, "scripts/oxlint-boundaries.js").replaceAll("\\", "/");
 
-// Each entry maps a synthetic repo-relative path under `ts/` to [source, expectedRuleSuffix].
 const flagged: Record<string, [relPath: string, source: string, rule: string]> = {
   "react-query-import": [
     "apps/web/src/shell/bad-rq.ts",

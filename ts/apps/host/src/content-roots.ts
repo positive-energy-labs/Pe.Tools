@@ -95,9 +95,6 @@ async function bounded(
   }
 }
 
-// One owner for Pods and Pages. Environment scoping keeps isolated fixtures independent; the
-// homes.json path joins the key because it names the machine state, and a write to it re-resolves
-// this owner (`reresolveContentRoots`) instead of minting a second one.
 function owner() {
   const key = JSON.stringify([
     process.env.PE_TOOLS_PRODUCT_HOME,
@@ -175,7 +172,6 @@ function owner() {
       },
       attempt.stop.signal,
     );
-    // Expiry releases waiters; this read can publish until the next tick retires it.
     return attempt.work;
   };
   owners.set(key, current);
@@ -237,7 +233,6 @@ export async function contentRootsReady(pointer?: string | null) {
   );
 }
 
-/** A newly written pointer supersedes cached misses and in-flight reads of that folder. */
 export async function refreshProjectContent(pointer: string) {
   const roots = owner();
   await roots.pending?.work;
@@ -252,7 +247,6 @@ export async function refreshProjectContent(pointer: string) {
   roots.listeners.forEach((listener) => listener());
 }
 
-/** Cache-only reads, including the startup notice's firm-home report. */
 export const contentFirmHome = (): FirmHome => owner().firm;
 export function observeContentRoots(listener: () => void): () => void {
   const roots = owner();
@@ -284,10 +278,6 @@ export function contentHomes(pointer?: string | null): readonly Home[] {
   return roots.homes.get(pointer ?? "") ?? roots.homes.get("") ?? [];
 }
 
-/**
- * Resolve again now, after Settings changed homes.json: a found firm home is otherwise only re-read
- * where it was, and a pending read may predate the file. Waits at most the resolve timeout.
- */
 async function reresolveContentRoots(): Promise<void> {
   const roots = owner();
   roots.pending?.stop.abort();
@@ -326,7 +316,6 @@ export function acquireContentRoots() {
   };
 }
 
-/** What Settings shows: the chosen paths, and every home as resolved now with how it was found. */
 export async function homesStatus(): Promise<HomesStatus> {
   const config = await homesConfig.refresh();
   const found = contentHomesFound();
@@ -337,11 +326,6 @@ export async function homesStatus(): Promise<HomesStatus> {
   };
 }
 
-/**
- * Settings' write: validate, refuse a home that holds this machine's state (ADR 0037 rule 6, the
- * state-root fence), replace the file atomically, then re-resolve before answering. A chosen firm
- * missing folder is accepted and answered with the Settings notice.
- */
 export async function writeHomesConfig(
   value: unknown,
   config: Pick<DesktopHostConfigValue, "rootPath" | "stateTree"> = resolveDesktopHostConfig(),

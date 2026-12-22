@@ -40,9 +40,7 @@ import { readShellCut } from "#/host/environment-state";
 export interface SurfaceHost {
   surface: AppSurface;
   paneSession?: string;
-  /** What this surface's shell may do; the bar and the router read it, never the surface name. */
   shell: SurfaceShell;
-  /** Caption drawing alone is insufficient: the page must receive usable geometry. */
   overlay: boolean;
   titlebarArea: Pick<DOMRect, "x" | "y" | "width" | "height"> | null;
   native: boolean;
@@ -57,7 +55,6 @@ export function surfaceMountsPath(surface: AppSurface, pathname: string): boolea
   return SURFACE_SHELLS[surface].routes === "all" || !!appRouteMount(pathname, surface);
 }
 
-/** One destination policy for router changes, ordinary links and native document navigation. */
 function surfaceDestination(
   surface: AppSurface,
   destination: string,
@@ -68,7 +65,6 @@ function surfaceDestination(
   return surfaceMountsPath(surface, new URL(admitted, origin).pathname) ? "local" : "window";
 }
 
-/** Presentation state never changes the resource address handed to another surface. */
 function fullWindowDestination(destination: string, origin: string): string | null {
   const admitted = admittedDestination(destination, origin);
   if (!admitted) return null;

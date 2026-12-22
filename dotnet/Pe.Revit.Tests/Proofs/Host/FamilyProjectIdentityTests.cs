@@ -12,7 +12,6 @@ public sealed class FamilyProjectIdentityTests {
     [OneTimeSetUp]
     public void SetUp(UIApplication ui) => this._ui = ui;
 
-    // Each test leaves the session's open documents as it found them (Mission 5 hold: a leftover changed a later test's reading).
     private Document[] _before = [];
 
     [SetUp]
@@ -63,8 +62,6 @@ public sealed class FamilyProjectIdentityTests {
             var open = application.Documents.Cast<Document>().ToArray();
             var plan = FamilyFoundryBridgeOps.PlanFamilies(patch, project, [family.Name]).Families.Single();
             Assert.That(plan.Refusals, Is.Empty);
-            // A value-only patch is a per-type cell change (`types.cell`, key `<type>/<parameter>`, FamilyReconciler.Diff), never a change keyed by
-            // the parameter name: the copy EditFamily returns holds 3, so planning 7 is exactly one cell update. Reading the editor's 7 would plan none.
             var planned = plan.Changes.Select(c => $"{c.Section}:{c.Key}:{c.Kind}").ToList();
             Assert.That(planned, Has.Member($"types.cell:Standard/{parameterName}:Update"), "Project baseline is 3; the unsaved editor's 7 must not produce a no-op.");
             Assert.That(planned, Is.All.Match($"^types\\.cell:[^/]+/{parameterName}:Update$"), "only the value cells change");
@@ -84,7 +81,6 @@ public sealed class FamilyProjectIdentityTests {
             var symbol = (FamilySymbol)project.GetElement(family.GetFamilySymbolIds().Single());
             Assert.That(symbol.LookupParameter(parameterName).AsDouble(), Is.EqualTo(3.0), "No reader may load editor changes into the project.");
 
-            // A native refusal must remain a refusal, rather than falling back to the unrelated editor.
             using (var tx = new Transaction(project, "Block EditFamily")) {
                 tx.Start();
                 var native = Assert.Throws<Autodesk.Revit.Exceptions.InvalidOperationException>(() => project.EditFamily(family));
@@ -99,7 +95,6 @@ public sealed class FamilyProjectIdentityTests {
             var applied = FamilyFoundryBridgeOps.ApplyFamilies(patch, new Dictionary<long, string> { [id] = plan.PlanHash }, project, null, null, Path.Combine(Path.GetTempPath(), "Pe.Tools", "family-apply-test", Guid.NewGuid().ToString("N")), new Dictionary<long, string> { [id] = plan.FamilyName }).Receipts.Single();
             Assert.That(applied.Success && applied.Converged, Is.True, applied.Error + string.Join(";", applied.Errors));
             Assert.That(applied.Residue, Is.Empty);
-            // An edited reload replaces the Family element (ruled, FamilyReloadIdentityTests): loadedFamilyId names the replacement, by the same name.
             var replacement = project.GetElement(applied.LoadedFamilyId!.Value.ToElementId()) as Family;
             Assert.That(replacement?.Name, Is.EqualTo("PE Identity"), "Receipt must identify the committed replacement, not an invalid pre-load Family.");
             Assert.That(applied.FamilyName, Is.EqualTo("PE Identity"));
@@ -187,9 +182,6 @@ public sealed class FamilyProjectIdentityTests {
             Assert.That(plan.Changes.Single(change => change.Key == "FF Coverage Probe").Kind, Is.EqualTo("Add"));
             var tablePatch = """{"patch":{"lookupTables":{"Coverage Probe":{"csv":",Key##number##general,Value##number##general\nrow,1,2\n"}}}}""";
             var tablePlan = FamilyFoundryBridgeOps.PlanFamilies(tablePatch, project, [family.Name]).Families.Single();
-            // 2026-09-06 ruling (FamilyReconciler.WhyUnverifiable): in a Partial section only the keys an unmodeled fact names are unverifiable,
-            // never the whole section. This family's only table is named (`$.lookupTables.NEC TABLE 430`, unreadable: duplicate key rows), so a
-            // new key is an Add, and a write to the named table is what refuses at plan.
             Assert.That(tablePlan.Changes.Single(change => change.Key == "Coverage Probe").Kind, Is.EqualTo("Add"));
             Assert.That(tablePlan.Refusals, Is.Empty);
             var namedPlan = FamilyFoundryBridgeOps.PlanFamilies(tablePatch.Replace("Coverage Probe", "NEC TABLE 430"), project, [family.Name]).Families.Single();

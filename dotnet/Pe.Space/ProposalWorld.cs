@@ -1,7 +1,5 @@
 namespace Pe.Space;
 
-/// <summary>Why a proposal set cannot be applied: <see cref="SpaceReplayGapKind.UnsupportedQuestion" /> for a malformed set,
-/// <see cref="SpaceReplayGapKind.ProposalUnresolved" /> for an edit the evidence cannot resolve.</summary>
 internal sealed record ProposalFailure(
     SpaceReplayGapKind Kind,
     string? EditId,
@@ -11,33 +9,18 @@ internal sealed record ProposalFailure(
     SpaceReplayNeededFocus? NeededFocus = null
 );
 
-/// <summary>The triangle budget ran out before proposed geometry was drawn. A picture of an alternative never answers
-/// without its proposals and never discloses one under an observed subject, so the refusal names the edit ids.</summary>
 internal sealed class ProposalBudgetException(IReadOnlyList<string> editIds)
     : ArgumentException($"Proposed geometry ({string.Join(", ", editIds)}) does not fit maxTriangles; raise the budget or narrow the scene.") {
     internal IReadOnlyList<string> EditIds { get; } = editIds;
 }
 
-/// <summary>The one edited world every question reads: the verified snapshot with proposals applied, plus the chunk table
-/// (observed chunks untouched, proposal chunks added under <c>proposal:&lt;edit id&gt;</c> keys that can never collide
-/// with a lowercase hex digest).</summary>
 internal sealed record ProposedWorld(
     SpaceObservationSnapshot Snapshot,
     Dictionary<string, GeometryChunkRef> ChunkRefs,
     Dictionary<string, DecodedGeometryChunk> Chunks
 );
 
-/// <summary>
-///     Single owner of design-alternative spatial edits in <c>Pe.Space</c>. <see cref="Validate" /> refuses a malformed set
-///     before any evidence is read; <see cref="Apply" /> runs once, after evidence verification, composition and chunk
-///     decoding and before any box filter, coverage gate, BVH or scene projection, so every question kind sees one world.
-///     Removed, replaced and moved originals leave their old positions. A moved subject keeps its verified chunk geometry
-///     under the rigid delta, re-expressed in its own placement's local frame so every consumer places it exactly once.
-///     Added and replacement shapes are tessellated closed solids. Nothing here touches searched boxes, coverage gaps or
-///     omissions: proposals never create coverage.
-/// </summary>
 internal static class ProposalWorld {
-    /// <summary>Case-safe key: chunk tables compare digests case-insensitively, edit ids compare ordinally.</summary>
     internal static string ChunkKey(string editId) =>
         "proposal:" + string.Concat(System.Text.Encoding.UTF8.GetBytes(editId).Select(b => b.ToString("x2")));
 
@@ -75,8 +58,6 @@ internal static class ProposalWorld {
         return null;
     }
 
-    /// <summary>A question's proposal exclusions must name edits of this request, and only filtered kinds read them: a route
-    /// has no filter, and a scene draws the alternative whole.</summary>
     internal static ProposalFailure? ValidateExclusions(SpaceReplayQuestion? question, SpaceProposals? proposals) {
         if (question?.ProposalExclusions is not { } excluded) return null;
         if (question.Kind is SpaceReplayQuestionKind.Route or SpaceReplayQuestionKind.Scene)
@@ -90,8 +71,6 @@ internal static class ProposalWorld {
         return null;
     }
 
-    /// <summary>Resolves every edit against the observed evidence (never against another edit's result) and returns the
-    /// edited world, or the first edit it cannot resolve. Call only after <see cref="Validate" /> passed.</summary>
     internal static (ProposedWorld? World, ProposalFailure? Failure) Apply(
         SpaceObservationSnapshot snapshot,
         Dictionary<string, GeometryChunkRef> chunkRefs,
@@ -159,7 +138,6 @@ internal static class ProposalWorld {
                     if (el.ChunkSha256 is { Length: > 0 } sha) {
                         if (!decoded.TryGetValue(sha, out var local) || !refs.TryGetValue(sha, out var observedRef))
                             return Unresolved(edit, $"Subject '{subject.UniqueId}' references chunk '{sha}' that was not verified.");
-                        // Re-express the moved geometry in its own placement's frame: local' = F^-1 . D . F . local.
                         var motion = toLocal.Compose(delta.Compose(frame));
                         var moved = motion.PlaceRows(local.Rows, local.Triangles, src.SourceIndex, PlacementPrecision.Double, includeCurves: true);
                         decoded[key] = new DecodedGeometryChunk(local.Precision,
@@ -230,10 +208,8 @@ internal static class ProposalWorld {
         }
     }
 
-    /// <summary>True for a proposed added shape: it has no observed subject, so it never joins acquisitions or omissions.</summary>
     internal static bool IsAddedShape(PlacedElementRef el) => el.Proposal is not null && el.SubjectUniqueId.Length == 0;
 
-    /// <summary>True for a row of a proposed added shape (empty UniqueId, tagged with its edit).</summary>
     internal static bool IsAddedShape(PrimRow row) => row.Proposal is not null && row.UniqueId.Length == 0;
 
     private static bool Same(SubjectExclusion? a, SubjectExclusion b) =>
@@ -246,7 +222,6 @@ internal static class ProposalWorld {
     private static bool TryDelta(IReadOnlyList<double> matrix, out Frame3 delta) =>
         Frame3.TryFromMatrix(matrix, out delta) && delta.IsRigid && !delta.Reflected;
 
-    /// <summary>Inverse of a rigid frame: transpose the rotation, rotate the negated origin.</summary>
     private static Frame3 Inverse(Frame3 f) => new(
         new Vec3(-f.X.Dot(f.Origin), -f.Y.Dot(f.Origin), -f.Z.Dot(f.Origin)),
         new Vec3(f.X.X, f.Y.X, f.Z.X),

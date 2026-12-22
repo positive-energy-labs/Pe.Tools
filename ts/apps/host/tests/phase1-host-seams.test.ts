@@ -1,11 +1,4 @@
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-/**
- * Wave 2 Phase 1 desktop seam proofs (zero mocks):
- * 1. Each product-read home has one registered owner and one typed reading.
- * 2. `makeRevitLaunchStep` pre-send exact-process/document fence refusal + `expectSession`/`keepEnvelope` reply classification.
- * 3. Legacy read-only `scripting.execute` `/call` backdoor is retired: `POST /call` refuses
- *    `scripting.execute` with `409 operation.mutation` and zero Revit dispatches or journal rows.
- */
 import { NodeHttpServer } from "@effect/platform-node";
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
@@ -84,7 +77,6 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     expect(fenceChecked).toBe(1);
     expect(outcome).toEqual({ kind: "refused", message: "The document key or open fence changed" });
 
-    // W2-C1-SDK-FENCE: default options (no verifyDocumentFence) MUST fail closed before spawning!
     const unverifiedStep = makeRevitLaunchStep("pe-revit-cli", {
       lane: "dev",
       sourceRoot: "/nonexistent-must-not-spawn",
@@ -106,7 +98,6 @@ describe("Wave 2 Phase 1 desktop seams", () => {
       message: "Document and process fence verification is required before running pe-revit.",
     });
 
-    // Reusable SDK reply classifier honors `keepEnvelope` and `expectSession: "absent"`.
     const rawArgv = ["session", "start", "--year", "2026", "--request-id", SDK_REQUEST_ID];
     const args = ["session", "start", "--year", "2026", "--request-id", "req-1"];
     const okEnvelope = {

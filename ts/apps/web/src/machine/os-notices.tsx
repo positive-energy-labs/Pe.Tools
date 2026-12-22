@@ -9,7 +9,6 @@ const ENABLED = "pe.notices.os";
 const BODY = 240;
 
 const listeners = new Set<() => void>();
-/** One snapshot of the opt-in and the browser's answer, so a refusal draws on the render it lands. */
 const state = () =>
   typeof Notification === "undefined"
     ? "unsupported"
@@ -29,7 +28,6 @@ async function openNotice(visit: Visit, { notice, see }: Due) {
   if (href && visit.current()) followExternalAddress(visit, href);
 }
 
-/** On a person's gesture: ask the browser, and keep the answer only if it was yes. */
 async function setOsNotices(on: boolean) {
   const granted =
     on &&
@@ -42,7 +40,6 @@ async function setOsNotices(on: boolean) {
 export function OsNotices({ history }: { history: AddressHistory }) {
   const host = useSurfaceHost();
   const on = useSyncExternalStore(subscribe, state, () => "off") === "on";
-  // The tray's own WebView is the card; a native shell has its own delivery.
   const follows = on && host.surface !== "tray" && !host.native;
   useEffect(() => {
     if (!follows) return;
@@ -63,7 +60,6 @@ export function OsNotices({ history }: { history: AddressHistory }) {
   return null;
 }
 
-/** The opt-in, drawn in Settings on the surfaces that can raise an OS notification. */
 export function OsNoticeSettings() {
   const now = useSyncExternalStore(subscribe, state, () => "off");
   return (

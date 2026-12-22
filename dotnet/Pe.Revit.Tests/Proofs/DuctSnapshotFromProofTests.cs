@@ -4,15 +4,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Revit.Tests.Proofs;
 
-/// <summary>
-///     Documents the `ducts.snapshot` `from` selector (ducts MAP 2026-10-27, order of work step 2) on the same in-code
-///     ring as <see cref="DuctHealPinnedProofTests" />: five 12 in round ducts and four elbows, open at one 2 in gap.
-///     A walk from one duct reaches the whole ring through the elbows, stops at the two open ends, and the 36 in
-///     candidate box at each open end finds the duct across the gap. The output carries no groups. Model health (ducts
-///     LEDGER 2026-10-29) is served by every selector, keyed by element and connector: each of the two ends at the 2 in
-///     gap is an open end carrying raw signed axial/lateral measurements naming the other. `roster` and `ids` reads need
-///     no joint geometry and list their open ends unmeasured: no neighbourhood.
-/// </summary>
 [TestFixture]
 public sealed class DuctSnapshotFromProofTests {
     private const double Gap = 2.0 / 12;
@@ -39,19 +30,16 @@ public sealed class DuctSnapshotFromProofTests {
                 Assert.That(snapshot.Segments.Count(s => s.Reason == DuctWalkReason.Walked), Is.EqualTo(5));
                 Assert.That(snapshot.Nodes.Count(n => n.Reason == DuctWalkReason.Walked), Is.EqualTo(4));
                 Assert.That(snapshot.Nodes.Concat<object>(snapshot.Segments).Count(), Is.EqualTo(9), "the box hits are already walked, so no candidate is added");
-                // The gap is 2 in; a 36 in box around either open end holds the other duct, already walked.
                 Assert.That(walk.Candidates.Select(c => c.ElementId), Is.EquivalentTo(new[] { left.Id.Value(), right.Id.Value() }));
                 Assert.That(walk.Candidates.All(c => c.CandidateCount >= 1), Is.True, "each open end sees the duct across the gap");
             });
             AssertGapHealth(snapshot, left, right, "from");
-            // `ids` reads one duct and lists its open end unmeasured: the partner across the gap is never looked for.
             var one = DuctSnapshots.Snapshot(doc, selector: new DuctSnapshotSelector(DuctSelectorKind.Ids, Ids: [left.Id.Value()]));
             Assert.Multiple(() => {
                 Assert.That(one.Issues.Select(i => i.ElementId).Distinct(), Is.EqualTo(new[] { left.Id.Value() }), "ids reports only its own elements");
                 Assert.That(GapEnd(one, left).Near, Is.Null, "ids measures no neighbourhood");
             });
             AssertGapHealth(DuctSnapshots.Snapshot(doc), left, right, "document");
-            // CandidateBoxIn bounds the spatial search: a 1 in box excludes a 2 in partner while still returning an open end.
             var tight = DuctSnapshots.Snapshot(doc, selector: new DuctSnapshotSelector(DuctSelectorKind.From, UnitId: left.Id.Value(), CandidateBoxIn: 1));
             Assert.Multiple(() => {
                 Assert.That(GapEnd(tight, left).Near, Is.Not.Null);
@@ -88,10 +76,6 @@ public sealed class DuctSnapshotFromProofTests {
         }
     }
 
-    /// <summary>
-    ///     The `systems` selector on two separate rings: reading the first ring's Revit system answers that ring's group
-    ///     whole, the same group the document read gives it, and never the second ring.
-    /// </summary>
     [Test]
     public void Systems_reads_the_named_systems_groups_whole(UIApplication uiapp) {
         var app = uiapp.Application;
@@ -124,11 +108,6 @@ public sealed class DuctSnapshotFromProofTests {
         }
     }
 
-    /// <summary>
-    ///     The `roster` read on the ring with an unconnected air terminal at the gap: the terminal's open end is listed
-    ///     with no neighbourhood (the ring's two open ducts sit within its 36 in box, so a measured read would name them)
-    ///     and no near miss. A fan list needs no joint geometry; measuring it cost 13 s of a 16 s read on cloud Chadds.
-    /// </summary>
     [Test]
     public void Roster_lists_open_ends_without_measuring_them(UIApplication uiapp) {
         var app = uiapp.Application;
@@ -160,11 +139,6 @@ public sealed class DuctSnapshotFromProofTests {
         }
     }
 
-    /// <summary>
-    ///     An inline part (ducts LEDGER 2026-10-29, ruling on the network stage): a two-port duct accessory dropped inside
-    ///     the ring's first duct, connected to nothing. The connector walk never reaches it, yet the `from` read carries it
-    ///     as walked with an `inline` record naming its host; the `systems` and document reads carry the same record.
-    /// </summary>
     [Test]
     public void An_unconnected_accessory_inside_a_walked_duct_is_read_inline(UIApplication uiapp) {
         var app = uiapp.Application;
@@ -189,7 +163,6 @@ public sealed class DuctSnapshotFromProofTests {
                 doc.Regenerate();
                 var ports = DuctSnapshots.HvacConnectors(part).ToList();
                 Assert.That(ports, Has.Count.EqualTo(2), $"{symbol.FamilyName} is a two-port accessory");
-                // Turn the part so its ports run along the duct (x), then centre it 5 ft along the duct's axis.
                 var along = (ports[0].Origin - ports[1].Origin).Normalize();
                 if (Math.Abs(along.X) < 0.9) {
                     var mid0 = (ports[0].Origin + ports[1].Origin) / 2;
@@ -211,7 +184,6 @@ public sealed class DuctSnapshotFromProofTests {
                 Assert.Multiple(() => {
                     Assert.That(inline!.Id, Is.EqualTo($"inline:{part.Id.Value()}"), selector);
                     Assert.That(inline.Inline!.SegmentId, Is.EqualTo(left.Id.Value()), selector);
-                    // From the duct's first point, which the corner elbow trimmed back from x 0.
                     var start = snapshot.Segments.Single(x => x.Id == left.Id.Value()).Polyline[0][0];
                     Assert.That(inline.Inline.AtFt, Is.EqualTo(5 - start).Within(0.05), selector);
                     Assert.That(inline.Inline.Ports, Is.EquivalentTo(ports1.Select(c => c.Id)), selector);
@@ -230,7 +202,6 @@ public sealed class DuctSnapshotFromProofTests {
         }
     }
 
-    /// <summary>The gap's two ends: each an open end measuring the other, keyed element:connector.</summary>
     private static void AssertGapHealth(DuctSnapshotData snapshot, Element left, Element right, string selector) {
         var a = GapEnd(snapshot, left);
         var b = GapEnd(snapshot, right);

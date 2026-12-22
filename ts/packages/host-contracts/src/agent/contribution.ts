@@ -1,23 +1,19 @@
 import { z } from "zod";
 
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-/** A scratch Page is its folder as named: one URL segment, `--` reserved for `<pod>--<page>`. */
 const pageFolder = /^[A-Za-z0-9](?:[A-Za-z0-9._]|-(?!-))*$/;
-/** The canonical lowercase slug; a scratch Page named otherwise works and carries a warning. */
 export const isCanonicalSlug = (value: string) => slug.test(value);
 const namespaceIdSchema = z
   .string()
   .regex(slug)
   .refine((id) => id.trim() === id);
 const reservedPackageIds = ["pages", "skills", "product"] as const;
-/** Installed identity comes from pod.json, never its folder or version. */
 export const packageIdSchema = namespaceIdSchema.refine(
   (id) => !reservedPackageIds.some((reserved) => reserved === id),
   "Reserved package namespace",
 );
 export const contributionKindSchema = z.enum(["script", "page", "skill", "member"]);
 
-/** Exact portable spelling; never normalize untrusted keys into another member. */
 export const packageMemberPathSchema = z
   .string()
   .min(1)
@@ -53,7 +49,6 @@ const contributionReferenceSchema = z
     if (packageId === "pages") return kind === "page" && pageFolder.test(path);
     if (packageId === "skills" || packageId === "product")
       return kind === "skill" && /^skills\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path);
-    // Any `.cs` or `.csx` member a Pod declares, wherever it lives (pods map, contract C1).
     if (kind === "script") return /\.csx?$/i.test(path);
     if (kind === "page") return /^pages\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path);
     if (kind === "skill") return /^skills\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path);
@@ -72,14 +67,12 @@ export function parseContributionKey(key: string): ContributionReference | null 
   return result.success ? result.data : null;
 }
 
-/** The Page behind one served URL segment: scratch folder or `<pod>--<page>`. */
 export function pageKeyOf(slug: string): string | null {
   const [id, page, ...more] = slug.split("--");
   const key = page === undefined ? `page:@pages/${slug}` : `page:@${id}/pages/${page}`;
   return !more.length && parseContributionKey(key) ? key : null;
 }
 
-/** The served slug and URL for a canonical Page key. */
 export function pageSlugOf(key: string): string | null {
   const ref = parseContributionKey(key);
   if (ref?.kind !== "page") return null;
@@ -87,10 +80,6 @@ export function pageSlugOf(key: string): string | null {
     ? ref.path
     : `${ref.packageId}--${ref.path.slice("pages/".length)}`;
 }
-/**
- * A Page's frame address (ADR 0062): its slug, its own query and fragment, and the document it works
- * on as `target`. The one way to write it: the Place pane, the host's redirect and Pea's links use it.
- */
 export function pageAddress(
   slug: string,
   target: string | null,
@@ -128,17 +117,11 @@ export const packageDiagnosticSchema = z.strictObject({
   path: z.string().optional(),
 });
 
-/**
- * What a Page needs to open (ADR 0062), declared in its HTML as `<meta name="pe-needs" content="…">`.
- * A Page that declares nothing needs no document: most Pages are explanations.
- */
 export const pageNeedsSchema = z.enum(["none", "document", "project", "family"]);
-/** Host-derived navigation metadata cannot grant execution authority. */
 export const capabilityProjectionSchema = z.strictObject({
   pane: z.string().min(1).optional(),
   pageNeeds: pageNeedsSchema.optional(),
 });
-/** Exact admitted revision: scripts commit to the source bundle; other rows to their entry bytes. */
 export const contributionSourceSchema = z.strictObject({
   id: namespaceIdSchema,
   path: packageMemberPathSchema,
@@ -151,7 +134,6 @@ const contributionProjectionSchema = z
     title: z.string(),
     description: z.string(),
     projection: capabilityProjectionSchema.optional(),
-    /** The optional icon declared on a script entrypoint in pod.json. */
     icon: packageMemberPathSchema.optional(),
   })
   .refine(({ key, sourcePath }) => {
@@ -169,7 +151,6 @@ export function contributionSourcePath(reference: ContributionReference): string
   return reference.path;
 }
 
-/** Inventory metadata only; captured bytes stay in the host's bounded capture. */
 export const packageProjectionSchema = z
   .strictObject({
     id: packageIdSchema,

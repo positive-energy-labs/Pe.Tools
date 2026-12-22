@@ -8,13 +8,7 @@ using static Pe.Revit.Tests.PlacementFixture;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Space cutover (J7): Pe.Space alone decides clearance for Solve, verbs drafts and the converted route. Each
-///     proof places the obstacle in the model and reads the verdict, the refusal and the surviving geometry back
-///     from the model; nothing is asserted from a Placement-owned clash list.
-/// </summary>
 public sealed class PlacementClearanceProofTests {
-    // An obstacle that arrives after the solve and sits on the dragged trunk must refuse Commit; the drag stays.
     [Test]
     public void A_late_obstacle_on_a_dragged_trunk_refuses_Commit_and_retains_the_draft(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -34,8 +28,6 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Real.Select(d => LineOf(d).GetEndPoint(0).Y), Is.All.EqualTo(3).Within(1e-5), "the drag, not the solve, was built");
     }
 
-    // Two straight sweeps miss the outer quadrant of a corner; Space reserves the whole bend box and the real elbow
-    // Revit builds there must lie inside it.
     [Test]
     public void The_reserved_bend_box_blocks_a_corner_obstacle_and_covers_the_real_elbow(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -53,8 +45,6 @@ public sealed class PlacementClearanceProofTests {
         var elbow = f.Fittings.Single(e => Tag(e) == DraftTag);
         var box = elbow.get_BoundingBox(null);
         Console.WriteLine($"[elbow] {elbow.Id.Value()} {box.Min} -> {box.Max}");
-        // The 1 ft wide runs reserve x <= 10 (along X) and y >= 0 (along Y) at the corner. The elbow's outer
-        // quadrant, x > 10 and y < 0, lies in neither, so only the bend box could have checked it.
         Assert.That(box.Max.X > 10 + 1e-3 && box.Min.Y < -1e-3, Is.True,
             "the elbow reaches the outer quadrant both straight runs miss");
     }
@@ -71,8 +61,6 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(taps.Distinct().Count(), Is.EqualTo(2), "each branch has its own takeoff");
     }
 
-    // Two terminals past the trunk end clamp to one tap point (H2). A sibling is a planned body, never self: the
-    // second branch meets the first at its trunk face, so Solve refuses it and Commit refuses the incomplete draft.
     [Test]
     public void Sibling_branches_that_share_one_tap_are_never_both_clear(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -90,9 +78,6 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Fittings, Is.Empty, "zero fittings");
     }
 
-    // A connect=false end stops short of its terminal and is checked where it is, with its terminal exempt, only while
-    // it still sits on the terminal's outward axis (H4). Dragged down through the terminal (inside the one exempt
-    // body), the end is unchecked: Commit refuses.
     [Test]
     public void A_near_connect_end_dragged_through_its_terminal_refuses_Commit(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -114,8 +99,6 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Port(id).IsConnected, Is.False);
     }
 
-    // The retired filename heuristic read only pipes from a link named "Plumbing". A wall in that link, rotated and
-    // moved into the trunk's path by the link instance, is still an obstacle in host coordinates.
     [Test]
     public void A_wall_in_a_misleadingly_named_transformed_link_is_an_obstacle(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -152,7 +135,6 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Real, Is.Empty);
     }
 
-    // Keep graduates the run out of the draft: the next solve must treat it as an existing duct.
     [Test]
     public void A_kept_run_is_an_obstacle_for_the_next_route(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -170,8 +152,6 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag).Single().UniqueId, Is.EqualTo(kept.UniqueId));
     }
 
-    // B5: a connected leg is swept to its connector with only its own terminal exempt. A thin body inside the duct's
-    // section, 0.003-0.007 ft off the terminal face, blocks Commit (rolled back to the exact draft) and the search.
     [Test]
     public void A_thin_body_on_a_connected_terminal_face_blocks_Commit_and_Solve(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -196,11 +176,6 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(Peer(f.Port(id)).Owner, Is.Not.Null);
     }
 
-    // B5: every converted fitting must lie in verified space. A body clear of both straight runs' reserved envelopes
-    // plus clearance, but inside the clearance of the real takeoff Revit builds, refuses Commit and rolls back.
-    // The stock Mechanical-Default takeoff lies inside its runs' envelopes plus clearance, so the proof reloads that
-    // takeoff family with a real collar 0.5 ft past every face (3x the 2 in clearance, far inside the corridor):
-    // ConvertDuctPlaceholders then builds a takeoff that genuinely protrudes, and only Clearance.Fittings can see it.
     [Test]
     public void A_body_only_the_converted_takeoff_reaches_refuses_Commit(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -238,11 +213,6 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
     }
 
-    // B5 (mk-cut-b5-final): a branch's own terminal is an obstacle for every run, bend and fitting except its final
-    // approach. A 4 ft terminal stands through the trunk's elevation with its connector 2 ft above the trunk, facing up,
-    // so Solve detours up and over it. Dragged so its first run passes through the terminal's lower body before rising
-    // and coming back down onto the same connector, the branch refuses Commit naming the terminal and restores the
-    // exact draft; dragged back onto the solved detour, it commits and connects.
     [Test]
     public void A_branch_dragged_through_its_own_tall_terminal_refuses_Commit(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -251,16 +221,12 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Solve(f.Intent(terminals: [id])), Does.Contain($"BRANCH {id} CLEAR"));
         var branch = f.Placeholders.Where(d => Mark(d)!.StartsWith($"{id}#")).OrderBy(Index).ToArray();
         Assert.That(branch, Has.Length.EqualTo(4), "off the trunk face, up, over the terminal and down onto it");
-        // A refused Commit rolls back the conversion that deleted the placeholders, and Revit invalidates every CLR
-        // handle to them across that undo. Hold only ids and plain endpoints; Drag resolves the restored placeholders
-        // by those exact ids, which also proves the rollback restored the same elements.
         var branchIds = branch.Select(d => d.Id).ToArray();
         var solved = branch.Select(LineOf).Select(l => (A: l.GetEndPoint(0), B: l.GetEndPoint(1))).ToArray();
         Assert.That(solved[^1].B.DistanceTo(port), Is.LessThan(1e-6), "the draft lands on the connector");
         var start = solved[0].A;
         var over = solved[^1].A.Z;
         Assert.That(over, Is.GreaterThan(port.Z), "the solved route comes down onto the connector");
-        // Through the lower body at the trunk's elevation (the terminal spans Z - 2 to Z + 2), past it, back over it.
         XYZ[] crossing = [start, new(start.X, port.Y + 4, start.Z), new(start.X, port.Y + 4, over), solved[^1].A, port];
         void Drag(Func<int, (XYZ A, XYZ B)> line) => f.Edit(() => {
             for (var i = 0; i < branchIds.Length; i++)
@@ -280,8 +246,6 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(Peer(f.Port(id)).Owner, Is.Not.Null);
     }
 
-    // Every run and bend body Space reserves for the solved chains, from the trunk centreline (a superset of what
-    // Commit verifies, so a probe outside these plus clearance is outside every verified run's reach).
     private static List<double[]> Envelopes(SolveDto record, double clearance) => record.Paths.SelectMany(p => {
         var points = Draft.Polyline(p);
         var (w, h) = Clearance.Size(p);
@@ -291,8 +255,6 @@ public sealed class PlacementClearanceProofTests {
         return new CorridorRouter(request).Envelope(points).Select(b => b.Box);
     }).ToList();
 
-    // A 0.01 ft cube just outside one face of the fitting, inside its clearance, and more than clearance plus a
-    // margin from every run and bend body; null when the fitting does not protrude far enough for one to exist.
     private static (XYZ Min, XYZ Max)? Probe(BoundingBoxXYZ fitting, List<double[]> envelopes, double clearance) {
         double[] min = [fitting.Min.X, fitting.Min.Y, fitting.Min.Z], max = [fitting.Max.X, fitting.Max.Y, fitting.Max.Z];
         double[] fractions = [0.5, 0.25, 0.75, 0.1, 0.9, 0.02, 0.98];

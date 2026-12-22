@@ -9,25 +9,6 @@ import {
 } from "@pe/host-contracts/agent";
 import { workContentBytes, type SelectionOrigin } from "../src/selection/index.ts";
 import type { HumanVia } from "../src/identity.ts";
-/**
- * Gate 3: Full Composed Two-Instance Scenarios (ADR 0072).
- *
- * Boots Host A and Host B concurrently in ONE JS process on the real `hostCoreLayer(...)` +
- * `createInMemoryTestLayer(...)` (`:memory:` Drizzle SQLite with real desktop DDL/CHECKs/triggers,
- * MemCAS, MemContentStore, FakeRevitTransport, TestClock) + `makeInProcDoor(...)` — sharing ONE
- * `Layer.MemoMap` to prove `Layer.fresh` isolation — with `globalThis.fetch` throwing on any
- * `127.0.0.1` / `localhost` URL. Zero mocks (`vi.mock`, `vi.fn`, `vi.spyOn`, etc.).
- *
- * Proves zero cross-contamination between Host A and Host B across all 8 Gate 3 invariants:
- *   1. Real HTTP + in-proc `/pe/mcp` (`http://pe.invalid`) + live event/fact feed
- *   2. Pre-admission bind refusal leaves Host A untouched while Host B succeeds
- *   3. Single-use receipt burn
- *   4. Mid-write `RevitTransport` disconnect + `GET /op/:id` recovery (Cases A & B)
- *   5. `A -> B -> A` `home_write.seq` undo + SQL `CHECK` rejecting OS paths
- *   6. Paired-client `readOnly` write refusal (`P-021`) + `guest` refusal + agent downgrade + `via`
- *   7. Live Stop cancellation (`P-029` cancel-before-run + `P-042` run-level Stop + Work refusal)
- *   8. `HeavyReadCache` key isolation + stale `latest` + `CheckpointHistory` `?at=` & compare-now
- */
 
 import { eq, inArray, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
@@ -117,8 +98,6 @@ import {
   type InMemoryHostControls,
 } from "./in-memory-layer.ts";
 
-/* ── Shared constants & helpers ────────────────────────────────────────────────────────────── */
-
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -127,9 +106,7 @@ const DOC: DocumentKey = documentKeySchema.parse(
 );
 const SESSION = "sess-1";
 const FENCE = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
-/** A loaded link has its own opening; Revit reports it from the host's sources, not the roster. */
 const LINK_FENCE = { incarnationId: "inc-1", openId: "open-link-1", keyEpoch: 1 };
-/** A link Revit reads loaded: `spaceCapture`'s one placement (`link-1`), at `LINK_AT` unless moved. */
 interface LoadedLink {
   readonly key: DocumentKey;
   readonly revision: number;
@@ -138,7 +115,6 @@ interface LoadedLink {
 const FAMILIES_WORK: WorkKey = bindWork("families", DOC);
 const ROOMS_WORK: WorkKey = bindWork("rooms", DOC);
 
-/** The saved side of one History point of `DOC`. */
 const savedAt = (id: string, document: DocumentKey = DOC) => ({
   document,
   target: { kind: "point" as const, id },
@@ -239,15 +215,12 @@ const feedDepsSink = Layer.succeed(FeedDeps, {
 interface BootHostSpec {
   readonly name: string;
   readonly core?: HostCoreOptions;
-  /** Reopen this authority SQLite and blob bytes: a host restart over the same pe.db and CAS. */
   readonly durable?: DurableStorage;
-  /** Optional custom transport wrapper layered over the in-memory `RevitTransport`. */
   readonly wrapTransport?: (
     base: RevitTransport["Service"],
   ) => Effect.Effect<RevitTransport["Service"]>;
 }
 
-/** Boots one composed host into `scope` over the in-memory ports (or reopened durable storage). */
 const bootHost = (spec: BootHostSpec, memo: Layer.MemoMap, scope: Scope.Scope) =>
   Effect.gen(function* () {
     const memory = createInMemoryTestLayer({
@@ -288,10 +261,6 @@ const bootHost = (spec: BootHostSpec, memo: Layer.MemoMap, scope: Scope.Scope) =
     return { name: spec.name, ctx, controls: memory.controls, exchanges } satisfies ComposedHost;
   });
 
-/**
- * Boots Host A and Host B concurrently in ONE process sharing ONE `Layer.MemoMap`, proving
- * `hostCoreLayer`'s `Layer.fresh` isolation on every scenario.
- */
 const bootTwoHosts = (specA: BootHostSpec, specB: BootHostSpec) =>
   Effect.gen(function* () {
     const memo = yield* Layer.makeMemoMap;
@@ -302,7 +271,6 @@ const bootTwoHosts = (specA: BootHostSpec, specB: BootHostSpec) =>
       concurrency: "unbounded",
     });
 
-    // Sanity invariant: never share a CoreService or AuthorityDb incarnation between Host A and Host B.
     expect(Context.get(a.ctx, AuthorityDb).incarnation).not.toBe(
       Context.get(b.ctx, AuthorityDb).incarnation,
     );
@@ -313,7 +281,6 @@ const bootTwoHosts = (specA: BootHostSpec, specB: BootHostSpec) =>
     return { a, b };
   });
 
-/** Bounded cooperative settle for background PubSub/stream fibers. */
 const settle = <E, R, E2 = never, R2 = never>(
   done: Effect.Effect<boolean, E, R>,
   poke: Effect.Effect<void, E2, R2> = Effect.void as Effect.Effect<void, E2, R2>,
@@ -447,8 +414,6 @@ const expectTypeError = (run: () => Promise<unknown>) =>
     ),
   );
 
-/* ── Gate 3 Full Composed Scenarios ────────────────────────────────────────────────────────── */
-
 describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInProcDoor)", () => {
   const originalFetch = globalThis.fetch;
 
@@ -465,8 +430,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
   afterEach(() => {
     globalThis.fetch = originalFetch;
   });
-
-  /* ── Scenario 1 ──────────────────────────────────────────────────────────────────────────── */
 
   effectTest(
     "Scenario 1: Real HTTP + in-proc /pe/mcp (http://pe.invalid) + live event/fact feed isolation",
@@ -494,7 +457,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
               }),
           });
 
-        // A gated read on Host A proves FactClock drift forces re-evaluation when a dep moves mid-read.
         const gatedStartedA = yield* Deferred.make<void>();
         const gatedReleaseA = yield* Deferred.make<void>();
         let gatedEvaluationsA = 0;
@@ -608,7 +570,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const userHomeA = yield* userHomeOf(a);
         const userHomeB = yield* userHomeOf(b);
 
-        // Concurrent HTTP writes + typed client calls across Host A & Host B (zero loopback HTTP).
         const [writeA, writeB, clientHomesA, clientHomesB] = yield* Effect.all(
           [
             Effect.promise(() =>
@@ -649,7 +610,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         });
         expect(clientHomesA.homeIds).not.toEqual(clientHomesB.homeIds);
 
-        // `/pe/mcp` sits strictly outside the inner door: calling it through `door.fetch` throws TypeError.
         expect(yield* expectTypeError(() => doorA.fetch(ownerA)("/pe/mcp"))).toMatch(
           /^TypeError: \/pe\/mcp is the outer MCP door/,
         );
@@ -657,7 +617,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           yield* expectTypeError(() => doorB.fetch(ownerB)("/pe/mcp/session", { method: "POST" })),
         ).toMatch(/^TypeError: \/pe\/mcp is the outer MCP door/);
 
-        // Outer `/pe/mcp` handlers dispatch into each host's `door.client(id)` with per-request fiber identity.
         const mountOuterMcp = (door: typeof doorA) => {
           const web = HttpRouter.toWebHandler(
             HttpRouter.add(
@@ -717,7 +676,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           body: { host: "s1-host-b", requestId: peaB.requestId, caller: peaB.caller },
         });
 
-        // Baseline summary reads via HTTP before emitting live events on Host A.
         const readSummary = (door: typeof doorA, id: RequestIdentityValue, homeId: string) =>
           Effect.promise(() =>
             door.fetch(id)(`/pe/summary?homeId=${encodeURIComponent(homeId)}`),
@@ -750,7 +708,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           settings: null,
         });
 
-        // Subscribe to `RevitFleet.events` on BOTH hosts and drain their initial roster frames.
         const eventsA = yield* Queue.unbounded<FleetEvent>();
         const eventsB = yield* Queue.unbounded<FleetEvent>();
         yield* Context.get(a.ctx, RevitFleet).events.pipe(
@@ -764,7 +721,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         yield* Queue.take(eventsA);
         yield* Queue.take(eventsB);
 
-        // Start a gated read on Host A, then emit Revit + ContentStore events ONLY on Host A.
         const gatedFiberA = yield* Effect.forkChild(
           Context.get(a.ctx, ReadDoor)
             .value({ read: "gate3.gated-settings", args: { homeId: userHomeA.homeId } })
@@ -784,7 +740,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           )
           .pipe(Effect.orDie);
 
-        // Wait until Host A's Fleet emits `document-changed` and FactClock processes both feeds.
         let sawDocChangedA = false;
         for (let i = 0; i < 16 && !sawDocChangedA; i++) {
           const ev = yield* Queue.take(eventsA);
@@ -795,13 +750,11 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(sawDocChangedA).toBe(true);
         for (let i = 0; i < 40; i++) yield* Effect.yieldNow;
 
-        // Release Host A's gated read -> FactClock drift forces a 2nd evaluation with the new content!
         yield* Deferred.succeed(gatedReleaseA, undefined);
         const gatedAnswerA = yield* Fiber.join(gatedFiberA);
         expect(gatedEvaluationsA).toBe(2);
         expect(gatedAnswerA.value).toEqual({ eval: 2, text: '{"theme":"dark"}' });
 
-        // Host A's read seq & values advanced; Host B's events queue and read seq remain untouched!
         const afterA = yield* readSummary(doorA, ownerA, userHomeA.homeId);
         const afterB = yield* readSummary(doorB, ownerB, userHomeB.homeId);
         expect(afterA.answer.seq).toBeGreaterThan(beforeA.answer.seq);
@@ -816,8 +769,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(yield* Queue.size(eventsB)).toBe(0);
       }),
   );
-
-  /* ── Scenario 2 ──────────────────────────────────────────────────────────────────────────── */
 
   effectTest(
     "Scenario 2: Pre-admission bind refusals leave Host A untouched while Host B succeeds",
@@ -911,7 +862,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           { concurrency: "unbounded" },
         );
 
-        // Both bind refusals on Host A leave ZERO DB rows, ZERO runs, ZERO wire exchanges.
         expect(firstRefused).toMatchObject({ status: 409, problem: "doc.stale-fence" });
         expect(secondRefused).toMatchObject({ status: 409, problem: "doc.missing-target" });
         expect(refusedA.getRunCalls()).toBe(0);
@@ -922,7 +872,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(a.controls.revit.executionCount(SESSION, "refused-a-1")).toBe(0);
         expect(a.controls.revit.executionCount(SESSION, "refused-b-1")).toBe(0);
 
-        // Meanwhile Host B's normal command succeeded cleanly.
         expect(hostBReceipt).toMatchObject({
           id: "cmd-normal-b",
           state: "succeeded",
@@ -935,8 +884,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(b.controls.revit.executionCount(SESSION, "normal-b-1")).toBe(1);
       }),
   );
-
-  /* ── Scenario 3 ──────────────────────────────────────────────────────────────────────────── */
 
   effectTest(
     "Scenario 3: Single-use receipt burn is strictly enforced per host with zero cross-host bleed",
@@ -991,7 +938,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const applyA = makeApplyCommand();
         const applyB = makeApplyCommand();
 
-        // 1. Host A applies `rcpt-plan-1` -> succeeds.
         const firstA = yield* executeCommand(
           a,
           applyA.command,
@@ -1003,7 +949,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(applyA.getRunCalls()).toBe(1);
         expect(a.controls.revit.executionCount(SESSION, "step-a-1")).toBe(1);
 
-        // 2. Second apply of the SAME receipt on Host A -> refused 409 action.receipt-consumed, zero Revit send.
         const exchangesBeforeSecondA = a.exchanges.length;
         const secondA = yield* refusalOf(
           executeCommand(a, applyA.command, { rid: "step-a-2", claim: receiptClaim }, writerA, {
@@ -1017,7 +962,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(a.controls.revit.executionCount(SESSION, "step-a-2")).toBe(0);
         expect(yield* countTable(a, peDbSchema.command)).toBe(1);
 
-        // 3. Host B applies the EXACT SAME receipt ID `rcpt-plan-1` -> succeeds cleanly!
         const firstB = yield* executeCommand(
           b,
           applyB.command,
@@ -1029,7 +973,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(applyB.getRunCalls()).toBe(1);
         expect(b.controls.revit.executionCount(SESSION, "step-b-1")).toBe(1);
 
-        // 4. Host B's second apply of `rcpt-plan-1` -> refused 409 action.receipt-consumed, zero Revit send.
         const exchangesBeforeSecondB = b.exchanges.length;
         const secondB = yield* refusalOf(
           executeCommand(b, applyB.command, { rid: "step-b-2", claim: receiptClaim }, writerB, {
@@ -1045,13 +988,10 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
       }),
   );
 
-  /* ── Scenario 4 ──────────────────────────────────────────────────────────────────────────── */
-
   effectTest(
     "Scenario 4: Mid-write RevitTransport disconnect + GET /op/:id recovery (Cases A & B) while Host B runs unaffected",
     () =>
       Effect.gen(function* () {
-        // Track per-request POST/GET counts and drive deterministic transport faults on Host A.
         const countsA = {
           caseAPosts: 0,
           caseAGets: 0,
@@ -1102,8 +1042,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                         };
                         const rid = parsed.requestId ?? "";
 
-                        // Case A: 1st POST hits TransportLost(uncertain), GET returns op.unknown-request
-                        // on unchanged incarnation -> Fleet re-posts ONCE and succeeds!
                         if (rid === "rec-case-a") {
                           countsA.caseAPosts += 1;
                           if (countsA.caseAPosts === 1) {
@@ -1117,8 +1055,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                           });
                         }
 
-                        // Case B1: POST hits TransportLost(uncertain) AFTER Revit admitted it AND session
-                        // vanishes during recovery -> stays honest unknown, then reconcile settles via GET!
                         if (rid === "rec-case-b1") {
                           countsA.caseB1Posts += 1;
                           caseB1RecoveredOnRevit = true;
@@ -1126,9 +1062,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                           return yield* new TransportLost({ sessionId, sent: "uncertain" });
                         }
 
-                        // Case B2: POST hits TransportLost(uncertain) AND bridge incarnation changes before
-                        // GET returns op.unknown-request -> stays honest unknown (never re-posted!), then
-                        // once GET later reports terminal succeeded, reconcile settles WITHOUT re-posting!
                         if (rid === "rec-case-b2") {
                           countsA.caseB2Posts += 1;
                           caseB2IncarnationSwapped = true;
@@ -1183,7 +1116,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           { name: "s4-host-b" },
         );
 
-        // Open documents on both Host A and Host B.
         yield* a.controls.revit.addSession(baseSessionA);
         yield* settle(
           Effect.map(Context.get(a.ctx, RevitFleet).roster, (r) => r.documents.length === 1),
@@ -1194,7 +1126,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const writerA = yield* mintWriter(a, yield* identifyOn(a, OWNER));
         const writerB = yield* mintWriter(b, yield* identifyOn(b, OWNER));
 
-        // Seed Work on Host A so Case B1 also proves retirement waits until confirmed recovery.
         yield* Context.get(a.ctx, WorkWrite).put(
           FAMILIES_WORK,
           { doc: { cells: { a: 1, b: 2 } }, expectedRevision: 0 },
@@ -1273,7 +1204,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const cmdCaseB2 = makeWriteCommand("write.b2");
         const cmdHostB = makeWriteCommand("write.healthy-b");
 
-        // Run Host A Case A concurrently with a healthy command on Host B.
         const [resA, resHealthyB1] = yield* Effect.all(
           [
             executeCommand(a, cmdCaseA, { rid: "rec-case-a" }, writerA, { id: "cmd-rec-a" }),
@@ -1282,7 +1212,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           { concurrency: "unbounded" },
         );
 
-        // Case A proved: unchanged incarnation + op.unknown-request -> Fleet re-posted ONCE and succeeded!
         expect(resA).toMatchObject({
           id: "cmd-rec-a",
           state: "succeeded",
@@ -1299,7 +1228,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           result: { echoedKey: "write.healthy-b.op" },
         });
 
-        // Case B1: session disappears during recovery while Host B runs a second healthy command concurrently.
         const [parkedB1, resHealthyB2] = yield* Effect.all(
           [
             executeCommand(a, cmdCaseB1, { rid: "rec-case-b1" }, writerA, { id: "cmd-rec-b1" }),
@@ -1308,7 +1236,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           { concurrency: "unbounded" },
         );
 
-        // ADR 0050: sticky dispatch stamp, honest `unknown`, NEVER `notDispatched`, zero re-post, zero premature retirement.
         expect(parkedB1).toMatchObject({ state: "unknown", retirements: "undecided" });
         expect(parkedB1).not.toHaveProperty("notDispatched");
         expect(parkedB1.steps[0]).toMatchObject({ state: "unknown" });
@@ -1320,13 +1247,11 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(yield* workDocOf(a, FAMILIES_WORK)).toEqual({ cells: { a: 1, b: 2 } });
         expect(resHealthyB2.state).toBe("succeeded");
 
-        // Reconciling while session is still gone leaves it honest `unknown` (still never `notDispatched`).
         const journalA = Context.get(a.ctx, ActionJournal);
         yield* journalA.reconcile();
         expect((yield* attemptRows(a, "cmd-rec-b1"))[0]).toMatchObject({ state: "open" });
         expect(countsA.caseB1Posts).toBe(1);
 
-        // Session returns -> `reconcile()` settles via `GET /op/rec-case-b1` WITHOUT re-posting `POST /op/run`!
         caseB1SessionPresent = true;
         yield* journalA.reconcile();
         const settledB1 = yield* journalA.wait("cmd-rec-b1");
@@ -1342,8 +1267,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(doneAttemptB1!.evidenceSha).toMatch(/^[0-9a-f]{64}$/);
         expect(yield* workDocOf(a, FAMILIES_WORK)).toEqual({ cells: {} });
 
-        // Case B2: changed bridge incarnation + `op.unknown-request` -> NEVER re-posts (`caseB2Posts === 1`),
-        // stays honest `unknown`, then settles via `reconcile()` once GET reports terminal `succeeded`!
         const parkedB2 = yield* executeCommand(a, cmdCaseB2, { rid: "rec-case-b2" }, writerA, {
           id: "cmd-rec-b2",
         });
@@ -1372,8 +1295,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
       }),
   );
 
-  /* ── Scenario 5 ──────────────────────────────────────────────────────────────────────────── */
-
   effectTest(
     "Scenario 5: A -> B -> A home_write.seq undo on Host A + independent Host B + SQL CHECK rejecting OS paths on both",
     () =>
@@ -1392,19 +1313,15 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const addrA: ContentAddress = { tier: "user", homeId: userA.homeId, relPath };
         const addrB: ContentAddress = { tier: "user", homeId: userB.homeId, relPath };
 
-        // Host A: "alpha" (seq 1) -> "beta" (seq 2) -> "alpha" (seq 3).
         const [a1] = yield* homesA.apply([homeEdit(addrA, "alpha", null)], writerA);
         const [a2] = yield* homesA.apply([homeEdit(addrA, "beta", "alpha")], writerA);
         const [a3] = yield* homesA.apply([homeEdit(addrA, "alpha", "beta")], writerA);
         expect([a1!.seq, a2!.seq, a3!.seq]).toEqual([1, 2, 3]);
 
-        // Host B: independent content & seq history at the same logical relPath.
         const [b1] = yield* homesB.apply([homeEdit(addrB, "host-b-v1", null)], writerB);
         const [b2] = yield* homesB.apply([homeEdit(addrB, "host-b-v2", "host-b-v1")], writerB);
         expect([b1!.seq, b2!.seq]).toEqual([1, 2]);
 
-        // Undo keys on `home_write.seq`, never on content hash: undoing seq 1 or seq 2 refuses 409 home.conflict
-        // even though current bytes equal seq 1's "alpha"!
         expect(yield* refusalOf(homesA.undo(1, writerA))).toMatchObject({
           status: 409,
           problem: "home.conflict",
@@ -1414,7 +1331,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           problem: "home.conflict",
         });
 
-        // Undo seq 3 on Host A -> restores "beta" cleanly as seq 4!
         const undoA3 = yield* homesA.undo(3, writerA);
         expect(undoA3).toMatchObject({
           seq: 4,
@@ -1430,18 +1346,15 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           [4, null],
         ]);
 
-        // Host B's same logical relPath is completely untouched.
         expect(yield* readHomeText(b, addrB)).toBe("host-b-v2");
         expect((yield* homesB.history(addrB)).map((w) => [w.seq, w.undoneBySeq])).toEqual([
           [1, null],
           [2, null],
         ]);
-        // Host A's homeId is unknown on Host B.
         expect(
           Exit.isFailure(yield* Effect.exit(Context.get(b.ctx, ContentStore).read(addrA))),
         ).toBe(true);
 
-        // SQLite CHECK constraint on `home_write` rejects OS paths on BOTH Host A and Host B!
         const badRelPaths = [
           "C:\\Users\\pe\\fans.json",
           "G:\\Shared\\fans.json",
@@ -1506,8 +1419,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
       }),
   );
 
-  /* ── Scenario 6 ──────────────────────────────────────────────────────────────────────────── */
-
   effectTest(
     "Scenario 6: Paired-client readOnly refusal (P-021) + guest refusal + agent downgrade + via non-escalation + concurrent HTTP isolation",
     () =>
@@ -1530,7 +1441,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         );
         yield* Effect.all([openDocument(a, 6101), openDocument(b, 6102)]);
 
-        // 1. Paired client (`role: "client"`, `via: "tailnet"`): readOnly=true, ReadDoor succeeds, all writes refuse 403 auth.read-only.
         const clientIdA = yield* identifyOn(a, CLIENT, "tailnet");
         expect(clientIdA).toMatchObject({
           readOnly: true,
@@ -1569,7 +1479,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
               .pipe(Effect.map((d) => ({ result: d.outcome }))),
         };
 
-        // `writer(clientIdA)` refuses before touching ActionJournal, WorkWrite, or HomesService.
         expect(
           yield* refusalOf(
             mintWriter(a, clientIdA).pipe(
@@ -1608,7 +1517,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(yield* readHomeText(a, addrA)).toBeNull();
         expect(yield* workDocOf(a, FAMILIES_WORK)).toBeNull();
 
-        // 2. Guest refusals: both person guest and agent guest -> 403 auth.guest.
         expect(yield* refusalOf(identifyOn(a, GUEST, "tailnet"))).toMatchObject({
           status: 403,
           problem: "auth.guest",
@@ -1619,7 +1527,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           ),
         ).toMatchObject({ status: 403, problem: "auth.guest" });
 
-        // 3. Agent with non-owner initiator (`client`) -> downgraded to `external-mcp` + `readOnly: true`.
         const downgradedAgentA = yield* identifyOn(
           a,
           agentPrincipal("client", "th-client", "tu-client"),
@@ -1637,7 +1544,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           status: 403,
           problem: "auth.read-only",
         });
-        // Confirm no Pea run was opened for that downgraded client agent.
         expect(
           yield* refusalOf(
             Context.get(a.ctx, RunRegistry).assertRunAdmission({
@@ -1649,7 +1555,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           ),
         ).toMatchObject({ status: 409, problem: "run.closed" });
 
-        // 4. `via` non-escalation: unknown/omitted `via` falls back to `tailnet`, and `via: "local"` never escalates a client to writable.
         const untypedIdentify = identify as (
           v: Verified,
           reqId: string,
@@ -1668,7 +1573,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           problem: "auth.read-only",
         });
 
-        // 5. Owners on BOTH Host A and Host B write cleanly across ActionJournal, WorkWrite, and HomesService.
         const ownerIdA = yield* identifyOn(a, OWNER, "tailnet");
         const ownerIdB = yield* identifyOn(b, OWNER, "tailnet");
         const ownerWriterA = yield* mintWriter(a, ownerIdA);
@@ -1700,7 +1604,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(yield* readHomeText(a, addrA)).toBe("owner-a");
         expect(yield* readHomeText(b, addrB)).toBe("owner-b");
 
-        // 6. Concurrent owner + paired-client HTTP requests through `makeInProcDoor` on Host A NEVER bleed identity!
         const arrived = yield* Queue.unbounded<string>();
         const gate = yield* Deferred.make<void>();
         const doorA = yield* makeInProcDoor(
@@ -1779,7 +1682,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           ),
         );
 
-        // All 4 requests are provably inside their route handlers simultaneously before any may proceed.
         const inFlight = [
           yield* Queue.take(arrived),
           yield* Queue.take(arrived),
@@ -1826,8 +1728,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
       }),
   );
 
-  /* ── Scenario 7 ──────────────────────────────────────────────────────────────────────────── */
-
   effectTest(
     "Scenario 7: Live Stop cancellation (P-029 cancel-before-run + P-042 run-level Stop + Work/Homes refusal) on Host A leaves Host B's identical run uninterrupted",
     () =>
@@ -1838,7 +1738,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const ownerWriterA = yield* mintWriter(a, yield* identifyOn(a, OWNER));
         const ownerWriterB = yield* mintWriter(b, yield* identifyOn(b, OWNER));
 
-        // Seed identical Work cells on Host A and Host B.
         yield* Context.get(a.ctx, WorkWrite).put(
           FAMILIES_WORK,
           { doc: { cells: { s1: "pending-1", s2: "pending-2" } }, expectedRevision: 0 },
@@ -1850,14 +1749,12 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           ownerWriterB,
         );
 
-        // Start identical Pea run refs `{ thread: "t-shared", turn: "u-1" }` on BOTH Host A and Host B.
         const sharedPrincipal = agentPrincipal("owner", "t-shared", "u-1");
         const peaIdA = yield* identifyOn(a, sharedPrincipal);
         const peaIdB = yield* identifyOn(b, sharedPrincipal);
         const peaWriterA = yield* mintWriter(a, peaIdA);
         const peaWriterB = yield* mintWriter(b, peaIdB);
 
-        // P-029 cancel-before-run: a turn already marked `stopRequested: true` at verify refuses before any POST /op/run.
         const preStoppedIdA = yield* identifyOn(
           a,
           agentPrincipal("owner", "t-prestopped", "u-0", { stopRequested: true }),
@@ -1867,7 +1764,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           problem: "run.stopped",
         });
 
-        // Two-step command that confirms its edits after both steps succeed, with a pause between steps.
         const makeTwoStepCommand = (
           pause: {
             readonly reached: Deferred.Deferred<void>;
@@ -1966,7 +1862,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const cmdA = makeTwoStepCommand(pauseA, step2ProblemsA);
         const cmdB = makeTwoStepCommand(pauseB, step2ProblemsB);
 
-        // Start the 2-step command on BOTH Host A and Host B; wait until both completed step 1 and paused before step 2.
         const twoStepFiberA = yield* Effect.forkChild(
           executeCommand(a, cmdA, { rids: ["a-step-1", "a-step-2"] }, peaWriterA, {
             id: "cmd-2step-a",
@@ -1980,8 +1875,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         yield* Deferred.await(pauseA.reached);
         yield* Deferred.await(pauseB.reached);
 
-        // Also start an in-flight action + a queued action behind it on Host A's same `{ thread: "t-shared", turn: "u-1" }`
-        // to prove in-flight cancel AND queued cancel-before-run (zero POST /op/run)!
         const singleStepCmd: Command<{ readonly rid: string }, { readonly rid: string }> = {
           key: "ducts.apply",
           bind: (input) =>
@@ -2012,7 +1905,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         );
         yield* Deferred.await(holdInflightA.started);
 
-        // Queued behind `a-inflight-1` in Host A's session serial slot — MUST never reach `POST /op/run`!
         const queuedFiberA = yield* Effect.forkChild(
           executeCommand(a, singleStepCmd, { rid: "a-queued-2" }, peaWriterA, {
             id: "cmd-queued-a",
@@ -2021,7 +1913,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         for (let i = 0; i < 15; i++) yield* Effect.yieldNow;
         expect(a.controls.revit.executionCount(SESSION, "a-queued-2")).toBe(0);
 
-        // Emit `{ type: "stop-requested", thread: "t-shared", turn: "u-1" }` ONLY on Host A's `PrincipalVerifier.runs`!
         yield* settle(
           Context.get(a.ctx, RunRegistry)
             .assertRunAdmission(peaIdA.caller)
@@ -2038,7 +1929,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           }),
         );
 
-        // 1. Host A refuses subsequent WorkWrite.put and HomesService.apply (even using already-minted `peaWriterA`)!
         const userHomeA = yield* userHomeOf(a);
         const homeAddrA: ContentAddress = {
           tier: "user",
@@ -2064,7 +1954,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         ).toMatchObject({ status: 409, problem: "run.stopped" });
         expect(yield* readHomeText(a, homeAddrA)).toBeNull();
 
-        // 2. Release Host A's held in-flight step & paused 2-step command, AND Host B's paused 2-step command.
         yield* holdInflightA.release();
         yield* Deferred.succeed(pauseA.resume, undefined);
         yield* Deferred.succeed(pauseB.resume, undefined);
@@ -2076,12 +1965,10 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           Fiber.join(twoStepFiberB),
         ]);
 
-        // Host A: in-flight cancelled, queued cancelled before POST /op/run, step 2 blocked with `run.stopped`, cells UNRETIRED!
         expect(inflightResA.state).toBe("cancelled");
         expect(queuedResA).toMatchObject({ state: "cancelled", notDispatched: true });
         expect(queuedResA.steps[0]).toMatchObject({ state: "cancelled", notDispatched: true });
         expect(a.controls.revit.executionCount(SESSION, "a-queued-2")).toBe(0);
-        // ADR 0050 sticky dispatch stamp preserved in `op_attempt` while respecting the native cancelled-evidence trigger.
         const [queuedAttemptA] = yield* attemptRows(a, "cmd-queued-a");
         expect(queuedAttemptA).toMatchObject({ state: "unknown", evidenceSha: null });
         expect(queuedAttemptA!.dispatchedMs).not.toBeNull();
@@ -2099,7 +1986,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           cells: { s1: "pending-1", s2: "pending-2" },
         });
 
-        // Host B: identical `{ thread: "t-shared", turn: "u-1" }` completed BOTH steps, retired cells, and still writes Work & Homes!
         expect(step2ProblemsB).toEqual([]);
         expect(twoStepResB.state).toBe("succeeded");
         expect(b.controls.revit.executionCount(SESSION, "b-step-1")).toBe(1);
@@ -2127,8 +2013,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(yield* readHomeText(b, homeAddrB)).toBe('{"hostB":"still-running"}');
       }),
   );
-
-  /* ── Scenario 8 ──────────────────────────────────────────────────────────────────────────── */
 
   effectTest(
     "Scenario 8: HeavyReadCache key isolation + stale latest + CheckpointHistory ?at= read-only & compare-now across two hosts",
@@ -2167,7 +2051,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         );
         yield* Effect.all([openDocument(a, 8101), openDocument(b, 8102)]);
 
-        /* ── Part A: HeavyReadCache key isolation + stale `latest` + Host B isolation ── */
         const cacheA = Context.get(a.ctx, HeavyReadCache);
         const cacheB = Context.get(b.ctx, HeavyReadCache);
         const codec = jsonCacheCodec<{
@@ -2193,8 +2076,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(resA1.reused).toBe(false);
         expect(resA2.reused).toBe(true);
 
-        // Stale `latest`: newer digest `rev:2` is a cache miss, while `latest` returns the last captured
-        // entry (`rev:1`) with its digest so callers can show the last capture marked stale!
         expect(Option.isNone(yield* cacheA.get(newerKey2, codec))).toBe(true);
         const staleLatestA = yield* cacheA.latest(HEAVY_READ_KINDS.loadedFamilies, DOC, codec);
         expect(Option.isSome(staleLatestA)).toBe(true);
@@ -2205,7 +2086,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           expect(staleLatestA.value.reused).toBe(true);
         }
 
-        // Storing a newer digest advances Host A's `latest` without touching Host B's `latest`.
         yield* TestClock.adjust("10 millis");
         yield* cacheA.put(newerKey2, codec, { host: "A", families: ["AHU-1", "VAV-2", "EF-3"] });
         const freshLatestA = yield* cacheA.latest(HEAVY_READ_KINDS.loadedFamilies, DOC, codec);
@@ -2221,7 +2101,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           expect(latestB.value.value).toEqual({ host: "B", families: ["RTU-9"] });
         }
 
-        /* ── Part B: CheckpointHistory `?at=` read-only & compare-now + Host B isolation ── */
         const ownerIdA = yield* identifyOn(a, OWNER);
         const ownerIdB = yield* identifyOn(b, OWNER);
         const ownerWriterA = yield* mintWriter(a, ownerIdA);
@@ -2232,7 +2111,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           relPath: "Settings/schedule.json",
         };
 
-        // Seed initial live Work & Home state on Host A.
         yield* Context.get(a.ctx, WorkWrite).put(
           ROOMS_WORK,
           { doc: { rooms: [{ id: "r1", cfm: 400 }] }, expectedRevision: 0 },
@@ -2243,7 +2121,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           ownerWriterA,
         );
 
-        // Live read via ReadDoor keeps the publication off-path, then CheckpointHistory.record seals it + Work.
         const readDoorA = Context.get(a.ctx, ReadDoor);
         const readDoorB = Context.get(b.ctx, ReadDoor);
         const historyA = Context.get(a.ctx, CheckpointHistory);
@@ -2268,7 +2145,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(point.document).toBe(DOC);
         expect(point.seq).toBe(1);
 
-        // Mutate live Work and Home state on Host A AFTER sealing `point`.
         yield* Context.get(a.ctx, WorkWrite).put(
           ROOMS_WORK,
           { doc: { rooms: [{ id: "r1", cfm: 999 }] }, expectedRevision: 1 },
@@ -2279,7 +2155,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           ownerWriterA,
         );
 
-        // `?at=` read on Host A returns the exact historical snapshot with ZERO live reader calls!
         const historicalAnswer = yield* readDoorA
           .value({
             read: "gate3.snapshot",
@@ -2290,7 +2165,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(historicalAnswer).toEqual(liveBefore);
         expect(yield* Ref.get(liveReadCountA)).toBe(1);
 
-        // Stored checkpoint also holds the sealed historical Work (`cfm: 400`).
         const sealedA = yield* historyA.at(point.id);
         expect(Option.isSome(sealedA)).toBe(true);
         if (Option.isSome(sealedA)) {
@@ -2307,7 +2181,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           ]);
         }
 
-        // Compare-now: live read on Host A executes live (`evalNumber: 2`) and reflects the mutated state!
         const liveNow = yield* readDoorA
           .value({
             read: "gate3.snapshot",
@@ -2323,7 +2196,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           homeText: '{"version":2}',
         });
 
-        // Host B sees ZERO of Host A's checkpoint points and refuses `?at=point.id` with 409 history.unavailable.
         expect(yield* historyB.list(DOC)).toEqual([]);
         expect(Option.isNone(yield* historyB.at(point.id))).toBe(true);
         expect(
@@ -2342,8 +2214,6 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
   );
 });
 
-/* ── J2 · One host selection rule, immutable retained inputs ──────────────────────────────── */
-
 const IDENTITY_16 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const LINK_DOC: DocumentKey = documentKeySchema.parse(
   "cloud:model-22222222-2222-2222-2222-222222222222",
@@ -2353,9 +2223,7 @@ const OTHER_DOC: DocumentKey = documentKeySchema.parse(
 );
 const SPACE_BASIS = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
 const LINK_AT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 40, 0, 0, 1];
-/** The links Revit reads loaded while `spaceCapture`'s link is at its default revision. */
 const LINK_LOADED: ReadonlyArray<LoadedLink> = [{ key: LINK_DOC, revision: 5 }];
-/** A C# `Omission` of unknown extent in the link, as Newtonsoft writes it. */
 const SEEN_OMISSION = {
   placement: { hostDocumentKey: DOC, linkUniqueId: "link-1" },
   subjectUniqueId: "duct-7",
@@ -2363,7 +2231,6 @@ const SEEN_OMISSION = {
 };
 const RECIPE = "c".repeat(64);
 
-/** C# `Aabb` from `[minX, minY, minZ, maxX, maxY, maxZ]`. */
 const box = ([minX, minY, minZ, maxX, maxY, maxZ]: ReadonlyArray<number>) => ({
   minX,
   minY,
@@ -2373,11 +2240,6 @@ const box = ([minX, minY, minZ, maxX, maxY, maxZ]: ReadonlyArray<number>) => ({
   maxZ,
 });
 
-/**
- * One replayable capture of `DOC` at `SPACE_BASIS` with a host and one linked source. A capture's
- * ID is its manifest digest, so reach, omissions, the link's revision and transform, time and
- * origin each make a distinct observation.
- */
 const spaceCapture = (o: {
   readonly observedAt: string;
   readonly reach: ReadonlyArray<number>;
@@ -2405,7 +2267,6 @@ const spaceCapture = (o: {
       acquisitionRequested: true,
     },
     omissions: o.omissions,
-    // C# `SourceObservation`s: the model state (`basisId`) this capture read.
     sources: [
       {
         placement: { hostDocumentKey: DOC },
@@ -2491,10 +2352,6 @@ const spaceCapture = (o: {
   };
 };
 
-/**
- * The `Pe.Space.Runner` process boundary, counted: Gate 3 has no .NET runner, and every refusal
- * here must happen before one would spawn. It echoes the observation it was asked about.
- */
 const countingRunner = () => {
   const asked: SpaceRunnerRequest[] = [];
   const runner = SpaceRunner.of({
@@ -2505,7 +2362,6 @@ const countingRunner = () => {
           snapshot: { observationId: string };
           additionalSnapshots?: ReadonlyArray<{ observationId: string }>;
         };
-        // As Pe.Space names a composed set: the digest of its constituent IDs, in order.
         const ids = [snapshot, ...additionalSnapshots].map((s) => s.observationId);
         return {
           status: "answered",
@@ -2526,14 +2382,12 @@ const askSpace = (
 ) =>
   querySpace(input, point).pipe(
     Effect.provideService(SpaceRunner, runner),
-    // These asks never stage a picture; a scene ask here would refuse at the inbox, not pass.
     Effect.provide(SpaceStagingInbox.unavailable),
     Effect.provideContext(host.ctx),
   );
 
 const ROUTE_QUESTION = { kind: "route" as const, route: { corridor: [0, 0, 0, 1, 1, 1] } };
 
-/** Boot, run `body`, then close that host's whole scope: the next boot is a restart. */
 const withHost = <A, E>(
   spec: BootHostSpec,
   body: (host: ComposedHost) => Effect.Effect<A, E, never>,
@@ -2551,7 +2405,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
     "the 400 CFM answer keeps its consumed revision 1 beside point 2's revision 2 at 999 CFM, through 300 edits, cache clearing and restart",
     () =>
       Effect.gen(function* () {
-        // Witness the input at evaluation; the stamper must agree with it.
         const revisionsRead = yield* Ref.make<readonly number[]>([]);
         const rooms = defineRead({
           key: "gate3.rooms",
@@ -2590,7 +2443,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             yield* work.put(ROOMS_WORK, { doc: edited, expectedRevision: 1 }, by);
             const second = yield* history.record(DOC, { kind: "captured" });
 
-            // > 256 Work edits: the undo tail is pruned; neither retained revision depends on it.
             for (let revision = 2; revision < 302; revision++)
               yield* work.put(
                 ROOMS_WORK,
@@ -2603,7 +2455,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             expect(tail.length).toBeLessThanOrEqual(256);
             expect(tail.some((edit) => edit.revision <= 2)).toBe(false);
 
-            // Cache clearing: every disposable row and byte goes; History owns none of them.
             const cache = Context.get(host.ctx, HeavyReadCache);
             yield* cache.put(
               cacheKey(HEAVY_READ_KINDS.schedule, DOC, "j2"),
@@ -2616,7 +2467,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
           }),
         );
 
-        // Restart: fresh layers, a fresh cache and journal, over the same pe.db and CAS.
         yield* withHost(spec, (host) =>
           Effect.gen(function* () {
             const owner = yield* identifyOn(host, OWNER);
@@ -2626,7 +2476,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             const atSecond = Option.getOrThrow(yield* history.at(second.id));
             for (const view of [atFirst, atSecond]) {
               expect(view.gaps).toEqual([]);
-              // The saved answer keeps the exact Work it consumed, frozen at evaluation.
               expect(view.publications).toEqual([
                 {
                   read: rooms.key,
@@ -2640,17 +2489,12 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
                 .pipe(Effect.provideService(RequestIdentity, owner));
               expect(replay).toEqual(answer);
             }
-            // Separately, each point's captured Work.
             expect(atFirst.work).toEqual([{ ...consumed, doc: original }]);
             expect(atSecond.work).toEqual([{ ...captured, doc: edited }]);
-            // Point 2 is the honest mismatch: a 400 CFM answer beside 999 CFM intent.
             expect(atSecond.publications[0]!.inputs.work[0]!.revision).toBe(1);
             expect(Option.getOrThrow(yield* history.consumedWork(consumed))).toEqual(original);
             expect(Option.getOrThrow(yield* history.consumedWork(captured))).toEqual(edited);
 
-            // Byte ledger: revision 1 is held once and pinned twice (point 1's captured Work, and
-            // the consumed input of the saved answer point 1 stores; point 2 inherits that answer
-            // without storing it again); revision 2 once.
             const ledger = yield* Context.get(host.ctx, AuthorityDb)
               .read((db) =>
                 Object.fromEntries(
@@ -2678,7 +2522,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
         const { asked, runner } = countingRunner();
         yield* withHost({ name: "j2-evidence" }, (host) =>
           Effect.gen(function* () {
-            // Open at the captures' basis: point A is sealed at their attested model state.
             yield* openDocument(host, 9101, "Hospital.rvt", SPACE_BASIS.revision, LINK_LOADED);
             const space = Context.get(host.ctx, SpaceObservations);
             const history = Context.get(host.ctx, CheckpointHistory);
@@ -2716,9 +2559,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
               }),
             );
 
-            // Reopening point A: its membership is exactly A (the last commit before its seal), and
-            // A replays with A's omissions. Never asked before the seal, the answer is a new one:
-            // labelled analysis, over A's own evidence only.
             const view = Option.getOrThrow(yield* history.at(pointA.id));
             expect(view.observedThrough).toBe(a.commitSeq);
             const saved = yield* askSpace(
@@ -2743,7 +2583,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             expect(replayed.snapshot.observationId).toBe(a.observationId);
             expect(replayed.snapshot.searches[0]?.omissions).toEqual([SEEN_OMISSION]);
 
-            // B is not point A's evidence: saved intent gaps it without replaying anything.
             const before = asked.length;
             const outside = yield* askSpace(
               host,
@@ -2754,7 +2593,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             expect([outside.status, outside.gap?.kind]).toEqual(["gap", "outside-point"]);
             expect(asked.length).toBe(before);
 
-            // A labelled analysis may use B: same host basis, link revision and transform.
             const analysis = yield* askSpace(
               host,
               runner,
@@ -2777,8 +2615,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             });
             expect(asked.length).toBe(before + 1);
 
-            // ... but never evidence read at another link revision or transform.
-            // Another link revision or transform is another model state: never this point's.
             for (const later of [laterRevision, moved]) {
               const refused = yield* askSpace(
                 host,
@@ -2793,7 +2629,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
               expect([refused.status, refused.gap?.kind]).toEqual(["gap", "incompatible-evidence"]);
             }
             expect(asked.length).toBe(before + 1);
-            // Point A still shows A's original omissions after all of it.
             const reopened = Option.getOrThrow(
               yield* space.readVerifiedObservation(a.observationId),
             );
@@ -2834,7 +2669,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             const history = Context.get(host.ctx, CheckpointHistory);
             const resolver = Context.get(host.ctx, DesignSelectionResolver);
             const real = (yield* space.publish(capture())).record;
-            // Identical geometry, rehearsal origin: a distinct record no real lookup reaches.
             const trial = (yield* space.publish(capture(trialOrigin))).record;
             expect(trial.observationId).not.toBe(real.observationId);
             expect(trial.origin).toEqual(trialOrigin);
@@ -2852,13 +2686,10 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
                 omissions: [],
               }),
             )).record;
-            // The watermark covers the trial's commit too; membership still holds only observed
-            // reality, because the resolver admits observed origins alone (refused below).
             expect(Option.getOrThrow(yield* history.at(pointA.id)).observedThrough).toBe(
               trial.commitSeq,
             );
 
-            // (a) Wrong document: a point of DOC never answers for another document.
             expect(yield* refusalOf(resolver.point(savedAt(pointA.id, OTHER_DOC)))).toEqual({
               status: 409,
               problem: "selection.document-mismatch",
@@ -2884,12 +2715,10 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
           }),
         );
 
-        // Restart, then (b) and (c) on fresh layers over the same pe.db and CAS.
         yield* withHost(spec, (host) =>
           Effect.gen(function* () {
             const space = Context.get(host.ctx, SpaceObservations);
             const owner = yield* identifyOn(host, OWNER);
-            // The read door's own check: args naming DOC under a selection of another document.
             expect(
               yield* refusalOf(
                 Context.get(host.ctx, ReadDoor)
@@ -2902,7 +2731,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
               ),
             ).toEqual({ status: 409, problem: "selection.document-mismatch" });
 
-            // (b) A rehearsal by its exact ID never answers as observed reality, live or at a point.
             for (const point of [null, pointA.id])
               expect(
                 yield* refusalOf(
@@ -2923,7 +2751,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
               real.observationId,
             ]);
 
-            // (c) A verified observation ID paired with another model, basis or point.
             const verified = Option.getOrThrow(
               yield* space.readVerifiedObservation(real.observationId),
             );
@@ -2950,7 +2777,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             expect(kinds).toEqual(["other-document", "other-basis", "outside-point"]);
           }),
         );
-        // Not one refusal reached the runner.
         expect(asked.length).toBe(0);
       }),
   );
@@ -2964,7 +2790,6 @@ describe("Selection review: point membership, basis under a point, saved-only do
         const { asked, runner } = countingRunner();
         yield* withHost({ name: "sel-cex1" }, (host) =>
           Effect.gen(function* () {
-            // Open at the captures' basis: point A is sealed at their attested model state.
             yield* openDocument(host, 9102, "Hospital.rvt", SPACE_BASIS.revision, LINK_LOADED);
             const space = Context.get(host.ctx, SpaceObservations);
             const history = Context.get(host.ctx, CheckpointHistory);
@@ -2976,7 +2801,6 @@ describe("Selection review: point membership, basis under a point, saved-only do
               }),
             )).record;
             const pointA = yield* history.record(DOC, { kind: "captured" });
-            // Same opening and revision, another region, no edit between: the newest at this basis.
             const b = (yield* space.publish(
               spaceCapture({
                 observedAt: "2026-12-17T10:00:00.000Z",
@@ -2996,7 +2820,6 @@ describe("Selection review: point membership, basis under a point, saved-only do
               { basis: SPACE_BASIS, question: ROUTE_QUESTION },
               pointA.id,
             );
-            // Never asked before the seal: a new answer over A's own capture, labelled analysis.
             expect([saved.status, saved.provenance?.observationId, saved.selection]).toEqual([
               "answered",
               a.observationId,
@@ -3008,7 +2831,6 @@ describe("Selection review: point membership, basis under a point, saved-only do
                 laterEvidence: [],
               },
             ]);
-            // Analysis prefers the point's own member too: B is never swapped in while A matches.
             const analysis = yield* askSpace(
               host,
               runner,
@@ -3025,7 +2847,6 @@ describe("Selection review: point membership, basis under a point, saved-only do
                 laterEvidence: [],
               },
             ]);
-            // Live, the newest capture at the basis answers.
             const live = yield* askSpace(
               host,
               runner,
@@ -3074,7 +2895,6 @@ describe("Selection review: point membership, basis under a point, saved-only do
             const early = (sizes.get(100)! - sizes.get(1)!) / 99;
             const late = (sizes.get(200)! - sizes.get(100)!) / 100;
             expect(sizes.get(200)!).toBeLessThan(400_000);
-            // O(1) per point: the hundredth hundred costs what the first did (digit growth only).
             expect(late).toBeLessThan(early + 4);
             expect(Option.isNone(yield* history.stopped(DOC))).toBe(true);
           }),
@@ -3126,7 +2946,6 @@ describe("Selection review: point membership, basis under a point, saved-only do
           const history = Context.get(host.ctx, CheckpointHistory);
           const by = yield* mintWriter(host, yield* identifyOn(host, OWNER));
           const work = Context.get(host.ctx, WorkWrite);
-          // The document's own Work fills History (a kept answer never can: it is bounded).
           yield* work.put(
             ROOMS_WORK,
             { doc: { pad: "x".repeat(30_000) }, expectedRevision: 0 },
@@ -3297,7 +3116,6 @@ effectTest(
           (yield* Effect.flip(query(sealed.id, { question: ROUTE_QUESTION, intent: "saved" })))
             .problem,
         ).toBe("history.unavailable");
-        // A missing edit must never turn revision 1 into a successful unedited design.
         host.controls.blobs.corrupt(
           sha256Hex(workContentBytes(doc)),
           workContentBytes({ edits: [] }),

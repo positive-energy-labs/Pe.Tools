@@ -1,8 +1,3 @@
-/**
- * What the all-systems filter reads per system: its name, classification and unit tags (the row's
- * own words), the label of each unit and terminal, and the id of every element in its groups, so a
- * pasted element id narrows the list to the systems that hold it. Built once per snapshot.
- */
 import type { DuctSnapshot } from "../types.ts";
 
 export interface SystemSearch {

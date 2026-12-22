@@ -13,24 +13,16 @@ interface VarNode {
   changedHeat: number;
 }
 
-/**
- * Generic live-TLA+ 3D instrument for any arbitrary .tla specification
- * (WorkCommit, DocumentIdentity, HostWorldRefinesCut, etc.).
- * Arranges every TLA+ state variable as an architectural block around a central
- * invariant beacon, pulsing whenever a variable mutates or an invariant breaks.
- */
 export function createGenericTlaLayout(snapshot: TlcSnapshot, palette: ThemePalette): WorldLayout {
   const root = new THREE.Group();
   const varNames = Object.keys(snapshot.state).sort();
   const nodes = new Map<string, VarNode>();
   const partAnchors = new Map<string, THREE.Vector3>();
 
-  // Base disc
   const plinth = makeArchCylinder(8.8, 9.2, 0.28, 32, palette.desk, palette.edgeSoft);
   plinth.group.position.set(0, -0.14, 0);
   root.add(plinth.group);
 
-  // Central invariant beacon
   const beacon = makeArchCylinder(1.25, 1.45, 2.2, 8, palette.host, palette.edge, {
     partId: "var:__beacon__",
   });
@@ -51,7 +43,6 @@ export function createGenericTlaLayout(snapshot: TlcSnapshot, palette: ThemePale
     box.group.rotation.y = -angle;
     root.add(box.group);
 
-    // Subtle radial tie line to central beacon
     const lineGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 0.2, 0),
       new THREE.Vector3(x, 0.2, z),

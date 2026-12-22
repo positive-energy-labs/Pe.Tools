@@ -98,7 +98,6 @@ async function readManifestId(
 }
 
 function isAppAbsent(error: unknown, manifestId: string): boolean {
-  // Chrome uses InvalidParams for both missing apps and malformed ids. Only absence is safe here.
   return (
     error instanceof BrowserError &&
     error.protocolCode === -32602 &&
@@ -111,7 +110,6 @@ export async function uninstallApp(cdp: CdpClient, manifestId: string): Promise<
   try {
     await uninstall();
   } catch (error) {
-    // Retry only when Chrome confirms the app is still installed.
     const installed = await pwa(cdp, "getOsAppState", { manifestId }, { timeoutMs: 2000 }).then(
       () => true,
       (readError) => {
@@ -144,14 +142,12 @@ export async function launchApp(
       data: app,
       outcome: "not-sent",
     });
-  // Claim cleanup before dispatch because Chrome may install even if its reply is lost.
   await claimInstall(manifestId);
   await pwa(cdp, "install", { ...app, installUrlOrBundleUrl: url }, { signal });
   await pwa(cdp, "changeAppUserSettings", { ...app, displayMode: "standalone" }, { signal });
   const { targetId } = launchedApp.parse(await pwa(cdp, "launch", { ...app, url }, { signal }));
   const launched = await cdp.send("Target.getTargetInfo", { targetId });
   if (launched.targetInfo.type === "page") return targetId;
-  // Newer Chrome returns a tab target. Match its native window to the driveable page target.
   const { windowId } = await cdp.send("Browser.getWindowForTarget", { targetId });
   const { targetInfos } = await cdp.send("Target.getTargets");
   for (const target of targetInfos) {

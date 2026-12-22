@@ -2,7 +2,6 @@ import type { ScenePlan } from "./scene-plan";
 import { prepareGeometry, type PreparationInput, type PreparedGeometry } from "./prepare-geometry";
 import { sceneCache } from "./scene-cache";
 
-/** The caller owns cancellation; this function owns only its worker's lifetime. */
 export async function prepareScene(
   plan: ScenePlan,
   signal: AbortSignal,
@@ -57,7 +56,6 @@ export async function prepareScene(
         reject(Error(data.error ?? "Scene preparation returned no geometry"));
       }
     };
-    // Structured clone owns the worker input. Never detach the artifact used by picking or another viewport.
     try {
       worker.postMessage(input);
     } catch (error) {

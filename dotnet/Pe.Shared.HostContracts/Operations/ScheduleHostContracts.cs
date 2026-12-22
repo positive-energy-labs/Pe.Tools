@@ -1,13 +1,14 @@
+using System.ComponentModel;
 using Newtonsoft.Json;
 
 namespace Pe.Shared.HostContracts.Operations;
 
-/// <summary>Capture one schedule's definition (never its cell values) as a spec.</summary>
+[Description("Capture one schedule's definition (never its cell values) as a spec.")]
 public sealed record ScheduleSpecCaptureRequest(long ScheduleId);
 
 public sealed record ScheduleSpecCaptureData(string ScheduleName, string SpecJson);
 
-/// <summary>Create schedules from saved specs. Supply SpecJson and Source for one schedule, or Items for a batch.</summary>
+[Description("Create schedules from saved specs. Supply SpecJson and Source for one schedule, or Items for a batch.")]
 public sealed record ScheduleSpecApplyRequest(
     string? SpecJson = null,
     PodComposedSource? Source = null,
@@ -19,7 +20,7 @@ public sealed record ScheduleSpecApplyItem(
     [property: JsonProperty(Required = Required.Always)] PodComposedSource Source
 );
 
-/// <summary>A batch reports one outcome per item in request order. A single apply returns the flat schedule fields.</summary>
+[Description("A batch reports one outcome per item in request order. A single apply returns the flat schedule fields.")]
 public sealed record ScheduleSpecApplyData(
     long? ScheduleId = null,
     string? ScheduleName = null,
@@ -47,6 +48,5 @@ public sealed record ScheduleSpecAppliedData(
     IReadOnlyList<string> Skipped,
     IReadOnlyList<string> Warnings,
 
-    /// <summary>`null` when the schedule exists but its run output could not be saved; `warnings` names why.</summary>
     string? ReceiptPath
 );

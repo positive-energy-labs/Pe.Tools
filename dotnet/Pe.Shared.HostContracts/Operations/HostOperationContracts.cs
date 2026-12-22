@@ -18,9 +18,6 @@ public enum HostOperationVisibility {
     ExpertOnly
 }
 
-// Which active document kind a bridge-backed operation supports (see AGENTS.md
-// "supported active document kind"). Metadata/gating signal only — request scopes
-// (selection, active view, handles) stay separate.
 public enum OpNeeds {
     Nothing,
     Document,
@@ -28,8 +25,6 @@ public enum OpNeeds {
     FamilyDocument
 }
 
-// Machine-readable failure classification the host emits in problem.extensions.kind,
-// so callers classify errors from a C#-owned taxonomy instead of regexing messages.
 public enum HostErrorKind {
     Disconnected,
     InvalidRequest,
@@ -96,13 +91,9 @@ public sealed record HostOperationDefinition(
     OpCardinality Cardinality = OpCardinality.One,
     bool Internal = false
 ) {
-    // Catalog columns derived from the effect, so no op can declare one that disagrees with its scope.
     public bool RollsBack => this.Effect == OpEffect.TransactRead;
-    /// <summary>The native homes the op may write, by <c>[NativeHome]</c> name.</summary>
     public IReadOnlyList<string> Writes { get; init; } = [];
-    /// <summary>Includes rolled-back previews and transactions in disposable documents.</summary>
     public bool UsesTransactions => this.Effect is OpEffect.TransactRead or OpEffect.SessionWrite or OpEffect.ModelWrite;
-    /// <summary>Admitted on One Find's in-process door: mechanically transaction-free effects.</summary>
     public bool AllowsFind => AllowsFindEffect(this.Effect);
     public static bool AllowsFindEffect(OpEffect effect) => effect is OpEffect.Read or OpEffect.Navigate or OpEffect.Handoff;
 
@@ -156,7 +147,6 @@ public sealed record HostOperationDefinition(
         if (requestType == typeof(NoRequest))
             return null;
         return key switch {
-            // No document-independent element id exists to inspect.
             "ducts.ports" => null,
             "revit.catalog.project-index" => """{ "projection": { "view": "Summary" }, "budget": { "maxEntries": 10, "maxSamplesPerEntry": 3 } }""",
             "revit.catalog.project-browser" => """{ "view": "Folders", "budget": { "maxSamplesPerEntry": 5 } }""",
@@ -180,15 +170,9 @@ public sealed record HostOperationDefinition(
         string key,
         HostOperationVisibility fallback
     ) {
-        // Demotion rule (ADR 0003): a composed glance op that embeds a constituent's
-        // handles hides that constituent from the default surface. revit.glance.model
-        // carries project-index's totals, so project-index dropped to EscalationVisible.
         if (key is "revit.context.summary" or "revit.resolve.references"
             || key.StartsWith("revit.glance.", StringComparison.Ordinal))
             return HostOperationVisibility.DefaultVisible;
-        // ExpertOnly = admin/plumbing surfaces (schema/field-option feeds for UIs,
-        // cache admin) and heavy diagnostics; reachable only by explicit tier filter.
-        // Rationale per key: ADR 0003 (read envelope and glance tier); open review items in docs/features/host/LEDGER.md.
         if (key is "revit.matrix.schedule-profiles"
             or "revit.catalog.electrical-load-classifications"
             or "revit.catalog.field-options"
@@ -212,7 +196,6 @@ public sealed record HostOperationDefinition(
     ) {
         if (intent == HostOperationIntent.Mutate)
             return HostOperationCostTier.Mutation;
-        // A key's default must not downgrade an explicitly expensive operation such as spatial ingest.
         if (fallback == HostOperationCostTier.Expensive)
             return fallback;
         if (key.StartsWith("revit.matrix.", StringComparison.Ordinal)

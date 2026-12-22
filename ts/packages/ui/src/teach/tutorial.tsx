@@ -1,14 +1,9 @@
-/**
- * The Foldout manual (COHESION 2, Teach spec cuts): regions measured from what the page declares,
- * drawn as one sheet beside the tool whose body is list's `List`. Choosing a region never operates
- * the workspace; the only mark on the tool is a ring painted by a stylesheet.
- */
 import { useEffect, useRef, useState } from "react";
 import { List, useCollection } from "../list/index.tsx";
 import { commands } from "../write/command.ts";
 import { Key, type Gesture } from "./mark.tsx";
 
-export type Rect = { x: number; y: number; width: number; height: number }; // relative to root
+export type Rect = { x: number; y: number; width: number; height: number };
 export type Control = ReturnType<typeof commands>[number] & { keys: readonly string[] };
 export type Region = {
   id: string;
@@ -25,12 +20,6 @@ type Found = { regions: readonly Region[]; unnamed: number; size: Rect };
 const ZERO = { x: 0, y: 0, width: 0, height: 0 };
 const NONE: Found = { regions: [], unnamed: 0, size: ZERO };
 
-/**
- * `[data-teach]` regions under `root` in document order, measured once per frame by one observer
- * and only while `on`. A folded region (inside pane's `[data-folded]`) stays listed at the lip's
- * rect; one hidden without a fold drops out; a zero rect never replaces the last real one. Named
- * controls come from write's registry, located by their `command`; gestures from the declaration.
- */
 export function useRegions(root: Element | null, on: boolean, gestures: Gestures = {}): Found {
   const [found, setFound] = useState(NONE);
   const last = useRef(new Map<string, Rect>());
@@ -72,7 +61,7 @@ export function useRegions(root: Element | null, on: boolean, gestures: Gestures
         if (!fold && !el.checkVisibility()) continue;
         if (!seen.has(el)) {
           seen.add(el);
-          ro.observe(el); // observing twice re-fires forever
+          ro.observe(el);
         }
         const rect = (fold ?? el).getBoundingClientRect();
         if (rect.width && rect.height) {
@@ -119,7 +108,6 @@ export function useRegions(root: Element | null, on: boolean, gestures: Gestures
   return on ? found : NONE;
 }
 
-/** A labelled run of key rows; a refused control reads muted with its refusal. */
 type Glyph = Parameters<typeof Key>[0];
 type Row = readonly [string, readonly Glyph[], string, (string | null)?];
 const glyph = (k: Glyph, i: number) => <Key key={i} {...k} />;
@@ -139,10 +127,6 @@ const Rows = (p: { label: string; rows: readonly Row[] }) =>
   );
 const overlaps = (a: Rect, b: Rect) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-/**
- * The miniature's region numbers, `em` tall: each starts at its region's corner and steps inline past
- * any earlier number it would cover, so coincident or nested regions never stack their numbers.
- */
 const numbers = (rects: readonly Rect[], em: number) =>
   rects.reduce<Rect[]>((placed, r, i) => {
     const box = { x: r.x, y: r.y, width: em * (0.6 * String(i + 1).length + 0.3), height: em };
@@ -151,11 +135,6 @@ const numbers = (rects: readonly Rect[], em: number) =>
   }, []);
 const asRow = (c: Control): Row => [c.name, c.keys.map((chord) => ({ chord })), c.label, c.refusal];
 
-/**
- * The `Alt+/` guide, a held sheet at the window's inline end; the frame opens it by `id` and binds
- * the chord. Escape closes it and focus returns to where it was. `declared` regions draw until the
- * first measure; controls named in two regions list once, as shared.
- */
 export function Tutorial(p: {
   id: string;
   root: Element | null;
@@ -190,13 +169,10 @@ export function Tutorial(p: {
       onToggle={(e) => {
         const [open, sheet, at] = [e.newState === "open", e.currentTarget, document.activeElement];
         setOpen(open);
-        // The toggle event runs after the sheet shows, before anything in it takes focus.
         if (open) back.current = at as HTMLElement;
         const to = open ? sheet.querySelector<HTMLElement>("[role=listbox]") : back.current;
-        // Focus left in the closed sheet, or dropped to the body, goes back where it was.
         if (open || sheet.contains(at) || at === document.body) to?.focus({ preventScroll: true });
       }}
-      // Capture: the sheet holding focus owns Escape before a page-wide binding (the stage's) eats it.
       onKeyDownCapture={(e) => e.key === "Escape" && e.currentTarget.hidePopover()}
     >
       {open && ring && (

@@ -1,9 +1,3 @@
-/**
- * /change-picture?after=<sha>&before=<sha>[&trustFrames=1]: one frame of the same element from two
- * versions of a model. Each id is a PSC1 artifact `revit.detail.space-scene` wrote; the new version
- * draws solid with its context, the old version's focus draws as a ghost. A typed-URL satellite:
- * the merged view is derived from the two sources on every read and stored nowhere.
- */
 import { useMemo, useRef, useState } from "react";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { createFileRoute } from "@tanstack/react-router";
@@ -35,7 +29,6 @@ export const Route = createFileRoute("/change-picture")({
   validateSearch: (search: Record<string, unknown>) => ({
     after: sha(search.after),
     before: sha(search.before),
-    /** Takes "both scenes share one coordinate frame" on trust; nothing checks it. */
     trustFrames: search.trustFrames === 1 || search.trustFrames === true ? true : undefined,
   }),
   component: ChangePicture,
@@ -48,11 +41,6 @@ const REFUSALS: Record<MergeRefusal, string> = {
     "refused: the scenes come from different documents and carry no frame identity; add trustFrames=1 to take it on trust",
 };
 
-/**
- * The distance between the old and the new focus's box centres, drawn as a drafting dimension: the
- * line stands at `top`, clear above both focus boxes (between the centres, or at a box face, the
- * context can bury it), on two witness lines.
- */
 function dimensionOf(scene: Extract<ReturnType<typeof mergeScenes>, { ok: true }>, top: number) {
   type Point = [number, number, number];
   const centre = (source: number): Point | null => {
@@ -74,7 +62,6 @@ function dimensionOf(scene: Extract<ReturnType<typeof mergeScenes>, { ok: true }
         ],
         inkOf("ink"),
       );
-      // Annotation, not geometry: it reads over the obstacle, as its label does.
       lines.traverse((o) => {
         if (o instanceof LineSegments2) o.material.depthTest = false;
       });
@@ -89,8 +76,6 @@ function dimensionOf(scene: Extract<ReturnType<typeof mergeScenes>, { ok: true }
   };
 }
 
-/** The picture with every `[data-in-png]` line over it drawn in, each where and as the page shows
- * it, so the file stands alone. The WebGL take has no ground of its own; the page's is filled in. */
 async function withLines(png: Blob, host: Element) {
   const image = await createImageBitmap(png);
   const canvas = document.createElement("canvas");
@@ -119,7 +104,6 @@ function ChangePicture() {
   const { after, before, trustFrames } = Route.useSearch();
   const a = useSceneSource(after ? { kind: "digest", id: after } : null),
     b = useSceneSource(before ? { kind: "digest", id: before } : null);
-  // Crop and camera share one box: the old and new focus, grown by the focus's own reach.
   const focus = useMemo(
     () => (a.meshes && b.meshes ? focusBox([a.meshes, b.meshes]) : null),
     [a.meshes, b.meshes],
@@ -143,7 +127,6 @@ function ChangePicture() {
     [a.meshes, a.metadata, b.meshes, b.metadata, trustFrames, focus],
   );
   const scene = merged?.ok ? merged : null;
-  // Obstacles come from the new version's context (it owns the merged keys).
   const obstacles = useMemo(() => {
     const old = b.meshes && boundsOfInstances(b.meshes, (i) => i.focus);
     const now = a.meshes && boundsOfInstances(a.meshes, (i) => i.focus);
@@ -153,21 +136,17 @@ function ChangePicture() {
     () => (scene ? changePaint(scene.sourceOf, obstacles) : undefined),
     [scene, obstacles],
   );
-  // Half the reach above the focus top: clear of both focus boxes, inside the section box (full reach).
   const dimension = useMemo(
     () => (scene && focus ? dimensionOf(scene, focus.maxZ + reach / 2) : null),
     [scene, focus, reach],
   );
   const scope = `${after}:${before}`;
   const [pose, setPose] = useState<{ scope: string; value: OrbitViewport } | null>(null);
-  // One box crops, sections and frames: the old and new focus grown by the reach. Camera rule: the
-  // house's default bearing (LOOK.camera), fitted to that box, never to the whole scene.
   const box = useMemo(() => (focus ? fitSection(focus, reach) : null), [focus, reach]);
   const clipVolume = useMemo(
     () => (scene && box ? sectionVolume(box, scene.meshes.bounds) : null),
     [scene, box],
   );
-  // The viewport's own aspect: framed at 1, a 2:1 picture fills less than half its width.
   const [aspect, setAspect] = useState(1);
   const fitted = useMemo(
     () =>

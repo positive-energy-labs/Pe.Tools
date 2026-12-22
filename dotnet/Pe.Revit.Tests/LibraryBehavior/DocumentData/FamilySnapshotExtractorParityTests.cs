@@ -9,10 +9,6 @@ using System.Security.Cryptography;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Parity proof for the FamilyType.As* extraction path: values must match, cell for cell, raw values from a FamilyManager.CurrentType loop. Doubles are now exact explicit-unit strings,
-///     so parity is numerical; strings, integers and references retain their existing representations.
-/// </summary>
 [TestFixture]
 public sealed class FamilySnapshotExtractorParityTests {
     private Application _dbApplication = null!;
@@ -64,8 +60,6 @@ public sealed class FamilySnapshotExtractorParityTests {
                 _ = transaction.Commit();
             }
 
-            // Ground truth via the legacy path: switch CurrentType, read with the CurrentType-based
-            // GetValueString overload. Sandbox because CurrentType switching mutates the document.
             var famDoc = new FamilyDocument(familyDocument);
             var groundTruth = new Dictionary<string, string?>(StringComparer.Ordinal);
             var rawDoubles = new Dictionary<string, double>(StringComparer.Ordinal);

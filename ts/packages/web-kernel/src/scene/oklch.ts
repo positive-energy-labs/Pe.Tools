@@ -1,4 +1,3 @@
-/** OKLCH over three's linear-sRGB working colours (Ottosson matrices), so lightness is perceptual. */
 import * as THREE from "three";
 
 const cbrt = Math.cbrt;
@@ -25,7 +24,6 @@ const linear = (L: number, C: number, h: number) => {
 };
 const inGamut = (rgb: readonly number[]) => rgb.every((v) => v >= -1e-4 && v <= 1 + 1e-4);
 
-/** The same hue at lightness `L`; chroma shrinks only as far as the sRGB gamut requires. */
 export function withLightness(colour: THREE.Color, L: number) {
   const { C, h } = toOklch(colour);
   L = Math.min(0.97, Math.max(0.03, L));

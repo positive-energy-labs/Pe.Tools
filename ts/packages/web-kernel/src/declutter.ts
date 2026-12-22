@@ -12,7 +12,6 @@ const DIRECTIONS = [
   [-1, -1],
 ] as const;
 
-/** Ordered boxes take a bounded free slot; unplaced labels reveal on subject hover instead. */
 export function declutter<T extends Box>(
   boxes: readonly T[],
   bounds: Box,

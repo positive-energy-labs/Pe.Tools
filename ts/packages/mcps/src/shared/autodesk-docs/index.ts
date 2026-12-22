@@ -4,7 +4,6 @@ export { searchBlog, fetchBlogPost } from "./blog.ts";
 export { searchTbc, fetchTbcPost } from "./tbc.ts";
 export { searchAu, fetchAuClass } from "./au.ts";
 
-/** One source's outcome: its hits, or the reason it failed. A failure never sinks the other sources. */
 export type SourceResult<Hit> = { source: string; hits: Hit[] } | { source: string; error: string };
 
 export async function runSources<Hit>(
@@ -32,7 +31,6 @@ const supportedFetchHosts = [
 
 export type DocsPageKind = "local" | "rvtdocs" | "help" | "blog" | "tbc" | "au";
 
-/** Picks the fetcher for a search-result url by host; a bare slug is an rvtdocs path. */
 export function classifyDocsUrl(url: string): DocsPageKind {
   if (url.startsWith("local:")) return "local";
   if (!/^https?:\/\//i.test(url)) return "rvtdocs";

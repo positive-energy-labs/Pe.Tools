@@ -3,12 +3,10 @@ import { CONTEXT_OPACITY_LIMIT, DEFAULT_CONTEXT_INK } from "@pe/web-kernel/scene
 import { VEIL_REACH_FT, type VeilField } from "./veil-field";
 export { veilDistance, type VeilField } from "./veil-field";
 
-/** The reach when no page supplies a Nearby radius; shared by the veil's far edge and the stub fade. */
 const VEIL_DEFAULT_REACH_FT = 10;
 
 export type VeilLook = { nearFt: number; curve: number; fill: number };
 
-/** One uniform set shared by every veiled material of a renderer. */
 const fieldTexture = (data: Uint8Array, [nx, ny, nz]: readonly [number, number, number]) =>
   Object.assign(new THREE.Data3DTexture(data, nx, ny, nz), {
     format: THREE.RedFormat,
@@ -21,7 +19,6 @@ const fieldTexture = (data: Uint8Array, [nx, ny, nz]: readonly [number, number, 
 
 export function veilUniforms() {
   return {
-    /** Until a bake lands: one cell at d = 0, so nothing is veiled. */
     veilField: { value: fieldTexture(new Uint8Array(1), [1, 1, 1]) },
     veilMin: { value: new THREE.Vector3() },
     veilSize: { value: new THREE.Vector3(1, 1, 1) },
@@ -32,13 +29,11 @@ export function veilUniforms() {
     veilCurve: { value: 1 },
     veilFill: { value: 1 },
     scenePass: { value: 1 },
-    /** Nearest context depth (the glass pre-pass) and its pixel size; a zero size is off. */
     contextDepth: { value: null as THREE.Texture | null },
     contextDepthSize: { value: new THREE.Vector2() },
     subjectRim: { value: 0 },
     stubFadeFt: { value: 10 },
     stubEndAlpha: { value: 0.5 },
-    /** The context ink a stub grades to over its fade (`grounds.context`). */
     stubContext: { value: DEFAULT_CONTEXT_INK.clone() },
   };
 }
@@ -51,7 +46,6 @@ export function setVeilField(u: VeilUniforms, field: VeilField) {
   u.veilMin.value.set(...field.min);
   u.veilSize.value.set(nx * field.cellFt, ny * field.cellFt, nz * field.cellFt);
   u.veilCell.value = field.cellFt;
-  // Keep the far edge beyond the one-cell contact correction, even on very large scenes.
   u.veilReach.value = VEIL_REACH_FT + field.cellFt;
 }
 
@@ -60,11 +54,10 @@ export function setVeilLook(u: VeilUniforms, look: VeilLook, reachFt = VEIL_DEFA
   u.veilNear.value = Math.min(look.nearFt, u.veilFar.value);
   u.stubFadeFt.value = u.veilFar.value;
   u.veilCurve.value = look.curve;
-  // Context is never opaque, however the fill is set.
   u.veilFill.value = Math.max(0, Math.min(look.fill, CONTEXT_OPACITY_LIMIT));
 }
 
-const parsFragment = /* glsl */ `
+const parsFragment = `
 uniform sampler3D veilField;
 uniform vec3 veilMin;
 uniform vec3 veilSize;
@@ -125,11 +118,6 @@ void veil(inout vec4 c) {
 #endif
 }`;
 
-/**
- * The fog chunks carry the world point, then three's optional camera-depth fog.
- * `tier` is the batch: a context
- * instance (alpha zero) takes its opacity from d; `line` fades a context crease by the same d. Idempotent.
- */
 export function veilMaterial(material: THREE.Material, u: VeilUniforms, kind?: "tier" | "line") {
   const tiered = kind === "tier";
   if (!(material as { fog?: boolean }).fog || material.userData.veiled) return;

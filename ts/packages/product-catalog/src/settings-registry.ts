@@ -4,10 +4,8 @@ import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
 import { apertureGatewaySchema, defaultApertureGateway } from "@pe/host-contracts/aperture";
 import { z } from "zod";
 
-/** Stored value in `Settings/aperture.json`: an origin URL, or `false` at the user tier to stay off over a firm default. */
 const apertureGatewaySettingSchema = z.union([apertureGatewaySchema, z.literal(false)]);
 
-/** Platform settings have no sheet or product route. */
 const platformSettingOwners = {
   toolbar: {
     bindings: [],
@@ -26,12 +24,6 @@ const platformSettingOwners = {
       },
     ]),
   },
-  // The Aperture gateway URL: firm/user tiers stay readable via settings.tiers.read, while writes
-  // go exclusively through PUT /pe/aperture so probing and T3 provisioning stay in sync (P22).
-  // Exception to generic Settings Undo (P46 fallback): generic `home_write` Undo restores only
-  // `Settings/aperture.json` bytes and leaves T3's managed `aperture-*` provider instances out of
-  // sync. Generic Undo is refused here until the single-owner reconcile redesign (owed next run)
-  // lands; boundary: every non-managed setting owner keeps normal generic Settings Undo.
   aperture: {
     bindings: [],
     managedBy: "PUT /pe/aperture",

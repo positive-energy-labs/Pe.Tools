@@ -4,11 +4,6 @@ using Pe.Revit.Extensions.FamManager;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     F-J3-7 (projectA, Price LBP15A Exhaust): `EditFamily` on a loaded family posts `UnstableConstraintInFamily`. Plan opened
-///     through the read policy and acknowledged it; apply opened bare, the warning became a DocWarnDialog, the engine
-///     answered Cancel and Revit threw "Loaded Family Editing failed". Every open now goes through one gate.
-/// </summary>
 [TestFixture]
 public sealed class FamilyOpenGateTests {
     private const string FamilyName = "FF open gate";
@@ -17,9 +12,6 @@ public sealed class FamilyOpenGateTests {
     [OneTimeSetUp]
     public void SetUp(UIApplication ui) => this._ui = ui;
 
-    // Precondition (the red): a dimension labelled by a parameter between two extrusion faces constrains geometry to geometry,
-    // and Revit posts UnstableConstraintInFamily when the loaded family opens. With no failure handling that warning reaches
-    // the UI, which is where the engine's Cancel aborted EditFamily.
     [Test]
     public void Bare_EditFamily_of_a_geometry_constrained_family_posts_the_unstable_constraint_warning() {
         var (project, family) = this.LoadedFixture();
@@ -42,9 +34,6 @@ public sealed class FamilyOpenGateTests {
             "the fixture must reproduce the project-a open-time warning");
     }
 
-    // Mission 5 hold (2026-09-19): the labelled face-to-face fixture posts no warning, at base too. Which constructible geometry constraint
-    // does Revit answer with UnstableConstraintInFamily when the loaded family opens? One line per variant; the gate tests move to one that
-    // posts, or become Explicit (proof on project-a J3 row d) if none does.
     [TestCase("labelled-face-dimension")]
     [TestCase("labelled-own-width")]
     [TestCase("locked-face-alignment")]
@@ -106,7 +95,6 @@ public sealed class FamilyOpenGateTests {
                 _ = fm.AddParameter("Url", GroupTypeId.IdentityData, SpecTypeId.String.Text, false);
                 var gap = fm.AddParameter("Gap", GroupTypeId.Geometry, SpecTypeId.Length, false);
                 var plane = SketchPlane.Create(familyDocument, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero));
-                // A locked alignment needs coincident faces: b then starts where a ends.
                 var a = familyDocument.FamilyCreate.NewExtrusion(true, Rectangle(0), plane, 1.0);
                 var b = familyDocument.FamilyCreate.NewExtrusion(true, Rectangle(variant == "locked-face-alignment" ? 1 : 2), plane, 1.0);
                 familyDocument.Regenerate();

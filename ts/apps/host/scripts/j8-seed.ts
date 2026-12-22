@@ -1,16 +1,3 @@
-// J8 seed (driven by tests/e2e/j8-alternative-web.ts): the real-host J8 world on disk, so a real
-// built host restarted over the same state answers Observed reality and two design alternatives
-// with no Revit at all.
-//   PE_TOOLS_PRODUCT_HOME=<root>/user-home PE_TOOLS_SHARED_ROOT=<root>/firm \
-//     node --import jiti/register apps/host/scripts/j8-seed.ts <root>
-// The state lands in the product home's own default state root (no PE_HOST_RUNTIME_ROOT), so the
-// real host and the Pea CLI, which finds its host's receipt there, both open it.
-// Boots the in-process desktop host the host J8 proof uses (`tests/space-host.ts`: real `pe.db`,
-// CAS, Release `Pe.Space.Runner`, a scripted Revit session with the document open), publishes two adjacent
-// observations through the host's own Space ingest, seals one History point (a point names the model
-// state Revit read last only while the document is open), forks alternative A (no edits) and B
-// (`space-proposals` Work holding the J8 edits), and closes. Prints one JSON line:
-// { document, observationIds, basis, point, alternatives: { A, B }, edits }.
 import { bindWork, SPACE_PROPOSALS_ROUTE } from "@pe/host-contracts/agent";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
@@ -21,7 +8,6 @@ import { stage } from "../tests/space-snapshot-fixtures.ts";
 const [stateRoot] = process.argv.slice(2);
 if (!stateRoot || process.env.PE_HOST_RUNTIME_ROOT || !process.env.PE_TOOLS_PRODUCT_HOME)
   throw Error("usage: PE_TOOLS_PRODUCT_HOME=<root>/user-home j8-seed.ts <root>");
-// The real host's own root for this product home, resolved before the seed host overrides it.
 const desktopRoot = resolveDesktopHostConfig().rootPath;
 const human = mintContext({ kind: "human", via: "local" });
 let pending: unknown = null;
@@ -32,8 +18,6 @@ const host = await bootSpaceHost({
   fence: FENCE,
   sessions: true,
   reply: (key) => (key === "revit.detail.space-scene" ? pending : null),
-  // Revit reports the link loaded at revision 5, placed east and west, exactly as both captures
-  // record it, so the point seals the model state these captures read.
   roster: () => J8_ROSTER,
 });
 const post = async (path: string, body: unknown, target?: { document: string }) => {
@@ -42,7 +26,6 @@ const post = async (path: string, body: unknown, target?: { document: string }) 
   return res.json;
 };
 try {
-  // The newer western capture alone cannot explain the duct obstruction in the east.
   const observationIds: string[] = [];
   for (const west of [false, true]) {
     const bounds = { ...snapshot.searches[0]!.boxes[0]!, ...(west ? { minX: 20 } : { maxX: 20 }) };

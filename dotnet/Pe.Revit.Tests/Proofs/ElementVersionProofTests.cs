@@ -4,7 +4,6 @@ using System.IO;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Reads Revit's element versions and actual geometry around edits and saves.</summary>
 public sealed class ElementVersionProofTests {
     private const string Depth = "Proof Extrusion Depth";
 
@@ -184,7 +183,6 @@ public sealed class ElementVersionProofTests {
             Assert.That(second.MinY - first.MinY, Is.EqualTo(2).Within(1e-6));
             Assert.That(withinGroup.Version, Is.EqualTo(first.Version));
             Assert.That(first.Version, Is.Not.EqualTo(before.Version));
-            // FOOTGUN: A second unsaved edit can change geometry without changing Element.VersionGuid.
             Assert.That(second.Version, Is.EqualTo(first.Version));
             Assert.That(saved, Is.EqualTo(second));
         } finally {

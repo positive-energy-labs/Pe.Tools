@@ -2,12 +2,6 @@ using Pe.Shared.RevitData.Placement;
 
 namespace Pe.Shared.Portable.Tests.PlacementBuild;
 
-/// <summary>
-///     own-cut-astra-keep-stamps: Keep proves a converted increment before it releases ownership. Every recorded member
-///     must still exist, the recorded joint graph must still hold, the converted geometry must be unmoved and a fresh
-///     clearance check must clear; otherwise Keep refuses and the increment stays replaceable. Both stamps on a kept
-///     outcome come from that proof, never from literals.
-/// </summary>
 public sealed class PlacementKeepProofTests {
     private static readonly string[] Members = ["duct-321", "elbow-322", "duct-323"];
     private static readonly PlacementJoint[] Joints = [new("duct-321", "elbow-322"), new("duct-323", "elbow-322"), new("duct-323", "terminal-55")];
@@ -32,20 +26,16 @@ public sealed class PlacementKeepProofTests {
 
     [Test]
     public void Keep_ProvesMembersJointsGeometryAndClearance_BeforeReleasingOwnership() {
-        // A non-holder member deleted between Convert and Keep.
         Assert.That(Refused(Intact with { PresentMembers = ["duct-321", "elbow-322"] }, PlacementFailureKind.StaleDraft).Reason,
             Does.Contain("duct-323"));
-        // A joint disconnected between Convert and Keep.
         Assert.That(Refused(Intact with { PresentJoints = Joints.Take(2).ToArray() }, PlacementFailureKind.JointFailure).Reason,
             Does.Contain("terminal-55"));
-        // A blocker inserted between Convert and Keep.
         var blocked = Refused(Intact with { Clearance = [Clear[0], new("55", PlacementClearanceVerdict.Blocked, "Pipe 509"), Clear[2]] },
             PlacementFailureKind.Collision);
         Assert.That(blocked.Blocker, Is.EqualTo("Pipe 509"));
         Refused(Intact with { Clearance = [Clear[0], new("55", PlacementClearanceVerdict.Blocked, "Terminal 55", TerminalLoop: true)] },
             PlacementFailureKind.TerminalLoop);
         Refused(Intact with { Clearance = [Clear[0], new("55", PlacementClearanceVerdict.Unknown)] }, PlacementFailureKind.UnresolvedCheck);
-        // Missing proof is never a pass.
         Refused(Intact with { Clearance = [] }, PlacementFailureKind.UnresolvedCheck);
         Refused(Intact with { RecordedJoints = null }, PlacementFailureKind.UnresolvedCheck);
         Refused(Intact with { MovedMembers = ["duct-321"] }, PlacementFailureKind.StaleDraft);
@@ -71,8 +61,6 @@ public sealed class PlacementKeepProofTests {
             new(uid, -2008010, "", IsDuct: false, IsPlaceholder: null, Width: null, Height: null, Diameter: null, SystemTypeUniqueId: sys,
                 Comments: "PEA-TK", TypeUniqueId: null);
 
-        // Stage A (inside Convert tx right after ConvertDuctPlaceholders + Regenerate): ducts have Supply Air;
-        // converted tap/elbow fittings have no read-only system type yet (null).
         var atConvert = new PlacementDraftBinding(
             DocumentKey: "project:file:winner.rvt",
             Generation: generation,
@@ -87,7 +75,6 @@ public sealed class PlacementKeepProofTests {
                 Fitting("fit-elbow", sys: null)
             ]);
 
-        // Post-commit (Keep tx): Revit's MEP updater has populated RBS_DUCT_SYSTEM_TYPE_PARAM on both fittings.
         var atKeep = atConvert with {
             Members = [
                 atConvert.Members[0],
@@ -103,7 +90,6 @@ public sealed class PlacementKeepProofTests {
         Assert.That(keepDigest, Is.EqualTo(convertDigest),
             "post-commit propagation of a fitting's read-only system type must not invalidate Keep()");
 
-        // Real tamper must still break identity.
         var resizedTrunk = atKeep with {
             Members = [Duct("duct-trunk", "", "2.000000", "0.666667", null, "sys-supply"), ..atKeep.Members.Skip(1)]
         };

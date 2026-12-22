@@ -1,8 +1,5 @@
 namespace Pe.Shared.StorageRuntime;
 
-/// <summary>
-///     Shared helpers for safe settings path resolution and settings discovery projections.
-/// </summary>
 public static class SettingsPathing {
     public static string ResolveSafeSubDirectoryPath(string rootPath, string? subdirectory, string paramName) {
         var normalized = NormalizeRelativePath(subdirectory, paramName);

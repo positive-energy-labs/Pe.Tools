@@ -3,7 +3,6 @@ import { LOOK } from "./grounds.ts";
 import type { Project } from "./projection.ts";
 import type { SceneMeshes } from "./types.ts";
 
-/** A caption names its nearest retained continuation end, rather than a busy junction centre. */
 export function continuationAnchor(
   meshes: SceneMeshes,
   ids: readonly number[],
@@ -20,7 +19,6 @@ export function continuationAnchor(
   );
 }
 
-/** Paired cross ticks mean the captured branch continues beyond this developed-length cut. */
 export function ContinuationMarks({ meshes, project }: { meshes: SceneMeshes; project: Project }) {
   const mark = LOOK.read().captions.markPx;
   return (

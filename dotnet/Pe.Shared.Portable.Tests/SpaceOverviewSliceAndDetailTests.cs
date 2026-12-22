@@ -4,15 +4,6 @@ using Pe.Space;
 
 namespace Pe.Shared.Portable.Tests;
 
-/// <summary>
-///     Portable red-before-green proofs for Finding #5 (owner-preland-5):
-///     1) Strict mesh ask over overview-only evidence emits acquirable <see cref="SpaceReplayGap.NeededBox" />
-///        and <see cref="SpaceReplayGap.NeededDetail" /> on <see cref="SpaceReplayGapKind.BroaderRules" />
-///        so live host dispatch acquires mesh detail instead of sticking on <c>broader-rules</c>.
-///     2) Composing an earlier partial Overview (with <see cref="AcquisitionOutcome.Deferred" /> elements and
-///        deferred omissions) with a later complete Overview lets <see cref="AcquisitionOutcome.Approximate" />
-///        dominate <see cref="AcquisitionOutcome.Deferred" /> and never leaks stale deferred omissions.
-/// </summary>
 [TestFixture]
 public sealed class SpaceOverviewSliceAndDetailTests {
     private static readonly Placement HostPlacement = new("host-doc", null);
@@ -65,7 +56,6 @@ public sealed class SpaceOverviewSliceAndDetailTests {
         Assert.That(resp.Gap.NeededDetail, Is.EqualTo(SpaceDetail.Mesh),
             "Strict mesh query over overview-only evidence must name NeededDetail = Mesh.");
 
-        // Curve2D asks cannot be satisfied by revit.detail.space-scene (includeCurves: false), so NeededBox stays null.
         var curveCorridor = new SpaceReplayQuestion(
             SpaceReplayQuestionKind.Corridor,
             Corridor: new CorridorQueryRequest([2, 2, 2, 10, 8, 8],

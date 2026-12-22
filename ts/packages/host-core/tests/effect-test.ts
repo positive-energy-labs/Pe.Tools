@@ -24,7 +24,6 @@ const runRoot =
     );
   };
 
-/** Run an Effect test on `TestClock` with a managed `Scope` that closes on finish or interruption. */
 export const effectTest = <A, E>(
   name: string,
   body: () => Effect.Effect<A, E, Scope.Scope>,

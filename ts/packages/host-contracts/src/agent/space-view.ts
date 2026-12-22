@@ -4,14 +4,12 @@ type Point = [number, number];
 const sub = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1]];
 const cross = (a: Point, b: Point) => a[0] * b[1] - a[1] * b[0];
 
-// Translate before the area sum so large host coordinates do not erase a small area.
 const signedDoubleArea = (points: Point[]) =>
   points.reduce(
     (sum, p, i) => sum + cross(sub(p, points[0]), sub(points[(i + 1) % points.length], points[0])),
     0,
   );
 
-/** Canonical authored geometry validation, shared by Page decode and local preview. */
 export function validateCutPolyline(
   points: Point[],
   closed: boolean,
@@ -57,7 +55,6 @@ export function validateCutPolyline(
     throw new Error("Cut must enclose an area");
 }
 
-/** Offset remains in double host feet until the renderer packs its own local frame. */
 export function offsetSpaceCut(cut: {
   polyline: Point[];
   closed: boolean;
@@ -95,7 +92,6 @@ export function offsetSpaceCut(cut: {
   });
   const shifted = corners.flat();
   if (cut.closed) {
-    // An inverted triangle can retain its winding while every corresponding edge reverses.
     const reversed = corners.some((corner, i) => {
       const next = (i + 1) % p.length;
       const edge = sub(p[next], p[i]);
@@ -118,13 +114,10 @@ const polyline = z
       ),
     "Cut points must be distinct",
   );
-/** One cut, drawn in its axis frame (u, v) and extruded along that frame's w across the scene. */
 const cut = z
   .strictObject({
     polyline,
-    /** A closed cut keeps its own polygon; an open cut extends its ends to the scope boundary. */
     closed: z.boolean(),
-    /** Parallel shift of the cut in feet, toward the left of the drawing direction. */
     offset: z.number().finite(),
     keepInside: z.boolean(),
   })
@@ -144,8 +137,5 @@ const cut = z
       });
     }
   });
-/** A captured scene's content hash. */
 export const spaceSceneSchema = z.string().regex(/^[a-f0-9]{64}$/);
-/** One canonical cut per axis; the retained volume is the intersection of all three.
- * Frames (u, v | w): top (X, Y | Z), north (-X, Z | Y), east (Y, Z | X). An empty polyline clips nothing. */
 export const spaceCutsSchema = z.strictObject({ top: cut, north: cut, east: cut });

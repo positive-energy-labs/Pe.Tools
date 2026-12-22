@@ -1,11 +1,5 @@
 namespace Pe.Space;
 
-/// <summary>
-///     Bounded per-process digest cache for persistent <c>Pe.Space.Runner --serve</c> replay.
-///     NEVER trusts a caller-supplied digest key without verifying the supplied chunk bytes first:
-///     every lookup checks exact byte length and SHA-256 of the actual bytes before reusing the decoded geometry,
-///     so tampered or truncated bytes always fail closed with <see cref="SpaceReplayGapKind.CorruptChunk" />.
-/// </summary>
 public sealed class SpaceReplayCache {
     public const long DefaultMaxTriangles = 4_000_000;
 
@@ -24,10 +18,6 @@ public sealed class SpaceReplayCache {
     public long Hits { get; private set; }
     public long Misses { get; private set; }
 
-    /// <summary>
-    ///     Verifies <paramref name="bytes" /> against <paramref name="expected" />'s exact byte length and SHA-256,
-    ///     then returns the cached <see cref="DecodedGeometryChunk" /> if metadata also matches, or decodes and caches it.
-    /// </summary>
     public bool TryGetOrDecodeVerified(
         byte[] bytes,
         GeometryChunkRef expected,
@@ -35,7 +25,6 @@ public sealed class SpaceReplayCache {
         out string? error
     ) {
         chunk = null;
-        // Always verify length and SHA-256 of the incoming bytes BEFORE consulting any cache entry.
         if (!SpaceGeometryChunkCodec.TryVerifyBytes(bytes, expected, out var actualSha, out error))
             return false;
 

@@ -7,27 +7,15 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>
-///     Create connectors at the intersection of the `on` and `at` planes, constrained so they follow a family-type change.
-///     A duct or pipe connector the engine authors always sits on its stub (RULING kaitpw 2026-11-23; the one exception,
-///     an existing connector the cascade recreates, is <see cref="Stubless" />): its own stub form
-///     (<see cref="FamilyModelMacros.StubOf" />), found in the document by that form's identity and never by position,
-///     hosts it on its face on `on`, and the connector follows the stub (GROUNDING 28). A connector whose `on` is a reference line's end (`line:line-N.end`) follows the line,
-///     which is how one connector moves between faces; a duct one sits on the stub this operation builds along the line.
-///     Every other connector is hosted on the `on` plane (or the line end's work plane) and a plane-hosted one has its
-///     two centre references locked to the two `at` planes.
-/// </summary>
 public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] connectors, FamilyModel model) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
 
     public override string Description => $"Create {connectors.Length} connectors: {string.Join(", ", connectors.Select(c => c.Slug))}";
 
     public override OperationLog Execute(FamilyDocument doc, FamilyProcessingContext ctx, OperationContext g) {
         var logs = new List<LogEntry>();
-        // One capture for the batch, made on first need: it maps a stub form to its native element by identity.
         FamilyModelCapturer? capture = null;
         foreach (var (slug, spec) in connectors) {
             try {
-                // A connector on a reference line's end is positioned, faced and constrained by that line alone.
                 var onLine = spec.On.StartsWith("line:", StringComparison.Ordinal);
                 var (reference, plane) = onLine ? FamilyRefs.LineEnd(doc, spec.On) : FamilyRefs.Resolve(doc, spec.On);
                 var normal = plane.Normal.Normalize();
@@ -99,24 +87,11 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
         return new OperationLog(this.Name, logs);
     }
 
-    /// <summary>
-    ///     EXCEPTION to "a duct or pipe connector always sits on its stub". `FamilyModelMacros.Expand` gives every connector
-    ///     the engine authors its stub (or refuses), so a duct or pipe connector with none in the model is one the captured
-    ///     family already held (RULING 2026-11-23: it gets no stub), made again only because a plane or line under it was
-    ///     recreated (`FamilyReconciler.Cascade`). It goes back as it was: hosted on its plane and locked to `at`, or on its
-    ///     line's end. The stub rule still binds every connector that has a stub form or a line's `.w1`/`.w2` planes.
-    /// </summary>
     public static bool Stubless(FamilyModel model, string slug, FamilyModelConnector spec) =>
         spec.On.StartsWith("line:", StringComparison.Ordinal)
             ? !model.RefPlanes.ContainsKey(spec.On[5..Math.Max(5, spec.On.LastIndexOf('.'))] + ".w1")
             : FamilyModelMacros.StubOf(model, slug, spec) is null;
 
-    /// <summary>
-    ///     The face a duct or pipe connector is hosted on: the face on the `on` plane of the connector's OWN stub form,
-    ///     the native extrusion with that form's structural identity. Never the first solid with a face there: a stub
-    ///     that ends flush with the cabinet shares that plane, and that centre when the connector is mid-face, with the
-    ///     cabinet. Revit centres a face-hosted connector on its face, so a stub face centred elsewhere is refused.
-    /// </summary>
     private static PlanarFace StubFace(FamilyModelCapturer capture, FamilyModel model, string slug, FamilyModelConnector spec, Plane on, XYZ center) {
         var key = FamilyModelMacros.StubOf(model, slug, spec) ?? throw new InvalidOperationException($"Connector '{slug}' has no stub form in the model.");
         var stub = capture.FindElements(model.Forms[key]).OfType<Extrusion>().Single();
@@ -125,14 +100,6 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
             : throw new InvalidOperationException($"Connector '{slug}': its stub form '{key}' is not centred on {string.Join(" × ", spec.At)}.");
     }
 
-    /// <summary>
-    ///     The stub of a duct connector on a reference line's end, and its outer face. The solid is sketched on the line's
-    ///     own work plane, so it turns with the line: the profile's far side is locked to the line's end plane and its
-    ///     near side to the start plane (the stub is as deep as the line is long), the other two sides are held EQ about
-    ///     the line and `height` apart, and the two caps are locked to the planes `line-N.w1`/`.w2` the macro declared
-    ///     (`width` apart about the line's plane). Proven on a probe family 2026-11-23: up, down and both ways along,
-    ///     resized, every flex a committed transaction.
-    /// </summary>
     private static PlanarFace LineStub(FamilyDocument doc, FamilyModelConnector spec) {
         var name = spec.On[5..spec.On.LastIndexOf('.')];
         var line = FamilyRefs.FindRefLine(doc, name) ?? throw new InvalidOperationException($"Reference line '{name}' is not in this family.");
@@ -181,11 +148,6 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
         return Faces().First(f => f.FaceNormal.DotProduct(((Line)line.GeometryCurve).Direction) > 1 - 1e-6);
     }
 
-    /// <summary>
-    ///     Lock a plane-hosted connector's two centre references (stable references `:1` and `:2`, proven on the CAP air
-    ///     handlers 2026-11-23) to its two `at` planes. Which reference lies along which plane is the connector's own
-    ///     business, so each plane takes the first free reference Revit will align, in any plan or elevation.
-    /// </summary>
     private static void Lock(FamilyDocument doc, ConnectorElement connector, IReadOnlyList<string> names, IReadOnlyList<(Reference Reference, Plane Plane)> at) {
         var views = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
             .Where(v => !v.IsTemplate && v.ViewType is ViewType.Elevation or ViewType.FloorPlan or ViewType.CeilingPlan).ToList();
@@ -202,11 +164,6 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
         }
     }
 
-    /// <summary>
-    ///     Width runs along X on a horizontal face and horizontally on a vertical one, so height runs along Z there. On a
-    ///     reference line's end it runs along the line's rotation axis, the one direction that holds at every angle. The
-    ///     host face picks the connector's axes, not the caller (GROUNDING 35); width follows BasisX.
-    /// </summary>
     private static void Orient(FamilyDocument doc, ConnectorElement connector, XYZ normal, XYZ? axis) {
         var width = axis ?? (Math.Abs(normal.Z) > 0.95 ? XYZ.BasisX : normal.CrossProduct(XYZ.BasisZ).Normalize());
         if (Math.Abs(connector.CoordinateSystem.BasisX.DotProduct(width)) > 0.5) return;

@@ -1,8 +1,3 @@
-/**
- * Handles (ADR 0042): the one minted name for a command or a read. Frozen before wave 0 of kernel
- * crusade 2 (docs/features/routes/CONTRACTS.md, "Handles, reads, bindings, projection"). The shapes
- * are final; `handle()` reads K1's generated table, K3 fills `contract()`.
- */
 import { z } from "zod";
 import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
 import type { hostOpSafety } from "../../generated/host-ops.generated.ts";
@@ -24,19 +19,14 @@ export interface ReadHandle<K extends string = string, I = unknown, D = unknown>
   readonly [minted]: true;
   readonly key: K;
   readonly input: z.ZodType<I>;
-  /** Not in the frozen text: the host's `body()` decodes a body's result with it. */
   readonly data: z.ZodType<D>;
   readonly output: z.ZodType<StatelessRead<D>>;
-  /** Joined from `uses`: effect max, cost max, touches union. */
   readonly axes: CatalogAxes;
-  /** Dotted collection path to its row key; an unnamed collection is unkeyed. */
   readonly keyedBy: Readonly<Record<string, RowKey>>;
   readonly demand?: "mount" | "explicit";
   readonly load?: ReadingLoad;
 }
-/** A read handle with its input and data erased: what a registry or a `uses` list holds. */
 type AnyReadHandle = Pick<ReadHandle, typeof minted | "key" | "axes">;
-/** Keep schema outputs named at declaration boundaries, including recursive JSON. */
 export interface ReadContract<
   K extends string,
   I extends z.ZodType<z.output<I>>,
@@ -46,24 +36,17 @@ export interface ReadContract<
 }
 const costs = ["Cheap", "Bounded", "Expensive", "Mutation"] as const;
 export type Safety = typeof hostOpSafety;
-/** The generated effect admits Read and TransactRead keys. */
 export type CatalogReadKey = {
   [K in keyof Safety]: Safety[K] extends { effect: "Read" } | { effect: "TransactRead" }
     ? K
     : never;
 }[keyof Safety] &
   HostOperationKey;
-// Only `native()` writes this table, under the handle's own key, so the key says which handle it is.
 const nativeHandles = new Map<string, AnyReadHandle>();
 const mintedFor = <K extends CatalogReadKey>(
   h: AnyReadHandle | undefined,
   key: K,
 ): h is ReadHandle<K, NativeArgs<K>, NativeValue<K>> => h?.key === key;
-/**
- * A catalog Read as a handle; refuses every other key, as the host's native door does. Its input is
- * the native read's whole input (request, target, and a retained body's version and role) and its
- * data is `{ body, version }`, so `ctx.read(native(key), args)` is the one native door.
- */
 export function native<K extends CatalogReadKey>(
   key: K,
 ): ReadHandle<K, NativeArgs<K>, NativeValue<K>> {
@@ -89,10 +72,7 @@ export function native<K extends CatalogReadKey>(
 
 const highest = <T extends string>(order: readonly string[], values: readonly T[], floor: T) =>
   values.reduce((a, b) => (order.indexOf(b) > order.indexOf(a) ? b : a), floor);
-/** Whether a dotted path names a row collection (an array or a record) in a data schema. */
 function rows(schema: z.ZodType, path: readonly string[]): boolean {
-  // The public `def`, read member by member and checked: a wrapper has `innerType`, an intersection
-  // `left` and `right`, a union `options`, an object `shape`. A member that is no schema is not followed.
   const def = schema.def;
   const part = (name: string): unknown => Reflect.get(def, name);
   const within = (child: unknown) => child instanceof z.ZodType && rows(child, path);
@@ -108,12 +88,6 @@ function rows(schema: z.ZodType, path: readonly string[]): boolean {
   return child instanceof z.ZodType && rows(child, rest);
 }
 const used = new WeakMap<AnyReadHandle, readonly string[]>();
-/**
- * A route read's contract: schemas the browser and the host share, axes joined from what it uses.
- * `input` is the host's input, `target` included; the browser door supplies `target` from the mount.
- * Effect, cost and touches join. Subject and cardinality do not: a read with no document says so
- * with `subject`, and otherwise it is one value about the Document.
- */
 export function contract<
   K extends string,
   I extends z.ZodType<z.output<I>>,
@@ -141,7 +115,6 @@ export function contract<
     input: def.input,
     data: def.data,
     output: statelessReadResponse<z.ZodType<z.output<D>>>(def.data),
-    // A read that uses nothing native keeps the axes `valueRead` gave every host read.
     axes: {
       subject: def.subject ?? "Document",
       touches: touches.length ? touches : ["Metadata"],

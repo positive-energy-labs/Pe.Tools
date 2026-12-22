@@ -9,7 +9,6 @@ import {
 import { measuredDisplayUnitSchema } from "../schedule-grid-data.ts";
 import { contract } from "../handle.ts";
 
-/** One type's values on the wire. Its family's per-parameter facts travel once, in `facts`. */
 const familyTypeValuesSchema = z.object({
   key: z.string(),
   familyId: z.number(),
@@ -19,7 +18,6 @@ const familyTypeValuesSchema = z.object({
   typeCount: z.number(),
   values: z.record(z.string(), z.string()),
 });
-/** Per-parameter facts of one family: the same for every one of its types. */
 const familyFactsSchema = z.object({
   scopes: z.record(
     z.string(),
@@ -72,10 +70,6 @@ export type PivotRow = z.output<typeof familyPivotRowSchema>;
 export type PivotFamily = z.output<typeof familyPivotFamilySchema>;
 export const familiesViewData = z.object({
   familiesWork: familiesRouteState.schema,
-  /*
-   * The value is one reading frame (READING_MAX_FRAME_BYTES): the raw matrix stays on the host,
-   * and rows carry only their values (gate-1ebf1fb1: an Air Terminals read encoded to 8.3 MB).
-   */
   observation: familiesObservationSchema.omit({ result: true }).nullable(),
   catalog: nativeResponseSchema("revit.catalog.loaded-families"),
   categories: z.array(z.string()),
@@ -83,7 +77,6 @@ export const familiesViewData = z.object({
     z.object({ id: z.string(), kind: z.enum(["error", "advisory"]), message: z.string() }),
   ),
   rows: z.array(familyTypeValuesSchema),
-  /** Keyed by `familyId`. */
   facts: z.record(z.string(), familyFactsSchema),
   params: z.array(familyParamColumnSchema),
   pivotRows: z.array(familyPivotRowSchema),
@@ -92,7 +85,6 @@ export const familiesViewData = z.object({
   editRefusal: z.string().nullable(),
 });
 
-/** The one declaration of each read this route serves: the pane and the host body both take it from here. */
 export const view = contract("families.view", {
   input: z.object({ target: documentReadTargetSchema }),
   data: familiesViewData,

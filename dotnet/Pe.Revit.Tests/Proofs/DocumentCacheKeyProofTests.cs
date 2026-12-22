@@ -6,14 +6,11 @@ using System.IO;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>An in-memory per-document store and its eviction must speak one key: the tracker's.
-/// Stored under one key and evicted under another, a closed document's state is reused on reopen.</summary>
 public sealed class DocumentCacheKeyProofTests {
     private const string StoreSwitch = "PE_DISABLE_FAMILY_SNAPSHOT_STORE";
 
     [Test]
     public void DocShadowFollowsSaveAsAndLeavesWithItsDocument(UIApplication uiApplication) {
-        // The persisted warm-start is a separate layer; off, only the in-memory shadow can answer.
         var prior = Environment.GetEnvironmentVariable(StoreSwitch);
         Environment.SetEnvironmentVariable(StoreSwitch, "1");
         try {
@@ -32,7 +29,6 @@ public sealed class DocumentCacheKeyProofTests {
     public void SpaceOpeningFollowsSaveAsAndLeavesWithItsDocument(UIApplication uiApplication) =>
         Run(uiApplication, documents => SpaceWorld.Wire(documents), (document, _) => PeDocumentIdentity.Observe(document).Revision, "SDK revision", spatial: true);
 
-    /// <summary><paramref name="read" /> seeds the store on its first call (reopened: false) and reads it after.</summary>
     private static void Run(UIApplication uiApplication, Action<IDocumentTracker> wire, Func<Document, bool, long> read, string what, bool spatial = false) {
         using var tracker = new DocumentTracker(uiApplication);
         tracker.Observed += (tracked, change) => DocumentCacheMaintenance.Observe(tracked, change, false);
@@ -51,7 +47,6 @@ public sealed class DocumentCacheKeyProofTests {
             Assert.That(saved.Fence.KeyEpoch, Is.GreaterThan(draft.Fence.KeyEpoch));
             Assert.That(saved.Revision, Is.GreaterThan(draft.Revision));
             var afterSaveAs = read(document, true);
-            // Seed again under the saved key, so the close has something to leave behind.
             Assert.That(Seed(), Is.GreaterThan(0));
             Assert.That(document.Close(false), Is.True);
             document = uiApplication.Application.OpenDocumentFile(path);

@@ -8,7 +8,6 @@ using static Pe.Aps.Aps;
 
 namespace Pe.Host.Tray;
 
-// A private stdio door on the native executable, separate from its WebView messages.
 internal static class ApsCommand {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -29,7 +28,6 @@ internal static class ApsCommand {
             return Write(output, Execute(() => new Request(operation,
                 JsonSerializer.Deserialize<ApsTokenRequest>(input.ReadLine() ?? "{}", Json))));
 
-        // The caller closes stdin to retire this child. An admitted refresh finishes its store write first.
         while (input.ReadLine() is { } line)
             Write(output, Execute(() => JsonSerializer.Deserialize<Request>(line, Json), allowLogin: false));
         return 0;
@@ -67,7 +65,6 @@ internal static class ApsCommand {
         } catch (InvalidOperationException ex) when (ex.InnerException is Newtonsoft.Json.JsonException) {
             return Failure(3, "credentials");
         } catch (Exception) {
-            // Provider exceptions can carry HTTP bodies or request credentials.
             return Failure(6, "authFailed");
         }
     }

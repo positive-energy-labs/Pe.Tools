@@ -2,14 +2,12 @@ import { SCHEMA_VERSION, adaptCircuits, circuitCalculation, wireProposal } from 
 import { sizes } from './calc.mjs';
 import { worksheetCss } from './styles.mjs';
 
-/** Both shells supply the same `pe.ui` instance (React and @pe/ui controls) and their own state/door adapter. */
 export function createInstruments(api) {
 const { createElement: h, useEffect, useState, Fragment, ArtifactFrame, Switcher, Input, Code, Button } = api.ui;
 const sources = api.sources || {};
 const fmt = value => value == null ? 'Unavailable' : Number(value).toFixed(2);
 const when = at => at ? new Date(at).toLocaleString() : 'No reading yet';
 const tabs = ['inputs', 'trace', 'source'].map(value => ({ value, label: { inputs: 'Inputs', trace: 'Calc trace', source: 'Source' }[value], hint: 'Show ' + value }));
-/** A plain table: the rows are few and every cell is the Page's own; the active row is marked. */
 const table = ({ rows, columns, rowKey, activeKey, label, maxHeight, empty }) => rows.length
   ? h('div', { className: 'table', style: { maxHeight } }, h('table', { 'aria-label': label }, h('thead', null, h('tr', null, columns.map(c => h('th', { key: c.key }, c.label)))), h('tbody', null, rows.map(row => h('tr', { key: rowKey(row), 'data-active': rowKey(row) === activeKey ? '' : undefined }, columns.map(c => h('td', { key: c.key }, c.cell(row))))))))
   : h('p', { className: 'muted' }, empty);
@@ -101,7 +99,6 @@ function VoltageDrop() {
   const capture = () => act('Capturing selected circuit', async () => {
     const { expectedDocument } = await assertTarget();
     const lens = await api.do('revit.context.lens', { elementIds: selected.elementIds, paddingFeet: 8 }, expectedDocument);
-    // Export the padded lens as configured. Focus would crop the tiny load again and lose its context.
     const response = await api.read('revit.context.view-image', { target: { id: lens.viewId }, pixelSize: 2000 }, expectedDocument);
     const url = response.captureUrl || response.imageUrl;
     if (!url) throw new Error('The circuit lens image was not kept by the host.');

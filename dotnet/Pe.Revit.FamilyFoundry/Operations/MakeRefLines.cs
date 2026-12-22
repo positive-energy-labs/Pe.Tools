@@ -3,11 +3,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>
-///     Create named reference lines on a work plane from the intersection of two crossing planes, with an
-///     optional labeled angular dimension from `angleFrom` (the rotation hinge, live-proven), or with the end pinned to
-///     two more planes (`to`), which lets the line point any way those planes put it.
-/// </summary>
 public sealed class MakeRefLines((string Name, FamilyModelRefLine Spec)[] lines, FamilyModel model) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => $"Create {lines.Length} reference lines: {string.Join(", ", lines.Select(l => l.Name))}";
 
@@ -25,8 +20,7 @@ public sealed class MakeRefLines((string Name, FamilyModelRefLine Spec)[] lines,
                 var angleFrom = spec.AngleFrom is { } af ? FamilyRefs.Resolve(doc, af).Plane : a;
                 var along = on.Normal.CrossProduct(angleFrom.Normal).Normalize();
                 var angle = spec.Angle is { Degrees: { } deg } ? deg * Math.PI / 180 : spec.Angle is { Parameter: { } ap } ? AngleOf(doc, ap) : 0;
-                // Revit refuses an angular dimension on a line parallel to its datum, so a parameter angle of 0 or 180 is
-                // drawn at 30 degrees; the label then drives the line to the parameter's value.
+                // FOOTGUN: Revit refuses angular dimensions parallel to their datum. Starting at 0 or 180 degrees fails before the label can drive the angle.
                 if (spec.Angle is { Parameter: not null } && Math.Abs(Math.Sin(angle)) < 0.05) angle = Math.PI / 6;
                 var direction = Transform.CreateRotationAtPoint(on.Normal, angle, start).OfVector(along);
                 var end = spec.To is { } to ? FamilyRefs.Intersect(on, FamilyRefs.Resolve(doc, to[0]).Plane, FamilyRefs.Resolve(doc, to[1]).Plane) : start + (direction * length);
@@ -56,12 +50,6 @@ public sealed class MakeRefLines((string Name, FamilyModelRefLine Spec)[] lines,
                 logs.Add(new LogEntry(name).Success($"Created on {spec.On} from {spec.From[0]} × {spec.From[1]}{(spec.To is { } pins ? $" to {pins[0]} × {pins[1]}" : "")}."));
             } catch (Exception ex) { logs.Add(new LogEntry(name).Error(ex)); }
         }
-        // A line cannot be zero long. A length parameter whose formula lands after dimensions, or that a type leaves
-        // blank, reads 0 on that type, so once the label binds that type has a zero-long line. Every such type takes the
-        // drawn length first; the formula or the type's own value replaces it later. This is its own cause, beside the
-        // row clobber LabelDimensions repairs: with that repair in, a CAP spec whose line length is a formula parameter
-        // still left 27 type cells holding another type's row without this seed, and converged with it (2026-11-23).
-        // Plane dimensions need no such seed: two planes may meet, and the pinned-line CAP specs converge without one.
         var fm = doc.FamilyManager;
         var current = fm.CurrentType;
         foreach (var (dimension, parameter) in labels.Where(l => l.Item1.DimensionShape == DimensionShape.Linear && string.IsNullOrEmpty(l.Item2.Formula)))

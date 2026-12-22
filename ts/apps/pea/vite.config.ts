@@ -3,6 +3,7 @@ import type { PackUserConfig } from "vite-plus/pack";
 import { browserGuardianPlugin } from "@pe/browser/build";
 import { liteParseNativePlugin } from "@pe/mcps/build";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { receiptBuildDefines } from "../host/src/build-stamp.ts";
 
 const bundle: PackUserConfig = {
@@ -17,6 +18,15 @@ const bundle: PackUserConfig = {
 
 export default defineConfig({
   pack: [
+    {
+      name: "pea-reads",
+      entry: { "pea-reads": fileURLToPath(import.meta.resolve("@pe/mcps/host-reads")) },
+      outDir: "dist",
+      platform: "node",
+      format: "esm",
+      dts: false,
+      deps: { alwaysBundle: [/./], onlyBundle: false },
+    },
     {
       ...bundle,
       entry: ["src/main.ts"],
@@ -40,8 +50,6 @@ export default defineConfig({
     },
   },
   fmt: {},
-  // mcp.test.ts imports the host module graph (mcp-route -> receipt-export -> host-ownership),
-  // which resolves PE_LANE at module load; declare the dev lane as the host's own tests do.
   test: {
     env: { PE_LANE: "dev" },
     globalSetup: ["../../tests/isolated-home/global-setup.ts"],

@@ -3,7 +3,6 @@ import { X } from "lucide-react";
 import { Docked } from "#/scene/picture/floaters";
 import { Button } from "@pe/ui/write";
 
-/** A notice stands over its line without moving the facts below it. */
 function ReadoutLine({ children, notice }: { children?: ReactNode; notice?: ReactNode }) {
   return (
     <div className="grid min-h-row min-w-0 items-center *:col-start-1 *:row-start-1 *:truncate">
@@ -13,7 +12,6 @@ function ReadoutLine({ children, notice }: { children?: ReactNode; notice?: Reac
   );
 }
 
-/** Selection replaces the summary in one dock; clearing it never owns a viewport move. */
 export function PictureReadout({
   title,
   onClear,
@@ -27,13 +25,11 @@ export function PictureReadout({
   onClear?: () => void;
   children: ReactNode;
   foot?: ReactNode;
-  /** First body line. Pending and retained notices replace it without moving the facts. */
   summary?: ReactNode;
   pending?: string;
   retained?: string;
 }) {
   const selected = title != null;
-  // Native and non-passive: the picture's wheel listener skips the claimed event.
   const body = useCallback((node: HTMLDivElement | null) => {
     const at = node?.parentElement;
     if (!at) return;

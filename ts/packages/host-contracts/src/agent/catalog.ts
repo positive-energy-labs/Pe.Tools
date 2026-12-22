@@ -17,7 +17,6 @@ export interface CatalogAxes {
   cardinality: Value<typeof opCardinality>;
   cap?: number;
   internal?: boolean;
-  /** TransactRead's declaration that every transaction it opens is rolled back (ADR 0028). */
   rollsBack?: boolean;
 }
 export interface CatalogLink extends CatalogAxes {
@@ -26,7 +25,6 @@ export interface CatalogLink extends CatalogAxes {
     | string
     | { key: string; cardinality: Value<typeof opCardinality>; cap?: number }
   )[];
-  /** A ModelWrite's seal-at-preview entry: TransactRead, rolled back, same Touches. */
   previewBy?: string;
   derive?: NonNullable<import("./command.ts").Command["derivation"]>["derive"];
   preview?: NonNullable<import("./command.ts").Command["derivation"]>["preview"];
@@ -36,7 +34,6 @@ function axis<T extends string>(values: Record<string, T>, value: string): T {
   if (found === undefined) throw Error(`Unknown native axis: ${value}`);
   return found;
 }
-/** The native metadata projection shared by host catalog rows and browser read handles. */
 export function nativeAxes(
   op: Omit<HostOperationDefinition, "intent" | "rollsBack" | "usesTransactions">,
 ): CatalogAxes {

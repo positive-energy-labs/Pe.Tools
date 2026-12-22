@@ -4,11 +4,9 @@ import type { projectHomeAcceptance } from "./target-homes.ts";
 import { sha256Hex } from "@pe/host-contracts/node/kinds";
 import type { SettingTierRead } from "@pe/host-contracts/agent";
 
-/** Logical ContentStore address, derived from the tier and resolved desktop root. */
 export const desktopHomeId = (tier: string, root: string) =>
   `home_${sha256Hex(`${tier}\0${resolve(root)}`).slice(0, 16)}`;
 
-/** An accepted pointer is the only input. Work and ribbon use publicId, Homes uses storageId. */
 export function desktopProject(
   home: Extract<ReturnType<typeof projectHomeAcceptance>, { kind: "bound" }>,
 ) {
@@ -23,10 +21,6 @@ export function desktopProject(
   } as const;
 }
 
-/**
- * The one reader of a `Settings/<owner>.json` file, in any home: absent (no hash and no error), or
- * its hash with its JSON object. A file that is not a JSON object is kept and reported, never used.
- */
 export function readSettingsFile(path: string): Pick<SettingTierRead, "sha256" | "json" | "error"> {
   let bytes: Buffer;
   try {

@@ -1,12 +1,3 @@
-/**
- * The picture's findings in 3D: an
- * orange ring on an open end, an amber outline on a capped end, a red dashed bar across the gap of
- * a join Pe infers with both end faces outlined and the overhung edges bright red, a bar from each
- * tapping end to its landing, and an amber translucent box where a heal adds a piece or a cap.
- * A chosen system draws every finding touching its mesh-capture members. With no system, only
- * `annotated` findings draw. The face maths is `ducts-domain/faces` over the grader's `sectionOf`,
- * so what is painted as overhung is what the proximity rule measured. Points are model feet.
- */
 import * as THREE from "three";
 
 import { edgesOf, outlineOf, overhang, type Edge, type Outline } from "@pe/ducts-domain/faces";
@@ -28,7 +19,6 @@ import type { Layer3D } from "@pe/web-kernel/scene/types";
 import type { NoRunBranch } from "@pe/ducts-domain/no-run-types";
 import { issueAt, type StageIssue } from "@pe/ducts-domain/stage-issue";
 
-/** The picture's inks: inferred red, open end orange, cap and heal amber. */
 const INK = {
   inferred: 0xd32f2f,
   overhang: 0xff1744,
@@ -41,7 +31,6 @@ type Ink = keyof typeof INK;
 type Element = DuctSnapshot["nodes"][number] | DuctSnapshot["segments"][number];
 type Connector = Element["connectors"][number];
 
-/** An oriented box or cylinder: unit axes and half sizes along each (a cylinder's third axis is its run, the first two its radius). */
 interface OrientedBox {
   finding: string;
   elementId: number;
@@ -49,17 +38,13 @@ interface OrientedBox {
   center: number[];
   axes: [number[], number[], number[]];
   half: [number, number, number];
-  /** A preview draws as a ghost (`markVolume`) until the repair is applied. */
   ghost?: boolean;
 }
 export interface FindingShapes {
   outlines: { outline: Outline; ink: Ink; finding: string; elementId: number }[];
-  /** Dashed bars: the gap of a join, or a tapping end to its landing. */
   bars: FindingEdge[];
-  /** Advisory gap bars; never a join in the priced graph. */
   missedBars: FindingEdge[];
   overhang: FindingEdge[];
-  /** What a heal adds. */
   boxes: OrientedBox[];
 }
 
@@ -77,7 +62,6 @@ const unit = (p: number[]) => {
 
 type DuctWork = NonNullable<Parameters<typeof inferJoints>[2]>;
 
-// System and diagnostic changes reuse the same model-wide inference, which is the expensive part.
 const inferences = new WeakMap<
   DuctSnapshot,
   { work: DuctWork | null; value: ReturnType<typeof inferJoints> }
@@ -87,7 +71,6 @@ export function findingShapes(
   snapshot: DuctSnapshot,
   annotated: ReadonlySet<string>,
   work: DuctWork | null,
-  /** The raw system's mesh-capture scope, not its priced tree's shared equipment and other ports. */
   members?: ReadonlySet<number>,
   repairs?: readonly Pick<HealItem, "end" | "other" | "how" | "covers">[],
   evidence?: ReturnType<typeof inferJoints>,
@@ -108,7 +91,6 @@ export function findingShapes(
       : annotated,
   );
   if (members) {
-    // Inferred joins replace their raw open-end warnings, as in the survey used by the inbox.
     const closed = new Set([
       ...inference.joints.flatMap((j) => [j.a, j.b]),
       ...inference.taps.map((t) => t.a),
@@ -185,7 +167,6 @@ export function findingShapes(
     const from = outline(t.a, "inferred", t.id);
     if (!from) continue;
     named.set(Number(t.a.split(":")[0]), t.id);
-    // Landing on a capped end is the cap's face; on a side, the duct's section at the landing.
     const cap = caps.find(
       (c) => c.owner === t.segment && Math.hypot(...sub(c.end, t.point)) < 0.01,
     );
@@ -201,7 +182,6 @@ export function findingShapes(
       shapes.outlines.push({ outline: land, ink: "inferred", finding: t.id, elementId: t.segment });
     shapes.bars.push(edgeFor(t.id, Number(t.a.split(":")[0]), [from.center, t.point]));
   }
-  // A capped end of an element a drawn finding names is drawn amber.
   for (const cap of caps) if (named.has(cap.owner)) capOutline(cap, named.get(cap.owner)!);
 
   for (const item of repairs ?? healPlan(capture, work).groups.flatMap((group) => group.items)) {
@@ -216,7 +196,6 @@ export function findingShapes(
       if (item.other) outline(item.other, "cap", finding);
     }
     const other = item.other ? end(item.other) : null;
-    // A cap adds its own thickness; a union or an extend adds the gap to the partner end.
     const span =
       item.how === "cap"
         ? CAP_THICKNESS_IN / 12
@@ -236,8 +215,6 @@ export function findingShapes(
   return shapes;
 }
 
-/** Line marks over pairs of points, drawn over the meshes: a finding is never hidden inside a duct.
- * Dash sizes are feet: a 0.7 in dash reads across a half-inch near miss and a 2 in stub gap. */
 function lines(edges: readonly Edge[], ink: Ink, dashed: boolean) {
   const color = ink === "missed" ? inkOf(INK.missed) : new THREE.Color(INK[ink]);
   return markLines(edges, color, {
@@ -245,7 +222,6 @@ function lines(edges: readonly Edge[], ink: Ink, dashed: boolean) {
   });
 }
 
-/** The drawing as `Layer3D`s; each key carries a hash of its geometry so an unchanged one is not rebuilt. */
 export function findingLayers(shapes: FindingShapes, issues?: readonly StageIssue[]): Layer3D[] {
   const parts = [
     ...shapes.outlines,
@@ -311,7 +287,6 @@ function geometryLayers(shapes: FindingShapes): Layer3D[] {
       key: key("heal", shapes.boxes),
       build(group) {
         for (const b of shapes.boxes) {
-          // A cylinder's axis is Y in three; turn it onto Z so the basis (x, y, normal) carries it.
           const geometry =
             b.shape === "cylinder"
               ? new THREE.CylinderGeometry(b.half[0], b.half[0], b.half[2] * 2, 32).rotateX(
@@ -329,19 +304,14 @@ function geometryLayers(shapes: FindingShapes): Layer3D[] {
   return out;
 }
 
-/** Half the arms of the cross a fitting or terminal with no run draws, in feet. */
 const CROSS = 0.25;
 
-/** Branches no fan-to-terminal run reaches: a heavy line along each duct's centreline and a cross
- * at each fitting or terminal, one layer per element so each answers its own issue row (the row
- * naming the reason's element first, as the inbox orders it). */
 export function noRunLayers(
   noRuns: ReadonlyMap<number, NoRunBranch>,
   snapshot: DuctSnapshot,
   issues: readonly StageIssue[],
 ): Layer3D[] {
   if (!noRuns.size) return [];
-  // Resolved on first build (the DOM's), once for every element.
   let color: THREE.Color | undefined;
   const segments = new Map(snapshot.segments.map((s) => [s.id, s.polyline]));
   const nodes = new Map(snapshot.nodes.map((n) => [n.id, n.point]));

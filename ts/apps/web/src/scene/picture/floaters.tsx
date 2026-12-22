@@ -1,7 +1,3 @@
-/**
- * The picture pane's two floaters: the orbit globe (`G`, the camera's minimap, drawing the subject's
- * centrelines in unit-sphere space) and the other picture small, where a click swaps the two.
- */
 import { createContext, use, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ComponentProps } from "react";
@@ -18,16 +14,8 @@ import { useElementIndex } from "@pe/web-kernel/element-index";
 import type { PictureLine } from "@pe/web-kernel/scene/picture/content";
 
 type Corner = ComponentProps<typeof Floater>["corner"];
-/** The picture field's four corner docks. */
 export const Docks = createContext<Partial<Record<Corner, HTMLElement | null>>>({});
 
-/**
- * Picture furniture in a corner of the field. Floaters sharing a corner stack in its dock in mount
- * order (kit's one yield order), each keeping its own size and fold. The furniture is drawn where it
- * is computed (the model's section controls, the readout), so it reaches the dock by a portal: a
- * placement in the field, not an overlay, which overlay's no-portal rule is about. A notice (no
- * label) is never folded behind a button: it says why the picture is empty or wrong.
- */
 type Furniture = Omit<ComponentProps<typeof Floater>, "corner" | "label"> & { corner: Corner };
 export function Docked(p: Furniture & { label?: string }) {
   const dock = use(Docks)[p.corner];
@@ -45,7 +33,6 @@ export function Docked(p: Furniture & { label?: string }) {
     : null;
 }
 
-/** One corner floater the picture draws, toggles from its head, and binds a chord to. */
 export type PictureFloater = Pick<ComponentProps<typeof Floater>, "corner" | "resize"> & {
   key: string;
   label: string;
@@ -77,14 +64,12 @@ export function usePictureFloaters({
   lit: ReadonlySet<number>;
   selected: ReadonlySet<number>;
   swap: () => void;
-  /** The flat picture, drawn small; absent = the picture has one mode and no corner. */
   flat?: { key: string; label: string; small: () => ReactNode };
 }): PictureFloater[] {
   const elements = useElementIndex();
   const [globe, setGlobe] = useState(true);
   const [corner, setCorner] = useState(true);
   const segments = useMemo(() => drawn.filter((line) => line.points.length > 1), [drawn]);
-  // The globe draws the subject's centrelines in unit-sphere space, scaled from its own radius.
   const lines = useMemo(() => {
     if (!bounds) return undefined;
     const b = bounds.subject;
@@ -92,7 +77,6 @@ export function usePictureFloaters({
     const k = 0.8 / Math.max(Math.hypot(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ) / 2, 1);
     return segments.map((line) => line.points.map((p) => p.map((v, j) => (v - c[j]!) * k)));
   }, [bounds, segments]);
-  // The globe marks what the schematic marks: the hover-lit set heavy, the selection underlaid.
   const linesOf = (ids: ReadonlySet<number>) =>
     lines?.filter((_, index) => ids.has(elements.idOf(segments[index]?.key ?? "")));
   const litLines = useMemo(() => linesOf(lit), [lines, segments, lit]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -124,7 +108,6 @@ export function usePictureFloaters({
             open: corner,
             toggle: () => setCorner(!corner),
             body: (
-              // The whole small picture is the press target, which a framed write button does not fill.
               <button
                 type="button"
                 aria-label={`swap: the ${picture === "model" ? flat.label : "model"} large`}

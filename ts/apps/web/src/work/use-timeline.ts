@@ -12,10 +12,6 @@ import { useRead } from "./use-read";
 import { submitStep, type WorkDoor } from "./use-work";
 import type { TimelineOwner } from "./situation-band";
 
-/**
- * Shared Timeline + Undo/Redo over stateless `work.timeline` (`useRead`), `work.history`, and `/feed`.
- * Zero manual `matches` predicate: staleness comes solely from `work.timeline`'s returned `deps`.
- */
 export function useWorkTimeline(options: {
   readonly works: readonly WorkKey[];
   readonly document?: DocumentKey | null;

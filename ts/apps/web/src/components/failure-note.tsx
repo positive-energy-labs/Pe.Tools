@@ -1,8 +1,3 @@
-/**
- * The one way a failure reads (tray notice card; the ledger row uses the same summary and door):
- * one human line, the one door that fixes it when one exists, and the raw text folded behind
- * Details with copy. The words come from `summarizeFailure` in host-contracts, never from here.
- */
 import { routeAddress } from "@pe/host-contracts/agent";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
 import { Code } from "@pe/ui/editor";

@@ -33,11 +33,9 @@ type InboxWork = {
   doc: DuctsDesign | null;
   revision: number | null;
   write: LossesWork["write"];
-  /** The model's store: its rulings are the base a verdict or role press stages against. */
   store: DuctSnapshot["store"];
 };
 
-/** A scope command's control for a row; `compact` draws it as the row's icon. */
 export interface FanVerbs {
   render(row: unknown, compact?: boolean): ReactNode;
 }
@@ -51,7 +49,6 @@ const VERDICT_ICON = {
   connect: <Link {...ICON} />,
   ignore: <EyeOff {...ICON} />,
 };
-/** Group heads are rows of the one collection, keyed by their label. */
 type Line = RulingRow | { head: string; key: string };
 
 export function Inbox({
@@ -69,18 +66,13 @@ export function Inbox({
 }: {
   groups: Record<Exclude<InboxGroup, "write">, readonly InboxItem[]>;
   work: InboxWork;
-  /** Select the element and focus its cell on the tree. */
   onFocusCell: (cell: CellRef) => void;
   write: WriteVerbs;
   heal: FanVerbs;
   fan: FanVerbs;
-  /** The page's selected element: the first row naming it opens. */
   selected: number | null;
-  /** The inbox row a review named (`focusRow`): it opens, wears selected and lands once. */
   focused: string | null;
-  /** A row's identity selects every subject it carries. */
   onPick: (key: string) => void;
-  /** The Page's search address for this list. */
   address?: { search: Query; onSearch: (search: Query) => void };
   cells: (row: { segment: string; key: string }) => ReactNode;
 }) {
@@ -89,7 +81,6 @@ export function Inbox({
   const parts = useParts();
   const [nativeResult, setNativeResult] = useState<ShowElementsResult | null>(null);
   const [selecting, setSelecting] = useState(false);
-  /** One verb as a button: the compact icon in the closed row, or the worded one in the detail. */
   const verbButton = useCallback(
     (verb: RowVerb, i: number, worded: boolean): ReactNode => {
       const make = (
@@ -156,8 +147,6 @@ export function Inbox({
             onFocusCell(verb.cell),
           );
         case "command":
-          // A Heal row draws its scope command as the closed row's icon; a fan's names the unit and
-          // the system, so it draws worded in the detail only.
           if (verb.on.verb !== "fan")
             return worded ? null : <span key={`p${i}`}>{heal.render(scopeRow(verb), true)}</span>;
           return worded ? <span key={`n${i}`}>{fan.render(scopeRow(verb))}</span> : null;
@@ -196,7 +185,6 @@ export function Inbox({
       const status = compactStatus(item.status);
       const head = parts(item.titleParts ?? [item.title]);
       const said = parts(item.parts ?? [item.note ?? item.title], item.parts ? [] : item.ids);
-      // The heading and its description number their subjects as one text.
       const notes = footnotes(head, said);
       return {
         key: item.key,
@@ -211,7 +199,6 @@ export function Inbox({
         ),
         title: item.title,
         lead: item.kind === "suggestion" ? <span data-tone="pea">pea</span> : undefined,
-        // The closed row keeps the status in its compact words; damage words it when it blocks.
         damage,
         meta: damage ?? status,
         actions: () => verbsOf(item, false),
@@ -258,7 +245,6 @@ export function Inbox({
       }),
     [rows],
   );
-  // A review's row opens; else the first row naming the selected element. Revealing never picks.
   const desired =
     focused ??
     [...groups.fix, ...groups.set, ...groups.check, ...groups.diagnostics].find(

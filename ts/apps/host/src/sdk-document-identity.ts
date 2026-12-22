@@ -5,8 +5,6 @@ import {
   openFenceSchema,
 } from "@pe/host-contracts/agent";
 
-// The CLI envelope (beta.226 on) keeps CLR property names on the nested identity records.
-// Decode those wire records before publishing the camelCase identity shared with the bridge.
 export const cliFence = z
   .union([
     openFenceSchema,
@@ -26,7 +24,6 @@ export const sdkDocumentActSchema = z.object({
   fence: cliFence.unwrap(),
 });
 
-/** One exact census, canonical across order-only changes in the roster. */
 const censusRow = z.object(documentActTargetSchema.unwrap().shape).readonly();
 
 export function documentCensus(rows: readonly unknown[]) {
@@ -40,7 +37,6 @@ export function documentCensus(rows: readonly unknown[]) {
   return documents.sort((a, b) => a.key.localeCompare(b.key));
 }
 
-/** Same process incarnation across SDK census observations and native receipts. */
 export async function computeBridgeSessionId(identity: {
   readonly processId: number;
   readonly processStartUtcUnixMs?: number | null;

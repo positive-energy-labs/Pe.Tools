@@ -21,21 +21,14 @@ type Saved = Omit<Extract<ShellActResult, { kind: "place-saved" }>, "bases">;
 type Closed = Omit<Extract<ShellActResult, { kind: "place-closed" }>, "bases">;
 type Applied = (Saved | Closed) & { places: readonly Place[] };
 
-/** Both records have passed the Place JSON schema. Compare their values independent of key order. */
 export const sameFields = (a: PlaceFields, b: PlaceFields) =>
   canonicalRouteInput(a) === canonicalRouteInput(b);
 
-/** The field names the document a Place of `route` is on owns: they reset when it moves. */
 function documentFields(route: string): readonly string[] {
   const table = placeFieldsOf(route) ?? {};
   return Object.keys(table).filter((name) => table[name]!.document);
 }
 
-/**
- * `after` as one write that moved the route's subject from `before` stores it: each `onSubject`
- * field the write did not `name` takes its subject value (absent at its default). Unchanged when
- * the subject stayed.
- */
 function followSubject(
   route: string,
   before: PlaceFields,
@@ -43,7 +36,6 @@ function followSubject(
   named: object,
 ): PlaceFields {
   const table = Object.entries(placeFieldsOf(route) ?? {});
-  // A value its schema refuses spells as nothing here; `canonicalPlace` refuses it after.
   const spell = (field: NonNullable<ReturnType<typeof placeFieldsOf>>[string], value: unknown) => {
     const parsed = field.schema.safeParse(value);
     return parsed.success ? field.codec.encode(parsed.data) : undefined;
@@ -61,11 +53,6 @@ function followSubject(
   return next;
 }
 
-/**
- * A Place's fields, canonical for its route, or why they are not. Each value must be one its
- * field's schema takes. Any other name is refused. A field at its default and a draft
- * (`share: false`) are not stored. A field the document owns needs a Place on a document.
- */
 export function canonicalPlace(
   route: string,
   place: PlaceShape,
@@ -84,7 +71,6 @@ export function canonicalPlace(
     if (preserveDefaults?.has(name) || !isRouteDefault(field, parsed.data))
       kept[name] = parsed.data;
   }
-  // A Place on no document holds nothing a document owns (`PlaceStore.tla`, the rows invariant).
   const owned = place.document === null && Object.keys(kept).find((name) => table[name]!.document);
   if (owned) return { ok: false, error: `a ${route} Place on no document holds no '${owned}'` };
   const checked = placeFieldsSchema.safeParse(kept);
@@ -92,7 +78,6 @@ export function canonicalPlace(
   return { ok: true, fields: checked.data };
 }
 
-/** Which Places an opener finds, as declared by the route. */
 function placeBinding(route: string, place: PlaceShape): string {
   const policy = placePolicy(route);
   if (policy === "singleton") return route;
@@ -108,27 +93,19 @@ function placeBinding(route: string, place: PlaceShape): string {
 const refuse = (reason: Exclude<ShellActRefusal["reason"], "invalid-place-link">) =>
   ({ kind: "refused", reason }) as const satisfies ShellActRefusal;
 
-/** Why `key` is no destination: the published roster holds it never, or more than once. */
 function admit(roster: readonly string[], key: string): ShellActRefusal | undefined {
   const count = roster.filter((open) => open === key).length;
   return count === 1 ? undefined : refuse(count ? "ambiguous" : "closed");
 }
 
-/** Document `on` as the Save Ases after the first `seen` journal entries renamed it. */
 function renamedSince(on: DocumentKey, journal: readonly DocumentLineageEvent[], seen: number) {
   return journal.slice(seen).reduce((key, move) => (move.fromKey === key ? move.toKey : key), on);
 }
 
-/**
- * One Place act over the Places (`PlaceStore.tla`, HostApplies). Every act names a Place by id and
- * carries no row: the host applies it to the row as it stands, and its fields are stored as the
- * route declares them (`canonicalPlace`).
- */
 export function applyPlaceIntent(
   places: readonly Place[],
   act: PlaceAct,
   journal: readonly DocumentLineageEvent[] = [],
-  /** The published roster's document keys, one per open. */
   roster: readonly string[] = [],
   now = () => new Date().toISOString(),
 ): Applied | ShellActRefusal {
@@ -159,7 +136,6 @@ export function applyPlaceIntent(
       if (placePolicy(original.route) === "singleton") return refuse("singleton");
       return added({ ...original, id, at: now() });
     }
-    // An opener names only a document the roster holds: no other key is ever stored.
     const closed = destination.document ? admit(roster, destination.document) : undefined;
     if (closed) return closed;
     const { route, document, work } = destination;
@@ -178,8 +154,6 @@ export function applyPlaceIntent(
               ([field]) => !documentFields(route).includes(field),
             ),
           );
-    // Keep explicit defaults through the merge. Canonical storage then removes them, so a round
-    // opener clears a rectangular Place's stored shape even though round itself takes no key.
     const merged = { ...retained, ...opener.fields };
     const followed = followSubject(route, found?.fields ?? {}, merged, opener.fields);
     const checked = canonical(
@@ -211,9 +185,7 @@ export function applyPlaceIntent(
   if (act.kind === "retarget-place") {
     const closed = admit(roster, act.document);
     if (closed) return closed;
-    // Already there: the move this act asks for is the row's, whoever made it.
     if (current.document === act.document) return unchanged(current);
-    // The fields its old document owned reset: nothing is remembered per document (ruling 5).
     const owned = new Set(documentFields(current.route));
     const kept = Object.fromEntries(
       Object.entries(current.fields).filter(([name]) => !owned.has(name)),
@@ -222,9 +194,6 @@ export function applyPlaceIntent(
     return saved({ ...current, document: act.document, fields, at: act.at });
   }
 
-  // A field patch: saved while the row is on the document the person saw, as the Save Ases they
-  // had not seen renamed it. A Place that moved since keeps its row: the patch's values belong to
-  // the old document, so it is refused and never re-applied.
   const expected = act.on === null ? null : renamedSince(act.on, journal, act.basis);
   if (current.document !== expected) return refuse("moved");
   const fields: Record<string, JsonValue> = { ...current.fields };

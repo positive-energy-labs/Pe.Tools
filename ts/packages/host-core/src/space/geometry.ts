@@ -5,7 +5,6 @@ import { Refused } from "../services.ts";
 import { geometryChunk, pendingGeometry } from "./geometry-schema.ts";
 import type { VerifiedBlob } from "./observations.ts";
 
-// Bound SQL parameters per transaction. A larger indivisible chunk travels alone.
 function* batches<T>(items: Iterable<T>, size: (item: T) => number) {
   let group: T[] = [];
   let total = 0;
@@ -43,7 +42,6 @@ const retained = (db: CoreDb, keys: Sha256[]) =>
 
 function stage(tx: CoreDb, writer: string, rows: Row[]) {
   const keys = rows.map((r) => r.sha);
-  // A committed digest needs no claim, including when a damaged payload is repaired.
   const committed = new Set(
     tx
       .select({ sha: geometryChunk.sha })
@@ -52,8 +50,6 @@ function stage(tx: CoreDb, writer: string, rows: Row[]) {
       .all()
       .map((row) => row.sha),
   );
-  // The incoming bytes were verified where they entered the process. SQLite compares the complete
-  // payload, so a same-size corruption is repaired and a hit does not dirty the WAL.
   const incoming = sql`excluded.bytes`;
   tx.insert(geometryChunk)
     .values(rows)
@@ -75,7 +71,6 @@ export const stageGeometry = Effect.fn("Space.stageGeometry")(function* (
   chunks: ReadonlyMap<Sha256, Uint8Array>,
   expected: ReadonlyMap<string, number>,
 ) {
-  // Chunks arrive already verified against their digests (SpaceCapture.chunks); none is hashed again here.
   for (const [sha, bytes] of chunks)
     if (expected.get(sha) !== bytes.byteLength)
       return yield* new Refused({
@@ -101,7 +96,6 @@ const claimed = (tx: CoreDb, writer: string) =>
     .from(pendingGeometry)
     .where(eq(pendingGeometry.writer, writer));
 
-/** Executed in the observation transaction, including an idempotent republish after a missing row. */
 export function retainGeometry(tx: CoreDb, writer: string) {
   tx.delete(pendingGeometry)
     .where(inArray(pendingGeometry.sha, claimed(tx, writer)))
@@ -110,10 +104,8 @@ export function retainGeometry(tx: CoreDb, writer: string) {
 }
 
 export function abandonGeometry(authority: AuthorityDb["Service"], writer: string) {
-  // A failed cleanup leaves its durable claims for boot. Preserve the original publication failure.
   return authority
     .tx("space.geometry.abandon", (tx) => {
-      // Reclaim only bytes which no other active writer or committed observation can still use.
       const others = tx
         .select({ sha: pendingGeometry.sha })
         .from(pendingGeometry)

@@ -32,7 +32,6 @@ public sealed class IfcReaderTests {
 
     [Test]
     public void PolygonalFaceSet_ClosedBoxWithClosedFalse_Voids_And_PnIndex_TessellateAsSolid() {
-        // 1 m cube with Closed=.F., plus a quad with a square hole, using PnIndex indirection (unit=FOOT for exact coords).
         var path = this.WriteIfc("pfs", """
             #10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(2.,0.,0.),(2.,2.,0.),(0.,2.,0.),(0.,0.,2.),(2.,0.,2.),(2.,2.,2.),(0.,2.,2.)));
             #11=IFCINDEXEDPOLYGONALFACE((1,4,3,2));
@@ -80,7 +79,6 @@ public sealed class IfcReaderTests {
 
     [Test]
     public void MultiHoleFace_ConservesExactArea_AndCrossingHoleFallsBackToNative() {
-        // 10x10 face with 3 holes (1x1 each -> net area 97), plus a malformed face whose hole crosses the outer boundary.
         var path = this.WriteIfc("multihole", """
             #10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(10.,0.,0.),(10.,10.,0.),(0.,10.,0.),
               (1.,1.,0.),(2.,1.,0.),(2.,2.,0.),(1.,2.,0.),
@@ -176,7 +174,6 @@ public sealed class IfcReaderTests {
         Assert.That(sheetRes.IsSolid, Is.False);
         Assert.That(sheetRes.Triangles.Length, Is.EqualTo(1));
 
-        // MappedItem: origin(10,0,0) rotated +90 Z sends (1,0,0) -> (10,1,0); then Axis1=(-1,0,0), Axis2=default(+Y), origin=(100,0,0) sends (10,1,0) -> (90,1,0).
         Assert.That(doc.TryGetProduct("guid-mapped", out var mapped), Is.True);
         Assert.That(doc.IsExactlyFaceted(mapped), Is.True);
         var mappedRes = doc.Tessellate(mapped);
@@ -190,38 +187,28 @@ public sealed class IfcReaderTests {
 
     [Test]
     public void ClosedBodyDetection_HandlesTJunctionAndFlippedWinding_RejectsOpenAndCoplanarCard() {
-        // Cube [0,2]^3 where top face z=2 has a T-junction midpoint (1,0,2) along edge (0,0,2)-(2,0,2) while front face uses the single edge.
         var tris = new List<Triangle3> {
-            // Bottom z=0 (outward -Z)
             new(new(0,0,0), new(0,2,0), new(2,2,0)), new(new(0,0,0), new(2,2,0), new(2,0,0)),
-            // Front y=0 (outward -Y): single edge from (0,0,2) to (2,0,2)
             new(new(0,0,0), new(2,0,0), new(2,0,2)), new(new(0,0,0), new(2,0,2), new(0,0,2)),
-            // Back y=2 (outward +Y)
             new(new(2,2,0), new(0,2,0), new(0,2,2)), new(new(2,2,0), new(0,2,2), new(2,2,2)),
-            // Left x=0 (outward -X)
             new(new(0,2,0), new(0,0,0), new(0,0,2)), new(new(0,2,0), new(0,0,2), new(0,2,2)),
-            // Right x=2 (outward +X)
             new(new(2,0,0), new(2,2,0), new(2,2,2)), new(new(2,0,0), new(2,2,2), new(2,0,2)),
-            // Top z=2 (outward +Z) split at T-junction (1,0,2)
             new(new(0,0,2), new(1,0,2), new(2,2,2)),
             new(new(1,0,2), new(2,0,2), new(2,2,2)),
             new(new(0,0,2), new(2,2,2), new(0,2,2)),
         };
         Assert.That(IfcMath.IsClosedBody(tris, 0, tris.Count), Is.True, "Watertight T-junction solid must pass divergence theorem");
 
-        // Flipped-winding closed cube (swap B/C on half the faces -> net normal != 0, undirected edges all even >= 2)
         var flipped = new List<Triangle3>(Box(new(0, 0, 0), new(2, 2, 2), 0));
         for (var i = 0; i < 6; i++) flipped[i] = new(flipped[i].A, flipped[i].C, flipped[i].B);
         Assert.That(IfcMath.IsClosedBody(flipped, 0, flipped.Count), Is.True, "Closed shell with flipped faces must classify as Solid");
 
-        // Open L-sheet (4 triangles, 2 perpendicular faces)
         var openSheet = new List<Triangle3> {
             new(new(0,0,0), new(2,0,0), new(2,2,0)), new(new(0,0,0), new(2,2,0), new(0,2,0)),
             new(new(0,0,0), new(0,0,2), new(2,0,2)), new(new(0,0,0), new(2,0,2), new(2,0,0)),
         };
         Assert.That(IfcMath.IsClosedBody(openSheet, 0, openSheet.Count), Is.False);
 
-        // Coplanar double-sided card (zero thickness, 4 tris)
         var card = new List<Triangle3> {
             new(new(0,0,0), new(2,0,0), new(2,2,0)), new(new(0,0,0), new(2,2,0), new(0,2,0)),
             new(new(0,0,0), new(2,2,0), new(2,0,0)), new(new(0,0,0), new(0,2,0), new(2,2,0)),
@@ -339,7 +326,6 @@ public sealed class IfcReaderTests {
         var pRes = doc.Tessellate(parent);
         Assert.That(pRes.Omission, Is.EqualTo(IfcOmissionReason.None));
         Assert.That(pRes.IsSolid, Is.True);
-        // Must contain ONLY direct children (child-1 @ x=10..11, child-2 @ x=20..21), NOT sub-asm's child @ x=50..51.
         Assert.That(pRes.Triangles.Length, Is.EqualTo(8));
         Assert.That(pRes.Bounds.MinX, Is.EqualTo(10.0).Within(1e-9));
         Assert.That(pRes.Bounds.MaxX, Is.EqualTo(21.0).Within(1e-9));
@@ -420,18 +406,15 @@ public sealed class IfcReaderTests {
             "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#4=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#2);\n#5=IFCCONVERSIONBASEDUNIT(#6,.LENGTHUNIT.,'FOOT',#4);\n#6=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n#3=IFCUNITASSIGNMENT((#5));");
 
         using var doc = IfcDocument.Open(path);
-        // Any GlobalId seen more than once (products, assemblies, or mixed) is dropped from lookup so Revit reads it natively.
         Assert.That(doc.TryGetProduct("dup-prod", out _), Is.False);
         Assert.That(doc.TryGetProduct("dup-stair", out _), Is.False);
         Assert.That(doc.TryGetProduct("dup-mixed", out _), Is.False);
 
-        // Unique products remain resolvable and tessellate cleanly.
         Assert.That(doc.TryGetProduct("uniq-ok", out var ok), Is.True);
         Assert.That(doc.IsExactlyFaceted(ok), Is.True);
         Assert.That(doc.Tessellate(ok).Omission, Is.EqualTo(IfcOmissionReason.None));
         Assert.That(doc.TryGetProduct("uniq-child-1", out _), Is.True);
 
-        // Unknown placement entities (direct or inherited) reject cleanly rather than placing at origin.
         Assert.That(doc.TryGetProduct("grid-direct", out var g1), Is.True);
         Assert.That(doc.IsExactlyFaceted(g1), Is.False);
         Assert.That(doc.Tessellate(g1).Omission, Is.EqualTo(IfcOmissionReason.UnsupportedItem));
@@ -442,8 +425,6 @@ public sealed class IfcReaderTests {
 
     [Test]
     public void EmitRow_PreservesEnclosingIfcSolid_And_IfcKeyNeverAliasesNative() {
-        // Focus duct at (0,0,0)..(1,1,1); long enclosing Generic Model [-5,50]x[-5,5]x[-5,5] whose far cap at x=50
-        // is 49 ft away with small triangle reach (~9.4 ft < 49 - 10), so only PrimKind.Solid's ContainingBodyMask keeps it whole.
         var ductBox = new Aabb(0, 0, 0, 1, 1, 1);
         var ductTris = Box(new(0, 0, 0), new(1, 1, 1), 0);
         var proximity = Bvh<Triangle3>.Build(ductTris);
@@ -456,7 +437,6 @@ public sealed class IfcReaderTests {
         var solidRow = new PrimRow(1, 2, "env-1", "Generic Models", PrimKind.Solid, envBox, envTris.Length);
         var meshRow = solidRow with { Kind = PrimKind.Mesh };
 
-        // Direct picture emission (shared SceneProjector.EmitRow): Solid survives past 10 ft whole; Mesh trims the far cap.
         var solidEmit = SceneProjector.EmitRow(solidRow, envTris, 0, envTris.Length, crop, proximity, focusIndex,
             emptyRuns, hasRuns: false, padding: 10.0, isFocus: false, clip: false, remainingBudget: 1000, writer: null, static () => { });
         Assert.That(solidEmit.Count, Is.EqualTo(12), "Enclosing IFC Solid must survive proximity trim whole");
@@ -465,12 +445,10 @@ public sealed class IfcReaderTests {
             emptyRuns, hasRuns: false, padding: 10.0, isFocus: false, clip: false, remainingBudget: 1000, writer: null, static () => { });
         Assert.That(meshEmit.Count, Is.LessThan(12), "Open PrimKind.Mesh far cap past 10 ft must trim");
 
-        // In-process session memory keys: IFC representation never aliases native representation.
         var ifcKey = new ObservationKey("link-doc", "env-1", "v1", RepresentationKind.IfcMesh);
         var nativeKey = new ObservationKey("link-doc", "env-1", "v1", RepresentationKind.NativeMesh);
         Assert.That(ifcKey, Is.Not.EqualTo(nativeKey));
 
-        // Offline replay stays native-only: native Acquired link evidence answers Clearance normally.
         var hostPlacement = new Placement("host-doc", null);
         var linkPlacement = new Placement("host-doc", "link-1");
         var fence = new DocumentOpenFence("inc-1", "open-1", 0);

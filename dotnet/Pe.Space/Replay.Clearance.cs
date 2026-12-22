@@ -25,7 +25,6 @@ public static partial class SpaceReplay {
         var askedRules = ctx.BuildAskedRules(Filter.Default, corridor);
         if (ctx.VerifyCoverage(corridor, askedRules) is { } coverageGap) return coverageGap;
 
-        // Reconstruct exact corridor-scoped sources and SpatialEvidence ONLY AFTER proving full reach & zero omissions.
         var connectionSubjects = new HashSet<SubjectExclusion>();
         if (routeRequest!.From.Connection is { } fromConn) connectionSubjects.Add(fromConn);
         if (routeRequest.To.Connection is { } toConn) connectionSubjects.Add(toConn);
@@ -47,7 +46,6 @@ public static partial class SpaceReplay {
                     continue;
                 }
 
-                // Only include mesh/solid rows overlapping the requested corridor (or named port connections).
                 var includeElement = connectionSubjects.Contains(subject);
                 var elementRows = new List<(PrimRow Row, int TriOffset)>();
                 for (var r = el.RowStart; r < el.RowStart + el.RowCount; r++) {
@@ -102,7 +100,6 @@ public static partial class SpaceReplay {
             if (!TryParseFilter(req.Filter, out filter, out error)) return false;
             var cylinder = ProposalShapes.RoundProfile(run);
             points = [cylinder.Start, cylinder.End];
-            // Only the coverage envelope is rectangular. RoundTriangle decides every contact.
             sweep = new SweepPath(points, 2 * cylinder.Radius, 2 * cylinder.Radius, 0);
             return true;
         }
@@ -202,7 +199,6 @@ public static partial class SpaceReplay {
 
         const int MaxObstructions = 64;
         var segments = new List<SweepSegment>(sweep.Segments.Count);
-        // Keyed by subject AND proposal: two added shapes share the empty subject and stay distinct obstructions.
         var obstructionsBySubject = new Dictionary<(SubjectExclusion, string?), SweepObstruction>();
 
         var unverifiedShell = false;
@@ -213,8 +209,6 @@ public static partial class SpaceReplay {
             SweepSegment? nearest = null;
             SweepSegment? unknown = null;
 
-            // The nearest hit answers the segment, but only a pass over every candidate can name
-            // the subjects. A penetration excuses containment for that primitive alone.
             foreach (var src in activeSources) {
                 for (var r = 0; r < src.Rows.Length; r++) {
                     ctx.Cancellation.ThrowIfCancellationRequested();
@@ -234,8 +228,6 @@ public static partial class SpaceReplay {
 
                     string? burial = null;
                     if (gap >= 0 && (row.Box.Contains(envelope.Centre) || row.Box.Contains(points[segIdx]) || row.Box.Contains(points[segIdx + 1]))) {
-                        // ClassifyPoints returns the first enclosing solid. Restrict its search to this
-                        // primitive, sharing the source triangle buffer and its original offsets.
                         var one = src with { Rows = [row], RowTriOffsets = [offset] };
                         var containment = ctx.ClassifyPoints([one], filter, checkPoints);
                         if (containment.Verdict == PointContainmentVerdict.Inside) {

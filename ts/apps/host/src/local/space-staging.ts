@@ -1,11 +1,3 @@
-/**
- * Desktop `SpaceStagingInbox`: the private folder Revit writes one Space capture into before the host
- * ingests it. The root is the host's own (`<state>/cache/space-staging`, which Revit resolves through
- * `ProductRuntimeLayout.Cache`); a receipt names only a 32-hex token, never a path. Every file is
- * checked against the receipt (length, then SHA-256), unexpected files refuse, and the token folder
- * is removed whether or not ingestion succeeds. Folders a crashed or cancelled operation left behind
- * are swept at boot.
- */
 import {
   SpaceStagingError,
   SpaceStagingInbox,
@@ -20,7 +12,6 @@ import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 const TOKEN = /^[0-9a-f]{32}$/;
-/** A token folder older than this at boot belongs to an operation that can no longer finish. */
 const ABANDONED_MS = 60 * 60 * 1000;
 
 const invalid = (message: string) => new SpaceStagingError({ code: "invalid", message });
@@ -38,7 +29,6 @@ const readVerified = async (path: string, expected: SpaceStagedFile, label: stri
   return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 };
 
-/** A verified chunk is keyed by the digest it matched, so the store never hashes it again. */
 const readChunk = async (folder: string, c: SpaceStagedFile) => {
   const bytes = await readVerified(
     join(folder, "chunks", `${c.sha256}.pesg`),
@@ -77,7 +67,6 @@ const take = async (root: string, receipt: SpaceStagingReceipt): Promise<StagedS
   }
 };
 
-/** Remove token folders an interrupted operation abandoned; leave anything not shaped like one. */
 const sweepAbandonedSpaceStaging = async (root: string, nowMs = Date.now()) => {
   const names = await readdir(root).catch(() => [] as string[]);
   let removed = 0;

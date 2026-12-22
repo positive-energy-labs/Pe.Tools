@@ -5,16 +5,6 @@ using Pe.Space;
 
 namespace Pe.Shared.Portable.Tests;
 
-/// <summary>
-///     Wave 2 portable proofs for <c>lp/engine-core</c>:
-///     1) Census, Slice, Probe, and Sweep replay executors match live <c>Pe.Space</c> math on the same evidence
-///        (including composed multi-region snapshots and rotated/reflected link placements), keeping coverage honest.
-///     2) Single <see cref="SceneProjector" /> produces byte-identical PSC1 output on the direct (Revit) path
-///        and offline <see cref="SpaceReplay" /> path, discloses projection gaps/unloaded sources/missing focus,
-///        and enforces C# <see cref="SceneReplayRequest.Validate" /> bounds.
-///     3) <see cref="SpaceReplayCache" /> verifies SHA-256 bytes before warm hits and bounds decoded triangles.
-///     4) <see cref="SpatialEvidence.Summarize" /> bounds payloads while keeping <see cref="SpatialEvidence.HasCompleteCoverage" /> honest.
-/// </summary>
 [TestFixture]
 public sealed class SpaceEngineWave2Tests {
     private static readonly Placement HostPlacement = new("host-doc", null);
@@ -22,10 +12,8 @@ public sealed class SpaceEngineWave2Tests {
     private static readonly DateTime FixedObservedAt = new(2026, 12, 17, 10, 0, 0, DateTimeKind.Utc);
     private static readonly double[] Identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
-    // 90° CCW around Z (+X -> +Y, +Y -> -X) translated to (10, 4, 0), det = +1.
     private static readonly double[] RotatedLink = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 10, 4, 0, 1];
 
-    // Reflection across X (-X, +Y, +Z) translated to x = 20, det = -1.
     private static readonly double[] ReflectedLink = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 20, 0, 0, 1];
 
     private static SourceObservation HostObs(long rev = 9) => new(
@@ -180,7 +168,6 @@ public sealed class SpaceEngineWave2Tests {
         var fullBox = new[] { 0.0, 0.0, -5.0, 32.0, 20.0, 12.0 };
         var fullRegion = new Region("box", Box: fullBox);
 
-        // 1. Census across composed regions (reachA ∪ reachB covers x in [0, 32]).
         var censusResp = SpaceReplay.Execute(
             new SpaceReplayRequest(1, snapA,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Census, Census: new CensusRequest(fullBox)),
@@ -191,7 +178,6 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(censusResp.Census!.Buckets.Sum(b => b.Elements), Is.EqualTo(5));
         Assert.That(censusResp.Census.Evidence.HasCompleteCoverage(), Is.True);
 
-        // Census crossing outside reachA ∪ reachB fails closed with OutsideReach.
         var outsideCensus = SpaceReplay.Execute(
             new SpaceReplayRequest(1, snapA,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Census, Census: new CensusRequest([0, 0, -1, 35, 20, 12])),
@@ -201,7 +187,6 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(outsideCensus.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
         Assert.That(outsideCensus.Gap.NeededBox, Is.EqualTo(new Aabb(0, 0, -1, 35, 20, 12)));
 
-        // 2. Slice parity with HorizontalSlice.Pieces + MaxPieces truncation.
         var sliceResp = SpaceReplay.Execute(
             new SpaceReplayRequest(1, snapA,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Slice,
@@ -210,7 +195,7 @@ public sealed class SpaceEngineWave2Tests {
             chunks);
         Assert.That(sliceResp.Status, Is.EqualTo(SpaceReplayStatus.Answered));
         Assert.That(sliceResp.Slice!.Truncated, Is.False);
-        Assert.That(sliceResp.Slice!.Elements.Count, Is.EqualTo(3)); // beam-host + rot-col + ref-col
+        Assert.That(sliceResp.Slice!.Elements.Count, Is.EqualTo(3));
         var beamBox = new Aabb(14, 4, 6, 16, 16, 8);
         var beamTris = BoxTris(beamBox);
         var liveBeamPieces = HorizontalSlice.Pieces(beamTris, 0, beamTris.Length, beamBox, 6.5, 7.5, new Aabb(0, 0, -5, 32, 20, 12));
@@ -218,7 +203,6 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(replayedBeamSlice.Pieces.Count, Is.EqualTo(liveBeamPieces.Count));
         Assert.That(sliceResp.Slice.Total, Is.GreaterThanOrEqualTo(sliceResp.Slice.Pieces));
 
-        // Slice truncation with MaxPieces = 1 keeps whole elements and sets Total > Pieces & Truncated = true.
         var cappedSlice = SpaceReplay.Execute(
             new SpaceReplayRequest(1, snapA,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Slice,
@@ -230,7 +214,6 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(cappedSlice.Slice.Total, Is.GreaterThan(cappedSlice.Slice.Pieces));
         Assert.That(cappedSlice.Slice.Pieces, Is.LessThanOrEqualTo(1));
 
-        // 3. Probe parity with VerticalProbe.Probe (Obstructions + RoomHeights).
         var probeResp = SpaceReplay.Execute(
             new SpaceReplayRequest(1, snapA,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Probe,
@@ -243,7 +226,6 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(probeResp.Probe.Ceiling!.Handle.UniqueId, Is.EqualTo("beam-host"));
         Assert.That(probeResp.Probe.Ceiling.DistanceFt, Is.EqualTo(3.0).Within(1e-3));
 
-        // RoomHeights skips Structural Framing beam and hits Ceilings at z = 9.5 (distance 6.5 ft).
         var roomProbe = SpaceReplay.Execute(
             new SpaceReplayRequest(1, snapA,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Probe,
@@ -255,7 +237,6 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(roomProbe.Probe.Ceiling!.Handle.UniqueId, Is.EqualTo("ceil-1"));
         Assert.That(roomProbe.Probe.Ceiling.DistanceFt, Is.EqualTo(6.5).Within(1e-3));
 
-        // 4. Sweep parity: blocked through hostBeam -> FullBlocked + exact obstruction; clear below -> FullClear.
         var blockedSweep = SpaceReplay.Execute(
             new SpaceReplayRequest(1, snapA,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Sweep,
@@ -350,7 +331,6 @@ public sealed class SpaceEngineWave2Tests {
         var focusSubject = new SubjectExclusion("host-doc", HostPlacement, "beam-focus");
         var sceneReq = new SceneReplayRequest([focusSubject], 5.0, SceneContextRepresentation.Meshes, MaxTriangles: 100_000);
 
-        // Path A: direct SpaceCoverage.Cover + SceneProjector + SceneEncoder.
         var decoded = new Dictionary<string, DecodedGeometryChunk>(StringComparer.OrdinalIgnoreCase) {
             [focusBeam.Ref.Sha256] = focusBeam.Decoded,
             [ctxWall.Ref.Sha256] = ctxWall.Decoded
@@ -374,7 +354,6 @@ public sealed class SpaceEngineWave2Tests {
         }
         var directSha = SpaceGeometryChunkCodec.ComputeSha256Hex(directBytes);
 
-        // Path B: offline SpaceReplay.Execute(kind = Scene) capturing staged bytes.
         byte[]? offlineBytes = null;
         var chunks = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) {
             [focusBeam.Ref.Sha256] = focusBeam.Bytes,
@@ -393,7 +372,7 @@ public sealed class SpaceEngineWave2Tests {
 
         Assert.That(offlineResp.Status, Is.EqualTo(SpaceReplayStatus.Answered));
         Assert.That(offlineBytes, Is.Not.Null);
-        Assert.That(offlineBytes, Is.EqualTo(directBytes)); // Byte-for-byte identical PSC1!
+        Assert.That(offlineBytes, Is.EqualTo(directBytes));
         Assert.That(offlineResp.Scene!.Artifact.Id, Is.EqualTo(directSha));
         Assert.That(offlineResp.Scene.Omissions.Any(g => g.Reason == CoverageReason.SourceUnread), Is.True);
         Assert.That(offlineResp.Scene.Artifact.Scene.Completeness.Complete, Is.False);
@@ -410,7 +389,6 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(new SceneReplayRequest([], 5, SceneContextRepresentation.Meshes, Bounds: null).Validate(), Is.Not.Null);
         Assert.That(new SceneReplayRequest([focus], 1000, SceneContextRepresentation.Overview, MaxTriangles: 3_000_000).Validate(), Is.Null);
 
-        // JSON deserialization with omitted maxTriangles populates 1,500,000; explicit 0 still fails validation.
         var jsonSettings = SpaceReplayProtocol.CreateJsonSettings();
         var omittedJson = """{"focus":[{"documentKey":"host-doc","placement":{"hostDocumentKey":"host-doc","linkUniqueId":null},"subjectUniqueId":"el-1"}],"contextPaddingFt":5,"contextRepresentation":"meshes"}""";
         var omittedReq = JsonConvert.DeserializeObject<SceneReplayRequest>(omittedJson, jsonSettings)!;
@@ -445,8 +423,6 @@ public sealed class SpaceEngineWave2Tests {
         };
 
         var missingSubject = new SubjectExclusion("host-doc", HostPlacement, "beam-absent");
-        // Snapshot with a ConfirmedAbsent FocusReading for beam-absent answers and discloses it honestly
-        // (while an unobserved focus with NO FocusReading returns Gap(OutsideReach, NeededFocus)).
         var snapshotWithConfirmedAbsent = snapshot with {
             FocusReadings = [new FocusReading(missingSubject, FocusReadingStatus.ConfirmedAbsent)]
         };
@@ -465,7 +441,6 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(resp.Scene.Omissions.Any(g => g.Reason == CoverageReason.Deferred), Is.True);
         Assert.That(resp.Scene.Omissions.Any(g => g.SubjectUniqueId == "beam-absent" && g.Reason == CoverageReason.FailedGeometry), Is.True);
 
-        // Verify SceneProjector.Project directly stamps post-emission FocusOutcomes and Truncated.
         var truncCover = SpaceCoverage.Cover(
             snapshotWithConfirmedAbsent.Basis,
             snapshotWithConfirmedAbsent.SearchedBoxes(),
@@ -490,8 +465,8 @@ public sealed class SpaceEngineWave2Tests {
 
     [Test]
     public void SpaceReplayCache_VerifiesSha256BeforeHit_AndEnforcesTriangleBound() {
-        var boxA = EncodeSolidBox("host-doc", 501, "box-a", "Walls", new Aabb(0, 0, 0, 2, 2, 2)); // 12 tris
-        var boxB = EncodeSolidBox("host-doc", 502, "box-b", "Walls", new Aabb(4, 0, 0, 6, 2, 2)); // 12 tris
+        var boxA = EncodeSolidBox("host-doc", 501, "box-a", "Walls", new Aabb(0, 0, 0, 2, 2, 2));
+        var boxB = EncodeSolidBox("host-doc", 502, "box-b", "Walls", new Aabb(4, 0, 0, 6, 2, 2));
         var reach = new Aabb(-1, -1, -1, 10, 10, 10);
         var sources = new[] { HostObs() };
         var (cacheBasis, cacheBoxes) = BoxFor(reach, sources);
@@ -519,7 +494,6 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(r2.Status, Is.EqualTo(SpaceReplayStatus.Answered));
         Assert.That(cache.Hits, Is.EqualTo(1));
 
-        // Same digest key, same byte length, 1 bit tampered -> MUST fail CorruptChunk (never return warm cached entry!).
         var tampered = (byte[])boxA.Bytes.Clone();
         tampered[^1] ^= 0x01;
         var badChunks = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { [boxA.Ref.Sha256] = tampered };
@@ -527,7 +501,6 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(r3.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(r3.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.CorruptChunk));
 
-        // Eviction bound: decoding boxB (12 tris) into a 12-tri cache evicts boxA.
         Assert.That(cache.TryGetOrDecodeVerified(boxB.Bytes, boxB.Ref, out _, out _), Is.True);
         Assert.That(cache.RetainedTriangles, Is.LessThanOrEqualTo(12));
         Assert.That(cache.ChunkCount, Is.EqualTo(1));

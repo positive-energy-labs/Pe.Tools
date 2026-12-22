@@ -1,7 +1,3 @@
-// Real: E2E_WEB=<bound fans URL with thread and target>, JV7_HOST=<host origin>,
-// E2E_CONTEXT_PATH=<own CLI context file>, CDP_PORT/CDP_TARGET=<owned tab>;
-// node --import jiti/register products/ducts/web/journeys/jv7-fans.ts
-// The real target requires the driver’s own controlled session; this journey never discovers or starts Revit.
 import { assertPageBinding } from "../../../../tests/e2e/page-binding.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

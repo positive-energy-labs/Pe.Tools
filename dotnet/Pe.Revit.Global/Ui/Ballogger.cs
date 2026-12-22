@@ -6,7 +6,6 @@ using System.Windows;
 
 namespace Pe.Revit.Global.Ui;
 
-/// <summary>Message collector for accumulating messages, then showing all at once</summary>
 public class Ballogger {
     private const string FmtNormal = "{0}: {1}";
     private const string FmtMethod = "{0} ({1}): {2}";
@@ -14,10 +13,8 @@ public class Ballogger {
     private const string StrNoMethod = "No Method Found";
     private readonly List<string> _messages = [];
 
-    /// <summary>Clear all accumulated messages</summary>
     public void Clear() => this._messages.Clear();
 
-    /// <summary>Add a normal message (with the method's name)</summary>
     public Ballogger Add(LogEventLevel log, StackFrame? sf, string message) {
         if (string.IsNullOrWhiteSpace(message)) return this;
         if (sf is null)
@@ -30,7 +27,6 @@ public class Ballogger {
         return this;
     }
 
-    /// <summary>Add an error message (with an optional stack trace)</summary>
     public Ballogger Add(LogEventLevel log, StackFrame sf, Exception ex, bool trace = false) {
         var method = sf.GetMethod()?.Name ?? StrNoMethod;
         var exDemystified = ex.ToStringDemystified();
@@ -41,7 +37,6 @@ public class Ballogger {
     }
 
 
-    /// <summary>Add a DEBUG build message</summary>
     public Ballogger AddDebug(LogEventLevel log, StackFrame sf, string message) {
         var method = sf.GetMethod()?.Name ?? StrNoMethod;
         var prefix = "DEBUG " + log;
@@ -50,7 +45,6 @@ public class Ballogger {
         return this;
     }
 
-    /// <summary>Add a DEBUG build error message (with an optional stack trace)</summary>
     public Ballogger AddDebug(LogEventLevel log, StackFrame sf, Exception ex, bool trace = false) {
         var method = sf.GetMethod()?.Name ?? StrNoMethod;
         var prefix = "DEBUG " + log;
@@ -60,8 +54,6 @@ public class Ballogger {
         return this;
     }
 
-    /// <summary>Show multi-message balloon with a click-to-copy handler</summary>
-    /// <param name="title">Optional title for the balloon</param>
     public void Show(
         string? title = null
     ) {
@@ -81,10 +73,6 @@ public class Ballogger {
         this.Clear();
     }
 
-    /// <summary>Show multi-message balloon with a custom click handler</summary>
-    /// <param name="clickHandler">Custom action to perform on click</param>
-    /// <param name="clickDescription">Click action description. (i.e. "Click to ...")</param>
-    /// <param name="title">Optional title for the balloon</param>
     public void Show(
         Action clickHandler,
         string clickDescription,
@@ -106,11 +94,6 @@ public class Ballogger {
         this.Clear();
     }
 
-    /// <summary>Show single-message balloon with a custom click handler</summary>
-    /// <param name="clickHandler">Custom action to perform on click</param>
-    /// <param name="clickDescription">Click action description. (i.e. "Click to ...")</param>
-    /// <param name="text">Text to display</param>
-    /// <param name="title">Optional title for the balloon</param>
     private static void ShowSingle(
         Action clickHandler,
         string clickDescription,
@@ -121,13 +104,13 @@ public class Ballogger {
             return;
         if (title == null)
             title = Assembly.GetExecutingAssembly().GetName().Name;
-#pragma warning disable CA1416 // Validate platform compatibility
+#pragma warning disable CA1416
         var ri = new ResultItem {
             Title = text.Trim(), Category = title + (clickDescription != "" ? " (" + clickDescription + ")" : null)
         };
         ri.ResultClicked += (_, _) => clickHandler();
 
         ComponentManager.InfoCenterPaletteManager.ShowBalloon(ri);
-#pragma warning restore CA1416 // Validate platform compatibility
+#pragma warning restore CA1416
     }
 }

@@ -2,53 +2,30 @@ using Pe.Revit.Global;
 
 namespace Pe.Revit.Rfa;
 
-/// <summary>Where a label sits relative to the file's own family.</summary>
 public enum RfaLabelContainer {
-    /// <summary>On the family itself; what Revit's collectors see.</summary>
     Host,
 
-    /// <summary>In an <c>ElementGroupType</c> definition copy; invisible to Revit's collectors.</summary>
     GroupDefinition,
 
-    /// <summary>In a nested family's definition.</summary>
     Nested
 }
 
 public enum RfaParamKind {
-    /// <summary>Id -1: no parameter.</summary>
     None,
 
-    /// <summary>Id &lt; -1: a <c>BuiltInParameter</c> value.</summary>
     BuiltIn,
 
-    /// <summary>A <c>ParamElemExternal</c>: shared parameter, GUID and name.</summary>
     Shared,
 
-    /// <summary>A <c>ParamElemFamily</c>: family parameter, name.</summary>
     Family,
 
-    /// <summary>Another <c>ParamElem</c> subclass; <see cref="RfaParam.Name" /> is its caption.</summary>
     Other,
 
-    /// <summary>A positive id with no parameter record in the file.</summary>
     Unresolved
 }
 
-/// <param name="Kind">How <paramref name="Id" /> resolved.</param>
-/// <param name="Id">The stored element id: negative for built-ins, the parameter element otherwise.</param>
-/// <param name="Name">Built-in: the ordinal-first enum name with this value (null without a name source). Shared, family, other: the caption.</param>
-/// <param name="SharedGuid">Shared parameters only.</param>
-/// <param name="Aliases">Built-in: every other enum name with the same value, ordinal order.</param>
 public sealed record RfaParam(RfaParamKind Kind, long Id, string? Name, Guid? SharedGuid, IReadOnlyList<string> Aliases);
 
-/// <summary>One parameter in a label, in label order (<c>TagNoteParamDataFormatting</c>).</summary>
-/// <param name="Param">The parameter the segment shows.</param>
-/// <param name="Prefix">Text before the value.</param>
-/// <param name="Suffix">Text after the value.</param>
-/// <param name="Sample">The sample value the family editor shows.</param>
-/// <param name="LineBreak">The segment starts on a new line.</param>
-/// <param name="Spaces">Raw <c>m_leadingSpaces</c>; 1 on most first segments, its relation to the UI Spaces column is unproven.</param>
-/// <param name="Unit">The format unit type id (Revit 2024+) or display-units value (2023); null when the segment uses the default format.</param>
 public sealed record RfaLabelSegment(
     RfaParam Param,
     string Prefix,
@@ -58,11 +35,6 @@ public sealed record RfaLabelSegment(
     bool LineBreak,
     string? Unit);
 
-/// <summary>
-///     A label (<c>TagNote</c>): its element id, container, sample text, visibility parameter, and ordered segments. The id is unique
-///     only within one family document: in a project, key by (family, id). <c>DeferredError</c> is set when one of the record's
-///     deferred bodies did not parse; the segments are complete then, the visibility may not be.
-/// </summary>
 public sealed record RfaLabel(
     long Id,
     RfaLabelContainer Container,
@@ -71,27 +43,12 @@ public sealed record RfaLabel(
     IReadOnlyList<RfaLabelSegment> Segments,
     string? DeferredError = null);
 
-/// <summary>A file's save identity from <c>BasicFileInfo</c>; compare with <c>Document.GetDocumentVersion</c>.</summary>
 public sealed record RevitFileVersion(Guid VersionGuid, int Saves);
 
-/// <summary>The labels of one family loaded in a project, nested families' labels included as <see cref="RfaLabelContainer.Nested" />.</summary>
-/// <param name="Name">The project Family's name.</param>
-/// <param name="FamilyId">The project's <c>Family</c> element id.</param>
-/// <param name="ContentDocument">The loaded family document's GUID in the project file; null when read through EditFamily.</param>
-/// <param name="Labels">Host labels in file order, then nested families' labels.</param>
 public sealed record ProjectFamilyLabels(string Name, long FamilyId, Guid? ContentDocument, IReadOnlyList<RfaLabel> Labels);
 
-/// <param name="Version">The file's save identity; null when read through EditFamily.</param>
-/// <param name="Families">One entry per project Family that has a family document, ordered by name.</param>
-/// <param name="Diagnostics">Families the reader could not link to their family document, by name and id.</param>
 public sealed record ProjectLabels(RevitFileVersion? Version, IReadOnlyList<ProjectFamilyLabels> Families, IReadOnlyList<string> Diagnostics);
 
-/// <summary>
-///     Reads label parameter bindings straight from Revit file bytes, with no Revit (.artifacts/tagparams/decoder/DECODER.md, RVT.md).
-///     <c>Read</c> reads one family file; <c>ReadProject</c> reads every family loaded in a project in one pass, which costs the
-///     project's host data whatever the number of families. Built-in ids stay ids unless the caller supplies <c>builtInNames</c>
-///     (Revit-side: <c>FamilyLabels</c> supplies the <c>BuiltInParameter</c> enum's names).
-/// </summary>
 public static class RfaLabels {
     private const long IsVisibleParam = -1006205;
     private static readonly IReadOnlyList<string> NoNames = [];
@@ -107,8 +64,6 @@ public static class RfaLabels {
         }
     }
 
-    /// <param name="rfa">A seekable stream over the family file; the caller owns it.</param>
-    /// <param name="builtInNames">Names for a built-in parameter id, primary first.</param>
     public static Result<IReadOnlyList<RfaLabel>> Read(Stream rfa, Func<long, IReadOnlyList<string>>? builtInNames = null) {
         try {
             var storage = new RfaStorage(rfa);
@@ -134,9 +89,6 @@ public static class RfaLabels {
         }
     }
 
-    /// <param name="rvt">A seekable stream over the project file; the caller owns it.</param>
-    /// <param name="builtInNames">Names for a built-in parameter id, primary first.</param>
-    /// <param name="family">Which families to decode, by name; all when null. The project scan costs the same either way.</param>
     public static Result<ProjectLabels> ReadProject(Stream rvt, Func<long, IReadOnlyList<string>>? builtInNames = null, Func<string, bool>? family = null) {
         try {
             return Project(new RfaStorage(rvt), builtInNames ?? (_ => NoNames), family ?? (_ => true));
@@ -145,7 +97,6 @@ public static class RfaLabels {
         }
     }
 
-    /// <summary>The file's save identity alone: <c>BasicFileInfo</c>, no partition read.</summary>
     public static Result<RevitFileVersion> ReadVersion(string path) {
         try {
             using var stream = OpenShared(path);
@@ -155,7 +106,6 @@ public static class RfaLabels {
         }
     }
 
-    // Revit keeps an open document's file open; reading beside it needs shared access.
     private static FileStream OpenShared(string path) =>
         new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.RandomAccess);
 
@@ -168,7 +118,6 @@ public static class RfaLabels {
         var familyClasses = schema.Derived("FamilyBase");
         var paramClasses = schema.Derived("ParamElem");
 
-        // 1. Framing walk, no inflate: host segments per stream, and each loaded family document's segments.
         var host = new List<(RevitStream Stream, List<RfaSegment> Segments)>();
         var documents = new Dictionary<(string Stream, Guid Key), List<RfaSegment>>();
         var where = new Dictionary<Guid, RevitStream>();
@@ -186,8 +135,6 @@ public static class RfaLabels {
             host.Add((stream, hostSegments));
         }
 
-        // 2. Project Family and ParamElem elements, from the host data of every stream: a loaded family's shared parameters
-        //    are project elements and can sit in a stream that holds no family document. Streamed: 3.8 GB inflated here.
         var projectParams = new Dictionary<long, RfaRecordReader.Record>();
         var families = new Dictionary<Guid, (string Name, long Id, RevitStream Stream)>();
         var diagnostics = new List<string>();
@@ -205,10 +152,8 @@ public static class RfaLabels {
                 diagnostics.Add($"Family '{familyBase["m_name"]}' ({record.Id}) is not linked to a family document: {record.DeferredError}");
         }
 
-        // 3. Each family document's own Family element: its labels' m_famId.
         var owners = Owners(schema, storage.Inflate("Global/ContentDocuments"));
 
-        // 4. Decode the selected family documents with the .rfa decoder; nested families are family documents of their own.
         byte[] Document(RevitStream stream, Guid doc) => Concat(documents[(stream.Name, doc)].Select(s => RfaPartitions.Inflate(stream, s)));
         var result = new List<ProjectFamilyLabels>();
         foreach (var entry in families.Where(f => include(f.Value.Name)).OrderBy(f => f.Value.Name, StringComparer.Ordinal).ThenBy(f => f.Key)) {
@@ -237,10 +182,6 @@ public static class RfaLabels {
             .Select(r => r.Object.As("FamilyBase") is { } fb ? DocumentGuid(fb) : null)
             .Where(g => g != null).Select(g => g!.Value).ToList();
 
-    /// <summary>
-    ///     <c>Global/ContentDocuments</c>: per loaded family document, <c>ContentMarker(key)</c>, <c>u32 L</c>, a block of L bytes
-    ///     (<c>u16</c>, then an <c>ADocument</c> whose <c>m_ownerFamilyId</c> is the document's own Family), <c>u32 L</c>; a null key ends it.
-    /// </summary>
     private static Dictionary<Guid, object?> Owners(RfaSchema schema, byte[] contentDocuments) {
         var marker = schema.ClassId("ContentMarker");
         var document = schema.ClassId("ADocument");
@@ -280,7 +221,6 @@ public static class RfaLabels {
         return output.ToArray();
     }
 
-    /// <summary>The labels of one family document. <paramref name="outer" />: the project's parameter elements, under the document's own.</summary>
     private static List<RfaLabel> Decode(RfaSchema schema, IReadOnlyList<byte[]> parts, object? owner,
         IReadOnlyDictionary<long, RfaRecordReader.Record>? outer, bool nested, Func<long, IReadOnlyList<string>> builtInNames) {
         var tagNotes = schema.Derived("TagNote");
@@ -348,7 +288,6 @@ public static class RfaLabels {
         }).ToList();
     }
 
-    /// <summary><c>Global/Latest</c> opens with the <c>ADocument</c> object; its <c>m_ownerFamilyId</c> is the file's own family.</summary>
     private static object? OwnerFamily(RfaSchema schema, byte[] global) {
         var document = schema.ClassId("ADocument");
         var reader = new RfaRecordReader(schema, global);

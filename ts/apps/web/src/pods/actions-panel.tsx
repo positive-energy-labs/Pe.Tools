@@ -114,7 +114,6 @@ export function PodActionsPanel({
         >
           Capture
         </Button>
-        {/* The named button goes last: its outcome slot takes the row's rest. */}
         {isSchedule ? (
           <ReviewedCommandButton
             name="--pe.pods.run-schedule"

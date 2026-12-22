@@ -32,7 +32,6 @@ public sealed class ScriptProjectGeneratorSpaceRefTests {
                 Assert.That(xml, Does.Contain("<Using Include=\"Pe.Space\" />"));
             }
 
-            // A user-authored <Reference Include="Pe.Space"> override without <Private>false</Private> wins.
             var customSpacePath = Path.Combine(tempRoot, "custom", "Pe.Space.dll");
             var customProject = $"""
                 <Project Sdk="Microsoft.NET.Sdk">

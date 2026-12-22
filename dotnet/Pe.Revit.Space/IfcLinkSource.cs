@@ -6,10 +6,6 @@ using Pe.Space.Ifc;
 
 namespace Pe.Revit.Space;
 
-/// <summary>
-///     Per-link-open owner of IFC readers, background file open/index, and M1-e shared-frame checks.
-///     Binds every pass to link instance (UniqueId + transform), link document opening/revision, and IFC file identity + timestamp.
-/// </summary>
 internal static class IfcLinkSource {
     private readonly record struct LinkOpenKey(string HostDocumentKey, string LinkUniqueId, string LinkDocumentKey, DocumentOpenFence LinkFence, long LinkRevision);
     private readonly record struct FileIdentity(string IfcPath, long Length, DateTime LastWriteUtc);
@@ -21,7 +17,6 @@ internal static class IfcLinkSource {
     private static readonly Dictionary<LinkOpenKey, LinkCheckState> Checks = [];
     private static readonly Dictionary<FileIdentity, PendingOpen> Prefetched = [];
 
-    /// <summary>Starts opening and indexing the IFC file off Revit's API thread when the link is fresh and not yet checked.</summary>
     internal static void Prefetch(Partition partition) {
         try {
             if (!TryProbe(partition, out var probe) || probe.Freshness is not null) return;
@@ -55,7 +50,7 @@ internal static class IfcLinkSource {
         IfcDocument? opened = null;
         try {
             if (pendingTask is not null) {
-                pendingTask.Wait(ct); // wait before claiming ownership so cancellation never leaks the handle
+                pendingTask.Wait(ct);
                 var claimed = false;
                 lock (Sync) { if (Prefetched.TryGetValue(probe.File, out var p) && ReferenceEquals(p.Task, pendingTask)) { Prefetched.Remove(probe.File); claimed = true; } }
                 opened = claimed ? pendingTask.Result : IfcDocument.Open(probe.IfcPath);
@@ -142,7 +137,6 @@ internal static class IfcLinkSource {
             if (geom.Omission != IfcOmissionReason.None || geom.Triangles.Length == 0) continue;
             tris.Clear(); rows.Clear();
             var read = new GeometryRead();
-            // Exact native triangle-vertex box (not get_BoundingBox, which is loose on some faceted Revit elements); counts in the open source scope's calls and time.
             Ingest.Element(el, 0, 0, tris, Transform.Identity, rows, read, includeCurves: false, budget: budget, ledger: partition.Ledger);
             if (tris.Count == 0 || read.Failed) continue;
             var revitBox = Aabb.Empty;

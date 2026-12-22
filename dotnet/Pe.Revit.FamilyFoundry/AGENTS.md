@@ -19,7 +19,7 @@ reconciler lowers to; scripts and Pods may call those verbs directly, but they a
   `FamilyModel`, `Reconcile` to a `FamilyPlan`, run the lowered queue, capture again, diff for residue, publish
   `LastPlan` / `LastReceipt`. Non-empty residue throws; the caller's transaction rolls the family back whole.
 - `Reconcile/FamilyReconciler.cs` — pure, no `Document`. `Desired` merges a patch onto the capture; `Diff` is the
-  one comparison (identity rules are on its doc-comment); `Reconcile` wraps `Diff` plus `Lower` and hashes the plan.
+  one comparison and owns the identity rules; `Reconcile` wraps `Diff` plus `Lower` and hashes the plan.
 - `Capture/FamilyModelCaptureExtensions.cs` — `Document.CaptureFamilyModel()`, the capture both sides of a diff use.
 - `Pe.Revit/Extensions/FamDocument/FamilyVisit.cs` — EditFamily, transaction discipline, LoadFamily, post-verify.
   It is a `Pe.Revit` seam with no FF dependency, so Pods call it directly.

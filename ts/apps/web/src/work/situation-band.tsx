@@ -1,8 +1,3 @@
-/**
- * ADR 0027 rule 3: the Situation is one row. The route's context leads, one primary verb stands
- * framed (the rest one press away), the status line follows, and the Timeline closes the row. The row is a
- * grid of tracks no press resizes, so an outcome landing in a verb's slot moves nothing (S3).
- */
 import type { ReactNode } from "react";
 import { Redo2, Undo2 } from "lucide-react";
 import type { WorkTimeline } from "@pe/host-contracts/agent";
@@ -18,11 +13,8 @@ export function SituationBand({
   timeline,
 }: {
   label?: string;
-  /** The Work revision and situation fields. */
   context: ReactNode;
-  /** Declared order is the ranking: the first is the primary verb, the rest overflow. */
   verbs: readonly ReactNode[];
-  /** Conflict, refusals and readiness: they interrupt, so they never overflow. */
   alerts: ReactNode;
   timeline?: ReactNode;
 }) {
@@ -33,7 +25,6 @@ export function SituationBand({
         <span className="flex min-w-0 items-center gap-2 overflow-hidden text-ink-2">
           {context}
         </span>
-        {/* A named verb goes last: its outcome slot takes the rest of this track. */}
         <span className="flex min-w-0 items-center gap-1">
           {rest.length > 0 && (
             <Popover>
@@ -58,7 +49,6 @@ export function SituationBand({
   );
 }
 
-/** What the band's step controls read; the route's `useWorkTimeline` owns it. */
 export interface TimelineOwner {
   timeline(): Pick<WorkTimeline, "undo" | "redo" | "refusal"> | null;
   timelineRefusal(): string | null;
@@ -67,10 +57,6 @@ export interface TimelineOwner {
 
 const said = { undo: "undone", redo: "redone" } as const;
 
-/**
- * Undo and redo as the write family's reserved commands (`--pe.work.undo|redo`), so a key, a press
- * and Pea share one busy and one outcome that the line can read. Their slots stack after both.
- */
 export function TimelineButtons({ owner }: { owner: TimelineOwner }) {
   const timeline = owner.timeline();
   return (

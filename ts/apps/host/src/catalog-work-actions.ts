@@ -1,10 +1,4 @@
 import { Effect } from "effect";
-/**
- * ADR 0030 rules 2, 4 and 8, step 4: one generic `productWorkWrite` over `catalogWorkCommands`, not
- * one adapter per op. `prepare` reads the owner's base through `projectReader` and derives the
- * native request from both, so the seal refuses an apply whose base moved; only apply reaches the
- * write leaf. No retire: catalog Work is the authored source.
- */
 import {
   CatalogWorkRefused,
   catalogWorkCommands,
@@ -30,8 +24,6 @@ import {
 import type { z } from "zod";
 import { projectReader } from "./fleet-helpers.ts";
 
-/** The non-UI owner registrations the runtime binds; the Page-less Work a route may later attach to. */
-/** The staged-cell paths each owner's Work lets a person or Pea write: one StateCell per path. */
 const editable: Record<Owner, readonly WorkPath[]> = {
   "data-tables": [["name"], ["columns", "*"], ["rows", "*", "*"]],
   "parameter-links": [
@@ -58,7 +50,6 @@ export const catalogWorkSpecs = Object.fromEntries(
 
 type Owner = keyof typeof catalogWorks;
 
-/** One core command per generated catalog-Work plan and apply entry. */
 export function catalogWorkExecutors(
   fleet: RevitFleet["Service"],
   documentMark?: ProductDocumentMark,
@@ -77,7 +68,6 @@ export function catalogWorkExecutors(
         { route: owner, schema: work.schema, editable: [] },
         documentMark,
         Effect.fn("CatalogWork.bind")(function* (ctx) {
-          // K3 / ADR 0030 rule 8: governor keeps data-table apply refused until its keyed falsifier is accepted.
           if (owner === "data-tables")
             return yield* productRefusal(
               "Data-table apply stays refused until its keyed falsifier is accepted",

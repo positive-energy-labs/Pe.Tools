@@ -22,7 +22,6 @@ let stopped = false;
 let retired = false;
 let debounce: NodeJS.Timeout | undefined;
 let killTimeout: NodeJS.Timeout | undefined;
-/** The fs.watch notifications behind the pending restart, printed with it. */
 let triggers: string[] = [];
 const disconnect = () => {
   if (child?.connected) {
@@ -31,9 +30,7 @@ const disconnect = () => {
     killTimeout = setTimeout(() => owned.kill(), 10_000).unref();
   }
 };
-// Windows reports a read as a change when NTFS last-access updates are on (fs.watch subscribes to
-// LAST_ACCESS), so jiti and vite loading the sources restarted the host in a loop (2026-10-01).
-// Only an event whose mtime postdates the watch counts, once per mtime; the log names each.
+// FOOTGUN: With NTFS last-access updates enabled, fs.watch reports reads as changes and loading modules can cause a restart loop.
 const startedAt = Date.now();
 const seen = new Map<string, number>();
 const changed = (root: URL) => (event: string, file: string | null) => {
@@ -73,7 +70,6 @@ process.once("SIGTERM", interrupt);
 try {
   do {
     if (restart) {
-      // The previous host has exited. Its shutdown also waits for the frontend child.
       await repairDevDependencies();
       if (stopped) break;
     }

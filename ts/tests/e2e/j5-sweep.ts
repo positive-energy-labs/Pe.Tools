@@ -1,9 +1,3 @@
-// J5 · One picture, engine world: three host solids with their geometry kept (apps/host/scripts/j5-seed.ts
-// --world), so Pe.Space answers. Pea asks for the scene; the crossing opens that engine projection,
-// picks the duct then the beam, sweeps the path, and Pea's own sweep of the same path names the same
-// obstruction. Hiding it and sweeping again gives the same answer; the pin's verdict is the host's.
-// A pin whose path is far from its subject says what was checked (the path), never "subject clear".
-//   J5_OUT=<dir> node --import jiti/register tests/e2e/j5-sweep.ts [--built]
 import assert from "node:assert/strict";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -71,11 +65,6 @@ const selection = { basis: seed.basis, observationIds: [seed.observationId] };
 const PROFILE = { widthFt: 1, heightFt: 1, clearanceFt: 0 };
 log(`seed observation ${seed.observationId}`);
 
-/**
- * Pea's own tool server, `/pe/mcp` on this host (what `pea mcp` proxies to), asking with `pe_read`.
- * Not `pea mcp` itself: its host discovery ignores `PE_HOST_RUNTIME_ROOT`, so it cannot find a host
- * whose state root is overridden, as every owned journey host's is.
- */
 function pea(origin: string, headers: Record<string, string>) {
   let session: string | null = null;
   let id = 0;
@@ -107,7 +96,6 @@ function pea(origin: string, headers: Record<string, string>) {
     clientInfo: { name: "j5-sweep", version: "1" },
   });
   return {
-    /** `pe_read op:space.query`, returning the space.query result. */
     ask: async (input: object) => {
       await ready;
       const reply = await rpc("tools/call", {
@@ -151,7 +139,6 @@ try {
   browser = opened.browser;
   let page = opened.page;
   current = opened;
-  // The app's own host headers (its runtime service), so this drive can call the host as the page does.
   const seen: { headers?: Record<string, string>; pin?: Record<string, string> } = {};
   await page.send("Network.enable");
   page.subscribe(({ method, params }) => {
@@ -160,7 +147,6 @@ try {
     ).request;
     if (method !== "Network.requestWillBeSent" || !request?.headers["x-pe-runtime-service"]) return;
     seen.headers ??= request.headers;
-    // The page's own pin write: its headers carry the person's context.
     if (request.method === "POST" && request.url.endsWith("/pe/space/pins"))
       seen.pin = request.headers;
   });
@@ -169,7 +155,6 @@ try {
   const headers = { ...seen.headers!, "content-type": "application/json" };
   const peaSession = pea(started.origin, seen.headers!);
 
-  /* ── 1. Pea asks Pe.Space for the scene; the crossing opens that projection ─────────────── */
   const focus = (uniqueId: string) => ({
     documentKey: seed.document,
     placement: { hostDocumentKey: seed.document, linkUniqueId: null },
@@ -205,11 +190,9 @@ try {
   assert.equal(s.instances, 1, "the frame mounts the crossing once");
   await shot(page, OUT, "j5w-1-open.png");
 
-  /* ── 2. Pick the duct, then the beam ────────────────────────────────────────────────────── */
   const pickDuct = () =>
     pick(page, sceneBounds, [seed.boxes["duct-a"]], (now) => now.subject === seed.subject);
   s = await pickDuct();
-  // The duct is drawn over much of the beam: a pick that lands on the duct again is undone.
   s = await pick(
     page,
     sceneBounds,
@@ -223,7 +206,6 @@ try {
   const path = s.path as number[][];
   log(`path ${JSON.stringify(path)}`);
 
-  /* ── 3. Sweep: the engine's answer, and Pea's for the same path ─────────────────────────── */
   const sweepOf = (n: number) =>
     until(`sweep ${n}`, async () => {
       const now = await read(page);
@@ -256,7 +238,6 @@ try {
   verdict.sweep = { picture: withoutTimings(first.answer), peaNames: keysOf(peaSweep.answer) };
   await shot(page, OUT, "j5w-2-swept.png");
 
-  /* ── 4. Hide the obstruction the engine names first; sweep again: the same answer ──────── */
   await press(page, { role: "button", name: "Hide obstruction", within: SEEN });
   await until("hidden", async () =>
     (await read(page)).body.includes("Show obstruction") ? true : false,
@@ -272,7 +253,6 @@ try {
   await shot(page, OUT, "j5w-3-hidden-reswept.png");
   await press(page, { role: "button", name: "Show obstruction", within: SEEN });
 
-  /* ── 5. Cut and pin: the host derives the verdict over the whole observation ────────────── */
   await press(page, { role: "radio", name: "box", within: `${SEEN} [aria-label="Section"]` });
   await until("a section", async () => ((await read(page)).section ? true : false));
   await press(page, { role: "button", name: "Pin crossing", within: SEEN });
@@ -290,12 +270,10 @@ try {
   verdict.pin = { id: pinId, measurement };
   await shot(page, OUT, "j5w-4-pinned.png");
 
-  /* ── 6. A pin whose path is 8 ft from its subject: the label speaks of the path ─────────── */
   const far = [
     [0, -8, 0.5],
     [12, -8, 0.5],
   ];
-  // Posted from the page, as the person's own write (the page's pin headers and its cookies).
   assert.ok(seen.pin, "the page posted its pin");
   const posted = JSON.parse(
     (await page.evaluate(
@@ -340,7 +318,6 @@ try {
   verdict.farPin = { id: farPin.id, label, subject: farShown.subject };
   await shot(page, OUT, "j5w-5-far-pin.png");
 
-  /* ── 7. Restart host and browser; the derived pin reopens identically ───────────────────── */
   await browser.close();
   browser = undefined;
   await stopOwned(host);

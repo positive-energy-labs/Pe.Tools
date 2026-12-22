@@ -7,15 +7,6 @@ using Pe.Space;
 
 namespace Pe.Space.Runner;
 
-/// <summary>
-///     Thin portable process shell around <see cref="SpaceReplay" /> with zero Revit dependencies.
-///     One dispatcher handles both one-shot (serve-of-one) and <c>--serve</c> persistent framing:
-///     - <c>--serve</c>: repeat PESR v1 requests on stdin until clean EOF between frames; flush exactly one
-///       PESR v1 response frame per request in order (UTF-8 response JSON, zero chunks); a whole frame whose JSON cannot be
-///       read is answered with a typed gap and the runner reads on; malformed or truncated frames exit nonzero with a
-///       stderr diagnostic.
-///     - one-shot (default): read exactly one PESR v1 request (no trailing bytes) and write UTF-8 response JSON to stdout.
-/// </summary>
 public static class Program {
     private const int ExitOk = 0;
     private const int ExitInternalError = 1;
@@ -114,8 +105,6 @@ public static class Program {
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene =
             string.IsNullOrWhiteSpace(stagingRoot) ? null : write => StageSceneFile(stagingRoot!, write);
 
-        // A request whose JSON cannot be read is a typed gap for its own frame (SpaceReplay.ExecuteJson), so one bad frame
-        // never ends a persistent runner; only a broken frame (framing, UTF-8) is fatal.
         var response = SpaceReplay.ExecuteJson(requestJson, chunks, cache, stageScene);
         if (response.Status == SpaceReplayStatus.Gap && response.Gap is { } gap) {
             Console.Error.WriteLine($"space-runner: replay gap kind={gap.Kind} reason={gap.Reason}");
@@ -156,9 +145,6 @@ public static class Program {
         stdout.Write(zeroChunks);
     }
 
-    /// <summary>Reads the next PESR v1 frame completely (header, UTF-8 JSON body, and all chunks) so --serve
-    /// stays frame-aligned even when strict JSON decoding rejects unknown members. Returns false ONLY on clean
-    /// 0-byte EOF before the header; any partial/malformed frame throws <see cref="ProtocolException" />.</summary>
     private static bool TryReadFramedRequest(
         Stream stdin,
         out string requestJson,

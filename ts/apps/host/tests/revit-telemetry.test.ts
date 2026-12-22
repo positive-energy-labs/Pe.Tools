@@ -142,7 +142,6 @@ effectTest("a native open and a Windows exit join across a lost Revit connection
     yield* waitForWatch("revit 323 1234567890126\n");
     expect((yield* fleet.roster).sessions.map((s) => s.process.id)).toContain(322);
 
-    // A later roster proves the observer finished both entries, even when 323 came first.
     yield* ports.controls.revit.addSession({
       ...session,
       sessionId: "later",

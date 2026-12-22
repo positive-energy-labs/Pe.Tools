@@ -51,9 +51,6 @@ using Handoff = Pe.Revit.Operations.Handoff;
 
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>
-///     Bridge-backed Revit data requests for browser routes.
-/// </summary>
 internal sealed class RevitDataRequestService {
     [Op("mep.system.members", OpSubject.Document, OpTouches.Topology, Title = "Read MEP System Members", Does = "Read a bounded roster of this document's MEP systems (piping and duct; domain is a field) and optionally one system's members: UniqueIds and ElementIds, system type and classification, flow, size (nominal and inner diameter, or width and height; a size the domain lacks reads absent), length, segment, type, and every physical connector with its peers and the flow direction Revit reports (In, Out or Bidirectional, never inferred). Each system's source is its base equipment, Revit's base connector id and any connector Revit reports Out; no base equipment reads absent. Revit reports a base connector Bidirectional once assigned, so upstream walks from the base connector id across peers. Optional facts are value, absent or error. Lengths and sizes are Revit internal feet, flow is internal cubic feet per second. Refuses overflow rather than truncating. Read-only.", Finds = ["mep", "systems", "members", "flow", "connectors", "upstream", "source"], Cost = OpCost.Bounded, Example = "{ \"systemUniqueId\": \"<UniqueId from the roster>\", \"maxSystems\": 256, \"maxElements\": 4096 }")]
     private static MepSystemMembersData GetMepSystemMembers(MepSystemMembersRequest request, ProjectDocument document) =>
@@ -88,9 +85,6 @@ internal sealed class RevitDataRequestService {
 
     [Op("takeoffs.partition", OpSubject.Region, OpTouches.Geometry, Internal = true, Writes = ["regionRecord", "runTraces"], Does = "Partition one Zoning Region on the resident Space soup and materialize Room Regions in one transaction.", Title = "Partition Takeoff Zone", Finds = ["takeoffs", "partition", "zones", "rooms", "materialize"], Cost = OpCost.Mutation)]
     private static TakeoffPartitionResult PartitionTakeoffCore(TakeoffPartitionRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
-        // ADR 0011: TakeoffAtlas.Partition calls Pe.Revit.Partition.Verbs.Partition and hands the
-        // PartitionAnswer to ZoneMaterializer. The call cannot live in this file: Pe.Revit.Space
-        // references Pe.Revit.Global, so Global referencing Partition is a project cycle.
         RunTakeoff(activeDocument.Value, (document) => TakeoffAtlas.Partition(document, request), "Pe Partition Takeoff Zone");
 
     [Op("takeoffs.rhvac-links.preflight", OpSubject.Elements, OpTouches.Metadata, Internal = true,
@@ -142,8 +136,6 @@ internal sealed class RevitDataRequestService {
     private static DuctApplyResult ApplyDuctsCore(DuctApplyRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
         ApplyDucts(request, activeDocument, false);
 
-    // A plan, not a rehearsal (ADR 0030 rule 4): it opens no transaction, so it is a Read with an empty
-    // footprint. The host binds this key to the Work seal step; ducts.apply rechecks the seal.
     [Op("ducts.apply.plan", OpSubject.Elements, OpTouches.Geometry, Does = "Plan every duct loss write and refusal ducts.apply would make, without opening a transaction. Same request and result as ducts.apply; nothing is committed. Element targets publish label, stable identity, native parameter and owner scope, and before/after settings with units. Loss method transitions are separate from stored pressure settings; unset is explicit and reported effective pressure is distinct. Unreadable targets are refused.", Title = "Plan Duct Losses", Finds = ["ducts", "plan", "preview", "pressure", "loss"], Cost = OpCost.Mutation)]
     private static DuctApplyResult PreviewDuctsCore(DuctApplyRequest request, ProjectDocument activeDocument) =>
         ApplyDucts(request, activeDocument, true);
@@ -185,7 +177,6 @@ internal sealed class RevitDataRequestService {
                 [BridgeOperationExceptions.Issue("$", "DuctsDocumentReadOnly", "The active project document is read-only.", "Open a writable project document and retry.")]);
         try {
             if (!preview) return Lib.Mep.DuctHealer.Heal(document, request, false, scope, cancellationToken);
-            // The preview rehearses through the owner directly, so it calls the one native preflight itself.
             if (Lib.Mep.DuctWritePreflight.Refusal(document, request) is { } guard)
                 return Lib.Mep.DuctHealer.RefusedPreviewResult(request, guard);
             var execution = Lib.Mep.DuctHealer.Rehearse(document, request, new RehearsalRunSpec(
@@ -234,7 +225,6 @@ internal sealed class RevitDataRequestService {
                 [BridgeOperationExceptions.Issue("$", "DuctsDocumentReadOnly", "The active project document is read-only.", "Open a writable project document and retry.")]);
         try {
             if (!preview) return Lib.Mep.DuctFanAssigner.Assign(document, request, false, scope, cancellationToken);
-            // The preview rehearses through the owner directly, so it calls the one native preflight itself.
             if (Lib.Mep.DuctWritePreflight.Refusal(document, request) is { } guard)
                 return Lib.Mep.DuctFanAssigner.RefusedResult(document, request, true, guard);
             var execution = Lib.Mep.DuctFanAssigner.Rehearse(document, request, new RehearsalRunSpec(
@@ -360,7 +350,6 @@ internal sealed class RevitDataRequestService {
             symbol.Activate();
             return true;
         });
-        // Return the API turn before native placement starts; the user's clicks and Escape belong to Revit.
         try {
             ui.PostRequestForElementTypePlacement(symbol);
         } catch (Exception error) when (error is Autodesk.Revit.Exceptions.ArgumentException or Autodesk.Revit.Exceptions.InvalidOperationException) {
@@ -403,8 +392,6 @@ internal sealed class RevitDataRequestService {
                 [BridgeOperationExceptions.Issue("$.view", ex.Unpartitioned ? "RoomsUnpartitioned" : "RoomsTraceMissing",
                     ex.Message, ex.Unpartitioned ? "Partition the view to create a trace." : "Look up the trace on the machine that ran partition, or partition again.")]);
         } catch (System.InvalidOperationException ex) when (writes) {
-            // Takeoff verbs refuse a failed precondition (cross-zone merge, no zone drawn) with this type, inside the
-            // sandbox, so nothing committed: a conflict the host settles `failed`, never an uncertain fault.
             throw BridgeOperationExceptions.Conflict(
                 ex.Message,
                 [BridgeOperationExceptions.Issue("$", "TakeoffRefused", ex.Message, "Fix what the message names, then retry.")]);
@@ -466,7 +453,6 @@ internal sealed class RevitDataRequestService {
     [Op("revit.detail.sheets", OpSubject.View, OpTouches.Metadata, Does = "Read minimal native sheet anchors for extractor and scripting workflows: sheet identity, placed views, placed schedules, title blocks, sheet-owned text, and provenance.", Title = "Get Sheet Details", Finds = ["sheets", "sheet-anchors", "printed-context", "viewports", "schedule-placement", "title-blocks", "text-notes", "extractor-boundary"], Cost = OpCost.Bounded, Example = "{ \"references\": { \"currentActiveSheet\": true }, \"projection\": { \"view\": \"Anchors\", \"includeTextNotes\": true, \"includeBoundingBoxes\": true }, \"budget\": { \"maxEntries\": 1, \"maxSamplesPerEntry\": 80 } }")]
     private SheetDetailData GetSheetDetailsCore(SheetDetailRequest request, RevitDocument activeDocument) {
         var document = activeDocument.Value;
-        // Omitted references mean the current active sheet (SheetDetailCollector).
         var ui = UiFor(document, request.References?.CurrentActiveSheet ?? true, "active sheet");
 
         return WithOperationErrors("SheetDetailsException",
@@ -545,7 +531,6 @@ internal sealed class RevitDataRequestService {
             if (request.Phase == LoadedFamiliesReadPhase.Check) {
                 if (request.Since is not { } since)
                     throw new ArgumentException("A Check read requires since.");
-                // Relevance reads the SDK edit history only: no collector walk and no shadow access.
                 return new LoadedFamiliesMatrixData([], [], Relevance: FamiliesRelevance.Check(document, since.ToSdk()));
             }
             var cache = DocShadow.For(document);
@@ -556,7 +541,6 @@ internal sealed class RevitDataRequestService {
                     throw new ArgumentException("An Extract read requires familyId.");
                 var dialogs = new List<(bool IsError, string Message)>();
                 var extracted = RevitDialogs.NoModal(dialogs, () => document.ReadLoadedFamilySnapshot(familyId, cache));
-                // The authored snapshot travels alone into the final matrix (possibly from a worker), so its dialogs ride on it.
                 return extracted with {
                     AuthoredSnapshots = extracted.AuthoredSnapshots is { } authored
                         ? [.. authored.Select(record => record with { Issues = [.. record.Issues, .. DialogIssues(dialogs)] })]
@@ -576,11 +560,6 @@ internal sealed class RevitDataRequestService {
         }
     }
 
-    /// <summary>
-    ///     The matrix read opens every family copy through the EditFamily gate. The gate refuses a destructive copy by name, and
-    ///     Revit may still show that failure as a dialog (project-a hold 4b: 6 min blocked). The read runs in the dialog lane, and each
-    ///     answered dialog is a named matrix issue.
-    /// </summary>
     internal static LoadedFamiliesMatrixData ReadLoadedFamiliesMatrix(Autodesk.Revit.DB.Document document, LoadedFamiliesFilter? filter,
         RevitDataOutputBudget? budget, bool includeTempPlacement, Pe.Revit.DocumentData.Families.Extraction.IFamilySnapshotCache? snapshotCache,
         CancellationToken cancellationToken = default) {
@@ -619,7 +598,6 @@ internal sealed class RevitDataRequestService {
             if (request.Placement != null)
                 result = result with { Placement = DataTableEngine.Place(document, schedule, request.Placement) };
 
-            // DryRun validates the full apply inside the transaction, then rolls back on dispose.
             if (!request.DryRun)
                 sandbox.Complete();
 
@@ -942,7 +920,6 @@ internal sealed class RevitDataRequestService {
         var diagnostics = new List<(bool IsError, string Message)>();
         var receipt = document.HandleFamilyCopyFailures(family,
             () => OwnedTemporaryDocuments.Acquire(RevitUiSession.CurrentUIApplication, tracker, request.AcquisitionId,
-                // Source intent is the SDK key (ADR 0060), so a retry after the source reopens is still the same source.
                 $"{trackedSource.Key.Value}:{request.FamilyId}", () => {
                     var editor = document.EditFamily(family);
                     var tracked = tracker.Track(editor);
@@ -1014,7 +991,6 @@ internal sealed class RevitDataRequestService {
 
     [Op("family.open", OpSubject.Elements, OpTouches.Metadata, Does = "Open a loaded family from the active project in the Revit family editor and activate it (saves to a scratch .rfa to make activation possible).", Title = "Open Family In Editor", Finds = ["family-editor", "family", "open", "edit-family", "activate"], Cost = OpCost.Mutation)]
     private FamilyOpenData OpenFamilyCore(FamilyOpenRequest request, ProjectDocument activeDocument, SessionWrite scope) {
-        // EditFamily reads only the source document, so it may be inactive or headless; the family opens in a new window.
         var document = activeDocument.Value;
         var uiApp = RevitUiSession.CurrentUIApplication;
 
@@ -1043,8 +1019,6 @@ internal sealed class RevitDataRequestService {
             );
         }
 
-        // EditFamily documents have no PathName and cannot be activated (gotcha: reopening by
-        // OpenAndActivateDocument often throws). Save to a scratch .rfa and reopen by path.
         var scratchDir = Path.Combine(ProductRuntimeLayout.Current.ScratchPath, "pe-family-editor");
         _ = Directory.CreateDirectory(scratchDir);
         var scratchPath = Path.Combine(scratchDir, family.Name + ".rfa");
@@ -1132,7 +1106,6 @@ internal sealed class RevitDataRequestService {
         var document = activeDocument.Value;
         return WithOperationErrors("RevitAgentContextSummaryException",
             () => {
-                // A headless or inactive document answers its document-owned part; Document.IsHeadless says why the rest is empty.
                 var ui = ActiveUi(document);
                 return RevitAgentContextCollector.CollectSummary(
                     document,
@@ -1154,7 +1127,6 @@ internal sealed class RevitDataRequestService {
         var document = activeDocument.Value;
         return WithOperationErrors("RevitAgentContextResolveException",
             () => {
-                // "this view" and "selected" resolve only on the active document; names and numbers resolve on any.
                 var ui = ActiveUi(document);
                 return RevitAgentContextCollector.Resolve(document, ui?.ActiveView, SelectionOf(ui), request);
             },
@@ -1203,19 +1175,15 @@ internal sealed class RevitDataRequestService {
     private RevitViewImageData GetRevitViewImageCore(RevitViewImageRequest request, RevitDocument activeDocument) =>
         CaptureView(request, activeDocument.Value, null);
 
-    // Split from the read (ADR 0042): a handler has one effect, and the crop and the sheet-filter lift are committed.
     [Op("revit.context.view-image.focus", OpSubject.View, OpTouches.Geometry, Does = "Capture a view cropped to element ids, the current selection or a scope box, or a sheet-filtered schedule with all its rows. For requested elements, temporarily uses the later of the view's phase and their latest creation phase in document order, and a phase filter showing New and Existing. When switching filters, prefers one hiding Demolished and Temporary unless a broader filter draws more requested elements. Commits temporary view state (crop, scope box, annotation crop, phase, phase filter; or the schedule's sheet filter), exports, then commits its undo. Needs an editable document. NotDrawn names requested elements excluded by phase/filter, element/category hiding or bounds; these checks do not certify pixels or occlusion. Refused means every requested element is excluded: no PNG is exported. Restore says whether undo held; restore.left names state left on the view (crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter). Same request as revit.context.view-image.", Title = "Export Focused View Image", Finds = ["view", "sheet", "viewport", "schedule", "image", "capture", "screenshot", "png", "export", "visual", "see", "look", "crop", "focus", "zoom", "registration", "underlay", "plan"], Cost = OpCost.Mutation, Example = "{ \"focus\": { \"elementIds\": [12345] }, \"pixelSize\": 2000 }")]
     private RevitViewImageData GetFocusedViewImageCore(RevitViewImageRequest request, RevitDocument activeDocument, SessionWrite scope) =>
         CaptureView(request, activeDocument.Value, scope);
 
-    /// <summary>One capture path. A null <paramref name="scope" /> is the read: it refuses a focus and lifts no sheet filter.</summary>
     private static RevitViewImageData CaptureView(RevitViewImageRequest request, DbDocument document, SessionWrite? scope) {
-        // Wire deserialization does not honor record ctor defaults (0 arrives when omitted).
         var pixelSize = request.PixelSize > 0 ? request.PixelSize : 1500;
         var marginPercent = request.MarginPercent > 0 ? request.MarginPercent : 8;
         var resolved = ResolveCaptureTarget(document, request.Target);
 
-        // Schedules only capture as placed on a sheet — never rendered on a contrived view.
         if (resolved is ViewSchedule schedule) {
             var (sheet, instance) = ResolveScheduleplacement(document, schedule, request.Target?.OnSheet);
             return WithOperationErrors("ViewImageExportException",
@@ -1392,7 +1360,6 @@ internal sealed class RevitDataRequestService {
         ]
     );
 
-    /// <summary>Resolve target to a View: active view when omitted; viewports deref to their view.</summary>
     private static Element? ResolveCaptureTarget(DbDocument document, RevitViewImageTarget? target) {
         Element? element;
         if (target is null || target.Id is null && string.IsNullOrWhiteSpace(target.UniqueId) && string.IsNullOrWhiteSpace(target.Name)) {
@@ -1416,7 +1383,6 @@ internal sealed class RevitDataRequestService {
         var views = new FilteredElementCollector(document).OfClass(typeof(View)).Cast<View>()
             .Where(v => !v.IsTemplate).ToList();
 
-        // Sheet number is the strongest key ("A101"), then exact names, then unique substring.
         var match = views.OfType<ViewSheet>().FirstOrDefault(s =>
                 string.Equals(s.SheetNumber, name, StringComparison.OrdinalIgnoreCase))
             ?? views.FirstOrDefault(v => string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -1484,7 +1450,6 @@ internal sealed class RevitDataRequestService {
         return ((ViewSheet)document.GetElement(instance.OwnerViewId), instance);
     }
 
-    /// <summary>Union bbox for the requested focus, in model coords; null when no focus given.</summary>
     private static BoundingBoxXYZ? ResolveFocusBox(DbDocument document, View view, RevitViewImageFocus? focus) {
         if (focus is null) return null;
         if (view is ViewSheet) {
@@ -1547,14 +1512,9 @@ internal sealed class RevitDataRequestService {
         return (request.Filter ?? new LoadedFamiliesFilter()) with { CategoryNames = categoryNames };
     }
 
-    /// <summary>The document's UI when it is the active document, else null. Document-owned branches pass it through for context only.</summary>
     private static UIDocument? ActiveUi(DbDocument document) =>
         RevitUiSession.CurrentUIApplication.GetActiveUIDocumentFor(document);
 
-    /// <summary>
-    ///     UI state (active view, selection, window) for a request branch that needs it. A headless document has
-    ///     none and can never be activated, so its refusal names the document-owned way instead.
-    /// </summary>
     private static UIDocument RequireUi(DbDocument document, string needs) =>
         ActiveUi(document) ?? throw (document.IsHeadless()
             ? BridgeOperationExceptions.Conflict(
@@ -1568,21 +1528,15 @@ internal sealed class RevitDataRequestService {
                     $"Only the active document has a {needs}.",
                     "Activate its window in Revit and retry, or name explicit element, view, or sheet ids in the request.")]));
 
-    /// <summary>UI for a request: required when the branch needs UI state, optional context otherwise.</summary>
     private static UIDocument? UiFor(DbDocument document, bool needsUi, string needs) =>
         needsUi ? RequireUi(document, needs) : ActiveUi(document);
 
     private static List<ElementId>? SelectionOf(UIDocument? ui) => ui?.Selection.GetElementIds().ToList();
 
-    // The coverage and evidence collectors read Document.ActiveView for ActiveViewVisible, which is null on a
-    // headless document, and they would answer for the whole document with only a warning.
     private static bool ReadsUi(RevitElementScope scope) =>
         scope is RevitElementScope.ActiveViewVisible or RevitElementScope.CurrentSelection;
 
     private static RevitDocumentSessionContextData CreateDocumentSessionContext() {
-        // ponytail: still enumerates on the API thread inside the request queue. The tracker's
-        // Open/metadata snapshots (DocumentTrackerAccessor.Current) make session context
-        // answerable off-thread; move this off the queue when the hop starts to hurt.
         var uiApp = RevitUiSession.CurrentUIApplication;
         var activeDocument = uiApp.GetActiveDocument();
         var openDocuments = uiApp.GetOpenDocuments()

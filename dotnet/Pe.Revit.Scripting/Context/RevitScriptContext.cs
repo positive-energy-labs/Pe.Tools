@@ -34,13 +34,10 @@ public sealed class RevitScriptContext(
     public ScriptArtifactWriter Artifacts { get; } = artifacts;
     public CancellationToken CancellationToken { get; } = cancellationToken;
 
-    /// <summary>The caller's arguments; an empty object when none were sent.</summary>
     public JObject Input { get; } = input ?? new JObject();
 
-    /// <summary>The absolute folder of the running Pod, as the host named it; null for an inline run.</summary>
     public string? PodFolder { get; } = podFolder;
 
-    /// <summary>One argument by name. A missing one throws unless a fallback is given; an ill-typed one always throws.</summary>
     public T Arg<T>(string name, bool hasFallback = false, T fallback = default!) {
         var token = this.Input.GetValue(name, StringComparison.OrdinalIgnoreCase);
         if (token is null || token.Type == JTokenType.Null)
@@ -56,15 +53,10 @@ public sealed class RevitScriptContext(
         }
     }
 
-    /// <summary>
-    ///     The absolute path of a file the running Pod carries. The live file, not the bytes the run captured.
-    ///     Refuses a path that leaves the Pod (by `..`, a rooted path, or a link) and a file that is not there.
-    /// </summary>
     public string PodFile(string relativePath) => this.PodFolder is null
         ? throw new InvalidOperationException("this script runs outside a Pod; PodFile names a file of the Pod a declared entrypoint runs from.")
         : Pods.ScriptPodPreparationService.MemberFile(this.PodFolder, relativePath);
 
-    /// <summary>Structured result set by the script via Result(...); returned as the response's data field.</summary>
     public JToken? ResultData { get; private set; }
 
     public void SetResult(object? value) {

@@ -1,21 +1,11 @@
 import { legendWord, type LegendWord } from "./legend";
-/**
- * The one duct-issue taxonomy: every view, the tables, the legend and Chat read it from here.
- * C# emits only the kind (`DuctIssueKind`); what it means, what it blocks and how it is coloured
- * live here. Blocking semantics come from the shared ducts domain. Colour is one tone per `blocks` class (house law:
- * meaning rides `data-tone`); `shade` orders the kinds inside a class. Shades have no tokens yet
- * (owed in the design-system ledger), so a view draws `tone` and may use `shade` only as order.
- */
 import type { DuctFinding } from "@pe/ducts-contract/finding";
 import { ISSUE_BLOCKS, type Blocks, type IssueKind } from "@pe/ducts-domain/issues";
 import { INFERRED_KINDS } from "@pe/ducts-domain/proximity";
 import { ElementText } from "./subject-text.tsx";
-/** A verdict tone; ground paints each through `data-tone` and names its ink `--<tone>`. */
 export type Tone = "alarm" | "caution";
 export interface IssueKindInfo {
-  /** One to four words; explanation stays in `what`. */
   label: LegendWord;
-  /** One sentence. */
   what: string;
   blocks: Blocks;
   color: {
@@ -87,10 +77,6 @@ export const ISSUE_KINDS: Record<IssueKind, IssueKindInfo> = {
   ),
 };
 
-/**
- * Who clears a finding, with proximity inferences their own warning tier first: a join the model
- * implies is never taken as correct (kaitpw 2026-10-19), so a person rules on each.
- */
 const TIERS: { key: string; label: string; holds: (f: DuctFinding) => boolean }[] = [
   {
     key: "inferred",
@@ -106,11 +92,6 @@ const TIERS: { key: string; label: string; holds: (f: DuctFinding) => boolean }[
 const tierOf = (f: DuctFinding) => TIERS.find((t) => t.holds(f))!.key;
 const RANK = { anomalous: 0, stretched: 1, "near-miss": 2 } as const;
 const GRADE_TONE = { anomalous: "alarm", stretched: "caution", "near-miss": undefined } as const;
-/**
- * The survey's findings, grouped by who clears them; what the route assumed is spelled out. An
- * inferred join shows its grade, worst first. Nothing is confirmed here: a bridged join is final,
- * and a real one is made by healing in Revit.
- */
 export function FindingsList({ findings }: { findings: readonly DuctFinding[] }) {
   if (!findings.length) return null;
   return (

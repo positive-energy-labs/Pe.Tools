@@ -6,7 +6,6 @@ import { siblingWork, workHandleSchema, workKey, type WorkHandle } from "@pe/hos
 const ductsRoute = DUCT_SYSTEMS_ROUTE,
   fansRoute = "fans";
 
-/** Product-owned preview prerequisites; the adapter supplies the shared Work read door. */
 export function admissionPreflight(schema: () => FansWorkSchema) {
   return {
     routes: [ductsRoute, fansRoute],

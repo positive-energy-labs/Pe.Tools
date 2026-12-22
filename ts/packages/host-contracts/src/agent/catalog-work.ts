@@ -1,9 +1,3 @@
-/**
- * ADR 0030 rules 2 and 9: a route-free catalog Work door. A ModelWrite earns one only from an
- * owner-authored schema whose cells are keyed by authored or native-durable keys; element ids never earn one.
- * `owner` is the Work `route` field, so a later Page attaches to the same identity and journal.
- * `workWriteCommands` (write-intent.ts) is the only plan/apply door; this file generates its entries.
- */
 import { z } from "zod";
 import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
 import { authorSchema, type Author } from "./author.ts";
@@ -18,50 +12,27 @@ import {
 import type { ActionReadingKey } from "./reading.ts";
 import { workWriteCommands } from "./write-intent.ts";
 
-/** One staged id the plan changes: the model's value it read (null: absent), the result, and its author. */
 interface CatalogTouch {
   path: WorkPath;
   before: unknown;
   after: unknown;
   by: Author;
 }
-/**
- * Plan derives the one native request from the whole Work laid over `base`, what the model holds now
- * (read by the owner's host reader at plan and again at preparation). Step 5's DAG linker reads this entry.
- */
 export interface CatalogWork<S extends z.ZodType = z.ZodType, B = unknown> {
   owner: string;
   op: string;
   schema: S;
-  /**
-   * The native Read the plan takes, and apply retakes at preparation, for the stored state `derive` lays the
-   * Work over. Required: an owner whose op omits keys must read them to resend them (K3).
-   */
   base: {
     op: string;
     input(doc: z.infer<S>): unknown;
     project(response: unknown, doc: z.infer<S>): B;
   };
-  /**
-   * Per top-level collection of the base: `replace` means the op drops a key it is not sent, so `derive` must resend
-   * every stored key unchanged; `patch` means an omitted key is untouched, so a key sent must carry its stored value.
-   * The class falsifier (keyed-write-coverage.test.ts) enforces this per stored key; an undeclared collection fails.
-   */
   mutation: Record<string, "replace" | "patch">;
   derive(doc: z.infer<S>, base: B): { request: unknown; touched: readonly CatalogTouch[] };
 }
 
-/** A Work the native op cannot apply faithfully. The plan refuses; nothing is sent. */
 export class CatalogWorkRefused extends Error {}
 
-/**
- * One data table per document Work, keyed like the model: a column by its native pool slot, `text:<n>` or
- * `number:<n>` (DataTableEngine binds a kind's n-th column to slot n), a cell by row key then slot. The op
- * replaces columns whole and rewrites a sent row positionally, so the plan lays staged cells over the stored
- * table: every stored column is resent at its slot, a touched row resends its unstaged cells' stored values,
- * and untouched rows are not sent (rows upsert). A delete that leaves a slot gap would remap later columns
- * onto other parameters, so it refuses.
- */
 const slot = z.string().regex(/^(text|number):(0|[1-9]\d{0,2})$/);
 const rowKey = z.string().min(1);
 const dataTablesWorkSchema = z.strictObject({
@@ -70,7 +41,6 @@ const dataTablesWorkSchema = z.strictObject({
   rows: z.record(rowKey, z.record(slot, draftCellSchema(z.string().nullable()))).default({}),
 });
 type DataTablesWork = z.infer<typeof dataTablesWorkSchema>;
-/** The stored table by slot: headings, and each row's cells. Null: the document has no table of that name. */
 type DataTableBase = {
   name: string;
   columns: Record<string, string>;
@@ -155,7 +125,6 @@ function deriveDataTable(doc: DataTablesWork, base: DataTableBase) {
   };
 }
 
-/** The native detail read, by slot (`DataTableColumnHandle.slot`), for the one table the Work names. */
 function projectDataTable(response: unknown): DataTableBase {
   type Native = {
     tables: {
@@ -164,8 +133,6 @@ function projectDataTable(response: unknown): DataTableBase {
       rows: { key: string; values: (string | null)[] }[];
     }[];
   };
-  // The native reader owns name matching (OrdinalIgnoreCase). Selecting again here can turn an
-  // existing table into an absent base and drop its unstaged columns on the next reconcile.
   const { tables } = response as Native;
   if (tables.length > 1)
     throw new CatalogWorkRefused(
@@ -187,10 +154,6 @@ function projectDataTable(response: unknown): DataTableBase {
 }
 
 type StagedEdit = { value?: unknown; delete?: true; by?: Author } | null | undefined;
-/**
- * ADR 0030 rule 8: staged ids lay over the stored profile by id. A set replaces its id, a delete removes only
- * its id, and every unstaged stored id is kept, because the native reconcile replaces the profile whole.
- */
 export function mergeParameterProfile(
   doc: ParameterLinksDocument,
   stored: ParameterLinkProfile | null,
@@ -277,8 +240,6 @@ function catalogWorkCommand<const K extends string>(
     dirties,
     input: z.object({}),
   } as const;
-  // The plan reads the stored base to derive from Work; only apply reaches the write leaf.
-  // The boundary only parses the Work; the host executor reads the owner's base and derives (both phases).
   return workWriteCommands(owner, key, definition, {
     derive: (doc) => ({ doc: work.schema.parse(doc) }),
     preview: {
@@ -292,10 +253,6 @@ function catalogWorkCommand<const K extends string>(
   });
 }
 
-/**
- * Generated plan/apply pairs, one per catalog Work. The host binds one generic executor over them and
- * finds each one's Work as `catalogWorks[entry.work.route]`.
- */
 export const catalogWorkCommands = {
   ...catalogWorkCommand("data-tables", "data-table.apply", ["schedules"]),
   ...catalogWorkCommand("parameter-links", "parameter-links.apply", ["parameter-links"]),

@@ -1,6 +1,5 @@
 import { HOST_READ_WAIT_S } from "./waits";
 
-/** Runs from SSR HTML even when a static route import prevents React from hydrating. */
 export const startupWatch = `(() => {
   let reason = '';
   let diagnostic;

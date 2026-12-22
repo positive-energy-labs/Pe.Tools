@@ -3,7 +3,6 @@ using System.Text.Json;
 
 namespace Pe.Host.Tray;
 
-// One window belongs to one verified parent incarnation, never to a reused port.
 internal sealed class TraySingleton : IDisposable {
     private readonly Mutex _mutex;
     private readonly string _name;

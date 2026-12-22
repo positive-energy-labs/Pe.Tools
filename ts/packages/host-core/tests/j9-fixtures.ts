@@ -1,9 +1,3 @@
-/**
- * J9 fixtures shared by the host-core store proof and the `@pe/host` door proof: a native
- * `RehearsalOutcome` as `lp/native-revit` writes it (field names per the generated catalog).
- */
-
-/** The J1 Chadds `EX 1` consequence: one exhaust system read inside the trial. */
 const EX1_SYSTEM = {
   id: 10163824,
   name: "EX 1",
@@ -16,7 +10,6 @@ const EX1_SYSTEM = {
   sections: [{ number: 1, flowCfm: 444, totalPressureLossInWg: 0.05, elementIds: [11620957] }],
 };
 
-/** A confirmed in-place rehearsal with certain restoration; `over` replaces any field. */
 export const rehearsalOutcome = (
   bound: {
     readonly run: string;
@@ -25,7 +18,6 @@ export const rehearsalOutcome = (
     readonly documentKey: string;
     readonly openingFence: { incarnationId: string; openId: string; keyEpoch: number };
     readonly createdUniqueIds: ReadonlyArray<string>;
-    /** The same created elements' ElementIds, as Revit observed them; none by default. */
     readonly createdElementIds?: ReadonlyArray<number>;
   },
   over: Record<string, unknown> = {},

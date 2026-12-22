@@ -4,12 +4,6 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.DocumentData.Glance;
 
-/// <summary>
-///     One bounded "what IS this model" packet: document identity, true project
-///     totals, levels, sheet-number series, family composition, and binding health.
-///     Everything here is a complete-by-construction summary — no row budgets, no
-///     truncation dialects — so the packet needs no page envelope, only Issues.
-/// </summary>
 public static class GlanceModelCollector {
     public static GlanceModelData Collect(Document document, RevitDocumentSummary documentSummary) {
         var issues = new List<RevitDataIssue>();
@@ -52,7 +46,6 @@ public static class GlanceModelCollector {
             .ThenBy(entry => entry.CategoryName, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // Entries budget 1: the glance only wants the (pre-truncation, complete) summary.
         var bindings = ProjectParameterBindingsCollector.Collect(
             document,
             budget: new RevitDataOutputBudget { MaxEntries = 1 }

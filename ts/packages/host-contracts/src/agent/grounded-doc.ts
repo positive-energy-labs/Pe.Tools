@@ -27,7 +27,6 @@ const docImageSchema = z.object({
   url: z.string(),
   bbox: docBBoxSchema,
 });
-/** Persisted assets are paths relative to the spec JSON. Transport resolves them to pod URLs. */
 export const parsedDocViewSchema = z.object({
   jobId: z.string(),
   fileName: z.string(),

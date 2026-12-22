@@ -5,7 +5,6 @@ using Pe.Space;
 namespace Pe.Revit.Tests;
 
 public sealed class SpaceProximityKernelTests {
-    // Face, three edges, and three vertices exercise every closest-point region of the numerical kernel.
     [TestCase(0.5, 0.5, 2, 0.5, 0.5, 0)]
     [TestCase(1, -1, 2, 1, 0, 0)]
     [TestCase(-1, 1, 2, 0, 1, 0)]

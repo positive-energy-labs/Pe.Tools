@@ -4,12 +4,6 @@ using Pe.Revit.Global.Lib.Mep.Mechanical;
 namespace Pe.Revit.Global.Lib;
 
 public class Filters {
-    /// <summary>
-    ///     Retrieves the first element of a specified type from the Revit document.
-    ///     This method generalizes the pattern of collecting elements by class and casting them.
-    /// </summary>
-    /// <typeparam name="T">The type of Element to retrieve. Must inherit from Autodesk.Revit.DB.Element.</typeparam>
-    /// <returns>The first element of the specified type that matches the predicate, or null if none is found.</returns>
     public static T? FirstElementOfType<T>(
         Document doc,
         Func<T, bool>? filter = null)
@@ -21,22 +15,7 @@ public class Filters {
         return elements.FirstOrDefault();
     }
 
-    // --- Specialized Methods using the Generic Helpers ---
 
-    /// <summary>
-    ///     Retrieves a DuctType by matching its shape, junction type, and elbow type.
-    ///     Performs case-insensitive comparison for elbow type names, for type none, no filter is applied.
-    /// </summary>
-    /// <param name="doc">The current Revit document</param>
-    /// <param name="ductShape">The desired duct connector profile type</param>
-    /// <param name="junctionType">The preferred junction type for the duct</param>
-    /// <param name="elbowType">The type of elbow (Mitered, Radius, or Gored)</param>
-    /// <returns>The matching DuctType, or null if not found.</returns>
-    /// <example>
-    ///     PE template DuctType examples (shape is in the parent family's name): <br></br> - Taps <br></br> - Tees <br></br> -
-    ///     Taps / Short Radius <br></br> - Radius Elbows /
-    ///     Taps <br></br> - Mitered Elbows w Vanes / Tees <br></br>
-    /// </example>
     public static DuctType? DuctType(
         Document doc,
         ConnectorProfileType ductShape,
@@ -57,9 +36,5 @@ public class Filters {
                   && elbowFilter(dt.Elbow.FamilyName)
         );
     }
-    //public static PipingSystemType GetByNamePipingSystemType(Document doc, string name)
-    //{
-    //    return PipingSystemType.Hydronic
-    //}
 }
 

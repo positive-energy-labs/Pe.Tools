@@ -14,7 +14,6 @@ import {
   type DuctActionPreparation,
   type ReadSnapshot,
 } from "../action-runtime.ts";
-/** Resolve group seeds through metadata, then read only their systems' complete geometry. */
 const healSnapshot = Effect.fn("Ducts.healSnapshot")(function* (
   groups: readonly string[],
   read: ReadSnapshot,
@@ -37,7 +36,6 @@ const healSnapshot = Effect.fn("Ducts.healSnapshot")(function* (
   return yield* read({ kind: "systems", systemIds });
 });
 
-/** Only a fully confirmed heal consumes its intent; partial/refused/preview results remain editable. */
 function healedCellPaths(
   input: Record<string, unknown>,
   value: DuctsHeal.Res.Response,

@@ -1,28 +1,17 @@
-/**
- * The worksheet (ducts LEDGER 2026-10-29): one row per run, a path from the fan port to one end,
- * each opening into its sections. A section is a stretch of constant flow between junctions:
- * consecutive legs carried by the same set of runs, which is where the runs' centerlines, drawn
- * side by side, keep the same count. Pure over a built Sheet; the picture and the table read the
- * same ids (`run.id`, `section.id`).
- */
 import { whole } from "./encounters.ts";
 import type { Leg, Calc, CalcPath, Side } from "./types.ts";
 
-/** Velocity above which a leg is "over" (the one thing the picture paints); firm defaults. */
 export interface CalcBreakdownLimits {
   maxFpm: Record<Side, number>;
 }
 
 export interface CalcBreakdownSection {
-  /** `${side}:${first leg id}`: a section is named by where it starts, walking from the fan. */
   id: string;
   side: Side;
-  /** Walk order, from the fan. */
   legIds: string[];
   runIds: string[];
   cfm: number | null;
   knownInWg: number;
-  /** Legs with no loss yet; the section's known sum excludes them. */
   unpricedLegs: number;
   complete: boolean;
   telFt: number;
@@ -36,14 +25,11 @@ export interface CalcBreakdownRun {
   end: CalcPath["end"];
   legIds: string[];
   sectionIds: string[];
-  /** The flow delivered at the end: the last leg's. */
   cfm: number | null;
   telFt: number;
   knownInWg: number;
   complete: boolean;
-  /** The worst delivering run's known loss minus this one's: what this run's balancing must burn. Delivering runs only. */
   residualInWg: number | null;
-  /** The worst known delivering run on its side. */
   critical: boolean;
   maxFpm: number | null;
   overLegIds: string[];
@@ -52,24 +38,12 @@ export interface CalcBreakdownRun {
 export interface CalcBreakdownSide {
   runs: CalcBreakdownRun[];
   sections: CalcBreakdownSection[];
-  /** The worst complete delivering run's loss; null while no branch on the side is complete (F1). */
   worstKnownInWg: number | null;
-  /**
-   * The sections each walked element sits in, the critical run's first (ducts LEDGER 2026-10-29, C):
-   * a 3D pick on an element selects its first section and opens it under the critical run. A tee
-   * crossed by two runs on different port pairs sits in two sections. Keys are element ids.
-   */
   elementSections: Record<string, string[]>;
 }
 
 export type CalcBreakdown = Record<Side, CalcBreakdownSide>;
 
-/**
- * A run that delivers this fan's air to a design end: a terminal, another fan's port it feeds, or
- * another fan's stream it joins (build.ts `carrying`). MUAS-1's supply ends at RV-15's and RV-7's
- * inlets and FC-23's return, no terminal at all, so a terminal-only worst read "—" over three
- * priced runs (UI5, 2026-10-29). Open ends and siblings deliver nothing and never set the worst.
- */
 export const delivers = (end: Pick<CalcPath["end"], "kind">) =>
   end.kind === "terminal" || end.kind === "roster-fan-port" || end.kind === "joins-other-fan";
 
@@ -137,8 +111,6 @@ export function calcBreakdown(
     });
     for (const sec of sections.values()) {
       const legs = sec.legIds.map(leg);
-      // The flow the section delivers, as a run's: its first leg may be the main piece up to the
-      // tap the section leaves by, which carries the main's flow (build.ts, a duct leg's flow).
       sec.cfm = legs.at(-1)?.flowCfm ?? null;
       sec.knownInWg = sum(legs, (l) => l.lossInWg);
       sec.unpricedLegs = legs.filter((l) => l.lossInWg == null).length;
@@ -150,9 +122,7 @@ export function calcBreakdown(
 
     const delivering = paths.filter((p) => delivers(p.end));
     const complete = (p: CalcPath) => whole(p, sheet.legs);
-    // Only a `complete` claim certifies a residual or a critical run (P-033(d)); `to-boundary` does not, and no per-path test stands beside it.
     const certified = sheet.claim.kind === "complete" && delivering.length > 0;
-    // F1 (2026-11-10): the worst is over complete branches only; a partial sum is no known loss.
     const known = delivering.filter(complete);
     const worst = known.length ? Math.max(...known.map((p) => p.knownInWg)) : null;
     const runs = paths.map((p, i): CalcBreakdownRun => {

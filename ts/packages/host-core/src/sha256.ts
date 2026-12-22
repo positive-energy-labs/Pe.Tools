@@ -1,13 +1,7 @@
 import type { Sha256 } from "./ports.ts";
 
-/**
- * Synchronous SHA-256 (FIPS 180-4) in plain JS. The core needs a hash inside `Db.tx` callbacks,
- * which must stay synchronous (a Durable Object's `transactionSync` cannot await), so WebCrypto's
- * async `digest` cannot serve, and `node:crypto` is not portable.
- */
 export function sha256Hex(input: Uint8Array | string): Sha256 {
   const bytes = typeof input === "string" ? encoder.encode(input) : input;
-  // Padding: 0x80, zeros to 56 mod 64, then the bit length as a 64-bit big-endian integer.
   const blocks = Math.ceil((bytes.length + 9) / 64);
   const padded = new Uint8Array(blocks * 64);
   padded.set(bytes);
@@ -43,7 +37,6 @@ export function sha256Hex(input: Uint8Array | string): Sha256 {
       b = a;
       a = (t1 + t2) | 0;
     }
-    // Uint32Array stores wrap modulo 2^32.
     h[0] += a;
     h[1] += b;
     h[2] += c;
@@ -61,11 +54,9 @@ export function sha256Hex(input: Uint8Array | string): Sha256 {
 const encoder = new TextEncoder();
 const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
 
-/** First 32 bits of the fractional parts of the square roots of the first 8 primes. */
 const INITIAL = [
   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
-/** First 32 bits of the fractional parts of the cube roots of the first 64 primes. */
 const ROUND = Uint32Array.from([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,

@@ -3,7 +3,6 @@ import type { ExecutionTarget } from "@pe/host-contracts/agent/target";
 
 type DocumentExecutionTarget = Extract<ExecutionTarget, { kind: "document" }>;
 
-/** The document a caller holds: its address or act, and the session of its one roster row when known. */
 export type CommandDocument = {
   readonly session?: string;
   readonly target: DocumentExecutionTarget;

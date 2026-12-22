@@ -35,7 +35,6 @@ internal static class Launcher {
     internal static string BuildCommandLine(string executable, params string[] arguments) =>
         arguments.Length == 0 ? Quote(executable) : Quote(executable) + " " + string.Join(" ", arguments.Select(Quote));
 
-    // Windows CRT argv quoting. Always quote, doubling backslashes before a quote or the end.
     internal static string Quote(string argument) => '"' + Regex.Replace(argument, "(\\\\*)(\"|\\z)", match =>
         new string('\\', 2 * match.Groups[1].Length) + (match.Groups[2].Length == 0 ? "" : "\\\"")) + '"';
 
@@ -55,11 +54,8 @@ internal static class Launcher {
         return child.ExitCode;
     }
 
-    // Launch an independent child outside this launcher's Job Object while inheriting caller stdio pipes.
     internal static int RunBreakaway(string executable, string[] arguments) {
         var commandLine = new StringBuilder(BuildCommandLine(executable, arguments));
-        // CREATE_NO_WINDOW can leave inherited handles open without assigning them
-        // to the updater's standard streams. The host needs its handoff response.
         const int StartfUseStdHandles = 0x00000100;
         var startup = new StartupInfo {
             Size = Marshal.SizeOf(typeof(StartupInfo)),

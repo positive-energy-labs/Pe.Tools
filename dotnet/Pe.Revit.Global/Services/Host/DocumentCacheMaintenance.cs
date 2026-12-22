@@ -6,7 +6,6 @@ namespace Pe.Revit.Global.Services.Host;
 public static class DocumentCacheMaintenance {
     public static void Wire(IDocumentTracker documents) {
         documents.Opened += tracked => FamilySnapshotStore.WarmStart(tracked.Resolve());
-        // Observed has already moved the shadow to the saved basis before Saved runs.
         documents.Saved += (tracked, _) => FamilySnapshotStore.Persist(tracked.Resolve());
     }
 

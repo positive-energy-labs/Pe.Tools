@@ -4,15 +4,10 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     K3 native readback: a stored loss store with a sentinel in every map survives a sparse apply that changes one
-///     ruling and explicitly deletes another. Plan and apply report the same truthful before/after per touched key.
-/// </summary>
 [TestFixture]
 public sealed class DuctStoreOverlayReadbackTests {
     [Test]
     public void A_sparse_apply_keeps_every_stored_sentinel_and_removes_only_the_named_delete(UIApplication uiApplication) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
@@ -40,7 +35,6 @@ public sealed class DuctStoreOverlayReadbackTests {
                 Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
 
-            // Sparse: one new role, one explicit verdict delete, nothing else named.
             var request = new DuctApplyRequest(null, [], [], [], [], [], [],
                 new DuctLossStore { Version = DuctLossStore.CurrentVersion, WorkRevision = 3, Roles = new() { [roleTarget.UniqueId] = new DuctRoleRecord("passive", now) } },
                 new DuctStoreDeletes { Verdicts = ["drop:2"], Instances = [Key(101)] });
@@ -74,7 +68,6 @@ public sealed class DuctStoreOverlayReadbackTests {
                 Assert.That(next.WorkRevision, Is.EqualTo(4));
             });
 
-            // A retained ruling request can still reach the native door with the current revision.
             var repeated = ObservedDuctWrites.Apply(document, request with {
                 Store = request.Store with { WorkRevision = next.WorkRevision }
             }, true);

@@ -1,10 +1,3 @@
-/**
- * The fan sheet's walk as picture parts: the open fan's strands, its blocker skins and worst path,
- * its captions and its readout, handed to the kernel's picture pane through the /fans picture slot's
- * overlay (`fans/picture.tsx`). The pane owns the picture: capture, pose, selection, marks, findings.
- * The focused blocker is the page's `issue`, so a mark picked here focuses its row and a row's hover
- * lights its mark.
- */
 import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import type { Members, SubjectKey } from "@pe/web-kernel/attention";
 import {
@@ -39,19 +32,13 @@ import { blockerElements, calcIssues, calcLayers } from "./layers.ts";
 import type { Detail, FanPort } from "./model.ts";
 import type { CalcBlocker } from "./tiers.ts";
 export interface CalcPictureProps {
-  /** What the walk reads of the kernel's pose: the layers on, how context draws, the encoding, and the focused blocker. */
   page: Pick<PicturePage, "layers" | "context" | "encoding" | "issue">;
-  /** Writes pose fields through the Page; the kernel pane owns every other pose write. */
   pose(patch: Partial<Pick<PicturePage, "layers" | "encoding">>): void;
-  /** Selects a subject named in text (the legend's maximum). */
   select(key: SubjectKey): void;
   work: Pick<LossesWork, "doc">;
-  /** The snapshot's model revision and whether its read is current: what the capture follows. */
   source: { version: string; current: boolean };
 }
 
-/** The fan sheet's layer strip: the duct walk's, without the network's no-run branches, plus the sheet's own blockers.
- * `findings` is the kernel's: the document's findings Work, never the sheet's computed blockers. */
 const FAN_LAYER_OPTIONS = [
   ...DUCTS_LAYER_OPTIONS.filter((option) => option.key !== "no-run"),
   { key: "blockers" as const, label: "blockers" },
@@ -59,12 +46,6 @@ const FAN_LAYER_OPTIONS = [
 
 const NONE: readonly never[] = [];
 
-/**
- * The worksheet as picture content (ducts LEDGER 2026-10-29): every terminal run is a strand in
- * air order (a return run is walked fan to grille, so it reverses), the critical run heavy; `over`
- * is every leg past its velocity limit; runs and sections register as groups; a picked element
- * widens to its first section, the one under the critical run.
- */
 function calcBreakdownPicture(ws: Detail<"worksheet"> | null, elements: ElementIndex) {
   const members = new Map<SubjectKey, readonly SubjectKey[]>();
   const strands: PictureStrand[] = [];
@@ -102,16 +83,8 @@ const fmt = (n: number) => n.toFixed(3);
 type Beyond = NonNullable<OpenCalc["elements"]>["beyond"];
 const NO_BEYOND: Beyond = [];
 
-/** What a context element past a stopping unit says wherever it is named: whose air it is, and that this fan's calc leaves it out. */
 const beyondWords = (mark: string) => `beyond ${mark} (its own fan); not in this fan's calc`;
 
-/**
- * Beyond as picture content (kaitpw 2026-10-30, "yes show"): a short stub from every port of each
- * unit this fan stops at, by id, with that unit's mark, drawn while context is (the `halo` or
- * `context` layer, the picture's own rule). It joins the capture as `near`, cut where the host cut
- * it, and paints as a one-hop neighbour stub, the network stage's mark for a network that is not
- * the one open; it is never walked, so no strand, finding or total stands on it.
- */
 function beyondPicture(beyond: Beyond, walked: ReadonlySet<number>, on: boolean) {
   const markOf = new Map<number, string>();
   const cuts = new Map<number, Beyond[number]["cuts"]>();
@@ -125,11 +98,6 @@ function beyondPicture(beyond: Beyond, walked: ReadonlySet<number>, on: boolean)
   return { markOf, cuts, ids: new Set(markOf.keys()) as ReadonlySet<number> };
 }
 
-/**
- * The stub captions past each stopping unit: one per unit, not one per element (drive 10: about 20
- * copies of one sentence swamped the picture). It sits on the unit's first element with a point and
- * carries every such element's id, so the caption anchors on the nearest cut and any of them lights it.
- */
 const beyondLabels = (
   markOf: ReadonlyMap<number, string>,
   pointOf: (id: number) => readonly number[] | null,
@@ -167,13 +135,10 @@ export function CalcPicture({
   snapshot: DuctSnapshot;
   opened?: readonly OpenCalc[];
   fans?: readonly FanPort[];
-  /** The subject ids of a system's fans: what a go-to system pick adds. */
   systemFans: (system: string) => readonly unknown[];
   sheet: OpenCalc | null;
   blockers: readonly CalcBlocker[];
-  /** The kernel pane's draw: these parts over its picture. */
   picture(parts: PictureParts): ReactNode;
-  /** Filled by the picture: a footnote press selects and flies to its subject. */
   jump?: RefObject<((key: SubjectKey) => void) | null>;
 }) {
   const { page, work } = props;
@@ -188,8 +153,6 @@ export function CalcPicture({
     () => new Set(sheet?.worstLegs.flatMap((path) => path.legs.map((leg) => leg.elementId)) ?? []),
     [sheet],
   );
-  // The host follows accepted joins, so walked ids may sit outside the snapshot: capture keys on
-  // this set, never on snapshot membership.
   const focusIds = useMemo(
     () =>
       new Set([
@@ -211,7 +174,6 @@ export function CalcPicture({
     () => beyondPicture(sheet?.elements?.beyond ?? NO_BEYOND, focusIds, contextOn),
     [sheet, focusIds, contextOn],
   );
-  // `near` is the context past each stopping unit; the sheet exposes no candidate-box context yet.
   const focus = useMemo<NonNullable<PictureParts["focus"]>>(
     () => ({
       walked: [...focusIds],
@@ -283,7 +245,6 @@ export function CalcPicture({
   const { paint, ports } = useEquipment(scene, routePaint, kinds, colour);
   const layers = useMemo<PictureLayer[]>(
     () => [
-      // The sheet's marks are its computed blockers: the `blockers` layer shows and hides them.
       {
         key: "sheet",
         toggle: "blockers",
@@ -312,7 +273,6 @@ export function CalcPicture({
     const name = namer(id);
     return mark ? `${name} · ${beyondWords(mark)}` : name;
   };
-  // Hovering a context element names it in the readout (no tooltip): whose air it is.
   const { hovered } = useElementAttention();
   const hoveredBeyond = hovered != null && beyond.markOf.has(hovered) ? hovered : null;
   const encoding = useMemo(() => {
@@ -337,7 +297,6 @@ export function CalcPicture({
     const line = byId.segments.get(id)?.polyline;
     return line ? (line[Math.floor((line.length - 1) / 2)] ?? null) : null;
   };
-  // The DOM marks' own word for the issues they are handed is `findings`; here those are the sheet's blockers.
   const marksOn = new Set<string>([
     ...on.filter((key) => key !== "findings"),
     ...(on.includes("blockers") ? ["findings"] : []),
@@ -375,7 +334,6 @@ export function CalcPicture({
   const runFor = (key: SubjectKey) =>
     sides.flatMap((side) => side?.runs ?? []).find((run) => `run:${run.id}` === key);
   const fan = overviewFans[0];
-  // With no fan open there is nothing to capture; say what to do instead of the network picture's words.
   if (!fan)
     return (
       <p className="text-small p-3 text-ink-2" data-calc-picture="">
@@ -392,7 +350,6 @@ export function CalcPicture({
       <span data-calc-picture-state="">
         {fan.mark} · port {fan.portIndex} ·{" "}
         {esp == null ? (
-          // An incomplete sheet has no required ESP: missing reads as missing, never a number.
           <span className="text-ink-2">incomplete: no required ESP</span>
         ) : (
           <>
@@ -416,7 +373,6 @@ export function CalcPicture({
     jump,
     focus,
     members,
-    // Ruling C: hovering an element lights its section; a pick selects that section.
     hoverGroups: (group) => group.startsWith("section:"),
     widen: runs.widen,
     strands: runs.strands,

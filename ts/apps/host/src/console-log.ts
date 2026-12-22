@@ -16,11 +16,9 @@ function segmentPath(file: string, index: number) {
 export const consoleLogSegments = (file: string) =>
   Array.from({ length: segments }, (_, index) => segmentPath(file, index));
 
-/** Append to the installed console output under logs/, with three previous segments. */
 function appendConsoleLog(file: string, record: string): void {
   const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0;
   if (size && size + Buffer.byteLength(record) > segmentBytes) {
-    // A held archive can prevent rotation. Keep the incoming record in the current file.
     try {
       rotate(file);
     } catch (error) {
@@ -40,7 +38,6 @@ function rotate(file: string) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
   };
-  // Hold the oldest until the rollover succeeds, so an archive lock cannot evict it early.
   const retired = segmentPath(file, segments - 1) + "." + randomUUID() + ".txt";
   try {
     move(segmentPath(file, segments - 1), retired);
@@ -53,7 +50,6 @@ function rotate(file: string) {
   rmSync(retired, { force: true });
 }
 
-/** Capture T3 and Pe output from registration onward. The desktop bootstrap owns stdin. */
 export function captureInstalledConsole(root: string) {
   const file = join(root, productPathNames.logsDirectoryName, productPathNames.hostLogFileName);
   const releases = [process.stdout, process.stderr].map((stream) => {

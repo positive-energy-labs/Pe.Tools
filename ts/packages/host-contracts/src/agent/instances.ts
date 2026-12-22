@@ -8,7 +8,6 @@ import {
 } from "./reading.ts";
 import { sdkSessionSelectionSchema, type SdkSessionSelection } from "./sdk-session.ts";
 
-/** Owner selects foreground or background only. Add-ins are an independent choice. */
 export const instancesStartSchema = z.strictObject({
   year: z.string().regex(/^20\d{2}$/),
   owner: z.enum(["you", "pea"]),
@@ -16,7 +15,6 @@ export const instancesStartSchema = z.strictObject({
 });
 export type InstancesStart = z.infer<typeof instancesStartSchema>;
 
-/** APS version identity, selected explicitly; a cloud model GUID alone is not a baseline. */
 export const cloudVersionSchema = z.strictObject({
   projectId: z.string().regex(/^b\.[0-9a-f-]{36}$/i),
   itemId: z.string().min(1),
@@ -30,7 +28,6 @@ const openOptions = {
 };
 const newRevit = z.strictObject({ start: instancesStartSchema });
 
-/** Only a new process may open a disposable copy. No template, reload or connected fallback. */
 export const instancesLaunchSchema = z.union([
   z.strictObject({
     ...openOptions,
@@ -57,30 +54,18 @@ export const instancesLaunchSchema = z.union([
 const sessionInput = z.strictObject({
   session: z.strictObject({ selection: sdkSessionSelectionSchema, process: nativeProcessSchema }),
 });
-/** Unsaved work has no default: the caller keeps or discards it, every time. */
 const unsaved = z.enum(["keep", "discard"]);
-/** Workshared ownership on the way out: all returns every borrow to central, none keeps them. */
 const release = z.enum(["none", "all"]);
-/** Where a save writes: in place, a Save As to a new file, or a synchronize with central. */
 const saveTo = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("self") }),
   z.strictObject({
-    /**
-     * Revit's Save As: the open document becomes `out` (create-only, never over a file) and stays
-     * the same lifetime; the file it came from keeps its last save.
-     */
     kind: z.literal("save-as"),
     out: z.string().trim().min(1),
-    /** From a workshared model: preserve keeps a detached central, strip an independent copy. */
     worksets: z.enum(["preserve", "strip"]).optional(),
   }),
   z.strictObject({ kind: z.literal("central"), comment: z.string().max(30_000).optional() }),
 ]);
 
-/**
- * `needs` is the effect: `document` touches one exact lifetime, `session` every document the
- * session holds. The host resolves the affected lifetimes and admits each through one crossing.
- */
 export const instancesActions = {
   "instances.start": {
     catalogEffect: "SessionWrite",
@@ -157,10 +142,6 @@ export const instancesActions = {
   },
 } as const;
 
-/**
- * The SDK session an Instances action input addresses: an incarnation's `session.selection`, or a
- * launch's `into.session`. Null for an action that starts a new Revit.
- */
 export function instancesSessionSelection(input: unknown): SdkSessionSelection | null {
   const record = (value: unknown) =>
     typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;

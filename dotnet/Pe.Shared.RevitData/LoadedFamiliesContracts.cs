@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Pe.Shared.StorageRuntime.Capabilities;
@@ -51,13 +52,7 @@ public record LoadedFamiliesCatalogRequest(
 public record LoadedFamiliesMatrixRequest(
     LoadedFamiliesFilter? Filter,
     RevitDataOutputBudget? Budget = null,
-    // Temp placement supplies live instance values, regen-dependent values, and schedule membership for
-    // unplaced types, at the cost of a rollback transaction on the document. Disable for a read-only pass.
     bool IncludeTempPlacement = true,
-    // Progressive-read steps the host drives (Prepare, then Extract per FamilyId, then Matrix over the
-    // supplied AuthoredFamilySnapshot records). A direct caller omits all three and gets the whole matrix.
-    // Check answers what the edits since the Since basis mean for family data, without reading any family.
-    // Type-enforced split: Snapshots accepts authored snapshots only, never Matrix output FamilySnapshotRecords.
     LoadedFamiliesReadPhase Phase = LoadedFamiliesReadPhase.Matrix,
     long? FamilyId = null,
     IReadOnlyList<Families.AuthoredFamilySnapshot>? Snapshots = null,
@@ -67,20 +62,16 @@ public record LoadedFamiliesMatrixRequest(
 [JsonConverter(typeof(StringEnumConverter))]
 public enum LoadedFamiliesReadPhase { Matrix, Prepare, Extract, Check }
 
-/// <summary>What the edits in <see cref="LoadedFamiliesRelevance.Span" /> mean for a prior Families reading.</summary>
+[Description("What the edits in Span mean for a prior Families reading.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum FamiliesRelevanceVerdict {
-    /// <summary>No authored family and no project value changed: the prior reading still holds.</summary>
     Unaffected,
-    /// <summary>Authored families are unchanged; placed counts or project values must be collected again.</summary>
     Counts,
-    /// <summary>The listed families' authored content changed.</summary>
     Authored,
-    /// <summary>The edits cannot be classified. Read everything again.</summary>
     Unknown
 }
 
-/// <summary>A Check answer. FamilyIds names the changed families for Authored; Reason explains Unknown.</summary>
+[Description("A Check answer. FamilyIds names the changed families for Authored; Reason explains Unknown.")]
 public record LoadedFamiliesRelevance(
     FamiliesRelevanceVerdict Verdict,
     IReadOnlyList<long> FamilyIds,
@@ -88,8 +79,9 @@ public record LoadedFamiliesRelevance(
     string? Reason = null
 );
 
-/// <summary>Worker input inventory. Version fingerprints the selected saved family and type revisions, excluding project-only state.
-/// CopyPath is set only when the saved file is exactly this document; otherwise CopyRefusal says why the read stays in this instance.</summary>
+[Description(
+    "Worker input inventory. Version fingerprints the selected saved family and type revisions, excluding project-only state.\n" +
+    "            CopyPath is set only when the saved file is exactly this document; otherwise CopyRefusal says why the read stays in this instance.")]
 public record LoadedFamiliesReadSource(
     List<LoadedFamilyCatalogEntry> Families,
     string RevitVersion,
@@ -99,23 +91,23 @@ public record LoadedFamiliesReadSource(
 );
 
 public record LoadedFamiliesFilter {
-    /// <summary>Exact family names to include; empty means all families.</summary>
+    [Description("Exact family names to include; empty means all families.")]
     [FieldOptions(ValueDomainKeys.FamilyNames)]
     public List<string> FamilyNames { get; init; } = [];
 
-    /// <summary>Case-insensitive substring match against family names.</summary>
+    [Description("Case-insensitive substring match against family names.")]
     [FieldOptions(ValueDomainKeys.FamilyNames)]
     public string? FamilyNameContains { get; init; }
 
-    /// <summary>Exact category names to include; empty means all categories.</summary>
+    [Description("Exact category names to include; empty means all categories.")]
     [FieldOptions(ValueDomainKeys.CategoryNames)]
     public List<string> CategoryNames { get; init; } = [];
 
-    /// <summary>Case-insensitive substring match against category names.</summary>
+    [Description("Case-insensitive substring match against category names.")]
     [FieldOptions(ValueDomainKeys.CategoryNames)]
     public string? CategoryNameContains { get; init; }
 
-    /// <summary>Restrict to families with (or without) placed instances in the document.</summary>
+    [Description("Restrict to families with (or without) placed instances in the document.")]
     public LoadedFamilyPlacementScope PlacementScope { get; init; } = LoadedFamilyPlacementScope.AllLoaded;
 }
 
@@ -150,10 +142,6 @@ public record LoadedFamiliesCatalogData(
     RevitDataResultPage? Page = null
 );
 
-// The matrix speaks the canonical family record language (FamilySnapshotContracts): one parameter list
-// where excluded entries carry ExcludedReason, `scope` replaces the old `presence`, and per-type values
-// live in ValuesPerType. Families holds project-enriched Matrix output (FamilySnapshotRecord); Prepare and
-// Extract populate AuthoredSnapshots (AuthoredFamilySnapshot) and leave Families empty.
 public record LoadedFamiliesMatrixData(
     List<Families.FamilySnapshotRecord> Families,
     List<RevitDataIssue> Issues,

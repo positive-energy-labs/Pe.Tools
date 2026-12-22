@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using System.Runtime.Serialization;
@@ -30,7 +31,7 @@ public enum FanBlockerKind {
     [EnumMember(Value = "direction-mismatch")] DirectionMismatch
 }
 
-/// <summary>Native words published in the snapshot catalog, projected by host-typegen.</summary>
+[Description("Native words published in the snapshot catalog, projected by host-typegen.")]
 public sealed record DuctFanVocabulary(IReadOnlyList<DuctUnitKind> UnitKinds, IReadOnlyList<FanBlockerKind> BlockerKinds) {
     public static DuctFanVocabulary All { get; } = new(
         (DuctUnitKind[])Enum.GetValues(typeof(DuctUnitKind)),

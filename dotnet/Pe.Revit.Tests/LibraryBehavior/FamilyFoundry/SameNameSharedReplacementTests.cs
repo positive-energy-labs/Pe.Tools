@@ -6,10 +6,6 @@ using Newtonsoft.Json.Linq;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     A same-name identity change (family to shared, shared to another GUID, shared to family) must keep per-type values,
-///     formulas, dimension and array labels, nested and visibility associations, and lookup references, and the receipt must not call a lossy replacement converged.
-/// </summary>
 [TestFixture]
 public sealed class SameNameSharedReplacementTests {
     private static readonly string[] Replaced = ["Depth", "Height", "Show", "Count"];
@@ -18,10 +14,6 @@ public sealed class SameNameSharedReplacementTests {
     [OneTimeSetUp]
     public void SetUp(UIApplication ui) => this._ui = ui;
 
-    // Depth: per-type values, the label of a driving dimension and a nested instance association. Height: its own formula.
-    // Show: per-type values plus a detail visibility association. Count: per-type values plus the label of a linear array of that nested
-    // family. Half Depth is not replaced; its formula references Depth by name. With `lookup`, Depth is also the key of a size table
-    // that the unreplaced Looked Up reads.
     private Document Build(bool lookup = false, bool array = true) {
         var json = JObject.Parse("""
             { "family": { "name": "Same-name shared replacement", "category": "GenericModels", "template": "Generic Model", "placement": "OneLevelBased" },
@@ -45,15 +37,11 @@ public sealed class SameNameSharedReplacementTests {
             var parameters = (JObject)json["parameters"]!;
             parameters["Looked Up"] = new JObject { ["dataType"] = "Number", ["formula"] = "size_lookup(LookupTableName, \"Out\", 0, Depth)" };
             parameters["LookupTableName"] = new JObject { ["dataType"] = "Text", ["value"] = "Depths" };
-            // Authored in Revit's canonical export form (CRLF rows, six-decimal numbers), copied from the native capture at exec-guid
-            // PRE 593aa0c. Residue compares the csv text literally (FamilyReconciler.cs:406-428), so any other spelling of the same
-            // table never converges; see crusade-domains-guid-result.md follow-up 10.
             json["lookupTables"] = new JObject { ["Depths"] = new JObject {
                 ["csv"] = ",Key##length##feet,Out##number##general\r\nr1,1.000000,10.000000\r\nr2,2.000000,20.000000\r\n" } };
         }
         var parsed = FamilyModelJson.Parse(json.ToString());
         Assert.That(parsed.Diagnostics, Is.Empty, string.Join("; ", parsed.Diagnostics.Select(d => $"{d.Path} {d.Code}: {d.Message}")));
-        // The nested family builds from the sibling Fixtures/FamilyModel/vane.json.
         var modelDirectory = Path.GetDirectoryName(RevitFamilyFixtureHarness.GetFamilyModelFixturePath("vane.json"));
         return FamilyModelBuild.Build(this._ui.Application, parsed.Value!, modelDirectory: modelDirectory).Document;
     }
@@ -67,15 +55,10 @@ public sealed class SameNameSharedReplacementTests {
         : new JObject { ["Depth"] = Shared(SpecTypeId.Length), ["Height"] = Shared(SpecTypeId.Length), ["Show"] = Shared(SpecTypeId.Boolean.YesNo),
             ["Count"] = Shared(SpecTypeId.Int.Integer) } } };
 
-    /// <summary>
-    ///     Native truth by name: what a replacement must carry across, independent of capture. Every read is guarded by selection,
-    ///     never by catch: a missing parameter or element reads as a named absence, which the equality assertions then report.
-    /// </summary>
     private static JObject Observe(Document document) {
         var fm = document.FamilyManager;
         double? Real(FamilyType type, string name) => fm.FindParameter(name) is { } p ? type.AsDouble(p) : null;
         int? Integer(FamilyType type, string name) => fm.FindParameter(name) is { } p ? type.AsInteger(p) : null;
-        // GetAssociatedFamilyParameter rejects a null element parameter, so a missing slot is named rather than passed through.
         string Associated(Parameter? slot, string missing) => slot is null ? missing : fm.GetAssociatedFamilyParameter(slot)?.Definition.Name ?? "<none>";
         var cells = new JObject();
         foreach (var type in fm.Types.Cast<FamilyType>().OrderBy(type => type.Name, StringComparer.Ordinal))
@@ -87,18 +70,12 @@ public sealed class SameNameSharedReplacementTests {
             ["cells"] = cells,
             ["formulas"] = new JObject { ["Height"] = fm.FindParameter("Height")?.Formula, ["Half Depth"] = fm.FindParameter("Half Depth")?.Formula,
                 ["Looked Up"] = fm.FindParameter("Looked Up")?.Formula },
-            // Dimension.FamilyLabel throws InvalidOperationException ("This dimension can not be labeled") on a dimension that cannot carry a
-            // label; this family holds at least one (native, exec-guid v2 1292539, which element is unrecorded; the repo guards the same read
-            // at ParameterDependencyGraph.cs:101). The API offers no labelability predicate, so read only the dimension this fixture
-            // authored: the non-constraint dimension whose references are exactly the two planes of `dimensions.depth`.
             ["labels"] = new JArray(AuthoredDepthDimensions(document).Select(dimension => dimension.FamilyLabel?.Definition.Name ?? "<none>")),
             ["visibility"] = new JArray(new FilteredElementCollector(document).OfClass(typeof(CurveElement)).OfType<SymbolicCurve>()
                 .Select(curve => Associated(curve.get_Parameter(BuiltInParameter.IS_VISIBLE_PARAM), "<no IS_VISIBLE_PARAM>"))
                 .OrderBy(name => name, StringComparer.Ordinal)),
-            // BaseArray is not a native class filter (GetAssociated.cs:34); the repo scans elements the same way (ParameterDependencyGraph.cs:107).
             ["arrays"] = new JArray(new FilteredElementCollector(document).WhereElementIsNotElementType().OfType<LinearArray>()
                 .Select(array => array.Label?.Definition.Name ?? "<none>").OrderBy(name => name, StringComparer.Ordinal)),
-            // Every arrayed member carries the association; count them per name so a member that loses it shows.
             ["nested"] = new JArray(new FilteredElementCollector(document).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
                 .Where(instance => instance.Symbol.Family.Name == "vane")
                 .Select(instance => Associated(instance.LookupParameter("_vane length"), "<no _vane length>"))
@@ -122,8 +99,6 @@ public sealed class SameNameSharedReplacementTests {
     [TestCase(1, TestName = "Family_to_shared_keeps_values_formulas_and_associations")]
     [TestCase(2, TestName = "Shared_to_other_guid_keeps_values_formulas_and_associations")]
     [TestCase(3, TestName = "Shared_to_family_keeps_values_formulas_and_associations")]
-    // No array: a shared identity change through an arrayed member is refused by preview (below), so the three-hop preservation proof
-    // runs on the same family without the vane array. The single nested vane still carries the Depth association.
     public void Same_name_identity_change_preserves_original(int finalHop) {
         Document? document = null;
         try {
@@ -150,8 +125,6 @@ public sealed class SameNameSharedReplacementTests {
         } finally { RevitFamilyFixtureHarness.CloseDocument(document); }
     }
 
-    // Native (domains-guid hold 2026-09-18): with the array present, apply rolled back at commit with "Changes to groups are allowed only in
-    // group edit mode" after a clean preview. Preview now refuses the same change; apply refuses it with the same diagnostic and changes nothing.
     [TestCase(2, TestName = "Shared_to_other_guid_through_array_is_refused_by_preview_and_apply")]
     [TestCase(3, TestName = "Shared_to_family_through_array_is_refused_by_preview_and_apply")]
     public void Shared_identity_change_through_array_is_refused(int hop) {
@@ -180,8 +153,6 @@ public sealed class SameNameSharedReplacementTests {
         } finally { RevitFamilyFixtureHarness.CloseDocument(document); }
     }
 
-    // Split from the core proof above: authored lookup CSV converges only in Revit's canonical form
-    // (crusade-domains-guid-result.md follow-up 10), so a lookup defect must not hide the identity-preservation result.
     [TestCase(1, TestName = "Family_to_shared_keeps_lookup_reference")]
     [TestCase(2, TestName = "Shared_to_other_guid_keeps_lookup_reference")]
     [TestCase(3, TestName = "Shared_to_family_keeps_lookup_reference")]
@@ -204,7 +175,6 @@ public sealed class SameNameSharedReplacementTests {
             var before = document.CaptureFamilyModel();
             var preview = document.PreviewFamily(patch, sharedSource: source);
             Assert.That(preview.Diagnostics, Is.Empty, $"hop {hop} preview");
-            // Preview promises an identity change only: no cell, formula, label or visibility edit. Apply must deliver exactly that.
             Assert.That(preview.Changes.Where(change => change.Section is "types.cell" or "dimensions" or "details" or "arrays" or "nested" or "lookupTables" ||
                 change.Section == "parameters" && change.Key is "Half Depth" or "Looked Up"), Is.Empty, $"hop {hop} preview claims a non-identity change");
             var apply = new ReconcileFamily(patch, expectedPlanHash: preview.PlanHash, sharedSource: source);
@@ -212,7 +182,6 @@ public sealed class SameNameSharedReplacementTests {
             var (_, error) = contexts.Single().OperationLogs;
             var observed = Observe(document);
             var lost = !JToken.DeepEquals(original, observed);
-            // Receipt honesty first: a converged receipt over a lossy native replacement is the invisible loss this fixture exists for.
             Assert.That(apply.LastReceipt?.Converged == true && lost, Is.False,
                 $"hop {hop}: receipt converged while native state changed.\noriginal: {original}\nobserved: {observed}");
             Assert.That(error, Is.Null, $"hop {hop}: {error}");

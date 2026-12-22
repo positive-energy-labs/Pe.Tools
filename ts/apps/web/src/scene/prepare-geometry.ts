@@ -21,7 +21,6 @@ export type PreparedGeometry = {
   field: VeilField;
 };
 
-/** Same Three geometry operations and coordinate rounding as drawing, away from the input thread. */
 export function prepareGeometry(input: PreparationInput): PreparedGeometry {
   const meshes = new SceneMeshes(input.positions, input.bounds, input.instances, input.cuts);
   const b = input.bounds;
@@ -38,7 +37,6 @@ export function prepareGeometry(input: PreparationInput): PreparedGeometry {
     edges: (Float32Array | null)[] = [];
   for (const [index, instance] of input.instances.entries()) {
     if (instance.primitive) {
-      // Native bounds and shared templates are sufficient. Context can contain 118k proxies.
       boxes.push(null);
       spheres.push(null);
       edges.push(null);

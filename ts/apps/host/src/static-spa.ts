@@ -14,12 +14,6 @@ import { InvalidRead } from "./http-problems.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { requireHostMount } from "./command-registry.ts";
 
-/**
- * Where the built SPA lives (Pillar 5):
- * - installed lane: `<exeDir>/web/client` (the contract with the C# packaging side).
- * - dev: `PE_TOOLS_WEB_DIST` if set (dev usually runs vite with HMR instead, so this is normally
- *   unset and static serving is skipped).
- */
 export function resolveWebRoot(
   config: Pick<DesktopHostConfigValue, "lane" | "executablePath"> = resolveDesktopHostConfig(),
 ): string | null {
@@ -27,11 +21,6 @@ export function resolveWebRoot(
   return process.env.PE_TOOLS_WEB_DIST?.trim() || (config.lane === "installed" ? bundled : null);
 }
 
-/**
- * SPA static layer, mounted at `GET /*` and merged LAST so API routes win. Its deps
- * (FileSystem/Path/HttpPlatform/Etag) are already bundled by `NodeHttpServer.layer`. When the root
- * is absent, live serving is a no-op; the historical refusal boundary reports missing web assets.
- */
 export function staticSpaLayer(
   root: string | null,
   refused?: Effect.Effect<HttpServerResponse.HttpServerResponse, InvalidRead>,
@@ -55,8 +44,6 @@ export function staticSpaLayer(
         Effect.gen(function* () {
           const response = yield* serve;
           const asset = request.url.startsWith("/assets/");
-          // The static server omits Content-Type on 304. Resolve the same representation
-          // without preconditions to distinguish an asset from an HTML file or SPA fallback.
           const representation =
             asset && response.status === 304
               ? yield* Effect.provideService(
@@ -84,7 +71,6 @@ export function staticSpaLayer(
           );
         });
       if (!refused) return HttpRouter.add("GET", "/*", serveWeb);
-      // One fallback dispatcher: API/control requests never compete with the SPA wildcard.
       return HttpRouter.add(
         ...requireHostMount("*", "/*", "File", "recorded-spa").address,
         (request) => (webRequest(request) ? serveWeb(request) : refused),
@@ -93,7 +79,7 @@ export function staticSpaLayer(
   );
 }
 
-// TODO: reconcile admitted trailing-slash navigation aliases without broadening API or recorded-Page fallback.
+// TODO: 2026-12-21 Resolve trailing-slash aliases without extending SPA fallback to API or recorded Page paths.
 const webRequest = (request: HttpServerRequest.HttpServerRequest) => {
   if (request.method !== "GET" && request.method !== "HEAD") return false;
   const pathname = new URL(

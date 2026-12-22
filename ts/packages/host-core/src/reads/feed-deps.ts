@@ -1,15 +1,9 @@
-/**
- * Fiber-scoped `FeedDeps` collector provided by `ReadDoor` around each evaluation.
- * Leaf services call `FeedDeps.record(dep)`; product reads never record deps manually.
- */
 import { canonicalRouteInput, type FeedDep } from "@pe/host-contracts/agent";
 import { Effect, Layer, Ref } from "effect";
 import { FeedDeps, type ConsumedInput, type Flight } from "../services.ts";
 
-/** Create one fresh fiber-scoped `FeedDeps` collector backed by an Effect `Ref`. */
 export const makeFeedDepsCollector = Effect.fn("FeedDeps.makeCollector")(function* () {
   const ref = yield* Ref.make<ReadonlySet<FeedDep>>(new Set());
-  // Keyed by exact identity, so a nested or repeated read of one input stamps it once.
   const consumed = yield* Ref.make<ReadonlyMap<string, ConsumedInput>>(new Map());
 
   const service: FeedDeps["Service"] = FeedDeps.of({
@@ -38,7 +32,6 @@ export const makeFeedDepsCollector = Effect.fn("FeedDeps.makeCollector")(functio
   return { service, snapshot, inputs } as const;
 });
 
-/** Run an effect with a fresh fiber-scoped `FeedDeps` and return `{ value, deps }`. */
 export const collectFeedDeps = <A, E, R>(
   effect: Effect.Effect<A, E, R | FeedDeps>,
 ): Effect.Effect<Flight<A>, E, Exclude<R, FeedDeps>> =>
@@ -53,14 +46,12 @@ export const collectFeedDeps = <A, E, R>(
 const inputIdentity = ({ ref }: ConsumedInput): string =>
   canonicalRouteInput([ref.key, ref.revision, ref.sha256]);
 
-/** Record a single dep into the current evaluation's `FeedDeps`. */
 export const recordFeedDep = (dep: FeedDep): Effect.Effect<void, never, FeedDeps> =>
   Effect.gen(function* () {
     const deps = yield* FeedDeps;
     yield* deps.record(dep);
   });
 
-/** Record multiple deps into the current evaluation's `FeedDeps`. */
 export const recordFeedDeps = (
   deps: ReadonlyArray<FeedDep>,
 ): Effect.Effect<void, never, FeedDeps> =>
@@ -69,7 +60,6 @@ export const recordFeedDeps = (
     for (const dep of deps) yield* sink.record(dep);
   });
 
-/** No-op `FeedDeps` Layer for callers outside `ReadDoor` (never used inside `ReadDoor`). */
 export const FeedDepsNoopLayer: Layer.Layer<FeedDeps> = Layer.succeed(
   FeedDeps,
   FeedDeps.of({ record: () => Effect.void, consume: () => Effect.void }),

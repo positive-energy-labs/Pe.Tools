@@ -72,9 +72,7 @@ const settingsCells = Object.fromEntries(
   Object.entries(settings).map(([name, { cell }]) => [name, cell]),
 );
 
-/** A parameter home is one of the named slots: kernel `familyParameter` takes any string, so the slot key is typed here. */
 const slot = (key: (typeof DUCT_PARAMETER_KEYS)[number]) => familyParameter(key);
-/** The loss homes by name. Another product reaches the homes only through `product.homes`. */
 export type LossHome = keyof typeof lossWrites;
 const lossWrites = {
   losses: documentRecord(ownerBlob("ductLosses")),

@@ -2,7 +2,6 @@ import type { Neighbour } from "@pe/ducts-domain/neighbours";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { Label } from "./annotations.tsx";
 
-/** One system name per connecting unit, anchored on that system's own stub geometry. */
 export function stubLabels(
   snapshot: DuctSnapshot,
   neighbours: readonly Neighbour[],

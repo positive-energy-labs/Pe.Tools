@@ -59,7 +59,6 @@ export const cloudVersionDownloader =
       apiBaseUrl: options?.apiBaseUrl,
     });
 
-/** No connected Revit open, cache path or latest-version alias participates in acquisition. */
 async function downloadCloudVersion(
   source: string,
   version: CloudVersion,
@@ -108,7 +107,6 @@ async function downloadCloudVersion(
   const url = new URL(signed.url);
   if (url.protocol !== "https:" || url.username || url.password)
     throw Error("APS returned an invalid signed download URL.");
-  // The signed URL carries its own authorization. Never send the APS bearer to storage.
   const response = await request(url, {
     redirect: "error",
     signal: AbortSignal.timeout(15 * 60_000),

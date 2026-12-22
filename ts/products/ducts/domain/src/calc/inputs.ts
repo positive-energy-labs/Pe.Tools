@@ -7,24 +7,22 @@ import {
 } from "@pe/ducts-contract/duct-inputs";
 import {
   resolveValue,
-  type Immutable,
   type ValueCell,
   type ValueLayers,
   type ValueSource,
-} from "@pe/host-contracts/agent";
-/** Duct-specific acquisition feeds the shared Work resolver; observed parameters and catalogs belong to the model layer. */
-import type { FanWriteCell } from "@pe/ducts-contract/product/fans";
-import type { DuctUnitKind } from "@pe/host-contracts/generated";
+} from "@pe/host-contracts/agent/work-value";
+import type { FanWriteCell } from "@pe/ducts-contract/work-cells.neutral";
+import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import type {
   DuctsCriteriaLayer,
   DuctsFirm,
   DuctsInputs,
   Resolved,
 } from "@pe/ducts-contract/duct-inputs";
-import type { Author } from "@pe/host-contracts/agent";
-import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
+import type { Author } from "@pe/host-contracts/agent/author";
+import { DUCT_UNIT_KINDS, type DuctUnitKind } from "@pe/ducts-contract/vocabulary.neutral";
 import { catalogLinkKey, catalogLoss, type Catalogs } from "../catalog.ts";
-import type { SourcedValue } from "@pe/host-contracts/agent";
+import type { SourcedValue } from "@pe/host-contracts/agent/work-value";
 import { ENCOUNTER_KEY, type EncounterRuling } from "../encounter-ruling.ts";
 import { REVIT_FLOW_SLOT, slotFlowOf } from "../kernel/terminal-flow.ts";
 import { suggestKind, suggestRole } from "../roster.ts";
@@ -32,47 +30,32 @@ import type { CalcSnapshot } from "../input-snapshot.ts";
 
 type Node = CalcSnapshot["nodes"][number];
 
-/**
- * One staged cell at the Work-to-resolver seam (contract amendment 2): the value, the host-stamped
- * caller, and the cited ref or the cell's location `work:<work>/<segment>/<row>`. Airflow is a number.
- */
 export interface WorkCell<T> {
   value: T;
   by: Author;
   ref: string;
   version?: string | number;
 }
-/** A stored cell the host could not read: no value and no caller, only why and where (P-040). */
 type InvalidCell = { invalid: string; ref: string };
 type Cells<T> = Readonly<Record<string, WorkCell<T> | InvalidCell>>;
-/** Work's staged edits, as `stagedDucts(doc)` shapes them; every segment optional so tests pass literals. */
 export interface WorkLayer {
   flows?: Cells<number>;
   terminalDrops?: Cells<number>;
   componentDrops?: Cells<number>;
-  /** A fan's stated rated ESP, above the separately named model slot. */
   ratedEsp?: Cells<number>;
   equipmentFlows?: Cells<number>;
   roles?: Cells<"fan" | "passive">;
   kinds?: Cells<DuctUnitKind>;
   criteria?: DuctsCriteriaLayer;
-  /** Who staged each criterion cell and its ref (`criteriaMeta`); a criterion with none resolves invalid. */
   criteriaMeta?: Partial<
     Record<DuctsCriteriaCell, Pick<WorkCell<unknown>, "by" | "ref" | "version"> | InvalidCell>
   >;
-  /** Loss-rule key to table (Work `rules`). */
   rules?: Cells<string>;
-  /** Fitting family to the rule key it is priced as where no rule matches (Work `ruleAssignments`). */
   ruleAssignments?: Cells<string>;
   catalogs?: Cells<string>;
-  /**
-   * `join:<a>|<b>` and `open-end:<id>:<connector>` verdict cells; `component-drop:<family>` overrides;
-   * `component-drop:proposed:<pair>><toward>` a typed drop on one path through a proposed fitting.
-   */
   assumptions?: Cells<{ kind: string; verdict?: string; inWg?: number }>;
 }
 
-/** A staged cell as a value layer: its caller is the author, its ref the evidence. */
 function staged<T>(cell: WorkCell<T> | InvalidCell | undefined): ValueCell<T>;
 function staged<T, V>(
   cell: WorkCell<T> | InvalidCell | undefined,
@@ -91,7 +74,6 @@ function staged<T>(
     ...(cell?.version == null ? {} : { version: cell.version }),
   };
 }
-/** A Work criterion as a value layer: the author is its cell's `by`. */
 const authored = <T>(
   layer: WorkLayer | null | undefined,
   cell: DuctsCriteriaCell,
@@ -107,7 +89,6 @@ const authored = <T>(
         ...(meta?.version == null ? {} : { version: meta.version }),
       };
 };
-/** Every model, store, project, firm and default layer cell: no author, and a ref of its tier and location. */
 export const observed = <T>(
   tier: string,
   at: string | number,
@@ -120,10 +101,8 @@ export const observed = <T>(
   ...(version == null ? {} : { version }),
 });
 
-/** Where a retired ruling lives, and Pe's receipts: the provenance store parameter on Project Information. */
 const STORE = "_PE_DuctLosses";
 
-/** The model's store as the snapshot carries it. Rulings (verdicts, roles, rules) resolve from it; the three value records are receipts of what Pe last wrote to a parameter, evidence beside the live read and never a rung (ADR 0053). */
 type FlowReceipt = { cfm: number; parameter?: string | null };
 export interface StoreLayer {
   verdicts?: Readonly<Record<string, { verdict: string }>>;
@@ -149,8 +128,6 @@ const factOf = (n: Immutable<Node>, key: string) =>
 const positive = (v: number | null | undefined) => (v != null && v > 0 ? v : null);
 
 type Slots = CalcSnapshot["slots"];
-// One design value where Pe writes it: the slot parameter (`at`), what it reads now, and the receipt of what Pe last wrote there.
-// The reader says null for an absent parameter and 0 for one that reads 0. A written parameter reads as it stands; an unwritten one states a value only when positive.
 const written = (
   at: string,
   read: number | null | undefined,
@@ -162,11 +139,8 @@ const written = (
 };
 const writtenFlow = (at: string, read: number | null, receipt: FlowReceipt | undefined) =>
   written(at, read, receipt && receipt.parameter === at ? receipt.cfm : undefined, "cfm");
-/** Each written Fans cell's receipt reader, keyed by the Work segment that stages it; null is a named exemption. */
 const WRITTEN = {
-  // A role is a store ruling, read back from the store itself: no parameter can drift from it.
   roles: null,
-  // A component drop lands in the `specificLoss` entity, which the snapshot does not read back.
   componentDrops: null,
   flows: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) =>
     writtenFlow(
@@ -192,7 +166,6 @@ export type ReceiptDrift =
   | { readonly drift: false }
   | { readonly drift: true; readonly note: string };
 
-/** Drift: the one place a receipt is compared with the live parameter. Null where Pe never wrote; `{ drift: false }` where the two agree; `{ drift: true, note }` where they disagree. Shown, never blocking, and no write re-asserts it. */
 export function receiptDrift(
   snapshot: Immutable<Pick<CalcSnapshot, "nodes" | "slots"> & { store?: StoreLayer | null }>,
   segment: Drifting,
@@ -204,7 +177,6 @@ export function receiptDrift(
   if (wrote == null) return null;
   if (live == null)
     return { drift: true, note: `Pe wrote ${wrote} ${unit} to ${at}, which no longer reads` };
-  // DuctSnapshots rounds each connector flow to 3 places and parameter reads to 4.
   const tolerance =
     segment === "flows" && at === REVIT_FLOW_SLOT
       ? 0.5e-3 * node.connectors.filter((c) => c.flowCfm != null).length
@@ -217,18 +189,12 @@ export function receiptDrift(
 export const JOIN_KEY = (pair: readonly [string, string]) => `join:${[...pair].sort().join("|")}`;
 const COMPONENT_DROP = "component-drop:";
 const PROPOSED = "proposed:";
-/**
- * One path through a proposed fitting (a heal's tee or tap): the pair it joins and the main element
- * the branch path continues into, or `straight` for the run through it. Keys `inputs.fittingDrops`.
- */
 export const PROPOSED_KEY = (pair: readonly [string, string], toward: number | "straight") =>
   `${PROPOSED}${[...pair].sort().join("|")}>${toward}`;
-/** The Work `assumptions` cell a proposed path's typed drop lives in. */
 export const FITTING_DROP_CELL = (key: string) => `${COMPONENT_DROP}${key}`;
 export const END_KEY = (end: { elementId: number; connector: number }) =>
   `open-end:${end.elementId}:${end.connector}`;
 
-/** A drop parameter identical on every instance of a family (two or more) is the family's placeholder, not a design value: Chadds' 302 volume dampers all carry 1.0 in-wg (2026-10-28). */
 function familyPlaceholders(snapshot: Pick<CalcSnapshot, "nodes">) {
   const values = new Map<string, (number | null)[]>();
   for (const n of snapshot.nodes)
@@ -247,7 +213,6 @@ const placeholderOf = (placeholders: ReturnType<typeof familyPlaceholders>, n: N
     ? placeholders.get(n.family)
     : undefined;
 
-/** Each criterion and side resolves independently, without a model read. */
 export function resolveCriteria(
   work: WorkLayer | null | undefined,
   firm: DuctsFirm,
@@ -259,7 +224,6 @@ export function resolveCriteria(
       const value = layer?.[key];
       return typeof value === "object" ? value[side!] : value;
     };
-    // The base is labelled by the tier that served this cell (ADR 0037 rule 8), never "firm" by default of thought.
     const tier = firm.served?.[cell] ?? "firm";
     const result = resolveValue(
       {
@@ -305,7 +269,6 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
     : snapshot.slots;
 
   const criteria = resolveCriteria(work, firm, run, layers.versions);
-  // A part's typed drop, else the drop its family was given (`component-drop:<family>`).
   const typedDropOf = (key: string, family: string | null | undefined): ValueCell<number> =>
     work.componentDrops?.[key]
       ? staged(work.componentDrops[key])
@@ -336,15 +299,12 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
         ),
       );
       const parameter = WRITTEN.terminalDrops(n, slots, store);
-      // D2: a written parameter outranks the lookup, so the lookup runs only where Pe has not written.
       const catalog =
         parameter.wrote == null && catalogs && Object.keys(catalogs).length
           ? catalogLoss(n, cfm.value, catalogs, tables)
           : null;
       const model = observed("model", `${id}/${parameter.at}`, parameter.live);
       const served = firm.served?.terminalDropInWg ?? "firm";
-      // Below Work, one of three (ADR 0053). Written: the parameter Pe wrote, missing when it no longer reads (D2, D3).
-      // Catalog: the lookup, under its home's tier. Fallback: the parameter, over the criterion's base under the tier that served it.
       const catalogRung =
         catalog?.dp != null
           ? { [catalog.tier]: observed(catalog.tier, `${id}/${catalog.table}`, catalog.dp) }
@@ -392,7 +352,6 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
         null,
         isRole,
       );
-      // Revit categorizes inline heaters and silencers as equipment. They need a part drop,
       if (kind.value === "other" && role.value === "passive" && n.connectors.length === 2) {
         components[id] = {
           drop: pick(
@@ -419,7 +378,6 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
         },
         "cfm",
       );
-      // P-030: ratedStatic comes only from the separate RatedEsp slot, below stated Work and run values.
       const esp = pick(
         {
           run: staged(run.ratedEsp?.[key]),
@@ -441,8 +399,6 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
           ),
         };
     } else {
-      // Accessories, fittings and caps: a drop only where something states one, or where a stated
-      // The cells themselves gate the row: an unreadable one still resolves, as invalid (P-040).
       const typed = work.componentDrops?.[key];
       const familyCell = n.family ? work.assumptions?.[`component-drop:${n.family}`] : undefined;
       const family =
@@ -466,8 +422,6 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
           },
           "in-wg",
         );
-        // The model states a value and it is refused as a family placeholder: the kernel's invalid, citing why,
-        // never a missing value with a ref (P-041).
         components[id] = {
           drop:
             resolved.status === "missing" && placeholder
@@ -486,7 +440,6 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
     }
   }
 
-  // A duct priced by hand: a typed drop replaces its friction (segments carry no other drop source).
   for (const seg of snapshot.segments) {
     const at = elementSubject(seg);
     if (work.componentDrops?.[at] || run.componentDrops?.[at])
@@ -582,7 +535,6 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
   };
 }
 
-/** A resolved number as the contract's sourced value: the same kernel resolution, with an absent input read as missing. */
 export const sourced = (r: Resolved<number> | undefined): SourcedValue<number> =>
   r ?? {
     status: "missing",
@@ -594,7 +546,6 @@ export const sourced = (r: Resolved<number> | undefined): SourcedValue<number> =
     units: null,
   };
 
-/** Encounter rulings use Work's network verdicts: connect accepts, ignore refuses. */
 export function encounterRulings(layers: Pick<InputLayers, "run" | "work">): EncounterRuling[] {
   const [run, work] = [layers.run?.assumptions, layers.work?.assumptions];
   const verdict = (v: { verdict?: string }): EncounterRuling["verdict"] | null =>
@@ -607,7 +558,6 @@ export function encounterRulings(layers: Pick<InputLayers, "run" | "work">): Enc
     const at = { elementId, connector };
     if (!Number.isInteger(elementId) || !Number.isInteger(connector) || ENCOUNTER_KEY(at) !== key)
       return [];
-    // P-029: a ruling is a staged value like any other, so one no known caller stamped is invalid and rules nothing.
     const r = resolveValue({
       run: staged(run?.[key], verdict),
       Work: staged(work?.[key], verdict),
@@ -622,11 +572,9 @@ const isKind = (v: string | undefined): v is DuctUnitKind =>
   DUCT_UNIT_KINDS.some((kind) => kind === v);
 const isRole = (v: string | undefined): v is "fan" | "passive" => v === "fan" || v === "passive";
 
-/** The resolved cfm of a terminal, for the engine's flow and for assumed fan flows. */
 export const terminalCfmOf = (inputs: DuctsInputs, elementId: number): number | null =>
   inputs.terminals[String(elementId)]?.cfm.value ?? null;
 
-/** The inputs one sheet answers to: element-keyed values (terminals, units, components) and join or end rulings only where the sheet reaches (`ids`: its walked elements, the fan, the elements its blockers stand on). */
 export function scopeInputs(inputs: DuctsInputs, ids: ReadonlySet<number>): DuctsInputs {
   const within = <T>(record: Readonly<Record<string, T>>) =>
     Object.fromEntries(Object.entries(record).filter(([id]) => ids.has(Number(id))));

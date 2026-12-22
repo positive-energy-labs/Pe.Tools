@@ -5,11 +5,6 @@ using Pe.Space;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Chadds R25 (2026-12-16): a detailed scene over a dense Global IFC link newly tessellated 38,806 elements and
-///     ran past 63 s; the radius 12 picture right after radius 10 was just as slow. The single consolidated
-///     <see cref="SpaceAcquisitionStore" /> keeps recording, re-reading, eviction, and revision pruning O(1).
-/// </summary>
 public sealed class SpaceSessionAcquisitionScaleTests {
     private const int Elements = 40_000;
     private const int TrianglesPerElement = 150;

@@ -58,44 +58,25 @@ import {
 } from "./answer-timeline.ts";
 import { historyKv } from "./schema.ts";
 
-/**
- * Bounded off-path queue capacity for ancillary `keep()` publications.
- * Overflow policy: drop new `keep()` items once `MAX_KEEP_QUEUE` are pending so the live read path
- * never blocks, delays, or fails; the document's staged answers are let go and its next point
- * withdraws every older answer, since it cannot know which questions the dropped asks named.
- */
 export const MAX_KEEP_QUEUE = 512;
 
-/** Questions one document may ask between points before its next point withdraws every older answer. */
 const MAX_ASKED_SLOTS = 4096;
 
-/**
- * The open document's opening at seal (`live-state.ts`), or null when it is not open; the seal then
- * reads the sources Revit reads in it now (`sourcesNow`). The host composition answers it from the Revit
- * roster; with no roster, or sources Revit cannot report, every point is sealed with no attested model
- * state (`HistoryPoint.basisId: null`), which only ever narrows what a point answers.
- */
 export const HistoryOpening = Context.Reference<
   (document: DocumentKey) => Effect.Effect<LiveOpening>
 >("pe/HistoryOpening", { defaultValue: () => () => Effect.succeed(null) });
 
-/** The share of `maxBytes` one document's kept-but-unsealed answers may hold (r-host-keep-unbounded). */
 const STAGED_BUDGET_DIVISOR = 4;
 
-/** Default total storage budget across stored checkpoint blobs + point metadata (256 MiB). */
 export const DEFAULT_MAX_HISTORY_BYTES = 256 * 1024 * 1024;
 
-/** Default per-document checkpoint retention cap before oldest points are pruned atomically. */
 export const DEFAULT_MAX_POINTS_PER_DOCUMENT = 10_000;
 
 export interface CheckpointHistoryLimitsConfig {
-  /** Hard byte cap across retained checkpoint blobs + metadata; exceeding refuses `507 history.storage-full`. */
   readonly maxBytes: number;
-  /** Maximum retained checkpoints per document; oldest points beyond this cap are pruned atomically. */
   readonly maxPointsPerDocument: number;
 }
 
-/** Configurable retention and storage bounds for `CheckpointHistory`. */
 export const CheckpointHistoryLimits = Context.Reference<CheckpointHistoryLimitsConfig>(
   "pe/CheckpointHistoryLimits",
   {
@@ -107,16 +88,10 @@ export const CheckpointHistoryLimits = Context.Reference<CheckpointHistoryLimits
 );
 
 const NS_POINT = "history_point";
-/**
- * Per document and question (`<document>\0<read>\0<args>`), the next point seals a durable
- * answer or a storage gap. A `withdrawn` row ends one answer. The `*` slot ends every older
- * answer when asks were lost. The seal's own transaction consumes these rows.
- */
 const NS_PENDING = "history_pending";
 const EVERY_SLOT = "*";
 const NS_DOC_POINT = "history_doc_point";
 const NS_WORK = "history_work";
-/** Per document: why its last seal was refused. Cleared by its next sealed point; one small row. */
 const NS_STOPPED = "history_stopped";
 const NS_DOC_SEQ = "history_doc_seq";
 const NS_DOC_COUNT = "history_doc_count";
@@ -144,19 +119,14 @@ const storedPointSchema = z.object({
   seq: z.number().int().positive(),
   atMs: z.number().int().nonnegative(),
   reason: reasonSchema,
-  /** Space membership watermark: the observation store's `committedThrough` at seal. */
   observedThrough: z.number().int().nonnegative(),
-  /** Pin membership watermark: the last pin sequence committed before this point's own commit. */
   pinnedThrough: z.number().int().nonnegative(),
   basisId: z.string().nullable(),
   openingGap: openingGapSchema.optional(),
 });
 
-// A failed put stays subject to the same staging budget and Space basis as the attempted
-// answer. It names no blob, even if a readable winner happened to be on disk.
 const answerAttemptSchema = z.strictObject({
   sizeBytes: z.number().int().nonnegative(),
-  /** A Space answer's model state (`spaceBasisOf`), absent for every other read. */
   basisId: sha256Schema.optional(),
 });
 const publicationSchema = answerAttemptSchema.extend({
@@ -177,7 +147,6 @@ interface PendingRow {
   readonly slot: string;
   readonly pending: Pending;
 }
-/** A document's pending rows; an unreadable one counts as a lost ask (every older answer ends). */
 const pendingRows = (db: CoreDb, document: DocumentKey): PendingRow[] =>
   db
     .select({ key: historyKv.key, value: historyKv.value })
@@ -188,9 +157,7 @@ const pendingRows = (db: CoreDb, document: DocumentKey): PendingRow[] =>
       let parsed: Pending = { every: true };
       try {
         parsed = pendingSchema.parse(JSON.parse(row.value));
-      } catch {
-        // Unreadable: treated as `every`.
-      }
+      } catch {}
       return { key: row.key, slot: row.key.slice(document.length + 1), pending: parsed };
     });
 
@@ -200,14 +167,8 @@ const storedAnswerSchema = z.union([
   gapSchema.extend(question),
 ]);
 
-/**
- * A Space answer stands at a point only when it was given at that point's own model state
- * (`rev-s1-saved-other-basis`): one given from another state (or an unknown one) is withdrawn there,
- * so `saved` refuses and an analysis reads the point's own evidence. Earlier points keep theirs.
- */
 const standsAt = (read: string, answerBasis: string | undefined, pointBasis: string | null) =>
   read !== SPACE_QUERY_READ || (pointBasis !== null && answerBasis === pointBasis);
-/** A stored answer ref's model state; an unreadable ref has none. */
 const refBasisOf = (value: string) => {
   try {
     return storedAnswerSchema.safeParse(JSON.parse(value)).data?.basisId;
@@ -279,10 +240,6 @@ const storedBlobRefSchema = z.object({
   inputs: consumedInputsSchema.optional(),
 });
 
-/**
- * Every blob one child row pins: its own, plus a publication's consumed Work. Pruning releases
- * exactly these, so consumed and captured Work live as long as a point names them.
- */
 const parseStoredBlobRefs = (rawJson: string): readonly BlobHold[] => {
   let raw: unknown;
   try {
@@ -351,7 +308,6 @@ const totalBytesOf = (db: CoreDb) => parseNonNegativeInt(readKv(db, NS_META, MET
 const pointCount = (db: CoreDb, document: DocumentKey) =>
   parseNonNegativeInt(readKv(db, NS_DOC_COUNT, document));
 
-/** A fresh tally per pass. Count every hold, charge a blob only while its count is positive. */
 const blobAccounting = (db: CoreDb) => {
   const refs = new Map<Sha256, BlobRefState>();
   const stateOf = ({ blobSha, sizeBytes }: BlobHold) => {
@@ -394,7 +350,6 @@ type WorkerCommand =
       readonly document: DocumentKey;
       readonly read: string;
       readonly argsKey: string;
-      /** None: asked with no answer to keep (`withdraw`). */
       readonly kept: Option.Option<{
         readonly publication: Publication;
         readonly retained: ReadonlyArray<Uint8Array>;
@@ -410,10 +365,6 @@ type WorkerCommand =
       readonly reply: Deferred.Deferred<HistoryPoint, Refused>;
     };
 
-/**
- * Construct an isolated `CheckpointHistory` service over `AuthorityDb` and `BlobStore`.
- * Owns one scoped background fiber that drains off-path `keep()` writes and FIFO `record()` seals.
- */
 export const makeCheckpointHistory: Effect.Effect<
   CheckpointHistory["Service"],
   never,
@@ -423,7 +374,6 @@ export const makeCheckpointHistory: Effect.Effect<
   const workRoutes = yield* WorkRoutes;
   const observations = yield* SpaceObservations;
   const blobs = yield* BlobStore;
-  // A sealed point moves its document's Timeline (`feedDep.document`).
   const moved = yield* makeMovedFacts;
   const rawLimits = yield* CheckpointHistoryLimits;
   const openingOf = yield* HistoryOpening;
@@ -432,12 +382,7 @@ export const makeCheckpointHistory: Effect.Effect<
 
   const queue = yield* Queue.unbounded<WorkerCommand>();
   const stagedBudget = Math.floor(maxBytes / STAGED_BUDGET_DIVISOR);
-  /**
-   * Documents whose pending row could not be written (the store refused it): their next point
-   * withdraws every older answer. Volatile on purpose: it covers a refused write, not a restart.
-   */
   const uncertain = new Set<DocumentKey>();
-  /** Documents with a `dropped` marker queued; one per document bounds the queue. */
   const droppedQueued = new Set<DocumentKey>();
   let pendingKeeps = 0;
   let closed = false;
@@ -445,7 +390,6 @@ export const makeCheckpointHistory: Effect.Effect<
   const upsertPending = (tx: CoreDb, key: string, pending: Pending) =>
     upsertRow(tx, NS_PENDING, key, JSON.stringify(pending));
   const deletePending = (tx: CoreDb, key: string) => deleteRow(tx, NS_PENDING, key);
-  /** A refused pending write leaves the document uncertain rather than its older answers standing. */
   const pendingTx = (document: DocumentKey, label: string, f: (tx: CoreDb) => void) =>
     authority
       .tx(label, f)
@@ -457,10 +401,6 @@ export const makeCheckpointHistory: Effect.Effect<
         ),
       );
 
-  /**
-   * The `basisId` of the capture a Space answer's provenance names, or none when unknown. A
-   * rehearsed answer is trial evidence: never kept, so no seal can count it.
-   */
   const spaceBasisOf = (answer: unknown) => {
     const parsed = answerProvenanceSchema.safeParse(answer);
     return parsed.success
@@ -475,11 +415,6 @@ export const makeCheckpointHistory: Effect.Effect<
       : Effect.succeed(Option.none<Sha256>());
   };
 
-  /**
-   * One ask, durably: its answer's bytes and consumed Work land in the store before the row names
-   * them. Re-asking a question replaces its row; staged bytes past the document's budget are let go
-   * oldest first (their questions stay asked), and an answer that cannot be kept stays asked too.
-   */
   const processKeep = Effect.fn("CheckpointHistory.processKeep")(function* (
     document: DocumentKey,
     read: string,
@@ -493,7 +428,6 @@ export const makeCheckpointHistory: Effect.Effect<
     let staged: z.output<typeof publicationSchema | typeof gapSchema> | null = null;
     if (Option.isSome(kept)) {
       const { publication, retained } = kept.value;
-      // A Space answer is kept with the model state its evidence was read at; unknown, not at all.
       const basisId =
         read === SPACE_QUERY_READ
           ? yield* spaceBasisOf(publication.answer.value)
@@ -526,7 +460,6 @@ export const makeCheckpointHistory: Effect.Effect<
       if (staged) upsertPending(tx, pendingKey(document, slot), { at, ...staged });
       else if (every) deletePending(tx, pendingKey(document, slot));
       else upsertPending(tx, pendingKey(document, slot), { at, withdrawn: true });
-      // Oldest staged answers leave first once the document's staged bytes pass the budget.
       const stagedRows = rows
         .flatMap((row) => ("sizeBytes" in row.pending ? [{ ...row, pending: row.pending }] : []))
         .sort((a, b) => a.pending.at - b.pending.at);
@@ -538,7 +471,6 @@ export const makeCheckpointHistory: Effect.Effect<
         if (every) deletePending(tx, row.key);
         else upsertPending(tx, row.key, { at: row.pending.at, withdrawn: true });
       }
-      // Too many questions to name: one marker ends every older answer instead.
       if (!every && rows.length + 1 > MAX_ASKED_SLOTS) {
         for (const row of rows) if ("withdrawn" in row.pending) deletePending(tx, row.key);
         if (!staged) deletePending(tx, pendingKey(document, slot));
@@ -547,7 +479,6 @@ export const makeCheckpointHistory: Effect.Effect<
     });
   });
 
-  /** A dropped ask may have superseded any staged answer: let them all go, end every older one. */
   const processDropped = (document: DocumentKey) =>
     pendingTx(document, "history.pending-dropped", (tx) => {
       for (const row of pendingRows(tx, document)) deletePending(tx, row.key);
@@ -576,8 +507,6 @@ export const makeCheckpointHistory: Effect.Effect<
       });
     }
 
-    // What this point seals, as durably kept: every row is taken by the seal's own transaction (the
-    // worker runs one command at a time, so nothing lands between this read and that commit).
     const pending = yield* authority
       .read((db) => pendingRows(db, document))
       .pipe(
@@ -601,8 +530,6 @@ export const makeCheckpointHistory: Effect.Effect<
       return [{ read: slot.slice(0, split), argsKey: slot.slice(split + 1), ...answer }];
     });
 
-    // Membership is one watermark, O(1) per point: the document's observed captures committed
-    // before this seal. The resolver applies it (document, observed origin, `commitSeq`).
     const observedThrough = yield* observations.committedThrough.pipe(
       Effect.mapError(
         () =>
@@ -613,9 +540,6 @@ export const makeCheckpointHistory: Effect.Effect<
           }),
       ),
     );
-    // The model state the point was sealed at: the capture Revit read last, among those committed at
-    // or below the watermark of exactly the document's model state now (its opening, revision and
-    // the links Revit reads loaded in it). None open, attested or captured attests none: no answer is sealed `saved`.
     const opening = yield* openingOf(document);
     const atOpening =
       opening?.kind !== "open"
@@ -632,16 +556,13 @@ export const makeCheckpointHistory: Effect.Effect<
             ),
           );
     const basisId = newestRead(atOpening)?.basisId ?? null;
-    // Asked, but given at another model state: not sealed, so its older answer is withdrawn too.
     const pubEntries = keptEntries.filter((entry) => standsAt(entry.read, entry.basisId, basisId));
     const sealing = new Set(pubEntries.map((entry) => slotKey(entry.read, entry.argsKey)));
-    // A gap ends the older answer's standing without pinning any bytes.
     const durable = pubEntries.filter((entry) => "blobSha" in entry);
     const consumedRefs = durable.flatMap((entry) =>
       entry.inputs.work.map((w) => ({ blobSha: w.sha256 as Sha256, sizeBytes: w.sizeBytes })),
     );
 
-    // Read current document Work from AuthorityDb (zero Revit/home re-reads), through its owner.
     const currentWork = yield* authority
       .read((db) => documentWorks(db, document, workRoutes, parseWorkKey))
       .pipe(
@@ -654,7 +575,6 @@ export const makeCheckpointHistory: Effect.Effect<
             }),
         ),
       );
-    // The blob is the bare document; its revision rides in the ref beside it.
     const workEntries = currentWork.map(({ key, revision, doc }) => {
       const bytes = workContentBytes(doc);
       return { key, revision, bytes, blobSha: sha256Hex(bytes), sizeBytes: bytes.byteLength };
@@ -683,7 +603,6 @@ export const makeCheckpointHistory: Effect.Effect<
         message: `Checkpoint history byte cap exceeded (${neededBytes} > ${maxBytes} bytes)`,
         status: 507,
       });
-    // Before putting Work, reject only if even the lower bound (without point metadata) won't fit.
     const minimumBytes = yield* authority
       .read((db) => {
         if (pointCount(db, document) >= maxPointsPerDocument) return 0;
@@ -692,8 +611,6 @@ export const makeCheckpointHistory: Effect.Effect<
       .pipe(Effect.orElseSucceed(() => 0));
     if (minimumBytes > maxBytes) return yield* storageFull(minimumBytes);
 
-    // Persist every document Work blob durably in BlobStore before committing (kept answers and
-    // their consumed Work already are).
     for (const bytes of workEntries.map((entry) => entry.bytes)) {
       yield* blobs.put(bytes, true).pipe(
         Effect.mapError(
@@ -724,11 +641,9 @@ export const makeCheckpointHistory: Effect.Effect<
           basisId,
           ...(opening?.kind === "gap" ? { openingGap: opening.gap } : {}),
         };
-        // Read inside the seal's own transaction: exactly the pins committed before it.
         const pinnedThrough = pinsCommittedThrough(tx);
         const pointJson = JSON.stringify({ ...point, observedThrough, pinnedThrough });
 
-        // Plan only. Returning a refusal commits the transaction, so no row may change yet.
         const excess = Math.max(0, docCount + 1 - maxPointsPerDocument);
         const index = excess ? indexRows(tx, document, asc, excess + 1) : [];
         const victims = index.slice(0, excess);
@@ -748,7 +663,6 @@ export const makeCheckpointHistory: Effect.Effect<
         };
         for (const row of victims) {
           deletions.push({ ns: NS_DOC_POINT, key: row.key });
-          // An unreadable index identifies only itself. Never guess which point or Work to drop.
           const victim = parsePoint(row.value);
           if (!victim) continue;
           const pointId = victim.id;
@@ -757,8 +671,6 @@ export const makeCheckpointHistory: Effect.Effect<
           for (const child of workRows(tx, pointId)) releaseChild(NS_WORK, child);
         }
 
-        // A standing Space answer given at another model state than this point's ends here, as if
-        // asked again with no answer kept.
         const foreign = standingAt(documentRows(tx, document, SPACE_QUERY_READ), seq - 1)
           .filter((row) => !standsAt(SPACE_QUERY_READ, refBasisOf(row.value), basisId))
           .map((row) => row.slot);
@@ -779,7 +691,6 @@ export const makeCheckpointHistory: Effect.Effect<
             : [];
         for (const dead of deadAnswers) releaseChild(NS_ANSWER, dead);
 
-        // A predecessor answer can outlive its point. Only now are all releases known.
         const addedBytes =
           sizeOf(pointJson) +
           refMetaBytes +
@@ -824,16 +735,10 @@ export const makeCheckpointHistory: Effect.Effect<
       );
 
     if (!commitResult.ok) return yield* storageFull(commitResult.neededBytes);
-    // The point now holds them; the next point inherits them through `at` rather than storing them again.
     yield* Effect.sync(() => uncertain.delete(document));
     return commitResult.point;
   });
 
-  /**
-   * A refused seal is durable History state, never only the caller's: a fire-and-forget caller (the
-   * journal after a write) must not make History stop silently. `stopped` serves it until the
-   * document's next sealed point clears it. Interruption is not a refusal.
-   */
   const noteStopped = (document: DocumentKey, cause: Cause.Cause<Refused>) => {
     if (Cause.hasInterrupts(cause)) return Effect.void;
     const refusal = Cause.findErrorOption(cause);
@@ -857,9 +762,6 @@ export const makeCheckpointHistory: Effect.Effect<
     );
   };
 
-  // Single scoped worker fiber preserves strict FIFO ordering between `keep` and `record`.
-  // Uses `Effect.exit` (not `Effect.ignore`) so defects in ancillary `keep` work never kill the
-  // worker fiber or strand subsequent `record()` waiters; interruption still terminates cleanly.
   const worker = Effect.forever(
     Effect.gen(function* () {
       const cmd = yield* Queue.take(queue);
@@ -906,8 +808,6 @@ export const makeCheckpointHistory: Effect.Effect<
 
   const running = yield* Effect.forkScoped(worker);
 
-  // Runs before the worker is interrupted (finalizers run in reverse): every ask queued before the
-  // close lands durably, so a clean restart never revives an answer asked again; queued seals fail.
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
       closed = true;
@@ -989,7 +889,6 @@ export const makeCheckpointHistory: Effect.Effect<
     return points;
   });
 
-  /** One retained blob, verified by the store's own digest check; a miss or mismatch is a gap. */
   const verifiedBlob = (sha: Sha256) =>
     blobs.get(sha).pipe(
       Effect.map((found) =>
@@ -1007,14 +906,12 @@ export const makeCheckpointHistory: Effect.Effect<
     );
   const decodeJson = (bytes: Uint8Array) => parseJson(textDecoder.decode(bytes));
 
-  /** The whole point: each unreadable input is a scoped gap beside every input that still reads. */
   const at = Effect.fn("CheckpointHistory.at")(function* (pointId: string) {
     const snapshot = yield* authority
       .read((db) => {
         const value = readKv(db, NS_POINT, pointId);
         const point = value === undefined ? undefined : parsePoint(value);
         if (!point) return null;
-        // The answers standing at this point: each question's newest row at or before its seq.
         const answers = standingAt(documentRows(db, point.document), point.seq);
         return {
           point,
@@ -1027,8 +924,6 @@ export const makeCheckpointHistory: Effect.Effect<
 
     const gaps: PointGap[] = [];
     const publications: Publication[] = [];
-    // One row per question stands; an unreadable one is that answer's gap, never a fall back to an
-    // older answer.
     for (const raw of snapshot.pubs) {
       const ref = storedAnswerSchema.safeParse(Option.getOrUndefined(raw));
       if (!ref.success) {
@@ -1116,14 +1011,12 @@ export const makeCheckpointHistory: Effect.Effect<
   });
 });
 
-/** Scoped `CheckpointHistory` Layer over `AuthorityDb`, `BlobStore` and the host's `WorkRoutes`. */
 export const checkpointHistoryLayer: Layer.Layer<
   CheckpointHistory,
   never,
   AuthorityDb | BlobStore | FactClock | WorkRoutes | SpaceObservations
 > = Layer.effect(CheckpointHistory, makeCheckpointHistory);
 
-/** Build a `CheckpointHistory` Layer with explicit retention / byte-cap overrides. */
 export const checkpointHistoryLayerWith = (
   options: Partial<CheckpointHistoryLimitsConfig>,
 ): Layer.Layer<

@@ -7,7 +7,6 @@ import { useSettle } from "./field.tsx";
 const hinted = (text?: string | null) => text && { "data-hint": text, "aria-description": text };
 const word = (v: unknown) => (v == null || v === "" ? "blank" : String(v as string));
 
-/** Old → new; a missing value is a word, never zero. */
 export const ValueDiff = (p: { from: unknown; to: unknown }) => (
   <span>
     <span className="text-ink-2">{word(p.from)}</span> → {word(p.to)}
@@ -17,7 +16,6 @@ export const ValueDiff = (p: { from: unknown; to: unknown }) => (
 type SwitchProps = {
   label: string;
   checked: boolean;
-  /** A host write; the switch draws `next` until it settles, and a refused or failed line beside it. */
   act: (next: boolean) => ReturnType<Act>;
   refusal?: string | null;
   says?: string;
@@ -48,7 +46,6 @@ export function Switch(p: SwitchProps & { row?: boolean }) {
   );
 }
 
-/** The one exclusive choice among 2–5 options: a native radio group, arrow keys for free. */
 export function Switcher<T extends string>(p: {
   label: string;
   value: T;
@@ -76,7 +73,6 @@ export function Switcher<T extends string>(p: {
   );
 }
 
-/** A fact: a mono value; dashed = estimated, not measured. */
 export const Chip = (p: {
   children: ReactNode;
   tone?: "caution" | "alarm" | "done" | "pea";
@@ -92,7 +88,6 @@ export const Chip = (p: {
   </span>
 );
 
-/** Both empty stories carry their exit: nothing in scope, or filtered to nothing. */
 export const Empty = (p: { story: "scope" | "filter"; exit: string; children: ReactNode }) => (
   <div role="status" data-story={p.story} className="grid place-content-center gap-1 p-gutter">
     <p>{p.children}</p>

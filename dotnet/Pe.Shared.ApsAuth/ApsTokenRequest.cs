@@ -1,4 +1,3 @@
-
 namespace Pe.Shared.ApsAuth;
 
 public sealed record ApsTokenRequest {
@@ -36,8 +35,6 @@ public sealed record ApsTokenRequest {
 }
 
 internal static class ApsScopeProfiles {
-    // Keep delegated 3-legged auth on one shared scope set so host, CLI, and addin
-    // can reuse the same persisted refresh token instead of prompting per surface.
     private static readonly IReadOnlyList<string> SharedDelegatedUserScopes = ApsTokenRequest.NormalizeScopes([
         "account:read",
         "bucket:read",

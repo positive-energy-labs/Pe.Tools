@@ -2,6 +2,7 @@ import { expect, it } from "vite-plus/test";
 
 import convergingTables from "./fixtures/converging-tables.json" with { type: "json" };
 import { lookupGrid, toGrids } from "./loss-grid.ts";
+import { velocityPressure } from "./loss-physics.ts";
 import { LOSS_RULES, type FittingFacts } from "./loss-rules.ts";
 import { connOf, ductOf, factOf, nodeOf, type Node, type Segment } from "./snapshot.fixture.ts";
 
@@ -28,6 +29,27 @@ it("prices only a plain damper family as the fully open damper; every other acce
   expect(ruleOf("Flex Connector")).toBeNull();
   expect(ruleOf(null)).toBeNull();
 });
+
+it.each([
+  ["Radius", "CR3-1", 1.5],
+  ["Mitered", "CR3-6", 90],
+] as const)(
+  "assumes the %s elbow bends across Revit Width on a 12 by 6 connector",
+  (family, table, y) => {
+    const facts: FittingFacts = {
+      ...accessory(`Rectangular Elbow - ${family}`),
+      kind: "fitting",
+      partType: "Elbow",
+      inlet: { shape: "rectangular", section: null, widthIn: 12, heightIn: 6 },
+      angleDeg: 90,
+      centerRadiusIn: 18,
+    };
+    const flows = { q: 100 };
+    const rule = LOSS_RULES.find((candidate) => candidate.when(facts, flows))!;
+    expect(rule.table).toBe(table);
+    expect(rule.input(facts, flows, table, "C")).toMatchObject({ x: 0.5, y });
+  },
+);
 
 it("prices rectangular radius elbows with CR3-1 Cp and its angle factor, and round 1.5D/2D elbows with CD3-12", async () => {
   const { priceLeg } = await import("./kernel/price-leg.ts");
@@ -177,11 +199,9 @@ it("small 1.5D round elbows use retained CD3-1 at 90 degrees and CD3-3 at 45 deg
   }
 });
 
-// Revit's converging tables as the live `ducts.tables` op served them (2026-10-28, probe-sheet).
 const CONVERGING = toGrids({ tables: convergingTables });
 const rectPort = (index: number, widthIn: number, heightIn: number) =>
   connOf(index, null, { shape: "rectangular", widthIn, heightIn });
-/** A takeoff collar of `w` x `h` on the 32x11 return trunk (mainArea 2.4444 ft2 read at the tap). */
 const rectTap = (w: number, h: number) =>
   nodeOf(13971115, "fitting", {
     family: "Rectangular Takeoff",
@@ -207,10 +227,28 @@ const tapFacts = async (
     ...extra,
   });
 
+it.each([
+  ["Cb", 0.01, -0.6313],
+  ["Cb", 0.1, -0.5375],
+  ["Cb", 0.2, -0.3624],
+  ["Cs", 0.01, -0.4503],
+  ["Cs", 0.1, -0.325],
+  ["Cs", 0.2, -0.2],
+] as const)(
+  "ER5-1 %s at flow fraction %s cancels the inverse-square growth on its own leg",
+  (leg, ratio, expected) => {
+    const commonFlowCfm = 1000;
+    const commonAreaFt2 = 2;
+    const legAreaFt2 = commonAreaFt2 * 0.5;
+    const coefficient = lookupGrid(CONVERGING["ER5-1"]![leg]!, ratio, 0.5, 0.5).value;
+    const loss = coefficient * velocityPressure((ratio * commonFlowCfm) / legAreaFt2);
+    expect(loss / velocityPressure(commonFlowCfm / legAreaFt2)).toBeCloseTo(expected, 8);
+  },
+);
+
 it("a rectangular takeoff where air joins prices on ER5-1 at its real Ab/Ac, Cb on the branch Pv, Cs on the main's", async () => {
   const { priceLeg } = await import("./kernel/price-leg.ts");
   const { friction, sectionOf } = await import("./loss-physics.ts");
-  // Chadds' return takeoff 13971115: 12x8 on the 32x11 trunk 13770924, 400 of 1000 cfm.
   const tap = rectTap(12, 8);
   const facts = await tapFacts(tap, trunk);
   const flows = { through: 400, branch: 400, upstreamMain: 1000, downstreamMain: 600 };
@@ -221,7 +259,6 @@ it("a rectangular takeoff where air joins prices on ER5-1 at its real Ab/Ac, Cb 
 
   const abAc = (12 * 8) / (32 * 11);
   const cb = priceLeg({ kind: "fitting", fitting: tap, facts, flows, leg: "Cb" }, CONVERGING);
-  // As/Ac 1 (As = Ac), Ab/Ac 0.273 between the 0.25 (0.47) and 0.5 (0.39) rows at Qb/Qc 0.4.
   const table = lookupGrid(CONVERGING["ER5-1"]!.Cb!, 0.4, abAc, 1).value;
   expect(table).toBeCloseTo(0.47 + ((abAc - 0.25) / 0.25) * (0.39 - 0.47), 12);
   expect(cb.unpriced).toBeNull();
@@ -248,9 +285,6 @@ it("a rectangular takeoff where air joins prices on ER5-1 at its real Ab/Ac, Cb 
 
 it("a small collar off ER5-1's Ab/Ac axis is refused outside table range", async () => {
   const { priceLeg } = await import("./kernel/price-leg.ts");
-  // Chadds 13890167's case: a 4x4 collar (Ab/Ac 0.045) drawing 16 of 1600 cfm. ER5-1 stops at
-  // Ab/Ac 0.25 (Cb -444 at Qb/Qc 0.01). On the 4x4's own Pv that is -0.57 in-wg, implausible; at
-  // the table's Ab/Ac 0.25 the branch runs at (0.01 / 0.25) of the common velocity.
   const tap = rectTap(4, 4);
   const p = priceLeg(
     {
@@ -262,16 +296,12 @@ it("a small collar off ER5-1's Ab/Ac axis is refused outside table range", async
     },
     CONVERGING,
   );
-  // Was clamped ER5-1 price and notes; ruling (c), P-102 refuses Ab/Ac below 0.25.
   expect(p.lossInWg).toBeNull();
   expect(p.unpriced).toContain("outside table");
 });
 
 it("a junction past ED5-3's edge is refused, never charged an extrapolated coefficient (FC-23 13771256)", async () => {
   const { priceLeg } = await import("./kernel/price-leg.ts");
-  // Live FC-23 (2026-10-29): the proposed tap from 13771256:0, a 20x20 collar, onto the 6 in round
-  // duct 13973156, carrying 50 cfm one way (Qb = Qc). Ab/Ac 14.2 clamps to ED5-3's 1; Cb there is
-  // -262998, and charging it on the collar's 18 fpm multiplied it by 200 to about -5.3e7.
   const tap = nodeOf(13771256, "fitting", {
     family: "proposed tap",
     partType: "Tap",
@@ -411,8 +441,6 @@ it("a round junction where air joins prices on ED5-3 by Dc, Ab/Ac and As/Ac: a t
     expect(p.lossInWg).toBeCloseTo(v * friction(roundSection(6), 100, 0).pv, 12);
   }
 
-  // A converging tee, walked in at its run port toward the fan (connector 0, the common): the leg
-  // is the port the path leaves by, Cb on the 6 in branch, Cs on the 8 in straight.
   const ports = [
     connOf(0, null, { facing: [-1, 0, 0], shape: "round", diameterIn: 10 }),
     connOf(1, null, { facing: [1, 0, 0], shape: "round", diameterIn: 8 }),
@@ -450,12 +478,10 @@ it("a round junction where air joins prices on ED5-3 by Dc, Ab/Ac and As/Ac: a t
 
 it("a bullhead (entered from its branch, the main bringing air both ways) prices on ER5-5 or ED5-4, never a tap table", async () => {
   const { priceLeg } = await import("./kernel/price-leg.ts");
-  // 12x8 collar on the 32x11 trunk: 300 cfm from one side, 100 from the other, 400 up the collar.
   const tap = rectTap(12, 8);
   const facts = await tapFacts(tap, trunk, { converging: true, bullhead: true });
   const flows = { through: 400, branch: 300, upstreamMain: 400, downstreamMain: 100 };
   const rect = priceLeg({ kind: "fitting", fitting: tap, facts, flows, leg: "Cb" }, CONVERGING);
-  // Was ER5-5 Cb1 at clamped Ab1/Ac 1; ruling (c), P-102: 352/96 exceeds 1.
   expect(rect.lossInWg).toBeNull();
   expect(rect.unpriced).toContain("outside table");
   expect(
@@ -464,7 +490,6 @@ it("a bullhead (entered from its branch, the main bringing air both ways) prices
     ),
   ).toEqual(["bullhead-converging-rect"]);
 
-  // The round bullhead: a 6 in collar on an 8 in main, ED5-4 at Ab1/Ac = Ab2/Ac 1.78, outside 1.
   const round = nodeOf(9, "fitting", {
     family: "Round Takeoff",
     partType: "Tap",
@@ -474,7 +499,6 @@ it("a bullhead (entered from its branch, the main bringing air both ways) prices
   const main = ductOf(10, { shape: "round", diameterIn: 8 });
   const rf = await tapFacts(round, main, { converging: true, bullhead: true });
   const r = priceLeg({ kind: "fitting", fitting: round, facts: rf, flows, leg: "Cb" }, CONVERGING);
-  // Was ED5-4 at clamped Ab1/Ac 1; ruling (c), P-102: (8/6)^2 exceeds 1.
   expect(r.lossInWg).toBeNull();
   expect(r.unpriced).toContain("outside table");
   expect(
@@ -485,7 +509,6 @@ it("a bullhead (entered from its branch, the main bringing air both ways) prices
 });
 
 it("a supply bullhead (collar air dividing both ways along a round main) reads SD5-18 Cb1 per path, never SD5-9", async () => {
-  // MUAS-1 takeoff 14806947: 115 cfm up a 6 in collar dividing 50 / 65 along an 8 in main.
   const round = nodeOf(9, "fitting", {
     family: "Round Takeoff",
     partType: "Tap",

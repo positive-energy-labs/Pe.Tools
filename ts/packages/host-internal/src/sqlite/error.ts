@@ -22,11 +22,6 @@ export type SqliteErrorCategory = "busy" | "constraint" | "corrupt" | "closed" |
 
 const CONSTRAINT_PATTERN = /^(?:([A-Z ]+)\s+)?constraint failed(?::\s*(.+))?$/i;
 
-/**
- * Typed SQLite failure surfaced by `@pe/host-internal/sqlite`.
- * Unwraps nested `DrizzleQueryError` -> `node:sqlite` causes to expose the
- * underlying SQLite error code, violated constraint name, and clean message.
- */
 export class PeSqliteError extends Schema.TaggedError<PeSqliteError>()("PeSqliteError", {
   operation: Schema.String,
   code: Schema.String,
@@ -59,7 +54,6 @@ const isSqliteMarker = (rec: SqliteCauseLike): boolean =>
   (typeof rec.code === "string" && rec.code.startsWith("SQLITE_")) ||
   isClosedInvalidState(rec);
 
-/** Walk `.cause` links (DrizzleQueryError wraps node:sqlite errors 1–2 levels deep). */
 export const unwrapSqliteCause = (error: unknown): SqliteCauseLike | null => {
   const visited = new Set<unknown>();
   let current: unknown = error;
@@ -76,17 +70,12 @@ export const unwrapSqliteCause = (error: unknown): SqliteCauseLike | null => {
   return fallback;
 };
 
-/** True when `error` (or a wrapped `.cause`, e.g. `DrizzleQueryError`) originated in SQLite. */
 export const isSqliteError = (error: unknown): boolean => {
   if (error instanceof PeSqliteError) return true;
   const root = unwrapSqliteCause(error);
   return root !== null && isSqliteMarker(root);
 };
 
-/**
- * Classify a SQLite/Drizzle error into the portable `@pe/host-core` `DbError` code vocabulary.
- * Returns `null` for non-SQLite throws so callers preserve application throws as defects.
- */
 export const classifySqliteErrorCode = (error: unknown): SqliteErrorCategory | null => {
   if (!isSqliteError(error)) return null;
   const root = error instanceof PeSqliteError ? null : unwrapSqliteCause(error);
@@ -145,7 +134,6 @@ const resolveSqliteCode = (rec: SqliteCauseLike | null): string => {
   return "SQLITE_ERROR";
 };
 
-/** Map an unknown SQLite/Drizzle exception into a typed {@link PeSqliteError}. */
 export const toPeSqliteError = (operation: string, error: unknown): PeSqliteError => {
   if (error instanceof PeSqliteError) return error;
   const root = unwrapSqliteCause(error);
@@ -173,7 +161,6 @@ export interface SyncTransactionDb<TTx> {
   ): void;
 }
 
-/** Run one synchronous `BEGIN IMMEDIATE` Drizzle transaction, refusing Promise-returning callbacks. */
 export function syncSqliteTransaction<TTx, A>(
   db: SyncTransactionDb<TTx>,
   label: string,

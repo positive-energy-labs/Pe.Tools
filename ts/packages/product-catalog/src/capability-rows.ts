@@ -28,7 +28,6 @@ export interface CapabilitySources {
   scriptIcons?: ReadonlyMap<string, CapabilityIcon>;
 }
 
-/** Pure projection, ordered by compiled operations/routes, packaged content and scratch Pages. */
 export type ScriptRevision = (members: PackageProjection["members"]) => string;
 
 export function buildCapabilities(

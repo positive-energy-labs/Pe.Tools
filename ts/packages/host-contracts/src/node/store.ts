@@ -1,15 +1,5 @@
 import type { At, HomePath, HomeRoot, StatePath, StateRoot, Stored } from "../storage-types.ts";
 import { sha256Hex } from "./store-values.ts";
-/**
- * Public operations take kind-minted files. Bare-path I/O stays private here: every caller gets
- * its path, decoder and empty value from the declared kind (routes K-A2).
- *
- * The store kernel (ADR 0039; ADR 0037 rules 5 to 7): one atomic write for machine state, one write
- * door into a home, and one decode at the trust boundary that carries the two failure policies.
- * Readers do not throw on a file that does not decode. Synchronous to serve synchronous owners.
- * ponytail: sync I/O blocks for one small file and passing Windows locks; add an async twin only
- * when a write is measured slow.
- */
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -49,13 +39,12 @@ const errno = (error: unknown) =>
     ? error.code
     : "";
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-/** Windows refuses a rename while a scanner or the indexer holds the target; the hold ends in milliseconds. */
+// FOOTGUN: Windows scanners can hold the destination open for milliseconds and cause rename to fail.
 const TRANSIENT = new Set(["EPERM", "EBUSY", "EACCES"]);
 const pause = (ms: number) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const temporaryPath = (path: string) => path + "." + randomUUID() + ".tmp";
 const ensureParent = (path: string) => mkdirSync(dirname(path), { recursive: true });
 
-/** The file's bytes, or null when it is missing. A passing hold is waited out, as a rename is. */
 const readOrNull = (path: string): Buffer | null => {
   for (let attempt = 0; ; attempt++)
     try {
@@ -72,25 +61,16 @@ function writeOpenFile(file: number, bytes: Uint8Array | string, sync: boolean) 
   if (sync) {
     try {
       fsyncSync(file);
-    } catch {
-      // Best effort: a synced drive may refuse a flush and publication is still atomic.
-    }
+    } catch {}
   }
 }
 
-/** A file system with no hard links (a synced drive such as Google Drive) refuses `link` with one of these. */
 const NO_HARD_LINK = new Set(["ENOTSUP", "ENOSYS", "EOPNOTSUPP", "EXDEV"]);
 const alreadyExists = (path: string) =>
   Object.assign(new Error(`${path} already exists`), { code: "EEXIST" });
 
-/**
- * A temp file in the same directory, then one publish step: a rename over the target, or with
- * `exclusive` a hard link that fails `EEXIST` when the target exists. A reader sees the old bytes
- * or the new ones, never a torn file, first save included. Creates the parent directory.
- */
 function writeAtomic(path: string, bytes: Uint8Array | string, exclusive = false): void {
   ensureParent(path);
-  // A random name keeps two writers from tearing one temp file; a failed write removes its own.
   const temporary = temporaryPath(path);
   let linkable = true;
   try {
@@ -107,9 +87,7 @@ function writeAtomic(path: string, bytes: Uint8Array | string, exclusive = false
           linkSync(temporary, path);
           return removeFile(temporary);
         }
-        // ponytail: with no hard link, the absence check and the rename are two steps, so a
-        // creator landing between them is overwritten. Ceiling: one machine, a synced drive, a
-        // window of microseconds; the temp file still keeps the target from ever being torn.
+        // TODO: 2026-12-21 Make creation exclusive on volumes without hard links before allowing concurrent creators. A rename can overwrite a racing create.
         if (readOrNull(path) !== null) throw alreadyExists(path);
         return renameSync(temporary, path);
       } catch (error) {
@@ -128,13 +106,6 @@ function writeAtomic(path: string, bytes: Uint8Array | string, exclusive = false
   }
 }
 
-/**
- * The one way to write into a home (ADR 0037 rule 5): a compare-and-swap on SHA-256.
- * `expectSha256: null` means the file must not exist. When `blobRoot` is supplied, the prior bytes
- * are rested at `<blobRoot>/sha256/<hash>` on this machine before an overwrite (rule 7, the safety
- * net) and returned in `priorBlob`; callers that already rested prior bytes in `BlobStore` (such as
- * `HomesService`) omit `blobRoot` (`restPrior: false`) to avoid duplicating the rest.
- */
 function writeHomeFile(
   path: string,
   bytes: Uint8Array | string,
@@ -166,27 +137,18 @@ function writeHomeFile(
   const priorSha256 = prior && sha256Hex(prior);
   if (!prior || priorSha256 !== opts.expectSha256) return conflict(priorSha256);
   const priorBlob = opts.blobRoot ? restBlob(opts.blobRoot, opts.expectSha256, prior) : null;
-  // ponytail: the compare above and the rename below are not one step. Two processes on this
-  // machine can both pass the compare and the later rename wins; the loser's bytes are still in
-  // the blob store. Ceiling: one machine, rare. A race across machines belongs to Drive, which
-  // keeps both as revisions or a conflict copy. Take a lock file here if same-machine writers grow.
+  // TODO: 2026-12-21 Serialize comparison and rename before allowing concurrent writers. Two processes can pass the same hash check and lose an edit.
   const sha256 = sha256Hex(next);
   writeAtomic(path, next, false);
   return { ok: true, sha256, priorSha256, priorBlob };
 }
 
-/**
- * Rest bytes in the content-addressed blob store, `<blobRoot>/sha256/<hash>`, and prove the copy:
- * it returns only when the blob reads back as these bytes, and throws otherwise. A caller removes
- * or overwrites the original only after this returned.
- */
 function restBlob(blobRoot: StatePath, sha256: string, bytes: Uint8Array): StatePath {
   const blob = mintStatePath(join(blobRoot, "sha256", sha256));
   const rests = () => {
     const copy = readOrNull(blob);
     return copy !== null && sha256Hex(copy) === sha256;
   };
-  // A whole blob is the same bytes already; a blob torn by an earlier crash is rewritten.
   if (!rests()) {
     changeState(blob, (prior) => (prior && sha256Hex(prior) === sha256 ? undefined : bytes));
     if (!rests())
@@ -244,7 +206,6 @@ function decodeState<T>(
   }
 }
 
-/** Absent and rejected bytes both use the default. Reading never changes a file. */
 export function readState<T>(
   path: StatePath,
   decode: (bytes: Buffer) => T,
@@ -292,11 +253,6 @@ function decodeStored<T>(file: StoredFile<T, At>, bytes: Buffer) {
   return { kind: "ok", value: decodeStoredValue(file, bytes), sha256: sha256Hex(bytes) } as const;
 }
 
-/**
- * Append one line to an append-only log. A tail torn by a crash has no newline, and a plain append
- * would join the new line onto it and lose both; this closes the torn tail first, so appends
- * continue after a bad line.
- */
 function appendStoredLine(path: string, line: string): string {
   ensureParent(path);
   const file = openSync(path, "a+");
@@ -304,8 +260,7 @@ function appendStoredLine(path: string, line: string): string {
     const size = fstatSync(file).size;
     const last = Buffer.alloc(1);
     const torn = size > 0 && readSync(file, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
-    // ponytail: one write call per line, as before; two processes appending at once can still
-    // interleave on a network drive. These logs are machine state on a local disk.
+    // TODO: 2026-12-21 Use a serialized append before storing these logs on network volumes where writers can interleave.
     const text = `${torn ? "\n" : ""}${line}\n`;
     writeOpenFile(file, text, false);
     return text;
@@ -314,7 +269,6 @@ function appendStoredLine(path: string, line: string): string {
   }
 }
 
-/** Decode a kind-minted file. Authored files stay in place and return their refusal. */
 export function read<T>(
   file: StoredFile<T, "state">,
 ): Exclude<Stored<T>, { kind: "kept" }> | Extract<StateRead<T>, { kind: "unavailable" }>;
@@ -338,7 +292,6 @@ export function read<T>(
 
 const updating = new Set<StatePath>();
 
-/** A synchronous state transaction never yields while allocating and publishing a write. */
 function serializeStateSync<A>(path: StatePath, work: () => A): A {
   if (updating.has(path)) throw Error("Nested state update at " + path);
   updating.add(path);
@@ -365,7 +318,6 @@ function changeState(
   });
 }
 
-/** Read the actual bytes every time. Only a successful projection of identical content is reusable. */
 export function createStateCache<T, P>(file: StoredFile<T, "state">, project: (value: T) => P) {
   assertStoredFile(file, "state");
   const { path, kind } = file;
@@ -391,14 +343,12 @@ export function createStateCache<T, P>(file: StoredFile<T, "state">, project: (v
   return {
     read: () => finish(readState(path, decode, kind.onInvalid)),
     readAsync: async () => finish(await readStateAsync(path, decode, kind.onInvalid)),
-    /** Only the serialized owner can confirm a commit of these exact bytes. */
     committed(value: P, bytes: string) {
       cached = { digest: sha256Hex(bytes), value };
     },
   };
 }
 
-/** Apply the change to a fresh read. Returning the same value avoids an unnecessary write. */
 export function updateState<T>(
   file: StoredFile<T, "state">,
   change: (value: T | undefined) => T | undefined,
@@ -435,11 +385,6 @@ export const appendStateLine = appendStoredLine;
 
 const removeFile = (path: string) => rmSync(path, { force: true });
 
-/**
- * The one way to write into a home: a compare-and-swap on the hash the writer read (`null`: the
- * file must not exist). Pass `{ restPrior: false }` only when the caller has already rested the
- * prior bytes durably in `BlobStore` (e.g. `HomesService`).
- */
 function writeHome<T>(
   file: StoredFile<T, "home">,
   bytes: Uint8Array | string,
@@ -453,7 +398,6 @@ function writeHome<T>(
   });
 }
 
-/** Presence is the entire format of a cross-process marker. */
 function stateMarker(file: StoredFile<string, "state">) {
   assertStoredFile(file, "state");
   const target = file.path;
@@ -469,7 +413,6 @@ function stateMarker(file: StoredFile<string, "state">) {
   };
 }
 
-/** A fence replacement must explicitly handle rejection from its own fresh read. */
 function updateFence<T, Output>(
   file: StoredFile<T, "state">,
   change: (current: StateRead<T>) => Output,
@@ -482,7 +425,6 @@ function updateFence<T, Output>(
   );
 }
 
-/** Live run evidence keeps the prior valid output on a successful overwrite. */
 function writeRunOutput<T>(file: StoredFile<T, "state">, bytes: Uint8Array | string): void {
   assertStoredFile(file, "state");
   changeState(file.path, (prior) => {
@@ -497,7 +439,6 @@ function writeRunOutput<T>(file: StoredFile<T, "state">, bytes: Uint8Array | str
   });
 }
 
-/** Rest bytes in this machine's blob store, proven by reading them back. The one blob writer. */
 const rest = (
   machine: StateRoot,
   bytes: Uint8Array | string,
@@ -506,7 +447,6 @@ const rest = (
   return { sha256, blob: restBlob(machine.blobs, sha256, Buffer.from(bytes)) };
 };
 
-/** Publish machine evidence under its content address. Valid distinct evidence is a conflict. */
 function publishStateArtifact(file: StoredFile<unknown, "state">, bytes: Buffer): void {
   assertStoredFile(file, "state");
   const hash = sha256Hex(bytes);
@@ -547,10 +487,6 @@ type DerivedDir<P extends HomePath | StatePath = HomePath | StatePath> = {
 
 const derivedName = (key: string, bytes: Uint8Array | string) => `${key}.${sha256Hex(bytes)}`;
 
-/**
- * The file a key names, proven by its own hash. One whose name does not match its bytes is skipped
- * in either kind of folder.
- */
 function readDerivedIn<P extends HomePath | StatePath>(
   dir: DerivedDir<P>,
   key: string,
@@ -573,19 +509,12 @@ function readDerivedIn<P extends HomePath | StatePath>(
       try {
         const bytes = readOrNull(path);
         if (bytes && name === derivedName(key, bytes)) return { path, bytes };
-      } catch {
-        // An unreadable authored file is left in place.
-      }
+      } catch {}
     }
   }
   return null;
 }
 
-/**
- * Write once through the write door: create-exclusive, so a second writer of the same name is a
- * no-op. When damaged bytes occupy the name, replace them. The authored-file write door
- * retains prior bytes for undo.
- */
 function writeDerivedIn<P extends HomePath | StatePath>(
   dir: DerivedDir<P>,
   key: string,
@@ -633,7 +562,6 @@ function derivedFiles(root: HomeRoot | StateRoot): DerivedStore {
   };
 }
 
-/** Kind-bound writes and content-addressed storage share the same preservation rules. */
 export const storedFiles = {
   writeHome,
   stateMarker,

@@ -1,4 +1,3 @@
-// The companion instruments inspect a trace. Play advances the existing range control.
 (() => {
   const control = document.querySelector('[data-play]');
   const range = document.querySelector('input[type=range]');

@@ -20,15 +20,6 @@ import {
 } from "./home-apply.ts";
 import { reconcilePackageChanges } from "./pod-index.ts";
 import { throughPodUndoDoor } from "./settings.ts";
-/**
- * Tiered settings (ADR 0037 rule 8; homes MAP slice 6b): `Settings/<owner>.json` in the user home,
- * the target model's project home and the firm home. A read returns every tier's file as it stands
- * with the home it came from, so a sheet can say which tier served a value. A write goes through
- * the one Homes door (`home-apply.ts`, `HomesService`), which records its `home_write` row before
- * the file lands. Undo and the Timeline key on that row's `seq` (ADR 0072 seam 5), never on a
- * content hash: `A -> B -> A` is three writes, each undone in turn.
- * The Settings route's file Work doors over it are `settings-file-work.ts`.
- */
 import { userInfo } from "node:os";
 
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -38,7 +29,6 @@ import type { TimelineSource } from "./reads/work-timeline.ts";
 
 type HomeWriteRow = z.infer<typeof homeWriteRowSchema>;
 
-/** What a home write is, read from its logical address: a setting owner's file or a Pod member. */
 type HomeWriteOf =
   | { readonly kind: "setting"; readonly owner: string }
   | { readonly kind: "pod"; readonly pod: string; readonly member: string };
@@ -46,7 +36,6 @@ const settingFile = new RegExp(`^${productPathNames.homeSettingsDirectoryName}/(
 const podFile = new RegExp(`^${productPathNames.podsDirectoryName}/([^/]+)/(.+)$`);
 const homeWriteOf = (row: HomeWriteRecord): HomeWriteOf | null => {
   const setting = settingFile.exec(row.at.relPath)?.[1];
-  // A Pod named `fans` is told apart by its path, never by owner name alone.
   if (setting !== undefined && Object.hasOwn(settingOwners, setting))
     return { kind: "setting", owner: setting };
   const pod = podFile.exec(row.at.relPath);
@@ -63,11 +52,6 @@ const ownerUndoRefusal = (of: HomeWriteOf): string | null => {
 };
 const placeOf = (row: HomeWriteRecord, of: HomeWriteOf) =>
   of.kind === "setting" ? `${of.owner} settings at ${row.at.tier}` : `${of.pod} ${of.member}`;
-/**
- * A later write of the same file that is still in effect, or null. Display only: it previews the
- * Timeline refusal. `HomesService.undo` holds the authoritative moved-since check (the row log and
- * the file's bytes), so a stale preview still cannot write.
- */
 const movedBy = (row: HomeWriteRecord, log: readonly HomeWriteRecord[]) =>
   log.find(
     (later) =>
@@ -105,7 +89,6 @@ const timelineSettingsOwners = (
   settingsOwners: readonly string[],
 ) => {
   const owners = new Set(settingsOwners);
-  // /settings edits every declared setting owner without owning a RouteWorkspace Work.
   if (works.some((work) => work.route === "settings"))
     for (const owner of Object.keys(settingOwners)) owners.add(owner);
   return owners;
@@ -113,10 +96,6 @@ const timelineSettingsOwners = (
 const refusedError = (refused: Refused) =>
   Object.assign(Error(refused.message), { status: refused.status });
 
-/**
- * The home-write Timeline source (contract K-A5), bound to the booted host's single `HomesServices`
- * context (zero globals, P-070).
- */
 export function createHomeWriteTimelineSource(
   services: Context.Context<HomesServices>,
 ): TimelineSource {
@@ -203,7 +182,6 @@ export function createHomeWriteTimelineSource(
         if (!undone.ok) throw refusedError(undone.refused);
         return undone.value;
       }
-      // A Pod member's undo passes the Pod write door, as its save did.
       // effect-edge: island, phase 5
       const undone = await Effect.runPromise(
         throughPodUndoDoor(of.pod, of.member, row.at, () => undoHome(services, row.seq, writer), {
@@ -217,7 +195,6 @@ export function createHomeWriteTimelineSource(
   };
 }
 
-/** Local gateway dispatcher for host-owned tiered settings writes (keeps `call-route.ts` key-free). */
 export const settingsGatewayLocal = (
   resolvePointer: (scope: { readonly documentKey?: string }) => Promise<string | undefined>,
   services: Context.Context<HomesServices>,
@@ -273,7 +250,6 @@ type SettingWriteContext = {
   expectedPath?: string;
   managedBy?: string;
 };
-/** A validated save, ready for the Homes door. */
 type PreparedSettingWrite = {
   readonly ok: true;
   readonly file: HomeFileAt;
@@ -287,7 +263,6 @@ type PreparedSettingWrite = {
   }) => SettingWrite;
 };
 
-/** Validate the full save and build the file's next bytes; nothing is written. */
 function prepareSettingWrite(
   request: SettingWriteRequest,
   context: SettingWriteContext,
@@ -375,7 +350,6 @@ function prepareSettingWrite(
   }
   next.written = { by, at };
   const path = read.path;
-  // Explicit RequestIdentity is mandatory (P-045/P-072): never fabricate a local-human fallback.
   const identity = context.identity;
   return {
     ok: true,
@@ -405,7 +379,6 @@ const settingRefusal = (path: string, outcome: Extract<HomeOutcome<unknown>, { o
       }
     : { ok: false as const, status: outcome.refused.status, message: outcome.refused.message };
 
-/** Validate the full save and replace one file on the original SHA, with one `home_write` row. */
 export async function writeSettingTier(
   request: SettingWriteRequest,
   context: SettingWriteContext,
@@ -422,10 +395,6 @@ export async function writeSettingTier(
   return wrote.ok ? prepared.done(wrote.value) : settingRefusal(prepared.file.path, wrote);
 }
 
-/**
- * File first (ADR 0072 seam 5): save the tier file, then run `then`. When `then` fails the save is
- * undone, and the answer names what changed and what was restored; it never says nothing changed.
- */
 export async function writeSettingTierThen<A>(
   request: SettingWriteRequest,
   context: SettingWriteContext,

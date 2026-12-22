@@ -30,11 +30,9 @@ type SettingsData = z.output<typeof loaded.output>["value"];
 type Surface = WorkSurface<"settings", typeof settingsRouteState.schema>;
 
 const OWNERS = Object.keys(settingOwners).filter((owner) => settingOwners[owner]!.bindings.length);
-/** The tiers /settings can address: it has no target model, so no project home. */
 const TIERS = ["user", "firm"] as const;
 type Pick = { readonly owner: string; readonly tier: (typeof TIERS)[number] };
 const fileOf = ({ owner, tier }: Pick) => ({ home: tier, path: `Settings/${owner}.json` });
-/** Every owner's user file steps on the Timeline, so a cell saved at its home can be undone. */
 const OWNER_WORKS = Object.keys(settingOwners).map((owner) =>
   bindFile(fileOf({ owner, tier: "user" })),
 );
@@ -52,7 +50,6 @@ function SettingsRoute() {
       work={{
         schema: settingsRouteState.schema,
         restoreLabel: "Restore recorded Settings Work",
-        // The Work is the picked `Settings/<owner>.json` tier file's.
         bind: () => (pick.owner ? { file: fileOf(pick) } : null),
       }}
       screen={useScreen}

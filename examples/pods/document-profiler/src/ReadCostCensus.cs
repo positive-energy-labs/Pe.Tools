@@ -1,6 +1,3 @@
-// What reading this model would cost, measured before any product read is designed around it (MINED M2, M3, M6, M7, M15).
-// Run directly, including on read-only documents. A preview group would skew private-byte measurements.
-// This census opens no transaction and stops if IsModified changes.
 public sealed class ReadCostCensus : PeScriptContainer
 {
     private static readonly BuiltInCategory[] CenterLines = Enum.GetValues(typeof(BuiltInCategory)).Cast<BuiltInCategory>()
@@ -28,7 +25,6 @@ public sealed class ReadCostCensus : PeScriptContainer
             throw new ArgumentException("Bounds: samples and category walk 1..20000 (OBB 0..1000), chunk >= 1, 10..1800 seconds.");
         budget = new ProfilerBudget(ct, ProfilerSettings.CensusBudgetSeconds);
         modifiedBefore = doc.IsModified;
-        // Baseline after compile: the Pod compile and load happened before Execute, so deltas exclude it.
         var memoryBefore = Profiler.Memory();
         var stamp = Stamp();
         var partitions = Partitions();
@@ -56,7 +52,6 @@ public sealed class ReadCostCensus : PeScriptContainer
             .Concat(headlines).Concat(Limits.Take(3)));
         var text = Artifacts.WriteText("read-cost-census.txt", summary);
         WriteLine(summary);
-        // Each headline is "subject: finding"; the Page draws them as rows.
         Result(new { status, artifact = artifact.FullPath, summary = text.FullPath, diagnostics,
             rows = headlines.Select(h => h.Split(new[] { ": " }, 2, StringSplitOptions.None))
                 .Select(h => new { subject = h[0], finding = h.Length > 1 ? h[1] : "" }).ToArray() });
@@ -111,7 +106,6 @@ public sealed class ReadCostCensus : PeScriptContainer
         return parts;
     }
 
-    // M2: link state plus per-category counts from quick-filter ids. No GetElement on members.
     private object Links(List<CensusPartition> partitions)
     {
         var rows = new List<object>();
@@ -149,7 +143,6 @@ public sealed class ReadCostCensus : PeScriptContainer
         if (p.Categories != null) return p.Categories;
         var before = PrivateBytes(); var clock = Stopwatch.StartNew();
         var rows = new List<CensusCategoryCount>(); var seen = new HashSet<long>();
-        // Centre-line helpers may not be top-level; ask for them by name so they are never folded into the residual.
         var cats = p.Doc.Settings.Categories.Cast<Category>().Concat(CenterLines.Select(b => Try(() => Category.GetCategory(p.Doc, b))).Where(x => x != null));
         foreach (var c in cats) {
             budget.Check();
@@ -163,11 +156,8 @@ public sealed class ReadCostCensus : PeScriptContainer
         return p.Categories = rows.ToArray();
     }
 
-    // M3: expand a bounded sample; slope times count is a projection, never a measurement.
     // FOOTGUN: on Chadds' IFC link (2026-10-27, probe-25) a full non-type collector walk cost ~13 KB/element, linear at ~64 MiB
-    // per 5,000 elements, while 1000 random GetElement or id-set-collector touches read ~0.3 to 0.5 KB/element. Random touches
-    // do not reproduce a walk's cost, mechanism unknown. So the projection takes the larger of the id-set slope and a bounded
-    // walk of the partition's largest model category, and it is labelled a floor.
+    // FOOTGUN: A full Revit collector walk on the Chadds IFC link cost 13 KB per element. Random GetElement samples understated it by over 25x.
     private object FirstTouch(CensusPartition p)
     {
         var before = PrivateBytes();
@@ -175,7 +165,6 @@ public sealed class ReadCostCensus : PeScriptContainer
         using (var c = new FilteredElementCollector(p.Doc).WhereElementIsNotElementType()) ids = c.ToElementIds().ToList();
         var idListBytes = PrivateBytes() - before;
         p.NonTypeCount = ids.Count;
-        // One shuffle, two disjoint slices: the first chunk is the GetElement control, the rest is the id-set collector sample.
         var drawn = Sample(ids, ProfilerSettings.CensusFirstTouchSample + ProfilerSettings.CensusChunk);
         var control = Touch(p.Doc, drawn.Take(ProfilerSettings.CensusChunk).ToList(), false);
         p.Sample = drawn.Skip(ProfilerSettings.CensusChunk).ToList();
@@ -187,8 +176,6 @@ public sealed class ReadCostCensus : PeScriptContainer
             foreach (var e in c) { budget.Check(); _ = e.Category; if (++walked == ProfilerSettings.CensusCategoryWalk) break; }
         var walkBytes = PrivateBytes() - walkBefore;
         var walkKb = walkBytes / 1024.0 / Math.Max(1, walked);
-        // A route whose whole delta is under the noise floor projects nothing: a warm run's 1.8 MB of allocator noise over
-        // 1000 elements projected +550 MiB for a 309k-element host (Chadds, run 2, 2026-10-27).
         var kb = Math.Max(walkBytes >= NoiseFloorBytes ? walkKb : 0, sample.Bytes >= NoiseFloorBytes ? sample.Kb : 0);
         var projected = kb > 0 ? (long?)(kb * 1024 * ids.Count) : null;
         var disagree = kb > 1 && kb > 3 * Math.Max(0.1, Math.Min(walkKb, sample.Kb));
@@ -213,7 +200,6 @@ public sealed class ReadCostCensus : PeScriptContainer
             budget.Check();
             var chunk = ids.Skip(i).Take(ProfilerSettings.CensusChunk).ToList();
             var b = PrivateBytes(); var touched = 0;
-            // Revit refuses to iterate an id-set collector with no filter applied.
             if (collector) { using (var c = new FilteredElementCollector(d, chunk).WhereElementIsNotElementType()) foreach (var e in c) if (e.Category != null) touched++; }
             else foreach (var id in chunk) if (d.GetElement(id)?.Category != null) touched++;
             var delta = PrivateBytes() - b; total += delta;
@@ -222,7 +208,6 @@ public sealed class ReadCostCensus : PeScriptContainer
         return (ids.Count, total, total / 1024.0 / Math.Max(1, ids.Count), clock.Elapsed.TotalSeconds, chunks);
     }
 
-    // M6: what would enter a scene as context, by ids and categories; only ImportInstances are expanded.
     private object ContextCandidates(CensusPartition p)
     {
         var cats = Categories(p);
@@ -253,16 +238,13 @@ public sealed class ReadCostCensus : PeScriptContainer
             imports, flagged };
     }
 
-    // M7: per-element orientation on a sample; route (a) oriented boxes on rotated instances, cost recorded per element.
     private object Orientation(CensusPartition p)
     {
         List<ElementId> ids;
         using (var filter = new LogicalOrFilter(new List<ElementFilter> { new ElementClassFilter(typeof(MEPCurve)), new ElementClassFilter(typeof(Wall)), new ElementClassFilter(typeof(FamilyInstance)),
-            // DirectShape and Location-less framing (IFC links) have no cheap frame; count them so the gap is visible, not absent.
             new ElementClassFilter(typeof(DirectShape)), new ElementCategoryFilter(BuiltInCategory.OST_StructuralFraming) }))
         using (var c = new FilteredElementCollector(p.Doc).WhereElementIsNotElementType().WherePasses(filter)) ids = c.ToElementIds().ToList();
         var sample = Sample(ids, ProfilerSettings.CensusOrientationSample);
-        // Report yaw in the host frame: a link's own frame hid Chadds' 45-degree link placement. Several placements have no one host frame.
         var placements = p.LinkInstanceIds.Select(id => doc.GetElement(new ElementId(id)) as RevitLinkInstance).Where(li => li != null)
             .Select(li => Math.Round(Yaw(li.GetTotalTransform().BasisX), 6)).Distinct().ToList();
         var offset = placements.Count == 1 ? placements[0] : 0;
@@ -277,7 +259,6 @@ public sealed class ReadCostCensus : PeScriptContainer
             if (x == null) { var k = (e?.GetType().Name ?? "missing") + "/" + (e?.Category?.Name ?? "-"); noFrame[k] = noFrame.TryGetValue(k, out var n) ? n + 1 : 1; continue; }
             if (Math.Abs(x.X) + Math.Abs(x.Y) < 1e-6) { vertical++; continue; }
             var a = Mod90(Yaw(x) + offset); angles.Add(a);
-            // Oriented boxes compare against the world box of the element's own document, so select on its own-document yaw.
             var own = Mod90(Yaw(x));
             if (e is FamilyInstance r && !(e.Location is LocationCurve) && Math.Min(own, 90 - own) > 2 && rotated.Count < ProfilerSettings.CensusObbSample) rotated.Add(r);
         }
@@ -292,7 +273,6 @@ public sealed class ReadCostCensus : PeScriptContainer
             orientedBoxes = OrientedBoxes(rotated) };
     }
 
-    // Route (a): symbol geometry GetBoundingBox through GeometryInstance, no Triangulate. Still generates geometry.
     private object OrientedBoxes(List<FamilyInstance> rotated)
     {
         var ratios = new List<double>(); var before = PrivateBytes(); var clock = Stopwatch.StartNew();
@@ -320,7 +300,6 @@ public sealed class ReadCostCensus : PeScriptContainer
             note = "Per-element cost is geometry generation; elements expanded by first-touch or orientation are warm. Reference volume is the route (a) box, not a mesh." };
     }
 
-    // Levels and base points that poison extents, plus sampled elements far outside robust extents.
     private object Extents(CensusPartition p)
     {
         var levels = new FilteredElementCollector(p.Doc).OfClass(typeof(Level)).Cast<Level>().Select(l => new { l.Name, id = l.Id.Value, l.Elevation }).OrderBy(l => l.Elevation).ToList();
@@ -373,7 +352,6 @@ public sealed class ReadCostCensus : PeScriptContainer
         return new { basis = "measured", openViews = views, openViewsNote = uidoc == null ? "No UIDocument: open views unobservable." : null, documents, memory = Profiler.Memory(), worksharing };
     }
 
-    // E3 method: duct fitting connector reconstructability, and insulation thickness parity with its host.
     private object Fidelity()
     {
         List<ElementId> fittingIds;
@@ -458,7 +436,6 @@ public sealed class ReadCostCensus : PeScriptContainer
         return (o1 + d1 * ((b * e - c * d) / den), o2 + d2 * ((a * e - b * d) / den));
     }
 
-    // M15: what a version-keyed cache could key on.
     private object Freshness(CensusPartition p)
     {
         var version = Try(() => Document.GetDocumentVersion(p.Doc));
@@ -490,7 +467,6 @@ public sealed class ReadCostCensus : PeScriptContainer
             var members = new[] { best - 1, best, best + 1 }.Select(i => (i + 18) % 18).Where(i => !taken[i]).ToList();
             foreach (var i in members) taken[i] = true;
             var inFrame = angles.Where(a => members.Contains((int)(a / 5) % 18)).ToList();
-            // Circular mean on the 90-degree circle: scale by four so 89 and 1 degree average to 0.
             var mean = Math.Atan2(inFrame.Sum(a => Math.Sin(a * Math.PI / 45)), inFrame.Sum(a => Math.Cos(a * Math.PI / 45))) * 45 / Math.PI;
             frames.Add(new CensusFrame { AngleDegrees = Math.Round(mean < 0 ? mean + 90 : mean, 1), Share = inFrame.Count / (double)angles.Count, Elements = inFrame.Count });
         }

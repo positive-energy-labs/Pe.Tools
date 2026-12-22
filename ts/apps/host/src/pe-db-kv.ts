@@ -1,8 +1,3 @@
-/**
- * Typed JSON and log state stored in `pe.db` `kv` (`WITHOUT ROWID`, primary key `(ns, key)`).
- * Shares the host's one `sharedPeDb` handle under `<state>/host/<serviceName>/pe.db`, falling
- * back to `<state>/pe.db` for standalone synthetic `StateRoot` fixtures.
- */
 import { isAbsolute, relative } from "node:path";
 import { and, desc, eq, gte, lt } from "drizzle-orm";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
@@ -28,7 +23,6 @@ function read<A>(root: Root, absent: A, query: (db: CoreDb) => A): A {
     throw unavailable(root, error);
   }
 }
-// A caller may refuse an edit inside the transaction. Preserve its exception after rollback.
 class EditRefused extends Error {}
 function fromCaller<A>(run: () => A): A {
   try {
@@ -83,7 +77,6 @@ const upsertRow = (db: CoreDb, ns: string, key: string, value: string): void => 
     .run();
 };
 
-/** Portable POSIX relative scope key under `state` (no drive letters or backslashes). */
 export function stateScopeKey(root: StateRoot | StateDirectory): string {
   if (!("path" in root)) return "root";
   const rel = relative(root.machine.state, root.path).replaceAll("\\", "/");

@@ -8,12 +8,6 @@ using Pe.Revit.Failures;
 
 namespace Pe.Revit.FamilyFoundry.Reconcile;
 
-/// <summary>
-///     The one DocOperation: capture current, diff against desired (a full family.json or a patch merged onto the
-///     capture), run the lowered inner queue, capture again, and put the residue on the receipt. Build from
-///     template, bulk patch and normalize are this op with three inputs. The processor (or the caller's
-///     <see cref="FamilyVisit" />) holds the transaction; the inner queue opens none.
-/// </summary>
 public sealed class ReconcileFamily : DocOperation<DefaultOperationSettings> {
     private readonly FamilyModel? _desired;
     private readonly FamilyPatch? _patch;
@@ -24,7 +18,6 @@ public sealed class ReconcileFamily : DocOperation<DefaultOperationSettings> {
     private FamilyReceipt? _candidateReceipt;
     private readonly Func<Document, FamilySharedParameterSource>? _sharedSource;
 
-    /// <summary>Apply specified state; unmentioned family contents remain unchanged.</summary>
     public ReconcileFamily(FamilyModel desired, bool dryRun = false, Func<Document, FamilyModel>? capture = null,
         Func<Document, FamilySharedParameterSource>? sharedSource = null, ExecutionOptions? executionOptions = null) : base(new DefaultOperationSettings()) {
         this._desired = desired;
@@ -34,7 +27,6 @@ public sealed class ReconcileFamily : DocOperation<DefaultOperationSettings> {
         this._sharedSource = sharedSource;
     }
 
-    /// <summary>Patch mode: omission = unchanged, null = delete, {} = ensure; `run` rules ride along.</summary>
     public ReconcileFamily(FamilyPatch patch, bool dryRun = false, Func<Document, FamilyModel>? capture = null, string? expectedPlanHash = null,
         Func<Document, FamilySharedParameterSource>? sharedSource = null, ExecutionOptions? executionOptions = null) : base(new DefaultOperationSettings()) {
         this._patch = patch;
@@ -46,22 +38,18 @@ public sealed class ReconcileFamily : DocOperation<DefaultOperationSettings> {
         this.FailurePolicy = new FamilyFailurePolicy(patch.Run?.Failures);
     }
 
-    /// <summary>The patch's `run.failures`, applied by the visit that runs this operation; default rejects.</summary>
     public FamilyFailurePolicy FailurePolicy { get; } = FamilyFailurePolicy.Reject;
 
     public override string Description => this._patch is null
         ? $"Reconcile the family to family.json '{this._desired!.Family.Name}'"
         : "Reconcile the family to a patch";
 
-    /// <summary>Set per family by Execute; the processor's context.Tag is internal, so the receipt rides here.</summary>
     public FamilyPlan? LastPlan { get; private set; }
     public FamilyReceipt? LastReceipt { get; private set; }
     public string? ObservedParametersDigest { get; private set; }
     public IReadOnlyList<string> ObservedResourceIds { get; private set; } = [];
 
     internal void Complete(bool committed, IReadOnlyList<(string Edit, bool IsError, string Message)>? diagnostics = null) {
-        // Resolutions Revit took under run.failures are geometry the patch never named, and warnings acknowledged while the family
-        // opened are the user's to see (F-J3-7); both ride the receipt as RunEffects.
         var resolutions = (diagnostics ?? []).Where(d => d.Message.StartsWith(FamilyFailurePolicy.ResolvedPrefix, StringComparison.Ordinal) ||
                                                          d.Edit == FamilyVisit.OpenEdit && !d.IsError)
             .Select(d => $"{d.Edit}: {d.Message}").ToList();
@@ -116,7 +104,6 @@ public sealed class ReconcileFamily : DocOperation<DefaultOperationSettings> {
             desired = source.Resolve(afterMigration.Value, patch.Patch);
             desired = FamilyPreparation.ResolveNativeFormulas(desired, doc.Document, formulaCache);
             applyPlan = FamilyReconciler.Reconcile(desired, current, UnitResolvers.Revit(doc.Document), this._patch?.Run, source.GetDefinition, executionOptions: this._executionOptions);
-            // An identity-only migration keeps the pre-migration intent as the residue baseline (FamilyPlan.IsIdentityOnlyMigration).
             if (plan.IsIdentityOnlyMigration(prepared.Original, current)) desired = prepared.Desired!;
         }
         if (applyPlan.Refusals.Count > 0)
@@ -133,30 +120,24 @@ public sealed class ReconcileFamily : DocOperation<DefaultOperationSettings> {
             .Any(connector => connector.Value is Newtonsoft.Json.Linq.JObject fields && fields["associate"] is not null) == true;
         if (connectorRule is not null)
             ResolveConnectorIntent(doc, desired!, observed, connectorRule, authoredConnectorAssociations);
-        // run.clean is a declared effect: the planes, lines, nested families and their dimensions it purged are not residue.
         var purged = new HashSet<string>(StringComparer.Ordinal);
         if (this._patch?.Run?.Clean is { Enabled: true } clean) {
             if (clean.EnablePurgeReferencePlanes) { purged.Add("refPlanes"); purged.Add("dimensions"); }
             if (clean.EnablePurgeModelLines) purged.Add("refLines");
             if (clean.EnablePurgeNestedFamilies) purged.Add("nested");
         }
-        // Connectors and forms name planes by position; a purge renumbers them and the re-read comes back Unverifiable or Recreate.
         var replaned = purged.Contains("refPlanes");
         var residue = FamilyReconciler.Diff(desired!, observed, UnitResolvers.Revit(doc.Document))
             .Where(r => !purged.Contains(r.Section) && !(replaned && r.Section is "connectors" or "forms" && r.Kind is ChangeKind.Unverifiable or ChangeKind.Recreate)).ToList();
-        // Score what ran, plus the committed changes source migration absorbed before the replan; residue is the test either way.
         var applied = applyPlan.Changes.Select(c => (c.Section, c.Key)).ToHashSet();
         var scored = applyPlan.Changes.Concat(plan.Changes.Where(c => !applied.Contains((c.Section, c.Key)))).ToList();
         var outcomes = scored.Select(c => new ChangeOutcome(c,
             residue.Any(r => r.Section == c.Section && r.Key == c.Key) ? LogStatus.Error : LogStatus.Success,
             c.Section == "parameters.sources" ? string.Join("; ", logs.SelectMany(l => l.Entries).Select(e => $"{e.Name}: {e.Message}")) : null)).ToList();
-        // A value left uncarried for want of a declared unit rides the receipt by name (ruling 2026-09-19); preview may already name it.
         this._candidateReceipt = new FamilyReceipt(ctx.FamilyName, plan.PlanHash, applyPlan.PlanHash, outcomes,
             plan.RunEffects.Concat(unitReports).Distinct(StringComparer.Ordinal).ToList(), residue, observed.Unmodeled,
             residue.Count == 0 && logs.All(l => l.PendingCount == 0), this.ObservedParametersDigest, this.ObservedResourceIds);
         if (!this._candidateReceipt.Converged) {
-            // The operation logs die with this throw, so a residue cell carries what its own per-type write logged:
-            // a write that succeeded means a later operation overwrote the cell (the dimension-label leak, 2026-11-23).
             string Wrote(FamilyChange r) => r.Cell is not { } cell ? "" :
                 logs.SelectMany(l => l.Entries).LastOrDefault(e => e.Name == cell.Parameter && e.FamilyTypeName == cell.Type) is { } entry
                     ? $", its write logged {entry.Status}: {entry.Message}" : ", no write logged";
@@ -175,9 +156,8 @@ public sealed class ReconcileFamily : DocOperation<DefaultOperationSettings> {
         };
         var native = new FilteredElementCollector(document).OfClass(typeof(ConnectorElement)).Cast<ConnectorElement>()
             .Where(connector => connector.IsPowerConnector()).ToList();
-        if (native.Count == 0 && !rule.CreateIfAbsent) return; // associate-only rule on a family without an electrical connector
+        if (native.Count == 0 && !rule.CreateIfAbsent) return;
         if (native.Count == 0) throw new InvalidOperationException("Electrical connector normalization left no electrical connector.");
-        // The associable slots differ by classification (an unbalanced connector drives phase 1), so intent is per system type, never merged.
         var intended = new Dictionary<ConnectorSystemType, Dictionary<string, string>>();
         foreach (var connector in native) {
             var system = connector.SystemClassification == MEPSystemClassification.PowerUnBalanced
@@ -192,13 +172,11 @@ public sealed class ReconcileFamily : DocOperation<DefaultOperationSettings> {
             }
             intended[system] = slots;
         }
-        // Authored associations still have to survive the ordinary diff, including conflicts with the run rule.
         if (authoredConnectorAssociations) return;
-        // Only power connectors can carry these associations; Data, Controls and the rest are electrical but never associated here.
         var expected = desired.Connectors.Where(item => item.Value.Domain == ConnectorDomain.Electrical &&
             item.Value.SystemType is ConnectorSystemType.PowerBalanced or ConnectorSystemType.PowerUnBalanced).ToList();
         foreach (var (key, connector) in expected) {
-            if (!intended.TryGetValue(connector.SystemType, out var slots)) continue; // no native connector of this classification to copy intent from
+            if (!intended.TryGetValue(connector.SystemType, out var slots)) continue;
             var serializer = JsonSerializer.Create(FamilyModelJson.Settings);
             var json = Newtonsoft.Json.Linq.JObject.FromObject(connector, serializer);
             var associations = json["associate"] as Newtonsoft.Json.Linq.JObject ?? new Newtonsoft.Json.Linq.JObject();
@@ -206,7 +184,6 @@ public sealed class ReconcileFamily : DocOperation<DefaultOperationSettings> {
             json["associate"] = associations;
             desired.Connectors[key] = json.ToObject<FamilyModelConnector>(serializer)!;
         }
-        // Native host selection is part of create-if-absent; no other observed geometry becomes expected state.
         var created = captured.Connectors.Where(item => item.Value.Domain == ConnectorDomain.Electrical &&
             item.Value.SystemType is ConnectorSystemType.PowerBalanced or ConnectorSystemType.PowerUnBalanced).ToList();
         if (expected.Count == 0) {
@@ -215,8 +192,6 @@ public sealed class ReconcileFamily : DocOperation<DefaultOperationSettings> {
                 intended.TryGetValue(ConnectorSystemType.PowerBalanced, out var adopted) && ExactAssociations(created[0].Value, adopted))
                 desired.Connectors.Add(created[0].Key, created[0].Value);
             else if (rule.CreateIfAbsent && native.Count != 1)
-                // The loop above already proved every native power connector carries the rule's associations. One connector the capture
-                // cannot express (face-hosted, rung 5b: 7 of 13 families) is the requested result plus an unmodeled fact, not a refusal.
                 throw new InvalidOperationException($"Electrical connector normalization left {native.Count} native power connectors; the rule creates one.");
         }
     }

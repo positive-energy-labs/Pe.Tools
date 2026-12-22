@@ -1,6 +1,5 @@
 import type { ReadingState } from "@pe/host-contracts/agent";
 import { reasonOf } from "../context.ts";
-/** The route owns state, acquisition and layout; these adapters supply pane content. */
 import type { ReactNode } from "react";
 import { Menu, useCollection } from "@pe/ui/list";
 import { Button, Cell, Chip, Switcher } from "@pe/ui/write";
@@ -35,7 +34,6 @@ const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { maximumFractionDig
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    // L3: decoration sheds before the value. The label lane is capped, so every control ends on one edge.
     <div className="grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)] items-center gap-2">
       <span className="truncate text-ink-2">{label}</span>
       {children}
@@ -44,7 +42,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
-/** A typed number: Enter or blur commits, Escape restores, a refusal keeps the typed text. */
 function Num(p: {
   label: string;
   unit?: string;
@@ -72,7 +69,6 @@ function Num(p: {
   );
 }
 
-/** The duct material: a menu of the roughness presets; a typed roughness reads as custom. */
 function Material(p: { roughness: number; onPick: (roughness: number) => void }) {
   const names = Object.keys(materials) as (keyof typeof materials)[];
   const current = names.find((name) => materials[name] === p.roughness) ?? "custom";

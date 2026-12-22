@@ -14,8 +14,6 @@ import { useShellLine, type ShellLine } from "../line-scope";
 import { RegisterRows } from "../register-rows";
 import { recentRefusal, recentRevitTargets, useDeskReadings, useRevitLaunch } from "./model";
 
-/** The whole desk: the open documents' boards, the running Revits, Work without a Place, the
- *  Register, and the way to open a document in Revit. Its manual opens beside it, as a tool's. */
 export function WholeDesk(props: {
   top: ReactNode;
   foot: ReactNode;
@@ -139,12 +137,10 @@ function Body({
   );
 }
 
-/** Work no Place holds: on an open document, or kept read-only while its document is closed. */
 function LooseWork() {
   const line = useShellLine();
   const held = new Set(line.places.map(({ tab }) => tab.work ?? undefined));
   const work = line.works.filter((item) => !held.has(item.id));
-  // Work is open when it can resume: on no document, or on one that is open.
   const open = (item: (typeof work)[number]) => {
     if (!item.url) return false;
     const target = linkDocument(new URL(item.url, "http://place.invalid").searchParams);
@@ -184,7 +180,6 @@ function WorkCard({ work }: { work: ShellLine["works"][number] }) {
   );
 }
 
-/** The outcome takes the row's free middle, so its landing never moves the verbs sideways. */
 function RevitVerbs({ session }: { session: MachineSession }) {
   const { verbs, strip } = useLifecycle({ session });
   return (

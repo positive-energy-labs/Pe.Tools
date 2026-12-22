@@ -1,17 +1,4 @@
-// Usage-example index generator for the local Revit API docs tool.
-//
-// Compiles the repo's C# source against the local Revit install assemblies and
-// records, for every referenced Autodesk.Revit.* member, the doc-comment ID and
-// the file/line-range of each usage site. The MCP joins this against the
-// RevitAPI.xml BM25 index so search results point at real, uncut local code.
-//
-// Run:  dotnet run tools/usage-index/UsageIndex.cs -- \
-//         --source source --revit "C:\Program Files\Autodesk\Revit 2026" \
-//         --out .artifacts/usage-index/examples.json
-//
-// ponytail: single compilation without nuget refs — usages inside files that
-// depend on unresolved packages can miss (var receivers); rerun under MSBuildWorkspace
-// if coverage ever measurably matters.
+// TODO: 2026-12-21 Resolve package references if missing receivers cause usage search gaps.
 
 #:package Microsoft.CodeAnalysis.CSharp@4.14.0
 #:property JsonSerializerIsReflectionEnabledByDefault=true
@@ -76,7 +63,6 @@ var resolved = 0;
 
 foreach (var tree in trees)
 {
-    // NB: ignoreAccessibility:true degrades ctor resolution to error symbols here — keep the plain model
     var model = compilation.GetSemanticModel(tree);
     var root = tree.GetRoot();
 
@@ -91,13 +77,12 @@ foreach (var tree in trees)
             _ => null,
         };
         if (symbol is null or INamespaceSymbol) continue;
-        if (symbol is IMethodSymbol { AssociatedSymbol: not null }) continue; // accessors surface via their property
+        if (symbol is IMethodSymbol { AssociatedSymbol: not null }) continue;
 
         var assembly = symbol.ContainingAssembly?.Name ?? "";
         if (!assembly.StartsWith("RevitAPI", StringComparison.Ordinal)) continue;
 
         var docId = symbol.OriginalDefinition.GetDocumentationCommentId();
-        // error-symbol fallbacks produce container-less IDs; they'd never join against RevitAPI.xml
         if (docId is null || !docId.StartsWith($"{docId[0]}:Autodesk.", StringComparison.Ordinal)) continue;
 
         var enclosingDecl = node.AncestorsAndSelf().FirstOrDefault(a =>
@@ -127,7 +112,6 @@ static ISymbol? Resolve(SemanticModel model, SyntaxNode node)
     return info.Symbol ?? info.CandidateSymbols.FirstOrDefault();
 }
 
-// diverse-first: one site per file before repeats, capped per member
 var members = sites.ToDictionary(
     kv => kv.Key,
     kv => kv.Value

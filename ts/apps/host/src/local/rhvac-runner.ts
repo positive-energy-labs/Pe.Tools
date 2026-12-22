@@ -1,17 +1,5 @@
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { checkoutLayout } from "../desktop-config.ts";
-/**
- * Desktop RHVAC .r10 local ops (Node/PowerShell/FS implementation — lives exclusively in
- * `apps/host/src/local/` so `@pe/rooms-host` stays 100% Worker-portable with zero `node:*` imports).
- *
- * An .r10 file is an Access 97 Jet database only the 32-bit Jet driver can open, so
- * open/assemblies/sync spawn the repo's proven scripts (`dotnet/Pe.Revit.Takeoff/Rhvac/*.ps1`)
- * under SysWOW64 PowerShell and exchange JSON through temp files. Pure file/process ops — no
- * Revit session.
- *
- * Script paths resolve from the checkout root (`sourceRoot`), so the lane exists on dev hosts only;
- * the installed lane reports a clear "unavailable" (501) error instead of guessing.
- */
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -40,8 +28,6 @@ import { Effect, FileSystem, Option } from "effect";
 export type RhvacRoots = { sourceRoot: string | null; rootPath: string };
 
 const PS32_EXE = "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe";
-// project-a (150 room rows, the firm's most complex file) extracts in ~10-30s in the
-// 32-bit lane; edits do per-room queries on top of a full copy. Generous but bounded.
 const EXTRACT_TIMEOUT_MS = 120_000;
 const SAVE_TIMEOUT_MS = 300_000;
 
@@ -94,12 +80,6 @@ export const rhvacAssembliesDesktop = Effect.fnUntraced(function* (
   );
 });
 
-/**
- * The one atomic write lane for an .r10 the engineer keeps: seed systems, insert each new room,
- * update existing ones, optionally drop the template's blank seed room — then swap the target in
- * place behind a lock check, a working copy, validation, and a timestamped backup (`sync-rhvac.ps1`
- * owns that envelope; `export-rhvac.ps1` owns every SQL statement).
- */
 export const rhvacSyncDesktop = Effect.fnUntraced(function* (
   roots: RhvacRoots,
   input: RhvacSyncRequest,
@@ -179,7 +159,6 @@ export const rhvacSyncDesktop = Effect.fnUntraced(function* (
   );
 });
 
-/** Hand an .r10 to Elite RHVAC through its Windows file association. */
 export const rhvacLaunchDesktop = Effect.fnUntraced(function* (
   input: RhvacPathRequest,
   launch?: (path: string) => Promise<void>,
@@ -203,7 +182,6 @@ export const rhvacLaunchDesktop = Effect.fnUntraced(function* (
   return { path: input.path, launched: true } satisfies RhvacLaunchResult;
 });
 
-/** Every .r10 in one folder — the legal-options source for a route's `.r10` binding. */
 export const rhvacListDesktop = Effect.fnUntraced(function* (input: RhvacListRequest) {
   const key = "rhvac.list";
   const exists = (yield* statOrNull(input.dir, key))?.type === "Directory";
@@ -219,10 +197,6 @@ export const rhvacListDesktop = Effect.fnUntraced(function* (input: RhvacListReq
   return { dir: input.dir, exists, files } satisfies RhvacListData;
 });
 
-/**
- * Takeoff snapshots for an .r10 project (`<dir>/takeoff/*.tsv` and `<dir>/room-map.json`).
- * No takeoff data is an empty result, not an error — the plan overlay is optional.
- */
 export const rhvacTakeoffDesktop = Effect.fnUntraced(function* (input: RhvacPathRequest) {
   const key = "rhvac.takeoff";
   if (!input.path.toLowerCase().endsWith(".r10"))
@@ -255,8 +229,6 @@ export const rhvacTakeoffDesktop = Effect.fnUntraced(function* (input: RhvacPath
     roomMap,
   } satisfies RhvacTakeoffData;
 });
-
-// --- edit payload conversion ---------------------------------------------------
 
 function toLaneRoom(key: string, room: RhvacInsertRoomData) {
   const wallOrdinals = new Set(room.walls.map((wall) => wall.index1));
@@ -320,8 +292,6 @@ function toLaneRoom(key: string, room: RhvacInsertRoomData) {
     })),
   };
 }
-
-// --- 32-bit lane plumbing ------------------------------------------------------
 
 const runRhvacScript = Effect.fnUntraced(function* (
   sourceRoot: string | null,

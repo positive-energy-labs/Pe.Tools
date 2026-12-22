@@ -38,15 +38,11 @@ test("GitHub Actions jobs use Blacksmith and isolate NuGet restore credentials",
         `${name} must disable MSBuild node reuse when supplying a NuGet feed credential`,
       ).toBe("1");
     }
-    // Resolved jobs, so an aliased job is checked as GitHub sees it. A job without its own string
-    // `runs-on` (a reusable `uses:` call, a `<<:` merge key, a list or a group) fails closed.
     const jobs: unknown = document.toJS().jobs;
     expect(isRecord(jobs), name).toBe(true);
     if (!isRecord(jobs)) continue;
     for (const [key, job] of Object.entries(jobs)) {
       const runner = isRecord(job) ? job["runs-on"] : undefined;
-      // Any core count and OS image, optionally Blacksmith's documented flex-scheduling suffix;
-      // anything else (ubuntu-latest, windows-latest) silently falls back to GitHub-hosted runners.
       expect(
         typeof runner === "string" &&
           /^blacksmith-\d+vcpu-[a-z0-9-]+(;scheduling=flex)?$/.test(runner),
@@ -56,14 +52,10 @@ test("GitHub Actions jobs use Blacksmith and isolate NuGet restore credentials",
   }
 });
 
-// Agents push branches only to move work between machines, so a wildcard push trigger bills every
-// handoff (Dec 2026: $319 in six days). Only these push-dispatched lanes may match a pattern.
 const WILDCARD_PUSH_ALLOWLIST: Record<string, string[]> = {
   "installer-candidate.yml": ["candidate/installer/**"],
 };
 
-// Every other event (pull_request, pull_request_target, schedule, workflow_run, ...) scales with
-// pushes or time, not landings. Add a workflow's event here only with a one-line reason.
 const EVENT_ALLOWLIST: Record<string, Record<string, string>> = {};
 
 const PUSH_KEYS = ["branches", "paths", "paths-ignore"];
@@ -73,7 +65,6 @@ test("workflows trigger only on named branch pushes and by hand", () => {
   for (const name of readdirSync(workflows).filter((file) => /\.ya?ml$/.test(file))) {
     const document = parseDocument(readFileSync(resolve(workflows, name), "utf8"));
     const on: unknown = document.toJS().on;
-    // `on: push` and `on: [push]` are shorthand for a push trigger with no filter.
     const events: Record<string, unknown> = isRecord(on)
       ? on
       : Object.fromEntries([on ?? []].flat().map((event) => [String(event), null]));
@@ -84,7 +75,6 @@ test("workflows trigger only on named branch pushes and by hand", () => {
     ).toEqual([]);
     if (!("push" in events)) continue;
     const push = events.push;
-    // A push with no branch filter, `branches-ignore`, or `tags` runs on pushes nobody named.
     expect(isRecord(push), `${name} push trigger must be a map naming its branches`).toBe(true);
     if (!isRecord(push)) continue;
     expect(

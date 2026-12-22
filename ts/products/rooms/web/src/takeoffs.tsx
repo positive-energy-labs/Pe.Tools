@@ -17,7 +17,6 @@ type PlansData = z.output<typeof declared.reads.plans.output>["value"];
 type CapturesData = z.output<typeof declared.reads.captures.output>["value"];
 type Row = TakeoffsCoreData["rows"][number];
 
-/** The region table's sortable, searchable columns (list's table sorts only a declared field). */
 const REGION_FIELDS = [
   { id: "name", label: "name", of: (row: Row) => row.name },
   { id: "tag", label: "system tag", of: (row: Row) => row.systemTag },
@@ -169,7 +168,6 @@ export function TakeoffsScreen({
     },
   ];
 
-  // The plans and regions draw once their first reads answer, so arriving rows move nothing.
   if ((core.status === "loading" && !core.data) || (plans.status === "loading" && !plans.data))
     return null;
 
@@ -205,7 +203,6 @@ export function TakeoffsScreen({
           )),
         )}
       </fieldset>
-      {/* The named button goes last: its outcome slot takes the row's rest. */}
       <div className="flex items-center gap-2">
         <Button
           label="refresh"

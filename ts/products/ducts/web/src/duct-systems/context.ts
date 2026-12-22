@@ -23,7 +23,6 @@ export type DuctsNetworkData = z.output<typeof network.output>["value"];
 export type DuctsRosterData = z.output<typeof roster.output>["value"];
 export type DuctsWorkDoc = z.output<typeof product.work.schema>;
 
-/** A Work cell as `work.at` hands it (the app's `workCellAt`): what this screen reads of it. */
 export type CellHandle = {
   readonly value: { readonly edit?: { readonly value?: unknown; readonly by?: Author } };
   readonly refusal: string | null;

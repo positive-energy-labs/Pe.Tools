@@ -14,7 +14,6 @@ public sealed class CanvasFocus {
         if (candidate == this._lastCandidate) return;
         this._lastCandidate = candidate;
         if (!IsChild(revitWindow, candidate)) return;
-        // Revit routes drawing shortcuts through its MFC view HWND.
         var name = new StringBuilder(64);
         if (GetClassName(candidate, name, name.Capacity) == 0 ||
             !name.ToString().StartsWith("AfxFrameOrView", StringComparison.Ordinal)) return;
@@ -29,8 +28,6 @@ public sealed class CanvasFocus {
 
     public static nint CaptureOrigin() => GetFocus();
 
-    // Whether the foreground thread's keyboard focus is inside `webViewWindow`. The WebView's focused window belongs to
-    // the browser process, so ask the foreground thread rather than this one.
     public static bool HoldsKeyboard(nint webViewWindow) {
         var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
         return webViewWindow != 0 && GetGUIThreadInfo(0, ref info) &&

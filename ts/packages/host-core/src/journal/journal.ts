@@ -1,15 +1,4 @@
 import type { NativeStepEvidence } from "../ports.ts";
-/**
- * `ActionJournal` + `RunRegistry` + `WorkRead` + `WorkWrite` over `AuthorityDb` (ADR 0050, 0038).
- *
- * Rows are the truth: `command` (receipt JSON + state), `op_attempt` (per-step state, dispatch
- * stamp, evidence), `host_fact` (publication order), `kv` (declared retirements), `subject` and
- * `work_edit` (Work). Nothing durable is mirrored in memory; the only live state is the run book
- * (runs die with the process by design) and one fiber per running command.
- *
- * One Layer builds all four, so Stop (`RunRegistry.apply`) reaches `cancelRun` and every write
- * door reads the same run book synchronously inside its own transaction, with no Layer cycle.
- */
 import { z } from "zod";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
@@ -50,7 +39,6 @@ import {
 } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { productPathNames } from "@pe/host-contracts/contracts";
-// The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
 import { command, opAttempt } from "../../../host-internal/src/sqlite/schema-journal.ts";
 import { hostFact } from "../../../host-internal/src/sqlite/schema-facts.ts";
 import { kv } from "../../../host-internal/src/sqlite/schema-meta.ts";
@@ -110,19 +98,13 @@ import {
   workHistory,
 } from "./work-rows.ts";
 
-/* ── The stored receipt ───────────────────────────────────────────────────────────────────── */
-
 type StepState = "running" | "succeeded" | "failed" | "unknown" | "cancelled";
-/** A command also settles `incomplete`: a known succeeded step is never erased by a later failure. */
 type CommandState = StepState | "incomplete";
 interface Step extends NativeStepEvidence {
   readonly id: string;
   readonly key: string;
-  /** Core steps are ADR 0050 `native` attempts. */
   readonly kind: "native";
-  /** The `HostContributions.steps` kind that runs it (the CLI); absent: Revit, via the Fleet. */
   readonly via?: string;
-  /** The Revit session an `execute` step named itself; absent: the command target's session. */
   readonly session?: string;
   readonly input: unknown;
   state: StepState;
@@ -168,7 +150,6 @@ const asReceipt = (r: Draft): ActionReceipt =>
 const asFactReceipt = ({ claims: _, boundRetirement: __, ...r }: Draft): ActionReceipt =>
   r as unknown as ActionReceipt;
 
-// New declarations require a live Work key and editable path. Retained evidence stays readable.
 const retirementCellsSchema = retainedAttempt.shape.boundRetirement
   .unwrap()
   .shape.cells.element.extend({
@@ -184,11 +165,6 @@ const cancellationRefusal = (draft: Draft, message: string) =>
     ? new Refused({ problem: "action.cancelled", message, status: CANCELLED })
     : null;
 const encoder = new TextEncoder();
-/**
- * One row per `execute` command until its steps are all settled: `ran` says whether its run
- * returned. It is how a later boot tells an `execute` row (whose run died with the process) from
- * a legacy pre-planned row (whose steps were its whole plan).
- */
 const EXECUTE_NS = "journal.execute";
 const blocked = {
   failed: "An earlier step did not succeed, so this step was never sent.",
@@ -199,7 +175,6 @@ const blocked = {
   stranded:
     "The host stopped before this command finished; its sent steps are settled, but what it would have done next is unknown.",
 };
-/** Who runs a step: a `HostContributions.steps` runner, or the Fleet on one Revit session. */
 type StepRoute = { readonly runner: StepContribution } | { readonly session: string };
 
 const storage = (error: DbError) =>
@@ -211,7 +186,6 @@ const storage = (error: DbError) =>
 const notFound = (id: string) =>
   new Refused({ problem: "action.not-found", message: `No action ${id}`, status: 404 });
 const iso = (ms: number) => new Date(ms).toISOString();
-/** The target's Revit session, or null: an empty id names no session. */
 const sessionOf = (target: ExecutionTarget) =>
   ((target.kind === "session" || target.kind === "document") && target.session) || null;
 const receiptDepsOf = (draft: Draft): ReadonlyArray<FeedDep> => [
@@ -228,16 +202,12 @@ const hasWriteStep = (draft: Draft): boolean =>
         ["wrote", "unknown", "restoreFailed"].includes(s.touched.kind)),
   );
 
-/** The `op_attempt.state` a receipt step projects to (the CHECKs and triggers hold the rest). */
 function attemptState(step: Step) {
   switch (step.state) {
     case "running":
       return step.dispatchedAt ? "dispatched" : "pending";
     case "failed":
     case "cancelled":
-      // A dispatch stamp is sticky (ADR 0050): a provably unsent step that was already stamped
-      // keeps its stamp and settles `unknown`, never `refused`, and never an evidence-less native
-      // `cancelled` (the evidence trigger refuses that).
       if (step.notDispatched)
         return step.dispatchedAt ? "unknown" : step.state === "failed" ? "refused" : "cancelled";
       return step.state;
@@ -248,10 +218,6 @@ function attemptState(step: Step) {
   }
 }
 
-/**
- * The command's state from its steps; terminal fields are rewritten from scratch. `open`: an
- * `execute` run is still live and may add steps, so settled steps alone never conclude it.
- */
 function conclude(draft: Draft, open: boolean) {
   delete draft.result;
   delete draft.error;
@@ -274,14 +240,12 @@ function conclude(draft: Draft, open: boolean) {
   draft.error = bad.error ?? "The action did not succeed";
   draft.status = bad.status ?? 500;
   if (!sent && bad.state !== "unknown") draft.notDispatched = true;
-  // A step that landed before a later failure or cancel is never erased (desktop `settle`).
   if (bad.state !== "unknown" && steps.some((step) => step.state === "succeeded")) {
     draft.state = "incomplete";
     draft.result = null;
   }
 }
 
-/** Leave proven batches undecided until finish or strand rechecks them, even on failure. */
 function decide(draft: Draft, open = false): CommandState {
   conclude(draft, open);
   const state: CommandState = draft.state;
@@ -306,22 +270,12 @@ const blockPending = (draft: Draft, error: string) => {
   return count;
 };
 
-/* ── Sync row access (inside one AuthorityDb transaction) ─────────────────────────────────── */
-
 const parseDraft = (json: string): Draft => {
   const draft = JSON.parse(json) as Draft;
-  // Only the indexed evidence format can retire cells. Legacy plans cannot.
   if (draft.boundRetirement?.mode !== "tokens") delete draft.boundRetirement;
   return draft;
 };
 
-/**
- * The basis the next reviewed step of a command must find. The first carries the sealed review; each
- * later one chains on the basis its predecessor reported reaching in the API turn it finished in
- * (`ReviewedStepBasis`), so the command's own write is no foreign edit and any edit after it is.
- * A predecessor that reported nothing (refused, failed, unknown, still running, or finished late)
- * leaves the chain where it was: if it wrote, Revit refuses the next step. Never the latest roster.
- */
 const chainedReview = (
   db: CoreDb,
   commandId: string,
@@ -441,7 +395,6 @@ function fact(
   return seq;
 }
 
-/** Flags the command, blocks its queued steps, and names the dispatched steps to signal. */
 function requestCancel(
   db: CoreDb,
   row: Loaded,
@@ -464,7 +417,6 @@ const reusedRefusal = (id: string) =>
     message: `Action id ${id} already names a different command`,
     status: 409,
   });
-/** Intent dedupe: the stored row when `id` replays the same intent by the same caller, else refused. */
 function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
   const stored = db
     .select({ intentSha: command.intentSha, json: command.receiptJson })
@@ -478,7 +430,6 @@ function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
     : { kind: "refused" as const, refused: reusedRefusal(id) };
 }
 
-/** Validates resend first-send timestamps against clock skew (`journal.future-send`) and discard epoch (`journal.discarded`, P-076). */
 function checkResendTimestamp(
   id: string,
   options: { readonly resent?: boolean; readonly sentAt?: string } | undefined,
@@ -507,7 +458,6 @@ function checkResendTimestamp(
   return null;
 }
 
-/** Writes the admitted command row and its first receipt fact. */
 function record(
   db: CoreDb,
   draft: Draft,
@@ -543,11 +493,6 @@ function record(
     .all();
 }
 
-/**
- * The claims a row holds. Only a running action holds a claim, except a plan's `receipt`: a
- * single-use token every row that may have dispatched keeps for good (a provably unsent refusal
- * gives it back). Same rule as the desktop journal's `claimsOf`.
- */
 function heldClaims(draft: Draft): ReadonlyArray<Claim> {
   const spent = !(
     (draft.state === "failed" || draft.state === "cancelled") &&
@@ -559,7 +504,6 @@ function heldClaims(draft: Draft): ReadonlyArray<Claim> {
   );
 }
 
-/** The first of `claims` another stored row still holds, as a refusal; null when all are free. */
 function claimConflict(db: CoreDb, claims: ReadonlyArray<Claim>): Refused | null {
   if (!claims.length) return null;
   const holders = db
@@ -584,10 +528,6 @@ function claimConflict(db: CoreDb, claims: ReadonlyArray<Claim>): Refused | null
   return null;
 }
 
-/**
- * Retires verified cells (only those untouched since `consumedAt`) in the settling
- * transaction, stamps the consumed edits with the receipt, and publishes each Work that moved.
- */
 function retireCells(
   db: CoreDb,
   draft: Pick<Draft, "id" | "caller">,
@@ -641,7 +581,6 @@ const executeMark = (db: CoreDb, id: string) => {
 };
 const unsettled = (draft: Draft) =>
   draft.steps.some((step) => step.state === "running" || step.state === "unknown");
-/** Keeps the mark while a step is unsettled (`ran` once the run returned); drops it after. */
 function remark(db: CoreDb, draft: Draft, ran: boolean) {
   db.delete(kv)
     .where(and(eq(kv.ns, EXECUTE_NS), eq(kv.key, draft.id)))
@@ -779,7 +718,6 @@ function retireConfirmedCells(
   return grouped.size ? retireCells(db, draft, [...grouped.values()], routes, at, onFact) : [];
 }
 
-/** Settles an unowned `execute` row: durably confirmed & evidenced cells still retire; others stay `unrecorded`. */
 function strand(
   db: CoreDb,
   draft: Draft,
@@ -805,9 +743,6 @@ function strand(
   remark(db, draft, mark.ran);
 }
 
-/* ── The service ──────────────────────────────────────────────────────────────────────────── */
-
-/** The route registry's Work rules, as each route's owner registers them (latest wins). */
 export function makeWorkRoutes(): WorkRoutes["Service"] {
   const rules = new Map<string, Parameters<WorkRoutes["Service"]["register"]>[1]>();
   return WorkRoutes.of({
@@ -850,7 +785,6 @@ export const makeJournal = () =>
     const live = yield* FiberMap.make<string>();
     const MAX_RECORDED_HISTORY = 4096;
     const recordedHistory = new Set<string>();
-    /** Per-transaction committed fact collector; populated synchronously during `rawDb.tx` and flushed to `FactClock` only after commit (P-049). */
     let activeFacts: Array<{ readonly deps: ReadonlyArray<FeedDep>; readonly seq: number }> | null =
       null;
     const onFact: FactCollector = (deps, seq) => {
@@ -881,11 +815,8 @@ export const makeJournal = () =>
           return result;
         }),
     };
-    /** `execute` rows whose run is live: they stay `running` however their steps settle. */
     const executing = new Set<string>();
-    /** `execute` rows that concluded `unknown`, with what settling them later needs (this process). */
     const parked = new Map<string, Parked>();
-    /** Whether this process still owns an `execute` row's `Command`. */
     const owned = (id: string) => executing.has(id) || parked.has(id);
 
     const runners = new Map<string, StepContribution>(
@@ -904,8 +835,6 @@ export const makeJournal = () =>
           const oldest = recordedHistory.values().next().value;
           if (oldest !== undefined) recordedHistory.delete(oldest);
         }
-        // Never aborts the write it follows. A refusal is not swallowed: History persists it as the
-        // document's `stopped` reason (served as the History list `problem`) and logs it there.
         yield* Effect.forkIn(
           history
             .record(draft.target.key, { kind: "write", receipt: draft.id })
@@ -922,7 +851,6 @@ export const makeJournal = () =>
         { discard: true },
       );
 
-    /** A 64-hex evidence ref the BlobStore actually holds, or null: never trust a bare hash. */
     const proven = (evidence: { readonly sha256: Sha256 } | null) =>
       !evidence || !/^[0-9a-f]{64}$/.test(evidence.sha256)
         ? Effect.succeed(null)
@@ -931,10 +859,6 @@ export const makeJournal = () =>
             Effect.orElseSucceed(() => null),
           );
 
-    /**
-     * A contributed runner has no wire reply to keep, so its settled outcome itself becomes the
-     * evidence blob: the same `BlobStore` proof the evidence triggers demand of a Revit step.
-     */
     const witness = (requestId: string, outcome: AttemptOutcome) =>
       outcome.kind === "succeeded" ||
       outcome.kind === "failed" ||
@@ -944,13 +868,11 @@ export const makeJournal = () =>
             .pipe(Effect.orElseSucceed(() => null))
         : Effect.succeed(null);
 
-    /** Steps whose `dispatch` fiber has begun executing (avoids duplicate cancel from `send`'s re-read). */
     const startedDispatch = new Set<string>();
     const signalledInFlight = new Set<string>();
     const signal = (step: Pick<Step, "id" | "via">) =>
       step.via ? (runners.get(step.via)?.cancel(step.id) ?? Effect.void) : fleet.cancel(step.id);
 
-    /** Settles one step from an outcome; returns whether the command has more steps to run. */
     function settle(
       tx: CoreDb,
       id: string,
@@ -1005,9 +927,7 @@ export const makeJournal = () =>
                       notDispatched: true,
                     }
                   : unproven
-              : // A recovery read's `dispatched` describes the `GET /op/:id`, never the write: only
-                // Revit's explicit not-admitted answer (`refused`) settles a stamped step unsent.
-                outcome.kind === "refused" || (via === "live" && !outcome.dispatched)
+              : outcome.kind === "refused" || (via === "live" && !outcome.dispatched)
                 ? row.draft.cancellationRequested
                   ? {
                       state: "cancelled",
@@ -1017,12 +937,10 @@ export const makeJournal = () =>
                     }
                   : { state: "failed", error: outcome.message, status: 409, notDispatched: true }
                 : { ...unproven, error: outcome.message };
-      // A recovery read that still cannot say leaves the step open for the next read.
       if (via === "recovery" && next.state === "unknown") return false;
       Object.assign(step, next);
       if (next.state !== "succeeded") blockPending(row.draft, blocked.failed);
       if (via === "recovery") blockPending(row.draft, blocked.restart);
-      // A live `execute` run concludes its own command (`finish`); a stranded one is `strand`ed.
       const state = decide(row.draft, executing.has(id));
       if (!owned(id))
         strand(
@@ -1037,14 +955,12 @@ export const makeJournal = () =>
       return state === "running";
     }
 
-    /** One stamped step, ready for the wire. */
     interface Begun {
       readonly step: Step;
       readonly reviewed?: DocumentMark;
       readonly reviewedSince?: number;
       readonly intentSha: Sha256;
       readonly act: DocumentActTarget | null;
-      /** Derived command provenance forwarded on `/op` (`null` suppresses `via`). */
       readonly commandVia: string | null;
       readonly route: StepRoute;
     }
@@ -1078,8 +994,6 @@ export const makeJournal = () =>
             startedDispatch.add(step.id);
           }).pipe(Effect.andThen(dispatch)),
         );
-        // Let the send register before re-reading the flag: a cancel that committed between the
-        // stamp and the send is re-signalled here, so it can never fall into the gap.
         yield* Effect.yieldNow;
         const flagged = yield* db.read((tx) => load(tx, id)?.draft.cancellationRequested === true);
         if (flagged && !signalledInFlight.has(step.id)) yield* signal(step);
@@ -1092,8 +1006,6 @@ export const makeJournal = () =>
           ),
         );
       });
-
-    /* ── `execute`: a typed `Command` whose run adds its steps as it goes ─────────────────── */
 
     const wait = (id: string) =>
       Effect.scoped(
@@ -1108,7 +1020,6 @@ export const makeJournal = () =>
         }),
       );
 
-    /** What the command is told: the Fleet's answer, unless the journal could not trust it. */
     const told = (answer: Dispatched, step: Step | undefined): Dispatched =>
       step?.state === "unknown" && answer.outcome.kind !== "unknown"
         ? {
@@ -1118,7 +1029,6 @@ export const makeJournal = () =>
           }
         : answer;
 
-    /** Settles one step from an answer in its own transaction and says what the command sees. */
     const settleStep = (
       id: string,
       stepId: string,
@@ -1138,22 +1048,14 @@ export const makeJournal = () =>
         return told(answer, step);
       });
 
-    /**
-     * One `execute` step. In one transaction: run admission, the cancel flag and the route are
-     * read, and the attempt row is written, stamped (ADR 0050: the stamp commits before the wire
-     * send) or, when it cannot be sent, recorded as blocked. A blocked step stays on the receipt,
-     * so a run that swallows the refusal still cannot conclude `succeeded` or retire its cells.
-     */
     const runStep = (
       id: string,
       spec: {
         readonly key: string;
         readonly input: unknown;
         readonly requestId: string | undefined;
-        /** Who sends it, or why nothing on this host can. */
         readonly route: StepRoute | Refused;
         readonly via?: string;
-        /** Derived command provenance for native Revit dispatches (`undefined` stamps `draft.key`). */
         readonly commandVia?: string | null;
         readonly act: DocumentActTarget | null;
       },
@@ -1181,7 +1083,6 @@ export const makeJournal = () =>
                 status: 409,
               });
             const { route } = spec;
-            // The run book first: it names a Stop (`run.stopped`) even before `cancelRun` flags the row.
             const stopped =
               book.refusal(row.draft.caller, "continue") ??
               cancellationRefusal(row.draft, "Cancelled before this step was sent.");
@@ -1267,7 +1168,6 @@ export const makeJournal = () =>
           const err = yield* db
             .tx("journal.retire", (tx) => {
               const row = load(tx, id);
-              // A resumed recovery owns its parked row before opState resolves the unknown step.
               if (
                 !row ||
                 !executing.has(id) ||
@@ -1280,7 +1180,6 @@ export const makeJournal = () =>
                 return refuse("retirement.unproven", "Invalid write evidence");
               const indices = new Map(br.cells.map((cell, i) => [canonicalJson(cell), i]));
               const seen = new Set(br.confirmed.map((entry) => entry.cellIndex));
-              // Only save the loaded draft after every cell in this batch passes.
               for (const cell of cells) {
                 const cellIndex = indices.get(canonicalJson(cell));
                 if (cellIndex === undefined)
@@ -1329,7 +1228,6 @@ export const makeJournal = () =>
       retire: retire(id),
     });
 
-    /** Recovery reads for one command's own steps: `opState` only, never a second send. */
     const stepRecovery = (id: string): StepRecovery => {
       const reread = (
         requestId: string,
@@ -1385,7 +1283,6 @@ export const makeJournal = () =>
       };
     };
 
-    /** A run's failure as the receipt tells it: its `Refused`, or an honest defect. */
     const failureOf = (cause: Cause.Cause<Refused>) => {
       const error = Cause.squash(cause);
       return error instanceof Refused
@@ -1397,29 +1294,17 @@ export const makeJournal = () =>
           });
     };
 
-    /**
-     * What settling an `execute` row needs: its run's (or recovery's) answer, whether the run
-     * returned at all (`ran`), and its `recover`.
-     */
     interface Parked {
       readonly exit: Exit.Exit<CommandRunResult, Refused>;
       readonly ran: boolean;
       readonly recover: Effect.Effect<CommandRunResult, Refused> | null;
     }
-    /**
-     * Concludes an `execute` row from its steps (the truth) and its run's answer, in one
-     * transaction with the retirement, and parks an `unknown` outcome for `reconcile`. A run
-     * that failed after a step landed is `incomplete`. Retirement requires a bound cell and
-     * verified write evidence for each cell. `retireWork` keeps cells edited after `consumedAt`.
-     */
     const finish = (id: string, park: Parked) =>
       Effect.gen(function* () {
         const { exit, ran } = park;
         const at = yield* Clock.currentTimeMillis;
         yield* db
           .tx("journal.execute-settle", (tx) => {
-            // Ownership passes from the run to the parked recovery inside this transaction, so no
-            // `reconcile` ever sees this row unowned (and strands it) in between.
             executing.delete(id);
             parked.delete(id);
             const row = load(tx, id);
@@ -1430,7 +1315,6 @@ export const makeJournal = () =>
             if (Exit.isFailure(exit) && draft.state === "succeeded") {
               const failure = failureOf(exit.cause);
               const cancelled = draft.cancellationRequested === true;
-              // Every step here succeeded, so any step means a write landed.
               const landed = draft.steps.length > 0;
               delete draft.result;
               Object.assign(draft, {
@@ -1447,7 +1331,6 @@ export const makeJournal = () =>
               if (answer?.result !== undefined) draft.result = answer.result;
               draft.retirements = br?.cells.length ? [] : "none";
             }
-            // ADR 0050: a later failure or Stop preserves proven leaves of a partial batch.
             if (br?.confirmed.length && draft.state !== "unknown" && draft.state !== "running")
               draft.retirements = retireConfirmedCells(tx, draft, workRoutes, at, onFact);
             remark(tx, draft, ran);
@@ -1463,11 +1346,6 @@ export const makeJournal = () =>
         .read((tx) => load(tx, id)?.draft.steps.some((step) => step.state === "unknown") === true)
         .pipe(Effect.orElseSucceed(() => false));
 
-    /**
-     * A parked row's later settling: its own `recover`, or one `opState` read per open step. The
-     * caller marks it `executing` first: the recovery owns the row as its run did, so its reads
-     * settle steps and only `finish` concludes it.
-     */
     const resume = (id: string, park: Parked) =>
       Effect.gen(function* () {
         if (park.recover) {
@@ -1505,11 +1383,6 @@ export const makeJournal = () =>
       status: 503,
     });
 
-    /**
-     * The journal-owned run: `run`, then `recover` when a step is left uncertain, then `finish`.
-     * Only `run` and `recover` are interruptible: an interrupted run (its own `Effect.interrupt`,
-     * or host shutdown) still settles its row from its steps, never left `running` unowned.
-     */
     const execution = (
       id: string,
       run: Effect.Effect<CommandRunResult, Refused>,
@@ -1521,14 +1394,12 @@ export const makeJournal = () =>
           const ran = !(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
           if (!ran) exit = Exit.fail(interrupted);
           else if (recover && (yield* uncertain(id))) {
-            // A recovery that answers replaces the run's answer; one that fails leaves the steps to speak.
             const recovered = yield* Effect.exit(restore(recover));
             if (Exit.isSuccess(recovered)) exit = recovered;
           }
           yield* finish(id, { exit, ran, recover });
         }),
       ).pipe(
-        // A run that parked its row has handed it on (`finish`); a recovery may own it by now.
         Effect.ensuring(Effect.sync(() => parked.has(id) || executing.delete(id))),
         Effect.catchCause((cause) => Effect.logError(`journal: command ${id} run stopped`, cause)),
       );
@@ -1630,7 +1501,6 @@ export const makeJournal = () =>
           effects: bound.footprint,
           consumes: bound.consumes,
           claims,
-          // The prepared value lives in this process only: it is the run's, never a receipt field.
           prepared: { state: "unprepared" },
           recovery: [],
           retirements: cells.data.length ? "undecided" : "none",
@@ -1638,14 +1508,12 @@ export const makeJournal = () =>
           state: "running",
           steps: [],
         };
-        // Admission and the fork share one uninterruptible region: an admitted row always has its run.
         const admitted = yield* Effect.uninterruptible(
           Effect.gen(function* () {
             const result = yield* db
               .tx("journal.execute", (tx) => {
                 const replay = replayOf(tx, id, intentSha, caller);
                 if (replay) return replay;
-                // Run admission, claims and the single-use receipt burn: one transaction, no await.
                 const refused = book.refusal(caller, "admit") ?? claimConflict(tx, draft.claims);
                 if (refused) return { kind: "refused" as const, refused };
                 if (cells.data.length) {
@@ -1692,9 +1560,6 @@ export const makeJournal = () =>
     const cancelRun = (run: { readonly thread: string; readonly turn: string }) =>
       Effect.gen(function* () {
         const family = book.family(run);
-        // Kick off non-blocking Revit cancel signals for already-dispatched steps so Stop reaches
-        // Revit even if another writer holds SQLite, WITHOUT awaiting Revit before committing the
-        // durable `cancellationRequested` flag (P-024, P-072).
         const preSignalled = yield* db.read((tx) =>
           tx
             .select({ id: command.id })
@@ -1766,9 +1631,8 @@ export const makeJournal = () =>
 
     const reconcile = (sessionId?: string) =>
       Effect.gen(function* () {
-        // `execute` rows this process parked `unknown`: their own `recover` settles them.
         for (const [id, park] of [...parked]) {
-          if (executing.has(id)) continue; // another recovery of this row is in flight
+          if (executing.has(id)) continue;
           executing.add(id);
           yield* resume(id, park);
         }
@@ -1787,8 +1651,6 @@ export const makeJournal = () =>
             .all(),
         );
         for (const attempt of open) {
-          // A live runner owns its pending and dispatched steps; an `open` step it already left.
-          // A live or parked `execute` row is its run's (or its parked recovery's) to settle.
           if (attempt.state !== "open" && FiberMap.hasUnsafe(live, attempt.commandId)) continue;
           if (owned(attempt.commandId)) continue;
           const at = yield* Clock.currentTimeMillis;
@@ -1811,12 +1673,10 @@ export const makeJournal = () =>
           let answer: { readonly outcome: AttemptOutcome; readonly sha: Sha256 | null };
           if (step.via) {
             if (!runner) continue;
-            // The contributed runner's one recovery read; the step is never re-dispatched.
             const outcome = yield* runner.opState(step.id);
             answer = { outcome, sha: yield* proven(yield* witness(step.id, outcome)) };
           } else {
             if (!session || (sessionId !== undefined && session !== sessionId)) continue;
-            // The one recovery read: ask Revit about the id; the body is never re-sent.
             const state = yield* fleet.opState(session, step.id);
             answer = { outcome: state.outcome, sha: yield* proven(state.evidence) };
           }
@@ -1834,7 +1694,6 @@ export const makeJournal = () =>
           );
           yield* announce([attempt.commandId]);
         }
-        // A stranded `execute` row with no step left to read: its run died between steps.
         const stranded = yield* db.read((tx) =>
           tx
             .select({ id: command.id })
@@ -1883,12 +1742,10 @@ export const makeJournal = () =>
             .pipe(Effect.mapError(storage));
           if (!hit)
             return yield* refuse("action.unknown", `Action '${id}' has no admitted receipt`, 404);
-          // Straight to Revit: `RevitFleet.cancel` bypasses the session's serial slot.
           yield* Effect.forEach(hit.inFlight, signal, { concurrency: "unbounded", discard: true });
           yield* announce([id]);
           return {
             receipt: asReceipt(hit.receipt),
-            // A live `execute` run is reached too: its next step is refused before it is sent.
             signalled: hit.inFlight.length + hit.queued > 0 || executing.has(id),
           };
         }),
@@ -1905,7 +1762,6 @@ export const makeJournal = () =>
         }),
       apply: (event) =>
         Effect.suspend(() => {
-          // The book flips first and synchronously: any admission after this line is refused.
           if (event.type === "stop-requested") book.stop(event);
           else book.end(event, event.reason);
           const ends = event.type === "stop-requested" || event.reason !== "completed";
@@ -1926,8 +1782,6 @@ export const makeJournal = () =>
       ),
     });
 
-    // Selection and commit consult every consuming receipt, including other writers and older
-    // running actions outside the 500-row activity window. Only Timeline facts leave core.
     const consuming = (tx: CoreDb) =>
       tx
         .select({ json: command.receiptJson })
@@ -1953,12 +1807,10 @@ export const makeJournal = () =>
           .pipe(Effect.mapError(storage)),
       get: (key) =>
         Effect.gen(function* () {
-          // The dep is recorded before the read, so a write racing it moves the reader's seq.
           yield* (yield* FeedDeps).record(`work:${workAddress(key)}` as FeedDep);
           const stored = yield* db
             .read((tx) => readWork(tx, key, workRoutes))
             .pipe(Effect.mapError(storage));
-          // The stamper: the exact revision and content this answer consumed, frozen beside it.
           yield* (yield* FeedDeps).consume(workInput(key, stored.revision, stored.doc));
           return { doc: stored.doc, revision: stored.revision };
         }),
@@ -1973,7 +1825,6 @@ export const makeJournal = () =>
       landedMoves: db.read((tx) => landedMoves(tx)).pipe(Effect.mapError(storage)),
     });
 
-    /** Every Work write checks its caller's run inside its own transaction. */
     const guarded = <A>(
       label: string,
       by: Writer,
@@ -2002,7 +1853,6 @@ export const makeJournal = () =>
       );
     };
 
-    /** Every put or none, in one transaction; a fact for each Work whose revision moved. */
     const publish = (
       label: string,
       puts: ReadonlyArray<{ readonly key: WorkKey; readonly update: WorkPut }>,
@@ -2010,7 +1860,6 @@ export const makeJournal = () =>
       adoption?: WorkAdoption,
     ) =>
       guarded(label, by, (tx, caller, at) => {
-        // Fence the chosen revision under the same lock as the live Work revisions.
         const head = adoption && adoptionHead(tx, adoption.alternative);
         if (head === null)
           return refuse("alternative.stale", "The chosen alternative moved. Read it again.");
@@ -2085,9 +1934,7 @@ export const makeJournal = () =>
         }),
     });
 
-    // Stop reaches the journal from the verifier's lifecycle stream as well as from the doors.
     yield* Stream.runForEach(verifier.runs, registry.apply).pipe(Effect.forkScoped);
-    // Boot recovery: settle what a previous incarnation left open (one `opState` read each).
     yield* reconcile().pipe(Effect.forkScoped);
 
     return Context.make(ActionJournal, journal).pipe(
@@ -2097,7 +1944,5 @@ export const makeJournal = () =>
     );
   });
 
-/** The journal slice: `ActionJournal`, `RunRegistry`, `WorkRead` and `WorkWrite` from one build. */
 export const journalLayer = () => Layer.effectContext(makeJournal());
-/** One host's Work route registry, shared by the journal and checkpoint history. */
 export const workRoutesLayer = Layer.sync(WorkRoutes, makeWorkRoutes);

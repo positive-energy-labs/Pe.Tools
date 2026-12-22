@@ -1,12 +1,3 @@
-/**
- * The one encoding substrate of the /ducts drawings: an encoding sorts each drawn segment into one
- * of its bins, and a bin is the stroke (ink, width, dash) and the legend row. The plan and the
- * isometric draw every segment through `strokeOf`, so a new reading of the network is one case in
- * `encodingFor`, never a new drawing. A quantity's breaks and max come from the drawn group
- * (`encodingFor(key, facts)`), so a scale is never spent on values the group does not hold. Issue
- * inks come only from `ISSUE_KINDS` (`issues.tsx`) by their `blocks` class; everything else is a
- * house token.
- */
 import { legendWord, type LegendWord } from "./legend";
 import type { Blocks } from "@pe/ducts-domain/issues";
 import type { DuctInferenceGrade } from "@pe/ducts-contract/finding";
@@ -18,19 +9,15 @@ export type Segment = DuctSnapshot["segments"][number];
 export type DuctNode = DuctSnapshot["nodes"][number];
 export type Issue = DuctSnapshot["issues"][number];
 
-/** Pe's own loss at one element (`lossesOf`, `scene.ts`): the summed `dp` of its priced rows, in-wg. */
 interface PressurePoint {
   drop: number | null;
 }
 
-/** What an encoding may read about one drawn segment. */
 export interface EncodingFacts {
   segment?: Segment;
-  /** Pass-1 flow (derived), or null where pass 1 did not reach. */
   derivedCfm?: number | null;
   issues: readonly Issue[];
   pressure?: PressurePoint;
-  /** The subject leg the element lies on (`subjectScene`); null off every leg, absent in a group scene. */
   leg?: Leg | null;
 }
 export interface SegmentFacts extends EncodingFacts {
@@ -40,7 +27,6 @@ export interface SegmentFacts extends EncodingFacts {
 
 export interface Stroke {
   ink: string;
-  /** Screen px at every zoom. */
   width: number;
   dash: DashRole | null;
 }
@@ -51,17 +37,13 @@ interface Bin {
   stroke: Stroke;
 }
 
-/** How a scale reads: one quantity's numbers over the drawn group, for the legend and the tree. */
 export interface Quantity {
   unit: string;
   digits: number;
-  /** Element id → its value, over every element of the group that has one. */
   of: ReadonlyMap<number, number>;
   min: number | null;
   max: number | null;
-  /** The element that holds the max: the legend names it and the tree's full bar is it. */
   maxId: number | null;
-  /** The breaks between bins, ascending; empty for a quantity drawn without bins (flow). */
   edges: readonly number[];
 }
 
@@ -72,65 +54,41 @@ export interface Encoding {
   label: string;
   says: string;
   kind: ScaleKind;
-  /** The `ducts.snapshot` layer whose query and coverage the legend prints; null = none. */
   layer: string | null;
-  /** Bins in legend order. */
   bins: Record<string, Bin>;
   bin: (facts: EncodingFacts) => string;
-  /** Node glyphs take the bin's ink too (Pe's loss prices fittings and terminals). */
   nodes?: boolean;
   quantity?: Quantity;
-  /** Flow: +1 when air runs from the polyline's first point to its last, -1 against, null unknown. */
   arrow?: (facts: EncodingFacts) => 1 | -1 | null;
 }
 
-/** Ground's three broken-line roles: seam (declared, nothing real behind), reference, void. */
 export type DashRole = "seam" | "reference" | "void";
-/** A ground token by reference: the page resolves it, so a drawing follows the theme unrendered. */
 export const ink = (role: string) => `var(--${role})`;
-/** A dash role as a `strokeDasharray` (ground declares the arrays; no class carries them). */
 export const dashOf = (role: DashRole | null | undefined) =>
   role ? ink(`dash-${role}`) : undefined;
 
-/** Missing data is drawn, never blank: a thin dashed mute line says "no value here". */
 const MISSING: Stroke = { ink: ink("ink-mute"), width: 1.25, dash: "void" };
 const CLEAN_INK = ink("ink-2");
 const PLAIN: Stroke = { ink: CLEAN_INK, width: 2, dash: null };
 
-/**
- * One sequential hue, light to dark, from the house viz token: four mixes toward the page and one
- * toward the ink. Validated as an ordinal ramp (dataviz `validateOrdinal`) on the page in both
- * themes: light end >= 2:1, adjacent steps >= 0.06 L apart, one hue.
- */
 const RAMP = [45, 62, 80, 100, 155] as const;
 const rampInk = (role: string, step: number) =>
   step <= 100
     ? `color-mix(in oklab, ${ink(role)} ${step}%, ${ink("page")})`
     : `color-mix(in oklab, ${ink("ink")} ${step - 100}%, ${ink(role)})`;
-/** `n` ramp steps spanning both ends: fewer bins never lose the darkest step. */
 const rampOf = (role: string, n: number) =>
   Array.from({ length: n }, (_, i) =>
     rampInk(role, RAMP[n === 1 ? RAMP.length - 1 : Math.round((i * (RAMP.length - 1)) / (n - 1))]!),
   );
 
-/**
- * A quantity's number as a person reads it: whole for a count-like unit, else its digits, and two
- * significant figures under one so a small drop never prints as 0.000.
- */
 export const formatQuantity = (q: Pick<Quantity, "digits">, n: number) => {
   if (q.digits === 0) return String(Math.round(n));
   if (n === 0 || Math.abs(n) >= 1) return n.toFixed(q.digits);
   return n.toFixed(Math.max(q.digits, 1 - Math.floor(Math.log10(Math.abs(n)))));
 };
 
-/** Two significant figures, so a break reads as a number a person would say. */
 const round2 = (n: number) => (n === 0 ? 0 : Number(n.toPrecision(2)));
 
-/**
- * Equal-count (quantile) breaks: the group's values cut into `n` bins of about as many elements
- * each, so every step of the ramp is spent on elements that exist. Ties collapse a break; the top
- * is the group's max, never a fixed ceiling.
- */
 function quantileEdges(values: readonly number[], n: number): number[] {
   const sorted = [...values].sort((a, b) => a - b);
   if (sorted.length < 2) return [];
@@ -143,7 +101,6 @@ function quantileEdges(values: readonly number[], n: number): number[] {
   return edges;
 }
 
-/** What `encodingFor` reads: one group's drawn facts. */
 export interface GroupFacts {
   segments: readonly SegmentFacts[];
   nodes: readonly (EncodingFacts & { node: { id: number } })[];
@@ -180,7 +137,6 @@ function quantityOf(
   };
 }
 
-/** Bins for a quantity: `edges` are the upper bounds of all but the last bin. */
 function binsOf(
   quantity: Quantity,
   edges: readonly number[],
@@ -278,7 +234,6 @@ function sequential(key: keyof typeof SEQUENTIAL, facts: GroupFacts): Encoding {
   };
 }
 
-/** Equivalent round diameter, in: a rectangle's by Huebscher, a round's own. */
 const equivalentIn = (segment: Segment): number | null => {
   if (segment.diameterIn != null) return segment.diameterIn;
   const a = segment.widthIn;
@@ -343,22 +298,14 @@ function flow(facts: GroupFacts, directions: ReadonlyMap<number, 1 | -1>): Encod
   };
 }
 
-/** The worst `blocks` class among a set of issues, in readiness order. */
 const WORST: readonly Blocks[] = ["walkable", "budgetable", "none"];
 const worstBlocks = (issues: readonly Issue[]): Blocks | null =>
   WORST.find((blocks) => issues.some((issue) => ISSUE_KINDS[issue.kind].blocks === blocks)) ?? null;
 
-/** A verdict tone's ink; no tone is the quiet ink. */
 const toneInk = (tone?: string) => ink(tone ?? "ink-2");
-/** One ink per `blocks` class, taken from the class's `ISSUE_KINDS` tone. */
 const blocksInk = (blocks: Blocks) =>
   toneInk(Object.values(ISSUE_KINDS).find((info) => info.blocks === blocks)!.color.tone);
 
-/**
- * The encodings that need no numbers from the group. Health's two blocking tones sit close under
- * deuteranopia (alarm against caution, OKLab ΔE ~1), so weight carries severity too: the worse
- * the class, the heavier the line; the advisory class is dashed.
- */
 const fixed = (): Record<"none" | "health" | "legs" | "provenance", Encoding> => ({
   none: {
     key: "none",
@@ -421,7 +368,6 @@ const fixed = (): Record<"none" | "health" | "legs" | "provenance", Encoding> =>
     },
     bin: ({ leg }) => (leg ? "leg" : "off"),
   },
-  // Blue against the warm viz hue: adjacent CVD ΔE 14.9, normal 16.8 (dataviz validator, light).
   provenance: {
     key: "provenance",
     kind: "categorical",
@@ -454,7 +400,6 @@ const fixed = (): Record<"none" | "health" | "legs" | "provenance", Encoding> =>
   },
 });
 
-/** The picker's order: nothing, the categorical readings, then the quantities. */
 export const ENCODING_KEYS = [
   "none",
   "health",
@@ -470,11 +415,6 @@ export type EncodingKey = (typeof ENCODING_KEYS)[number];
 
 const EMPTY: GroupFacts = { segments: [], nodes: [] };
 
-/**
- * The encoding for `key` over one group's facts: a quantity's breaks and max come from the group,
- * so the same key reads per group and never against a fixed ceiling. An unknown key is `health`.
- * `directions` are the flow walk's (`flowDirections`); absent, every arrow is unknown.
- */
 export function encodingFor(
   key: string,
   facts: GroupFacts = EMPTY,
@@ -501,13 +441,11 @@ export function encodingFor(
 export const strokeOf = (encoding: Encoding, facts: EncodingFacts): Stroke =>
   encoding.bins[encoding.bin(facts)]!.stroke;
 
-/** A node glyph's ink: its worst issue class under health, else plain. */
 export const nodeInk = (encoding: Encoding, issues: readonly Issue[]) => {
   const worst = encoding.key === "health" ? worstBlocks(issues) : null;
   return worst ? blocksInk(worst) : CLEAN_INK;
 };
 
-/** An inferred break's ink by its grade (`provisional.tsx` tones); a near miss or a confirmed one is plain ink. */
 export const inferredInk = ({
   grade,
   confirmed,
@@ -519,5 +457,4 @@ export const inferredInk = ({
     ? ink("ink-2")
     : toneInk(grade === "anomalous" ? "alarm" : "caution");
 
-/** An issue marker's ink: its kind's tone, from `ISSUE_KINDS` only. */
 export const issueInk = (issue: Issue) => toneInk(ISSUE_KINDS[issue.kind].color.tone);

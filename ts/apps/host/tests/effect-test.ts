@@ -11,14 +11,11 @@ import { onTestFinished, test, type TestContext } from "vite-plus/test";
 const runRoot =
   <A, E>(body: () => Effect.Effect<A, E, Scope.Scope>) =>
   (context: TestContext) => {
-    // The it.effect seam; @effect/vitest needs vitest 5.
     // effect-edge: test-runner
     const root = Effect.runFork(
       Effect.suspend(body).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
       { signal: context.signal },
     );
-    // The runner owns the root: a timeout, a cancel or a failed assertion elsewhere interrupts it,
-    // and the test does not finish until its scope's finalizers have run.
     context.onTestFinished(
       () =>
         new Promise<void>((resolve) => {
@@ -33,18 +30,11 @@ const runRoot =
     );
   };
 
-/**
- * `it.effect` for this repo: one root fiber per test under a `TestClock`, owned by the runner.
- * `@effect/vitest` 4.0.x peers on vitest 5 while vite-plus 0.2.1 runs vitest 4.1.9, so the runner
- * edge lives here until the toolchain moves; the shape matches `it.effect` so a later swap is a
- * rename.
- */
 export const effectTest = <A, E>(
   name: string,
   body: () => Effect.Effect<A, E, Scope.Scope>,
   timeout?: number,
 ) => test(name, runRoot(body), timeout);
-/** A test expected to fail (a deliberate timeout probe included). */
 effectTest.fails = <A, E>(
   name: string,
   body: () => Effect.Effect<A, E, Scope.Scope>,
@@ -59,7 +49,6 @@ effectTest.skipIf =
       timeout,
     );
 
-/** Log lines the effect under test wrote, as `message` plus annotations. */
 export const captureLogs = () => {
   const lines: { message: unknown; annotations: Record<string, unknown> }[] = [];
   const layer = Logger.layer([
@@ -73,20 +62,16 @@ export const captureLogs = () => {
   return { lines, layer };
 };
 
-/** Build `layer` in a scope the running test closes; a module fixture's scope lives with its worker. */
 const testScoped = <S, E>(layer: Layer.Layer<S, E>) => {
   const scope = Scope.makeUnsafe();
   try {
     // effect-edge: test-runner
     onTestFinished(() => Effect.runPromise(Scope.close(scope, Exit.void)));
-  } catch {
-    // Outside a running test: a module fixture, closed with its worker.
-  }
+  } catch {}
   // effect-edge: test-runner
   return Effect.runSync(Layer.buildWithScope(layer, scope));
 };
 
-/** The selected fixture open's exact act: a write on it names this key and fence. */
 export const selectedAct = {
   key: fixtureDocumentKey("C:/model.rvt"),
   fence: fixtureFence({ openId: "selected-open" }),
@@ -97,7 +82,6 @@ export { settle, settleExit, settleSync } from "./settle.ts";
 export const pictureCaptures = (root: string) =>
   Context.get(testScoped(PictureCaptureStore.layer(stateFixture(root))), PictureCaptureStore);
 
-/** The native fixture has no parameter catalog; disclose that without inventing model options. */
 export const unavailableFieldOptions = {
   descriptor: {
     key: "parameter-identities",

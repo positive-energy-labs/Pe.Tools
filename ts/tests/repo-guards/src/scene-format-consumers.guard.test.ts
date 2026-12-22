@@ -2,8 +2,6 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vite-plus/test";
 
-// C# owns the PSC1 scene format. Hand-written consumers outside the generated contracts restate
-// its format string and vocabulary, so they must change in the same commit as the writer.
 const root = resolve(import.meta.dirname, "../../../..");
 const read = (file: string) => readFileSync(resolve(root, file), "utf8");
 const one = (text: string, pattern: RegExp, file: string) => {

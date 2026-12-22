@@ -5,13 +5,6 @@ import {
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import type { HumanVia } from "../src/identity.ts";
-/**
- * Gate 3 for `identity.ts`, `door.ts` and `compose.ts`: every case runs the real `hostCoreLayer`
- * (real `:memory:` SQLite, the real Fleet over the in-memory Revit wire) and real `HttpRouter`
- * routes. No mocks, no spies, and no global is touched: the door's "no network" proof is that it
- * answers for `http://pe.invalid`, a name that never resolves (RFC 6761), so any escape to
- * `globalThis.fetch` would fail instead of answering.
- */
 
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -53,8 +46,6 @@ import { sha256Hex } from "../src/sha256.ts";
 import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer, type InMemoryHostControls } from "./in-memory-layer.ts";
 
-/* ── Harness ───────────────────────────────────────────────────────────────────────────────── */
-
 const encoder = new TextEncoder();
 const DOC = documentKeySchema.parse("cloud:model-11111111-1111-1111-1111-111111111111");
 const FENCE = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
@@ -93,7 +84,6 @@ interface Host {
   readonly controls: InMemoryHostControls;
 }
 
-/** One host: the real `hostCoreLayer` over the in-memory ports, in the test's `Scope`. */
 const bootCore = (name: string, options: HostCoreOptions = {}) =>
   Effect.gen(function* () {
     const memory = createInMemoryTestLayer({ serviceName: name });
@@ -103,11 +93,6 @@ const bootCore = (name: string, options: HostCoreOptions = {}) =>
     return { ctx, controls: memory.controls } satisfies Host;
   });
 
-/**
- * Lets background fibers run until `done` holds (bounded; dies loudly if it never does). `poke`
- * re-sends a signal each round: the in-memory ports publish to subscribers present at that moment,
- * and a daemon fiber forked at boot subscribes on its first run, not before the build returns.
- */
 const settle = <E, R, E2 = never, R2 = never>(
   done: Effect.Effect<boolean, E, R>,
   poke: Effect.Effect<void, E2, R2> = Effect.void as Effect.Effect<void, E2, R2>,
@@ -121,7 +106,6 @@ const settle = <E, R, E2 = never, R2 = never>(
     return yield* Effect.die(new Error("condition never settled"));
   });
 
-/** Puts one open document on the real Fleet's roster, through the Revit wire. */
 const openDocument = (host: Host) =>
   Effect.gen(function* () {
     const fleet = Context.get(host.ctx, RevitFleet);
@@ -193,7 +177,6 @@ const homeEdit = (host: Host, relPath: string, text: string) =>
     } as const;
   });
 
-/** Every mutator a read-only identity must never reach, each behind `writer(id)`. */
 const everyWrite = (host: Host, id: RequestIdentityValue, tag: string) =>
   Effect.gen(function* () {
     const edit = yield* homeEdit(host, `Settings/${tag}.json`, "{}");
@@ -220,7 +203,6 @@ const everyWrite = (host: Host, id: RequestIdentityValue, tag: string) =>
       yield* viaWriter((by) => Context.get(host.ctx, HomesService).apply([edit], by)),
     ];
   });
-/** Nothing a refused write could have left behind is there. */
 const nothingWritten = (host: Host, tag: string) =>
   Effect.gen(function* () {
     const edit = yield* homeEdit(host, `Settings/${tag}.json`, "{}");
@@ -243,8 +225,6 @@ const feedDepsSink = Layer.succeed(FeedDeps, {
   record: () => Effect.void,
   consume: () => Effect.void,
 });
-
-/* ── 1. identity: the whole matrix ─────────────────────────────────────────────────────────── */
 
 describe("identify + writer: every principal, fail-closed", () => {
   effectTest("rejected and unknown verdicts are 401 auth.rejected, never anonymous", () =>
@@ -289,7 +269,6 @@ describe("identify + writer: every principal, fail-closed", () => {
         caller: { kind: "human", via: "tailnet", login: "ana", device: "pad" },
         readOnly: true,
       });
-      // Reads work: the journal read and the Fleet roster both answer the client.
       const rows = yield* Context.get(host.ctx, ActionJournal)
         .read({})
         .pipe(Effect.provideService(RequestIdentity, reader));
@@ -311,7 +290,6 @@ describe("identify + writer: every principal, fail-closed", () => {
       expect(unknownRole.readOnly).toBe(true);
       expect(yield* problemOf(minted(host, unknownRole))).toBe("403 auth.read-only");
 
-      // `via` defaults to the loopback and labels only: an owner over the tailnet still writes.
       const local = yield* identified(host, owner);
       expect(local.caller).toEqual({ kind: "human", via: "local" });
       const remote = yield* identified(host, owner, "tailnet");
@@ -337,7 +315,6 @@ describe("identify + writer: every principal, fail-closed", () => {
         caller: { kind: "human", via: "tailnet" },
         readOnly: true,
       });
-      // An untyped shell that omits `via`, or passes one this build does not know, fails closed.
       for (const args of [[], [undefined], ["remote"], ["LOCAL"], [{ via: "local" }]]) {
         const id = yield* run({ kind: "person", role: "owner" }, "req", ...args);
         expect(id.caller, JSON.stringify(args)).toEqual({ kind: "human", via: "tailnet" });
@@ -371,7 +348,6 @@ describe("identify + writer: every principal, fail-closed", () => {
           Array(3).fill("403 auth.read-only"),
         );
       }
-      // A client turn never registered a Pea run: the same turn as Pea is still unknown here.
       const runs = Context.get(host.ctx, RunRegistry);
       const asPea: Caller = {
         kind: "pea",
@@ -398,7 +374,6 @@ describe("identify + writer: every principal, fail-closed", () => {
       expect(rows).toEqual([]);
       expect(yield* problemOf(minted(host, between))).toBe("403 run.none");
 
-      // `open` runs before `identify` returns: the turn admits with no other step.
       const live = yield* identified(host, agent("owner", "tu-1"));
       expect(live.caller).toEqual({
         kind: "pea",
@@ -431,12 +406,10 @@ describe("identify + writer: every principal, fail-closed", () => {
       const host = yield* bootCore("id-agent-subagent");
       const root = { thread: "th-root", turn: "tu-root" };
       const parent = { thread: "th-parent", turn: "tu-parent" };
-      // Root opens by its own door crossing first, as T3 does.
       yield* identified(host, { ...agent("owner", root.turn), thread: root.thread } as Verified);
       const child = yield* identified(
         host,
         agent("owner", "tu-child", {
-          // Extra keys a verifier carries must not ride into the strict `Caller` run refs.
           ancestors: [parent, { ...root, pid: 7 } as typeof root],
         }),
       );
@@ -450,7 +423,6 @@ describe("identify + writer: every principal, fail-closed", () => {
       expect(callerSchema.safeParse(child.caller).success).toBe(true);
       expect(yield* problemOf(minted(host, child))).toBe("ok");
 
-      // Stop on the root arrives on the verifier's lifecycle stream, as in production.
       yield* settle(
         Effect.map(problemOf(minted(host, child)), (p) => p === "409 run.stopped"),
         host.controls.principal.emitRun({ type: "stop-requested", ...root }),
@@ -462,14 +434,12 @@ describe("identify + writer: every principal, fail-closed", () => {
   effectTest("writer: read-only wins before run admission; the brand is a frozen copy", () =>
     Effect.gen(function* () {
       const host = yield* bootCore("id-writer");
-      // A Pea with no run would be `run.none`; read-only must refuse first, without the registry.
       const readOnlyPea: RequestIdentityValue = {
         requestId: "r-1",
         caller: { kind: "pea", context: "t3:th-9", thread: "th-9" },
         readOnly: true,
       };
       expect(yield* problemOf(minted(host, readOnlyPea))).toBe("403 auth.read-only");
-      // Only a literal `false` writes: a missing flag (an untyped caller) reads only.
       const unflagged = { requestId: "r-2", caller: { kind: "human", via: "local" } };
       expect(yield* problemOf(minted(host, unflagged as unknown as RequestIdentityValue))).toBe(
         "403 auth.read-only",
@@ -483,7 +453,6 @@ describe("identify + writer: every principal, fail-closed", () => {
       expect(Object.isFrozen(by)).toBe(true);
       expect(by).toEqual({ requestId: id.requestId, caller: id.caller, readOnly: false });
 
-      // `writerFromContext` reads the fiber's identity, so each request mints from its own.
       const fromContext = (value: RequestIdentityValue) =>
         problemOf(
           writerFromContext.pipe(
@@ -497,16 +466,9 @@ describe("identify + writer: every principal, fail-closed", () => {
   );
 });
 
-/* ── 2. door: in-process, per-request identity, no loopback ────────────────────────────────── */
-
 const refusedResponse = (refused: Refused) =>
   HttpServerResponse.jsonUnsafe({ problem: refused.problem }, { status: refused.status });
 
-/**
- * `GET /pe/whoami` reports the identity it saw before and after a gate the test holds, so two
- * requests are provably in flight together. `POST /pe/work` writes Work under the request's own
- * identity. `GET /pe/homes` stands in for the declared `homes.get` route the typed client calls.
- */
 const probeRoutes = (arrived: Queue.Queue<string>, gate: Deferred.Deferred<void>) =>
   Layer.mergeAll(
     HttpRouter.add(
@@ -570,7 +532,6 @@ const probeRoutes = (arrived: Queue.Queue<string>, gate: Deferred.Deferred<void>
       }),
     ),
   );
-/** The exact `Request` object the test handed the door, to prove it reached the route unserialized. */
 const sourceProbe: { current: unknown } = { current: undefined };
 
 const json = (response: Response) =>
@@ -607,7 +568,6 @@ describe("makeInProcDoor: the routes run in-process under each request's own ide
           Effect.flatMap(json),
         ),
       );
-      // Both requests are inside the route at once before either may continue.
       const seen = [yield* Queue.take(arrived), yield* Queue.take(arrived)];
       expect(seen.sort()).toEqual([ownerId.requestId, clientId.requestId].sort());
       yield* Deferred.succeed(gate, undefined);
@@ -624,8 +584,6 @@ describe("makeInProcDoor: the routes run in-process under each request's own ide
         caller: clientId.caller,
       });
 
-      // Concurrent writes: the owner's lands on the same journal the host serves, the client's is
-      // refused, whatever order they finish in.
       const post = (id: RequestIdentityValue, revision: number) =>
         call(() =>
           door.fetch(id)("/pe/work", {
@@ -643,7 +601,6 @@ describe("makeInProcDoor: the routes run in-process under each request's own ide
       });
       expect(ownerWrite).toEqual([200, { revision: 1 }]);
       expect(clientWrite).toEqual([403, { problem: "auth.read-only" }]);
-      // The route wrote through the caller's own `WorkWrite`: the host's `WorkRead` sees it.
       const stored = yield* Context.get(host.ctx, WorkRead)
         .get(familiesWork)
         .pipe(Effect.provide(feedDepsSink));
@@ -661,7 +618,6 @@ describe("makeInProcDoor: the routes run in-process under each request's own ide
       );
       const id = yield* identified(host, owner);
 
-      // `pe.invalid` cannot resolve: a 200 here was answered in this process.
       const typed = yield* call(() =>
         door.client(id).response("homes.get", { params: undefined, query: {} }),
       );
@@ -672,7 +628,6 @@ describe("makeInProcDoor: the routes run in-process under each request's own ide
       });
 
       const fetch = door.fetch(id);
-      // Relative paths with and without a slash, URL objects, query strings and headers.
       for (const input of [
         "/pe/whoami?x=1",
         "pe/whoami?x=1",
@@ -681,8 +636,6 @@ describe("makeInProcDoor: the routes run in-process under each request's own ide
         const body = yield* json(yield* call(() => fetch(input, { headers: { "x-probe": "p" } })));
         expect(body).toMatchObject({ url: `${IN_PROC_BASE_URL}/pe/whoami?x=1`, probe: "p" });
       }
-      // A `Request` with no init reaches the route as the very same object (never re-serialized);
-      // with an init, the init's method, headers and body win.
       const original = new Request(`${IN_PROC_BASE_URL}/pe/echo`, {
         method: "POST",
         body: "first",
@@ -711,7 +664,6 @@ describe("makeInProcDoor: the routes run in-process under each request's own ide
         source: false,
       });
 
-      // Another origin is refused before dispatch, as `fetch` refuses: a `TypeError`.
       for (const foreign of ["http://127.0.0.1:4321/pe/whoami", "https://example.com/pe/whoami"])
         expect(yield* rejection(() => fetch(foreign))).toMatch(/^TypeError: .*pe\.invalid/);
       expect(
@@ -730,15 +682,12 @@ describe("makeInProcDoor: the routes run in-process under each request's own ide
       );
       const id = yield* identified(host, agent("owner", "tu-1"));
 
-      // The door refuses its own outer door, so no tool can recurse into an MCP session.
       for (const path of ["/pe/mcp", "/pe/mcp/session", `${IN_PROC_BASE_URL}/pe/mcp`])
         expect(yield* rejection(() => door.fetch(id)(path, { method: "POST" }))).toMatch(
           /^TypeError: \/pe\/mcp is the outer MCP door/,
         );
-      // A sibling path is just an unknown route, not a refusal.
       expect((yield* call(() => door.fetch(id)("/pe/mcpx"))).status).toBe(404);
 
-      // The shell's own server mounts `/pe/mcp` outside the door; its tool calls the door.
       const shell = HttpRouter.toWebHandler(
         HttpRouter.add(
           "POST",
@@ -795,8 +744,6 @@ describe("makeInProcDoor: the routes run in-process under each request's own ide
     }),
   );
 });
-
-/* ── 3. hostCoreLayer: complete, live, and one host per call ──────────────────────────────── */
 
 describe("hostCoreLayer: every service, its live wiring, and two hosts in one process", () => {
   effectTest("two hosts through ONE memo map share no service instance", () =>
@@ -862,7 +809,6 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
       const onA = yield* start(a, "act-1");
       const onB = yield* start(b, "act-1");
 
-      // The lifecycle event reaches A's registry with no call from here: `hostCoreLayer` wired it.
       yield* settle(
         Effect.map(problemOf(minted(a, onA.id)), (p) => p === "409 run.stopped"),
         a.controls.principal.emitRun({ type: "stop-requested", thread: "th-1", turn: "tu-1" }),
@@ -870,7 +816,6 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
       yield* onA.held.release();
       expect((yield* Fiber.join(onA.wait)).state).toBe("cancelled");
 
-      // B never heard of A's Stop: its run still writes and its action completes.
       expect(yield* problemOf(minted(b, onB.id))).toBe("ok");
       const stillRunning = yield* Context.get(b.ctx, ActionJournal)
         .read({ id: "act-1" })
@@ -943,7 +888,6 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
 
   effectTest("Revit and content changes move the read clock: a read they cross re-reads", () =>
     Effect.gen(function* () {
-      /** A read that touches its deps, then waits at a gate the test opens. */
       const gated = (
         key: string,
         touch: (homeId: string) => Effect.Effect<unknown, Refused, ReadR>,
@@ -1022,7 +966,6 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
       const changed = (relPath: string) =>
         host.controls.content.emitChange({ tier: "user", homeId, relPath });
 
-      /** How many evaluations the read took when `change` landed mid-evaluation. */
       const crossed = (
         {
           probe,
@@ -1050,18 +993,14 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
           return probe.evaluations;
         });
 
-      // Content: the file itself, the directory listing it, and the home root all move.
       expect(yield* crossed(probes.file, changed("Settings/x.json"))).toBe(2);
       expect(yield* crossed(probes.directory, changed("Settings/y.json"))).toBe(2);
       expect(yield* crossed(probes.root, changed("Settings/deep/z.json"))).toBe(2);
-      // A sibling file moves neither this file's dep nor anything it read.
       expect(yield* crossed(probes.unrelated, changed("Settings/other.json"))).toBe(1);
 
-      // Revit: a session appearing moves the inventory; a document's new revision moves it.
       expect(
         yield* crossed(probes.inventory, host.controls.revit.addSession(revitSession(SESSION))),
       ).toBe(2);
-      // A document opening moves it.
       expect(
         yield* crossed(
           probes.opened,
@@ -1080,21 +1019,18 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
           host.controls.revit.pushEvent(SESSION, snapshot(1, 2, "DocumentChanged")),
         ),
       ).toBe(2);
-      // A `DocumentChanged` frame with no new revision still moves the document.
       expect(
         yield* crossed(
           probes.touched,
           host.controls.revit.pushEvent(SESSION, snapshot(2, 2, "DocumentChanged")),
         ),
       ).toBe(2);
-      // The same document under a new opening fence (no change event) moves it.
       expect(
         yield* crossed(
           probes.reopened,
           host.controls.revit.pushEvent(SESSION, snapshot(3, 2, undefined, 2)),
         ),
       ).toBe(2);
-      // The document closing moves it too (it left the roster).
       const closed = JSON.stringify({
         incarnationId: FENCE.incarnationId,
         seq: 4,

@@ -3,19 +3,11 @@ using System.Globalization;
 
 namespace Pe.Revit.FamilyFoundry.Capture;
 
-/// <summary>
-///     Projects the canonical parameter matrix (<see cref="FamilyParameterSnapshot" />, one row per parameter,
-///     one cell per type) into <see cref="FamilyModel.Parameters" /> and <see cref="FamilyModel.Types" />.
-///     Pure: no Document, so the deterministic lane proves it. Cells are emitted AS READ, one per type;
-///     hoisting a uniform value onto the parameter is the reconciler's canonicalization (critic F7), not ours.
-///     Value XOR formula: a parameter with a formula emits no cells.
-/// </summary>
 public static class FamilyModelParameterProjection {
     public sealed record Result(
         Dictionary<string, FamilyModelParameter> Parameters,
         Dictionary<string, Dictionary<string, PortableValue>> Types,
         List<FamilyModelUnmodeledFact> Unmodeled,
-        // The census of built-in family parameters this document carries, by exact Revit name.
         List<string> BuiltIns
     );
 
@@ -28,8 +20,6 @@ public static class FamilyModelParameterProjection {
         foreach (var row in rows) {
             var d = row.Definition;
             var name = d.Identity.Name;
-            // The engine never creates a built-in family parameter — the template owns it — but a formula
-            // may name one, so the census is declared and the validator resolves against it.
             if (d.Identity.BuiltInParameterId.HasValue) { builtIns.Add(name); continue; }
             if (name.StartsWith("FF_Internal_", StringComparison.Ordinal))
                 continue;
@@ -60,7 +50,6 @@ public static class FamilyModelParameterProjection {
 
             foreach (var (typeName, cells) in types) {
                 if (!row.ValuesPerType.TryGetValue(typeName, out var text)) {
-                    // The snapshot produced no cell for this type: unread, not blank. A null text IS a read blank.
                     unmodeled.Add(Fact(UnmodeledReason.ParameterValueUnreadable, $"$.types.{typeName}.{name}"));
                     continue;
                 }
@@ -72,10 +61,6 @@ public static class FamilyModelParameterProjection {
         return new Result(parameters, types, unmodeled, builtIns);
     }
 
-    /// <summary>
-    ///     Revit's display string for an angle is `90.00°`; the portable grammar spells it `90deg`. Every other
-    ///     display form (feet-inches, `Yes`, numbers, `120 V`) is admitted by <see cref="PortableValue" /> as is.
-    /// </summary>
     public static string Canonical(string text) {
         var t = text.Trim();
         if (t.EndsWith("°", StringComparison.Ordinal) &&

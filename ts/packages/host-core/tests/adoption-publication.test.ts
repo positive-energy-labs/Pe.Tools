@@ -40,8 +40,6 @@ effectTest("Work checks the revision and document again at adoption publication"
       },
       user,
     );
-    // Enter at the journal, past Alternatives.adopt's preflight. Advance the source
-    // between choosing the batch and publishing it to the real SQLite Work owner.
     const publish = (revision: number, keys: (typeof key)[]) =>
       write.putAll(
         keys.map((key) => ({ key, update: { doc, expectedRevision: 0 } })),

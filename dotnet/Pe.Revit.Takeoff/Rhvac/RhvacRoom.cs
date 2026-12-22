@@ -1,12 +1,6 @@
 namespace Pe.Revit.Takeoff.Rhvac;
 
-// RHVAC is purely mathematical and area-based; nothing here is a drawing. The .r10 format spec and
-// firm Manual J conventions (area x 1, volume-preserving average height, roof pitch allowance,
-// interior-room placeholders) live in docs/features/takeoffs/rhvac-and-mj-reference.md. In this
-// shape, absence of a category is an EMPTY list; the file adapter writes RHVAC's zero
-// placeholder rows.
 
-/// <summary>RHVAC's eight wall-facing directions, clockwise from north (codes 0-7, verified).</summary>
 public enum RhvacWallDirection
 {
     North = 0,
@@ -19,30 +13,14 @@ public enum RhvacWallDirection
     NorthWest = 7,
 }
 
-/// <summary>
-/// A named construction assembly. RHVAC files have no catalog table: every room row carries the
-/// full material payload inline (description, construction material, category/group/CLTD codes,
-/// U-value). Name is free text and acts as the lookup key the file adapter uses to clone those
-/// code fields from an existing row in the target file, so it must match an assembly the engineer
-/// has already used there. UValue is written as-is and should agree with that assembly.
-/// </summary>
 public sealed record RhvacAssembly(string Name, double UValue);
 
-/// <summary>
-/// One floor row: an exposed-floor area plus the exposed slab-edge perimeter. Area 0 with a
-/// positive perimeter is real data (slab-edge loss only). Rooms over conditioned space have no
-/// floor rows at all.
-/// </summary>
 public sealed record RhvacFloor(
     RhvacAssembly Assembly,
     double AreaSquareFeet,
     double ExposedPerimeterFeet
 );
 
-/// <summary>
-/// One roof/ceiling row: the plan ceiling area under roof or exposed ceiling. AreaMultiplier is
-/// written to RHVAC's roof width field (firm uses 1.2 as a pitch allowance, 1.0 for flat).
-/// </summary>
 public sealed record RhvacRoof(
     RhvacAssembly Assembly,
     double AreaSquareFeet,
@@ -57,18 +35,12 @@ public sealed record RhvacWindow(
     int Occurrences = 1
 );
 
-/// <summary>RHVAC doors have no occurrences field; repeat a door as multiple entries.</summary>
 public sealed record RhvacDoor(
     RhvacAssembly Assembly,
     double WidthFeet,
     double HeightFeet
 );
 
-/// <summary>
-/// One exterior thermal wall segment: real length x height, unlike the area-based floors/roofs.
-/// Openings are nested under their host wall; the file adapter converts that relationship to
-/// RHVAC's 1-based wall-reference ordinals.
-/// </summary>
 public sealed class RhvacWall
 {
     public RhvacWall(
@@ -101,11 +73,6 @@ public sealed record RhvacInternalLoads(
 
 public sealed record RhvacRoomValidationIssue(string Path, string Message);
 
-/// <summary>
-/// The room shape shared by Revit takeoff producers and the RHVAC file adapter. Dimensions use
-/// feet, areas use square feet. CeilingHeightFeet is the volume-preserving average for vaulted
-/// spaces. Empty Floors/Walls/Roofs mean no exposure of that kind (interior rooms are common).
-/// </summary>
 public sealed class RhvacRoom
 {
     public RhvacRoom(
@@ -181,8 +148,6 @@ internal static class RhvacRoomValidator
         for (var index = 0; index < room.Walls.Count; index++)
             Wall(room.Walls[index], index, issues);
 
-        // Floor rows describe exposed area and may cover only part of a room. Real data has slack:
-        // project-a room 110 totals 478 sf against a 491 sf room, so only reject impossible overshoot.
         var floorArea = room.Floors.Sum(floor => floor.AreaSquareFeet);
         var areaTolerance = Math.Max(1, room.AreaSquareFeet * 0.05);
         if (IsFinitePositive(floorArea)

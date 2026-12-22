@@ -1,17 +1,3 @@
-/**
- * Durable picture recipes and the one picture materializer (scene seam Slice 4,
- * `own-fable-projected-picture-dead-digest`).
- *
- * A projected picture's PSC1 bytes are disposable (`HeavyReadCache`), while an answer naming its
- * digest is kept durably (History's saved answer, a caller's own record). So before a picture answer
- * is given, its recipe is kept in authority: the exact captures in replay order, the question, and
- * the digest and length it drew. `materializePicture` is the only way a projected digest becomes
- * bytes: the disposable copy while it lasts, else the recipe re-drawn from its own captures (no new
- * selection, no Revit), served only when it draws that exact digest again. Anything else is missing,
- * never other bytes and never a digest that answers but cannot be fetched.
- *
- * Portable: no Node module.
- */
 import { canonicalRouteInput, spaceSceneAnswerSchema } from "@pe/host-contracts/agent";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 import { and, eq, gt, lt } from "drizzle-orm";
@@ -34,7 +20,6 @@ type PictureAnswer = NonNullable<Extract<SpaceAnswer, { kind: "scene" }>["answer
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 const recipeSchema = z.strictObject({
   digest: sha256Schema,
-  /** The design the picture was drawn for: proposed edits, or one rehearsal's captured region. */
   alternative: z
     .union([
       z.strictObject({
@@ -51,35 +36,25 @@ const recipeSchema = z.strictObject({
     ])
     .nullable(),
   byteLength: z.int().positive(),
-  /** The evidence set exactly as it was replayed (resolver order, newest first). */
   contributingObservationIds: z.array(sha256Schema).min(1),
-  /** Pe.Space validates the rest of the question when it re-draws it. */
   question: z.custom<Question>(
     (raw) => z.looseObject({ kind: z.literal("scene") }).safeParse(raw).success,
   ),
   ruleVersion: z.string().nullable(),
-  /** The PSC1 format the bytes were encoded in. */
   codecVersion: z.string().min(1),
   omissions: spaceSceneAnswerSchema.shape.omissions,
   provenance: z.unknown(),
 });
 
-/** The disposable cache key of PSC1 picture bytes, by their own digest. */
 export const spaceSceneCacheKey = (sha256: string) =>
   cacheKey(HEAVY_READ_KINDS.spaceScene, "scene", sha256);
 
-/** The durable recipe is the projection receipt. Bind the question, evidence, design and
- * omissions even when different questions or designs draw identical bytes. */
 const recipeKey = (recipe: z.infer<typeof recipeSchema>) =>
   `${recipe.digest}|${sha256Hex(canonicalRouteInput(recipe))}`;
 
 const unavailable = (message: string) => () =>
   new Refused({ problem: "space.unavailable", status: 503, message });
 
-/**
- * Keep an answered picture's recipe durably, then give the answer: a recipe that cannot be kept
- * refuses it. One row per distinct projection, including its design revision.
- */
 export const withRecipe = Effect.fn("Space.withRecipe")(function* (
   question: Question,
   records: EvidenceSet,
@@ -119,7 +94,6 @@ export const withRecipe = Effect.fn("Space.withRecipe")(function* (
   return result;
 });
 
-/** Every readable recipe that drew `digest`; an unreadable row draws nothing. */
 export const recipesOf = Effect.fn("Space.recipesOf")(function* (digest: string) {
   const rows = yield* (yield* AuthorityDb)
     .read((db) =>
@@ -148,7 +122,6 @@ export const recipesOf = Effect.fn("Space.recipesOf")(function* (digest: string)
   });
 });
 
-/** The disposable bytes of `digest`, when still cached and verified as exactly those bytes. */
 const cachedPicture = Effect.fn("Space.cachedPicture")(function* (digest: string) {
   const cached = yield* (yield* HeavyReadCache).get(spaceSceneCacheKey(digest), bytesCacheCodec);
   return Option.isSome(cached) && cached.value.blob.sha256 === digest
@@ -156,25 +129,15 @@ const cachedPicture = Effect.fn("Space.cachedPicture")(function* (digest: string
     : Option.none<Uint8Array>();
 });
 
-/**
- * Re-draw a recipe's question over exactly its captures: the digest it draws now (its bytes then in
- * the disposable cache), or null when the captures no longer answer.
- */
 export type RedrawPicture<R> = (
   records: EvidenceSet,
   question: Question,
   alternative: SelectionLabel["alternative"],
 ) => Effect.Effect<string | null, Refused, R>;
 
-/**
- * The one materializer of a projected picture: cached bytes, else a recipe re-drawn to the exact
- * digest and length (the cache re-warmed by the re-draw). None when no recipe re-draws it: a missing
- * or corrupt capture, or a re-draw that draws anything else.
- */
 export const materializePicture = <R>(
   digest: string,
   redraw: RedrawPicture<R>,
-  /** A pin can only re-draw from the receipts that authorize that pin. */
   eligible?: ReadonlyArray<z.infer<typeof recipeSchema>>,
 ) =>
   Effect.gen(function* () {
@@ -197,7 +160,6 @@ export const materializePicture = <R>(
     return Option.none<Uint8Array>();
   }).pipe(Effect.withSpan("Space.materializePicture"));
 
-/** A saved picture's gap once its exact bytes can be neither served nor re-drawn; else null. */
 export const missingPicture = <R>(answer: PictureAnswer | null, redraw: RedrawPicture<R>) =>
   answer === null
     ? Effect.succeed(null)

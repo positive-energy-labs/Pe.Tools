@@ -62,7 +62,6 @@ export async function clickFrame(tab: BrowserPage, pageSlug: string, control: st
     await tab.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
 }
 
-// Listen across the real Place handoff. The outgoing Page posts as its window is discarded.
 export async function observeFocus(tab: BrowserPage, from: string) {
   await tab.evaluate(
     (previous, css) => {
@@ -134,7 +133,6 @@ export async function verifyFocus(tab: BrowserPage, other: BrowserPage, origin: 
     15000,
   );
 
-  // A posted marker behind the click timer drains earlier focus messages, including for zero counts.
   async function check(
     label: string,
     count: number,
@@ -241,8 +239,6 @@ export async function verifyFocus(tab: BrowserPage, other: BrowserPage, origin: 
   assert.deepEqual(authors, [slug, slug, slug, slug]);
   console.log("POST /pe/do Page authors", authors);
 
-  // Refusals share the frame's source/origin check and have a visible result on web.
-  // Native focus forwarding itself is observable only in a real Revit WebView2 pane.
   await click("#signal");
   await wait(
     async () =>
@@ -262,7 +258,6 @@ export async function verifyFocus(tab: BrowserPage, other: BrowserPage, origin: 
     return true;
   });
   assert.equal((await check("different window", 1, "signal", "other")).refusal, "control");
-  // Keep the frame's WindowProxy but change its document to an opaque origin.
   await tab.evaluate((css) => {
     const frame = document.querySelector<HTMLIFrameElement>(css)!;
     frame.contentWindow!.location.replace(

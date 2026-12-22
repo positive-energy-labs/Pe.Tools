@@ -1,9 +1,3 @@
-/**
- * /crossing?pin=<id> reopens a saved pin via one pin ID, naming any missing/corrupt input;
- * /crossing?ask=<json> asks the host ONE dated `space.query` scene question so the host itself
- * binds picture digest, selection (basis + observationIds), and omissions as one unit — the URL can
- * never pair an arbitrary scene digest with an independent selection (`own-astra-crossing-pair`).
- */
 import { createFileRoute } from "@tanstack/react-router";
 import { documentBasisSchema, documentKeySchema } from "@pe/host-contracts/agent";
 import { OutcomeLine } from "@pe/ui/write";

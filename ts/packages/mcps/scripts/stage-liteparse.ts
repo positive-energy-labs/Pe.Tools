@@ -2,7 +2,6 @@ import { copyFile, mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
-/** LiteParse resolves the binding relative to its bundled module, and the binding loads pdfium. */
 export const liteParseNativeFiles = ["liteparse.win32-x64-msvc.node", "pdfium.dll"] as const;
 
 export function liteParseNativePlugin(directory: string) {

@@ -38,7 +38,6 @@ type HoldingsReadingResult =
       nextCursor: string | null;
     };
 
-/** Pages the one SDK-probed Machine observation; no second cache or writable state. */
 export function readHoldings(machine: Machine, request: HoldingsReading): HoldingsReadingResult {
   const refuse = (code: string, detail: string) => ({ state: "refused" as const, code, detail });
   if (
@@ -72,8 +71,6 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
   );
   const [held] = open;
   const [bridged] = attached;
-  // A bridge and an SDK probe can describe the same opening. Join them only with matching
-  // process-incarnation evidence and the roster ID. Multiple rows within either census are ambiguous.
   if (
     open.length > 1 ||
     attached.length > 1 ||

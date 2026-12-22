@@ -1,13 +1,3 @@
-/**
- * The per-side walk (MAP step 3, W0-A's binding rules): BFS over connectors from one fan
- * connector. Stops at any roster unit (nothing credited from it), a terminal, an open end, or
- * equipment that is not a 2-port inline part. Inferred joins only to vacant opposed ports.
- * Revit direction never chooses an edge; class changes mark stream merges. R-Q4 (kaitpw
- * 2026-10-28): a tap entered from its branch is a merge only when its landing is on another roster
- * fan's network (`foreignOwners`); on this fan's own or an unowned duct it is a split, walked on
- * through the landing duct in both directions. An open end's neighbourhood is C#'s model health
- * (`snapshot.issues`, ducts LEDGER 2026-10-29): the walk reads it and decides, never measures.
- */
 import type { DuctsCriteriaLayer } from "@pe/ducts-contract/duct-inputs";
 import type { Capture } from "../../capture.ts";
 import type { CalcSnapshot } from "../../input-snapshot.ts";
@@ -35,15 +25,11 @@ import { elementSubject } from "../../work-subject.ts";
 type Connector = Element["connectors"][number];
 
 export interface Graph {
-  /** Immutable canonical capture this graph was derived from (used for WeakMap flood memoization). */
   capture: Capture<CalcSnapshot>;
   all: readonly Element[];
   byId: ReadonlyMap<number, Element>;
-  /** Each open end's neighbourhood, measured by C# (model health, ducts LEDGER 2026-10-29). */
   near: ReadonlyMap<string, Near>;
-  /** The spatial search bound the neighbourhood was measured under (`snapshot.tolerances.candidateBoxIn`), in. */
   candidateBoxIn: number | null;
-  /** `elementLabeler`: every finding names elements this way, never by id (Manual D #5 defect 7). */
   name: (id: number) => string;
 }
 export const graphOf = (s: Capture<CalcSnapshot>): Graph => {
@@ -60,16 +46,7 @@ export const graphOf = (s: Capture<CalcSnapshot>): Graph => {
 };
 export const isSegment = (e: Element): e is DuctSnapshot["segments"][number] => "polyline" in e;
 
-/**
- * C#'s inline parts (ruling 2026-10-29: a damper dropped inside a duct, touching nothing, is on the
- * path and its drop counts) wired in series at the host's nearer end: whatever that end met now
- * meets the part, and the part's other port meets the host. Real ids only, so every leg names an
- * element the person can select; the host still prices its whole length. An open nearer end hands
- * its measured neighbourhood to the part's outer port, which is now the open end. Inputs are never
- * mutated (the touched elements are copied).
- * ponytail: a tap on the host between the part and that end is priced as if past the part; split
- * the host at `atFt` if a model ever puts a branch there.
- */
+// TODO: 2026-12-21 Split the host at the inline part before pricing a branch between that part and the nearer end.
 function spliceInline(
   all: Element[],
   issues: DuctSnapshot["issues"] | undefined,
@@ -93,7 +70,6 @@ function spliceInline(
       ports.some((i) => !partEl.connectors.find((c) => c.index === i) || !isVacant(port(partEl, i)))
     )
       continue;
-    // Ports come first-point-facing first: at the first end the part's first port meets what that end met.
     const first = atFt <= dist(hostEl.polyline[0]!, hostEl.polyline.at(-1)!) / 2;
     const end = hostEl.connectors
       .filter((c) => c.kind !== "curve")
@@ -132,28 +108,21 @@ function spliceInline(
 const dist = (p: readonly number[], q: readonly number[]) =>
   Math.hypot(...p.map((v, k) => v - q[k]!));
 
-/** One element entered once. The root (the fan) is state 0 and never a leg. */
 interface State {
   el: Element;
   in: number | undefined;
   parent: number;
-  /** The parent's connector this state was reached by. */
   via: number | undefined;
   depth: number;
   cls: string | null;
   blockerIds: string[];
   merge?: "class-change" | "branch-tap";
-  /** The roster fan whose network a branch-tap merge lands on (R-Q4); names the end when nothing beyond does. */
   mergeOwner?: FanPort;
-  /** All foreign fans tied at the minimum hop distance on a branch-tap merge (disclosed when > 1). */
   mergeTiedOwners?: readonly FanPort[];
-  /** Entry point on a duct body reached through a proposed tap (R-Q4 split): `in` is undefined. */
   at?: number[];
-  /** R-B: set on every state first reached through an assumed heal; inherited by its children. */
   causedBy?: string;
 }
 
-/** One cycle cut where a branch arrived at an already-entered element (or a join taken from the other end). */
 interface LoopRejoin {
   state: number;
   elementId: number;
@@ -161,7 +130,6 @@ interface LoopRejoin {
   members: readonly number[];
 }
 
-/** One connector encountered during the walk whose physical peer was unresolved or excluded. */
 interface WalkUncoveredPeer {
   state: number;
   elementId: number;
@@ -170,21 +138,18 @@ interface WalkUncoveredPeer {
   target?: { elementId: number; connector: number } | null;
 }
 
-/** Foreign network ownership for one element, preserving explicit roster tie order and disclosing equidistant ties. */
 export interface ForeignOwner {
   port: FanPort;
   tied: readonly FanPort[];
   hops: number;
 }
 
-/** A path end: legs are the ancestors of `state` (root excluded), the last leaving by `out`. */
 export interface End {
   state: number;
   out: number | undefined;
   end: PathEnd;
   blockerIds: string[];
   directionHint?: "supply" | "return";
-  /** Which port of the named fan the walk arrived at (R-SIB decides siblings from it). */
   reached?: "inlet" | "discharge";
 }
 
@@ -192,11 +157,8 @@ export interface Walk {
   states: State[];
   ends: End[];
   blockers: Map<string, Blocker>;
-  /** Element id -> hop depth, stop elements included (a fan or equipment the walk ended at). */
   depth: Map<number, number>;
-  /** Cycle cuts encountered during the walk; each names the cut leg and sorted cycle members. */
   rejoins: LoopRejoin[];
-  /** Unresolved or excluded physical peers encountered on walked connectors. */
   uncoveredPeers: WalkUncoveredPeer[];
   autoJoins: {
     from: readonly [number, number];
@@ -204,11 +166,8 @@ export interface Walk {
     gapIn: number;
     note: string;
   }[];
-  /** `cause`: the known pass's blocker id at the healed end, when the heal is assumed rather than ruled (R-B). */
   heals: { proposal: HealProposal; state: number; out: number; cause?: string }[];
-  /** Open ends a person ruled capped (R-CAP): neither ends nor blockers. */
   capped: { elementId: number; connector: number }[];
-  /** Set when the requested join distance exceeds C#'s captured `candidateBoxIn` search bound. */
   searchBoundExceeded?: ReturnType<typeof autoJoinRule>["searchBoundExceeded"];
 }
 
@@ -217,7 +176,6 @@ export interface WalkOptions {
   rulings?: readonly ConnectorPairRuling[];
   endRulings?: readonly EndRuling[];
   assumeHeals?: boolean;
-  /** Elements on another roster fan's network (`foreignOwners`); a tee or tap may not land on one (R-A). */
   owners?: ReadonlyMap<number, ForeignOwner>;
   criteria?: DuctsCriteriaLayer;
 }
@@ -249,13 +207,6 @@ function floodFrom(g: Graph, from: number): Map<number, number> {
   return hops;
 }
 
-/**
- * R-A (kaitpw 2026-10-28): every element reachable from another roster fan's ports through
- * connected connectors, and not from `unit`'s own, keyed to the roster fan the fewest hops away
- * (an ERV ducted into a fan coil's return shares its component; the nearer fan names the duct),
- * ties broken by explicit roster order and disclosed in `tied`. Per-unit floods are memoized on
- * the immutable `Capture`.
- */
 export function foreignOwners(
   g: Graph,
   roster: readonly FanPort[],
@@ -266,7 +217,7 @@ export function foreignOwners(
   const units = new Map<number, FanPort>();
   for (const p of roster) if (p.unitId !== unit.id && !units.has(p.unitId)) units.set(p.unitId, p);
   for (const [id, port] of units) {
-    if (own.has(id)) continue; // shares this fan's network; a landing there is not a merge
+    if (own.has(id)) continue;
     for (const [e, hops] of floodFrom(g, id)) {
       const prior = owners.get(e);
       if (!prior || hops < prior.hops) owners.set(e, { port, tied: [port], hops });
@@ -279,7 +230,6 @@ export function foreignOwners(
 export const legId = (elementId: number, inC: number | undefined, out: number | undefined) =>
   `${elementId}:${inC ?? ""}>${out ?? ""}`;
 
-/** The roster entry a walk reached at `connector` of unit `unitId`: the port, else its inlet, else the first. */
 function rosterRef(
   roster: readonly FanPort[],
   unitId: number,
@@ -293,7 +243,6 @@ function rosterRef(
   return hit ? { unitId: hit.unitId, portIndex: hit.portIndex } : null;
 }
 
-/** Which roster port of `unitId` `connector` is: its discharge (the roster port), its inlet, or neither. */
 const reachedPort = (
   roster: readonly FanPort[],
   unitId: number,
@@ -305,7 +254,6 @@ const reachedPort = (
       ? "inlet"
       : undefined;
 
-/** Nearest measured neighbour of an open end, occupied or vacant, port or duct body, including partners outside this read. */
 function nearestOf(near: Near | undefined, g: Graph, withinIn: number) {
   const choices: { label: string; gapIn: number; state: string }[] = [];
   for (const p of near?.ports ?? []) {
@@ -346,11 +294,6 @@ function nearestOf(near: Near | undefined, g: Graph, withinIn: number) {
   return choices.filter((c) => c.gapIn <= withinIn).sort((x, y) => x.gapIn - y.gapIn)[0];
 }
 
-/** Walk from `connector` of `unit` outward. */
-/**
- * A blocker keyed once by kind, element and connector. Slice 5: it names its element by the codec's
- * UniqueId SubjectRef, minted here where the walk knows it; consumers never key it by ElementId.
- */
 export const mintBlocker = (g: Graph, b: Omit<Blocker, "id">, causedBy?: string): Blocker => {
   const element = g.byId.get(b.elementId);
   return {
@@ -377,7 +320,6 @@ export function walkFrom(
   opts: WalkOptions,
 ): Walk {
   const rosterUnits = new Set(opts.roster.map((p) => p.unitId));
-  // The read's candidate box (C# search bound); a read without health measured no neighbourhood.
   const searchIn = g.candidateBoxIn ?? 0;
   const join = autoJoinRule(opts.criteria, g.candidateBoxIn);
   const { searchBoundExceeded } = join;
@@ -450,8 +392,6 @@ export function walkFrom(
   ) => ends.push({ state, out, end: e, blockerIds, ...(reached ? { reached } : {}) });
 
   const queue: number[] = [];
-  // Connector-index order (guaranteed by Capture) is a repeatable display tie-break, not physics;
-  // any loop cut records a LoopRejoin and raises CoverageGap{kind:"loop"} so required ESP stays incomplete.
   const exits = (s: State) => s.el.connectors.filter((o) => o.index !== s.in);
 
   const enter = (
@@ -484,7 +424,7 @@ export function walkFrom(
     const c = e.connectors.find((x) => x.index === ci);
     if (!isSegment(e) && e.kind === "cap") {
       stateOfElement.set(e.id, parent);
-      return; // sealed: no air leaves by a cap
+      return;
     }
     if (!isSegment(e) && e.kind === "equipment" && e.connectors.length !== 2) {
       stateOfElement.set(e.id, parent);
@@ -510,7 +450,6 @@ export function walkFrom(
       !isSegment(e) &&
       isTap(e) &&
       (!isSegment(p.el) || p.el.connectors.find((port) => port.index === via)?.kind !== "curve");
-    // R-Q4: the landing (the tap's other port) decides; own or unowned is a split, walked on.
     const otherConnector = branchTap ? e.connectors.find((x) => x.index !== ci) : undefined;
     const landing = otherConnector ? peerTarget(otherConnector)?.elementId : undefined;
     const mergeForeign = landing == null ? undefined : opts.owners?.get(landing);
@@ -518,8 +457,6 @@ export function walkFrom(
     const mergeTiedOwners =
       mergeForeign && mergeForeign.tied.length > 1 ? mergeForeign.tied : undefined;
     const terminal = !isSegment(e) && e.kind === "terminal";
-    // Not a re-detection of C#'s air-type-change (ruling 2026-10-29): the class carried along this
-    // path (inherited through unclassified parts) decides where this fan's stream ends, a calc call.
     const merge = mergeOwner
       ? ("branch-tap" as const)
       : !terminal && p.cls && cls && cls !== p.cls
@@ -622,12 +559,10 @@ export function walkFrom(
       cls: classOf(effectivePort.classification),
     };
     const measured = g.near.get(open.k);
-    // The far side of a join already taken from the other end (a walked pair, R-FACE) closes a loop.
     if (joinedPorts.has(open.k)) {
       recordRejoin(s, joinedPorts.get(open.k)!, c.index);
       return;
     }
-    // R-CAP: a person ruled this open end capped; it is neither an end nor a blocker.
     if (opts.endRulings?.some((r) => r.end.elementId === st.el.id && r.end.connector === c.index)) {
       capped.push({ elementId: st.el.id, connector: c.index });
       return;
@@ -637,9 +572,6 @@ export function walkFrom(
         candidate.toConnector == null ||
         !joinedPorts.has(`${candidate.toElement}:${candidate.toConnector}`),
     );
-    // R-FACE (kaitpw 2026-10-28): a vacant port on a walked element may still be joined (two stubs
-    // of one run reached from both sides); a tap or tee onto a walked element would loop back
-    // onto this fan's own feeder, so those stay excluded.
     const ranked = proposeHeals(
       st.el,
       effectivePort,
@@ -648,15 +580,12 @@ export function walkFrom(
       opts.rulings ?? [],
       new Set(joinedPorts.keys()),
     ).filter((p) => p.kind === "join" || !stateOfElement.has(p.to.elementId));
-    // R-A: a tee or tap onto another roster fan's network would merge streams (Q4); a join to a
-    // vacant port stays allowed whoever owns it (it may be this fan's own broken run).
     const foreignOf = (p: HealProposal) =>
       p.kind === "join" ? undefined : opts.owners?.get(p.to.elementId);
     const refused = ranked.find((p) => foreignOf(p));
     const proposal = ranked.find((p) => !foreignOf(p));
     const rejected = (pair: readonly string[]) =>
       opts.rulings?.some((r) => r.verdict === "reject" && r.pair.every((p) => pair.includes(p)));
-    // Decide auto-join in TypeScript from C#'s raw physical measurements and the resolved criterion.
     const auto = rawCandidates.find(
       (k) =>
         k.kind === "end-to-end" &&
@@ -667,8 +596,6 @@ export function walkFrom(
     );
     const cands = applyConnectorPairRulings(rawCandidates, opts.rulings ?? []);
     const best = cands[0] ?? rawCandidates.find((k) => !rejected(k.pair));
-    // A vacant facing port of another air class is never joined silently; surface the nearest one
-    // so the person can choose it over the same-class candidate (accept ruling on its pair).
     const crossingCloser = (() => {
       let pick: { k: (typeof rawCandidates)[number]; port: Connector; d: number } | undefined;
       for (const k of rawCandidates) {
@@ -693,16 +620,12 @@ export function walkFrom(
         },
       };
     })();
-    // A measured partner outside the walked graph (e.g. inside C#'s 36 in health radius but past the
-    // 18 in walk candidate half-box) cannot be entered; if it is closer than any in-graph auto-join,
-    // do not silently skip over it — report it as unavailable and preserve the hold below.
     const externalEligible = (measured?.ports ?? [])
       .filter((p) => !g.byId.has(p.elementId) && join.accepts(p))
       .sort(
         (x, y) => x.gapIn - y.gapIn || x.elementId - y.elementId || x.connector - y.connector,
       )[0];
     const accepted = proposal && rulingFor(proposal.pair, opts.rulings ?? []) === "accept";
-    // R-B: the blocker the known pass raises at this end, which an assumed heal's consequences cite.
     const cause = `${best ? "inferred-join" : "open-end"}:${st.el.id}:${c.index}`;
     const sameAuto = proposal && auto?.pair.every((p) => proposal.pair.includes(p));
     const autoShadowedByExternal = Boolean(
@@ -733,8 +656,6 @@ export function walkFrom(
       heals.push({ proposal, state: s, out: c.index, ...(healCause ? { cause: healCause } : {}) });
       joinedPorts.set(open.k, target.id);
       if (proposal.kind === "tap") {
-        // R-Q4: R-A refused foreign landings above, so this tap lands on this fan's own or an
-        // unowned duct: a split, entered at the landing point and walked on in both directions.
         return enter(target, undefined, s, c.index, [], healCause, proposal.to.point);
       }
       const targetPort = target.connectors.find((p) => p.index === proposal.to.connector)!;
@@ -764,7 +685,6 @@ export function walkFrom(
       return;
     }
     if (refused && !proposal) {
-      // R-A: the nearest heal lands on another fan's network; the end stays open in both passes.
       const foreign = opts.owners!.get(refused.to.elementId)!;
       const owner = foreign.port;
       const landing = g.name(refused.to.elementId);
@@ -803,7 +723,6 @@ export function walkFrom(
       return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [id]);
     }
     if (best) {
-      // The target is occupied (a capped end) or a duct side: never healed silently (W0-A rule 2).
       const seg = g.byId.get(best.toElement);
       const at = best.point ?? c.point;
       const port =
@@ -895,14 +814,12 @@ export function walkFrom(
   };
 }
 
-/** Ancestor states of `s`, root first, root excluded. */
 export function lineage(w: Walk, s: number): number[] {
   const out: number[] = [];
   for (let k = s; k > 0; k = w.states[k]!.parent) out.push(k);
   return out.reverse();
 }
 
-/** Leg ids along an end's path, in walk order. */
 export function legsOf(w: Walk, e: End): string[] {
   const chain = lineage(w, e.state);
   return chain.map((s, i) => {
@@ -912,10 +829,6 @@ export function legsOf(w: Walk, e: End): string[] {
   });
 }
 
-/**
- * A fan's air ends where it merges into another stream. Look beyond the merge only to name
- * its receiving roster fan; downstream legs and blockers do not belong to this sheet.
- */
 export function terminateMerges(w: Walk, roster: readonly FanPort[] = []): void {
   const first = (e: End) => lineage(w, e.state).find((s) => w.states[s]!.merge);
   const rosterRank = (fan: FanPortRef | null | undefined) => {
@@ -953,7 +866,6 @@ export function terminateMerges(w: Walk, roster: readonly FanPort[] = []): void 
     seen.add(at);
     const st = w.states[at]!;
     const branch = st.merge === "branch-tap";
-    // Branch tap itself is the last owned leg. At a class change, stop before the other stream.
     const out = branch ? st.el.connectors.find((c) => c.index !== st.in)?.index : st.via;
     const ownerEntry = owners.get(at);
     const owner = ownerEntry?.best;
@@ -993,21 +905,12 @@ export function terminateMerges(w: Walk, roster: readonly FanPort[] = []): void 
       },
     ];
   });
-  // Everything past a merge state belongs to another fan's network and was truncated above;
-  // never let another fan's loop or uncovered peer hold this fan's claim.
   w.rejoins = w.rejoins.filter((r) => !lineage(w, r.state).some((s) => w.states[s]!.merge));
   w.uncoveredPeers = w.uncoveredPeers.filter(
     (u) => !lineage(w, u.state).some((s) => w.states[s]!.merge),
   );
 }
 
-/**
- * R-SIB (kaitpw/counsel 2026-10-28), ordinary fans only: a named roster fan reached at its inlet
- * on this fan's return side, or at its discharge on its supply side, shares the trunk; its draw
- * or feed is not this fan's path. The end becomes `sibling-fan`, cut back to the junction (the
- * last element some other end of this side also passes), carrying nothing and blocking nothing.
- * A fan reached at its discharge on the return side stays an inflow source (A-INFLOW).
- */
 export function markSiblings(w: Walk, side: Side): void {
   const self = w.states[0]!.el.id;
   const sibling = (e: End) =>

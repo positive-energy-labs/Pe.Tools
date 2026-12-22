@@ -1,70 +1,145 @@
-// Revit facsimile: one JSON-serialisable spec in, Revit-looking HTML out. No images, no state, no
-// framework. The web app imports this module (`#/revit/revit.js`); pages get it as a classic script
-// at /pages/revit.js, where the host turns the final `export { … }` line into `globalThis.rv = { … }`.
-// Keep every other declaration un-exported, and keep that line last.
-//
-// State words, the same everywhere: `disabled`, `selected`, `checked`, `open`, `default`.
-// Ids default from text (`button:OK`, `check:View All`, `<tree id>/CD3-11`), so an agent never names
-// anything; give an explicit `id` only when two pieces share text. Layout is flow (`row`/`col`) with
-// Revit's control sizes; an optional `at` box pins a piece at window coordinates when a capture must
-// match to the pixel (halve a 200% capture after subtracting the window frame origin).
-//
-// Look lives in revit.css on the --rv-* tokens in base.css.
+export type At = { x: number; y: number; w?: number; h?: number };
+export type Box = { id?: string; at?: At; w?: number; h?: number; grow?: boolean };
+export type Scroll = { from: number; to: number };
+export type TreeRow = {
+  text: string;
+  id?: string;
+  depth?: number;
+  open?: boolean;
+  selected?: boolean;
+  disabled?: boolean;
+};
+export type Cell = string | { checked: boolean; disabled?: boolean };
+export type GridRow =
+  | { cells: Cell[]; disabled?: boolean; current?: number }
+  | { band: string; open?: boolean };
+export type Icon =
+  | "up"
+  | "down"
+  | "add"
+  | "remove"
+  | "edit"
+  | "new"
+  | "copy"
+  | "delete"
+  | "sortAZ"
+  | "sortZA"
+  | "search";
+export type Piece = Box &
+  (
+    | { t: "row" | "col"; items: Piece[]; gap?: number }
+    | { t: "spacer" }
+    | { t: "rule" }
+    | { t: "label"; text: string; disabled?: boolean }
+    | { t: "text"; text: string; well?: boolean; strong?: boolean; disabled?: boolean }
+    | { t: "link"; text: string }
+    | { t: "button"; text: string; default?: boolean; disabled?: boolean }
+    | { t: "check" | "radio"; text: string; checked?: boolean; disabled?: boolean }
+    | {
+        t: "field";
+        text: string;
+        drop?: boolean;
+        browse?: boolean;
+        readOnly?: boolean;
+        disabled?: boolean;
+        placeholder?: boolean;
+        icon?: Icon;
+      }
+    | { t: "group"; text: string; items?: Piece[] }
+    | { t: "tabs"; items: string[]; selected: string; body?: Piece[] }
+    | { t: "list"; items: string[]; selected?: string }
+    | { t: "tree"; rows: TreeRow[]; scroll?: Scroll }
+    | {
+        t: "grid";
+        columns: (string | { text: string; w: number })[];
+        rows: GridRow[];
+        scroll?: Scroll;
+        rowHeight?: number;
+        headHeight?: number;
+        lift?: number;
+      }
+    | { t: "tools"; items: { icon: Icon; disabled?: boolean }[]; dir?: "row" | "col"; gap?: number }
+    | { t: "image"; src?: string; text?: string }
+  );
+export type PropRow = {
+  name: string;
+  value?: string;
+  disabled?: boolean;
+  checked?: boolean;
+  button?: string;
+  link?: boolean;
+  editing?: boolean;
+  number?: boolean;
+};
+export type PropGroup = { text: string; open?: boolean; rows: PropRow[] };
+export type Dialog = {
+  t: "dialog";
+  title: string;
+  caption?: "help" | "close" | "full";
+  w?: number;
+  h?: number;
+  grip?: boolean;
+  body: Piece[];
+  buttons?: Piece[];
+  padding?: string;
+  gap?: number;
+};
+export type Palette = {
+  t: "palette";
+  family: string;
+  type: string;
+  instance: string;
+  groups: PropGroup[];
+  dirty?: boolean;
+  w?: number;
+  h?: number;
+  scroll?: Scroll;
+};
+export type Task = {
+  t: "task";
+  title: string;
+  instruction: string;
+  icon?: "warning" | "error" | "info" | "shield";
+  content?: string;
+  links?: { text: string; note?: string }[];
+  buttons?: string[];
+  default?: string;
+  expander?: string;
+  verification?: { text: string; checked?: boolean };
+  w?: number;
+};
+export type RibbonButton = {
+  label: string;
+  glyph?: string;
+  split?: boolean;
+  selected?: boolean;
+};
+export type Ribbon = {
+  t: "ribbon";
+  tabs: string[];
+  selected: string;
+  modify?: string;
+  panels: { text: string; items: (RibbonButton | RibbonButton[])[] }[];
+  options?: Piece[];
+};
+export type Spec = Dialog | Palette | Task | Ribbon;
+export type Note = { at: string; text: string };
+export type Change = { at: string; prop: string; from: unknown; to: unknown };
+export type RenderOptions = { notes?: Note[]; changed?: Set<string> };
 
-/**
- * @typedef {{ x: number, y: number, w?: number, h?: number }} At
- * @typedef {{ id?: string, at?: At, w?: number, h?: number, grow?: boolean }} Box
- * @typedef {{ from: number, to: number }} Scroll
- * @typedef {{ text: string, id?: string, depth?: number, open?: boolean, selected?: boolean, disabled?: boolean }} TreeRow
- * @typedef {string | { checked: boolean, disabled?: boolean }} Cell
- * @typedef {{ cells: Cell[], disabled?: boolean, current?: number } | { band: string, open?: boolean }} GridRow
- * @typedef {"up" | "down" | "add" | "remove" | "edit" | "new" | "copy" | "delete" | "sortAZ" | "sortZA" | "search"} Icon
- * @typedef {Box & (
- *   | { t: "row" | "col", items: Piece[], gap?: number }
- *   | { t: "spacer" }
- *   | { t: "rule" }
- *   | { t: "label", text: string, disabled?: boolean }
- *   | { t: "text", text: string, well?: boolean, strong?: boolean, disabled?: boolean }
- *   | { t: "link", text: string }
- *   | { t: "button", text: string, default?: boolean, disabled?: boolean }
- *   | { t: "check" | "radio", text: string, checked?: boolean, disabled?: boolean }
- *   | { t: "field", text: string, drop?: boolean, browse?: boolean, readOnly?: boolean, disabled?: boolean, placeholder?: boolean, icon?: Icon }
- *   | { t: "group", text: string, items?: Piece[] }
- *   | { t: "tabs", items: string[], selected: string, body?: Piece[] }
- *   | { t: "list", items: string[], selected?: string }
- *   | { t: "tree", rows: TreeRow[], scroll?: Scroll }
- *   | { t: "grid", columns: (string | { text: string, w: number })[], rows: GridRow[], scroll?: Scroll, rowHeight?: number, headHeight?: number, lift?: number }
- *   | { t: "tools", items: { icon: Icon, disabled?: boolean }[], dir?: "row" | "col", gap?: number }
- *   | { t: "image", src?: string, text?: string }
- * )} Piece
- * @typedef {{ name: string, value?: string, disabled?: boolean, checked?: boolean, button?: string, link?: boolean, editing?: boolean, number?: boolean }} PropRow
- * @typedef {{ text: string, open?: boolean, rows: PropRow[] }} PropGroup
- * @typedef {{ t: "dialog", title: string, caption?: "help" | "close" | "full", w?: number, h?: number, grip?: boolean, body: Piece[], buttons?: Piece[], padding?: string, gap?: number }} Dialog
- * @typedef {{ t: "palette", family: string, type: string, instance: string, groups: PropGroup[], dirty?: boolean, w?: number, h?: number, scroll?: Scroll }} Palette
- * @typedef {{ t: "task", title: string, instruction: string, icon?: "warning" | "error" | "info" | "shield", content?: string, links?: { text: string, note?: string }[], buttons?: string[], default?: string, expander?: string, verification?: { text: string, checked?: boolean }, w?: number }} Task
- * @typedef {{ label: string, glyph?: string, split?: boolean, selected?: boolean }} RibbonButton
- * @typedef {{ t: "ribbon", tabs: string[], selected: string, modify?: string, panels: { text: string, items: (RibbonButton | RibbonButton[])[] }[], options?: Piece[] }} Ribbon
- * @typedef {Dialog | Palette | Task | Ribbon} Spec
- * @typedef {{ at: string, text: string }} Note
- * @typedef {{ at: string, prop: string, from: unknown, to: unknown }} Change
- * @typedef {{ notes?: Note[], changed?: Set<string> }} RenderOptions
- */
-
-const esc = (/** @type {unknown} */ v) =>
+const esc = (v: unknown) =>
   String(v ?? "").replace(
     /[&<>"]/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c,
   );
 
-/** @param {Record<string, unknown>} attrs */
-const attrs = (attrs) =>
+const attrs = (attrs: Record<string, unknown>) =>
   Object.entries(attrs)
     .filter(([, v]) => v !== undefined && v !== false && v !== null)
     .map(([k, v]) => (v === true ? ` ${k}` : ` ${k}="${esc(v)}"`))
     .join("");
 
-/** @param {Record<string, string | number | undefined>} style */
-const css = (style) => {
+const css = (style: Record<string, string | number | undefined>) => {
   const s = Object.entries(style)
     .filter(([, v]) => v !== undefined)
     .map(([k, v]) => `${k}:${typeof v === "number" ? `${v}px` : v}`)
@@ -72,20 +147,15 @@ const css = (style) => {
   return s || undefined;
 };
 
-// ── ids ──────────────────────────────────────────────────────────────────────────────────────
+const idOf = (p: Piece) => p.id ?? ("text" in p ? `${p.t}:${p.text}` : p.t);
 
-/** @param {Piece} p */
-const idOf = (p) => p.id ?? ("text" in p ? `${p.t}:${p.text}` : p.t);
-
-/** Every addressable thing in a spec, by id: pieces, tree rows, list items, grid rows, palette rows. */
-const index = (/** @type {Spec} */ spec) => {
-  /** @type {Map<string, Record<string, unknown>>} */
-  const out = new Map();
-  const add = (/** @type {string} */ id, /** @type {Record<string, unknown>} */ v) => {
+const index = (spec: Spec) => {
+  const out = new Map<string, Record<string, unknown>>();
+  const add = (id: string, v: Record<string, unknown>) => {
     if (out.has(id)) throw Error(`rv: duplicate id "${id}"; give one of them an explicit id`);
     out.set(id, v);
   };
-  const walk = (/** @type {Piece[] | undefined} */ pieces) => {
+  const walk = (pieces: Piece[] | undefined) => {
     for (const p of pieces ?? []) {
       const id = idOf(p);
       add(id, scalars(p));
@@ -126,28 +196,20 @@ const index = (/** @type {Spec} */ spec) => {
   return out;
 };
 
-/** The state of one thing: its scalar fields, without children or geometry. */
-const scalars = (/** @type {object} */ o) =>
+const scalars = (o: object) =>
   Object.fromEntries(
     Object.entries(o).filter(
       ([k, v]) => typeof v !== "object" && !["t", "id", "w", "h", "grow", "gap"].includes(k),
     ),
   );
 
-const cellText = (/** @type {Cell | undefined} */ c) =>
+const cellText = (c: Cell | undefined) =>
   typeof c === "string" ? c : c ? (c.checked ? "[x]" : "[ ]") : "";
 
-// ── diff and set ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * What changed from `a` to `b`, keyed by id. A thing only in `b` is `added`; only in `a`, `removed`.
- * @param {Spec} a @param {Spec} b @returns {Change[]}
- */
-const diff = (a, b) => {
+const diff = (a: Spec, b: Spec): Change[] => {
   const ia = index(a);
   const ib = index(b);
-  /** @type {Change[]} */
-  const out = [];
+  const out: Change[] = [];
   for (const [id, va] of ia) {
     const vb = ib.get(id);
     if (!vb) {
@@ -163,19 +225,13 @@ const diff = (a, b) => {
   return out;
 };
 
-/**
- * A copy of `spec` with the piece named `id` patched. Author state B as a few `set`s on state A.
- * On a palette the id is a row (`Mechanical/Loss Method`) or a group (`group:Mechanical`), so a
- * live reading can be written into the shell: `rv.set(palette, "Mechanical/Pressure Drop", { value })`.
- * @template {Spec} S @param {S} spec @param {string} id @param {Record<string, unknown>} patch @returns {S}
- */
-const set = (spec, id, patch) => {
+const set = <S extends Spec>(spec: S, id: string, patch: Record<string, unknown>): S => {
   const copy = structuredClone(spec);
   let hit = false;
-  const walk = (/** @type {Piece[] | undefined} */ pieces) =>
+  const walk = (pieces: Piece[] | undefined) =>
     pieces?.forEach((p, i) => {
       if (idOf(p) === id) {
-        pieces[i] = /** @type {Piece} */ ({ ...p, ...patch });
+        pieces[i] = { ...p, ...patch } as Piece;
         hit = true;
       }
       if (p.t === "row" || p.t === "col" || p.t === "group") walk(p.items);
@@ -202,10 +258,7 @@ const set = (spec, id, patch) => {
   return copy;
 };
 
-// ── pieces ───────────────────────────────────────────────────────────────────────────────────
-
-/** @type {Record<Icon, string>} outline paths on an 18px grid; `|` separates a solid part */
-const ICONS = {
+const ICONS: Record<Icon, string> = {
   up: "M17 3 H11 V15 H17 M11 9 H16|M4.2 16 V7 H2.5 L5 2.5 L7.5 7 H5.8 V16 Z",
   down: "M17 3 H11 V15 H17 M11 9 H16|M4.2 2 V11 H2.5 L5 15.5 L7.5 11 H5.8 V2 Z",
   add: "M7 2 H11 V7 H16 V11 H11 V16 H7 V11 H2 V7 H7 Z",
@@ -219,35 +272,23 @@ const ICONS = {
   search: "M7.5 2.5 A5 5 0 1 0 7.51 2.5 Z M11 11 L16 16",
 };
 
-const icon = (/** @type {Icon} */ name, /** @type {boolean | undefined} */ disabled) => {
+const icon = (name: Icon, disabled?: boolean) => {
   const [outline, solid] = ICONS[name].split("|");
   return `<svg class="rv-tool" viewBox="0 0 18 18"${attrs({ "data-disabled": disabled })} aria-hidden="true"><path d="${outline}"/>${solid ? `<path d="${solid}" data-solid/>` : ""}</svg>`;
 };
 
-/**
- * Each tree row's id under its tree: its text when unique in the tree, else its path from the root
- * (`Pipe Settings/Angles`), so repeated leaf names stay addressable without author-made ids. Rows
- * that share both text and path (five grilles under one system) carry an explicit `id`.
- * @param {string} tree @param {TreeRow[]} rows
- */
-const rowIds = (tree, rows) => {
-  const count = new Map();
+const rowIds = (tree: string, rows: TreeRow[]) => {
+  const count = new Map<string, number>();
   for (const r of rows) count.set(r.text, (count.get(r.text) ?? 0) + 1);
-  /** @type {string[]} */
-  const path = [];
+  const path: string[] = [];
   return rows.map((r) => {
     path.length = r.depth ?? 0;
     path.push(r.text);
-    return `${tree}/${r.id ?? (count.get(r.text) > 1 ? path.join("/") : r.text)}`;
+    return `${tree}/${r.id ?? ((count.get(r.text) ?? 0) > 1 ? path.join("/") : r.text)}`;
   });
 };
 
-/** Is there a later sibling at `depth` (does the connector run on down)? */
-const continues = (
-  /** @type {TreeRow[]} */ rows,
-  /** @type {number} */ i,
-  /** @type {number} */ depth,
-) => {
+const continues = (rows: TreeRow[], i: number, depth: number) => {
   for (const r of rows.slice(i + 1)) {
     const d = r.depth ?? 0;
     if (d < depth) return false;
@@ -256,13 +297,12 @@ const continues = (
   return false;
 };
 
-const scrollbar = (/** @type {Scroll | undefined} */ s) =>
+const scrollbar = (s: Scroll | undefined) =>
   s
     ? `<span class="rv-grid-scroll"><span style="top:${s.from * 100}%;height:${(s.to - s.from) * 100}%"></span></span>`
     : "";
 
-/** @param {Piece} p @param {RenderOptions} o @param {string} id */
-const inner = (p, o, id) => {
+const inner = (p: Piece, o: RenderOptions, id: string): string => {
   switch (p.t) {
     case "row":
     case "col":
@@ -399,8 +439,7 @@ const inner = (p, o, id) => {
   }
 };
 
-/** Class and flags of one piece's outer element. */
-const shell = (/** @type {Piece} */ p) => {
+const shell = (p: Piece): Record<string, unknown> & { style?: string } => {
   switch (p.t) {
     case "row":
     case "col":
@@ -412,7 +451,6 @@ const shell = (/** @type {Piece} */ p) => {
     case "label":
       return { class: "rv-label", "data-disabled": p.disabled };
     case "text":
-      // Wrapping prose: an error message, a dialog's explanation. `well` sinks it into a white box.
       return {
         class: "rv-text",
         "data-well": p.well,
@@ -445,24 +483,21 @@ const shell = (/** @type {Piece} */ p) => {
   }
 };
 
-/** Notes anchored on `id`, as numbered badges. */
-const badges = (/** @type {string} */ id, /** @type {RenderOptions} */ o) =>
+const badges = (id: string, o: RenderOptions) =>
   (o.notes ?? [])
     .map((n, i) => (n.at === id ? `<span class="rv-badge">${i + 1}</span>` : ""))
     .join("");
 
-/** One element carrying an addressable id: change ring and note badges attach here. */
 const tag = (
-  /** @type {string} */ name,
-  /** @type {string} */ id,
-  /** @type {RenderOptions} */ o,
-  /** @type {Record<string, unknown>} */ a,
-  /** @type {string} */ body,
+  name: string,
+  id: string,
+  o: RenderOptions,
+  a: Record<string, unknown>,
+  body: string,
 ) =>
   `<${name}${attrs({ ...a, "data-rv": id, "data-changed": o.changed?.has(id) })}>${body}${badges(id, o)}</${name}>`;
 
-/** @param {Piece} p @param {RenderOptions} o */
-const piece = (p, o) => {
+const piece = (p: Piece, o: RenderOptions): string => {
   const id = idOf(p);
   const { style, ...a } = shell(p);
   const at = p.at;
@@ -483,22 +518,15 @@ const piece = (p, o) => {
   );
 };
 
-// ── windows ──────────────────────────────────────────────────────────────────────────────────
-
 const X =
   '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5 L9.5 9.5 M9.5 0.5 L0.5 9.5"/></svg>';
 
-const titlebar = (
-  /** @type {string} */ title,
-  /** @type {"help" | "close" | "full"} */ caption,
-  /** @type {boolean} */ dock = false,
-) =>
+const titlebar = (title: string, caption: "help" | "close" | "full", dock = false) =>
   `<div class="rv-titlebar"${attrs({ "data-dockable": dock })}><span class="rv-titlebar-text">${esc(title)}</span><span class="rv-caption">${
     caption === "full" ? "<span>—</span><span>☐</span>" : caption === "help" ? "<span>?</span>" : ""
   }<span>${X}</span></span></div>`;
 
-/** @param {Dialog} d @param {RenderOptions} o */
-const dialog = (d, o) =>
+const dialog = (d: Dialog, o: RenderOptions) =>
   `<div class="rv" style="${css({ width: d.w, height: d.h })}">${titlebar(d.title, d.caption ?? "close")}<div class="rv-body"${attrs(
     {
       style: css({ padding: d.padding, gap: d.gap }),
@@ -507,8 +535,7 @@ const dialog = (d, o) =>
     d.buttons ? `<div class="rv-buttonbar">${d.buttons.map((p) => piece(p, o)).join("")}</div>` : ""
   }</div>${d.grip ? '<span class="rv-grip"></span>' : ""}</div>`;
 
-/** @param {Palette} s @param {RenderOptions} o */
-const palette = (s, o) => {
+const palette = (s: Palette, o: RenderOptions) => {
   const rows = s.groups
     .map((g) => {
       const head = tag(
@@ -556,12 +583,7 @@ const TASK_ICONS = {
     '<path d="M16 2 L29 7 V16 C29 23 23 28 16 30 C9 28 3 23 3 16 V7 Z" class="rv-icon-shield"/>',
 };
 
-/**
- * A TaskDialog. Its fields are the journal's own: `TaskDialog "…"` is `instruction`, `'1001 : …` lines
- * are `links`, `CommonButtons` is `buttons`, `DefaultButton` is `default`.
- * @param {Task} s @param {RenderOptions} o
- */
-const task = (s, o) =>
+const task = (s: Task, o: RenderOptions) =>
   `<div class="rv" style="${css({ width: s.w ?? 460 })}">${titlebar(s.title, "close")}<div class="rv-task"${attrs({ "data-icon": !!s.icon })}><div class="rv-task-head">${
     s.icon
       ? `<svg class="rv-icon" viewBox="0 0 32 32" aria-hidden="true">${TASK_ICONS[s.icon]}</svg>`
@@ -596,8 +618,7 @@ const task = (s, o) =>
     )
     .join("")}</div></div>`;
 
-/** @param {Ribbon} s */
-const ribbon = (s) =>
+const ribbon = (s: Ribbon) =>
   `<div class="rv rv-ribbon"><div class="rv-ribbon-tabs"><span class="rv-ribbon-tab" data-file>File</span>${s.tabs
     .map(
       (tab) =>
@@ -620,13 +641,12 @@ const ribbon = (s) =>
       "",
     )}</div>${s.options ? `<div class="rv-options" data-modify>${s.options.map((p) => piece(p, {})).join("")}</div>` : ""}</div>`;
 
-const press = (/** @type {RibbonButton} */ b, /** @type {boolean} */ small) =>
+const press = (b: RibbonButton, small: boolean) =>
   `<span class="rv-rbtn"${attrs({ "data-split": b.split, "data-selected": b.selected })}><span class="rv-glyph"${attrs({ "data-size": small ? "small" : undefined })}>${esc(
     b.glyph ?? b.label.slice(0, 1),
   )}</span><span class="rv-rbtn-label">${esc(b.label)}</span></span>`;
 
-/** @param {Spec} spec @param {RenderOptions} o */
-const window_ = (spec, o) =>
+const window_ = (spec: Spec, o: RenderOptions) =>
   spec.t === "dialog"
     ? dialog(spec, o)
     : spec.t === "palette"
@@ -635,14 +655,7 @@ const window_ = (spec, o) =>
         ? task(spec, o)
         : ribbon(spec);
 
-// ── public ───────────────────────────────────────────────────────────────────────────────────
-
-/**
- * One spec as HTML. `notes` pin numbered badges on the ids they name and list under the window;
- * `changed` rings the ids in it (`compare` fills it from `diff`).
- * @param {Spec} spec @param {RenderOptions} [o] @returns {string}
- */
-const render = (spec, o = {}) => {
+const render = (spec: Spec, o: RenderOptions = {}): string => {
   const known = o.notes && index(spec);
   const win = window_(
     spec,
@@ -659,21 +672,12 @@ const render = (spec, o = {}) => {
   return `<figure class="rv-figure">${win}${notes}</figure>`;
 };
 
-/** How a value reads in the legend. */
-const word = (/** @type {unknown} */ v) =>
+const word = (v: unknown) =>
   v === true ? "yes" : v === false || v === undefined ? "no" : String(v);
-const plain = (/** @type {string} */ id) =>
-  id.replace(/^(button|check|radio|field|label|link|group):/, "");
+const plain = (id: string) => id.replace(/^(button|check|radio|field|label|link|group):/, "");
 
-/**
- * The legend and the rings for a set of changes. Rows of one tree, list or grid that change the
- * same way collapse onto their container: one ring and one line ("tables: 22 rows disabled no → yes")
- * instead of a ring per row. Several changes to one piece read as one line.
- * @param {Change[]} changes
- */
-const summarise = (changes) => {
-  /** @type {Map<string, Change[]>} */
-  const bulk = new Map();
+const summarise = (changes: Change[]) => {
+  const bulk = new Map<string, Change[]>();
   for (const c of changes) {
     const slash = c.at.indexOf("/");
     if (slash < 0) continue;
@@ -681,10 +685,8 @@ const summarise = (changes) => {
     bulk.set(key, [...(bulk.get(key) ?? []), c]);
   }
   const collapsed = new Set([...bulk.values()].filter((g) => g.length > 3).flat());
-  /** @type {Map<string, string[]>} */
-  const lines = new Map();
-  const add = (/** @type {string} */ at, /** @type {string} */ text) =>
-    lines.set(at, [...(lines.get(at) ?? []), text]);
+  const lines = new Map<string, string[]>();
+  const add = (at: string, text: string) => lines.set(at, [...(lines.get(at) ?? []), text]);
   for (const g of bulk.values()) {
     if (g.length <= 3) continue;
     const c = g[0];
@@ -715,18 +717,16 @@ const summarise = (changes) => {
   };
 };
 
-/**
- * Two states of one window side by side: what changed is ringed on both sides and listed once,
- * notes are badged on whichever side holds their id and listed once.
- * @param {Spec} a @param {Spec} b @param {{ notes?: Note[], labels?: [string, string] }} [o] @returns {string}
- */
-const compare = (a, b, o = {}) => {
+const compare = (
+  a: Spec,
+  b: Spec,
+  o: { notes?: Note[]; labels?: [string, string] } = {},
+): string => {
   const { rings, legend } = summarise(diff(a, b));
   const [la, lb] = o.labels ?? ["before", "after"];
   const notes = o.notes ?? [];
-  const side = (/** @type {Spec} */ s, /** @type {string} */ label) => {
+  const side = (s: Spec, label: string) => {
     const known = index(s);
-    // keep each note's number: badge only those whose id this side holds
     const own = notes.map((n) =>
       known.has(n.at) || n.at.startsWith("button:") ? n : { at: "", text: n.text },
     );
@@ -739,21 +739,26 @@ const compare = (a, b, o = {}) => {
   }${notes.length ? `<ol class="rv-notes">${notes.map((n) => `<li>${esc(n.text)}</li>`).join("")}</ol>` : ""}</div>`;
 };
 
-// ── projections from facts ───────────────────────────────────────────────────────────────────
-// A Revit window as the read says it is, so the page draws it and the agent reads the same spec.
-
-/**
- * An element's Properties palette from one `revit.detail.elements` entry: its requested parameters
- * grouped by the supplied group label or readable group id, read-only ones disabled, values as Revit displays them when the read
- * gives a display string, else the raw value. `groups` keeps only those group names, in that order.
- * @param {{ categoryName?: string | null, className: string, familyName?: string | null, typeName?: string | null,
- *   requestedParameters?: { name: string, displayValue?: string | null, rawValue?: string | null, value?: string | null,
- *   isReadOnly?: boolean | null, definition?: { groupTypeLabel?: string | null, groupTypeId?: string | null } }[] | null }} e
- * @param {{ groups?: string[] }} [o] @returns {Palette}
- */
-const fromElement = (e, { groups } = {}) => {
-  /** @type {Map<string, PropRow[]>} */
-  const byGroup = new Map();
+const fromElement = (
+  e: {
+    categoryName?: string | null;
+    className: string;
+    familyName?: string | null;
+    typeName?: string | null;
+    requestedParameters?:
+      | {
+          name: string;
+          displayValue?: string | null;
+          rawValue?: string | null;
+          value?: string | null;
+          isReadOnly?: boolean | null;
+          definition?: { groupTypeLabel?: string | null; groupTypeId?: string | null };
+        }[]
+      | null;
+  },
+  { groups }: { groups?: string[] } = {},
+): Palette => {
+  const byGroup = new Map<string, PropRow[]>();
   for (const p of e.requestedParameters ?? []) {
     const id = p.definition?.groupTypeId;
     const token = id?.match(/^autodesk\.parameter\.group:([a-z\d]+)(?:-\d+(?:\.\d+)*)?$/i)?.[1];
@@ -782,24 +787,18 @@ const fromElement = (e, { groups } = {}) => {
   };
 };
 
-/**
- * A duct type's Routing Preferences dialog from rule rows `{ group, i, part, crit }` (what
- * `prefs.csx` answers: the rule group, its index, "Family : Type" and "all" or "4-12 in"): the
- * Preferred Junction Type field above one grid per group, each with its up/down/add/remove tools.
- * Grid ids are the group names, so a row is `Elbows/<part>`; a part listed twice in one group needs
- * the page to disambiguate it (rv's one-id law).
- * @param {{ group: string, i: number, part: string, crit: string }[]} rows
- * @param {{ typeName?: string, preferred?: string }} [o] @returns {Dialog}
- */
-const fromRouting = (rows, { typeName = "Duct Type", preferred = "Tee" } = {}) => {
-  const size = (/** @type {string} */ crit) =>
+const fromRouting = (
+  rows: { group: string; i: number; part: string; crit: string }[],
+  { typeName = "Duct Type", preferred = "Tee" }: { typeName?: string; preferred?: string } = {},
+): Dialog => {
+  const size = (crit: string) =>
     crit === "all"
       ? ["All", "None"]
       : crit
           .replace(/ in$/, "")
           .split("-")
           .map((s) => `${s} in`);
-  const table = (/** @type {string} */ g) => /** @type {Piece} */ ({
+  const table = (g: string): Piece => ({
     t: "row",
     id: `row:${g}`,
     gap: 4,
@@ -835,7 +834,7 @@ const fromRouting = (rows, { typeName = "Duct Type", preferred = "Tee" } = {}) =
           { t: "field", id: "field:Preferred Junction Type", text: preferred, drop: true, w: 160 },
         ],
       },
-      ...groups.flatMap((g) => [/** @type {Piece} */ ({ t: "label", text: g }), table(g)]),
+      ...groups.flatMap((g) => [{ t: "label", text: g } as Piece, table(g)]),
     ],
     buttons: [
       { t: "button", text: "OK", default: true },
@@ -844,21 +843,15 @@ const fromRouting = (rows, { typeName = "Duct Type", preferred = "Tee" } = {}) =
   };
 };
 
-/**
- * The Review Warnings dialog from warning rows `{ severity, description, elementIds }`: a tree of
- * one open row per description (prefixed with the severity when it is not a warning) with the
- * element ids as its children.
- * @param {{ severity: string, description: string, elementIds: number[] }[]} rows @returns {Dialog}
- */
-const fromWarnings = (rows) => {
-  /** @type {Map<string, number[]>} */
-  const byText = new Map();
+const fromWarnings = (
+  rows: { severity: string; description: string; elementIds: number[] }[],
+): Dialog => {
+  const byText = new Map<string, number[]>();
   for (const r of rows) {
     const text = r.severity === "Warning" ? r.description : `${r.severity}: ${r.description}`;
     byText.set(text, [...(byText.get(text) ?? []), ...r.elementIds]);
   }
-  /** @type {TreeRow[]} */
-  const tree = [];
+  const tree: TreeRow[] = [];
   for (const [text, ids] of byText) {
     tree.push({ text, open: true });
     for (const id of ids) tree.push({ text: String(id), depth: 1 });

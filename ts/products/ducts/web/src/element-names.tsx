@@ -1,4 +1,3 @@
-/** Element names. SubjectText owns prose references and attention. A claim is a finding now (ADR 0035 rule 9). */
 import { snapshotById } from "@pe/ducts-domain/readiness";
 export { familyTypeName as typeName } from "@pe/host-contracts/agent/subject-ref";
 import { familyTypeName as typeName } from "@pe/host-contracts/agent/subject-ref";
@@ -13,20 +12,13 @@ const KIND_WORD: Record<DuctSnapshot["nodes"][number]["kind"], string> = {
   accessory: "accessory",
   cap: "end cap",
 };
-/** A unit or grille with no label or mark reads by what it is: its family and type ('Price LBP15A Supply 16 X 8'). */
 const ELEMENT_PLACES = new Set<Place["kind"]>(["equipment", "accessory", "terminal", "cap"]);
 
-/**
- * A person's name for any snapshot element, null when the id is not in the snapshot: the node's
- * label, else its place name in the cut (never a `kind id` fallback), else a short kind (`end cap`,
- * `10″ duct`).
- */
 export function elementNamer(snapshot: DuctSnapshot, subject: SubjectDrawn | null) {
   const { nodes, segments } = snapshotById(snapshot);
   return (id: number): string | null => {
     const node = nodes.get(id);
     if (node?.label) return node.label;
-    // A unit is named by its Mark (FC-17), never by its kind.
     const mark = node?.facts.find((f) => f.key === "mark")?.text;
     if (mark) return mark;
     const place = subject?.placeOf.get(id);

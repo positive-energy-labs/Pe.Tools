@@ -14,7 +14,6 @@ public sealed partial class CorridorRouter {
         var stop = 0;
         for (var i = 1; i < path.Count; i++) {
             var d = path[i] - path[i - 1];
-            // A hand-dragged diagonal is a real draft, but no envelope here describes it.
             if (Axis(d) < 0 && d.Length > 1e-8)
                 return Answer("Non-orthogonal run: only axis-aligned runs can be verified. Drag it square or re-solve.", i - 1);
             if (d.Length <= 1e-8 || (i > 1 && d.Dot(path[i - 1] - path[i - 2]) != 0))
@@ -45,8 +44,6 @@ public sealed partial class CorridorRouter {
 
         var bodies = this.Bodies(path, Axis(this._from.Direction));
 
-        // These are continuous world-axis prisms, not samples. Reserve the full bend box,
-        // including the outer quadrant missed by two straight sweeps meeting at the vertex.
         for (var i = 0; i < bodies.Count; i++) {
             var (body, start, end) = bodies[i];
             var bend = start == end;
@@ -55,26 +52,16 @@ public sealed partial class CorridorRouter {
             if (!this.Corridor.Contains(reach)) return Answer($"{part} clearance leaves the corridor.", start);
             for (var j = 0; j < i; j++) {
                 var other = bodies[j];
-                // Consecutive fittings share a straight run, adjacent runs share a fitting.
                 if (other.End >= start || (bend && other.Start == other.End && other.End == start - 1)) continue;
                 if (other.Box.Overlaps(reach))
                     return Answer($"{part} conflicts with the route itself.", start, verdict: RouteVerdict.Blocked);
             }
             foreach (var obstacle in obstacles) {
                 if (!reach.Overlaps(obstacle.Box.Expand(obstacle.Error))) continue;
-                // Contact is only at the named flush end plane. The direction test above
-                // proves this entire straight run moves away from that plane. Even the same
-                // subject is checked again on every bend and all other runs.
                 if (!bend && ((start == 0 && this._from.Leaves(obstacle)) || (end == path.Count - 1 && this._to.Leaves(obstacle))))
                     continue;
-                // The confirmed final approach onto the route's own terminal: the last straight run, which the port
-                // test above proves runs against To's outward axis and ends exactly at To. Only the terminal behind
-                // its connector face is exempt, even when To stops short of that face (near-connect). Any of it in
-                // front of the face, every bend and every earlier run still block.
                 if (!bend && end == path.Count - 1 && this._landing is { } landing && obstacle.Subject == landing.Subject) {
-                    // Within coordinate precision of the connector face is flush: the connection itself.
                     if (this.Beyond(obstacle.Box, landing.Face + this._to.Direction * obstacle.Error) is null) continue;
-                    // A real protrusion is judged like any body, but only its part in front of the face.
                     if (this.Beyond(obstacle.Box.Expand(obstacle.Error), landing.Face) is not { } possible
                         || !reach.Overlaps(possible)) continue;
                     if (this.Beyond(obstacle.Box.Expand(-obstacle.Error), landing.Face) is not { } sure
@@ -93,8 +80,6 @@ public sealed partial class CorridorRouter {
         return Answer(null, verdict: RouteVerdict.Clear);
     }
 
-    // The part of box b on the outward side (To's direction) of the plane through face, or null when it lies wholly
-    // behind that plane.
     private Aabb? Beyond(Aabb b, Vec3 face) {
         var d = this._to.Direction;
         var front = d.X > 0 ? b with { MinX = Math.Max(b.MinX, face.X) } : d.X < 0 ? b with { MaxX = Math.Min(b.MaxX, face.X) }
@@ -103,8 +88,6 @@ public sealed partial class CorridorRouter {
         return front.MinX < front.MaxX && front.MinY < front.MaxY && front.MinZ < front.MaxZ ? front : null;
     }
 
-    /// <summary>The reserved bodies <see cref="Solve" /> verifies for this polyline: straight runs, then a bend
-    /// box at every vertex reserving the full elbow. A placed fitting outside them was never checked.</summary>
     public IReadOnlyList<(double[] Box, bool Bend)> Envelope(double[][] polyline) {
         var path = Simplify(polyline.Select(Vec3.Of));
         if (path.Count < 2 || Enumerable.Range(1, path.Count - 1).Any(i => Axis(path[i] - path[i - 1]) < 0))
@@ -118,8 +101,6 @@ public sealed partial class CorridorRouter {
         var bodies = new List<(Aabb Box, int Start, int End)>();
         var widthAxis = runAxis == 2 ? -1 : 1 - runAxis;
         for (var i = 0; i + 1 < path.Count; i++) {
-            // A quarter turn exchanges the two axes in its plane. The normal stays fixed.
-            // A vertical start has no known roll, so carry a square through every turn.
             var next = Axis(path[i + 1] - path[i]);
             if (widthAxis == next) widthAxis = runAxis;
             runAxis = next;

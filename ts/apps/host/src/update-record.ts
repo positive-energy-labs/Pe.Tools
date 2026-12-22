@@ -12,8 +12,6 @@ const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.str
 const digits = (value: string) => /^\d+$/.test(value);
 const nonempty = (value: string) => value.length > 0;
 
-// Single exhaustive authority for SDK receipt leg validation, stage ordering, and verdicts.
-// Stage 6 legs are observed independently during restoration and successor health checks.
 export const legSpec = {
   download: { stage: 0, verdicts: { ok: "succeeded", failed: "failed" } },
   admission: { stage: 1, verdicts: { refused: "failed" } },
@@ -82,7 +80,6 @@ const receiptSchema = sdkSchema("UpdateReceipt").extend({
   receiptPath: z.string().min(1),
   restartYears: z.array(z.number().int()),
   legs: z.array(leg),
-  // beta.210: stub identity lets the SDK read a lost stub as abandoned; older receipts lack it.
   stub: processIdentity.nullable(),
 });
 export type Receipt = z.infer<typeof receiptSchema>;
@@ -97,7 +94,6 @@ const planSchema = machineUpdatePlanSchema.extend({
   }),
 });
 
-/** Validate without projecting: all confirmed SDK fields survive unchanged. */
 export function validateUpdatePlan(value: unknown): MachineUpdatePlan {
   const plan = planSchema.parse(value);
   if (plan.available && !isOfferedUpdate(plan))
@@ -148,7 +144,6 @@ const updateHistory = {
   pausedVersion: z.string().nullable().optional(),
   previous: z.array(historyEntry).optional(),
 };
-/** A discard watermark prevents replay of a plan this host did not check. */
 const discardedSchema = z.strictObject({ discardedAtUtc: z.string(), ...updateHistory });
 const storedAdmissionSchema = admissionSchema.extend(updateHistory).refine(validAdmission);
 export type StoredUpdate = z.infer<typeof storedAdmissionSchema> | z.infer<typeof discardedSchema>;
@@ -159,7 +154,6 @@ export const updateAdmissionKind = stateKind<StoredUpdate, [name?: string]>({
   segments: (name: string = "host-update.json") => [name],
 });
 
-// Rejected host bytes can only address an SDK lookup; no metadata from them enters the result.
 const lookupSchema = z.object({ requestId: z.uuid(), planId: z.uuid() });
 export function rejectedUpdateLookup(file: ReturnType<typeof updateAdmissionKind.in>) {
   const read = readState(

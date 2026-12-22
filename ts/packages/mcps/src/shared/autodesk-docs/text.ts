@@ -21,15 +21,10 @@ const blocks = new Set([
   "figcaption",
 ]);
 
-/** Decodes the entities Autodesk snippets and excerpts carry, by round-tripping through the HTML parser. */
 export function plainText(html: string): string {
   return htmlToText(`<p>${html}</p>`).replace(/\s+/g, " ").trim();
 }
 
-/**
- * HTML to readable text: headings as `#`, list items as `-`, `<pre>` as fenced code (line breaks kept),
- * non-content (head, script, nav) dropped. `root` limits extraction to the first element with that tag.
- */
 export function htmlToText(html: string, root: "body" | "article" = "body"): string {
   const document = parse(html);
   const start = findTag(document, root) ?? findTag(document, "body") ?? document;

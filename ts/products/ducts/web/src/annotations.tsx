@@ -1,11 +1,4 @@
 import { declutter } from "@pe/web-kernel/declutter";
-/**
- * The model picture's annotation layer: real DOM over the meshes, re-projected every frame the
- * camera moves (`Scene3D.onProject`, or a fit with no meshes). Labels, numbered finding marks, the
- * selection halo and, behind `centrelines` (off by default), the centreline strokes and nodes. The
- * SVG lets the pointer through to the canvas; only its hit targets take it. Every hit target that
- * stands for an element declares the displayed observation's member, so right-click and BX answer.
- */
 import { useContext, useMemo } from "react";
 
 import type { DuctFinding } from "@pe/ducts-contract/finding";
@@ -25,7 +18,6 @@ import {
 } from "./encoding.tsx";
 import type { Scene } from "./scene.ts";
 import { pathOf, SubjectLabels } from "./subject-labels.tsx";
-// Dated exception (ADR 0069, closes at ub-delete-kit): the surface's go-to is kit's subject scope.
 import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { useMention } from "@pe/web-kernel/attention";
@@ -36,14 +28,12 @@ export type Ruling =
   | { kind: "inferred"; n: number; at: number; finding: DuctFinding }
   | { kind: "issue"; n: number; at: number; issue: Issue };
 
-/** A label at a model point: a leg's total, or a terminal's path total. */
 export type Label = {
   key: string;
   at: readonly number[];
   text: string;
   priced: boolean;
   ids: readonly number[];
-  /** A neighbouring system's name, independently toggled by `stub-labels`. */
   stub?: boolean;
 };
 
@@ -53,7 +43,6 @@ const GLYPH = 4;
 const PIN = 8;
 const HIT: React.CSSProperties = { pointerEvents: "auto", cursor: "pointer" };
 
-/** Each node kind's glyph, centred on 0,0 in screen px. */
 function Glyph({ kind, ink }: { kind: DuctNode["kind"]; ink: string }) {
   const g = GLYPH;
   switch (kind) {
@@ -100,14 +89,10 @@ export function Annotations({
   selected: ReadonlySet<number>;
   hovered: number | null;
   labels: readonly Label[];
-  /** Element ids drawn as meshes right now; a footnote on any other element draws its centreline
-   * as a ghost, or no badge when the picture does not hold the element at all. */
   meshed?: ReadonlySet<number>;
   issues?: readonly StageIssue[];
   rulings: readonly Ruling[];
-  /** A model point for an element: a node's point, or a segment's middle vertex. */
   pointOf: (id: number) => readonly number[] | null;
-  /** The selected issue id; its mark draws heavier. */
   issue: string;
   onPick: (id: number, at: Point) => void;
   onFrame: (id: number) => void;
@@ -130,7 +115,6 @@ export function Annotations({
     },
     onDoubleClick: () => onFrame(id),
   });
-  // The heavy strings rebuild per projection, never per hover.
   const lines = useMemo(
     () =>
       scene.segments.map((facts) => ({
@@ -144,8 +128,6 @@ export function Annotations({
     selected.has(id) ? ink("select") : id === hovered || lit.has(id) ? ink("hover") : null;
   const sub = scene.subject;
 
-  // Footnote chips are placed together so each can clear the others. A badge sits on a drawn
-  // subject: its mesh, else its centreline drawn as a ghost; never on empty space.
   const sceneSegments = new Map(scene.segments.map((f) => [f.segment.id, f.segment.polyline]));
   const sceneNodes = new Set(scene.nodes.map((f) => f.node.id));
   const footnoteProject: FootnoteProject = (ref) => {
@@ -212,7 +194,6 @@ export function Annotations({
                   d={d}
                   fill="none"
                   stroke={stroke.ink}
-                  // The only geometry an element has (no mesh drawn) must read, not be a hairline.
                   strokeWidth={meshed?.has(id) ? stroke.width : Math.max(stroke.width, 3)}
                   strokeLinecap="round"
                   strokeDasharray={dashOf(stroke.dash)}

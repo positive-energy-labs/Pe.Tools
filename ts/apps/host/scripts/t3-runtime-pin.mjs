@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 
 export const defaultManifest = resolve(import.meta.dirname, "../../../../product.payloads.json");
 
-/** @param {string | undefined} manifestPath */
 export function readManifestPin(manifestPath) {
   if (!manifestPath || !existsSync(manifestPath)) return {};
   const { payloads } = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -14,7 +13,6 @@ export function readManifestPin(manifestPath) {
   };
 }
 
-/** @param {string | undefined} archive */
 export function t3ArchiveRevision(archive) {
   return archive?.match(/-([0-9a-f]{40})\.tar\.gz$/i)?.[1];
 }

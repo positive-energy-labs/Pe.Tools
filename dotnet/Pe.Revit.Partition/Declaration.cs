@@ -7,13 +7,7 @@ using Pe.Shared.RevitData.Serialization;
 
 namespace Pe.Revit.Partition;
 
-/// <summary>
-///     Enclosure is declared per document, never inferred (ledger ruling 3). One owner blob on Project Information
-///     carries it through <see cref="OwnerBlobStore" />; when it is absent or refused the default applies and the
-///     answer says which and why.
-/// </summary>
 public static class EnclosureDeclaration {
-    /// <summary>Stable carrier identity. Changing the GUID orphans deployed models — never reuse.</summary>
     [Pe.Shared.Product.NativeHome("partitionEnclosure")]
     private const string OwnerId = "b7e0c1d4-51aa-4a01-9f4e-2f6f1a0c9006";
 
@@ -22,7 +16,6 @@ public static class EnclosureDeclaration {
         "Pe partition enclosure declaration (which categories and DWG layers draw enclosure).",
         static read => Parse(read).Refusal);
 
-    // An unknown key is a read error, not a key to drop on the next write (ADR 0032 storage amendment, rule 2).
     private static readonly JsonSerializer Json = JsonSerializer.Create(new JsonSerializerSettings {
         ContractResolver = new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver(),
         NullValueHandling = NullValueHandling.Ignore,
@@ -34,7 +27,6 @@ public static class EnclosureDeclaration {
         return element is not null && document.ParameterBindings.Contains(element.GetDefinition());
     }
 
-    /// <summary>The declaration and the one-line reason a reader is owed about where it came from.</summary>
     public static (Enclosure Enclosure, string Source) Read(Document document) {
         OwnerBlobRead read;
         try {
@@ -53,26 +45,22 @@ public static class EnclosureDeclaration {
             : (Enclosure.Default, "default: " + parsed.Refusal);
     }
 
-    /// <summary>Records the default for adoption while preserving existing declarations and unreadable records.</summary>
     public static void WriteDefaultIfAbsent(Document document) {
         if (string.IsNullOrWhiteSpace(OwnerBlobStore.Read(document, Owner).Raw))
             _ = OwnerBlobStore.Write(document, Owner, Encode(Enclosure.Default));
     }
 
-    /// <summary>Writes a declaration. The caller owns the transaction.</summary>
     public static void Write(Document document, Enclosure enclosure) {
         _ = OwnerBlobStore.WriteWithoutPreview(document, Owner, Encode(enclosure));
     }
 
     private static JObject Encode(Enclosure enclosure) => JObject.FromObject(Declared.From(enclosure), Json);
 
-    /// <summary>The declaration, or the reason it is "can't read, kept" (the default then applies).</summary>
     internal static OwnerValue<Declared> Parse(OwnerBlobRead read) =>
         read.Parse(data => data.ToObject<Declared>(Json) is { } d && (d.SolidCategories is not null || d.RibbonLayers is not null)
             ? d
             : throw new InvalidOperationException("the enclosure declaration names no categories and no layers"));
 
-    /// <summary>The stored data shape. Flat on purpose.</summary>
     internal sealed class Declared {
         public string[]? SolidSources { get; set; }
         public string[]? SolidCategories { get; set; }

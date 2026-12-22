@@ -20,7 +20,6 @@ export interface BrowserErrorContext {
   cause?: unknown;
 }
 
-/** `unknown` means Chrome may have acted; callers must inspect state, never replay blindly. */
 export class BrowserError extends Error {
   readonly _tag = "BrowserError";
   readonly code: string;

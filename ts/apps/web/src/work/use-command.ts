@@ -28,7 +28,6 @@ import { peClient } from "#/host/pe-client";
 const isCommandKey = (key: string): key is keyof typeof commandTable =>
   Object.hasOwn(commandTable, key);
 
-/** Send a command over whichever transport its contract handle declares (journal or direct read/control). */
 export async function submitCommand(
   admission: ActionAdmission,
   client: Pick<typeof peClient, "response"> = peClient,
@@ -123,7 +122,6 @@ async function sendCommand(
   };
 }
 
-/** The part of a command handle this hook reads. A command with a `plan` is reviewed before it applies. */
 export interface CommandRef {
   readonly key: string;
   readonly plan?: { readonly key: string };
@@ -131,9 +129,7 @@ export interface CommandRef {
 export type CommandOutcome =
   | { readonly kind: "done"; readonly id: string; readonly result: unknown }
   | { readonly kind: "failed"; readonly id: string; readonly error: string }
-  /** This tab stopped waiting. The command is not cancelled and History keeps its receipt. */
   | { readonly kind: "detached"; readonly id: string };
-/** A plan the host answered, kept until it is applied or dismissed. */
 export interface CommandReview {
   readonly command: CommandRef;
   readonly target: ExecutionTarget;
@@ -146,9 +142,7 @@ interface CommandState {
   readonly outcome: CommandOutcome | null;
 }
 
-/** A command its handle sends outside the journal (a native read, a receipt control) answers at once, with no receipt. */
 type DirectAnswer = { readonly state: "answered"; readonly result: unknown };
-/** The send door: the journal's own (`submitAction`), or one that picks the transport from the command's handle. */
 export type SubmitCommand = (
   admission: Parameters<typeof submitAction>[0],
 ) => Promise<ActionReceipt | DetachedAction | DirectAnswer>;
@@ -160,10 +154,6 @@ function outcomeOf(row: ActionReceipt | DetachedAction | DirectAnswer, id: strin
   return { kind: "failed", id: row.id, error: "error" in row ? row.error : `Command ${row.state}` };
 }
 
-/**
- * Send host commands from a plain component: `run` a direct command, or `plan` a reviewed one and
- * `apply` exactly the input that was reviewed. One command at a time per hook.
- */
 export function useCommand(submit: SubmitCommand = submitAction) {
   const [state, setState] = useState<CommandState>({ pending: false, review: null, outcome: null });
   const held = useRef<CommandReview | null>(null);
@@ -178,7 +168,6 @@ export function useCommand(submit: SubmitCommand = submitAction) {
       try {
         return outcomeOf(await submit({ id, key, target, input }), id);
       } catch (error) {
-        // A refused admission: the host's sentence is the error's message.
         return {
           kind: "failed",
           id,

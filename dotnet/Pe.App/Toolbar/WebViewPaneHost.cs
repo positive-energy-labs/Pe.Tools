@@ -4,7 +4,6 @@ using Grid = System.Windows.Controls.Grid;
 namespace Pe.App.Toolbar;
 
 internal sealed class WebViewPaneHost(ToolbarWebViews owner) : IDockablePaneProvider, IDisposable {
-    // Revit keeps the user's placement under this ID.
     internal static DockablePaneId PaneId { get; } = new(new Guid("B5704B52-700A-4AAD-B8E6-8D01C25BCC0E"));
 
     private readonly Grid _root = new();

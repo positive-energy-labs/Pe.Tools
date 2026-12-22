@@ -23,7 +23,6 @@ export const isUnseen = (runs: Pick<ShellRuns, "seen">, row: Row) =>
 
 type Register = NonNullable<ReturnType<typeof currentRegister>>;
 
-/** One read write against the Runs basis it was decided on; the host refuses it if that moved. */
 const putSeen = (register: Register, { key, revision }: Row) =>
   peClient.call("places.put", {
     body: { kind: "see", reads: { Runs: register.basis }, items: [{ id: key, revision }] },
@@ -35,7 +34,6 @@ export async function markSeen(row: Row) {
   if (!current || !isUnseen(current, row)) return;
   const result = await send(current);
   if (result.kind !== "refused" || result.reason !== "stale-basis") return;
-  // Delivery can commit between the press and its act. Retry on the next fresh Runs basis.
   const next = await new Promise<ReturnType<typeof currentRegister>>((resolve) => {
     const timer = setTimeout(() => finish(undefined), 1500);
     let stop = () => {};
@@ -52,7 +50,6 @@ export async function markSeen(row: Row) {
   if (next && isUnseen(next, row)) await send(next);
 }
 
-// Module-level stable callbacks for useSyncExternalStore (fixes D-001 per-render re-subscribe storm).
 const subscribeShellCutStable = (listener: () => void) => subscribeShellCut(() => listener());
 const emptyShellCut = (): ShellCut | null => null;
 

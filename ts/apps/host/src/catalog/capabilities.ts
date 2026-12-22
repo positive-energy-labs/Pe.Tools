@@ -32,13 +32,7 @@ import { buildCapabilities, type CapabilitySources } from "@pe/product-catalog/c
 import { recentsSource } from "./capability-readings.ts";
 const CATALOG_SCOPES = 8;
 const HELD_REFRESH_MS = 5_000;
-// The Revit command list is read on Revit's UI thread, so it is not re-read on every model change or
-// poll: a model change marks it due at the next poll, and an unchanged model re-reads it this often.
-// Postability is advisory here; Revit decides at the press (`revit.apply.command.execute`).
 const REVIT_REFRESH_MS = 15_000;
-// Model edits make the list due this long after the first of a burst, for every reader: a search
-// prompted by the edit's own catalog change finds it not yet due.
-// Short: a stale "unavailable" greys a button that would work; a read costs tens of ms (icon cache).
 const REVIT_EDIT_SETTLE_MS = 1_500;
 
 export interface CapabilityCatalogSource {
@@ -69,23 +63,18 @@ export type RevitCommandListing = ListedRows & {
 type CatalogChange =
   | { kind: "content" }
   | { kind: "connected" | "disconnected"; sessionId: string }
-  /** `documents`: an opening, binding or active document changed. `edits`: a model changed. */
   | { kind: "documents" | "edits"; sessionId: string; documentKeys?: readonly DocumentKey[] };
 export type NativeRows = {
   operations?: CapabilitySources["ops"];
   bridgeSessionId?: string;
   bridgeCatalogError?: string;
 };
-/** The scope owns every source sample, flight, subscription and ribbon icon. */
 export function createCapabilityCatalogSource(options: {
   readOps: (scope: HostSessionScope) => Promise<NativeRows>;
   readRecents: () => Promise<unknown>;
   registrations: readonly HostWorkRegistration[];
-  /** The census as its owner last held it. The catalog never waits on a census: tools answer from
-   *  registrations, and whether the census is current is the Machine reading's to say. */
   machine: () => Machine;
   content?: () => Promise<CapabilityContent>;
-  /** A resolved opening may have no project pointer. Undefined means the opening could not be resolved. */
   pageScope?: (scope: HostSessionScope) => Promise<PageBinding | undefined>;
   pages?: (scope: HostSessionScope, pointer: string) => Promise<ListedRows>;
   revitCommands?: (scope: HostSessionScope) => Promise<RevitCommandListing>;
@@ -152,7 +141,6 @@ export function createCapabilityCatalogSource(options: {
     }
   };
 
-  // Re-check project-home admission before displaying any cached Page for the opening.
   const pageBinding = async (scope: HostSessionScope) => {
     if (!hasCatalogTarget(scope) || !options.pageScope) return;
     try {
@@ -215,7 +203,6 @@ export function createCapabilityCatalogSource(options: {
         const unchanged = previous && isDeepStrictEqual(previous.value, value);
         const before = !unchanged || pending(part) ? observedRows(entry) : undefined;
         part.sample = { value: unchanged ? previous.value : value, at: Date.now() };
-        // This read saw the edits made before it started; one made while it was out is still owed.
         const { edited } = part;
         if (edited)
           part.edited =
@@ -224,8 +211,6 @@ export function createCapabilityCatalogSource(options: {
               : { ...edited, first: Math.max(edited.first, started) };
         part.settled = revision;
         publish(entry, before);
-        // Retire in the same continuation as the last revision check. A synchronous
-        // observer can invalidate here. A later observer must see an empty flight.
         if (part.settled !== part.wanted) continue;
         part.flight = undefined;
         scheduleTrim();
@@ -254,7 +239,6 @@ export function createCapabilityCatalogSource(options: {
     const part = entry.parts.revit;
     if (revalidate) await refresh(entry, part, reads.revit);
     else if (
-      // A failed read retries at the usual cadence: its empty rows grey out buttons that work.
       due(
         part,
         part.sample?.value.status.state === "unknown" ? HELD_REFRESH_MS : REVIT_REFRESH_MS,
@@ -270,8 +254,6 @@ export function createCapabilityCatalogSource(options: {
   function ribbonRows(entry: Entry) {
     if (!options.revitCommands) return;
     const part = entry.parts.revit;
-    // The last answer stands while a newer one is read: a re-read never greys the buttons out.
-    // A disconnect withdraws it explicitly (see `changed`).
     const sample = part.sample?.value;
     if (sample) return sample;
     return noRibbon(hasCatalogTarget(entry.scope) ? "Reading Revit commands." : targetRequired);
@@ -450,8 +432,6 @@ export function createCapabilityCatalogSource(options: {
         } else {
           tasks.push(invalidateSource(entry, native, reads.native));
           if (options.revitCommands) {
-            // A model edit makes the list due REVIT_EDIT_SETTLE_MS after the first edit of a burst, not
-            // now: a burst costs one read on Revit's UI thread. Another opening withdraws the old rows first.
             if (event.kind === "edits") {
               const now = Date.now();
               revit.edited = { first: revit.edited?.first ?? now, last: now };
@@ -486,7 +466,6 @@ export function createCapabilityCatalogSource(options: {
           const { native, pages } = entry.parts;
           if (native.sample?.value.bridgeCatalogError && due(native))
             void refresh(entry, native, reads.native);
-          // Poll without marking Pages pending. Dispatch re-admits the Page when pressed.
           if (options.pages && due(pages)) void refresh(entry, pages, reads.pages);
           void commands(entry, false, false);
         }

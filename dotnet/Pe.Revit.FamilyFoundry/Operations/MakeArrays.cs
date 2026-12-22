@@ -3,12 +3,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>
-///     One native `LinearArray.Create` per entry, labeled with the Integer parameter, with the copied member
-///     locked to `spacingPlane` (`MoveTo: Last`) or moved by `spacing` (`MoveTo: Second`). The label must read
-///     at least 2 when assigned, so a formula is cleared, reseeded to 2, and restored (harvested from
-///     FamilyModelCompositionBuilder).
-/// </summary>
 public sealed class MakeArrays((string Slug, FamilyModelArray Spec)[] arrays, FamilyModel model) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => $"Create {arrays.Length} linear arrays: {string.Join(", ", arrays.Select(a => a.Slug))}";
 

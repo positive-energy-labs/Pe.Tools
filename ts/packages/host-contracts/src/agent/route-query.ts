@@ -1,14 +1,7 @@
 import { documentKeyCodec, encodeDocumentKeyForUrl } from "./document-key.ts";
 
-/** How the window frames whichever Place it shows. */
 const frameKeys = ["shell", "desk", "facing"] as const;
-/** The recorded point the window views of the Place it shows. */
 const pointKeys = ["at", "atInstance", "compare"] as const;
-/**
- * Root keys that describe the window and never belong to a Place: which Place it shows (`place`),
- * how it frames it, and the recorded point it views. Stepping through history or turning the desk
- * never saves a Place. Every list of window keys derives from this one.
- */
 export const windowKeys = ["place", ...frameKeys, ...pointKeys] as const;
 
 export function withoutWindowKeys(search: URLSearchParams): URLSearchParams {
@@ -17,14 +10,8 @@ export function withoutWindowKeys(search: URLSearchParams): URLSearchParams {
   return query;
 }
 
-/** The window's conversation: the root key every move inside the window keeps. */
 export const windowHeldKeys = ["thread"] as const;
 
-/**
- * The address of Place `id` (ADR 0063 rule 2): `?place=<id>` and the window's keys, no field. A
- * recorded point is a point of the Place it was viewed on, so a move to another Place leaves it
- * behind; an opener landing on its own Place (`point`) keeps the one it named.
- */
 export function placeQuery(current: URLSearchParams, id: string, point = false): URLSearchParams {
   const next = new URLSearchParams({ place: id });
   for (const key of [...windowHeldKeys, ...frameKeys, ...(point ? pointKeys : [])]) {
@@ -34,7 +21,6 @@ export function placeQuery(current: URLSearchParams, id: string, point = false):
   return next;
 }
 
-/** Root keys a link carries beside any route's fields; no route declares one. */
 export const carryKeys = ["thread", "target", "work", "open"] as const;
 export type Carry = Partial<Record<(typeof carryKeys)[number], string>>;
 

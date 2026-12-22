@@ -5,14 +5,8 @@ import {
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
 
-/* ── Catalog (revit.catalog.schedules, Summary) — every schedule in the document ── */
-
 const scheduleCatalogEntrySchema = z.object({
   scheduleId: z.number().int(),
-  /**
-   * Where the schedule's retained readings are indexed (document + UniqueId); null when the document
-   * has no path. Readings are evidence only: authored edits live in target-keyed Work.
-   */
   workspaceId: z.string().nullish(),
   name: z.string(),
   categoryName: z.string().nullish(),

@@ -38,8 +38,6 @@ const refused = (problem: string, message: string, status = 409) =>
   new Refused({ problem, message, status });
 const unavailable = () => refused("rehearsal.unavailable", "Rehearsal storage unavailable.", 503);
 
-// kv has no rowid. Order within a revision by insertion, never by wall time. One index entry
-// also binds the build input and carries the first recipe that actually opened a group.
 const revision = (a: RehearsalAlternative) => `${a.id}/${a.revision}`;
 const design = (r: RecordInput) =>
   sha256Hex(
@@ -183,7 +181,6 @@ export const rehearsalOutcomesLayer = Layer.effect(
                 return row && revision(row.alternative) === key && row.seq === i + 1 ? row : null;
               })
               .reverse();
-            // An unreadable newer row must not silently promote an older confirmation.
             const rehearsal = rows.find((row) => !row || row.state === "confirmed") ?? null;
             return {
               recipeSha256: refs.at(-1)?.recipeSha256 ?? null,

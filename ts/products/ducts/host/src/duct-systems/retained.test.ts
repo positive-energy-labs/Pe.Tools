@@ -46,8 +46,6 @@ const identity = RequestIdentity.of({
   readOnly: false,
 });
 
-// Only the SDK transport is substituted. The API thread advances independently of
-// the roster, so checking the pre-dispatch version alone cannot pass the edit case.
 const boot = Effect.gen(function* () {
   const systems = [...snapshot.systems, { ...snapshot.systems[0]!, id: 901, name: "RA" }];
   const memory = createInMemoryTestLayer();
@@ -231,7 +229,6 @@ effectTest("network and pricing reuse the same walk and roster with dated proven
     expect(model.walks).toBe(1);
     expect(model.rosters).toBe(1);
     expect(model.tables).toBe(2);
-    // Each network read checks the roster and walk. Pricing also reads the system and fan rosters.
     expect(model.checks).toBe(12);
     expect(warm.deps).toContain(feedDep.document(key));
     expect(cold.value).not.toHaveProperty("reuse");
@@ -295,8 +292,6 @@ for (const change of ["revision", "source", "fence", "unknown", "refused"] as co
       expect(model.rosters).toBe(2);
       if (model.current !== basis) {
         yield* catchUp;
-        // DocumentChanged follows the roster. A ReadDoor retry may already reuse the
-        // just-acquired bytes, but the first answer must contain the new walk.
         model.walk = () => ({ ...whole, document: { ...whole.document, elapsedMs: 42 } });
         const fresh = yield* network();
         expect(fresh.value).toMatchObject({ document: { elapsedMs: 42 } });
@@ -430,7 +425,6 @@ effectTest("walkOwnerKey normalizes default search bounds and excludes engineeri
     expect(bare).toBe(explicit);
     expect(wider).not.toBe(bare);
     expect(bare).not.toContain("autoJoinGapIn");
-    // Systems selector also honors candidateBoxIn consistently with C# DuctSnapshots.Health.
     const sysBare = walkOwnerKey({ selector: { kind: "systems", systemIds: [2, 1] } });
     const sysExplicit = walkOwnerKey({
       selector: { kind: "systems", systemIds: [1, 2], candidateBoxIn: 36 },
@@ -592,7 +586,6 @@ effectTest("fan plan binds the same project tables and firm layer as the registe
     yield* stop.resume;
     expect(Exit.hasInterrupts(yield* Fiber.await(stop.pending))).toBe(true);
 
-    // Repoint without changing the open fence or document revision while the action reads tables.
     model.atTables = Effect.suspend(() => {
       model.projectHome = null;
       return Effect.asVoid(catchUp);

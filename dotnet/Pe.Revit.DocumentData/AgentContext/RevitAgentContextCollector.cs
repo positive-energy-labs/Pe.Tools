@@ -511,7 +511,6 @@ public static class RevitAgentContextCollector {
             .ThenByDescending(candidate => candidate.Provenance.Any(item => item.Kind == RevitAgentContextProvenanceKind.CurrentSelection))
             .ThenBy(candidate => candidate.Label, IgnoreCase);
 
-    // Shared with GlanceAttentionCollector (same assembly).
     internal static RevitAgentActiveViewContext CreateActiveViewContext(Document document, View view) =>
         CreateActiveViewContext(document, view, CreateSheetPlacementIndex(document));
 
@@ -622,8 +621,6 @@ public static class RevitAgentContextCollector {
         );
     }
 
-    // Shared with ProjectIndexCollector and GlanceModelCollector: the one source of
-    // unfiltered, non-template project totals ("true totals" in the read-envelope ADR).
     internal static RevitAgentBrowserSummary CreateBrowserSummary(Document document) => new(
         new FilteredElementCollector(document).OfClass(typeof(View)).Cast<View>().Count(view => !view.IsTemplate),
         new FilteredElementCollector(document).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Count(sheet => !sheet.IsTemplate),
@@ -1318,8 +1315,6 @@ public static class RevitAgentContextCollector {
 
     private static int Clamp(int value, int min, int max) => Math.Min(Math.Max(value, min), max);
 
-    // Omitted (null) limits take the generous default silently; only a caller-supplied
-    // out-of-range value earns an AgentContextRequestLimitAdjusted warning.
     private static int BoundRequestedCount(
         int? requested,
         int fallback,

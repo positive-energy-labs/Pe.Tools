@@ -163,7 +163,6 @@ function captureOwner(
     });
 }
 
-// PNG signature, then IHDR length, name and dimensions. The exact bytes become the kept blob.
 const pngHeader = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
 const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (

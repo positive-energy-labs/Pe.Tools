@@ -118,7 +118,6 @@ test("runtimeRoot, hostOwnership, and fatal evidence agree for dev and the insta
 });
 
 test("plugin-hosted T3 runtimes resolve dev and installed ownership when PE_LANE is unset", () => {
-  // (a) Dev T3 plugin under dev node with unset PE_LANE resolves checkout + dev home via T3CODE_PLUGIN_ENTRY.
   const devHome = join(tempRoot, "plugin-dev-home");
   process.execPath = originalExecPath;
   setEnv("PE_LANE", "");
@@ -134,11 +133,9 @@ test("plugin-hosted T3 runtimes resolve dev and installed ownership when PE_LANE
   });
   expect(runtimeRoot()).toBe(join(devHome, ".local-state"));
 
-  // Without PE_LANE and without T3CODE_PLUGIN_ENTRY, dev host ownership must still refuse.
   setEnv("T3CODE_PLUGIN_ENTRY", "");
   expect(() => resolveDesktopHostConfig()).toThrow(/PE_LANE must be 'dev' or 'installed'/i);
 
-  // (c) Installed host with plugin entry and unset PE_LANE resolves installed root from shared Node + bin.mjs.
   const installed = createSdkInstall();
   process.execPath = join(installed, productInstallLayout["VersionedApp:runtime"]);
   process.argv[1] = join(installed, productInstallLayout["VersionedApp:t3"]);
@@ -163,7 +160,6 @@ test("installed Pea uses the same Node image and preserves its own app identity"
   process.argv[1] = join(installed, "bin", "pea", "main.mjs");
   setEnv("PE_LANE", "");
   setEnv("PE_TOOLS_PRODUCT_HOME", "");
-  // Inherited from a T3-spawned shell, this names the parent's plugin, not this CLI.
   setEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
   expect(runtimeRoot()).toBe(installed);
   process.argv[1] = join(tempRoot, "copied", "main.mjs");

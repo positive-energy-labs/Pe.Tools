@@ -20,7 +20,6 @@ import type { SkillSnapshot } from "./skill-snapshot.ts";
 
 export type PackageProjection = z.infer<typeof packageProjectionSchema>;
 
-/** What a caller must supply before this route's Work opens: an open document, or nothing. */
 const routeNeeds = (spec: Pick<RouteStateSpec<z.ZodType>, "scopeKind">): "document" | "nothing" =>
   spec.scopeKind === "file" ? "nothing" : "document";
 
@@ -28,7 +27,6 @@ const routeOpenKey = (tool: string) => `route:${tool}.open` as const;
 
 export type OpsCatalogEntry = HostOperationDefinition & {};
 
-/** The runtime provider for packages, skills, Pages, route Work docs and leased views. */
 export function dynamicCapabilityProvider(
   sources: CapabilitySources,
   scriptRevision: ScriptRevision,
@@ -74,7 +72,6 @@ export function dynamicCapabilityProvider(
   ];
 }
 
-/** DefaultVisible outranks EscalationVisible outranks ExpertOnly. A rank, never a filter. */
 const visibilityRank: Record<string, number> = {
   DefaultVisible: 2,
   EscalationVisible: 1,
@@ -89,7 +86,6 @@ export function opRow(op: OpsCatalogEntry): Capability {
     icon: defaultCapabilityIcon("op"),
     title: op.displayName ?? op.key,
     description: [op.description ?? "", ...(op.callGuidance ?? [])].filter(Boolean).join(" "),
-    // [Op(Finds = ...)] is the op's search vocabulary; without it "point at" or "highlight" never reach the op.
     ...(op.searchTerms?.length ? { finds: [...op.searchTerms] } : {}),
     needs: op.needs === "nothing" && !isTsOnlyOperationKey(op.key) ? "session" : op.needs,
     effect: mutates ? "command" : "query",
@@ -101,7 +97,6 @@ export function opRow(op: OpsCatalogEntry): Capability {
   };
 }
 
-/** Every declared lease gets one read and one set over the person's open page. */
 function routeViewRows(route: RouteViewRoute): Capability[] {
   const {
     title,
@@ -140,7 +135,6 @@ function routeViewRows(route: RouteViewRoute): Capability[] {
           facing: routeFacingSchema.optional(),
           ...fields.partial().shape,
         }),
-        // A field's value schema may refine or transform; Pea writes its input side.
         { io: "input", unrepresentable: "any" },
       ) as Record<string, unknown>,
       source: "browser Page",
@@ -249,7 +243,6 @@ function packageRows(
     });
 }
 
-/** What every door passes to a declared script, and nothing else (pods map, contract C1). */
 const podInputSchema = z.toJSONSchema(
   z.object({
     input: z
@@ -290,5 +283,3 @@ function parseSchema(json: string | undefined): Record<string, unknown> {
     return {};
   }
 }
-
-/* ── live source ─────────────────────────────────────────────────────────── */

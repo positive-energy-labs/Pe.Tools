@@ -44,7 +44,6 @@ import { describe, expect, test } from "vite-plus/test";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { settle } from "./effect-test.ts";
 
-/** A local person's admitted identity, as the door mints it per request. */
 const localWriter = (runs: RunRegistry["Service"]) =>
   settle(
     writer({
@@ -55,7 +54,6 @@ const localWriter = (runs: RunRegistry["Service"]) =>
   );
 
 const encoder = new TextEncoder();
-/** Open an SSE stream via raw Node HTTP, resolve on headers + first data/comment chunk, then abort cleanly. */
 function probeSse(
   url: string,
   headers: Record<string, string>,
@@ -118,10 +116,6 @@ async function bootLiveHost(options: {
   });
   return { ...host, projectHome };
 }
-/**
- * What a real `ducts.snapshot.roster` answers for a walk-shaped snapshot (`DuctSnapshots` roster branch): units and
- * terminals, no segments, and evidence that measured no element (its opening only).
- */
 const rosterOf = <T extends typeof ductSliceSnapshot>(walk: T) => ({
   ...walk,
   nodes: walk.nodes.filter((node) => node.kind === "equipment" || node.kind === "terminal"),
@@ -137,14 +131,12 @@ describe("Desktop actions and reads", () => {
 
     const host = await bootLiveHost({
       exchange: (_sessionId, request) => {
-        // Handle POST /op/<requestId>/cancel immediately!
         const cancelMatch = /^\/op\/([^/]+)\/cancel$/.exec(request.path);
         if (cancelMatch) {
           const id = decodeURIComponent(cancelMatch[1]!);
           cancelledRequestIds.push(id);
           const entry = inFlight.get(id);
           if (entry) Deferred.doneUnsafe(entry, Effect.void);
-          // A missing verdict requests another cancel delivery from the fleet.
           return jsonReply({ verdict: "cancelled", requestId: id });
         }
 
@@ -285,7 +277,6 @@ describe("Desktop actions and reads", () => {
       expect(await settle(host.history.at(point.id))).toEqual(snapshot);
       expect(await settle(host.history.list(DOC_KEY))).toEqual([point]);
 
-      // ── Witness 6A-2: RunRegistry.stop for a Pea turn aborts in-flight Revit mutation ──
       const peaActionId = randomUUID();
       const peaInProcRes = await host.inProc.handle(
         new Request(`${IN_PROC_BASE_URL}/actions`, {
@@ -312,7 +303,6 @@ describe("Desktop actions and reads", () => {
       expect(cancelledRequestIds).toEqual([peaRequestId]);
       expect(inFlight.size).toBe(0);
 
-      // ── Witness 6B: Succeeded document write triggers automatic afterWrite CheckpointHistory ──
       expect(await settle(host.history.list(DOC_KEY))).toEqual([point]);
       const writeActionId = randomUUID();
       const writeRes = await rawHttp(`${host.baseUrl}/actions`, {
@@ -374,7 +364,6 @@ describe("Desktop actions and reads", () => {
       expect(res.status).toBe(200);
       const envelope = JSON.parse(res.text) as { value: unknown };
 
-      // Decode directly through the EXACT schema `web/src/host/environment-state.ts:42` uses!
       const decoded = Schema.decodeUnknownSync(bridgeSessionsListSchema)(envelope.value);
       expect(decoded.sessions.length).toBe(1);
       expect(decoded.sessions[0]!.connected).toBe(true);
@@ -414,7 +403,6 @@ describe("Desktop actions and reads", () => {
         accept: "text/event-stream",
       };
 
-      // 1. Valid browser EventSource request with `?peRuntimeService=<serviceName>` and NO header -> 200 SSE!
       const okSse = await probeSse(
         `${host.baseUrl}/feed?${HOST_RUNTIME_SERVICE_QUERY}=${encodeURIComponent(host.serviceName)}`,
         browserHeaders,
@@ -423,7 +411,6 @@ describe("Desktop actions and reads", () => {
       expect(okSse.contentType).toContain("text/event-stream");
       expect(okSse.firstChunk.length).toBeGreaterThan(0);
 
-      // 2. Missing `?peRuntimeService=` and no header with browser Origin -> 403 runtime.owner-missing!
       const missingRes = await rawHttp(`${host.baseUrl}/feed`, {
         method: "GET",
         headers: browserHeaders,
@@ -433,7 +420,6 @@ describe("Desktop actions and reads", () => {
         "runtime.owner-missing",
       );
 
-      // 3. Wrong `?peRuntimeService=wrong` with browser Origin -> 403 runtime.owner-mismatch!
       const wrongRes = await rawHttp(
         `${host.baseUrl}/feed?${HOST_RUNTIME_SERVICE_QUERY}=wrong-service`,
         {
@@ -468,8 +454,6 @@ describe("Desktop actions and reads", () => {
 
         if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster") {
           walkCalls += 1;
-          // Mirror real Revit 2026: every live walk carries a fresh wall-clock `document.readAt`,
-          // varying `document.elapsedMs` / `walk.elapsedMs`, AND unstable `segments`/`nodes`/`issues` order!
           const volatileSnapshot = structuredClone(baseSnapshot);
           volatileSnapshot.document.readAt = new Date(
             1_765_500_000_000 + walkCalls * 1_337,
@@ -524,7 +508,6 @@ describe("Desktop actions and reads", () => {
             ),
         );
 
-      // ── Witness 10A: Volatile-field stability (kills naive body-hashing) ──
       const w1 = await readWalkDirect();
       const w2 = await readWalkDirect();
       expect(w1.body.document.readAt).not.toBe(w2.body.document.readAt);
@@ -540,7 +523,6 @@ describe("Desktop actions and reads", () => {
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
 
-      // Fetch roster to pick a real fan subject.
       const rosterRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -557,8 +539,6 @@ describe("Desktop actions and reads", () => {
         sub: { port: fanRow.portIndex },
       });
 
-      // Drive real single-fan `fans.calc` (openFan -> fanOverview + fanInputs + fanElements + fanCalcBreakdown)
-      // while EVERY consecutive `ducts.snapshot.walk` mutates readAt/elapsedMs/array order!
       const walksBefore = walkCalls;
       const tablesBefore = tableCalls;
       const openRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
@@ -571,7 +551,6 @@ describe("Desktop actions and reads", () => {
       });
       expect(openRes.status).toBe(200);
       expect(openRes.text).not.toContain("Stale sheet basis");
-      // Prove multiple volatile `ducts.snapshot.walk` calls actually ran inside openFan!
       expect(tableCalls).toBeGreaterThan(tablesBefore);
       expect(walkCalls - walksBefore).toBeGreaterThanOrEqual(4);
 
@@ -592,7 +571,6 @@ describe("Desktop actions and reads", () => {
       expect(openJson.value.open!.elements.basis).toBe(overviewBasis);
       expect(openJson.value.open!.calcBreakdown.basis).toBe(overviewBasis);
 
-      // A separate detail read carrying `overviewBasis` on the SAME unchanged document (despite new readAt/order) succeeds 200!
       const detail = () =>
         rawHttp(`${host.baseUrl}/pe/reads/value`, {
           method: "POST",
@@ -611,7 +589,6 @@ describe("Desktop actions and reads", () => {
         });
       expect((await detail()).status).toBe(200);
 
-      // ── Witness 10B: Document-change invalidation (kills constant/static version) ──
       await host.emitDocumentChanged(2);
       const w3 = await readWalkDirect();
       expect(w3.version).toBe(
@@ -619,12 +596,10 @@ describe("Desktop actions and reads", () => {
       );
       expect(w3.version).not.toBe(w1.version);
 
-      // A detail read carrying the pre-change `overviewBasis` MUST now honestly fail "Stale sheet basis"!
       const staleDetailRes = await detail();
       expect(staleDetailRes.status).toBe(500);
       expect(staleDetailRes.text).toContain("Stale sheet basis");
 
-      // A fan selected without complete native evidence cannot authorize a plan.
       const ws = host.readRuntime.workspace!;
       const by = await localWriter(host.runs);
       const workKey = bindWork("fans", DOC_KEY);
@@ -688,7 +663,6 @@ describe("Desktop actions and reads", () => {
         const hasViaKey = Object.hasOwn(body, "via");
         const via = body.via;
 
-        // Mirror Revit's `OpCallGate.Require(op.Definition, via, body)` for Internal == true ops!
         if (opKey === "ducts.apply" || opKey === "revit.detail.parameter-values") {
           internalDispatches.push({ key: opKey, hasViaKey, via });
           if (typeof via !== "string" || via.trim().length === 0) {
@@ -770,8 +744,6 @@ describe("Desktop actions and reads", () => {
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
 
-      // Seed both sibling Work docs and stage one rule table edit on `duct-systems` so `sheet.plan`
-      // has real work to plan (`nothingToWrite: false`) and MUST dispatch `ducts.apply.plan`!
       const ws = host.readRuntime.workspace!;
       const by = await localWriter(host.runs);
       const fansWorkKey = bindWork("fans", DOC_KEY);
@@ -818,16 +790,12 @@ describe("Desktop actions and reads", () => {
       expect(settled.steps.length).toBeGreaterThanOrEqual(1);
       expect(settled.steps[0]!.key).toBe("ducts.apply.plan");
 
-      // This read seals the plan, so it must target the basis (revision and source) used for review.
       expect(planDispatches).toEqual([
         {
           key: "ducts.apply.plan",
           target: { key: DOC_KEY, fence: DOC_FENCE, changeRevision: 1, source: DOC_KEY },
         },
       ]);
-      // The write carries the native evidence of every read its proposal decided from, verbatim. This store-only
-      // ruling decides from the slot roster and the roster snapshot, so the one roster answer is sent for each read.
-      // Native code, not the host, judges it; this witnesses forwarding only.
       const roster = rosterOf(ductsSnapshot).evidence;
       expect(planExpects).toEqual([{ reads: [roster, roster] }]);
       const applyId = randomUUID();
@@ -853,7 +821,6 @@ describe("Desktop actions and reads", () => {
         { key: "ducts.apply", hasViaKey: true, via: "sheet.apply" },
       ]);
 
-      // 2. Direct `POST /call` for `ducts.apply` MUST be refused (raw mutation retired on `/call`, never forges `via`).
       const directApplyCall = await rawHttp(`${host.baseUrl}/call`, {
         method: "POST",
         headers: {
@@ -866,8 +833,6 @@ describe("Desktop actions and reads", () => {
       expect(directApplyCall.status).toBe(409);
       expect(internalDispatches).toHaveLength(1);
 
-      // 3. Direct `POST /call` for an Internal == true Read op (`revit.detail.parameter-values`) MUST
-      //    omit `via` on the wire so Revit's `OpCallGate.Require` refuses it with 400!
       const directInternalRead = await rawHttp(`${host.baseUrl}/call`, {
         method: "POST",
         headers: {
@@ -964,7 +929,6 @@ describe("Desktop actions and reads", () => {
         expect(receipt).toMatchObject([{ priorSha256: tier.sha256 }]);
       };
 
-      // 1. Read initial revisions for `duct-systems` and `fans` Work via HTTP.
       const getDucts0 = await rawHttp(
         `${host.baseUrl}/pe/route-state/duct-systems?target=${encodeURIComponent(DOC_KEY)}`,
         { method: "GET", headers: apiHeaders },
@@ -979,8 +943,6 @@ describe("Desktop actions and reads", () => {
       expect(getFans0.status).toBe(200);
       const initialFans = JSON.parse(getFans0.text) as { revision: number };
 
-      // 2. Stage real Work via `POST /pe/route-state/duct-systems/apply?target=<DOC_KEY>` and
-      //    `POST /pe/route-state/fans/apply?target=<DOC_KEY>` (writes the bare docs into pe.db).
       const applyDuctsRes = await rawHttp(
         `${host.baseUrl}/pe/route-state/duct-systems/apply?target=${encodeURIComponent(DOC_KEY)}`,
         {
@@ -1035,7 +997,6 @@ describe("Desktop actions and reads", () => {
       expect(stagedFans.ok).toBe(true);
       expect(stagedFans.revision).toBe(initialFans.revision + 1);
 
-      // Prove pe.db stores the bare route doc, with the route's schema stamp in its own column.
       const inspectDb = new DatabaseSync(host.dbPath, { readOnly: true });
       try {
         for (const [kind, expectedRev] of [
@@ -1094,7 +1055,6 @@ describe("Desktop actions and reads", () => {
       await writeFirmSetting(0.11);
       await expectStaleAfterSettingChange(held, "firm");
 
-      // Edit existing files on disk to exercise the project and user directory watchers.
       writeFileSync(
         join(host.projectHome, "Settings", "ducts.json"),
         JSON.stringify({ designFriction: 0.21 }),
@@ -1125,7 +1085,6 @@ describe("Desktop actions and reads", () => {
           failure: { problem: "home.denied", status: 403 },
         });
 
-        // The Settings screen needs the first Machine census frame from this host.
         await expect
           .poll(
             async () =>
@@ -1155,9 +1114,6 @@ describe("Desktop actions and reads", () => {
         await expectStaleAfterSettingChange(screen, "firm");
       }
       seenRosterLabelParams.length = 0;
-      // 3. Call real `POST /pe/reads/value` `fans.roster` (invokes `ductsCoreReads.designLayers` -> `WorkRead` -> `ductsDocumentSchema.parse`).
-      //    MUST return HTTP 200 (zero 500 `Unrecognized keys: "version", "schemaVersion", "revision", "doc"`)
-      //    AND reflect the staged `ratedEsp` (1.75 in-wg) in the returned roster!
       const rosterRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -1178,7 +1134,6 @@ describe("Desktop actions and reads", () => {
       expect(fanRow!.ratedEspInWg).toBe(1.75);
 
       expect(seenRosterLabelParams).toEqual(["PE_Equipment_Mark"]);
-      // 4. Also call `ducts.overview` to verify `ductsCoreReads.designLayers` feeds staged `labelParameter`!
       seenRosterLabelParams.length = 0;
       const overviewRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
@@ -1211,7 +1166,6 @@ describe("Desktop actions and reads", () => {
         const requestId = String(body.requestId ?? randomUUID());
         if (opKey === "revit.read.commands.list") {
           commandListDispatches.push({ hasViaKey: Object.hasOwn(body, "via"), via: body.via });
-          // Mirror Revit's `OpCallGate.Require`: `Internal = true` (RevitDataRequestService.cs).
           if (typeof body.via !== "string" || body.via.trim().length === 0)
             return jsonReply(
               {
@@ -1254,8 +1208,6 @@ describe("Desktop actions and reads", () => {
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
 
-      // (a) Direct `POST /call` names no derived command: `via` never crosses the wire, so the gate
-      //     refuses it. No browser or Pea caller can reach the internal list around the catalogue.
       const direct = await rawHttp(`${host.baseUrl}/call`, {
         method: "POST",
         headers: {
@@ -1271,8 +1223,6 @@ describe("Desktop actions and reads", () => {
       );
       expect(commandListDispatches).toEqual([{ hasViaKey: false, via: undefined }]);
 
-      // (b) The catalogue door One Find and Pea's find read (`host.resource` `capabilities` for one
-      //     open document) sends the route's provenance, passes the gate, and projects the rows.
       const res = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -1328,7 +1278,6 @@ describe("Desktop actions and reads", () => {
         node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
       ),
     };
-    // `ducts.apply` waits on this gate when one is set, so a write can land mid-run.
     let applyGate: Promise<void> | null = null;
     let applyReached = () => {};
     const host = await bootLiveHost({
@@ -1388,7 +1337,6 @@ describe("Desktop actions and reads", () => {
       thread: peaRun.thread,
       run: peaRun,
     } as const;
-    // The host holds one live context credential at a time: each request mints its caller's own.
     const send = async (
       caller: typeof human | typeof pea,
       url: string,
@@ -1502,8 +1450,6 @@ describe("Desktop actions and reads", () => {
       expect((await ws.start(bindWork("fans", DOC_KEY), {}, by, randomUUID())).ok).toBe(true);
       expect((await ws.start(ductsKey, {}, by, randomUUID())).ok).toBe(true);
 
-      // Both requests send the same forged author. The door partitions the read by the
-      // authenticated caller and the step must still be the one that caller actually saw.
       const timeline = async (caller: typeof human | typeof pea) => {
         const res = await send(caller, `${host.baseUrl}/pe/reads/value`, {
           method: "POST",
@@ -1535,8 +1481,6 @@ describe("Desktop actions and reads", () => {
       expect(await undoDisplayed((await timeline(human)).undo)).toMatchObject({ ok: true });
       expect(await undoDisplayed(displayed)).toMatchObject({ ok: true });
 
-      // A verified Page at the core seam can stage a duct rule the Sheet can read.
-      // Its initiating thread cannot claim the step.
       const page = await settle(
         writer({
           requestId: randomUUID(),
@@ -1560,7 +1504,6 @@ describe("Desktop actions and reads", () => {
       const offered = await ws.timeline([ductsKey], workAuthor(page.caller)!.key);
       expect(await ws.step([ductsKey], page, "undo", offered.undo!)).toMatchObject({ ok: true });
 
-      // 1. The person stages two rule tables in one edit, and the Sheet plans them.
       const staged = await stage(human, "press-w5-stage", [
         { path: A, value: { value: { table: "CD3-21" } } },
         { path: B, value: { value: { table: "CD3-9" } } },
@@ -1568,7 +1511,6 @@ describe("Desktop actions and reads", () => {
       const planId = await sheetAction("sheet.plan", staged);
       expect((await settle(host.journal.wait(planId))).state).toBe("succeeded");
 
-      // 2. sheet.apply binds at `staged`; while Revit holds the write, Pea edits B past `consumedAt`.
       let release = () => {};
       applyGate = new Promise<void>((resolve) => (release = resolve));
       const reached = new Promise<void>((resolve) => (applyReached = resolve));
@@ -1582,12 +1524,10 @@ describe("Desktop actions and reads", () => {
       const settled = await settle(host.journal.wait(applyId));
       expect(settled.state, JSON.stringify(settled)).toBe("succeeded");
 
-      // (a) The receipt names what the run confirmed it consumed: never "none".
       expect(settled.retirements).toEqual([
         { work: ductsKey, route: "duct-systems", paths: [A, B] },
       ]);
 
-      // (b) The consumed rung is gone; the edit made after consumption survives.
       const after = await current();
       expect(after.doc.rules?.["elbow-round-smooth"]?.edit ?? null).toBeNull();
       expect(after.doc.rules?.["elbow-rect-smooth"]?.edit?.value).toEqual({ table: "CD3-12" });
@@ -1596,12 +1536,10 @@ describe("Desktop actions and reads", () => {
       expect(retire.record.receipt).toBe(applyId);
       expect(retire.record.changes.map((change) => change.path)).toEqual([A]);
 
-      // (c) The consumed edit carries the receipt, and the person's undo of it is refused.
       const stagedEdit = rows.find((row) => row.record.press === "press-w5-stage")!;
       expect(stagedEdit.revision).toBe(staged);
       expect(stagedEdit.record.consumedBy).toBe(applyId);
       expect(stagedEdit.record.actor.kind).toBe("human");
-      // (e) Pea's own write is stamped with Pea as the actor, its thread included.
       const laterEdit = rows.find((row) => row.record.press === "press-w5-later")!;
       expect(laterEdit.record.actor).toMatchObject({ kind: "pea", thread: peaRun.thread });
       expect(laterEdit.record.consumedBy).toBeUndefined();
@@ -1624,8 +1562,6 @@ describe("Desktop actions and reads", () => {
       expect(undo.text).toMatch(/applied|consumed/i);
       expect((await current()).revision).toBe(after.revision);
 
-      // (d) A settle transaction that fails retires nothing and records nothing: the receipt stays
-      //     as its last step left it, and Work keeps every cell and every edit.
       const restaged = await stage(human, "press-w5-restage", [
         { path: A, value: { value: { table: "CD3-21" } } },
       ]);
@@ -1637,14 +1573,12 @@ describe("Desktop actions and reads", () => {
       const arrived = new Promise<void>((resolve) => (applyReached = resolve));
       const abortedId = await sheetAction("sheet.apply", restaged);
       await arrived;
-      // Armed only once Revit holds the write: the next retire insert, in the settle, fails.
       db.exec(`CREATE TRIGGER w5_abort_retire BEFORE INSERT ON work_edit
         WHEN json_extract(NEW.record_json, '$.kind') = 'retire'
         BEGIN SELECT RAISE(ABORT, 'w5: injected settle failure'); END`);
       let armed = true;
       try {
         resume();
-        // The step settles in its own transaction; the settle that follows it fails whole.
         const landed = (row: ReturnType<typeof storedReceipt>) =>
           row?.receipt.steps.some(
             (step) => step.key === "ducts.apply" && step.state === "succeeded",
@@ -1663,8 +1597,6 @@ describe("Desktop actions and reads", () => {
         expect((await current()).doc.rules?.["elbow-round-smooth"]?.edit?.value).toEqual({
           table: "CD3-21",
         });
-        // The settle already ran and failed, rather than not having run yet: with the fault gone,
-        // nothing retries it in this process, so the row and Work stay exactly as they were.
         db.exec("DROP TRIGGER w5_abort_retire");
         armed = false;
         await new Promise((r) => setTimeout(r, 500));
@@ -1717,7 +1649,6 @@ describe("Desktop actions and reads", () => {
       });
       if (!staged.ok) throw Error(`staging refused: ${JSON.stringify(staged)}`);
 
-      // 1. Another Work already holds the destination for one route: nothing moves, for any route.
       expect((await ws.start(bindWork("duct-systems", OTHER), {}, by, randomUUID())).ok).toBe(true);
       const before = rows();
       let published = 0;
@@ -1735,7 +1666,6 @@ describe("Desktop actions and reads", () => {
       expect(rows()).toBe(before);
       expect(published).toBe(0);
 
-      // 2. A free destination: every route's Work moves with its edits; each source is left vacant.
       const history = (await ws.view(ducts, "duct-systems"))!.history!.acks;
       await ws.applyDocumentLineage(
         [{ id: "lin-free#1", from: DOC_KEY, to: THIRD }],

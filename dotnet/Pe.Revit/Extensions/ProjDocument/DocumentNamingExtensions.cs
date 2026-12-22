@@ -28,7 +28,6 @@ public static class DocumentNamingExtensions {
             if (!string.IsNullOrWhiteSpace(familyName))
                 return familyName;
         } catch {
-            // Fall back to the document title/path stem when owner-family access is unavailable.
         }
 
         return doc.GetDocumentTitleStem();

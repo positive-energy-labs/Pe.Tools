@@ -1,6 +1,5 @@
 namespace Pe.Shared.HostContracts.Scripting;
 
-/// <summary>One Pod membership policy for admission, transport, and native member decoding.</summary>
 public static class ScriptPodMemberBounds {
     public const int MaxFileBytes = 64 * 1024 * 1024;
     public const int MaxTotalBytes = 256 * 1024 * 1024;

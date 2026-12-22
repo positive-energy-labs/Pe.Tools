@@ -17,6 +17,7 @@
   },
   "type": "module",
   "scripts": {
+    "bundle:ducts-domain": "node products/ducts/domain/scripts/bundle-standalone.ts",
     "tla": "node tools/kernel-tla/run-tlc.ts",
     "test:browser": "vp run --filter @pe/browser test",
     "test:browser:product": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/boot-smoke.ts",

@@ -79,7 +79,6 @@ public sealed class SpaceRegionTests {
                 Exclusions = [..Rules.Exclusions, new SubjectExclusion("doc", Host, "other")] }
         };
         Assert.That(CoverGap(Searched, narrower), Is.Null);
-        // Stricter Detail (Mesh) satisfies looser Detail (Outline) asks.
         Assert.That(CoverGap(Searched, Searched with { Rules = Rules with { Detail = SpaceDetail.Outline, AcquisitionRequested = false } }), Is.Null);
 
         Assert.That(CoverGap(Searched, Searched with { HostDocumentKey = "other" }), Is.EqualTo(RegionGap.OtherDocument));
@@ -93,7 +92,6 @@ public sealed class SpaceRegionTests {
             Rules with { Kinds = [PrimKind.Solid, PrimKind.Mesh, PrimKind.Curve2D] }
         }) Assert.That(CoverGap(Searched, Searched with { Rules = broader }), Is.EqualTo(RegionGap.BroaderRules));
 
-        // Looser Detail (Outline) cannot satisfy a stricter Detail (Mesh) ask.
         var outlineOnly = Searched with { Rules = Rules with { Detail = SpaceDetail.Outline, AcquisitionRequested = false } };
         Assert.That(CoverGap(outlineOnly, Searched), Is.EqualTo(RegionGap.BroaderRules));
     }
@@ -174,7 +172,6 @@ public sealed class SpaceRegionTests {
         Assert.That(addedResult.Rebase.Reason, Does.Contain("equip-1"));
         Assert.That(addedResult.Rebase.Spans.Single().Span, Is.EqualTo(span));
 
-        // A modified element moving into reach is also an entrant and overrides a simultaneous departure.
         var priorObserved = new ObservedRegionElement[] { new(Host, "doc", 101, "old-wall", "Walls", new(1, 1, 1, 2, 2, 2)) };
         var movedInDelta = new SourceChangeDelta(Host, span, Complete: true,
             Added: [],
@@ -198,7 +195,6 @@ public sealed class SpaceRegionTests {
             new(Host, "doc", 102, "moved-obstacle", "Walls", new(6, 6, 6, 8, 8, 8))
         };
 
-        // 1. Deleted observed element (cannot be resolved in Revit later; named via region's observed id map).
         var deletedDelta = new SourceChangeDelta(Host, span, Complete: true, Added: [], Modified: [], Deleted: [101]);
         var deletedResult = Searched.Rebase(observed, [ObservedSource(Host, after)], [deletedDelta]);
 
@@ -208,7 +204,6 @@ public sealed class SpaceRegionTests {
             new RegionRebaseSubject(Host, "doc", "deleted-obstacle", 101, "Ducts", priorBox)));
         Assert.That(deletedResult.Rebase.Spans.Single().Span, Is.EqualTo(span));
 
-        // 2. Modified observed element whose new box moved completely outside reach.
         var movedOutDelta = new SourceChangeDelta(Host, span, Complete: true, Added: [],
             Modified: [new ChangedElementBox(102, "moved-obstacle", "Walls", new(50, 50, 50, 52, 52, 52), Readable: true)],
             Deleted: []);
@@ -242,20 +237,15 @@ public sealed class SpaceRegionTests {
         var currentSources = new[] { ObservedSource(Host, after) };
 
         var cases = new[] {
-            // Incomplete SDK interval
             Searched.Rebase([], currentSources,
                 [new SourceChangeDelta(Host, span, Complete: false, [], [], [], "history overflow")]),
-            // Missing delta for edited source
             Searched.Rebase([], currentSources, []),
-            // Unreadable added element
             Searched.Rebase([], currentSources,
                 [new SourceChangeDelta(Host, span, Complete: true,
                     [new ChangedElementBox(401, null, null, null, Readable: false)], [], [])]),
-            // Readable model element with missing bounds
             Searched.Rebase([], currentSources,
                 [new SourceChangeDelta(Host, span, Complete: true,
                     [new ChangedElementBox(402, "no-box", "Ducts", null, Readable: true)], [], [])]),
-            // Mismatched span basis
             Searched.Rebase([], currentSources,
                 [new SourceChangeDelta(Host, new DocumentChangeSpan(Basis("doc", 8), after), Complete: true, [], [], [])])
         };
@@ -266,7 +256,6 @@ public sealed class SpaceRegionTests {
             Assert.That(result.Region, Is.Null);
         }
 
-        // Link source edited with incomplete interval also yields Gap while citing both host and link spans.
         var link = new Placement("doc", "link-1");
         var linkBefore = Basis("link-doc", 1);
         var linkAfter = Basis("link-doc", 2);

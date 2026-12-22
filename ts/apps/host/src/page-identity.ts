@@ -22,15 +22,12 @@ export function retireContext(token: Secret): void {
   credentialRegistry.release(context.slot, token);
 }
 
-/** Resolve a host-minted caller context token presented on `x-pe-context`. */
 export function contextCallerOf(rawHeader: string | undefined): Caller | undefined {
   const token = credentialRegistry.find(rawHeader, (secret) => contexts.has(secret));
   return token ? contexts.get(token)?.caller : undefined;
 }
 
-/** Write the local CLI terminal context token beside the host's service receipt. */
 export function writeTerminalContext(rootPath: string, serviceName: string) {
-  // The host never calls itself under a context it inherited from the shell that started it.
   delete process.env[HOST_CONTEXT_VARIABLE];
   const token = mintContext({ kind: "human", via: "cli" });
   const path = hostContextTokenPath(rootPath, serviceName);

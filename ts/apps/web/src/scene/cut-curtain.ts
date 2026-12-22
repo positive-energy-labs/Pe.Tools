@@ -4,7 +4,6 @@ import { datumMaterial, markMaterial } from "@pe/web-kernel/scene/grounds";
 import { frameRect, fromFrame } from "@pe/web-kernel/scene/plane";
 import type { Bounds, Layer3D } from "@pe/web-kernel/scene/types";
 
-/** An open curtain is drawing furniture, never a cap or captured geometry. */
 export function cutCurtain(cuts: Cuts, bounds: Bounds): Layer3D {
   const positions: number[] = [],
     lines: number[] = [];
@@ -19,7 +18,6 @@ export function cutCurtain(cuts: Cuts, bounds: Bounds): Layer3D {
         fromFrame(axis, ...b, w1),
         fromFrame(axis, ...a, w1),
       ];
-      // Both windings keep a curtain visible from either side without asserting a closed solid.
       for (const index of [0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0]) positions.push(...corners[index]);
       lines.push(...corners[0], ...corners[1], ...corners[3], ...corners[2]);
     });

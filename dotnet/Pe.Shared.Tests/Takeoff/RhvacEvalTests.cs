@@ -3,13 +3,8 @@ using Pe.Revit.Takeoff.Rhvac;
 
 namespace Pe.Takeoff.Tests;
 
-// Self-tests for the RHVAC eval scorer against the committed project-a fixture (150 rooms).
-// The oracle plays both sides: reconstructing candidates from it must score perfect, and every
-// controlled perturbation must surface at exactly the expected path. No files are written.
 public sealed class RhvacEvalTests
 {
-    // Loaded in OneTimeSetUp, not a static initializer: an absent private fixture throws
-    // IgnoreException, which a type initializer wraps into a failure in every worktree.
     private static OracleExtract Oracle = null!;
     private static ToleranceProfile Bootstrap = null!;
     private static ToleranceProfile Standard = null!;
@@ -22,9 +17,6 @@ public sealed class RhvacEvalTests
         Bootstrap = RhvacEval.LoadTolerances(Path.Combine(dir, "tolerances.json"), "bootstrap");
         Standard = RhvacEval.LoadTolerances(Path.Combine(dir, "tolerances.json"), "standard");
     }
-    // In-memory, deliberately NOT the committed room-map.json: the fixture map is curated data
-    // that evolves (skips shrink the oracle pool), while these self-tests need the full 150-room
-    // oracle.
     private static readonly RoomMap EmptyMap = new(new List<RoomMapMatch>(), new List<RoomMapSkip>());
 
     [Test]
@@ -44,9 +36,6 @@ public sealed class RhvacEvalTests
     [Test]
     public void Provisional_matches_alone_never_pass()
     {
-        // A perfect reconstruction with no curated matches: area auto-matching carries no identity
-        // evidence, so it must not gate. Coverage (curated) is 0 and the coverage gate fails, while
-        // the provisional diagnostic reports the full area.
         var card = RhvacEval.Score(ToCandidates(Oracle), Oracle, EmptyMap, Bootstrap);
 
         Assert.That(card.Pass, Is.False);
@@ -62,7 +51,7 @@ public sealed class RhvacEvalTests
     public void Perturbed_room_area_yields_one_violation_at_its_path()
     {
         var candidates = ToCandidates(Oracle);
-        var index = candidates.FindIndex(room => room.Number == 2); // Mech 021, largest room
+        var index = candidates.FindIndex(room => room.Number == 2);
         var original = candidates[index];
         var perturbed = new RhvacRoom(
             original.Number,
@@ -75,8 +64,6 @@ public sealed class RhvacEvalTests
         perturbed.Walls.AddRange(original.Walls);
         candidates[index] = perturbed;
 
-        // Full curated map so only the perturbation can breach; the drift would also have escaped
-        // bootstrap's 15% auto-match acceptance, so an explicit pin is required either way.
         var card = RhvacEval.Score(candidates, Oracle, FullMap(Oracle), Bootstrap);
         TestContext.Out.WriteLine(card.ToText());
 
@@ -91,8 +78,6 @@ public sealed class RhvacEvalTests
     [Test]
     public void Missing_half_the_candidates_fails_the_coverage_gate()
     {
-        // Curate every room that still has a candidate; the coverage gate must fail on the
-        // genuinely missing half, not on curation absence.
         var keptRooms = Oracle.Rooms.Where((_, index) => index % 2 == 0).ToList();
         var candidates = ToCandidates(Oracle).Where((_, index) => index % 2 == 0).ToList();
         var map = new RoomMap(
@@ -125,15 +110,11 @@ public sealed class RhvacEvalTests
         var card = RhvacEval.Score(candidates, Oracle, map, Bootstrap);
 
         Assert.That(card.OracleCount, Is.EqualTo(Oracle.Rooms.Count - 1));
-        // Provisional coverage sees every remaining room; skip left the denominator entirely.
         Assert.That(card.ProvisionalCoverageAreaPct, Is.EqualTo(100).Within(1e-6));
         Assert.That(card.UnmatchedOracle, Is.Empty);
-        // Room 1's candidate floats free: its oracle room was skipped and no other is area-compatible.
         Assert.That(card.UnmatchedCandidates, Has.Count.EqualTo(1));
         Assert.That(card.UnmatchedCandidates[0].Number, Is.EqualTo(1));
-        // 148 provisional = 149 matched minus the one explicit (non-provisional) pair.
         Assert.That(card.ProvisionalMatches, Is.EqualTo(card.MatchedCount - 1));
-        // The single curated match cannot carry the coverage gate; nothing else may violate.
         Assert.That(card.Violations, Has.Count.EqualTo(1));
         Assert.That(card.Violations[0].Path, Is.EqualTo("coverage.areaPct"));
     }
@@ -182,8 +163,6 @@ public sealed class RhvacEvalTests
     [Test]
     public void Provisional_pairs_only_ever_warn()
     {
-        // Same missing-glass takeoff, but matched provisionally: the rollup must demote to warning
-        // because a breach against an unproven identity is diagnostic, not pass/fail evidence.
         var candidates = ToCandidates(Oracle);
         foreach (var wall in candidates.SelectMany(room => room.Walls))
             wall.Windows.Clear();
@@ -202,16 +181,13 @@ public sealed class RhvacEvalTests
         );
     }
 
-    /// <summary>Explicitly curates every oracle room to its own reconstruction ("R"+number).</summary>
     private static RoomMap FullMap(OracleExtract oracle) => new(
         oracle.Rooms.Select(room => new RoomMapMatch(room.Number, $"R{room.Number}")).ToList(),
         new List<RoomMapSkip>()
     );
 
-    /// <summary>The project-a RHVAC eval set; ignored when the private fixture is absent.</summary>
     internal static string FindFixtureDir() => PrivateFixtures.Dir("project-a/rhvac");
 
-    /// <summary>Rebuilds candidate rooms from the oracle inputs (a perfect takeoff by definition).</summary>
     private static List<RhvacRoom> ToCandidates(OracleExtract oracle)
     {
         var rooms = new List<RhvacRoom>();

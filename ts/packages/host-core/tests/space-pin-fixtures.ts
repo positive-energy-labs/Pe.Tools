@@ -1,7 +1,3 @@
-/**
- * One small observed world for pin tests: host document `project:ctr` at revision 3 holding `wall`
- * and `duct`, published through the real `SpaceObservations` owner (bytes before references).
- */
 import { documentKeySchema, spaceElementKey } from "@pe/host-contracts/agent";
 import { Effect, Layer } from "effect";
 import { heavyReadCacheLayer } from "../src/cache/index.ts";
@@ -26,7 +22,6 @@ export const BASIS = {
   fence: { incarnationId: "i", openId: "o", keyEpoch: 0 },
   revision: 3,
 };
-/** The host source read at `basis`, as Newtonsoft writes C# `SourceObservation` (null members omitted). */
 const placedAt = (basis: typeof BASIS) => ({
   placement: { hostDocumentKey: KEY, linkUniqueId: null },
   documentKey: KEY,
@@ -38,7 +33,6 @@ const placedAt = (basis: typeof BASIS) => ({
 export const PLACED = placedAt(BASIS);
 const WALL = spaceElementKey({ hostDocumentKey: KEY, uniqueId: "wall" });
 
-/** PSC1 with a real header: "PSC1", u32 metadata length, metadata JSON, zero triangles. */
 export const psc1 = (metadata: {
   documentKey?: string;
   revision?: number;
@@ -83,7 +77,6 @@ export const boot = (
     ),
   );
 
-/** The rules a mesh capture runs with, as Newtonsoft writes C# `SpaceCaptureRules`. */
 const MESH_RULES = {
   sources: ["Host"],
   categories: [],
@@ -94,10 +87,6 @@ const MESH_RULES = {
 };
 
 type Gap = { placement: unknown; subjectUniqueId?: string | null; reason: string };
-/**
- * What the producer's search omits for `coverage`: one unbounded deferral per placement that defers.
- * A placement's deferral gap always rides with one (Pe.Space `SnapshotDefect`).
- */
 const deferralOmissions = (coverage: unknown[]) => {
   const placements = new Map<string, unknown>();
   for (const gap of coverage as Gap[])
@@ -106,7 +95,6 @@ const deferralOmissions = (coverage: unknown[]) => {
   return [...placements.values()].map((placement) => ({ placement, reason: "deferred" }));
 };
 
-/** A producer-shaped C# `SpaceObservationSnapshot` of `wall` and `duct`, read at `basis` and `observedAt`. */
 export const snapshotAt = (basis: typeof BASIS, observedAt: string, coverage: unknown[] = []) => ({
   schemaVersion: 1,
   observedAt,
@@ -145,7 +133,6 @@ export const snapshotAt = (basis: typeof BASIS, observedAt: string, coverage: un
 });
 const snapshot = (coverage: unknown[] = []) => snapshotAt(BASIS, "2026-12-17T08:00:00Z", coverage);
 
-/** Publish one observation, with `scene` as its own retained picture when given. */
 export const observe = (options: { coverage?: unknown[]; scene?: Uint8Array } = {}) =>
   Effect.gen(function* () {
     const scene = options.scene ?? null;
@@ -162,7 +149,6 @@ export const observe = (options: { coverage?: unknown[]; scene?: Uint8Array } = 
     return record;
   });
 
-/** A pin request body over `observationId`, overridable per field. */
 export const pinBody = (
   observationId: string,
   scene: string,
@@ -183,7 +169,6 @@ export const pinBody = (
   ...over,
 });
 
-/** A schema-valid C# `SceneArtifact` for `bytes`, with a private staging receipt. */
 const sceneArtifact = (
   bytes: Uint8Array,
   staging: Pick<SpaceStagingReceipt, "token" | "chunks" | "scene">,
@@ -277,11 +262,6 @@ const sceneArtifact = (
   };
 };
 
-/**
- * The engine's side of a projection, Layer-swapped: the runner stages `picture` privately and answers
- * the scene arm with its receipt and `omissions`, as `Pe.Space.Runner --serve` will; the inbox hands
- * the staged bytes over once. Every other question is the real runner's `unsupported-question` gap.
- */
 export const projectingEngine = (picture: () => { bytes: Uint8Array; omissions: unknown[] }) => {
   const staged = new Map<string, Uint8Array>();
   return Layer.mergeAll(

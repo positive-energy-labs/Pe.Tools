@@ -67,7 +67,6 @@ internal sealed record TrayLaunch(int ParentPid, DateTimeOffset ParentStart, str
         DateTimeOffset.ParseExact(value, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
 
-    // Compare the claimed launcher's start with the OS using the SDK's two-second tolerance.
     public bool MatchesParent(int pid, DateTimeOffset start) =>
         pid == ParentPid && Math.Abs((start - ParentStart).TotalMilliseconds) <= 2_000;
 

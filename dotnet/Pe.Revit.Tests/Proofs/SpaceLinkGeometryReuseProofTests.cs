@@ -6,12 +6,6 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     How session memory follows Revit element versions for a link (falsifiers F4 and F5a, retargeted from the retired disk
-///     pack at the J4 cutover): a capture is served only inside its own source opening and revision, every served row equals a
-///     fresh capture placed by the one placement law (<see cref="Frame3.PlaceRows" />), and a moved, rotated or mirrored
-///     instance places the same source-local capture. Durable reuse across restarts is the host's retained observation now.
-/// </summary>
 public sealed class SpaceLinkGeometryReuseProofTests {
     [Test]
     public void SessionCaptureFollowsElementVersionsAcrossReloadReloadFromAndMove(UIApplication uiApplication) {
@@ -75,7 +69,6 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         mirrored.Build(0, fixture.Elements(mirrored.Doc), false);
         Assert.That(mirrored.Transform.Determinant, Is.LessThan(0), "The copy is a mirrored instance.");
         Assert.That(mirrored.SessionHits, Is.EqualTo(n));
-        // A native capture through a reflection reverses winding; the one placement law repairs it (B and C swap).
         Fixture.AssertNative(mirrored, fixture.Elements(mirrored.Doc), "mirrored", reflected: true);
     }
 
@@ -97,12 +90,11 @@ public sealed class SpaceLinkGeometryReuseProofTests {
                     ElementTransformUtils.MoveElement(e, e.GetElement(cube).Id, by);
                     return (DirectShape)e.GetElement(cube);
                 }), Named(to));
-                // A later save session, so the edit is older than the file's version and would be stored.
                 Fixture.Session(application, Named(to), d => Fixture.Edit(d, "Later save session", e => Fixture.Cube(e, 100)), null);
             }
-            Branch("P", "A", new XYZ(5, 0, 0)); // edit, Save As A
-            Branch("A", "B", new XYZ(5, 0, 0)); // edit again, Save As B
-            Branch("P", "C", new XYZ(0, 5, 0)); // a sibling of A from the same parent
+            Branch("P", "A", new XYZ(5, 0, 0));
+            Branch("A", "B", new XYZ(5, 0, 0));
+            Branch("P", "C", new XYZ(0, 5, 0));
             var read = new[] { "A", "B", "C" }.Select(name => {
                 var doc = application.OpenDocumentFile(Named(name));
                 try {
@@ -136,9 +128,6 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             this._cubesOnly = cubesOnly;
             Directory.CreateDirectory(this._folder);
             try {
-            // An element edited in a file's last save session carries the document version GUID the link loads with
-            // (all 83 elements of a one-session file did, R2026), and is never stored. So each version ends with a
-            // separate save session that only adds a far cube, and the cubes under test are older than it.
             var source = RevitFamilyFixtureHarness.CreateProjectDocument(application);
             try {
                 this.Moved = Edit(source, "Create link cubes", d => { var a = Cube(d, 0); Cube(d, 10); Cube(d, 20); if (cylinder) Cylinder(d, 40); return a; }).UniqueId;
@@ -165,7 +154,6 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             }
         }
 
-        /// <summary>One verb-shaped read of the whole link, as <c>SpaceWorld.Prepare</c> builds a link partition.</summary>
         public Pe.Revit.Space.Partition Read() {
             var doc = this.Link.GetLinkDocument()!;
             var partition = new Pe.Revit.Space.Partition(1, doc, SourceKind.RevitLink, this.Link.Id.Value(), this.Link.GetTotalTransform(), null, this.Link.UniqueId);
@@ -178,7 +166,6 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             return collector.ToElements().Where(e => !this._cubesOnly || e is DirectShape).ToList();
         }
 
-        /// <summary>Every served row and triangle equals a fresh link-frame capture placed by the one placement law.</summary>
         public void AssertFresh(Pe.Revit.Space.Partition partition) {
             var rows = new List<PrimRow>();
             var triangles = new List<Tri>();
@@ -194,8 +181,6 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             Assert.That(partition.Tris, Is.EqualTo(triangles.ToArray()), "Served triangles equal fresh triangles.");
         }
 
-        /// <summary>Served rows and triangles against a capture made natively in the host frame (<see cref="Ingest.Element" /> with
-        ///     the instance transform), which a placed link-frame record must equal, Medium or Fine choice included.</summary>
         public static void AssertNative(Pe.Revit.Space.Partition partition, IEnumerable<Element> elements, string what, bool reflected = false) {
             var (rows, triangles) = (new List<PrimRow>(), new List<Tri>());
             foreach (var element in elements.Where(Ingest.Allowed)) {

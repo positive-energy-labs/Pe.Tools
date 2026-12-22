@@ -55,7 +55,6 @@ public sealed class Profile : PeScriptContainer
         WriteLine("Inventory is a hypothesis list. Timings measure API workloads; view queries do not measure rendered UI. See profile.json.");
         var groups = elements.GroupBy(e => new { e.Category, e.Family, e.Kind }).OrderByDescending(g => g.Count()).ToList();
         Result(new { status, artifact = artifact.FullPath, visited = elements.Count, capped, diagnostics,
-            // What a Page draws and Pea reads without opening the artifact. A count is inventory, never cost.
             rowsListed = Math.Min(groups.Count, 200), groups = groups.Count,
             rows = groups.Take(200).Select(g => new { category = g.Key.Category, family = g.Key.Family, kind = g.Key.Kind,
                 observedCount = g.Count() }).ToArray() });

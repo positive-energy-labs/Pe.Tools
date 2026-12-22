@@ -26,24 +26,12 @@ import { HostFacts } from "./host-facts.ts";
 
 type FeedEvent = z.infer<typeof feedEventSchema>;
 
-/** A reader further behind than this re-reads its snapshots; the host does not replay that far. */
 const REPLAY_MAX = 2_000;
 const HEARTBEAT_MS = 15_000;
-/** A reader that stops draining loses its stream, never a fact: it reconnects after its last `seq`. */
 const BACKLOG_MAX_BYTES = 4 * 1024 * 1024;
-/** Revit reports one edit as a burst of change events; a reading goes out of date once per burst. */
 const READING_QUIET_MS = 50;
-/**
- * How often an open `HostFacts` reads `host_fact` past what it delivered. `@pe/host-core`'s journal
- * commits receipt rows into the same `pe.db` without announcing them (P-049: no commit stream
- * leaves the core yet), so the tail is how they reach the feed. Delete it when the core publishes.
- */
 const TAIL_MS = 200;
 
-/**
- * The desktop host's publication order (`host_fact` in the desktop `pe.db`), for this scope: read
- * with the runtime Clock, tailed for rows the core commits, flushed when the scope closes.
- */
 export const openHostFacts = Effect.fn("HostFacts.open")(function* () {
   const factClock = yield* FactClock;
   const path = desktopPeDbPath(yield* DesktopHostConfig);
@@ -68,10 +56,6 @@ export const openHostFacts = Effect.fn("HostFacts.open")(function* () {
   return facts;
 });
 
-/**
- * What a browser needs of one host fact, with the dep it moves (Seam 2). A receipt is its command's
- * status, never its evidence: a document's command moves that document's receipts, any other the shell.
- */
 function feedEventOf(event: HostEvent): FeedEvent | null {
   switch (event.kind) {
     case "work":
@@ -116,15 +100,10 @@ type CaptureChanged =
 
 const captureListeners = new Set<(event: CaptureChanged) => void>();
 
-/** Notify the live host feed that a kept capture or heavy reading changed. */
 export function notifyCaptureChanged(event: CaptureChanged): void {
   for (const listener of captureListeners) listener(event);
 }
 
-/**
- * Publish what the host's other owners change: each Work commit's own `host_fact` row, and a
- * reading invalidation for every Revit document change and every stored reading that moved.
- */
 export const publishFeedSources = Effect.fn("Feed.publishSources")(function* (
   facts: HostFacts,
   sources: {
@@ -172,7 +151,6 @@ export const publishFeedSources = Effect.fn("Feed.publishSources")(function* (
   captureListeners.add(onCapture);
   const releases = [
     sources.workspace.subscribe(() => facts.publish()),
-    // Every core Work commit (the journal's retirement included) reaches the door's readers.
     facts.subscribe(({ event }) => {
       const key = event.kind === "work" ? parseWorkKey(event.key) : null;
       if (key && event.kind === "work")
@@ -190,7 +168,6 @@ export const publishFeedSources = Effect.fn("Feed.publishSources")(function* (
   };
 });
 
-/** One reading fact per key per burst: a source that fires many times in one edit publishes once. */
 function quietReadings(facts: Pick<HostFacts, "append">) {
   const stale = new Map<string, FeedDep>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -205,7 +182,6 @@ function quietReadings(facts: Pick<HostFacts, "append">) {
   };
   return {
     invalidate,
-    /** A fact whose key is its canonical dep. */
     dep: (dep: FeedDep) => invalidate(dep, dep),
     close() {
       clearTimeout(timer);
@@ -214,7 +190,6 @@ function quietReadings(facts: Pick<HostFacts, "append">) {
   };
 }
 
-/** One `/feed` stream: the facts after the reader's cursor, then every fact as it is published. */
 export function feedResponse(facts: HostFacts, request: Request): Response {
   const asked =
     new URL(request.url).searchParams.get("after") ?? request.headers.get("last-event-id");
@@ -239,7 +214,6 @@ export function feedResponse(facts: HostFacts, request: Request): Response {
           if ((controller.desiredSize ?? 0) <= 0) stop();
         };
         const send = (entry: HostFactEntry) => {
-          // The replay and a later publication can both hold a row committed in between.
           if (!open || entry.seq <= delivered) return;
           delivered = entry.seq;
           const event = feedEventOf(entry.event);

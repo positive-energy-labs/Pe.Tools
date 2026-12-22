@@ -6,18 +6,11 @@ using Pe.Shared.RevitData.Serialization;
 
 namespace Pe.Shared.Portable.Tests.RevitData;
 
-/// <summary>
-///     The duct evidence boundary through the real op decoder (<see cref="Op.ExecuteAsync" />, the one path every
-///     `ducts.*` request takes into a native door). 0 is a real key epoch and a real revision, so an omitted one must not
-///     decode as a matching 0: the decoder refuses it before any door runs. An explicit 0 survives a serializer that
-///     drops defaults and decodes to evidence the judge accepts.
-/// </summary>
 [TestFixture]
 public sealed class DuctEvidenceDecoderTests {
     private const string Key = "ducts.test.r4-evidence-decode";
     private static readonly DuctEvidenceOpening Opening = new("doc-key", "source-key", new DuctEvidenceFence("incarnation-1", "open-1", 0), 0);
 
-    /// <summary>A test-only Read op whose request is a duct write: the decoder is the production one, the handler echoes.</summary>
     private sealed class Door {
         [Op(Key, OpSubject.None, OpTouches.Metadata, Does = "Test only: decode a duct apply request through the real op decoder and return it.")]
         private DuctApplyRequest Decode(DuctApplyRequest request) => request;
@@ -29,7 +22,6 @@ public sealed class DuctEvidenceDecoderTests {
         return op;
     }
 
-    /// <summary>A real write request carrying one sealed read at epoch 0 and revision 0, as the product forwards it.</summary>
     private static JObject Wire() {
         var evidence = new DuctEvidence(Opening, [new DuctEvidenceFact(1, DuctEvidence.StateOf("duct"))]);
         var request = new DuctApplyRequest(null, [], [], [], [], [], [], new DuctLossStore { Version = DuctLossStore.CurrentVersion },

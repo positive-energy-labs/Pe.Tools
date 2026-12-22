@@ -1,8 +1,3 @@
-/**
- * One ERV (100) roots four single-duct-run networks, one per port: supply out (gS, SA 1), fresh air
- * in (gF, FA 1), exhaust in from the house (gR, EX 1) and exhaust out (gE, EX 2). Opening SA 1, the
- * fresh-air side is the same airstream; the exhaust sides are the other one, through the core.
- */
 import { expect, it } from "vite-plus/test";
 
 import { neighboursOf, cutLine, enteredLine } from "./neighbours.ts";
@@ -25,7 +20,6 @@ const conn = (index: number, classification: string, to: [number, number] | null
     ? { kind: "element", target: { elementId: to[0], connector: to[1] } }
     : { kind: "vacant" },
 });
-/** A straight run of ducts in one group, the first on the unit's `port`. */
 const run = (
   group: string,
   system: string,
@@ -81,7 +75,6 @@ const snapshot = snapshotOf({
     ...run("gS", "SA 1", "SupplyAir", 0, [1, 2], [5, 5]),
     ...run("gF", "FA 1", "SupplyAir", 1, [11, 12, 13], [4, 4, 4]),
     ...run("gR", "EX 1", "ExhaustAir", 2, [21, 22], [3, 3]),
-    // A 30 ft duct on the port: the stub is that one element, however long.
     ...run("gE", "EX 2", "ExhaustAir", 3, [31, 32], [30, 2]),
   ],
 });

@@ -1,7 +1,6 @@
 namespace Pe.Revit.Global.Lib.Mep;
 
 public class Connectors {
-    /// <summary>Get all connectors on an element, ordered from closest to farthest from the specified location</summary>
     public static Result<Connector[]> GetClosestToPoint(Element element, XYZ location) {
         try {
             ConnectorManager? cm = null;
@@ -15,7 +14,6 @@ public class Connectors {
             if (cm == null)
                 return new InvalidOperationException($"ConnectorManager is null for {element.Id}");
 
-            // Create a list of connectors with their distances for sorting
             var connectorsWithDistances = cm.Connectors
                 .Cast<Connector>()
                 .Select(connector => (
@@ -23,7 +21,6 @@ public class Connectors {
                 ))
                 .ToList();
 
-            // Sort by distance (closest first) and return just the connectors
             return connectorsWithDistances
                 .OrderBy(x => x.distance)
                 .Select(x => x.connector)

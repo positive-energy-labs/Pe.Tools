@@ -20,8 +20,6 @@ const defaultValue = (value: unknown) => {
   throw Error("Unsupported SQLite column default");
 };
 
-/** Generate the baseline DDL from the same tables the queries use. SQLite-specific storage
- * options live here because Drizzle's table builder does not express STRICT or WITHOUT ROWID. */
 export function schemaDdl(
   tables: Record<string, SQLiteTable>,
   options: { strict?: boolean; withoutRowId?: readonly SQLiteTable[] } = {},

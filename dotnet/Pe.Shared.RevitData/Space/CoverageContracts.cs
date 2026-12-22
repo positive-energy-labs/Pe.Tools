@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Runtime.Serialization;
 using Newtonsoft.Json;
@@ -5,7 +6,7 @@ using Newtonsoft.Json.Converters;
 
 namespace Pe.Shared.RevitData.Space;
 
-/// <summary>Stable source placement. Numeric Revit ids are payload, never exclusion identity.</summary>
+[Description("Stable source placement. Numeric Revit ids are payload, never exclusion identity.")]
 public sealed record Placement(string HostDocumentKey, string? LinkUniqueId);
 public sealed record SubjectExclusion(string DocumentKey, Placement Placement, string SubjectUniqueId);
 public enum RevisionKind {
@@ -43,21 +44,19 @@ public enum RevisionUnavailableReason {
 }
 public sealed record SourceRevision(RevisionKind Kind, long? ChangeRevision, string? Version, RevisionUnavailableReason? Reason,
     DocumentOpenFence? Opening = null, DocumentBasisRef? Basis = null);
-/// <summary>OpenWorksets is the sorted list of open user workset ids, empty for an unshared document.</summary>
+[Description("OpenWorksets is the sorted list of open user workset ids, empty for an unshared document.")]
 public sealed record SourceObservation(Placement Placement, string? DocumentKey, SourceRevision Revision,
     IReadOnlyList<double> ToHost, SceneSourceState Availability, string OpenWorksets);
 public sealed record Acquisition(Placement Placement, string SubjectUniqueId, AcquisitionOutcome Outcome, AcquisitionReason Reason);
-/// <summary>What a reading left unread, counted. A subject gap names one element (<see cref="Count" /> 1). Subject null means
-///     the whole placement: an unread source, or with <see cref="CoverageReason.Deferred" /> every element a capture deferred
-///     in it, counted exactly once, with <see cref="Box" /> bounding them all, or null when any one's extent was never read.
-///     A slice stop defers tens of thousands of elements, so they are never one gap each (Chadds SA 7 detailed: 35,377 gaps
-///     were 11 MB of one 39 MB snapshot, past the runner's 32 MiB frame).</summary>
+[Description(
+    "What a reading left unread, counted. A subject gap names one element (Count 1). Subject null means\n" +
+    "                the whole placement: an unread source, or with Deferred every element a capture deferred\n" +
+    "                in it, counted exactly once, with Box bounding them all, or null when any one's extent was never read.\n" +
+    "                A slice stop defers tens of thousands of elements, so they are never one gap each (Chadds SA 7 detailed: 35,377 gaps\n" +
+    "                were 11 MB of one 39 MB snapshot, past the runner's 32 MiB frame).")]
 public sealed record CoverageGap(Placement Placement, string? SubjectUniqueId, CoverageReason Reason,
     [property: Range(1, int.MaxValue)] [property: JsonConverter(typeof(StrictInt32Converter))] int Count, Aabb? Box = null);
 
-/// <summary>Reads only a JSON integer token in Int32 range, as TypeScript's <c>z.int().max(2147483647)</c> does. Newtonsoft
-///     would otherwise coerce <c>"1"</c> to 1 and throw a reader exception for <c>1.5</c> or <c>2147483648</c>, so C# and TS
-///     disagreed on the same count. A refused token is a <see cref="JsonSerializationException" /> at its path.</summary>
 internal sealed class StrictInt32Converter : JsonConverter<int> {
     public override bool CanWrite => false;
 
@@ -75,8 +74,7 @@ internal sealed class StrictInt32Converter : JsonConverter<int> {
     }
 }
 
-/// <summary>Ordered capture/query geometry detail: <c>Outline &lt; Mesh &lt; MeshWithCurves</c>.
-/// "No context" is zero <see cref="SearchedBox" />es, never a 4th level.</summary>
+[Description("Ordered capture/query geometry detail: Outline < Mesh < MeshWithCurves.\n            \"No context\" is zero SearchedBoxes, never a 4th level.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum SpaceDetail {
     [EnumMember(Value = "outline")] Outline = 0,
@@ -84,51 +82,36 @@ public enum SpaceDetail {
     [EnumMember(Value = "mesh-with-curves")] MeshWithCurves = 2
 }
 
-/// <summary>One attested model state: host document, opening fence, revision, and full source placement inventory.</summary>
 public sealed record EvidenceBasis(string HostDocumentKey, DocumentOpenFence Fence, long Revision, IReadOnlyList<SourceObservation> Sources);
-/// <summary>Capture or query rule gate for one <see cref="SearchedBox" />.</summary>
 public sealed record SpaceCaptureRules(IReadOnlyList<SourceKind> Sources, IReadOnlyList<string> Categories,
     IReadOnlyList<PrimKind> Kinds, IReadOnlyList<string> Layers, IReadOnlyList<SubjectExclusion> Exclusions, bool AcquisitionRequested = true);
-/// <summary>Exactly one searched axis-aligned box with its detail, rules, and scoped omissions (never a hull). The coverage
-/// engine's unit; a persisted snapshot records <see cref="SpaceSearch" />es, which <c>Pe.Space</c> resolves into these.</summary>
 public sealed record SearchedBox(Aabb Box, SpaceDetail Detail, SpaceCaptureRules Rules, IReadOnlyList<Omission> Omissions);
 
-/// <summary>One search a capture ran: the exact axis-aligned boxes it searched (never a hull) at one detail under one rule
-/// set, and every omission it found, each recorded once. Each box answers for exactly the omissions that bear on it
-/// (<c>Pe.Space.SpaceCoverage.ScopeTo</c>), so a box can never claim fewer than bear on it, and overlapping member boxes
-/// no longer repeat one omission per box (Chadds SA 7: 501 boxes wrote 41 MB, past the runner's 32 MiB frame).</summary>
 public sealed record SpaceSearch(IReadOnlyList<Aabb> Boxes, SpaceDetail Detail, SpaceCaptureRules Rules, IReadOnlyList<Omission> Omissions);
 
-/// <summary>Whether a requested focus subject was observed in the document at this basis, or confirmed absent.</summary>
 [JsonConverter(typeof(StringEnumConverter))]
 public enum FocusReadingStatus {
     [EnumMember(Value = "present")] Present,
     [EnumMember(Value = "confirmed-absent")] ConfirmedAbsent
 }
 
-/// <summary>Per-subject focus reading recorded on an observation snapshot.</summary>
 public sealed record FocusReading(
     SubjectExclusion Subject,
     FocusReadingStatus Status,
     Aabb? Bounds = null
 ) {
-    /// <summary>Engine-only: the proposed edit that removed this subject from a design alternative. Observed evidence never
-    /// carries it, so it is not on the wire.</summary>
     [Newtonsoft.Json.JsonIgnore] public string? RemovedByProposal { get; init; }
 }
 
-/// <summary>Post-emission outcome of one requested focus subject after clipping and triangle budgeting.</summary>
 [JsonConverter(typeof(StringEnumConverter))]
 public enum FocusOutcomeKind {
     [EnumMember(Value = "drawn")] Drawn,
     [EnumMember(Value = "cropped")] Cropped,
     [EnumMember(Value = "confirmed-absent")] ConfirmedAbsent,
     [EnumMember(Value = "failed")] Failed,
-    /// <summary>The subject exists in observed reality but a proposed edit removed it from the alternative being drawn.</summary>
     [EnumMember(Value = "removed-by-proposal")] RemovedByProposal
 }
 
-/// <summary>Post-emission outcome for one requested focus subject, consumed by the SceneCompleteness finalizer.</summary>
 public sealed record FocusOutcome(SubjectExclusion Subject, FocusOutcomeKind Kind, string? Reason = null, string? Proposal = null);
 
 public enum RepresentationKind {
@@ -157,16 +140,15 @@ public static class SourceObservations {
                 && fence == s.Revision.Opening && basis.Revision == s.Revision.ChangeRevision));
 }
 
-/// <summary>Source-local identity of one native reading. The same linked element read through two link
-/// instances has one key: placement is never part of it, so a reading is reusable across placements.</summary>
 public sealed record ObservationKey(string SourceDocumentKey, string UniqueId, string VersionGuid, RepresentationKind Representation);
 
-/// <summary>Something inside a searched reach that was not read. Box null means its extent is unknown,
-/// so it withholds the whole region. Subject null means the whole placement: an unread source, or with
-/// <see cref="CoverageReason.Deferred" /> every deferral in it, its Box their union, or null when any one's extent was never read.</summary>
+[Description(
+    "Something inside a searched reach that was not read. Box null means its extent is unknown,\n" +
+    "            so it withholds the whole region. Subject null means the whole placement: an unread source, or with\n" +
+    "            Deferred every deferral in it, its Box their union, or null when any one's extent was never read.")]
 public sealed record Omission(Placement Placement, string? SubjectUniqueId, CoverageReason Reason, Aabb? Box = null);
 
-/// <summary>Why a searched region cannot answer a question. Every one leaves the question UNKNOWN.</summary>
+[Description("Why a searched region cannot answer a question. Every one leaves the question UNKNOWN.")]
 public enum RegionGap {
     [EnumMember(Value = "other-document")] OtherDocument,
     [EnumMember(Value = "other-opening")] OtherOpening,
@@ -176,8 +158,9 @@ public enum RegionGap {
     [EnumMember(Value = "incomplete-interval")] IncompleteInterval
 }
 
-/// <summary>One completed search: in this host opening at this revision, everything the rules admit inside
-/// Reach was read, except the listed omissions. It proves nothing outside Reach or beyond Rules.</summary>
+[Description(
+    "One completed search: in this host opening at this revision, everything the rules admit inside\n" +
+    "            Reach was read, except the listed omissions. It proves nothing outside Reach or beyond Rules.")]
 public sealed record SearchedRegion(
     string HostDocumentKey,
     DocumentOpenFence Fence,
@@ -194,7 +177,7 @@ public sealed record SearchedRegion(
         this.Rules.Layers, this.Rules.Exclusions, this.Rules.AcquisitionRequested);
 }
 
-/// <summary>How a set of SDK document changes affects a previously searched region.</summary>
+[Description("How a set of SDK document changes affects a previously searched region.")]
 public enum RegionRebaseKind {
     [EnumMember(Value = "outside-reach")] OutsideReach,
     [EnumMember(Value = "departure")] Departure,
@@ -202,7 +185,7 @@ public enum RegionRebaseKind {
     [EnumMember(Value = "gap")] Gap
 }
 
-/// <summary>One element that entered or departed a searched region during rebase.</summary>
+[Description("One element that entered or departed a searched region during rebase.")]
 public sealed record RegionRebaseSubject(
     Placement Placement,
     string DocumentKey,
@@ -212,13 +195,13 @@ public sealed record RegionRebaseSubject(
     Aabb? Box = null
 );
 
-/// <summary>One source opening's SDK edit interval examined during a region rebase.</summary>
+[Description("One source opening's SDK edit interval examined during a region rebase.")]
 public sealed record SourceRebaseSpan(
     Placement Placement,
     DocumentChangeSpan Span
 );
 
-/// <summary>Explanation of how SDK edits between a prior searched region and the current opening affected coverage and prior verdicts.</summary>
+[Description("Explanation of how SDK edits between a prior searched region and the current opening affected coverage and prior verdicts.")]
 public sealed record RegionRebase(
     RegionRebaseKind Kind,
     IReadOnlyList<SourceRebaseSpan> Spans,
@@ -228,7 +211,7 @@ public sealed record RegionRebase(
     string? Reason = null
 );
 
-/// <summary>Observed basis and acquisition, never a claim that a retained answer is current.</summary>
+[Description("Observed basis and acquisition, never a claim that a retained answer is current.")]
 public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTime ObservedAt, string Frame,
     Resolved Resolved, IReadOnlyList<SourceObservation> Sources, IReadOnlyList<Acquisition> Acquisition,
     IReadOnlyList<CoverageGap> Coverage) : IObserved {
@@ -236,35 +219,25 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
     public const int DefaultMaxSummaryGaps = 16;
     private const int MaxSummaryReach = 8;
     public GeometryCost? GeometryCost { get; init; }
-    /// <summary>Null unless the acquisition searched one complete box under the recorded rules. A bounded projection
-    ///     (<see cref="Summarize" />) carries only its reach, as <see cref="SpatialEvidenceSummary.SearchedReach" />.</summary>
+    [Description(
+        "Null unless the acquisition searched one complete box under the recorded rules. A bounded projection\n" +
+        "                (Summarize) carries only its reach, as SearchedReach.")]
     public SearchedRegion? SearchedRegion { get; init; }
-    /// <summary>Set only by <see cref="Summarize" />: the exact totals of everything the bounded projection dropped.</summary>
+    [Description("Set only by Summarize: the exact totals of everything the bounded projection dropped.")]
     public SpatialEvidenceSummary? Summary { get; init; }
-    /// <summary>True when this answer reused an existing covering session acquisition instead of re-reading Revit geometry.</summary>
+    [Description("True when this answer reused an existing covering session acquisition instead of re-reading Revit geometry.")]
     public bool Reused { get; init; }
-    /// <summary>Result of rebasing a prior searched region across SDK document changes, when a prior covering region existed.</summary>
+    [Description("Result of rebasing a prior searched region across SDK document changes, when a prior covering region existed.")]
     public RegionRebase? Rebase { get; init; }
-    /// <summary>Immutable persisted observation id when this evidence came from a retained offline snapshot.</summary>
+    [Description("Immutable persisted observation id when this evidence came from a retained offline snapshot.")]
     public string? ObservationId { get; init; }
-    /// <summary>Private Revit-to-host handoff of this acquisition's replayable snapshot. The host ingests it, deletes the
-    ///     staging folder, strips this receipt and stamps <see cref="ObservationId" />; no caller ever sees it.</summary>
+    [Description(
+        "Private Revit-to-host handoff of this acquisition's replayable snapshot. The host ingests it, deletes the\n" +
+        "                staging folder, strips this receipt and stamps ObservationId; no caller ever sees it.")]
     public SpaceStagingReceipt? Staging { get; init; }
 
-    /// <summary>
-    ///     True only when acquisition was requested, every source is loaded, no coverage gap or searched-region omission exists,
-    ///     and nothing was read partially, failed, deferred or approximated. Reads the rows still inline and the sealed
-    ///     <see cref="Summary" />, so neither a bounded projection nor a later <c>with</c> edit can claim completeness it lacks.
-    /// </summary>
     public bool HasCompleteCoverage() => SpatialEvidenceSummary.From(this).Complete && this.Summary?.Complete != false;
 
-    /// <summary>
-    ///     The bounded projection a caller reads: sources, the resolved gate and cost stay; per-element
-    ///     <see cref="Acquisition" /> rows become counts, <see cref="Coverage" /> keeps its <paramref name="maxGaps" /> worst
-    ///     gaps, the searched region keeps its reach and a rebase its first subjects. Every total is exact in
-    ///     <see cref="Summary" />; <paramref name="fullEvidenceRef" /> names where the dropped rows were kept.
-    ///     A bounded projection carries no basis: <see cref="RequireBasis" /> refuses it.
-    /// </summary>
     public SpatialEvidence Summarize(int maxGaps = DefaultMaxSummaryGaps, string? fullEvidenceRef = null) {
         if (maxGaps < 0) throw new ArgumentOutOfRangeException(nameof(maxGaps));
         if (this.Summary is { } done)
@@ -293,7 +266,6 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
         };
     }
 
-    /// <summary>Refuse absent or corrupt basis before it can authorize a retained native measurement.</summary>
     public void RequireBasis(string documentKey, long revision, DocumentOpenFence opening) {
         if (this.DocumentKey != documentKey || this.Revision != revision || this.ObservedAt == default
             || this.Frame != HostInternalFt || !this.Resolved.AcquisitionRequested || this.Summary is not null
@@ -304,9 +276,10 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
     }
 }
 
-/// <summary>Fixed-size account of one <see cref="SpatialEvidence" />: exact source, acquisition and coverage totals, and
-///     what a bounded projection left out. <see cref="Complete" /> is the only reading that can certify clearance.
-///     SearchedReach is the one complete box the acquisition searched, null when it searched none.</summary>
+[Description(
+    "Fixed-size account of one SpatialEvidence: exact source, acquisition and coverage totals, and\n" +
+    "                what a bounded projection left out. Complete is the only reading that can certify clearance.\n" +
+    "                SearchedReach is the one complete box the acquisition searched, null when it searched none.")]
 public sealed record SpatialEvidenceSummary(
     bool Complete,
     SceneSourceCounts Sources,
@@ -339,17 +312,18 @@ public sealed record SpatialEvidenceSummary(
     }
 }
 
-/// <summary>Every coverage gap counted: <see cref="TotalGaps" /> rows, and the subjects behind them by reason.</summary>
+[Description("Every coverage gap counted: TotalGaps rows, and the subjects behind them by reason.")]
 public sealed record SpatialCoverageSummary(int TotalGaps, int SourceUnread, int PartialGeometry, int FailedGeometry,
     int Deferred, int Approximate, int Nested);
 
-/// <summary>Full scene evidence lives in PSC1. Both RPC evidence projections carry only these fixed counts and its reference.</summary>
+[Description("Full scene evidence lives in PSC1. Both RPC evidence projections carry only these fixed counts and its reference.")]
 public sealed record SceneEvidence(string DocumentKey, long? Revision, DateTime ObservedAt, string Frame,
     SceneEvidenceSummary Summary, SceneArtifactReference Artifact) : IObserved {
-    /// <summary>Authority observation id the host stamped after ingesting <see cref="Staging" />; null when the scene searched no complete region.</summary>
+    [Description("Authority observation id the host stamped after ingesting Staging; null when the scene searched no complete region.")]
     public string? ObservationId { get; init; }
-    /// <summary>Private Revit-to-host handoff of the PSC1 bytes (always) and the replayable snapshot (when a complete region was
-    ///     searched). The host ingests it, deletes the staging folder and strips this receipt before any caller sees it.</summary>
+    [Description(
+        "Private Revit-to-host handoff of the PSC1 bytes (always) and the replayable snapshot (when a complete region was\n" +
+        "                searched). The host ingests it, deletes the staging folder and strips this receipt before any caller sees it.")]
     public SpaceStagingReceipt? Staging { get; init; }
     public static SceneEvidence From(SpatialEvidence evidence, SceneArtifactReference artifact) {
         var s = SpatialEvidenceSummary.From(evidence);
@@ -370,7 +344,6 @@ public sealed record SceneAcquisitionCounts(int Acquired, int Empty, int Partial
 public sealed record SceneCoverageCounts(int SourceUnread, int PartialGeometry, int FailedGeometry, int Deferred, int Approximate, int Nested = 0);
 
 public sealed record GeometrySourceCost(string Source, long? LinkInstanceId, int Count, int LoadOnlyCount, double Cost);
-/// <summary>Acquisition evidence, not a memory cap. Native geometry remains allocated until document close.</summary>
+[Description("Acquisition evidence, not a memory cap. Native geometry remains allocated until document close.")]
 public sealed record GeometryCost(int PlannedCount, double PlannedCost, IReadOnlyList<GeometrySourceCost> PerSource,
     int NewlyTessellatedCount, int CumulativeTessellatedCount);
-// ponytail: counts, not ids - a detailed SA 7 read touches ~56k elements, several MiB past the 2 MiB Readings frame cap.

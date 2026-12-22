@@ -3,10 +3,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace Pe.Shared.RevitData.Schedules;
 
-/// <summary>
-///     Settings for batch schedule creation.
-///     Contains a simple array of schedule profile file paths to run.
-/// </summary>
+[Description("Settings for batch schedule creation.\nContains a simple array of schedule profile file paths to run.\n            ")]
 public class BatchScheduleSettings {
     [Description(
         "List of schedule profile JSON files to create in batch. Paths are relative to the schedules/ directory.")]

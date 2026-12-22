@@ -1,9 +1,3 @@
-/**
- * The Families reader's reuse branches, in process: the real reader, the real `heavyReadCacheLayer`
- * on `:memory:` SQLite, and a Layer swap of `readNative` that replays a small Revit model and counts
- * phases. It proves the host branch logic only; live Revit proves the verdicts
- * (`dotnet/Pe.Revit.Tests/LibraryBehavior/LoadedFamiliesReadTests.cs`).
- */
 import {
   bindWork,
   documentKeySchema,
@@ -51,10 +45,6 @@ const SESSION: RevitSessionRef = {
 const CHANGED = "The project changed during the Families read. Read again.";
 const RANK: Record<Verdict, number> = { Unaffected: 0, Counts: 1, Authored: 2, Unknown: 3 };
 
-/**
- * The Revit side: an SDK edit log Check judges, two families, the in-session shadow of authored
- * records (`DocShadow`), and the phases the host asked for.
- */
 class Model {
   revision = 1;
   readonly edits: { revision: number; verdict: Verdict; familyIds: number[] }[] = [];
@@ -66,10 +56,8 @@ class Model {
     [1, 1],
     [2, 1],
   ]);
-  /** Authored records Extract stored; an authored edit evicts its family, an unknown one clears all. */
   readonly shadow = new Set<number>();
   duringExtract: (() => void) | undefined;
-  /** What the next final Matrix leaves incomplete, as `LoadedFamiliesMatrixCollector` reports it. */
   incomplete: "samples" | "family" | undefined;
 
   edit(verdict: Verdict, familyIds: number[] = []) {
@@ -155,9 +143,6 @@ class Model {
         };
       }
       default: {
-        // The final Matrix decorates the supplied AuthoredFamilySnapshot records with project values and,
-        // like the real collector (`LoadedFamiliesFormulaCollector.Supplement`), carries each record's
-        // issues into its FamilySnapshotRecord output.
         const incomplete = this.incomplete;
         this.incomplete = undefined;
         const families = (input.snapshots ?? []).map(({ authoredParameters, ...record }) => ({
@@ -277,7 +262,7 @@ describe("Families reader reuses a prior reading by Revit's relevance verdict", 
         expect(first.phases).toEqual(full);
         expect(first.reuse).toBeUndefined();
 
-        model.edit("Unaffected"); // a wall moved
+        model.edit("Unaffected");
         const second = yield* read();
         expect(phases).toEqual(["Check"]);
         expect(second.phases).toEqual({ check: 1, prepare: 0, extract: 0, matrix: 0 });
@@ -300,9 +285,8 @@ describe("Families reader reuses a prior reading by Revit's relevance verdict", 
       Effect.gen(function* () {
         const { model, phases, read, typeOf } = yield* harness;
         const first = yield* read();
-        model.edit("Counts"); // an instance of family 1 placed in empty space
+        model.edit("Counts");
         const second = yield* read();
-        // mk-j3-1: a recount over the prior reading's records re-added its issues.
         expect(second.result.families.map((family) => family.issues)).toEqual(
           first.result.families.map((family) => family.issues),
         );
@@ -324,13 +308,13 @@ describe("Families reader reuses a prior reading by Revit's relevance verdict", 
     Effect.gen(function* () {
       const { model, read, typeOf } = yield* harness;
       yield* read();
-      model.edit("Authored", [2]); // a type parameter of family 2 changed
+      model.edit("Authored", [2]);
       const authored = yield* read();
       expect(authored.reuse).toBeUndefined();
       expect(authored.phases).toEqual({ ...full, check: 2, extract: 1 });
       expect(typeOf(authored, 2)?.typeNames).toEqual(["Type v2"]);
 
-      model.edit("Unknown"); // an empty rollback
+      model.edit("Unknown");
       const unknown = yield* read();
       expect(unknown.reuse).toBeUndefined();
       expect(unknown.phases).toEqual({ ...full, check: 2 });
@@ -362,7 +346,7 @@ describe("Families reader reuses a prior reading by Revit's relevance verdict", 
         const partial = yield* read();
         expect(partial.progress?.state).toBe("complete");
 
-        model.edit("Unaffected"); // a wall moved
+        model.edit("Unaffected");
         const second = yield* read();
         expect(second.reuse).toBeUndefined();
         expect(phases).toEqual(["Prepare", "Matrix", "Check"]);

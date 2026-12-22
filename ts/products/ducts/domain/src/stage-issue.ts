@@ -1,6 +1,5 @@
-import type { FanWriteCell } from "@pe/ducts-contract/product/fans";
+import type { FanWriteCell } from "@pe/ducts-contract/work-cells.neutral";
 
-/** A written Fans cell, or the required ESP, which a claim writes and no Work cell holds. */
 export type CellSegment = FanWriteCell | "esp";
 export interface CellRef {
   segment: CellSegment;
@@ -14,7 +13,6 @@ export interface StageIssue {
   damage: string | null;
   priority?: number;
 }
-/** Prefer an element's own input over a system-wide parameter picker on the same mesh. */
 export function issueAt(
   issues: readonly StageIssue[],
   ids: readonly number[],

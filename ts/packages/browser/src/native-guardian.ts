@@ -7,7 +7,6 @@ import { BrowserError } from "./errors.ts";
 
 export const guardianFileName = "Pe.Browser.Guardian.exe";
 
-/** Build-time packaging and source development share the one native source. */
 export async function buildWindowsGuardian(directory: string): Promise<string> {
   if (process.platform !== "win32")
     throw new Error("Native browser guardian builds require Windows");
@@ -50,8 +49,6 @@ export async function buildWindowsGuardian(directory: string): Promise<string> {
 }
 
 export async function windowsGuardianExecutable(sourceDirectory: string): Promise<string> {
-  // Source checkout execution has no prepare step. the installed app uses its shipped helper,
-  // never a compiler fallback or an environment-selected executable.
   const app = installedNodeApp();
   if (!app) {
     const existing = join(sourceDirectory, guardianFileName);

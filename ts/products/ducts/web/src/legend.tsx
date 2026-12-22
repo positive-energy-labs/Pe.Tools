@@ -1,20 +1,11 @@
-/**
- * The key to a drawing's encoding, small and on the page ground, in a corner of the drawing. A
- * `ramp` is a band of swatches with its breaks under the seams; `rows` are one stroke sample, a
- * word and a count each. A value the encoding cannot read is a row too (`missing`), never left out:
- * blank reads as safe. The drawing owns the meaning (what a bin is, its stroke); this owns the look.
- */
-
 import { useHint } from "@pe/ui/overlay";
 
 const SWATCH_W = 64;
 
-/** A line sample as the drawing inks it. `dash` is a `strokeDasharray` (encoding's `dashOf`). */
 export interface LegendStroke {
   ink: string;
   width: number;
   dash?: string | null;
-  /** A direction arrow on the sample (a flow encoding's known bin). */
   arrow?: boolean;
   shape?: "box";
   fill?: string;
@@ -23,7 +14,6 @@ export interface LegendStroke {
 declare const shortWord: unique symbol;
 export type LegendWord = string & { readonly [shortWord]: true };
 
-/** Validate dynamic labels at the boundary; explanations belong in `says`. */
 export function legendWord(text: string): LegendWord {
   if (!text.trim() || /[.!?](?:\s|$)/.test(text) || text.trim().split(/\s+/).length > 4)
     throw new Error(`Legend word must be one to four words without sentences: ${text}`);
@@ -45,18 +35,12 @@ interface LegendStep {
 }
 
 export interface LegendProps {
-  /** The reading's name, then its unit after a comma. */
   label: string;
   unit?: string;
-  /** The reading's one sentence, the legend's tooltip. */
   says?: string;
-  /** Stable name for the legend's reading, as `data-legend`. */
   reading?: string;
-  /** A sequential reading: the swatches and one break label per seam plus both ends. */
   ramp?: { steps: readonly LegendStep[]; breaks: readonly string[] };
-  /** A categorical, weight or flow reading: one row per bin. */
   rows?: readonly LegendRow[];
-  /** The row for elements the reading cannot read; absent draws none. */
   missing?: LegendRow | null;
   className?: string;
 }
@@ -134,7 +118,6 @@ export function Legend({
               />
             ))}
           </div>
-          {/* The min under the band's left end, each break under its seam, the max under the right end. */}
           <div
             className="relative h-4 font-mono text-ink-2"
             style={{ width: ramp.steps.length * (SWATCH_W + 2) - 2 }}

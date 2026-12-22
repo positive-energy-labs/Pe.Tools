@@ -22,7 +22,6 @@ export function TrayChrome() {
   const go = useDestination();
   const visit = useAddressVisit();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  // An Escape nothing else took hides an unpinned tray panel.
   useEffect(() => {
     if (host.surface !== "tray" || host.pinned) return;
     const hide = (e: KeyboardEvent) =>
@@ -94,7 +93,6 @@ export function useWindowChrome(surface: RefObject<HTMLElement | null>) {
   useEffect(() => {
     document.title = (import.meta.env.DEV ? "Pe.Tools Dev" : "Positive Energy") + " / " + title;
   }, [title]);
-  // Feedback answers in a text field too; the chord matches by the key's position (`code`).
   useKeys([{ chord: "Mod+Shift+.", label: "feedback", run: startFeedback }], undefined, {
     ignoreInputs: false,
   });

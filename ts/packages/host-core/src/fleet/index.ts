@@ -36,5 +36,4 @@ export {
   type SseInventoryFrame,
 } from "./wire.ts";
 
-/** Combined `RevitFleet` + `RevitRead` Layer over `RevitTransport` and `BlobStore`. */
 export const fleetLayer = revitReadLayer.pipe(Layer.provideMerge(revitFleetLayer));

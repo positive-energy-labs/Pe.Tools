@@ -50,7 +50,6 @@ type ViewInputs = {
   observation: FamiliesObservation | null;
   receipts: readonly z.output<typeof actionReceiptSchema>[];
 };
-/** The value `families.view` publishes, from its inputs: one frame on the reading stream. */
 function familiesValue({ work, catalog, observation, receipts }: ViewInputs) {
   const families = observation?.result.families ?? [];
   const { rows, params } = matrixModel(families);

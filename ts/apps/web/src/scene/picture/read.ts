@@ -16,18 +16,9 @@ import {
 
 const NO_CUTS: SceneMeshes["cuts"] = new Map();
 
-/** Where a read belongs: its document, its focus (the selection without its representation), and the
- * system label it is shown as. */
 export type PictureScope = { document: string | null; focus: string; system: string };
 type Kept = { scope: PictureScope; read: SourceRead };
 
-/**
- * The picture's scene as one Pe.Space scene question: forwards EVERY requested focus member
- * (resolved UniqueIds in `focus`, unresolved element IDs in `unresolvedElementIds`) so the browser
- * never silently drops a member before the engine sees it (`own-astra-web-focus-loss`).
- * A live observed picture reads Revit directly; History points and designs ask `space.query`. The
- * selected design applies through its one owner (`designAsk`): a proposed picture is never live.
- */
 export function sceneQuestion(
   document: DocumentKey,
   revision: string | number,
@@ -36,8 +27,6 @@ export function sceneQuestion(
   point: string | null,
   design: Design,
 ): SceneAsk | null {
-  // Live observed pictures use main's single direct read (`revit.detail.space-scene` → PSC1)
-  // without snapshot/SQLite/runner staging; History points and proposed designs use `space.query`.
   if (point === null && design.kind === "observed") {
     return request.elementIds.length ? { kind: "direct", document, revision, request } : null;
   }
@@ -70,18 +59,11 @@ export function sceneQuestion(
   if (!asked) return null;
   return {
     kind: "query",
-    // A proposed picture is immutable per revision; an observed ask here is at a History point.
     revision: design.kind === "proposed" ? designKey(design) : point!,
     request: asked,
   };
 }
 
-/**
- * The picture's one scene: it asks for exactly one scene at a time (overview, or detailed after Read
- * detailed) and keeps the last completed read of the same document drawn while the next is pending
- * or failed (N6: drawing data stays while native action authority is withdrawn). The first completed
- * read of a focus stays its exact focus owner, stable while a detailed context replaces it.
- */
 export function usePictureScene(
   live: {
     document: DocumentKey | null;
@@ -128,23 +110,18 @@ export function usePictureScene(
   const metadata: Psc1Metadata | null = shown.metadata;
   const proposals = useMemo(() => proposalsOf(metadata), [metadata]);
   return {
-    /** The last read of another selection, still drawn while this one is pending. */
     holding: pending && held ? { system: held.scope.system } : null,
     read: {
       meshes,
       focusMeshes,
       metadata,
       receipt: shown.receipt,
-      /** The host's label of what is drawn: observed reality or a proposed design. */
       drawn: shown.receipt?.selection ?? null,
       proposals,
       pending,
       capturing: now.pending,
-      // A failed detailed read leaves the focus usable: its failure is the context's alone.
       error: focus ? null : now.error,
       contextError: focus ? now.error : null,
-      // A current focus may be inspected while pricing refreshes. Native action authority still
-      // belongs to NativeObservationScope, which independently withdraws it.
       focusReady: !!focus,
       omittedElements: metadata?.omittedElements ?? 0,
       unavailableElements: metadata?.unavailableElements.length ?? 0,

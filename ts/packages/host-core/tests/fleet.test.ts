@@ -142,7 +142,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         const hold = yield* controls.revit.holdOp("op-1");
 
-        // Start op-1 (will block inside FakeRevitTransport POST /op/run).
         const op1Fiber = yield* Effect.forkChild(
           fleet.dispatch({
             requestId: "op-1",
@@ -155,10 +154,8 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           }),
         );
 
-        // Wait until op-1 is genuinely in-flight on POST /op/run.
         yield* Deferred.await(hold.started);
 
-        // Enqueue op-2 behind op-1 in the same session's serial slot.
         const op2Fiber = yield* Effect.forkChild(
           fleet.dispatch({
             requestId: "op-2",
@@ -173,25 +170,20 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         yield* Effect.yieldNow;
         expect(controls.revit.executionCount("s1", "op-2")).toBe(0);
 
-        // Cancel op-1 WHILE POST /op/run is still blocked — MUST return immediately without waiting.
         yield* fleet.cancel("op-1");
 
-        // Verify op-1 was cancelled on Revit immediately (via GET /op/op-1).
         const stateAfterCancel = yield* fleet.opState("s1", "op-1");
         expect(stateAfterCancel.outcome).toEqual({ kind: "cancelled" });
         expect(stateAfterCancel.evidence).not.toBeNull();
 
-        // Cancel queued op-2 BEFORE dispatch — settles immediately as cancelled without touching Revit.
         yield* fleet.cancel("op-2");
         const op2Result = yield* Fiber.join(op2Fiber);
         expect(op2Result.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(controls.revit.executionCount("s1", "op-2")).toBe(0);
 
-        // Unknown / already-cancelled cancel calls are idempotent no-ops.
         yield* fleet.cancel("unknown-op-id");
         yield* fleet.cancel("op-1");
 
-        // Release the blocked POST /op/run; op-1 completes as cancelled with persisted wire evidence.
         yield* hold.release();
         const op1Result = yield* Fiber.join(op1Fiber);
         expect(op1Result.outcome).toEqual({ kind: "cancelled" });
@@ -246,10 +238,8 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         yield* Effect.yieldNow;
 
-        // s1-b MUST NOT have hit Revit while s1-a holds s1's serial slot.
         expect(controls.revit.executionCount("s1", "s1-b")).toBe(0);
 
-        // Independent session s2 completes immediately even while s1 is blocked!
         const resS2 = yield* fleet.dispatch({
           requestId: "s2-1",
           intentSha: sha256Hex("s2-1"),
@@ -262,7 +252,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(resS2.outcome).toEqual({ kind: "succeeded", result: { echoedKey: "op.s2" } });
         expect(controls.revit.executionCount("s1", "s1-b")).toBe(0);
 
-        // Release s1-a -> s1-a finishes, then s1-b executes in strict FIFO order.
         yield* holdA.release({ verdict: "ok", result: { step: "a" } });
         const [resA, resB] = yield* Effect.all([Fiber.join(fiberA), Fiber.join(fiberB)]);
         expect(resA.outcome).toEqual({ kind: "succeeded", result: { step: "a" } });
@@ -280,7 +269,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const { controls, fleet, blobs } = yield* bootFleet("fleet-recovery");
         yield* controls.revit.addSession(makeSession("s1", 301));
 
-        // 3a. Concurrent + replay idempotency on same requestId + intentSha.
         const hold = yield* controls.revit.holdOp("idem-1");
         const attempt = {
           requestId: "idem-1",
@@ -302,19 +290,16 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(r1.evidence).not.toBeNull();
         expect(controls.revit.executionCount("s1", "idem-1")).toBe(1);
 
-        // Post-settlement replay returns the same settled Dispatched without re-hitting Revit.
         const r3 = yield* fleet.dispatch(attempt);
         expect(r3).toEqual(r1);
         expect(controls.revit.executionCount("s1", "idem-1")).toBe(1);
 
-        // Conflicting intentSha on same requestId is refused.
         const conflict = yield* fleet.dispatch({
           ...attempt,
           intentSha: sha256Hex("different-intent"),
         });
         expect(conflict.outcome.kind).toBe("refused");
 
-        // 3b. Provably not-sent transport fault -> refused (never dispatched).
         controls.revit.failNextExchange("s1", "not-sent");
         const notSent = yield* fleet.dispatch({
           requestId: "fail-notsent",
@@ -329,7 +314,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(notSent.evidence).toBeNull();
         expect(controls.revit.executionCount("s1", "fail-notsent")).toBe(0);
 
-        // 3c. Transport drop AFTER admission -> automatic GET /op/:id recovery (never re-posts POST /op/run) + persists evidence.
         controls.revit.failNextExchange("s1", "uncertain", { admitBeforeFail: true });
         const autoRecovered = yield* fleet.dispatch({
           requestId: "recover-1",
@@ -352,7 +336,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           expect(sha256Hex(blobBytes.value)).toBe(autoRecovered.evidence!.sha256);
         }
 
-        // Direct opState on an already-recovered request also returns verified wire evidence.
         const directRecovered = yield* fleet.opState("s1", "recover-1");
         expect(directRecovered.outcome).toEqual({
           kind: "succeeded",
@@ -360,7 +343,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         });
         expect(directRecovered.evidence).not.toBeNull();
 
-        // 3d. opState on an unknown requestId returns refused (404 op.unknown-request).
         const unknownId = yield* fleet.opState("s1", "never-existed");
         expect(unknownId.outcome.kind).toBe("refused");
       }),
@@ -377,7 +359,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           Effect.forkScoped,
         );
 
-        // Initial event on subscribe is always current roster.
         const initial = yield* Queue.take(eventQueue);
         expect(initial).toEqual({
           type: "roster",
@@ -391,7 +372,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           (e) => e.type === "roster" && e.roster.sessions.length === 1,
         );
 
-        // Push SSE snapshot (inc-1, seq 0) with doc-1.
         yield* controls.revit.pushEvent(
           "s1",
           sseSnapshot("inc-1", 0, [
@@ -435,7 +415,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             via: null,
           });
 
-        // Push DocumentChanged (seq 1, changeRevision 2) -> emits document-changed.
         yield* controls.revit.pushEvent(
           "s1",
           sseSnapshot(
@@ -464,7 +443,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(stale.outcome.kind).toBe("refused");
         expect(controls.revit.executionCount("s1", "stale-edit")).toBe(0);
 
-        // 25s of SSE silence on TestClock -> TransportLost -> complete:false while preserving s1 & doc-1!
         yield* TestClock.adjust("25 seconds");
         const degraded = yield* nextEventMatching(
           eventQueue,
@@ -477,7 +455,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(rosterDegraded.documents).toHaveLength(1);
         expect(rosterDegraded.documents[0]?.connection).toBeUndefined();
 
-        // After 500ms reconnect delay, push seq 2 -> stream recovers and complete returns to true.
         yield* TestClock.adjust("500 millis");
         yield* controls.revit.pushEvent(
           "s1",
@@ -501,7 +478,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         const recovered = (yield* fleet.roster).documents[0]!;
         expect(recovered.connection).not.toBe(roster1.documents[0]?.connection);
-        // Roster update with `complete: false` and empty sessions MUST preserve s1 & doc-1 (absence != death).
         yield* controls.revit.setRoster({ sessions: [], complete: false });
         yield* nextEventMatching(
           eventQueue,
@@ -511,7 +487,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(preserved.sessions.map((s) => s.sessionId)).toEqual(["s1"]);
         expect(preserved.documents).toHaveLength(1);
 
-        // Even the same opening and revision cannot authorize a review across a blind interval.
         yield* controls.revit.setRoster({ sessions: [s1], complete: true });
         yield* nextEventMatching(eventQueue, (e) => e.type === "roster" && e.roster.complete);
         const lost = yield* reviewedWrite("stale-connection", recovered);
@@ -521,7 +496,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(fresh.outcome.kind).toBe("succeeded");
         expect(controls.revit.executionCount("s1", "fresh-review")).toBe(1);
 
-        // Roster update with `complete: true` and empty sessions DOES end s1 and emits session-ended.
         yield* controls.revit.setRoster({ sessions: [], complete: true });
         const ended = yield* nextEventMatching(eventQueue, (e) => e.type === "session-ended");
         expect(ended).toEqual({ type: "session-ended", sessionId: "s1" });
@@ -569,7 +543,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             via: null,
           });
 
-        // Same key, fence, revision and connection; another basis source.
         const otherSource = yield* write("other-source", {
           ...documentMarkOf(doc),
           source: DOC_KEY_2,
@@ -577,8 +550,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(otherSource.outcome.kind).toBe("refused");
         expect(controls.revit.executionCount("s1", "other-source")).toBe(0);
 
-        // A chained step may run while the roster still lags its own predecessor's edits, but
-        // never past them.
         const chained = { ...documentMarkOf(doc), changeRevision: 2 };
         const lagging = yield* fleet.dispatch({
           requestId: "chained-lagging",
@@ -596,8 +567,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(unchained.outcome.kind).toBe("refused");
         expect(controls.revit.executionCount("s1", "unchained-ahead")).toBe(0);
 
-        // An incremental row with an unreadable source cannot be skipped: the prior row would stay
-        // current while the cursor moved past the edit it hid.
         yield* controls.revit.pushEvent(
           "s1",
           JSON.stringify({
@@ -671,12 +640,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         (e) => e.type === "roster" && e.roster.documents.length === 1,
       );
 
-      // RevitRead.documents records feedDep.inventory.
       const docs = yield* read.documents.pipe(Effect.provide(readEnv));
       expect(docs).toHaveLength(1);
       expect(yield* Ref.get(recordedDeps)).toEqual([feedDep.inventory]);
 
-      // RevitRead.native records feedDep.document(key) and dispatches on exact fence.
       yield* Ref.set(recordedDeps, []);
       const nativeAnswer = yield* read
         .native("revit.read.commands.list", {
@@ -688,7 +655,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
       expect(nativeAnswer.body).toEqual({ echoedKey: "revit.read.commands.list" });
       expect(yield* Ref.get(recordedDeps)).toEqual([feedDep.document(DOC_KEY_1)]);
 
-      // Stale fence refuses with 409 stale-fence before dispatch.
       const stale = yield* Effect.result(
         read
           .native("revit.read.commands.list", {
@@ -788,7 +754,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
       expect(rosterA.documents[0]!.title).toBe("ModelA.rvt");
       expect(rosterB.documents[0]!.title).toBe("ModelB.rvt");
 
-      // Dispatch same requestId in both fleets concurrently: no collision, isolated evidence blobs.
       const resA = yield* a.fleet.dispatch({
         requestId: "same-req-id",
         intentSha: sha256Hex("intent-a"),
@@ -850,7 +815,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           (e) => e.type === "roster" && e.roster.documents.length === 1,
         );
 
-        // Clean SSE EOF surfaces as TransportLost -> complete:false while preserving s1 & Tower.rvt.
         yield* controls.revit.endEvents("s1");
         yield* nextEventMatching(
           eventQueue,
@@ -858,7 +822,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         expect((yield* fleet.roster).documents).toHaveLength(1);
 
-        // After 500ms reconnect delay, stream reconnects and resumes.
         yield* TestClock.adjust("500 millis");
         yield* controls.revit.pushEvent(
           "s1",
@@ -880,7 +843,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             e.roster.documents[0]?.changeRevision === 2,
         );
 
-        // >16 MiB body is refused locally without hitting RevitTransport.
         const oversized = yield* fleet.dispatch({
           requestId: "too-big",
           intentSha: sha256Hex("too-big"),
@@ -893,7 +855,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(oversized.outcome.kind).toBe("refused");
         expect(controls.revit.executionCount("s1", "too-big")).toBe(0);
 
-        // Session ending while op-queued is waiting in serial slot settles queued waiter as refused (never hangs).
         const hold = yield* controls.revit.holdOp("op-running");
         const runningFiber = yield* Effect.forkChild(
           fleet.dispatch({
@@ -926,7 +887,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(queuedResult.outcome.kind).toBe("refused");
         expect(controls.revit.executionCount("s1", "op-queued")).toBe(0);
 
-        // In-flight op settles honestly as unknown when its worker is interrupted by session end.
         const runningResult = yield* Fiber.join(runningFiber);
         expect(runningResult.outcome.kind).toBe("unknown");
       }),
@@ -942,7 +902,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const s1 = makeSession("s1", 801);
         yield* controls.revit.addSession(s1);
 
-        // 8a. Cancel arriving BEFORE dispatch records a settled cancelled outcome so later dispatch never executes.
         yield* fleet.cancel("pre-cancelled-id");
         const preCancelled = yield* fleet.dispatch({
           requestId: "pre-cancelled-id",
@@ -958,8 +917,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(preCancelled.evidence).toBeNull();
         expect(controls.revit.executionCount("s1", "pre-cancelled-id")).toBe(0);
 
-        // 8b. Re-dispatch after `unknown` (when bounded settlement cannot reach GET /op/:id)
-        // MUST NOT re-send the body (`opState` is the sole recovery read).
         const {
           controls: unkControls,
           fleet: unkFleet,
@@ -992,7 +949,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(recovered.evidence).not.toBeNull();
         expect(Option.isSome(yield* unkBlobs.get(recovered.evidence!.sha256))).toBe(true);
 
-        // 8c. Cancelled queued jobs immediately free queue depth slots AND block later re-dispatch.
         const hold = yield* controls.revit.holdOp("slot-run");
         const runFiber = yield* Effect.forkChild(
           fleet.dispatch({
@@ -1007,7 +963,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         yield* Deferred.await(hold.started);
 
-        // Fill maxQueuePerSession = 2 waiting slots: slot-q1 and slot-q2.
         const q1Attempt = {
           requestId: "slot-q1",
           intentSha: sha256Hex("slot-q1"),
@@ -1031,7 +986,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         yield* Effect.yieldNow;
 
-        // 3rd waiting job MUST be refused while queue is full (2/2).
         const q3Full = yield* fleet.dispatch({
           requestId: "slot-q3",
           intentSha: sha256Hex("slot-q3"),
@@ -1043,18 +997,15 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         });
         expect(q3Full.outcome.kind).toBe("refused");
 
-        // Cancel slot-q1: settles as cancelled AND frees its queue slot immediately.
         yield* fleet.cancel("slot-q1");
         const q1Res = yield* Fiber.join(q1Fiber);
         expect(q1Res.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(controls.revit.executionCount("s1", "slot-q1")).toBe(0);
 
-        // Re-dispatching slot-q1 returns cancelled without executing.
         const q1Replay = yield* fleet.dispatch(q1Attempt);
         expect(q1Replay.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(controls.revit.executionCount("s1", "slot-q1")).toBe(0);
 
-        // Now slot-q4 MUST be accepted into the freed queue slot (not refused)!
         const q4Fiber = yield* Effect.forkChild(
           fleet.dispatch({
             requestId: "slot-q4",
@@ -1079,8 +1030,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(q4Res.outcome).toEqual({ kind: "succeeded", result: { echoedKey: "op.q4" } });
         expect(controls.revit.executionCount("s1", "slot-q1")).toBe(0);
 
-        // 8d. In-flight cancel getting `op.unknown-request` retries once POST /op/run lands (`started`),
-        // and Rule 1 holds the slot until GET /op/:id confirms terminal `cancelled`.
         const encoder = new TextEncoder();
         const mem2 = createInMemoryTestLayer({ serviceName: "fleet-cancel-race" });
         const runArrived = yield* Deferred.make<void>();
@@ -1100,7 +1049,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                     const parsed = JSON.parse(request.body ?? "{}") as { requestId?: string };
                     if (parsed.requestId === "race-core-1") {
                       yield* Deferred.succeed(runArrived, undefined);
-                      // Hold before answering until first cancel sees 404 op.unknown-request.
                       yield* Deferred.await(firstCancel404);
                       return {
                         status: 200,
@@ -1178,7 +1126,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         yield* Deferred.await(runArrived);
 
-        // The first cancel races admission. Advance the retry and settlement clocks.
         const raceStop = yield* Effect.forkChild(raceFleet.cancel("race-core-1"));
         yield* TestClock.adjust("500 millis");
         yield* Fiber.join(raceStop);
@@ -1242,8 +1189,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                     return reply("refused", "op.unknown-request", 404);
                   if (held ? elapsed < 1500 : sends.length < 4)
                     return reply("started", "op.still-running");
-                  // The run can return its terminal receipt before the accepted cancel's HTTP
-                  // response arrives. Closing the wire attempt must interrupt that pending send.
                   const accept = Deferred.succeed(accepted, undefined);
                   yield* held && firstUnknown
                     ? accept.pipe(
@@ -1309,15 +1254,12 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           yield* Deferred.await(runArrived);
           const stop = yield* Effect.forkChild(journal.cancel(action.id, by));
           if (held) {
-            // A second Stop on the same dispatched attempt shares the delivery schedule.
             const second = yield* Effect.forkChild(Context.get(ctx, RevitFleet).cancel(requestId));
             yield* TestClock.adjust("1 second");
             expect(stop.pollUnsafe()?._tag).toBe("Success");
             expect(second.pollUnsafe()?._tag).toBe("Success");
             expect(yield* Deferred.isDone(accepted)).toBe(false);
           } else {
-            // Release the POST after the short Stop deadline. The fourth cancel must still
-            // reach the bridge while the fleet is polling for the terminal receipt.
             yield* TestClock.adjust("400 millis");
             if (firstUnknown) expect(stop.pollUnsafe()?._tag).toBe("Success");
             expect(sends).toEqual([0, 250]);
@@ -1466,7 +1408,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const blobs = Context.get(ctx, BlobStore);
         yield* mem.controls.revit.addSession(makeSession("s1", 901));
 
-        // 9a. Attempt 1 receives `verdict: "running"` on POST /op/run; Attempt 2 queues behind it.
         const finishOrder: string[] = [];
         const f1 = yield* Effect.forkChild(
           fleet
@@ -1498,14 +1439,12 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         yield* Effect.yieldNow;
 
-        // First poll still returns `running` -> Attempt 2 MUST NOT enter POST /op/run!
         yield* TestClock.adjust("250 millis");
         yield* Deferred.await(attempt1PolledOnce);
         expect(attempt1GetCount).toBe(1);
         expect(attempt2PostCount).toBe(0);
         expect(postOrder).toEqual(["r1-attempt-1"]);
 
-        // Now Attempt 1 finishes on Revit -> next poll settles Attempt 1, THEN Attempt 2 runs!
         attempt1Terminal = true;
         yield* TestClock.adjust("250 millis");
         const [res1, res2] = yield* Effect.all([Fiber.join(f1), Fiber.join(f2)]);
@@ -1520,8 +1459,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(postOrder).toEqual(["r1-attempt-1", "r1-attempt-2"]);
         expect(finishOrder).toEqual(["r1-attempt-1", "r1-attempt-2"]);
 
-        // 9b. Bounded settlement: if Revit stays `running` past `maxLiveWait`,
-        // slot stays held across the polls then settles honestly as `unknown(dispatched: true)`.
         const boundedFiber = yield* Effect.forkChild(
           fleet.dispatch({
             requestId: "r1-bounded",
@@ -1549,7 +1486,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
       Effect.gen(function* () {
         const encoder = new TextEncoder();
 
-        // Helper harness that exposes controllable roster head & per-request exchange behavior.
         const makeRule2Harness = (
           name: string,
           initialSession: RevitSessionRef,
@@ -1583,8 +1519,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         const baseSession = makeSession("s-r2", 1001);
 
-        // Case A: POST /op/run -> TransportLost(uncertain), GET /op/:id -> op.unknown-request on
-        // SAME incarnation (complete: true) -> fleet re-posts POST /op/run ONCE and succeeds!
         let caseAPosts = 0;
         let caseAGets = 0;
         const caseA = yield* makeRule2Harness("fleet-r2-same", baseSession, (req) =>
@@ -1637,7 +1571,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(resA.evidence).not.toBeNull();
         expect(Option.isSome(yield* caseA.blobs.get(resA.evidence!.sha256))).toBe(true);
 
-        // Case A2: Bounded to ONE re-post (if the re-post ALSO drops uncertain + unknown-request, never re-post a 2nd time!).
         let caseA2Posts = 0;
         let caseA2Gets = 0;
         const caseA2 = yield* makeRule2Harness("fleet-r2-once-only", baseSession, (req) =>
@@ -1676,8 +1609,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(caseA2Posts).toBe(2);
         expect(caseA2Gets).toBe(2);
 
-        // Case B1: Session restarts with NEW `instanceId` before GET /op/:id returns op.unknown-request
-        // -> NEVER re-posts (`postCount === 1`) and returns honest `unknown(dispatched: true)`!
         let caseB1Posts = 0;
         let caseB1Gets = 0;
         const caseB1 = yield* makeRule2Harness(
@@ -1687,7 +1618,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             Effect.gen(function* () {
               if (req.method === "POST" && req.path === "/op/run") {
                 caseB1Posts++;
-                // Session restarts with a new instanceId before GET /op/:id runs.
                 setRosterHead({
                   sessions: [
                     {
@@ -1729,7 +1659,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(caseB1Posts).toBe(1);
         expect(caseB1Gets).toBe(1);
 
-        // Case B2: Session changes `sdkSessionId` (same instanceId/pid) -> NEVER re-posts, honest `unknown(dispatched: true)`!
         let caseB2Posts = 0;
         let caseB2Gets = 0;
         const caseB2 = yield* makeRule2Harness(
@@ -1775,7 +1704,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(caseB2Posts).toBe(1);
         expect(caseB2Gets).toBe(1);
 
-        // Case B3: Incomplete roster (`complete: false`) -> NEVER re-posts, honest `unknown(dispatched: true)`!
         let caseB3Posts = 0;
         let caseB3Gets = 0;
         const caseB3 = yield* makeRule2Harness(
@@ -1818,7 +1746,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(caseB3Posts).toBe(1);
         expect(caseB3Gets).toBe(1);
 
-        // Case B4: Already admitted (`started`) -> later `op.unknown-request` NEVER re-posts!
         let caseB4Posts = 0;
         let caseB4Gets = 0;
         const caseB4 = yield* makeRule2Harness("fleet-r2-admitted", baseSession, (req) =>
@@ -1870,8 +1797,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(caseB4Posts).toBe(1);
         expect(caseB4Gets).toBe(1);
 
-        // Case B5: Cancel requested during uncertain recovery -> same-incarnation op.unknown-request
-        // proves Revit never ran it, so it settles as `cancelled` with ZERO re-post!
         let caseB5Posts = 0;
         let caseB5Gets = 0;
         const caseB5GetStarted = yield* Deferred.make<void>();
@@ -1991,7 +1916,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         yield* mem.controls.revit.addSession(makeSession("s1", 1101));
         yield* mem.controls.revit.addSession(makeSession("s2", 1102));
 
-        // Hold an unrelated op on s1's serial slot to prove untracked cancel bypasses serial slots!
         const holdBlocker = yield* mem.controls.revit.holdOp("blocker-op");
         const blockerFiber = yield* Effect.forkChild(
           fleet.dispatch({
@@ -2006,7 +1930,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         yield* Deferred.await(holdBlocker.started);
 
-        // Queue a pre-dispatch op behind blocker-op to prove queued cancel still settles locally with 0 POST /op/run.
         const queuedFiber = yield* Effect.forkChild(
           fleet.dispatch({
             requestId: "queued-behind-blocker",
@@ -2020,25 +1943,19 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         yield* Effect.yieldNow;
 
-        // 11a. Untracked request ID (never dispatched by this fleet instance, e.g. post-restart recovery cancel):
-        // MUST post POST /op/post-restart-op/cancel to live sessions immediately without blocking on blocker-op!
         yield* fleet.cancel("post-restart-op");
         const untrackedPosts = cancelPosts.filter((p) => p.path === "/op/post-restart-op/cancel");
         expect(untrackedPosts.map((p) => p.sessionId).sort()).toEqual(["s1", "s2"]);
 
-        // 11b. Queued pre-dispatch op settles immediately as cancelled without ever hitting POST /op/run.
         yield* fleet.cancel("queued-behind-blocker");
         const queuedRes = yield* Fiber.join(queuedFiber);
         expect(queuedRes.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(mem.controls.revit.executionCount("s1", "queued-behind-blocker")).toBe(0);
 
-        // Release blocker-op -> succeeds cleanly.
         yield* holdBlocker.release({ verdict: "ok", result: { unblocked: true } });
         const blockerRes = yield* Fiber.join(blockerFiber);
         expect(blockerRes.outcome).toEqual({ kind: "succeeded", result: { unblocked: true } });
 
-        // 11c. Late cancel after inFlight cleared (attempt settled as `unknown` on s2):
-        // MUST still post POST /op/late-settled-op/cancel specifically to s2!
         mem.controls.revit.failNextExchange("s2", "uncertain", { admitBeforeFail: true });
         const lateUnknown = yield* fleet.dispatch({
           requestId: "late-settled-op",
@@ -2073,14 +1990,11 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         };
         const hold = yield* controls.revit.holdOp(attempt.requestId);
 
-        // Add session to transport roster without yielding so `applyRoster` has not yet populated
-        // `sessions`: both dispatches enter the roster-pending `sessionWaiters` path concurrently.
         yield* controls.revit.addSession(makeSession("s-pending", 1301));
 
         const f1 = yield* Effect.forkChild(fleet.dispatch(attempt), { startImmediately: true });
         const f2 = yield* Effect.forkChild(fleet.dispatch(attempt), { startImmediately: true });
 
-        // Once the first dispatch reaches the wire, cancel the attempt and release the held op.
         yield* Deferred.await(hold.started);
         yield* fleet.cancel(attempt.requestId);
         yield* hold.release();
@@ -2107,15 +2021,11 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           via: null,
         };
 
-        // Add session to transport roster without yielding so `dispatch` parks on `sessionWaiters`
-        // BEFORE `applyRoster` populates `sessions`.
         yield* controls.revit.addSession(makeSession("s-pending-c8", 1302));
         const dispatchFiber = yield* Effect.forkChild(fleet.dispatch(attempt), {
           startImmediately: true,
         });
 
-        // Cancel BEFORE the session finishes opening -> populates `settledAttempts` with
-        // `{ kind: "cancelled", notDispatched: true }`.
         yield* fleet.cancel(attempt.requestId);
 
         const result = yield* Fiber.join(dispatchFiber);
@@ -2234,12 +2144,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           })
           .pipe(Effect.provide(readEnv));
 
-        // Consecutive calls return different volatile timing/order bodies yet IDENTICAL version!
         expect(r1.body).not.toEqual(r2.body);
         expect(r1.version).toBe("doc:inc-d010:open-d010:1:7");
         expect(r2.version).toBe(r1.version);
 
-        // Emit a real DocumentChanged event bumping changeRevision 7 -> 8.
         yield* Queue.offer(
           sseQueue,
           sseSnapshot(
@@ -2273,7 +2181,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(r3.version).toBe("doc:inc-d010:open-d010:1:8");
         expect(r3.version).not.toBe(r1.version);
 
-        // Re-check helper parity with FleetDocument & RevitSessionRef.
         const roster = yield* fleet.roster;
         expect(r3.version).toBe(documentFreshnessVersion(roster.documents[0]!));
 
@@ -2325,7 +2232,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             exchange: (_sessionId, request) => {
               const { requestId, key, target } = JSON.parse(request.body!);
               expect(target).toEqual(opening);
-              // SDK beta.242 OpRoutes.Frame emits the base fields and omits ranOn.
               const frame = {
                 requestId,
                 key,
@@ -2384,7 +2290,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const expectedHome = expected === "Success" ? body.path : before;
         expect((yield* fleet.roster).documents[0]!.projectHome).toBe(expectedHome);
 
-        // Refresh without a home so each snapshot exposes the cached path for its own opening.
         for (const [seq, key, openId, keyEpoch, home] of [
           [1, opening.key, row.openId, 1, expectedHome],
           [2, DOC_KEY_2, row.openId, 1, undefined],
@@ -2500,7 +2405,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           }),
         );
 
-        // Start native read at changeRevision 1 and wait until it is in-flight on transport.
         const inFlightFiber = yield* Effect.forkChild(
           read
             .native("ducts.snapshot.walk", {
@@ -2513,7 +2417,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         yield* Deferred.await(firstReadStarted);
 
-        // Emit DocumentChanged bumping changeRevision 1 -> 2 WHILE the first read is still in-flight!
         yield* Queue.offer(
           sseQueue,
           sseSnapshot(
@@ -2538,12 +2441,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         expect((yield* fleet.roster).documents[0]!.changeRevision).toBe(2);
 
-        // Release the in-flight read -> MUST still carry pre-dispatch revision `:1`, NEVER `:2`!
         yield* Deferred.succeed(releaseFirstRead, undefined);
         const inFlightAnswer = yield* Fiber.join(inFlightFiber);
         expect(inFlightAnswer.version).toBe("doc:inc-p109:open-p109:1:1");
 
-        // A subsequent read admitted after DocumentChanged carries `:2`, distinct from the in-flight read.
         const postChangeAnswer = yield* read
           .native("ducts.snapshot.walk", {
             via: null,
@@ -2595,7 +2496,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         const fleet = Context.get(ctx, RevitFleet);
 
-        // 1. Non-empty derived command `via` is serialized onto the `/op/run` wire body.
         const derivedRes = yield* fleet.dispatch({
           requestId: "d012-derived",
           intentSha: sha256Hex("d012-derived"),
@@ -2610,7 +2510,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           result: { seenVia: "sheet.apply" },
         });
 
-        // 2. Direct dispatch (`via: null`) MUST omit `"via"` completely from wire JSON.
         const directRes = yield* fleet.dispatch({
           requestId: "d012-direct",
           intentSha: sha256Hex("d012-direct"),
@@ -2625,7 +2524,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           result: { seenVia: null },
         });
 
-        // 3. Whitespace-only `via` MUST also omit `"via"` so empty strings never cross the bridge.
         const blankRes = yield* fleet.dispatch({
           requestId: "d012-blank",
           intentSha: sha256Hex("d012-blank"),
@@ -2686,7 +2584,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                 hasVia: Object.hasOwn(wire, BridgeWireFields.Via),
                 via,
               });
-              // Revit's `OpCallGate.Require` for `Internal = true` (RevitDataRequestService.cs).
               const internal = wire[BridgeWireFields.Key] === "revit.read.commands.list";
               const admitted = !internal || (typeof via === "string" && via.trim() !== "");
               return Effect.succeed({
@@ -2741,7 +2638,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         const target = { kind: "document", key: DOC_KEY_1 } as const;
 
-        // 1. The catalogue's provenance crosses the wire and the gate admits the internal read.
         const admitted = yield* read
           .native("revit.read.commands.list", {
             request: {},
@@ -2751,13 +2647,11 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           .pipe(Effect.provide(readEnv));
         expect(admitted.body).toEqual({ seenVia: "route:capabilities.find" });
 
-        // 2. `via: null` (a public read, or a dynamic `/call`) omits the field entirely...
         const publicRead = yield* read
           .native("rooms.roster", { request: {}, target, via: null })
           .pipe(Effect.provide(readEnv));
         expect(publicRead.body).toEqual({ seenVia: null });
 
-        // 3. ...so the same internal read without provenance is refused by the gate, not bypassed.
         const refused = yield* Effect.result(
           read
             .native("revit.read.commands.list" as CatalogReadKey, {
@@ -2792,9 +2686,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
   );
 });
 
-// Chadds R25 dense IFC: `revit.detail.space-scene` ran 65-70 s while Revit answered every
-// `GET /op/:id` with `started`, yet the fleet settled `unknown` at 63.5 s because live
-// heartbeats spent the same budget as transport-loss recovery.
 describe("Live settlement is bounded separately from transport-loss recovery", () => {
   const POLL = "250 millis";
   const encoder = new TextEncoder();
@@ -2880,7 +2771,6 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
       return { fleet, controls: mem.controls, run, gets };
     });
 
-  /** Advance one poll at a time until the dispatch settles; returns the polls it took. */
   const settle = <A, E>(run: Fiber.Fiber<A, E>, maxPolls: number) =>
     Effect.gen(function* () {
       for (let i = 0; i <= maxPolls; i++) {
@@ -2937,7 +2827,6 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
           "live-interleaved",
           {
             post: (id) => Effect.succeed(frame(id, "started")),
-            // lost, lost, started, lost, lost, started, ... then ok: 12 losses total, never 3 in a row.
             get: (id, n) =>
               n > 18
                 ? Effect.succeed(frame(id, "ok", { result: null }))

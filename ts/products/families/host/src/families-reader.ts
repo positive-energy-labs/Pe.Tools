@@ -40,7 +40,6 @@ const costsSchema = z.object({
   families: z.record(z.string(), z.object({ ms: z.number(), types: z.number() })),
 });
 
-/** Merge family read timing samples with an LRU cap so the cached JSON stays bounded. */
 export function mergeCostFamilies(
   prior: Readonly<Record<string, Sample>>,
   fresh: Readonly<Record<string, Sample>>,
@@ -68,9 +67,7 @@ function readCosts(raw: string | undefined): z.output<typeof costsSchema> {
           families: mergeCostFamilies(decoded.data.families, {}),
         };
       }
-    } catch {
-      // Invalid cached timings can be recalculated from the next read.
-    }
+    } catch {}
   }
   return { startupMs: 180_000, families: {} };
 }
@@ -135,7 +132,6 @@ export interface FamiliesReaderPorts {
     update(change: (raw: string | undefined) => string): Effect.Effect<void, unknown>;
   };
 }
-/** Where one native read runs: the session whose roster row holds the key. */
 type Target = { session: string; key: DocumentKey; fence?: OpenFence };
 type Run = {
   document: DocumentKey;
@@ -160,10 +156,8 @@ type Reader = {
   ports: FamiliesReaderPorts;
   fleet: RevitFleet["Service"];
   cache: HeavyReadCache["Service"];
-  /** Reads in flight; they are cancelled and forgotten when the layer's scope closes. */
   runs: Map<string, Run>;
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
-  /** The SDK serializes checkout lifecycle mutations; keep our own starts/stops in that order too. */
   lifecycle: <T>(operation: () => Promise<T>) => Promise<T>;
   sdk: <T>(args: string[]) => Promise<T>;
   now: () => number;
@@ -189,7 +183,6 @@ interface ReadFamiliesOptions {
   readonly filter: AppliedFilter;
 }
 
-/** Host orchestration over the document-owned native reader. No Revit process is launched outside the SDK. */
 async function readFamiliesProgressively(
   reader: Reader,
   options: ReadFamiliesOptions,
@@ -227,8 +220,6 @@ async function readFamiliesProgressively(
   const phases: Phases = { check: 0, prepare: 0, extract: 0, matrix: 0 };
   const currentRow = async () =>
     ports.documentRow(await runEffect(fleet.roster), document, home.fence, home.session);
-  // Revision moves are judged by Revit (`readRelevance`). Around each call the host only requires the same
-  // opening on the same connection, so an unrelated edit no longer aborts a long read.
   const requireOpening = async () => {
     const row = await currentRow();
     if (!row || documentMarkOf(row).connection !== base.documentMark?.connection)
@@ -518,8 +509,6 @@ async function readFamiliesProgressively(
         console.error("families-reader: asynchronous operation failed", error);
       });
     if (workerStartupMs !== undefined || Object.keys(newSamples).length) {
-      // Costs only order the next read. Merge the samples collected here in one transaction
-      // so reads of different documents cannot erase each other's samples.
       await runEffect(
         ports.costs.update((raw) => {
           const prior = readCosts(raw);

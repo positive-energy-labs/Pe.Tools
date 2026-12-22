@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 
-// Only the installer payload needs the Windows-native files staged by the pack hooks.
 const result = spawnSync(process.execPath, ["--run", "build"], {
   cwd: new URL("..", import.meta.url),
   stdio: "inherit",

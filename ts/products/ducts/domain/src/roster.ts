@@ -1,5 +1,5 @@
-import type { Immutable } from "@pe/host-contracts/agent";
-import type { DuctUnitKind } from "@pe/host-contracts/generated";
+import type { Immutable } from "@pe/host-contracts/agent/immutable";
+import type { DuctUnitKind } from "@pe/ducts-contract/vocabulary.neutral";
 import type { DuctSnapshot } from "./types.ts";
 
 export interface FanPort {
@@ -9,7 +9,6 @@ export interface FanPort {
   side: "supply" | "return" | "exhaust" | "outdoor";
   kind: DuctUnitKind;
   source: "base-equipment" | "ruling" | "heuristic";
-  /** Return-side walk starts here; absent means the inlet is missing or ambiguous. */
   inletPortIndex?: number;
 }
 
@@ -39,7 +38,6 @@ const name = (node: Immutable<Node>) => words(`${node.family ?? ""} ${node.type 
 const passiveName = (node: Immutable<Node>) =>
   /\b(filter|chassis|silencer|heater|damper)\b/.test(name(node));
 
-/** The family and type name read as a hint only (ducts LEDGER 2026-10-29: never a value of its own). */
 function nameKind(node: Immutable<Node>): FanPort["kind"] | null {
   const text = name(node);
   if (/\b(fan coil|fancoil|fcu)\b/.test(text)) return "fan-coil";
@@ -50,12 +48,6 @@ function nameKind(node: Immutable<Node>): FanPort["kind"] | null {
   return null;
 }
 
-/**
- * A unit's kind suggested from what its duct ports carry (ducts LEDGER 2026-10-29): supply and
- * return with exhaust or outdoor is an ERV; outdoor into supply with no return is a make-up air
- * unit; supply and return alone is a fan coil unless the name says air handler or dehumidifier;
- * anything else falls to the name, then `other`. A ruling per family type overrides it.
- */
 export function suggestKind(node: Immutable<Node>): { kind: FanPort["kind"]; ref: string } {
   const classes = new Set(
     node.connectors.flatMap((p) => {
@@ -68,7 +60,6 @@ export function suggestKind(node: Immutable<Node>): { kind: FanPort["kind"]; ref
   if (has("supply") && has("return") && (has("exhaust") || has("outdoor")))
     return { kind: "erv", ref: "ports" };
   if (has("supply") && has("outdoor") && !has("return")) return { kind: "muas", ref: "ports" };
-  // Supply and return alone fit several kinds: a name that says which wins over the fan-coil default.
   if (has("supply") && has("return"))
     return hint && hint !== "fan-coil"
       ? { kind: hint, ref: "ports+name" }
@@ -76,12 +67,10 @@ export function suggestKind(node: Immutable<Node>): { kind: FanPort["kind"]; ref
   return hint ? { kind: hint, ref: "name" } : { kind: "other", ref: "none" };
 }
 
-/** A unit's role suggested from its name (a filter, heater or damper chassis is passive) and kind. */
 export function suggestRole(node: Immutable<Node>, kind: FanPort["kind"]): "fan" | "passive" {
   return passiveName(node) || kind === "other" ? "passive" : "fan";
 }
 
-/** Resolved kinds and roles by unit element id (`resolveInputs`); absent, the suggestions. */
 export interface RosterInputs {
   kinds?: Readonly<Record<string, FanPort["kind"]>>;
   roles?: Readonly<Record<string, "fan" | "passive">>;
@@ -118,7 +107,6 @@ function fanPort(
           ? sideOf(p) === "exhaust" || sideOf(p) === "return"
           : sideOf(p) === "supply" || sideOf(p) === "outdoor")),
   );
-  // The raw collector's mark fact already prefers PE_G___TagInstance over built-in Mark.
   const tag =
     node.facts.find((f) => f.key === "PE_G___TagInstance" && f.text?.trim())?.text?.trim() ??
     node.facts.find((f) => f.key === "mark")?.text?.trim() ??
@@ -151,35 +139,20 @@ function inferredPorts(
   return outlet && side ? [fanPort(node, outlet, side, source, kindOf)] : [];
 }
 
-/**
- * Q4 (kaitpw 2026-11-16): which of a paired port's two connectors the family says is the discharge.
- * Only one `out` facing one `in` states a direction; unknown or bidirectional metadata states none.
- */
 export function familyDischarge(node: Node, a: number, b: number): number | null {
   const dir = (index: number) => node.connectors.find((p) => p.index === index)?.direction;
   return dir(a) === "out" && dir(b) === "in" ? a : dir(a) === "in" && dir(b) === "out" ? b : null;
 }
 
-/**
- * The fan ports a kind finds on a unit's own connectors: an ERV needs exactly one classified outlet
- * per side, every other fan kind exactly one outlet, and `other` / `dehumidifier` are never
- * proposed a fan. The one rule the roster and the sheet's kind options both read.
- */
 export function kindFanPorts(node: Node, kind: FanPort["kind"]): FanPort[] {
   if (kind === "other" || kind === "dehumidifier") return [];
   return inferredPorts(node, "heuristic", () => kind);
 }
 
-/**
- * True when ruling this kind would leave a unit that proposes fans with no fan port at all: the
- * unit would drop off the fan list. `other` and `dehumidifier` never propose a fan, so they are
- * a different story (passive, side-stream) and never "strip".
- */
 export function kindStripsFanPort(node: Node, kind: FanPort["kind"]): boolean {
   return kind !== "other" && kind !== "dehumidifier" && kindFanPorts(node, kind).length === 0;
 }
 
-/** Seeds are proposals, including Revit base equipment. Only a person's fan ruling confirms one. */
 export function applyRulings(
   suggestions: readonly FanPort[],
   rulings: readonly RosterRuling[],
@@ -213,7 +186,6 @@ const SOURCE_RANK: Record<FanPort["source"], number> = {
 const compareFanPort = (a: FanPort, b: FanPort) =>
   SOURCE_RANK[a.source] - SOURCE_RANK[b.source] || a.unitId - b.unitId || a.portIndex - b.portIndex;
 
-/** Base equipment first, explicit port rulings next, family/type heuristics last, in canonical order. */
 export function suggestRoster(
   snapshot: RosterSnapshot,
   rulings: readonly RosterRuling[] = [],
@@ -258,7 +230,6 @@ export function suggestRoster(
   }
   for (const node of equipment) {
     const kind = kindOf(node);
-    // A fan ruling is the explicit opt-in for a side-stream dehumidifier (`kindFanPorts` is empty for it).
     for (const port of kindFanPorts(node, kind)) add(port);
   }
   const applied = applyRulings([...candidates.values()], rulings);
@@ -267,7 +238,6 @@ export function suggestRoster(
   return applied;
 }
 
-/** Counts proposed + confirmed ports, never implies the engineer has confirmed the census. */
 export function rosterCensus(snapshot: RosterSnapshot, rulings: readonly RosterRuling[] = []) {
   const roster = suggestRoster(snapshot, rulings);
   const ports = [...roster.fans, ...roster.suggestions];

@@ -1,10 +1,3 @@
-/**
- * Dev-only tuning, dynamically imported by the shell. Edits live in this tab and replay links
- * load a verdict into another tab. It sits in a viewport corner on overlay's `Floater` (size kept
- * by its grip); dragging the title to another side moves it there, and the corner is kept too.
- * EXCEPTION to SURFACE-PHILOSOPHY P1: native range/colour controls have no ui primitive.
- * The deliberately separate dev skin remains bounded to this floater; production never loads it.
- */
 import { browserAddress } from "#/route/url";
 import {
   useMemo,
@@ -89,7 +82,6 @@ function verdictText() {
   return [...groups, knobReplayUrl(browserAddress()).href].join(" · ");
 }
 
-/** Resolve a theme role only when the colour changes, not on every slider event. */
 function hexOf(role: string): string {
   if (/^#[\da-f]{6}$/i.test(role)) return role;
   if (role === "theme") return "#808080";
@@ -141,7 +133,6 @@ function Control({ path, knob }: { path: string; knob: Knob }): ReactNode {
             step={knob.step}
             value={shown}
             onChange={(e) => {
-              // Captures commit on release; visual sliders paint during the drag.
               if (knob.cost === "refetch") setDraft(e.currentTarget.value);
               else write(e.currentTarget.valueAsNumber);
             }}
@@ -251,7 +242,6 @@ export default function KnobsFloater(): ReactNode {
       ignoreInputs: false,
     },
   );
-  /** Released over another quarter of the window, the floater moves to that corner. */
   const move = (e: PointerEvent<HTMLElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     e.currentTarget.onpointerup = (up) => {
@@ -272,9 +262,6 @@ export default function KnobsFloater(): ReactNode {
     ),
   );
   const standInStatus = standIns.length ? `Stand-ins active · ${standIns.join(", ")}` : "";
-  // A fixed badge always covers some pane's corner (Manual D: the ledger's). Collapsed and clean,
-  // the floater draws nothing and Ctrl+Alt+K opens it; the badge shows only while overrides are
-  // live, because then the page is not the shipped look and must say so.
   if (!open && !changed) return null;
   if (!open)
     return (
@@ -465,7 +452,6 @@ export default function KnobsFloater(): ReactNode {
   );
 }
 
-/** The top layer over the whole window, pressed through but for the floater: no z-order to pick. */
 const Layer = ({ children }: { children: ReactNode }) => (
   <div
     popover="manual"

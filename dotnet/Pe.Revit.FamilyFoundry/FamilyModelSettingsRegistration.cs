@@ -11,7 +11,6 @@ using System.Reflection;
 
 namespace Pe.Revit.FamilyFoundry;
 
-/// <summary>One module: `FamilyFoundry`, roots `models` (family.json) and `patches` (patch.json).</summary>
 public static class FamilyModelSettingsRegistration {
     static FamilyModelSettingsRegistration() => RegisterValidator();
 
@@ -33,7 +32,6 @@ public static class FamilyModelSettingsRegistration {
 
     public static IReadOnlyList<ISettingsRootBinding> RootBindings { get; } = [Root, PatchRoot];
 
-    /// <summary>Registers the strict validator and tells the schema generator that the slot-grammar structs are strings.</summary>
     private static void RegisterValidator() {
         SettingsDocumentValidatorRegistry.Shared.Register<FamilyModel>(Validate);
         SettingsDocumentValidatorRegistry.Shared.Register<FamilyPatch>(ValidatePatch);
@@ -70,10 +68,6 @@ public static class FamilyModelSettingsRegistration {
     }
 }
 
-/// <summary>
-///     A <see cref="PortableLength" />/<see cref="PortableAngle" />/<see cref="PortableValue" /> is one JSON
-///     scalar parsed by its own converter; the generator must not expand the record struct into an object.
-/// </summary>
 internal sealed class ScalarSlotSchemaBinding(JsonObjectType types) : IJsonTypeSchemaBinding {
     public static readonly ScalarSlotSchemaBinding String = new(JsonObjectType.String);
     public static readonly ScalarSlotSchemaBinding Value = new(JsonObjectType.String | JsonObjectType.Number | JsonObjectType.Boolean | JsonObjectType.Object);

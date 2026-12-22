@@ -4,17 +4,6 @@ using System.IO;
 
 namespace Pe.Revit.Tests.Rehearsal;
 
-/// <summary>
-///     J1 Arm 2 · what an in-place rehearsal borrows. A private file central and a local that owns nothing
-///     (relinquished). Each sub-case runs under both rollback methods, (A) open SubTransaction + regenerate then rolled
-///     back and (B) inner commit inside a rolled-back TransactionGroup, with a full <c>Ownership.Take</c> census before
-///     and after: (a) edits to existing elements, (b) an additive-only duct, (c) a new duct connected to an existing
-///     unowned terminal. (d) is the positive control, a committed edit to an existing element, which must read as
-///     owned or the census proves nothing. Decision rule (recorded, not asserted): any new owned element or workset
-///     rules that case out for in-place rehearsal. File central only; never extrapolate to cloud worksharing.
-///     After the control is synchronized, a second local verifies central holds the control edit and none of the
-///     rolled-back ones. Evidence: <c>arm-2-borrow.json</c>.
-/// </summary>
 [TestFixture]
 public sealed class RehearsalWorksharingBorrowProofTests {
     private const string ExistingMark = "PE-REHEARSAL-EXISTING", AddedMark = "PE-REHEARSAL-ADDED", ControlNote = "PE-REHEARSAL-CONTROL";
@@ -72,14 +61,12 @@ public sealed class RehearsalWorksharingBorrowProofTests {
                     row["census_inside"] = inside["census_inside"];
                     row["transaction_statuses"] = inside["transaction_statuses"];
                     row["is_modified_after"] = d.IsModified;
-                    // Reset between cases so each starts from zero owned; the census after relinquish is recorded.
                     Relinquish(d);
                     row["census_after_relinquish"] = Rehearse.Census(d).Json;
                     rows.Add(row);
                 }
                 p.Body["cases"] = rows;
 
-                // (d) Positive control: a committed edit to an existing element must read as owned.
                 var controlBefore = Rehearse.Census(d);
                 Rehearse.Stage(p, d, "C", () => existing.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).Set(ControlNote),
                     () => new JObject());
@@ -96,7 +83,6 @@ public sealed class RehearsalWorksharingBorrowProofTests {
                 });
                 p.Body["after_sync"] = Rehearse.Census(d).Json;
 
-                // Second local: central holds the control edit and nothing a rolled-back case made.
                 WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(central), ModelPathUtils.ConvertUserVisiblePathToModelPath(local2));
                 second = p.Phase("model_open", () => app.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(local2), new OpenOptions()));
                 var witness = Marked(second, ExistingMark);

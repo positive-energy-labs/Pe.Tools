@@ -49,8 +49,6 @@ function sideOf(file: string) {
   const area = /^(apps\/[^/]+|packages\/[^/]+|products\/[^/]+\/[^/]+)\/(?:src|page|routes)\//.exec(
     file,
   )?.[1];
-  // Each declared product has its own consumers, even when it shares packages with another one.
-  // Host Core is a separate caller from the desktop host and its internals.
   if (area === "apps/host" || area === "packages/host-internal") return "host";
   if (area === "apps/pea" || area === "packages/mcps") return "pea";
   if (area === "apps/web" || area === "packages/web-kernel") return "web";
@@ -88,7 +86,6 @@ test("all workspace imports enter host-contracts through package exports", () =>
       violations.push(`${subpath} exposes private storage in ${file}`);
   }
   for (const file of trackedAndUnignoredScripts(checkout)) {
-    // Relative imports within the same package, including its generators, remain local.
     const internal = file.startsWith(`ts/${contractPackage}`);
     const source = ts.createSourceFile(
       file,
@@ -96,7 +93,6 @@ test("all workspace imports enter host-contracts through package exports", () =>
       ts.ScriptTarget.Latest,
     );
     function inspect(node: ts.Node) {
-      // Literal module paths include type imports, dynamic imports, re-exports and require().
       if (ts.isStringLiteralLike(node)) {
         const specifier = node.text.replaceAll("\\", "/");
         const app = /^ts\/(apps\/(?:host|web))\//.exec(file)?.[1];
@@ -122,8 +118,6 @@ test("all workspace imports enter host-contracts through package exports", () =>
   expect(violations).toEqual([]);
 });
 
-// OQ-002. These are the exact declarations that protected consumers already import.
-// A row must still have its protected consumer and exactly the listed side.
 const insulation = [
   {
     side: "packages/host-core",
@@ -228,7 +222,6 @@ const insulation = [
   },
 ] as const;
 
-// These declarations are the tooling-only surface that predates the guard.
 const toolingOnly = [
   ["node/service-identity.ts#devFrontendPort", "apps/web/vite.config.ts"],
   ["node/service-identity.ts#devT3Home", "apps/host/scripts/run-t3-pe.ts"],
@@ -240,8 +233,6 @@ function protectedPath(file: string) {
   );
 }
 
-// These facades forward the SDK or generated native vocabulary owned by those sources.
-// Every other external forwarding site must declare its authority here.
 function forwarded(entry: string, origin: string) {
   switch (entry) {
     case `${contracts}sdk-contract.ts`:
@@ -320,8 +311,6 @@ test("each host-contracts export serves at least two production sides", () => {
   }
 
   function namespaceAt(node: ts.Node) {
-    // A named namespace import has a module alias. An awaited import bound to a local,
-    // a destructuring pattern, or a .then parameter carries the module in its type.
     const direct = canonical(checker.getSymbolAtLocation(node));
     if (direct?.declarations?.some(ts.isSourceFile)) return direct;
     const inferred = checker.getTypeAtLocation(node).getSymbol();
@@ -432,8 +421,6 @@ test("each host-contracts export serves at least two production sides", () => {
   for (const module of modules) {
     const source = module.declarations?.find(ts.isSourceFile);
     if (!source) continue;
-    // Module-body effects belong to a module load. Declaration bodies and initializers
-    // have their own owners and must never credit unrelated exports in that module.
     function inspectEffect(node: ts.Node) {
       const target = canonical(reference(node));
       if (target && declarations.has(target)) add(dependencies, module, target);
@@ -471,8 +458,6 @@ test("each host-contracts export serves at least two production sides", () => {
     for (const declaration of nodes) {
       inspect(declaration);
       if (!ts.isBindingElement(declaration)) continue;
-      // A destructured member also relies on the variable's initializer and type. Walk those
-      // without crediting its siblings' defaults or namespace members.
       let binding: ts.Node = declaration.parent.parent;
       while (ts.isBindingElement(binding)) binding = binding.parent.parent;
       if (ts.isVariableDeclaration(binding)) {
@@ -500,8 +485,6 @@ test("each host-contracts export serves at least two production sides", () => {
         add(sides, loaded, side);
         add(origins, loaded, loaded);
       }
-      // Imports and re-exports may evaluate a module. Only actual references count as use
-      // of the bound declarations, including references through consumer-owned barrels.
       if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
       credit(reference(node));
       ts.forEachChild(node, inspect);
@@ -509,7 +492,6 @@ test("each host-contracts export serves at least two production sides", () => {
     inspect(source);
   }
 
-  // Propagate from actual references through only the declarations they depend on.
   let changed = true;
   while (changed) {
     changed = false;
@@ -587,7 +569,6 @@ test("each host-contracts export serves at least two production sides", () => {
       allowedTooling.has(symbol)
     )
       continue;
-    // Only a dependency crossing a source-module boundary needs an export of its own.
     if (crossModule.has(symbol) && roots.length && roots.every((origin) => allowed.has(origin)))
       continue;
     const subpaths = [...(entries.get(symbol) ?? [])].sort();

@@ -7,7 +7,6 @@ internal sealed class RfaClass(int id, string name) {
     public List<RfaField> Fields { get; } = [];
 }
 
-/// <summary>One schema field type: <c>u8 base, u8 flags, u16 hint</c>, plus a fixed count, a by-value class, or nested element types.</summary>
 internal sealed class RfaField(string name, uint type) {
     public string Name { get; } = name;
     public uint Type { get; } = type;
@@ -18,11 +17,6 @@ internal sealed class RfaField(string name, uint type) {
     public List<RfaField>? Inner { get; set; }
 }
 
-/// <summary>
-///     <c>Formats/Latest</c>: the class schema every element record is read against. Grammar in DECODER.md §2. Class ids are
-///     implicit, sequential from 12 in definition order; inline class references take their own id. Builds differ in field
-///     sets and order, so nothing below names a field except the label projection in <see cref="RfaLabels" />.
-/// </summary>
 internal sealed class RfaSchema {
     private readonly byte[] _d;
     private int _i;
@@ -53,10 +47,8 @@ internal sealed class RfaSchema {
 
     public static RfaSchema Parse(byte[] formats) => new(formats);
 
-    // Every file one Revit build saves carries the same Formats/Latest; parsing it is about half a small file's read.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RfaSchema> ByBuild = new(StringComparer.Ordinal);
 
-    /// <summary>The schema of <paramref name="storage" />, parsed once per distinct compressed <c>Formats/Latest</c>.</summary>
     public static RfaSchema Of(RfaStorage storage) {
         var raw = storage.Raw("Formats/Latest");
         using var sha = System.Security.Cryptography.SHA256.Create();
@@ -66,11 +58,9 @@ internal sealed class RfaSchema {
             : ByBuild.GetOrAdd(key, Parse(RfaStorage.InflateMembers(raw, "Formats/Latest")));
     }
 
-    /// <summary>The first class named <paramref name="name" />, in definition order.</summary>
     public int ClassId(string name) =>
         this.ById.Values.FirstOrDefault(c => c.Name == name)?.Id ?? throw new InvalidDataException($"Formats/Latest has no class {name}");
 
-    /// <summary>Every class that is <paramref name="root" /> or derives from it.</summary>
     public HashSet<int> Derived(string root) {
         var ids = new HashSet<int>();
         foreach (var c in this.ById.Values)
@@ -82,10 +72,6 @@ internal sealed class RfaSchema {
         return ids;
     }
 
-    /// <summary>
-    ///     The reader has a rule for exactly these shapes. Anything else is a new Revit build's type, and reading on would misparse
-    ///     every record that holds one, so the schema refuses by class and field instead.
-    /// </summary>
     private static void Validate(RfaClass c, RfaField f) {
         var b = f.Base;
         var high = f.Flags & 0xf0;
@@ -146,7 +132,6 @@ internal sealed class RfaSchema {
         if ((f.Flags & 0xf0) == 0x10) f.Count = this.U32();
         if (f.Base == 0x0e && (f.Flags & 0x0f) == 0) {
             f.Ref = this.ClassRef();
-            // A class element type nested in 0x0d carries two class refs (observed in 3 builds, not understood).
             for (var k = 1; k < refs; k++) _ = this.ClassRef();
         }
         if (f.Base == 0x0d) {
@@ -188,7 +173,6 @@ internal sealed class RfaSchema {
     }
 }
 
-/// <summary>A parsed object: its class, its parent part, and its own fields in schema order.</summary>
 internal sealed class RfaObject(string @class) {
     public string Class { get; private set; } = @class;
     public object? Base { get; private set; }
@@ -197,14 +181,12 @@ internal sealed class RfaObject(string @class) {
     public object? this[string field] => this.Fields.TryGetValue(field, out var v) ? v : null;
     public bool Has(string field) => this.Fields.ContainsKey(field);
 
-    /// <summary>This object's part of class <paramref name="cls" />, walking up the parents.</summary>
     public RfaObject? As(string cls) {
         for (var o = this; o != null; o = o.Base as RfaObject)
             if (o.Class == cls) return o;
         return null;
     }
 
-    /// <summary>The root of the parent chain (Element for an element record).</summary>
     public RfaObject Root() {
         var o = this;
         while (o.Base is RfaObject b) o = b;

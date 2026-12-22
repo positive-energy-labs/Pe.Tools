@@ -63,7 +63,6 @@ export const jsonReply = (payload: unknown, status = 200): TestWireReply => ({
   body: encoder.encode(JSON.stringify(payload)),
 });
 
-// Node HTTP leaves Undici diagnostics free to observe only requests from the host.
 export function rawHttp(
   url: string,
   options: {

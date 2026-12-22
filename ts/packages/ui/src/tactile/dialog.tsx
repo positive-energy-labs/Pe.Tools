@@ -13,12 +13,6 @@ import {
 import type { ComponentProps } from "react";
 import { faced } from "./face.ts";
 
-/**
- * Modal dialog and drawer. Both open in place in the top layer behind a blurred scrim; the page
- * goes inert and focus is trapped while they are open. Each content part draws its own backdrop,
- * so a caller cannot forget it. The dialog scales up from depth; the drawer slides from its
- * `side` (the SDK drives the slide and the scrim's opacity, so a drag can interrupt it).
- */
 export { Dialog, DialogClose, DialogTrigger } from "@ui-sdk/react/dialog";
 export { Drawer, DrawerClose, DrawerTrigger } from "@ui-sdk/react/drawer";
 

@@ -1,8 +1,3 @@
-/**
- * The standalone Pages door (ADR 0069, owner question N): React and the controls a Pod's Page draws
- * with, as `pe.ui`. The host's `pages/pe.js` loads this bundle and resolves `pe.uiReady`; a Page
- * exported offline carries the same bytes inline. Presentation only: no host door, no credential.
- */
 import { createElement, Fragment, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Code } from "../src/editor/index.tsx";

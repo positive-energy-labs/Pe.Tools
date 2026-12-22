@@ -19,7 +19,6 @@ import { installedSourceTree, peSourceTree } from "../src/pea/source-tree.ts";
 
 const execFileAsync = promisify(execFile);
 
-// A real git checkout staged by the real stage-source.ts into a real install layout.
 async function stagedInstall(root: string) {
   const repo = join(root, "repo");
   mkdirSync(join(repo, "ts"), { recursive: true });

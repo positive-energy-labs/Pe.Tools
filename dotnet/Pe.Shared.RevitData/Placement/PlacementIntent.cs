@@ -3,13 +3,10 @@ using Newtonsoft.Json.Linq;
 
 namespace Pe.Shared.RevitData.Placement;
 
-/// <summary>An intent the placement owner refuses before any transaction opens.</summary>
 public sealed class PlacementIntentException(string message) : InvalidOperationException(message);
 
-/// <summary>A trunk end: model-feet plan coordinates, or an element whose location Revit resolves.</summary>
 public sealed record PlacementIntentPoint(double X, double Y, long? ElementId);
 
-/// <summary>The trunk run the intent asks for. Sizes in inches, elevation in feet above the level.</summary>
 public sealed record PlacementIntentTrunk(
     string DuctType,
     double WidthIn,
@@ -19,14 +16,8 @@ public sealed record PlacementIntentTrunk(
     PlacementIntentPoint To
 );
 
-/// <summary>A plan rectangle the route must avoid, model feet.</summary>
 public sealed record PlacementIntentKeepOut(string Name, double MinX, double MinY, double MaxX, double MaxY);
 
-/// <summary>
-///     One placement intent, decoded once before any transaction. The terminals here are the exact set the live
-///     recheck compares with <c>ExpectedTerminalIds</c> and the set Solve, rollback accounting and conversion read:
-///     no other reader of the intent JSON exists.
-/// </summary>
 public sealed record PlacementIntentSpec(
     string Name,
     string? Level,
@@ -43,19 +34,11 @@ public sealed record PlacementIntentSpec(
     IReadOnlyList<string> Warnings
 );
 
-/// <summary>A build request with its intent decoded once: what every pre-transaction check and the write read.</summary>
 public sealed record PlacementBuildPlan(PlacementBuildRequest Request, PlacementIntentSpec? Intent) {
-    /// <summary>Decodes the request's intent, or refuses it (<see cref="PlacementIntentException" />).</summary>
     public static PlacementBuildPlan Of(PlacementBuildRequest request) =>
         new(request, request.IntentJson is null ? null : PlacementIntent.Decode(request.IntentJson));
 }
 
-/// <summary>
-///     The one placement intent decoder. Strict on values (a present field of the wrong type refuses, never falls back
-///     to a default), loose on names (an unknown field warns). Schema: <c>{ name, level, system, trunk: { ductType,
-///     size: "WxH" inches, elevationFt, from, to }, branches: { ductType, sizeIn, terminals: [id], connect },
-///     constraints: { clearanceIn, maxBends, gridFt, keepOut: [{ name, min: [x,y], max: [x,y] }] } }</c>.
-/// </summary>
 public static class PlacementIntent {
     public static PlacementIntentSpec Decode(string json) {
         if (string.IsNullOrWhiteSpace(json))
@@ -98,8 +81,6 @@ public static class PlacementIntent {
             Warnings: warnings);
     }
 
-    // Each terminal is a positive integer element id, named once: any other token refuses the whole intent, so the
-    // set compared before the transaction is the set solved, rolled back and converted (own-cut-astra-terminal-set).
     private static IReadOnlyList<long> Terminals(JObject? branches) {
         if (branches == null || !branches.TryGetValue("terminals", out var token)) return [];
         if (token is not JArray array)

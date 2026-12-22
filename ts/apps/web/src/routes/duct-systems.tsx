@@ -39,7 +39,6 @@ import {
   type WorkView,
 } from "#/work/work-route";
 
-/** Each pane's title and purpose from the Route Manifest: its region of the Foldout manual. */
 const words = routeDeclarations["duct-systems"].manifest.panes;
 const region = (id: keyof typeof words) => ({
   id,
@@ -77,11 +76,9 @@ function useDuctSystemsScreen(
   const onSelect = (id: string) => void select(id ? [id] : []);
   const fanScope = page.fan ?? null;
 
-  // The contract maps the Page's open set to the read's input (system keys); the raw open set fails it.
   const scopeArgs = useMemo(
     () =>
       pricingRead.args({
-        // The door writes subject codes (`systemCode`), so the open set's ids are codes.
         system: systemSubject.value as Parameters<typeof pricingRead.args>[0]["system"],
         fan: fanScope,
       }),
@@ -152,7 +149,6 @@ function useDuctSystemsScreen(
   };
 
   const attention = useDuctAttention(pricing.data?.network ?? network.data ?? undefined, selected);
-  // Each body draws once its first read answers, so arriving data moves nothing.
   const hasSubject = systemSubject.ids.length > 0 || systemSubject.value.kind === "all";
   const design = (
     <Pane {...region("design")} scroll="auto" busy={pricing.status === "loading"}>
@@ -195,8 +191,6 @@ function useDuctSystemsScreen(
               </Pane>
             }
             end={
-              // No subject draws no tree, so Design takes the whole lower slot; the rules slot under the
-              // picture holds the all-systems rules, so they appear once and never move.
               hasSubject ? (
                 <Split
                   id="ducts-left-lower"

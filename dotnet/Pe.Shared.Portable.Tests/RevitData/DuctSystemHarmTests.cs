@@ -3,10 +3,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Shared.Tests.RevitData;
 
-/// <summary>
-///     The heal backstop on Revit's own numbers: EX 1 before and after the cap on 11620957:1, verbatim from the D8
-///     preview receipt on cloud Chadds (Pe.Tools/.artifacts/tmp/d8-drive/h9-heal-review.txt, 2026-10-30).
-/// </summary>
 [TestFixture]
 public sealed class DuctSystemHarmTests {
     private static readonly DuctSection One = new(1, 444, 0.00618, [10163852, 12008463, 12071389, 14609156]);

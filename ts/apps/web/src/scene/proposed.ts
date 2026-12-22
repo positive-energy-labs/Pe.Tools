@@ -1,10 +1,3 @@
-/**
- * Proposed geometry in a design alternative's picture (ADR 0075, MAP J8). The engine tags every row
- * it drew from a proposed edit with that edit's id (`handle.proposal`): a moved or replaced subject
- * keeps its UniqueId, an added shape has none (and ElementId 0), never a minted Revit identity. The
- * web keys an added shape by its edit (`proposal:<edit id>`), so it can never collide with or pass
- * for an observed element, and paints every proposed row in its own ink.
- */
 import { useEffect, useMemo, useState } from "react";
 import { spaceElementKey } from "@pe/host-contracts/agent";
 import { inkOf } from "@pe/web-kernel/scene/ink";
@@ -18,7 +11,6 @@ type Handle = {
   readonly proposal?: string | null;
 };
 
-/** The scene key of one element, observed or proposed. */
 export const sceneElementKey = (handle: Handle, hostDocumentKey: string) =>
   !handle.uniqueId && handle.proposal
     ? `proposal:${handle.proposal}`
@@ -28,18 +20,14 @@ export const sceneElementKey = (handle: Handle, hostDocumentKey: string) =>
         linkInstanceUniqueId: handle.linkInstanceUniqueId,
       });
 
-/** What one proposed element is, said plainly beside the picture. */
 export type ProposedElement = {
   readonly key: string;
   readonly edit: string;
   readonly category: string;
-  /** Moved or replaced: the observed subject it stands for; null for an added shape. */
   readonly subject: string | null;
-  /** Where the proposal stands, host feet. */
   readonly bounds: Bounds;
 };
 
-/** Every proposed element a picture draws, by scene key. Empty for an observed picture. */
 export const proposalsOf = (metadata: Psc1Metadata | null): ReadonlyMap<string, ProposedElement> =>
   new Map(
     (metadata?.elements ?? []).flatMap(({ handle, bounds }) =>
@@ -60,10 +48,8 @@ export const proposalsOf = (metadata: Psc1Metadata | null): ReadonlyMap<string, 
     ),
   );
 
-/** The paint kind every proposed element draws in. */
 const PROPOSED_KIND = "proposed";
 
-/** The twelve edges of a box, host feet. */
 const boxEdges = (b: Bounds) => {
   const at = (i: number) =>
     [i & 1 ? b.maxX : b.minX, i & 2 ? b.maxY : b.minY, i & 4 ? b.maxZ : b.minZ] as const;
@@ -83,19 +69,11 @@ const boxEdges = (b: Bounds) => {
   ].map(([p, q]) => [at(p!), at(q!)] as [readonly number[], readonly number[]]);
 };
 
-/**
- * A picture's look with its proposals marked twice: proposed elements draw solid in the
- * staged-intent ink (`commit`, the hue of edits not yet built), and a dashed frame in the same ink
- * stands around each (dashed = not measured, the house's mark for a stand-in). Selection and the
- * sweep's lit obstructions retint fills; the dashed frame stays, so a proposal never reads as
- * observed whatever state it is drawn in. Every other element keeps the picture's own paint.
- */
 export function useProposedLook(
   proposals: ReadonlyMap<string, ProposedElement>,
   paint: PaintOf | undefined,
   kinds: Kinds | undefined,
 ) {
-  // The token is read once mounted: it is a CSS role, resolved by the document.
   const [ink, setInk] = useState<string | null>(null);
   useEffect(() => setInk(`#${inkOf("commit").getHexString()}`), []);
   return useMemo(() => {

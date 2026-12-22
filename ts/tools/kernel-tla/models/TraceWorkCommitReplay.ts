@@ -3,9 +3,6 @@ import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 
-// Replays the PE_WORK_TRACE capture that journal-recovery-continuation.test.ts and
-// work-lifetime.test.ts append (one JSON event per line)
-// against TraceWorkCommit. Shell lineage windows and shell commits stay in, for ShellFollowsStore.
 function tla(value: unknown): string {
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
   if (typeof value === "number" || typeof value === "string") return JSON.stringify(value);
@@ -29,7 +26,6 @@ const event = z.union([
     applying: z.literal(false),
     outcome: z.object({ kind: z.enum(["commit", "abort"]) }),
   }),
-  // Only the position of a shell commit in the trace matters to the Work proof.
   z.object({ kind: z.literal("shell-commit") }),
   z.object({ kind: z.literal("capture") }),
   z.object({
@@ -64,7 +60,6 @@ const at = (test: (e: (typeof events)[number], i: number) => boolean, what: stri
 const commit = at((e) => e.kind === "work-move" && e.phase === "commit", "commit");
 const recovery = at((e) => e.kind === "work-retire" && e.via === "recovery", "recovery retirement");
 at((e) => e.kind === "work-retire" && e.via === "attempt", "attempt retirement");
-// The first lineage window that moves Work, and the shell commit its install makes after it.
 const opened = at((e, i) => {
   if (e.kind !== "shell-lineage" || !e.applying) return false;
   const close = events.findIndex((c, j) => j > i && c.kind === "shell-lineage" && !c.applying);
@@ -77,21 +72,15 @@ const installed = at(
   "shell commit after a Work-moving window",
 );
 
-// The move inside that window: one Save As, one move.
 const moved = at((e, i) => i >= opened && e.kind === "work-move", "move inside the window");
 
 const name = "TraceWorkCommitWitness";
 const mutants: Record<string, string> = {
-  // A move that names no route.
   EmptyMove: `[Events EXCEPT ![${commit}].routes = <<>>]`,
-  // A second move inside one Save As window.
   SecondCommit: `SubSeq(Events, 1, ${moved}) \\o <<Events[${moved}]>> \\o SubSeq(Events, ${moved + 1}, Len(Events))`,
-  // A recovery that retires more than it asked.
   OverRetire: `[Events EXCEPT ![${recovery}].retired = @ + Events[${recovery}].paths]`,
-  // The shell publishes the successor before the store moved Work (ShellFollowsStore).
   ShellFirst: `SubSeq(Events, 1, ${opened}) \\o <<Events[${installed}]>> \\o SubSeq(Events, ${opened + 1}, ${installed - 1}) \\o SubSeq(Events, ${installed + 1}, Len(Events))`,
 };
-// The probe's two: a window closed and published before its store moved, and one left open.
 const closed = at((e, i) => i >= opened && e.kind === "shell-lineage" && !e.applying, "close");
 const early = events.filter((_, i) => i !== closed - 1 && i !== installed - 1);
 early.splice(

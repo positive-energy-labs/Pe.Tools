@@ -1,9 +1,4 @@
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-/**
- * Zero-mock live wiring witnesses for Wave 3 & Wave 4 integrity hold fixes:
- * - P-035 + live /pe/history: live RHVAC ops run the real desktop runner through `makePeAppLayer` + `desktopHostLayer`, and live `GET /pe/history` responds 200 JSON
- * - P-038(b): `host.resource` read on `@pe/host-core` `ReadDoor` enforces timeout/abort instead of hanging forever
- */
 import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -52,7 +47,6 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
     const roots = { sourceRoot: hostOwnership.sourceRoot, rootPath: hostOwnership.rootPath };
     const rhvacLayer = desktopRhvacRunnerLayer(roots);
 
-    // 1. Direct @pe/rooms-host/rhvac with desktopRhvacRunnerLayer: real list, real takeoff, real 404 (not 501, no recursion!)
     const listed = await settle(rhvacRunnerOps.list({ dir }).pipe(Effect.provide(rhvacLayer)));
     expect(listed.exists).toBe(true);
     expect(listed.files.map((f) => f.name)).toEqual(["alpha.r10", "beta.r10"]);
@@ -79,7 +73,6 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
       }
     }
 
-    // 2. Live host op runtime (`desktopHostLayer` + `makePeAppLayer` + real HTTP `POST /call` & `GET /pe/history`)
     const scope = Scope.makeUnsafe();
     const server = createServer();
     const isolatedStateDir = makeIsolatedTempDir(join(tmpdir(), "pe-p035-state-"));
@@ -176,7 +169,6 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
       expect(missingOpenBody).toContain(".r10 file not found");
       expect(missingOpenBody).not.toContain("RHVAC runs only on the desktop host");
 
-      // Live `/pe/history` returns HTTP 200 JSON on the cutover host!
       const historyRes = await fetch(
         `${baseUrl}/pe/history?document=${encodeURIComponent(selectedAct.key)}`,
         {

@@ -11,7 +11,6 @@ import {
 } from "./cuts.ts";
 import { center } from "./orbit.ts";
 
-/** Planar renderer sections can make caps; authored polygon cuts deliberately cannot. */
 export type Section = Exclude<SceneSection, { kind: "cuts" }>;
 export type SectionAxis = "x" | "y" | "z";
 export const SECTION_AXES = ["x", "y", "z"] as const;
@@ -36,7 +35,6 @@ export function fitSection(bounds: Bounds, padding: number): Section {
   };
 }
 
-/** Inward planes, normal.xyz and constant; a point is kept when every dot >= 0. */
 export function sectionPlanes(section: Section | null): number[][] {
   if (!section) return [];
   if (section.kind === "plane") {
@@ -72,7 +70,6 @@ export const sectionContains = (
         (p) => p[0] * point[0] + p[1] * point[1] + p[2] * point[2] + p[3] >= -1e-6,
       );
 
-/** Preserve the exact cut face when converting world float32 cap vertices to batch-local feet. */
 export function rebaseCaps(positions: Float32Array, section: Section, origin: readonly number[]) {
   const cuts: number[][] = [[], [], []];
   for (const plane of sectionPlanes(section)) {
@@ -87,7 +84,6 @@ export function rebaseCaps(positions: Float32Array, section: Section, origin: re
   return positions;
 }
 
-/** Typed authoring enters the existing clip seam; polygon cuts can coexist with these planes. */
 export const sectionVolume = (section: SceneSection | null, bounds?: Bounds): ClipVolume | null =>
   section?.kind === "cuts"
     ? bounds
@@ -100,7 +96,6 @@ export const sectionVolume = (section: SceneSection | null, bounds?: Bounds): Cl
         section,
       };
 
-/** Shader parity for existing extruded polygon cuts as well as authored sections. */
 export function clipContains(
   volume: ClipVolume | null | undefined,
   point: readonly number[],
@@ -132,7 +127,6 @@ export function clipContains(
   return true;
 }
 
-/** Polygon coordinates are capture-local; edit focus and full context can have different origins. */
 export function rebaseClip(
   volume: ClipVolume | null | undefined,
   from: readonly number[],

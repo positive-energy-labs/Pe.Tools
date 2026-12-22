@@ -4,11 +4,6 @@ import { useState } from "react";
 import { useHint } from "@pe/ui/overlay";
 import type { FittingGroup } from "./fitting-groups.ts";
 
-/*
- * Per-fitting loss readouts (ruling 2026-11-10: results, not inputs): what each pricing rule adds to
- * this fan's ESP, and its members on the walk. Read-only; the table a rule prices under is chosen on
- * /ducts (its Rules pane), so each group links there instead of staging /ducts Work from /fans.
- */
 const inWg = (v: number | null) => (v == null ? "—" : v.toFixed(4));
 
 function Group({ group, ductsHref }: { group: FittingGroup; ductsHref: string }) {

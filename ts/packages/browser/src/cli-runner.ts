@@ -207,7 +207,6 @@ export async function runBrowserCli(
             else result = await g.type(control, text);
           }
           output(result);
-          // A blocked or mismatched gesture is an observation, not a CLI failure: exit 2, not 1.
           if (result.outcome !== "done") process.exitCode = 2;
         } finally {
           await page.release();
@@ -223,7 +222,6 @@ export async function runBrowserCli(
         : paramsStdin
           ? await stdin()
           : "{}";
-      // Windows PowerShell writes a UTF-8 BOM with Set-Content -Encoding utf8.
       const params: unknown = JSON.parse(paramsText.replace(/^\uFEFF/, ""));
       if (!params || typeof params !== "object" || Array.isArray(params))
         throw new Error("CDP params must be an object");

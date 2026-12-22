@@ -8,7 +8,6 @@ using Pe.Shared.StorageRuntime.Capabilities;
 
 namespace Pe.Revit.Tests.LibraryBehavior.NoDocumentRuntime;
 
-/// <summary>Mixed diff/lowering proof: operation lowering, schema registration and the unit census require RevitAPI.</summary>
 [TestFixture]
 public sealed class FamilyReconcilerTests {
     [Test]
@@ -102,7 +101,6 @@ public sealed class FamilyReconcilerTests {
         });
     }
 
-    /// <summary>The DAG of r2-reconcile §4, as op type names; a plan's OpOrder must be a subsequence of this.</summary>
     private static readonly string[] Dag = [
         "DeleteByName", "RenameParams", "DeleteParams", "CreateFamilyTypes", "AddParams", "SetParamMetadata", "ClearFormulas", "SetLookupTables",
         "SetParamValues", "SetParamValuesPerType", "SetBlankValues", "MakeRefPlanes", "MakeRefLines", "MakeDims",
@@ -229,8 +227,6 @@ public sealed class FamilyReconcilerTests {
         }
     }
 
-    // Hand and Pea authors see the mapping strategies and the declared unit only through the served settings schema (families ops carry
-    // modelJson opaquely).
     [TestCase(typeof(FamilyModel))]
     [TestCase(typeof(FamilyPatch))]
     public void Settings_schema_offers_mappingStrategy_as_its_four_names_and_mappingUnit_as_text(Type root) {
@@ -248,7 +244,6 @@ public sealed class FamilyReconcilerTests {
             Does.Contain("string"), unit.ToString());
     }
 
-    // Every MappingUnits entry names a Revit unit Revit accepts for each spec of its leaf, and each measured dataType keys the leaf of its spec.
     [Test]
     public void Mapping_units_resolve_to_units_revit_accepts_for_every_spec_of_their_leaf() {
         var specs = typeof(SpecTypeId).GetNestedTypes().Prepend(typeof(SpecTypeId))
@@ -274,7 +269,7 @@ public sealed class FamilyReconcilerTests {
 
     [Test]
     public void Prism_authored_desired_against_its_expanded_captured_form_diffs_empty() {
-        var authored = Load("a-box");                                  // Parse expanded the prism into planes, dims, one extrusion
+        var authored = Load("a-box");
         var native = Newtonsoft.Json.Linq.JObject.Parse(FamilyModelJson.Serialize(authored));
         var curves = (Newtonsoft.Json.Linq.JArray)native["forms"]!["body"]!["profile"]![0]!["curves"]!;
         native["forms"]!["body"]!["profile"]![0]!["curves"] = new Newtonsoft.Json.Linq.JArray(curves.Reverse().Skip(1).Concat(curves.Reverse().Take(1)));
@@ -360,7 +355,6 @@ public sealed class FamilyReconcilerTests {
         });
     }
 
-    /// <summary>w8-revit trip: a dimension between planes capture named by position failed at apply in `FamilyRefs.Resolve`.</summary>
     [Test]
     public void A_change_placed_against_a_positional_plane_refuses_at_plan() {
         const string planes = """ "refPlanes": { "plane-1": { "normal": "PlusX", "at": "1ft" }, "Right": { "normal": "PlusX", "at": "2ft" } } """;
@@ -406,18 +400,11 @@ public sealed class FamilyReconcilerTests {
         });
     }
 
-    /// <summary>
-    ///     RULING (main agent, 2026-11-23): the mandatory stub binds connectors the engine creates. A patch that leaves a
-    ///     captured family's connector as written plans nothing for it: no stub form, plane or dimension, no connector
-    ///     change, no refusal, wherever the connector sits. A patch that changes the connector makes it the engine's:
-    ///     it gets its stub and is recreated onto it.
-    /// </summary>
     [TestCase("w6-revit-air-terminal.captured", "duct-supplyair")]
     [TestCase("w8-revit-sprinkler.captured", "pipe-fireprotectiondry")]
     public void A_parameter_patch_leaves_a_captured_familys_connectors_and_geometry_alone(string fixture, string connector) {
         var geometry = new[] { "refPlanes", "refLines", "dimensions", "forms", "nested", "arrays", "connectors", "details" };
         var text = File.ReadAllText(FixturePath(fixture));
-        // A captured current is what exists: nothing is expanded into it.
         var current = FamilyModelJson.Parse(text, (_, _) => true).Value!;
         (FamilyModelParseResult Desired, List<string> Changes) Plan(FamilyModel have, string patchJson) {
             var patch = FamilyPatch.Parse(patchJson);
@@ -435,7 +422,6 @@ public sealed class FamilyReconcilerTests {
             Assert.That(untouched.Value!.Forms.Keys, Is.EquivalentTo(current.Forms.Keys));
         });
 
-        // The same connector on a template plane, whose normal has no sign: still patchable, still untouched.
         var moved = Newtonsoft.Json.Linq.JObject.Parse(text);
         moved["connectors"]![connector]!["on"] = "Center (Front/Back)";
         moved["connectors"]![connector]!["at"] = new Newtonsoft.Json.Linq.JArray("Center (Left/Right)", "Ref. Level");
@@ -445,16 +431,12 @@ public sealed class FamilyReconcilerTests {
         Assert.That(datumDesired.Value, Is.Not.Null);
         Assert.That(datumChanges, Is.Empty);
 
-        // Changing the connector makes it one the engine creates: its stub is added and the connector is recreated on it,
-        // whether the patch changes a connector field or only asks for a stub.
         foreach (var authored in new[] { """{"flowDirection":"Out"}""", """{"stub":"3in"}""" }) {
             var (desired, changes) = Plan(current, "{\"patch\":{\"connectors\":{\"" + connector + "\":" + authored + "}}}");
             Assert.That(desired.Diagnostics.Select(d => $"{d.Path} {d.Code}: {d.Message}"), Is.Empty, authored);
             Assert.That(changes, Does.Contain($"forms:{connector}.stub:Add").And.Contain($"connectors:{connector}:Recreate"), authored);
         }
 
-        // "As written" compares lengths as lengths and is decided under the connector's own key. The same size in another
-        // unit spelling is no change; the same connector under a new key is a new connector and gets its stub.
         var entry = (Newtonsoft.Json.Linq.JObject)Newtonsoft.Json.Linq.JObject.Parse(text)["connectors"]![connector]!;
         if (current.Connectors[connector].Diameter is { Feet: { } feet }) {
             var respelled = "{\"patch\":{\"connectors\":{\"" + connector + "\":{\"diameter\":\"" + (feet * 12).ToString("0.######") + "in\"}}}}";
@@ -470,16 +452,9 @@ public sealed class FamilyReconcilerTests {
         }
     }
 
-    /// <summary>
-    ///     An existing, stubless connector whose plane the patch moves is recreated by the cascade without becoming the
-    ///     engine's: the plan shows the Recreate, adds no stub, and `MakeConnectors` puts it back on its plane
-    ///     (<see cref="MakeConnectors.Stubless" />) instead of refusing at apply for want of a stub form.
-    /// </summary>
     [Test]
     public void A_moved_plane_recreates_an_existing_stubless_connector_on_its_plane() {
         const string connector = "duct-supplyair";
-        // The fixture's own plane is driven by a labelled dimension, whose `at` is only a seed and never a difference.
-        // The connector is put on an undriven plane, which a patch can move.
         const string on = "duct-face";
         var captured = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(FixturePath("w6-revit-air-terminal.captured")));
         captured["refPlanes"]![on] = Newtonsoft.Json.Linq.JObject.Parse("""{"normal":"PlusZ","at":"0.1ft","isReference":"NotAReference"}""");

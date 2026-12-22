@@ -1,8 +1,3 @@
-/**
- * The request IS the JSON. The op's C#-owned request schema lints it inline and completes its
- * keys and values; an `x-options` field completes from the same field-options Reading the
- * target document answers. The editor refuses nothing: `requestOf` is the only parser.
- */
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { DocumentKey, ExecutionTarget } from "@pe/host-contracts/agent";
 
@@ -11,13 +6,11 @@ import { useHint } from "@pe/ui/overlay";
 import { ArtifactFrame } from "@pe/ui/pane";
 import { useFieldOptionsReading, previousOf } from "#/host/environment-state";
 
-/** Every `x-options.key` a schema names, in first-seen order. */
 function optionKeys(schemaJson: string | undefined): readonly string[] {
   const found = (schemaJson ?? "").matchAll(/"x-options"\s*:\s*\{\s*"key"\s*:\s*"([^"]+)"/g);
   return [...new Set([...found].flatMap(([, key]) => (key ? [key] : [])))];
 }
 
-/** One domain's Reading, held for completion. Draws nothing. */
 function OptionDomain({
   from,
   name,
@@ -51,7 +44,6 @@ export function OpForm({
   const domains = useRef(new Map<string, readonly string[]>()).current;
   const keys = useMemo(() => optionKeys(schemaJson), [schemaJson]);
   const options = useCallback((key: string) => domains.get(key), [domains]);
-  // x-options fields sit on document ops; a host or session target reads no options.
   const from = target.kind === "document" ? target.key : null;
   const first = problems[0];
   return (
@@ -60,8 +52,6 @@ export function OpForm({
       head={
         <>
           <span className="text-ink-2">{schemaJson ? "schema" : "no schema"}</span>
-          {/* Only the count rides the head: pane's Rail holds head children un-shrinkable
-              (tracer-gaps, ub-routes ops), so the first problem's words are its hint. */}
           <span
             {...useHint(first && `${first.path || "/"} ${first.message}`)}
             className="font-mono"
@@ -90,7 +80,6 @@ export function OpForm({
   );
 }
 
-/** What `run` sends: the parsed request; empty text sends none. */
 export function requestOf(text: string): unknown {
   return text.trim() ? JSON.parse(text) : undefined;
 }

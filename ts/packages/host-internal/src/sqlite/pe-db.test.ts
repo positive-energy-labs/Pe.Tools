@@ -194,7 +194,6 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
           .run(),
       ),
     ).toThrow(/op_attempt_outcome_immutable/);
-    // Rewriting the same outcome (an idempotent upsert) is not a change.
     db.db.update(opAttempt).set({ state: "succeeded" }).where(eq(opAttempt.id, "d")).run();
   });
 
@@ -211,7 +210,6 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
       expect((error as PeSqliteError).code).toBe("SQLITE_TRIGGER_MISSING");
       expect((error as PeSqliteError).message).toContain("op_attempt_outcome_immutable");
     }
-    // The guard is the migrator's own: verified even when no migration is pending.
     const again = new DatabaseSync(path);
     expect(() =>
       applyEmbeddedMigrations(again, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS }),
@@ -243,7 +241,6 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
   test("triggers: dispatched native cancelled rows require evidence and are immutable", () => {
     const db = open(tempDb());
     insertCommand(db, "c-can", "cancelled", 10);
-    // Dispatched native cancelled without evidence MUST abort on INSERT and UPDATE.
     expect(() =>
       db.transaction("cancelled-no-evidence", () =>
         insertAttempt(db, "c-can", "a-can", { state: "cancelled", dispatched: 10 }),
@@ -261,7 +258,6 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
       ),
     ).toThrow(/op_attempt_native_cancelled_evidence/);
 
-    // With evidence, dispatched cancelled succeeds and becomes immutable.
     db.db
       .update(opAttempt)
       .set({ state: "cancelled", evidenceSha: "c".repeat(64) })
@@ -307,7 +303,6 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
     for (const bad of [null, "", "home_x", "C:\\path", "a/b", "a".repeat(64) + "\0tail"])
       expect(() => projectWrite.run("project", bad)).toThrow(/home_write_public_id/);
     expect(() => projectWrite.run("user", "a".repeat(64))).toThrow(/home_write_public_id/);
-    // C1: invalid tier is rejected by home_write_tier CHECK.
     expect(() =>
       db.raw
         .prepare(
@@ -315,7 +310,6 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
         )
         .run(),
     ).toThrow(/CHECK constraint failed: home_write_tier/);
-    // C2: undo_of_seq must strictly precede seq (home_write_undo_of CHECK).
     expect(() =>
       db.raw
         .prepare(
@@ -359,7 +353,6 @@ describe("pe.db discard-epoch fence", () => {
     first.close();
     const fresh = open(path);
     const cutoff = fresh.discardedAt();
-    // Restore the exact durable state between SQLite commit and fence publication.
     fresh.raw
       .prepare("INSERT INTO kv (ns, key, value) VALUES ('meta', 'fence_pending', ?)")
       .run("replace:" + epoch);
@@ -391,7 +384,6 @@ describe("pe.db discard-epoch fence", () => {
     expect(fresh.admission()).toMatchObject({ open: false });
     expect(fresh.discardedAt()).toBeNull();
     fresh.close();
-    // Reopening does not forget: the fence still names the discarded database.
     const reopened = open(path);
     expect(reopened.admission()).toMatchObject({ open: false });
     reopened.resetDiscardFence();
@@ -417,7 +409,6 @@ describe("pe.db discard-epoch fence", () => {
     expect(existsSync(fence)).toBe(true);
     missing.close();
 
-    // Offline reset door reopens admission cleanly.
     const reset = resetPeDbDiscardFenceOffline(path);
     expect(reset.epoch).toBe(epoch);
     expect(reset.discardedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
@@ -426,13 +417,11 @@ describe("pe.db discard-epoch fence", () => {
     expect(reopened.discardedAt()).toBe(reset.discardedAt);
     reopened.close();
 
-    // Deleting the whole DB directory stays blocked by the external fence.
     rmSync(dirname(path), { recursive: true, force: true });
     expect(open(path).admission()).toMatchObject({ open: false });
   });
 
   test("P30: a failed first boot never leaves an orphan fence that locks out the next open", () => {
-    // Failure 1: abort on fence_pending delete (after writeFence succeeded).
     const pathAfterFence = tempDb();
     mkdirSync(dirname(pathAfterFence), { recursive: true });
     const seedAfter = new DatabaseSync(pathAfterFence);
@@ -456,7 +445,6 @@ describe("pe.db discard-epoch fence", () => {
     const recoveredAfter = open(pathAfterFence);
     expect(recoveredAfter.admission()).toEqual({ open: true });
 
-    // Failure 2: abort inside boot before epoch commits — no fence file may be written at all.
     const pathBeforeEpoch = tempDb();
     mkdirSync(dirname(pathBeforeEpoch), { recursive: true });
     const seedBefore = new DatabaseSync(pathBeforeEpoch);
@@ -483,11 +471,9 @@ describe("pe.db discard-epoch fence", () => {
     expect(recoveredBefore.admission()).toEqual({ open: true });
   });
 
-  // Windows ignores directory modes, and the Windows ACL case is owed on kp-pc (windows-desk).
   test.skipIf(process.platform === "win32")(
     "C8a: unwritable fence fails closed and recovers when writable on first boot",
     () => {
-      // Transient unwritable fence directory on first boot: fails closed now, recovers next boot.
       const transientPath = tempDb();
       const baseDir = dirname(dirname(transientPath));
       mkdirSync(dirname(transientPath), { recursive: true });
@@ -508,7 +494,6 @@ describe("pe.db discard-epoch fence", () => {
   );
 
   test("C8b: normal boot flushes + renames + fsyncs parent dir", () => {
-    // Normal boot writes a unique temp file with flush:true, renames it, and fsyncs parent dir.
     const normalPath = tempDb();
     const ops: string[] = [];
     let tempWritten: string | undefined;
@@ -568,7 +553,6 @@ describe("pe.db discard-epoch fence", () => {
     insertCommand(live, "c-live", "running", 100);
     insertAttempt(live, "c-live", "s-live", { state: "dispatched", dispatched: 100 });
 
-    // 1. Live writer open (same process and child process): reset door MUST refuse and leave dispatched untouched.
     expect(() => resetPeDbDiscardFenceOffline(path)).toThrow(/another process has .* open|locked/i);
     const scriptPath = resolve(
       import.meta.dirname,
@@ -595,7 +579,6 @@ describe("pe.db discard-epoch fence", () => {
         .get(),
     ).toEqual({ state: "dispatched" });
 
-    // 2. Host stops, external fence is lost: offline reset reopens fence WITHOUT sweeping dispatched attempts.
     const fence = live.fencePath;
     live.close();
     rmSync(fence);
@@ -603,7 +586,6 @@ describe("pe.db discard-epoch fence", () => {
     const reset = resetPeDbDiscardFenceOffline(path);
     expect(reset.discardedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 
-    // Verify directly via raw SQLite before openPeDb runs its boot sweep: s-live is STILL dispatched!
     const inspect = new DatabaseSync(path);
     expect(inspect.prepare("SELECT state FROM op_attempt WHERE id = 's-live'").get()).toEqual({
       state: "dispatched",
@@ -633,7 +615,6 @@ describe("pe.db discard-epoch fence", () => {
       closeSync,
     };
 
-    // Boot 1: rename succeeds (fence file now exists on disk), but dir fsync fails -> closed, fence_pending='1'.
     const first = openPeDb(path, { fenceFs: faultFs });
     expect(first.admission()).toMatchObject({ open: false });
     expect(existsSync(first.fencePath)).toBe(true);
@@ -643,7 +624,6 @@ describe("pe.db discard-epoch fence", () => {
     expect(fsyncCalls).toBe(1);
     first.close();
 
-    // Boot 2: dir fsync STILL failing -> must re-run fsyncSync, stay closed, and NOT clear fence_pending!
     const second = openPeDb(path, { fenceFs: faultFs });
     expect(second.admission()).toMatchObject({ open: false });
     expect(fsyncCalls).toBe(2);
@@ -652,7 +632,6 @@ describe("pe.db discard-epoch fence", () => {
     ).toEqual({ value: "1" });
     second.close();
 
-    // Boot 3: dir fsync succeeds -> runs fsyncSync, clears fence_pending, and opens admission!
     failFsync = false;
     const third = openPeDb(path, { fenceFs: faultFs });
     opened.push(third);
@@ -705,7 +684,6 @@ describe("pe.db Work rows (Gate 4)", () => {
       { ...edit, at: 1.5 },
       { ...edit, at: "2026-12-12T00:00:00.000Z" },
       (({ at: _at, ...rest }) => rest)(edit),
-      // The retired whole-document envelope shape cannot land.
       { write: { revision: 1, base: 0, by: { kind: "human" }, patches: [] }, after: {} },
     ].entries())
       expect(check(() => insertEdit(db, id, ord + 1, record))).toThrow(/CHECK constraint failed/);

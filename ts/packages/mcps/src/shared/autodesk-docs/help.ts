@@ -15,7 +15,6 @@ const helpEntrySchema = z.object({
   publishDate: z.string().optional(),
 });
 
-// `item` is absent when nothing matches.
 const helpResponseSchema = z.object({
   entries: z.object({ item: z.array(helpEntrySchema).optional() }).optional(),
 });
@@ -25,7 +24,6 @@ const contentGroup: Record<Exclude<HelpSection, "all">, string> = {
   user: "Learn & Explore",
 };
 
-/** Newest published help year: the first year (counting down from current + 2) whose toctree exists. */
 async function latestHelpYear(
   head: (url: string) => Promise<boolean> = headOk,
   now: Date = new Date(),

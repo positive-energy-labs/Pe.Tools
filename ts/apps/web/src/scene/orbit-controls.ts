@@ -1,7 +1,6 @@
 import type { Camera } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
-/** OrbitControls 0.186 recomputes getRootNode at disposal, after React may detach its canvas. */
 export function createOrbitControls(camera: Camera, canvas: HTMLElement) {
   const root = canvas.getRootNode();
   const controls = new OrbitControls(camera, canvas);

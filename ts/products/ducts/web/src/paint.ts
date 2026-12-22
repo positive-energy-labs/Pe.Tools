@@ -4,9 +4,7 @@ import { paintOf as resolvePaint } from "@pe/web-kernel/scene/grounds";
 import type { Paint, PaintOf, SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { SurfacePort } from "@pe/web-kernel/scene/ports";
 
-/** Autodesk BuiltInCategory.OST_MechanicalEquipment; PSC1 keeps this stable numeric identity. */
 const EQUIPMENT_CATEGORY_ID = -2001140;
-/** Domain identity and capture category own shell treatment; neither infers connections. */
 export function equipmentPaint(graph: DuctGraph, base?: PaintOf): PaintOf {
   const systems = new Map([...graph.nodes, ...graph.segments].map((e) => [e.id, e.systemName]));
   const ids = new Set(
@@ -17,12 +15,8 @@ export function equipmentPaint(graph: DuctGraph, base?: PaintOf): PaintOf {
       ...resolvePaint(instance, base),
       key: instance.revitId === null ? undefined : (systems.get(instance.revitId) ?? undefined),
     };
-    // Saved PSC1 predates numeric categories. Its exact English category is a visual fallback
-    // only; port identity still requires the supplied domain graph. Other labels stay unknown.
     const savedEquipment =
       instance.categoryId === null && instance.category === "Mechanical Equipment";
-    // Stub is the body tier for non-focus MEP (selection.ts MEP_CATEGORIES): equipment keeps it,
-    // so its hue shows; only the subject takes the shell.
     return (instance.revitId !== null && ids.has(instance.revitId)) ||
       instance.categoryId === EQUIPMENT_CATEGORY_ID ||
       savedEquipment
@@ -34,7 +28,6 @@ export function equipmentPaint(graph: DuctGraph, base?: PaintOf): PaintOf {
 const point3 = (p: readonly number[] | null | undefined): p is readonly number[] =>
   p?.length === 3 && p.every(Number.isFinite);
 
-/** Union explicit references in either direction. Spatial coincidence never admits a port. */
 export function equipmentPorts(
   graph: DuctGraph,
   meshes: SceneMeshes,

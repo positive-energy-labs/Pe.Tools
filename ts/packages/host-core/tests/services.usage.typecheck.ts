@@ -1,4 +1,3 @@
-// Compile-only consumer probe: one line per cross-slice use the five writers will make.
 import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { defineRead } from "../src/reads/registry.ts";
@@ -39,7 +38,6 @@ const json: CacheCodec<{ n: number }> = {
   encode: (value) => new TextEncoder().encode(JSON.stringify(value)),
   decode: (bytes) => JSON.parse(new TextDecoder().decode(bytes)) as { n: number },
 };
-// A product read: native + home + cache, all inside ReadR.
 export const loadedFamilies = defineRead({
   input: z.object({ document: documentKeySchema }),
   key: "families.loaded",
@@ -86,7 +84,6 @@ export const workWritingRead: ReadDefinition<void, number> = {
       return 1;
     }),
 };
-// The door: verify → run admission → admit → wait.
 export const command = Effect.gen(function* () {
   const runs = yield* RunRegistry;
   const journal = yield* ActionJournal;
@@ -121,20 +118,15 @@ const _r: Effect.Effect<
   Refused,
   RunRegistry | ActionJournal | RevitFleet | ReadDoor | CheckpointHistory | RequestIdentity
 > = command;
-// D-015: `RevitRead.native` forwards a required `via`; Revit's `OpCallGate.Require` refuses an
-// `Internal == true` Read without one, so the catalog's literal `internal: true` makes it a string.
 export const nativeVia = Effect.gen(function* () {
   const revit = yield* RevitRead;
   const target = { kind: "document", key: doc } as const;
-  // An internal Read names its owner: the catalog door's route provenance compiles.
   yield* revit.native("revit.read.commands.list", {
     request: {},
     target,
     via: "route:capabilities.find",
   });
-  // A public Read may say `null` (a direct `/call`, a route or Pod read).
   yield* revit.native("rooms.roster", { request: {}, target, via: null });
-  // A dynamic `/call` key may say `null` too: Revit refuses an internal key there by design.
   yield* revit.native("rooms.roster" as CatalogReadKey, {
     request: {} as never,
     target,
@@ -174,7 +166,6 @@ export const requestIdentity = Layer.succeed(RequestIdentity, {
   readOnly: false,
 });
 
-// P-021 compile proofs: raw RequestIdentityValue cannot satisfy Writer; minted Writer compiles.
 declare const rawIdentity: RequestIdentityValue;
 export const rawIdentityCannotMutate = Effect.gen(function* () {
   const journal = yield* ActionJournal;
@@ -201,7 +192,6 @@ export const mintedWriterCompiles = Effect.gen(function* () {
   yield* homes.apply([], by);
 });
 
-// Wave 4 Command<I, P>, InProcDoor, and hostCoreLayer seam compile probes.
 export const sampleCommand: Command<{ readonly n: number }, { readonly doubled: number }> = {
   key: "sample.double",
   bind: (input) =>

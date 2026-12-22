@@ -6,19 +6,10 @@ using Pe.Space.Routing;
 
 namespace Pe.Revit.Placement;
 
-/// <summary>One path's verdict from Pe.Space, in report words.</summary>
 internal sealed record Checked(PathDto Path, RouteVerdict Verdict, string? Reason, string? Blocker, bool IsTerminalLoop = false);
 
-/// <summary>One converted fitting's verdict when it extends past verified runs.</summary>
 internal sealed record FittingRefusal(string Message, RouteVerdict Verdict, string? Blocker, bool IsTerminalLoop = false);
 
-/// <summary>
-///     The one door from Placement to Pe.Space. <see cref="CorridorRouter" /> alone decides clearance for search and
-///     for every drafted, dragged or converted polyline; Placement supplies exact centrelines, ports and the route's
-///     own members, and keeps only native joint truth. One shared world per operation: every request uses the same
-///     corridor. Acquisition may run inside an open unit, where its evidence still carries the pre-transaction
-///     revision, so it is never staged or published to the host store (no SpaceStaging here).
-/// </summary>
 internal sealed class Clearance {
     internal const double Lead = 0.25;
 
@@ -28,7 +19,6 @@ internal sealed class Clearance {
     private readonly double _clearance, _cell;
     private readonly double[][] _keepOuts;
     private readonly IReadOnlyList<string> _keepOutNames;
-    // Every run and bend body Check verified CLEAR, exactly as Space reserved it: the cover a fitting may sit in.
     private readonly List<Aabb> _verified = [];
 
     internal Clearance(Document doc, IEnumerable<double[]> points, double size, double clearanceFt, double cellFt,
@@ -42,7 +32,6 @@ internal sealed class Clearance {
         _world = SpaceWorld.Prepare(doc, new Aabb(_corridor[0], _corridor[1], _corridor[2], _corridor[3], _corridor[4], _corridor[5]));
     }
 
-    /// <summary>One world around a whole draft: every chain point, its terminals and the solve's own constraints.</summary>
     internal static Clearance For(Document doc, SolveDto s, IEnumerable<double[][]> chains) {
         var points = chains.SelectMany(c => c).Concat(s.Paths.Where(p => p.Conn != null).Select(p => p.Conn)).ToList();
         if (points.Count == 0) throw new PlacementRefusedException("Nothing to check: the draft has no members.");
@@ -55,8 +44,6 @@ internal sealed class Clearance {
         new(_corridor, from, to, widthFt, heightFt, _clearance, _cell, check == null ? 3 : 1,
             [.._keepOuts, ..planned ?? []], CheckPolyline: check);
 
-    // The only caller that may name subjects as self or as a landing terminal: an in-process seam, never a wire field.
-    // Self is the route's own recorded members; a terminal leg also names its mating terminal, never as self.
     internal RouteAnswer Route(RouteRequest request, IReadOnlyList<SubjectExclusion> self,
         (SubjectExclusion Subject, double[] Origin)? toTerminal = null) =>
         Routing.Route(_world, request, self, toTerminal?.Subject, toTerminal?.Origin);
@@ -71,7 +58,6 @@ internal sealed class Clearance {
 
     internal static RoutePort Free(double[] point, double[] direction) => new(point, direction, Lead);
 
-    /// <summary>The terminal connector's outward axis, or null for a skewed connector.</summary>
     internal static double[]? TerminalAxis(Connector c) {
         var z = c.CoordinateSystem.BasisZ;
         var basis = new[] { z.X, z.Y, z.Z };
@@ -82,22 +68,9 @@ internal sealed class Clearance {
         return axis;
     }
 
-    /// <summary>
-    ///     A terminal leg's only contact exemption: its own mating terminal, on its final approach alone. Exception to
-    ///     "verify to the port" (RoutePort.Connection): Space reads a terminal's faces as packed floats, so flush
-    ///     contact can never be witnessed and a Connection port would always read UNKNOWN. The leg is therefore swept
-    ///     all the way to its live end, and Space exempts this terminal only on the last straight run, arriving along
-    ///     the connector axis from outside, and only behind the connector face itself (the real connector origin, not
-    ///     the live end: a near-connect leg stops short of it). Every earlier run and bend of the leg,
-    ///     every other leg and every fitting still read it as an obstacle, verified like any other body (a terminal
-    ///     Space cannot verify as a closed solid leaves the leg UNKNOWN, as it already did for every sibling leg).
-    /// </summary>
     internal static (SubjectExclusion Subject, double[] Origin) Mating(Document doc, Connector terminal) =>
         (Subject(doc, terminal.Owner), [terminal.Origin.X, terminal.Origin.Y, terminal.Origin.Z]);
 
-    /// <summary>A branch port on the outward face of the planned trunk run that holds <paramref name="centre" />,
-    /// with the trunk's whole envelope as keep-outs (trunk boxes first: the port's ConnectionKeepOut indexes them).
-    /// Callers append sibling branches after these. Null when no straight trunk run holds the point.</summary>
     internal (RoutePort Port, double[][] Planned)? Tap(IReadOnlyList<(double[] Box, bool Bend)> trunk,
         double[] centre, double[] u) {
         var k = trunk.Select((b, i) => (b, i)).Where(x => !x.b.Bend && Inside(x.b.Box, centre))
@@ -106,7 +79,6 @@ internal sealed class Clearance {
         var axis = Array.FindIndex(u, v => v != 0);
         var point = centre.ToArray();
         point[axis] = u[axis] > 0 ? trunk[run].Box[axis + 3] : trunk[run].Box[axis];
-        // Planned bodies follow the intent's keep-outs in every request (see Request).
         return (new RoutePort(point, u, Lead, ConnectionKeepOut: _keepOuts.Length + run), trunk.Select(b => b.Box).ToArray());
     }
 
@@ -116,13 +88,6 @@ internal sealed class Clearance {
     internal static (double W, double H) Size(PathDto p) =>
         p.Shape == "rect" ? (p.WidthIn / 12, p.HeightIn / 12) : (p.DiaIn / 12, p.DiaIn / 12);
 
-    /// <summary>
-    ///     Rechecks whole drafted, dragged or converted chains (exact live centrelines, never the solved points):
-    ///     the trunk with free ends, each branch from its trunk face to its live end at the terminal (the connector
-    ///     itself for a connected leg) with the trunk's envelope planned around it. <paramref name="self" /> are the route's own placed members. Sibling
-    ///     branches are planned bodies, never self: each checked branch's envelope joins the keep-outs of every
-    ///     branch after it, so two branches of one route can never both read CLEAR through each other.
-    /// </summary>
     internal IReadOnlyList<Checked> Check(SolveDto s, IReadOnlyDictionary<string, double[][]> live,
         IReadOnlyList<SubjectExclusion> self) {
         var results = new List<Checked>();
@@ -139,7 +104,6 @@ internal sealed class Clearance {
             var to = Free(points[^1], Axis(points[^1], points[^2]));
             double[][]? planned = null;
             if (path.Kind == "branch") {
-                // Trunk boxes stay first so the tap's ConnectionKeepOut index still names the tapped run.
                 var tap = trunkBodies == null ? null : Tap(trunkBodies, points[0], Axis(points[0], points[1]));
                 if (tap is { } t) {
                     from = t.Port;
@@ -154,9 +118,6 @@ internal sealed class Clearance {
                     results.Add(new(path, RouteVerdict.Unknown, "Terminal connector is not axis-aligned.", null));
                     continue;
                 }
-                // The live end is checked where it is. It must still meet its terminal: at the connector for a
-                // connected leg, on the outward axis within the near-connect setback otherwise. An end dragged
-                // through or off the terminal would hide inside the one exempt body, so it is unchecked geometry.
                 if (!MeetsTerminal(points[^1], connector.Origin, axis, path.Connect && !path.Occupied, out var behindFace)) {
                     var reason = behindFace
                         ? "dragged end no longer meets its terminal (behind connector face — terminal loop-back)"
@@ -187,15 +148,11 @@ internal sealed class Clearance {
         return results;
     }
 
-    // The bodies a CLEAR check verified against every obstacle. A terminal leg's final straight run was verified with
-    // its terminal exempt, so it is no cover: a fitting reaching into it must clear that terminal on its own (Body).
     private static IEnumerable<double[]> Verified(IReadOnlyList<(double[] Box, bool Bend)> envelope, bool landsOnTerminal) {
         var last = landsOnTerminal ? envelope.Select((b, i) => (b, i)).Last(x => !x.b.Bend).i : -1;
         return envelope.Where((_, i) => i != last).Select(b => b.Box);
     }
 
-    // Exact on-axis test: a connected leg ends at the connector itself; a near-connect leg (occupied terminal or
-    // connect=false) ends on the outward axis no farther out than Draft.Setback. Never behind the terminal face.
     private static bool MeetsTerminal(double[] liveEnd, XYZ origin, double[] axis, bool connected, out bool behindFace) {
         double[] delta = [liveEnd[0] - origin.X, liveEnd[1] - origin.Y, liveEnd[2] - origin.Z];
         var along = delta[0] * axis[0] + delta[1] * axis[1] + delta[2] * axis[2];
@@ -204,8 +161,6 @@ internal sealed class Clearance {
         return perp <= 1e-6 && along >= -1e-6 && along <= (connected ? 0 : Draft.Setback) + 1e-6;
     }
 
-    // A valid final approach arrives from outside toward the connector face (dot < 0); approaching from behind or
-    // sideways along the face violates FE #4.
     private static bool WrongDirectionTowardTerminal(double[][] points, double[] terminalOutward) {
         if (points.Length < 2) return false;
         var a = points[^2];
@@ -226,12 +181,6 @@ internal sealed class Clearance {
         return set;
     }
 
-    /// <summary>
-    ///     Every converted fitting (elbow, tap, takeoff, transition: any non-duct this conversion owns) must lie in
-    ///     verified space: inside the run and bend bodies a prior <see cref="Check" /> verified CLEAR, or else
-    ///     verified by Pe.Space itself as a body the size of its real bounds, with <paramref name="self" /> left out.
-    ///     Returns one refusal per fitting that is not CLEAR, in verdict words.
-    /// </summary>
     internal IEnumerable<string> Fittings(IEnumerable<Element> owned, IReadOnlyList<SubjectExclusion> self) =>
         CheckFittings(owned, self, null).Select(f => f.Message);
 
@@ -264,9 +213,6 @@ internal sealed class Clearance {
         return refusals;
     }
 
-    // A fitting's real bounds as one straight check body (CorridorRouter.BodyRun), so Pe.Space reserves exactly that
-    // box plus clearance. Fittings only reaches here with a box thicker than 2e-6 ft on every axis (Covered takes
-    // thinner ones), so the run's dimensions, leads and distinct ports always satisfy CorridorRouter.
     private RouteOption? Body(BoundingBoxXYZ bb, IReadOnlyList<SubjectExclusion> self) {
         var (from, to, width, height) = CorridorRouter.BodyRun([bb.Min.X, bb.Min.Y, bb.Min.Z], [bb.Max.X, bb.Max.Y, bb.Max.Z]);
         var request = Request(from, to, width, height, check: [from.Point, to.Point]);
@@ -277,7 +223,6 @@ internal sealed class Clearance {
     internal static bool Orthogonal(double[][] points) => points.Length >= 2 && points.Zip(points.Skip(1), (a, b) =>
         new[] { b[0] - a[0], b[1] - a[1], b[2] - a[2] }.Count(d => d != 0) == 1).All(x => x);
 
-    // Exact union cover: subtract each covering box in turn and require every remainder to be covered by the rest.
     private static bool Covered(Aabb b, IReadOnlyList<Aabb> cover, int from) {
         if (b.MinX >= b.MaxX || b.MinY >= b.MaxY || b.MinZ >= b.MaxZ) return true;
         for (var i = from; i < cover.Count; i++) {
@@ -298,7 +243,6 @@ internal sealed class Clearance {
         if (b.MaxZ > c.MaxZ) yield return b with { MinZ = c.MaxZ };
     }
 
-    /// <summary>The route's own recorded members (DraftIdentity), never anything chosen by its Comments tag.</summary>
     internal static IReadOnlyList<SubjectExclusion> Self(Document doc, IEnumerable<Element> members) =>
         members.Select(e => Subject(doc, e)).ToArray();
 

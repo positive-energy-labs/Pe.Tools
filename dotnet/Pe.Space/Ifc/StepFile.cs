@@ -3,7 +3,6 @@ using System.Text;
 
 namespace Pe.Space.Ifc;
 
-/// <summary>Single-pass indexed STEP Part 21 (<c>.ifc</c>) reader over a <see cref="FileStream" /> with a bounded block cache.</summary>
 internal sealed class StepFile : IDisposable {
     private const int PageBits = 12, PageSize = 1 << PageBits, PageMask = PageSize - 1, WinBits = 13, WinSize = 1 << WinBits, WinSlots = 64;
 
@@ -51,7 +50,6 @@ internal sealed class StepFile : IDisposable {
         return true;
     }
 
-    /// <summary>Zero-copy read for leaf records that do not recurse into other records.</summary>
     internal bool TryReadLeaf(int id, ref byte[] fallback, out byte[] buf, out int start, out int end) {
         buf = fallback; start = 0; end = 0;
         if (!this.TryGetOffset(id, out var offset)) return false;
@@ -66,7 +64,6 @@ internal sealed class StepFile : IDisposable {
         buf = fallback; end = len; return true;
     }
 
-    /// <summary>Reads one complete STEP record into caller-owned <paramref name="buf" /> (safe across recursive reads).</summary>
     internal bool TryReadRecord(int id, ref byte[] buf, out int length) {
         length = 0;
         if (!this.TryReadLeaf(id, ref buf, out var src, out var start, out var end)) return false;
@@ -184,7 +181,6 @@ internal sealed class StepFile : IDisposable {
     }
 }
 
-/// <summary>Zero-allocation ASCII STEP Part 21 token parser over byte slices.</summary>
 internal static class StepParse {
     private static readonly double[] Pow10 = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22];
 

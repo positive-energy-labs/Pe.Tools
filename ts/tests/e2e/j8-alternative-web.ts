@@ -1,13 +1,3 @@
-// J8 · Ask about an unbuilt design, in the web. The real-host J8 world (apps/host/scripts/j8-seed.ts:
-// one host duct, one fan seen through an east and a west link placement, one History point, and two
-// alternatives forked from it: A with no edits, B moving the east fan into the aisle, replacing the
-// duct and adding a pipe across the replacement) is served by a real host with no Revit. In headless
-// Chromium the crossing opens Observed reality, a person picks a path and sweeps it, then picks
-// Alternative B: the picture draws the three proposals marked proposed, the same path is blocked by
-// the moved fan exactly as the Pea CLI answers, the pipe crosses the replacement duct (a clash
-// between proposals, named by the engine), and the west fan stays where it was observed. Observed
-// reality comes back with the same picture and answer; a reload restores the design and answers.
-//   J8_OUT=<dir> node --import jiti/register tests/e2e/j8-alternative-web.ts [--built]
 import assert from "node:assert/strict";
 import { execFile, execFileSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -36,8 +26,6 @@ const built = process.argv.includes("--built");
 const OUT = process.env.J8_OUT ?? join(process.cwd(), "../.artifacts/j8-alternative-web");
 mkdirSync(OUT, { recursive: true });
 const root = await mkdtemp(join(tmpdir(), "pe-j8w-"));
-// The seed's in-process host, the real host and the Pea CLI share one product home and firm root,
-// and so one default state root (the CLI finds its host's receipt only there).
 const env: NodeJS.ProcessEnv = {
   ...process.env,
   PE_LANE: "dev",
@@ -88,11 +76,6 @@ log(
   `seed observations ${seed.observationIds.join(", ")}; B ${seed.alternatives.B.id} r${seed.alternatives.B.revision}`,
 );
 
-/**
- * The Pea CLI, as a person's terminal runs it against this host (`pea host call`). It verifies
- * `--host` against the receipt of the service it names; a no-Revit host serves under its own name
- * (`…-no-revit`), which the CLI is told, read from the receipt holding this host's port.
- */
 const cliEnv = (origin: string): NodeJS.ProcessEnv => {
   const dir = join(seed.stateDir, "state", "service");
   const port = Number(new URL(origin).port);
@@ -154,14 +137,12 @@ const withoutTimings = (value: unknown): unknown =>
             .map(([k, v]) => [k, withoutTimings(v)]),
         )
       : value;
-/** Who blocks, as the engine names it: subject, placement and the proposed edit it comes from. */
 const named = (answer: { obstructions?: Obstruction[] }) =>
   (answer.obstructions ?? []).map(
     (o) =>
       `${o.subject.subjectUniqueId || "(added)"}@${o.subject.placement.linkUniqueId ?? "host"}${o.handle?.proposal ? ` proposed ${o.handle.proposal}` : ""}`,
   );
 
-/** The crossing's design, proposals and sweep, read from its own copy. */
 const design = async (page: BrowserPage) =>
   JSON.parse(
     (await page.evaluate((sel: string) => {
@@ -204,7 +185,6 @@ try {
   const started = await startHost(hostDir, env, built);
   host = started.host;
   const origin = started.origin;
-  // The host's own address (the page may be served by the checkout's Vite frontend instead).
   const hostOrigin = await until("the host's service address", async () => {
     const port = /pe-host service claim acquired pid=\d+ port=(\d+)/.exec(started.output())?.[1];
     return port ? `http://127.0.0.1:${port}` : false;
@@ -241,7 +221,6 @@ try {
       (e) => e.handle.uniqueId === uniqueId && (e.handle.linkInstanceUniqueId ?? null) === link,
     );
 
-  /* ── 1. Observed reality: the crossing opens the dated picture Pea draws ────────────────── */
   const focus = (subjectUniqueId: string, link: string | null) => ({
     documentKey: link ? `${seed.document}-link` : seed.document,
     placement: { hostDocumentKey: seed.document, linkUniqueId: link },
@@ -274,7 +253,6 @@ try {
   await shot(page, OUT, "j8w-1-observed.png");
   log(`observed picture ${observedDigest}; camera ${JSON.stringify(s.camera)}`);
 
-  /* ── 2. Pick a path and sweep it in Observed reality ────────────────────────────────────── */
   const box = (meta: typeof observedMeta, uid: string, link: string | null) =>
     boxOf(meta, uid, link)!.bounds;
   const westFan = box(observedMeta, "fan", "west");
@@ -321,7 +299,6 @@ try {
     sweep: withoutTimings(observedSweep.sweep!.answer),
   };
 
-  /* ── 3. Pick Alternative B: the proposals are drawn and marked proposed ─────────────────── */
   const B = seed.alternatives.B;
   await press(page, {
     role: "radio",
@@ -356,14 +333,12 @@ try {
   assert.ok(new URL(s.url).searchParams.get("design") === `${B.id}:${B.revision}`);
   const proposedMeta = await header(proposedDigest);
   save("j8w-proposed-scene-header.json", proposedMeta);
-  // The west placement is untouched: same box, no proposal tag. The east one moved +10 ft in x.
   assert.deepEqual(box(proposedMeta, "fan", "west"), westFan);
   assert.equal(boxOf(proposedMeta, "fan", "west")!.handle.proposal ?? null, null);
   assert.equal(boxOf(proposedMeta, "fan", "east")!.handle.proposal, "move-fan");
   assert.equal(box(proposedMeta, "fan", "east").minX, box(observedMeta, "fan", "east").minX + 10);
   await shot(page, OUT, "j8w-3-proposed.png");
 
-  /* ── 4. The same path over B: blocked by the moved fan, as Pea answers ──────────────────── */
   assert.deepEqual(s.path, path, "the person's path stays across designs");
   await press(page, { role: "button", name: "Sweep", within: SEEN });
   const proposedSweep = await sweepOf(1);
@@ -401,7 +376,6 @@ try {
     pea: named(peaProposed.answer),
   };
 
-  /* ── 5. Back to Observed reality: the same picture and the same answer ──────────────────── */
   await press(page, {
     role: "radio",
     name: "Observed reality",
@@ -428,7 +402,6 @@ try {
   await shot(page, OUT, "j8w-5-observed-again.png");
   verdict.restored = { digest: s.scene, sweep: withoutTimings(again.sweep!.answer) };
 
-  /* ── 6. Pick B again and reload: the address restores the design and its picture ────────── */
   await press(page, {
     role: "radio",
     name: `Alternative B · r${B.revision}`,
@@ -438,7 +411,6 @@ try {
     const now = await read(page);
     return now.scene === proposedDigest && !now.busy ? now : false;
   });
-  // Mark this document: the reload has happened once a read no longer sees the mark.
   await page.evaluate(() => ((window as unknown as { j8Before?: true }).j8Before = true));
   await page.send("Page.reload");
   s = await until("the proposed picture after reload", async () => {
@@ -454,10 +426,8 @@ try {
   assert.equal(d.pinRefusal, "true", "a reloaded proposed picture is never offered for pinning");
   await shot(page, OUT, "j8w-6-reloaded-proposed.png");
 
-  /* ── 7. A clash between proposals: from the proposed pipe toward the replacement duct ───── */
   const pipeBox = proposedMeta.elements.find((e) => e.handle.proposal === "new-pipe")!.bounds;
   const ductBox = proposedMeta.elements.find((e) => e.handle.proposal === "reroute-duct")!.bounds;
-  // Aim at the pipe's run short of the duct it crosses: its middle is inside the duct.
   const pipeShort = { ...pipeBox, minX: pipeBox.minX + 0.5, maxX: ductBox.minX - 0.75 };
   const pickPipe = () =>
     pick(page, proposedMeta.bounds, [pipeShort], (now) => now.subject === "proposal:new-pipe");
@@ -493,7 +463,6 @@ try {
   await shot(page, OUT, "j8w-7-proposed-clash.png");
   verdict.clash = { path: clashPath, web: named(clash.sweep!.answer), pea: named(peaClash.answer) };
 
-  /* ── 8. After the reload the same path gives the same answers on both sides ─────────────── */
   await press(page, { role: "button", name: "Clear picks", within: SEEN });
   await press(page, {
     role: "radio",
@@ -530,7 +499,6 @@ try {
     proposed: withoutTimings(proposedAgain.sweep!.answer),
   };
 
-  // The same composed observed picture can be cut, pinned and re-swept by the person.
   await press(page, {
     role: "radio",
     name: "Observed reality",

@@ -185,7 +185,6 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
         expect(await input.click({ role: "button", name: new RegExp(name, "i") })).toMatchObject({
           outcome: "done",
         });
-      // A blocked gesture sends no input. Wait for the switch to be actionable after refresh.
       const clickSwitch = () =>
         expect.poll(() => input.click('input[role="switch"]')).toMatchObject({ outcome: "done" });
       const navigate = async (url: string) => page.send("Page.navigate", { url });

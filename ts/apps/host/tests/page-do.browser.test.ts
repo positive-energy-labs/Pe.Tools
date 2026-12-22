@@ -16,7 +16,7 @@ import { bootHost, DOC_KEY, DOC_FENCE, SESSION_ID, rawHttp, jsonReply } from "./
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const PAGE_HTML = `<!doctype html>
 <html>
-  <head><meta charset="utf-8"><title>Page Do Witness</title><script>window.__errs=[];window.addEventListener("error",(e)=>window.__errs.push(e.message));</script><script src="/pages/pe.js"></script></head>
+  <head><meta charset="utf-8"><title>Page Do Witness</title><script>window.__errs=[];window.addEventListener("error",(e)=>window.__errs.push(e.message));</script><script src="/pages/pe.js"></script><script src="/pages/revit.js"></script></head>
   <body>
     <h1>Page Do Witness</h1>
     <pe-do id="do-mutate" class="primary-action" data-testid="mutate-btn" aria-label="Run Script" key="op:scripting.execute" input='{"scriptContent":"WriteLine(\\"browser-ok\\");"}'>Run Script</pe-do>
@@ -43,6 +43,7 @@ const PAGE_HTML = `<!doctype html>
       const snapshot = () => ({
         origin: window.origin,
         hasPe: typeof window.pe === "object",
+        warning: window.rv?.render(window.rv.fromWarnings([{severity:"Warning", description:"Duct disconnected", elementIds:[623]}]))?.includes("Duct disconnected"),
         errs: window.__errs ?? [],
         mutateState: document.querySelector("#do-mutate")?.getAttribute("data-state") ?? null,
         badModeState: document.querySelector("#do-bad-mode")?.getAttribute("data-state") ?? null,
@@ -475,6 +476,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       type PageSnapshot = {
         origin: string;
         hasPe: boolean;
+        warning: boolean;
         mutateState: string | null;
         badModeState: string | null;
         badModeStatus: string;
@@ -506,7 +508,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
           ),
         ) as T;
 
-      // Wait for the same-origin Page iframe to boot pe.js and resolve all <pe-do> buttons.
       await expect
         .poll(
           async () => {
@@ -515,6 +516,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
               return {
                 origin: snap.origin,
                 hasPe: snap.hasPe,
+                warning: snap.warning,
                 errs: snap.errs ?? [],
                 mutateState: snap.mutateState,
                 docQueryState: snap.docQueryState,
@@ -531,6 +533,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         .toEqual({
           origin: baseUrl,
           hasPe: true,
+          warning: true,
           errs: [],
           mutateState: "ready",
           docQueryState: "ready",
@@ -562,7 +565,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
           (r) => r.method === "POST" && r.path === suffix && r.page === "page-do-witness",
         ).length;
 
-      // 1. Click <pe-do id="do-mutate"> (op:scripting.execute): MUST send 1 /pe/do and 0 /call!
       wireRequests.length = 0;
       await click("#do-mutate button");
       await expect
@@ -589,7 +591,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(firstScriptCalls[0]!.body).not.toHaveProperty("caller");
       expect(firstScriptCalls[0]!.body).not.toHaveProperty("holdOrigin");
 
-      // 1b. `pe.script` with optional `rollback: true` runs ONCE with no mode/permissionMode and keeps result + changes!
       wireRequests.length = 0;
       const preview = await askPage<{
         data?: { edited: number; rollback: boolean };
@@ -605,7 +606,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(previewScriptCalls[1]!.body.suppressDialogs).toBe(true);
       expect(previewScriptCalls[1]!.body).not.toHaveProperty("permissionMode");
 
-      // 1c. `pe.diff` executes ONE native run (no hidden dry run), returns truthful before/after rows + unread count!
       wireRequests.length = 0;
       detailReadCount = 0;
       const diff = await askPage<{
@@ -630,7 +630,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(diff.unread).toBe(1);
       expect(diff.truncated).toBe(false);
 
-      // 1d. Unsupported preview intent / control attributes refuse BEFORE any HTTP /pe/do or Revit dispatch!
       wireRequests.length = 0;
       const scriptsBeforeRejects = dispatchedOps.filter(
         (d) => d.key === "scripting.execute",
@@ -677,7 +676,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       );
       expect(detailReadCount).toBe(detailReadsBeforeRejects);
 
-      // 2. Click <pe-do id="do-doc-query"> (op:revit.context.summary): MUST send 1 /pe/do and 0 /call!
       wireRequests.length = 0;
       await click("#do-doc-query button");
       await expect
@@ -699,7 +697,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 3. Click <pe-do id="do-host-query"> (op:host.status): documentless op query via act (1 act, 0 call)!
       wireRequests.length = 0;
       await click("#do-host-query button");
       await expect
@@ -713,7 +710,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 4. Click <pe-do id="do-denied" key="op:aps.auth.token"> -> 1 /pe/do, 0 /call, refused!
       wireRequests.length = 0;
       await click("#do-denied button");
       await expect
@@ -738,7 +734,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 4b. Also invoke `pe.do("op:aps.auth.token")` directly -> 1 /pe/do, 0 /call, refused!
       wireRequests.length = 0;
       const deniedAct = await askPage<{
         ok: boolean;
@@ -750,7 +745,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 5. Raw mutation via `pe.read("scripting.execute", ...)` -> refused on read-only /call door!
       wireRequests.length = 0;
       const deniedCall = await askPage<{
         ok: boolean;
@@ -763,8 +757,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(countDoor("/pe/do")).toBe(0);
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(3);
 
-      // Trusted input exercises Page → parent emission. Only WebView2 can prove the native relay.
-      await askPage("focus"); // Clear earlier field and command notifications.
+      await askPage("focus");
       const focus = async (count: number, state: Record<string, unknown> = {}) => {
         expect(await askPage("focus")).toMatchObject({
           ...state,
@@ -805,13 +798,8 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
             .map((e) => e.detail.state),
         )
         .toEqual(Array(4).fill("succeeded"));
-      await focus(2); // Trusted click and settled action.
+      await focus(2);
 
-      // 6. Load the real shipped Hydronic sizing Page inside a real same-origin iframe:
-      //    (a) Read system populates PageState; choosing 32 mm and clicking Apply runs Heal.cs ONCE
-      //        with captured podDirectory + suppressDialogs:true (no permissionMode) and performs
-      //        independent mep.system.members readback updating the table to 32 mm;
-      //    (b) Choosing 25 mm then reopening the document via real SSE refuses Apply before dispatch!
       await page.evaluate(
         (src: string) => {
           const frame = document.createElement("iframe");
@@ -918,7 +906,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       );
       expect(hydronicPipeDiameterMm).toBe(32);
 
-      // (b) Choose 25 mm, then reopen document with a new openId via real SSE before Apply.
       await chooseDiameter("25");
       await host.reopenDocument("open-page-do-2", 2, 2);
 

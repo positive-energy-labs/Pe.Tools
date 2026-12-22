@@ -1,4 +1,3 @@
-/** Lifted from `losses.ts` (fittingFacts, tapDistance, the tapped-duct leg split); network-free: no tree, group, root or fan. */
 import { transitionGeometry } from "../geometry.ts";
 import { sectionOf } from "../loss-physics.ts";
 import type { FittingFacts, Flows, Leg, Port } from "../loss-rules.ts";
@@ -28,10 +27,6 @@ export const segmentSection = (s: Segment) =>
 export const isTap = (node: Node | null | undefined) =>
   !!node && (node.partType?.startsWith("Tap") === true || factOf(node, "takeoff") === 1);
 
-/**
- * Flow at a leg, cfm. A plain fitting carries `through`; a junction also carries the branch, the
- * main upstream of the tap and the main downstream of it (loss-rules.ts asks for all three).
- */
 export interface LegFlows {
   through: number;
   branch?: number;
@@ -39,7 +34,6 @@ export interface LegFlows {
   downstreamMain?: number;
 }
 
-/** `LegFlows` as `loss-rules.ts` spells them. */
 export const ruleFlows = (f: LegFlows): Flows => ({
   q: f.through,
   qb: f.branch,
@@ -47,22 +41,15 @@ export const ruleFlows = (f: LegFlows): Flows => ({
   qs: f.downstreamMain,
 });
 
-/** How a path traverses a fitting: the connector it enters by and the one it leaves by. */
 export interface FittingTraversal {
   fitting: Node;
-  /** The connector facing the fan on this path; undefined when nothing on the path states it. */
   inlet: Connector | undefined;
-  /** The connector the path leaves by; undefined for a tap passed straight, or a dead end. */
   outlet: Connector | undefined;
-  /** The duct a tap hangs off, for its main section; null when unknown. */
   main?: Segment | null;
-  /** Air joins at this junction (the caller knows the side and the entry); see loss-rules.ts. */
   converging?: boolean;
-  /** A tap whose main carries air both ways from it (the caller walked both); see loss-rules.ts. */
   bullhead?: boolean;
 }
 
-/** A plain tee entered from its run. Branch-entry/converging geometry has no diverging mapping. */
 export function teePorts(node: Node, inlet: Connector | undefined) {
   if (
     node.partType !== "Tee" ||
@@ -87,10 +74,6 @@ export function teePorts(node: Node, inlet: Connector | undefined) {
     : null;
 }
 
-/**
- * Facts the rules read, from a node's connectors and W1 facts. The caller asserts the traversal;
- * a transition with one In and one Out connector still reads its physical pair (as losses.ts did).
- */
 export function fittingFacts({
   fitting: node,
   inlet: walkedInlet,
@@ -102,7 +85,6 @@ export function fittingFacts({
   const tap = isTap(node);
   const transition = node.partType === "Transition";
   const physical = transition ? transitionGeometry(node) : null;
-  // Connectors that are not one In and one Out (bidirectional on Project A) take the asserted direction.
   const walked = physical != null && physical.inlet == null;
   const inlet = physical?.inlet ?? walkedInlet ?? node.connectors[0];
   const outlet = physical?.outlet ?? (tap ? undefined : walkedOutlet);
@@ -113,13 +95,11 @@ export function fittingFacts({
     inletPort.section && outletPort?.section
       ? outletPort.section.areaFt2 / inletPort.section.areaFt2
       : null;
-  // A tap collar connector is the branch size; the main is the duct it hangs off.
   const mainArea = factOf(node, "mainArea");
   const mainPort: Port | null = !tap
     ? null
     : mainArea != null
       ? {
-          // The area is read at the tap; the shape is the main duct's (a takeoff on a 32x11 trunk is rectangular).
           shape: main?.shape ?? "round",
           section: { areaFt2: mainArea, dhIn: 12 * Math.sqrt((4 * mainArea) / Math.PI) },
         }
@@ -130,8 +110,6 @@ export function fittingFacts({
     kind: node.kind === "accessory" ? "accessory" : "fitting",
     family: node.family ?? null,
     partType: node.partType ?? null,
-    // The C# derives rOverD only in the whole-document pass; `from` and `ids` reads carry centerRadius
-    // alone (live Chadds, 2026-10-28: every round elbow on MUAS-1's walk read "no rule matches").
     rOverD:
       factOf(node, "rOverD") ??
       (factOf(node, "centerRadius") != null && (node.connectors[0]?.diameterIn ?? 0) > 0
@@ -169,11 +147,6 @@ export function fittingFacts({
 
 const dist = (p: number[], q: number[]) => Math.hypot(...p.map((v, k) => v - q[k]!));
 
-/**
- * Distance of a tap from the upstream end of its duct, ft, along the centerline. `upstream` is
- * the duct's end connector facing the fan (asserted by the caller); without one the polyline's
- * first point is taken as upstream.
- */
 export function tapDistance(duct: Segment, tap: Node, upstream: Connector | undefined): number {
   const poly = duct.polyline;
   const legs = poly.slice(1).map((p, i) => dist(p, poly[i]!));
@@ -203,24 +176,16 @@ export function tapDistance(duct: Segment, tap: Node, upstream: Connector | unde
   return Math.max(0, Math.min(duct.lengthFt, (s / total) * duct.lengthFt));
 }
 
-/** A tap's signed branch cfm: positive leaves the walk, negative joins at its station. */
 export interface TapOn {
   tap: Node;
   branchCfm: number;
 }
 
-/** One piece of a tapped duct, in flow order. */
 export type DuctPiece =
   | { kind: "friction"; lengthFt: number; cfm: number }
   | { kind: "tap-straight"; tap: Node; leg: Leg; flows: LegFlows; atFt: number }
   | { kind: "tap-branch"; tap: Node; leg: Leg; flows: LegFlows; atFt: number };
 
-/**
- * The tap leg split: a tapped duct cut at each tap along its centerline. The part up to a tap
- * carries the upstream flow; a tap the path passes charges Cs on the main downstream; the tap the
- * path leaves by (`leaveBy`) charges Cb on the branch and ends the main there (handcalc.py). A tap
- * with no branch flow is passed without a leg. Returns the pieces in flow order.
- */
 export function splitTappedDuct(args: {
   duct: Segment;
   upstream: Connector | undefined;

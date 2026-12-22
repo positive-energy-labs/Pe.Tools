@@ -21,13 +21,11 @@ export interface CapturedGeometry {
   readonly box: { readonly min: Vec3; readonly max: Vec3 };
 }
 
-/** Strip a sub-element path suffix from a SubjectRef code so geometry lookups match the element. */
 export function elementRefOf(ref: string): string {
   const hash = ref.indexOf("#");
   return hash < 0 ? ref : ref.slice(0, hash);
 }
 
-/** Resolve a finding's mark against captured element geometry. */
 export function resolveFindingMark(finding: Finding, captured: readonly CapturedGeometry[]): Mark {
   const mark: Mark = finding.mark ?? { kind: "ring", at: finding.subject };
   if (typeof mark.at !== "string") return mark;

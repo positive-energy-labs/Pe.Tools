@@ -2,16 +2,9 @@ using System.Text;
 
 namespace Pe.Space;
 
-/// <summary>Outcome of composing multiple compatible <see cref="SpaceObservationSnapshot" />s into one snapshot.</summary>
 public sealed record SpaceSnapshotComposeResult(SpaceObservationSnapshot? Snapshot, SpaceReplayGap? Gap);
 
 public static partial class SpaceReplay {
-    /// <summary>
-    ///     Composes compatible <see cref="SpaceObservationSnapshot" />s taken at the exact same <see cref="EvidenceBasis" />
-    ///     (host document, opening fence, revision, source set, placement transforms, open worksets) and rule version into
-    ///     one snapshot carrying the exact list of constituent <see cref="SpaceSearch" />es — never fabricating a hull or
-    ///     synthesizing summary rules. Refuses incompatible bases or conflicting chunk/element metadata.
-    /// </summary>
     public static SpaceSnapshotComposeResult Compose(
         IReadOnlyList<SpaceObservationSnapshot> snapshots,
         string? composedObservationId = null
@@ -25,8 +18,6 @@ public static partial class SpaceReplay {
             string? subjectUniqueId = null
         ) => new(null, new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId));
 
-        // A live read can repair the whole set once. Collect all digest conflicts while
-        // validating, so a separate identity or metadata error still refuses repair.
         SpaceReplayGap? conflict = null;
         var conflictingDigests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Conflict(string reason, string sha, string previous, Placement? placement = null, string? uid = null) {
@@ -36,7 +27,6 @@ public static partial class SpaceReplay {
             conflictingDigests.Add(previous);
         }
 
-        // One structural check for every input, so a singleton returns only what replay and n-way composition accept.
         static string? Defect(SpaceObservationSnapshot? s, int index) =>
             s is not null && s.SchemaVersion != SpaceReplayProtocol.SchemaVersion
                 ? $"Snapshot {index} has unsupported schema version {s.SchemaVersion}."
@@ -56,7 +46,6 @@ public static partial class SpaceReplay {
             ? SpaceReplayProtocol.DefaultRuleVersion
             : first.RuleVersion;
 
-        // Each constituent search keeps its own omissions: one capture's omission never withholds another capture's box.
         var searches = new List<SpaceSearch>();
         var coverageGaps = new List<(CoverageGap Gap, int Snapshot)>();
         var observations = new HashSet<string>(StringComparer.Ordinal);
@@ -108,7 +97,6 @@ public static partial class SpaceReplay {
             mergedLevels ??= snap.Levels;
 
             searches.AddRange(snap.Searches);
-            // A repeated observation is one capture: its gaps count once. Distinct captures always count their own.
             if (string.IsNullOrEmpty(snap.ObservationId) || observations.Add(snap.ObservationId))
                 coverageGaps.AddRange(snap.Coverage.Select(g => (g, sIdx)));
 
@@ -187,8 +175,6 @@ public static partial class SpaceReplay {
                             Conflict(reason, current, previous, src.Placement, el.SubjectUniqueId);
                         }
 
-                        // At the same attested EvidenceBasis, Failed/Partial still fail closed, while a verified
-                        // Acquired chunk dominates an earlier Approximate/Deferred reading of the same element.
                         var chosen = MergeElementOutcome(prev, el);
                         var box = prev.HostBox is { } pb && el.HostBox is { } eb ? pb.Union(eb) : prev.HostBox ?? el.HostBox;
                         bySubject[el.SubjectUniqueId] = chosen with {
@@ -239,11 +225,6 @@ public static partial class SpaceReplay {
                 sdkSourceByPlacement.TryGetValue(placement, out var sdk) ? sdk : null));
         }
 
-        // Drop stale Approximate gaps once Acquired, and drop stale Deferred subject gaps once read (Acquired/Empty/Approximate).
-        // A placement's deferral gap is dropped only with zero remaining deferred elements, when its own capture's searched
-        // boxes that defer on that placement exist and clean (non-deferring) boxes cover each of them and the gap's own
-        // extent. With no deferring box there is nothing to prove replaced: a gap is never its own proof, and a disjoint
-        // clean capture never clears it.
         var cleanBoxes = searches.SelectMany(s => s.SearchedBoxes())
             .Where(sb => !sb.Omissions.Any(o => o.Reason == CoverageReason.Deferred)).ToList();
         bool Covered(Aabb box, SearchedBox deferring) => SpaceCoverage.Cover(baseBasis, cleanBoxes,
@@ -263,8 +244,6 @@ public static partial class SpaceReplay {
             .Where(x => !(PlacementDeferral(x.Gap) && Superseded(x.Gap, x.Snapshot)))
             .Select(x => x.Gap)
             .ToArray();
-        // What still stands stays one counted deferral gap per placement: the captures' counts add (an upper bound, since
-        // two captures may defer one element) and their extents unite, so the picture never under-reports a deferral.
         if (SpaceCoverage.DeferredCount(standing) > int.MaxValue)
             return Fail(SpaceReplayGapKind.InvalidSnapshot,
                 $"The composed captures defer more elements than a coverage count can carry ({int.MaxValue}).");

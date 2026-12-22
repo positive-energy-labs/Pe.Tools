@@ -3,7 +3,6 @@ using Microsoft.Web.WebView2.Wpf;
 
 namespace Pe.Revit.WebView;
 
-/// <summary>Owns the top-level navigation and sender checks for an embedded page.</summary>
 public sealed class HostedPage : IDisposable {
     private readonly Func<Uri, bool> _allows;
     private readonly EventHandler<CoreWebView2WebMessageReceivedEventArgs>? _onMessage;
@@ -71,8 +70,6 @@ public abstract class HostedPageControl : WebView2 {
     protected abstract void ReleasePage();
 
     protected override void Dispose(bool disposing) {
-        // WPF disposes every HwndHost again when Revit's dispatcher shuts down, from a handler list captured before
-        // this view was released; CoreWebView2 throws once the base is disposed, and that throw crashed Revit on close.
         if (this._disposed) return;
         this._disposed = true;
         try { this.ReleasePage(); }

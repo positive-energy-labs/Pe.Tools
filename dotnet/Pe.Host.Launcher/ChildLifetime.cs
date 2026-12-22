@@ -6,15 +6,10 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Pe.Launcher;
 
-// Node blocks on --bootstrap-fd 0 and exits non-zero if the pipe closes without an envelope,
-// so it cannot listen before we bind its process tree and write the bootstrap JSON.
 internal sealed class ChildLifetime : IDisposable {
     private readonly SafeFileHandle _job = CreateJobObject(IntPtr.Zero, null);
 
     internal ChildLifetime(bool allowBreakaway = false) {
-        // Only explicit CREATE_BREAKAWAY_FROM_JOB launches (SDK installer handoff via Pe.Host.exe --breakaway
-        // and Edge via PwaLauncher) leave the job. Provider CLIs, MCP servers, resource-monitor, PTY shells,
-        // and Tray remain bound so a hard launcher exit leaves zero stragglers.
         const int extendedLimitInformation = 9;
         var limits = new ExtendedLimitInformation {
             Basic = new BasicLimitInformation { Flags = Launcher.JobLimitFlags(allowBreakaway) }

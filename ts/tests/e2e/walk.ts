@@ -1,7 +1,3 @@
-// A journey as data: named read actions, rules checked after every one, a seeded draw for every
-// value an action needs. `run` plays a fixed list (a journey) or a seeded random walk over the
-// actions whose precondition holds. Each action presses by role and visible name only, and waits
-// on a condition with a deadline; rules are read from the page, never from a remembered value.
 import { mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { execSync } from "node:child_process";
@@ -9,26 +5,18 @@ import { journey, type Page } from "./cdp.ts";
 
 export type Ctx = {
   page: Page;
-  /** Draw one of `from` with the run's generator and journal it under `what`. */
   draw: <T>(what: string, from: readonly T[], label?: (t: T) => string) => T;
-  /** Network evidence since the last action: bodies that failed, and requests that would mutate. */
   net: { failed: string[]; mutations: string[]; notes: string[] };
 };
 export type Action = {
   name: string;
-  /** Read from the page: can this action run now? */
   can: (c: Ctx) => Promise<boolean>;
-  /** A fixed journey may omit an action whose purpose is already satisfied. */
   skipWhen?: (c: Ctx) => Promise<boolean>;
-  /** The trusted gesture; returns the condition that shows its result on the page. */
   act: (c: Ctx) => Promise<() => Promise<boolean>>;
-  /** Deadline for the result (default 60 s). */
   ms?: number;
 };
-/** One sentence, and a check that returns true or what it saw instead. */
 export type Rule = { says: string; holds: (c: Ctx) => Promise<true | string> };
 
-/** mulberry32: small, seedable, good enough to pick among a few dozen options. */
 function rng(seed: number) {
   let a = seed >>> 0;
   return () => {
@@ -44,22 +32,16 @@ const flag = (name: string) => {
   return i > 0 ? process.argv[i + 1] : undefined;
 };
 
-/**
- * `node tests/e2e/<j>.ts [--seed N] [--walk N [--skip a,b]] [--steps a,b,c]`. Default: the fixed `list`.
- * The seed defaults to the commit under test (first 8 hex digits of HEAD).
- */
 export async function run(
   id: string,
   actions: readonly Action[],
   rules: readonly Rule[],
   list: readonly string[],
-  /** Hosts whose responses the network rules read (the product host and web origins). */
   watch: (url: string) => boolean,
 ) {
   const head = execSync("git rev-parse HEAD", { encoding: "utf8" }).trim();
   const seed = Number(flag("seed") ?? parseInt(head.slice(0, 8), 16));
   const walk = Number(flag("walk") ?? 0);
-  /** Actions a walk never draws, e.g. one that trips a known defect: `--skip reopenPlace`. */
   const skip = flag("skip")?.split(",") ?? [];
   const steps = flag("steps")?.split(",") ?? (walk ? null : [...list]);
   const mode = steps
@@ -100,7 +82,6 @@ export async function run(
     for (let i = 0; i < total; i++) {
       let action: Action;
       if (steps) action = byName.get(steps[i]!)!;
-      // A walk starts where a person does, at its first journey step: never on a page the last run left.
       else if (i === 0) action = byName.get(list[0]!)!;
       else {
         const ready: Action[] = [];
@@ -120,7 +101,6 @@ export async function run(
           await page.until(done, `${action.name} to settle`, action.ms ?? 60_000);
         }
       } catch (error) {
-        // The action itself failed: no rule ran on a page it left half-done.
         results["The action settles."] = error instanceof Error ? error.message : String(error);
       }
       const ms = Date.now() - t0;
@@ -149,7 +129,6 @@ export async function run(
         failures.push(
           ...broken.map(([says, saw]) => `step ${i} ${action.name}: ${says} saw: ${saw}`),
         );
-        // A broken rule is evidence and the walk goes on; a failed action leaves no page to read.
         if ("The action settles." in results) break;
       }
     }
@@ -160,7 +139,6 @@ export async function run(
   });
 }
 
-/** Bodies with a failed status or a failed shape, and non-read requests, on the watched hosts. */
 function watchNetwork(page: Page, watch: (url: string) => boolean, net: Ctx["net"]) {
   const pending = new Map<string, { url: string; status: number; method: string }>();
   const methods = new Map<string, string>();
@@ -182,7 +160,6 @@ function watchNetwork(page: Page, watch: (url: string) => boolean, net: Ctx["net
       const r = pending.get(e.params.requestId);
       if (!r) return;
       pending.delete(e.params.requestId);
-      // Reads only: a failed write is a note (the write rule owns writes), not a read rendered as success.
       const into = r.method === "GET" ? net.failed : net.notes;
       if (r.status >= 400) return void into.push(`${r.method} ${r.status} ${r.url}`);
       page
@@ -205,11 +182,9 @@ function watchNetwork(page: Page, watch: (url: string) => boolean, net: Ctx["net
   });
 }
 
-// ponytail: name-based guesses at the host's write doors; tighten when a write shape changes.
 const MUTATES = /\/(work|stage|plan|write|apply|edit)s?\b/i;
 const MUTATES_FRAME = /"(stage|plan|write|apply)[A-Z"]/;
 
-/** A JSON body that reports failure in its own shape: ok:false, an error, or a failed outcome. */
 function failedBody(text: string): string | null {
   let body: unknown;
   try {

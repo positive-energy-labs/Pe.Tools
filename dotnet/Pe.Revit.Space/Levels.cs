@@ -3,9 +3,7 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Space;
 
-/// <summary>Annotation datums are read by class, independently of model-category geometry and scene bounds.</summary>
 public static class Levels {
-    // Numerical only: Cleremont residuals <=3.3e-10 ft, nearest distinct pair 6.57e-4 ft; no architectural/visual grouping.
     private const double CoincidentFt = 1e-6;
     private sealed record Datum(long Id, string UniqueId, string Name, double ProjectElevationFt, bool BuildingStory,
         SceneLevelScope? Scope);
@@ -32,8 +30,7 @@ public static class Levels {
                 foreach (var id in ids) {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (document.GetElement(id) is not Level level) { data.Missing.Add(id.Value()); continue; }
-                    // FOOTGUN: Level.Elevation uses the selected base point. Cleremont differs by 737 ft;
-                    // one linked file even mixes bases. ProjectElevation alone shares the geometry frame.
+                    // FOOTGUN: Revit Level.Elevation follows each level's base point. Mixing bases shifted linked geometry by 737 ft on Cleremont.
                     var scopeId = level.get_Parameter(BuiltInParameter.DATUM_VOLUME_OF_INTEREST)?.AsElementId();
                     var scope = scopeId is not null && document.GetElement(scopeId) is { } box
                         ? new SceneLevelScope(box.Id.Value(), box.Name) : null;
@@ -73,7 +70,6 @@ public static class Levels {
                 status = "unavailable";
                 reason = "Link document is unavailable.";
                 if (host.GetElement(instance.GetTypeId()) is RevitLinkType type) {
-                    // Cloud links have a load status but no external file reference (Manuella).
                     var fileStatus = type.GetLinkedFileStatus();
                     status = fileStatus == LinkedFileStatus.Unloaded ? "unloaded" : "unavailable";
                     reason = $"Link document is {fileStatus}.";

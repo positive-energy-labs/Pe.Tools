@@ -1,7 +1,3 @@
-/**
- * The one projection producer (the `space.query` scene arm) and the pins that bind to it, over the
- * real `:memory:` harness. The engine is Layer-swapped (`projectingEngine`) until Pe.Space projects.
- */
 import { spacePinInputSchema, spaceSceneAnswerSchema } from "@pe/host-contracts/agent";
 import { Effect, Option } from "effect";
 import { TestClock } from "effect/testing";
@@ -85,7 +81,6 @@ effectTest(
           approximate,
         ]);
 
-        // A picture the producer never published (cached bytes, no receipt).
         const stray = psc1({ tag: "stray" });
         yield* (yield* HeavyReadCache).put(
           spaceSceneCacheKey(sha256Hex(stray)),
@@ -99,7 +94,6 @@ effectTest(
         const unreceipted = yield* Effect.flip(saveSpacePin({ ...input, scene: sha256Hex(stray) }));
         expect(unreceipted.message).toContain("No verified projection");
 
-        // A projection that never draws the subject, and one drawn from another revision.
         picture = psc1({ focus: ["duct"] });
         yield* ask(record.observationId);
         const offSubject = yield* Effect.flip(

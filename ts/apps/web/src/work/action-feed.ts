@@ -4,11 +4,6 @@ import { peClient } from "#/host/pe-client";
 import { browserAddress } from "#/route/url";
 import { feed, type FeedClient } from "./feed";
 
-/**
- * Rebind the action-client's receipt observer onto the tab's one `/feed` stream (ADR 0067,
- * Contract 3). Commands watch terminal `command` facts and re-read the receipt on a gap or right
- * after subscribe, so `useCommand` and every `submitAction` caller need no `resource-stream.ts`.
- */
 export function bindActionFeed(
   source: FeedClient = feed,
   client: Pick<typeof peClient, "response"> = peClient,

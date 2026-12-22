@@ -44,7 +44,6 @@ import { acquireDuctWalk } from "../walk-owner.ts";
 
 import { followAcceptedJoins, mergeFar } from "@pe/ducts-domain/calc/joins";
 
-// Wire reads carry FanClaim, never the domain write capability (contract 3a).
 type Calc = Omit<DomainCalc, "claim"> & {
   claim: import("@pe/ducts-contract/fans/fans-inputs").FanClaim;
 };
@@ -69,12 +68,6 @@ const engineBase = {
   fittings: details[4].shape.fittings,
   walkedElementIds: details[2].shape.walkedElementIds,
 };
-/*
- * The engine's own output, kept whole between reads: the claim, the three ESP values, encounters,
- * typed issues and the network hash ride with the numbers, and no completeness boolean exists.
- * Built from the wire parts, which agree except that the wire's fan also carries the rated ESP.
- * Parse at the boundary so readonly engine tuples become the wire schema's owned values.
- */
 const engineValue = z.union([
   ductsFanCalcSchema,
   z.object({
@@ -179,7 +172,6 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
     ).pipe(Effect.map((answer) => answer.body));
   const context = yield* Effect.context<ReadR>();
   const snapshot = yield* Effect.tryPromise({
-    // The domain join traversal accepts an asynchronous reader. Its native calls share this request's deps and interruption.
     try: (signal) =>
       followAcceptedJoins(first, resolveInputs(layersOf(first)).rulings.joins, (id) =>
         Effect.runPromiseWith(context)(walk(id, "join"), { signal }),
@@ -205,7 +197,6 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
           roster: ports,
           fan: { unitId: request.unitId, portIndex: request.portIndex },
           encounterRulings: encounterRulings({ work }),
-          // `hosts` stays unpassed: one read prices one fan, and the engine builds a host's calc where it meets one.
         })
       : buildChain({
           snapshot,
@@ -245,9 +236,6 @@ const calcModel = Effect.fn("Fans.model")(function* (request: DuctsCalcRequest) 
         ports.find((port) => port.unitId === unitId)?.tag || elementLabeler(snapshot)(unitId),
     );
   }
-  // Identity key: (documentBasis, walkOwnerKey, rulesVersion, consumedWorkRevisions) + catalog/subject
-  // (NEVER the domain calc's wall-clock `snapshot.document.readAt`), so consecutive reads on an
-  // unchanged document agree on `basis` and invalidate immediately on relevant edits (D-010, J7).
   const consumedWorkRevisions = { ducts: saved.revision, fans: saved.fansRevision };
   value.basis = fansFingerprint([
     CALC_ENGINE_VERSION,
@@ -278,7 +266,6 @@ const calcModel = Effect.fn("Fans.model")(function* (request: DuctsCalcRequest) 
 });
 const pathsOf = (value: Calc | Chain): CalcPath[] =>
   "paths" in value ? value.paths : value.path ? [value.path] : [];
-/** The typed closer the engine issued for a blocker, by id: data the page acts on, never the prose. */
 const typedClosers = (value: Calc | Chain) =>
   new Map(
     ("issues" in value ? value.issues : []).map((issue) => [
@@ -300,8 +287,6 @@ const compact =
     ...(value.owner ? { owner: value.owner } : {}),
     ...(value.causedBy ? { causedBy: value.causedBy } : {}),
   });
-/** Known blockers first, then the assumed pass's own (R-B consequences cite a known id). */
-/** Known first: a blocker the known pass raises is never a consequence of an assumed heal (R-B). */
 const allBlockers = (value: Calc | Chain) => {
   const known = new Map(value.blockers.map((b) => [b.id, b]));
   const assumed = "assumed" in value ? value.assumed.blockers.filter((b) => !known.has(b.id)) : [];
@@ -311,11 +296,6 @@ const allBlockers = (value: Calc | Chain) => {
   );
 };
 
-/**
- * The elements one sheet reaches: what it walked (both passes), its fan, and what its blockers
- * stand on (their own element, the candidate or proposal they name). The inputs detail is scoped to
- * these, so every element row it returns is one the page's element snapshot names (UI5).
- */
 function calcReach(value: Calc | Chain): Set<number> {
   return new Set([
     ...value.walkedElementIds,
@@ -354,11 +334,9 @@ function overview(entry: CalcModel): DuctsCalcOverview {
     mode: entry.mode,
     target: entry.target,
     basis: entry.value.basis,
-    // Parsed through the wire schemas: the engine's readonly shapes become the wire's, and a malformed claim never leaves.
     ...(sheet
       ? { claim: fanClaimSchema.parse(sheet.claim), espValues: fanEspValuesSchema.parse(sheet.esp) }
       : {}),
-    // Rated ESP is the engine's rated value alone.
     fan: sheet ? { ...sheet.fan, ratedEspInWg: sheet.esp.rated.value } : null,
     totals: sheet?.totals ?? null,
     paths: { supply, return: ret },

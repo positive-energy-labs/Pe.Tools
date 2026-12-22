@@ -21,13 +21,8 @@ export const documentActTargetSchema = z
   .readonly();
 export type DocumentActTarget = z.infer<typeof documentActTargetSchema>;
 
-/** SDK opening and revision, plus the host connection that witnessed them. */
 export const documentMarkSchema = z.strictObject({
   key: documentKeySchema,
-  /**
-   * The SDK basis source (the model the bytes descend from). With key, fence and revision it is the
-   * exact SDK `DocumentBasis` a reading can ask `ChangesSince` about.
-   */
   source: documentKeySchema,
   fence: openFenceSchema,
   changeRevision: z.int().nonnegative(),
@@ -35,10 +30,6 @@ export const documentMarkSchema = z.strictObject({
 });
 export type DocumentMark = z.infer<typeof documentMarkSchema>;
 
-/**
- * The one TypeScript spelling of C# `DocumentBasisRef(Key, Source, Fence, Revision)` (SDK
- * `DocumentBasis`); all four fields are the reuse key. Every stored or wire basis uses this shape.
- */
 export const documentBasisSchema = z
   .strictObject({
     key: documentKeySchema,
@@ -49,7 +40,6 @@ export const documentBasisSchema = z
   .readonly();
 export type DocumentBasisRef = z.infer<typeof documentBasisSchema>;
 
-/** Every SDK change from `before` through `after`: the interval one relevance answer covers. */
 export const documentChangeSpanSchema = z.strictObject({
   before: documentBasisSchema,
   after: documentBasisSchema,
@@ -69,6 +59,5 @@ export const documentLineageEventSchema = z
   .readonly();
 export type DocumentLineageEvent = z.infer<typeof documentLineageEventSchema>;
 
-/** Does a document row hold unsaved work? An absent or unread stamp counts as unsaved (fail closed). */
 export const unsaved = (doc: { readonly stamp?: { readonly isModified: boolean } | null }) =>
   doc.stamp?.isModified !== false;

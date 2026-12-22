@@ -61,9 +61,7 @@ export const podsReads = (pods: PodReads) => [
           typeof parsed.$schema === "string"
         )
           schemaRef = parsed.$schema;
-      } catch {
-        /* Invalid saved text stays inspectable in the raw editor. */
-      }
+      } catch {}
       if (ref && selected && json)
         composition = {
           member: ref,
@@ -74,7 +72,6 @@ export const podsReads = (pods: PodReads) => [
         ? Object.values(work?.fields ?? {}).filter((cell) => cell.edit).length
         : 0;
       const says = (id: string, text: string) => ({ id, says: text, resolver: "person" as const });
-      // An error blocks the run; a warning or a note is what the run assumes.
       const issues = (composition?.result.diagnostics ?? []).map((issue, i) => [i, issue] as const);
       const unresolved = !ref
         ? [says("member", "Pick a member to read its Goal")]

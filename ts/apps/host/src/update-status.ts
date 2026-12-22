@@ -66,7 +66,6 @@ export function settledState(record: Admission) {
   return status === "pending" || status === "handoff" ? null : status;
 }
 
-/** Interpret the complete pinned SDK snapshot once, before projecting it to any surface. */
 export function interpretUpdate(record: Admission): UpdateOutcome {
   const receipt = record.receipt;
   if (!receipt && !record.launchFailure) return { status: "pending", evidence: null };
@@ -112,7 +111,6 @@ function evidence(
   const status = (name: ReceiptLeg["name"], argument: string | null = null) =>
     last(name, argument)?.status;
   const hasStop = legs.some(({ name }) => name === "stop");
-  // A missing stop leg does not say whether Revit exited independently.
   const closure: UpdateEvidence["closure"] = record.revits.map(({ pid, label }) => {
     const stop = status("stop", String(pid));
     return {
@@ -281,7 +279,6 @@ export function announceSettlements(
     ...(state?.previous ?? []).map(({ record }) => record),
   ];
   const prior = new Map(records(before).map((record) => [record.requestId, settledState(record)]));
-  // Loading after a restart can replay a fact. Receipt export deduplicates by request ID.
   for (const record of records(after)) {
     const status = settledState(record);
     if (status && status !== prior.get(record.requestId)) fact(settledFact(record, status));

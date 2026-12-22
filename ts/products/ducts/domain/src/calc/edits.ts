@@ -1,14 +1,8 @@
 import { criteriaCellOf } from "@pe/ducts-contract/duct-inputs";
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
-import type { RouteStatePatch } from "@pe/host-contracts/agent";
+import type { RouteStatePatch } from "@pe/host-contracts/agent/route-state";
 import { END_KEY, FITTING_DROP_CELL, JOIN_KEY } from "./inputs.ts";
 
-/**
- * A sheet's edits as Work patches: one per record key (`null` deletes the pending edit), one per
- * criterion and side, join and end rulings as `assumptions` verdicts
- * (`clear` writes a delete rung, which also takes back a verdict the model's store holds), and a
- * proposed fitting's per-path drop as a `component-drop:proposed:…` override.
- */
 const EDIT_SEGMENTS = { kinds: "kinds", tables: "rules", assignments: "ruleAssignments" } as const;
 
 export function editPatches(edits: DuctsCalcEdits): RouteStatePatch[] {
@@ -27,7 +21,6 @@ export function editPatches(edits: DuctsCalcEdits): RouteStatePatch[] {
             },
       );
   }
-  // One cell per criterion and side: a value stages it, null removes its pending edit, absent keeps it.
   for (const [key, value] of Object.entries(edits.criteria ?? {})) {
     const sides =
       value !== null && typeof value === "object"
@@ -50,7 +43,6 @@ export function editPatches(edits: DuctsCalcEdits): RouteStatePatch[] {
             },
           },
     );
-  // A typed drop on one path through a proposed fitting: an override cell, never written to Revit.
   for (const [key, value] of Object.entries(edits.fittingDrops ?? {}))
     patches.push(
       value === null

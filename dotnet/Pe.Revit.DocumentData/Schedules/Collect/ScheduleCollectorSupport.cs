@@ -262,10 +262,6 @@ internal static class ScheduleCollectorSupport {
 
         try {
             var units = doc.GetUnits();
-            // Cell-level options often come back non-null with UseDefault=true while the real unit
-            // override lives on the FIELD (e.g. a dimension column formatted as decimal inches).
-            // A plain ?? never consults the field then, so subject values format with project units
-            // (1' - 7") while the grid renders the override (19") and every row unbinds.
             var cellOptions = SafeGet(() => bodySection.GetCellFormatOptions(columnNumber, doc));
             var formatOptions = cellOptions is { UseDefault: false } ? cellOptions : SafeGet(field.GetFormatOptions);
             if (formatOptions is { UseDefault: false })
@@ -292,8 +288,7 @@ internal static class ScheduleCollectorSupport {
         AddNormalizedText(texts, SafeGet(() => field.MultipleValuesText));
         AddNormalizedText(texts, SafeGet(() => field.MultipleValuesCustomText));
         AddNormalizedText(texts, "<varies>");
-        // Electrical circuit columns (Length, Voltage Drop) render this sentinel for circuits Revit
-        // hasn't computed while parameter reads produce 0 — treat it like <varies>: non-comparable.
+        // FOOTGUN: Uncomputed Revit circuit lengths and voltage drops read as zero even when the schedule displays a sentinel.
         AddNormalizedText(texts, "Not Computed");
         return texts;
     }
@@ -590,7 +585,6 @@ internal static class ScheduleCollectorSupport {
             AddNormalizedText(texts, UnitFormatUtils.Format(units, resolvedSpecTypeId, doubleValue, false));
             AddNormalizedText(texts, UnitFormatUtils.Format(units, resolvedSpecTypeId, doubleValue, true));
         } catch {
-            // Some specs still reject formatting in edge cases.
         }
     }
 

@@ -8,10 +8,6 @@ using System.Runtime.CompilerServices;
 
 namespace Pe.Shared.Tests.RevitData;
 
-/// <summary>
-///     Model health (ducts LEDGER 2026-10-29), one producer keyed by element and connector. Hand-built graphs, one
-///     kind each; the Revit selectors are proved in Pe.Revit.Tests DuctSnapshotFromProofTests.
-/// </summary>
 [TestFixture]
 public sealed class DuctHealthTests {
     private static readonly DuctHealthTolerances Defaults = DuctHealth.Tolerances(null);
@@ -34,7 +30,6 @@ public sealed class DuctHealthTests {
 
     [Test]
     public void Two_collinear_ducts_two_inches_apart_are_measured_open_ends_keyed_by_connector() {
-        // 10 -> | 2 in | <- 11, both open at the gap, the far ends open too.
         const double gap = 2.0 / 12;
         var left = Duct(10, [0, 0, 0], [5, 0, 0], Port(0, [0, 0, 0]), Port(1, [5, 0, 0]));
         var right = Duct(11, [5 + gap, 0, 0], [10, 0, 0], Port(0, [5 + gap, 0, 0]), Port(1, [10, 0, 0]));
@@ -55,7 +50,6 @@ public sealed class DuctHealthTests {
             Assert.That(mate.AxialIn, Is.EqualTo(2).Within(1e-9));
             Assert.That(mate.LateralIn, Is.EqualTo(0).Within(1e-9));
             Assert.That(mate.PartnerVacant, Is.True);
-            // 11's far end is 5 ft away, outside the 36 in box.
             Assert.That(end.Near.Ports.Select(p => (p.ElementId, p.Connector)), Is.EquivalentTo(new[] { (11L, 0) }));
             Assert.That(end.Near.Bodies.Select(b => b.SegmentId), Is.EqualTo(new[] { 11L }));
         });
@@ -63,7 +57,6 @@ public sealed class DuctHealthTests {
 
     [Test]
     public void A_capped_connector_near_an_open_end_names_its_cap() {
-        // 10 -> | 2.6 in | [cap 12] 11: MUAS-1's intake 2.63 in from the louver plenum's capped end (C3).
         const double gap = 2.6 / 12;
         var left = Duct(10, [0, 0, 0], [5, 0, 0], Port(0, [0, 0, 0]), Port(1, [5, 0, 0]));
         var right = Duct(11, [5 + gap, 0, 0], [10, 0, 0], Port(0, [5 + gap, 0, 0], to: 12), Port(1, [10, 0, 0]));
@@ -74,6 +67,9 @@ public sealed class DuctHealthTests {
         var capped = end.Near!.Ports.Single(p => p.ElementId == 11 && p.Connector == 0);
         Assert.Multiple(() => {
             Assert.That(capped.CappedBy, Is.EqualTo(12));
+            Assert.That(capped.GapIn, Is.EqualTo(2.6).Within(1e-9));
+            Assert.That(end.Near.Faces.Single(face => face.ElementId == 11).GapIn,
+                Is.EqualTo(1.6).Within(1e-9), "Project A cap 14107111 projects one inch beyond the connector");
             Assert.That(capped.PartnerVacant, Is.False, "an occupied connector is not vacant");
             Assert.That(end.Near.Ports.Where(p => p.ElementId != 11).All(p => p.CappedBy is null), Is.True);
         });
@@ -81,7 +77,6 @@ public sealed class DuctHealthTests {
 
     [Test]
     public void Candidate_box_bounds_the_search_and_signed_axial_lateral_expose_overlap() {
-        // FC-4:3 faces -z; FR-1:4 sits 3.000 in behind FC-4:3 (+0.25 ft z) and 2.575 in off-axis.
         var fc4 = Node(6034271, DuctNodeKind.Equipment, [286.4006, 599.0566, -9.4079], [
             Port(3, [286.1649, 599.2923, -9.375], cls: "ReturnAir", facing: [0, 0, -1])
         ]);
@@ -147,7 +142,6 @@ public sealed class DuctHealthTests {
 
     [Test]
     public void An_unmeasured_read_lists_its_open_ends_without_a_neighbourhood() {
-        // The roster and ids reads (ducts LEDGER 2026-10-29): the same open ends, no Near and so no near miss.
         const double gap = 2.0 / 12;
         var left = Duct(10, [0, 0, 0], [5, 0, 0], Port(0, [0, 0, 0]), Port(1, [5, 0, 0]));
         var right = Duct(11, [5 + gap, 0, 0], [10, 0, 0], Port(0, [5 + gap, 0, 0]), Port(1, [10, 0, 0]));
@@ -160,7 +154,6 @@ public sealed class DuctHealthTests {
 
     [Test]
     public void An_end_pointing_into_a_duct_side_lands_on_it_as_a_tap_face() {
-        // Duct 20 runs along x; branch 21 comes down in y and stops 1 in short of 20's 8 in side.
         var main = Duct(20, [0, 0, 0], [10, 0, 0], Port(0, [0, 0, 0], 1), Port(1, [10, 0, 0], 2));
         var side = (8.0 / 2 + 1) / 12;
         var branch = Duct(21, [5, 3, 0], [5, side, 0], Port(0, [5, 3, 0], 3), Port(1, [5, side, 0]));
@@ -182,8 +175,6 @@ public sealed class DuctHealthTests {
 
     [Test]
     public void Stub_loop_air_type_change_size_roughness_velocity_flow_and_drop_are_element_keyed() {
-        // A ring of four ducts (one a 2 in stub), a terminal with no flow and an accessory with no drop hung off it,
-        // a flex at the Revit default roughness, a 40 in duct, and a supply connector meeting a return one.
         var nodes = new List<DuctNode> {
             Node(30, DuctNodeKind.Terminal, [0, 20, 0], [Port(0, [0, 20, 0], 50, 1)]),
             Node(31, DuctNodeKind.Accessory, [0, 30, 0], [Port(0, [0, 30, 0], 51, 1), Port(1, [0, 31, 0], 52, 0, "ReturnAir")]),
@@ -210,7 +201,6 @@ public sealed class DuctHealthTests {
         Assert.That(ids, Has.None.StartWith("no-terminal-flow:32"));
     }
 
-    /// <summary>A two-port damper at `at` along x, its ports 0.06 in apart, both open (Project A 13568060).</summary>
     private static DuctNode Damper(long id, double[] at, double[]? facing0 = null, double[]? facing1 = null) {
         var half = 0.03 / 12;
         return Node(id, DuctNodeKind.Accessory, at, [
@@ -233,10 +223,8 @@ public sealed class DuctHealthTests {
             Assert.That(inline.Connector, Is.Null);
             Assert.That(inline.Inline!.SegmentId, Is.EqualTo(1));
             Assert.That(inline.Inline.AtFt, Is.EqualTo(4).Within(1e-4));
-            // Port 2 faces the host's first point (x 0), so it comes first.
             Assert.That(inline.Inline.Ports, Is.EqualTo(new[] { 2, 1 }));
             Assert.That(inline.Note, Does.Contain("lies inside duct 1, 4.00 ft along it"));
-            // Its ports are still open ends: health states what is, the route decides the splice.
             Assert.That(issues.Select(i => i.Id), Is.SupersetOf(new[] { "open-end:9:1", "open-end:9:2" }));
         });
         Assert.That(DuctHealth.Assess([Damper(9, [4, 0, 0])], [host, next], Defaults, measure: false)
@@ -262,7 +250,7 @@ public sealed class DuctHealthTests {
             Assert.That(Inline([returnAir], [Host()]), Is.False, "another air class");
             Assert.That(Inline([Damper(9, [4, 0, 0]), Damper(8, [6, 0, 0])], [Host()]) &&
                 DuctHealth.Assess([Damper(9, [4, 0, 0]), Damper(8, [6, 0, 0])], [Host()], Defaults)
-                    .Count(i => i.Kind == DuctIssueKind.Inline) == 1, Is.True, "ponytail: one part per duct");
+                    .Count(i => i.Kind == DuctIssueKind.Inline) == 1, Is.True, "one inline part per duct");
         });
     }
 
@@ -298,11 +286,6 @@ public sealed class DuctHealthTests {
 
     private const string Chadds = "C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/tmp/ducts-sheet/chadds-snapshot-raw.json";
 
-    /// <summary>
-    ///     The retained Chadds whole-document read (2026-10-27, before the health field) given its health by this
-    ///     producer, for the TypeScript sheet tests (chadds-snapshot-health.json beside it). Explicit: it writes a
-    ///     gitignored fixture and needs the retained file.
-    /// </summary>
     [Test, Explicit("writes the retained Chadds health fixture")]
     public void Write_retained_chadds_health() {
         if (!File.Exists(Chadds)) Assert.Ignore($"{Chadds} is absent");
@@ -334,11 +317,6 @@ public sealed class DuctHealthTests {
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "..",
             "ts", "products", "ducts", "domain", "src", "fixtures"));
 
-    /// <summary>
-    ///     The TypeScript sheet's synthetic graphs (recorded by its tests to synthetic-health-inputs.json) given their
-    ///     health by this producer, the only one (ts sheet/health.fixture.ts). PE_WRITE_FIXTURES=1 rewrites
-    ///     synthetic-health.json; otherwise every recorded graph must still assess to what is on disk.
-    /// </summary>
     [Test]
     public void Synthetic_sheet_health() {
         var inputs = Path.Combine(SheetFixtures(), "synthetic-health-inputs.json");
@@ -380,10 +358,6 @@ public sealed class DuctHealthTests {
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "..",
             "ts", "products", "ducts", "domain", "src"));
 
-    /// <summary>
-    ///     Real Revit capture fixtures re-assessed by this C# producer (zero TS re-implementation).
-    ///     PE_WRITE_FIXTURES=1 rewrites their issues, tolerances, and indexed groups from DuctHealth.Assess.
-    /// </summary>
     [Test]
     public void Saved_real_captures_match_duct_health() {
         var read = new JsonSerializerSettings {
@@ -461,13 +435,6 @@ public sealed class DuctHealthTests {
         Assert.That(JsonConvert.DeserializeObject<DuctPeer>("""{"kind":"excluded","target":{"elementId":9,"connector":0}}""", settings), Is.EqualTo(DuctPeer.Excluded(9, 0)));
     }
 
-    /// <summary>
-    ///     Deterministic assumption control on the real Chadds FC-4 geometry: the 2026-10-27 capture
-    ///     pre-dated DuctPeer and lacked an independent IsConnected reading, so its saved JSON keeps
-    ///     6034271:3 and 6404729:4 as unresolved. Under an explicit assumed-vacant control, real C#
-    ///     DuctHealth.Assess measures the exact -3.000 in axial overlap, 2.575 in lateral offset,
-    ///     and 3.954 in center gap.
-    /// </summary>
     [Test]
     public void Chadds_fc4_assumed_vacant_control_measures_exact_overlap() {
         var read = new JsonSerializerSettings {

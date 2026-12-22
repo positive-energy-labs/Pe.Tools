@@ -5,7 +5,6 @@ using System.IO;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Native representations preserve element frames, curved bodies, insulation and mesh-only context.</summary>
 public sealed class SpaceContextRepresentationProofTests {
     [Test]
     public void MeshesKeepEveryDirectShapeInReachAndNoneSkipsContext(UIApplication uiApplication) {
@@ -15,7 +14,6 @@ public sealed class SpaceContextRepresentationProofTests {
             var expectedIds = new List<long>();
             using (var transaction = new Transaction(document, "Create context boxes")) {
                 transaction.Start();
-                // Default templates can contain eligible model elements; isolate this exact-membership scope.
                 focus = Cube(document, 10000);
                 expectedIds.Add(focus.Id.Value());
                 for (var i = 1; i <= 40; i++) expectedIds.Add(Cube(document, 10000 + i * 2).Id.Value());
@@ -77,7 +75,6 @@ public sealed class SpaceContextRepresentationProofTests {
             AssertPoint(rectangle.CrossSectionXAxis, roll.OfVector(Point(before.CrossSectionXAxis)));
             AssertRunBoundsMatchNative(rectangular, rectangle);
 
-            // The same transform used for linked sources must affect points and width axes exactly once.
             using var plane = Plane.CreateByNormalAndOrigin(XYZ.BasisY, XYZ.Zero);
             using var reflection = Transform.CreateReflection(plane);
             using var rotation = Transform.CreateRotation(XYZ.BasisZ, 0.61);

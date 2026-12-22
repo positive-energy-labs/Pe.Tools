@@ -1,4 +1,3 @@
-/** Rooms and Takeoffs share one product declaration. */
 import { z } from "zod";
 import { route } from "@pe/host-contracts/pe-api";
 import {
@@ -35,15 +34,10 @@ import { stateCellSchema } from "@pe/host-contracts/agent/slots";
 import type { Immutable } from "@pe/host-contracts/agent";
 
 const target = documentKeySchema;
-/** A plan view's `UniqueId`. The native boundary resolves it; a name is display only. */
 const view = z
   .string()
-  // ADR 0028: an ElementId is no route identity. A name cannot be told from a UniqueId here; the
-  // native resolver refuses whatever is not a plan of this document.
   .refine((value) => value.length > 0 && !/^[+-]?\d+$/.test(value), "Choose a plan view.");
-/** A Filled Region's `UniqueId` SubjectRef: the key of the region record (ruling 14). */
 const region = subjectRefCodeSchema;
-/** Model XY in feet, on the view's generating level. */
 const xy = z.tuple([z.number(), z.number()]);
 const ring = z.array(xy).min(3);
 const amount = z.number().nonnegative();
@@ -62,7 +56,6 @@ const plans = contract("rooms.plans", {
       z.object({
         name: z.string(),
         elevationFt: z.number(),
-        // Two plans of one level may share a name: `type` tells a floor plan from a ceiling plan.
         views: z.array(z.object({ view, name: z.string(), type: z.string() })),
       }),
     ),
@@ -72,10 +65,8 @@ const plans = contract("rooms.plans", {
 const planIds = (roster: z.output<typeof plans.data>) =>
   roster.levels.flatMap((level) => level.views.map(({ view }) => view));
 const regions = contract("rooms.regions", {
-  // An empty view is the screen before a plan is chosen: it reads nothing and lists nothing.
   input: z.object({ target, view: z.string(), rooms: z.array(region).optional() }),
   data: z.object({
-    /** Why the chosen plan cannot be read from this document. The plan chooser stays usable. */
     missing: z.string().nullable(),
     regions: z.array(
       z.object({
@@ -101,15 +92,12 @@ const regions = contract("rooms.regions", {
         stale: z.boolean(),
       }),
     ),
-    /** Record entries this build cannot read. The read lists them and goes on. */
     unreadable,
-    /** Host-computed 7-axis sheet cells for the requested rooms (Seam 4). */
     cells: z.array(stateCellSchema).default([]),
   }),
   uses: ["rooms.snapshot"],
   keyedBy: { regions: { kind: "UniqueId" } },
 });
-// Not `rooms.trace`: that key is the native operation this reading uses.
 const evidence = contract("rooms.evidence", {
   input: z.object({ target, view: z.string(), runId: z.string().optional() }),
   data: z.object({
@@ -143,7 +131,6 @@ const evidence = contract("rooms.evidence", {
 });
 const planImage = contract("rooms.plan-image", {
   input: z.object({ target, view: z.string() }),
-  // The raster of the 2D picture (S7). Three pixel corners tie it to model XY in feet.
   data: z.object({
     raster: z
       .object({
@@ -164,15 +151,12 @@ const planImage = contract("rooms.plan-image", {
 const adoption = contract("takeoffs.adoption", {
   input: z.object({ target, views: z.array(z.string()) }),
   data: z.object({
-    /** One row per designer region on the chosen plans, with the staged choice over its default. */
     rows: z.array(
       z.object({
-        /** The Work key of this row's choice: `<view UniqueId>:<elementId>`. */
         key: z.string(),
         view,
         viewName: z.string(),
         elementId: z.number(),
-        /** The region's `UniqueId`: the native adopt refuses an ElementId that names another element. */
         uniqueId: z.string(),
         typeName: z.string(),
         sqft: z.number(),
@@ -220,9 +204,7 @@ const observations = contract("takeoffs.observations", {
 
 const room = subjectSchema(Number.MAX_SAFE_INTEGER);
 const onPlan = (page: { view: string }) => ({ view: page.view });
-/** Free text a person types. */
 const text = { kind: "text", shape: z.string() } as const;
-/** A structured value a person or Pea authors: it has a shape and no list to choose from. */
 const value = <S extends z.ZodType>(shape: S) => ({ kind: "value", shape }) as const;
 const count = { kind: "number", min: 0 } as const;
 const edit = { needs: "project-document", effect: "command", dirties: ["snapshot"] } as const;
@@ -250,7 +232,6 @@ const writeRegion = z.object({
   ventilationCfm: amount.optional(),
   role: z.enum(["room", "zone"]).optional(),
 });
-/** Every staged field cell of the Rooms Work, one native `rooms.write` row per region. */
 export function stagedRegions(doc: z.output<typeof roomsWork.schema>): {
   regions: z.output<typeof writeRegion>[];
 } {
@@ -276,18 +257,14 @@ export const product = define({
   id: "rooms",
   says: "Partition a plan into zones and rooms, state each room's fields, and write them to the model.",
   homes: {
-    /** Role, provenance and the eight fields of every region, in one document record (ruling 14). */
     regions: documentRecord(ownerBlob("regionRecord")),
     enclosure: documentRecord(ownerBlob("partitionEnclosure")),
     registry: documentRecord(ownerBlob("takeoffRegistry")),
-    /** One solve's evidence per zone, kept by the native partition. */
     traces: machineFile(machineFileHandle("runTraces")),
     r10: externalFile(".r10"),
   },
   cells: {
     name: cell(text, "subject", { label: "Name" }),
-    // Text, not an enum: the region record holds the type as a string, and neither the spec, the
-    // ledger nor a native read supplies a list of room types.
     type: cell(text, "subject", { label: "Type" }),
     ceilingFt: cell({ ...count, unit: "ft" }, "subject", { label: "Ceiling height" }),
     people: cell(count, "subject", { label: "People" }),
@@ -295,7 +272,6 @@ export const product = define({
     equipSensible: cell(count, "subject", { label: "Equipment sensible" }),
     equipLatent: cell(count, "subject", { label: "Equipment latent" }),
     ventilationCfm: cell({ ...count, unit: "CFM" }, "subject", { label: "Ventilation" }),
-    /** A person's designation of a region. */
     role: cell(
       {
         kind: "enum",
@@ -308,7 +284,6 @@ export const product = define({
       "subject",
       { label: "Role" },
     ),
-    /** A person's or Pea's mark on the plan. No command lands it, so it stays in Work. */
     marks: cell(
       value(
         z.object({
@@ -322,10 +297,7 @@ export const product = define({
       ),
       "name",
     ),
-    // Takeoffs. Work keys use takeoffEditKey and takeoffDecisionKey.
-    /** A room field's next value in RHVAC, keyed `[roomId, field]`. */
     edits: cell(value(z.union([z.string(), z.number()])), "name", { label: "Room edits" }),
-    /** A designer region's adoption choice, keyed `<view UniqueId>:<elementId>`. */
     adopt: cell(
       value(
         z.object({
@@ -337,7 +309,6 @@ export const product = define({
       "name",
       { label: "Adoption choices" },
     ),
-    /** A person's verdict on a solver flag, keyed `[roomGuid, flag]`. */
     decisions: cell(
       {
         kind: "enum",
@@ -350,7 +321,6 @@ export const product = define({
       "name",
       { label: "Flag decisions" },
     ),
-    /** A review flag on one shape of a zone's saved review, keyed `[zoneKey, shapeKey]`. */
     reviewFlags: cell(flag("Flagged"), "name", { label: "Review flags" }),
   },
   works: {
@@ -454,7 +424,6 @@ export const product = define({
       native: ["takeoffs.record-replacements", "takeoffs.partition"],
       writes: { regions: [], traces: [] },
     }),
-    // The selected RHVAC file is an external application document with its own authority.
     ...workWriteCommands("takeoffs", "takeoffs.sync", {
       ...edit,
       says: "Insert eligible rooms, preserve system/link behavior, and update linked staged rooms in RHVAC.",
@@ -472,8 +441,6 @@ export const product = define({
       writes: { regions: [], r10: ["edits"] },
     }),
   },
-  // The staged room fields reach the region record through the platform's sheet pair
-  // (`sheet.plan`, `sheet.apply`); the host body answers for each cell (ruling 7).
   sheetWrites: {
     route: "rooms",
     writes: { regions: ROOM_FIELDS },
@@ -519,6 +486,5 @@ export const product = define({
   preflights: [],
 });
 
-/** Each Work by name: a route declaration imports it, and the host registry binds the same value. */
 export const roomsWork = product.tools.rooms.work;
 export const takeoffsWork = product.tools.takeoffs.work;

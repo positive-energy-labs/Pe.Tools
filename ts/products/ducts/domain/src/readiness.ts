@@ -9,7 +9,6 @@ interface ById {
 
 const byIds = new WeakMap<DuctSnapshot, ById>();
 
-/** The snapshot's issues, nodes and segments by id; built once per snapshot, shared by every view. */
 export function snapshotById(snapshot: DuctSnapshot): ById {
   let index = byIds.get(snapshot);
   if (!index) {

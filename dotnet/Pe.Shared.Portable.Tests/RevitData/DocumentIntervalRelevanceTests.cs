@@ -2,11 +2,6 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Shared.Portable.Tests.RevitData;
 
-/// <summary>
-///     J7 portable proofs over <see cref="DocumentIntervalEvaluator" />: one SDK edit interval produces
-///     domain-specific verdicts while every missing, opaque, oversized, deleted, or unresolved interval
-///     fails closed to <see cref="DocumentChangeVerdict.Unknown" />.
-/// </summary>
 [TestFixture]
 public sealed class DocumentIntervalRelevanceTests {
     private static readonly DocumentBasisRef Rev1 = new("project:file:chadds", "project:file:central", new("inc-1", "open-1", 0), 1);
@@ -43,8 +38,6 @@ public sealed class DocumentIntervalRelevanceTests {
 
     [Test]
     public void One_non_mep_entrant_edit_leaves_ducts_unaffected_while_any_sees_edit_on_same_span() {
-        // Placing a GenericModel family instance into an empty route: Space invalidates the route,
-        // Families updates counts without evicting authored definitions, and Ducts is Unaffected.
         var step = EditStep(Rev1, Rev2, added: [7001]);
         var interval = new DocumentIntervalSnapshot(true, [step]);
         var span = new DocumentChangeSpan(Rev1, Rev2);

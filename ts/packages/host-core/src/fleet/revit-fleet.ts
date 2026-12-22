@@ -69,14 +69,11 @@ export interface RevitFleetLimitsConfig {
   readonly reconnectDelay: Duration.Input;
   readonly eventBuffer: number;
   readonly pollDelay?: Duration.Input;
-  /** Consecutive polls without a live answer (transport lost, `abandoned`, post-dispatch `timed-out`, unresolved codes) before settling `unknown`. */
   readonly maxSettlementPolls?: number;
-  /** How long Revit may keep answering `started`/`running` for one attempt before settling `unknown`. */
   readonly maxLiveWait?: Duration.Input;
   readonly cancelRetryTimeout?: Duration.Input;
 }
 
-/** Bounds for `RevitFleet` queues, caches, settlement polling, and SSE reconnect backoff. */
 export const RevitFleetLimits = Context.Reference<RevitFleetLimitsConfig>("pe/RevitFleetLimits", {
   defaultValue: () => ({
     maxQueuePerSession: 64,
@@ -158,16 +155,6 @@ const unknownDispatched = (dispatched: boolean, message: string): Dispatched => 
   evidence: null,
 });
 
-/**
- * Portable Effect `RevitFleet` Layer over `RevitTransport` and `BlobStore`.
- *
- * - Zero module-level mutable state: every Layer build owns its own roster, queues, and fibers.
- * - Per-session bounded FIFO queue + single worker fiber enforces strict serial execution per Revit
- *   while independent Revit sessions run concurrently.
- * - `cancel(requestId)` bypasses the serial queue and immediately sends `POST /op/:id/cancel`
- *   without waiting on `POST /op/run`.
- * - Terminal wire outcomes persist raw wire bytes into `BlobStore` (`durable: true`) before returning.
- */
 export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | BlobStore> =
   Layer.effect(
     RevitFleet,
@@ -353,7 +340,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         const { attempt, wireBody, active } = job;
         const initialRef = entry.ref;
         const reviewed = attempt.reviewed;
-        // One sender for this wire attempt, including while its initial POST is held.
         yield* Effect.forkScoped(
           Deferred.await(active.cancelRequested).pipe(
             Effect.flatMap((first) => deliverCancel(active, first)),
@@ -364,9 +350,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         let method: "POST" | "GET" = "POST";
         let admitted = false;
         let reposted = false;
-        // Two bounds: `polls` counts consecutive answers that prove no progress (transport lost,
-        // `abandoned`, unresolved codes) and resets on every live `started`/`running` frame;
-        // `liveSince` caps how long a live, uncancelled attempt may keep the slot.
         let polls = 0;
         let liveSince: number | null = null;
 
@@ -378,8 +361,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           const isPost = method === "POST";
           if (isPost && reviewed) {
             const doc = entry.documents.get(reviewed.fence.openId);
-            // A chained step's roster may still lag its predecessor's own edits (`reviewedSince` up to
-            // the basis that step returned); Revit checks the exact basis. Past it is a foreign edit.
             const since = attempt.reviewedSince ?? reviewed.changeRevision;
             const inWindow =
               doc !== undefined &&
@@ -423,7 +404,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
               return refusedDispatched("Revit session was unreachable before dispatch.");
             }
             if (isPost) {
-              // Uncertain POST: hold the serial slot and immediately probe GET /op/:id (Rule 1 + Rule 2).
               if (polls >= maxPolls) {
                 return unknownDispatched(
                   true,
@@ -433,7 +413,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
               polls += 1;
               continue;
             }
-            // Recovery GET failed: if the complete roster proves the session is gone, settle immediately.
             const head = yield* Stream.runHead(transport.roster);
             if (
               Option.isSome(head) &&
@@ -465,8 +444,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             );
           }
 
-          // Rule 2: Recovery GET /op/:id returned op.unknown-request. Re-post ONCE only when
-          // the bridge session incarnation is provably unchanged and the attempt was never admitted.
           if (!isPost && isUnknownRequestFrame(frame, attempt.requestId)) {
             if (!admitted && !reposted) {
               const sameLive = yield* isSameLiveIncarnation(entry, initialRef);
@@ -491,7 +468,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             isRecoveryRead: !isPost,
           });
 
-          // Rule 1: Hold the per-session serial slot until final outcome (or bounded settlement end).
           if (classified.awaitsSettlement) {
             admitted = true;
             const live =
@@ -642,8 +618,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     return yield* Effect.fail("cursor-gap" as const);
                   }
 
-                  // A row that does not decode is a gap, never a skip: skipping it would leave the
-                  // prior row current while the cursor moved past the change it carried.
                   const rows = frame.documents.flatMap((row) => {
                     const act = decodeDocumentActTarget(row.key, row.fence);
                     const source = documentKeySchema.safeParse(row.source);
@@ -740,7 +714,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     if (cursorMismatch) {
                       entry.cursor = null;
                     }
-                    // Preserve session and documents on transport loss; mark roster incomplete.
                     if (!entry.streamLost) {
                       entry.streamLost = true;
                       entry.connection = crypto.randomUUID();
@@ -792,7 +765,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         for (const [sessionId, entry] of [...sessions.entries()]) {
           const updated = found.get(sessionId);
           if (!updated) {
-            // When `complete: false`, absence is NOT evidence of death: preserve session truth.
             if (!next.complete) continue;
             yield* stopSession(sessionId);
             continue;
@@ -825,7 +797,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       yield* transport.roster.pipe(Stream.runForEach(applyRoster), Effect.forkScoped);
 
-      // Ensure the initial roster subscription and snapshot have settled before callers interact.
       yield* Deferred.await(rosterReady);
 
       yield* Effect.addFinalizer(() =>
@@ -923,8 +894,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
               entry = sessions.get(attempt.sessionId);
             }
           }
-          // Re-check active/settled maps after awaiting roster/session startup so a concurrent
-          // cancel or duplicate dispatch cannot race past.
           const racedActive = activeAttempts.get(attempt.requestId);
           if (racedActive) {
             if (
@@ -1027,9 +996,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         const active = activeAttempts.get(requestId);
         if (active) return yield* signalActive(active, "send");
 
-        // Rule 3: Even when requestId is NOT in activeAttempts (post-restart recovery cancel,
-        // late cancel after inFlight cleared, or pre-dispatch cancel), record a pre-dispatch
-        // cancelled entry if absent AND always POST /op/:id/cancel to live session(s) bypassing slots!
         const existingSettled = settledAttempts.get(requestId);
         if (!existingSettled) {
           rememberSettled(requestId, null, null, cancelledDispatched);
@@ -1059,7 +1025,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
               const retry = yield* postCancelNeedsRetry(sid, requestId).pipe(
                 Effect.timeoutOption(cancelRetryTimeout),
               );
-              // A run can register while an untracked cancel is on the wire.
               const nowActive = activeAttempts.get(requestId);
               if (Option.isSome(retry) && retry.value && nowActive?.sessionId === sid) {
                 yield* signalActive(nowActive, "retry");

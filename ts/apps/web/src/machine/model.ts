@@ -1,9 +1,4 @@
 import { routeAddress } from "@pe/host-contracts/agent";
-/**
- * The Machine reading, said in words: the version chip, the status line, and each group's
- * critical state. Runtime ownership comes from the host's enforced connections; stale readings
- * never certify a current match.
- */
 import {
   planWaits,
   updateInProgress,
@@ -15,11 +10,9 @@ import {
 
 import { unsavedOf } from "./session";
 
-/** Settings groups in presentation order; address generation must not own this vocabulary. */
 export const SETTINGS_SECTIONS = ["revit", "update", "host", "notices", "appearance"] as const;
 
 export type GroupKey = (typeof SETTINGS_SECTIONS)[number];
-/** The one address of every Settings group; `session` focuses a Revit row. */
 export const settingsDestination = (section?: GroupKey, session?: string) =>
   routeAddress("settings").link({
     section,
@@ -33,7 +26,6 @@ export const machineOf = (reading: Reading<Machine>): Machine | null =>
       ? null
       : (reading.previous ?? null);
 
-/** The host stopped answering after it had answered: the honest gap, said in the body. */
 export const disconnected = (reading: Reading<Machine>) =>
   reading.state === "stale" && reading.reason === "disconnected";
 
@@ -69,8 +61,6 @@ export function updateProgressWords(state: UpdateProgress) {
 
 export function runtimeIdentity(reading: Reading<Machine>) {
   const host = machineOf(reading)?.host;
-  // Before the first reading there is nothing to say, so the chip is omitted; "unknown" was not a
-  // runtime. A reading without a host identity keeps the door open and says why in its detail.
   if (!host)
     return reading.state === "absent"
       ? { text: "", detail: "Loading settings for this computer…" }
@@ -125,7 +115,6 @@ export function chipText(reading: Reading<Machine>): string {
   return identity.text + (waiting ? ` · ${waiting.latest} ready` : "");
 }
 
-/** The group that opens by itself: Update while a plan waits or a receipt runs (ruling). */
 export function autoOpen(machine: Machine | null): GroupKey | null {
   if (!machine) return null;
   if (planWaits(machine) || updateInProgress(machine.update.lifecycle)) return "update";

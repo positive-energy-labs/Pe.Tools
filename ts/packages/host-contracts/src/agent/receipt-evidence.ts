@@ -5,8 +5,6 @@ import { workKeySchema } from "./route-state.ts";
 import { effectSchema } from "./run-registry.ts";
 import { addressSchema, documentRequestSchema } from "./target.ts";
 
-// Retained evidence is not fresh authority. ADR 0060: a row written before the key cutover names
-// its document by a session and openId; it fails these strict shapes and is dropped, never migrated.
 const incarnation = z.strictObject({
   pid: z.number().int().positive(),
   startedAt: z.number().int().positive(),
@@ -42,8 +40,6 @@ export const retainedWorkKeySchema = z.discriminatedUnion("binding", [
     work: z.string().trim().min(1).max(200),
   }),
   z.object({ ...workFields, binding: z.literal("host") }),
-  // Receipts are durable history: retired host/workspace keys still decode here so old rows read,
-  // but no live Work binds them (`workKeySchema` has only document and file).
   workKeySchema.options[1],
 ]);
 export type RetainedWorkKey = z.infer<typeof retainedWorkKeySchema>;

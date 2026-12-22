@@ -2,28 +2,15 @@ import { z } from "zod";
 import { pageKeySchema } from "./contribution.ts";
 import { documentActTargetSchema } from "./document-key.ts";
 
-/* ── Caller identity (ADR 0077) ───────────────────────────────────────────────────── */
-
-/** How a human reached the host: a browser on loopback or the tailnet, or their own terminal. */
 export const humanViaSchema = z.enum(["local", "tailnet", "lan", "ssh", "cli"]);
-/** Opaque identifier from the pairing issuer, independent of the transport session. */
 export const pairingIdSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
-/**
- * Who is crossing. The host mints it from the transport and `x-pe-context`; it is never parsed
- * from a request body. A Page slug attributes an admitted caller.
- */
 export const callerRunRefSchema = z.strictObject({
   thread: z.string().min(1),
   turn: z.string().min(1),
   attempt: z.string().min(1).optional(),
 });
 
-/**
- * The run a Pea call belongs to, with the engine's own id for the tool call (Claude's tool use,
- * Codex's call id) when the engine sent one. The id names a call only inside its run: a transcript
- * tool item carries the same id, and it is the only join from a journal row to the call that made it.
- */
 const callerRunSchema = callerRunRefSchema.extend({
   engineCallId: z.string().min(1).optional(),
 });
@@ -43,7 +30,6 @@ export const callerSchema = z.discriminatedUnion("kind", [
     login: z.string().optional(),
     device: z.string().optional(),
   }),
-  // Pea carries the run and its causal root when the host has bound the call.
   peaCallerSchema,
   z.strictObject({
     kind: z.literal("external-mcp"),
@@ -54,12 +40,9 @@ export const callerSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("page"),
     page: pageKeySchema,
-    /** Verified Pea run behind a Page request. */
     initiator: peaCallerSchema.optional(),
   }),
-  // SDK claim token, scoped to its own shutdown/window doors.
   z.strictObject({ kind: z.literal("service"), service: z.string() }),
-  // Reads only (D2).
   z.strictObject({ kind: z.literal("anonymous") }),
 ]);
 export type Caller = z.infer<typeof callerSchema>;
@@ -86,7 +69,6 @@ export const refusalCodes = [
   "stale-fence",
   "wrong-model",
 ] as const;
-/** Request admission refuses before any door runs, with one of these or a code from `refusalCodes`. */
 export const identityRefusalCodes = [
   "identity.path",
   "identity.host",
@@ -98,7 +80,6 @@ export const identityRefusalCodes = [
   "runtime.owner-missing",
 ] as const;
 
-/** Every door refuses with this shape: its own name, the reason, and what the person can do. */
 export const refusalSchema = z.strictObject({
   code: z.enum(refusalCodes),
   door: z.string(),

@@ -4,11 +4,6 @@ using Pe.Space;
 
 namespace Pe.Shared.Portable.Tests;
 
-/// <summary>
-///     Deterministic portable proofs for bounded scene-slice policy, dual clock charging rules,
-///     single-store prefix retention (<see cref="SourceGeometryCache{TEntry}.ContainsAll" />),
-///     and honest incomplete projection accounting in <see cref="SceneProjector" />.
-/// </summary>
 [TestFixture]
 public sealed class SpaceSlicePolicyTests {
     private const long TicksPerSecond = 10_000_000;
@@ -139,19 +134,15 @@ public sealed class SpaceSlicePolicyTests {
     public void SetupAndWarmReplayNeverChargeSliceTimeWhileApiHoldMeasuresWholeCall() {
         var clock = new SceneSliceClock(sliceMaxElements: null, sliceMaxMilliseconds: 250.0, TicksPerSecond);
 
-        // Call 1: 1,500 ms of fixed setup (levels/plan/focus) + cold focus miss (400 ms) never spends slice time.
         clock.BeginHold(At(0));
-        clock.RecordMiss(At(400), cachedInSession: true); // focus miss before first context check
+        clock.RecordMiss(At(400), cachedInSession: true);
         Assert.That(clock.AcquiredInSlice, Is.EqualTo(1));
         Assert.That(clock.CachedInSlice, Is.EqualTo(1));
         Assert.That(clock.UncachedWorkMilliseconds, Is.EqualTo(0.0).Within(1e-9),
             "Focus misses before the context loop count elements, never slice milliseconds.");
 
-        // First context check opens the slice clock; still 0 ms uncached context work -> Continue.
         Assert.That(clock.Evaluate(AllRetained), Is.EqualTo(SceneSliceStopKind.Continue));
-        // 500 ms of warm session hits: warm hits never call RecordMiss.
         Assert.That(clock.Evaluate(AllRetained), Is.EqualTo(SceneSliceStopKind.Continue));
-        // One uncached context element takes 260 ms -> crosses 250 ms slice budget.
         clock.RecordMiss(At(260), cachedInSession: true);
         Assert.That(clock.UncachedWorkMilliseconds, Is.EqualTo(260.0).Within(1e-9));
         Assert.That(clock.Evaluate(AllRetained), Is.EqualTo(SceneSliceStopKind.ResumableLimit));
@@ -160,7 +151,6 @@ public sealed class SpaceSlicePolicyTests {
         Assert.That(hold1, Is.EqualTo(2660.0).Within(1e-9), "API hold measures the full Revit call, setup + warm replay included.");
         Assert.That(clock.EndHold(At(9999)), Is.Null, "EndHold is idempotent.");
 
-        // Call 2: shorter hold; LongestHold keeps the max, CumulativeHold sums both.
         clock.BeginHold(At(3000));
         Assert.That(clock.AcquiredInSlice, Is.Zero);
         Assert.That(clock.UncachedWorkMilliseconds, Is.Zero);
@@ -228,8 +218,8 @@ public sealed class SpaceSlicePolicyTests {
     public void SourceGeometryCacheEvictedPrefixDeclaresTerminalExhaustedInsteadOfOscillating() {
         var history = RepeatWhileResumable(capacity: 4_000_000);
         Assert.That(history, Is.EqualTo(new (string?, int)[] {
-            ("slice-budget", 2),           // Call 1 caches A; prefix [A] retained.
-            ("slice-budget-exhausted", 1)  // Call 2 hits A, caches B, LRU evicts A -> never promise a retry.
+            ("slice-budget", 2),
+            ("slice-budget-exhausted", 1)
         }));
     }
 
@@ -310,7 +300,6 @@ public sealed class SpaceSlicePolicyTests {
                 new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
                 AllowDisclosedOmissions: true)).Covered!;
 
-        // Single portable projection counts both snapshot Deferred elements (with or without hostBox) honestly.
         using var offlineVerts = new MemoryStream();
         var offlineRes = SceneProjector.Project(snapshot, decodedMap, replayReq, cover, offlineVerts);
 
@@ -351,7 +340,6 @@ public sealed class SpaceSlicePolicyTests {
         foreach (var context in Enum.GetValues<SceneContextRepresentation>()) {
             var expectedDetail = context == SceneContextRepresentation.Overview ? SpaceDetail.Outline : SpaceDetail.Mesh;
             var basis = new EvidenceBasis("host-doc", OpenFence, 1, [hostObs]);
-            // "No context" is Searches: [], not a 4th Detail enum value.
             IReadOnlyList<SpaceSearch> searchedBoxes = context == SceneContextRepresentation.None
                 ? []
                 : [new SpaceSearch([reach], expectedDetail,
@@ -453,25 +441,21 @@ public sealed class SpaceSlicePolicyTests {
         var enclosingRow = new PrimRow(0, 4, "enclosing", "Generic Models", PrimKind.Solid, enclosingBox, enclosingTris.Length);
         var straddleRow = new PrimRow(0, 5, "straddle", "Generic Models", PrimKind.Solid, straddleBox, straddleTris.Length);
 
-        // 1. Live budget charging: only the 12 in-reach triangles of the compound element count.
         var compoundSurviving = SceneProjector.CountSurvivingTriangles(
             [compoundRow], compoundTris, crop, proximity, focusIndex, runIndex, hasRuns: false, padding: 5.0);
         Assert.That(compoundSurviving, Is.EqualTo(12),
             "Remote disjoint body of a compound solid must not inherit containment or charge the triangle budget.");
 
-        // 2. Single large enclosing solid (every face 19+ ft away) still survives containment.
         var enclosingSurviving = SceneProjector.CountSurvivingTriangles(
             [enclosingRow], enclosingTris, crop, proximity, focusIndex, runIndex, hasRuns: false, padding: 5.0);
         Assert.That(enclosingSurviving, Is.EqualTo(12),
             "A single connected solid enclosing focus must still survive even when its faces lie past padding.");
 
-        // 3. Two remote disjoint solids whose union AABB straddles focus must not falsely inherit containment.
         var straddleSurviving = SceneProjector.CountSurvivingTriangles(
             [straddleRow], straddleTris, crop, proximity, focusIndex, runIndex, hasRuns: false, padding: 5.0);
         Assert.That(straddleSurviving, Is.Zero,
             "Disjoint remote bodies whose union box encloses focus must not inherit containment.");
 
-        // 4. End-to-end projection matching SpaceHostContextCacheProofTests (MaxTriangles: 36).
         EncodedGeometryChunk Encode(long id, string uid, Aabb box, Triangle3[] tris) =>
             SpaceGeometryChunkCodec.Encode(
                 new ObservationKey("host-doc", uid, "v1", RepresentationKind.NativeMesh),

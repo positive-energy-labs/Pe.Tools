@@ -22,19 +22,14 @@ public record RuntimeStatus(
     string? RuntimeFramework
 );
 
-/// <summary>
-///     In-process runtime registry and process session identity for the Revit add-in.
-/// </summary>
 public static class HostRuntime {
     private static readonly object Sync = new();
     private static readonly Lazy<string?> ProcessSessionId = new(ComputeProcessSessionId);
     private static SettingsRuntimeRegistry? _moduleRegistry;
     private static int _generation;
 
-    /// <summary>The broker session id for this Revit process incarnation, matching TS <c>computeBridgeSessionId</c>.</summary>
     public static string? ConnectedSessionId => _moduleRegistry is null ? null : ProcessSessionId.Value;
 
-    /// <summary>Non-zero once initialized; increments on re-initialization.</summary>
     public static int ConnectionGeneration => Volatile.Read(ref _generation);
 
     internal static SettingsRuntimeRegistry RequireModuleRegistry() => RequireModuleRegistry(_moduleRegistry);

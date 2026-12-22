@@ -356,13 +356,10 @@ public static partial class SpaceReplay {
         var requiredDetail = DetailForSceneContext(contextMode);
         var effectivePadding = overview ? dedupReq.ContextPaddingFt : Math.Max(5.0, dedupReq.ContextPaddingFt);
 
-        // If every requested focus member was unresolved before reaching the engine and there are no bounds,
-        // refuse honestly with Omitted (no live retry can resolve client-dropped ids).
         if (dedupFocus.Count == 0 && dedupReq.Bounds is null && dedupReq.UnresolvedElementIds is { Count: > 0 })
             return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted,
                 "No requested focus element could be resolved to a UniqueId.", RegionGap.Omitted);
 
-        // 1. Validate focus readings separately from context boxes: unrelated retained evidence NEVER answers for an unobserved focus.
         var readingByKey = new Dictionary<(Placement Placement, string UniqueId), FocusReading>();
         foreach (var fr in snapshot.FocusReadings ?? []) {
             if (fr?.Subject is not null) readingByKey[(fr.Subject.Placement, fr.Subject.SubjectUniqueId)] = fr;
@@ -432,8 +429,6 @@ public static partial class SpaceReplay {
                 presentFocus.Add((focusSub, rb));
                 continue;
             }
-            // Linked outline bounds are already in host feet. A first read has only identity,
-            // so native capture resolves that placement and plans its reach there.
             if (focusSub.Placement.LinkUniqueId is not null && contextMode != SceneContextRepresentation.None)
                 linkedReach = ((hasElement ? PlacedBoundsOf(entry.Source, entry.Element) : null)
                     ?? (hasReading ? reading!.Bounds : null))?.Expand(effectivePadding);
@@ -465,15 +460,12 @@ public static partial class SpaceReplay {
         }
 
         if (unobservedFocus.Count > 0) {
-            // Include already-observed focus subjects (e.g., duct runs from overview) whose context
-            // reach is not yet covered at the asked detail so one capture satisfies both focus and context.
             var neededSubjects = contextMode != SceneContextRepresentation.None && dedupReq.Bounds is null && presentFocus.Count > 0
                 ? DeduplicateFocus([.. unobservedFocus, .. UncoveredFocus()])
                 : unobservedFocus;
             return MakeGap(provenance, clock, SpaceReplayGapKind.OutsideReach,
                 $"Requested focus subject(s) have not been observed at the required detail ({contextMode}).",
                 RegionGap.OutsideReach,
-                // Multiple subjects plan independent boxes in native capture, never a hull.
                 neededBox: dedupReq.Bounds ?? (neededSubjects.Count == 1 ? linkedReach : null),
                 neededFocus: new SpaceReplayNeededFocus(neededSubjects, dedupReq.ContextPaddingFt, contextMode, requiredDetail),
                 neededDetail: requiredDetail);
@@ -489,8 +481,6 @@ public static partial class SpaceReplay {
                     RegionGap.Omitted, proposal: removedBy[0]);
         }
 
-        // 2. Validate context boxes through ONE SpaceCoverage.Cover gate:
-        //    None -> 0 boxes; Overview -> Outline | Mesh | MeshWithCurves; Meshes -> Mesh | MeshWithCurves.
         var requiredBoxes = new List<Aabb>();
         if (contextMode != SceneContextRepresentation.None) {
             if (dedupReq.Bounds is { } explicitBounds) {
@@ -510,8 +500,6 @@ public static partial class SpaceReplay {
             AllowDisclosedOmissions: true);
         var covered = SpaceCoverage.Cover(snapshot.Basis, searchedBoxes, coverAsk);
         if (!covered.IsCovered) {
-            // Focus-based scene gaps name the uncovered focus subjects so native capture plans
-            // per-element reach boxes instead of a single hull bounding box.
             if (covered.Gap?.Kind == SpaceReplayGapKind.OutsideReach
                 && dedupReq.Bounds is null && contextMode != SceneContextRepresentation.None && presentFocus.Count > 0) {
                 var uncovered = UncoveredFocus();
@@ -548,7 +536,6 @@ public static partial class SpaceReplay {
         var bytes = psc1.ToArray();
         var staged = new SpaceStagedFile(SpaceGeometryChunkCodec.ComputeSha256Hex(bytes), bytes.LongLength);
         SpaceStagingReceipt? receipt = null;
-        // A picture the host already holds under this digest is not staged again: no staging in its receipt.
         if (stageScene is not null && heldScenes?.Contains(staged.Sha256) != true)
             (staged, receipt) = stageScene(output => output.Write(bytes, 0, bytes.Length));
 

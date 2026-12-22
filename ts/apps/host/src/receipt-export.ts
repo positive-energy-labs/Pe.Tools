@@ -82,8 +82,6 @@ const eventFields = {
   ui_feedback: words(
     "feedback_id comment url selector ui_component components html rect viewport picture picture_error",
   ),
-  // Owner ruling 2026-10-14: Pea's own report on its tooling leaves the machine automatically while
-  // users are coworkers. It rides beside the ui_feedback exception in ADR 0018.
   agent_feedback: words(
     "feedback_id surface expected observed workaround refs caller_kind thread_id turn_id",
   ),
@@ -97,7 +95,6 @@ type ExportEvent = {
   properties: Record<string, unknown>;
 };
 
-// Compiled Pe.App command types, never ribbon labels or authored task/Pod ids. C# emits the list.
 const commandCodes: ReadonlySet<string> = new Set(nativeCommandCodes);
 const readings = new Set(
   readingRequestSchema.options.flatMap((s) =>
@@ -165,7 +162,6 @@ function projectAction(action: ActionReceipt, at: Date, stamp: ReceiptStamp): Ex
   );
 }
 
-/** Construct, rather than redact, the only remote event shape. Unknown identity stays local. */
 function projectReceipt({ at, body, join, stamp }: Receipt): ExportEvent | null {
   if (!stamp) return null;
   const ts = new Date(at);
@@ -238,12 +234,10 @@ function projectReceipt({ at, body, join, stamp }: Receipt): ExportEvent | null 
         join,
       );
     default:
-      // Includes retired `turn` receipts: retained locally, never exported.
       return null;
   }
 }
 
-/** The one remote event shape: allowlisted fields, then the host's stamps. */
 function stamped(
   event: EventName,
   properties: Record<string, unknown>,
@@ -275,7 +269,6 @@ function stamped(
   };
 }
 
-/** The PC and Windows account an installed host runs as (ADR 0073). */
 export type InstalledPerson = { machine_name: string; windows_user: string };
 const personName = z
   .string()
@@ -284,7 +277,6 @@ const personName = z
   .max(256)
   .regex(/^[^\p{Cc}]+$/u);
 
-/** Read by this host process from the OS, never from a caller; dev and any failure name nobody. */
 export function installedPerson(lane: Lane): InstalledPerson | null {
   if (lane !== "installed") return null;
   try {
@@ -297,10 +289,6 @@ export function installedPerson(lane: Lane): InstalledPerson | null {
   }
 }
 
-/**
- * The outbound properties: these person keys are written last, so no producer field can supply or
- * override them. Without a person they are cleared and PostHog keeps no person profile.
- */
 export function withPerson(properties: Record<string, unknown>, person: InstalledPerson | null) {
   return {
     ...properties,
@@ -330,7 +318,6 @@ const DEADLINE_MS = 2000;
 const { command, hostFact, opAttempt } = peDbSchema;
 const receiptId = sql<string>`json_extract(${hostFact.payloadJson}, '$.id')`;
 
-// IDs may be authored strings. Only forward UUIDs already present on the request.
 const uuid = (id: unknown) => z.uuid().safeParse(id).data;
 function callerReceiptJoin(caller: Caller) {
   return caller.kind === "pea"
@@ -389,7 +376,6 @@ function storeReceipt(db: CoreDb, receipt: Receipt, at: number, keepFirstUpdate 
   return true;
 }
 
-/** HostFacts already tails committed journal transitions from this boot's starting sequence. */
 export function actionSubscriber(stamp: ReceiptStamp | null, send?: (event: ExportEvent) => void) {
   return ({ event, at }: HostFactEntry) => {
     if (!stamp || !send || event.kind !== "receipt" || event.receipt.body.kind !== "action") return;
@@ -415,8 +401,6 @@ export function createReceiptExport(
       .finally(() => pending.delete(work));
   };
 
-  // captureImmediate resolves even after an HTTP error. Read this request's own response
-  // so a concurrent send can never confirm another person's feedback.
   async function send({ event, distinctId, timestamp, properties }: ExportEvent) {
     if (!client || pending.size >= 64) return "failed";
     try {
@@ -558,7 +542,6 @@ export function createReceiptExport(
 
 export type ReceiptExporter = ReturnType<typeof createReceiptExport>;
 
-// H bakes these into the actual host module graph and served web artifact. Missing evidence is local-only.
 declare const __PE_HOST_RECEIPT_BUILD__:
   | { version: string; build: string; commit: string }
   | undefined;
@@ -602,13 +585,9 @@ export function admittedReceiptStamps(
     web: admitBuild("web", servedWebStamp, install, processSessionId, lane),
   };
 }
-/** The diagnostics collection already takes `host*.log.txt` from the product logs folder. */
 export const activityExportPath = (rootPath: string) =>
   join(rootPath, productPathNames.logsDirectoryName, "host-activity.log.txt");
 
-/** ADR 0076: the whole activity record, window titles included, one JSON row per line, for the
- * diagnostics export only. Nothing here reaches PostHog. Replaced atomically so a collection
- * never reads half a file. */
 export const writeActivityExport = (db: AuthorityDb["Service"], file: string, previous?: string) =>
   db
     .read((tx) => readActivity(tx, 0, Number.MAX_SAFE_INTEGER))
@@ -626,7 +605,6 @@ export const writeActivityExport = (db: AuthorityDb["Service"], file: string, pr
       ),
     );
 
-/** One exporter and client per desktop host scope. */
 export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporter>()(
   "pe/ReceiptExport",
 ) {
@@ -654,7 +632,6 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
             Effect.catchCause((cause) => Effect.logWarning("Activity export unavailable", cause)),
           ),
         );
-        // Existing Promise-shaped HTTP and startup callers enter through this layer-owned fiber set.
         const run = yield* FiberSet.makeRuntimePromise();
         const client = analytics
           ? new PostHog(reveal(analytics.apiKey), {
@@ -694,7 +671,6 @@ type NativeReceiptProducer = {
   }>;
 };
 
-/** The connection admits the native incarnation and payload; only the verified bridge session ID links events. */
 export const acceptNativeProducer = Effect.fn("ReceiptExport.acceptNativeProducer")(function* (
   exporter: ReceiptExporter,
   producer: NativeReceiptProducer,

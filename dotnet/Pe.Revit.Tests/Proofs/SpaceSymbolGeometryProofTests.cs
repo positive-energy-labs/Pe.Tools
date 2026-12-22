@@ -5,7 +5,6 @@ using Vector3 = System.Numerics.Vector3;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Real mapped symbol geometry must retain nested transforms and winding without instance copies.</summary>
 public sealed class SpaceSymbolGeometryProofTests {
     [Test]
     public void NestedSymbolsMatchCopiedGeometryInRotatedReflectedHostFrame(UIApplication uiApplication) {
@@ -30,7 +29,6 @@ public sealed class SpaceSymbolGeometryProofTests {
                 library.AddDefinitionType(definition, type.Id);
                 using var localPlane = Plane.CreateByNormalAndOrigin(XYZ.BasisX, XYZ.Zero);
                 using var localReflection = Transform.CreateReflection(localPlane);
-                // More than the former four-level walk limit; copied geometry used a different expansion path.
                 for (var depth = 0; depth < 6; depth++) {
                     using var rotation = Transform.CreateRotation(XYZ.BasisZ, 0.17 + depth * 0.03);
                     using var translation = Transform.CreateTranslation(new XYZ(1 + depth, -2, 0.25));
@@ -53,8 +51,6 @@ public sealed class SpaceSymbolGeometryProofTests {
             using (var geometry = subject.get_Geometry(options))
                 Assert.That(geometry!.OfType<GeometryInstance>().Any(), Is.True, "Fixture must exercise actual mapped GeometryInstance.");
 
-            // A verb can warm the same native mesh key that a later scene stages. After
-            // eviction, a cold scene must produce exactly the same bytes at this revision.
             var source = new Pe.Revit.Space.Partition(0, document, SourceKind.Host, null, Transform.Identity);
             source.Build(0, [subject], includeCurves: false);
             var request = new SceneRequest([subject.Id.Value()], ContextRepresentation: SceneContextRepresentation.Meshes);
@@ -164,7 +160,6 @@ public sealed class SpaceSymbolGeometryProofTests {
     private static void AssertMatchingTriangles(IReadOnlyList<Tri> actual, IReadOnlyList<Tri> expected, string scenario) {
         var scale = Math.Max(1, actual.Concat(expected).SelectMany(t => new[] { t.A, t.B, t.C })
             .SelectMany(p => new[] { Math.Abs(p.X), Math.Abs(p.Y), Math.Abs(p.Z) }).Max());
-        // Affine composition rounds before float quantization; use the existing proximity gate's scale margin.
         var tolerance = scale * Math.Pow(2, -21);
         var unmatched = expected.ToList();
         var maximum = 0.0;
@@ -175,7 +170,6 @@ public sealed class SpaceSymbolGeometryProofTests {
             for (var i = 0; i < unmatched.Count; i++) {
                 var candidate = unmatched[i];
                 var vertices = new[] { candidate.A, candidate.B, candidate.C };
-                // Cyclic permutations preserve winding; reversing vertices is deliberately forbidden.
                 for (var shift = 0; shift < 3; shift++) {
                     var distance = 0.0;
                     for (var vertex = 0; vertex < 3; vertex++)

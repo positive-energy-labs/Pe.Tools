@@ -2,11 +2,6 @@ using Pe.Shared.RevitData.Placement;
 
 namespace Pe.Shared.Portable.Tests.PlacementBuild;
 
-/// <summary>
-///     own-cut-astra-terminal-set: the placement owner decodes one typed intent once, before any transaction, and
-///     the set it compares with <c>ExpectedTerminalIds</c> is the set it solves, rolls back and converts. Astra's
-///     input: <c>branches.terminals = [55, "88"]</c> with expected <c>[55]</c>.
-/// </summary>
 public sealed class PlacementIntentTests {
     private static string Intent(string terminals) =>
         "{ \"name\": \"t\", \"level\": \"Level 1\", \"system\": \"Supply Air\", " +

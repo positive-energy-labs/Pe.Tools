@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Pe.Shared.StorageRuntime.FamilyFoundry;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
@@ -6,19 +7,17 @@ using Pe.Shared.RevitData.Schedules;
 
 namespace Pe.Shared.RevitData.Families;
 
-/// <summary>
-///     The one patch file shape (VERDICTS-R1 §8, amended by R2 F13/F14): `{ select, patch, run }`.
-///     <para><see cref="Patch" /> is a FRAGMENT of <see cref="FamilyModel" />, not a second contract: it is
-///     held as a <see cref="JObject" /> and merged onto the current document's JSON by <see cref="Apply" />
-///     with three rules — omission = unchanged, `null` = delete, `{}` = ensure exists (a full object creates
-///     or replaces, a scalar or array replaces) — and the MERGED JSON is then parsed by
-///     <see cref="FamilyModelJson.Parse" />. Every slot grammar, enum, converter, macro and validator rule
-///     therefore applies to a patch for free, and there is no nullable twin of the model to drift.</para>
-///     <para><see cref="Select" /> is `{ names[], categories[], placedOnly }`; `{}` selects every family
-///     (8 of 51 corpus profiles had no selector). <see cref="Run" /> holds non-document rules; a wildcard
-///     value rule is a run rule, never a document value, because names are identity.</para>
-///     The fragment schema is derived mechanically by <see cref="FamilyPatchSchema.Derive" />.
-/// </summary>
+[Description(
+    "The one patch file shape (VERDICTS-R1 §8, amended by R2 F13/F14): `{ select, patch, run }`.\n" +
+    "Patch is a FRAGMENT of FamilyModel, not a second contract: it is\n" +
+    "held as a JObject and merged onto the current document's JSON by Apply\n" +
+    "with three rules — omission = unchanged, `null` = delete, `{}` = ensure exists (a full object creates\n" +
+    "or replaces, a scalar or array replaces) — and the MERGED JSON is then parsed by\n" +
+    "Parse. Every slot grammar, enum, converter, macro and validator rule\n" +
+    "therefore applies to a patch for free, and there is no nullable twin of the model to drift.\n" +
+    "Select is `{ names[], categories[], placedOnly }`; `{}` selects every family\n" +
+    "(8 of 51 corpus profiles had no selector). Run holds non-document rules; a wildcard\n" +
+    "value rule is a run rule, never a document value, because names are identity.\nThe fragment schema is derived mechanically by Derive.\n            ")]
 [JsonObject(MemberSerialization.OptIn)]
 public sealed class FamilyPatch {
     [JsonProperty("select")]
@@ -30,7 +29,6 @@ public sealed class FamilyPatch {
     [JsonProperty("run", NullValueHandling = NullValueHandling.Ignore)]
     public PatchRun? Run { get; init; }
 
-    /// <summary>Evaluate creation rules against this family; explicit patch fields always take precedence.</summary>
     public JObject ResolveParameterRules(FamilyModel current) {
         var conditional = new JObject();
         foreach (var (name, parameter) in this.Run?.ParametersIfSourceExists ?? [])
@@ -48,7 +46,6 @@ public sealed class FamilyPatch {
         Formatting = Formatting.Indented
     };
 
-    /// <summary>Strict parse of a patch file; the fragment itself is checked only when merged and parsed as a model.</summary>
     public static FamilyPatch Parse(string json) {
         var token = JToken.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
         if (token is JObject o) {
@@ -68,7 +65,6 @@ public sealed class FamilyPatch {
         return patch;
     }
 
-    /// <summary>Merge the fragment onto one current document. Pure; returns the merged JSON to parse.</summary>
     public static JObject Apply(JObject current, JObject patch) {
         patch = ExpandMacros(current, patch);
         var result = (JObject)current.DeepClone();
@@ -86,7 +82,6 @@ public sealed class FamilyPatch {
             if (authored?["formula"] is { Type: not JTokenType.Null }) merged?.Remove("value");
             if (parameter.Value.Type != JTokenType.Null && authored?["value"] is not { Type: not JTokenType.Null } && authored?["formula"] is not { Type: not JTokenType.Null }) continue;
             foreach (var type in (result["types"] as JObject)?.Properties() ?? []) {
-                // Explicit type cells override an explicit uniform value; captured cells do not.
                 if (patch["types"]?[type.Name] is JObject row && row.ContainsKey(parameter.Name)) continue;
                 (type.Value as JObject)?.Remove(parameter.Name);
             }
@@ -100,7 +95,6 @@ public sealed class FamilyPatch {
         var details = (patch["details"] as JObject)?.Properties().Where(p => p.Value is JObject detail && detail["curves"] is JArray { Count: > 1 }).ToList() ?? [];
         if (forms.Count == 0 && details.Count == 0) return patch;
 
-        // Expand authored shorthand before it encounters the native expanded representation.
         var parameters = (JObject?)current["parameters"]?.DeepClone() ?? new JObject();
         if (patch["parameters"] is JObject authoredParameters) Merge(parameters, authoredParameters);
         var input = new JObject { ["family"] = (current["family"] ?? patch["family"])?.DeepClone(), ["parameters"] = parameters, ["forms"] = new JObject(forms.Select(p => new JProperty(p.Name, p.Value.DeepClone()))) };
@@ -122,7 +116,6 @@ public sealed class FamilyPatch {
         return result;
     }
 
-    /// <summary>Merge, parse, validate in one call.</summary>
     public static FamilyModelParseResult Apply(string currentJson, string patchJson) =>
         FamilyModelJson.Parse(Apply(JObject.Parse(currentJson), JObject.Parse(patchJson)).ToString());
 
@@ -130,20 +123,20 @@ public sealed class FamilyPatch {
         foreach (var prop in patch.Properties()) {
             switch (prop.Value.Type) {
                 case JTokenType.Null:
-                    target.Remove(prop.Name);                       // null = delete
+                    target.Remove(prop.Name);
                     break;
                 case JTokenType.Object when target[prop.Name] is JObject existing:
-                    Merge(existing, (JObject)prop.Value);           // recurse: omission inside = unchanged
+                    Merge(existing, (JObject)prop.Value);
                     break;
                 default:
-                    target[prop.Name] = prop.Value.DeepClone();     // {} = ensure exists; object/scalar/array = create or replace
+                    target[prop.Name] = prop.Value.DeepClone();
                     break;
             }
         }
     }
 }
 
-/// <summary>The whole observed selector vocabulary of the 51-profile corpus. Empty = every family.</summary>
+[Description("The whole observed selector vocabulary of the 51-profile corpus. Empty = every family.")]
 [JsonObject(MemberSerialization.OptIn)]
 public sealed class PatchSelect {
     [JsonProperty("names", NullValueHandling = NullValueHandling.Ignore)]
@@ -161,27 +154,26 @@ public sealed class PatchSelect {
     [JsonProperty("categories", NullValueHandling = NullValueHandling.Ignore)]
     public List<FamilyCategory>? Categories { get; init; }
 
-    /// <summary>Only families with at least one placed instance (`IncludeUnusedFamilies == false` in the legacy selector).</summary>
+    [Description("Only families with at least one placed instance (`IncludeUnusedFamilies == false` in the legacy selector).")]
     [JsonProperty("placedOnly", NullValueHandling = NullValueHandling.Ignore)]
     public bool? PlacedOnly { get; init; }
 }
 
-/// <summary>Non-document rules applied after the merge, per family, per type.</summary>
+[Description("Non-document rules applied after the merge, per family, per type.")]
 [JsonObject(MemberSerialization.OptIn)]
 public sealed class PatchRun {
-    /// <summary>Ensure each target only when it or a named source exists in the current family. Retained in exported intent.</summary>
+    [Description("Ensure each target only when it or a named source exists in the current family. Retained in exported intent.")]
     [JsonProperty("parametersIfSourceExists", NullValueHandling = NullValueHandling.Ignore)]
     public Dictionary<string, FamilyModelParameter>? ParametersIfSourceExists { get; init; }
 
     [JsonProperty("electricalConnectorParameters", NullValueHandling = NullValueHandling.Ignore)]
     public ElectricalConnectorParameterRule? ElectricalConnectorParameters { get; init; }
 
-    /// <summary>
-    ///     Blank cells (per type: `HasValue(FamilyType, FamilyParameter)` false) of parameters whose
-    ///     <see cref="DataType" /> is in <see cref="BlankRule.Specs" /> become <see cref="BlankRule.Value" />.
-    ///     Spec-keyed on purpose (critic F14): one scalar would set blank lengths to minus one foot and
-    ///     flip blank Yes/No on. Lengths and Yes/No are opt-in by naming their spec.
-    /// </summary>
+    [Description(
+        "Blank cells (per type: `HasValue(FamilyType, FamilyParameter)` false) of parameters whose\n" +
+        "DataType is in Specs become Value.\n" +
+        "Spec-keyed on purpose (critic F14): one scalar would set blank lengths to minus one foot and\n" +
+        "flip blank Yes/No on. Lengths and Yes/No are opt-in by naming their spec.\n            ")]
     [JsonProperty("blanksBecome", NullValueHandling = NullValueHandling.Ignore)]
     public List<BlankRule>? BlanksBecome { get; init; }
 
@@ -191,30 +183,25 @@ public sealed class PatchRun {
     [JsonProperty("sort", NullValueHandling = NullValueHandling.Ignore)]
     public SortParamsSettings? Sort { get; init; }
 
-    /// <summary>
-    ///     Named Revit failures and what FF lets Revit do with each (kaitpw 2026-09-08). Absent = <see cref="FailureAction.Reject"/>:
-    ///     the family rolls back. Names are the keys of <c>FamilyFailurePolicy.KnownFailures</c> (Pe.Revit); an unknown name fails
-    ///     the patch. Every resolution Revit takes lands on the receipt as a RunEffect with the element ids.
-    /// </summary>
+    [Description(
+        "Named Revit failures and what FF lets Revit do with each (kaitpw 2026-09-08). Absent = Reject:\n" +
+        "the family rolls back. Names are the keys of FamilyFailurePolicy.KnownFailures (Pe.Revit); an unknown name fails\n" +
+        "the patch. Every resolution Revit takes lands on the receipt as a RunEffect with the element ids.\n            ")]
     [JsonProperty("failures", NullValueHandling = NullValueHandling.Ignore)]
     public Dictionary<string, FailureAction>? Failures { get; init; }
 
-    /// <summary>
-    ///     A Revit-owned built-in source (Model, Manufacturer, Type Comments) cannot be removed, so it reads its destination through a formula
-    ///     `= &lt;destination&gt;` instead (kaitpw 2026-09-08: essential, on by default). False leaves built-ins untouched.
-    /// </summary>
+    [Description(
+        "A Revit-owned built-in source (Model, Manufacturer, Type Comments) cannot be removed, so it reads its destination through a formula\n" +
+        "`= <destination>` instead (kaitpw 2026-09-08: essential, on by default). False leaves built-ins untouched.\n            ")]
     [JsonProperty("backlinkBuiltIns")]
     public bool BacklinkBuiltIns { get; init; } = true;
 }
 
-/// <summary>What a family visit lets Revit do with one named failure.</summary>
+[Description("What a family visit lets Revit do with one named failure.")]
 [JsonConverter(typeof(StringEnumConverter), true)]
 public enum FailureAction {
-    /// <summary>Roll the family back with the failure text (default).</summary>
     Reject,
-    /// <summary>Let Revit take its first permitted non-modal resolution (unlock constraints, detach, fix, delete, skip). Geometry may change; the receipt says so.</summary>
     Resolve,
-    /// <summary>Delete a warning and carry on. Errors cannot be deleted and reject.</summary>
     Delete
 }
 
@@ -229,12 +216,13 @@ public sealed class ElectricalConnectorParameterRule {
     [JsonProperty("apparentPower", Required = Required.Always)]
     public string ApparentPower { get; init; } = null!;
 
-    /// <summary>Retained family-parameter intent. No connector target is assumed until native capability is proven.</summary>
+    [Description("Retained family-parameter intent. No connector target is assumed until native capability is proven.")]
     [JsonProperty("minimumCircuitAmpacity", Required = Required.Always)]
     public string MinimumCircuitAmpacity { get; init; } = null!;
 
-    /// <summary>Create one power-balanced connector on a native host when the family has none. Default false: creating a
-    /// connector on a host nobody chose is a mutation a patch has to ask for. True associates or creates.</summary>
+    [Description(
+        "Create one power-balanced connector on a native host when the family has none. Default false: creating a\n" +
+        "            connector on a host nobody chose is a mutation a patch has to ask for. True associates or creates.")]
     [JsonProperty("createIfAbsent")]
     public bool CreateIfAbsent { get; init; }
 }
@@ -248,7 +236,6 @@ public sealed class BlankRule {
     public PortableValue Value { get; init; }
 }
 
-/// <summary>Derives the patch-fragment schema from the model schema: same `$defs`, `required` stripped, every property and map value nullable.</summary>
 public static class FamilyPatchSchema {
     public static JObject Derive(JObject modelSchema) {
         var patch = (JObject)modelSchema.DeepClone();

@@ -1,7 +1,3 @@
-/**
- * The picture's adapter onto subject attention: numeric ElementIds through the pane's element index,
- * and the `issue:` kind the picture's issue marks hover. Kinds are open; each feature owns its own.
- */
 import * as Atom from "effect/reactivity/Atom";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useCallback, useContext, useMemo } from "react";
@@ -14,7 +10,6 @@ import {
 } from "../attention.tsx";
 import { useElementIndex } from "../element-index.ts";
 
-/** Numeric IDs stop at the native scene adapter; attention itself only carries Subject keys. */
 export function useElementAttention() {
   const doc = useContext(AttentionDocument) ?? "";
   const registry = useContext(RegistryContext);
@@ -49,7 +44,6 @@ const hoveredIssue = Atom.family((doc: string) =>
 );
 export const useHoveredIssue = () =>
   useAtomValue(hoveredIssue(useContext(AttentionDocument) ?? ""));
-/** Hover an issue mark; leaving clears hover only while it is still this document's issue. */
 export function useIssueHover() {
   const doc = useContext(AttentionDocument) ?? "";
   const registry = useContext(RegistryContext);

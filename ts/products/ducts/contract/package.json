@@ -6,6 +6,8 @@
   "exports": {
     "./fixtures/synthetic-snapshot.json": "./src/fixtures/synthetic-snapshot.json",
     "./reading": "./src/reading.ts",
+    "./vocabulary.neutral": "./src/vocabulary.neutral.ts",
+    "./work-cells.neutral": "./src/work-cells.neutral.ts",
     "./system-work": "./src/system-work.ts",
     "./pea-guide": "./src/pea-guide.ts",
     "./criterion-words.neutral": "./src/criterion-words.neutral.ts",

@@ -13,7 +13,6 @@ import {
   type HostSessionScope,
 } from "@pe/host-contracts/operation-types";
 
-/** What a /call response says it actually ran against; headers absent means no Revit session. */
 export type ResolvedTarget = { session: string | null; documentKey?: string };
 
 type HostRpcCallerOptions = HostSessionScope & {
@@ -26,7 +25,6 @@ export type HostOperationCallResult =
   | { ok: true; key: string; capture?: { id: string; url: string }; response: unknown }
   | { ok: false; key: string; status?: number; message: string; problem?: unknown };
 
-/** Read-only HTTP caller over `POST /call`. Mutations belong to Host Do (`capabilities.act`). */
 export class HostRpcCaller {
   private readonly options: Required<Pick<HostRpcCallerOptions, "hostBaseUrl">> &
     HostRpcCallerOptions;

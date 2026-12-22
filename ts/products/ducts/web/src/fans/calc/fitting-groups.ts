@@ -1,18 +1,8 @@
 import type { CalcFitting, CalcInputs } from "./model.ts";
-/**
- * The Fittings census grouped by what a choice keys on (kaitpw 2026-10-30: "fittings list should
- * probably be grouped"). A table choice is per rule and document-wide (Work `rules`), so a matched
- * fitting sits under its rule; an assignment is per family for the fittings no rule matches (Work
- * `ruleAssignments`), so an unmatched fitting sits under its family; a proposed fitting no rule
- * prices stands alone. A choice already in Work that no fitting of this fan reads keeps its header,
- * so it can still be seen, cleared and restored. Each option says what it means (the ASHRAE
- * fitting the table describes), never the mechanism.
- */
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
 import { ruleByKey, ruleWords } from "@pe/ducts-domain/loss-rules";
 import type { ElementPart as SubjectPart } from "../../subject-text.tsx";
 
-/** "CD3-1  Elbow, Die Stamped, 90 Degree, r/D = 1.5 (UMC 1985, Report SRF785)" → the fitting words. */
 export const tableMeaning = (
   id: string,
   titles: Readonly<Record<string, string>>,
@@ -28,9 +18,7 @@ export const tableMeaning = (
 type GroupChoice = {
   key: string;
   label: string;
-  /** What picking it means: the ASHRAE fitting, and how far the choice reaches. */
   sub: string;
-  /** What it writes; null for the current choice. */
   edits: DuctsCalcEdits | null;
   current: boolean;
 };
@@ -40,7 +28,6 @@ type GroupMember = {
   subject: SubjectPart[];
   ids: number[];
   lossInWg: number | null;
-  /** Why it is not priced, or the table it reads when that differs from its group's. */
   note: string | null;
 };
 
@@ -48,14 +35,11 @@ export type FittingGroup = {
   key: string;
   kind: "rule" | "family" | "proposed";
   title: string;
-  /** How far a choice in this header reaches. */
   reach: string;
   table: string | null;
   tableMeaning: string | null;
-  /** default, typed, stored, fallback, assigned, or not priced. */
   source: string;
   choices: GroupChoice[];
-  /** What clearing the person's choice writes; null when nothing is chosen. */
   clear: DuctsCalcEdits | null;
   members: GroupMember[];
   lossInWg: number | null;
@@ -98,7 +82,6 @@ export function fittingGroups(
     g.rows.push(f);
     groups.set(key, g);
   }
-  // A choice in Work that no fitting of this fan reads still has a header (it can be cleared).
   for (const rule of Object.keys(inputs?.tables ?? {}))
     if (![...groups.values()].some((g) => g.rows.some((f) => f.rule === rule)))
       groups.set(`rule:${rule}`, { kind: "rule", rows: [], name: rule });
@@ -155,8 +138,6 @@ export function fittingGroups(
           label: t === rule?.table ? `${t} · rule default` : t,
           sub: sub(t, reach),
           current: t === table,
-          // Picking the rule's own table clears a choice instead of typing the default (r16 wrote
-          // "typed CD3-2", which changed nothing and read as a person's choice).
           edits:
             t === table
               ? null

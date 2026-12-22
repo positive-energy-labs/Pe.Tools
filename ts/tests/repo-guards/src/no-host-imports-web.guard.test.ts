@@ -7,7 +7,6 @@ const root = resolve(import.meta.dirname, "../../..");
 const host = join(root, "apps/host");
 const web = join(root, "apps/web");
 
-// The build walk misses type-only imports, unused files and assets read through fs or new URL.
 test("host files never import or address web sources or assets", () => {
   const edges: string[] = [];
   for (const file of globSync(["**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts}"], {

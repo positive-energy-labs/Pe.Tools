@@ -16,14 +16,12 @@ public sealed class ScriptArtifactWriter {
     private string? _resolvedRunRoot;
     private long _totalBytes;
 
-    /// <summary>One run of the pod with this manifest id, or of no pod (an inline snippet) when it is null.</summary>
     public ScriptArtifactWriter(string? podId) => this._podId = podId;
 
     public IReadOnlyList<ScriptArtifactData> Artifacts => this._artifacts;
 
     private string RunRoot => this._resolvedRunRoot ??= PodRuns.NewRunFolder(this._podId);
 
-    // pod.runs can identify an interrupted run before a receipt exists. The host owns the source bytes.
     internal void WriteSource(PodReceipt receipt, string executionId, string? name) {
         var source = receipt.MemberPath is { } path
             ? (object)new { kind = "pod-bundle", pod = receipt.PodId, path, sha256 = receipt.MemberSha256 }

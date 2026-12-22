@@ -1,11 +1,4 @@
-/**
- * ADR 0028 and ADR 0053: the shared value precedence. `run`, then staged `Work`, then `model-store`, which holds
- * rulings only (a role, a verdict, a rule table a receipt retired from Work). A design value never resolves from the store:
- * it is read live as observed `model`, beside its receipt. Then the `user`, `project` and `firm` homes, and `default` (ADR 0037 rule 8). Null/undefined mean absent;
- * invalid wins and blocks fallback, so a bad stored ruling never demotes under the raw model or firm.
- */
-import type { Author } from "./draft.ts";
-import { authorSchema } from "./draft.ts";
+import { authorSchema, type Author } from "./author.ts";
 import { z } from "zod";
 export const VALUE_SOURCES = [
   "run",
@@ -23,7 +16,6 @@ export interface ValueCell<T> {
   version?: string | number | null;
   ref?: string;
   author: Author | null;
-  /** Why a stored cell could not be read (the host's marker). It wins its layer as invalid, so no lower layer answers for it. */
   invalid?: string;
 }
 export type ValueLayers<T> = Partial<Record<ValueSource, ValueCell<T>>>;
@@ -67,7 +59,6 @@ const ref = z
   .refine((value) => value.trim().length > 0, "evidence identity must be nonempty");
 const version = z.union([z.string(), z.number().finite()]).nullable();
 const provenance = { source: z.enum(VALUE_SOURCES), author: authorSchema.nullable(), ref, version };
-/** Work/run valid values require a known caller; invalid winning layers never become fallback. */
 export const validValueSchema = <T extends z.ZodType>(value: T) =>
   z.strictObject({
     status: z.literal("valid"),
@@ -115,7 +106,6 @@ export function resolveValue<T>(
 ): ValueResolution<T> {
   for (const source of VALUE_SOURCES) {
     const cell = layers[source];
-    // An unreadable stored cell blocks fallback: the row is invalid at its own ref, never the model or firm value beneath it.
     if (cell?.invalid)
       return {
         status: "invalid",

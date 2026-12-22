@@ -19,13 +19,11 @@ import { RehearsalOutcomes } from "./store.ts";
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 
-/** A refused or contradicted outcome still clears Revit's staging folder; its bytes never become evidence. */
 const discardRegion = Effect.fn("Rehearsal.discardRegion")(function* (region: unknown) {
   const receipt = stagingReceiptSchema.safeParse(region);
   if (receipt.success) yield* (yield* SpaceStagingInbox).take(receipt.data).pipe(Effect.ignore);
 });
 
-// A gap is never a materialized input. Bind only verified Work at the requested revision.
 export const revisionInputs = Effect.fn("Rehearsal.revisionInputs")(function* (
   document: DocumentKey,
   alternative: RehearsalAlternative,
@@ -94,8 +92,6 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
     });
   }).pipe(Effect.tapError(() => discardRegion(region)));
 
-  // Persist the outcome even if reading the staged bytes fails. A crash here leaves
-  // a confirmed run with a visible missing-observation gap, never a dangling link.
   if (!region || row.state !== "confirmed") {
     yield* discardRegion(region);
     return row;

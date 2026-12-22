@@ -8,10 +8,6 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-/**
- * Canonical portable Drizzle definitions for `pe.db` `kv` and `subject` tables
- * (re-exported by `@pe/host-internal/sqlite` so there is one table definition across the repo).
- */
 export const historyKv = sqliteTable(
   "kv",
   {
@@ -34,7 +30,6 @@ export const historySubject = sqliteTable(
     kind: text("kind").notNull(),
     scopeKey: text("scope_key").notNull(),
     revision: integer("revision").notNull(),
-    /** The route schema stamp the bare `doc_json` was written under; another stamp reads as absent. */
     schemaVersion: integer("schema_version").notNull(),
     sink: text("sink", { enum: ["work", "home-file"] }).notNull(),
     docJson: text("doc_json").notNull(),

@@ -1,32 +1,12 @@
-/**
- * The veil: context opacity follows d = the world
- * distance from a fragment to the nearest opened subject geometry. One rule,
- * camera-independent: orbiting or zooming never changes it. Ground fog and brightness are optional.
- * `falloff` is the rule; the shader
- * mirrors it.
- *
- * d is a baked 3D distance field (one byte per cell, about 2 M cells at most), sampled
- * per fragment by world position. Chosen over a per-vertex attribute because a wall is a few huge
- * triangles whose corners are all far from the segments, so vertex grain cannot light its middle;
- * and over a uniform array of subject boxes because 4 systems plus stubs are thousands of elements
- * and a duct's box is not the duct. Cost: triangle surface rasterization + 3-pass EDT once per
- * subject change, one texture fetch per fragment. Distance is approximate within two cells
- * (surface samples + trilinear interpolation); the shader treats one cell as touching.
- */
 import * as THREE from "three";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { instancePositions } from "@pe/web-kernel/scene/primitives";
 
-/** Distances saturate here (ft); a knob's far edge must stay inside it. */
 export const VEIL_REACH_FT = 64;
-/** Bounded in volume and on each axis (including long, nearly flat scenes). */
-// ponytail: a bounded distance texture samples broad wall interiors correctly at one fetch per
-// fragment, without per-vertex interpolation misses or a loop over thousands of subject boxes.
 const MAX_CELLS = 2 ** 21;
 const MAX_AXIS = 256;
 const MIN_CELL_FT = 0.5;
 
-/** 1 at the subject (d ≤ near), 0 at and past far, a steep power curve between. */
 export function falloff(d: number, nearFt: number, farFt: number, curve: number): number {
   const s = Math.min(1, Math.max(0, (d - nearFt) / Math.max(farFt - nearFt, 1e-3)));
   return (1 - s) ** curve;
@@ -39,7 +19,6 @@ export type VeilField = {
   cellFt: number;
 };
 
-/** The CPU pick uses the texture's linear sample, including its half-cell centre convention. */
 export function veilDistance(field: VeilField, point: readonly number[]): number {
   const at = field.dims.map((n, axis) =>
     Math.max(0, Math.min(n - 1, (point[axis]! - field.min[axis]!) / field.cellFt - 0.5)),
@@ -60,7 +39,6 @@ export function veilDistance(field: VeilField, point: readonly number[]): number
 }
 
 const BIG = 1e12;
-/** Felzenszwalb's exact 1D squared distance transform of `f` (length n) into `d`. */
 function edt1d(f: Float64Array, n: number, d: Float64Array, v: Int32Array, z: Float64Array) {
   let k = 0;
   v[0] = 0;
@@ -84,7 +62,6 @@ function edt1d(f: Float64Array, n: number, d: Float64Array, v: Int32Array, z: Fl
   }
 }
 
-/** Bake d over the scene bounds. No subject: every cell is at the far edge. */
 export function bakeVeil(meshes: SceneMeshes, isSubject: (index: number) => boolean): VeilField {
   const bounds = meshes.bounds;
   const span = [
@@ -125,8 +102,6 @@ export function bakeVeil(meshes: SceneMeshes, isSubject: (index: number) => bool
       a.fromArray(p, t);
       b.fromArray(p, t + 3);
       c.fromArray(p, t + 6);
-      // Scan parallel to the longest edge. Work follows surface area, rather than edge² on a
-      // long skinny duct face. Half-cell spacing covers large faces without a sample-count cap.
       if (
         b.distanceToSquared(c) > a.distanceToSquared(b) &&
         b.distanceToSquared(c) > a.distanceToSquared(c)

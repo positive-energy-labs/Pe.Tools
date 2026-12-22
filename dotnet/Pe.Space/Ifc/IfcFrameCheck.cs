@@ -1,12 +1,9 @@
 namespace Pe.Space.Ifc;
 
-/// <summary>One matched element pair for the M1-e shared-frame check (both boxes in the link document's own frame, in feet).</summary>
 public readonly record struct IfcFrameSample(string GlobalId, Aabb RevitLinkBox, Aabb IfcWorldBox);
 
-/// <summary>Result of the M1-e shared-frame check. Fit nothing: pass only when every checked box face agrees within tolerance.</summary>
 public sealed record IfcFrameCheckResult(bool Passed, string? FallbackReason, int MatchedSamples, double MaxFaceDeviationFt, string? WorstGlobalId = null);
 
-/// <summary>Portable M1-e shared-frame check: 8-16 corner faceted elements, 0.003 ft per box face, zero fitting.</summary>
 public static class IfcFrameCheck {
     public const double ToleranceFt = 0.003;
     public const int MinSamples = 8, TargetSamples = 16;

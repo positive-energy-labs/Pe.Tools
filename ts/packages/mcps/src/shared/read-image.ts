@@ -4,7 +4,6 @@ import { createTool } from "./tool.ts";
 import z from "zod";
 import * as os from "node:os";
 
-/** The path resolved from `~` and the server's cwd, and whether it lies under that cwd. */
 function workspacePathAccess(requested: string) {
   const expanded =
     requested === "~" || /^~[\\/]/.test(requested)
@@ -48,7 +47,6 @@ export interface ReadImageSuccess {
   text: string;
   mediaType: string;
   byteSize: number;
-  /** Base64-encoded image bytes; surfaced to the model as an image part via toModelOutput. */
   data: string;
 }
 
@@ -113,9 +111,6 @@ export const readImage = createTool({
       data: bytes.toString("base64"),
     };
   },
-  // Modern mastra path: the agent loop stores this under providerMetadata.mastra.modelOutput and
-  // the v5 llmPrompt substitutes it as the tool-result output, so the model receives the image
-  // as a media part (translated to image-data for AI SDK v6 providers).
   toModelOutput: (output) => {
     if (!isReadImageSuccess(output)) return undefined;
     return {

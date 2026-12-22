@@ -1,4 +1,5 @@
-﻿using Newtonsoft.Json;
+﻿using System.ComponentModel;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 
 namespace Pe.Shared.RevitData;
@@ -143,8 +144,8 @@ public record RevitAgentBrowserSummary(
     int FamilyCount
 );
 
-/// <param name="Document">The document this summary reads. A headless one (isHeadless) has no active view, selection, or visible categories, so those come back empty.</param>
 public record RevitAgentContextSummaryData(
+    [property: Description("The document this summary reads. A headless one (isHeadless) has no active view, selection, or visible categories, so those come back empty.")]
     RevitDocumentSummary Document,
     RevitDocumentSessionContextData Documents,
     RevitAgentActiveViewContext? ActiveView,
@@ -178,22 +179,14 @@ public record RevitAgentContextResolveData(
     List<RevitDataIssue> Issues
 );
 
-// Limits are nullable so an omitted field survives any deserializer as "unset"
-// (constructor defaults are lost on some wire paths and 0 would clamp to the
-// minimum, silently under-reporting). Collectors substitute the generous
-// defaults documented per field; only explicit out-of-range values warn.
 public record RevitAgentVisibleContextRequest(
-    // default 12
     int? MaxCategories = null,
     List<string>? CategoryNames = null,
-    // default 0
     int? MaxSampleElementsPerCategory = null,
     RevitAgentVisibleContextScope Scope = RevitAgentVisibleContextScope.ActiveViewVisible,
     List<long>? ViewIds = null,
     List<string>? ViewUniqueIds = null,
-    // default 10
     int? MaxViews = null,
-    // default 0
     int? MaxElementHandlesPerCategory = null,
     bool ReturnElementHandlesOnly = false,
     RevitAgentVisibleProjection Projection = RevitAgentVisibleProjection.Counts
@@ -207,21 +200,14 @@ public record RevitAgentVisibleContextData(
     List<RevitAgentVisibleViewSummary>? Views = null
 );
 
-// Nullable limits for the same reason as RevitAgentVisibleContextRequest:
-// omitted must mean "use the generous default", never "clamp to minimum".
 public record RevitAgentViewRenderingStateRequest(
     RevitAgentViewRenderingScope Scope = RevitAgentViewRenderingScope.ActiveView,
     List<long>? ViewIds = null,
     List<string>? ViewUniqueIds = null,
-    // default 6
     int? MaxViews = null,
-    // default 60
     int? MaxFiltersPerView = null,
-    // default 40
     int? MaxHiddenCategoriesPerView = null,
-    // default 25
     int? MaxLinksPerView = null,
-    // default 40
     int? MaxWorksetsPerView = null
 );
 
@@ -318,13 +304,12 @@ public record RevitAgentViewRenderingStateData(
     List<RevitDataIssue> Issues
 );
 
-/// <summary>
-///     What to capture. Omit entirely to capture the active view. Id/UniqueId accept a view,
-///     sheet, viewport (dereferenced to its view), or schedule (must be placed on a sheet).
-///     Name matches view name, sheet name, sheet number, or schedule name — exact first, then
-///     unique substring. OnSheet (sheet number or name) disambiguates names that appear on
-///     multiple sheets and selects which placement of a schedule to capture.
-/// </summary>
+[Description(
+    "What to capture. Omit entirely to capture the active view. Id/UniqueId accept a view,\n" +
+    "sheet, viewport (dereferenced to its view), or schedule (must be placed on a sheet).\n" +
+    "Name matches view name, sheet name, sheet number, or schedule name — exact first, then\n" +
+    "unique substring. OnSheet (sheet number or name) disambiguates names that appear on\n" +
+    "multiple sheets and selects which placement of a schedule to capture.\n            ")]
 public record RevitViewImageTarget(
     long? Id = null,
     string? UniqueId = null,
@@ -332,12 +317,11 @@ public record RevitViewImageTarget(
     string? OnSheet = null
 );
 
-/// <summary>
-///     Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported
-///     with a temporary crop around the focus and, for requested elements, the later of their latest creation phase
-///     and the view's phase, with a filter showing New and Existing. Committed view state is restored afterwards. Requires an editable document;
-///     not supported on sheets.
-/// </summary>
+[Description(
+    "Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported\n" +
+    "with a temporary crop around the focus and, for requested elements, the later of their latest creation phase\n" +
+    "and the view's phase, with a filter showing New and Existing. Committed view state is restored afterwards. Requires an editable document;\n" +
+    "not supported on sheets.\n            ")]
 public record RevitViewImageFocus(
     List<long>? ElementIds = null,
     bool Selection = false,
@@ -351,8 +335,9 @@ public record RevitViewImageRequest(
     int PixelSize = 1500
 );
 
-/// <summary>Axis-aligned model-space XY bounds (feet) of the view's crop, when known. Not a pixel mapping on a
-///     rotated crop; use <see cref="RevitViewImageRegistration" /> to place pixels.</summary>
+[Description(
+    "Axis-aligned model-space XY bounds (feet) of the view's crop, when known. Not a pixel mapping on a\n" +
+    "                rotated crop; use RevitViewImageRegistration to place pixels.")]
 public record RevitViewImageModelRect(
     double MinX,
     double MinY,
@@ -360,20 +345,20 @@ public record RevitViewImageModelRect(
     double MaxY
 );
 
-/// <summary>
-///     Whether a focused capture put the view back. When <see cref="Held" /> is false the image is still good, and
-///     <see cref="Left" /> names what the captured view still carries: crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter.
-/// </summary>
+[Description(
+    "Whether a focused capture put the view back. When Held is false the image is still good, and\n" +
+    "Left names what the captured view still carries: crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter.\n            ")]
 public sealed record RevitViewImageRestore(bool Held, IReadOnlyList<string> Left);
 
-/// <summary>The view used, without inferring who configured a referenced view.</summary>
+[Description("The view used, without inferring who configured a referenced view.")]
 public sealed record Lens(LensBasis Basis, long ViewId);
 
 [JsonConverter(typeof(StringEnumConverter))]
 public enum LensBasis { UserView, PeDefault }
 
-/// <summary>Host-document instance count for a category whose visibility switch is off, not a visible/occluded count.
-/// Does not evaluate filters, phases, worksets, individual hiding, or linked-document contents.</summary>
+[Description(
+    "Host-document instance count for a category whose visibility switch is off, not a visible/occluded count.\n" +
+    "            Does not evaluate filters, phases, worksets, individual hiding, or linked-document contents.")]
 public sealed record Hidden(HiddenKind What, int Count, HiddenWhy Why);
 
 [JsonConverter(typeof(StringEnumConverter))]
@@ -382,51 +367,43 @@ public enum HiddenKind { Links, ScopeBoxes, Levels, Grids, ReferencePlanes, Spac
 [JsonConverter(typeof(StringEnumConverter))]
 public enum HiddenWhy { PeDefault, NotEvaluated }
 
-/// <param name="FilePath">Exported PNG, or null on refusal. A refusal has zero byte size and dimensions.</param>
-/// <param name="Width">Delivered PNG width in pixels, read from the final file (not the export width it was cut from).</param>
-/// <param name="Warning">Why the image is far smaller than asked, in words; null when it is not.</param>
 public record RevitViewImageData(
     RevitAgentContextHandle View,
+    [property: Description("Exported PNG, or null on refusal. A refusal has zero byte size and dimensions.")]
     string? FilePath,
     long ByteSize,
+    [property: Description("Delivered PNG width in pixels, read from the final file (not the export width it was cut from).")]
     int Width,
     int Height,
     Lens Lens,
     IReadOnlyList<Hidden> Hidden,
+    [property: Description("Why the image is far smaller than asked, in words; null when it is not.")]
     string? Warning = null,
     int? ViewScale = null,
     RevitViewImageModelRect? ModelRect = null,
     string? SheetNumber = null,
     RevitViewImageRegistration? Registration = null,
-    // Why an exported image lacks registration. Refused describes a response with no image.
     RevitViewImageRegistrationRefusal? RegistrationRefusal = null,
-    // Null when the capture changed nothing; a focused capture says whether its temporary change was undone.
     RevitViewImageRestore? Restore = null
 ) {
-    /// <summary>
-    ///     Host captures route for exactly the registered PNG (the host keeps every taking), keyed by <see cref="RevitViewImageRegistration.ImageSha256" />;
-    ///     null exactly when <see cref="Registration" /> is. <see cref="FilePath" /> stays the host-side record.
-    /// </summary>
+    [Description(
+        "Host captures route for exactly the registered PNG (the host keeps every taking), keyed by ImageSha256;\n" +
+        "null exactly when Registration is. FilePath stays the host-side record.\n            ")]
     public string? ImageUrl => this.Registration is null ? null : $"/captures/{this.Registration.ImageSha256}.png";
 
-    /// <summary>Focus elements' bounding boxes in delivered pixels (origin top-left, Y down).
-    ///     Clipped to the image; missing geometry and boxes outside the crop are omitted. Bounds do not certify visibility.</summary>
+    [Description(
+        "Focus elements' bounding boxes in delivered pixels (origin top-left, Y down).\n" +
+        "                Clipped to the image; missing geometry and boxes outside the crop are omitted. Bounds do not certify visibility.")]
     public IReadOnlyList<RevitViewImageMark> Marks { get; init; } = [];
 
-    /// <summary>No PNG was exported because every requested element was excluded. NotDrawn gives the reasons.</summary>
+    [Description("No PNG was exported because every requested element was excluded. NotDrawn gives the reasons.")]
     public bool Refused { get; init; }
 
-    /// <summary>Requested elements excluded by phase/filter, hiding, or bounds. Empty does not certify pixels or occlusion.</summary>
+    [Description("Requested elements excluded by phase/filter, hiding, or bounds. Empty does not certify pixels or occlusion.")]
     public IReadOnlyList<RevitViewImageNotDrawn> NotDrawn { get; init; } = [];
 
-    /// <summary>Below this long side a capture is a thumbnail: say so rather than hand it over as a success.</summary>
     public const int SmallLongSide = 400;
 
-    /// <summary>
-    ///     A warning when the delivered long side is under <see cref="SmallLongSide" /> and short of <paramref name="requested" />:
-    ///     ExportImage fits the view's whole extent (View.Outline x Scale) into at most 8000 px, so a crop that is a small part of
-    ///     that extent comes out small.
-    /// </summary>
     public static string? SmallImageWarning(int width, int height, int requested) {
         var longSide = Math.Max(width, height);
         return longSide >= SmallLongSide || longSide >= requested * 0.9
@@ -436,7 +413,7 @@ public record RevitViewImageData(
     }
 }
 
-/// <summary>Where a set of model points sits against a view's model crop. Outside means it can never draw under that view's image.</summary>
+[Description("Where a set of model points sits against a view's model crop. Outside means it can never draw under that view's image.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum RevitCropCoverage {
     Inside,
@@ -444,25 +421,19 @@ public enum RevitCropCoverage {
     Outside
 }
 
-/// <summary>Why a view image carries no <see cref="RevitViewImageRegistration" />.</summary>
+[Description("Why a view image carries no RevitViewImageRegistration.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum RevitViewImageRegistrationRefusal {
-    /// <summary>A sheet, a sheeted schedule, or a view without an active crop: nothing to register against.</summary>
     NoCrop,
-    /// <summary>The exported PNG was not found.</summary>
     NoImage,
-    /// <summary>The crop or the image has no area.</summary>
     DegenerateCrop,
-    /// <summary>The image's aspect disagrees with the crop's, so the PNG is not exactly the crop; refused, not stretched.</summary>
     AspectDisagrees,
-    /// <summary>The crop does not lie inside the exported extent (View.Outline x Scale), so the image cannot hold it.</summary>
     CropOutsideImage
 }
 
-/// <summary>A pixel rectangle of an exported image; <see cref="Left" />/<see cref="Top" /> from the image's top-left.</summary>
 public sealed record RevitViewImagePixelRect(int Left, int Top, int Width, int Height);
 
-/// <summary>An element's projected bounding box in the delivered PNG, in pixels from the top-left.</summary>
+[Description("An element's projected bounding box in the delivered PNG, in pixels from the top-left.")]
 public sealed record RevitViewImageMark(long ElementId, int Left, int Top, int Width, int Height);
 
 public sealed record RevitViewImageNotDrawn(long ElementId, IReadOnlyList<RevitViewImageNotDrawnReason> Reasons);
@@ -472,11 +443,9 @@ public enum RevitViewImageNotDrawnReason {
     ElementMissing, PhaseHidden, ElementHidden, CategoryHidden, NoBoundingBox, OutsideCrop, OutsideSectionBox
 }
 
-/// <summary>
-///     Where the PNG sits in the model: model XY (feet) of the image's top-left, top-right and bottom-left pixel
-///     corners, so a rotated crop stays honest. <see cref="ImageSha256" /> binds it to exactly this file.
-///     When absent, <see cref="RevitViewImageData.RegistrationRefusal" /> says why.
-/// </summary>
+[Description(
+    "Where the PNG sits in the model: model XY (feet) of the image's top-left, top-right and bottom-left pixel\n" +
+    "corners, so a rotated crop stays honest. ImageSha256 binds it to exactly this file.\nWhen absent, RegistrationRefusal says why.\n            ")]
 public record RevitViewImageRegistration(
     int Width,
     int Height,
@@ -485,14 +454,6 @@ public record RevitViewImageRegistration(
     double[] TopRight,
     double[] BottomLeft
 ) {
-    /// <summary>
-    ///     Crop min/max are in the crop box's own frame; origin and bases are its transform projected to model XY.
-    ///     The image's X runs along basisX and its up along basisY, so top-left is (min.X, max.Y).
-    /// </summary>
-    /// <summary>
-    ///     Where model XY points sit against a crop, read in the crop's own frame (same inputs as <see cref="FromCrop" />; a crop
-    ///     transform's bases are orthonormal, so the frame coordinate is a dot product).
-    /// </summary>
     public static RevitCropCoverage Coverage(
         IEnumerable<double[]> points,
         (double X, double Y) min, (double X, double Y) max,
@@ -509,12 +470,6 @@ public record RevitViewImageRegistration(
             : RevitCropCoverage.Crossing;
     }
 
-    /// <summary>
-    ///     Where the crop lies in a plain export of its view. ExportImage (FitToPage) covers R = View.Outline (paper, feet) x Scale, which lies in
-    ///     the crop box's own frame (PROVEN[session, projectA]: Guest House R == CropBox Min..Max; Lower Level R reaches past the crop). Pixel (u, v)
-    ///     is crop-frame (R.minX + u/W * R.w, R.maxY - v/H * R.h). Refuses when the image is not R's aspect (the gate of <see cref="FromCrop" />)
-    ///     or the crop does not lie inside R (±2 px).
-    /// </summary>
     public static (RevitViewImagePixelRect? Rect, RevitViewImageRegistrationRefusal? Refusal) CropPixels(int width, int height,
         (double X, double Y) outlineMin, (double X, double Y) outlineMax, double scale, (double X, double Y) cropMin, (double X, double Y) cropMax) {
         double minX = outlineMin.X * scale, maxY = outlineMax.Y * scale, w = (outlineMax.X - outlineMin.X) * scale, h = (outlineMax.Y - outlineMin.Y) * scale;
@@ -530,10 +485,6 @@ public record RevitViewImageRegistration(
         return r - l < 1 || b - t < 1 ? (null, RevitViewImageRegistrationRefusal.DegenerateCrop) : (new RevitViewImagePixelRect(l, t, r - l, b - t), null);
     }
 
-    /// <summary>
-    ///     The export width that gives the crop <paramref name="requested" /> pixels across, up to ExportImage's 8000 px cap. The cap binds when the
-    ///     crop is under 1/(8000/requested) of the extent; focus capture avoids that by turning annotation crop on, which makes the extent the crop.
-    /// </summary>
     public static int ExportWidth(int requested, (double X, double Y) outlineMin, (double X, double Y) outlineMax, double scale,
         (double X, double Y) cropMin, (double X, double Y) cropMax) =>
         (int)Math.Min(8000, Math.Round(requested * Math.Max(1, (outlineMax.X - outlineMin.X) * scale / (cropMax.X - cropMin.X))));
@@ -545,8 +496,7 @@ public record RevitViewImageRegistration(
     ) {
         double cropW = max.X - min.X, cropH = max.Y - min.Y;
         if (width <= 0 || height <= 0 || cropW <= 0 || cropH <= 0) return (null, RevitViewImageRegistrationRefusal.DegenerateCrop);
-        // ponytail: aspect agreement is the only check that the PNG covers exactly this extent; an extent shifted
-        // without changing its aspect (e.g. annotations past a crop with annotation crop off) would slip through.
+        // TODO: 2026-12-21 Check image origin before trusting registration with annotations outside the crop. Aspect alone misses shifted extents.
         var expectedHeight = width * cropH / cropW;
         if (Math.Abs(height - expectedHeight) > Math.Max(2, expectedHeight * 0.005))
             return (null, RevitViewImageRegistrationRefusal.AspectDisagrees);

@@ -1,14 +1,3 @@
-/**
- * Adoption's three-way comparison (ADR 0075 "Adopt"): for each Work an alternative changed, compare
- * the base point's Work, the alternative's chosen Work and today's live Work by target. A
- * `parameter-values` Work compares by canonical target; any other Work by each changed leaf path.
- *
- * - live still equals base: the chosen value is taken;
- * - live already equals chosen: nothing to do;
- * - otherwise both sides moved: a conflict, unless an explicit resolution names that exact live value.
- *
- * Pure: the caller publishes the merged documents together, or nothing at all.
- */
 import {
   canonicalTargetSchema,
   jsonValue,
@@ -24,7 +13,6 @@ import { canonicalJson, changedPaths, setAt, valueAt, workAddress } from "../jou
 
 export interface AdoptionSide {
   readonly key: WorkKey;
-  /** The point's Work; undefined when the point held none at this key. */
   readonly base: unknown;
   readonly chosen: unknown;
   readonly current: { readonly doc: unknown; readonly revision: number };
@@ -34,7 +22,6 @@ export type AdoptionResolution = z.infer<
   typeof alternativeAdoptRequestSchema
 >["resolutions"][number];
 type AdoptionSlot = AdoptionResolution["current"];
-/** A conflict as the merge finds it; the door adds where it shows (`occurrences`, `affected`). */
 export type MergedConflict = Omit<
   z.infer<typeof adoptionConflictsSchema>["conflicts"][number],
   "occurrences" | "affected"
@@ -50,12 +37,10 @@ export type Merge =
     }
   | { readonly kind: "conflicts"; readonly conflicts: ReadonlyArray<MergedConflict> };
 
-// Work documents are route-checked JSON: a value read out of one decodes as JSON, never asserted.
 const slot = (value: unknown): AdoptionSlot =>
   value === undefined ? { kind: "absent" } : { kind: "value", value: jsonValue.parse(value) };
 const unslot = (value: AdoptionSlot): unknown =>
   value.kind === "absent" ? undefined : value.value;
-/** Absent and `null` stay distinct: only a present value equals a present value. */
 const same = (a: unknown, b: unknown) =>
   (a === undefined) === (b === undefined) && canonicalJson(a) === canonicalJson(b);
 
@@ -66,7 +51,6 @@ const targetsOf = (doc: unknown): Record<string, unknown> => {
     : {};
 };
 
-/** What one Work compares by: each canonical target it changed, else each changed leaf. */
 const unitsOf = (key: WorkKey, base: unknown, chosen: unknown): WorkPath[] => {
   if (key.route !== PARAMETER_VALUES_ROUTE) return changedPaths(base, chosen);
   const before = targetsOf(base);

@@ -21,17 +21,11 @@ import {
   type PagesRoots,
 } from "./page-libraries.ts";
 
-/**
- * The journal refusal codes of a Page publication refused before anything is written: at validation
- * (`check`), or at the save because the Page's file changed since it was read
- * (`changed`) or more than one place claims its name (`claimed`).
- */
 export const pageRefusalCodes = {
   check: "page.check",
   changed: "page.changed",
   claimed: "page.claimed",
 } as const;
-/** The Page refusal codes a frame may report; any other code is logged as `other`. */
 export const pageSeenCodes = ["page.refused"] as const;
 
 type PageDiagnostic = {
@@ -60,7 +54,6 @@ export const escapeHtml = (text: string) =>
     (value) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[value]!,
   );
 
-/** Serving uses the host-minted identity. */
 export function withPageKey(html: string, page: string) {
   const icon = /<link\b[^>]*\brel=["'][^"']*\bicon\b/i.test(html)
     ? ""
@@ -72,7 +65,6 @@ export function withPageKey(html: string, page: string) {
   return `${html.slice(0, end)}${meta}${html.slice(end)}`;
 }
 
-/** Publication cannot follow a redirected ancestor, including its configured Pages root. */
 async function ordinaryPath(path: string) {
   for (let current = resolve(path); ; current = dirname(current)) {
     const info = await lstat(current).catch((error: NodeJS.ErrnoException) => {
@@ -84,29 +76,18 @@ async function ordinaryPath(path: string) {
   }
 }
 
-/**
- * A refusal before any file changed names the phase that refused it, so the journal row (and the
- * chat's Page card read from it) can say where publication stopped.
- */
 async function refusedIn<A>(phase: "check", run: () => Promise<A>) {
   try {
     return await run();
   } catch (error) {
-    // A refusal that already names its own reason (a claimed name) keeps it.
     if (error instanceof Refused) throw error;
     const message = error instanceof Error ? error.message : String(error);
     throw new Refused({ problem: pageRefusalCodes[phase], status: 422, message });
   }
 }
 
-/** One Pages folder, or the Pages folder of every home in list order; a thunk reads the homes at publish time. */
 export type PagesSource = PagesRoots | (() => PagesRoots);
 
-/**
- * The Pages folder that holds a slug, in whichever home has it; a new slug starts in the first
- * (user) home. A slug two homes hold is refused with both paths: publishing would make a third
- * claim, and no listing admits a twin (ADR 0037 rule 4).
- */
 async function pageHomeRoot(source: PagesSource, slug: string): Promise<string> {
   const roots = typeof source === "function" ? source() : source;
   const found = await scratchPageDirectory(slug, roots);
@@ -124,7 +105,6 @@ async function pageHomeRoot(source: PagesSource, slug: string): Promise<string> 
   });
 }
 
-/** Keep the exact authored HTML and existing .state; validation precedes atomic replacement. */
 export async function preparePagePublication(
   source: PagesSource,
   raw: unknown,
@@ -149,7 +129,6 @@ export async function preparePagePublication(
   return { input, origin };
 }
 
-/** The frozen version is checked at the actual file effect, after admission. */
 async function pageVersion(source: PagesSource, slug: string): Promise<string | null> {
   const index = join(await pageHomeRoot(source, slug), slug, "index.html");
   await ordinaryPath(index);
@@ -178,8 +157,6 @@ async function commitPagePublication(
   const pages = await pageHomeRoot(source, input.slug);
   const index = join(pages, input.slug, "index.html");
   await ordinaryPath(index);
-  // Route through HomesService.apply (ADR 0037 / ADR 0072): CAS on frozen version, durable prior
-  // bytes in BlobStore, and a `home_write` row with undoable `seq`.
   const homeRoot = dirname(pages);
   const matched = options?.homesServices
     ? contentHomes().find((home) => resolve(home.root) === resolve(homeRoot))
@@ -216,7 +193,6 @@ async function commitPagePublication(
   };
 }
 
-/** The HTTP door and recovery resolve one stable publication implementation. */
 export const pagePublicationExecutor = (
   root: PagesSource,
   origin: string | (() => string),
@@ -279,7 +255,6 @@ export const pagePublicationExecutor = (
             options,
           ),
         ).pipe(
-          // One line per Page moment (published here; opened, loaded, refused from its frame).
           Effect.tap((page) => logPage({ stage: "published", page: page.key })),
           Effect.map((result) => ({ result })),
         ),

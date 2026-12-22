@@ -1,6 +1,3 @@
-/**
- * Portable Fans readings (ADR 0072, Gate 2) over Host Core and the Ducts domain.
- */
 import * as acquisition from "@pe/ducts-contract/product/fans";
 import { ductsRosterResponseSchema } from "@pe/ducts-contract/fans/calc-read";
 import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
@@ -17,7 +14,6 @@ import { sha256Hex } from "@pe/host-core";
 import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
 
-/** Pure deterministic fingerprint using `@pe/host-core`'s sync SHA-256 (zero `node:crypto`). */
 export const fansFingerprint = (data: unknown) => sha256Hex(canonicalRouteInput([data]));
 
 export const fanRoster = defineRead(acquisition.fanRoster, ({ target, mark }) =>

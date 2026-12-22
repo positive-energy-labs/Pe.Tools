@@ -7,10 +7,6 @@ import {
   type CapabilityIcon,
 } from "@pe/host-contracts/agent";
 import type { MemberIssue } from "./local-ops.ts";
-/**
- * Single owner for Pod disk discovery, member capture, per-home SWR caching with hung-drive
- * deadlines, and per-(home, pod) enabled flags stored as direct `pe.db` KV rows.
- */
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";
@@ -254,8 +250,6 @@ const projectDiagnostics = (id: string, issues: readonly MemberIssue[]): MemberI
     : out;
 };
 
-/* ── ONE directory walker & Pod reader ───────────────────────────────────────────────────── */
-
 export async function captureDirectory(
   directory: string,
   signal?: AbortSignal,
@@ -415,8 +409,6 @@ async function readPackageDirectory(
     contributions,
   };
 }
-
-/* ── Per-home SWR cache + hung-drive deadline ────────────────────────────────────────────── */
 
 type HomeCache = {
   lastGood?: PackageListing;
@@ -633,8 +625,6 @@ export async function resolvePackageIdentity(
   await capturePackage(pod);
   return { id: pod.id, folder: pod.folder };
 }
-
-/* ── Direct pe.db KV enabled-flag Map & PodIndex owner ───────────────────────────────────── */
 
 const podKvKey = (dir: string, slug: string) => {
   const home = podHome(dir);

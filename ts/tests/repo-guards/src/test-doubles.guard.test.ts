@@ -6,14 +6,6 @@ import { expect, test } from "vite-plus/test";
 
 const repo = resolve(import.meta.dirname, "../../../..");
 
-/**
- * THE TEST-DOUBLES RATCHET. Tests prove behavior through real Layer-swapped harnesses, real
- * `:memory:` SQLite, and real drives, never by replacing the thing they claim to prove. A module
- * mock, spy, stub, or fake function (`vi.mock`, `vi.fn`, `vi.spyOn`, `vi.stubEnv`, ...), a DOM
- * test environment, or a snapshot assertion is refused in every test file except the ones that
- * already carried doubles when this ratchet landed. The list only shrinks: rewriting one onto a
- * real harness removes it here, and the guard fails if a listed file goes clean and stays listed.
- */
 const FROZEN = new Set([
   "ts/apps/pea/tests/browser-worker.test.ts",
   "ts/apps/pea/tests/browser.test.ts",
@@ -28,11 +20,9 @@ const FROZEN = new Set([
 const DOUBLE = /^(mock|doMock|unmock|spyOn|fn|stubGlobal|stubEnv|mocked|hoisted|importMock)$/;
 const SNAPSHOT = /^(toMatchSnapshot|toMatchInlineSnapshot|toMatchFileSnapshot)$/;
 const DOM = /^(jsdom|happy-dom|@testing-library\/)/;
-// Spelled in pieces: vitest scans every test file's text for the per-file environment pragma.
 const PRAGMA = new RegExp("@" + "vitest-environment\\s+(jsdom|happy-dom)");
 
 const tracked = (...patterns: string[]) =>
-  // Untracked files count too: a writer runs guards before committing the test it just wrote.
   execFileSync(
     "git",
     ["ls-files", "--cached", "--others", "--exclude-standard", "--", ...patterns],

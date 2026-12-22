@@ -3,13 +3,6 @@ using Pe.Shared.RevitData.Schedules;
 
 namespace Pe.Revit.DocumentData.Schedules.DataTables;
 
-/// <summary>
-///     Doc-in/data-out core for synthetic data tables (caller owns the transaction). A data table
-///     is a key schedule on the pool category whose fields are pool shared parameters; each row is
-///     a key element whose key name is the stable row key. Upsert semantics: rows match by key,
-///     cells are parameter writes on the key elements, missing rows are deleted only when
-///     <see cref="DataTableSpec.PruneMissingRows" /> is set.
-/// </summary>
 public static class DataTableEngine {
     public static ScheduleApplyData Apply(Document document, DataTableSpec spec, List<string> warnings) {
         Validate(spec);
@@ -76,7 +69,6 @@ public static class DataTableEngine {
             });
         }
 
-        // Collector order matches the schedule's displayed row order for key schedules.
         var rows = new FilteredElementCollector(document, schedule.Id)
             .WhereElementIsNotElementType()
             .Select(keyElement => new DataTableRowHandle(
@@ -172,11 +164,6 @@ public static class DataTableEngine {
             throw new ArgumentException("Every row needs a non-empty key.");
     }
 
-    /// <summary>
-    ///     Makes the schedule's pool fields match the spec's columns exactly, in order: assigns
-    ///     pool parameters per kind, applies headings and widths, hides or shows the key column,
-    ///     and removes pool fields no longer used.
-    /// </summary>
     private static void ReconcileFields(
         ViewSchedule schedule,
         DataTableSpec spec,
@@ -185,7 +172,6 @@ public static class DataTableEngine {
     ) {
         var definition = schedule.Definition;
 
-        // Assign pool params to spec columns in kind order (first Text column -> Text A, ...).
         var assignments = new List<(DataTableColumnSpec Column, DataTableColumnPool.PoolColumn Pool)>();
         foreach (var kind in new[] { DataTableColumnKind.Text, DataTableColumnKind.Number }) {
             var pool = DataTableColumnPool.OfKind(kind).ToList();
@@ -198,8 +184,6 @@ public static class DataTableEngine {
             .Select(assignment => poolIds[assignment.Pool.Guid])
             .ToHashSet();
 
-        // Remove pool fields that are no longer used; leave the key-name field and any
-        // user-added non-pool fields alone.
         for (var i = definition.GetFieldCount() - 1; i >= 0; i--) {
             var field = definition.GetField(i);
             if (DataTableColumnPool.IsPoolParameter(schedule.Document, field.ParameterId) &&
@@ -207,7 +191,6 @@ public static class DataTableEngine {
                 definition.RemoveField(field.FieldId);
         }
 
-        // Ensure a field per assignment, then apply heading/width.
         foreach (var (column, pool) in assignments) {
             var parameterId = poolIds[pool.Guid];
             var field = FindField(definition, parameterId);
@@ -225,8 +208,6 @@ public static class DataTableEngine {
             field.ApplyColumnBasics(column.Heading, sheetColumnWidth: column.ColumnWidth);
         }
 
-        // ponytail: column display order = pool order within kind (Text block then Number block),
-        // not spec order across kinds. Reorder via ScheduleDefinition field moves if it matters.
         FindField(definition, ((long)BuiltInParameter.REF_TABLE_ELEM_NAME).ToElementId())
             ?.ApplyColumnBasics(isHidden: !spec.ShowKeyColumn);
     }
@@ -260,8 +241,7 @@ public static class DataTableEngine {
     }
 
     private static Element InsertKeyRow(Document document, ViewSchedule schedule, string key) {
-        // InsertRow creates the key element; identify it by diffing the schedule's element set.
-        // TableSectionData is re-fetched per insert — it goes stale across Regenerate calls.
+        // FOOTGUN: Revit Regenerate invalidates TableSectionData after InsertRow. Reusing the section can target stale rows.
         var before = CollectKeyElements(document, schedule).Select(element => element.Id).ToHashSet();
         var body = schedule.GetTableData().GetSectionData(SectionType.Body);
         body.InsertRow(body.LastRowNumber + 1);
@@ -290,7 +270,6 @@ public static class DataTableEngine {
                 continue;
             }
 
-            // Blank number cells clear to 0 — the pool spec is unitless Number.
             if (column.Kind == DataTableColumnKind.Number && string.IsNullOrWhiteSpace(value))
                 value = "0";
 

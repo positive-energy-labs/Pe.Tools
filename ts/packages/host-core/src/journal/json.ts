@@ -1,10 +1,8 @@
-/** Pure JSON helpers the journal and Work share: canonical text, path reads/writes, and diffs. */
 import type { WorkKey, WorkPath } from "@pe/host-contracts/agent";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** Key-sorted JSON: the one spelling an intent hash is taken over. */
 export const canonicalJson = (value: unknown): string =>
   JSON.stringify(value, (_key, inner: unknown) =>
     isRecord(inner)
@@ -28,7 +26,6 @@ export const valueAt = (root: unknown, path: WorkPath): unknown =>
     root,
   );
 
-/** A copy of `root` with `value` at `path`; `undefined` removes the leaf. */
 export function setAt(root: unknown, path: WorkPath, value: unknown): unknown {
   const [head, ...rest] = path;
   if (head === undefined) return value;
@@ -51,7 +48,6 @@ export function setAt(root: unknown, path: WorkPath, value: unknown): unknown {
   return base;
 }
 
-/** Leaf paths where `a` and `b` differ; objects recurse, arrays and scalars are leaves. */
 export function changedPaths(a: unknown, b: unknown, at: WorkPath = []): WorkPath[] {
   if (isRecord(a) && isRecord(b)) {
     const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
@@ -60,11 +56,9 @@ export function changedPaths(a: unknown, b: unknown, at: WorkPath = []): WorkPat
   return sameJson(a, b) ? [] : [at];
 }
 
-/** One path is a prefix of the other: an edit to either moves both. */
 export const overlaps = (a: WorkPath, b: WorkPath) =>
   a.slice(0, Math.min(a.length, b.length)).every((segment, i) => String(segment) === String(b[i]));
 
-/** The storage address of one Work (same spelling as `workKey` in `@pe/host-contracts`). */
 export const workAddress = (key: WorkKey): string =>
   key.binding === "document"
     ? `${key.route}/document:${key.target}`

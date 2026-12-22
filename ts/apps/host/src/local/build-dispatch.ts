@@ -40,7 +40,6 @@ type Design = Pick<
   "level" | "intentJson" | "expectedTerminalIds" | "expectedGeneration"
 >;
 
-/** A build without a rehearsal names its own design, and may pin the draft it acts on. */
 function ownDesign({
   level,
   intentJson,
@@ -56,8 +55,6 @@ function ownDesign({
   };
 }
 
-/** A build citing a rehearsal builds exactly its recipe: the caller names no design and no draft of
- * its own, and the action must be one the recipe rehearsed. */
 function fromRecipe(input: Input, recipe: RehearsedPlacement): Design | string {
   const own = (
     ["level", "intentJson", "expectedTerminalIds", "expectedGeneration"] as const
@@ -76,8 +73,6 @@ function fromRecipe(input: Input, recipe: RehearsedPlacement): Design | string {
   return { level, ...(intentJson === null ? {} : { intentJson }) };
 }
 
-// A later solve invalidates the run here. Revit checks the digest too, including a hand-dragged
-// placeholder or the saved lineage of an increment the user now wants to Keep.
 const rehearsedDraft = (
   receipts: BuildReceipts["Service"],
   document: DocumentKey,
@@ -104,7 +99,6 @@ const rehearsedDraft = (
     return { expectedGeneration: draft.generation, expectedDraftDigest: draft.digest };
   });
 
-/** Only the alternative's latest revision may be built: a newer one supersedes what was reviewed. */
 const current = (
   alternatives: DesignAlternatives["Service"],
   document: string,
@@ -134,8 +128,6 @@ interface Prepared {
   readonly rehearsalRunId: string | null;
 }
 
-/** One journal command for /actions and Pea. Admission already requires live headers and a
- * Writer. The journal owns the native attempt and recording even if its HTTP observer leaves. */
 export const dispatchPlacementBuild = Effect.gen(function* () {
   const fleet = yield* RevitFleet;
   const receipts = yield* BuildReceipts;
@@ -261,7 +253,6 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
           const result = yield* step
             .native({ key: "placement.build", body: request, sessionId, target })
             .pipe(Effect.flatMap(stepResult));
-          // An undecodable reply stays an incomplete action: there is no outcome to keep verbatim.
           const decoded = nativeResponseSchema("placement.build").safeParse(result);
           if (!decoded.success)
             return yield* refuse("native.placement", decoded.error.message, 502);

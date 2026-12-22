@@ -69,24 +69,15 @@ export interface DesktopReadRuntime {
   workspace?: RouteWorkspace;
   timeline?: ReturnType<typeof hostTimeline>;
   fleet?: RevitFleet["Service"];
-  /**
-   * The Timeline, and every document key it consulted (the asked one and those it moved to).
-   */
   shellTimeline?: (
     args: unknown,
     identified: boolean,
   ) => Promise<{ readonly view: ShellTimeline; readonly documents: ReadonlyArray<DocumentKey> }>;
 }
-/** A Work and, when it is bound to a document, that document's observation. */
 const workDeps = (work: WorkKey): FeedDep[] => [
   feedDep.work(workKey(work)),
   ...(work.binding === "document" ? [feedDep.document(work.target)] : []),
 ];
-/**
- * What each host resource moves with. A resource no narrower fact names takes the broad one that
- * already moves with it (`shell` for every action receipt and shell-log change, `machine` for the
- * census): over-reading is safe, a missed fact is not.
- */
 function resourceDeps(request: z.output<typeof readingRequestSchema>): readonly FeedDep[] {
   switch (request.kind) {
     case "machine":
@@ -100,7 +91,6 @@ function resourceDeps(request: z.output<typeof readingRequestSchema>): readonly 
       return [feedDep.inventory];
     case "shell":
     case "world":
-    // The Work diagnostic follows every shell transfer, including Work.
     case "thread-work":
     case "thread-pointers":
       return [feedDep.shell];
@@ -110,7 +100,6 @@ function resourceDeps(request: z.output<typeof readingRequestSchema>): readonly 
     }
     case "work-acks":
       return [feedDep.work(workKey(request.work))];
-    // A saved capture moves its own store entry, published by the capture store's watch.
     case "families-reading":
       return [
         feedDep.capture("families-reading", workKey(request.work)),
@@ -124,8 +113,6 @@ function resourceDeps(request: z.output<typeof readingRequestSchema>): readonly 
       return [feedDep.document(request.target)];
     case "schedule-reading":
       return [request.target ? feedDep.document(request.target) : feedDep.machine];
-    // A receipt list filtered by Work names every command that consumed it, whatever its target:
-    // only a list of one target's receipts narrows to that target.
     case "receipts":
       return [request.target ? feedDep.receipts(request.target) : feedDep.shell];
   }
@@ -182,7 +169,6 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
       );
     }
     case "ops-catalog":
-      // The same merged catalog `GET /ops` serves without a bridge: one public answer per key.
       return { operations: operationRows(hostOpCatalog) };
     case "inventory":
       return yield* listBridgeSessions(fleet.roster, source.machine);

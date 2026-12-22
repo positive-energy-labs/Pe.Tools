@@ -12,7 +12,6 @@ const fixtureSeed = z.object({
   responses: z.record(z.string(), z.unknown()),
 });
 
-/** A catalog example is data, never an alternate implementation of an operation. */
 function demo(seed: z.infer<typeof fixtureSeed>) {
   const id = `fixture-${randomUUID()}`;
   const description = { id, base: `/demo/instances/${id}`, route: seed.route, simulated: true };
@@ -61,7 +60,6 @@ function demo(seed: z.infer<typeof fixtureSeed>) {
   return { description, read };
 }
 
-/** Supplied catalog responses only. No disk, SDK, native writes, or simulated model engine. */
 export function demoRoutes() {
   return HttpRouter.use((router) =>
     Effect.gen(function* () {

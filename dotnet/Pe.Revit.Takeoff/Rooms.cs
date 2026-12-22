@@ -18,7 +18,6 @@ public sealed class RoomsTraceUnavailableException(string message, bool unpartit
     public bool Unpartitioned { get; } = unpartitioned;
 }
 
-/// <summary>What a /rooms rerun does to the regions already on the level scope.</summary>
 public sealed record RoomsPlan(
     IReadOnlyList<ExistingRegion> Locked,
     IReadOnlyList<(RoomResult Room, ExistingRegion Region)> Keep,
@@ -27,17 +26,10 @@ public sealed record RoomsPlan(
     IReadOnlyList<ResidueResult> CreateHeld,
     RoomResult? Redesignate = null);
 
-/// <summary>
-///     The rerun rule (docs/features/rooms/LEDGER.md), pure. Locked regions are kept and never
-///     created again; untouched machine regions rebind by geometry and are kept or deleted; new
-///     rooms are created; untouched held residues are deleted and redrawn. A zone that solves to one
-///     eligible face is redesignated a room itself: every machine child is deleted and nothing is created.
-/// </summary>
 public static class RoomsRerun
 {
     public const string LockedPrefix = Pe.Revit.Partition.RoomProposal.LockedPrefix;
 
-    // FOOTGUN: brief constant (rails W4, 2026-09-25), not measured: one accepted face this share of the zone is the zone.
     public const double SoleFaceShare = 0.99;
 
     private static RoomResult? SoleFace(IReadOnlyList<RoomResult> accepted, IReadOnlyList<ResidueResult> held) =>
@@ -51,11 +43,6 @@ public static class RoomsRerun
             _ => null,
         };
 
-    /// <summary>
-    ///     The provenance a zone takes when it flips to a room: it is its own zone (a region is both zone and
-    ///     room for Manual J), its sole face is a room, not a held residue, and the run id stays drawn so the
-    ///     next run keeps the person's edge as a locked room.
-    /// </summary>
     public static RegionProvenance Redesignated(RegionProvenance provenance, string zone, RoomResult sole, string geometryHash) =>
         provenance with
         {
@@ -65,7 +52,6 @@ public static class RoomsRerun
             GeometryHash = provenance.GeometryHash ?? geometryHash,
         };
 
-    /// <summary>The zone a room reads under: a live zone on its view, or itself when it was a zone that flipped.</summary>
     public static string? ZoneOf(string uniqueId, RegionProvenance provenance, Func<string, bool> isLiveZone) =>
         provenance.Zone is { } zone && (zone == uniqueId || isLiveZone(zone)) ? zone : null;
 
@@ -83,8 +69,6 @@ public static class RoomsRerun
         var lockedIds = locked.Select(r => r.ElementId).ToHashSet();
         if (existing.Concat(existingHeld).Any(r => lockedIds.Contains(r.ElementId)))
             throw new InvalidOperationException("a locked region is also a rerun candidate");
-        // zoneSqft is null when a person declared the zone: the declaration wins and it never becomes a room.
-        // Engineering holds may still become rooms (Project D's garage is zone-edge-only). A person's rejection stays held.
         if (locked.Count == 0 && SoleFace(accepted, held) is { } only &&
             only.Partition?.Reason != Pe.Revit.Partition.Reasons.Rejected && only.RawSqft >= SoleFaceShare * zoneSqft)
             return new RoomsPlan([], [], [.. existing, .. existingHeld], [], [], only);
@@ -98,21 +82,14 @@ public static class RoomsRerun
     }
 }
 
-/// <summary>One region a person asked to merge, as read off Revit. Zone is its zone by RoomsRerun.ZoneOf.</summary>
 public sealed record MergeMember(
     string UniqueId, long View, string Role, string? Zone, double Sqft, List<List<double[]>> Loops, TakeoffRhvacLink? Rhvac);
 
 public sealed record MergePlan(
     List<double[]> Outer, List<List<double[]>> Holes, string Zone, MergeMember Largest, TakeoffRhvacLink? Rhvac);
 
-/// <summary>
-///     rooms.merge (docs/features/rooms/LEDGER.md, 2026-09-25), pure: rooms and held regions of one zone on one
-///     view, at most one RHVAC link among them, whose union is one polygon.
-/// </summary>
 public static class RoomsMerge
 {
-    // FOOTGUN: contract constant (Kernel.WeldFt): two regions Revit stored along one edge meet within it, so the
-    // union closes a seam this wide. A wall's width between two rooms stays open and the merge is refused.
     private const double SeamFt = Kernel.WeldFt;
 
     public static MergePlan Plan(long view, IReadOnlyList<MergeMember> members)
@@ -133,18 +110,15 @@ public static class RoomsMerge
             throw new InvalidOperationException("the regions carry different RHVAC links; unlink all but one first");
         var (outer, holes) = Union(members.Select(m => m.Loops));
         var largest = members.OrderByDescending(m => m.Sqft).First();
-        // The largest member's link, else the one link a smaller member carries: a merge never drops a link.
         return new MergePlan(outer, holes, members[0].Zone!, largest, largest.Rhvac ?? links.SingleOrDefault()?.First().Rhvac);
     }
 
-    /// <summary>Drawn and a person's, so every rerun reads it locked; it keeps the one link and names what it replaced.</summary>
     public static RegionProvenance Provenance(MergePlan plan, IReadOnlyList<string> merged, double sqft, string geometryHash) =>
         new(plan.Zone, Rooms.RunDrawn, "", sqft)
         {
             GeometryHash = geometryHash, Flags = [Rooms.FlagPerson, Rooms.FlagMerged], MergedFrom = [.. merged], Rhvac = plan.Rhvac,
         };
 
-    /// <summary>The one polygon the regions make, outer CCW and holes CW; throws when they do not touch.</summary>
     public static (List<double[]> Outer, List<List<double[]>> Holes) Union(IEnumerable<List<List<double[]>>> members)
     {
         var parts = members.Select(loops => new ZoneScope { Loops = loops }.ExactGeometry()).ToList();
@@ -164,7 +138,6 @@ public static class RoomsMerge
     }
 }
 
-/// <summary>Bodies of the rooms.* ops. Partition opens its write transaction after all zones are solved.</summary>
 public static class Rooms
 {
     public const string RunDrawn = "drawn";
@@ -173,19 +146,12 @@ public static class Rooms
     public const string FlagPerson = "person";
     public const string FlagMerged = "merged";
 
-    // FOOTGUN: contract constant, the wall evidence window around a region's bbox.
     private const double WallWindowFt = 1.0;
 
-    // FOOTGUN: measured on Project D `Mechanical Zoning Plan - Level 1` (Astra r0 capture, 22551 knee pieces). Summed
-    // knee length inside the region inset by 1 / 2 ft: the five hand fills 807/661, 213/95, 1004/750, 94/30, 17/15;
-    // the Pantry (x -36..-26, y 250..260) 97/0, because its hand edge overshoots the IFC wall layers at x -27.2..-27.9
-    // by 0.5 to 1.5 ft. A 1 ft inset calls the Pantry a zone; 2 ft separates all six.
     private const double DesignationInsetFt = 2.0;
 
-    // FOOTGUN: measured on the same six at the 2 ft inset: the weakest zone has 15 ft of interior knee ink, the Pantry 0.
     private const double ZoneInteriorWallFt = 4.0;
 
-    // FOOTGUN: kaitpw tie-break (rooms LEDGER 2026-09-24), used only when no knee piece is near the region at all.
     private const double ZoneTieBreakSqft = 300.0;
 
     public static RoomsSnapshotData Roster(Document doc)
@@ -245,16 +211,12 @@ public static class Rooms
                 Sqft(fr, loops), outer, loops.Where(loop => !ReferenceEquals(loop, outer)).ToList(),
                 !touched && provenance.Partition is { } p ? [p.LabelX, p.LabelY] : Interior(loops),
                 provenance.RunId, provenance.OriginalUnavailable ? RoomsRunTraces.OriginalUnavailable : provenance.Partition?.Reason,
-                touched, role != TakeoffRecords.RoleZoningRegion && Locked(provenance, loops),   // an authored held row reads locked too (Astra ad180f8f)
+                touched, role != TakeoffRecords.RoleZoningRegion && Locked(provenance, loops),
                 provenance.Flags.Contains(FlagStale), provenance.MergedFrom));
         }
         return new RoomsSnapshotData(levels, regions);
     }
 
-    /// <summary>
-    ///     Zone or room for a hand-drawn region: no knee ink near it at all falls back to area; knee ink
-    ///     crossing its inset interior says walls divide it (zone); anything else is a room.
-    /// </summary>
     public static string Designate(IEnumerable<double[]> kneePieces, List<List<double[]>> loops, double sqft)
     {
         var box = Box(loops, WallWindowFt);
@@ -307,24 +269,19 @@ public static class Rooms
             .OrderBy(fr => fr.Id.Value())
             .Select(fr => (Fr: fr, Loops: TakeoffAtlas.Boundaries(fr), Row: record[fr.UniqueId]))
             .Where(r => r.Loops.Count > 0).ToList();
-        var mayZone = onView.Where(r => r.Row?.Role is null or TakeoffRecords.RoleZoningRegion).ToList();
-        if (mayZone.Count == 0) throw new InvalidOperationException($"draw a zone on '{view.Name}' first");
+        var zonesAndUnclassifiedFills = onView.Where(r => r.Row?.Role is null or TakeoffRecords.RoleZoningRegion).ToList();
+        if (zonesAndUnclassifiedFills.Count == 0) throw new InvalidOperationException($"draw a zone on '{view.Name}' first");
 
-        // ponytail: one capture over the rectangle enclosing every zone and every role-less fill, because a
-        // role-less fill needs knee evidence before it is known to be a zone. Ceiling: a far-off role-less room
-        // widens the capture.
-        var rect = Box(mayZone.SelectMany(r => r.Loops), 0);
+        var rect = Box(zonesAndUnclassifiedFills.SelectMany(r => r.Loops), 0);
         var capture = new Pe.Revit.Partition.PartitionRequest(0,
             Loops: [[rect.MinX, rect.MinY, rect.MaxX, rect.MinY, rect.MaxX, rect.MaxY, rect.MinX, rect.MaxY]],
             View: view.Id.Value());
-        // Every zone lies inside the rectangle, so each zone's solve probes inside this one scoped read.
         var world = PartitionVerbs.PrepareSpace(doc, capture);
         cancellationToken.ThrowIfCancellationRequested();
         BeginPhase("Capture");
         var captured = PartitionVerbs.Capture(doc, capture, world);
         var knee = captured.Knee.Elements.SelectMany(e => e.Pieces).ToList();
 
-        // Designate and classify in memory; nothing is written until every zone is solved.
         cancellationToken.ThrowIfCancellationRequested();
         BeginPhase("Designation");
         var zones = new List<(FilledRegion Fr, string UniqueId, List<List<double[]>> Loops, string Label, bool Declared)>();
@@ -358,8 +315,6 @@ public static class Rooms
         var zoneIds = zones.Select(z => z.UniqueId).ToHashSet();
         var locked = rooms.Where(r => Locked(r.Provenance, r.Region.Loops)).ToList();
         var machine = rooms.Where(r => !Locked(r.Provenance, r.Region.Loops)).ToList();
-        // A machine region whose zone is no longer a zone (flipped to a room, or deleted) rebinds against nothing:
-        // delete it. Unassigned regions are never touched.
         var orphans = machine.Where(r => r.Provenance.Zone is { } zone && !zoneIds.Contains(zone))
             .Select(r => r.Region).ToList();
 
@@ -401,10 +356,8 @@ public static class Rooms
             try { answer = PartitionVerbs.Run(doc, input, world, elapsed => probeMs += elapsed, bufferedBands); }
             catch (Exception ex) when (ex is not (Pe.Revit.Partition.PartitionException or OperationCanceledException))
             {
-                // One zone's topology failure names itself and leaves the other zones solved.
                 var frame = new System.Diagnostics.StackTrace(ex).GetFrames()?.Select(f => f.GetMethod()?.DeclaringType?.Name + "." + f.GetMethod()?.Name)
                     .FirstOrDefault(m => m.StartsWith("Solve.") || m.StartsWith("Rooms."));
-                // Diagnostic dump: the exact solver inputs of the failed zone, replayable without Revit.
                 var dump = Path.Combine(ProductRuntimeLayout.Current.ScratchPath, $"pe-rooms-{zone.Label}.json");
                 Directory.CreateDirectory(Path.GetDirectoryName(dump)!);
                 File.WriteAllText(dump, Newtonsoft.Json.JsonConvert.SerializeObject(new { input.ZoneLoops, input.Proposals }));
@@ -437,8 +390,6 @@ public static class Rooms
             return new(level.Name, runId, zones.Count, 0, 0, 0, 0, 0, failures,
                 "No zone solved.", Math.Round(sw.Elapsed.TotalMilliseconds, 3));
         }
-        // The last checkpoint is before this phase. From here the one transaction owns the outcome,
-        // including first-run parameter bindings. A late Stop lets it commit or fail normally.
         BeginPhase("Materialization");
         foreach (var (fr, role, drawn) in adopt)
             record.Regions.Add(fr.UniqueId, new(role, new RoomFields(), new RegionProvenance(null, RunDrawn, "", drawn.Sqft)
@@ -449,8 +400,6 @@ public static class Rooms
         var retype = new List<FilledRegion>();
         foreach (var (zoneFr, zone, _, plan) in solved)
         {
-            // Kept regions: geometry stays; the run id moves for machine regions, a locked room inside the zone
-            // joins it, and the wall evidence under every region decides the stale flag.
             var kept = plan.Keep.Select(k => (k.Region, Room: (RoomResult?)k.Room))
                 .Concat(plan.Locked.Select(r => (Region: r, Room: (RoomResult?)null)));
             foreach (var (region, room) in kept)
@@ -476,8 +425,6 @@ public static class Rooms
                 } };
             }
 
-            // ponytail: a redesignated zone is not itemized in the result (Created stays 0). Ceiling: the log
-            // row reads it as deletions only.
             if (plan.Redesignate is { } sole)
             {
                 var row = record[zone]!;
@@ -498,7 +445,6 @@ public static class Rooms
         RegionRow NewHeld(string zone, ResidueResult residue) => new(TakeoffRecords.RoleHeldResidue,
             new RoomFields(), new RegionProvenance(zone, runId, residue.Id, residue.RawSqft) { Partition = residue.Partition });
 
-        // A refused room can become one held row. The room reservation includes the larger fields and failure flag.
         var pending = solved.SelectMany(s => s.Plan.Create.Select(room => NewRoom(s.UniqueId, room))
             .Concat(s.Plan.CreateHeld.Select(residue => NewHeld(s.UniqueId, residue))))
             .Select(row => row with { Provenance = row.Provenance with {
@@ -507,7 +453,7 @@ public static class Rooms
             } });
         using var transaction = record.BeforeMutation(() => DocumentSandbox.BeginCommit(doc, "Pe Partition Rooms"), pending);
         double elevation = level.ProjectElevation;
-        var frType = RegionType(doc);
+        var frType = FindOrCreateRegionTypeByName(doc);
         foreach (var fr in retype.Distinct().Where(fr => fr.GetTypeId() != frType.Id))
             fr.ChangeTypeId(frType.Id);
         var obsolete = orphans.Concat(solved.SelectMany(zone => zone.Plan.Delete)).Select(r => r.ElementId.ToElementId()).Distinct().ToList();
@@ -528,7 +474,6 @@ public static class Rooms
                 }
                 catch (Exception) when (room.Partition is { } face)
                 {
-                    // A room Revit refuses is held unbuildable-loop, drawn from its outer ring; only a second refusal fails.
                     unbuildable.Add(new ResidueResult {
                         Partition = face with { Disposition = Pe.Revit.Partition.Disposition.Held, Reason = Pe.Revit.Partition.Reasons.UnbuildableLoop },
                         Id = room.Id, Reason = ResidueReason.Held, RawSqft = room.RawSqft, LabelX = room.LabelX, LabelY = room.LabelY,
@@ -551,7 +496,6 @@ public static class Rooms
             }
         }
 
-        // Hash what Revit stored, not what was asked for: a later snapshot compares against the readback.
         doc.Regenerate();
         foreach (var (fr, row) in created)
         {
@@ -574,8 +518,6 @@ public static class Rooms
         transaction.Complete();
         traces.MarkCommitted();
         EndPhase();
-        // The committed model determines which solve the plan can show. A trace I/O failure here
-        // cannot undo a Revit transaction or turn its committed result into a failed partition.
         try { traces.Publish(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -594,7 +536,6 @@ public static class Rooms
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    // ---------------------------------------------------------------- traces: RoomsRunTraces names the folder
 
     private static readonly Newtonsoft.Json.JsonSerializerSettings TraceJson = new()
     {
@@ -636,7 +577,7 @@ public static class Rooms
         var outer = request.Loops.OrderByDescending(loop => Math.Abs(Kernel.Shoelace(loop))).First();
         var row = new RegionRow(role, new RoomFields(Name: request.Name), new RegionProvenance(null, RunDrawn, "", double.MinValue)
             { GeometryHash = RoomsRegionRecord.PendingHash, Flags = [FlagPerson] });
-        var fr = record.BeforeMutation(() => Create(doc, RegionType(doc), view, view.GenLevel.ProjectElevation, outer,
+        var fr = record.BeforeMutation(() => Create(doc, FindOrCreateRegionTypeByName(doc), view, view.GenLevel.ProjectElevation, outer,
             request.Loops.Where(loop => !ReferenceEquals(loop, outer)).ToList()), [row])
             ?? throw new InvalidOperationException("draw loops are under 1 sf");
         doc.Regenerate();
@@ -667,7 +608,6 @@ public static class Rooms
         }, () => RoomsRegionRecord.Read(doc).OrThrow() ?? throw new InvalidOperationException("Committed Rooms record is missing"));
     }
 
-    // Readback runs only after a successful commit. An empty patch is refused, and null means omitted.
     internal static RoomsWriteReceipt CommitWrite(RoomsWriteRequest request, Action commit, Func<RoomsRegionRecord> readback)
     {
         var cells = request.Regions.SelectMany(patch =>
@@ -736,7 +676,7 @@ public static class Rooms
             RoomsMerge.Provenance(plan, ids, double.MinValue, RoomsRegionRecord.PendingHash));
         foreach (var id in ids) record.Regions.Remove(id);
         var merged = record.BeforeMutation(() =>
-            Create(doc, RegionType(doc), view, view.GenLevel.ProjectElevation, plan.Outer, plan.Holes), [row])
+            Create(doc, FindOrCreateRegionTypeByName(doc), view, view.GenLevel.ProjectElevation, plan.Outer, plan.Holes), [row])
             ?? throw new InvalidOperationException("merged loops are under 1 sf");
         doc.Delete(sources.Select(source => source.Region.Id).ToList());
         doc.Regenerate();
@@ -757,13 +697,10 @@ public static class Rooms
         record[uniqueId]?.Role == TakeoffRecords.RoleZoningRegion
         && doc.GetElement(uniqueId) is FilledRegion fr && fr.OwnerViewId == view;
 
-    // ---------------------------------------------------------------- hashes (pure)
 
-    /// <summary>SHA256 hex over the loops, coordinates rounded to 1e-6 ft, in Revit's loop order.</summary>
     public static string GeometryHash(IEnumerable<IEnumerable<double[]>> loops) =>
         Sha256(string.Join("|", loops.Select(Ring)));
 
-    /// <summary>SHA256 hex over the knee pieces whose bbox meets the region bbox grown by 1 ft, order-free.</summary>
     public static string WallHash(IEnumerable<double[]> kneePieces, List<List<double[]>> loops)
     {
         var box = Box(loops, WallWindowFt);
@@ -776,7 +713,6 @@ public static class Rooms
     private static string Ring(IEnumerable<double[]> loop) =>
         string.Join(";", loop.Select(p => $"{Round(p[0])},{Round(p[1])}"));
 
-    // + 0.0 folds -0 into 0 so a coordinate that rounds to zero hashes one way.
     private static string Round(double v) => (Math.Round(v, 6) + 0.0).ToString("F6", CultureInfo.InvariantCulture);
 
     private static string Sha256(string text)
@@ -785,26 +721,20 @@ public static class Rooms
         return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-", "").ToLowerInvariant();
     }
 
-    // ---------------------------------------------------------------- helpers
 
     private static bool Touched(RegionProvenance provenance, List<List<double[]>> loops) =>
         provenance.GeometryHash is { } stored && stored != GeometryHash(loops);
 
-    /// <summary>Kept as drawn and handed to the solver as a proposal: touched, drawn, or a person's.</summary>
     internal static bool Locked(RegionProvenance provenance, List<List<double[]>> loops) =>
         Touched(provenance, loops) || provenance.RunId == RunDrawn
         || provenance.Flags.Contains(FlagAuthored) || provenance.Flags.Contains(FlagPerson);
 
-    /// <summary>The architect's name for an accepted face, when the region's name field is still empty.</summary>
     public static string? ProposedName(RoomResult room, string current) =>
         current.Length == 0 && room.Partition?.Proposal is { Name.Length: > 0 } proposal ? proposal.Name : null;
 
     public const string RegionTypeName = "PE Rooms";
 
-    // Found by name, so a rerun reuses it and a person's restyle of it sticks. Solid fill that does not mask:
-    // Revit draws the model's lines and edges over it, so a room's edge can be judged against its walls.
-    // ponytail: renaming the type makes the next run create a fresh one; no opacity knob exists on FilledRegionType.
-    private static FilledRegionType RegionType(Document doc)
+    private static FilledRegionType FindOrCreateRegionTypeByName(Document doc)
     {
         var types = new FilteredElementCollector(doc).OfClass(typeof(FilledRegionType)).Cast<FilledRegionType>().ToList();
         if (types.FirstOrDefault(t => t.Name == RegionTypeName) is { } existing) return existing;
@@ -830,8 +760,6 @@ public static class Rooms
             ? provenance
             : provenance with { Flags = [.. provenance.Flags, FlagAuthored] };
 
-    // A plan is its view UniqueId (TakeoffAtlas.PlanView); Rooms also needs its level, and answers the typed
-    // refusal the route recovers from for a missing, template or non-plan element alike.
     private static ViewPlan LevelView(Document doc, string uniqueId) =>
         TakeoffAtlas.PlanView(doc, uniqueId) is { GenLevel: not null } view
             ? view
@@ -859,7 +787,6 @@ public static class Rooms
         fr.get_Parameter(BuiltInParameter.HOST_AREA_COMPUTED)?.AsDouble()
         ?? new ZoneScope { Loops = loops }.ExactGeometry().Area;
 
-    // Null when nothing is buildable: every ring under Kernel.MinRingSqft, 0 sf in the accounting.
     private static FilledRegion? Create(Document doc, FilledRegionType type, View view, double elevation,
         List<double[]> outer, IEnumerable<List<double[]>> holes) =>
         Kernel.ToLoops(outer, holes, elevation) is { Count: > 0 } loops ? FilledRegion.Create(doc, type.Id, view.Id, loops) : null;
@@ -870,7 +797,7 @@ public static class Rooms
         var residues = new List<ResidueResult>();
         foreach (var r in answer.Rooms)
         {
-            if (r.Disposition == Pe.Revit.Partition.Disposition.Excluded) continue;   // wall: drawn as nothing
+            if (r.Disposition == Pe.Revit.Partition.Disposition.Excluded) continue;
             var id = $"R{r.Index + 1:D2}";
             var holes = (r.Holes ?? []).Select(Pairs).ToList();
             if (r.Disposition == Pe.Revit.Partition.Disposition.Accepted)

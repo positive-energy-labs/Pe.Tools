@@ -26,7 +26,6 @@ import { piece } from "./move";
 import "./frame.css";
 import "./r4.css";
 
-/** The Foldout manual's id: `?facing=tutorial` shows it, `Alt+/` and the face door toggle it. */
 const MANUAL = "pe-manual";
 
 type FrameProps = { children: ReactNode; renderRoute: (body: ReactNode) => ReactNode };
@@ -39,7 +38,6 @@ export function R4Frame(props: FrameProps) {
   useCaptionVariables(root.solution.caption, root.viewport, host.overlay);
   const face = useFace();
   const desk = useDeskState();
-  // Alt+/ shows the manual beside the tool and back, from anywhere, the composer included.
   useKeys(
     [{ chord: "Alt+/", label: HELP_CHORD.label, run: () => face.toggle("tutorial") }],
     undefined,
@@ -47,8 +45,6 @@ export function R4Frame(props: FrameProps) {
       ignoreInputs: false,
     },
   );
-  // The address is the manual's one owner: a face shown opens the sheet, a sheet closed by Escape
-  // drops the face. The tool stays drawn and pressable beside it.
   const manual = face.face === "tutorial";
   useEffect(() => {
     const sheet = document.getElementById(MANUAL);
@@ -80,7 +76,6 @@ export function R4Frame(props: FrameProps) {
                 )}
                 <Page {...props} />
                 <RegisterFind />
-                {/* The frame's regions are its own `data-teach` marks and every pane's. */}
                 <Tutorial id={MANUAL} root={manual ? root.host.current : null} />
               </div>
             </div>
@@ -97,12 +92,8 @@ function Page(props: FrameProps) {
   const navigation = useShellNavigation();
   const place = navigation?.active?.id;
   const line = useShellLine();
-  // A Place put up, or Pea's open of one, reveals a folded tools pane: the open asked for that
-  // tool. With no tool the pane is the whole desk, so nothing folds it back.
   const opened = navigation?.peaOpens ?? 0;
   const { dispatch } = frame;
-  // Once per Place put up and once per Pea open: StrictMode's second run never undoes the
-  // person's own fold.
   const last = useRef<{ place?: string | null; opened: number }>({ opened: 0 });
   useLayoutEffect(() => {
     const seen = last.current;
@@ -125,8 +116,6 @@ function Page(props: FrameProps) {
     </div>
   );
   const dockSplit = frame.solution.splits["route-dock"];
-  // The solver's leaves are named from the split's children: "end" is the tools pane (Split's
-  // start side), "start" is Pea's dock (its end side). The solver stays the fold's authority.
   const dockFolded = frame.solution.folded.includes("end")
     ? ("start" as const)
     : frame.solution.folded.includes("start")
@@ -162,8 +151,6 @@ function Page(props: FrameProps) {
           startSide={{ fold: "tools", collapseBelow: 420, floor: rails?.minOtherSize ?? 420 }}
           endSide={{ fold: "pea", floor: rails?.minSize ?? 320 }}
           start={
-            // The desk draws its own plane (desk.css); a desk ground here would dim the hairlines
-            // of the up tool's sheet, which is a page (ground has no reset for a nested page).
             <Pane scroll="clip" body="flush" head={false}>
               <Desk
                 sheet={column(
@@ -206,7 +193,6 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   });
   const { allDocuments } = useShellLine();
   const desk = useDeskDoor();
-  // Keep the host’s Work discovery diagnostics live.
   useResourceReading({ kind: "thread-work" });
   const needs = tabs.route ? appRouteByKey(tabs.route)?.needs : undefined;
   const noRevit = useMachineSlice(noRunningRevit);
@@ -244,7 +230,6 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   };
 }
 
-/** The sheet's face door: the manual opens beside the tool. */
 function FaceDoors() {
   const { face, toggle } = useFace();
   const route = useShellNavigation()?.route;

@@ -11,11 +11,6 @@ import type { OutwardSend } from "@pe/host-contracts/outward-sends";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { randomUUID } from "node:crypto";
 import { appendStateLine } from "@pe/host-contracts/node/kinds";
-/**
- * The node-only half of a hosted parse: the key lookup and the send notice. `llama-parse.ts` holds
- * no node-only import, so nothing that reaches it reaches the key resolver or the notice store
- * (host-build-boundary guard). No web module imports it since the web parse route was deleted.
- */
 
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
@@ -31,7 +26,6 @@ function recordOutwardSend(
   );
 }
 
-/** What a refusal says to a person: the reason and where it looked, never a key byte. */
 const keyRefusalText = (refused: KeyRefusal, role: KeyRole): string =>
   refused === "no-shared-root"
     ? `No key '${role}': none of your own. ${noFirmHomeText(firmHome())}`
@@ -41,13 +35,6 @@ const keyRefusalText = (refused: KeyRefusal, role: KeyRole): string =>
         ? `The key for '${role}' must be at least ${minimumInferenceKeyLength} characters.`
         : `No key '${role}': the firm keys.json is unreadable or not a flat { role: value } map.`;
 
-/**
- * The one notice a hosted send leaves (ADR 0052): the file's name, the service and the pages, in
- * the machine state the caller names. The host names its own `hostState()`, the root its notice
- * feed reads, computed once. A Pea tool process has no such value and names `runtimeMachine()`:
- * the same `productRoot` of the same owner, under the `PE_TOOLS_PRODUCT_HOME` the host hands the
- * agent process it starts.
- */
 type LlamaPayer = "personal-key" | "firm-key";
 
 export const noteLlamaSend =
@@ -67,14 +54,8 @@ export const noteLlamaSend =
       );
     }
   };
-/** This runtime's machine state, for a caller that is not the host. */
 export const runtimeMachine = () => stateTree(runtimeRoot());
 
-/**
- * The person's own `LLAMA_CLOUD_API_KEY`, else the firm keys.json `llamaparse.api-key` (ADR 0037
- * rule 9), else a refusal that says where it looked and never quotes a key. The machine state root
- * is read only when no own key is set.
- */
 export function requireLlamaCloudKey(env: NodeJS.ProcessEnv = process.env): {
   value: Secret;
   payer: LlamaPayer;

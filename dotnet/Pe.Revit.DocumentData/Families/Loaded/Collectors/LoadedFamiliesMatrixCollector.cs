@@ -18,8 +18,6 @@ public static class LoadedFamiliesMatrixCollector {
         CancellationToken cancellationToken = default
     ) {
         var effectiveBudget = RevitDataOutputBudgets.WithDefaults(budget, maxEntries: 10, maxSamplesPerEntry: 25);
-        // The matrix reads the PROJECT: its values are rendered in the project's units, so that is the
-        // unit a measured cell here shows and stages (a loaded family's own document is not what is drawn).
         var projectUnits = doc.GetUnits();
         var totalStopwatch = Stopwatch.StartNew();
 
@@ -34,9 +32,6 @@ public static class LoadedFamiliesMatrixCollector {
             .Select(family => family.FamilyId)
             .ToHashSet();
 
-        // Phase 1: one extractor pass per family (EditFamily reuse + FamilyType.As* reads; formulas,
-        // authored per-type values, and classification metadata in a single family-doc open). Must run
-        // outside any transaction — EditFamily throws inside one.
         var extractStopwatch = Stopwatch.StartNew();
         onProgress?.Invoke($"Family matrix extracting family-doc truth for {catalogFamilies.Count} families.");
         var snapshotRecords = new Dictionary<long, AuthoredFamilySnapshot>();
@@ -66,9 +61,6 @@ public static class LoadedFamiliesMatrixCollector {
             $"Family matrix finished family-doc extraction in {extractElapsed.TotalMilliseconds:F0} ms ({snapshotCacheHits} cache hit(s))."
         );
 
-        // Phase 2: one temp-placement sandbox pass serving BOTH project values and schedule matching
-        // (the old flow placed twice because EditFamily had to run between the two transactions).
-        // With placement disabled the same collector still gathers type parameters from symbols.
         var projectValueStopwatch = Stopwatch.StartNew();
         List<CollectedLoadedFamilyRecord> projectValueFamilies;
         List<CollectedLoadedFamilyRecord> scheduleFamilies;
@@ -139,7 +131,6 @@ public static class LoadedFamiliesMatrixCollector {
             $"Family matrix finished schedule matching in {scheduleMatchElapsed.TotalMilliseconds:F0} ms across {candidateSchedules} schedules."
         );
 
-        // Phase 3: pure-compute authority classification + formula supplement from the extracted records.
         var formulaStopwatch = Stopwatch.StartNew();
         cancellationToken.ThrowIfCancellationRequested();
         onProgress?.Invoke($"Family matrix classifying parameters for {scheduleFamilies.Count} families.");
@@ -217,11 +208,6 @@ public static class LoadedFamiliesMatrixCollector {
                || family.Parameters.Any(parameter => parameter.ValuesByType.Count > maxSamplesPerEntry.Value);
     }
 
-    /// <summary>
-    ///     Projects a collected record to the canonical wire shape: one parameter list where excluded
-    ///     entries carry ExcludedReason (visible = ExcludedReason == null), per-type values in
-    ///     ValuesPerType with null (no value) vs "" (empty) preserved.
-    /// </summary>
     private static FamilySnapshotRecord ToSnapshotRecord(CollectedLoadedFamilyRecord family, int? maxSamplesPerEntry, Units projectUnits) {
         var visibleParameters = family.Parameters
             .Where(LoadedFamiliesCollectorSupport.IsVisibleInMatrix)

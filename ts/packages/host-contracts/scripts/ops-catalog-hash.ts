@@ -1,28 +1,3 @@
-/**
- * The ops-catalog build. The native operation catalog projections are build output in ignored
- * `generated/` (op types, host catalog, native homes, command codes), never checked in;
- * Pe.Dev.Catalog (the C# op registry) stays the only contract authority.
- *
- *   node scripts/ops-catalog-hash.ts           rebuild what is stale; a no-op when current
- *   node scripts/ops-catalog-hash.ts --force   re-export from C# even when the source digest matches
- *
- * One stamp, `.cache/ops-catalog.stamp.json`, keeps a warm run in the tens of milliseconds:
- * - `source` digests every nonignored dotnet C# source outside tests; a change re-runs the dotnet
- *   exporter (about a minute warm), which rewrites `.cache/ops-catalog.json`;
- * - `projection` digests the catalog and host-typegen. A change re-runs host-typegen.
- *
- * The checked-in command table (`host-contracts/src/agent/generated/command-axes.generated.ts`) derives
- * from these projections and product actions; `ts/scripts/refresh-command-table.ts` owns its
- * check, run by the gate right after this build.
- *
- * Every package build that resolves these projections runs this script first, so a fresh clone
- * builds without a prior setup. Runs do not serialize: start parallel cold builds after one run
- * (setup, the gate, or CI's own catalog step), or two exports race on Pe.App's build output.
- *
- * A `*.generated.cs` is a TypeScript projection into C# (`PeRoutes.generated.cs`, written by
- * `codegen:routes`), never an op source, so it stays outside the digest: adding a route must not
- * re-run the exporter. `route-codegen-hash-scope.guard.test.ts` holds that boundary.
- */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -39,7 +14,6 @@ const outputs = ["host-ops", "host-catalog", "native-homes", "native-commands"].
 );
 const stampSchema = z.object({ source: z.string(), projection: z.string() });
 
-/** The hashed C# sources, repo-relative with forward slashes, sorted. */
 export function hashedSources(): string[] {
   return [
     ...new Set(
@@ -61,7 +35,6 @@ export function hashedSources(): string[] {
   ].sort();
 }
 
-/** Git blob hashes apply the same eol normalization in every checkout. */
 function sourceDigest(): string {
   const sources = hashedSources();
   const blobs = execFileSync("git", ["hash-object", "--stdin-paths"], {

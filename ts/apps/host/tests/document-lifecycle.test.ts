@@ -48,7 +48,6 @@ test("Timeline remembers each observed opening without claiming a vanished Revit
     expect(await live.openings()).toEqual(["a", "b"]);
     await live.rosterChanged();
     before = await observed(live);
-    // The harness publishes only the first session on reconnect. No document close occurred.
     await live.connectRevit();
     expect(await live.openings()).toEqual(["a"]);
   } finally {
@@ -91,7 +90,6 @@ test("a new document key on the same opening is one move, even after a repeated 
     await host.rosterChanged();
     await host.rosterChanged();
     expect(await host.openings()).toEqual(["opening"]);
-    // Roster delivery precedes the asynchronous commit to the fact stream.
     await expect
       .poll(async () => {
         const response = await host.http(

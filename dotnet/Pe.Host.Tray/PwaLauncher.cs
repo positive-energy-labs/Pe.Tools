@@ -15,7 +15,6 @@ internal sealed record PwaRegistration(string Command, string Icon);
 internal sealed record PackagedPwa(string AppId, string Profile, string StartUrl, string EdgeIdentity);
 
 internal static class PwaLauncher {
-    /** Pe.Tools-owned Edge app profiles, under the root `PE_TOOLS_PRODUCT_HOME` moves; Edge's own stays Edge's. */
     internal static string PrivateProfileRoot => Path.Combine(ProductRuntimeLayout.Current.RootPath, "edge-app");
     internal static string StandardProfileRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Edge", "User Data");
     internal static async Task<InstalledPwa?> ResolveAsync(string origin, CancellationToken stop = default) {
@@ -46,7 +45,6 @@ internal static class PwaLauncher {
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) }
         .Select(root => Path.Combine(root, "Microsoft", "Edge", "Application", "msedge.exe")).FirstOrDefault(File.Exists);
 
-    // Chromium GenerateAppIdFromManifestId hashes twice; this is identity verification, never installation evidence.
     internal static string AppId(Uri manifestId) {
         var bytes = SHA256.HashData(SHA256.HashData(Encoding.UTF8.GetBytes(manifestId.AbsoluteUri)));
         return string.Concat(bytes.Take(16).SelectMany(value => new[] { (char)('a' + (value >> 4)), (char)('a' + (value & 15)) }));
@@ -74,7 +72,6 @@ internal static class PwaLauncher {
     }
 
     internal static async Task<IReadOnlyList<PackagedPwa>> PackagedRegistrationsAsync(CancellationToken stop) {
-        // Edge's Windows-integrated PWAs do not have an HKCU Uninstall registration.
         const string script = "@(Get-AppxPackage | ForEach-Object { $p = Get-AppxPackageManifest -Package $_; foreach ($e in $p.Package.Applications.Application.Extensions.Extension.AppExtension) { if ($e.Name -ne 'com.ms.webapp.internals.4') { continue }; $d = $e.Description; $a = [regex]::Match($d, '--app-id=([a-p]{32})'); $b = [regex]::Match($d, '--ip-edge-aumid=([^; ]+)'); $c = [regex]::Match($d, 'profile-directory[?]([^;]+)'); $u = [regex]::Match($d, 'start-url[?]([^;]+)'); if ($a.Success -and $b.Success -and $c.Success -and $u.Success) { [pscustomobject]@{AppId=$a.Groups[1].Value; Profile=$c.Groups[1].Value; StartUrl=$u.Groups[1].Value; EdgeIdentity=$b.Groups[1].Value} } } }) | ConvertTo-Json -Compress";
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
             "WindowsPowerShell", "v1.0", "powershell.exe")) {
@@ -142,7 +139,6 @@ internal static class PwaLauncher {
         return null;
     }
 
-    /** No installed app: a tab on Settings > Host, whose Install in Edge button opens Edge's own install dialog. */
     internal static ProcessStartInfo Install(string edge, string origin, string installProfileRoot) {
         var start = new ProcessStartInfo(edge) { UseShellExecute = false };
         start.ArgumentList.Add("--user-data-dir=" + installProfileRoot);
@@ -172,8 +168,7 @@ internal static class PwaLauncher {
     private static string QuoteArg(string argument) => '"' + Regex.Replace(argument, "(\\\\*)(\"|\\z)", match =>
         new string('\\', 2 * match.Groups[1].Length) + (match.Groups[2].Length == 0 ? "" : "\\\"")) + '"';
 
-    // Edge windows belong to the user and must outlive the installed host's kill-on-close job.
-    // Request explicit breakaway; fall back to Process.Start only when an outer dev/CI job denies it.
+    // FOOTGUN: Closing the Windows job kills its children, including Edge windows launched without breakaway.
     internal static void StartBreakaway(ProcessStartInfo start) {
         var commandLine = new StringBuilder(BuildCommandLine(start));
         var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };

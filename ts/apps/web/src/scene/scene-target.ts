@@ -2,11 +2,6 @@ import { observedElements, type NativeObservation } from "@pe/web-kernel/revit/o
 import type { ElementTarget } from "@pe/web-kernel/revit/element-target";
 import type { SceneInstance } from "@pe/web-kernel/scene/types";
 
-/**
- * What the element menu acts on for one drawn element: the displayed observation's captured member,
- * held to the mesh's own UniqueId. A linked element, or one the displayed read never captured,
- * still declares itself so the menu refuses it in words; with no observation the canvas is inert.
- */
 export function sceneTarget(
   observation: NativeObservation,
   instance: SceneInstance,

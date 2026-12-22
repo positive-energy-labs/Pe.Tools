@@ -1,7 +1,3 @@
-/**
- * Registry of typed read definitions served by `ReadDoor`.
- * Enforces compile-time read-only `ReadR` and optional Zod input/output decoding at the door.
- */
 import { Context, Effect, Layer } from "effect";
 import type { z } from "zod";
 import { NestedRead, Refused, type ReadR, type ReadSource } from "../services.ts";
@@ -14,7 +10,6 @@ export interface RegisteredRead<I = unknown, O = unknown> {
   readonly output?: z.ZodType<O>;
 }
 
-/** Internal entry point for the read door after it has acquired a shared flight. */
 export const executeRead = <I, O>(read: RegisteredRead<I, O>, input: I) => read[readBody](input);
 
 export interface ReadRegistryService {
@@ -46,10 +41,6 @@ export function makeReadRegistry(
   });
 }
 
-/**
- * Define a typed, schema-decoded read whose body may only require `ReadR`
- * (compile-time guarantee: no write service tag can enter a read).
- */
 type Run<I, O> = (input: I) => Effect.Effect<O, Refused, ReadR>;
 type ReadSpec<K, I, O> = {
   readonly key: K;
@@ -104,6 +95,5 @@ export function defineRead<const K extends string, I, O>(
   };
 }
 
-/** Evaluate a nested read through the same registry and flight as its HTTP caller. */
 export const readValue = <I, O>(source: ReadSource<I, O>, input: NoInfer<I>) =>
   Effect.flatMap(NestedRead, (reads) => reads.get(source, input));

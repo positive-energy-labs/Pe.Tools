@@ -5,8 +5,6 @@ namespace Pe.Space.Routing;
 public sealed partial class CorridorRouter {
     private sealed record Obstacle(Aabb Box, SubjectExclusion? Subject, int? KeepOut, double Error, string? Proposal = null);
 
-    // Read only complete, unfiltered native meshes from one full corridor query. Check both
-    // directions: a lost triangle run, a lost row or a lost partition is not an empty corridor.
     private string? ReadObstacles<T>(SpatialEvidence evidence, IReadOnlyList<RouteSource<T>> sources,
         List<Obstacle> obstacles, CancellationToken cancellation) where T : struct, ITriangle {
         if (evidence.Revision is not { } revision || string.IsNullOrWhiteSpace(evidence.DocumentKey)
@@ -18,7 +16,6 @@ public sealed partial class CorridorRouter {
             || evidence.Coverage.Any(g => g.Reason == CoverageReason.Nested))
             return "Nested attached link was not acquired; corridor clearance is unknown.";
         var gate = evidence.Resolved;
-        // Resolved categories describe the rows found. The search must have admitted every category.
         var ask = new CoverageAsk(
             new EvidenceBasis(evidence.DocumentKey, region.Fence, revision, evidence.Sources),
             this.Corridor,
@@ -65,7 +62,6 @@ public sealed partial class CorridorRouter {
                 cancellation.ThrowIfCancellationRequested();
                 var row = source.Rows[i];
                 var subject = new SubjectExclusion(source.DocumentKey, source.Placement, row.UniqueId);
-                // A proposed added shape is exact tessellated geometry with no acquisition to account for.
                 if ((!ProposalWorld.IsAddedShape(row) && !missing.Remove(subject)) || row.Source != source.Index || row.Triangles <= 0
                     || row.Triangles > source.Triangles.Length - offset)
                     return "Missing or inconsistent element triangles.";
@@ -82,16 +78,9 @@ public sealed partial class CorridorRouter {
                 var values = new[] { bounds.MinX, bounds.MinY, bounds.MinZ, bounds.MaxX, bounds.MaxY, bounds.MaxZ };
                 if (!values.All(Valid) || bounds != row.Box) return "Invalid model bounds.";
                 var magnitude = values.Max(Math.Abs);
-                // Linked vertices are packed in local feet, then transformed and packed again.
-                // Rotation preserves length, so ||local|| <= ||host|| + ||translation||.
-                // Bound both roundings, allowing for the rigid-frame tolerance.
                 if (packed && source.Kind != SourceKind.Host)
                     magnitude = (2 * Math.Sqrt(3) * magnitude + translation) * 1.00001;
                 var error = Math.Max(1, magnitude) * (packed ? 1.0 / (1 << 23) : 1e-14);
-                // The route's own members were read and accounted for above, like every element.
-                // They are not obstacles to themselves, and their solidity decides nothing here.
-                // The terminal the route lands on is no member: it is an obstacle verified like any other body,
-                // and only Verify's confirmed final approach may meet it.
                 if (this._self.Contains(subject)) continue;
                 obstacles.Add(new(bounds, subject, null, error, row.Proposal));
                 if (uncertain != null) continue;
@@ -114,10 +103,6 @@ public sealed partial class CorridorRouter {
         Frame3.TryFromMatrix(source.ToHost, out var frame) && frame.IsRigid
         && (source.Placement.LinkUniqueId != null || frame.IsIdentity);
 
-    // A paired edge graph alone cannot exclude a folded shell. Require every triangle to
-    // support the convex hull with the same winding. Then require one closed component
-    // covering that hull once (solid angle at the vertex mean). Concave, oversized or
-    // uncertain bodies still steer search. Separation uses the whole enclosing volume.
     private static bool ClosedConvex<T>(ArraySegment<T> faces, Aabb b, ref int budget) where T : struct, ITriangle {
         if (faces.Count is < 4 or > 512 || b.MinX >= b.MaxX || b.MinY >= b.MaxY || b.MinZ >= b.MaxZ) return false;
         var vertices = new HashSet<Vec3>();
@@ -156,9 +141,6 @@ public sealed partial class CorridorRouter {
         return ClosedSolid.Classify(faces, centre, PrimKind.Solid, true) == Containment.Inside;
     }
 
-    // Oblique supporting planes need a reliable sign even for coplanar triangles.
-    // Take out the common power of two. This leaves integer significands without
-    // rounding away small offsets, including when the shell is far from the origin.
     private readonly record struct ExactPoint(BigInteger X, BigInteger Y, BigInteger Z) {
         public static Dictionary<Vec3, ExactPoint> Scale(HashSet<Vec3> vertices) {
             static int Exponent(double value) => (int)((BitConverter.DoubleToInt64Bits(value) >> 52) & 2047);

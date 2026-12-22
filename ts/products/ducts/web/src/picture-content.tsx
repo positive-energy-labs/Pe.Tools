@@ -1,8 +1,3 @@
-/**
- * The ducts picture's shared content parts, for every ducts surface that mounts `Picture` (E and
- * the fan sheet): equipment paint and its ports layer, and the DOM overlay (captions, footnotes,
- * ruling pins). Picture behaviour stays in `scene/picture`; these are only marks.
- */
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { LOOK, paintOf as resolvePaint } from "@pe/web-kernel/scene/grounds";
@@ -26,7 +21,6 @@ import { equipmentPaint, equipmentPorts } from "./paint.ts";
 import type { Scene } from "./scene.ts";
 import { CaptionBounds } from "./subject-labels.tsx";
 
-/** The scene's centrelines as the picture reads them: segments first, then node points. */
 export const linesOf = (scene: Scene, elements: ElementIndex): PictureLine[] => [
   ...scene.segments.flatMap((f) => {
     const key = elements.keyOf(f.segment.id);
@@ -38,14 +32,12 @@ export const linesOf = (scene: Scene, elements: ElementIndex): PictureLine[] => 
   }),
 ];
 
-/** Equipment paint over the shown meshes, and the ports layer drawn from the same scene graph. */
 export function useEquipment(
   scene: Scene,
   routePaint: PaintOf,
   kinds: Kinds,
   colour: ColourMode,
 ): { paint: (meshes: SceneMeshes | null) => PaintOf; ports: PictureLayer } {
-  // Equipment reads as its scene graph sees it; one graph per shown meshes feeds paint and ports.
   const graphOf = useMemo(() => {
     const graphs = new WeakMap<object, ReturnType<Scene["graphOf"]>>();
     const none = {};
@@ -95,7 +87,6 @@ export function useEquipment(
   return { paint, ports };
 }
 
-/** The ducts DOM marks over the picture: captions, footnotes and ruling pins, at the released frame. */
 export function DuctsOverlay({
   frame,
   scene,
@@ -115,7 +106,6 @@ export function DuctsOverlay({
   encoding: Encoding;
   labels: readonly Label[];
   rulings: readonly Ruling[];
-  /** The 3D marks drawn now: a ruling they carry draws no pin. */
   covered: readonly Layer3D[];
   issues: readonly StageIssue[];
   pointOf: (id: number) => readonly number[] | null;

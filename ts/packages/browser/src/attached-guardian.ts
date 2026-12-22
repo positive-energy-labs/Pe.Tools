@@ -25,7 +25,6 @@ const proxyError = (error: BrowserError) => ({
   data: error.data,
 });
 
-/** The guardian owns the original consented socket; the keeper owns only this pipe client. */
 export function guardianClient(pipe: CdpClient): CdpClient {
   const sendRaw = async (
     method: string,
@@ -192,7 +191,6 @@ export async function runAttachedGuardian(configFile: string): Promise<void> {
     });
     return cleanup;
   };
-  // Broken keeper stdout is a cleanup signal, not an unhandled exception before finalization.
   process.stdout.on("error", () => {
     void beginCleanup();
   });
@@ -229,7 +227,6 @@ export async function runAttachedGuardian(configFile: string): Promise<void> {
     }
     drain();
   });
-  // Observe EOF while Chrome is waiting for approval; queue commands until acquisition succeeds.
   process.stdin.resume();
   try {
     cdp = await connectCdp(config.endpoint, {
@@ -285,7 +282,6 @@ export async function runAttachedGuardian(configFile: string): Promise<void> {
               ...(create ? {} : { signal: controller.signal }),
             },
           );
-          // Authority is guardian-owned and durable BEFORE a successful create reply can escape.
           if (create && typeof (result as { targetId?: unknown }).targetId === "string")
             await recordOwned((result as { targetId: string }).targetId);
           send({

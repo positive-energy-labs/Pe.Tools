@@ -20,13 +20,10 @@ import {
 } from "./contracts/index.ts";
 import { bridgeDocumentLineageEventSchema } from "./contracts/session-contracts.ts";
 
-/** Bridge op keys, sourced from the checked-in live-session typegen output. */
 export type HostOperationKey = keyof HostOps;
 
 type NoRequest = Record<string, never> | undefined;
 type SchemaType<T extends Schema.Schema<any>> = Schema.Schema.Type<T>;
-
-// --- APS auth (TS-owned ops) ---------------------------------------------------
 
 const apsAuthFlowKindSchema = Schema.Literals(["TwoLegged", "ThreeLeggedConfidential"]);
 
@@ -62,8 +59,6 @@ export const apsLogoutResultSchema = Schema.Struct({
   loggedOut: Schema.Boolean,
 });
 
-// --- Space (TS-owned dated replay) ---------------------------------------------------------
-
 const spaceBasisSchema = Schema.Struct({
   key: Schema.String,
   source: Schema.String,
@@ -75,19 +70,6 @@ const spaceBasisSchema = Schema.Struct({
   revision: Schema.Number,
 });
 
-/**
- * `space.query` input. The document and dated selector live here, never in an outer live-session
- * target. An alternative computes over the base point's model state plus the revision's proposed
- * edits; naming one of its confirmed rehearsals (`alternative.rehearsal`, a run id) reads instead
- * the region Revit captured inside that rehearsal, labelled `rehearsed`. Otherwise `observationId` or `observationIds` is exact and `basis` matches all four fields. With no selector,
- * `documentKey` asks live (the open document's exact opening; see `answerSpace`). Under a
- * History point (`x-pe-history-point`) a question the document asked before the point returns its
- * saved answer unchanged; any other is a new answer over that point's own evidence (every capture
- * of the model state it was sealed at, when none is named), labelled `analysis`. `intent: "saved"`
- * refuses anything but the saved answer matching every selector; `intent: "analysis"` skips it and
- * may name later evidence of the point's own model state. `question` is
- * C# `SpaceReplayQuestion`, every payload passed through: Pe.Space validates and bounds it.
- */
 const nonSceneKinds = Schema.Literals([
   "route",
   "clearance",
@@ -132,12 +114,10 @@ const spaceQueryRequestSchema = Schema.Struct({
   }),
 });
 
-/** `document.sync.compare`: two sync occurrence IDs (the Timeline's sync rows), compared from host storage. */
 const syncCompareRequestSchema = Schema.Struct({ before: Schema.String, after: Schema.String });
 const syncElementSchema = Schema.Struct({ uniqueId: Schema.String, elementId: Schema.Number });
 const syncCompareResultSchema = Schema.Struct({
   status: Schema.Literals(["compared", "gap"]),
-  /** SDK Source of the later capture: a picture outlines only instances of this Source. */
   afterSource: Schema.NullOr(Schema.String),
   arrived: Schema.Array(syncElementSchema),
   departed: Schema.Array(syncElementSchema),
@@ -158,9 +138,7 @@ const spaceQueryCommon = {
   liveSession: Schema.Null,
   provenance: Schema.NullOr(
     Schema.Struct({
-      /** The newest capture of the answer's evidence set. */
       observationId: Schema.String,
-      /** Every capture of the one model state the answer composed, sorted. */
       observationIds: Schema.Array(Schema.String),
       observedAt: Schema.String,
       basis: spaceBasisSchema,
@@ -170,7 +148,6 @@ const spaceQueryCommon = {
     }),
   ),
   gap: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
-  /** How this side used evidence: its point (if any) and later evidence an analysis admitted. */
   selection: Schema.Union([
     Schema.Struct({
       origin: Schema.Literal("observed"),
@@ -189,7 +166,6 @@ const spaceQueryCommon = {
       point: Schema.String,
       laterEvidence: Schema.Array(Schema.String),
     }),
-    /** The region one confirmed rehearsal of the alternative revision captured: trial, not reality. */
     Schema.Struct({
       origin: Schema.Literal("rehearsed"),
       alternative: Schema.Struct({
@@ -203,12 +179,6 @@ const spaceQueryCommon = {
     }),
   ]),
 };
-/**
- * The scene arm's answer: the host-published projection. `spaceSceneAnswerSchema` (agent/space-pin)
- * validates it at its one producer; this declaration only types the arm (no runtime decode here).
- * The type stays anonymous: a generated product table spreads these schemas, and its declaration
- * names every type it carries (a private named interface cannot be named there, TS4023).
- */
 const spaceSceneAnswer = Schema.declare(
   (
     u: unknown,
@@ -217,7 +187,6 @@ const spaceSceneAnswer = Schema.declare(
     readonly omissions: ReadonlyArray<RevitDetailSpaceScene.Artifact.CoverageGap>;
   } => typeof u === "object" && u !== null && "artifact" in u && "omissions" in u,
 );
-/** `kind` echoes the question, so the scene arm's answer is typed by its one producer. */
 const spaceQueryResultSchema = Schema.Union([
   Schema.Struct({
     ...spaceQueryCommon,
@@ -231,9 +200,6 @@ const spaceQueryResultSchema = Schema.Union([
   }),
 ]);
 
-// --- J10: Decision Compare and sync impact (host storage and offline Pe.Space only) ------------
-
-/** `agent/route-state.ts` `WorkKey`: a Work bound to a document or a home file. */
 const workKeyShape = Schema.Union([
   Schema.Struct({
     binding: Schema.Literal("document"),
@@ -248,7 +214,6 @@ const workKeyShape = Schema.Union([
 ]);
 const workPath = Schema.Array(Schema.Union([Schema.String, Schema.Number]));
 const sideGap = { subject: Schema.String, reason: Schema.String };
-// A side without a spatial question still names its unresolved opening and the available copies.
 const sideGapSchema = Schema.Union([
   Schema.Struct({
     ...sideGap,
@@ -258,45 +223,27 @@ const sideGapSchema = Schema.Union([
   Schema.Struct(sideGap),
 ]);
 
-/**
- * `decision.compare`: each side is ONE J2 selection, resolved by the one selection owner
- * (`compareDecisions`, `@pe/host-core/selection`) that the web Compare view and Pea both call.
- */
 const compareSideSchema = Schema.Union([
-  /** An immutable History point (`?at=`): its captured Work, its sealed evidence and pins. */
   Schema.Struct({ kind: Schema.Literal("point"), pointId: Schema.NonEmptyString }),
-  /** A named alternative at one exact revision (the latest when omitted). */
   Schema.Struct({
     kind: Schema.Literal("alternative"),
     alternativeId: uuid,
     revision: Schema.optional(count),
   }),
-  /** Today: live Work at its current revisions and the newest observed Space state. */
   Schema.Struct({ kind: Schema.Literal("live"), document: Schema.optional(Schema.String) }),
 ]);
 const decisionCompareRequestSchema = Schema.Struct({
-  /** The document both sides belong to; a point or alternative of another refuses (409). */
   document: Schema.String,
   left: compareSideSchema,
   right: compareSideSchema,
-  /** A `space.query` question, answered offline on each side. */
   question: Schema.optional(spaceQueryRequestSchema.fields.question),
 });
 const rehearsalStateSchema = Schema.Literals(["confirmed", "cancelled", "refused", "incident"]);
 const compareViewSchema = Schema.Struct({
   side: Schema.Struct({
     selection: compareSideSchema,
-    /**
-     * "History point …", "Alternative B r2"; a live side says "Live" only while Revit holds the
-     * document open, else "Last captured <time>, opening <id>" or "Not open in Revit, never captured".
-     */
     label: Schema.String,
-    /**
-     * What the side's Work and spatial answer stand on: `observed` captures (a point, live) or an
-     * alternative's `proposed` edits over its base point. Revit's rehearsal is `rehearsalStanding`.
-     */
     origin: Schema.Literals(["observed", "proposed"]),
-    /** An alternative revision's standing rehearsal (its confirmed run, else its newest); null if none. */
     rehearsalStanding: Schema.NullOr(rehearsalStateSchema),
     document: Schema.String,
     pointId: Schema.NullOr(Schema.String),
@@ -309,13 +256,10 @@ const compareViewSchema = Schema.Struct({
         basePointId: Schema.String,
       }),
     ),
-    /** The Space model state the side's evidence belongs to; null when none is attested. */
     basisId: Schema.NullOr(Schema.String),
-    /** When the side was sealed, revised or (live) read. */
     atMs: count,
     gaps: Schema.Array(sideGapSchema),
   }),
-  /** Each Work document exactly as the side holds it; revision null for an alternative's own. */
   work: Schema.Array(
     Schema.Struct({
       key: workKeyShape,
@@ -324,16 +268,13 @@ const compareViewSchema = Schema.Struct({
       doc: Schema.Unknown,
     }),
   ),
-  /** Kept crossing pins (`space.pin-read`): the host-derived measurement and unreadable evidence. */
   pins: Schema.Array(Schema.Struct({ pin: Schema.Unknown, gaps: Schema.Array(Schema.Unknown) })),
-  /** The schedule readings an alternative revision keeps as evidence, each verified or its gap. */
   scheduleReadings: Schema.Array(
     Schema.Struct({
       id: Schema.String,
       state: Schema.Literals(["verified", "missing", "corrupt"]),
     }),
   ),
-  /** An alternative side's kept rehearsals, newest first; empty for any other side. */
   rehearsals: Schema.Array(
     Schema.Struct({
       run: uuid,
@@ -346,11 +287,9 @@ const compareViewSchema = Schema.Struct({
       restorationConfirmed: Schema.Boolean,
       observationId: Schema.NullOr(Schema.String),
       recordedMs: count,
-      /** This run is the revision's answer (its newest confirmed run). */
       answering: Schema.Boolean,
     }),
   ),
-  /** `space.query`'s own result on this side; null when no question was asked. */
   spatialAnswer: Schema.NullOr(spaceQueryResultSchema),
 });
 const decisionCompareResultSchema = Schema.Struct({
@@ -358,7 +297,6 @@ const decisionCompareResultSchema = Schema.Struct({
   left: compareViewSchema,
   right: compareViewSchema,
   diff: Schema.Struct({
-    /** Leaf paths per Work, joined by Work address, with both actual values. */
     workChanges: Schema.Array(
       Schema.Struct({
         key: workKeyShape,
@@ -370,15 +308,9 @@ const decisionCompareResultSchema = Schema.Struct({
         ),
       }),
     ),
-    /**
-     * A pin's verdict, a rehearsal's standing or the spatial answer, each side as measured. A
-     * spatial side is `{ status, gap, answer }`: the whole answer of the question's kind with its
-     * timings removed, so any substantive difference (a section's elements, a probe's hit) changes.
-     */
     measurementChanges: Schema.Array(
       Schema.Struct({
         kind: Schema.Literals(["pin", "rehearsal", "spatial"]),
-        /** The pin id, `rehearsal`, or the question kind. */
         subject: Schema.String,
         left: Schema.Unknown,
         right: Schema.Unknown,
@@ -388,18 +320,10 @@ const decisionCompareResultSchema = Schema.Struct({
   }),
 });
 
-/**
- * `document.sync.impact`: what two syncs changed, joined by element `uniqueId` only, and which
- * alternatives of one document that change reaches, swept again offline over the capture at the
- * later sync's own basis. A missed capture or a missing post-sync picture is named, never clear.
- */
 const syncImpactRequestSchema = Schema.Struct({
-  /** Sync occurrence IDs (the Timeline's sync rows); they may come from two locals of one central. */
   before: uuid,
   after: uuid,
-  /** The document whose alternatives are checked (each at its latest revision). */
   document: Schema.String,
-  /** The post-sync Space capture to sweep; by default the captures at the later sync's own basis. */
   observationId: Schema.optional(Schema.String),
 });
 const sweepVerdictSchema = Schema.Literals([
@@ -408,15 +332,12 @@ const sweepVerdictSchema = Schema.Literals([
   "sampled-gap",
   "unknown",
 ]);
-/** A clearance sweep of one kept pin's path, or one proposed run, over the post-sync capture. */
 const sweepCheckSchema = Schema.Struct({
   kind: Schema.Literals(["pin", "edit"]),
-  /** The pin id or the proposal edit id. */
   id: Schema.String,
   status: Schema.Literals(["answered", "gap"]),
   verdict: Schema.NullOr(sweepVerdictSchema),
   minClearanceFt: Schema.NullOr(Schema.Number),
-  /** Every blocking host element's unique id, nearest first. */
   obstructions: Schema.Array(Schema.String),
   gap: Schema.NullOr(Schema.String),
 });
@@ -426,16 +347,10 @@ const impactAlternativeSchema = Schema.Struct({
   revision: count,
   basePointId: Schema.String,
 });
-/** One reason an alternative is affected, naming the synced element and what it reaches. */
 const impactFindingSchema = Schema.Struct({
   uniqueId: Schema.String,
   elementId: Schema.Number,
   change: Schema.Literals(["arrived", "departed", "moved", "changed"]),
-  /**
-   * `edit-subject`: a proposal edits the element; `pin-subject` / `pin-obstruction`: a kept pin's
-   * subject or recorded obstruction is it; `now-blocks`: the post-sync sweep is blocked by it;
-   * `now-clears`: it blocked the pin when pinned and the post-sync sweep no longer names it.
-   */
   effect: Schema.Literals([
     "edit-subject",
     "pin-subject",
@@ -453,10 +368,6 @@ const syncImpactResultSchema = Schema.Union([
   Schema.Struct({ status: Schema.Literal("gap"), gaps: syncCompareResultSchema.fields.gaps }),
   Schema.Struct({
     status: Schema.Literal("compared"),
-    /**
-     * What the sweeps prove: each kept pin path and proposed round run alone, over the observed
-     * post-sync capture. Other proposed edits are not applied there; each is listed in `unknowns`.
-     */
     evaluationScope: Schema.Literal("observed-post-sync-path"),
     afterBasis: spaceBasisSchema,
     arrived: syncCompareResultSchema.fields.arrived,
@@ -464,22 +375,18 @@ const syncImpactResultSchema = Schema.Union([
     moved: syncCompareResultSchema.fields.moved,
     changed: syncCompareResultSchema.fields.changed,
     unchanged: count,
-    /** The post-sync captures every sweep used; null when none could be selected. */
     observation: Schema.NullOr(
       Schema.Struct({ observationIds: Schema.Array(Schema.String), observedAt: Schema.String }),
     ),
-    /** Why nothing was swept again: no capture at the later sync's basis, or its gap. */
     observationGap: Schema.NullOr(Schema.String),
     affectedAlternatives: Schema.Array(
       Schema.Struct({
         alternative: impactAlternativeSchema,
         findings: Schema.NonEmptyArray(impactFindingSchema),
         checks: Schema.Array(sweepCheckSchema),
-        /** What stays unresolved beside the findings: unreadable inputs, unchecked edits, sweeps. */
         unknowns: Schema.Array(Schema.String),
       }),
     ),
-    /** The rest: `unaffected` only when nothing stays unknown; otherwise `unknown`, with why. */
     otherAlternatives: Schema.Array(
       Schema.Struct({
         alternative: impactAlternativeSchema,
@@ -492,8 +399,6 @@ const syncImpactResultSchema = Schema.Union([
   }),
 ]);
 
-// Preserve the long-standing operation-types import surface while the transport constant itself
-// lives below the generated-contract boundary (host-typegen must not import its own output).
 export {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
@@ -501,7 +406,6 @@ export {
   HOST_RPC_SDK_SESSION_HEADER,
 } from "./contracts/session-contracts.ts";
 
-/** Transport headers decoded by readSessionScope. Asset lookups also accept plain string keys. */
 export type HostSessionScope = {
   readonly session?:
     | { readonly id: string }
@@ -511,8 +415,6 @@ export type HostSessionScope = {
         readonly processIncarnation: { readonly pid: number; readonly startedAt: number };
       }
     | undefined;
-  // Private exact attachment, never selector text. A document is named by its key alone; the
-  // session is the one roster row that holds the key (ADR 0060).
   readonly bridgeSessionId?: string | undefined;
   readonly documentKey?: string | undefined;
   readonly documentFence?: Readonly<OpenFence> | undefined;
@@ -552,10 +454,8 @@ const hostShellOpenDataSchema = Schema.Struct({
   path: Schema.String,
 });
 
-// --- Pointers (ADR 0030 rule 10): per-thread, kept until dismissed ---
 const pointerFields = {
   route: Schema.String,
-  /** A SubjectRef code, or a route place in its attention codec text. */
   target: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)]),
   label: Schema.String,
 };
@@ -564,7 +464,6 @@ const pointerSchema = Schema.Struct({
   ...pointerFields,
   at: Schema.String,
 });
-/** An explicit thread takes precedence. Pea can omit it to use the calling thread. */
 const pointersThreadRequestSchema = Schema.Struct({
   thread: Schema.optional(Schema.String),
 });
@@ -581,9 +480,6 @@ const pointersDataSchema = Schema.Struct({
   pointers: Schema.Array(pointerSchema),
 });
 
-// --- Pod members (host-local: the host owns member I/O so the web works offline) -------------
-
-/** A pod member, everywhere: manifest `id` plus the member's pod-relative path. */
 const podMemberSchema = Schema.Struct({ pod: Schema.String, path: Schema.String });
 export type PodMember = Schema.Schema.Type<typeof podMemberSchema>;
 
@@ -595,7 +491,6 @@ const memberIssueSchema = Schema.Struct({
   suggestion: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-/** `sourcePath` is the entrypoint identity; canonical keys live on `contributions`. */
 const podEntrypointSchema = Schema.Struct({
   sourcePath: Schema.String,
   icon: Schema.optional(Schema.String),
@@ -603,7 +498,6 @@ const podEntrypointSchema = Schema.Struct({
   description: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-/** One admitted contribution (`packages.ts`): kind follows the path; `key` is the canonical host key. */
 const podContributionSchema = Schema.Struct({
   kind: Schema.Literals(["script", "page", "skill", "member", "route"]),
   path: Schema.String,
@@ -614,7 +508,6 @@ const podContributionSchema = Schema.Struct({
   icon: Schema.optional(Schema.String),
 });
 
-/** A content home's tier and folder (ADR 0037). Absent for Pods outside the homes. */
 const contentHomeSchema = Schema.Struct({
   tier: Schema.Literals(["user", "project", "firm"]),
   path: Schema.String,
@@ -640,9 +533,7 @@ export const podListResponseSchema = Schema.Struct({
       diagnostics: Schema.Array(memberIssueSchema),
     }),
   ),
-  /** Why no project home's Pods are listed, in words; absent when the target document's are. */
   projectPods: Schema.optional(Schema.String),
-  /** Folders whose `pod.json` could not name a pod; they list nothing else. */
   unreadable: Schema.Array(Schema.Struct({ folder: Schema.String, message: Schema.String })),
 });
 export type PodList = Schema.Schema.Type<typeof podListResponseSchema>;
@@ -659,10 +550,6 @@ const podBundleSchema = Schema.Struct({
   files: Schema.Array(Schema.Struct({ path: Schema.String, bytesBase64: Schema.String })),
 });
 
-/**
- * One pod's frozen execution input, read once from its admitted package. The native palette reads
- * this before it dispatches into Revit; the host never calls back into Revit to answer it.
- */
 const podCaptureRequestSchema = Schema.Struct({ pod: Schema.String });
 const podCaptureResponseSchema = Schema.Struct({
   id: Schema.String,
@@ -675,9 +562,7 @@ const podCaptureResponseSchema = Schema.Struct({
 });
 
 const podPromoteRequestSchema = Schema.Struct({
-  /** The scratch Page folder under Pages/. */
   page: Schema.String,
-  /** The new pod's manifest id. */
   id: Schema.String,
   name: Schema.optional(Schema.String),
 });
@@ -685,27 +570,17 @@ const podPromoteResponseSchema = Schema.Struct({
   id: Schema.String,
   folder: Schema.String,
   directory: Schema.String,
-  /** The promoted Page's canonical key, `page:@<id>/pages/<page>`. */
   key: Schema.String,
 });
 
-/** Runs of one pod, optionally narrowed to the member a route has open. */
 const podRunsRequestSchema = Schema.Struct({
   pod: Schema.String,
   path: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-/** The member origins of C# `PodRunOrigin`. Operation input consumes no member. */
 const podMemberOriginSchema = Schema.Literals(["SavedMember", "SuppliedDraft"]);
-/** The C# `PodRunOutcome`; Cancelled is its own answer, never a rollback claim. */
 const podRunOutcomeSchema = Schema.Literals(["Succeeded", "Failed", "Cancelled"]);
 
-/**
- * What `PodRuns.WriteReceipt` writes into `output/<runId>/receipt.json`. `memberSha256` names saved
- * bytes, so only a SavedMember run carries it. `podId` is null when a supplied draft was not filed
- * in a pod. `origin` is null when the writer recorded none. The member fields name what the run
- * consumed, so an Operation run (it consumed no member) has none.
- */
 const podReceiptFields = {
   podId: Schema.NullOr(Schema.String),
   operation: Schema.String,
@@ -729,10 +604,6 @@ const podReceiptSchema = Schema.Union([
   }),
 ]);
 
-/**
- * What a run consumed, from its `input.json`: a pod composition (saved member or supplied draft), a pod
- * script bundle, or operation input with no member. The consumed bytes stay in the run folder.
- */
 const podRunSourceSchema = Schema.Struct({
   kind: Schema.String,
   origin: Schema.optional(Schema.String),
@@ -747,9 +618,7 @@ export const podRunsResponseSchema = Schema.Struct({
     Schema.Struct({
       runId: Schema.String,
       receiptPath: Schema.String,
-      /** Null exactly when the run folder holds no readable receipt; `error` says why. */
       receipt: Schema.NullOr(podReceiptSchema),
-      /** Absent when the run holds no readable `input.json`. */
       source: Schema.optional(podRunSourceSchema),
       error: Schema.NullOr(Schema.String),
     }),
@@ -762,18 +631,15 @@ const podMemberReadResponseSchema = Schema.Struct({
   sha256: Schema.String,
   bytesBase64: Schema.String,
   home: Schema.optional(contentHomeSchema),
-  /** When the file was last written, from the file itself (ISO instant). It names no writer. */
   modifiedAt: Schema.optional(Schema.String),
 });
 
-/** Create only: refuses an existing path. */
 const podMemberWriteRequestSchema = Schema.Struct({
   ...podMemberSchema.fields,
   content: Schema.String,
 });
 export type PodMemberWriteRequest = Schema.Schema.Type<typeof podMemberWriteRequestSchema>;
 
-/** Overwrite only the exact bytes the editor read. */
 const podMemberSaveRequestSchema = Schema.Struct({
   ...podMemberWriteRequestSchema.fields,
   expectedSha256: Schema.String,
@@ -787,12 +653,9 @@ const podMemberWrittenSchema = Schema.Struct({
 export type PodMemberWritten = Schema.Schema.Type<typeof podMemberWrittenSchema>;
 
 const podMemberComposeRequestSchema = Schema.Struct({
-  /** Real pod context for a saved member or @local composition; drafts may omit it. */
   pod: Schema.optional(Schema.String),
   path: Schema.String,
-  /** The unsaved draft; absent composes the saved bytes. */
   content: Schema.optional(Schema.NullOr(Schema.String)),
-  /** A schema the editor already holds; lets structural validation run with no session. */
   schemaJson: Schema.optional(Schema.String),
 });
 
@@ -804,7 +667,6 @@ const composedMemberFields = {
 export const podMemberComposeResponseSchema = Schema.Struct({
   sha256: Schema.String,
   schemaUrl: Schema.NullOr(Schema.String),
-  /** The schema the host validated against, so the editor can render its form. */
   schemaJson: Schema.NullOr(Schema.String),
   composed: Schema.NullOr(Schema.String),
   source: Schema.Struct({
@@ -826,13 +688,7 @@ export const bridgeSessionsListSchema = Schema.Struct({
       activeDocumentPath: Schema.optional(Schema.NullOr(Schema.String)),
       activeDocumentTitle: Schema.optional(Schema.NullOr(Schema.String)),
       activeDocumentIsFamilyDocument: Schema.optional(Schema.NullOr(Schema.Boolean)),
-      // Observation time of the active-document facts — an observation, never computed staleness.
       activeDocumentObservedAtUnixMs: Schema.optional(Schema.NullOr(Schema.Number)),
-      // Observed facts reported at registration: the SDK's lane (dev | installed — payload SOURCE
-      // only), the pe-revit session id when this payload was launched by pe-revit, and the LOADED
-      // payload's build stamp. The host never computes staleness from these — the SDK owns
-      // desired-state/freshness. `custody` is the broker's disclosure of the SDK's own word:
-      // `controlled` (pe-revit holds a receipt) or `observed` (it does not). Disclosure, not a gate.
       buildStamp: Schema.optional(Schema.NullOr(Schema.String)),
       connected: Schema.Boolean,
       custody: Schema.optional(Schema.NullOr(Schema.String)),
@@ -845,7 +701,6 @@ export const bridgeSessionsListSchema = Schema.Struct({
       revitVersion: Schema.optional(Schema.NullOr(Schema.String)),
       runtimeFramework: Schema.optional(Schema.NullOr(Schema.String)),
       sdkSessionId: Schema.optional(Schema.NullOr(Schema.String)),
-      // The BROKER's id: hash(pid + processStartUtc). Not the pe-revit session id.
       sessionId: Schema.String,
     }),
   ),
@@ -869,7 +724,6 @@ export const hostProbeDataSchema = Schema.Struct({
   processId: Schema.optional(Schema.Number),
   runtimeIdentity: Schema.String,
   serviceName: Schema.String,
-  // The host's release version ('dev' on a checkout; 'unknown' when the installed manifest is unreadable). Lets a browser or a person see which host answered.
   version: Schema.String,
   sourceRoot: Schema.optional(Schema.NullOr(Schema.String)),
   installedRoot: Schema.optional(Schema.NullOr(Schema.String)),
@@ -879,7 +733,6 @@ export const hostProbeDataSchema = Schema.Struct({
     storage: Schema.Struct({ kind: Schema.Literals(["local-unversioned"]) }),
     isolation: Schema.Literals(["none"]),
   }),
-  // The content homes this host reads, in list order, with how each was found (ADR 0037 rule 2).
   homes: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -888,13 +741,9 @@ export const hostProbeDataSchema = Schema.Struct({
       }),
     ),
   ),
-  // Null with a firm home. Otherwise where the host looked.
   firmHomeNotice: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-// The operator's map (ADR 0003 glance tier, host-side): host identity + every
-// connected session in one snapshot, replacing the host.status + bridge.sessions.list
-// client-side join. observedAtUtc is host clock — topology is a transport fact.
 const hostTopologyDataSchema = Schema.Struct({
   observedAtUtc: Schema.String,
   host: hostProbeDataSchema,
@@ -937,8 +786,6 @@ const hostActiveDocumentSummarySchema = Schema.Struct({
 const hostSessionSummaryDataSchema = Schema.Struct({
   activeDocument: Schema.optional(Schema.NullOr(hostActiveDocumentSummarySchema)),
   bridgeIsConnected: Schema.Boolean,
-  // Observed session metadata (custody/lane/sdkSessionId/buildStamp) — facts as reported, never
-  // staleness.
   buildStamp: Schema.optional(Schema.NullOr(Schema.String)),
   custody: Schema.optional(Schema.NullOr(Schema.String)),
   lane: Schema.optional(Schema.NullOr(Schema.String)),
@@ -948,12 +795,10 @@ const hostSessionSummaryDataSchema = Schema.Struct({
   runtimeAssemblies: Schema.Array(hostRuntimeAssemblyDataSchema),
   runtimeFramework: Schema.optional(Schema.NullOr(Schema.String)),
   sdkSessionId: Schema.optional(Schema.NullOr(Schema.String)),
-  // The BROKER's id: hash(pid + processStartUtc). Not the pe-revit session id.
   sessionId: Schema.optional(Schema.NullOr(Schema.String)),
   workbenchResources: hostWorkbenchResourcesDataSchema,
 });
 
-/** Homes MAP slice 6b: one tier's `Settings/<owner>.json` as read. host-contracts/agent's `settingTierSchema` is the same shape for the read graph. */
 const settingTier = Schema.Literals(["user", "project", "firm"]);
 const settingsTiersReadRequestSchema = Schema.Struct({ owner: Schema.String });
 const settingsTiersDataSchema = Schema.Struct({
@@ -989,15 +834,12 @@ const ribbonReadDataSchema = Schema.Struct({
 });
 const settingWriteBinding = Schema.Struct({
   path: Schema.NonEmptyArray(Schema.String),
-  /** Null removes the value from this tier, so the next tier serves it. */
   value: Schema.Unknown,
 });
 const settingWriteHome = Schema.Struct({
   owner: Schema.String,
   tier: settingTier,
-  /** The tier's `sha256` as read; null when the home holds no file yet. */
   expectedSha256: Schema.NullOr(Schema.String),
-  /** Required for Project toolbar writes, from the same read as expectedSha256. */
   expectedHomeId: Schema.optional(Schema.String),
 });
 const settingsTiersWriteRequestSchema = Schema.Union([
@@ -1008,7 +850,6 @@ const settingsTiersWrittenSchema = Schema.Struct({
   tier: settingTier,
   path: Schema.String,
   sha256: Schema.String,
-  /** The receipt: the hash of the bytes this write replaced, kept in this machine's blob store. */
   priorSha256: Schema.NullOr(Schema.String),
   by: Schema.String,
   at: Schema.String,
@@ -1051,10 +892,8 @@ const { key: _nativeKey, ...rehearsal } = hostOpCatalog.find(
   (op) => op.key === "rehearsal.native-run",
 )!;
 const rehearsalSchema = JSON.parse(rehearsal.responseSchemaJson);
-// Only the host consumes the private staging receipt.
 rehearsalSchema.properties.region = { type: "null" };
 
-/** Local wire schemas and discovery are authored together. Products add their own rows. */
 export const builtinLocalSchemas = {
   "placement.build.apply": {
     request: Schema.declare(
@@ -1081,7 +920,6 @@ export const builtinLocalSchemas = {
   "pointers.point": {
     request: pointersPointRequestSchema,
     response: pointersDataSchema,
-    // Pointing writes thread meta through the action door, never Revit or Work.
     effect: "SessionWrite",
     displayName: "Point At",
     description:
@@ -1332,7 +1170,6 @@ export const builtinLocalSchemas = {
     description:
       "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select an unbuilt design with alternative { id, revision } alone or with its documentKey. This computes a proposed answer from the base point and that revision’s space-proposals Work, never acquiring or saving it. Add alternative.rehearsal (a run id from rehearsal.run) to read instead the region Revit captured inside that confirmed rehearsal of the same alternative revision, labelled origin rehearsed with the run; created element IDs describe only that run and are not current model evidence, a scene of a rehearsal is refused (rehearsal.scene-unavailable: ask for sections), another alternative or revision, or a run that is not confirmed, is refused by name, and a question outside the captured region is an outside-reach gap. Omit basis and History headers. To exclude proposed geometry such as a pipe from its own clearance sweep, supply edit IDs in question.proposalExclusions (except for route and scene). Only explicit intent analysis can name a later observation of the same model state. For observed reality select by observationId (one exact capture), observationIds (the exact set from picture provenance, without an alternative), or basis (exact opening and revision), inside the input. A documentKey alone asks live. Multiple copies require an exact session or opening, otherwise the result is an ambiguous-opening gap. A selected opening that no longer matches returns stale-opening. With one matching opening the host binds its exact opening and revision, consults every unsuperseded capture of the newest model state at that basis together (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap acquires the requested bounds or placed focus through bounded revit.detail.space-scene slices (Expensive). Conflicting chunk digests prompt one fresh live read superseding the conflicting captures; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observations and rules it used; intent saved returns only that recorded answer or refuses; only intent analysis may name a later observation, and only one of the point's own model state (the same sources at the same revisions), and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, point-without-basis, other-document, other-basis, outside-point, incompatible-evidence, superseded-observation, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, proposal-unresolved, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
 
-    // A live ask may acquire through revit.detail.space-scene; a dated one is Bounded.
     costTier: "Expensive",
     requestTypeName: "SpaceQueryRequest",
     responseTypeName: "SpaceQueryResult",
@@ -1382,7 +1219,6 @@ export const builtinLocalSchemas = {
     responseTypeName: "SyncImpactResult",
     searchTerms: ["sync", "impact", "obstacle", "alternative", "proposal", "blocked", "route"],
   },
-  // J10. One owner (`compareDecisions`, `@pe/host-core/selection`) answers web and Pea alike.
   "decision.compare": {
     request: decisionCompareRequestSchema,
     response: decisionCompareResultSchema,
@@ -1427,7 +1263,6 @@ export const builtinLocalSchemas = {
   },
 } satisfies Readonly<Record<string, BuiltinOperation>>;
 
-/** GET /ops lists these beside native operations, without needing a Revit session. */
 export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = (
   Object.keys(builtinLocalSchemas) as TsOnlyOperationKey[]
 ).map((key) => {
@@ -1451,10 +1286,6 @@ export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = (
   };
 });
 
-/**
- * The platform's own local operations. A product's keys are declared by the generated operations
- * table, which spreads each product's schemas beside these; this package names no product.
- */
 export type TsOnlyOperationSchemas = typeof builtinLocalSchemas;
 export type TsOnlyOperationKey = keyof TsOnlyOperationSchemas;
 export type AnyOperationKey = HostOperationKey | TsOnlyOperationKey;
@@ -1467,26 +1298,15 @@ type TsOnlyResponse<K extends TsOnlyOperationKey> = SchemaType<
   TsOnlyOperationSchemas[K]["response"]
 >;
 
-/**
- * Strict key space for the typed client surface: only keys the checked-in
- * typegen output (or the hand-authored TS-only map) knows about. Regenerate
- * before calling a newly registered operation; there is no untyped bypass.
- */
 export type OpKey = AnyOperationKey;
 
 export type OpResponseOf<K extends AnyOperationKey> = HostOpResponse<K>;
 
-/**
- * Trailing args for a typed op call: the request stays optional only when the
- * op's request type has no required members ({} satisfies it) — an op with
- * required inputs cannot be called without a request object.
- */
 export type OpCallArgs<K extends AnyOperationKey, Options> =
   {} extends OpRequestOf<K>
     ? [request?: OpRequestOf<K>, options?: Options]
     : [request: OpRequestOf<K>, options?: Options];
 
-// A host-local op is dispatched by the host even when a bridge op shares its key.
 export type HostOpResponse<K extends AnyOperationKey> = K extends TsOnlyOperationKey
   ? TsOnlyResponse<K>
   : K extends HostOperationKey

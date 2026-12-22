@@ -9,14 +9,6 @@ using Serilog;
 
 namespace Pe.Revit.Global.Lib.Mep;
 
-/// <summary>
-///     The Revit half of `ducts.assign-fan`: Revit's Duct Systems > Select Equipment (no postable command does it).
-///     The spike (`.artifacts/runs/close-ducts-v1/assignfan/`) PROVED the one write that keeps the system's id, name,
-///     type and parameters: take the unit's connector out of the members, then set
-///     <see cref="MechanicalSystem.BaseEquipmentConnector" />; setting it while the connector is a member is FALSIFIED
-///     ("base connector has been used"), and so is NewMechanicalSystem over used connectors. Revit checks neither
-///     connectivity nor classification, so the guards here do, and the read back is ours.
-/// </summary>
 public static class DuctFanAssigner {
     private sealed class Refused(string message) : Exception(message);
 
@@ -94,10 +86,6 @@ public static class DuctFanAssigner {
         }
     }
 
-    /// <summary>
-    ///     The unit's one duct port that can be the system's base: same air classification as the system, and either
-    ///     a member of it or joined to an element of it. The system must have no base equipment yet.
-    /// </summary>
     private static Connector Port(Document doc, MechanicalSystem system, long unitId) {
         if (system.BaseEquipment is { } current)
             throw new Refused(current.Id.Value() == unitId
@@ -123,7 +111,6 @@ public static class DuctFanAssigner {
             : $"{Label(unit)} is not connected to {system.Name}'s ducts");
     }
 
-    /// <summary>Out of the members, then the base (the spike's ProbeD); read back: the base is the unit, nothing else moved.</summary>
     private static string Write(Document doc, MechanicalSystem system, Connector port, out DuctSystem after) {
         var (id, name, type, kind) = (system.Id, system.Name, system.GetTypeId(), system.SystemType);
         var unit = port.Owner.Id;
@@ -147,14 +134,9 @@ public static class DuctFanAssigner {
         return $"{read.Name}: base equipment {Label(read.BaseEquipment!)} (connector {port.Id}), name, type and {Word(kind)} unchanged, {after.CriticalPathLossInWg?.ToString("0.###") ?? "no"} in-wg critical path";
     }
 
-    /// <summary>The connectors joined to <paramref name="c" /> on other elements.</summary>
     private static IEnumerable<Connector> Partners(Connector c) =>
         c.IsConnected ? c.AllRefs.Cast<Connector>().Where(r => r.Owner.Id != c.Owner.Id) : [];
 
-    /// <summary>
-    ///     The system <paramref name="c" /> is in, or null when it is in none. Revit failing to say is not "none": the
-    ///     port could then be neither picked nor proven unrelated, so the assignment refuses (raze MAP R4, decision.md §3).
-    /// </summary>
     internal static long? SystemOf(Connector c) {
         try {
             return c.MEPSystem?.Id.Value();
@@ -163,7 +145,6 @@ public static class DuctFanAssigner {
         }
     }
 
-    /// <summary>The port's air classification; a classification Revit fails to give refuses, never reads as another class.</summary>
     private static DuctSystemType ClassOf(Connector c) {
         try {
             return c.DuctSystemType;
@@ -172,7 +153,6 @@ public static class DuctFanAssigner {
         }
     }
 
-    /// <summary>The firm tag (PE_G___TagInstance), else Mark, else the type name, with the id.</summary>
     private static string Label(Element e) {
         var tag = new[] { e.LookupParameter("PE_G___TagInstance"), e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK) }
             .Select(p => p?.StorageType == StorageType.String ? p.AsString() : null)
@@ -180,7 +160,6 @@ public static class DuctFanAssigner {
         return $"{tag ?? e.Name} ({e.Id.Value()})";
     }
 
-    /// <summary>"SupplyAir" as a person says it: "Supply Air".</summary>
     private static string Word(DuctSystemType t) => System.Text.RegularExpressions.Regex.Replace(t.ToString(), "([a-z])([A-Z])", "$1 $2");
 
     private static T? Try<T>(Func<T?> read) {

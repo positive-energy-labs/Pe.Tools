@@ -1,16 +1,9 @@
 namespace Pe.Revit.Rfa;
 
-/// <summary>A read past the end of the bytes at hand: in a sliding window, more bytes may still come.</summary>
 internal sealed class RfaTruncatedException(string message) : IOException(message);
 
-/// <summary>A raw (non-owning) pointer, serialized as a bare u32.</summary>
 internal readonly record struct RfaRef(uint Value);
 
-/// <summary>
-///     Element records in inflated partition bytes: <c>Id(4|8) u8[8] u16 classId Object [deferred bodies, FIFO]</c> (DECODER.md §3).
-///     Records are located by class id and accepted only when they fully parse and <c>Element.m_id</c> equals the header id. Reads
-///     never pass <c>length</c>, so one buffer can be reused as a sliding window.
-/// </summary>
 internal sealed class RfaRecordReader(RfaSchema schema, byte[] d, int length) {
     private byte[] _d = d;
     private int _len = length;
@@ -19,8 +12,6 @@ internal sealed class RfaRecordReader(RfaSchema schema, byte[] d, int length) {
 
     public RfaRecordReader(RfaSchema schema, byte[] d) : this(schema, d, d.Length) { }
 
-    // DeferredError: a deferred body did not parse (seen: ESEntityCell, extensible storage). The main object and the deferred
-    // bodies before it are complete; later bodies are empty placeholders.
     public sealed record Record(long Id, int ClassId, RfaObject Object, long Offset, string? DeferredError);
 
     public void Reset(byte[] d, int length) {
@@ -28,24 +19,18 @@ internal sealed class RfaRecordReader(RfaSchema schema, byte[] d, int length) {
         this._len = length;
     }
 
-    /// <summary>Every record of the given classes, keyed by element id; a later offset wins a repeated id.</summary>
     public Dictionary<long, Record> Find(HashSet<int> classIds) {
         var found = new Dictionary<long, Record>();
         foreach (var record in this.Scan(Mask(classIds), 0, this._len, 0)) found[record.Id] = record;
         return found;
     }
 
-    /// <summary>A lookup over all 65536 class ids, built once per scan rather than per window.</summary>
     public static bool[] Mask(IEnumerable<int> classIds) {
         var wanted = new bool[65536];
         foreach (var id in classIds) wanted[id] = true;
         return wanted;
     }
 
-    /// <summary>
-    ///     Records whose class id sits at a position in [<paramref name="from" />, <paramref name="limit" />). A candidate that
-    ///     reads past the bytes at hand goes to <paramref name="truncated" /> (its start) when given, for <see cref="Retry" />.
-    /// </summary>
     public IEnumerable<Record> Scan(bool[] wanted, int from, int limit, long baseOffset, List<int>? truncated = null) {
         var header = schema.IdWidth + 8;
         var end = Math.Min(limit, this._len - 1);
@@ -60,13 +45,11 @@ internal sealed class RfaRecordReader(RfaSchema schema, byte[] d, int length) {
         }
     }
 
-    /// <summary>A truncated candidate again, with more bytes at hand. <paramref name="cut" />: still truncated.</summary>
     public Record? Retry(int start, long baseOffset, out bool cut) {
         var record = this.TryRecord(start, true, baseOffset, out cut);
         return record != null && !cut && Equals(record.Object.Root()["m_id"], this.ReadId(start)) ? record : null;
     }
 
-    /// <summary>The record whose header id is <paramref name="id" /> and whose class is one of <paramref name="classIds" />.</summary>
     public Record? FindById(long id, HashSet<int> classIds) {
         var w = schema.IdWidth;
         var pattern = new byte[w];
@@ -81,7 +64,6 @@ internal sealed class RfaRecordReader(RfaSchema schema, byte[] d, int length) {
         return null;
     }
 
-    /// <summary>One object of class <paramref name="classId" /> at <paramref name="offset" />, no header, no deferred bodies; null if it does not parse.</summary>
     public RfaObject? TryObject(int classId, int offset) {
         this._i = offset;
         this._deferred.Clear();
@@ -92,7 +74,6 @@ internal sealed class RfaRecordReader(RfaSchema schema, byte[] d, int length) {
         }
     }
 
-    /// <summary>One object with its deferred bodies, and the offset just past them. Throws when it does not parse.</summary>
     public (RfaObject Object, int End) ReadObject(int classId, int offset) {
         this._i = offset;
         this._deferred.Clear();
@@ -118,7 +99,6 @@ internal sealed class RfaRecordReader(RfaSchema schema, byte[] d, int length) {
 
     private long ReadId(int at) => schema.IdWidth == 8 ? BitConverter.ToInt64(this._d, at) : BitConverter.ToInt32(this._d, at);
 
-    // A candidate offset is a guess until its main object parses: those failures reject the guess, not the file.
     private Record? TryRecord(int start, bool deferred, long baseOffset, out bool cut) {
         cut = false;
         this._i = start;
@@ -219,8 +199,6 @@ internal sealed class RfaRecordReader(RfaSchema schema, byte[] d, int length) {
         };
     }
 
-    // Any non-zero marker carries a class id and a deferred body: 0xffffffff on most pointers, small counts (3) on
-    // FamilyBase.m_oFamDoc (DECODER.md note 2026-10-21).
     private object? Pointer() {
         var m = this.U32();
         if (m == 0) return null;
@@ -257,14 +235,8 @@ internal sealed class RfaRecordReader(RfaSchema schema, byte[] d, int length) {
     }
 }
 
-/// <summary>One gzip member of a partition stream and the content document whose elements it holds (null: the host document).</summary>
 internal sealed record RfaSegment(Guid? Key, long Start, long End);
 
-/// <summary>
-///     Partition streams are framed by schema objects (DECODER.md note 3, RVT.md §1):
-///     <c>u64, (ContentMarker (SegmentMarker u64 gzip SegmentCheckback?)* SegmentMarker(0) SignatureMarker ContentMarker(null,-1))+</c>.
-///     <c>SegmentMarker.m_segmentSize</c> is the 8-byte tail plus the gzip member, so a stream is walked without inflating it.
-/// </summary>
 internal static class RfaPartitions {
     private static readonly byte[] GzipMagic = [0x1f, 0x8b, 0x08, 0x00];
 
@@ -296,15 +268,9 @@ internal static class RfaPartitions {
         }
     }
 
-    /// <summary>A gzip segment, inflated and crc-checked.</summary>
     public static byte[] Inflate(RevitStream stream, RfaSegment segment) =>
         RfaStorage.InflateMember(stream.Read(segment.Start, checked((int)(segment.End - segment.Start))), $"{stream.Name}@{segment.Start}");
 
-    /// <summary>
-    ///     Records over a sequence of inflated segments without holding them all: records may span segment boundaries, so
-    ///     the last <paramref name="keep" /> bytes stay in the window. A candidate that runs past the bytes at hand waits for more,
-    ///     up to <paramref name="span" /> bytes (a large Family's FamilyTypeTable outruns a 1 MB window).
-    /// </summary>
     public static IEnumerable<RfaRecordReader.Record> Scan(RfaSchema schema, IEnumerable<byte[]> segments, HashSet<int> classIds,
         int keep = 1 << 20, int margin = 1 << 16, int span = 32 << 20) {
         var header = schema.IdWidth + 8;
@@ -321,7 +287,6 @@ internal static class RfaPartitions {
             var chunk = e.Current;
             more = e.MoveNext();
             if (length + chunk.Length > buffer.Length && length > keep + margin) {
-                // keep the window, and every truncated candidate still waiting for its bytes, up to a record of `span` bytes
                 pending.RemoveAll(start => start < length - span);
                 var cut = Math.Min(length - keep - margin, pending.Count > 0 ? pending.Min() : int.MaxValue);
                 Buffer.BlockCopy(buffer, cut, buffer, 0, length - cut);
@@ -361,7 +326,6 @@ internal static class RfaPartitions {
                 var (o, end) = reader.ReadObject(cid, 2);
                 return (cid, o, end);
             } catch (Exception exception) when (exception is RfaTruncatedException or InvalidDataException { InnerException: RfaTruncatedException } && count == window && window < 1 << 24) {
-                // the frame may run past this window; read a larger one
             } catch (Exception exception) when (exception is InvalidDataException or RfaTruncatedException) {
                 throw new InvalidDataException($"{stream.Name}: framing object {schema.ById[cid].Name} at {pos} does not parse ({exception.Message})", exception);
             }

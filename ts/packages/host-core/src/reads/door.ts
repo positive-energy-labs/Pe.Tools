@@ -1,18 +1,3 @@
-/**
- * Portable Effect `ReadDoor` (ADR 0072, Seam 3).
- *
- * Invariants:
- * - Read handlers run strictly under `ReadR` (zero write tags in requirement `R`).
- * - Leaf services record canonical `FeedDep`s into a fiber-scoped `Ref` via `FeedDeps`.
- * - Shared flights are keyed by `(readKey, canonicalArgs, caller, seq)` via `Deferred` + `Scope`
- *   and return `Flight<A> = { value, deps }` so concurrent/late joiners receive every dep.
- * - `FactClock` drift retries up to `maxRetries` times, then fails `409 read.refresh-needed`.
- * - A selection is always a retained side's saved answer (`SavedSelection`): it answers solely
- *   through `DesignSelectionResolver` with zero live re-reads. No other intent reaches this door.
- * - Each live answer's consumed Work (exact revision + content SHA) is frozen onto the publication
- *   it keeps, apart from the Work a point captures later.
- * - `nested(handle, input)` joins the shared flight and merges its deps and inputs into the caller's.
- */
 import {
   canonicalRouteInput,
   documentKeySchema,
@@ -42,7 +27,6 @@ import { FactClock } from "./fact-clock.ts";
 import { collectFeedDeps } from "./feed-deps.ts";
 import { ReadRegistry, executeRead, type RegisteredRead } from "./registry.ts";
 
-/** Bounded retry count when a dep moves mid-evaluation before refusing `409 read.refresh-needed`. */
 export const ReadDoorMaxRetries = Context.Reference<number>("pe/ReadDoorMaxRetries", {
   defaultValue: () => 2,
 });
@@ -77,10 +61,6 @@ const documentKeyOf = (args: unknown): DocumentKey | null => {
   return null;
 };
 
-/**
- * Live `ReadDoor` Layer: owns flight dedupe, fiber-scoped `FeedDeps`, `FactClock` drift fencing,
- * and saved sides through `DesignSelectionResolver`. Holds all mutable flight state in its closure.
- */
 export const ReadDoorLive: Layer.Layer<
   ReadDoor,
   never,
@@ -106,10 +86,8 @@ export const ReadDoorLive: Layer.Layer<
     const registry = yield* ReadRegistry;
     const maxRetries = yield* ReadDoorMaxRetries;
 
-    // Closure-owned per-instance flight table: keyed by `(readKey, canonicalArgs, caller, seq)`.
     const flights = new Map<string, SharedFlight<unknown>>();
 
-    // Law 3: tear down any in-flight shared scopes when the ReadDoor layer scope closes.
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
         [...flights.values()],
@@ -159,7 +137,6 @@ export const ReadDoorLive: Layer.Layer<
               Effect.provideService(HomeRead, homeRead),
               Effect.provideService(HeavyReadCache, heavyCache),
               Effect.provideService(RequestIdentity, identity),
-              // Law 7: settle the shared waiter on every exit (success, failure, defect, interrupt).
               Effect.onExit((exit) =>
                 Effect.sync(() => {
                   created.settled = true;
@@ -170,7 +147,6 @@ export const ReadDoorLive: Layer.Layer<
               ),
             );
 
-            // Fork into the flight's own scope so it outlives the starter if another waiter stays.
             yield* Effect.forkIn(evaluation, created.scope, { startImmediately: true });
           } else {
             entry.waiters += 1;
@@ -193,7 +169,6 @@ export const ReadDoorLive: Layer.Layer<
             return Effect.void;
           });
 
-        // Atomic acquire/release: interruption at any point after join/fork ALWAYS releases the waiter.
         return yield* Effect.acquireUseRelease(
           acquire,
           (active) => Deferred.await(active.deferred),
@@ -226,7 +201,6 @@ export const ReadDoorLive: Layer.Layer<
           status: 409,
           message: `'${request.read}' reads another document than its selection.`,
         });
-      // A saved side answers solely from its point: zero live re-reads.
       if (selection) {
         const argsKeys = [
           normalizedCanonical,
@@ -248,17 +222,12 @@ export const ReadDoorLive: Layer.Layer<
 
       let lastDeps: ReadonlyArray<FeedDep> = [];
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        // Capture both cursors strictly BEFORE evaluating:
-        // - `seq` (internal FactClock) fences every in-flight drift across fleet/content/homes/work.
-        // - `feedSeq` (`host_fact` max seq) is returned on the answer so every future `/feed` fact
-        //   carries `fact.seq > held.seq` (P-064).
         const seq = yield* factClock.last;
         const feedSeq = yield* factClock.externalSeq;
         const attemptResult = yield* Effect.result(
           runSharedFlight(definition, normalizedArgs, normalizedCanonical, seq),
         );
         if (attemptResult._tag === "Failure") {
-          // A product can witness native version drift before the feed publishes its fact.
           if (attemptResult.failure.problem === "read.refresh-needed" && attempt < maxRetries)
             continue;
           return yield* attemptResult.failure;
@@ -277,8 +246,6 @@ export const ReadDoorLive: Layer.Layer<
             ranOn: { kind: "live", capturing: false },
             evaluation,
           };
-          // Capture off the live read path when the read addresses a document, with the exact
-          // inputs this drift-checked answer consumed.
           if (docKey) {
             const inputs = { work: flight.inputs.map((input) => input.ref) };
             yield* history.keep(
@@ -320,7 +287,6 @@ export const ReadDoorLive: Layer.Layer<
         const deps = yield* FeedDeps;
         for (const dep of flight.deps) yield* deps.record(dep);
         for (const consumed of flight.inputs) yield* deps.consume(consumed);
-        // A definition reference above is the exact registered object; a contract reference decodes its result.
         if (!("data" in source)) return flight.value as O;
         const output = source.data.safeParse(flight.value);
         if (!output.success)

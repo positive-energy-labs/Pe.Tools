@@ -13,15 +13,10 @@ export type DrizzleDb<TRelations extends AnyRelations = EmptyRelations> =
   };
 
 export interface OpenSqliteOptions<TRelations extends AnyRelations = EmptyRelations> {
-  /** Filesystem path to the SQLite database file, or `":memory:"`. */
   readonly path: string;
-  /** Durability mode (`"FULL"` for authority `pe.db`, `"NORMAL"` for derived `cache.db`). Default `"FULL"`. */
   readonly synchronous?: SqliteSynchronousMode;
-  /** SQLite busy timeout in milliseconds. Default `5000`. */
   readonly busyTimeoutMs?: number;
-  /** Enforce foreign key constraints (`PRAGMA foreign_keys = ON`). Default `true`. */
   readonly foreignKeys?: boolean;
-  /** Optional Drizzle v1 relational query config (`defineRelations(...)`). */
   readonly relations?: TRelations;
 }
 
@@ -39,11 +34,7 @@ const isMemoryPath = (path: string): boolean =>
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
 
-/**
- * Decode a computed SQLite integer at the Drizzle query boundary (`sql\`...\`.mapWith(decodeSafeInteger)`).
- * `drizzle-orm/node-sqlite` enables `setReadBigInts(true)` on mapped queries, so raw `sql` integer
- * expressions arrive as `bigint` rather than `number`. Fails loudly outside JS safe-integer bounds.
- */
+// FOOTGUN: Drizzle enables setReadBigInts on mapped node:sqlite queries. Unconverted computed integers arrive as bigint.
 export function decodeSafeInteger(value: unknown): number {
   if (typeof value === "bigint") {
     if (value > MAX_SAFE_BIGINT || value < MIN_SAFE_BIGINT) {
@@ -60,11 +51,6 @@ export function decodeSafeInteger(value: unknown): number {
   throw new TypeError(`Expected SQLite integer (bigint or number), got ${typeof value}`);
 }
 
-/**
- * Open a `node:sqlite` `DatabaseSync` handle wrapped with `drizzle-orm/node-sqlite`,
- * configuring WAL (verified on readback for file-backed DBs), `synchronous`,
- * `foreign_keys`, and `busy_timeout`.
- */
 export function openSqliteDatabase<TRelations extends AnyRelations = EmptyRelations>(
   options: OpenSqliteOptions<TRelations>,
 ): OpenedSqliteDatabase<TRelations> {
@@ -82,8 +68,7 @@ export function openSqliteDatabase<TRelations extends AnyRelations = EmptyRelati
 
   let raw: DatabaseSync;
   try {
-    // Windows: the `\\?\` form lifts MAX_PATH (260) for the file and its `-wal`/`-shm` siblings, which
-    // deep state paths (recordings) exceed. On POSIX `toNamespacedPath` returns the path unchanged.
+    // FOOTGUN: Deep Windows paths can put SQLite's WAL and SHM files beyond MAX_PATH even if the database itself fits.
     raw = new DatabaseSync(isMemoryPath(path) ? path : toNamespacedPath(path));
   } catch (error) {
     throw toPeSqliteError("open", error);
@@ -113,9 +98,7 @@ export function openSqliteDatabase<TRelations extends AnyRelations = EmptyRelati
   } catch (error) {
     try {
       raw.close();
-    } catch {
-      // Preserve the primary configuration failure.
-    }
+    } catch {}
     throw toPeSqliteError("open:pragma", error);
   }
 

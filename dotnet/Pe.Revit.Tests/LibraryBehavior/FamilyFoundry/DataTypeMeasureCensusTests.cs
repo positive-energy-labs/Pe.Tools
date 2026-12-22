@@ -3,10 +3,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     `DataTypes.Measure` is a census of the Revit spec table, not a list: a member measures as Length exactly
-///     when its `SpecTypeId` is measurable in feet. A Revit year that changes the table fails here, not in a plan.
-/// </summary>
 [TestFixture]
 public sealed class DataTypeMeasureCensusTests {
     [Test]

@@ -15,14 +15,11 @@ import { type Duration, Effect, Layer } from "effect";
 import { runSyncDb } from "./sqlite-error.ts";
 
 export interface DesktopAuthorityDbOptions {
-  /** Periodic passive WAL checkpoint interval (off-thread worker). Omit or set `null` to disable background timer. */
   readonly walCheckpointInterval?: Duration.Input | null;
 }
 
-/** Wrap an already-opened `PeDb` (`synchronous=FULL`, discard fence file, incarnation) as `AuthorityDb`. */
 function makeDesktopAuthorityDb(peDb: PeDb, checkpointer?: AsyncWalCheckpointer) {
   let writeCount = 0;
-  // KV callbacks and the Effect port enter the same synchronous SQLite connection and transaction.
   const readSync = <A>(f: (db: CoreDb) => A) => f(peDb.db);
   const txSync = <A>(label: string, f: (tx: CoreDb) => A) => {
     const value = syncSqliteTransaction(peDb.db, label, f);
@@ -48,7 +45,6 @@ function makeDesktopAuthorityDb(peDb: PeDb, checkpointer?: AsyncWalCheckpointer)
 type DesktopAuthority = ReturnType<typeof makeDesktopAuthorityDb>;
 const authorities = new WeakMap<PeDb, DesktopAuthority>();
 
-/** Synchronous state consumers share the desktop authority. A read of an absent store creates nothing. */
 export function authorityForState(root: StateRoot | StateDirectory, create: true): DesktopAuthority;
 export function authorityForState(
   root: StateRoot | StateDirectory,
@@ -65,7 +61,6 @@ export function authorityForState(root: StateRoot | StateDirectory, create: bool
     const active = findOpenSharedPeDb(hostDir);
     path = active?.path ?? join(stateDir, "pe.db");
     if (!active) {
-      // An isolated StateRoot can exist without any configured desktop service.
       try {
         const config = resolveDesktopHostConfig();
         if (resolve(config.stateTree().state) === stateDir) path = desktopPeDbPath(config);
@@ -80,11 +75,6 @@ export function authorityForState(root: StateRoot | StateDirectory, create: bool
   return db;
 }
 
-/**
- * Scoped desktop `AuthorityDb` Layer over the process-singleton `sharedPeDb(path)` handle.
- * Reusing `sharedPeDb` avoids minting a second incarnation (which would flip other incarnations'
- * `dispatched` attempts to `open`). Closing remains owned by `closeSharedPeDb` / `closeAllSharedPeDbs`.
- */
 export function desktopAuthorityDbLayer(
   path: string,
   options?: DesktopAuthorityDbOptions,

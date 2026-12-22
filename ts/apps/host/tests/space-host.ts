@@ -1,12 +1,3 @@
-/**
- * A real desktop host for Space tests: `desktopHostLayer` + `makePeAppLayer` on a loopback port, real
- * `pe.db`, cache and CAS under one state folder (reopened by the next boot), the real built
- * `Pe.Space.Runner`, and a scripted Revit transport that counts every exchange it is asked for.
- *
- * The scripted roster speaks as SDK `0.1.0-beta.248` does: top-level documents only, each with
- * `hosts: []`, and never a row for a loaded link. The links loaded in the host are what Revit
- * answers to `revit.detail.space-status` (its sources as a capture records them).
- */
 import type { Touched } from "@pe/host-contracts/agent";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { NodeHttpServer } from "@effect/platform-node";
@@ -56,15 +47,6 @@ const SESSION = "revit-space-session";
 const encoder = new TextEncoder();
 type Context_ = ReturnType<typeof mintContext>;
 
-/** One link loaded in the host document, at its own opening and revision. */
-/**
- * One link placement as Revit reads it (C# `SourceObservation`): the document it places, at which
- * opening and revision, under which instance and transform. A capture binds every field, so a test
- * names the placements and transforms its captures read (`inst-a`, `inst-b`, ... and identity when
- * omitted). `unloaded` is a placement Revit reads with no document; `basis: false` is a loaded row
- * Revit reports without the basis a capture needs (an incomplete reading). `version` is the
- * document's version GUID (`lv1` when omitted, as the snapshot fixtures record it).
- */
 interface RosterLink {
   readonly key: string;
   readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
@@ -81,11 +63,9 @@ export interface RosterState {
 }
 
 export interface WireLog {
-  /** Every native exchange except the link read (`revit.detail.space-status`), counted apart. */
   readonly rehearsals: readonly { via: unknown; target: unknown }[];
   readonly count: () => number;
   readonly keys: () => ReadonlyArray<string>;
-  /** The link reads Space made: one per live state it weighed captures against. */
   readonly linkReads: () => number;
 }
 
@@ -110,22 +90,12 @@ const waitFor = async (check: () => Promise<boolean>, what: string) => {
 export async function bootSpaceHost(options: {
   readonly stateRoot: string;
   readonly recordActivity?: boolean;
-  /**
-   * A seed for a real host names that host's own state root here, and the host keeps its caches and
-   * blobs where a desktop host does, so the real host restarted over the same root opens them.
-   * Unnamed, state lives under `<stateRoot>/state` with the cache and blobs at its top, for tests
-   * that evict or remove them by path.
-   */
   readonly desktopRoot?: string;
   readonly doc: string;
-  /** Optional on-disk path reported for the open document (defaults to `/models/Space.rvt`). */
   readonly docPath?: string;
   readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
-  /** Whether a Revit session with the document open is in the roster at boot. */
   readonly sessions: boolean;
-  /** A second session holding another open copy, sorted by session id in the real fleet. */
   readonly copy?: { sessionId: string; fence: RosterLink["fence"] };
-  /** The op result for a dispatched native key, or null for an empty result. */
   readonly reply: (key: string, body: unknown) => unknown;
   readonly effects?: (
     key: string,
@@ -133,12 +103,6 @@ export async function bootSpaceHost(options: {
     | { verdict: "ok"; touched: Touched }
     | { verdict: "failed"; code: string; detail: string; touched: Touched }
     | undefined;
-  /**
-   * The model Revit reports: the host document's change revision (its roster row, read at boot and
-   * on every `rosterChanged()`) and the links loaded in it, which Revit reports whenever Space reads
-   * its sources (`revit.detail.space-status`). `links: null` is a Revit that cannot report them (the
-   * read fails). Default: revision 9 and no links.
-   */
   readonly roster?: () => RosterState;
 }) {
   const stateDir = options.desktopRoot ?? join(options.stateRoot, "state");
@@ -187,7 +151,6 @@ export async function bootSpaceHost(options: {
       ],
     });
   };
-  /** Revit's sources now, as `SpaceView.Status` reports them: the host, then each loaded link. */
   const status = () => {
     const { revision, links } = rosterState();
     if (links === null) return null;
@@ -313,7 +276,6 @@ export async function bootSpaceHost(options: {
   const handle = Deferred.makeUnsafe<ServiceHostHandle>();
   const dbPath = desktopPeDbPath(config);
   const activity = options.recordActivity ? new ActivityHistory(sharedPeDb(dbPath)) : undefined;
-  // One runtime for the read door and the routes that fill it, as `plugin.ts` shares it.
   const readRuntime: DesktopReadRuntime = {};
   const coreLayer = desktopHostLayer(config, {
     readRuntime,
@@ -486,10 +448,6 @@ export async function bootSpaceHost(options: {
         },
       };
     },
-    /**
-     * Revit reports `roster()` anew (a snapshot frame); waits until the host's roster holds its host
-     * revision. A link change alone moves no roster row: only the next link read sees it.
-     */
     rosterChanged: async () => {
       const { revision } = rosterState();
       await settle(Queue.offer(sse, docFrame(++rosterSeq)));
@@ -498,7 +456,6 @@ export async function bootSpaceHost(options: {
         return documents.find((d) => d.act.key === options.doc)?.changeRevision === revision;
       }, "the roster to report the new model state");
     },
-    /** A Revit session with the document open joins the roster; waits until the wire is quiet. */
     connectRevit: async () => {
       await settle(Queue.offer(roster, { sessions: [sessionRef()], complete: true }));
       await waitFor(documentOpen, "the Revit document to open");
@@ -521,7 +478,6 @@ export async function bootSpaceHost(options: {
   };
 }
 
-/** Read the host's own pe.db straight from disk, read-only: never through the doors under test. */
 const readPeDb = <T>(host: { readonly dbPath: string }, read: (db: DatabaseSync) => T) => {
   const db = new DatabaseSync(host.dbPath, { readOnly: true });
   try {
@@ -541,15 +497,9 @@ export const peDbGet = <Row>(
   ...params: SQLInputValue[]
 ) => readPeDb(host, (db) => db.prepare(sql).get(...params) as Row | undefined);
 
-/** The native rehearsal's wire key: only `dispatchRehearsal` sends it. */
 export const NATIVE_REHEARSAL = "rehearsal.native-run";
-/** What the host asks Revit to rehearse: the run it bound and the alternative at its revision. */
 export type RehearsalAsk = { run: string; alternative: { id: string; revision: number } };
 
-/**
- * A host over DOC whose Revit answers the native rehearsal with `state.next` and any other key with
- * `other`; `alternative` forks one from a captured point, `call` goes through `/call`.
- */
 export const bootRehearsalHost = async (
   prefix: string,
   other: (key: string, body: unknown) => unknown = () => null,

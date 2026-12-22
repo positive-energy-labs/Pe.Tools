@@ -35,7 +35,6 @@ const responseOf = <T>(result: unknown): T => {
   const envelope = result as { response?: T; value?: T };
   return envelope.response ?? envelope.value ?? (result as T);
 };
-// Domain readonly sweep reached 28 files; domain snapshot inputs remain mutable.
 const snapshotOf = (scope: ReviewEvidence) =>
   (scope.page?.stage === "calc"
     ? scope.readings.calcSnapshot?.value
@@ -117,7 +116,6 @@ export function presentHeal(result: unknown, scope: ReviewEvidence) {
       const tail = `${item.outcome}${item.reason || item.check ? ` · ${item.reason ?? item.check}` : ""}`;
       return {
         row: `${item.kind === "cap" ? "Place a cap on" : `Join by ${item.how ?? target.how}`} ${subjects}: ${tail}`,
-        // Before is the snapshot's own finding (healPlan read it as open); absent that, unknown.
         cell: {
           key: item.key,
           label: subjects,
@@ -146,14 +144,12 @@ export function presentHeal(result: unknown, scope: ReviewEvidence) {
   return { sentence, rows, cells: lines.map((line) => line.cell) };
 }
 
-/** Who staged the write scope: the ducts Work writeIntent cell's stamped author. */
 function intentAuthor(scope: ReviewEvidence): Author | null {
   const by = (scope.work as { writeIntent?: { edit?: { by?: string } } } | null | undefined)
     ?.writeIntent?.edit?.by;
   return authorSchema.safeParse(by).data ?? null;
 }
 
-/** DuctApplier names loss methods by token; a review speaks Revit's words. */
 const METHODS: Record<string, string> = {
   "no server": "no loss method",
   "not-defined": "Not Defined",
@@ -162,7 +158,6 @@ const METHODS: Record<string, string> = {
   "specific-coefficient": "Specific Coefficient",
   "ashrae-table": "ASHRAE table",
 };
-/** The loss record's slot keys (C# `DuctApplier.StoreEntries`), as a person reads them. */
 const SLOT_WORDS: Record<string, string> = {
   requiredEsp: "fan static",
   fanFlow: "fan flow",
@@ -244,8 +239,6 @@ export function presentLosses(result: unknown, scope: ReviewEvidence) {
     const tail = `${write.outcome}${write.reason ? ` · ${write.reason}` : ""}`;
     const before = spoken(write.before) ?? null;
     const key = `${write.kind}:${write.id ?? write.key ?? ""}`;
-    // The store row is Pe's provenance record in Project Information; its "absent"/"revision n" are machine words.
-    // Store and slot rows have no source cell: they have no author, regardless of caller.
     if (write.id == null && write.kind === "slot") {
       const label = `Pe loss record (Project Information): ${SLOT_WORDS[write.key ?? ""] ?? write.key} slot`;
       return {
@@ -281,7 +274,6 @@ export function presentLosses(result: unknown, scope: ReviewEvidence) {
         },
       };
     }
-    // Write review is an audit: show a searchable id here. element-label.ts stays id-free elsewhere.
     const element = `${write.elementLabel ?? name(write.id) ?? "element"} · ${write.id}`;
     const group =
       write.kind === "component" &&
@@ -341,9 +333,7 @@ export function presentLosses(result: unknown, scope: ReviewEvidence) {
   };
 }
 
-/** The fan Work segment each native write reads; fittings price from ducts rules, not one cell. */
 const FAN_SEGMENT = new Map<string, string>(fanApplyRows.map(({ kind, cell }) => [kind, cell]));
-/** The Work cell's stamped author; null when Work does not hold that value (derived or Revit's). */
 function fanAuthor(scope: ReviewEvidence, kind: string, id: number): Author | null {
   const segment = FAN_SEGMENT.get(kind);
   const work = scope.readings.fansWork?.value as
@@ -384,7 +374,6 @@ export function presentFan(result: unknown, scope: ReviewEvidence) {
   return {
     sentence: `${system}: ${fanWords(response)}`,
     rows: [`Make ${unit ?? "the unit"} the fan of ${system}: ${response.outcome}`],
-    // The response names no prior fan; before stays unknown rather than guessed from the snapshot.
     cells: [
       {
         key: `fan:${response.systemId}`,

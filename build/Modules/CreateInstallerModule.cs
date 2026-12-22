@@ -19,10 +19,6 @@ using File = ModularPipelines.FileSystem.File;
 
 namespace Build.Modules;
 
-/// <summary>
-///     Build the product-specific Host and Pea sources, consume the Revit payload from
-///     CreateBundleModule, then delegate both installer transports to the SDK.
-/// </summary>
 [DependsOn<ResolveVersioningModule>]
 [DependsOn<ResolveBuildMatrixModule>]
 [DependsOn<ResolveBuildLayoutModule>]
@@ -42,8 +38,6 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         var signing = signingResult.ValueOrDefault!;
         var rootDirectory = context.Git().RootDirectory;
 
-        // Presence check only: the payload name/entry now come from the checked-in manifest, but the
-        // build still asserts the repo has exactly one RevitAddin project to stage.
         _ = BuildProjectDiscovery.AssemblyName(
             BuildProjectDiscovery.FindSingleProjectByKind(rootDirectory.Path, "RevitAddin")
         );
@@ -72,7 +66,6 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             targetDirectories.Length,
             string.Join(", ", targetDirectories)
         );
-        // Install once before the parallel payload builds can race to populate a fresh workspace.
         await context.Shell.Command.ExecuteCommandLineTool(
             new GenericCommandLineToolOptions(ResolveTsTool(rootDirectory.Path, "vp")) {
                 Arguments = ["i", "--frozen-lockfile", "--prefer-offline"]
@@ -279,7 +272,6 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         var directory = Path.Combine(root.Path, payload.Source);
         Directory.CreateDirectory(directory);
         var runtime = Path.Combine(directory, "node.exe");
-        // Node's Authenticode signature covers the exact vendor bytes, including in an unsigned Pe build.
         signing.VerifyVendorFile(identity[3]);
         System.IO.File.Copy(identity[3], runtime, true);
         signing.VerifyVendorFile(runtime);
@@ -299,19 +291,14 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         return new Payload(name, row.Clone());
     }
 
-    /// <summary>
-    ///     Resolves a workspace-local tool (for example <c>vp</c>) from <c>ts/node_modules/.bin</c>, so a plain
-    ///     shell works without pre-activating that folder on PATH. Falls back to the bare name for PATH lookup.
-    /// </summary>
     private static string ResolveTsTool(string root, string tool) {
         var bin = Path.Combine(root, "ts", "node_modules", ".bin");
         string[] candidates = OperatingSystem.IsWindows() ? [$"{tool}.cmd", $"{tool}.exe"] : [tool];
         return candidates.Select(name => Path.Combine(bin, name)).FirstOrDefault(System.IO.File.Exists) ?? tool;
     }
 
-    /// <summary>Runs the payload's manifest build command from the checkout root, where its paths are rooted.</summary>
     private static Task RunPayloadBuildAsync(IModuleContext context, Folder rootDirectory, Payload payload, CancellationToken cancellationToken) {
-        // ponytail: space split; the manifest build commands carry no quoted arguments.
+        // TODO: 2026-12-21 Reject quoted manifest arguments before splitting commands on spaces if a build ever needs them.
         var parts = payload.Required("build").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return context.Shell.Command.ExecuteCommandLineTool(
             new GenericCommandLineToolOptions(ResolveTsTool(rootDirectory.Path, parts[0])) { Arguments = parts[1..] },

@@ -1,6 +1,3 @@
-// Generates jcs-numbers.txt, a sample of each class below: one "<IEEE-754 bits as 16 hex digits> <JSON.stringify(value)>" line per double.
-// ECMAScript Number::toString is the RFC 8785 number form, so these lines are the expected canonical numbers.
-// Regenerate (Node 20+): node dotnet/Pe.Shared.Portable.Tests/Fixtures/jcs-numbers.mjs > dotnet/Pe.Shared.Portable.Tests/Fixtures/jcs-numbers.txt
 const buf = new ArrayBuffer(8);
 const f64 = new Float64Array(buf);
 const u64 = new BigUint64Array(buf);
@@ -13,7 +10,6 @@ const neighbours = (v, span) => {
   for (let d = -BigInt(span); d <= BigInt(span); d++) if (b0 + d >= 0n) add(ofBits(b0 + d));
 };
 
-// The review's fuzz corpus (ev/review-w4-j8/jcs-fuzz.mjs), reproduced exactly.
 [0, -0, 1, -1, 0.1, 0.2, 0.3, 0.1 + 0.2, 0.7, 0.3048, 1 / 3, 2 / 3, 1 / 6, 1 / 7, 1 / 12, 5 / 12, 7 / 12, 11 / 12,
   Math.PI, Math.E, Math.SQRT2, Math.SQRT1_2, 1e-7, 1e-6, 9.999999999999999e-7, 1.0000000000000002,
   1e20, 1e21, 9.999999999999999e20, 1e-5, 1e-20, 1e25, 1e30, 12345678901234567890, 9007199254740991, 9007199254740992,
@@ -31,14 +27,12 @@ for (let i = 0; i < 64; i++) {
 }
 for (const base of [0.1, 0.5, 1.0, 10.0, 1e-6, 1e-7, 1e20, 1e21, Math.cos(Math.PI / 6)]) neighbours(base, 2);
 
-// Dyadic values sampled across the whole range, always including 2^-24 and 2^-44 (the review's counterexamples).
 for (let k = -1074; k <= 1023; k++) {
   if (k % 16 !== 0 && k !== -24 && k !== -44) continue;
   add(2 ** k);
   add(-(2 ** k));
   if (k % 112 === 0 || k === -24 || k === -44) neighbours(2 ** k, 1);
 }
-// Subnormals, the normal boundary, integers past 2^53, the 1e21 and 1e-7 layout boundaries.
 for (let i = 1; i <= 4; i++) add(i * Number.MIN_VALUE);
 neighbours(2.2250738585072014e-308, 2);
 neighbours(Number.MAX_VALUE, 2);

@@ -15,9 +15,6 @@ const STRUCTURAL = new Set<number>([
 ]);
 const LIGHTING = new Set<number>([CATEGORY_IDS.lightingFixtures, CATEGORY_IDS.lightingDevices]);
 
-/** Subjects, obstacles and the equipment shell are never filtered. A hidden category hides every context and
- * stub instance. The context presets and lighting toggle hide context and proximity stubs (non-focus
- * MEP), but not a one-hop neighbour stub: the mesh-only view keeps those through any preset. */
 export function contextVisible(
   categoryId: number | null,
   tier: Tier,

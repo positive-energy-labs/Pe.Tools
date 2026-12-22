@@ -9,17 +9,7 @@ using WpfColor = System.Windows.Media.Color;
 
 namespace Pe.Revit.Global.Services.Document;
 
-/// <summary>
-///     Single source of truth for per-document UI color. Every document gets a color slot assigned
-///     on first sight and keeps it forever — persisted per-user, keyed by the stable document key
-///     (cloud GUIDs / path). Palette item colors and Revit tab coloring both derive from here;
-///     nothing reads colors back out of Revit's UI anymore.
-///     Slots are the web design language's categorical palette (--cat-* in apps/web/src/styles.css).
-/// </summary>
 public static class DocumentColorLedger {
-    // Palette order is assignment order; ledger stores slot names so hue values can evolve
-    // without re-keying every document. Hues are pastelled (blended toward white) so a
-    // whole-tab fill stays readable under Revit's dark tab text.
     private static readonly (string Slot, WpfColor Color)[] Palette = [
         ("blue", Pastel(0x00, 0x56, 0x95)),
         ("green", Pastel(0x2F, 0x6A, 0x4A)),
@@ -60,7 +50,6 @@ public static class DocumentColorLedger {
                 : throw new InvalidDataException("Invalid document color ledger");
         });
 
-    /// <summary>Whether Revit's view tabs are painted with ledger colors. Persisted.</summary>
     public static bool TabColoringEnabled {
         get => Data.TabColoringEnabled;
         set {
@@ -69,7 +58,6 @@ public static class DocumentColorLedger {
         }
     }
 
-    /// <summary>Whole-tab background fill vs top bar only. Persisted.</summary>
     public static bool WholeTabFill {
         get => Data.WholeTabFill;
         set {
@@ -78,7 +66,6 @@ public static class DocumentColorLedger {
         }
     }
 
-    /// <summary>The document's forever-color, assigning and persisting a slot on first sight.</summary>
     public static WpfColor GetColor(Autodesk.Revit.DB.Document? document) {
         if (document == null || !document.IsValidObject) return Colors.Gray;
 
@@ -110,7 +97,7 @@ public static class DocumentColorLedger {
     }
 
     private static void Save() {
-        if (_kept) return; // Authored preferences that cannot decode must never be overwritten.
+        if (_kept) return;
         try {
             StoredFile.WriteAtomic(File.FilePath, System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(Data)), overwrite: true);
         } catch (Exception exception) {
@@ -119,7 +106,6 @@ public static class DocumentColorLedger {
     }
 }
 
-/// <summary>Persisted shape of the ledger (state/document-colors.json).</summary>
 public sealed class DocumentColorLedgerData {
     public int SchemaVersion { get; set; } = 1;
     public bool TabColoringEnabled { get; set; } = true;

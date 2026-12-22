@@ -17,13 +17,10 @@ type RetainedOriginalTarget = z.infer<typeof Agent.retainedOriginalTargetSchema>
 type ReceiptTarget = ExecutionTarget | z.infer<typeof Agent.unavailableOriginalTargetSchema>;
 
 function projectReceiptTarget(original: RetainedOriginalTarget): ReceiptTarget {
-  // A restored row is the target it was admitted with: its exact key and fence are the act a
-  // recovered step carries (owner ruling 5). Only a retained session incarnation is unavailable.
   const fresh = executionTargetSchema.safeParse(original);
   return fresh.success ? fresh.data : { kind: "unavailable-original", original };
 }
 
-/** Storage owns this decoder. Live identity schema changes cannot discard retained evidence. */
 const persistedActionReceiptSchema = Agent.receiptStates(
   Agent.retainedAttempt.extend({
     retirements: Agent.retainedAttempt.shape.retirements.removeDefault(),
@@ -57,7 +54,6 @@ export type ReceiptJoin = z.infer<typeof receiptJoinSchema>;
 
 export type ReceiptFact = Exclude<Agent.ReceiptBody, { kind: "action" }>;
 const { usage, diagnostic, native } = Agent.nativeProducerBodies;
-/** Native producer; the host owns the installation and verifies the process identity and lane. */
 export const receiptProducerSchema = z.strictObject({
   schema: z.literal(1),
   id: z.uuid(),
@@ -76,8 +72,6 @@ const receiptEnvelope = z.strictObject({
   id: z.uuid(),
   revision: z.number().int().positive(),
   at: z.iso.datetime(),
-  // Historical/local-only evidence has no admitted emitter identity. Never backfill it with
-  // the current host's build. Export requires a non-null stamp.
   stamp: receiptStampSchema.nullable(),
   join: receiptJoinSchema,
   body: Agent.receiptBodySchema,
@@ -96,7 +90,6 @@ export const persistedReceiptSchema = receiptEnvelope
   .extend({
     body: z.discriminatedUnion("kind", [
       actionBody.extend({ value: persistedActionReceiptSchema }),
-      // Retained update receipts may carry retired timing counters. Ignore them on read only.
       ...otherBodies.map((body) =>
         body.shape.kind.value === "usage"
           ? usage.extend({ counters: usage.shape.counters.strip() })
@@ -140,13 +133,6 @@ export function receiptsForWork<
   );
 }
 
-/**
- * One published host fact (`pe.db` `host_fact`, ADR 0067): the host's one sequenced, durable,
- * replayable record, so every surface sees the same history in the same order. `seq` is monotonic
- * across restarts. A reader keeps the last `seq` it applied and resumes after it
- * (`/feed?after=<seq>`), so a reconnect neither misses nor double-applies. Retention drops the oldest
- * rows: an `after` below the floor reads as a gap, and the reader re-reads its owner's snapshot.
- */
 export const hostEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("receipt"), receipt: receiptSchema }),
   z.strictObject({
@@ -162,25 +148,16 @@ export const hostEventSchema = z.discriminatedUnion("kind", [
     fence: Agent.openFenceSchema,
     saveAs: z.boolean(),
   }),
-  /** One committed Work revision: `key` is the Work's address (`workKey`). */
   z.strictObject({
     kind: z.literal("work"),
     key: z.string().min(1),
     revision: z.number().int().nonnegative(),
   }),
-  /**
-   * One imported synchronize attempt (J5). `id` is the Revit-minted occurrence UUID; the occurrence row
-   * (`sync-handoff.ts`) holds its basis, outcome and capture. Committed in the same transaction as that row.
-   */
   z.strictObject({
     kind: z.literal("document-sync"),
     id: z.uuid(),
     document: Agent.documentKeySchema,
   }),
-  /**
-   * A reading's source changed: whoever holds a value read under `key` or holding `dep` reads it
-   * again. The appender names `dep` (Seam 2); the feed never guesses it from `key`.
-   */
   z.strictObject({ kind: z.literal("reading"), key: z.string().min(1), dep: Agent.feedDepSchema }),
 ]);
 export type HostEvent = z.infer<typeof hostEventSchema>;
@@ -222,7 +199,6 @@ const decodeReceiptPayload = (row: typeof hostFact.$inferSelect, payload: unknow
       : payload;
   const legacy = persistedReceiptSchema.safeParse(envelope);
   if (legacy.success) return { kind: "receipt", receipt: projectReceipt(legacy.data) };
-  // Core `@pe/host-core` journal publishes `{ id, deps, receipt: ActionReceipt }` rows directly.
   if (
     typeof payload === "object" &&
     payload !== null &&
@@ -283,7 +259,6 @@ const decode = (row: typeof hostFact.$inferSelect): HostFactEntry | null => {
   }
 };
 
-/** Selective pruning can leave an older action below a deleted fact. Move the floor monotonically. */
 function raiseFactFloor(db: PeDbConnection, deleted: readonly { readonly seq: number }[]) {
   if (!deleted.length) return;
   const next = deleted.reduce((floor, row) => Math.max(floor, row.seq + 1), 0);
@@ -310,7 +285,6 @@ type AuthoredEvent = Extract<
   { kind: "document-lifecycle" | "document-saved" | "reading" }
 >;
 
-/** Committed receipts, Work and host-owned events share one publication order. */
 export class HostFacts {
   private readonly shutdown = new AbortController();
   readonly closed = this.shutdown.signal;
@@ -351,8 +325,6 @@ export class HostFacts {
     return lastSeq(this.handle.db);
   }
 
-  /** Reconnects and restarts can replay the same opening. A retained close is final for
-   * that lifetime (null). An opening beyond retention has no known key (undefined). */
   lastDocumentKey(lifetime: string) {
     const row = this.handle.db
       .select()
@@ -390,7 +362,6 @@ export class HostFacts {
     void this.appendAll([event]).catch((error) => console.error("Host fact append failed", error));
   }
 
-  /** A census lands together. Calls from synchronous subscriptions queue behind earlier writers. */
   appendAll(events: readonly AuthoredEvent[], observedMs = this.now()): Promise<void> {
     if (!events.length) return Promise.resolve();
     const written = this.appended.then(async () => {
@@ -420,7 +391,6 @@ export class HostFacts {
     return written;
   }
 
-  /** Replay is bounded. An overflow tells cursor readers to reload from the current head. */
   read(after: number, match?: (entry: HostFactEntry) => boolean) {
     const { db } = this.handle;
     const rows = db
@@ -461,8 +431,6 @@ export class HostFacts {
   }
 
   async flush(): Promise<void> {
-    // A listener can append while we deliver. Drain that work too, including core commits
-    // since the last interval.
     let writes;
     do {
       writes = this.appended;
@@ -505,7 +473,6 @@ export class HostFacts {
           deleted = await handle.write("host-fact.retain", (tx) => {
             const cutoff = Math.min(lastSeq(tx) - retainFacts, this.delivered);
             if (cutoff <= 0) return 0;
-            // Telemetry facts are the journal's to expire. Bound SQLite's RETURNING buffer too.
             const stale = tx
               .select({ seq: hostFact.seq })
               .from(hostFact)

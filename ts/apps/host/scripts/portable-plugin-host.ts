@@ -1,4 +1,3 @@
-/** Loopback transport for checkouts without a p3 runtime. Pe owns all its routes and lifecycle. */
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { pathToFileURL } from "node:url";
@@ -38,7 +37,6 @@ await register({
     server.on("upgrade", (req, socket, head) => {
       if (!handle(req, socket, head)) socket.destroy();
     }),
-  // This transport cannot validate a T3 session. Presented credentials never grant local access.
   authenticateRequest: async ({ headers }) => ({
     kind:
       headers.authorization !== undefined ||

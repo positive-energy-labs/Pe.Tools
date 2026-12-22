@@ -1,6 +1,5 @@
 namespace Pe.Space.Ifc;
 
-/// <summary>Evaluates IFC length units, placements, mapped items, and strictly faceted 3D representations in feet.</summary>
 internal sealed class IfcGeometry {
     private const double MetresPerFoot = 0.3048;
 

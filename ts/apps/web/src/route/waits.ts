@@ -1,6 +1,1 @@
-/**
- * How long a read or a verb may stay unanswered before it ends honestly as "no answer after Ns"
- * (a timeout is a diagnostic boundary, never a retry). One home, read by route verbs and host reads.
- */
-/** A host read (a catalog, a snapshot): an answer this late means something is stuck. */
 export const HOST_READ_WAIT_S = 15;

@@ -215,7 +215,6 @@ describe("operation-script contracts and real in-process Host execution", () => 
     const isolatedRoot = await mkdtemp(join(tmpdir(), "pe-opscript-host-"));
     cleanup.push(isolatedRoot);
     const podsRoot = join(isolatedRoot, "user-home", "Pods");
-    // Seed real shipped Hydronic Pod and a model-probed Pod on disk.
     await cp(join(repoRoot, "examples", "pods", "hydronic"), join(podsRoot, "hydronic"), {
       recursive: true,
     });
@@ -411,7 +410,6 @@ describe("operation-script contracts and real in-process Host execution", () => 
       expect(probePair.map((d) => d.key)).toEqual(["revit.detail.elements", "scripting.execute"]);
       expect(probePair[0]!.requestId).not.toBe(probePair[1]!.requestId);
       expect(probePair[1]!.body.podDirectory).toBe(join(podsRoot, "probe-pod"));
-      // The file changed during the probe. Execution must use the bytes captured at bind.
       const dispatchedFiles = (
         probePair[1]!.body.sourceBundle as { files: Array<{ path: string; bytesBase64: string }> }
       ).files;
@@ -427,7 +425,6 @@ describe("operation-script contracts and real in-process Host execution", () => 
       ]);
       expect(dispatched.at(-1)!.body).not.toHaveProperty("sourceBundle");
 
-      // Recover the probe by its own request ID without running the script.
       dropProbeResponse = true;
       const beforeLostProbe = dispatched.length;
       const unknownReceipt = await run(probe);
@@ -445,7 +442,6 @@ describe("operation-script contracts and real in-process Host execution", () => 
         "revit.detail.elements",
       ]);
 
-      // A stale opening must fail before dispatch.
       const beforeStale = dispatched.length;
       const staleRes = await postAction(humanCtx, randomUUID(), hydronic, {
         ...DOC_FENCE,

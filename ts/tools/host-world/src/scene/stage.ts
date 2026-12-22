@@ -74,7 +74,6 @@ export class HostWorldStage {
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    // Neutral tone mapping keeps the token hues honest (ACES drifts blue/green toward cyan).
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     hostEl.appendChild(this.renderer.domElement);
@@ -104,7 +103,6 @@ export class HostWorldStage {
     this.gridHelper.position.y = -0.29;
     this.scene.add(this.gridHelper);
 
-    // Subtle 3D reticle marking the active selection (never cuts camera on click, per N1)
     this.pivotMat = new THREE.MeshBasicMaterial({
       color: this.palette.host,
       transparent: true,
@@ -116,7 +114,6 @@ export class HostWorldStage {
     this.pivotRing.visible = false;
     this.scene.add(this.pivotRing);
 
-    // Matches Pe.Tools gestures.ts scheme: left-drag orbits, middle/right/Shift+left pans, wheel zooms
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
@@ -139,7 +136,6 @@ export class HostWorldStage {
 
   private bindEvents() {
     const dom = this.renderer.domElement;
-    // Prevent browser pinch-zoom/scroll bleed inside the 3D canvas (Doctrine N2)
     dom.addEventListener("wheel", (e) => e.preventDefault(), { passive: false });
     dom.addEventListener("contextmenu", (e) => e.preventDefault());
     dom.addEventListener("pointerdown", (e) => {
@@ -192,7 +188,6 @@ export class HostWorldStage {
 
   selectPart(partId: string | null) {
     this.selectedPartId = partId;
-    // Doctrine N1: clicking selects and places the reticle without cutting the camera.
     const pos = partId && this.layout ? this.layout.getPartPosition(partId) : null;
     if (pos) {
       this.pivotRing.position.set(pos.x, 0.04, pos.z);
@@ -297,7 +292,6 @@ export class HostWorldStage {
     this.scene.add(this.layout.root);
     this.layout.applyState(snapshot, this.palette);
     if (resetCamera) this.applyCameraPreset("iso", true);
-    // Refresh selection reticle position if part still exists
     if (this.selectedPartId) {
       const p = this.layout.getPartPosition(this.selectedPartId);
       if (p) {
@@ -317,10 +311,6 @@ export class HostWorldStage {
     this.renderer.setSize(w, h);
   }
 
-  /**
-   * Projects pins as callouts with a leader stem. Pins are placed in priority order (faults first) and any pin
-   * that would overlap an already-placed one climbs its stem until it is clear, so no view stacks text on text.
-   */
   private syncLabels() {
     if (!this.layout) return;
     const labels = this.layout.getLabels() as Array<
@@ -367,7 +357,6 @@ export class HostWorldStage {
         this.labelDom.set(item.id, btn);
       }
 
-      // Generic TLA+ layouts carry no tone; keep their legacy alarm words as the fallback.
       const tone =
         item.tone ??
         (/MODAL|HUNG|CRASHED/.test(item.label) ||

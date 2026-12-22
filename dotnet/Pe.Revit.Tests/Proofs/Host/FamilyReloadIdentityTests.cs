@@ -4,14 +4,6 @@ using Pe.Revit.Extensions.FamDocument;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Family identity across a value-only reload, the ruled behavior (2026-09-19, hold 4 `guid-native4/run2.json`). Revit itself
-///     gives an EDITED family a new Family element on LoadFamily (new id and UniqueId), while its FamilySymbol ids, placed instances
-///     and name are kept; an unedited reload keeps everything. So a loaded family's stable identity is its name in the document,
-///     symbol and instance ids stay id-keyed, and the receipt pair `familyId` → `loadedFamilyId` is the one old→new map.
-///     Arms: bare-load (EditFamily → LoadFamily, no edit), bare-edit-load (+ one committed value edit, plain API), visit
-///     (FamilyVisit.Run), apply (FamilyFoundryBridgeOps.ApplyFamilies).
-/// </summary>
 [TestFixture]
 public sealed class FamilyReloadIdentityTests {
     private const string FamilyName = "PE Reload Identity";
@@ -106,7 +98,6 @@ public sealed class FamilyReloadIdentityTests {
         public override string ToString() => $"family {this.Family} {this.FamilyUniqueId} symbols [{this.Symbols}] instance {this.Instance} symbol {this.InstanceSymbol}";
     }
 
-    /// <summary>Found by NAME, the ruled identity; everything else is read off it.</summary>
     private static Identity Ids(Document project, ElementId instanceId) {
         var family = new FilteredElementCollector(project).OfClass(typeof(Family)).Cast<Family>().Single(f => f.Name == FamilyName);
         var instance = project.GetElement(instanceId) as FamilyInstance;

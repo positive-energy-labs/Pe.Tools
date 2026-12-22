@@ -1,9 +1,3 @@
-/**
- * Fitting assignment on the fan sheet (ducts LEDGER 2026-10-29: `ruleAssignments` by family, then
- * the rule's own match; `rules[key].table` swaps the table). The case is Chadds MUAS-1's two round
- * elbows 14513278 and 14513371: family "Round Elbow", type 1.5 D, 7 in, centre radius 10.5 in
- * (r/D 1.5) at 35 degrees, which no rule matches (the 1.5 D rules are 90 or 45 degrees exactly).
- */
 import { expect, it } from "vite-plus/test";
 
 import type { FanPort } from "../../roster.ts";
@@ -13,7 +7,6 @@ import { buildCalc, resolveInputs, type CalcSnapshot } from "./index.ts";
 import { grids } from "../../tables.fixture.ts";
 import { inputsFor, TEST_FIRM, TEST_SLOTS, TEST_WALK, cell } from "../../inputs.fixture.ts";
 
-// The size string is the bare diameter here, not the shared `round`'s `8"ø`.
 const round = (d: number) => ({ shape: "round" as const, size: `${d}`, diameterIn: d });
 const conn = (index: number, to: [number, number] | null, d = 8) =>
   connOf(index, to, { direction: "out", ...round(d) });
@@ -38,8 +31,6 @@ const elbow = (id: number, a: [number, number], b: [number, number], facts: Fact
     facts,
   });
 
-// Supply: unit 100:0 -> duct 1 -> elbow 2 (r/D 1.5, 35 deg) -> duct 3 -> elbow 4 (r/D 1, matched) -> duct 5 -> grille 6.
-// Return: unit 100:1 -> duct 9 -> grille 10.
 const network: CalcSnapshot = {
   slots: TEST_SLOTS,
   nodes: [
@@ -107,7 +98,6 @@ it("an elbow no rule matches is not priced, and its blocker names a census row o
   expect(rule.tables).toContain("CD3-3");
   expect(rule.words).toContain("1.5 D die stamped");
   expect(row.candidates.every((c) => c.rule.startsWith("elbow-"))).toBe(true);
-  // The matched elbow of the same family shows its auto-matched rule and default table.
   expect(sheet.fittings.find((f) => f.key === "4")).toMatchObject({
     rule: "elbow-1d-le10",
     table: "CD3-2",
@@ -161,7 +151,6 @@ it("the resolver reads Work's ruleAssignments and per-path proposed drops with a
       },
     },
   });
-  // ba4fd56c: Work values expose the common provenance contract.
   expect(inputs.assignments).toEqual({
     "Round Elbow": {
       value: "elbow-15d-45-le10",
@@ -187,8 +176,6 @@ it("the resolver reads Work's ruleAssignments and per-path proposed drops with a
 });
 
 it("a fitting whose flow is unknown stays in the census, unpriced under the rule it matches", () => {
-  // No terminal or unit flow anywhere: every leg's flow is unknown (cloud Chadds MUAS-1 at r22
-  // listed 1 fitting of 44 after two kind rulings made its flows unknown, 2026-10-30).
   const sheet = buildCalc({
     snapshot: toCapture(network),
     fan: { unitId: 100, portIndex: 0 },
@@ -205,11 +192,9 @@ it("a fitting whose flow is unknown stays in the census, unpriced under the rule
     lossInWg: null,
     unpriced: "its flow is unknown",
   });
-  // Withheld by the path's no-flow blockers, never a not-priced blocker of its own.
   expect(sheet.blockers.filter((b) => b.kind === "not-priced")).toEqual([]);
 });
 
-// P-054: an invalid winning layer blocks fallback, so the matched rule must not price over it.
 it("an unreadable Work drop on a rule-matched elbow withholds the leg with its ref, never the rule's price", () => {
   const inputs = inputsFor(network, {
     endCfm: { 6: 150, 10: 150 },

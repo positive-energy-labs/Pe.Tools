@@ -1,8 +1,3 @@
-/**
- * Gate 3 test suite for `@pe/host-core/reads` (`ReadDoor` + `FeedDeps` + `FactClock`).
- * Zero mocks: runs on real `InMemoryTestLayer` (`:memory:` SQLite, MemBlobStore, MemContentStore)
- * with real Effect fibers, `Deferred`, and two concurrent isolated host instances.
- */
 import {
   documentKeySchema,
   feedDep,
@@ -60,7 +55,6 @@ const PEA_CALLER: Caller = {
 const DOC_A: DocumentKey = documentKeySchema.parse("doc:a1b2c3d4e5f60718");
 const WORK_A: WorkKey = { binding: "document", route: "duct-systems", target: DOC_A };
 
-/** Build one isolated in-memory ReadDoor host backed by `InMemoryTestLayer` + real leaf services. */
 function makeTestReadHost(options: {
   readonly definitions: ReadonlyArray<RegisteredRead<any, any>>;
   readonly maxRetries?: number;
@@ -69,7 +63,6 @@ function makeTestReadHost(options: {
 }) {
   const mem = createInMemoryTestLayer();
 
-  /** Echoes the key and records the dep a real read would: its document, else the machine. */
   const echo = (key: string, args: unknown) =>
     Effect.gen(function* () {
       const deps = yield* FeedDeps;
@@ -94,7 +87,6 @@ function makeTestReadHost(options: {
     }),
   );
 
-  // Use the journal on the test host's SQLite database. Seed before attaching the read clock.
   const workReadLayer = Layer.effect(
     WorkRead,
     Effect.gen(function* () {
@@ -112,8 +104,6 @@ function makeTestReadHost(options: {
     }),
   ).pipe(Layer.provide(hostCoreLayer()));
 
-  // The real History, Space store and selection resolver over the same in-memory authority, moving
-  // the door's own clock.
   const clock = FactClock.layer();
   const historyLayer = designSelectionResolverLayer.pipe(
     Layer.provideMerge(
@@ -192,7 +182,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           );
           yield* Deferred.await(started);
 
-          // Second concurrent caller joins the in-flight evaluation AFTER work.get already ran.
           const f2 = yield* Effect.forkChild(
             withCaller(
               HUMAN_LOCAL,
@@ -200,7 +189,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
               door.value({ read: "test.shared", args: { target: DOC_A } }),
             ),
           );
-          // Different caller MUST NOT join human's flight.
           const f3 = yield* Effect.forkChild(
             withCaller(
               PEA_CALLER,
@@ -216,12 +204,10 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           return { r1: a1, r2: a2, r3: a3, count: yield* Ref.get(runs) };
         }).pipe(Effect.provide(host.layer));
 
-        // Human joiners shared 1 flight; Pea ran its own flight => 2 total evaluations, not 3.
         expect(count).toBe(2);
         expect(r1.value).toEqual({ ok: true, target: DOC_A });
         expect(r2.value).toEqual(r1.value);
         expect(r3.value).toEqual(r1.value);
-        // Late joiner r2 received EVERY dep (both work dep recorded before join AND settings deps after).
         expect(r2.deps).toEqual(r1.deps);
         expect(r2.deps).toContain(feedDep.work(workKey(WORK_A)));
         expect(r2.deps).toContain(feedDep.settings("user", "ducts"));
@@ -282,7 +268,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
     "retries on FactClock drift, succeeds if stable, and fails 409 read.refresh-needed when drift persists",
     () =>
       Effect.gen(function* () {
-        // 1. Transient drift: moves once during attempt 1, stable on attempt 2 -> succeeds!
         const attempts1 = yield* Ref.make(0);
         let clock1: FactClock["Service"] | undefined;
         const transientDef = defineRead({
@@ -315,7 +300,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         expect(transientResult.answer.value).toEqual({ attempt: 2 });
         expect(transientResult.answer.seq).toBe(1);
 
-        // 2. Persistent drift: moves on every attempt -> retries bounded times then fails 409 read.refresh-needed!
         const attempts2 = yield* Ref.make(0);
         let clock2: FactClock["Service"] | undefined;
         const persistentDef = defineRead({
@@ -344,7 +328,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           return { outcome, totalAttempts: yield* Ref.get(attempts2) };
         }).pipe(Effect.provide(host2.layer));
 
-        expect(persistentResult.totalAttempts).toBe(3); // initial + 2 retries
+        expect(persistentResult.totalAttempts).toBe(3);
         expect(persistentResult.outcome._tag).toBe("Failure");
         if (persistentResult.outcome._tag === "Failure") {
           expect(persistentResult.outcome.failure).toBeInstanceOf(Refused);
@@ -373,7 +357,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         const door = yield* ReadDoor;
         const history = yield* CheckpointHistory;
 
-        // 1. Live read (also automatically kept off the live read path).
         const first = yield* withCaller(
           HUMAN_LOCAL,
           "req-live",
@@ -381,7 +364,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         );
         const point = yield* history.record(DOC_A, { kind: "captured" });
 
-        // 2. Historical ?at= read MUST return saved answer without re-running `def`.
         const saved = yield* withCaller(
           HUMAN_LOCAL,
           "req-at",
@@ -392,7 +374,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           }),
         );
 
-        // 3. Unknown ?at= point fails 409 history.unavailable.
         const absent = yield* Effect.result(
           withCaller(
             HUMAN_LOCAL,
@@ -447,7 +428,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
             const door = yield* ReadDoor;
             const history = yield* CheckpointHistory;
 
-            // Live read omits `mode` and `limit`, so `history.keep` stores normalized args with defaults.
             const first = yield* withCaller(
               HUMAN_LOCAL,
               "req-live-defaults",
@@ -455,7 +435,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
             );
             const point = yield* history.record(DOC_A, { kind: "captured" });
 
-            // 1. ?at= with omitted defaults must normalize to the same argsKey and hit the kept publication.
             const omitted = yield* withCaller(
               HUMAN_LOCAL,
               "req-at-omitted",
@@ -466,7 +445,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
               }),
             );
 
-            // 2. ?at= with reordered keys and partial explicit defaults must also hit the kept publication.
             const reordered = yield* withCaller(
               HUMAN_LOCAL,
               "req-at-reordered",
@@ -477,7 +455,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
               }),
             );
 
-            // 3. ?at= with a genuinely different arg value must still miss (409 history.unavailable).
             const different = yield* Effect.result(
               withCaller(
                 HUMAN_LOCAL,
@@ -553,7 +530,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         const clockB = Context.get(ctxB, FactClock);
         const doorB = Context.get(ctxB, ReadDoor);
 
-        // Advancing Host A's FactClock MUST NOT affect Host B's seq.
         yield* clockA.commit(feedDep.machine);
         yield* clockA.commit(feedDep.machine);
 
@@ -608,7 +584,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         const host = makeTestReadHost({ definitions: [def] });
         yield* Effect.gen(function* () {
           const door = yield* ReadDoor;
-          // Case 1: starter interrupted while joiner stays -> joiner still gets full { value, deps }.
           const f1 = yield* Effect.forkChild(
             withCaller(
               HUMAN_LOCAL,
@@ -632,7 +607,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           expect(ans.deps).toContain(feedDep.work(workKey(WORK_A)));
         }).pipe(Effect.provide(host.layer));
 
-        // Case 2: lone waiter interrupted -> underlying flight scope is interrupted cleanly.
         const started2 = yield* Deferred.make<void>();
         const interrupted2 = yield* Deferred.make<void>();
         const abortDef = defineRead({
@@ -696,14 +670,11 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           const ownerId = { requestId: "p049-write", caller: HUMAN_LOCAL, readOnly: false };
           const ownerWriter = yield* writer(ownerId);
 
-          // Start a read that reads WORK_A (revision 0) and pauses mid-flight.
           const readFiber = yield* Effect.forkChild(
             withCaller(HUMAN_LOCAL, "p049-read", door.value({ read: "test.p049.work", args: {} })),
           );
           yield* Deferred.await(paused);
 
-          // Commit a WorkWrite on WORK_A while the read is in flight: FactClock MUST advance
-          // immediately on commit so ReadDoor detects drift and retries to see revision 1!
           yield* workWrite.put(
             WORK_A,
             { doc: { value: "fresh" }, expectedRevision: 0 },
@@ -743,8 +714,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           const clock = yield* FactClock;
           const db = yield* AuthorityDb;
 
-          // Seed 1 host_fact row so feedSeq = 1, then advance internal FactClock counter past it
-          // without inserting host_fact rows (internal clock = 6, host_fact max seq = 1).
           const seededSeq = yield* db.tx(
             "s1-seed-fact",
             (tx) =>
@@ -770,7 +739,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           expect(yield* clock.last).toBeGreaterThan(seededSeq);
           expect(yield* clock.externalSeq).toBe(seededSeq);
 
-          // Held read MUST return feedSeq (1), NOT internal clock seq (6)!
           const held = yield* withCaller(
             HUMAN_LOCAL,
             "s1-read",
@@ -778,7 +746,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           );
           expect(held.seq).toBe(seededSeq);
 
-          // Next real /feed fact lands at seq = 2: MUST satisfy fact.seq > held.seq!
           const nextFactSeq = yield* db.tx(
             "s1-next-fact",
             (tx) =>
@@ -890,7 +857,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
 
           const s1 = makeSession("session-fl-1");
           yield* mem.controls.revit.setRoster({ sessions: [s1], complete: true });
-          // Wait for RevitFleet to adopt s1 and subscribe to its event stream before pushing frames.
           for (let i = 0; i < 40; i++) {
             if ((yield* fleet.roster).sessions.length === 1) break;
             yield* Effect.yieldNow;
@@ -905,7 +871,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           };
           yield* mem.controls.revit.pushEvent(s1.sessionId, frame(0, baseDoc));
 
-          // Wait for initial roster with DOC_A to settle on fleet + FactClock.
           for (let i = 0; i < 80; i++) {
             const roster = yield* fleet.roster;
             if (roster.documents.length === 1 && (yield* clock.last) > 0) break;
@@ -913,13 +878,11 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           }
           expect((yield* fleet.roster).documents).toHaveLength(1);
 
-          // FL2(a): Duplicate identical snapshot MUST NOT spuriously move inventory.
           const beforeDup = yield* clock.last;
           yield* mem.controls.revit.pushEvent(s1.sessionId, frame(1, baseDoc));
           for (let i = 0; i < 16; i++) yield* Effect.yieldNow;
           expect(yield* clock.moved(beforeDup, [feedDep.inventory])).toBe(false);
 
-          // FL2(b): Metadata-only `title` change invalidates `inventory` (same fence & changeRevision).
           const beforeTitle = yield* clock.last;
           const afterTitleDoc = { ...baseDoc, title: "Hospital-Renamed.rvt" };
           yield* mem.controls.revit.pushEvent(s1.sessionId, frame(2, afterTitleDoc));
@@ -932,22 +895,18 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           );
           expect(ansTitle.value).toMatchObject({ titles: ["Hospital-Renamed.rvt"] });
 
-          // FL2(c): Metadata-only `isActive` change invalidates `inventory`.
           const beforeActive = yield* clock.last;
           const afterActiveDoc = { ...afterTitleDoc, isActive: false };
           yield* mem.controls.revit.pushEvent(s1.sessionId, frame(3, afterActiveDoc));
           expect(yield* waitUntilMoved(clock, beforeActive, feedDep.inventory)).toBe(true);
           expect(yield* clock.moved(beforeActive, [feedDep.document(DOC_A)])).toBe(false);
 
-          // FL2(d): Metadata-only `projectHome` change invalidates `inventory`.
           const beforeHome = yield* clock.last;
           const afterHomeDoc = { ...afterActiveDoc, projectHome: "/projects/b" };
           yield* mem.controls.revit.pushEvent(s1.sessionId, frame(4, afterHomeDoc));
           expect(yield* waitUntilMoved(clock, beforeHome, feedDep.inventory)).toBe(true);
           expect(yield* clock.moved(beforeHome, [feedDep.document(DOC_A)])).toBe(false);
 
-          // FL4: `document-changed` (same opening, incremented changeRevision) invalidates BOTH
-          // `inventory` AND `document(DOC_A)`!
           const beforeChange = yield* clock.last;
           const afterChangeDoc = { ...afterHomeDoc, changeRevision: 2 };
           yield* mem.controls.revit.pushEvent(
@@ -963,18 +922,15 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           );
           expect(ansChange.value).toMatchObject({ revisions: [2] });
 
-          // FL5(a): Session-set addition (with 0 documents) invalidates `inventory`.
           const beforeAddSession = yield* clock.last;
           const s2 = makeSession("session-fl-2");
           yield* mem.controls.revit.addSession(s2);
           expect(yield* waitUntilMoved(clock, beforeAddSession, feedDep.inventory)).toBe(true);
 
-          // FL5(b): Roster `complete` transition (`true` -> `false`) invalidates `inventory`.
           const beforeIncomplete = yield* clock.last;
           yield* mem.controls.revit.setRoster({ sessions: [s1, s2], complete: false });
           expect(yield* waitUntilMoved(clock, beforeIncomplete, feedDep.inventory)).toBe(true);
 
-          // FL5(c): Session removal invalidates `inventory`.
           const beforeRemoveSession = yield* clock.last;
           yield* mem.controls.revit.setRoster({ sessions: [s1], complete: true });
           expect(yield* waitUntilMoved(clock, beforeRemoveSession, feedDep.inventory)).toBe(true);

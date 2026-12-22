@@ -7,17 +7,9 @@ using Pe.Revit.Takeoff;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Records the plan-image facts of the views of an ALREADY OPEN project (projectA, D4) once, so the export/registration rule is
-///     solved offline. Raw numbers in internal feet, no interpretation. Reads and ExportImage only: nothing is written to the
-///     model, no transaction, the views stay as the user left them. Ignored when no open document has a named view.
-///     Output: `%TEMP%\pe-view-image-facts\&lt;doc&gt;-&lt;yyyyMMdd&gt;\facts.json` plus the PNGs beside it (the path is printed as
-///     `[PE_VIEW_IMAGE_FACTS]`); the holder copies them to `Fixtures/ViewImageFacts/`.
-///     Views: `PE_VIEW_IMAGE_FACTS_VIEWS` (';'-separated). Extra region ids: `PE_VIEW_IMAGE_FACTS_REGIONS`.
-/// </summary>
 [TestFixture]
 public sealed class ViewImageFactsRecorder {
-    private const int ProductPixelSize = 1500; // RevitViewImageRequest.PixelSize default
+    private const int ProductPixelSize = 1500;
     private UIApplication _ui = null!;
 
     [OneTimeSetUp]
@@ -27,7 +19,6 @@ public sealed class ViewImageFactsRecorder {
     public void Record_view_image_facts_from_the_open_document() {
         var names = List("PE_VIEW_IMAGE_FACTS_VIEWS",
             "Mechanical Zoning Plan - Pool House;Mechanical Zoning Plan - Lower Level;Mechanical Zoning Plan - Gatehouse;Mechanical Zoning Plan - Main Lvl Guest House Controls");
-        // E/F (Guest House), A/B (Lower Level), C/D (Pool House): the D4 leg B adoption ids.
         var regionIds = List("PE_VIEW_IMAGE_FACTS_REGIONS", "10047387;10047400;5852816;5852871;5989874;5989932").Select(long.Parse).ToHashSet();
         var recorded = 0;
         foreach (var doc in this._ui.Application.Documents.Cast<Document>().Where(d => !d.IsFamilyDocument && !d.IsLinked).ToList()) {
@@ -113,7 +104,6 @@ public sealed class ViewImageFactsRecorder {
         };
     }
 
-    /// <summary>Each export with its options, the view untouched. Zoom 100% is recorded as an error if Revit refuses it.</summary>
     private static IEnumerable<JObject> Exports(Document doc, View view, string dir) {
         var productName = $"{view.Id.Value()}-product";
         yield return Export("product", new JObject {
@@ -166,7 +156,6 @@ public sealed class ViewImageFactsRecorder {
         return Directory.GetFiles(dir, baseName + "*.png").OrderByDescending(File.GetLastWriteTimeUtc).First();
     }
 
-    /// <summary>Every element the view collector returns whose view box reaches beyond the crop (in the crop's own frame).</summary>
     private static JArray BeyondCrop(Document doc, View view) {
         var crop = view.CropBox;
         var toCrop = crop.Transform.Inverse;
@@ -210,7 +199,6 @@ public sealed class ViewImageFactsRecorder {
 
     private static JArray Loop(CurveLoop loop) => new(loop.Select(c => new JObject { ["start"] = P(c.GetEndPoint(0)), ["end"] = P(c.GetEndPoint(1)) }));
 
-    /// <summary>Model-XYZ extent of a box through its own transform.</summary>
     private static JObject Box(BoundingBoxXYZ? box) {
         if (box is null) return new JObject();
         var c = Corners(box).ToList();

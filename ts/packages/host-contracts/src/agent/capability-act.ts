@@ -5,7 +5,6 @@ import { placeOpenIdentitySchema, shellBasisSchema } from "./shell-state.ts";
 import { placeSchema } from "./places.ts";
 import { executionTargetSchema } from "./target.ts";
 
-/** A navigation hint. Caller identity, including Pea's thread, comes from admitted transport. */
 const capabilityActSurfaceSchema = z.enum([
   "web",
   "pwa",
@@ -18,7 +17,6 @@ const capabilityActBody = z.strictObject({
   input: z.record(z.string(), z.json()).optional(),
   target: executionTargetSchema.optional(),
   surface: capabilityActSurfaceSchema.optional(),
-  /** The caller may supply the existing journal admission ID for its attempt. */
   id: z.uuid().optional(),
 });
 export const capabilityOpensPlace = (key: string) => {

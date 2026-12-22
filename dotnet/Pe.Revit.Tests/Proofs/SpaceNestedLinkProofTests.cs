@@ -5,10 +5,6 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Native Revit proofs for nested attached links (mk-j1-2) and approximate scene completeness class (mk-j1-1 item 5).
-///     Run by the driver on windows-desk.
-/// </summary>
 public sealed class SpaceNestedLinkProofTests {
     private static readonly RouteRequest Corridor = new(
         [0, 0, 0.5, 32, 20, 11.5],
@@ -24,7 +20,6 @@ public sealed class SpaceNestedLinkProofTests {
         var middlePath = Path.Combine(folder, "middle.rvt");
         Document? host = null;
         try {
-            // 1. Inner link: blocking cube placed inside the corridor after composed transform.
             var nestedDoc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
             try {
                 using (var tx = new Transaction(nestedDoc, "Create nested obstacle")) {
@@ -35,7 +30,6 @@ public sealed class SpaceNestedLinkProofTests {
                 nestedDoc.SaveAs(nestedPath);
             } finally { nestedDoc.Close(false); }
 
-            // 2. Middle link: attaches nested.rvt (AttachmentType.Attachment) translated by (5, 4, 2).
             string nestedInstanceUid;
             var middleDoc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
             try {
@@ -53,7 +47,6 @@ public sealed class SpaceNestedLinkProofTests {
                 middleDoc.SaveAs(middlePath);
             } finally { middleDoc.Close(false); }
 
-            // 3. Host: links middle.rvt translated by (10, 5, 2) -> nested obstacle sits at (15..19, 9..13, 4..8), directly in corridor.
             host = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
             DirectShape hostFocus;
             string middleInstanceUid;

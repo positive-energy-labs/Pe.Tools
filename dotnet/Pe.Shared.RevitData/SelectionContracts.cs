@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 
@@ -137,70 +138,72 @@ public record ElementContextQueryData(
     List<RevitDataIssue> Issues
 );
 
-/// <summary>Request for revit.context.show-elements: select elements and show them, for the person at the window.</summary>
-/// <param name="ElementIds">Element ids to select, from any handle-returning op.</param>
-/// <param name="ViewId">Graphical view to activate and zoom instead of boxing the {3D} view; edits nothing.</param>
-/// <param name="SelectOnly">Select and nothing else: the view, its zoom and its section box stay as they are.</param>
-/// <param name="ExpectedUniqueIds">Expected identities paired with local IDs. A mismatch refuses that ID; never resolve the UniqueId as another target. Omitted identities are ID-only within the exact open document lifetime.</param>
+[Description("Request for revit.context.show-elements: select elements and show them, for the person at the window.")]
 public record RevitShowElementsRequest(
+    [property: Description("Element ids to select, from any handle-returning op.")]
     List<long> ElementIds,
+    [property: Description("Graphical view to activate and zoom instead of boxing the {3D} view; edits nothing.")]
     long? ViewId = null,
+    [property: Description("Select and nothing else: the view, its zoom and its section box stay as they are.")]
     bool SelectOnly = false,
+    [property: Description(
+        "Expected identities paired with local IDs. A mismatch refuses that ID; never resolve the UniqueId as another target. Omitted identities " +
+        "are ID-only within the exact open document lifetime.")]
     Dictionary<long, string>? ExpectedUniqueIds = null
 );
 
 public record RevitShowElementsIssue(long ElementId, string Code, string Message);
 
-/// <summary>What revit.context.show-elements selected, what it could not find, and the view it zoomed.</summary>
-/// <param name="Shown">Ids now selected.</param>
-/// <param name="Missing">Requested ids with no element in this document.</param>
-/// <param name="ViewId">The view that now shows them.</param>
-/// <param name="ViewName">That view's name.</param>
-/// <param name="Note">One line on what happened.</param>
-/// <param name="Boxed">Targets with model geometry included in the committed 3D section box. This does not guarantee visibility.</param>
-/// <param name="HiddenElementIds">Boxed targets absent from that view's visible-element collection.</param>
-/// <param name="IdentityVerified">Targets whose supplied expected UniqueId matched the local ID. ID-only targets never appear here.</param>
-/// <param name="Issues">Per-target refusals and partial failures.</param>
+[Description("What revit.context.show-elements selected, what it could not find, and the view it zoomed.")]
 public record RevitShowElementsData(
+    [property: Description("Ids now selected.")]
     List<long> Shown,
+    [property: Description("Requested ids with no element in this document.")]
     List<long> Missing,
+    [property: Description("The view that now shows them.")]
     long ViewId,
+    [property: Description("That view's name.")]
     string ViewName,
+    [property: Description("One line on what happened.")]
     string Note,
+    [property: Description("Targets with model geometry included in the committed 3D section box. This does not guarantee visibility.")]
     List<long> Boxed,
+    [property: Description("Boxed targets absent from that view's visible-element collection.")]
     List<long> HiddenElementIds,
+    [property: Description("Targets whose supplied expected UniqueId matched the local ID. ID-only targets never appear here.")]
     List<long> IdentityVerified,
+    [property: Description("Per-target refusals and partial failures.")]
     List<RevitShowElementsIssue> Issues,
     Lens Lens,
     IReadOnlyList<Hidden> Hidden
 );
 
-/// <summary>Request for revit.context.lens: box a 3D view around elements so a window or a capture can look at them.</summary>
-/// <param name="ElementIds">Model element ids to box, from any handle-returning op.</param>
-/// <param name="Name">The 3D view's name; made when missing, refreshed when present. Default "Pe lens".</param>
-/// <param name="PaddingFeet">Room around the elements' union box, in feet. Default 4.</param>
+[Description("Request for revit.context.lens: box a 3D view around elements so a window or a capture can look at them.")]
 public record RevitLensRequest(
+    [property: Description("Model element ids to box, from any handle-returning op.")]
     List<long> ElementIds,
+    [property: Description("The 3D view's name; made when missing, refreshed when present. Default \"Pe lens\".")]
     string? Name = null,
+    [property: Description("Room around the elements' union box, in feet. Default 4.")]
     double? PaddingFeet = null
 );
 
-/// <summary>What revit.context.lens made or refreshed.</summary>
-/// <param name="ViewId">The lens view's id, for revit.context.show-elements or revit.context.view-image.</param>
-/// <param name="ViewName">That view's name.</param>
-/// <param name="Created">True when the view was made by this call; false when an existing one was refreshed.</param>
-/// <param name="Boxed">How many of the elements had geometry and sit inside the box.</param>
-/// <param name="Note">One line on what happened.</param>
+[Description("What revit.context.lens made or refreshed.")]
 public record RevitLensData(
+    [property: Description("The lens view's id, for revit.context.show-elements or revit.context.view-image.")]
     long? ViewId,
+    [property: Description("That view's name.")]
     string? ViewName,
+    [property: Description("True when the view was made by this call; false when an existing one was refreshed.")]
     bool Created,
+    [property: Description("How many of the elements had geometry and sit inside the box.")]
     int Boxed,
+    [property: Description("One line on what happened.")]
     string Note,
     Lens? Lens,
     IReadOnlyList<Hidden> Hidden
 ) {
-    /// <summary>No lens was made because none of the requested elements has model bounds.</summary>
+    [Description("No lens was made because none of the requested elements has model bounds.")]
     public bool Refused { get; init; }
     public IReadOnlyList<RevitViewImageNotDrawn> NotDrawn { get; init; } = [];
 }

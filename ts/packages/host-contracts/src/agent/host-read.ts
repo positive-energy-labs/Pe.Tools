@@ -14,7 +14,6 @@ export interface HostRead {
   request(args: unknown, target?: ExecutionTarget): object;
 }
 
-/** A host read handle. Importing a route on the host never loads browser transport. */
 export function hostRead<K extends string, S extends z.ZodRawShape, D>(
   contract: ReadHandle<K, z.output<z.ZodObject<S>>, D> & { input: z.ZodObject<S> },
 ): HostRead & { input: z.ZodObject<Omit<S, "target">>; output: z.ZodType<StatelessRead<D>> };

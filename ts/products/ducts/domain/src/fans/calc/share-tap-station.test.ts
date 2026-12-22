@@ -24,7 +24,6 @@ function replay(unitId: number, mirrored = false, supply = false) {
   }
   const duct = snapshot.segments.find((d) => d.id === 14085956)!;
   if (mirrored) {
-    // Exchange the end connections while retaining the physical tap station and polyline.
     const a = duct.connectors.find((c) => c.index === 0)!;
     const b = duct.connectors.find((c) => c.index === 1)!;
     [a.peer, b.peer] = [b.peer, a.peer];
@@ -95,7 +94,6 @@ it.each([false, true])(
   "R-SHARE supply co-supplier joins at the physical tap, mirrored=%s",
   (mirrored) => {
     const pieces = replay(12806600, mirrored, true);
-    // Reversing these families changes the other shared consumers: the resolved total is 1220.
     expect(pieces.map((p) => p.cfm)).toEqual([1155, 1220]);
   },
 );
@@ -103,7 +101,6 @@ it.each([false, true])(
 it("P-106: a sibling-only tap charges straight Cs and names the passed tap on the shared leg", () => {
   const snapshot = toCapture(loadSnapshot());
   const roster = suggestRoster(snapshot);
-  // Keep the retained topology but state one-tenth flow so its small tap stays below the velocity refusal.
   const model = inputsFor(snapshot, {});
   const endCfm = Object.fromEntries(
     [...Object.entries(model.units), ...Object.entries(model.terminals)].flatMap(([id, row]) =>
@@ -120,7 +117,6 @@ it("P-106: a sibling-only tap charges straight Cs and names the passed tap on th
   const leg = Object.values(sheet.legs).find(
     (l) => l.elementId === 14085956 && l.lossSource.kind === "friction",
   )!;
-  // RV-30 owns the branch at 14086100; RV-27 only passes it on its shared duct.
   expect(Object.values(sheet.legs).some((l) => l.elementId === 14086100)).toBe(false);
   const straight = sheet.fittings.find((p) => p.elementId === 14086100)!;
   expect(straight.lossInWg).not.toBeNull();
@@ -131,7 +127,6 @@ it("P-106: a sibling-only tap charges straight Cs and names the passed tap on th
     leg.testVisiblePieceReceipt!.reduce((sum, p) => sum + p.lossInWg!, 0) + straight.lossInWg!,
     12,
   );
-  // The source line discloses passed taps; the evidence ref names the friction method, Altshul-Tsal.
   expect(leg.lossSource.ref).toContain("1 tap(s) passed (Cs: 14086100)");
   expect(leg.evidence.kind).toBe("friction");
 });

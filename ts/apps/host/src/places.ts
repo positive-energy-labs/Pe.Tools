@@ -16,17 +16,13 @@ import { createShellState } from "./shell-state.ts";
 
 export type PlacesFile = z.infer<typeof placesFileSchema>;
 
-/** A saved row must already be canonical under the current declaration. */
 function matchesPlaceDeclaration(place: Place) {
   const checked = canonicalPlace(place.route, place, new Set(Object.keys(place.fields)));
   return checked.ok && sameFields(place.fields, checked.fields);
 }
 
-/** Places format 2 holds field values (ADR 0063 rule 1). */
 const PLACES_FORMAT = 2 as const;
 const SHELL_NS = "shell";
-// Not strict, by the no-compatibility ruling: the delivered and read marks earlier builds kept in
-// this state are dropped unread, and the person's saved tabs beside them load as they were.
 const storedSchema = z.object({
   ...placesFileSchema.shape,
   format: z.literal(PLACES_FORMAT),
@@ -41,7 +37,6 @@ const emptyPlaces = (): z.infer<typeof storedSchema> => ({
   lineageThrough: {},
   saveAs: [],
 });
-/** The revision the person last read of each Register row. */
 const noticesSchema = z.object({
   seen: z.record(z.string(), z.int().nonnegative()),
 });
@@ -67,9 +62,7 @@ export function openShellState(root: StateRoot) {
       incarnationSchema,
       (previous) => (incarnation = Math.max(incarnation, (previous ?? 0) + 1)),
     );
-  } catch {
-    // The reading order is separate from the random in-memory open identity.
-  }
+  } catch {}
 
   const normalized = (stored: z.infer<typeof storedSchema>) => {
     const places = prunePlaces(stored.places);
@@ -81,13 +74,8 @@ export function openShellState(root: StateRoot) {
       if (!stored?.places.length) return undefined;
       return normalized(stored);
     });
-  } catch {
-    // Reads still project the valid rows when the state cannot be rewritten.
-  }
+  } catch {}
 
-  // Read state is loaded once, here; after that memory is its one owner and pe.db only follows
-  // it. A write that fails is never worth stopping the host for: it warns once and the latest
-  // state is written again on the next reload or commit, and the row is never read back.
   let held: Notices = readKvJson(root, SHELL_NS, "notices", noticesSchema) ?? { seen: {} };
   let unsaved = false;
   let warned = false;

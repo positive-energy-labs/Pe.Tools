@@ -8,10 +8,8 @@ import type { Closer } from "./closer.ts";
 import type { FanPort, CalcInputs } from "./model.ts";
 import type { CalcBlocker } from "./tiers.ts";
 
-/** Presentation leaves receive only the data their own pane draws. */
 export interface RosterProps {
   nameOf: (id: number) => string;
-  /** The roster's search and sort live in the page address (`rosterSearch`, `rosterSort`). */
   address?: {
     search: ListSearch;
     sort: "name" | "";

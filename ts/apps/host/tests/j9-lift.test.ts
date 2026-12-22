@@ -21,7 +21,6 @@ const human = mintContext({ kind: "human", via: "local" });
 
 const RECIPE_A = sha(new TextEncoder().encode("recipe-lift-a"));
 
-/** Revit's outcome for the asked run, naming its created elements both ways as Revit observed them. */
 const outcomeFor = (
   req: RehearsalAsk,
   created: { uid: string; id: number } | null,
@@ -51,7 +50,6 @@ const system = (elementIds: number[]) => ({
   criticalPath: [1],
   sections: [{ number: 1, flowCfm: 100, totalPressureLossInWg: 0.01, elementIds }],
 });
-/** `rehearsal.run`'s one published response schema, as `GET /ops` serves it. */
 const publishedSchema = async (host: Awaited<ReturnType<typeof bootRehearsalHost>>["host"]) => {
   const ops = JSON.parse(new TextDecoder().decode((await host.get("/ops", human)).bytes)) as {
     operations: { key: string; responseSchemaJson?: string }[];
@@ -65,7 +63,6 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
   try {
     const alt = await alternative("Doors");
     const wireBefore = host.wire.keys().length;
-    // The native key has no public door: /call, /pe/do, the read door and MCP refuse it, unsent.
     const directCall = await call(NATIVE_REHEARSAL, { kind: "duct-heal", alternative: alt });
     expect([directCall.status, directCall.json?.error?.code]).toEqual([404, "read.contract"]);
     const action = await host.http(
@@ -120,7 +117,6 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
       new TextDecoder().decode((await host.get("/ops?session=revit-space-session", human)).bytes),
     );
     expect(connected.nativeBoundKeys).toContain(NATIVE_REHEARSAL);
-    // Discovery lists rehearsal.run once, with the one published schema, and never the native key.
     const opsJson = JSON.parse(new TextDecoder().decode((await host.get("/ops", human)).bytes)) as {
       operations: { key: string; responseTypeName?: string; responseSchemaJson?: string }[];
     };
@@ -144,7 +140,6 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
     );
     expect(opsRow!.responseTypeName).toBe("RehearsalOutcome");
     expect(resourceRow!.responseSchemaJson).toBe(opsRow!.responseSchemaJson);
-    // The web reads this same published schema: `apps/web/src/host/catalog-client.test.ts`.
     expect(
       host.wire
         .keys()
@@ -162,7 +157,6 @@ test("J9 lift (L1): /pe/do runs rehearsal.run with Revit's optionals omitted and
     const alt = await alternative("Do");
     const wireBefore = host.wire.keys().length;
     const published = await publishedSchema(host);
-    // `/pe/do` with every optional Revit omits omitted: executed, and the answer is RehearsalOutcome.
     const region = stage(host.stateDir, { ...trialRegion(), scene: scenePsc1 });
     state.next = (req) =>
       outcomeFor(
@@ -188,20 +182,17 @@ test("J9 lift (L1): /pe/do runs rehearsal.run with Revit's optionals omitted and
     expect(Object.hasOwn(answer, "ductHeal")).toBe(false);
     expect(published.safeParse(answer).error?.message).toBeUndefined();
 
-    // The published schema refuses an invalid created id and a leaked staging receipt.
     expect(published.safeParse({ ...answer, createdElementIds: [TRIAL_DUCT] }).success).toBe(false);
     expect(
       published.safeParse({ ...answer, region: { token: "leaked", chunks: [] } }).success,
     ).toBe(false);
 
-    // Rehearsal retains evidence, so Pea between turns cannot dispatch it.
     const pea = { kind: "pea", context: "context-lift", thread: "thread-lift" } as const;
     const request = { kind: "duct-heal", alternative: alt };
     const denied = await call("rehearsal.run", request, mintContext(pea));
     expect([denied.status, denied.json?.error?.code], denied.text).toEqual([403, "run.none"]);
     expect(host.wire.rehearsals).toHaveLength(1);
 
-    // The same Pea in a running turn gets the published answer type (no region).
     const run = { thread: pea.thread, turn: "turn-lift" };
     await settle(Context.get(host.context, RunRegistry).open(run, [], false));
     state.next = (req) =>

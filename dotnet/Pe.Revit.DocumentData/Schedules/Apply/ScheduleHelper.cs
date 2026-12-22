@@ -20,9 +20,6 @@ using SharedScheduleTitleStyleSpec = Pe.Shared.RevitData.Schedules.ScheduleTitle
 namespace Pe.Revit.DocumentData.Schedules.Apply;
 
 public static class ScheduleHelper {
-    /// <summary>
-    ///     Serializes a ViewSchedule into a ScheduleProfile.
-    /// </summary>
     public static SharedScheduleProfile SerializeSchedule(ViewSchedule schedule) {
         var def = schedule.Definition;
         var category = Category.GetCategory(schedule.Document, def.CategoryId);
@@ -37,50 +34,40 @@ public static class ScheduleHelper {
             FilterBySheet = def.IsFilteredBySheet
         };
 
-        // Serialize fields
         for (var i = 0; i < def.GetFieldCount(); i++) {
             var field = def.GetField(i);
             var fieldSpec = SerializeField(field, schedule);
             profile.Fields.Add(fieldSpec);
         }
 
-        // Serialize sort/group fields
         for (var i = 0; i < def.GetSortGroupFieldCount(); i++) {
             var sortGroupField = def.GetSortGroupField(i);
             var sortGroupSpec = SerializeSortGroup(sortGroupField, def);
             profile.SortGroup.Add(sortGroupSpec);
         }
 
-        // Serialize filters
         for (var i = 0; i < def.GetFilterCount(); i++) {
             var filter = def.GetFilter(i);
             var filterSpec = SerializeFilter(filter, def);
             profile.Filters.Add(filterSpec);
         }
 
-        // Serialize header groups (updates field profiles in place).
         HeaderGroupHandler.SerializeHeaderGroups(schedule, profile.Fields);
 
-        // Serialize title style (borders and alignment)
         profile = profile with {
             TitleStyle = SerializeTitleStyle(schedule) ?? profile.TitleStyle,
             ColumnHeaderVerticalAlignment = AuthoredScheduleColumnHeaderStyleApplication.SerializeColumnHeaderVerticalAlignment(schedule) ?? profile.ColumnHeaderVerticalAlignment
         };
 
-        // Serialize view template
         profile = profile with { ViewTemplateName = ScheduleViewTemplateValueDomain.Serialize(schedule) };
 
         return profile;
     }
 
-    /// <summary>
-    ///     Creates a schedule from a ScheduleProfile.
-    /// </summary>
     public static ScheduleCreationResult CreateSchedule(Document doc, SharedScheduleProfile profile) {
         var categoryId = ScheduleProfileResolver.ResolveCategoryId(doc, profile);
         var categoryName = ScheduleProfileResolver.GetCategoryDisplayName(profile);
 
-        // Create schedule
         var schedule = ViewSchedule.CreateSchedule(doc, categoryId);
         schedule.Name = GetUniqueScheduleName(doc, profile.Name);
 
@@ -91,12 +78,10 @@ public static class ScheduleHelper {
             IsItemized = profile.IsItemized
         };
 
-        // Apply schedule-level settings
         var def = schedule.Definition;
         def.IsItemized = profile.IsItemized;
         def.ClearFields();
 
-        // Apply filter-by-sheet setting
         if (profile.FilterBySheet) {
             if (def.IsValidCategoryForFilterBySheet()) {
                 try {
@@ -112,7 +97,6 @@ public static class ScheduleHelper {
             }
         }
 
-        // Apply fields using tuple aggregation
         foreach (var fieldSpec in profile.Fields.Where(f => f.CalculatedType is null)) {
             var (applied, skipped, warnings) = fieldSpec.ApplyTo(
                 schedule,
@@ -125,13 +109,11 @@ public static class ScheduleHelper {
             result.Warnings.AddRange(warnings);
         }
 
-        // Collect calculated field guidance
         foreach (var fieldSpec in profile.Fields.Where(f => f.CalculatedType.HasValue)) {
             var guidance = fieldSpec.GetCalculatedFieldGuidance();
             if (guidance != null) result.SkippedCalculatedFields.Add(guidance);
         }
 
-        // Apply sort/group using tuple aggregation
         def.ClearSortGroupFields();
         foreach (var sortGroupSpec in profile.SortGroup) {
             var (applied, skipped) = sortGroupSpec.ApplyTo(def);
@@ -139,7 +121,6 @@ public static class ScheduleHelper {
             if (skipped != null) result.SkippedSortGroups.Add(skipped);
         }
 
-        // Apply filters using tuple aggregation
         def.ClearFilters();
         if (profile.Filters.Count > 8) {
             result.Warnings.Add(
@@ -153,14 +134,12 @@ public static class ScheduleHelper {
             if (warning != null) result.Warnings.Add(warning);
         }
 
-        // Apply header groups
         var (appliedGroups, skippedGroups, headerWarnings) =
             HeaderGroupHandler.ApplyHeaderGroups(schedule, profile.Fields);
         result.AppliedHeaderGroups.AddRange(appliedGroups);
         result.SkippedHeaderGroups.AddRange(skippedGroups);
         result.Warnings.AddRange(headerWarnings);
 
-        // Apply title/header style - must happen before view templates
         var (appliedTitleStyle, titleStyleWarning) = profile.TitleStyle.ApplyTo(schedule);
         if (!appliedTitleStyle && titleStyleWarning != null)
             result.Warnings.Add(titleStyleWarning);
@@ -172,7 +151,6 @@ public static class ScheduleHelper {
         else if (columnHeaderAlignmentWarning != null)
             result.Warnings.Add(columnHeaderAlignmentWarning);
 
-        // Apply view template
         var (appliedTemplate, skippedTemplate, templateWarning) =
             ScheduleViewTemplateValueDomain.ApplyTo(schedule, profile.ViewTemplateName);
         result.AppliedViewTemplate = appliedTemplate;
@@ -182,18 +160,9 @@ public static class ScheduleHelper {
         return result;
     }
 
-    /// <summary>
-    ///     Gets all schedule view template names from the document.
-    /// </summary>
     public static List<string> GetScheduleViewTemplateNames(Document doc) =>
         ScheduleViewTemplateValueDomain.GetOptions(doc).ToList();
 
-    /// <summary>
-    ///     Gets family names that would appear in a schedule with the given filters.
-    ///     Uses Revit's native schedule filtering by creating a temporary schedule,
-    ///     placing temp instances, and using FilteredElementCollector to identify matches.
-    ///     All changes are rolled back - no permanent modifications to the document.
-    /// </summary>
     public static List<string> GetFamiliesMatchingFilters(Document doc,
         SharedScheduleProfile profile,
         IEnumerable<Family>? families = null) {
@@ -204,11 +173,6 @@ public static class ScheduleHelper {
             .ToList();
     }
 
-    /// <summary>
-    ///     Gets family ids that would appear in a schedule with the given filters.
-    ///     A family is considered a match when any placeable type in that family passes the schedule filters
-    ///     using default type and instance values.
-    /// </summary>
     public static List<long> GetFamilyIdsMatchingFiltersAnyType(
         Document doc,
         SharedScheduleProfile profile,
@@ -241,7 +205,6 @@ public static class ScheduleHelper {
         return MapMatchingInstancesToFamilyIds(placements, matchingInstanceIds);
     }
 
-    /// <summary>Evaluates a schedule filter when every requested field is schedulable; false means at least one field is not.</summary>
     public static bool TryGetFamilyIdsMatchingFiltersAnyType(
         Document doc,
         SharedScheduleProfile profile,
@@ -275,7 +238,6 @@ public static class ScheduleHelper {
     ) {
         var categoryId = ScheduleProfileResolver.ResolveCategoryId(doc, profile);
 
-        // Get families to test
         var familiesToTest = families?.ToList() ?? new FilteredElementCollector(doc)
             .OfClass(typeof(Family))
             .Cast<Family>()
@@ -285,7 +247,6 @@ public static class ScheduleHelper {
         if (familiesToTest.Count == 0)
             return [];
 
-        // If no filters, return all family names
         if (profile.Filters.Count == 0)
             return familiesToTest;
 
@@ -438,7 +399,6 @@ public static class ScheduleHelper {
                 StructuralType.NonStructural);
             return true;
         } catch {
-            // Some families may not be placeable in a generic project context.
             return false;
         }
     }
@@ -643,7 +603,6 @@ public static class ScheduleHelper {
             Separator = combinedParam.Separator
         };
 
-    #region Common Helpers
 
     internal static string GetUniqueScheduleName(Document doc, string baseName) {
         var existingNames = new FilteredElementCollector(doc)
@@ -654,7 +613,6 @@ public static class ScheduleHelper {
 
         if (!existingNames.Contains(baseName)) return baseName;
 
-        // Find unique name with suffix
         for (var i = 2; i < 1000; i++) {
             var candidateName = $"{baseName} ({i})";
             if (!existingNames.Contains(candidateName)) return candidateName;
@@ -664,6 +622,5 @@ public static class ScheduleHelper {
     }
 
 
-    #endregion
 }
 

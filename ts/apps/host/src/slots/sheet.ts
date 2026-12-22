@@ -49,13 +49,6 @@ function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodType {
   return schemaOf(domain);
 }
 
-/*
- * The host side of the sheet slot (ADR 0030 rule 4; ADR 0035 rule 3). One pair, `sheet.plan` and
- * `sheet.apply`, serves every route whose sheet uses `parameter` bindings: `sheet.plan` reads
- * `revit.detail.parameter-values` (no transaction) and seals `expected`; `sheet.apply` rechecks
- * the seal and dispatches `revit.apply.parameter-values` through `step.native`.
- */
-
 const PLAN_LEAF = "revit.detail.parameter-values";
 const APPLY_LEAF = "revit.apply.parameter-values";
 

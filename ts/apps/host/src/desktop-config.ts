@@ -9,37 +9,28 @@ import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
 import { Context, Layer } from "effect";
 import { join } from "node:path";
 
-/** Bind a table row to its machine, retaining the machine root. */
 export function stateScope(machine: StateRoot, path: StatePath): StateDirectory {
   if (!containsPath(machine.state, path))
     throw Error(`State scope belongs to another machine: ${path}`);
   return { path, machine };
 }
 
-/** The owner prefix every tray launch carries (`Pe.Host.Tray` Program.ParseOwner reads it); the tray never guesses. */
 export function trayOwnerArguments(owner: RuntimeOwner): string[] {
   const root = owner.lane === "dev" ? owner.sourceRoot : owner.installedRoot;
   if (!root) throw Error(`A ${owner.lane} tray owner has no root.`);
   return ["--lane", owner.lane, "--root", root];
 }
 
-/**
- * The checkout's language roots, named once. C# mirror: `TsHostLauncher` (the one C# spelling of
- * the TS root). Everything else derives paths from a checkout root through these.
- */
 export const checkoutLayout = { ts: "ts", dotnet: "dotnet" } as const;
 
-/** Windows per-user local application data directory, when set in the process environment. */
 export const osLocalAppDataRoot = (): string | null => process.env.LOCALAPPDATA?.trim() || null;
 
 export type { HostLane } from "@pe/host-contracts/runtime-owner";
 
-/** Machine state path table returned by `stateTree(rootPath)`. */
 type DesktopStateTree = ReturnType<typeof stateTree>;
 
 const NO_REVIT_ARGUMENT = "--no-revit";
 
-/** Machine vs isolated-home SDK session/recents routing for the desktop Revit adapter. */
 type DesktopRevitState =
   | { readonly kind: "machine" }
   | {
@@ -52,7 +43,6 @@ type DesktopRevitState =
       };
     };
 
-/** Immutable desktop host configuration resolved explicitly at boot (zero import-time globals). */
 export interface DesktopHostConfigValue {
   readonly lane: HostLane;
   readonly serviceName: string;
@@ -67,7 +57,6 @@ export interface DesktopHostConfigValue {
   readonly stateTree: () => DesktopStateTree;
 }
 
-/** Effect service tag carrying immutable desktop host configuration for `local/*` and shell consumers. */
 export class DesktopHostConfig extends Context.Service<DesktopHostConfig, DesktopHostConfigValue>()(
   "pe/DesktopHostConfig",
 ) {
@@ -79,10 +68,6 @@ export interface ResolveDesktopHostConfigOptions {
   readonly buildStamp?: string | null;
 }
 
-/**
- * Explicit boot-time desktop config resolution.
- * Performs ZERO work at module import time and stores ZERO module-level state.
- */
 export function resolveDesktopHostConfig(
   argv: readonly string[] = process.argv,
   options?: ResolveDesktopHostConfigOptions,
@@ -95,7 +80,6 @@ export function resolveDesktopHostConfig(
   });
 
   const userHome = toldHome("user");
-  // The SDK splits PE_SESSION_FILES_ROOT on semicolons without an escaping rule.
   if (userHome?.found === "override" && owner.rootPath.includes(";")) {
     throw Error("The isolated home path cannot contain the SDK session-root separator (;).");
   }
@@ -118,7 +102,6 @@ export function resolveDesktopHostConfig(
     lane: owner.lane,
     serviceName: owner.serviceName,
     rootPath,
-    // The installed service is the launcher whose Windows job owns this worker.
     executablePath: owner.installedRoot
       ? join(owner.installedRoot, productInstallLayout["VersionedApp:host"])
       : process.execPath,
@@ -132,7 +115,6 @@ export function resolveDesktopHostConfig(
   });
 }
 
-/** Project desktop host config into `@pe/host-core`'s portable `HostConfig` value (no OS paths/pids). */
 export function toCoreHostConfig(cfg: DesktopHostConfigValue): HostConfig["Service"] {
   return Object.freeze({
     serviceName: cfg.serviceName,
@@ -142,28 +124,24 @@ export function toCoreHostConfig(cfg: DesktopHostConfigValue): HostConfig["Servi
   });
 }
 
-/** Project desktop host config into legacy runtime capability flags. */
 export function toDesktopCapabilities(
   cfg: Pick<DesktopHostConfigValue, "revit">,
 ): PeaRuntimeCapabilities {
   return { revit: cfg.revit };
 }
 
-/** Canonical `pe.db` authority database path for a desktop host instance. */
 export function desktopPeDbPath(
   cfg: Pick<DesktopHostConfigValue, "serviceName" | "stateTree">,
 ): string {
   return join(cfg.stateTree().directory("host", cfg.serviceName).path, "pe.db");
 }
 
-/** Canonical `cache.db` path for a desktop host instance. */
 export function desktopCacheDbPath(
   cfg: Pick<DesktopHostConfigValue, "serviceName" | "stateTree">,
 ): string {
   return join(cfg.stateTree().directory("host", cfg.serviceName, "cache").path, "cache.db");
 }
 
-/** Canonical CAS root (`<root>/blobs/sha256/<aa>/<sha>`) for a desktop host instance. */
 export function desktopBlobsRoot(
   cfg: Pick<DesktopHostConfigValue, "serviceName" | "stateTree">,
 ): string {

@@ -32,10 +32,6 @@ export function loadBundledPlugin(): Promise<PluginModule> {
   return cachedPluginModule;
 }
 
-/**
- * A stand-in for the T3 server: it offers the plugin contract and answers every path Pe does not
- * claim itself, as `t3` when given (a page under `/_t3/`), else as a JSON receipt naming the owner.
- */
 export function createMockPluginServer(
   getAuth: (req: IncomingMessage) => T3PluginAuthResult,
   t3?: (req: IncomingMessage, res: ServerResponse) => boolean,
@@ -47,10 +43,8 @@ export function createMockPluginServer(
   const authSeen: string[] = [];
   const mcpServers: Array<{ name: string; path: string }> = [];
   const agents: Array<Parameters<T3PluginHost["registerAgent"]>[0]> = [];
-  /** T3's per-thread bearers and what each names now; tests move turns by editing this. */
   const mcpSessions = new Map<string, T3McpSession>();
   const lifecycle: Array<(event: T3RunLifecycleEvent) => void> = [];
-  /** What `issueDesktopSession` hands out; undefined stands for T3 outside desktop mode. */
   const desktop = { cookies: undefined as string[] | undefined, issued: 0 };
   let shutdownRequested = 0;
 
@@ -146,7 +140,6 @@ export function createMockPluginServer(
   };
 }
 
-/** T3's provider-instance seam in memory: upsert and remove by id, like `updateProviderInstance`. */
 function fakeProviderInstances(initial: Record<string, unknown> = {}) {
   const instances = structuredClone(initial);
   return {

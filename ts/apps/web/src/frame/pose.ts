@@ -11,9 +11,6 @@ import { useKeepFocus } from "./focus";
 import { useMeasured, useReportFloor } from "./measure";
 import { hardFloor, solveFrame, type Interaction, type Pose, type Rect } from "./solve";
 
-/** Device pose by admitted Place id (or the dock's fixed key): sizes and folds the person chose.
- * One writer, last write wins. Widths and folds saved before the frame are not read: they reset
- * at the cutover, with no migration. Storage failure never blocks a route. */
 const STORAGE = "pe.frame.pose";
 
 type Entry = Readonly<{ pose: Pose; history: Interaction }>;
@@ -24,7 +21,6 @@ const entries = new Map<string, Entry>();
 let saved: Record<string, Pose> | null = null;
 let store: Storage | null = null;
 
-/** A different Storage (cleared site data, a test's stub) starts the cache over. */
 function storage() {
   try {
     if (localStorage !== store) {
@@ -63,12 +59,10 @@ function poses() {
   try {
     return (saved = readPoses(local));
   } catch {
-    // Retry storage after a denied read. Only explicit changes update the in-memory pose.
     return {};
   }
 }
 
-/** `initial` is the pose a key declares before the person has chosen one. */
 function readPose(key: string, initial: Pose = NO_POSE): Entry {
   storage();
   let entry = entries.get(key);
@@ -76,7 +70,6 @@ function readPose(key: string, initial: Pose = NO_POSE): Entry {
   return entry;
 }
 
-/** Pointer drags, rail presses and focus land here; the solve renders what results. */
 function dispatchPose(key: string, act: GraphFrameAct, initial?: Pose) {
   const observed = readPose(key, initial);
   const { history } = observed;
@@ -85,9 +78,7 @@ function dispatchPose(key: string, act: GraphFrameAct, initial?: Pose) {
   if (local && act.kind !== "focus") {
     try {
       current = readPoses(local);
-    } catch {
-      /* Keep the gesture local while storage is unavailable. */
-    }
+    } catch {}
   }
   const pose = current ? (current[key] ?? initial ?? NO_POSE) : observed.pose;
   const folded = new Set(pose.folded);
@@ -139,7 +130,6 @@ function usePose(key: string) {
   return { ...entry, dispatch };
 }
 
-/** One solved layout host: measure the host, read the pose at `key`, solve the reduced tree. */
 export function useFrameSolve(tree: LayoutNode | null, key: string, caption: Rect | null = null) {
   const host = useRef<HTMLDivElement>(null);
   const { measured, leaf } = useMeasured(host);
@@ -149,7 +139,6 @@ export function useFrameSolve(tree: LayoutNode | null, key: string, caption: Rec
     [tree, measured, caption, pose, history],
   );
   const solution = useMemo(() => solveFrame(input), [input]);
-  // A frame nested in another frame's leaf holds that leaf open only at its own hard floor.
   useReportFloor(useMemo(() => hardFloor(input), [input]));
   useKeepFocus(`${solution.compact}|${solution.folded.join()}`);
   return {

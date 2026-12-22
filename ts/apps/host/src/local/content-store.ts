@@ -37,13 +37,9 @@ interface ResolvedDesktopHome {
 }
 
 export interface DesktopContentStoreOptions {
-  /** Desktop host config supplying `stateTree` when `stateRoot` is not overridden explicitly. */
   readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
-  /** Override home discovery (defaults to `contentRootsReady` + `contentHomes`). */
   readonly resolveHomes?: () => Promise<readonly ResolvedDesktopHome[]>;
-  /** Subscribe to external root change notifications (defaults to `observeContentRoots`). */
   readonly subscribeChanges?: (listener: () => void) => () => void;
-  /** Override machine state tree for ADR 0037 rule-7 prior-byte resting. */
   readonly stateRoot?: () => ReturnType<typeof stateTree>;
 }
 
@@ -76,7 +72,6 @@ function toContentError(op: ContentOp, error: unknown): ContentError {
   return new ContentError({ op, code: isDenied(error) ? "denied" : "io", cause: error });
 }
 
-/** Validate a POSIX relative path (`relPath`). Empty is allowed only for `list`. */
 function validateRelPath(
   op: ContentOp,
   relPath: string,
@@ -134,8 +129,6 @@ const physical = (path: string) =>
     throw error;
   });
 
-// A catalog folder may itself link elsewhere in this home. Resolve only referenced files:
-// no recursive descent into cycles, no source bytes or digests just to establish membership.
 async function childFolders(root: string, directory: string, signal: AbortSignal) {
   const result: ContentFolder<ContentError>[] = [];
   const home = await physical(root);
@@ -160,12 +153,10 @@ async function childFolders(root: string, directory: string, signal: AbortSignal
       )
         continue;
     } catch (error) {
-      // A broken child must not hide its readable siblings.
       const unavailable = () => Effect.fail(toContentError("read", error));
       result.push({ name: entry.name, read: unavailable, has: unavailable });
       continue;
     }
-    // A linked manifest belongs to the home. A source must stay inside this catalog.
     const member = (path: string, boundary: string) =>
       validateRelPath("read", path, false).pipe(
         Effect.flatMap((parts) =>
@@ -197,12 +188,6 @@ async function childFolders(root: string, directory: string, signal: AbortSignal
   return result;
 }
 
-/**
- * Scoped desktop `ContentStore` Layer.
- * Mints opaque per-instance `homeId`s so raw OS paths never cross into `@pe/host-core`.
- * Delegates writes to `@pe/host-contracts/node/kinds` `writeHome` (ADR 0037 rule-7 prior-byte
- * blob resting, atomic `wx` first-save, and Windows transient-lock retries).
- */
 export function desktopContentStoreLayer(
   options: DesktopContentStoreOptions = {},
 ): Layer.Layer<ContentStore> {
@@ -212,8 +197,6 @@ export function desktopContentStoreLayer(
       const idToRecord = new Map<string, HomeRecord>();
       const changesPubSub = yield* PubSub.sliding<ContentAddress>(256);
       const watchedSettings = new Map<string, FSWatcher>();
-      // Only suppress echoes while disk still holds the exact bytes we published. A different
-      // external edit, even in the same watch burst, must invalidate the read.
       const published = new Map<string, Sha256 | null>();
       const remember = (path: string, sha: Sha256 | null) => {
         if (watchedSettings.has(path)) published.set(path, sha);
@@ -224,9 +207,7 @@ export function desktopContentStoreLayer(
           watchedSettings.clear();
         }),
       );
-      // Watch the next component of a user or project Settings path, even before it exists.
       const watchSetting = (at: ContentAddress, path: string) => {
-        // Host writes publish firm changes. External edits on the firm share surface as CAS conflicts.
         if (at.tier === "firm" || !HOME_SETTINGS_FILE.test(at.relPath)) return;
         if (watchedSettings.has(path)) return;
         let base = dirname(path);
@@ -241,14 +222,11 @@ export function desktopContentStoreLayer(
           if (watchedSettings.get(path) !== watcher) return;
           const moved = event === "rename" && name === basename(base);
           if (name !== null && name !== next && !moved) return;
-          // Null is an announced removal. Undefined means we have no bytes to compare.
           const own = published.has(path)
             ? published.get(path)
             : base !== dirname(path)
               ? null
               : undefined;
-          // A read can race ahead of this event. Rebind here even when the event is our own
-          // first save and no invalidation will prompt the reader to subscribe again.
           if (base !== dirname(path) || moved || !existsSync(base)) {
             release();
             try {
@@ -462,7 +440,6 @@ export function desktopContentStoreLayer(
               segments,
             );
             if (expect !== "any") {
-              // HomesService rests prior bytes into BlobStore before calling ContentStore.write (P-022a).
               const outcome = storedFiles.writeHome(file, snapshot, expect.priorSha256, {
                 restPrior: false,
               });

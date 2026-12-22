@@ -37,10 +37,6 @@ parentPort.on("message", (msg) => {
 });
 `;
 
-/**
- * Lazy off-thread `PRAGMA wal_checkpoint(PASSIVE)` worker so WAL fsync never blocks Node's event loop.
- * Spawns on first checkpoint and closes its SQLite handle cleanly on `close()`.
- */
 export function createAsyncWalCheckpointer(dbPath: string): AsyncWalCheckpointer {
   let worker: Worker | null = null;
   let inFlight: Promise<SqliteCheckpointResult> | null = null;

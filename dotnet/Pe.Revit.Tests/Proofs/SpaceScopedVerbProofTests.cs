@@ -135,7 +135,6 @@ public sealed class SpaceScopedVerbProofTests {
                 CellFt: 0.5,
                 MaxOptions: 1);
 
-            // 1. Unseen corner: a world prepared only for the left half of the corridor cannot certify across the right half.
             var leftHalf = new Aabb(1000, 1000, 0.5, 1020, 1030, 14.5);
             var partialWorld = SpaceWorld.Prepare(doc, leftHalf);
             var unseen = Routing.Route(partialWorld, request);
@@ -147,7 +146,6 @@ public sealed class SpaceScopedVerbProofTests {
             var unseenCover = SpaceCoverage.Cover(unseen.Evidence.SearchedRegion.ToBasis(), unseen.Evidence.SearchedRegion.ToSearchedBoxes(), askedFull.ToCoverageAsk());
             Assert.That(unseenCover.Gap?.RegionGap, Is.EqualTo(RegionGap.OutsideReach));
 
-            // 2. Unloaded link: missing link geometry must withhold clearance (UNKNOWN + SourceUnread omission).
             ((RevitLinkType)doc.GetElement(linkTypeId)).Unload(null);
             var unloaded = Routing.Route(doc, request);
             Assert.That(unloaded.Certified, Is.Empty, "An unloaded link must never certify clearance.");
@@ -208,7 +206,6 @@ public sealed class SpaceScopedVerbProofTests {
                 "Route reuses source-local meshes already tessellated by the picture.");
             var revisionBeforeEdit = route1.Evidence.Revision!.Value;
 
-            // Subsequent Route, Slice, and in-reach Probe reuse route1's covering SearchedRegion.
             var route2 = Routing.Route(doc, corridorRequest with { Waypoints = [[1020, 1022, 7]] });
             Assert.That(route2.Certified, Has.Count.EqualTo(1));
             Assert.That(route2.Evidence.Reused, Is.True);
@@ -228,12 +225,10 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(inReachProbe.Evidence.Reused, Is.True);
             Assert.That(inReachProbe.Floor!.Handle.ElementId, Is.EqualTo(obstacle.Id.Value()));
 
-            // A Probe reaching past the searched box (z = 2..22 vs 0.5..14.5) must acquire honestly, never reuse.
             var outOfReachProbe = Verbs.Probe(doc, new XYZ(1020, 1015, 12), maxDistanceFt: 10);
             Assert.That(outOfReachProbe.Evidence.Reused, Is.False);
             Assert.That(outOfReachProbe.Floor!.Handle.ElementId, Is.EqualTo(obstacle.Id.Value()));
 
-            // Moving the obstacle advances the SDK revision; subsequent routing must re-acquire honestly and certify straight.
             using (var tx = new Transaction(doc, "Move obstacle out of straight path")) {
                 _ = tx.Start();
                 ElementTransformUtils.MoveElement(doc, obstacle.Id, new XYZ(0, 10, 0));
@@ -300,7 +295,6 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(initial.Evidence.Reused, Is.False);
             var basisBeforeOutside = PeDocumentIdentity.Observe(doc).ToWire();
 
-            // 1. Unrelated edit outside Reach reuses the searched region without re-acquisition.
             using (var tx = new Transaction(doc, "Place family instance outside reach")) {
                 _ = tx.Start();
                 _ = doc.Create.NewFamilyInstance(new XYZ(2000, 2000, 0), symbol, Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
@@ -334,7 +328,6 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(again.Evidence.Rebase!.Spans.Single().Span,
                 Is.EqualTo(new DocumentChangeSpan(basisBeforeOutside, PeDocumentIdentity.Observe(doc).ToWire())));
 
-            // 2. Placing a FamilyInstance inside the empty route names the new obstacle, cites the exact SDK span, and withdraws/detours.
             FamilyInstance entrant;
             using (var tx = new Transaction(doc, "Place family instance inside empty route")) {
                 _ = tx.Start();

@@ -16,7 +16,6 @@ const selected = {
   document: true,
 } as const;
 const subject = (limit: number) => subjectSchema(limit).default({ kind: "ids", ids: [] });
-/** A picture route's open subjects: the document owns them, and the pose follows them. */
 const opened = (limit: number) =>
   ({ ...set(subject(limit)), document: true, subject: true }) as const;
 const blank = z.string().default("");
@@ -26,12 +25,10 @@ const fanSearch = set(listSearchSchema.default({ keywords: "", pills: [], v: 1 }
 const viewport: z.ZodType<Immutable<z.output<typeof pose.viewport>>> = pose.viewport;
 const pictureFields = {
   contextRadiusFt: set(pose.contextRadiusFt),
-  // A section plane is cut for one subject: another subject opens uncut (M1-f, Chadds SA 7 -> EX 7).
   sceneView: {
     ...set(pose.sceneView),
     onSubject: (view: unknown) => ({ ...pose.sceneView.parse(view), section: null }),
   },
-  // ADR 0027 rule 7: a subject change frames the picture (null fits the new subject).
   viewport: { ...set(viewport), onSubject: () => null },
   context: set(pose.context),
   layers: set(pose.layers),
@@ -50,38 +47,27 @@ const APP_TASKS = [
 ] as const;
 type AppTask = (typeof APP_TASKS)[number] | "Inspect changes";
 
-/** static: draws without the host. read: draws host readings (`useReading`). work: edits a Work (`useWork`). */
 type RouteKind = "static" | "read" | "work";
-/** How a route mounts on one surface; false mounts none, so the route opens a full window. */
 type RouteMount = "full" | "compact" | false;
 
 export interface RouteManifestEntry {
   readonly key: ManifestRouteKey;
-  /** The product package that owns the route; absent for the app's own routes. */
   readonly product?: string;
   readonly kind: RouteKind;
-  /** The Revit document the route needs open before it draws. */
   readonly needs: "nothing" | "project";
   readonly path: string;
   readonly title: string;
-  /** The route's name in navigation. */
   readonly label: string;
-  /** A Lucide icon name. */
   readonly icon: string;
   readonly category: AppTask;
   readonly blurb: string;
-  /** Other words One Find matches. */
   readonly aliases: readonly string[];
   readonly exposure: "Main" | "Preview" | "Archive";
-  /** Whether the tool directory lists the route. */
   readonly listed: boolean;
   readonly runtimeNeed: string;
-  /** Reopening the route returns to the document it last held. */
   readonly resume?: "document";
-  /** Addresses under the route that are not routes of their own. */
   readonly satellites: readonly { readonly to: string; readonly label: string }[];
   readonly surfaces: Readonly<Record<"web" | "pwa" | "tray", RouteMount>>;
-  /** Each pane's title and one-line purpose, by pane id: what Tutorial (Alt+/) teaches. */
   readonly panes: Readonly<Record<string, { readonly title: string; readonly purpose: string }>>;
 }
 
@@ -91,7 +77,6 @@ type ManifestMetadata = Omit<RouteManifestEntry, "key" | "path" | "title" | "sat
 type BuiltinRoute = RouteDeclaration & {
   manifest?: ManifestMetadata;
   placePolicy?: "none" | "singleton" | { subject: string };
-  /** C# member name when it differs from the route key. */
   launchName?: string;
 };
 
@@ -99,11 +84,7 @@ const fullWindow = { web: "full", pwa: "full", tray: false } as const;
 const compactTray = { ...fullWindow, tray: "compact" } as const;
 const noMount = { web: false, pwa: false, tray: false } as const;
 
-/** A route owns its URL, state, and optional web manifest here. */
 export const routeDeclarations = {
-  // The two Space pictures own their address in their web file route (a pin, a scene digest, two
-  // commit digests), so they hold no Place: declared here only so the frame mounts each once, on
-  // the tool sheet, and never also in Pea's dock.
   "change-picture": {
     fields: {},
     path: "/change-picture",
@@ -662,7 +643,6 @@ export const routeDeclarations = {
       },
     },
   },
-  // Address retained for saved state and links; this has no standalone web route.
   "session-admin": {
     path: "/session-admin",
     title: "Sessions",
@@ -784,7 +764,6 @@ type ManifestEntry = {
     Pick<Routes[K], "path" | "title"> & { key: K; satellites: RouteManifestEntry["satellites"] };
 }[ManifestRouteKey];
 
-/** Navigation, Tutorial, and launch links use routes with a web manifest. */
 export const routeManifest = Object.entries(routeDeclarations).flatMap(([key, route]) =>
   "manifest" in route
     ? [{ satellites: [], ...route.manifest, key, path: route.path, title: route.title }]

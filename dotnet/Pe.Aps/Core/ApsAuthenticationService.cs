@@ -50,8 +50,6 @@ internal sealed class ApsAuthenticationService(
     private static readonly AuthenticationClient AuthenticationClient = CreateAuthenticationClient();
 
     private static AuthenticationClient CreateAuthenticationClient() {
-        // A refresh can rotate its credential even when the response fails. Never retry it inside
-        // the SDK, and time out the HTTP request itself so the mutex covers the whole local attempt.
         var resiliency = ResiliencyConfiguration.CreateDefault();
         resiliency.RetryCount = 0;
         var manager = SdkManagerBuilder.Create().Add(resiliency).Build();

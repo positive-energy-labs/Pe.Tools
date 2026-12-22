@@ -1,6 +1,5 @@
 import type { BrowserPage, CdpClient } from "../../src/index.ts";
 
-// Compile-only consumer: never called; unused @ts-expect-error fails compilation if typing erodes.
 export function publicProtocolTyping(client: CdpClient, page: BrowserPage) {
   void client.send("Page.navigate", { url: "https://example.com" });
   void page.send("Runtime.evaluate", { expression: "document.title", awaitPromise: true });
@@ -16,7 +15,6 @@ interface Summary {
   labels: readonly string[];
 }
 
-// Both public entry points infer arguments and Awaited results, including named DTOs.
 export async function publicEvaluationTyping(client: CdpClient, page: BrowserPage) {
   for (const browser of [client, page]) {
     const count = await browser.evaluate(

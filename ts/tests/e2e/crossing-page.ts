@@ -1,6 +1,3 @@
-// The crossing page as a person drives it, shared by the J5 journeys: an owned checkout (or `--built`)
-// host, headless Chromium with trusted CDP input, the crossing's own state read from its visible copy,
-// and picks aimed through the projection `Scene3D` draws with.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -11,8 +8,6 @@ import { checkoutBrowserOrigin, checkoutHostArgs, wait } from "./owned-runtime.t
 export const log = (line: string) => process.stdout.write(`${line}\n`);
 
 export async function startHost(hostDir: URL, env: NodeJS.ProcessEnv, built: boolean) {
-  // `--built`: the built Pe plugin and web on p3 (`T3CODE_PE_DIR`), or else on the checkout's local
-  // plugin host (Linux without a p3 build); without it, the checkout host with the Vite frontend.
   const args = built
     ? [
         "scripts/run-t3-pe.ts",
@@ -41,7 +36,6 @@ export async function startHost(hostDir: URL, env: NodeJS.ProcessEnv, built: boo
   return { host, origin, output: () => output };
 }
 
-/** Every WebGL context the page makes, so the drive can read whether unmounted ones were released. */
 const GL_PROBE = `(() => {
   const made = [];
   const get = HTMLCanvasElement.prototype.getContext;
@@ -54,7 +48,6 @@ const GL_PROBE = `(() => {
 })();`;
 
 export async function openPage(origin: string, home: string) {
-  // A Linux box without a GPU draws WebGL through SwiftShader; the picture code is unchanged.
   const browser = await openBrowser({
     mode: "headless",
     home,
@@ -94,11 +87,9 @@ export type Crossing = {
   cache: { decodedBytes: number; decodedScenes: number; maxDecodedBytes: number } | null;
 };
 export const SEEN = "[data-j5-seen]";
-// The state crosses CDP as one JSON string: its open-ended fields stay `unknown` here.
 export const read = async (page: BrowserPage) =>
   JSON.parse(
     await page.evaluate((): string => {
-      // `crossing` is a manifest route: the frame mounts it once (instances is read to hold that).
       const roots = [...document.querySelectorAll("[data-crossing]")];
       const root = roots[0] ?? null;
       for (const r of roots) r.toggleAttribute("data-j5-seen", r === root);
@@ -142,7 +133,6 @@ export const until = async <T>(
 export const drawn = (page: BrowserPage) =>
   until("a drawn picture", async () => {
     const s = await read(page);
-    // A picture is drawn once its canvas exists and the scene settled.
     return !s.busy && s.canvas && s.canvas.width > 0 && s.mode ? s : false;
   });
 
@@ -178,7 +168,6 @@ export async function press(
   );
 }
 export const shot = async (page: BrowserPage, out: string, name: string) => {
-  // Evidence only: SwiftShader paints a few seconds after the state settles; the asserts read state.
   await new Promise((r) => setTimeout(r, 2500));
   const { data } = (await page.send("Page.captureScreenshot", { format: "png" })) as {
     data: string;
@@ -186,8 +175,6 @@ export const shot = async (page: BrowserPage, out: string, name: string) => {
   writeFileSync(join(out, name), Buffer.from(data, "base64"));
   log(`screenshot ${join(out, name)}`);
 };
-// The projection `Scene3D` draws with, so a pick aims where the picture shows an element. Loaded at
-// run time: web-kernel's source is bundler-resolved and is not part of this node16 program.
 const projection: string = "../../packages/web-kernel/src/scene/projection.ts";
 const { viewportProject } = (await import(projection)) as {
   viewportProject: (
@@ -196,7 +183,6 @@ const { viewportProject } = (await import(projection)) as {
     size: { width: number; height: number },
   ) => (point: readonly number[]) => [number, number] | null;
 };
-/** The scene's own element boxes (PSC1 metadata), host feet: where a person would aim. */
 export type Box = {
   minX: number;
   minY: number;
@@ -211,7 +197,6 @@ export const middle = (b: Box) => [
   (b.minZ + b.maxZ) / 2,
 ];
 type Project = (point: readonly number[]) => [number, number] | null;
-/** The canvas rectangle a box covers on screen, or null when it is behind the camera. */
 function extent(project: Project, box: Box) {
   const corners = [0, 1, 2, 3, 4, 5, 6, 7]
     .map((i) =>
@@ -227,11 +212,6 @@ function extent(project: Project, box: Box) {
   const ys = corners.map((p) => p[1]);
   return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
 }
-/**
- * Canvas points over `box` through the picture's own projection (`viewportProject`, the one
- * `Scene3D` draws with): its centre, then a 3x3 grid inside its projected extent; none where
- * `covered` (another box drawn over it) sits on screen.
- */
 function aim(s: Crossing, scene: Box, box: Box, covered?: Box): [number, number][] {
   const c = s.canvas!;
   const project = viewportProject(s.camera, scene, c);
@@ -249,10 +229,6 @@ function aim(s: Crossing, scene: Box, box: Box, covered?: Box): [number, number]
     .filter(([x, y]) => !over || x < over.x0 || x > over.x1 || y < over.y0 || y > over.y1)
     .map(([x, y]) => [c.x + x, c.y + y]);
 }
-/**
- * Click each aimed point until a pick lands that `accept` takes. A pick that lands but is refused is
- * undone by `redo` (clear and pick again up to the step before); with no `redo` it is a failure.
- */
 export async function pick(
   page: BrowserPage,
   scene: Box,

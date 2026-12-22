@@ -1,29 +1,18 @@
-/**
- * One drawable scene derived from several decoded ones (a change picture: the same element from two
- * versions of a model against its neighbours). A derived view, never a second writable scene state:
- * the sources stay the authority and the merge is recomputed from them.
- */
 import { instanceBounds } from "./geometry.ts";
 import { boundsOfInstances } from "./orbit.ts";
 import { SceneMeshes, type Bounds, type PaintOf, type SceneInstance } from "./types.ts";
 
-/** What a decoded scene says about its coordinate frame (PSC1 `evidence`). `frame` names the
- * convention (`host-internal-ft`), not an origin: it is the same word for every document. */
 export type SceneFrame = { frame: string; documentKey: string };
 export type MergeSource = {
   meshes: SceneMeshes;
   frame: SceneFrame;
-  /** Which of this source's instances are drawn; absent keeps all. Drops are counted (ADR 0025). */
   keep?: (instance: SceneInstance) => boolean;
 };
 export type MergeRefusal = "no-sources" | "frame-convention-differs" | "frame-unproven";
 export type MergedScene = {
   meshes: SceneMeshes;
-  /** The index in `sources` a merged instance came from. */
   sourceOf: (instance: SceneInstance) => number | undefined;
-  /** Per source, how many instances `keep` removed. */
   dropped: readonly number[];
-  /** `same-document`: one document's internal frame, proven. `trusted`: the caller's word. */
   frames: "same-document" | "trusted";
 };
 
@@ -36,15 +25,6 @@ const union = (a: Bounds, b: Bounds): Bounds => ({
   maxZ: Math.max(a.maxZ, b.maxZ),
 });
 
-/**
- * Concatenate the kept instances of each source, rebasing every vertex range. Earlier sources keep
- * their keys; a later instance whose key is already taken (the same element in another version)
- * becomes `<key>#<source index>`.
- *
- * Frames: one `documentKey` proves one internal frame. Across documents PSC1 carries nothing that
- * identifies the origin, so the merge refuses unless the caller sets
- * `trustFramesMatchAcrossDocuments`, which takes the frames on trust and checks nothing.
- */
 export function mergeScenes(
   sources: readonly MergeSource[],
   { trustFramesMatchAcrossDocuments = false } = {},
@@ -83,14 +63,12 @@ export function mergeScenes(
       instances.push({ ...instance, key, firstVertex: next });
       next += instance.vertexCount;
     }
-    // A filtered source frames only what it draws, not the context it dropped.
     const own = keep ? boundsOfInstances(meshes, keep) : list.length ? meshes.bounds : null;
     if (own) bounds = bounds ? union(bounds, own) : own;
   });
   return {
     ok: true,
-    // ponytail: stub-clip `cuts` are not carried; decoded artifacts have none. Merge them by
-    // source when a clipped read is ever merged.
+    // TODO: 2026-12-21 Merge cuts by source before combining clipped reads. Decoded artifacts currently carry none.
     meshes: new SceneMeshes(positions, bounds ?? first.meshes.bounds, instances),
     sourceOf: (instance) => origin.get(instance.key),
     dropped: kept.map(({ meshes, list }) => meshes.instances.length - list.length),
@@ -98,17 +76,12 @@ export function mergeScenes(
   };
 }
 
-/** The box the picture is about: the focus of every scene given (the old and the new position). */
 export const focusBox = (scenes: readonly SceneMeshes[]): Bounds | null =>
   scenes
     .map((meshes) => boundsOfInstances(meshes, (i) => i.focus))
     .reduce<Bounds | null>((all, b) => (all && b ? union(all, b) : (all ?? b)), null);
-/** How far from the focus context still belongs to the picture: the focus box's thinnest side, so
- * a duct keeps what lies within one duct depth of it. Derived, never a chosen number of feet. */
 export const focusReach = (b: Bounds) =>
   Math.min(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ);
-/** The crop rule, as a `keep`: the focus, and every instance whose box comes within `reach` of
- * the focus box. A long beam that passes the focus is kept whole. */
 export function nearFocus(meshes: SceneMeshes, focus: Bounds, reach = focusReach(focus)) {
   const near = new Set<SceneInstance>();
   for (const [instance, b] of instanceBounds(meshes)) {
@@ -129,13 +102,8 @@ const meets = (a: Bounds, b: Bounds) =>
   b.minY <= a.maxY &&
   a.minZ <= b.maxZ &&
   b.minZ <= a.maxZ;
-/** The obstacle rule: what the change cleared, linked context whose box meets the old focus box
- * and not the new one. Linked, because a change clears a clash with another discipline's model and
- * the host's own fittings meet the focus at every joint; not the new box, because a wall the duct
- * still passes through is a penetration, not what it ran into. Boxes, so a near miss counts too. */
 export function obstaclesOf(meshes: SceneMeshes, old: Bounds, now: Bounds): ReadonlySet<string> {
   const linked = (i: SceneInstance) => !i.focus && i.linkInstanceId !== null;
-  // FOOTGUN: instanceBounds returns its whole per-scene cache, not only `keep`: filter again.
   return new Set(
     [...instanceBounds(meshes, linked)].flatMap(([i, b]) =>
       linked(i) && meets(b, old) && !meets(b, now) ? [i.key] : [],
@@ -143,13 +111,8 @@ export function obstaclesOf(meshes: SceneMeshes, old: Bounds, now: Bounds): Read
   );
 }
 
-/** A change picture's sources, in merge order: the new version owns the keys and the context. */
 export const CHANGE = { after: 0, before: 1 } as const;
-/** The old version contributes only what was asked for; its context is the new version's. */
 export const beforeKeep = (instance: SceneInstance) => instance.focus;
-/** New version solid (subject), old version a ghost (the stub tier: translucent, mixed toward the
- * ground, kept through context presets), `obstacles` (keys) in the obstacle tier, everything else
- * context. Tiers only, no hue. */
 export const changePaint =
   (sourceOf: MergedScene["sourceOf"], obstacles: ReadonlySet<string> = new Set()): PaintOf =>
   (instance) =>

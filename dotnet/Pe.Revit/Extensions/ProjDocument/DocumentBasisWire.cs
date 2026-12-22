@@ -3,7 +3,6 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Extensions.ProjDocument;
 
-/// <summary>The one mapping between SDK document bases and their wire copies.</summary>
 public static class DocumentBasisWire {
     public static DocumentBasisRef ToWire(this DocumentBasis basis) =>
         new(basis.Key.Value, basis.Source.Value,

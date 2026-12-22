@@ -7,21 +7,14 @@ interface DocRow {
   readonly key: string;
   readonly title: string;
   readonly path: string;
-  /** The SDK `doc open` source: local path, or the exact `cld://` identity. */
   readonly selector: string;
   readonly cloud: boolean;
   readonly savedYear: number | null;
   readonly savedYearFailure: string | null;
-  /** The Revit year whose recents list it, when one does. */
   readonly lastYear: number | null;
   readonly openIn: { readonly session: MachineSession; readonly document: HeldModel } | null;
 }
 
-/**
- * The SDK's `doc open` source for one MRU row: the local path, or the exact `cld://` identity when
- * Revit.ini carries it. Never a bare title when identity exists — substring matching refused
- * `…ProjectA_R25` because the title prefixes its detached clones (field, 2026-09-01).
- */
 const docSelectorOf = (recent: RecentDocument): string =>
   !recent.isCloud
     ? recent.path

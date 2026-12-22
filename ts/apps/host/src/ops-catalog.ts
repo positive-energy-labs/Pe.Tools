@@ -14,10 +14,6 @@ import { requireHostMount } from "./command-registry.ts";
 import { boundOperations } from "./gateway-catalog.ts";
 import { resolveSessionInRoster, readSessionScope } from "./session-inventory.ts";
 
-// A selected bridge names the operations it binds and the generated catalog supplies their rows.
-// Without one, the generated catalog keeps the vocabulary discoverable; bridgeCatalogError reports
-// availability, never permission to execute.
-/** A browser navigation (Accept: text/html) to an API path belongs to the SPA, not the JSON. */
 export type SpaFallback = (
   req: HttpServerRequest.HttpServerRequest,
 ) => Effect.Effect<Response.HttpServerResponse, unknown, never>;
@@ -27,7 +23,6 @@ export const isNavigation = (req: HttpServerRequest.HttpServerRequest) =>
 const refused = (message: string, problem = "domain.refused", status = 409) =>
   new Refused({ problem, status, message });
 
-/** The merged public catalog: public native rows less host-local keys, then every host-local row. */
 export const operationRows = (native: ReturnType<typeof boundOperations>["operations"]) => [
   ...native.filter((op) => !op.internal && !isTsOnlyOperationKey(op.key)),
   ...tsOnlyOperationCatalog,

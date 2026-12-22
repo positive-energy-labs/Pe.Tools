@@ -21,10 +21,8 @@ import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed";
 import { createLiveRead, mountable } from "./live-read";
 
-/** Where a tool's Work lives: an open document, or one home file. Null opens no Work. */
 export type WorkBinding = { readonly target: DocumentKey } | { readonly file: FileAddress } | null;
 
-/** The part of a tool this hook reads: the route that owns the Work and the schema of its document. */
 export interface WorkTool<TSchema extends z.ZodType = z.ZodType> {
   readonly route: string;
   readonly schema: TSchema;
@@ -32,21 +30,15 @@ export interface WorkTool<TSchema extends z.ZodType = z.ZodType> {
 
 export type WorkOutcome =
   | { readonly ok: true; readonly revision: number }
-  /** `stale`: the Work moved past the revision this edit was made on; the snapshot is read again. */
   | { readonly ok: false; readonly stale: boolean; readonly error: string };
 
 interface WorkEdit {
-  /** What History calls this edit. */
   readonly label?: string;
-  /** Route presentation kept beside the edit in History. */
   readonly meta?: JsonValue;
-  /** Explicit raw restore (`work.apply` `kind: "restore"`). Default: `"apply"`. */
   readonly kind?: "apply" | "restore";
 }
 
-/** Minimal Work surface needed by Work cells and plain route editors. */
 export interface WorkDoor {
-  /** Null when no document or file is bound: nothing loads and every write refuses. */
   readonly key: WorkKey | null;
   readonly doc: unknown;
   readonly revision: number | undefined;
@@ -90,7 +82,6 @@ async function writeResult(response: Response): Promise<RouteStateWriteResult> {
   return { ok: false, kind: "error", error, hint: "Read the Work again before retrying" };
 }
 
-/** Submit exactly the displayed reference, including for findings and home saves. */
 export async function submitStep(client: WorkPorts["client"], key: WorkKey, body: WorkStepRequest) {
   const response = await client.response("work.history", {
     params: { route: key.route },
@@ -107,7 +98,6 @@ export async function submitStep(client: WorkPorts["client"], key: WorkKey, body
     : { result: refusalText(answer), reload: "code" in answer && answer.code === "stale_revision" };
 }
 
-/** One Work, held current by the feed over canonical `feedDep.work`, with serialized write doors. */
 export function openWork<TSchema extends z.ZodType>(
   key: WorkKey,
   schema: TSchema,
@@ -209,12 +199,6 @@ export function openWork<TSchema extends z.ZodType>(
     ) =>
       write<WorkOutcome>(async (held) => {
         if (!held) return unloaded;
-        // History checkpoint Restore writes recorded Work back onto live Work as a forward
-        // `"apply"` edit (undoable on the live Timeline, unlike `kind: "restore"` inverse replay).
-        // While viewing `?at=`, `held` contains the checkpoint's recorded Work/revision, never live
-        // Work. `hostFetch` always keeps `x-pe-history-point` intact; `x-pe-history-restore` proves
-        // Restore intent so the host verifies document+route match before exposing live revision
-        // on `work.get` and admitting `work.apply`.
         const restoreHeaders = { headers: { "x-pe-history-restore": pointId } };
         const liveRes = await client.response("work.get", input, restoreHeaders);
         if (!liveRes.ok) {
@@ -243,7 +227,6 @@ export function openWork<TSchema extends z.ZodType>(
           restoreHeaders,
         );
         const result = await writeResult(response);
-        // Keep `held` showing the checkpoint snapshot while still viewing `?at=`.
         return {
           result: result.ok
             ? { ok: true, revision: result.revision }
@@ -282,10 +265,6 @@ const closedWork = {
   step: async (_body: WorkStepRequest) => "No Work is open",
 };
 
-/**
- * A tool's Work at a binding (ADR 0067, Contract 3; Seam 2): the host's snapshot `{ doc, revision, seq }`,
- * kept current by the tab's feed via canonical `feedDep.work` and read again after a gap.
- */
 export function useWork<TSchema extends z.ZodType>(
   binding: WorkBinding,
   tool: WorkTool<TSchema>,
@@ -313,7 +292,6 @@ export function useWork<TSchema extends z.ZodType>(
       restore: ((p, e) => live().restore(p, e)) satisfies WorkDoor["restore"],
       step: (request: WorkStepRequest) => live().step(request),
     };
-    // `address` canonically encodes `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address, tool.schema, ports.feed, ports.client]);
   useEffect(() => work.mount(), [work]);

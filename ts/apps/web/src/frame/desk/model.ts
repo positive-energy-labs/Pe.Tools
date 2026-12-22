@@ -103,7 +103,6 @@ export function useRevitLaunch() {
   };
 }
 
-/** One open Place as the desk draws it: its tool, what tells it apart, and its document. */
 export type DeskPlace = Readonly<{
   id: string;
   tab: Place;
@@ -112,13 +111,10 @@ export type DeskPlace = Readonly<{
   subject: { noun: string; value: string | null } | null;
   opened: string;
   unwritten: number;
-  /** The document key the Place is bound to, or null when it follows the window's. */
   target: string | null;
-  /** What tells this Place from a same-named one, in plain words. */
   tell: string;
 }>;
 
-/** One open document and the Places on it. */
 export type DeskDoc = Readonly<{
   key: DocumentKey;
   title: string;
@@ -146,7 +142,6 @@ function placeOf(entry: ShellLine["places"][number]): Omit<DeskPlace, "tell"> {
   };
 }
 
-/** Same-named Places are told apart by subject, then page, then the order they were opened in. */
 function told(places: Omit<DeskPlace, "tell">[]): DeskPlace[] {
   return places.map((place) => {
     const twins = places
@@ -165,7 +160,6 @@ function told(places: Omit<DeskPlace, "tell">[]): DeskPlace[] {
   });
 }
 
-/** The open documents with their Places, and the Places on no open document. */
 export function useDeskPlaces() {
   const line = useShellLine();
   useSubjects();
@@ -182,7 +176,6 @@ export function useDeskPlaces() {
   return { docs, loose, all: [...docs.flatMap((doc) => doc.places), ...loose] };
 }
 
-/** Why a tool cannot open on a document, in plain words, or null. */
 export function toolRefusal(tool: string, needs: string | undefined, doc: DeskDoc) {
   if (needs === "family" && !doc.family)
     return `${tool} works on family documents; ${doc.title} is a project.`;

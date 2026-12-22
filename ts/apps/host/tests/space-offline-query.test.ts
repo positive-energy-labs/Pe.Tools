@@ -1,20 +1,3 @@
-/**
- * J4 · Close Revit (model-knowledge). Zero mocks: a real desktop host (real `pe.db`, real CAS, real
- * HTTP and MCP doors) over a scripted Revit transport, and the real built Linux `Pe.Space.Runner`.
- *
- * 1. Live: `revit.detail.space-scene` answers arrive with private staging receipts; Revit's staged
- *    files are the C# producer's exact bytes (PESG chunks, snapshot JSON, PSC1). The host verifies
- *    and publishes them before answering, then removes the folder. A live `space.query` (document
- *    only) asks the engine first and acquires through `revit.detail.space-scene` only the extent
- *    the engine proves missing, once; a pin's full verdict is the host's own clearance replay.
- * 2. Revit closes and the host restarts over the same `pe.db` and CAS.
- * 3. A new question through HTTP `/call`, Pea's MCP `pe_read` and a Pod Page answers from the
- *    dated observation with zero Revit exchanges, identical to direct `Pe.Space.Replay` and to each
- *    other (answer, provenance and gaps); boundary, unloaded link, missing
- *    ID, other basis and a same-length corrupted chunk each return their named gap.
- * 4. A live Revit session in the roster changes nothing: still zero exchanges, still `liveSession: null`.
- * 5. `/pe/space/scenes/:id` serves verified bytes: 200, 400, 404 and 409 on same-length corruption.
- */
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,7 +48,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
     const stateRoot = join(tmpdir(), `pe-space-offline-${randomUUID()}`);
     const human = mintContext({ kind: "human", via: "local" });
     try {
-      /* ── 1. Live capture through the real staging handoff ─────────────────────────────── */
       let pendingReply: unknown = null;
       const live = await bootSpaceHost({
         stateRoot,
@@ -73,7 +55,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         fence: FENCE,
         sessions: true,
         reply: (key) => (key.startsWith("revit.detail.space-") ? pendingReply : null),
-        // The link `occupiedSnapshot` captures is loaded at revision 5: the roster says so.
         roster: () => LINKED,
       });
       let savedPin: { id: string };
@@ -111,8 +92,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         expect(sceneAnswer.json.evidence.staging).toBeUndefined();
         expect(existsSync(occupied.folder), "host removes the staging folder").toBe(false);
 
-        // A question asked live before the point: the capture covers it, so no wire call, and the
-        // answer is kept as the document's saved answer, which the point seals.
         const wireBeforeAsk = live.wire.keys().length;
         const asked = await call("space.query", {
           documentKey: DOC,
@@ -125,8 +104,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         ]);
         expect(live.wire.keys().length).toBe(wireBeforeAsk);
         recordedRoute = asked.json;
-        // r-host-keep-key-coarse: a dated ask of the same question names its evidence, not "now";
-        // it is answered (a fresh replay, its own timings) but never replaces the live saved answer.
         const dated = await call("space.query", {
           documentKey: DOC,
           observationId: occupiedId,
@@ -135,7 +112,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         expect(dated.json.status).toBe("answered");
         expect(dated.json).not.toEqual(recordedRoute);
 
-        // A History point taken now holds exactly the occupied capture as its Space evidence.
         const point = await live.http("/pe/history", { kind: "captured", document: DOC }, human);
         expect(point.status, point.text).toBe(200);
         pointId = point.json.id;
@@ -170,7 +146,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           ...pin,
           measurement: { ...pin.measurement, by: "caller" },
         });
-        // A caller cannot assert a full verdict; the host derives one by replaying the pin's own path.
         const asserted = await live.http(
           "/pe/space/pins",
           { ...pin, measurement: { valueFt: 1, method: "eye", verdict: "full-clear" } },
@@ -181,9 +156,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           derive: "clearance",
           clearance: { widthFt: 1, heightFt: 1, clearanceFt: 0.1 },
         };
-        // r-host-derive-filter-launders: the caller names the profile only. Every way a caller could
-        // narrow what the engine sees (exclude the pin's own subject, a category or layer that
-        // matches nothing, one source) or smuggle a key is refused before anything replays.
         for (const clearance of [
           {
             ...derive.clearance,
@@ -250,8 +222,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           valueFt: null,
           obstructions: [],
         });
-        // Full-clear only over complete coverage: the same clear path with one deferred element in
-        // the pin's own omissions is not a proof of clearance, so the host stores a sample.
         const deferred = { placement: { hostDocumentKey: DOC }, reason: "deferred", count: 1 };
         const partial = await live.http(
           "/pe/space/pins",
@@ -280,7 +250,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           400,
         );
 
-        // Empty inspected region, newer: no chunks, no picture, still a replayable observation.
         const empty = stage(live.stateDir, {
           snapshot: snapshotOf({
             token: "p",
@@ -293,8 +262,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           }),
         });
         pendingReply = { evidence: { documentKey: DOC, staging: empty.receipt } };
-        // A live ask (document only): the engine proves the retained capture misses this corridor,
-        // so the host acquires the box the engine names once, then answers from the new capture.
         const before = live.wire.keys().length;
         const liveAsk = { documentKey: DOC, question: { kind: "route", route: EMPTY_ROUTE } };
         const acquired = await call("space.query", liveAsk);
@@ -309,7 +276,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         emptyId = acquired.json.provenance.observationId;
         expect(emptyId).not.toBe(occupiedId);
         expect(existsSync(empty.folder)).toBe(false);
-        // Covered now: the same live ask never re-acquires.
         const again = await call("space.query", liveAsk);
         expect([again.json.status, again.json.provenance.observationId]).toEqual([
           "answered",
@@ -317,7 +283,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         ]);
         expect(live.wire.keys().length - before).toBe(1);
 
-        // A link left unloaded: the capture is retained, but cannot certify.
         const unloaded = stage(live.stateDir, {
           snapshot: snapshotOf({
             token: "p",
@@ -333,7 +298,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         sceneOnlyId = (await call("revit.detail.space-scene", { elementIds: [1] })).json.evidence
           .observationId;
 
-        // A tampered staged chunk (same length) refuses ingestion and still cleans its folder.
         const tampered = stage(live.stateDir, {
           snapshot: occupiedSnapshot(),
           chunks: [beam.chunk.bytes],
@@ -348,14 +312,12 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         await live.close();
       }
 
-      /* ── 2. Revit closed, host restarted over the same pe.db and CAS ───────────────────── */
       const offline = await bootSpaceHost({
         stateRoot,
         doc: DOC,
         fence: FENCE,
         sessions: false,
         reply: () => null,
-        // Section 6 reconnects Revit at the same model state: the link still loaded at 5.
         roster: () => LINKED,
       });
       try {
@@ -382,8 +344,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
             answer: null,
           });
         }
-        // Valid scene projection (with omitted maxTriangles defaulting to 1.5M) answers offline,
-        // stages PSC1 privately, and publishes verified bytes to the host cache with zero Revit calls.
         const projection = {
           observationId: occupiedId,
           question: {
@@ -414,8 +374,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect(fetchedProjected.status).toBe(200);
         expect(Buffer.from(fetchedProjected.bytes.subarray(0, 4)).toString("ascii")).toBe("PSC1");
-        // A repeat names the pictures the cache holds, so Pe.Space stages none. Cached bytes damaged
-        // in between (same length) are never served: the read re-draws and heals them.
         const cachedPath = findBlob(
           join(offline.stateDir, "disposable"),
           projected.answer.artifact.id,
@@ -436,8 +394,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           return (res.parsed.value ?? res.parsed.result ?? res.parsed) as Record<string, any>;
         };
 
-        // A Pod: a published Page bound to the document, calling /call as
-        // `pe.read("space.query", ...)` does. Revit is closed, so no opening is there to resolve.
         const published = await offline.http(
           "/actions",
           {
@@ -468,7 +424,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           return res.json as Record<string, any>;
         };
 
-        /* ── 3. A new covered question, every door, identical to direct replay ────────── */
         const route = { kind: "route", route: ROUTE };
         const want = await direct(
           { ...occupiedSnapshot(occupiedId), observationId: occupiedId },
@@ -476,7 +431,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect(want.status).toBe("answered");
         expect(want.route.certified[0].verdict).toBe("CLEAR");
-        // Pea and the Pod get the same bounded answer and the same named gaps, Revit closed.
         for (const input of [
           { observationId: occupiedId, documentKey: DOC, question: route },
           { observationId: sceneOnlyId, documentKey: DOC, question: route },
@@ -500,7 +454,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           expect(got.provenance.sources).toHaveLength(3);
           expect(withoutTimings(got.answer)).toEqual(withoutTimings(want.route));
         }
-        // Containment inside the reflected placement's closed beam, and the straight check blocked by it.
         const inside = { kind: "containment", containment: { point: [15.5, 10, 8] } };
         const insideWant = await direct(
           { ...occupiedSnapshot(occupiedId), observationId: occupiedId },
@@ -513,7 +466,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect(insideGot.answer?.verdict ?? "UNKNOWN").not.toBe("OUTSIDE");
 
-        // The empty region's own capture answers a route there CLEAR.
         const emptyRoute = EMPTY_ROUTE;
         const emptyAnswer = await viaMcp({
           observationId: emptyId,
@@ -530,7 +482,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           alternative: null,
           laterEvidence: [],
         });
-        // A document alone selects nothing: no newest-capture guess.
         const unselected = await offline.http(
           "/call",
           { key: "space.query", request: { documentKey: DOC, question: route } },
@@ -538,7 +489,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect([unselected.status, unselected.json?.error?.code]).toEqual([400, "read.invalid"]);
 
-        /* ── 4. Named gaps, never CLEAR, never live ─────────────────────────────────────── */
         const crossing = await viaHttp({
           observationId: occupiedId,
           question: {
@@ -579,14 +529,9 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           basis: { key: DOC, source: DOC, fence: FENCE, revision: 9 },
           question: route,
         });
-        // The newest model state at that basis is the one Revit read last in this opening (the
-        // 10:31 empty capture, links loaded), whatever order the host committed them in
-        // (`rev-s1-commit-order-newest`): the later-committed 10:29 unloaded-link capture never
-        // stands in. The 10:30 capture read the same state, so both answer it together.
         expect(exactBasis.status).toBe("answered");
         expect(exactBasis.provenance.observationIds).toEqual([occupiedId, emptyId].toSorted());
 
-        // An exact ID with a basis: all four fields must be the observation's own, or nothing replays.
         const own = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
         const conflicts: Array<[object, string, string[]]> = [
           [{ ...own, source: LINK }, "other-basis", ["source"]],
@@ -622,7 +567,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect([crossed.status, crossed.text]).toEqual([400, expect.stringContaining("basis.key")]);
 
-        /* ── 4b. Under a History point: one selection rule, refused before any replay ──── */
         const atPoint = (key: string, request: unknown) =>
           offline.http("/call", { key, request }, human, undefined, {
             "x-pe-history-point": pointId,
@@ -634,8 +578,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           alternative: null,
           laterEvidence,
         });
-        // (a) A question the document asked before the point returns its original answer exactly:
-        // equal timings prove nothing was replayed. Naming the capture it came from changes nothing.
         const saved = await atPoint("space.query", { documentKey: DOC, question: route });
         expect(saved.status, saved.text).toBe(200);
         expect(saved.json).toEqual({ ...recordedRoute, selection: pointLabel("saved") });
@@ -645,8 +587,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           question: route,
         });
         expect(savedByCapture.json).toEqual(saved.json);
-        // (b) A question never recorded is a new answer over the point's own evidence, labelled
-        // analysis, naming the observation, its date and the rules it ran.
         const never = {
           kind: "clearance",
           clearance: {
@@ -677,23 +617,18 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           },
         });
         expect(withoutTimings(analysis.json.answer)).toEqual(withoutTimings(neverWant.clearance));
-        // Asking strictly for a saved answer that was never recorded refuses; it never replays.
         const notSaved = await atPoint("space.query", {
           documentKey: DOC,
           intent: "saved",
           question: never,
         });
         expect([notSaved.status, notSaved.json?.error?.code]).toEqual([409, "history.unavailable"]);
-        // Without the document named the point names its own: its saved route answer, given from
-        // exactly the named capture, is returned unchanged rather than replayed.
         const replayed = await atPoint("space.query", {
           observationId: occupiedId,
           question: route,
         });
         expect(replayed.json.selection).toEqual(pointLabel("saved"));
         expect(withoutTimings(replayed.json.answer)).toEqual(withoutTimings(want.route));
-        // (c) Crossing the retained boundary is a named gap. The empty corridor was asked live only
-        // after the point: the point's own capture never reached it, and nothing is acquired.
         const beyond = { kind: "route", route: EMPTY_ROUTE };
         const unreached = await atPoint("space.query", { documentKey: DOC, question: beyond });
         expect([unreached.status, unreached.json.status, unreached.json.gap?.kind]).toEqual([
@@ -702,8 +637,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "outside-reach",
         ]);
         expect(unreached.json.selection).toEqual(pointLabel("analysis"));
-        // An explicit analysis crosses only to later evidence of the point's own model state: the
-        // empty capture read the same host and links, so it answers, named as later evidence ...
         const later = await atPoint("space.query", {
           documentKey: DOC,
           observationId: emptyId,
@@ -714,7 +647,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "answered",
           [emptyId],
         ]);
-        // ... while the capture that saw the link unloaded never stands in for it.
         const unloadedLater = await atPoint("space.query", {
           documentKey: DOC,
           observationId: sceneOnlyId,
@@ -726,7 +658,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           unloadedLater.json.gap?.kind,
           unloadedLater.json.answer,
         ]).toEqual(["gap", "incompatible-evidence", null]);
-        // A Page reads exactly the same saved answer, including the original timings.
         const podAtPoint = await podCall(
           "space.query",
           { documentKey: DOC, question: route },
@@ -734,7 +665,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect(podAtPoint.status, podAtPoint.text).toBe(200);
         expect(podAtPoint.json).toEqual(saved.json);
-        // Failure Exercise #1: a valid, verified observation ID that the point never held.
         const outside = await atPoint("space.query", {
           observationId: emptyId,
           question: { kind: "route", route: emptyRoute },
@@ -745,8 +675,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "outside-point",
         ]);
         expect(outside.json.answer).toBeNull();
-        // `w5-dead-history-compare-header`: Decision Compare owns live-versus-point, so the retired
-        // `x-pe-history-compare: now` header no longer escapes a held point; the point answers.
         const compared = await offline.http(
           "/call",
           {
@@ -762,7 +690,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "gap",
           "outside-point",
         ]);
-        // ... with the wrong basis, and against the wrong model entirely.
         const otherBasis = await atPoint("space.query", {
           observationId: occupiedId,
           basis: { ...own, revision: 10 },
@@ -781,12 +708,10 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           409,
           "selection.document-mismatch",
         ]);
-        // Live native reads and writes stay refused at a point; the header is never stripped.
         for (const [key, request] of [["revit.detail.space-scene", { elementIds: [1] }]] as const) {
           const refused = await atPoint(key, request);
           expect([refused.status, refused.json?.error?.code]).toEqual([409, "history.read-only"]);
         }
-        // Pin and picture reads are digest/UUID-addressed and read-only: a held point admits them.
         const held = { "x-pe-history-point": pointId };
         const pinAtPoint = await offline.get(`/pe/space/pins/${savedPin.id}`, human, held);
         expect(pinAtPoint.status).toBe(200);
@@ -817,7 +742,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         expect(corrupt.gap.chunkSha256).toBe(beam.ref.sha256);
         expect(wire.count(), "offline answers send nothing to Revit").toBe(0);
 
-        /* ── 5. Scene bytes from the verified store ─────────────────────────────────────── */
         const scene = await offline.get(`/pe/space/scenes/${sha(scenePsc1)}/artifact`, human);
         expect(scene.status).toBe(200);
         expect(sha(scene.bytes)).toBe(sha(scenePsc1));
@@ -844,7 +768,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           ],
         });
 
-        /* ── 6. A live session present changes nothing ──────────────────────────────────── */
         await offline.connectRevit();
         const settled = wire.count();
         const withLive = await viaMcp({
@@ -860,10 +783,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           expect(got.provenance.observationId).toBe(emptyId);
           expect(got.answer.certified[0].verdict).toBe("CLEAR");
         }
-        // A live ask reads the model state Revit read last in this opening (the 10:31 capture and
-        // the 10:30 one that read the same host and links), never the 10:29 unloaded-link one the
-        // host merely committed later (`rev-s1-commit-order-newest`). The 10:30 capture's chunk was
-        // corrupted above, so that state answers a named gap, and still never acquires.
         const covered = await viaHttp({
           documentKey: DOC,
           question: { kind: "route", route: emptyRoute },
@@ -873,7 +792,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "corrupt-chunk",
           beam.ref.sha256,
         ]);
-        // A Page gets the same answer for the same open document and retained evidence.
         const podLive = await viaPod({
           documentKey: DOC,
           question: { kind: "route", route: emptyRoute },
@@ -905,7 +823,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         links: LINKED.links.map((link) => ({ ...link, revision: linkRevision })),
       }),
     });
-    /** `occupiedSnapshot` with both link placements read at `revision`. */
     const captureAt = async (revision: number, observedAt: string) => {
       const snapshot = structuredClone(occupiedSnapshot(`saved-basis-${revision}`)) as any;
       snapshot.observedAt = observedAt;
@@ -950,7 +867,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
       const at5 = await captureAt(5, "2026-12-16T10:30:00Z");
       expect(await ask(undefined)).toEqual([200, "answered", at5]);
       const p1 = await point();
-      // Revit reports the link at 6 (the host revision stands), then it is captured there.
       linkRevision = 6;
       await live.rosterChanged();
       const at6 = await captureAt(6, "2026-12-16T10:31:00Z");

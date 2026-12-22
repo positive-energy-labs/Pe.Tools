@@ -1,5 +1,4 @@
 import type { At, HomeRoot, LogKind, PathAt, StateDirectory, StateRoot } from "../storage-types.ts";
-/** A kind binds location, decode and preservation. Only Kind.in mints a StoredFile. */
 import type { z } from "zod";
 export {
   appendStateLine,
@@ -24,17 +23,13 @@ type RootAt<A extends At> = {
 }[A];
 
 type KindSpec<T, Args extends readonly unknown[]> = {
-  /** The location in words a person knows. */
   readonly place: (...args: Args) => string;
   readonly schema: z.ZodType<T>;
-  /** Path segments under the root. Each is one name: no separator, no `.` or `..`. */
   readonly segments: (...args: Args) => readonly string[];
-  /** Replaces `JSON.parse` for a file that is not one JSON value. */
   readonly parse?: (text: string) => unknown;
   readonly parseBytes?: (bytes: Buffer) => unknown;
 };
 
-/** What a kind says about every file of it, whatever its arguments. */
 type KindRule<T, A extends At> = {
   readonly at: A;
   readonly schema: z.ZodType<T>;
@@ -44,11 +39,9 @@ type KindRule<T, A extends At> = {
   readonly onInvalid?: "discard" | "keep" | "fence";
 };
 type Kind<T, A extends At, Args extends readonly unknown[]> = KindRule<T, A> & {
-  /** The only way to a path. A home kind takes a home bound to this machine; a state kind takes the state root. */
   in(root: RootAt<A>, ...args: Args): StoredFile<T, A>;
 };
 
-/** A stored file: its kind and its path, bound together. Minted only by `Kind.in`. */
 export type StoredFile<T, A extends At> = {
   readonly kind: KindRule<T, A>;
   readonly path: PathAt<A>;
@@ -89,13 +82,11 @@ function kind<T, A extends At, Args extends readonly unknown[]>(
   };
   return Object.freeze(made);
 }
-/** Authored bytes, never removed by a reader. */
 export const homeKind = <T, Args extends readonly unknown[] = []>(spec: KindSpec<T, Args>) =>
   kind("home", spec, (root, segments) => ({
     path: mintHomePath(under(root.root, segments)),
     machine: root.machine,
   }));
-/** Machine state. An optional file is empty when absent. Updates to an absent or rejected file begin with its empty value. */
 export const stateKind = <T, Args extends readonly unknown[] = []>(
   spec: KindSpec<T, Args> &
     (

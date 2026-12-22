@@ -1,10 +1,4 @@
 import { feedDep } from "@pe/host-contracts/agent/feed";
-/**
- * Gate 3 for `w2-homes-and-settings` (ADR 0072 seam 5): `HomesService` and `HomeRead` on two
- * concurrent `InMemoryTestLayer` hosts (real `:memory:` pe.db with the real `home_write` CHECKs,
- * real `MemContentStore`, real `MemBlobStore`). The `RunRegistry` here is a small real registry
- * (Stop marks a thread; admission refuses its Pea calls), not a double of any call.
- */
 import { eq } from "drizzle-orm";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Stream } from "effect";
 import { describe, expect } from "vite-plus/test";
@@ -43,7 +37,6 @@ const decoder = new TextDecoder();
 const human: Caller = { kind: "human", via: "local" };
 const pea: Caller = { kind: "pea", context: "ctx", thread: "thread-1" };
 
-/** Stop marks the thread; a Pea call on a stopped thread is refused, a person never is. */
 const stoppableRuns = () => {
   const stopped = new Set<string>();
   const layer = Layer.succeed(
@@ -155,7 +148,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
         const [w2] = yield* h.write(human)((by) => h.homes.apply([put(fans, "B", "A")], by));
         const [w3] = yield* h.write(human)((by) => h.homes.apply([put(fans, "A", "B")], by));
         expect([w1!.seq, w2!.seq, w3!.seq]).toEqual([1, 2, 3]);
-        // The file holds A again, as it did after write 1: all three writes stay visible and live.
         const history = yield* h.homes.history(fans);
         expect(history.map((w) => [w.seq, w.undoneBySeq])).toEqual([
           [1, null],
@@ -163,7 +155,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
           [3, null],
         ]);
 
-        // Write 2 moved since: write 3 is still in effect, even though the bytes equal write 1's.
         expect(yield* refusal(h.write(human)((by) => h.homes.undo(2, by)))).toMatchObject({
           problem: "home.conflict",
           status: 409,
@@ -172,7 +163,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
           problem: "home.conflict",
         });
 
-        // Undo walks back one seq at a time: 3 (A -> B), then 2 (B -> A), then 1 (A -> absent).
         const u3 = yield* h.write(human)((by) => h.homes.undo(3, by));
         expect(u3).toMatchObject({ seq: 4, sha256: sha256Hex("B"), priorSha256: sha256Hex("A") });
         expect(yield* h.fileText(fans)).toBe("B");
@@ -193,7 +183,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
         expect(yield* refusal(h.write(human)((by) => h.homes.undo(3, by)))).toMatchObject({
           problem: "home.undone",
         });
-        // A restore is itself a write: undoing it (redo) lands A again.
         yield* h.write(human)((by) => h.homes.undo(6, by));
         expect(yield* h.fileText(fans)).toBe("A");
       }),
@@ -214,12 +203,10 @@ describe("Gate 3: homes, settings and logical paths", () => {
         message: "Settings/fans.json (user) moved since write 2. Nothing was written.",
       });
       expect(yield* h.fileText(fans)).toBe("edited by hand");
-      // The refused undo left no row and no undo mark.
       expect((yield* h.rows).map((r) => [r.seq, r.undoneBySeq, r.state])).toEqual([
         [1, null, "applied"],
         [2, null, "applied"],
       ]);
-      // Only the save's author undoes it.
       expect(yield* refusal(h.write(pea)((by) => h.homes.undo(1, by)))).toMatchObject({
         problem: "home.not-author",
       });
@@ -241,7 +228,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
         status: 403,
       });
       expect(yield* h.rows).toEqual([]);
-      // A batch whose second file fails puts the first back and says so; only seq-ordered rows remain.
       expect(
         yield* refusal(
           h.write(human)((by) => h.homes.apply([put(user, "U", null), put(firm, "X", null)], by)),
@@ -256,12 +242,9 @@ describe("Gate 3: homes, settings and logical paths", () => {
       expect(
         (yield* h.rows).map((r) => [r.seq, r.sha256 === null, r.undoOfSeq, r.undoneBySeq]),
       ).toEqual([
-        // seq 1 (the lone denied write) and seq 3 (the batch's denied write) were retracted;
-        // AUTOINCREMENT never hands a retracted seq out again.
         [2, false, null, 4],
         [4, true, 2, null],
       ]);
-      // Gate 4 at the service: a path that is not inside a home is refused before any row.
       expect(
         yield* refusal(
           h.write(human)((by) =>
@@ -286,7 +269,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
           message: "T3 settings are unavailable.",
         });
 
-        // `then` sees the files already written; it fails; both files come back.
         const seen: Array<string | null> = [];
         const failing = Effect.gen(function* () {
           seen.push(yield* h.fileText(user), yield* h.fileText(firm));
@@ -312,8 +294,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
         expect(yield* h.fileText(user)).toBe("old-user");
         expect(yield* h.fileText(firm)).toBeNull();
 
-        // Partial rollback: someone else moves one file before `then` fails. That file is never
-        // overwritten back, and the refusal never claims nothing changed.
         const racing = Effect.gen(function* () {
           yield* h.content
             .write(firm, encoder.encode("someone else"), {
@@ -341,7 +321,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
         expect(yield* h.fileText(user)).toBe("old-user");
         expect(yield* h.fileText(firm)).toBe("someone else");
 
-        // Success returns both the writes and `then`'s value.
         const ok = yield* h.write(human)((by) =>
           h.homes.applyThen([put(user, "saved", "old-user")], Effect.succeed("t3-applied"), by),
         );
@@ -372,10 +351,8 @@ describe("Gate 3: homes, settings and logical paths", () => {
       expect(thenRan).toBe(false);
       expect(yield* h.fileText(fans)).toBe("pea-1");
       expect((yield* h.rows).map((r) => r.seq)).toEqual([1]);
-      // A person is never stopped by a Pea run.
       yield* h.write(human)((by) => h.homes.apply([put(fans, "human", "pea-1")], by));
       expect(yield* h.fileText(fans)).toBe("human");
-      // A read-only session cannot mint a Writer.
       expect(
         yield* refusal(
           writer({ requestId: crypto.randomUUID(), caller: human, readOnly: true }).pipe(
@@ -394,8 +371,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
         const fans = at(h.home("user"), "Settings/fans.json");
         yield* h.write(human)((by) => h.homes.apply([put(fans, "A", null)], by));
         const [w2] = yield* h.write(human)((by) => h.homes.apply([put(fans, "B", "A")], by));
-        // What a crashed undo of write 2 leaves: its row pending, write 2 marked undone by it,
-        // and the file never moved (it still holds the undo's prior bytes, B).
         yield* h.db
           .tx("crashed-undo", (t) => {
             const [undo] = t
@@ -426,7 +401,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
           [3, "pending", null],
         ]);
 
-        // The next read settles it: the pending row is gone and write 2 is undoable again.
         expect((yield* h.homes.history(fans)).map((w) => [w.seq, w.undoneBySeq])).toEqual([
           [1, null],
           [2, null],
@@ -481,7 +455,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
         const error = yield* insert(homeId, "Settings/fans.json");
         expect(error.code, homeId).toBe("constraint");
       }
-      // A content hash must be one, and an undo points backwards.
       const badSha = yield* h.db
         .tx("bad-sha", (t) =>
           t
@@ -528,7 +501,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
         ["firm", "Settings/fans.json", null, true],
       ]);
       expect(tiers[0]!.sha256).toBe(sha256Hex('{"rpm":1}') as Sha256);
-      // Every address is logical: no OS path, no drive, no backslash crosses into core.
       for (const tier of tiers) expect(JSON.stringify(tier.at)).not.toMatch(/\\\\|:\/|^\//);
       expect(h.deps).toEqual([
         feedDep.settings("user", "fans"),
@@ -564,11 +536,9 @@ describe("Gate 3: homes, settings and logical paths", () => {
       );
       expect(yield* a.fileText(fansA)).toBe("from-a");
       expect(yield* b.fileText(fansB)).toBe("from-b");
-      // Host A's home id means nothing to host B.
       expect(Exit.isFailure(yield* Effect.exit(b.content.read(fansA)))).toBe(true);
       expect((yield* a.rows).map((r) => [r.seq, r.homeId])).toEqual([[1, fansA.homeId]]);
       expect((yield* b.rows).map((r) => [r.seq, r.homeId])).toEqual([[1, fansB.homeId]]);
-      // Stop on host B's thread does not reach host A.
       b.runs.stopped.add("thread-1");
       yield* a.write(pea)((by) => a.homes.apply([put(fansA, "pea-on-a", "from-a")], by));
       expect(
@@ -593,7 +563,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
         const runs = stoppableRuns();
         const baseCtx = yield* Layer.build(Layer.mergeAll(host.layer, runs.layer));
         const baseContent = Context.get(baseCtx, ContentStore);
-        // Silence ContentStore.changes so ONLY HomesService.apply's `commitContentDeps` can move FactClock.
         const silentContent = ContentStore.of({ ...baseContent, changes: Stream.empty });
         const ports = Layer.succeedContext(Context.add(baseCtx, ContentStore, silentContent));
         const entered = yield* Deferred.make<void>();
@@ -625,7 +594,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
 
         const seqBefore = yield* clock.last;
 
-        // Start a ReadDoor flight reading `Settings/fans.json`; while it is mid-flight, save via HomesService.apply.
         const readFiber = yield* Effect.forkChild(
           readDoor.value({ read: "settings.fans", args: {} }).pipe(
             Effect.provideService(RequestIdentity, {
@@ -649,7 +617,6 @@ describe("Gate 3: homes, settings and logical paths", () => {
 
         yield* Deferred.succeed(release, undefined);
         const answer = yield* Fiber.join(readFiber);
-        // ReadDoor MUST have detected the FactClock drift from commitContentDeps and retried!
         expect(attempts).toBe(2);
         expect(answer.value).toBe('{"rpm":42}');
         expect(answer.seq).toBeGreaterThanOrEqual(seqAfter);

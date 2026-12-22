@@ -2,13 +2,6 @@ using System.IO.Compression;
 
 namespace Pe.Revit.Rfa;
 
-/// <summary>
-///     The byte layer of a Revit file (.rfa, .rvt): an OLE compound file whose streams carry gzip members. Every stream
-///     interleaves 353 foreign bytes after each 64,896-byte run; they are dropped before inflating, or any member spanning a run
-///     boundary inflates garbage (.artifacts/tagparams/decoder/DECODER.md §1). Read-only, Revit-free, hand-rolled: no OLE package
-///     ships into Revit's shared AppDomain beside other add-ins' copies. Streams are read in place from the seekable source, so
-///     a 280 MB project never sits in memory whole.
-/// </summary>
 internal sealed class RfaStorage {
     internal const int Page = 64896;
     internal const int Gap = 353;
@@ -24,7 +17,6 @@ internal sealed class RfaStorage {
     private readonly byte[] _miniStream;
     private readonly Dictionary<string, (uint Start, long Size)> _streams = new(StringComparer.Ordinal);
 
-    /// <param name="file">A seekable stream over the whole compound file. The caller owns it.</param>
     public RfaStorage(Stream file) {
         if (!file.CanSeek) throw new ArgumentException("the Revit file stream must be seekable", nameof(file));
         this._file = file;
@@ -67,7 +59,6 @@ internal sealed class RfaStorage {
 
     public IEnumerable<string> StreamNames => this._streams.Keys;
 
-    /// <summary>A stream with the 353-byte runs removed, still compressed, read on demand.</summary>
     public RevitStream Open(string name) {
         if (!this._streams.TryGetValue(name, out var stream)) throw new InvalidDataException($"stream '{name}' is absent");
         if (stream.Size < this._miniCutoff) {
@@ -96,13 +87,10 @@ internal sealed class RfaStorage {
         }, stream.Size);
     }
 
-    /// <summary>The whole de-interleaved stream, still compressed. For the small Global and Formats streams.</summary>
     public byte[] Raw(string name) => this.Open(name).ReadAll();
 
-    /// <summary>A gzip-member stream (Formats, Global), inflated and concatenated.</summary>
     public byte[] Inflate(string name) => InflateMembers(this.Raw(name), name);
 
-    /// <summary>Gzip members found by their magic, each ending at its own crc32/isize trailer. For streams with no framing.</summary>
     internal static byte[] InflateMembers(byte[] d, string name) {
         using var output = new MemoryStream();
         var pos = IndexOf(d, GzipMagic, 0);
@@ -114,7 +102,6 @@ internal sealed class RfaStorage {
                 pos = IndexOf(d, GzipMagic, pos + 1);
                 continue;
             }
-            // DeflateStream does not report how much input it consumed; the member ends at its own trailer.
             var trailer = new byte[8];
             Array.Copy(BitConverter.GetBytes(Crc32.Of(member)), 0, trailer, 0, 4);
             Array.Copy(BitConverter.GetBytes((uint)member.Length), 0, trailer, 4, 4);
@@ -126,7 +113,6 @@ internal sealed class RfaStorage {
         return output.ToArray();
     }
 
-    /// <summary>One whole gzip member (header to trailer, as framed by a SegmentMarker), inflated and checked.</summary>
     internal static byte[] InflateMember(byte[] member, string where) {
         if (member.Length < 18 || member[0] != 0x1f || member[1] != 0x8b) throw new InvalidDataException($"{where}: not a gzip member");
         var data = Deflate(member, 10, member.Length - 18);
@@ -210,14 +196,12 @@ internal sealed class RfaStorage {
     }
 }
 
-/// <summary>One OLE stream with the interleaved runs removed: logical offset o sits at physical o + (o / 64896) * 353.</summary>
 internal sealed class RevitStream {
     private readonly Action<long, byte[], int, int> _readPhysical;
 
     public RevitStream(string name, Action<long, byte[], int, int> readPhysical, long physicalLength) {
         this.Name = name;
         this._readPhysical = readPhysical;
-        // Python: d[i:i+Page] for i in range(0, len, Page+Gap); a stream no longer than one page is not interleaved.
         var full = physicalLength / (RfaStorage.Page + RfaStorage.Gap);
         var rest = physicalLength - full * (RfaStorage.Page + RfaStorage.Gap);
         this.Length = physicalLength <= RfaStorage.Page ? physicalLength : full * RfaStorage.Page + Math.Min(rest, RfaStorage.Page);
@@ -244,7 +228,6 @@ internal sealed class RevitStream {
     public byte[] ReadAll() => this.Read(0, checked((int)this.Length));
 }
 
-/// <summary>CRC-32 (IEEE), slicing by 8: the integrity check on every gzip member, 3.8 GB of them in a large project.</summary>
 internal static class Crc32 {
     private static readonly uint[] Table = Build();
 

@@ -90,7 +90,6 @@ test("the Host uses the live Tray cutoff and checks CLI issuance", async ({ onTe
       asOfMs: toMs,
       coverage: { trayCutoffMs: toMs - 5000, foregroundMs: 5000, unknownMs: 5000 },
     });
-    // Any context the Host minted reads the record (RULES rule 5: trust the local machine).
     const ordinary = await host.http(path, body, other);
     expect(ordinary.status).toBe(200);
     expect(ordinary.text).toContain(title);
@@ -140,7 +139,6 @@ test("a Page reads the activity record and named Host resources", async ({ onTes
   expect([200, 202], published.text).toContain(published.status);
   const call = (read: string, args: unknown) =>
     host.http("/pe/reads/value", { read, args }, human, undefined, { "x-pe-page": slug });
-  // The read Pea drafts time entries from, answering the read's own value, titles included.
   const read = await call(shellActivity.key, args);
   expect(read.status, read.text).toBe(200);
   expect(shellActivity.data.parse(read.json.value)).toMatchObject({
@@ -148,7 +146,6 @@ test("a Page reads the activity record and named Host resources", async ({ onTes
     coverage: { trayCutoffMs: toMs - 5000, foregroundMs: 5000, unknownMs: 5000 },
   });
   expect(read.text).toContain(title);
-  // A Host read no product names answers too, as it does for Pea (owner, 2026-12-20).
   const pointers = await call("host.resource", { kind: "thread-pointers", thread: "t" });
   expect(pointers.status, pointers.text).toBe(200);
   expect(pointers.json.value).toMatchObject({ threadId: "t", pointers: [] });
@@ -205,7 +202,6 @@ const open = Effect.fn("ActivityTest.open")(function* () {
     const receipts = createReceiptExport(authority, { host: null, web: null }, undefined, settle);
     yield* Effect.addFinalizer(() => Effect.promise(receipts.close));
     const run = { thread: "test-thread", turn: "test-run" };
-    // Retain reader proof for pre-existing `document-read` receipts after retiring the unused writer.
     yield* receipts.recordEffect({ kind: "document-read", target, run });
     return run;
   });
@@ -282,7 +278,6 @@ effectTest(
       const second = spool(spoolRoot, { ...sync, status: "failed", capture: "abandoned" });
       yield* importSyncSpool(spoolRoot).pipe(Effect.provide(ctx));
       yield* TestClock.setTime(window.toMs);
-      // Corruption, a mismatched UUID and an ambiguous date cannot hide valid imports.
       const persisted = db.db
         .select()
         .from(peDbSchema.kv)
@@ -447,7 +442,6 @@ effectTest(
           event: { app: "Revit", title },
         });
       }
-      // The diagnostics export carries the same span whole, title included.
       const file = activityExportPath(rootPath);
       yield* writeActivityExport(authority, file);
       const exported = readFileSync(file, "utf8")

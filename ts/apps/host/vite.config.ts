@@ -9,10 +9,8 @@ import { localMaxWorkers } from "../../tests/local-workers.ts";
 const browserTestFiles = ["tests/**/*.browser.test.{ts,tsx}"];
 const hostTestFiles = ["tests/**/*.test.{ts,tsx}"];
 const testDefaults = {
-  // Tests import the host graph directly, so the source entry point never sets the lane.
   env: { PE_LANE: "dev" },
   testTimeout: 15_000,
-  // Real HTTP and child processes need more than the default 1 s on a busy machine.
   expect: { poll: { timeout: 10_000 } },
   setupFiles: ["../../tests/isolated-home/setup.ts"],
 };
@@ -26,7 +24,6 @@ const bundle: PackUserConfig = {
   loader: { ".wasm": "base64", ".scm": "text" },
 };
 
-// Keep one module per entry. Splitting folds Undici into a CJS-default chunk and loses its named exports.
 const pack: PackUserConfig[] = [
   {
     ...bundle,
@@ -69,7 +66,6 @@ export default defineConfig(({ mode }) => ({
     ...(mode === "browser"
       ? {
           include: browserTestFiles,
-          // Browser fixtures reserve 8 GiB each.
           fileParallelism: false,
         }
       : { include: hostTestFiles, exclude: browserTestFiles, ...localMaxWorkers() }),

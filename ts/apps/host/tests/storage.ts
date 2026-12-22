@@ -5,7 +5,6 @@ import { ledgerKind } from "../src/installed-pods.ts";
 
 export const ledgerFixture = (path: string) =>
   ledgerKind.in(stateFixture(dirname(path)), basename(path));
-/** Seed one stored Work row in the `pe.db` of `directory`, as a past host left it (test setup). */
 export const seedWorkFixture = (
   directory: string,
   work: { route: string; address: string; doc: unknown },

@@ -14,12 +14,7 @@ using Pe.Shared.StorageRuntime.Modules;
 
 namespace Pe.Revit.FamilyFoundry.Apply;
 
-/// <summary>
-///     The three call shapes of the reconciler as one-liners: build a fresh family from its template, reconcile
-///     an open family document, and select the families a patch names in a project (r2-reconcile §6).
-/// </summary>
 public static class FamilyModelBuild {
-    /// <summary>Fresh document from the header's template; caller owns it. Nested dependencies resolve from modelDirectory: sibling .json before .rfa.</summary>
     public static (Document Document, FamilyReceipt Receipt, string TemplatePath) Build(Application application, FamilyModel model,
         ExecutionOptions? options = null, string? modelDirectory = null,
         Func<Document, FamilySharedParameterSource>? sharedSource = null) =>
@@ -45,7 +40,6 @@ public static class FamilyModelBuild {
         }
     }
 
-    /// <summary>Build, save to `outputPath`, close. Returns the receipt (residue 0 is convergence).</summary>
     public static (FamilyReceipt Receipt, string TemplatePath, Pe.Shared.RevitData.Reading Reading) BuildAndSave(Application application,
         FamilyModel model, string outputPath, bool overwrite = false, string? modelDirectory = null,
         Func<Document, FamilySharedParameterSource>? sharedSource = null) {
@@ -59,7 +53,6 @@ public static class FamilyModelBuild {
         }
     }
 
-    // Fresh builds resolve portable sibling dependencies here, before any placement operations run.
     private static void LoadDependencies(Application application, Document target, FamilyModel model, ExecutionOptions? options,
         string? directory, List<string> ancestors, Func<Document, FamilySharedParameterSource>? sharedSource) {
         foreach (var name in model.Nested.Values.Select(n => n.Family)
@@ -86,7 +79,6 @@ public static class FamilyModelBuild {
                 }
                 var loaded = child.LoadFamily(target, new DefaultFamilyLoadOptions())
                              ?? throw new InvalidOperationException($"Revit did not load nested family '{name}'.");
-                // Unsaved documents and native sidecars can carry a different internal family name.
                 if (loaded.Name != name) {
                     using var rename = new Transaction(target, "Name nested dependency");
                     rename.Start();
@@ -105,7 +97,6 @@ public static class FamilyModelBuild {
         }
     }
 
-    /// <summary>Reconcile an open family document to a full family.json (normalize) through the processor's family-document path.</summary>
     public static FamilyReceipt? Reconcile(Document familyDocument, FamilyModel model, ExecutionOptions? options = null,
         string? outputFolder = null, LoadAndSaveOptions? save = null,
         Func<Document, FamilySharedParameterSource>? sharedSource = null) {
@@ -117,7 +108,6 @@ public static class FamilyModelBuild {
         return op.LastReceipt;
     }
 
-    /// <summary>The families a patch selects in a project: `{}` is every loaded, editable family.</summary>
     public static List<Family> FamiliesMatching(this Document project, PatchSelect select) {
         var names = select.Names is { Count: > 0 } n ? n.ToHashSet(StringComparer.Ordinal) : null;
         var categories = select.Categories is { Count: > 0 } c ? c.Select(FamilyTemplate.ResolveCategory).ToHashSet() : null;

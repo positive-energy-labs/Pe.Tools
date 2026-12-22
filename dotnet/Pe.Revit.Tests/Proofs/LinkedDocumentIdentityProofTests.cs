@@ -4,7 +4,6 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Loaded workshared links keep their file identity across placements and host reopen.</summary>
 public sealed class LinkedDocumentIdentityProofTests {
     [Test]
     public void WorksharedLinkUsesItsResolvedPathAcrossPlacementsAndReopen(UIApplication uiApplication) {

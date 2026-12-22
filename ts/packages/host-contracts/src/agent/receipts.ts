@@ -24,7 +24,6 @@ const receiptFaultCodeSchema = z.enum([
   "parts.failed",
   "native.failed",
   "turn.failed",
-  // A harness failure's closed `EndpointFailure.kind`; `other` stays `turn.failed`.
   "turn.billing",
   "turn.auth",
   "turn.unreachable",
@@ -39,10 +38,8 @@ const receiptFaultCodeSchema = z.enum([
   "process.unhandled-rejection",
   "bridge.failed",
   "navigation",
-  // The SDK service claim refused this host (policy, owner, or exhausted retries) before it served.
   "claim.refused",
 ]);
-/** Why a request was refused: every closed admission code; `refused` when a door names none. */
 export const receiptReasonCodeSchema = z.enum([
   ...refusalCodes,
   ...identityRefusalCodes,
@@ -58,7 +55,6 @@ const exactSdkReceiptRefSchema = z.strictObject({
   process: nativeProcessSchema,
   target: documentKeySchema.optional(),
 });
-// The host can also record missing or indeterminate evidence.
 const nativeVerdictSchema = z.enum([...OP_RESULT_STATES, "missing", "unknown"]);
 const nativeReceiptBody = z.strictObject({
   kind: z.literal("native"),
@@ -86,7 +82,6 @@ const receiptUsageEventSchema = z.enum([
   "update_outcome",
   "$exception",
 ]);
-/** Closed field names; registry-valued labels are validated again by the export owner. */
 const receiptCountersSchema = z.strictObject({
   harness: z.enum(["claude", "codex"]).optional(),
   setupStatus: z
@@ -119,18 +114,14 @@ const receiptCountersSchema = z.strictObject({
     .enum(["started", "finished", "failed", "available", "applying", "restarting"])
     .optional(),
   candidateVersion: receiptLabelSchema.optional(),
-  /** The installed version an update replaced; the export owner validates it as a version. */
   fromVersion: receiptLabelSchema.optional(),
-  /** Host boot: process start to the bound listener, the service claim, its attempts, and whether an update handoff preceded it. */
   bootToListenMs: milliseconds.optional(),
   claimMs: milliseconds.optional(),
   claimAttempts: z.number().int().positive().optional(),
   postUpdate: z.boolean().optional(),
-  /** An update's first unfinished leg (an SDK-owned name) and that leg's exit code. */
   failedLeg: receiptLabelSchema.optional(),
   exitCode: z.number().int().optional(),
   producer: receiptComponentSchema.optional(),
-  /** Pe.Tools add-in manifests Revit can load that are not this install's own. */
   foreignAddinCount: count.optional(),
   foreignAddinYears: z
     .array(z.string().regex(/^\d{4}$/))
@@ -218,7 +209,6 @@ const usageReceipt = z.strictObject({
   event: receiptUsageEventSchema,
   counters: receiptCountersSchema,
 });
-/** Variants the SDK can publish directly. The durable envelope also accepts host-owned facts. */
 export const nativeProducerBodies = {
   usage: usageReceipt,
   diagnostic: diagnosticReceipt,
@@ -240,7 +230,6 @@ export const receiptBodySchema = z.discriminatedUnion("kind", [
     target: documentActTargetSchema,
     run: callerRunRefSchema,
   }),
-  // No writer: the session engine is the one record of runs. Kept so retained journals decode.
   z.strictObject({
     kind: z.literal("turn"),
     phase: z.enum(["started", "finished", "failed"]),

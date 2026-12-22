@@ -8,29 +8,16 @@ using SpaceVerbs = Pe.Revit.Space.Verbs;
 
 namespace Pe.Revit.Partition;
 
-/// <summary>
-///     The Revit adapter: resolves the level and the Zoning Region loop, calls
-///     <c>Space.Verbs.Slice</c> for the two bands and <c>Space.Verbs.Probe</c> per face, and hands
-///     the result to <see cref="Solve" />. Stages 1, 2 and 6 live here; the algorithm never does.
-///     Read only — the solver never writes to the document.
-/// </summary>
 public static class Verbs {
-    // FOOTGUN: band offsets from ProjectElevation. The same cuts every line of the takeoff-geom
-    // fan-out used, SHAPE.md stage 1. Constants, not knobs.
     private const double KneeLoFt = 3.5;
     private const double KneeHiFt = 4.5;
     private const double HeaderLoFt = 8.0;
     private const double HeaderHiFt = 9.0;
 
-    // FOOTGUN: xy clip margin around the zone loop, SHAPE.md stage 2.
     private const double ClipMarginFt = 2.0;
 
-    // FOOTGUN: exact-plane checks on link transforms and level elevations.
     private const double LoopTolFt = 1e-9;
 
-    // FOOTGUN: boundary endpoints within this distance join. Basis: Revit's Application.VertexTolerance ("two points
-    // within this distance are considered coincident"), commonly 0.0005233 ft; a live Room boundary has shown a
-    // 3.9e-4 ft gap between consecutive segments, and 1e-9 refused it. Far under the 1/8 in shortest real segment.
     internal const double JoinTolFt = 0.0005233;
 
     public static PartitionAnswer Partition(Document document, PartitionRequest request, World? world = null) {
@@ -40,7 +27,6 @@ public static class Verbs {
         return result with { Ms = Math.Round(sw.Elapsed.TotalMilliseconds, 3) };
     }
 
-    /// <summary>Solve an already captured input; callers that need the captured slices capture first.</summary>
     public static PartitionAnswer Run(Document document, PartitionInput input, World world, Action<double>? heightProbeTiming = null,
         Solve.BufferedBands? bufferedBands = null) {
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -62,16 +48,11 @@ public static class Verbs {
         return result with { Ms = Math.Round(sw.Elapsed.TotalMilliseconds, 3) };
     }
 
-    /// <summary>
-    ///     The Space a partition reads, and nothing more: the zone's plan grown by the clip margin, from the lowest to the
-    ///     highest point a knee-height probe reaches. Callers that measure the zone's rooms afterwards share it.
-    /// </summary>
     public static World PrepareSpace(Document document, PartitionRequest request) {
         var (_, _, level, clip) = Scope(document, request);
         return SpaceWorld.Prepare(document, SpaceVerbs.ProbeScope(clip, level.ProjectElevation + KneeLoFt), curves: true);
     }
 
-    /// <summary>Read actual Space slices and native Room proposals without running or materializing a solve.</summary>
     public static PartitionInput Capture(Document document, PartitionRequest request, World? world = null) {
         var knobs = request.Knobs ?? Knobs.Default;
         if (new[] { knobs.InkHalfWidthFt, knobs.CloseFt, knobs.FloorTolFt, knobs.MinHeadroomFt,
@@ -85,13 +66,10 @@ public static class Verbs {
         world ??= SpaceWorld.Prepare(document, SpaceVerbs.ProbeScope(clip, levelZ + KneeLoFt), curves: true);
         var phaseId = PhaseId(view, BuiltInParameter.VIEW_PHASE);
 
-        // Enclosure is declared per document, never inferred. The reason travels into the answer.
         var (declared, source) = request.Enclosure is null
             ? EnclosureDeclaration.Read(document)
             : (request.Enclosure, "request: caller supplied the enclosure");
 
-        // Stage 2, slice. Two calls per band, because Filter.Wants is a conjunction and
-        // (sources AND categories AND Solid|Mesh) OR (Curve2D AND layers) is not one filter.
         var knee = Band(world, levelZ + KneeLoFt, levelZ + KneeHiFt, declared, clip);
         var header = Band(world, levelZ + HeaderLoFt, levelZ + HeaderHiFt, declared, clip);
         RequireStamp(header.Solids.Evidence, knee.Solids.Evidence, PeDocumentIdentity.KeyOf(document).Value, "header");
@@ -107,16 +85,12 @@ public static class Verbs {
             new OriginalCurveEvidence(originalKnee, originalHeader), Dropped: dropped);
     }
 
-    // ---------------------------------------------------------------- stage 1
 
     private static (double[][] Loops, View View, Level Level, Aabb Clip) Scope(Document document, PartitionRequest request) {
-        // Stage 1, scope. The Zoning Region is a FilledRegion; its loop is the domain and the
-        // accounting denominator, and its level comes from the view it is drawn on.
         double[][] loops;
         View view;
         Level level;
         if (request.Loops is { } given) {
-            // Level scope: the caller's loops are the domain; the plan view gives level and phase.
             if (request.View is not { } viewId || document.GetElement(viewId.ToElementId()) is not ViewPlan plan
                 || plan.IsTemplate || plan.GenLevel is null)
                 throw new PartitionException($"view {request.View} is not a non-template ViewPlan with a level");
@@ -129,7 +103,6 @@ public static class Verbs {
             if (document.GetElement(request.ZoneRegion.ToElementId()) is not FilledRegion region)
                 throw new PartitionException($"element {request.ZoneRegion} is not a FilledRegion");
 
-            // The zone is the user's fill: a bad zone loop stays fatal.
             loops = region.GetBoundaries().Select(cl => Loop(cl, Transform.Identity) switch {
                 ({ } ring, _) => ring,
                 (_, var fault) => throw new PartitionException($"malformed capture: {fault} boundary for zone {region.Id}")
@@ -156,10 +129,6 @@ public static class Verbs {
     private static (double[]? Ring, string? Fault) Loop(IEnumerable<Curve> curves, Transform transform) =>
         Ring(curves.Select(c => c.Tessellate().Select(transform.OfPoint).Select(p => (p.X, p.Y, p.Z)).ToList()));
 
-    /// <summary>
-    ///     Joins boundary segments, each a tessellated polyline in boundary order, into one flat x,y ring, or names
-    ///     the fault: <c>disconnected</c>, <c>nonfinite</c>, or <c>open or empty</c>. Never repairs geometry.
-    /// </summary>
     internal static (double[]? Ring, string? Fault) Ring(IEnumerable<IReadOnlyList<(double X, double Y, double Z)>> segments) {
         var points = new List<double>();
         (double X, double Y, double Z)? first = null, last = null;
@@ -200,7 +169,7 @@ public static class Verbs {
         foreach (var link in new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance))
                      .Cast<RevitLinkInstance>().OrderBy(l => l.UniqueId, StringComparer.Ordinal)) {
             var doc = link.GetLinkDocument();
-            if (doc is null) continue; // Scope is loaded direct links; no nested-link traversal.
+            if (doc is null) continue;
             sources++;
             Collect(doc, link, link.GetTotalTransform());
         }
@@ -216,7 +185,7 @@ public static class Verbs {
             var rooms = new FilteredElementCollector(doc).WherePasses(new Autodesk.Revit.DB.Architecture.RoomFilter())
                 .Cast<ArchitecturalRoom>().Where(r => r.Location is not null && InScope(r, transform))
                 .OrderBy(r => r.UniqueId, StringComparer.Ordinal).ToList();
-            if (rooms.Count == 0) return; // Unplaced Rooms have no spatial proposal or phase-mapping requirement.
+            if (rooms.Count == 0) return;
             var sourcePhase = phase;
             if (link is not null) {
                 if (host.GetElement(link.GetTypeId()) is not RevitLinkType type)
@@ -239,19 +208,14 @@ public static class Verbs {
                     throw new PartitionException($"malformed capture: Room {room.UniqueId} has nonfinite transformed level");
                 if (link is null ? roomLevel.Id != level.Id : Math.Abs(hostZ - level.ProjectElevation) > LoopTolFt)
                     continue;
-                // The host plus link instance resolves the source even when Revit gives a loaded link no path.
                 var key = $"{Uri.EscapeDataString(stamp.DocumentKey)}|{Uri.EscapeDataString(link?.UniqueId ?? "host")}|{Uri.EscapeDataString(room.UniqueId)}";
                 var boundaries = room.GetBoundarySegments(options);
                 var loops = boundaries?.Select(b => Loop(b.Select(s => s.GetCurve()), transform)).ToArray() ?? [];
-                // A proposal is advice: a loop that does not close drops that proposal, named, and the run goes on.
-                // Empty, self-intersecting, or conflicting proposal topology belongs to Solve; do not repair it here.
                 if (loops.FirstOrDefault(l => l.Ring is null).Fault is { } fault) {
                     dropped.Add($"{key}: {fault} boundary");
                     continue;
                 }
                 var rings = loops.Select(l => l.Ring!).ToArray();
-                // Solve builds this same even-odd area per proposal (Solve.cs:76); a Room whose rings cancel or
-                // self-intersect (Manuella Level 1 and 2, 2026-09-26) would throw there and kill the level.
                 try { Solve.GeometryOf(rings); }
                 catch (PartitionException ex) {
                     dropped.Add($"{key}: {ex.Message}");
@@ -299,7 +263,6 @@ public static class Verbs {
         }
     }
 
-    // ---------------------------------------------------------------- stage 2
 
     private sealed record BandSlices(SliceAnswer Solids, SliceAnswer Ribbons, SliceAnswer Merged);
 

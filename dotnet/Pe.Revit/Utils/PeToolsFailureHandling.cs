@@ -4,7 +4,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.Failures;
 
-/// <summary>Pe.Tools policy for resolving Revit failures without modal dialogs.</summary>
 public static class PeToolsFailureHandling {
     private static readonly FailureResolutionType[] NonModalResolutionPreference = [
         FailureResolutionType.UnlockConstraints,
@@ -30,7 +29,6 @@ public static class PeToolsFailureHandling {
         ICollection<(bool IsError, string Message)> diagnostics
     ) => new DelegatingFailuresPreprocessor(accessor => ResolveFailures(accessor, diagnostics));
 
-    /// <summary>Report every failure, dismiss warnings when requested, and roll back errors without changing content.</summary>
     public static FailureProcessingResult RejectErrors(FailuresAccessor accessor,
         ICollection<(bool IsError, string Message)> diagnostics, bool suppressWarnings = true) {
         var error = false;
@@ -41,11 +39,9 @@ public static class PeToolsFailureHandling {
             diagnostics.Add((isError, $"{action}: {DescribeFailure(failure)}"));
             if (!isError && suppressWarnings) accessor.DeleteWarning(failure);
         }
-        // Normalization must never resolve a failure by deleting or detaching unmentioned content.
         return error ? FailureProcessingResult.ProceedWithRollBack : FailureProcessingResult.Continue;
     }
 
-    /// <summary>Permit only the non-destructive warning proven for EditFamily; refuse every other failure.</summary>
     public static FailureProcessingResult RejectUnsafeFamilyCopyFailures(FailuresAccessor accessor,
         ICollection<(bool IsError, string Message)> diagnostics) {
         var reject = false;
@@ -60,7 +56,6 @@ public static class PeToolsFailureHandling {
         return reject ? FailureProcessingResult.ProceedWithRollBack : FailureProcessingResult.Continue;
     }
 
-    /// <summary>Reject the native join-loss warning without broadening warning policy or changing geometry.</summary>
     public static FailureProcessingResult RejectJoinLoss(FailuresAccessor accessor,
         ICollection<(bool IsError, string Message)> diagnostics, bool suppressWarnings = true) =>
         FamilyFailurePolicy.Reject.Apply(accessor, diagnostics, suppressWarnings);
@@ -128,9 +123,6 @@ public static class PeToolsFailureHandling {
         try {
             current = failureMessage.GetCurrentResolutionType();
         } catch (Autodesk.Revit.Exceptions.InvalidOperationException) {
-            // Some hard errors expose no resolution at all. They still need to flow through the
-            // normal rollback path; inspecting CurrentResolution must not crash the preprocessor
-            // and strand the transaction in Pending failure mode.
             current = FailureResolutionType.Invalid;
         }
         return IsResolutionPermitted(failuresAccessor, failureMessage, current)
@@ -150,23 +142,13 @@ public static class PeToolsFailureHandling {
         !failuresAccessor.GetAttemptedResolutionTypes(failureMessage).Contains(resolutionType);
 }
 
-/// <summary>
-///     What a family visit lets Revit do with each named failure (patch <c>run.failures</c>, kaitpw 2026-09-08). Default: warnings
-///     are deleted and recorded, join loss and every error roll the edit back with Revit's text. A <see cref="FailureAction.Resolve"/>
-///     entry lets Revit take its first permitted non-modal resolution and records it as <c>Resolved &lt;name&gt; with &lt;type&gt;: ...</c>,
-///     which <c>ReconcileFamily</c> lifts onto the receipt as a RunEffect.
-/// </summary>
 public sealed class FamilyFailurePolicy {
     public const string ResolvedPrefix = "Resolved ";
 
-    /// <summary>Patch-facing names for the Revit failure definitions FF has met. GUIDs are Revit's stable failure ids.</summary>
     public static readonly IReadOnlyDictionary<string, Guid> KnownFailures = new Dictionary<string, Guid>(StringComparer.Ordinal) {
         ["cantKeepJoined"] = BuiltInFailures.JoinElementsFailures.CannotKeepJoined.Guid,
-        // "Constraints are not satisfied" (Old_Template Mitsubishi_PVFY-NAMU-E1: a one-way angular rig, 2026-09-08)
         ["constraintsNotSatisfied"] = new Guid("74441dd6-e6dd-41ea-a57c-04f4a4957f19"),
-        // "Constraints defined by highlighted Lines and Dimensions cannot be satisfied" (Old_Template Panasonic FV-0511VK2, flaky)
         ["sketchConstraintsNotSatisfied"] = new Guid("3012554f-816b-4e6a-9b74-6b3914c87737"),
-        // "The family is connected in a network and can no longer keep the connectivity. Disconnect the family from the network?" (Project A Round Elbow reload, 2026-10-08)
         ["cantKeepConnectivity"] = new Guid("dd0a16ea-9d2c-467d-b02c-5d86474a5041")
     };
 
@@ -184,7 +166,6 @@ public sealed class FamilyFailurePolicy {
 
     public IReadOnlyDictionary<string, FailureAction> Actions => this._actions.Values.ToDictionary(a => a.Name, a => a.Action, StringComparer.Ordinal);
 
-    /// <summary>One policy for a queue of operations; the same failure named twice with different actions is a conflict.</summary>
     public static FamilyFailurePolicy Merge(IEnumerable<FamilyFailurePolicy> policies) {
         var merged = new Dictionary<string, FailureAction>(StringComparer.Ordinal);
         foreach (var (name, action) in policies.SelectMany(p => p.Actions)) {
@@ -217,7 +198,6 @@ public sealed class FamilyFailurePolicy {
                 }
                 continue;
             }
-            // Default: join loss counts as an error because resolving it changes geometry.
             var isError = !isWarning || guid == KnownFailures["cantKeepJoined"];
             reject |= isError;
             diagnostics.Add((isError, text));

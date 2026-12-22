@@ -1,8 +1,3 @@
-/**
- * Which alternatives a sync reaches (`document.sync.impact`): what two syncs changed, joined by
- * element `uniqueId`, and each affected alternative with the host's reason. A missed capture or a
- * missing post-sync picture is said as a gap; nothing unswept is ever called unaffected.
- */
 import { useState } from "react";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import { Button, OutcomeLine } from "@pe/ui/write";
@@ -106,7 +101,6 @@ function ImpactReport({ document, impact }: { document: DocumentKey; impact: Syn
   );
 }
 
-/** What stays unresolved beside the findings: never folded into "unaffected". */
 function Unknowns({ items }: { items: readonly string[] }) {
   return items.map((item) => (
     <span key={item} className="text-ink-2" data-impact-unknown>

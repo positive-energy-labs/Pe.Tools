@@ -40,7 +40,6 @@ public sealed class RhvacRoomShapeTests
     [Test]
     public void Interior_room_without_exposure_is_valid()
     {
-        // ~Half of real rooms (projectA) have no exterior walls, floors, or roofs at all.
         var room = new RhvacRoom(29, "Her Closet", 402, 11.5);
         Assert.That(room.Validate(), Is.Empty);
     }
@@ -48,7 +47,6 @@ public sealed class RhvacRoomShapeTests
     [Test]
     public void Slab_edge_only_floor_row_is_valid()
     {
-        // Real data (project-a rooms 67-69): floor area 0 with a positive exposed perimeter.
         var room = new RhvacRoom(67, "Manager 161", 349, 10.5);
         room.Floors.Add(new RhvacFloor(FloorAssembly, 0, 78.833));
         Assert.That(room.Validate(), Is.Empty);
@@ -68,7 +66,7 @@ public sealed class RhvacRoomShapeTests
         var room = new RhvacRoom(110, "Robs Office 252", 491, 10);
         room.Floors.Add(new RhvacFloor(FloorAssembly, 170, 52));
         room.Floors.Add(new RhvacFloor(FloorAssembly, 308, 52));
-        Assert.That(room.Validate(), Is.Empty); // 478 vs 491 = 2.65%, real project-a slack
+        Assert.That(room.Validate(), Is.Empty);
 
         var partial = new RhvacRoom(110, "Robs Office 252", 491, 10);
         partial.Floors.Add(new RhvacFloor(FloorAssembly, 170, 52));

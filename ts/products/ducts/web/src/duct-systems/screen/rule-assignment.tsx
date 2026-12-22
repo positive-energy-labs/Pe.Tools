@@ -5,7 +5,6 @@ import type { LossesWork } from "../../work.ts";
 
 type RuleWork = Pick<LossesWork, "doc" | "write">;
 
-/** The inbox, sidebar and bar editor change one family-wide Work cell. */
 export function assignFamilyRule(work: RuleWork, family: string, rule: string) {
   return work.write(
     cellPatches(
@@ -17,7 +16,6 @@ export function assignFamilyRule(work: RuleWork, family: string, rule: string) {
   );
 }
 
-/** The rules pane and inbox stage the same family-wide choice. Empty takes it back. */
 export function RuleAssignment({ family, work }: { family: string; work: RuleWork }) {
   const cell = work.doc?.ruleAssignments?.[family] ?? {};
   const [pending, setPending] = useState(false);

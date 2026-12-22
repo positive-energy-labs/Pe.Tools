@@ -1,8 +1,3 @@
-/**
- * The J5 sync spool as C# `SyncDigestStore` writes it (stored serializer: camelCase, nulls omitted,
- * defaults written), and one real host lifetime over it: desktop `pe.db` (AuthorityDb), desktop CAS
- * (BlobStore) and the Space observation store. Shared by the sync import suites; zero mocks.
- */
 import { documentKeySchema, type DocumentBasisRef } from "@pe/host-contracts/agent";
 import { AuthorityDb, BlobStore, SpaceObservations, spaceObservationsLayer } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
@@ -56,7 +51,6 @@ export const digestOf = (rows: Row[], saves: number, key = local1, scope = "phys
 });
 
 const writer = { pid: 4242, startedAt: "2026-12-16T08:00:00.000Z" };
-/** The failed outcome a later Revit writes once the occurrence's writer process is provably gone. */
 const abandoned = (id: string) => ({
   id,
   outcome: "failed",
@@ -64,7 +58,6 @@ const abandoned = (id: string) => ({
     "Revit process 4242 (started 2026-12-16T08:00:00.0000000+00:00) exited before writing this sync's capture.",
   schema: "pe.sync-capture/1",
 });
-/** The digest bytes, then the capture outcome naming them, as the C# background write lands them. */
 export const landCapture = (root: string, id: string, digest: ReturnType<typeof digestOf>) => {
   const bytes = gzipSync(JSON.stringify(digest));
   writeFileSync(join(root, `${id}.digest.json.gz`), bytes);
@@ -84,10 +77,6 @@ export const landCapture = (root: string, id: string, digest: ReturnType<typeof 
   );
 };
 
-/**
- * One sync as C# `SyncDigestStore` spools it. `capture: null` = the outcome has not landed (yet);
- * `"abandoned"` = a later Revit settled it after its writer process died.
- */
 export const spool = (
   root: string,
   o: {
@@ -97,7 +86,6 @@ export const spool = (
     digest?: ReturnType<typeof digestOf>;
     capture?: Record<string, unknown> | null | "abandoned";
     gaps?: unknown[];
-    /** Fixed when a test needs this occurrence to sort first in the scan. */
     id?: string;
   },
 ) => {
@@ -149,7 +137,6 @@ export const stack = (root: string) =>
       ),
     ),
   );
-/** One host lifetime over `root`: the next call is a cold restart over the same pe.db and CAS. */
 export const lifetime = <A, E>(
   root: string,
   body: Effect.Effect<A, E, AuthorityDb | BlobStore | SpaceObservations>,

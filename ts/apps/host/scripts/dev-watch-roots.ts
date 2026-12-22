@@ -20,7 +20,6 @@ const runtimeDependencies = (manifest: Manifest) =>
     ...manifest.peerDependencies,
   });
 
-/** One watcher remembers the workspace lock accepted by its last successful frozen install. */
 export function createDevDependencyRepair(
   workspace: URL,
   execute: (command: string, args: string[], options: { cwd: URL }) => Promise<unknown> = run,
@@ -46,13 +45,10 @@ export function createDevDependencyRepair(
         cause: error,
       });
     }
-    // A successful no-op install may leave the virtual store's lock bytes untouched.
     repairedHash = hash;
   };
 }
 
-/** Vite owns frontend HMR. A package edit restarts the host only if its runtime graph uses it;
- * kit page assets are read on request, so serving them is not a host-code dependency. */
 export function devWatchRoots(hostRoot: URL): URL[] {
   const checkout = new URL("../../", hostRoot);
   const workspace = new Map<string, { root: URL; manifest: Manifest }>();

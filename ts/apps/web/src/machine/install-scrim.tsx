@@ -43,7 +43,6 @@ function ResultBanner({ result, abandoned }: { result: UpdateResult; abandoned: 
   );
 }
 
-/** Mounted once at the app root, over every page including the tray. */
 export function InstallScrim() {
   const reading = useMachine();
   const machine = machineOf(reading);

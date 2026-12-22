@@ -2,14 +2,11 @@ import { webClient as webRoot } from "../../../scripts/web-paths.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { HOST_RUNTIME_SERVICE_QUERY } from "@pe/host-contracts/contracts";
 import { gestures, openBrowser } from "@pe/browser";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { createMockPluginServer, loadBundledPlugin } from "./plugin-harness.ts";
 
-/**
- * What stands at `/_t3/` here: a page that speaks T3's half of the embed protocol and nothing else.
- * It announces itself, keeps what Pe tells it, and lets the test say what T3 would say.
- */
 const T3_STAND_IN = `<!doctype html><meta charset="utf-8"><title>T3 stand-in</title><script>
   window.heard = [];
   addEventListener("message", (event) => {
@@ -22,14 +19,7 @@ const T3_STAND_IN = `<!doctype html><meta charset="utf-8"><title>T3 stand-in</ti
 type Said = Record<string, string | number | boolean>;
 type Embed = Window & { heard: Said[]; say: (message: Said) => void };
 
-/**
- * The single server on real parts (ADR 0067, Contract 4): the bundled plugin serves the built web
- * app, a stand-in serves `/_t3/`, and a real browser draws both. Every framed Place carries the
- * conversation frame and the door to T3's own window; what the frame asks of Pe (an address, a
- * chord) happens in Pe without a reload, and nothing the pages do reaches the console as an error.
- */
 test("every framed Place embeds the T3 conversation, and the frame's requests land in Pe with no reload", async () => {
-  // The built app names the one host it talks to; this host is the checkout's own.
   const owner = join(webRoot, "pe-web-build.json");
   expect(
     existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
@@ -80,14 +70,12 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
       const embedded = () =>
         page.evaluate(() => {
           const frame = document.querySelector<HTMLIFrameElement>("[data-t3-embed] iframe");
-          const door = [...document.querySelectorAll<HTMLAnchorElement>("[data-t3-embed] a")].find(
-            (link) => link.textContent?.includes("Full T3"),
-          );
           return {
             path: location.pathname,
             frame: frame?.getAttribute("src") ?? null,
-            door: door?.getAttribute("href") ?? null,
-            // Copied into this page's realm: the frame's own array is not plain data here.
+            destination:
+              frame?.contentWindow?.location.pathname +
+              (frame?.contentWindow?.location.search ?? ""),
             heard: JSON.parse(
               JSON.stringify((frame?.contentWindow as Embed | null)?.heard ?? null),
             ) as Said[] | null,
@@ -104,15 +92,12 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
         at = path;
         const navigation = await page.send("Page.navigate", { url: `${base}${path}` });
         expect(navigation.errorText, path).toBeUndefined();
-        // The frame is drawn, the door is beside it, and Pe answered the frame's hello with a theme.
         await expect.poll(embedded, { timeout: 30_000, message: path }).toMatchObject({
-          // The frame enters through the sign-in door, which lands it on `/_t3/?embed=pea`.
-          frame: "/pe/sign-in",
-          door: "/_t3/",
+          frame: `${base}/pe/sign-in?${HOST_RUNTIME_SERVICE_QUERY}=${resolveDesktopHostConfig().serviceName}`,
+          destination: "/_t3/?embed=pea",
           heard: [{ type: "pe:theme", mode: expect.stringMatching(/^(dark|light)$/) }],
         });
       }
-      // `/find` is Pe.App's bare overlay page: One Find alone, with no frame to hold a conversation.
       at = "/find";
       await page.send("Page.navigate", { url: `${base}/find` });
       await expect
@@ -127,7 +112,6 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
       await expect.poll(embedded, { timeout: 30_000 }).toMatchObject({ heard: [{}] });
       expect(asked.every((url) => url === "/_t3/?embed=pea")).toBe(true);
 
-      // An address T3 names is Pe's own navigation: the document, and the frame in it, both stay.
       await page.evaluate(() => {
         const frame = document.querySelector<HTMLIFrameElement>("[data-t3-embed] iframe");
         Object.assign(window, { stayed: true });
@@ -163,11 +147,9 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
         )
         .toEqual({ path: "/fans", page: true, frame: true });
 
-      // A chord T3 caught is the chord Pe would have run: teach opens the tutorial, find the find.
       const shown = () =>
         page.evaluate(() => ({
           tutorial: document.querySelector("#pe-manual:popover-open") !== null,
-          // An open find holds the desk inert under it (frame/r4.tsx).
           find: document.querySelector<HTMLElement>("[data-r4-desk]")?.inert === true,
         }));
       expect(await shown()).toEqual({ tutorial: false, find: false });
@@ -180,11 +162,9 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
       await say({ type: "pe:chord", chord: "find", shift: true });
       await expect.poll(shown).toMatchObject({ find: false });
 
-      // The same key pressed in Pe itself still teaches.
       await gestures(page).press("Alt+/");
       await expect.poll(shown).toMatchObject({ tutorial: true });
 
-      // A message that is not the protocol's does nothing and breaks nothing.
       await say({ type: "pe:navigate", href: "/rooms", extra: true });
       await say({ type: "something-else" });
       expect((await embedded()).path).toBe("/fans");

@@ -1,7 +1,3 @@
-/**
- * World feet to screen px, for DOM drawn over a `Scene3D` (labels, marks, halos). The renderer's
- * camera and an overlay without one are built by `newCamera`, so the two never disagree.
- */
 import * as THREE from "three";
 import { HALF_FOV_TAN, ORBIT_FOV, toCamera, type OrbitViewport } from "./orbit.ts";
 import type { Bounds } from "./types.ts";
@@ -10,12 +6,10 @@ import type { SceneSection } from "@pe/host-contracts/agent";
 import { axisBounds, axisPoint, CUT_AXES, cutPolygon, polygonContains } from "./cuts.ts";
 
 export type Size = { width: number; height: number };
-/** A world point to px from the canvas's top-left; null behind the camera. */
 export type Project = ((point: readonly number[]) => [number, number] | null) & {
   lines?: (line: readonly (readonly number[])[]) => readonly (readonly (readonly number[])[])[];
 };
 
-/** Clip annotation anchors and line segments against the same inward world planes as meshes. */
 export function sectionProject(
   project: Project,
   section: SceneSection | null,
@@ -113,7 +107,6 @@ export function resizeCamera(camera: OrbitCamera, aspect: number) {
   camera.updateProjectionMatrix();
 }
 
-/** Parallel framing matches the perspective picture at its look-at plane. */
 export function placeCamera(
   camera: OrbitCamera,
   viewport: OrbitViewport,
@@ -136,7 +129,6 @@ export const viewHeight = (camera: OrbitCamera, target: THREE.Vector3) =>
     ? (camera.top - camera.bottom) / camera.zoom
     : 2 * camera.position.distanceTo(target) * HALF_FOV_TAN;
 
-/** The camera as it is now, frozen into a projection over a canvas of `size`. */
 export function projectThrough(camera: THREE.Camera, size: Size): Project {
   camera.updateMatrixWorld();
   const view = camera.matrixWorldInverse.clone();
@@ -150,10 +142,8 @@ export function projectThrough(camera: THREE.Camera, size: Size): Project {
   };
 }
 
-/** Canvas px to the world ray under them: an origin on the near plane and a unit direction. */
 export type Ray = (x: number, y: number) => { origin: number[]; direction: number[] };
 
-/** The camera as it is now, frozen into the inverse of `projectThrough`. */
 export function rayThrough(camera: THREE.Camera, size: Size): Ray {
   camera.updateMatrixWorld();
   const frozen = camera.clone();
@@ -165,7 +155,6 @@ export function rayThrough(camera: THREE.Camera, size: Size): Ray {
   };
 }
 
-/** The projection a `Scene3D` over `bounds` draws `viewport` with, with no renderer at all. */
 export function viewportProject(viewport: OrbitViewport, bounds: Bounds, size: Size): Project {
   const camera = newCamera(size.width / size.height, viewport.projection);
   placeCamera(camera, viewport, bounds, size.width / size.height);

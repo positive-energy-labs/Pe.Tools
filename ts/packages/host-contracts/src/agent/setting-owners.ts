@@ -14,9 +14,7 @@ type SettingDeclaration = {
 };
 export type SettingOwner = {
   readonly bindings: readonly SettingDeclaration[];
-  /** Dedicated write door (e.g. `"PUT /pe/aperture"`): generic `settings.tiers.write` refuses writes. */
   readonly managedBy?: string;
-  /** Plain-language refusal when generic Settings Undo cannot safely restore this owner's file bytes alone. */
   readonly undoRefusal?: string;
   at(path: readonly string[]): SettingDeclaration | null;
   accepts(path: readonly string[], value: unknown, tier: SettingTier): boolean;

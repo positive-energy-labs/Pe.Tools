@@ -6,7 +6,6 @@ using Pe.Shared.RevitData.Serialization;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Capture actual native refusal DTOs on an owned copy, for admission-only replay.</summary>
 public sealed class NativeHealFixtureRecorder {
     [Test]
     public void Record_heal_rehearsal_and_apply_DTOs_on_an_owned_copy(UIApplication ui) {
@@ -19,15 +18,11 @@ public sealed class NativeHealFixtureRecorder {
         settings.DefaultValueHandling = DefaultValueHandling.Include;
         settings.NullValueHandling = NullValueHandling.Include;
         var request = JsonConvert.DeserializeObject<DuctHealRequest>(File.ReadAllText(requestPath), settings)!;
-        // A request without its proposal's evidence would record only [expect-missing] (raze MAP R4): re-record it from a
-        // product plan, whose sealed request carries the Driver reads' evidence.
         Assert.That(request.Expect, Is.Not.Null, "the recorded heal request carries no expect; capture it from a product plan");
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         try {
             var model = RevitFamilyFixtureHarness.SaveDocumentCopy(doc, output, "heal-fixture-model");
             foreach (var preview in new[] { true, false }) {
-                // The request's evidence was read from the retained Driver document, not this owned copy: the native
-                // preflight refuses it on the opening before any group runs. Any other refusal is a different witness.
                 var response = DuctHealer.Heal(doc, request, preview);
                 Assert.That(response.Counts.Refused, Is.GreaterThan(0));
                 Assert.That(response.Groups.Select(g => g.Reason), Is.All.Contain("[document-changed]"));

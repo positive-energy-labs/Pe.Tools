@@ -162,7 +162,6 @@ export function makeAutodeskSignIn(start = startNativeAuth) {
     logout: () => enqueue("logout", {}, apsLogoutResultSchema),
     async token(input: ApsTokenRequest) {
       const result = await enqueue("token", input, apsTokenResultSchema);
-      // Enroll the bearer in Host redaction before the HTTP or cloud-download boundary uses it.
       credentialRegistry.read("aps:access", () => result.accessToken);
       return result;
     },

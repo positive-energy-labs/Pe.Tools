@@ -1,4 +1,3 @@
-/** Widths are CSS px: the renderer sets LineMaterial.resolution from the canvas size. */
 import * as THREE from "three";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
@@ -19,14 +18,10 @@ type Edge = readonly [readonly number[], readonly number[]];
 const WIDTH: Record<IssueState, number> = { rest: 1.75, reach: 2.75, hover: 3.5, focus: 4 };
 const LIFT: Record<IssueState, number> = { rest: 0, reach: 0.18, hover: 0.38, focus: 0.3 };
 const CASING = 1.5;
-/** Every landing on the stage shares this duration, in seconds. */
 const LAND = 0.65;
 
 export const landing = (landed: number) => (landed < LAND ? (1 - landed / LAND) ** 3 : 0);
 
-/** Every mark obeys subject depth. A lit mark (hover, focus or selection) also draws its occluded
- * part faint and thin, so it reads as behind and stays findable; reach/rest marks are simply
- * hidden behind a duct. Dash sizes are feet; weight scales pixel width. */
 export function markLines(
   edges: readonly Edge[],
   color: THREE.Color,
@@ -35,7 +30,6 @@ export function markLines(
   const geometry = new LineSegmentsGeometry().setPositions(edges.flatMap(([p, q]) => [...p, ...q]));
   const ink = new LineSegments2(geometry, sceneLineMaterial({ color }));
   const casing = new LineSegments2(geometry, ink.material.clone());
-  // Semantic lines remain individually pickable; the renderer batches their visible strokes.
   ink.userData.markStroke = casing.userData.markStroke = true;
   casing.material.color.copy(BLACK);
   casing.userData.casing = true;
@@ -46,8 +40,6 @@ export function markLines(
   }
   ink.userData.rest = color.clone();
   ink.renderOrder = 10;
-  // The occluded part of a lit mark: same hue, thinner and faint, only where real subject depth
-  // is in front (`LOOK.depth.occluded*`). Transparent (opacity 0) at rest; the batch skips it.
   const behind = new LineSegments2(geometry, ink.material.clone());
   behind.material.depthFunc = THREE.GreaterDepth;
   behind.material.opacity = HIDDEN_STROKE_ALPHA;
@@ -64,7 +56,6 @@ export function markLines(
 export function markVolume(
   geometry: THREE.BufferGeometry,
   color: THREE.Color,
-  // A ghost is a proposal not yet consented: dashed edges and a fainter body than a solid volume.
   { ghost = false }: { ghost?: boolean } = {},
 ): THREE.Group {
   const mesh = new THREE.Mesh(geometry, markMaterial(color));

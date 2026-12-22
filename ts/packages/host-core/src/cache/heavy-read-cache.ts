@@ -13,7 +13,6 @@ import {
 } from "../services.ts";
 import { cacheBlob, cacheReading } from "./schema.ts";
 
-/** Canonical heavy-read cache kinds unified onto `HeavyReadCache`. */
 export const HEAVY_READ_KINDS = {
   loadedFamilies: "loaded-families",
   schedule: "schedule",
@@ -24,27 +23,19 @@ export const HEAVY_READ_KINDS = {
 
 export type HeavyReadKind = (typeof HEAVY_READ_KINDS)[keyof typeof HEAVY_READ_KINDS];
 
-/** Default disposable byte budget across `HEAVY_READ_KINDS` entries (1 GiB). */
 export const DEFAULT_MAX_CACHE_BYTES = 1024 * 1024 * 1024;
-/** Default age after which an entry (by its last write) is reclaimed (30 days). */
 export const DEFAULT_MAX_CACHE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
-/**
- * Immutable partial Space pictures with no retained capture cache by digest within these bounds
- * (settled decision 4). A missing picture is a miss that shows missing sources; never clearance.
- */
 export const SPACE_SCENE_CACHE_LIMITS = { maxBytes: 512 * 1024 * 1024, maxEntries: 32 } as const;
 
 export interface HeavyReadCacheLimitsConfig {
   readonly maxBytes: number;
   readonly maxAgeMs: number;
-  /** Tighter per-kind bounds inside the pool; overflow drops that kind's oldest entries. */
   readonly kinds: Readonly<
     Record<string, { readonly maxBytes: number; readonly maxEntries: number }>
   >;
 }
 
-/** Byte, age and per-kind bounds `HeavyReadCache.reclaim` enforces on its disposable pool. */
 export const HeavyReadCacheLimits = Context.Reference<HeavyReadCacheLimitsConfig>(
   "pe/HeavyReadCacheLimits",
   {
@@ -59,7 +50,6 @@ export const HeavyReadCacheLimits = Context.Reference<HeavyReadCacheLimitsConfig
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-/** JSON codec over UTF-8 bytes; throws on invalid JSON or failed validator (treated as cache miss). */
 export function jsonCacheCodec<A>(validate?: (raw: unknown) => A): CacheCodec<A> {
   return {
     encode: (value) => {
@@ -74,13 +64,11 @@ export function jsonCacheCodec<A>(validate?: (raw: unknown) => A): CacheCodec<A>
   };
 }
 
-/** Raw binary codec for `.bin` payloads (e.g. 3D Space PSC1 scene geometry). */
 export const bytesCacheCodec: CacheCodec<Uint8Array> = {
   encode: (value) => new Uint8Array(value),
   decode: (bytes) => new Uint8Array(bytes),
 };
 
-/** Build a canonical `CacheKey` by hashing any stable string/JSON inputs into its `Sha256` digest. */
 export function cacheKey(kind: string, scope: string, digestInput: string | Uint8Array): CacheKey {
   return {
     kind,
@@ -91,7 +79,6 @@ export function cacheKey(kind: string, scope: string, digestInput: string | Uint
 
 const HRC_KIND_PREFIX = "hrc:";
 
-/** Namespace every `HeavyReadCache` kind under `hrc:` so rows never collide with sibling `cache.db` `reading` rows (e.g. `kept:*` captures). */
 const toStoredKind = (kind: string): string =>
   kind.startsWith(HRC_KIND_PREFIX) ? kind : `${HRC_KIND_PREFIX}${kind}`;
 
@@ -101,17 +88,12 @@ const rowIdFor = (key: CacheKey): string =>
 const isSha256 = (value: string | null): value is Sha256 =>
   value !== null && /^[0-9a-f]{64}$/.test(value);
 
-/** SQLite's default bound-parameter ceiling is far above this; chunks keep `IN (...)` small. */
 const IN_CHUNK = 500;
 const chunked = <A>(items: ReadonlyArray<A>): A[][] =>
   Array.from({ length: Math.ceil(items.length / IN_CHUNK) }, (_, i) =>
     items.slice(i * IN_CHUNK, (i + 1) * IN_CHUNK),
   );
 
-/**
- * Construct an isolated `HeavyReadCache` instance over `CacheDb` and its disposable
- * `CacheBlobStore`. No byte it writes is an authority byte, so reclamation can unlink freely.
- */
 export const makeHeavyReadCache: Effect.Effect<
   HeavyReadCache["Service"],
   never,
@@ -125,7 +107,6 @@ export const makeHeavyReadCache: Effect.Effect<
   const kindLimits = new Map(
     Object.entries(limits.kinds).map(([kind, bound]) => [toStoredKind(kind), bound]),
   );
-  /** Digests a `put` is writing: reclamation neither drops their row nor unlinks their bytes. */
   const inFlight = new Map<string, number>();
   const hold = (sha: string) => inFlight.set(sha, (inFlight.get(sha) ?? 0) + 1);
   const release = (sha: string) => {
@@ -285,7 +266,6 @@ export const makeHeavyReadCache: Effect.Effect<
           })
           .returning({ sha256: cacheBlob.sha256 })
           .all();
-        // SQLite assigns the order inside this transaction, including re-saves and equal clocks.
         const row = {
           id,
           kind: storedKind,
@@ -315,12 +295,6 @@ export const makeHeavyReadCache: Effect.Effect<
       );
   });
 
-  /**
-   * One cache transaction picks what goes: unreferenced blob rows, rows older than `maxAgeMs`, then
-   * the oldest until each bounded kind fits its own bytes and entries and the pool fits `maxBytes`. Rows go first; bytes are unlinked after commit, and a
-   * digest a `put` holds is skipped both times. A failed unlink leaves an orphan the shell's open
-   * sweep removes. Losing a cache byte is a miss, never a wrong answer.
-   */
   const reclaim: Effect.Effect<CacheReclaimed> = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const picked = yield* cacheDb
@@ -454,6 +428,5 @@ export const makeHeavyReadCache: Effect.Effect<
   });
 });
 
-/** Scoped `HeavyReadCache` Layer over `CacheDb` and `CacheBlobStore`. */
 export const heavyReadCacheLayer: Layer.Layer<HeavyReadCache, never, CacheDb | CacheBlobStore> =
   Layer.effect(HeavyReadCache, makeHeavyReadCache);

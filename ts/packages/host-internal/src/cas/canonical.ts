@@ -30,7 +30,6 @@ export type PortableCasObject =
   | Gpk1PackCasObject
   | BranchAnnouncementCasObject;
 
-/** Deterministic JSON canonicalization with recursively sorted object keys. */
 const canonicalizeJson = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(canonicalizeJson);
   if (value !== null && typeof value === "object") {
@@ -44,6 +43,5 @@ const canonicalizeJson = (value: unknown): unknown => {
   return value;
 };
 
-/** Canonical JSON UTF-8 bytes. */
 export const canonicalJsonBytes = (value: unknown): Buffer =>
   Buffer.from(JSON.stringify(canonicalizeJson(value)), "utf8");

@@ -6,7 +6,6 @@ namespace Pe.Shared.Scripting.Execution;
 
 public sealed record NormalizedPodSource(ScriptSourceSet SourceSet, PodManifest Manifest, string? ProjectSeed, byte[] EntryPointBytes);
 
-/// <summary>Decodes captured authored inputs only. References and explicit script file reads remain runtime inputs.</summary>
 public static class ScriptPodSourceNormalizer {
     private const int MaxFileBytes = ScriptPodMemberBounds.MaxFileBytes;
     private static readonly Analysis.ScriptEntryPointResolver Containers = new("PeScriptContainer");
@@ -20,8 +19,6 @@ public static class ScriptPodSourceNormalizer {
         if (!manifest.Success || manifest.Manifest is null)
             throw new ArgumentException(string.Join("; ", manifest.Diagnostics.Select(d => d.Message)), PodManifestValidator.DiagnosticStage);
         var project = captured.TryGetValue("PeScripts.csproj", out var projectBytes) ? Text(projectBytes) : null;
-        // The entrypoint is any script of the Pod. Every other `.cs` file compiles beside it; a `.csx` compiles
-        // only as the entrypoint being run.
         var files = new List<ScriptSourceFile>();
         foreach (var file in captured) {
             var path = file.Key;
@@ -29,8 +26,6 @@ public static class ScriptPodSourceNormalizer {
             if (!isEntrypoint && !path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) continue;
             if (isEntrypoint) selected = path;
             var content = Text(file.Value);
-            // A statement body runs wrapped, as an inline snippet does. One that is not the entrypoint is another
-            // entrypoint's body, so it stays out of this compile.
             if (isEntrypoint) content = Containers.WrapStatementBody(content);
             else if (Containers.IsStatementBody(content)) continue;
             files.Add(new ScriptSourceFile(path, content));
@@ -39,7 +34,6 @@ public static class ScriptPodSourceNormalizer {
         return new NormalizedPodSource(new ScriptSourceSet(files, selected), manifest.Manifest, project, bytes);
     }
 
-    /// <summary>Validate the untrusted bundle envelope, never infer filesystem membership here.</summary>
     public static IReadOnlyDictionary<string, byte[]> DecodeFiles(ScriptPodSourceBundle bundle) {
         if (bundle?.Files is null || bundle.Files.Count > ScriptPodMemberBounds.MaxFileCount)
             throw new ArgumentException($"Pod capture requires at most {ScriptPodMemberBounds.MaxFileCount} files.");

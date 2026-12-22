@@ -6,7 +6,6 @@ import { machineSchema, machineSessionSchema, type Machine } from "./machine.ts"
 
 const discoveryHoldingsSchema = z.lazy(() =>
   sdkSchema("DocumentHoldings")
-    // The SDK lists holdings by openId. Discovery joins each row to the roster and names its key.
     .omit({ openId: true })
     .extend({
       key: documentKeySchema.nullable(),
@@ -56,7 +55,6 @@ export const discoveryMachineSchema = z.lazy(() =>
 type DiscoveryHoldings = z.infer<typeof discoveryHoldingsSchema>;
 type DiscoveryMachine = z.infer<typeof discoveryMachineSchema>;
 
-/** Discovery names holdings without copying their potentially model-sized element arrays. */
 export function discoveryMachine(machine: Machine | DiscoveryMachine): DiscoveryMachine {
   return {
     ...machine,
@@ -125,7 +123,6 @@ function boundedSession(
       "ts/packages/host-contracts/src/agent/discovery-machine.ts: fallback after failure",
       error,
     );
-    // A bad SDK entry must not take every other session out of discovery.
   }
   const label =
     "id" in session.row

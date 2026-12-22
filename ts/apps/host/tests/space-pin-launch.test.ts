@@ -1,8 +1,3 @@
-/**
- * Strict unexempted pin & space.query sweep proofs (r-pin-launch-thin-smuggle / r-host-derive-filter-launders /
- * r-sweep-enclosed-zero-distance). Zero mocks: real desktop host (real `pe.db`, real CAS, real HTTP
- * `/pe/space/pins` and `/call`), real built `Pe.Space.Runner`, using the J5 `duct-a` + `beam-b` world.
- */
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -157,7 +152,6 @@ describe("strict unexempted space pins and unknown-member refusal", () => {
           ...extra,
         });
 
-        // 1. Pin path starting in free air clear of duct-a -> full-clear with no exemption.
         const freeAir = await host.http(
           "/pe/space/pins",
           pinOf("UniqueId:duct-a", FREE_AIR, { ...UNIT, clearanceFt: 0.1 }),
@@ -172,7 +166,6 @@ describe("strict unexempted space pins and unknown-member refusal", () => {
           obstructions: [],
         });
 
-        // 2. Pin path starting on or inside duct-a -> full-blocked naming duct-a.
         for (const [path, clearance] of [
           [ON_DUCT, { ...UNIT, clearanceFt: 0.1 }],
           [INSIDE_DUCT, UNIT],
@@ -187,7 +180,6 @@ describe("strict unexempted space pins and unknown-member refusal", () => {
           expect(obsIds(blocked.json.measurement.obstructions)).toContain("duct-a");
         }
 
-        // 3. Root's thin-beam smuggle cases (c2, c4, c5, c6) -> full-blocked (never full-clear).
         for (const [subject, path, clearance, blocker] of [
           [
             "UniqueId:beam-b",
@@ -238,7 +230,6 @@ describe("strict unexempted space pins and unknown-member refusal", () => {
           expect(obsIds(smuggle.json.measurement.obstructions)).toContain(blocker);
         }
 
-        // 4. Enclosed run inside beam-b reports honest negative burial depth (-0.5), never 0.
         const buried = await host.http(
           "/pe/space/pins",
           pinOf(
@@ -263,7 +254,6 @@ describe("strict unexempted space pins and unknown-member refusal", () => {
           surfaceObservation: "enclosed-in-solid",
         });
 
-        // 5. Caller launchElement, filters, and all R1/R2 hold attacks on pin requests -> 400.
         const beamSubject = subjectOf("beam-b");
         for (const badBody of [
           pinOf("UniqueId:duct-a", THROUGH_BEAM, { ...UNIT, launchElement: beamSubject }),
@@ -317,7 +307,6 @@ describe("strict unexempted space pins and unknown-member refusal", () => {
           expect(refused.status, refused.text).toBe(400);
         }
 
-        // Omissions downgrade free-air full-clear to sampled-gap; outside-reach and denormal refuse (409).
         const deferred = { placement: { hostDocumentKey: DOC }, reason: "deferred", count: 1 };
         const partial = await host.http(
           "/pe/space/pins",
@@ -357,8 +346,6 @@ describe("strict unexempted space pins and unknown-member refusal", () => {
           ).status,
         ).toBe(409);
 
-        // 6. Direct space.query clearance and sweep carrying launchElement (or unknown filter field)
-        //    are refused by Pe.Space as unsupported-question (never silently ignored, runner stays up).
         const sweepRegion = { kind: "box", box: [-4, -8, -4, 16, 12, 10] };
         for (const question of [
           {
@@ -393,7 +380,6 @@ describe("strict unexempted space pins and unknown-member refusal", () => {
           expect(String(res.json.gap.reason)).toContain("launchElement");
         }
 
-        // Persistent --serve runner remains healthy after unknown-member refusals.
         const healthy = await host.http(
           "/call",
           {

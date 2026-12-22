@@ -81,7 +81,6 @@ const familiesPartsSchema = z.object({
 const none = z.undefined();
 const object = z.record(z.string(), z.unknown());
 const ok = z.object({ ok: z.boolean() }).passthrough();
-// Keep declarations of the exported route table from expanding the domain result types inline.
 type ActionReceiptOutput = z.ZodType<ActionReceipt>;
 type ActionListOutput = z.ZodType<(ActionReceipt | ActionStatus)[]>;
 type CapabilityActOutput = z.ZodType<CapabilityActOutcome>;
@@ -94,7 +93,6 @@ const capabilityList: CapabilityListOutput = z.union([
   capabilityCatalogSchema,
   capabilitySearchSchema,
 ]);
-// The command's `via` type names this table's route IDs. Make the schema edge explicit.
 const actionControlInputSchema: z.ZodObject<{ id: z.ZodString }> =
   actionControls["action.cancel"].input;
 type DiagnosticBodySchema = Extract<
@@ -120,7 +118,6 @@ const feedbackSchema = z.strictObject({
     .nullable(),
   picture_error: z.string().max(500).nullable(),
 });
-/** Pea's report on its own tooling. No kind field: a later miner owns taxonomy (owner ruling 2026-10-14). */
 const agentFeedbackSchema = z.strictObject({
   surface: z.string().trim().min(1).max(300),
   expected: z.string().trim().min(1).max(2000),
@@ -203,14 +200,11 @@ const pages = door("pages");
 const plugins = door("plugins");
 const history = door("history");
 
-/** Each builtin HTTP door owns its transport, budgets and discovery. Domain schemas retain their owners. */
 export const httpRoutes = {
   "places.get": pe("GET", "/pe/places", none, placesReadingSchema, metadataRead),
   "places.put": pe("PUT", "/pe/places", shellActSchema, shellActResultSchema, metadataWrite),
-  // This machine's chosen firm and user homes (`state\homes.json`) and the homes they resolve to.
   "homes.get": pe("GET", "/pe/homes", none, homesStatusSchema, metadataRead),
   "homes.put": pe("PUT", "/pe/homes", homesPatchSchema, homesStatusSchema, metadataWrite),
-  // The Aperture gateway lane: the URL Pe keeps, and the T3 provider instances it provisions.
   "aperture.get": pe("GET", "/pe/aperture", none, apertureStatusSchema, metadataRead),
   "aperture.put": pe(
     "PUT",
@@ -254,7 +248,6 @@ export const httpRoutes = {
     sessionWrite,
   ),
   "features.get": pe("GET", "/pe/features", none, hostDescriptorSchema, metadataRead),
-  // Raw reads can retain captures or use transactions. Budget for scripts and the widest footprint.
   "operation.call": gateway(
     "POST",
     "/call",
@@ -287,7 +280,6 @@ export const httpRoutes = {
     ...commandTable["action.cancel"].axes,
     uses: [],
   }),
-  // The Pod inventory read survives the route tier (ADR 0045): the lifecycle answers it, plugin.update toggles it.
   "plugins.list": plugins("GET", "/pe/plugins", none, z.array(pluginStatusSchema), metadataRead),
   "plugin.update": plugins(
     "PUT",
@@ -304,7 +296,6 @@ export const httpRoutes = {
     turnElementNamesObservationSchema,
     axes("Elements", "SessionWrite", "Bounded", ["revit.detail.elements"]),
   ),
-  // Capability publication can write harness skill and config files on a cold cache.
   "capabilities.find": pe(
     "GET",
     "/pe/capabilities",
@@ -371,8 +362,6 @@ export const httpRoutes = {
     object,
     axes("Document", "SessionWrite", "Bounded"),
   ),
-  // The Timeline's step door (ADR 0042): the caller's own next step across a Place's Works. The
-  // caller sends back the step `work.timeline` showed it; `:route` only names the Place's route.
   "work.history": pe(
     "POST",
     "/pe/route-state/:route/history",
@@ -422,8 +411,6 @@ export const httpRoutes = {
     buildReceiptSchema,
     axes("Document", "Read", "Bounded"),
   ),
-  // Design alternatives (ADR 0075, J6): forked from one History point, adopted into live Work by
-  // canonical target. The History door serves them; a viewed point never writes through them.
   "alternatives.list": history(
     "GET",
     "/pe/alternatives",
@@ -528,7 +515,6 @@ export type PeRouteId = keyof Routes;
 
 export { type CatalogAxes, type CatalogLink } from "./catalog.ts";
 
-/** A multiplexed read door's budget is the union of its declared commands, not another policy. */
 function routedCommandAxes(route: string): DoorPolicy {
   const rows = Object.entries(commandTable).filter(
     ([, row]) => row.via !== "command" && row.via.route === route,

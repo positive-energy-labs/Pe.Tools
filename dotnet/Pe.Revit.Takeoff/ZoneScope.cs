@@ -4,15 +4,12 @@ using NetTopologySuite.Geometries;
 
 namespace Pe.Revit.Takeoff;
 
-// A designer-declared partition domain: the closed loops of one Zoning Region, model feet.
-// Scope law: nothing outside this loop can be claimed. The per-cell raster mask (CellMask) went with
-// the heightfield in ADR 0011; the partition clips faces to the loop exactly instead.
 public sealed class ZoneScope
 {
 
 
     public string Name = "";
-    public List<List<double[]>> Loops = new();   // outer + holes, even-odd, model ft
+    public List<List<double[]>> Loops = new();
 
 
     internal Geometry ExactGeometry()
@@ -21,7 +18,6 @@ public sealed class ZoneScope
         return Pe.Revit.Partition.Solve.GeometryOf(this.Loops.Select(loop => loop.SelectMany(point => point.Take(2)).ToArray()).ToArray());
     }
 
-    // Even-odd over ALL loops together: holes flip parity without needing orientation metadata.
     public static bool ContainsEvenOdd(List<List<double[]>> loops, double x, double y)
     {
         bool inside = false;

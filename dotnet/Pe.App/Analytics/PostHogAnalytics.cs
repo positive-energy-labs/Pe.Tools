@@ -16,7 +16,6 @@ using System.Reflection;
 
 namespace Pe.App.Analytics;
 
-/// <summary>Local-first native facts. Only the admitted host owns export identity and vendor egress.</summary>
 internal static class RevitReceipts {
     private static readonly NativeReceiptBuffer Pending = new();
     private static CancellationTokenSource Shutdown = new();
@@ -47,8 +46,6 @@ internal static class RevitReceipts {
         Submit(ReceiptEventIds.Usage(ReceiptEventIds.AppBoot, new JObject { ["revitVersion"] = revitVersion }));
     }
 
-    // The tracker owns admitted documents. Only the raw before/after events also cover
-    // opens that fail before admission. Never read the path or a failed event's Document.
     internal static Action ObserveOpens(UIControlledApplication app, IDocumentTracker documents) {
         var controlled = app.ControlledApplication;
         var year = controlled.VersionNumber;
@@ -130,7 +127,6 @@ internal static class RevitReceipts {
             Pending.Enqueue(ReceiptEventIds.Producer(body, Emitter(), requestId));
             FlushPending();
         } catch {
-            // The raw boot/error record was already written locally. Never recurse through the error sink.
         }
     }
 
@@ -143,8 +139,6 @@ internal static class RevitReceipts {
         try {
             var retries = 0;
             while (!shutdown.IsCancellationRequested && Pending.Peek() is { } fact) {
-                // Boot can precede service discovery and fleet admission. Retry the same receipt
-                // without waiting for another ribbon command or blocking the Revit thread.
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(2));
                 var delivery = await RevitReceiptClient.ForwardAsync(fact, deadline.Token).ConfigureAwait(false);
@@ -160,7 +154,6 @@ internal static class RevitReceipts {
             }
             drained = true;
         } catch {
-            // Shutdown cancels the pending drain.
         } finally {
             DrainGate.Release();
             if ((drained || !ReferenceEquals(shutdown, Shutdown)) && !Shutdown.IsCancellationRequested && Pending.Peek() != null)
@@ -179,12 +172,10 @@ internal static class RevitReceipts {
             Log.Warning("Installed host {HostVersion} does not match add-in {AppVersion}.", host, AppVersion);
             Submit(ReceiptEventIds.Usage(ReceiptEventIds.VersionMismatch, new JObject { ["hostVersion"] = host }));
         } catch {
-            // Service discovery must never affect native startup or reconnection.
         }
     }
 }
 
-/// <summary>The file sink precedes this sink. Free text, stack traces and source paths remain there.</summary>
 internal sealed class RevitReceiptExceptionSink : ILogEventSink {
     public void Emit(LogEvent logEvent) {
         if (logEvent.Level >= LogEventLevel.Error && logEvent.Exception != null)

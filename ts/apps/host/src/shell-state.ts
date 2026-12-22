@@ -55,7 +55,6 @@ type MoveLineage = (
 ) => void | Promise<void>;
 
 const ok = <T>(value: T) => ({ kind: "success", value }) as const;
-/** A Save As store move is applying: the act waits for it to end (`answer`), then runs. */
 const HELD = { kind: "held" } as const;
 const refuse = (
   reason: Exclude<ShellActRefusal["reason"], "invalid-place-link">,
@@ -75,7 +74,6 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
   let epoch = 0;
   let sequence = 0;
   let applyingLineage = false;
-  /** Settles when the Save As store move in flight ends, committed or aborted. */
   let lineageEnds: Promise<void> = Promise.resolve();
   const start = immutable(basis(incarnation, 0, 0));
   const cutBasis = (nextEpoch = epoch, nextSeq = sequence) =>
@@ -108,7 +106,6 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
   };
   const publish = (transfer: ShellTransfer) => {
     for (const subscriber of subscribers) {
-      // A send may synchronously acquire another reading or trigger a write.
       const queued = subscriber.pending;
       if (queued.length >= 32) queued.splice(0, queued.length, full());
       else queued.push(transfer);
@@ -117,8 +114,6 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
       try {
         drain(subscriber);
       } catch {
-        // The failed send lost a transfer: resync this subscriber from a full cut, once now and
-        // again on the next commit if it still throws. Only its own release removes it.
         subscriber.pending.splice(0, subscriber.pending.length, full());
         try {
           drain(subscriber);
@@ -192,7 +187,6 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
       result: ShellActResult;
     }
   >();
-  // Tickets are ordered when issued, so unused tickets in the last 512 can arrive out of order.
   const ticketWindow = 512;
   let lastTicket = 0;
   const issuePlaceTicket = () => {
@@ -220,7 +214,6 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
     });
   };
 
-  /** Pea's last open per conversation (`ShellRuns.delivery.shown`); `n` orders them. */
   let shown: ShellRuns["delivery"]["shown"] = {};
   let shownN = 0;
 
@@ -300,7 +293,6 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
         if (result.kind === "refused") return result;
         const { places: rows, ...receipt } = result;
         if (rows === shared.places.places) return { ...receipt, bases: cut.Places.basis };
-        // Validate the whole file before it is stored.
         const stored = placesFileSchema.safeParse({ places: rows });
         if (!stored.success)
           return {
@@ -338,13 +330,11 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
       refresh();
       return cut;
     },
-    /** The stored Place `id`, or undefined. */
     place: (id: string) => {
       const unavailable = refresh();
       if (unavailable) throw unavailable;
       return shared.places.places.find((place) => place.id === id);
     },
-    /** The Save As journal's length: the basis a patch made now names (`patch-place`). */
     journal: () => (shared.saveAs ?? []).length,
     matches({ Inventory }: { Inventory: ShellBasis }) {
       return compareBasis(Inventory, cut.Inventory.basis) === 0;
@@ -397,8 +387,6 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
         const sequence = through.get(event.incarnationId) ?? 0;
         const known = watermark.get(event.lineageId);
         if (known === event.seq && event.seq <= sequence) continue;
-        // The SDK numbers every event from 1 in an incarnation. An unseen roster row is fine;
-        // a missing event would leave the sequence incomplete. Validate before opening any store.
         if (known !== undefined || event.seq !== sequence + 1)
           throw Error(
             `Document lineage sequence gap or conflict in ${event.incarnationId}: expected ${sequence + 1}, received ${event.seq}`,
@@ -410,14 +398,12 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
         if (event.kind !== "save-as" || event.fromKey === event.toKey) continue;
         const { fromKey, toKey } = event;
         moves.push(event);
-        // A Place's document is its own column: a Save As renames that one value.
         places = {
           places: places.places.map((place) =>
             place.document === fromKey ? { ...place, document: toKey } : place,
           ),
         };
       }
-      // Persist appends in host commit order, which also orders saves across SDK incarnations.
       const saveAs = [...(shared.saveAs ?? []), ...moves];
       const inventory = ok({ documents, sessions, saveAs });
       const install = () => {
@@ -490,13 +476,7 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
       }
     },
     act,
-    /** The Place Pea last opened for `thread`, if any since this host start. */
     shownFor: (thread: string): string | undefined => shown[thread]?.place,
-    /**
-     * The door's act. One that arrives while a Save As store move applies is held until the move
-     * ends, committed or aborted, then runs on the rows it left (PlaceStore.tla, HostApplies): the
-     * window never retries, and an edit is never dropped by a Save As.
-     */
     async answer(request: ShellAct): Promise<ShellActResult> {
       for (;;) {
         const ends = lineageEnds;

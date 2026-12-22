@@ -1,14 +1,7 @@
 using Pe.Shared.RevitData;
 namespace Pe.Revit.DocumentData.Parameters;
 
-// FOOTGUN: Literal PE_* names are project/fixture data only; runtime logic must not treat the
-// prefix as a parameter-authority signal.
-// Shared-vs-local classification resolves ONLY through this engine's ParameterIdentity, captured
-// shared GUIDs, injected parameter-service evidence, or resolved shared definitions. A name that
-// starts with PE_ proves nothing about who owns the parameter — real projects carry PE_-prefixed
-// local parameters, and real PE shared parameters carry names that do not. Defaults, projection,
-// and host examples are covered by the same rule; a name-prefix shortcut here reads as correct on
-// the fixtures and is wrong in the field.
+// FOOTGUN: Revit permits local parameters named PE_*. Inferring shared ownership from that prefix misclassifies them.
 public static class ParameterIdentityEngine {
     public static string GetParameterKey(
         Document doc,

@@ -1,9 +1,3 @@
-/**
- * What a Timeline mark opens when it has more to say than one address: an alternative's provenance
- * and why it stands rejected (the host's durable reason, its pins, what its Work changed against the
- * point it forked from, read through `decision.compare`), or a sync's content status and the designs
- * it reaches (`document.sync.impact`).
- */
 import { useEffect, useState } from "react";
 import type {
   DocumentKey,
@@ -25,16 +19,11 @@ import { SyncImpactCheck } from "./sync-impact";
 
 type AlternativeTarget = Extract<ShellTimelineTarget, { kind: "alternative" }>;
 
-/**
- * `?at=<point>` on the route on screen: the document as that point sealed it. The Place on screen
- * stays named, so Live returns to it even when its document is no longer open.
- */
 export function atHref(pathname: string, document: DocumentKey, point: string) {
   const place = browserAddress().searchParams.get("place");
   return `${pathname}?${new URLSearchParams({ ...(place && { place }), target: document, at: point })}`;
 }
 
-/** What the alternative's revision changed against its base point, from the one compare owner. */
 function useWorkAgainstBase(document: DocumentKey, target: AlternativeTarget) {
   const [state, setState] = useState<{ result?: CompareResult; error?: string } | null>(null);
   useEffect(() => {
@@ -66,7 +55,6 @@ export function AlternativeDetail(p: {
   const document = p.event.scope.document;
   const base = useWorkAgainstBase(document, p.target);
   const { adoption } = p.target;
-  // The event's own revision (0 for its fork): what this mark is about, here and in Compare.
   const alternative = {
     kind: "alternative",
     alternativeId: p.target.id,
@@ -93,7 +81,6 @@ export function AlternativeDetail(p: {
           {adoption.skipped.map(({ id }) => id).join(", ")}
         </span>
       )}
-      {/* What this revision's kept evidence says, as the host read it. Evidence is never a decision. */}
       {p.target.evidence.length ? (
         p.target.evidence.map((e) => (
           <span

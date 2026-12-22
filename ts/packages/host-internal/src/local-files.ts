@@ -19,11 +19,6 @@ export const readFileStringOrEmpty = Effect.fnUntraced(function* (
   return result._tag === "Success" ? result.success : "";
 });
 
-/**
- * BOM-aware text read for files whose encoding the writer owns — Revit writes
- * Revit.ini as UTF-16 LE, which a plain UTF-8 decode turns into NUL-interleaved
- * garbage that silently matches nothing.
- */
 export const readFileStringBomAwareOrEmpty = Effect.fnUntraced(function* (
   path: string,
   operationKey: string,

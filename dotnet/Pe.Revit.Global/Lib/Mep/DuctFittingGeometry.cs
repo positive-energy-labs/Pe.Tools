@@ -4,7 +4,6 @@ using System.Globalization;
 namespace Pe.Revit.Global.Lib.Mep;
 
 internal static class DuctFittingGeometry {
-    // Exact parameter identity and Angle spec, instance before symbol; labels are never numerical inputs.
     internal static DuctFact? Angle(Element element) {
         try {
             foreach (var owner in new[] { element, element.Document.GetElement(element.GetTypeId()) }.OfType<Element>()) {

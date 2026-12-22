@@ -1,5 +1,3 @@
-/** The one head band (B14, B17): a pane head, a folded lip and a section head are this one row.
- *  Its children shrink with the head, and the last one truncates (a long figure head). */
 import type { ElementType, HTMLAttributes, ReactNode } from "react";
 import { useHint } from "../overlay/index.tsx";
 

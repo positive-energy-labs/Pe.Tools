@@ -1,16 +1,3 @@
-/**
- * Single portable composition root for `@pe/host-core` (ADR 0072).
- *
- * Composes every core service (`CoreServices`) from the frozen bottom ports (`CorePorts`) with
- * zero module-level state, so independent host instances run side by side in one process: every
- * map, clock, PubSub and fiber below is allocated when the layer builds and ends with its `Scope`.
- *
- * Background work each build starts, and who owns it:
- * - `PrincipalVerifier.runs` → `RunRegistry.apply` (Stop cancels the run's actions): the journal
- *   slice, inside `journalLayer`, together with boot `ActionJournal.reconcile()`. Not repeated here.
- * - `RevitFleet.events` and `ContentStore.changes` → `FactClock`: here (`factFeedLayer`). Neither
- *   source knows the read door exists; the composition root is where they meet.
- */
 import type { DocumentKey, FeedDep } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { max } from "drizzle-orm";
@@ -82,7 +69,6 @@ import {
 
 export { resolveRoster, dispatchRead, executionTargetScope } from "./fleet/revit-read.ts";
 
-/** Every bottom port a shell (desktop, Cloudflare Worker/DO, or Gate 3 in-memory test) provides. */
 export type CorePorts =
   | AuthorityDb
   | CacheDb
@@ -94,10 +80,8 @@ export type CorePorts =
   | HostConfig
   | HostContributions;
 
-/** Captured before journal reconciliation or fleet subscriptions can commit startup facts. */
 export class HostFactStart extends Context.Service<HostFactStart, number>()("pe/HostFactStart") {}
 
-/** Every core domain service composed by `hostCoreLayer`. */
 export type CoreServices =
   | HostFactStart
   | RevitFleet
@@ -131,15 +115,9 @@ export interface HostCoreOptions {
 }
 
 const slot = (document: FleetDocument) => `${document.sessionId}\0${document.act.key}`;
-/** Which opening a roster row is. A new revision of the same opening arrives as `document-changed`. */
 const openStamp = ({ act: { fence } }: FleetDocument) =>
   [fence.incarnationId, fence.openId, fence.keyEpoch].join("\0");
 
-/**
- * Moves `FactClock` from Revit and content changes, so a read whose deps move mid-evaluation
- * retries (and a later caller never joins a flight that started before the change). One fiber per
- * source, subscribed before the build returns, ended by the layer's `Scope`.
- */
 const factFeedLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const fleet = yield* RevitFleet;
@@ -147,7 +125,6 @@ const factFeedLayer = Layer.effectDiscard(
     const db = yield* AuthorityDb;
     const clock = yield* FactClock;
     const moved = yield* makeMovedFacts;
-    /** A failed fact write still moves the clock: in-flight reads retry; the feed re-reads later. */
     const commit = (deps: ReadonlyArray<FeedDep>) =>
       deps.length === 0
         ? Effect.void
@@ -156,8 +133,6 @@ const factFeedLayer = Layer.effectDiscard(
             Effect.catch(() => Effect.sync(() => deps.forEach((dep) => clock.commitSync(dep)))),
           );
 
-    // `${sessionId}\0${documentKey}` → that row in the last roster this build saw. A session
-    // ending is always followed by a roster without it, so the roster diff covers it.
     let opens = new Map<string, FleetDocument>();
     let sessions = new Set<string>();
     let lastComplete: boolean | undefined;
@@ -220,10 +195,6 @@ const factFeedLayer = Layer.effectDiscard(
   }),
 );
 
-/**
- * Composes the full portable `@pe/host-core` service graph from `CorePorts`. Every call builds one
- * independent host: two calls never share a service instance, whatever memo map builds them.
- */
 export function hostCoreLayer(
   options: HostCoreOptions = {},
 ): Layer.Layer<CoreServices, never, CorePorts> {
@@ -241,16 +212,7 @@ export function hostCoreLayer(
     ? options.nativeOutput.pipe(Layer.provideMerge(rawFleet))
     : rawFleet;
 
-  // Build ONE FactClock (with `externalSeq` backed by AuthorityDb `max(host_fact.seq)` for P-064)
-  // and Cache/History BEFORE journal/homes so WorkWrite, ActionJournal (including automatic
-  // after-write History checkpoints), HomesService, RevitFleet, ContentStore, and ReadDoor all
-  // share the single monotonic clock and history store (P-025, P-049, P-064).
   const clock = FactClock.layerWithDb(options.factClockMaxDeps);
-  // One Work route registry: the journal checks puts against it and history reads stamps with it.
-  // History seals the document's observed Space evidence as point membership; the one selection
-  // resolver reads both, so every door resolves a side through the same owners.
-  // A point records its document's model state now (`live-state.ts`): the roster's opening and the
-  // links Revit reads loaded in it. The same link read serves the live Space door and Compare.
   const liveSources = liveSourcesLayer.pipe(Layer.provide(fleet));
   const historyOpening = Layer.effect(
     HistoryOpening,
@@ -267,7 +229,6 @@ export function hostCoreLayer(
     Layer.provideMerge(liveSources),
     Layer.provideMerge(rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
   );
-  // History, rehearsal and pins move the same `clock` inside their own commits (`makeMovedFacts`).
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
     buildReceiptsLayer,
@@ -276,7 +237,6 @@ export function hostCoreLayer(
   const journal = journalLayer().pipe(
     Layer.provideMerge(Layer.mergeAll(fleet, clock, cacheAndHistory)),
   );
-  // Alternatives publish adopted intent through the journal's Work owner, so they build over it.
   const homes = Layer.mergeAll(
     homesServiceLayer,
     homeReadLayer(options.homeRead),
@@ -292,10 +252,6 @@ export function hostCoreLayer(
       ? doorBase.pipe(Layer.provide(Layer.succeed(ReadDoorMaxRetries, options.readDoorMaxRetries)))
       : doorBase;
 
-  // No cast: the compiler proves every requirement is a `CorePort`. `fresh`: the slice layers are
-  // module constants and Effect memoizes layers by reference (a forked memo map reads its parent's
-  // entries), so without it a second host built through the same memo map would reuse the first
-  // host's fleet, journal and clock. Each call is one host; sharing inside it is unchanged.
   const start = Layer.effect(
     HostFactStart,
     Effect.gen(function* () {

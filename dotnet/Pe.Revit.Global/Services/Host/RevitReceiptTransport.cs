@@ -1,6 +1,5 @@
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>Request-scoped correlation for native diagnostics.</summary>
 public static class RevitReceiptTransport {
     private static readonly AsyncLocal<string?> Request = new();
 

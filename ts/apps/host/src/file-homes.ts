@@ -9,22 +9,11 @@ import type { DocumentRow } from "./session-inventory.ts";
 
 type OpenModels = readonly Pick<DocumentRow, "projectHome">[];
 
-/**
- * The one file-home resolver a runtime owns (ADR 0071 Seam 3): its open models and its Pods roots.
- * Every file-Work door (route-state binding, command admission, the Timeline's Pod files) resolves
- * a home through one of these, so the doors cannot drift on what `<home>/<path>` names.
- */
 export type FileHomes = {
-  /** The folder a file address is relative to, or null when its home does not resolve here. */
   readonly resolve: (home: FileHome) => Promise<string | null>;
-  /** Why a file cannot bind Work here, or null: its home resolves and its path has its disk casing. */
   readonly admit: (file: FileAddress) => Promise<string | null>;
 };
 
-/**
- * `documents` answers the open models at each use; `podsRoots` absent means the product's own Pods
- * roots, read at each use.
- */
 export function fileHomes(
   documents: () => OpenModels | Promise<OpenModels>,
   podsRoots?: PodsRoots,
@@ -37,12 +26,6 @@ export function fileHomes(
   };
 }
 
-/**
- * The folder a file address is relative to, or null when it does not resolve here (ADR 0071
- * Seam 3: an unresolved home refuses at bind). `project:<id>` resolves through the open model whose
- * accepted project home has that id (`projectSettingsHomeId`); no open model, no project home. A
- * Pod resolves to its folder; the write door still re-checks that the Pod is enabled.
- */
 async function resolveFileHome(
   home: FileHome,
   documents: OpenModels,
@@ -57,7 +40,6 @@ async function resolveFileHome(
   return openProject(home, documents)?.root ?? null;
 }
 
-/** File Work addresses a home, not a document key. Multiple models can share that home. */
 export function openProject(home: FileHome, documents: OpenModels) {
   for (const { projectHome } of documents) {
     if (!projectHome) continue;
@@ -69,13 +51,6 @@ export function openProject(home: FileHome, documents: OpenModels) {
   return null;
 }
 
-/**
- * Why a file cannot bind Work, or null. Its home must resolve, and each existing segment its caller
- * spells must match a directory entry exactly: NTFS folds case, so `Fans.json` and `fans.json`
- * would otherwise mint two Works for one file. A segment that does not exist yet binds as spelled.
- * A home's `Settings` folder is the contract's spelling, never the caller's (`HOME_SETTINGS_FILE`
- * admits no other), so it binds over whatever casing that folder has on disk.
- */
 export function fileWorkRefusal(file: FileAddress, root: string | null): string | null {
   if (root === null) return `The ${file.home} home does not resolve here; no Work was bound.`;
   const contractSpelled = file.home.startsWith("pod:") ? 0 : 1;

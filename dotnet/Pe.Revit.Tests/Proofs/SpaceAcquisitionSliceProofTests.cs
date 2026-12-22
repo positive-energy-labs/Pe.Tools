@@ -8,16 +8,6 @@ using Pe.Space;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Native proofs for bounded scene acquisition on the single-projection path (<see cref="SceneProjector" />)
-///     and single-owner <see cref="SpaceAcquisitionStore" />:
-///     1) Repeated identical bounded slices resume warm without re-exporting prefix elements and match unbounded bytes.
-///     2) Bounds-only straddler + interior elements acquire in requested-area-centre-first order (not ElementId order),
-///        store whole source-local geometry in the single store, replay offline once complete, and match unbounded bytes.
-///     3) Open-transaction uncached time exhaustion declares terminal <c>slice-budget-exhausted</c> without staging.
-///     4) Warm prefix replay never pre-expires a tight <c>sliceMaxMilliseconds</c> budget.
-///     5) Mid-acquisition cancellation leaves <see cref="SpaceAcquisitionStore" /> consistent and resumable.
-/// </summary>
 public sealed class SpaceAcquisitionSliceProofTests {
     [Test]
     public void StagedReadsAdvanceWithoutPrefixReplayAndSealOnce(UIApplication uiApplication) {
@@ -171,7 +161,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(totalNativeCalls, Is.EqualTo(13 * nativeCallsPerCube),
                 "Across all 5 slices, every element must be tessellated natively exactly once.");
 
-            // Single cold unbounded acquisition must produce byte-identical vertex output to the final resumed slice.
             var docKey = PeDocumentIdentity.KeyOf(doc).Value;
             SpaceAcquisitionStore.Closed(docKey);
             using var unboundedBytes = new MemoryStream();
@@ -200,13 +189,8 @@ public sealed class SpaceAcquisitionSliceProofTests {
             DirectShape nearInterior;
             using (var tx = new Transaction(doc, "Create straddler and interior elements")) {
                 tx.Start();
-                // Request bounds [40000..40010, -2..4, -2..4] has centre (40005, 1, 1).
-                // Deliberately create in reverse distance order so ElementId order disagrees with area-first order:
-                // 1) straddler (lowest ID): [39995..40003, 0..1, 0..1], crosses MinX = 40000, distSq = 4.
                 straddler = Box(doc, 39995, 0, 0, 8, 1, 1);
-                // 2) farInterior (middle ID): [40008..40009, 0..1, 0..1], inside bounds, distSq = 9.
                 farInterior = Box(doc, 40008, 0, 0, 1, 1, 1);
-                // 3) nearInterior (highest ID): [40004.5..40005.5, 0..1, 0..1], contains centre (40005, 1, 1), distSq = 0.
                 nearInterior = Box(doc, 40004.5, 0, 0, 1, 1, 1);
                 tx.Commit();
             }
@@ -220,7 +204,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 ContextRepresentation: SceneContextRepresentation.Meshes,
                 SliceMaxElements: 1);
 
-            // Slice 1: area-first ordering picks nearInterior (distSq = 0), defers straddler + farInterior.
             using var slice1Bytes = new MemoryStream();
             var slice1 = Scene.Write(doc, request, slice1Bytes);
             var callsPerBox = slice1.Work.NativeGeometryCalls;
@@ -233,7 +216,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(slice1.Elements.Select(e => e.Handle.ElementId), Is.EqualTo(new[] { nearInterior.Id.Value() }),
                 "Bounds-only acquisition must prioritize requested-area centre first, not ElementId order.");
 
-            // Slice 2: reuses nearInterior warm (zero native calls), acquires straddler whole (distSq = 4), defers farInterior.
             using var slice2Bytes = new MemoryStream();
             var slice2 = Scene.Write(doc, request, slice2Bytes);
             Assert.That(slice2.Completeness.Complete, Is.False);
@@ -245,7 +227,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(slice2.Elements.Select(e => e.Handle.ElementId),
                 Is.EqualTo(new[] { nearInterior.Id.Value(), straddler.Id.Value() }));
 
-            // Slice 3: reuses nearInterior + straddler warm, acquires farInterior (distSq = 9) to completion.
             using var slice3Bytes = new MemoryStream();
             using var staging = SpaceStaging.Begin();
             var slice3 = Scene.Write(doc, request, slice3Bytes, staging: staging);
@@ -261,7 +242,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(slice3.Elements.Select(e => e.Handle.ElementId),
                 Is.EqualTo(new[] { nearInterior.Id.Value(), straddler.Id.Value(), farInterior.Id.Value() }));
 
-            // Completed snapshot stages all 3 elements whole (including the straddler) for offline replay.
             Assert.That(receipt?.Snapshot, Is.Not.Null, "Completed bounds scene must stage snapshot.json.");
             var snapshot = JsonConvert.DeserializeObject<SpaceObservationSnapshot>(
                 File.ReadAllText(Path.Combine(staging.Folder, "snapshot.json")), SpaceReplayProtocol.CreateJsonSettings())!;
@@ -272,7 +252,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 Assert.That(elRef.ChunkSha256, Is.Not.Null);
             }
 
-            // Final sliced scene bytes must equal a single cold unbounded acquisition's bytes.
             var docKey = PeDocumentIdentity.KeyOf(doc).Value;
             SpaceAcquisitionStore.Closed(docKey);
             using var unboundedBytes = new MemoryStream();
@@ -307,9 +286,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 tx.Commit();
             }
 
-            // Inside an open transaction the document is modifiable, so partition.CanUseSession is false and nothing
-            // enters session memory. Candidate 0 is read uncached and spends > 0.0001 ms with cachedInSession false;
-            // candidate 1 then stops with terminal "slice-budget-exhausted": repeating could never advance.
             var request = new SceneRequest(
                 [focus.Id.Value()],
                 ContextPaddingFt: 50,
@@ -357,7 +333,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 tx.Commit();
             }
 
-            // Warm focus + candidate 0 (SliceMaxElements: 2), leaving 3 uncached.
             var request = new SceneRequest(
                 [focus.Id.Value()],
                 ContextPaddingFt: 50,
@@ -371,8 +346,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 Assert.That(warm.Elements, Has.Count.EqualTo(2));
             }
 
-            // Warm hits spend nothing on the slice clock: each identical tight call replays its warm prefix,
-            // reaches the first miss, caches it, and stops resumably until complete.
             var tight = request with { SliceMaxElements = null, SliceMaxMilliseconds = 0.0001 };
             var prevElements = 2;
             var prevDeferred = 3;
@@ -425,7 +398,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 MaxTriangles: 100000,
                 ContextRepresentation: SceneContextRepresentation.Meshes);
 
-            // Deterministically cancel right after 2 elements have been recorded into SpaceAcquisitionStore.
             using var cts = new CancellationTokenSource();
             var recordedCount = 0;
             string cancelledFolder;
@@ -442,7 +414,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(Directory.Exists(cancelledFolder), Is.False,
                 "Disposing an interrupted staging must leave no partial folder behind.");
 
-            // Resume with a fresh token: the 2 completed pre-cancel elements hit warm, only the remaining 4 read natively.
             using var resumedBytes = new MemoryStream();
             var resumed = Scene.Write(doc, request, resumedBytes);
             Assert.That(resumed.Completeness.Complete, Is.True);
@@ -452,7 +423,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(resumed.Work.ContextGeometryCalls, Is.EqualTo(4),
                 "Only the 4 elements not yet acquired before cancel may read native geometry.");
 
-            // Final resumed bytes must equal a fresh unbounded acquisition from an empty store.
             var docKey = PeDocumentIdentity.KeyOf(doc).Value;
             SpaceAcquisitionStore.Closed(docKey);
             using var freshBytes = new MemoryStream();
@@ -513,13 +483,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
         }
     }
 
-    /// <summary>
-    ///     One search per capture with one box per focus member, staging each omission once and resolving each box to only
-    ///     the omissions that bear on it: each slice stop's deferrals as one placement-wide omission and one counted gap, never
-    ///     an element row (Chadds SA 7 detailed wrote 35,377 of each, 39.46 MB), and every bounded omission on the member box
-    ///     it lies in only (Chadds SA 7 overview, Cleremont SA 19 and Walden EX 37
-    ///     detailed once repeated the whole list on every box, then each overlapping-box omission once per box).
-    /// </summary>
     [Test]
     public void ManyMemberSlicesStageEachBoxWithOnlyTheOmissionsThatBearOnIt(UIApplication uiApplication) {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);

@@ -37,8 +37,6 @@ const observation = { at: ms, id: z.string().min(1) };
 const fact = { at: ms, seq: z.int().positive() };
 const receipt = { ...fact, id: z.string().min(1), revision: z.int().positive() };
 
-// Only attention is additive. Tray spans can overlap and stop at trayCutoffMs.
-// Attention continues as unknown through asOfMs, including during reading pauses.
 const row = z.discriminatedUnion("source", [
   z.strictObject({
     source: z.literal("tray"),

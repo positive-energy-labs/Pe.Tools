@@ -3,9 +3,6 @@ using Pe.Revit.SettingsRuntime.Json.ValueDomains;
 
 namespace Pe.Revit.SettingsRuntime.Json.Converters;
 
-/// <summary>
-///     JSON converter for BuiltInCategory that serializes to/from user-visible category labels.
-/// </summary>
 public class BuiltInCategoryConverter : JsonConverter<BuiltInCategory> {
     private static readonly Lazy<Dictionary<string, BuiltInCategory>> LabelMap =
         new(() => CategoryNamesValueDomain.GetLabelToBuiltInCategoryMap());

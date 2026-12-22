@@ -223,8 +223,6 @@ export const PART_GUIDES: Record<string, PartGuide> = {
   },
 };
 
-// Display names for spec ids (I1: name the Subject). Unknown ids fall back to a humanized id, so a new
-// actor, Revit, document or job added to HostWorld.tla still renders without touching this file.
 const DOC_LABELS: Record<string, string> = {
   d_main: "Tower_HVAC_Loc1.rvt",
   d_link: "Tower_MEP_Link.rvt",
@@ -299,16 +297,11 @@ interface EventCtx {
   revit: string;
   doc: string;
   detail: string;
-  /** Fence verdict of the op this event moved, when it moved one. */
   fenceOk: boolean | null;
   kind: string | null;
   refused: boolean;
 }
 
-/**
- * One plain-English line for what the last TLC step did and why the engineer's model stayed safe.
- * Keyed on HostWorld.tla action names; any action not listed falls back to the spec's own detail text.
- */
 export function describeEvent(e: EventCtx): { tone: Tone; text: string } {
   const you = nameActor(e.actor).endsWith("(you)");
   const who = you ? "You" : nameActor(e.actor);
@@ -491,7 +484,6 @@ export function describeEvent(e: EventCtx): { tone: Tone; text: string } {
   }
 }
 
-/** Plain-English group for an enabled TLC action, by its name's verb. Unknown names land in Flow. */
 export type ActionGroup = "Flow" | "Lifecycle" | "Revit faults" | "Recovery";
 export const ACTION_GROUPS: ActionGroup[] = ["Flow", "Lifecycle", "Revit faults", "Recovery"];
 export function groupForAction(name: string): ActionGroup {

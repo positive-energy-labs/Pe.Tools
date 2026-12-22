@@ -1,7 +1,3 @@
-/**
- * The J4 Space fixtures: C#-shaped snapshot JSON, the private staging handoff as Revit writes it,
- * and direct `Pe.Space.Replay` through the real built runner, shared by the J4 drives.
- */
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { SpaceRunner } from "@pe/host-core";
 import { Effect } from "effect";
@@ -22,13 +18,11 @@ import {
 export const DOC = documentKeySchema.parse("doc-space-offline");
 export const LINK = "doc-space-offline-link";
 export const FENCE = { incarnationId: "inc-sp", openId: "open-sp-1", keyEpoch: 1 };
-/** The link's own opening: a loaded link is its own roster row, never the host's opening. */
 const LINK_FENCE = {
   incarnationId: FENCE.incarnationId,
   openId: "open-sp-link",
   keyEpoch: 1,
 };
-/** One placement of the link document at revision 5, as Revit's source read reports it. */
 export const linkPlacement = (placement: string, toHost: number[], revision = 5) => ({
   key: LINK,
   fence: LINK_FENCE,
@@ -36,8 +30,6 @@ export const linkPlacement = (placement: string, toHost: number[], revision = 5)
   placement,
   toHost,
 });
-/** The roster Revit reports while `linkedSources` is read: host revision 9, the link at 5 placed
- * twice (rotated and reflected), exactly as a capture records them. */
 export const LINKED = {
   revision: 9,
   links: [
@@ -78,7 +70,6 @@ export const linkSource = (linkUniqueId: string, toHost: number[], loaded = true
   openWorksets: "",
 });
 
-/** Snapshot JSON as Newtonsoft writes C# `SpaceObservationSnapshot` (null members omitted). */
 export function snapshotOf(opts: {
   token: string;
   revision: number;
@@ -144,7 +135,6 @@ const beamRef = {
 export const OCCUPIED: Aabb = { minX: 0, minY: -5, minZ: 0, maxX: 40, maxY: 25, maxZ: 14 };
 export const EMPTY: Aabb = { minX: 100, minY: 0, minZ: 0, maxX: 140, maxY: 20, maxZ: 14 };
 export const scenePsc1 = (() => {
-  // The header binds the picture to its opening and draws the pinned beam as focus.
   const json = new TextEncoder().encode(
     JSON.stringify({
       evidence: { documentKey: DOC, revision: 9 },
@@ -163,7 +153,6 @@ export const scenePsc1 = (() => {
   return b;
 })();
 
-/** What the C# `SpaceStaging` writer does: files under `<state>/cache/space-staging/<token>/`. */
 export function stage(
   stateDir: string,
   files: { snapshot?: unknown; chunks?: Uint8Array[]; scene?: Uint8Array },
@@ -220,7 +209,6 @@ export const withoutTimings = (value: unknown): unknown =>
         )
       : value;
 
-/** Every source a capture reads while the roster is `LINKED`: the host and both link placements. */
 export const linkedSources = () => [
   hostSource(9),
   linkSource("inst-rotated", ROTATED_LINK),
@@ -241,7 +229,6 @@ export const occupiedSnapshot = (token = "producer") =>
     chunks: [beam.ref],
   });
 
-/** Direct `Pe.Space.Replay` on the same snapshot and bytes, through the same runner binary. */
 export const direct = (snapshot: unknown, question: unknown) =>
   settle(
     Effect.gen(function* () {
@@ -252,11 +239,9 @@ export const direct = (snapshot: unknown, question: unknown) =>
     }).pipe(Effect.provide(desktopSpaceRunnerLayer({ command: { executable: RUNNER_BINARY } }))),
   ) as Promise<Record<string, any>>;
 
-/** Created inside a rehearsal: Revit's UniqueId ends in its ElementId (900001 = 0xdbba1). */
 export const TRIAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-000dbba1";
 export const TRIAL_ELEMENT = 900001;
 
-/** A trial region as Revit read it inside the rolled-back group, as `stage` files: one new duct across the route. */
 export const trialRegion = ({
   elementId = TRIAL_ELEMENT,
   uniqueId = TRIAL_DUCT,

@@ -20,9 +20,6 @@ const suiteDir = dirname(fileURLToPath(import.meta.url));
 const modelsDir = join(suiteDir, "models");
 const repoDir = resolve(suiteDir, "../../..");
 const artifactsDir = join(repoDir, ".artifacts");
-// The budget catches a model whose state space blew up. It counts distinct states, which no machine
-// changes: a 180 s wall-clock budget failed PlaceStore (14.0 M states) at 180.6 s on a loaded box
-// that passed it in 175 s the run before. The timeout only stops a runaway search.
 const maxDistinctStates = 20_000_000;
 const runawaySeconds = 900;
 const minimumBaselineStates = 25;
@@ -113,8 +110,6 @@ function selectChecks(names: string[], withMutants: boolean): Check[] {
     }
     const uncommented = spec.replace(/\\\*[^\r\n]*/g, "");
     const [property, extraProperty] = uncommented.matchAll(/^[ \t]*PROPERT(?:Y|IES)\b/gm);
-    // TLC's anonymous liveness error is attributable only when the final
-    // config section declares exactly one property and it is the target.
     const soleTemporalProperty =
       property !== undefined &&
       extraProperty === undefined &&
@@ -241,14 +236,12 @@ function invokeTlc(
   else if (result.error || result.signal) verdict = "ERROR";
   else if (/^Error:\s+Deadlock reached\./m.test(output)) verdict = "DEADLOCK";
   else if (passed && check.target) verdict = "SURVIVED";
-  // A count that did not parse is over budget too: an unread state space is not a proven one.
   else if (passed)
     verdict = Number(states?.replaceAll(",", "")) <= maxDistinctStates ? "PASS" : "OVER_BUDGET";
   else if (result.status && killer) {
     verdict = check.target ? (killer === check.target ? "KILLED" : "WRONG_KILL") : "INVARIANT";
   }
 
-  // On failure TLC's search frontier can be shorter or longer than its printed witness.
   const depth =
     initialDepth ??
     traceDepth?.[1] ??

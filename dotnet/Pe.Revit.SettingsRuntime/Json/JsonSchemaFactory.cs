@@ -1,10 +1,10 @@
+using Pe.Shared.HostContracts;
 using Pe.Shared.HostContracts.SettingsStorage;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Linq;
 using NJsonSchema;
 using NJsonSchema.Generation;
-using NJsonSchema.NewtonsoftJson.Generation;
 using Pe.Revit.SettingsRuntime.Json.ValueDomains;
 using Pe.Revit.SettingsRuntime.Json.SchemaDefinitions;
 using Pe.Revit.SettingsRuntime.Json.SchemaProcessors;
@@ -147,9 +147,8 @@ public static class JsonSchemaFactory {
         return schema;
     }
 
-    private static NewtonsoftJsonSchemaGeneratorSettings CreateGeneratorSettings(JsonSchemaBuildOptions options) {
-        var settings = new NewtonsoftJsonSchemaGeneratorSettings {
-            FlattenInheritanceHierarchy = true,
+    private static ContractSchemaSettings CreateGeneratorSettings(JsonSchemaBuildOptions options) {
+        var settings = new ContractSchemaSettings {
             AlwaysAllowAdditionalObjectProperties = false,
             SerializerSettings = new JsonSerializerSettings {
                 NullValueHandling = NullValueHandling.Ignore,
@@ -274,7 +273,3 @@ public static class JsonSchemaFactory {
         ) => throw new NotSupportedException();
     }
 }
-
-// Schemas are served live over HTTP (GET /schemas/settings/...) — the disk-writing
-// JsonSchemaDocumentService died with the URL-native move: settings schemas are
-// session state (value-domain samples come from the open document) and must not persist.

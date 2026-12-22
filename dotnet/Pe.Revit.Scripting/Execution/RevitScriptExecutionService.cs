@@ -31,7 +31,6 @@ public sealed class RevitScriptExecutionService(
 
     private const string AuthoringShapeHint = "Inline scriptContent accepts Execute-body statements such as WriteLine(\"...\"), with optional leading using directives, or a full container class: public sealed class Script : PeScriptContainer { public override void Execute() { WriteLine(\"...\"); } }. Execute() returns void. Pod scripts are normal C# files with one PeScriptContainer; pod.json entrypoints are runnable by key. Inside Execute(), use doc, uidoc, app, selection, revitVersion, ct, Artifacts, Result(...), and WriteLine(...).";
 
-    /// <summary>Standard wiring for the bridge transport.</summary>
     public static RevitScriptExecutionService CreateDefault(
         Func<UIApplication?> uiApplicationAccessor,
         Action<string>? notificationSink = null
@@ -52,7 +51,6 @@ public sealed class RevitScriptExecutionService(
         ExecuteRevitScriptRequest request,
         string executionId,
         ScriptCancellationScope? cancellation = null,
-        // The scope of the op this run is inside, when an op runner is watching it: its window is this run's own call.
         OperationScope? within = null
     ) {
         cancellation ??= ScriptCancellationScope.None;
@@ -110,7 +108,6 @@ public sealed class RevitScriptExecutionService(
                 output.Attribution = PodReceipt.ForOperation(null, "scripting.execute", null, PodRunOutcome.Failed, [], null);
             } else {
                 var bundle = request.SourceBundle ?? throw new ArgumentException("A Pod execution requires the host-captured sourceBundle.");
-                // net48 also treats drive-relative paths as rooted. Never resolve a Pod against the process cwd.
                 if (request.PodDirectory is not { Length: >= 3 } path ||
                     !(path.StartsWith(@"\\", StringComparison.Ordinal) || char.IsLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/'))
                     throw new ArgumentException("A Pod execution requires the absolute podDirectory from the host capture.");

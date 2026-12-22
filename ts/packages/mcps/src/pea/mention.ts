@@ -8,12 +8,10 @@ import {
   recentKey,
 } from "@pe/host-contracts/agent";
 type Mention = Pick<Capability, "key" | "kind" | "title"> & {
-  /** The facts a first hop may use, observed when the mention was sent. */
   facts: Record<string, string | number | boolean | null>;
   takenAt: string;
 };
 
-/** Follow observed Save As lineage from an immutable sent mention. */
 export function readDocumentMention(
   catalog: { machine: MentionMachine },
   sentKey: string,
@@ -39,14 +37,12 @@ export function readDocumentMention(
   return documentRows(catalog).find((row) => row.key === current);
 }
 
-/** Build the mention for a row, snapshotting the facts a first hop needs. Pure. */
 export function mentionOf(
   row: Capability,
   catalog: { at: string; machine: MentionMachine; recents?: CapabilityRecent[] },
 ): Mention {
   if (row.kind === "recent") {
     const recent = catalog.recents?.find((entry) => recentKey(entry) === row.key);
-    // A local key carries its path; a cloud key only its guids.
     const path =
       recent?.path ??
       (row.key.startsWith("recent:cloud:") ? null : row.key.slice("recent:".length));
@@ -64,7 +60,6 @@ export function mentionOf(
         year: recent?.year ?? null,
         savedYear: recent?.savedYear ?? null,
         open: inventoryKnown(catalog.machine) ? false : null,
-        // The source `pe-revit doc open` and the Instances open launch take: a path or `cld://…`.
         openWith: path,
       },
     };

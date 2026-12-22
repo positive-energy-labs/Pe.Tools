@@ -5,7 +5,6 @@ import { HttpRouter, HttpServerResponse } from "effect/http";
 import { requireHostMount } from "../command-registry.ts";
 import { InvalidRead } from "../http-problems.ts";
 
-/** History-local, durable reads. An opening or connected Revit session is never required. */
 export const buildRoutes = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const receipts = yield* BuildReceipts;

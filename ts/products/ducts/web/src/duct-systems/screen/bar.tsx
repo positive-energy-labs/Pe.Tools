@@ -10,12 +10,6 @@ import { LeaderDiagram } from "../leader-diagram";
 import { List, Scroll, Table, useCollection, type Column, type RowParts } from "@pe/ui/list";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
-/**
- * The loss bar the tree draws, and its one-line legend.
- * Full width is the group's critical run (Pe's largest fan-to-grille total), so the critical row
- * fills its track and every other row reads as a share of it. Unpriced draws no track: an empty bar
- * would read as zero loss.
- */
 import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { tableOf, type Priced } from "./priced.ts";
@@ -55,11 +49,9 @@ export function BarRules({
 
 export const fmt = (n: number | null | undefined, d = 3) => (n == null ? "—" : n.toFixed(d));
 
-/** Equivalent feet as an engineer reads them: whole feet, one place under ten. */
 export const fmtFt = (ft: number | null | undefined) =>
   ft == null ? "—" : Math.abs(ft) < 10 ? ft.toFixed(1) : Math.round(ft).toLocaleString("en-US");
 
-/** The three parts of a run, in bar order (air order: the unit, the ducts, the grille). The bar is one ink: colour here would claim a meaning the parts do not have. */
 const PARTS = [
   {
     key: "unit",
@@ -74,7 +66,6 @@ const PARTS = [
   { key: "terminal", word: "grille", says: "the terminal's own drop" },
 ] as const;
 
-/** A run's loss pieces are keyed by the run's last row (its terminal) and the piece's own key. */
 const splitKey = (split: Split, piece: string): SubjectKey =>
   `split:${split.rows.at(-1)?.id}/${piece}`;
 function useSplitMembers(split: Split, pieces: readonly { key: string; ids: readonly number[] }[]) {
@@ -87,24 +78,9 @@ function useSplitMembers(split: Split, pieces: readonly { key: string; ids: read
   useMembers(doc, members);
 }
 
-/** The bar's one ink; groups are told apart by hairline dividers and, in the popover, leader lines. */
 const INK = "var(--ink-2)";
 
-/**
- * A run's loss as abutting segments against `scale`: one per element group (a duct type, a fitting
- * family type, ...), each set off by a hairline of the ground, all in one ink. A segment's
- * width is its in-wg share; hovering one lights the elements that pay it, leaving gives the row's set back.
- */
-function SplitFill({
-  split,
-  scale,
-  hint = true,
-}: {
-  split: Split;
-  scale: number;
-  /** Each segment its own hint. The all-systems list draws none: its row's title carries the hint. */
-  hint?: boolean;
-}) {
+function SplitFill({ split, scale, hint = true }: { split: Split; scale: number; hint?: boolean }) {
   const observation = useNativeObservation();
   const mark = useMention();
   const pieces = useMemo(
@@ -147,8 +123,6 @@ function SplitFill({
               />
             );
           });
-        // Unknown is drawn, never blank: a dashed stub past any known share. Ducts skip it: an unpriced
-        // fitting already says so on its own row, and its stub would sit on the grille's.
         const target = observedElements(observation, part.ids);
         const stub =
           part.unpriced > 0 && key !== "duct" ? (
@@ -168,18 +142,11 @@ function SplitFill({
   );
 }
 
-/** One thing wrong or unsure about a system: its tone, its one-word mark and its sentence. */
 export interface SystemIssue {
   tone: "alarm" | "caution";
-  /** The mark's word: what a glance must read without hovering. */
   word: string;
   says: string;
 }
-
-/**
- * Everything a system's row has to say beyond its number, worst first, so a dash is never bare.
- * Empty is a priced system in range, with a stated rating, resting on no unruled join.
- */
 
 export function systemIssues(s: {
   total: number | null;
@@ -187,9 +154,7 @@ export function systemIssues(s: {
   fanless: boolean;
   blocked: boolean;
   provisional: Provisional;
-  /** A Fix row holds the system's ESP (`systemsNeedingFix`, the inbox's own rule). */
   needsFix?: boolean;
-  /** The system's walked networks; none means it is not walked yet. */
   groups?: readonly unknown[];
 }): SystemIssue[] {
   const load = fanLoad(s.total, s.rating);
@@ -203,8 +168,6 @@ export function systemIssues(s: {
         word: "fix",
         says: "needs a fix: a Fix row holds its ESP back",
       },
-    // Not walked yet is calm, not a problem (SURFACE-PHILOSOPHY I2): only a walked network with no
-    // fan-to-terminal run wears caution.
     s.total == null &&
       (s.groups?.length ?? 1) > 0 &&
       !s.fanless &&
@@ -233,10 +196,6 @@ export function systemIssues(s: {
   ].filter((issue): issue is SystemIssue => !!issue);
 }
 
-/**
- * One number for the row's chip and the scrollbar's shade (kaitpw: "moving both fix and set into
- * the notif total"): the issue words plus the Fix and Set rows waiting in the system's scope.
- */
 export function systemNoteCount(
   s: Parameters<typeof systemIssues>[0],
   note: SystemNote | undefined,
@@ -245,23 +204,15 @@ export function systemNoteCount(
   return { issues, total: issues.length + (note?.fix ?? 0) + (note?.set ?? 0) };
 }
 
-/**
- * A system's state mark: the worst issue's word (and "+n" for the rest of its notes), read without hovering.
- * Shape carries severity as well as tone: an alarm is a filled block, a caution an outlined one.
- * Its popover lists the issues and mounts only while open, so hundreds of rows hold no popover
- * content. Each line opens the system, where its inbox rows are. The picture's plate wears the same mark.
- */
 export function SystemMark({
   issues,
   total,
   open,
 }: {
   issues: readonly SystemIssue[];
-  /** `systemNoteCount().total`: the chip's "+n" counts the same notes the scrollbar shades. */
   total: number;
   open: (() => void) | undefined;
 }) {
-  // Set rows alone are a note without an issue word: the chip says so rather than hiding the shade.
   const worst: SystemIssue | undefined =
     issues.find((i) => i.tone === "alarm") ??
     issues[0] ??
@@ -276,7 +227,6 @@ export function SystemMark({
         aria-label={issues.map((i) => i.says).join("; ")}
         data-tone={worst.tone}
         data-e-marker={worst.tone}
-        // A 16 px mark; its fill states the tone, since a button ground would win over the attribute.
         className="inline-flex h-4 shrink-0 items-center border px-1 font-mono text-small whitespace-nowrap"
         style={{
           borderColor: tone,
@@ -305,22 +255,11 @@ export function SystemMark({
   );
 }
 
-/**
- * The all-systems row: the system name, then a minibar filling the rest of the first line, then the
- * ESP Pe computes (over the unit's rating when it states one). The bar is on the system's own scale
- * with the same groups and inks as the strip; with a rating it is required over available, ringed
- * in the alarm tone when over. Unpriced draws no track: an empty bar would read as zero. The
- * state mark after the number carries the issues. The bar draws no tooltips of its own; clicking it opens the shared
- * breakdown popover (`BarPopover`), whose content mounts only while open. Passing over rows never
- * opens an expensive table; the row's own hint still names its fans and state.
- */
 export function systemRowParts(
   s: ReturnType<typeof systemList>[number],
   open: (() => void) | undefined,
   note: SystemNote | undefined,
-  /** The system's fans in words: the row's hover hint carries them. */
   fans: readonly string[] = [],
-  /** The popover's head (the same fans as a table), built only while it is open. */
   head?: () => ReactNode,
 ): RowParts {
   const { issues, total } = systemNoteCount(s, note);
@@ -369,10 +308,8 @@ export function systemRowParts(
   };
 }
 
-/** The loss columns' precision: a short duct really loses ~0.0001 in-wg, and 3 places would read it as 0. */
 const LOSS_PLACES = 4;
 
-/** The table keeps tiny groups behind one expandable row, with each segment still led to it. */
 function BreakdownList({ split, scale, barW }: { split: Split; scale: number; barW: number }) {
   const context = useContext(RuleContext);
   const [expanded, setExpanded] = useState(false);
@@ -383,7 +320,6 @@ function BreakdownList({ split, scale, barW }: { split: Split; scale: number; ba
     [split, scale, context?.nodes],
   );
   const elements = useElementIndex();
-  // A picked row is its split place; a picked element selects the row holding it.
   const picked = entries.find((entry) => selected === splitKey(split, entry.key));
   const element = selected ? elements.idOf(selected) : NaN;
   const current =
@@ -411,7 +347,6 @@ function BreakdownList({ split, scale, barW }: { split: Split; scale: number; ba
       }
     : null;
   const visible = rolled ? [...entries.filter((entry) => !small.includes(entry)), other!] : entries;
-  // The bar sits above the table at its left, so led rows read right to left along the bar.
   const led = visible.filter((row) => row.at.length);
   const rows = [...led.reverse(), ...visible.filter((row) => !row.at.length)];
   useSplitMembers(split, rows);
@@ -421,12 +356,10 @@ function BreakdownList({ split, scale, barW }: { split: Split; scale: number; ba
     row.key === "other" ? setExpanded(true) : owner?.select(splitKey(split, row.key));
   const loss = (row: BarRow) =>
     `${row.dp > 0 || !row.unpriced ? fmt(row.dp, LOSS_PLACES) : "\u2014"}${row.dp > 0 && row.unpriced ? "+?" : ""}`;
-  // A table head names its field; no field is declared, so no column sorts.
   const columns: Column<BarRow>[] = [
     {
       field: "in-wg",
       width: "5rem",
-      // The leader line ends at this cell's middle.
       cell: (row) => (
         <span data-key={row.key} className="font-mono">
           {loss(row)}
@@ -500,7 +433,6 @@ function BreakdownList({ split, scale, barW }: { split: Split; scale: number; ba
           }
           items={rows.map((row) => ({ key: row.key, at: row.at, dashed: row.key === "other" }))}
         >
-          {/* A bounded scroller, so the popover holds a short table and scrolls the rest. */}
           <Scroll className="max-h-96">
             <Table of={of} label="Loss groups and pricing rules" columns={columns} />
           </Scroll>
@@ -624,12 +556,6 @@ function RulePick({ row, work, priced }: { row: BarRow; work: LossesWork; priced
   );
 }
 
-/**
- * The one breakdown popover: the bar is its trigger (hover or click), the per-group list its
- * content, aligned to the trigger's left edge so the large bar sits under (or over) the hovered
- * one wherever the viewport allows. Single-system strip and every all-systems row use this; the
- * content mounts only while open (Portal owns lazy mounting), so 355 rows hold 355 closed roots.
- */
 export function BarPopover({
   split,
   scale,
@@ -639,13 +565,11 @@ export function BarPopover({
 }: {
   split: Split;
   scale: number;
-  /** Drawn above the breakdown, built only while the popover is open. */
   head?: () => ReactNode;
   className?: string;
   children: ReactNode;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  // Closed, it holds no breakdown: hundreds of rows keep only their bars.
   const [barW, setBarW] = useState<number | null>(null);
   return (
     <Popover onOpenChange={(open) => setBarW(open ? (trigger.current?.offsetWidth ?? 0) : null)}>
@@ -657,7 +581,6 @@ export function BarPopover({
       >
         {children}
       </PopoverTrigger>
-      {/* A press inside the breakdown stays there: it never picks the row the bar sits in. */}
       <PopoverContent
         aria-label="loss breakdown by element group"
         side="bottom"

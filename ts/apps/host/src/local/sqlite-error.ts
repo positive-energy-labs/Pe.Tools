@@ -8,10 +8,6 @@ import { Effect } from "effect";
 
 type DbKind = "authority" | "cache";
 
-/**
- * Execute a synchronous SQLite callback on the calling fiber.
- * SQLite errors fail as `DbError`; any other throw stays a defect (after SQLite rollback).
- */
 export function runSyncDb<A>(db: DbKind, label: string, run: () => A): Effect.Effect<A, DbError> {
   return Effect.suspend(() => {
     try {
@@ -27,7 +23,6 @@ export function runSyncDb<A>(db: DbKind, label: string, run: () => A): Effect.Ef
   });
 }
 
-/** Run one synchronous `BEGIN IMMEDIATE` transaction via the canonical `@pe/host-internal/sqlite` helper. */
 export function runSyncTx<TTx, A>(
   dbKind: DbKind,
   label: string,

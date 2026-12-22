@@ -81,8 +81,6 @@ internal static class RehearsalRunner {
         SpaceStagingReceipt? region = null;
         Exception? failure = null;
         try {
-            // Catch recipe failures inside Run. A throw escaping Run itself means uncertain
-            // group start, rollback or disposal, even if the scope has no failure flag.
             _ = scope.Run(spec.Name, () => {
                 opened = true;
                 try {
@@ -93,7 +91,6 @@ internal static class RehearsalRunner {
                     ctx.ThrowIfCancellationRequested();
                     region = spec.Capture?.Invoke(ctx);
                 } catch (Exception ex) { failure = ex; }
-                // A step can throw after committing. Keep its IDs before rollback without replacing its error.
                 try {
                     foreach (var e in ctx.Created()) created.Add(e.Id.Value(), e.UniqueId);
                     ctx.ThrowIfCancellationRequested();

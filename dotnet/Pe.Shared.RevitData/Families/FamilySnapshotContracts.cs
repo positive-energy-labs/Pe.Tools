@@ -1,14 +1,13 @@
+using System.ComponentModel;
 using Pe.Shared.RevitData;
 
 namespace Pe.Shared.RevitData.Families;
 
-/// <summary>
-///     Canonical family/parameter record language shared by DocumentData collection, FamilyFoundry
-///     capture, and the matrix wire. Serialization-clean: built on
-///     <see cref="ParameterDefinitionDescriptor" /> and plain values.
-///     ValuesPerType preserves null (no value) vs "" (empty string value) — renderers coerce, the wire
-///     does not.
-/// </summary>
+[Description(
+    "Canonical family/parameter record language shared by DocumentData collection, FamilyFoundry\n" +
+    "capture, and the matrix wire. Serialization-clean: built on\n" +
+    "ParameterDefinitionDescriptor and plain values.\n" +
+    "ValuesPerType preserves null (no value) vs \"\" (empty string value) — renderers coerce, the wire\ndoes not.\n            ")]
 public sealed record FamilyParameterSnapshot(
     ParameterDefinitionDescriptor Definition,
     LoadedFamilyParameterKind Kind,
@@ -16,30 +15,23 @@ public sealed record FamilyParameterSnapshot(
     string StorageType,
     FormulaState FormulaState,
     string? Formula,
-    // TypeName -> value string. null = no value; "" = empty string value (String params). Preserved as-is.
     IReadOnlyDictionary<string, string?> ValuesPerType,
     ExcludedParameterReason? ExcludedReason = null,
-    /// <summary>
-    ///     That this parameter measures something, and the unit the READING'S OWN DOCUMENT renders it
-    ///     in, so a human surface can stage a bare number with it. Null for anything unmeasurable.
-    /// </summary>
     MeasuredDisplayUnit? DisplayUnit = null
 );
 
-/// <summary>
-///     Authored family-document truth extracted from a family's <c>.rfa</c> document (cached in
-///     <c>DocShadow</c>, persisted by <c>FamilySnapshotStore</c>, returned by <c>Prepare</c>/<c>Extract</c>,
-///     and accepted by <see cref="LoadedFamiliesMatrixRequest.Snapshots" />). Carries zero project-side
-///     decoration (<see cref="FamilySnapshotRecord" /> owns project counts, schedule membership, and
-///     project-resolved parameters). Naming the list <c>AuthoredParameters</c> also makes cross-assignment
-///     with <see cref="FamilySnapshotRecord" /> a compile-time error in structurally typed TypeScript.
-/// </summary>
+[Description(
+    "Authored family-document truth extracted from a family's .rfa document (cached in\n" +
+    "DocShadow, persisted by FamilySnapshotStore, returned by Prepare/Extract,\n" +
+    "and accepted by Snapshots). Carries zero project-side\n" +
+    "decoration (FamilySnapshotRecord owns project counts, schedule membership, and\n" +
+    "project-resolved parameters). Naming the list AuthoredParameters also makes cross-assignment\n" +
+    "with FamilySnapshotRecord a compile-time error in structurally typed TypeScript.\n            ")]
 public sealed record AuthoredFamilySnapshot(
     long FamilyId,
     string FamilyUniqueId,
     string FamilyName,
     string? CategoryName,
-    // Element.VersionGuid, stamped only at save/sync boundaries (persistent-cache key; never an in-session freshness check).
     string? VersionGuid,
     IReadOnlyList<string> TypeNames,
     IReadOnlyList<FamilyParameterSnapshot> AuthoredParameters,
@@ -47,17 +39,14 @@ public sealed record AuthoredFamilySnapshot(
     bool IsPartial
 );
 
-/// <summary>
-///     Project-enriched matrix reading output record produced by <c>LoadedFamiliesMatrixCollector</c>
-///     and returned in <see cref="LoadedFamiliesMatrixData.Families" />. Distinct from
-///     <see cref="AuthoredFamilySnapshot" /> so matrix output cannot be fed back as authored input.
-/// </summary>
+[Description(
+    "Project-enriched matrix reading output record produced by LoadedFamiliesMatrixCollector\n" +
+    "and returned in Families. Distinct from\nAuthoredFamilySnapshot so matrix output cannot be fed back as authored input.\n            ")]
 public sealed record FamilySnapshotRecord(
     long FamilyId,
     string FamilyUniqueId,
     string FamilyName,
     string? CategoryName,
-    // Element.VersionGuid, stamped only at save/sync boundaries (persistent-cache key; never an in-session freshness check).
     string? VersionGuid,
     IReadOnlyList<string> TypeNames,
     IReadOnlyList<FamilyParameterSnapshot> Parameters,
@@ -66,11 +55,10 @@ public sealed record FamilySnapshotRecord(
     int PlacedInstanceCount,
     IReadOnlyList<string>? ScheduleNames = null
 );
-/// <summary>
-///     Open a loaded family from the active project in the family editor and activate it.
-///     EditFamily documents have no path and cannot be activated directly, so the family is
-///     saved to a scratch .rfa and reopened by path (the proven activation workaround).
-/// </summary>
+[Description(
+    "Open a loaded family from the active project in the family editor and activate it.\n" +
+    "EditFamily documents have no path and cannot be activated directly, so the family is\n" +
+    "saved to a scratch .rfa and reopened by path (the proven activation workaround).\n            ")]
 public sealed record FamilyOpenRequest(
     long? FamilyId = null,
     string? FamilyName = null
@@ -82,10 +70,10 @@ public sealed record FamilyOpenData(
     string? SavedPath
 );
 
-/// <summary>Caller retains this UUID before submission; reuse it to recover, never open twice.</summary>
+[Description("Caller retains this UUID before submission; reuse it to recover, never open twice.")]
 public sealed record TemporaryFamilyAcquireRequest(string AcquisitionId, long FamilyId);
 
-/// <summary>Unchanged is the automatic cleanup policy. Discard requires an explicit decision.</summary>
+[Description("Unchanged is the automatic cleanup policy. Discard requires an explicit decision.")]
 public sealed record TemporaryDocumentReleaseRequest(string AcquisitionId, string ReleaseId, TemporaryDocumentRef ExpectedFence, bool Discard = false);
 
 public sealed record TemporaryDocumentStatusRequest(string AcquisitionId);

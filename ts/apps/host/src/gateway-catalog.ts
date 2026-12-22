@@ -31,11 +31,6 @@ const boundOperationsSchema = Schema.Struct({
   keys: Schema.Array(Schema.String),
 });
 
-/**
- * A Revit session's `host.ops.catalog` answer joined to the generated catalog, which owns every
- * row's schemas and metadata (HostProtocol 58). A key the generated catalog does not know, or another
- * contract version, means the host and the Revit add-in come from different builds: refused, named.
- */
 export function boundOperations(value: unknown): {
   readonly keys: readonly string[];
   readonly operations: readonly GeneratedOperation[];
@@ -69,7 +64,6 @@ export function checkDocumentKind(needs: string, document: FleetDocument) {
     throw refuse("target.wrong-document-kind", 409, "Target choose: wrong-document-kind");
 }
 
-/** Resolve one operation's catalog metadata (host-local or generated + live Revit bound catalog). */
 export async function operationDefinition(
   key: string,
   by: Writer,
@@ -101,7 +95,6 @@ export async function operationDefinition(
   return bound;
 }
 
-/** Admit a script action on `target`, returning its document footprint. */
 export function admitScript(
   caller: Caller,
   target: { readonly key: DocumentKey; readonly fence?: DocumentActTarget["fence"] },

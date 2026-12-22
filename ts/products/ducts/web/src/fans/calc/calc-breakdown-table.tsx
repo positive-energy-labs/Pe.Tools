@@ -1,14 +1,4 @@
 import type { CalcInputs } from "./model.ts";
-/**
- * The worksheet (ducts LEDGER 2026-10-29, "TS"): per side, one row per run from the fan to an end,
- * critical first; a row opens into its sections, the stretches of constant flow between
- * junctions. Rows are Subjects (`run:<id>`, `section:<id>`), so hovering one lights it in the
- * picture once the sheet registers their members. Velocity over the limit is the one alarm ink;
- * the page paints nothing else. A 3D pick that selects a `section:` opens it under the critical
- * run that holds it and marks the other runs through it (ruling C). A terminal run's cfm is the
- * one design value edited where it bites (ducts LEDGER 2026-10-29): the cell writes Work `flows`
- * and shows the resolved source; the host recomputes.
- */
 import type { FansCalcEdits } from "@pe/ducts-contract/product/fans";
 import { delivers } from "@pe/ducts-domain/fans/calc/calc-breakdown";
 import { AttentionDocument, mention, useAttention } from "@pe/web-kernel/attention";
@@ -25,20 +15,17 @@ type Section = Ws["supply"]["sections"][number];
 
 const ft = (v: number) => v.toFixed(0);
 
-/** Why a stretch has no total, or null when every leg is flowed and priced (F1: never a partial sum). */
 const missing = (ws: Ws, legIds: readonly string[]) => {
   const legs = legIds.map((id) => ws.legs[id]);
   if (legs.some((l) => l?.flowCfm == null)) return "no flow";
   return legs.some((l) => l?.lossInWg == null) ? "unpriced" : null;
 };
 
-/** "N of M branches known" over delivering runs (F1); never a total built from incomplete ones. */
 export function branchesKnown(runs: readonly Pick<Run, "end" | "complete">[]): string {
   const branches = runs.filter((r) => delivers(r.end));
   return `${branches.filter((r) => r.complete).length} of ${branches.length} branches known`;
 }
 
-/** What the table needs to edit a design value: the resolved inputs and the one write. */
 export interface CalcBreakdownEditing {
   inputs: CalcInputs | null;
   subjectFor?: (id: number) => string;
@@ -46,18 +33,12 @@ export interface CalcBreakdownEditing {
   busy: boolean;
 }
 
-/**
- * Where a terminal run's flow came from when the terminal states none of its own: a terminal its
- * siblings share carries the sum of its consumers' draws (R-SHARE, build.ts), any other the
- * balance or split the engine took. Read from the end leg's `flowSource`, never typed.
- */
 function derivedFlowSource(flowSource: string | null): string {
   if (flowSource && /\bsibling\b/.test(flowSource)) return "consumers";
   if (flowSource && /\bbalance\b/.test(flowSource)) return "balance";
   return "derived";
 }
 
-/** Authored input and computed carried flow are separate values (ADR 0027 rule 8). */
 function CfmCell({ run, ws, editing }: { run: Run; ws: Ws; editing: CalcBreakdownEditing }) {
   if (run.end.kind !== "terminal" || !editing.inputs || !editing.subjectFor)
     return <span className={CFM}>{run.cfm ?? "—"}</span>;
@@ -90,19 +71,11 @@ function CfmCell({ run, ws, editing }: { run: Run; ws: Ws; editing: CalcBreakdow
   );
 }
 const fpm = (v: number | null) => (v == null ? "—" : v.toFixed(0));
-/** A read-only cfm sits where the editable cell's box does, so the column reads as one. */
 const CFM = "font-mono block w-18 text-right";
-/**
- * Numbers never give way; names do (UI5, 2026-10-29: at 1600 px with chat and the fans column
- * open the ledger is ~24rem and lost loss, residual and fpm). The table is a size container: wide,
- * one line per row; narrow, the name takes its own line over the numbers (`NAME`), which keep
- * their columns. The full name is the row's title.
- */
 const ROW =
   "grid grid-cols-[0.75rem_9.5rem_2.25rem_3rem_3rem_2.25rem] items-center gap-x-1.5 py-0.5 @[32rem]:grid-cols-[0.75rem_minmax(8rem,1fr)_10rem_2.25rem_3rem_3rem_2.25rem]";
 const NAME = "order-first col-span-full min-w-0 truncate @[32rem]:order-none @[32rem]:col-span-1";
 
-/** What an end is, in a word; the other fan named after it. */
 const END_WORD: Record<Run["end"]["kind"], string> = {
   terminal: "",
   "open-end": "open end",
@@ -111,11 +84,6 @@ const END_WORD: Record<Run["end"]["kind"], string> = {
   "sibling-fan": "sibling",
 };
 
-/**
- * The side's caption counts the rows it shows: the runs that deliver (terminals, other fans'
- * ports, streams joined; `delivers`), then the rows that do not, by word. MUAS-1's supply read
- * "0 runs" over three runs to RV-7, RV-15 and FC-23 when only terminals counted (UI5, 2026-10-29).
- */
 function sideCaption(runs: readonly Pick<Run, "end">[]): string {
   const rest = new Map<string, number>();
   for (const r of runs)
@@ -213,7 +181,6 @@ function SideTable({
 }) {
   const { runs, worstKnownInWg } = ws[side];
   const selected = useAttention(doc).selected;
-  // Ruling C: a picked section opens under the critical run holding it; other runs through it are marked.
   const picked = new Set(
     [...selected].filter((k) => k.startsWith("section:")).map((k) => k.slice(8)),
   );
@@ -239,7 +206,6 @@ function SideTable({
           {limit} fpm ({side === "supply" ? ws.limits.supplySource : ws.limits.returnSource})
         </span>
       </header>
-      {/* The table is the size container its rows answer to; below its numbers' width it scrolls. */}
       <div role="table" className="@container min-w-0 overflow-x-auto">
         <div className="min-w-92">
           <div role="row" className={`${ROW} text-small text-ink-2`}>
@@ -313,7 +279,6 @@ export function CalcBreakdown({ ws, editing }: { ws: Ws | null; editing: CalcBre
   if (!ws) return <p className="text-small text-ink-2">Reading the calcBreakdown…</p>;
   return (
     <div className="flex min-w-0 flex-col gap-3" data-calc-breakdown="">
-      {/* Keyed by basis: a new sheet starts with its own critical runs open. */}
       <SideTable key={`${ws.basis}:supply`} ws={ws} side="supply" doc={doc} editing={editing} />
       <SideTable key={`${ws.basis}:return`} ws={ws} side="return" doc={doc} editing={editing} />
     </div>

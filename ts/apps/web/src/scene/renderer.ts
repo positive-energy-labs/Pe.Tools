@@ -1,9 +1,4 @@
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
-/** Scene3D's imperative renderer. Batch vertices are bounds-centred to preserve float32 fidelity;
- * camera poses, layers and picks stay in world feet. One swappable orbit camera (perspective or
- * parallel) drives OrbitControls; an axis picture swaps in an orthographic camera that only pans
- * and zooms. Thumbnails reuse this context only when stale. Callers author polygon cuts or typed
- * world-foot sections; drawing and picking consume the same clip volume. */
 import { browserAddress } from "#/route/url";
 import * as THREE from "three";
 import type { PreparedGeometry } from "./prepare-geometry";
@@ -106,21 +101,15 @@ import type {
   ContextMode,
 } from "@pe/web-kernel/scene/types";
 
-/** Opt-in timing marks (`?scenePerf`), including GPU completion rather than a bare RAF tick. */
 const timing = () => browserHasDocument() && browserAddress().searchParams.has("scenePerf");
 const mark = (phase: string, detail: Record<string, unknown> = {}) => {
   if (timing()) performance.mark(`scene:${phase}`, { detail });
 };
 
-/** Optional translucent faces share a pass after the subject has established occlusion depth. */
 const CONTEXT_LAYER = 5;
 const SHELL_LAYER = 6;
-/** Stub fragments of the subject batch: depth-only pre-pass, then the once-per-pixel fill. */
 const STUB_LAYER = 7;
-/** Stub seams draw after the stub fill, so they sit on top of it and never tint through it. */
 const STUB_SEAM_LAYER = 8;
-/** Every layer `drawScene` renders Lambert faces on alone (`shown.layers.set`): three only lights a
- * pass with the lights whose layers meet the camera's, so each one needs the lights. */
 const LIT_FACE_LAYERS = {
   subject: 0,
   context: CONTEXT_LAYER,
@@ -128,7 +117,6 @@ const LIT_FACE_LAYERS = {
   stub: STUB_LAYER,
 } as const;
 
-/** The scene's two lights, on every face-pass layer. */
 function sceneLights() {
   const hemisphere = new THREE.HemisphereLight();
   const sun = new THREE.DirectionalLight();
@@ -137,7 +125,6 @@ function sceneLights() {
     for (const layer of Object.values(LIT_FACE_LAYERS)) light.layers.enable(layer);
   return { hemisphere, sun };
 }
-/** Points per axis polygon the shader reads; `space/state.ts` packs its cuts against it. */
 const CLIP_POINTS = 64;
 
 const clipping = `
@@ -172,9 +159,7 @@ void sceneClip() {
   }
 }`;
 
-/** The pointer within this many px of an issue mark is reaching for it (a pre-hover cue). */
 const REACH_PX = 24;
-/** Outlines are drawn for at most this many elements per mark; past it the fill alone carries it. */
 const OUTLINED = 120;
 const BOX_EDGES = [
   [0, 1],
@@ -192,7 +177,6 @@ const BOX_EDGES = [
 ] as const;
 type Mark = AttentionMark;
 
-/** Keep only edge storage after upload; the completed async preparation must not own face arrays. */
 function preparedEdges(
   meshes: SceneMeshes,
   edges: PreparedGeometry["edges"],
@@ -215,7 +199,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   let look: Look = LOOK.read();
   let grounds = sceneGrounds(mount, look);
   let attention = attentionColours(mount);
-  // Shared by reference with the outline pass and the fog: re-tinted in place, never replaced.
   const { ground, ink } = grounds;
   const isDark = () => ground.getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
   renderer.setClearColor(ground);
@@ -239,16 +222,12 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   const controls = createOrbitControls(camera, canvas);
   controls.enableDamping = false;
   controls.screenSpacePanning = true;
-  // The scheme (gestures.ts): left orbits, middle and right pan, Shift+left pans (OrbitControls'
-  // own modifier rule), the wheel and a pinch zoom toward the cursor.
   controls.mouseButtons = {
     LEFT: THREE.MOUSE.ROTATE,
     MIDDLE: THREE.MOUSE.PAN,
     RIGHT: THREE.MOUSE.PAN,
   };
   controls.zoomToCursor = true;
-  // One stable picture listener also receives wheels over annotations and legends. OrbitControls'
-  // canvas-only listener otherwise lets those pinches reach the browser's page zoom.
   const nativeWheel = (controls as unknown as { _onMouseWheel: (e: WheelEvent) => void })
     ._onMouseWheel;
   canvas.removeEventListener("wheel", nativeWheel);
@@ -270,13 +249,10 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     enforceCamera();
     beforeTurn.copy(camera.quaternion);
   });
-  // OrbitControls cancels every contextmenu, which would starve the app's element menu (it skips a
-  // cancelled press). Scene3D decides instead: a right-drag pan cancels, a right click passes.
   canvas.removeEventListener(
     "contextmenu",
     (controls as unknown as { _onContextMenu: EventListener })._onContextMenu,
   );
-  /** Every camera gesture, orbit or plane, as OrbitControls names them: start, change, end. */
   const moves = new THREE.EventDispatcher<
     Record<"start" | "change" | "end", object> & { bounds: { settled: boolean } }
   >();
@@ -392,10 +368,8 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   applyClip(material);
   const veil = veilUniforms();
   let contextRadiusFt: number | undefined;
-  /** The Context dial: off draws nothing, lines the creases alone, glass creases plus the pane. */
   let contextMode: ContextMode = "glass";
   veilMaterial(material, veil, "tier");
-  // Context is a line drawing: creases at one weight, faded per fragment by the veil field.
   const contextMaterial = new THREE.LineBasicMaterial({
     color: grounds.ink,
     transparent: true,
@@ -406,9 +380,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   veilMaterial(contextMaterial, veil, "line");
   let batch = new FaceBatches(undefined, undefined, []);
   const glow = createGlow(renderer);
-  /** The occluded-mark alpha every highlight shares (`LOOK.depth.occludedAlpha`). */
   const occluded = { value: look.depth.occludedAlpha };
-  /** What a look change re-applies besides instance tints: ground, lights, fog, veil, passes. */
   const applyStage = () => {
     setDamageHue(grounds.damage);
     renderer.setClearColor(ground);
@@ -417,8 +389,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     hemisphere.intensity = look.lights.hemisphere;
     sun.color.copy(grounds.lights.sun);
     sun.intensity = look.lights.sunIntensity;
-    // The veil is the only fade (element-anchored); there is no camera-depth fog. One reach:
-    // the page's Nearby radius is the veil far edge and the stub fade.
     setVeilLook(veil, look.veil, contextRadiusFt);
     veil.subjectRim.value = look.depth.rim;
     veil.stubEndAlpha.value = look.subject.stubEndAlpha;
@@ -436,7 +406,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   const byId: SceneInstance[] = [];
   let paintBy: PaintOf | undefined;
   const paints: InstancePaint[] = [];
-  /** Kind picks the hue; "mono" or a table without the kind or `unknown` is the subject ink. */
   let kinds: Kinds = {};
   let colourMode: ColourMode = "firm";
   let huesStamp = "";
@@ -445,7 +414,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   const subjectL = (p: InstancePaint) => (colourMode === "firm" ? kindL(kinds, p.kind) : undefined);
   const tint = (id: number, mark: Mark | null = null) => {
     const paint = paints[id]!;
-    // Highlighting changes ink only. Promoting a floor to subject made it fully opaque.
     const { tier } = paint;
     const color = routeColour(
       tier === "envelope"
@@ -460,7 +428,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       tier === "subject" || tier === "stub" ? subjectL(paint) : undefined,
     );
     if (tier === "stub") color.lerp(ground, look.subject.stubGroundMix);
-    // F10 supersedes the hue-preserving lift for attention only; rest and alarm keep their meaning.
     if (mark) color.copy(attention[mark]);
     const alpha = surfaceAlpha(paint, look);
     batch.setColorAt(id, new THREE.Vector4(color.r, color.g, color.b, alpha));
@@ -471,14 +438,12 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     }
   };
   let field: VeilField;
-  // Viewport construction has no membership work. Replacements are prepared off-thread below.
   field = { data: new Uint8Array([255]), dims: [1, 1, 1], min: [0, 0, 0], cellFt: 1 };
   setVeilField(veil, field);
 
   let frame = 0;
   let sizePending = false;
   let size: Size = { width: 1, height: 1 };
-  /** Told after a frame whose camera or size moved, so DOM over the canvas follows it. */
   let onFrame: ((project: Project, size: Size, ray: Ray) => void) | null = null;
   let framed = "";
   const tell = () => {
@@ -489,7 +454,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     framed = key;
     onFrame(projectThrough(shown, size), size, rayThrough(shown, size));
   };
-  /** The orthographic camera showing `v` over a canvas of `at`, from the frame's +w side. */
   const place = (axis: PlaneAxis, v: PlaneViewport, at: Size) => {
     v = boundPlane(axis, v, at, limits);
     const r = frameRect(axis, bounds);
@@ -510,41 +474,27 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     ortho.updateProjectionMatrix();
     ortho.updateMatrixWorld();
   };
-  /** Thumbnails: an axis drawn at its fit; the axis shown large draws the 3D pose instead. */
   let thumbs: Partial<Record<PlaneAxis, HTMLCanvasElement | null>> = {};
   let thumbsStale = true;
   let hasContext = false;
   let hasShell = false;
-  // The 2026-10-26 ruling supersedes subject-over-context compositing: front context tints
-  // the subject, while rear context fails its depth test. Translucent duct fill still occludes
-  // equipment edges; opacity is not permission to draw those edges through a duct.
-  /** Depth of real subject geometry, no colour, into the bound target: the one occluder set every
-   * highlight tests against. The batch material keeps section cuts and per-element visibility;
-   * context and envelopes discard in this pass, so translucent context never occludes a mark. */
   const seedOccluders = (shown: THREE.Camera) => {
     const layers = shown.layers.mask;
     material.colorWrite = false;
     material.depthWrite = true;
-    // Translucent stubs never occlude a mark, like context: a wrapped subject's hover must show.
     shown.layers.set(OCCLUDER_LAYER);
     veil.scenePass.value = 1;
     renderer.render(scene, shown);
     material.colorWrite = true;
     shown.layers.mask = layers;
   };
-  // `overlay` (highlight and damage composites) lands last. EXCEPTION to "front context tints a
-  // highlight once like any subject": composited before the context pass, stacked context
-  // (5+ faces) muted the selection ring to invisible (proto-3d-20261026 after-sa19-*-selected).
-  // Kept: the highlight still obeys subject depth (`seedOccluders`); context never occludes it.
   const glass = (depthWrite: boolean) => {
     material.depthWrite = depthWrite;
     caps.forEach((cap) => {
       cap.material.depthWrite = depthWrite;
     });
   };
-  /** Glass only: the allocated target, sized to the drawing buffer; null until first glass frame. */
   let contextDepth: THREE.WebGLRenderTarget | null = null;
-  /** Context-only depth into `contextDepth` under the current viewport, then arms the fill's compare. */
   const drawContextDepth = (shown: THREE.Camera) => {
     const ratio = renderer.getPixelRatio();
     const buffer = renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -555,7 +505,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     } else if (contextDepth.width !== buffer.x || contextDepth.height !== buffer.y) {
       contextDepth.setSize(buffer.x, buffer.y);
     }
-    // The pass must land where the fill will: the live viewport (thumbnails use a corner of it).
     contextDepth.viewport.copy(renderer.getViewport(new THREE.Vector4())).multiplyScalar(ratio);
     const target = renderer.getRenderTarget();
     veil.contextDepthSize.value.set(0, 0);
@@ -576,9 +525,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     caps.forEach((cap) => {
       cap.material.depthWrite = true;
     });
-    // Subjects first, then the stub depth pre-pass: each pixel records its nearest stub surface in
-    // front of the subject, colour withheld. Pre-pass first erased any subject behind a stub, and
-    // insulation wrapping the subject greyed the whole system (EX 7, 2026-10-27).
     veil.scenePass.value = 1;
     renderer.render(scene, shown);
     shown.layers.set(STUB_LAYER);
@@ -587,8 +533,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     renderer.render(scene, shown);
     material.colorWrite = true;
     shown.layers.mask = mask;
-    // Stub fill: only the pixel's nearest stub passes EQUAL, so overlapping translucent pieces
-    // blend once. Stub seams follow on their own layer, above the fill.
     shown.layers.set(STUB_LAYER);
     shown.layers.enable(STUB_SEAM_LAYER);
     veil.scenePass.value = 2;
@@ -597,15 +541,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     renderer.render(scene, shown);
     material.depthFunc = THREE.LessEqualDepth;
     shown.layers.mask = mask;
-    // 2026-10-27 glass, depth path: envelopes first, then context as the nearest-surface pane,
-    // drawn after every subject, stub, line and hull. A context-only depth pre-pass (same camera,
-    // same viewport) records the nearest context surface; the fill discards anything behind it, so
-    // crossing sheets never stack whatever their draw order. The fill still depth-tests the main
-    // buffer, so context behind a subject is hidden and context in front tints it. The main buffer
-    // never takes context depth (walls would hide the system), so there is no sort. The sort-by-centre
-    // attempt (2026-10-26) double-stacked crossing roof and chimney on Chadds.
-    // EXCEPTION to the one-sorted-translucent-pass rule: context behind an equipment envelope
-    // draws over it; equipment owns no depth and that ordering is unruled.
     glass(false);
     if (hasShell) {
       shown.layers.set(SHELL_LAYER);
@@ -647,7 +582,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         place(axis, fitPlane(axis, subjectBounds ?? bounds, at), at);
         drawScene(ortho);
       }
-      // The drawing buffer is still this frame's: copy its bottom-left corner out before compositing.
       ctx.drawImage(
         canvas,
         0,
@@ -664,11 +598,9 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     if (plane) place(plane.axis, plane.viewport, size);
     thumbsStale = false;
   };
-  // OrbitControls fires per pointer move; coalesce those and every prop change into one frame.
   const render = () => {
     frame ||= requestAnimationFrame(() => {
       frame = 0;
-      // A pane drag scales the retained picture; observers and animation resume at release.
       if (mount.closest("[data-pane-resizing]")) return render();
       if (sizePending) measure();
       const started = performance.now();
@@ -699,8 +631,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         const selected = !!layer.targets?.some((t) => selectedIds.has(t.elementId));
         const lit = !!layer.targets?.some((t) => litIds.has(t.elementId));
         const before = held.appearance;
-        // Camera motion changes projection, not issue appearance. Only changed states and finite
-        // transitions run layer updates; semantic layer count must not multiply orbit work.
         if (
           before &&
           !before.animated &&
@@ -732,9 +662,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         appearanceChanged = true;
         animate ||= animated;
       }
-      // Geometry is unchanged between the main, thumbnail, glow and outline passes.
       if (appearanceChanged && markBatch?.sync()) fitLines(markBatch.group);
-      // Update transforms once, including any frame callback's changes, before all passes.
       scene.updateMatrixWorld();
       if (thumbsStale) drawThumbs();
       const shown = active();
@@ -743,7 +671,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         if (outlined.children.length)
           outline.render(scene, shown, outlined, () => seedOccluders(shown));
       });
-      // The drawing buffer is this frame's only until the task ends: toBlob copies it now.
       for (const done of stills.splice(0)) canvas.toBlob(done, "image/png");
       if (measuring) fence(started);
       tell();
@@ -788,13 +715,11 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     if (plane) place(plane.axis, plane.viewport, size);
     thumbsStale = true;
   };
-  // Resize clears WebGL: measure and draw in the same frame, never in ResizeObserver delivery.
   const resize = () => {
     sizePending = true;
     render();
   };
   controls.addEventListener("change", render);
-  // The plane picture pans with any drag and zooms about the pointer; it publishes like a gesture.
   let panning: { x: number; y: number; id: number } | null = null;
   const planeDown = (event: PointerEvent) => {
     if (!plane) return;
@@ -855,7 +780,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   window.addEventListener("pointerup", planeUp);
   const reading = createWheelReader();
   const wheel = (event: WheelEvent) => {
-    // An inset with its own PanZoom already consumed this event.
     if (event.defaultPrevented) return;
     event.preventDefault();
     rotating = false;
@@ -863,7 +787,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     const intent = reading(event);
     if (intent !== "scroll") return nativeWheel(event);
     const { x, y } = wheelPixels(event);
-    // Content follows the fingers: fingers up (deltaY > 0) moves the camera down the screen.
     camera.updateMatrixWorld();
     const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
     const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
@@ -901,7 +824,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   let litIssue: string | null = null;
   let focusedIssue: string | null = null;
   let reachedIssue: string | null = null;
-  /** When the focused issue became the focus (seconds, `performance.now` clock). */
   let focusedAt = -Infinity;
   const stateOf = (layer: Layer3D): IssueState => {
     const has = (key: string | null) => key !== null && !!layer.targets?.some((t) => t.key === key);
@@ -920,7 +842,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     render();
   };
   motion.addEventListener("change", motionChanged);
-  /** The one re-apply path: a theme change or a look change re-reads grounds and re-tints. */
   const applyLook = () => {
     layerRevision++;
     routeGeometryDirty = true;
@@ -950,16 +871,13 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         for (const m of [object.material].flat() as THREE.Material[]) m.dispose();
       }
     });
-  /** Pixel-width lines take the canvas size in CSS px. */
   function fitLines(root: THREE.Object3D) {
     root.traverse((object) => {
       if (object instanceof LineSegments2)
         (object.material as LineMaterial).resolution.set(size.width, size.height);
     });
   }
-  /** Each layer's marks as world segments, for the reach test (lines exactly, volumes by box). */
   const reachOf = new Map<string, Float32Array>();
-  /** World segments of a layer's marks: its pixel lines exactly, anything else by its box edges. */
   const segmentsOf = (group: THREE.Group) => {
     group.updateMatrixWorld(true);
     const out: number[] = [];
@@ -986,7 +904,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     });
     return new Float32Array(out);
   };
-  /** Screen distance (CSS px) from a point to the nearest projected segment; Infinity off-screen. */
   const distanceTo = (segments: Float32Array, x: number, y: number, camera: THREE.Camera) => {
     const a = new THREE.Vector3();
     const b = new THREE.Vector3();
@@ -1037,7 +954,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       routes.remove(child);
       disposeTree(child);
     }
-    // One draw per (tier, ink): stub seams live on their own layer, drawn above the stub fill.
     const groups = new Map<string, { hex: number; stub: boolean; positions: number[] }>();
     for (const id of ids) {
       const p = paints[id]!;
@@ -1055,8 +971,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     for (const { hex, stub, positions } of groups.values()) {
       const lines = routeLines(positions, new THREE.Color(hex), look);
       if (stub) {
-        // Stub bodies stay whole (proximity must not lie); their seams fade with the reach, like
-        // context lines, so a neighbour's outline never runs past the proximity space.
         lines.layers.set(STUB_SEAM_LAYER);
         lines.material.fog = true;
         veilOutline(lines.material, veil, true);
@@ -1073,8 +987,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   const syncContextLines = () => (contextLines.visible = contextMode !== "off");
   let fieldRevision = 0;
   let contextStamp = "";
-  /** Creases of visible context whose reach can show: a segment is kept if any of its two ends or
-   * its middle lies inside the veil's far edge. The fragment fade does the rest. */
   const rebuildContextLines = () => {
     const ids = byId.flatMap((_, id) =>
       paints[id]!.tier === "context" && batch.getVisibleAt(id) ? [id] : [],
@@ -1124,7 +1036,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     envelopes.add(lines);
   };
   const marked = new Map<number, Mark>();
-  /** Revit ids of the selected elements, for marks standing on them. */
   const selectedIds = new Set<number>();
   const litIds = new Set<number>();
   let hoveredElement: string | null = null;
@@ -1161,8 +1072,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       if (mark !== (marked.get(id) ?? null)) tint(id, mark);
     });
     marked.clear();
-    // Selection and hover change ink, not route geometry. Do not serialize the whole building
-    // merely to discover that its route stamp is unchanged on every pointer crossing.
     if (routeGeometryDirty) {
       rebuildEnvelopes();
       rebuildRoutes();
@@ -1183,7 +1092,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     }
     for (const mark of ["selected", "lit", "hover"] as const) {
       const marks = [...marked].filter(([, m]) => m === mark).slice(0, OUTLINED);
-      // One mesh per tier: context outlines veil (`veilOutline`), subject outlines do not.
       for (const context of [false, true]) {
         const ids = marks.filter(
           ([id]) => (paintOf(byId[id]!, paintBy).tier === "context") === context,
@@ -1201,8 +1109,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
             "position",
             new THREE.BufferAttribute(positions, 3),
           ),
-          // Blending and depth test are set per mask pass (`outline.ts`); the offset lets the
-          // element pass against its own seeded depth.
           new THREE.MeshBasicMaterial({
             color: OUTLINE_CHANNEL[mark],
             depthWrite: false,
@@ -1222,9 +1128,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     render();
   };
 
-  // Inspection prefers the subject through its translucent surroundings, then nearest in that tier.
-  // This callback outlives replacement. Do not create it in the async preparation scope: that
-  // scope also contains comparison closures over ~140 MB of temporary worker arrays.
   const pickPriority = (i: SceneInstance) => (paintOf(i, paintBy).tier === "context" ? 0 : 1);
   let pick = createFacePicker(batch, pickPriority);
   const rebuildCaps = () => {
@@ -1249,7 +1152,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     });
     caps.clear();
     if (!clipVolume?.section || look.section.cap === "open") return;
-    // Context boxes are bounds proxies, so their clipped faces stay open rather than claim a solid section.
     for (const cut of sectionCaps(
       meshes,
       clipVolume.section,
@@ -1318,7 +1220,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       setVeilField(veil, field);
     },
     frameBounds: () => bounds,
-    /** Camera zoom belongs to the caller's picture, independently of edit geometry bounds. */
     setFrameBounds(next: typeof bounds) {
       if (bounds === next) return;
       bounds = next;
@@ -1351,8 +1252,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         throw error;
       }
       const reusedDepth = !!incoming.depth && incoming.depth.mesh === batch.depth?.mesh;
-      // Keep immutable world-space edges and their programs only when their exact arrays match.
-      // Matching keys alone would reuse stale lines after geometry or edge-angle changes.
       const sameEdges =
         preserveLayers &&
         next.instances.every((instance, index) => {
@@ -1380,9 +1279,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
           owned = false;
           const nextPaint = planPaint(plan, appearance);
           const nextPaints = next.instances.map((i) => paintOf(i, nextPaint));
-          // Atomic ownership transfer: no frame or picker sees half-installed membership.
-          // Optional context keeps the same focus and already-current world-space diagnostics.
-          // Clearing them here repeats their geometry build and stalls the held pointer.
           if (!preserveLayers) api.setLayers([]);
           caps.forEach((cap) => {
             scene.remove(cap);
@@ -1401,8 +1297,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
           meshes = next;
           origin.fromArray(center(next.bounds));
           outlined.position.copy(origin);
-          // Each part enters only the passes that keep its fragments: every pass submits and
-          // sorts a whole batch, and the discarded half used to cost as much as the drawn one.
           batch.depth?.mesh.layers.enable(OCCLUDER_LAYER);
           batch.depth?.mesh.layers.enable(STUB_LAYER);
           batch.translucent?.mesh.layers.set(CONTEXT_LAYER);
@@ -1433,8 +1327,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
           fieldRevision++;
           setVeilField(veil, field);
           edgesOf = preparedEdges(meshes, ready.edges, ready.angles, batchIdByKey);
-          // Edge angles are structural: publish them with their prepared edge storage. Theme,
-          // colour and opacity still apply immediately to the accepted geometry.
           if (
             look.shell.edgeAngle !== plan.shellAngle ||
             look.routes.edgeAngle !== plan.routeAngle
@@ -1473,7 +1365,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       };
     },
     canvas,
-    /** The next drawn frame as a PNG: the WebGL picture only, without DOM drawn over it. */
     still: () =>
       new Promise<Blob>((resolve, reject) => {
         stills.push((png) => (png ? resolve(png) : reject(Error("Picture export failed"))));
@@ -1482,12 +1373,10 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     gestureSize: () => [size.height, viewHeight(camera, controls.target)] as const,
     controls,
     moves,
-    /** The camera the picture shows now: the orbit's, or the plane's. */
     active,
     pick(ray: THREE.Ray, clip?: (hit: Pick) => boolean) {
       const kept = (hit: Pick) => {
         if (!clipContains(clipVolume, hit.point, origin.toArray())) return false;
-        // Only the glass pane the picture draws is pickable; creases and faded panes are not.
         if (
           paintOf(hit.instance, paintBy).tier === "context" &&
           !contextPickable(contextMode, veilDistance(field, hit.point), {
@@ -1531,11 +1420,9 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         ),
         active(),
       );
-      // A seven-pixel hit allowance keeps short join bars usable at a system-wide fit.
       issueRay.params.Line!.threshold = plane
         ? ((ortho.top - ortho.bottom) / rect.height) * 7
         : (viewHeight(camera, controls.target) / rect.height) * 7;
-      // Pixel lines: their own width plus this many px across.
       issueRay.params.Line2 = { threshold: 12 };
       let nearest = Infinity;
       let picked: IssueTarget | null = null;
@@ -1559,7 +1446,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       focusedIssue = focused;
       render();
     },
-    /** The pointer approaching marks: the nearest issue within `REACH_PX` takes the reach rung. */
     reach(at: { clientX: number; clientY: number } | null) {
       let next: string | null = null;
       if (at) {
@@ -1591,7 +1477,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       render();
     },
     limitViewport,
-    /** Preserve an existing picture across mesh replacement, then ease into the new subject. */
     recoverViewport(
       v: OrbitViewport,
       priorPlane: { axis: PlaneAxis; viewport: PlaneViewport } | null = null,
@@ -1602,9 +1487,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       placeViewport(limitViewport(v));
       render();
     },
-    /** The plane picture's pose, or null while the orbit is shown. */
     plane: (): PlaneViewport | null => plane?.viewport ?? null,
-    /** Show an axis orthographically (orbit controls off), or null for the orbit. */
     setPlane(next: { axis: PlaneAxis; viewport: PlaneViewport } | null) {
       if (next?.axis !== plane?.axis) thumbsStale = true;
       plane = next
@@ -1629,20 +1512,15 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       tell();
     },
     paint(...args: Paint) {
-      // The thumbnails are each axis's overview: they redraw when what is shown changes, never for
-      // a selection or a hover. A redraw is three scene renders and a GPU readback, ~200 ms of
-      // main thread on a 1,600-element capture, which every click and hover used to pay.
       if (args[1] !== painted[1] || args[2] !== painted[2]) thumbsStale = true;
       painted = args;
       paintNow(...args);
     },
-    /** The element under the pointer: a lighter fill and a thin outline. Null when none. */
     hoverElement(key: string | null) {
       if (key === hoveredElement) return;
       hoveredElement = key;
       paintNow(...painted);
     },
-    /** Re-apply a changed look (the dev knobs) without rebuilding the scene. */
     setLook(next: Look) {
       if (next === look) return;
       const changedBounds =
@@ -1661,7 +1539,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       rebuildCaps();
       if (changedBounds) returnInside();
     },
-    /** Purely visual: no capture or distance-field bake when a context layer changes. */
     setContextMode(mode: ContextMode = "glass", radiusFt?: number) {
       contextRadiusFt = radiusFt;
       contextMode = mode;
@@ -1671,7 +1548,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       thumbsStale = true;
       render();
     },
-    /** Hue table and Colour dial: retint only, no capture or bake. */
     setHues(next: Kinds, mode: ColourMode) {
       kinds = next;
       colourMode = mode;
@@ -1681,7 +1557,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       thumbsStale = true;
       render();
     },
-    /** Presentation cannot change the accepted structural plan or start a worker. */
     setAppearance(plan: ScenePlan, next: PaintOf | undefined) {
       paintBy = planPaint(plan, next);
       routeGeometryDirty = true;
@@ -1726,9 +1601,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       thumbsStale = true;
       render();
     },
-    /** One group per key, rebuilt when its layer object is replaced, disposed when its key leaves. */
     setLayers(next: readonly Layer3D[] = []) {
-      // An equal layer list must not schedule three thumbnail renders and GPU readbacks.
       if (
         layers.size === next.length &&
         next.every((layer) => layers.get(layer.key)?.layer === layer)

@@ -1,8 +1,3 @@
-/**
- * The catalog-generated native request/response schemas, zod-only: a Pod artifact bundles this
- * module (no effect, which `decoders.ts` keeps for `effectDecoder`). Imports only zod, the
- * generated catalog, and types (the host read door, `apps/host/src/reads/door.ts`, is pinned).
- */
 import { z } from "zod";
 import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import type { HostOps } from "../generated/host-ops.generated.ts";
@@ -30,10 +25,6 @@ export const nativeResponseSchema = <K extends HostOperationKey>(
 ): z.ZodType<HostOps[K]["response"]> =>
   generatedSchema(key, "response") as z.ZodType<HostOps[K]["response"]>;
 
-/**
- * Decode a content-addressed record using the definition emitted with its C# response, or (`from:
- * "artifact"`) with the artifact metadata its operation declares.
- */
 export function nativeResponseDefinitionSchema<T>(
   key: HostOperationKey,
   definition: string,
@@ -47,7 +38,6 @@ export function nativeResponseDefinitionSchema<T>(
   return generatedJsonSchema({ ...root, ...root.definitions[definition] }) as z.ZodType<T>;
 }
 
-/** JSON Schema date-time permits offsets; Zod 4.3's converter incorrectly accepts UTC only. */
 export function generatedJsonSchema(json: object): z.ZodType {
   const pattern = z.toJSONSchema(z.iso.datetime({ offset: true })).pattern;
   const adapted = JSON.parse(

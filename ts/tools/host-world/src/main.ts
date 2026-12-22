@@ -54,7 +54,6 @@ const client = new TlcClient();
 let models: ModelInfo[] = [];
 let snapshot: TlcSnapshot | null = null;
 let selectedPart: string | null = "host-kernel";
-// ponytail: `?paused` boots still so a staged server state can be inspected or captured as-is.
 let playing = !new URLSearchParams(location.search).has("paused");
 let tempo = 1.2;
 let chaos = 0.35;
@@ -163,7 +162,6 @@ function populateInits(initCount: number, initIndex: number) {
   }
 }
 
-/** Real verdicts only: an invariant TLC could not evaluate is "unknown", never "violated" (house law 2). */
 function verdicts(snap: TlcSnapshot) {
   const all = [...snap.invariants, ...snap.impliedActions];
   return {
@@ -207,7 +205,6 @@ function renderSnapshot(snap: TlcSnapshot) {
   populateCfgs(snap.modelId, snap.cfg);
   populateInits(snap.initCount, snap.initIndex);
 
-  // Invariants strip: holds / violated / could-not-evaluate are three different marks.
   els.invariantList.replaceChildren();
   for (const inv of [...snap.invariants, ...snap.impliedActions]) {
     const chip = document.createElement("button");
@@ -227,7 +224,6 @@ function renderSnapshot(snap: TlcSnapshot) {
 
   renderReadout(snap, violated);
 
-  // Enabled actions, grouped by verb and projected purely from snap.transitions.
   const grouped = new Map<string, { count: number; wouldBreak: boolean }>();
   for (const t of snap.transitions) {
     const cur = grouped.get(t.action) ?? { count: 0, wouldBreak: false };
@@ -235,7 +231,6 @@ function renderSnapshot(snap: TlcSnapshot) {
     if (t.wouldBreak) cur.wouldBreak = true;
     grouped.set(t.action, cur);
   }
-  // wouldBreak folds in invariants that fail to evaluate; while any do, it cannot single out a real bug.
   const breakKnown = unknown.length === 0;
   els.actionCount.textContent = `${grouped.size} enabled`;
   els.injectGrid.replaceChildren();
@@ -272,7 +267,6 @@ function renderSnapshot(snap: TlcSnapshot) {
     els.injectGrid.appendChild(row);
   }
 
-  // Transitions list
   els.transCount.textContent = `${snap.transitions.length}${snap.transitionsTruncated ? "+" : ""}`;
   els.transitionsList.replaceChildren();
   for (const t of snap.transitions.slice(0, 40)) {
@@ -298,7 +292,6 @@ function renderSnapshot(snap: TlcSnapshot) {
   renderInspector();
 }
 
-/** One plain-English line: what the last step did and why the model stayed safe (or which rule broke). */
 function renderReadout(snap: TlcSnapshot, violated: string[]) {
   if (!isHostWorldState(snap.state)) {
     setReadout(
@@ -404,7 +397,6 @@ function openModel(id: string, cfg?: string) {
   runStep(() => client.load(id, cfg));
 }
 
-// Controls
 els.btnPlay.addEventListener("click", () => setPlaying(!playing));
 els.btnStep.addEventListener("click", () => {
   bugPlaybackQueue = [];

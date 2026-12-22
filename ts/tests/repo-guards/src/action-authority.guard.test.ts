@@ -79,7 +79,6 @@ test("the Work door uses the core Writer for every document mutation", () => {
 test("native evidence mint stays private inside I/O functions (P29-CONTRACT.md V3-A, P57)", () => {
   const root = resolve(import.meta.dirname, "../../..");
 
-  // Deleted v2 cross-module mint API and pre-cutover native-wire/sdk-bridge-transport/action-journal must stay deleted.
   expect(existsSync(resolve(root, "apps/host/src/native-evidence-seal.ts"))).toBe(false);
   expect(existsSync(resolve(root, "apps/host/src/sdk-bridge-transport.ts"))).toBe(false);
   expect(existsSync(resolve(root, "apps/host/src/native-wire.ts"))).toBe(false);
@@ -115,7 +114,6 @@ test("native evidence mint stays private inside I/O functions (P29-CONTRACT.md V
     const isGuardSelf = path === "tests/repo-guards/src/action-authority.guard.test.ts";
     const source = readFileSync(absPath, "utf8");
 
-    // Ban deleted cross-module mint names and injectable SdkReceiptReader across production code.
     const isProduction =
       (path.startsWith("apps/") || path.startsWith("packages/")) &&
       !/\.test[.-]|\/tests\//.test(path);

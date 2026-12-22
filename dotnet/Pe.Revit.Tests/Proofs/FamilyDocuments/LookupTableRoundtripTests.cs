@@ -121,7 +121,6 @@ public sealed class LookupTableRoundtripTests {
 
             Assert.That(savedTables, Has.Count.EqualTo(sourceTables.Count));
         } catch {
-            // Probe only after the original assertion has already failed; never turn a repair into a pass.
             if (savedDocument is not null) ProbeFormulaRefresh(savedDocument, outputDirectory);
             throw;
         } finally {
@@ -131,7 +130,6 @@ public sealed class LookupTableRoundtripTests {
         }
     }
 
-    // Keep evidence before assertions: CSV/formula equality alone does not prove evaluated values.
     private static void WriteValues(Document document, string output, string name) {
         var fm = document.FamilyManager;
         var values = fm.Types.Cast<FamilyType>().SelectMany(type => fm.GetParameters()
@@ -174,7 +172,6 @@ public sealed class LookupTableRoundtripTests {
                 using var trial = new SubTransaction(document);
                 trial.Start();
                 try {
-                    // Equal starting values: clearing a formula alone retains its last evaluated value.
                     foreach (var (parameter, _) in formulas) fm.SetFormula(parameter, null);
                     foreach (var (parameter, _) in formulas) {
                         if (parameter.StorageType == StorageType.Integer) fm.Set(parameter, 0);

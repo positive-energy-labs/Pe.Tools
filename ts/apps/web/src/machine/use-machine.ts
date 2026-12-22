@@ -14,7 +14,6 @@ export function useMachineSlice<S>(select: (reading: Reading<Machine>) => S): S 
   return useResourceSlice<Machine, S>({ kind: "machine" }, select);
 }
 
-/** Consent binds the plan id at the moment of the press. Automatic admission belongs to the host. */
 export function useUpdateConsent(reading: Reading<Machine>) {
   const machine = machineOf(reading);
   const { surface } = useSurfaceHost();

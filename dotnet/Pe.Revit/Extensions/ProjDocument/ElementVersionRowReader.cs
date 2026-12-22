@@ -4,7 +4,6 @@ using Pe.Shared.RevitData;
 namespace Pe.Revit.Extensions.ProjDocument;
 
 public static class ElementVersionRowReader {
-    /// <summary>Reads one element's <see cref="ElementVersionRow" /> (id, UniqueId, VersionGuid, category, model-space box).</summary>
     public static ElementVersionRow ReadRow(Element element) => new(
         element.Id.Value(),
         element.UniqueId,

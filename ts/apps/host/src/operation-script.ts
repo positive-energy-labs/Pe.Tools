@@ -26,14 +26,12 @@ const toDiscoveryRefusal = (error: unknown): never => {
   throw error;
 };
 
-/** Resolve one declared Do script and capture its admitted source bundle and directory once. */
 export async function resolvePodActScript(key: string, page?: string, pointer?: string | null) {
   const ref = parseContributionKey(key);
   if (ref?.kind !== "script") return undefined;
   const podsRoots = productPodsRoots(pointer);
   const listing = await listPackages({ podsRoots, packageId: ref.packageId });
   const [pod, ...duplicates] = listing.packages.filter((entry) => entry.id === ref.packageId);
-  // A slow home never refuses a found Pod; only a miss needs every home's identity.
   if (!pod) requireKnownPackageIdentity(listing);
   if (duplicates.length || pod?.diagnostics.some((issue) => issue.severity === "error"))
     return undefined;
@@ -63,7 +61,6 @@ const sourceBundleSchema = z.object({
   files: z.array(z.object({ path: z.string(), bytesBase64: z.string() })),
 });
 
-/** One sentence for both doors that refuse a script with no exact document: this one and `/call`'s admission. */
 export const scriptNeedsDocument =
   "A script run needs one exact open document target; choose a document before running it.";
 
@@ -74,10 +71,8 @@ const readJsonBase64 = (base64: string) =>
       .replace(/^\uFEFF/, ""),
   );
 
-/** Every Pod script door reaches this sealed bundle and exact target immediately before execution. */
 export function runPodScript(
   step: StepRunner,
-  /** The run's exact act: its key says where, its fence says which open lifetime. */
   target: { readonly act: DocumentActTarget; readonly sessionId: string },
   sealedInput: Record<string, unknown>,
   requestId?: string,
@@ -151,10 +146,6 @@ export function requireScriptSuccess(value: unknown): void {
   });
 }
 
-/**
- * The member facts one script run of `pod` consumes: manifest, project, selected entrypoint, and every `.cs`
- * beside it. Another entrypoint's `.csx` is not compiled and stales nothing here.
- */
 export const scriptMemberFacts = (
   pod: string,
   files: readonly { path: string; bytesBase64: string }[],
@@ -175,7 +166,6 @@ type FrozenScript = {
   podDirectory?: string;
 };
 
-/** Capture is the only mutable-filesystem read for one admitted execution; native owns bundle decode and manifest rules. */
 export async function freezeScript(
   input: Record<string, unknown>,
 ): Promise<FrozenScript | undefined> {
@@ -214,9 +204,7 @@ export async function freezeScript(
       let id: unknown;
       try {
         id = readJsonBase64(file.bytesBase64).id;
-      } catch {
-        /* Native preparation owns malformed manifest refusal. */
-      }
+      } catch {}
       if (typeof id === "string") await requirePackageEnabled(id).catch(toDiscoveryRefusal);
     }
     if (isCompilerInput(file.path)) files.push({ path: file.path, bytesBase64: file.bytesBase64 });

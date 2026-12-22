@@ -7,10 +7,6 @@ import {
   text,
 } from "drizzle-orm/sqlite-core";
 
-/**
- * Canonical portable Drizzle definitions for `cache.db` `reading`, `blob`, and `kv` tables
- * (re-exported by `@pe/host-internal/sqlite` so there is one table definition across the repo).
- */
 export const cacheReading = sqliteTable(
   "reading",
   {
@@ -18,7 +14,6 @@ export const cacheReading = sqliteTable(
     id: text("id").notNull().unique(),
     observationId: text("observation_id"),
     kind: text("kind").notNull(),
-    // Invalidating a scope detaches its captured evidence, still addressable by ID for readback.
     scopeKey: text("scope_key"),
     documentKey: text("document_key"),
     filterKey: text("filter_key"),
@@ -47,7 +42,6 @@ export const cacheBlob = sqliteTable("blob", {
   lastSeenMs: integer("last_seen_ms").notNull(),
 });
 
-/** Small rebuildable key/value entries (e.g. learned Family Foundry read timings). */
 export const cacheKv = sqliteTable(
   "kv",
   {

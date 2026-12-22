@@ -85,8 +85,6 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
     target,
   });
 
-  // The one Write to Revit (it was also a second, unread handle on the draw context): press stages
-  // the write scope when one fan is in scope, then plans `sheet.apply`.
   const writeVerb = {
     name: "--pe.fans.write",
     command: handle("sheet.apply"),
@@ -133,7 +131,6 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
   const onEdit = (edits: FansCalcEdits, history?: unknown) =>
     hvac.patchWork(fanEditPatches(edits), history);
 
-  // Each body draws once its first read answers, so arriving data moves nothing.
   return {
     ...displayed,
     status: hvac.statusOf(calc, "Loading Fans…"),

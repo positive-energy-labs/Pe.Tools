@@ -2,13 +2,6 @@ import type { z } from "zod";
 import { Effect } from "effect";
 import { acquireDuctWalk } from "./walk-owner.ts";
 import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
-/**
- * The host side of the inputs resolver (ducts LEDGER 2026-10-29): load the layers the pure
- * `resolveInputs` reads (Work's staged edits, the firm file) and turn a sheet's `edits` into Work
- * patches. `Settings/ducts.json` in the project home, then in the firm home (read through the host),
- * is the base under Work; a criterion neither states runs on the engine default
- * below and is labelled `default`, so a sheet never prices on an unnamed constant.
- */
 import {
   collectCriteria,
   ductsCriteriaValuesSchema,
@@ -22,7 +15,6 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { slotCoverage, REVIT_FLOW_SLOT } from "@pe/ducts-domain/kernel/terminal-flow";
 export const snapshotInputs = (settings: readonly SettingTierRead[], snapshot: DuctSnapshot) => {
   const flow = terminalFlowSlot(settings, snapshot);
-  // A derived input view; the retained native body and its parameter facts stay unchanged.
   return { snapshot: { ...snapshot, slots: { ...snapshot.slots, ...flow.slots } }, flow };
 };
 
@@ -50,7 +42,6 @@ export const rosterInputsFor = Effect.fn("Ducts.rosterInputs")(function* (
   return { ...snapshotInputs(saved.settings, body), version, reuse };
 });
 
-/** One project choice, measured before the fan walk when no setting serves a name. */
 export function terminalFlowSlot(settings: readonly SettingTierRead[], snapshot: DuctSnapshot) {
   const slots = ductSlotRequest(settings),
     named = slots.terminalFlow;
@@ -79,14 +70,8 @@ export function terminalFlowSlot(settings: readonly SettingTierRead[], snapshot:
 import { FIRM_SEED } from "@pe/ducts-domain/input-layers";
 export { FIRM_SEED, workLayer } from "@pe/ducts-domain/input-layers";
 
-/** The ducts firm file as read through the firm home, or refused without a firm home. */
 export type FirmReading = FirmValue<DuctsFirmFile>;
 
-/**
- * The base layer a resolver runs on (ADR 0037 rule 8): each criterion from the project home's file,
- * else the firm home's, else the engine default, with the tier that served it. A firm home that was
- * not found, or holds no file, serves nothing: its criteria are `default`, never `firm`.
- */
 export function firmLayer(reading: FirmReading, settings: readonly SettingTierRead[]): DuctsFirm {
   const firmFile = "refused" in reading || !reading.present ? null : reading.firm;
   const served: NonNullable<DuctsFirm["served"]> = {};

@@ -24,7 +24,6 @@ function logGaps(gaps: readonly string[]) {
   if (line) console.warn(`Work discovery is incomplete: ${line}.`);
 }
 
-/** T3 owns thread links. The released read still checks saved Work and open documents for gaps. */
 export async function readThreadWork(
   workspace: RouteWorkspace,
   openDocuments: () => Promise<unknown>,
@@ -63,7 +62,6 @@ function destination(scope: WorkKey, state: string) {
 const context = (scope: WorkKey) =>
   scope.binding === "document" ? scope.target : `${scope.file.home}/${scope.file.path}`;
 
-/** Work summaries read the workspace census directly. */
 export async function readWorkCensus(workspace: RouteWorkspace) {
   const census = await workspace.instances();
   if (!census.available) throw Error("Persisted Work discovery is unavailable");

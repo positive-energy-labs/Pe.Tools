@@ -1,13 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Option, Schema } from "effect";
-/** Pea's tool registration shared by stdio and HTTP transports. */
 import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
 import { peaProductTools } from "./pea/index.ts";
 import { peaAgentInstructions } from "./pea/instructions.ts";
 import { capResultText } from "./shared/spill.ts";
 import type { McpTool, PeaToolHost } from "./shared/tool.ts";
 
-/** The engine's own name for one tool call: Claude's tool-use id, or Codex's call id (0.162+). */
 const engineCall = Schema.Union([
   Schema.Struct({ "claudecode/toolUseId": Schema.NonEmptyString }),
   Schema.Struct({ callId: Schema.NonEmptyString }),
@@ -18,7 +16,6 @@ const engineCallId = (meta: unknown) =>
     onSome: (call) => ("callId" in call ? call.callId : call["claudecode/toolUseId"]),
   });
 
-/** A tool result as MCP content: model output parts when the tool shapes them, else JSON text. */
 function toContent(tool: McpTool, result: unknown): CallToolResult {
   const modelOutput = tool.toModelOutput?.(result) as
     | {
@@ -47,23 +44,14 @@ function toContent(tool: McpTool, result: unknown): CallToolResult {
   return { content: [{ type: "text", text: capResultText(tool.id, result, text) }] };
 }
 
-/** One tool call as the session sees it before it runs. */
 export interface PeaToolCall {
   readonly tool: string;
-  /** The JSON-RPC id of the `tools/call` request: what a transport correlates its own request by. */
   readonly requestId: string | number;
-  /** The engine's own id for this call (Claude's tool-use id, Codex's call id), when it sent one. */
   readonly engineCallId: string | undefined;
   readonly signal: AbortSignal;
 }
 
-/**
- * What a transport gives Pea's MCP server (P-009: no ambient context). `open` names the host one
- * call speaks to, as of when the call arrives: a T3 thread's turn is read live per call
- * (`apps/host/src/mcp-route.ts`). `release` runs when the call settles.
- */
 export interface PeaMcpSession {
-  /** A T3 session gets the kernel in its provider's system prompt, so MCP repeats none. */
   readonly t3: boolean;
   readonly open: (
     call: PeaToolCall,
@@ -72,10 +60,7 @@ export interface PeaMcpSession {
     | Promise<{ readonly host: PeaToolHost; readonly release?: () => void }>;
 }
 
-/** Pea's tools over one MCP session. */
 export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpServer> {
-  // The plugin registers the kernel with P3. Repeating it here doubles Claude's context cost
-  // for these instructions. External clients still read it from MCP.
   const server = new McpServer(
     { name: "pea", version: "0.0.0" },
     session.t3 ? {} : { instructions: peaAgentInstructions },
@@ -99,7 +84,6 @@ export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpSer
           release = opened.release;
           const { host } = opened;
           signal.throwIfAborted();
-          // One id per (caller context, MCP request): a T3 turn's context names its turn.
           const key = JSON.stringify([
             host.caller && "context" in host.caller ? host.caller.context : null,
             requestId,
@@ -113,7 +97,6 @@ export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpSer
             tool,
             await tool.execute(input as never, {
               agent: { toolCallId: id },
-              // v2 moved the request id to ctx.mcpReq.id; tools still read the v1-shaped extra.requestId.
               mcp: { extra: { requestId } },
               host,
             }),

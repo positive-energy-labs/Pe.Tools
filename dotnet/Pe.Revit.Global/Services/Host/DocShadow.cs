@@ -12,7 +12,6 @@ using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>One shadow per SDK opening. Save As moves its basis, never its owner.</summary>
 internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotCache {
     private const int MaxProjectBrowserEntries = 16;
     private static readonly ConcurrentDictionary<(string, string), DocShadow> Shadows = new();
@@ -27,7 +26,6 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
 
     public static DocShadow For(RevitDocument document) {
         var basis = PeDocumentIdentity.Observe(document);
-        // A read inside the preview must see the temporary model without populating the durable shadow.
         if (OperationMonitor.PreviewOf(basis.Fence.OpenId) != null) return new DocShadow { _basis = basis };
         var shadow = Shadows.GetOrAdd(Opening(basis.Fence), _ => new DocShadow());
         if (shadow._basis != null && shadow._basis != basis) shadow.Clear("missed observation");
@@ -41,8 +39,6 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
             return;
         }
         if (!Shadows.TryGetValue(Opening(change.After.Fence), out var shadow)) return;
-        // A synchronize reloads other people's edits that no DocumentChanged names, whatever its status
-        // (FamiliesRelevance and SessionAcquisition treat it as unknown too). Never carry pre-sync records forward.
         if (change.Kind == DocumentChangeKind.Synchronized) {
             shadow.Clear("synchronized");
             shadow._basis = change.After;
@@ -50,7 +46,6 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         }
         if (change.Complete && shadow._basis == change.After) return;
         if (change.Kind == DocumentChangeKind.Edit && OperationMonitor.PreviewOf(tracked.OpenId) is { } preview) {
-            // Advance the SDK revision even for the rollback's empty delta. Preserve only a contiguous cache.
             if (shadow._basis == change.After) return;
             if (shadow._basis != change.Before) shadow.Clear("missed observation");
             preview.OnPreviewFailure(tracked, shadow.InvalidatePreview);
@@ -66,11 +61,10 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         if (Shadows.TryRemove(Opening(fence), out var shadow)) shadow.Clear("opening retired");
     }
 
-    // ==================== IFamilySnapshotCache ====================
 
     public bool TryGet(long familyId, out AuthoredFamilySnapshot record) {
         lock (this._sync) {
-#pragma warning disable CS8601 // TryGetValue's false path leaves record default; callers gate on the bool.
+#pragma warning disable CS8601
             return this._familySnapshots.TryGetValue(familyId, out record);
 #pragma warning restore CS8601
         }
@@ -84,13 +78,11 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
             this._familySnapshots[record.FamilyId] = record;
     }
 
-    /// <summary>Point-in-time copy of the cached family snapshots (for save-boundary persistence).</summary>
     public IReadOnlyList<AuthoredFamilySnapshot> SnapshotFamilies() {
         lock (this._sync)
             return this._familySnapshots.Values.ToList();
     }
 
-    // ==================== IProjectBrowserIndexProvider ====================
 
     public ProjectBrowserCollectedIndex GetProjectBrowserIndex(
         RevitDocument document,
@@ -125,7 +117,6 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         return index;
     }
 
-    // ==================== Parameter evidence primitives ====================
 
     public ParameterEvidencePrimitiveSet GetParameterEvidencePrimitives(RevitDocument document, bool useCache) {
         if (useCache) {
@@ -142,7 +133,6 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         return primitives;
     }
 
-    // ==================== Eviction ====================
 
     internal void Apply(DocumentChange delta, Func<long, DeltaImpact> classify) {
         if (delta.IsOpaqueEdit()) {
@@ -151,7 +141,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         }
 
         var totalIds = delta.Added.Count + delta.Modified.Count + delta.Deleted.Count;
-        if (totalIds == 0) return; // a save moves the revision, never the content
+        if (totalIds == 0) return;
 
         if (totalIds > FamiliesRelevance.OversizedChangeThreshold) {
             this.Clear($"oversized delta ({totalIds} ids)");
@@ -174,8 +164,6 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
             evidenceDirty |= impact.AffectsParameterEvidence;
         }
 
-        // Deleted ids no longer resolve. A deleted element that WAS a cached family matches by id;
-        // everything else about a deletion is unknowable, so browser/evidence evict conservatively.
         if (delta.Deleted.Count > 0) {
             browserDirty = true;
             evidenceDirty = true;

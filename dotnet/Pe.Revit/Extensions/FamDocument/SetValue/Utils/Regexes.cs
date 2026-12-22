@@ -4,7 +4,6 @@ using System.Text.RegularExpressions;
 namespace Pe.Revit.Extensions.FamDocument.SetValue.Utils;
 
 public static class Regexes {
-    // Compiled regexes for performance - created once and reused
     private static readonly Regex IntegerRegex = new(@"^-?\d+", RegexOptions.Compiled);
 
     private static readonly Regex DoubleRegex = new(@"^-?\d*\.?\d+", RegexOptions.Compiled);

@@ -3,12 +3,8 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Space;
 
-/// <summary>Operation-owned geometry, bound to the SDK opening and revision, sharing session-scoped source-local acquisitions.</summary>
 public static class SpaceWorld {
-    /// <summary>Retires session acquisition once per document event: SDK close and re-key are the only invalidation routes.</summary>
     public static void Wire(IDocumentTracker documents) {
-        // Bind Pe.Space into the host add-in's load context at startup alongside Pe.Revit.Space so
-        // Revit test assemblies never split Pe.Space type identity across load contexts.
         System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(SceneProjector).TypeHandle);
         documents.Closed += key => {
             GeometryLedger.Closed(key.Value);
@@ -17,29 +13,17 @@ public static class SpaceWorld {
         };
         documents.KeyChanged += (tracked, oldKey) => {
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
-            // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
             SpaceAcquisitionStore.Renamed(oldKey.Value, tracked.Key.Value);
             IfcLinkSource.InvalidateDocument(oldKey.Value);
         };
     }
 
-    /// <summary>Explicit whole-model geometry door for scripts and Pods. Cold Chadds costs 220 s and +9.4 GiB;
-    /// native geometry remains until document close. Prefer scoped reads for smaller questions.</summary>
     public static World Prepare(Document document) {
         var world = new World(PeDocumentIdentity.KeyOf(document).Value);
         world.BuildAll(document);
         return world;
     }
 
-    /// <summary>
-    ///     What one question can touch, and nothing more: every source placement loads only the elements whose bounds meet
-    ///     <paramref name="reach" /> (host-frame boxes as 8 corners; default the scope itself), through the /ducts context
-    ///     read: one quick filter per placement, ids counted before any load, triangle-less classes never loaded. A verb
-    ///     asks this world only inside <paramref name="scope" />; a question outside it refuses unacquired geometry.
-    ///     Every source is planned before geometry acquisition; the stamp reports estimated and retained cost.
-    ///     <paramref name="curves" /> reads CAD ribbons: a site DWG's ribbons were 2.6 M of a 10 ft Cleremont Sweep's
-    ///     2.75 M triangles, and no default question asks for Curve2D.
-    /// </summary>
     public static World Prepare(Document document, Aabb scope, IReadOnlyList<XYZ[]>? reach = null, bool curves = false) {
         var world = new World(PeDocumentIdentity.KeyOf(document).Value, scope, curves);
         world.BuildWithin(document, reach ?? [scope.Corners()]);
@@ -53,7 +37,6 @@ public static class SpaceWorld {
     }
 }
 
-/// <summary>One operation's source documents, triangles and query indexes.</summary>
 public sealed class World {
     private readonly List<Partition> _partitions = [];
     private IReadOnlyList<SourceObservation> _observations = [];
@@ -74,16 +57,13 @@ public sealed class World {
         this.HostDocumentKey = hostKey; this.Scope = scope; this.Curves = curves;
     }
     public string HostDocumentKey { get; }
-    /// <summary>The host-frame box this world was read for; null when it holds the whole model.</summary>
     public Aabb? Scope { get; }
-    /// <summary>Whether CAD imports were read as Curve2D ribbons. A whole-model world always reads them.</summary>
     public bool Curves { get; }
     public long CurrentEpoch { get; private set; }
     public DateTime BuiltUtc { get; internal set; }
     internal IReadOnlyList<Partition> Partitions => this._partitions;
     internal Document HostDocument => this._partitions[0].Doc;
     private readonly List<DiscoveredUnreadLink> _unread = [];
-    /// <summary>Link placements not acquired: unloaded, unavailable on this machine, or nested attached links.</summary>
     internal IReadOnlyList<DiscoveredUnreadLink> Unread => this._unread;
 
     internal void InitializeSources(Document host) {
@@ -120,7 +100,6 @@ public sealed class World {
             var type = doc.GetElement(link.GetTypeId()) as RevitLinkType;
             var linked = link.GetLinkDocument();
             var transform = link.GetTotalTransform();
-            // An unread or nested placement is disclosed, never silently dropped.
             var state = linked is not null
                 ? SceneSourceState.Loaded
                 : type?.GetLinkedFileStatus() is LinkedFileStatus.Unloaded or LinkedFileStatus.LocallyUnloaded
@@ -177,7 +156,6 @@ public sealed class World {
             return;
         }
         this.Rebase = rebase;
-        // Plan every source and CAD ribbon reach before geometry acquisition.
         var plans = this._partitions.Select(partition => partition.Plan(reach, scope.Corners())).ToList();
         if (this.Curves) plans = plans.Select(plan => plan.Source.WithImports(plan, scope)).ToList();
         this.Acquisition = new GeometryLedger.Read(plans);
@@ -213,8 +191,6 @@ public sealed class World {
             this.AcquisitionRequested),
         [], this._observations);
 
-    /// <summary>What these partitions did not read, every deferral folded into one per placement
-    /// (<see cref="SpaceCoverage.CollapseDeferrals(IEnumerable{Omission})" />): a slice stop defers tens of thousands.</summary>
     internal IReadOnlyList<Omission> OmissionsFor(IEnumerable<Partition> partitions) {
         var list = new List<Omission>(SourceInventory.UnreadOmissions(this._observations));
         foreach (var partition in partitions)
@@ -226,7 +202,6 @@ public sealed class World {
         return SpaceCoverage.CollapseDeferrals(list);
     }
 
-    /// <summary>Refuses a question this world was not read for: geometry outside its scope was never loaded.</summary>
     internal void Require(Aabb question, Filter? filter = null) {
         if (this.Scope is { } scope && !scope.Contains(question))
             throw new ArgumentException($"The question {question} lies outside the scope {scope} this Space world was read for.");
@@ -242,7 +217,6 @@ public sealed class World {
                 e.Placement == x.Acquisition.Placement && e.SubjectUniqueId == x.Acquisition.SubjectUniqueId
                 && sources.Any(s => s.Placement == x.Acquisition.Placement && s.DocumentKey == e.DocumentKey))).ToArray();
         var acquisition = SpatialEvidenceRules.DeduplicateAcquisitions(outcomes.Select(x => x.Acquisition));
-        // Deferrals fold into one counted, bounded gap per placement; each other gap names its one subject.
         var gaps = SpaceCoverage.CollapseDeferrals(SourceInventory.UnreadCoverageGaps(sources)
             .Concat(outcomes.Select(x => (x.Partition, x.Acquisition, Reason: SpatialEvidenceRules.ToCoverageReason(x.Acquisition.Outcome)))
                 .Where(x => x.Reason is not null)
@@ -265,19 +239,12 @@ public sealed class World {
         catch { return null; }
     }
 
-    /// <summary>
-    ///     Spells out the gate the verb ran under. A null axis on the filter is replaced by what the
-    ///     default actually means: every partition kind in the world, every category the touched
-    ///     partitions hold, and the two obstructing kinds. A caller must never have to guess.
-    /// </summary>
     private Resolved Resolve(IReadOnlyList<Partition> touched, Filter filter) => new(
         filter.Sources?.ToList() ?? this._partitions.Select(p => p.Kind).Distinct().ToList(),
         filter.Categories?.ToList()
         ?? touched.SelectMany(p => p.Categories).Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToList(),
         filter.Kinds?.ToList() ?? [PrimKind.Solid, PrimKind.Mesh],
-        // Layers are echoed only when they were a gate. Empty means no layer restriction was in
-        // force, which the Kinds line already makes decisive: without Curve2D nothing has a layer.
         filter.Layers?.ToList() ?? [],
         filter.Exclusions?.ToList() ?? [], this.QuestionScope ?? this.Scope, this.Reach, this.Curves ? SpaceDetail.MeshWithCurves : this.Detail, this.AcquisitionRequested);
 }

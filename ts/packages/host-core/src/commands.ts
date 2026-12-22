@@ -1,6 +1,5 @@
 import { writeSealSchema } from "@pe/host-contracts/agent/write-intent";
 import { z } from "zod";
-/** Portable `defineCommand` and seal/preview helpers on `@pe/host-core`'s `Command<I, P>`. Zero Node imports. */
 import { Effect } from "effect";
 
 import type * as A from "@pe/host-contracts/agent";
@@ -81,7 +80,6 @@ export function computeWriteSeal(a: {
   };
 }
 
-/** Both seals record their own author. Only the reviewed inputs establish freshness. */
 export const sealDiff = (prev: WriteSeal | undefined, next: WriteSeal): string[] =>
   (Object.keys(next) as (keyof WriteSeal)[]).filter(
     (k) => k !== "caller" && !sameJson(prev?.[k], next[k]),
@@ -98,7 +96,6 @@ export function documentMarkOf(doc: S.FleetDocument): A.DocumentMark {
   };
 }
 
-/** The one mark equivalence: every field of the SDK basis, plus the connection that witnessed it. */
 export const sameDocumentMark = (a: A.DocumentMark | undefined, b: A.DocumentMark) =>
   a?.key === b.key &&
   a.source === b.source &&
@@ -150,10 +147,8 @@ export const resolveOpenDocument = (sel: Extract<A.ExecutionTarget, { kind: "doc
     };
   });
 
-// Do not strip an unfamiliar dependency from a stored seal before checking it.
 const reviewedPlan = writePreviewSchema.extend({ seal: z.strictObject(writeSealSchema.shape) });
 
-/** Select before checking the outcome. A failed or refused review supersedes older plans too. */
 export const selectPreviewReceipt = Effect.fn("Command.selectPreviewReceipt")(function* (
   { readReceipts, previewRef }: S.BindContext,
   previewKey: string,

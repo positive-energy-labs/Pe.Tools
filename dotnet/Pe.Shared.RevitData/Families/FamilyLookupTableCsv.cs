@@ -2,12 +2,7 @@ using System.Text;
 
 namespace Pe.Shared.RevitData.Families;
 
-/// <summary>The Revit size-table CSV as text: one reader, and the one sameness rule the reconciler diffs by.</summary>
 public static class FamilyLookupTableCsv {
-    /// <summary>
-    ///     Same table: identical header row and row names in order, text cells equal as written, numeric cells equal as numbers.
-    ///     Revit's export rewrites rows as CRLF and numbers six-decimal (`1` → `1.000000`), so literal text never converges.
-    /// </summary>
     public static bool Same(string authored, string captured) {
         var a = Rows(authored);
         var b = Rows(captured);
@@ -43,8 +38,6 @@ public static class FamilyLookupTableCsv {
         return rows;
     }
 
-    // Column i + 1 is `Name##type##unit`; `other` is Revit's text type, every other type holds numbers. Row order is kept: the
-    // capture preserves authored order, and a reordered table is not claimed equal without proof that Revit ignores order.
     private static bool SameRow(IReadOnlyList<string> header, IReadOnlyList<string> a, IReadOnlyList<string> b) {
         if (a.Count != b.Count || a.Count == 0 || !string.Equals(a[0], b[0], StringComparison.Ordinal)) return false;
         for (var i = 1; i < a.Count; i++) {

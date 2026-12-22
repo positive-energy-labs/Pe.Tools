@@ -7,7 +7,6 @@ import { kindHue, kindL } from "./kinds.ts";
 import type { Kinds, Layer3D, Paint } from "./types.ts";
 import { routeColour } from "./surfaces.ts";
 
-/** Facts only: the renderer neither discovers connections nor joins ports inside a shell. */
 export type SurfacePort = {
   key: string;
   owner: string;
@@ -100,8 +99,6 @@ export function portLayer(
     key: "surface-ports",
     build(group) {
       const built: Batch[] = [];
-      // Port identity controls membership; stroke colour belongs in the vertex buffer, not a draw.
-      // Keep two materials stable so renderer clipping and pixel-resolution hooks survive updates.
       for (const stub of [false, true]) {
         const members = ports.filter((port) => (port.paint.tier === "stub") === stub);
         if (!members.length) continue;

@@ -1,8 +1,3 @@
-/**
- * Secrets by role (ADR 0037 rule 9). A key is asked for by what it is for, never by a provider
- * record's id. Every reader resolves the person's own value first, then the firm home's
- * `keys.json` (a flat `{ role: value }` map), then refuses with a typed reason: never a default.
- */
 import { z } from "zod";
 import {
   credentialRegistry,
@@ -14,12 +9,9 @@ import type { StateRoot, Stored } from "../storage-types.ts";
 import { homeKind, read } from "./kinds.ts";
 import { firmHome } from "./product-paths.ts";
 
-/** Frozen: these are the names a firm writes into `keys.json` (homes freeze shape 9). */
 const keyRoles = ["openai.api-key", "anthropic.api-key", "llamaparse.api-key"] as const;
-/** `posthog.api-key` is the dev lane's ingest key: a firm file may carry it, a coworker never needs it. */
 export type KeyRole = (typeof keyRoles)[number] | "posthog.api-key";
 
-// Eight characters excludes placeholders and is a lower bound, not a provider format check.
 export const minimumInferenceKeyLength = minimumKnownCredentialLength;
 export type KeyRefusal = "no-shared-root" | "no-shared-key" | "keys-unreadable" | "key-too-short";
 type ResolvedKey = { value: Secret; from: "user" | "shared" } | { refused: KeyRefusal };
@@ -31,13 +23,6 @@ const keysKind = homeKind({
   segments: () => ["keys.json"],
 });
 
-/**
- * FOOTGUN: keys.json is plaintext on a shared mount, readable by anyone with drive access, by the
- * owner's explicit choice ("i wont say this is a nice path, but having an easy thing like this is
- * useful in the many non-standards situation real life has"). Decode here and nowhere else; a
- * value leaves only to the reader that asked for it by role, never into Work, receipts, logs, Pea
- * context, telemetry or error text. A refusal names the file, never its bytes.
- */
 type SharedKeys = { keys: Record<string, string> } | { refused: KeyRefusal };
 function sharedKeys(machine: StateRoot): SharedKeys {
   const root = firmHome().root;
@@ -46,8 +31,6 @@ function sharedKeys(machine: StateRoot): SharedKeys {
 }
 
 function interpretKeys(result: Stored<Record<string, string>>): SharedKeys {
-  // An authored file: one that does not decode is kept and refused, and its reason stays unread
-  // here because a decode reason can quote the bytes.
   return result.kind === "ok"
     ? { keys: result.value }
     : result.kind === "missing"
@@ -75,7 +58,6 @@ function keyForRole(shared: SharedKeys, role: KeyRole): ResolvedKey {
       : { value, from: "shared" };
 }
 
-/** The person's own key wins; else the firm key of that role; else a typed refusal. */
 export function resolveKey(
   user: string | null | undefined,
   role: KeyRole,

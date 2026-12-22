@@ -4,7 +4,6 @@ using System.Text;
 
 namespace Pe.Space;
 
-/// <summary>Decoded source-local geometry chunk ready to be placed under one or more rigid transforms.</summary>
 public sealed record DecodedGeometryChunk(
     GeometryCoordinatePrecision Precision,
     PrimRow[] Rows,
@@ -12,11 +11,8 @@ public sealed record DecodedGeometryChunk(
     bool HasCurves
 );
 
-/// <summary>Immutable binary geometry chunk plus its content-addressed metadata reference.</summary>
 public sealed record EncodedGeometryChunk(byte[] Bytes, GeometryChunkRef Ref);
 
-/// <summary>Deterministic little-endian binary codec (<c>PESG</c> v1) for source-local triangles, rows, and curves.
-/// Shared by Revit producers and offline replay so both sides speak one immutable content-addressed format.</summary>
 public static class SpaceGeometryChunkCodec {
     private const int MaxRowsPerChunk = 1_000_000;
     private const int MaxTrianglesPerChunk = 10_000_000;
@@ -69,7 +65,7 @@ public static class SpaceGeometryChunkCodec {
             w.Write((byte)'P'); w.Write((byte)'E'); w.Write((byte)'S'); w.Write((byte)'G');
             w.Write((ushort)SpaceReplayProtocol.ChunkFormatVersion);
             w.Write(precision == GeometryCoordinatePrecision.Float32 ? (byte)1 : (byte)0);
-            w.Write((byte)0); // reserved
+            w.Write((byte)0);
             w.Write(localRows.Count);
             w.Write(localTriangles.Count);
 
@@ -127,8 +123,6 @@ public static class SpaceGeometryChunkCodec {
         return DecodeVerifiedPayload(bytes, expected, out chunk, out error);
     }
 
-    /// <summary>Verifies format version, exact byte length, and SHA-256 of <paramref name="bytes" /> once.
-    /// Shared by <see cref="TryDecodeVerified" /> and <see cref="SpaceReplayCache" /> so cache misses never re-hash.</summary>
     internal static bool TryVerifyBytes(
         byte[] bytes,
         GeometryChunkRef expected,

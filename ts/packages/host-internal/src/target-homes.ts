@@ -32,12 +32,10 @@ import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { promisify } from "node:util";
 
-/** The user home: always present. The Documents lookup is cached per process. */
 export function userRoot(): string {
   return insideTestRoot(toldHome("user")?.path ?? documentsUserRoot());
 }
 
-/** Why a pointer names no project home. The C# twin (`ProductPathing.ProjectHomeRefusal`) names the same set. */
 type ProjectHomeRefusal =
   | "no-pointer"
   | "no-firm-home"
@@ -49,11 +47,6 @@ type ProjectHomeRefusal =
   | "child-unreadable"
   | "firm-alias";
 
-/**
- * Whether a pointer names a project home. `root` is `<shared drive root>\<pointer>\Pe.Tools`;
- * `identity` is its canonical path (the real project folder plus `Pe.Tools`), which exists before
- * the child does and stays the same once it is created.
- */
 type ProjectHomeAcceptance =
   | {
       readonly kind: "bound";
@@ -64,13 +57,10 @@ type ProjectHomeAcceptance =
   | { readonly kind: "refused"; readonly reason: ProjectHomeRefusal };
 
 type HomesInput = {
-  /** `data.path` of the target document's project-home blob; absent or unusable is unbound. */
   readonly pointer?: string | null;
-  /** Replaces the machine's facts (tests, the shared fixture). */
   readonly facts?: HomeFacts;
 };
 
-/** How a home was found. */
 type HomeFound = "documents" | "override" | "config" | "pointer" | "default";
 export type FoundHome = Home & { readonly found: HomeFound };
 
@@ -81,12 +71,6 @@ type ResolveHomesOptions = {
   onPending?: (paths: readonly string[]) => void;
 };
 
-/**
- * One segment of a stored project pointer (homes freeze shape 4), the twin of C#
- * `ProductPathing.IsProjectPointer`, which the model blob also uses. Strict, with no trimming:
- * not empty; no control, format, surrogate, line or paragraph separator character anywhere; none
- * of `\ / : * ? " < > |`; no space separator at either end; no trailing dot (so not `.` or `..`).
- */
 export const stableProjectSegment = (segment: string) =>
   segment !== "" &&
   !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\\\/:*?"<>|]/u.test(segment) &&
@@ -95,7 +79,6 @@ export const stableProjectSegment = (segment: string) =>
 
 export const knownToldHome = (tier: "user" | "firm") => toldHome(tier, homesConfig.known);
 
-/** Cache-only user identity for a degraded async resolver; never guesses a Documents folder. */
 export function knownUserRoot(): string | undefined {
   const { isAbsolute, relative, resolve } = filesystemPath;
   const root = knownToldHome("user")?.path ?? documentsHome.known();
@@ -107,11 +90,6 @@ export function knownUserRoot(): string | undefined {
   return root;
 }
 
-/**
- * The shared drive root, the base a project pointer is relative to (homes freeze shape 4): the
- * folder that holds `04 PE Software Files`, so the firm home's grandparent, configured or default.
- * Null when the firm home sits one folder below its drive: it has no grandparent.
- */
 export function sharedDriveRoot(facts?: HomeFacts): string | null {
   return sharedDriveRootOf(firmHome(facts).root);
 }
@@ -130,25 +108,12 @@ const refused = (reason: ProjectHomeRefusal): ProjectHomeAcceptance => ({
 const samePath = (a: string, b: string) =>
   productPath(a) === windowsPath ? a.toLowerCase() === b.toLowerCase() : a === b;
 
-/** The folders down to the project folder and its `Pe.Tools` home. */
 function projectHomePaths(base: string, segments: readonly string[]) {
   const { join } = productPath(base);
   const folders = segments.map((_, depth) => join(base, ...segments.slice(0, depth + 1)));
   return { folders, root: join(base, ...segments, productIdentity.productName) };
 }
 
-/**
- * THE project-home rule (ADR 0064), the one owner every caller goes through: the picker before
- * the native pointer write, every read resolver, the settings write door and the settings
- * identity. The pointer is the only source of truth, and it is untrusted model data:
- * - it is a relative path of stable segments under the shared drive root (the firm home's grandparent);
- * - every folder from the root down to the project folder is a real directory, not a link;
- * - `Pe.Tools` is absent (the first write creates it) or a real directory, never a file, a link
- *   (dangling or not) or an unreadable entry;
- * - it is not the firm home, compared by resolved identity (real path), so a firm path that is a
- *   link to this `Pe.Tools`, or another spelling of it, is refused too.
- * Never throws: every failure is a named refusal.
- */
 function acceptProjectHome(
   pointer: string | null | undefined,
   firm: string | null,
@@ -171,9 +136,6 @@ function acceptProjectHome(
   if (child === "directory") {
     const at = facts.real(root);
     if (!at) return refused("child-unreadable");
-    // Two native real paths are canonical, so they compare exactly: lowercasing would merge
-    // distinct directories (`Ä°` lowers to `i` + U+0307). An unresolvable firm falls back to the two
-    // configured spellings, never a resolved path against a configured one (forms differ: `\\?\`).
     const firmAt = facts.real(firm);
     if (firmAt ? at === firmAt : samePath(root, firm)) return refused("firm-alias");
   } else if (samePath(root, firm)) return refused("firm-alias");
@@ -187,7 +149,6 @@ function acceptProjectHome(
   };
 }
 
-/** What a person reads when {@link acceptProjectHome} refuses `pointer`: the picker and every reader. */
 export function projectHomeRefusalText(
   reason: ProjectHomeRefusal,
   pointer?: string | null,
@@ -213,17 +174,12 @@ export function projectHomeRefusalText(
   }
 }
 
-/** {@link acceptProjectHome} against this machine, with the firm home as resolved now. */
 export const projectHomeAcceptance = (
   pointer: string | null | undefined,
   facts?: HomeFacts,
 ): ProjectHomeAcceptance =>
   acceptProjectHome(pointer, firmHome(facts).root, facts ?? machineFacts());
 
-/**
- * {@link acceptProjectHome} with the same facts as {@link machineFacts} (`lstat` for an entry, the
- * native real path for a folder), read asynchronously first for every path the rule may ask about.
- */
 export async function acceptProjectHomeAsync(
   pointer: string | null | undefined,
   firm: string | null,
@@ -254,13 +210,11 @@ export async function acceptProjectHomeAsync(
   });
 }
 
-/** The project home a model's pointer names, or null; see {@link acceptProjectHome}. */
 export function projectHome(pointer: string | null | undefined, facts?: HomeFacts): string | null {
   const accepted = projectHomeAcceptance(pointer, facts);
   return accepted.kind === "bound" ? accepted.root : null;
 }
 
-/** Cold document binding uses the already resolved firm home; it never probes drives. */
 export async function resolveProjectHome(
   pointer: string,
   firm: string | null,
@@ -272,7 +226,6 @@ export async function resolveProjectHome(
   return accepted.kind === "bound" ? accepted.root : null;
 }
 
-/** The home list: user, the target document's project home, firm. A pod id is unique across it. */
 export function homes(input: HomesInput = {}): Home[] {
   const project = projectHome(input.pointer, input.facts);
   const firm = firmHome(input.facts).root;
@@ -283,7 +236,6 @@ export function homes(input: HomesInput = {}): Home[] {
   ];
 }
 
-/** The home list with how each was found, and the firm home's absence in words when there is none. */
 function homesFound(input: HomesInput = {}): {
   homes: FoundHome[];
   firmNotice: string | null;
@@ -299,7 +251,6 @@ function homesFound(input: HomesInput = {}): {
   };
 }
 
-/** What the host log says about homes at start: one line per home, and one for a firm home not found. */
 export const homeLogLines = (found = homesFound()): string[] => [
   ...found.homes.map((home) => `Home ${home.tier}: ${home.root} (found by ${home.found})`),
   ...(found.firmNotice ? [found.firmNotice] : []),
@@ -369,8 +320,7 @@ export async function resolveHomes(
   const present =
     process.env[testHomeRootVariable] && root === defaultFirmHome
       ? false
-      : // Any stat failure is "no firm home", as in the sync resolver and the C# twin: a drive that errors is not a firm home.
-        await track(root, () =>
+      : await track(root, () =>
           stat(root).then(
             (info) => info.isDirectory(),
             () => false,
@@ -399,7 +349,6 @@ export async function resolveHomes(
   return result;
 }
 
-/** Structural view of a `@pe/host-core` `FleetDocument` (plus optional desktop metadata). */
 export interface TargetDocumentRow {
   readonly sessionId: string;
   readonly act: DocumentActTarget;
@@ -411,14 +360,12 @@ export interface TargetDocumentRow {
   readonly projectHome?: string | null;
 }
 
-/** Structural view of `@pe/host-core` `RevitFleet["Service"]` so `host-internal` stays below `host-core`. */
 export interface TargetRosterSource {
   readonly roster: Effect.Effect<{
     readonly documents: ReadonlyArray<TargetDocumentRow>;
   }>;
 }
 
-/** Find a connected roster row by exact fence, or resolve an unqualified key if it is unique. */
 export function matchRosterDocument(
   documents: ReadonlyArray<TargetDocumentRow>,
   key: DocumentKey,
@@ -430,11 +377,6 @@ export function matchRosterDocument(
   return rows.length === 1 ? rows[0] : undefined;
 }
 
-/**
- * The home list a call reads (ADR 0037): the pointer of the document the call targets, as the
- * fleet's open-document snapshot reports it. A call that targets no open document has no project
- * home, and a targeted document with no pointer is `null`.
- */
 export const targetHomeDocument = Effect.fnUntraced(function* (
   fleet: TargetRosterSource,
   scope: HostSessionScope | undefined,

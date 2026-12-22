@@ -5,14 +5,6 @@ using Pe.Revit.DocumentData.AgentContext;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     D4 (hold 4a, projectA: rotated crop + annotation crop ON refused AspectDisagrees): the registration must place model points
-///     where the exported PNG draws them. A plan with a crop rotated ~30° and two detail-line crosses; each cross's drawn centroid
-///     must land within 2 px of its registered position. Annotation crop ON uses asymmetric offsets so a side or axis mix-up shows.
-///     Far annotations (a grid and a note outside the crop; D4 Pool House) and a note that CROSSES the crop edge (D4 Lower Level) widen
-///     the plain export to the view's Outline; the view exports unmodified and the image is still cut to exactly the crop from it.
-///     `[PE_VIEW_IMAGE_EXTENT]` prints the image size against the model crop and the annotation crop, the diagnosis evidence.
-/// </summary>
 [TestFixture]
 public sealed class ViewImageRegistrationProofTests {
     private const int Scale = 96;
@@ -54,11 +46,6 @@ public sealed class ViewImageRegistrationProofTests {
         } finally { doc.Close(false); }
     }
 
-    /// <summary>
-    ///     Outline mission hypothesis: ExportImage covers the view's paper-space View.Outline, not its CropBox. On a view whose
-    ///     plain export (nothing hidden) the crop mispredicts, the Outline's aspect must predict the PNG. `[PE_VIEW_IMAGE_OUTLINE]`
-    ///     prints both frames in model feet (Outline x Scale against the crop's own frame) so the mapping can be read off.
-    /// </summary>
     [TestCase(0, false, true, false)]
     [TestCase(0, false, false, true)]
     [TestCase(45, false, true, true)]
@@ -82,11 +69,6 @@ public sealed class ViewImageRegistrationProofTests {
         } finally { doc.Close(false); }
     }
 
-    /// <summary>
-    ///     A ~10 ft focus in a plan whose far notes keep its extent ~800 ft wide. Before annotation crop went on for the duration, the
-    ///     export hit the 8000 px cap and the cut came out 92x92 px while reporting "8000" (fresh rung, 2fa00104). It must now deliver
-    ///     the requested long side, register, carry no warning, and leave the view's crop and annotation crop as they were.
-    /// </summary>
     [Test]
     public void Focus_capture_delivers_the_requested_pixels_in_a_wide_plan() {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
@@ -126,9 +108,7 @@ public sealed class ViewImageRegistrationProofTests {
         } finally { doc.Close(false); }
     }
 
-    /// <summary>A plan at 1/8" with two detail-line crosses near (1000, 1000), cropped (rotated by <paramref name="degrees" />).</summary>
     private static (ViewPlan View, XYZ[] Marks) Seed(Document doc, double degrees, bool annotationCrop, bool farAnnotations, bool crossing) {
-        // Far from the template's origin annotations (elevation markers), so the crop holds only the two crosses.
         var center = new XYZ(1000, 1000, 0);
         XYZ[] marks = [center + new XYZ(-30, -8, 0), center + new XYZ(25, 12, 0)];
         ViewPlan view;
@@ -143,12 +123,10 @@ public sealed class ViewImageRegistrationProofTests {
             foreach (var mark in marks)
             foreach (var arm in new[] { new XYZ(3, 0, 0), new XYZ(0, 3, 0) })
                 _ = doc.Create.NewDetailCurve(view, Line.CreateBound(mark - arm, mark + arm));
-            // D4 Pool House: a grid and a note far outside the crop widened the export; they must not.
             if (farAnnotations) {
                 _ = Grid.Create(doc, Line.CreateBound(center + new XYZ(300, -100, 0), center + new XYZ(300, 100, 0)));
                 _ = TextNote.Create(doc, view.Id, center + new XYZ(0, -400, 0), "FAR", doc.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType));
             }
-            // Inside the crop at 0° and 45°, running ~70 ft past its right edge (about 0.6 ft per character at 1/8").
             if (crossing)
                 _ = TextNote.Create(doc, view.Id, center + new XYZ(20, -30, 0), "CROSSING " + new string('X', 120),
                     doc.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType));
@@ -169,7 +147,6 @@ public sealed class ViewImageRegistrationProofTests {
             _ = view.get_Parameter(BuiltInParameter.VIEWER_ANNOTATION_CROP_ACTIVE).Set(annotationCrop ? 1 : 0);
             if (annotationCrop) {
                 var shape = view.GetCropRegionShapeManager();
-                // paper feet: 1", 2", 1.5", 0.5" -> 8, 16, 12, 4 model feet at 1/8" = 1'
                 shape.LeftAnnotationCropOffset = 1 / 12.0;
                 shape.RightAnnotationCropOffset = 2 / 12.0;
                 shape.BottomAnnotationCropOffset = 1.5 / 12.0;
@@ -182,7 +159,6 @@ public sealed class ViewImageRegistrationProofTests {
         return (view, marks);
     }
 
-    /// <summary>Rotate the crop region element; the crop element is the one that appears when the crop box is shown.</summary>
     private static void RotateCrop(Document doc, View view, XYZ center, double angle) {
         ICollection<ElementId> hidden;
         using (var tx = new Transaction(doc, "Find crop element")) {
@@ -192,7 +168,6 @@ public sealed class ViewImageRegistrationProofTests {
             _ = tx.Commit();
         }
         var shown = new FilteredElementCollector(doc, view.Id).ToElementIds().Except(hidden).ToList();
-        // Hold 88746ed: exactly one element appears, and its category is not OST_CropBoundary.
         Assert.That(shown, Has.Count.EqualTo(1), $"one crop element appears with the crop shown; appeared: {string.Join(", ", shown.Select(id => id.Value()))}");
         var cropId = shown[0];
         using var rotate = new Transaction(doc, "Rotate crop");
@@ -204,7 +179,6 @@ public sealed class ViewImageRegistrationProofTests {
 
     private static string Extent(XYZ min, XYZ max) => $"{max.X - min.X:F2}x{max.Y - min.Y:F2}";
 
-    /// <summary>The annotation crop rectangle in the crop's own frame, if Revit reports one.</summary>
     private static string AnnotationShapeExtent(View view) {
         try {
             var toCrop = view.CropBox.Transform.Inverse;
@@ -225,7 +199,6 @@ public sealed class ViewImageRegistrationProofTests {
         return (w, h, dark);
     }
 
-    /// <summary>8-connected components of dark pixels: size and centroid (pixel centers at +0.5).</summary>
     private static List<(int Count, double X, double Y)> Blobs(bool[] dark, int w, int h) {
         var seen = new bool[dark.Length];
         var blobs = new List<(int, double, double)>();
@@ -251,7 +224,6 @@ public sealed class ViewImageRegistrationProofTests {
         return blobs;
     }
 
-    /// <summary>Pixel (x right, y down, pixel centers at +0.5) of a model point, through the registered corners.</summary>
     private static (double X, double Y) Pixel(RevitViewImageRegistration reg, XYZ p) {
         double ux = reg.TopRight[0] - reg.TopLeft[0], uy = reg.TopRight[1] - reg.TopLeft[1];
         double vx = reg.BottomLeft[0] - reg.TopLeft[0], vy = reg.BottomLeft[1] - reg.TopLeft[1];

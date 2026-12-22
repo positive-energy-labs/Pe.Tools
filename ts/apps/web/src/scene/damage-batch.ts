@@ -5,14 +5,13 @@ import { isLit } from "@pe/web-kernel/scene/grounds";
 import type { Layer3D, LayerFrame } from "@pe/web-kernel/scene/types";
 import { instancePositions } from "@pe/web-kernel/scene/primitives";
 
-/** I2: the skin and glow mask share one bias so base-depth competition cannot punch holes. */
 const SURFACE_DEPTH = {
   polygonOffset: true,
   polygonOffsetFactor: -1,
   polygonOffsetUnits: -4,
 };
 
-const vertexShader = /* glsl */ `
+const vertexShader = `
 #include <batching_pars_vertex>
 #include <fog_pars_vertex>
 varying vec3 vNormal;
@@ -27,7 +26,7 @@ void main() {
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
 }`;
-const fragmentShader = /* glsl */ `
+const fragmentShader = `
 uniform vec3 core;
 uniform vec3 rim;
 uniform vec3 hot;
@@ -48,9 +47,6 @@ void main() {
   #include <fog_fragment>
 }`;
 
-/** Semantic issue identities do not require separate draw objects or materials. A lit issue
- * shares the highlight depth rule: its front part draws as usual and the part behind real subject
- * geometry draws again at `occluded` strength (`behind` batches), never through it at full. */
 export function createDamageBatch(layers: readonly Layer3D[], occluded: { value: number }) {
   const damage = layers.filter((layer) => layer.damage !== undefined);
   const positionsOf = new Map(
@@ -75,7 +71,6 @@ export function createDamageBatch(layers: readonly Layer3D[], occluded: { value:
         vertexShader,
         fragmentShader,
         transparent: !glow || behind,
-        // A behind fragment must never write its depth over the occluder it is behind.
         depthWrite: glow && !behind,
         depthFunc: behind ? THREE.GreaterDepth : THREE.LessEqualDepth,
         fog: true,
@@ -94,8 +89,6 @@ export function createDamageBatch(layers: readonly Layer3D[], occluded: { value:
       return batch;
     }),
   );
-  // Every batch has the same immutable ranges and transform. Only its visibility and appearance
-  // differ; sharing the packed geometry avoids four retained copies of the same triangles.
   const bounds = new THREE.Box3();
   const point = new THREE.Vector3();
   for (const layer of damage) {
@@ -138,7 +131,6 @@ export function createDamageBatch(layers: readonly Layer3D[], occluded: { value:
       const shown = at.shown?.(surface.instance.key) ?? true;
       const lifted = isLit(at);
       batches.forEach((batch, index) => {
-        // 0, 1: skin and glow in front; 2, 3: their occluded part, only while lit.
         batch.setVisibleAt(id, shown && (index < 2 || lifted));
         if (changed) batch.setColorAt(id, packed);
       });
@@ -146,7 +138,6 @@ export function createDamageBatch(layers: readonly Layer3D[], occluded: { value:
       return shown && appearance.animating;
     },
     dispose() {
-      // All four are co-owned and retire together; repeated shared geometry disposal is harmless.
       for (const batch of batches) {
         batch.dispose();
         batch.material.dispose();

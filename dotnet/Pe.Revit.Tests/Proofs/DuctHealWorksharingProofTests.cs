@@ -4,15 +4,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Revit.Tests.Proofs;
 
-/// <summary>
-///     Documents how the single native rehearsal owner (<c>RehearsalRunner</c>) gates a <c>ducts.heal</c> preview
-///     on a workshared model (J1 arm 2 / D8 drive 2026-10-30). The fixture is the pinned proof's ring, made a
-///     file-based central in a temp folder and opened as a new local that owns nothing; a join preview across the
-///     ring's gap mutates two existing ducts, so the portable legality gate refuses it before opening any transaction
-///     and leaves zero elements borrowed. A join rather than a cap: a cap rests on its end's measured flow, which the
-///     native preflight withholds under network-based calculations, and that refusal would mask this gate on any
-///     template using them (raze MAP R4). The join's evidence reads no flow, so the witness holds under either engine.
-/// </summary>
 [TestFixture]
 public sealed class DuctHealWorksharingProofTests {
     [Test]
@@ -35,14 +26,11 @@ public sealed class DuctHealWorksharingProofTests {
         WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(central), ModelPathUtils.ConvertUserVisiblePathToModelPath(local));
         var doc = app.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(local), new OpenOptions());
         try {
-            // The central keeps its creator's worksets editable; give everything back so the local starts owning nothing.
             WorksharingUtils.RelinquishOwnership(doc, new RelinquishOptions(true), new TransactWithCentralOptions());
-            // RelinquishOwnership marks the local dirty in R25; save local so the test starts clean before the refused preview.
             doc.Save();
             Assert.That(doc.IsModified, Is.False, "relinquished local must start clean before refused preview");
             var (end, facing) = (DuctHealPinnedProofTests.End(doc.GetElement(duct), new XYZ(10, 0, 10)),
                 DuctHealPinnedProofTests.End(doc.GetElement(other), new XYZ(10 + 2.0 / 12, 0, 10)));
-            // A join mutates both ducts, so both must start and stay unowned.
             CheckoutStatus[] Statuses() => [WorksharingUtils.GetCheckoutStatus(doc, duct), WorksharingUtils.GetCheckoutStatus(doc, other)];
             var before = Statuses();
             var request = new DuctHealRequest([

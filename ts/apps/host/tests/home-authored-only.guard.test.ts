@@ -3,16 +3,6 @@ import { stateMachine, stateFixture } from "../../../tests/isolated-home/storage
 import { dirname as storedParent } from "node:path";
 import { ledgerFixture } from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-/**
- * Guard M1 (homes slice 5, ADR 0037 rule 6): a content home holds only authored files. Two
- * "machines" with their own state root, install root and port bootstrap one home, and the home
- * comes out byte-identical apart from the files an exclusive create adds once. Everything else a
- * machine derives (the harness projections, the Codex config, Work and Page state) lands
- * under that machine's state root.
- *
- * Named mutant, run red once (2026-11-11): in `createContributionContent`, pass
- * `agentPath: homeRoot` to `publishPeaSkills`, so a projection is written back into the home.
- */
 import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,7 +17,6 @@ import { createContributionContent } from "../src/content-catalog.ts";
 import { asCaller, human } from "./callers.ts";
 import { pictureCaptures } from "./effect-test.ts";
 
-/** Opaque document keys can contain punctuation that must stay in file contents. */
 const DOCUMENT = "opaque:document%3Akey";
 const SENTINEL = join("Skills", "office", "SKILL.md");
 const SENTINEL_BYTES = "---\nname: office\ndescription: Office rules.\n---\n\nAuthored bytes.\r\n";
@@ -44,7 +33,6 @@ const outside = (root: string, path: string) => {
   const away = relative(root, path);
   return away === ".." || away.startsWith(`..${sep}`) || isAbsolute(away);
 };
-/** Every file under a root, by relative path. */
 async function files(root: string): Promise<string[]> {
   const entries = await readdir(root, { recursive: true, withFileTypes: true });
   return entries
@@ -52,7 +40,6 @@ async function files(root: string): Promise<string[]> {
     .map((entry) => relative(root, join(entry.parentPath, entry.name)))
     .sort();
 }
-/** The scan set: every file under a root with the hash of its bytes. */
 async function bytesOf(root: string): Promise<Record<string, string>> {
   const scanned: Record<string, string> = {};
   for (const path of await files(root)) scanned[path] = sha(await readFile(join(root, path)));
@@ -62,7 +49,6 @@ async function bytesOf(root: string): Promise<Record<string, string>> {
 type Machine = { name: string; state: string; install: string; port: number };
 const agentOf = (machine: Machine) => join(machine.state, "Agent");
 
-/** One home a person authored in, and two machines that hold nothing of each other's. */
 async function world() {
   const root = await mkdtemp(join(tmpdir(), "pe-m1-"));
   cleanup.push(root);
@@ -78,7 +64,6 @@ async function world() {
     port,
   });
   const machines = [machine("machine-a", 5180), machine("machine-b", 5181)] as const;
-  // Both machines carry the same shipped build: one shipped Pod folder beside the host binary.
   const source = join(root, "examples");
   await mkdir(join(source, "example", "pages", "tour"), { recursive: true });
   await writeFile(
@@ -101,16 +86,12 @@ async function world() {
   return { home, machines };
 }
 
-/** What a host start and a first session do, with every path this machine derives handed in. */
 async function bootstrap(machine: Machine, home: string) {
   const pods = join(home, "Pods");
   const agent = agentOf(machine);
-  // What an agent leaves in its own harness root: the deleted read-back copied it into `Skills/`.
   const stray = stateDirectory(stateFixture(agent), ".claude", "skills", "stray").path;
   await mkdir(stray, { recursive: true });
   await writeFile(join(stray, "SKILL.md"), `written by an agent on ${machine.name}`);
-  // The content starts this import and never waits for it, and its close does not hold shutdown on
-  // it. The fixture holds it instead, so no ledger write is in flight when the temp root is removed.
   let imported: Promise<unknown> = Promise.resolve();
   const content = createContributionContent({
     worldRoot: stateFixture(agent),
@@ -155,7 +136,6 @@ async function bootstrap(machine: Machine, home: string) {
   };
   for (const slug of ["todo", "example--tour"]) {
     await send("POST", `/pages/${slug}/events`, { type: "note", by: machine.name });
-    // The text is stamped with the log sequence it was derived at: the event above is seq 1.
     await send("PUT", `/pages/${slug}/text`, { seq: 1, text: `# ${machine.name}` });
   }
 }
@@ -163,7 +143,6 @@ async function bootstrap(machine: Machine, home: string) {
 test("M1: two machines bootstrap one home and leave it byte-identical apart from exclusive creates", async () => {
   const { home, machines } = await world();
   const [a, b] = machines;
-  // The machines differ in every identity a file could carry, and neither keeps state in the home.
   expect(a.state).not.toBe(b.state);
   expect(a.install).not.toBe(b.install);
   expect(a.port).not.toBe(b.port);
@@ -172,7 +151,6 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
       expect(outside(home, path), `${path} is outside the home`).toBe(true);
 
   const seeded = await bytesOf(home);
-  // The sentinel: the scan set is not empty and reads real bytes.
   expect(seeded[SENTINEL]).toBe(sha(SENTINEL_BYTES));
   await bootstrap(a, home);
   const afterA = await bytesOf(home);
@@ -180,9 +158,7 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
   const afterB = await bytesOf(home);
   expect(afterB[SENTINEL]).toBe(sha(SENTINEL_BYTES));
 
-  // Nothing a person authored changed, on either machine's start.
   expect(afterA).toMatchObject(seeded);
-  // The first machine added only what an exclusive create adds once: the default Pod and the shipped one.
   expect(Object.keys(afterA).filter((path) => !(path in seeded))).toEqual(
     [
       join("Pods", "default", "pod.json"),
@@ -190,10 +166,8 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
       join("Pods", "example", "pod.json"),
     ].sort(),
   );
-  // The second machine found that home and changed no byte of it.
   expect(afterB).toEqual(afterA);
 
-  // No home file names a machine.
   for (const path of Object.keys(afterB)) {
     const text = (await readFile(join(home, path))).toString("latin1");
     for (const machine of machines)
@@ -201,7 +175,6 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
         expect(text.includes(mark), `${path} names ${mark}`).toBe(false);
   }
 
-  // The bootstraps were real: each machine holds its own projections, config, Work and Page state.
   for (const machine of machines) {
     const held = await files(machine.state);
     for (const path of [
@@ -211,7 +184,6 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
       "pe.db",
     ])
       expect(held, `${machine.name} holds ${path}`).toContain(path);
-    // Page events and text live in machine-local pe.db kv, never in the home or loose JSON/JSONL files.
     const kvRows = sharedPeDb(join(machine.state, "pe.db"))
       .db.select({ ns: peDbSchema.kv.ns, key: peDbSchema.kv.key })
       .from(peDbSchema.kv)
@@ -223,7 +195,6 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
     expect(
       kvRows.some((row) => row.ns === "page-events" && row.key.startsWith("Pages/example--tour#")),
     ).toBe(true);
-    // Work is one machine-local database, never a home file.
     expect(held).toContain(join("Work", "pe.db"));
     expect(
       await readFile(join(agentOf(machine), ".agents", "skills", "office", "SKILL.md"), "utf8"),

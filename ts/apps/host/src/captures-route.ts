@@ -1,8 +1,3 @@
-/**
- * Services sharing a product root read the same durable PNGs at state/captures/blobs/<sha>.png.
- * Each service records its own view and window takings in pe.db, newest first at GET /captures.
- * Pod imports preserve old pictures without claiming a new observation.
- */
 import { requireHostMount } from "./command-registry.ts";
 import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
@@ -32,11 +27,11 @@ export class PictureCaptures {
     this.scope = stateScopeKey(storage);
   }
 
+  // FOOTGUN: Windows can refuse to replace a file while a reader holds it open.
   private write(sha: string, bytes: Buffer) {
     return writeArtifact(this.storage.path, pictureKind.in(this.storage, sha), bytes);
   }
 
-  /** Publish the PNG before recording a new observation, even for a repeated digest. */
   async keep(
     bytes: Buffer,
     facts: Pick<
@@ -60,28 +55,24 @@ export class PictureCaptures {
       url: `/captures/${sha}.png`,
     });
     await this.write(sha, bytes);
-    // Cancellation can leave a complete PNG. Only a completed taking earns a receipt.
     signal?.throwIfAborted();
     return appendKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema, () => ({
       value: receipt,
     }));
   }
 
-  /** An imported Pod's picture is a historical observation. */
   async adopt(bytes: Buffer): Promise<string> {
     const sha = sha256Hex(bytes);
     await this.write(sha, bytes);
     return sha;
   }
 
-  /** Every current receipt, newest first. */
   async list(): Promise<CaptureReceipt[]> {
     return readKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema).reverse();
   }
 
   async blob(sha: string): Promise<Buffer | null> {
     const { path } = pictureKind.in(this.storage, sha);
-    // Match the artifact writer even when a link points at bytes with the requested digest.
     for (const entry of [this.storage.path, dirname(path), path])
       if (lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink()) return null;
     return (
@@ -95,7 +86,6 @@ export class PictureCaptures {
   }
 }
 
-/** The host's one picture store; time is the layer's `Clock`. It holds no open resource between calls. */
 export class PictureCaptureStore extends Context.Service<PictureCaptureStore, PictureCaptures>()(
   "pe/PictureCaptures",
 ) {
@@ -124,7 +114,6 @@ const serveCapture = (req: HttpServerRequest.HttpServerRequest) =>
         Effect.map((list) => Response.jsonUnsafe({ captures: list })),
         Effect.catch((error) => Effect.succeed(failed(error))),
       );
-    // The caller names only a sha, never a path.
     const sha = blobPattern.exec(path)?.[1];
     if (!sha) return Effect.succeed(Response.empty({ status: 400 }));
     return Effect.tryPromise(() => captures.blob(sha)).pipe(
@@ -132,7 +121,6 @@ const serveCapture = (req: HttpServerRequest.HttpServerRequest) =>
         bytes
           ? Response.uint8Array(bytes, {
               contentType: "image/png",
-              // Content-addressed: the bytes under a sha never change.
               headers: { "cache-control": "public, max-age=31536000, immutable" },
             })
           : Response.empty({ status: 404 }),
@@ -141,7 +129,6 @@ const serveCapture = (req: HttpServerRequest.HttpServerRequest) =>
     );
   });
 
-/** `/captures/*` also claims the bare path. Resolve the mount at boot, after the registry loads. */
 export const capturesRoute = Layer.unwrap(
   Effect.sync(() =>
     HttpRouter.add(...requireHostMount("GET", "/captures/*", "File").address, serveCapture),

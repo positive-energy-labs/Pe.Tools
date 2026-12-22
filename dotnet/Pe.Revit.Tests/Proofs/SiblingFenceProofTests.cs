@@ -2,12 +2,6 @@ using Autodesk.Revit.DB.Events;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     The platform facts the script sibling fence stands on (D14, pods run 2026-11-14), on raw Revit API with no
-///     product code: a transaction group held open on a second open document, and rolled back when the run ends,
-///     discards what the run committed there, in the transaction shape of each script mode. The fence itself is
-///     tested through the service in ScriptSiblingFenceTests.
-/// </summary>
 [TestFixture]
 public sealed class SiblingFenceProofTests {
     private const string Original = "__pe_original__";
@@ -27,13 +21,11 @@ public sealed class SiblingFenceProofTests {
             Assert.That(target.Equals(sibling), Is.False);
             Fact("open documents", string.Join(", ", application.Documents.Cast<Document>().Select(each => each.Title)));
 
-            // NoTransaction: the run's group on the target is assimilated; the script commits on both documents.
             using (var fence = Fence(sibling))
             using (var undo = new TransactionGroup(target, "Pe script: spike")) {
                 Assert.That(undo.Start(), Is.EqualTo(TransactionStatus.Started));
                 Fact("NoTransaction sibling commit", Rename(sibling, "nt-sibling"));
                 Fact("NoTransaction target commit", Rename(target, "nt-target"));
-                // A script's own group on the sibling nests inside the fence and is assimilated into it.
                 using (var nested = new TransactionGroup(sibling, "script group")) {
                     Fact("nested group start", nested.Start());
                     Fact("nested commit", Rename(sibling, "nt-sibling-nested"));
@@ -51,7 +43,6 @@ public sealed class SiblingFenceProofTests {
             Fact("events NoTransaction", "\n    " + string.Join("\n    ", events));
             events.Clear();
 
-            // WriteTransaction: one host-owned transaction is open on the target while a library commits on the sibling.
             using (var fence = Fence(sibling)) {
                 using (var host = new Transaction(target, "Pe script: spike")) {
                     Assert.That(host.Start(), Is.EqualTo(TransactionStatus.Started));
@@ -68,7 +59,6 @@ public sealed class SiblingFenceProofTests {
             Fact("events WriteTransaction", "\n    " + string.Join("\n    ", events));
             events.Clear();
 
-            // ReadOnly: the guard commits the script's target changes inside a group that rolls back.
             using (var fence = Fence(sibling)) {
                 using (var guard = new TransactionGroup(target, "guard")) {
                     Assert.That(guard.Start(), Is.EqualTo(TransactionStatus.Started));
@@ -89,7 +79,6 @@ public sealed class SiblingFenceProofTests {
             Fact("events ReadOnly", "\n    " + string.Join("\n    ", events));
             events.Clear();
 
-            // What a person had changed in the sibling before the run is not the run's, and stays.
             Assert.That(Rename(sibling, "person-edit"), Is.EqualTo(TransactionStatus.Committed));
             using (var fence = Fence(sibling)) {
                 _ = Rename(sibling, "run-edit");
@@ -98,7 +87,6 @@ public sealed class SiblingFenceProofTests {
             Assert.That(sibling.ProjectInformation.Name, Is.EqualTo("person-edit"), "the person's earlier unsaved edit stays");
             Fact("sibling IsModified with the person's edit", sibling.IsModified);
 
-            // A document the run opens itself has no fence, and what the run commits in it stays.
             using (var fence = Fence(sibling)) {
                 var opened = application.NewProjectDocument(UnitSystem.Imperial);
                 Fact("opened document commit", Rename(opened, "opened-by-run"));
@@ -107,7 +95,6 @@ public sealed class SiblingFenceProofTests {
                 _ = opened.Close(false);
             }
 
-            // EditFamily from the fenced sibling, and the load back into it.
             using (var fence = Fence(sibling)) {
                 Fact("EditFamily and LoadFamily on the fenced sibling", Try(() => {
                     var family = new FilteredElementCollector(sibling).OfClass(typeof(Family)).Cast<Family>().FirstOrDefault(each => each.IsEditable);
@@ -130,7 +117,6 @@ public sealed class SiblingFenceProofTests {
                 if (fence.HasStarted() && !fence.HasEnded()) _ = fence.RollBack();
             }
 
-            // Revit's own refusals while the fence is up.
             using (var fence = Fence(sibling)) {
                 Fact("sibling Save inside the fence", Try(() => { sibling.Save(); return "saved"; }));
                 Fact("sibling SaveAs inside the fence", Try(() => {
@@ -147,7 +133,6 @@ public sealed class SiblingFenceProofTests {
                 Assert.That(sibling.ProjectInformation.Name, Is.EqualTo("person-edit"));
         } finally {
             application.DocumentChanged -= OnChanged;
-            // Console, not TestContext.Out: the fresh rung's results file keeps only the console.
             Console.WriteLine("[PE_SIBLING_FENCE_FACTS]\n" + string.Join("\n", facts));
         }
     }
@@ -169,7 +154,6 @@ public sealed class SiblingFenceProofTests {
         try { return act(); } catch (Exception exception) { return $"{exception.GetType().Name}: {exception.Message}"; }
     }
 
-    /// <summary>A blank project this test owns, saved under a temp folder with a known project name.</summary>
     private static Document Open(UIApplication uiApplication, string name, bool activate) {
         var path = Path.Combine(RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("sibling-fence-" + name), $"Fence-{name}.rvt");
         var blank = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);

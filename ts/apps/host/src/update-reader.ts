@@ -57,7 +57,6 @@ const UNREADABLE = "Tools could not read its saved update status. The file was k
 const RECHECK =
   "The saved update status could not confirm whether this plan was already applied. Check for updates again before applying this plan.";
 
-/** One persisted recovery handle. A lost acknowledgement is never permission to dispatch again. */
 export function createUpdateReader(options: UpdateReaderOptions) {
   const now = options.now ?? (() => new Date().toISOString());
   const saved = createStateCache(options.file, (value) => value);
@@ -73,7 +72,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     | undefined;
   let dismissed = false;
   let applyRefusal: string | null = null;
-  // Only the admitting host exits for its handoff; a successor observes the same running request.
   let phase: UpdateProgress["state"] = "host-starting";
   const listeners = new Set<(update: MachineUpdate) => void>();
   let value: Pick<MachineUpdate, "plan" | "planLeg" | "receiptLeg"> = {
@@ -303,7 +301,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         }, "new");
         return setReceiptLeg(null, null, null);
       }
-      // A successor records its shorter evidence window when it starts recovery.
       if (shortDeadline && activeRecord()?.requestId === record!.requestId)
         save((fresh) => ({ ...fresh!, deadlineAtUtc: shortDeadline! }), "existing");
       const { receipt, error } = await readReceipt(options.run, record!);
@@ -357,7 +354,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         recover(),
         ...(stored?.previous ?? []).map(({ record }) => recover(record)),
       ]);
-      // An explicit Recheck reaches every observer even while the Machine census is busy.
       load();
       return checkFeed ? publish() : snapshot();
     })().finally(() => {
@@ -411,7 +407,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         throw new UpdateApplyRefusal(
           "The update check changed. Review the current update before installing.",
         );
-      // Replay guard: after a discard, admit only a plan checked strictly after the discard.
       const discard = stored?.discardedAtUtc ?? discardedFallback;
       if (
         discard &&
@@ -452,7 +447,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         launchFailure: null,
         discardedAtUtc: discard,
       };
-      // Flush and atomically install identity BEFORE the detached child can have effects.
       phase = "preparing";
       dismissed = false;
       applyRefusal = null;
@@ -584,7 +578,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     },
     async resumeHandoff() {
       if (!options.installed) return null;
-      // Binding precedes custody. Only the eventual owner may rewrite the record.
       const read = saved.read();
       const hit =
         read.kind === "ok" && "requestId" in read.value

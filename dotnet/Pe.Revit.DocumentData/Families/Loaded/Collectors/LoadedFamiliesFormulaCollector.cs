@@ -4,12 +4,6 @@ using Pe.Revit.Extensions.ProjDocument;
 using Pe.Shared.RevitData.Families;
 namespace Pe.Revit.DocumentData.Families.Loaded.Collectors;
 
-/// <summary>
-///     Supplements collected project observations with family-doc truth (formulas) and resolves parameter
-///     authority (family vs project binding). Family-doc truth arrives as pre-extracted
-///     <see cref="AuthoredFamilySnapshot" />s (see FamilySnapshotExtractor) — this collector never opens
-///     documents itself.
-/// </summary>
 public static class LoadedFamiliesFormulaCollector {
     public static List<CollectedLoadedFamilyRecord> Supplement(
         Document projectDocument,
@@ -138,12 +132,6 @@ public static class LoadedFamiliesFormulaCollector {
     ) {
         var observed = CreateObservedProjectParameterMetadata(parameter);
         var familyLookupObserved = CreateFamilyLookupObservedProjectParameterMetadata(observed);
-        // Resolution order is intentional:
-        // 1. Let a concrete project binding claim the observed row first.
-        // 2. Only if no project binding matches do we allow non-shared
-        //    family name/scope fallback.
-        // This prevents PP/FP same-name collisions from being reclassified as
-        // family-owned while still allowing true family-only observations.
         var projectObservedBinding = FindProjectOnlyBinding(observed, projectBindingLookup);
         var familyParameter = FindFamilyParameter(
             parameter,
@@ -243,10 +231,6 @@ public static class LoadedFamiliesFormulaCollector {
                 : null;
         }
 
-        // Critical invariant:
-        // Cross-document family lookup intentionally uses shared GUID only.
-        // Non-shared lookup is allowed solely for true NameFallback observations
-        // after project binding authority has already had a chance to claim the row.
         if (!allowNameScopeFallback || observed.Identity.Kind != ParameterIdentityKind.NameFallback)
             return null;
 
@@ -364,9 +348,6 @@ public static class LoadedFamiliesFormulaCollector {
     private static RevitObservedProjectParameterMetadata CreateFamilyLookupObservedProjectParameterMetadata(
         RevitObservedProjectParameterMetadata observed
     ) {
-        // ParameterElementId is only meaningful inside the project document.
-        // Once no project binding has claimed the observation, cross-document
-        // family lookup must degrade to name/scope for non-shared family params.
         if (observed.Identity.Kind != ParameterIdentityKind.ParameterElement)
             return observed;
 

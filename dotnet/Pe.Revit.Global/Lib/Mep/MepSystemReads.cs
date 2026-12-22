@@ -10,14 +10,7 @@ public sealed record MepReadResult<T>(T? Value, MepReadRefusal? Refusal) where T
     public static implicit operator MepReadResult<T>(MepReadRefusal refusal) => new(null, refusal);
 }
 
-/// <summary>
-///     Document-owned, read-only facts of any MEP system and of the segment size catalog. Domain is data: one
-///     <see cref="Spec" /> row per domain, so a new domain is a new row, never a new read. Bounds refuse rather than
-///     silently truncate. Duct systems read through the same rows and are UNPROVEN (the proof model is a piping system);
-///     the duct snapshot reads (`ducts.snapshot.walk`) stay where they are.
-/// </summary>
 public static class MepSystemReads {
-    /// <summary>A domain's connector domain and the Revit parameters its members carry; null means the domain has no such size.</summary>
     private sealed record Spec(string Name, Domain Connectors, BuiltInParameter Flow, BuiltInParameter? Diameter,
         BuiltInParameter? Inner, BuiltInParameter? Width, BuiltInParameter? Height, BuiltInParameter? Segment);
 
@@ -53,7 +46,6 @@ public static class MepSystemReads {
             members.Select(element => Member(element, SpecOf(selected!))).ToArray());
     }
 
-    /// <summary>Every segment of the document with its nominal, inner and outer sizes. Revit's segment elements are pipe segments.</summary>
     public static MepReadResult<MepSegmentSizesData> SegmentSizes(Document document, MepSegmentSizesRequest request) {
         if ((Bound(request.MaxSegments, 1024, "maxSegments") ?? Bound(request.MaxSizesPerSegment, 4096, "maxSizesPerSegment")) is { } invalid)
             return invalid;
@@ -94,8 +86,6 @@ public static class MepSystemReads {
             Read(() => {
                 var equipment = system.BaseEquipment;
                 if (equipment is null) return null;
-                // Direction is whatever Revit reports. A base connector leaves the system's members (Revit's own rule),
-                // so it is named by BaseEquipmentConnector; Out ids stay empty when Revit reports none, never a guessed root.
                 var baseId = system.BaseEquipmentConnector?.Id;
                 var ports = MepConnectors.Physical(equipment, spec.Connectors)
                     .Where(port => port.MEPSystem?.Id == system.Id || port.Id == baseId).OrderBy(port => port.Id).Select(port => Port(port, spec)).ToArray();

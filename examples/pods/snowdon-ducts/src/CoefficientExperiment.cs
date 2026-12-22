@@ -1,7 +1,3 @@
-// MUTATES THE MODEL. Refuses unless the document title carries a sandbox marker (checks.json: sandboxTitleMarkers).
-// The key keeps its historical name; the experiment is a copy-only annotation. For each duct it writes the computed
-// velocity (fpm) and calculated size into the built-in Comments parameter, then looks every duct up again and reports
-// how many Comments now hold the written text. The transaction commits before readback, skipping unwritable fields.
 
 public sealed class CoefficientExperiment : PeScriptContainer
 {
@@ -41,7 +37,6 @@ public sealed class CoefficientExperiment : PeScriptContainer
             t.Commit();
         }
 
-        // Independent readback: look each duct up again rather than trusting the parameter just set.
         var changed = planned.Count(p =>
             p.before != p.text &&
             doc.GetElement(p.id).get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() == p.text);

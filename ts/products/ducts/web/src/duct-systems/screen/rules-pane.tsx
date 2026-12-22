@@ -9,14 +9,6 @@ import { useElementIndex } from "@pe/web-kernel/element-index";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { Empty } from "@pe/ui/write";
 import { useContext, useEffect, useRef, type MouseEvent, type ReactNode } from "react";
-/**
- * THROWAWAY (protoui round 3, E2): the Rules section, "the table is the product" (pressure-drop
- * ledger, 2026-10-04): a person edits a fitting type's table, never a raw coefficient; the rule is
- * family:type plus a geometry condition, and Pe re-looks-up every instance. One root row per rule
- * that governs a fitting in scope (this system, or every system), its condition,
- * instance count and the table choice inline (the one decision, on the rule's own line). A fitting with a stated drop is an exception:
- * an override row under its type's rule, its drop editable. The tree's element rows jump here.
- */
 import { ruleByKey } from "@pe/ducts-domain/loss-rules";
 import { runsOf } from "@pe/ducts-domain/calc-runs";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
@@ -33,7 +25,6 @@ type RuleNode =
   | { kind: "rule"; key: string; ids: number[] }
   | { kind: "override"; key: string; id: number };
 
-/** Each fitting id's rule key, over every fan calc's paths. */
 const ruleKey = (rule: string): SubjectKey => `rule:${rule}`;
 const familyKey = (n: { family: string | null; ids: ReadonlySet<number> }): SubjectKey =>
   `family:${n.family ?? `#${[...n.ids][0]}`}`;
@@ -45,7 +36,6 @@ export function ruleOfIds(priced: Priced | null): Map<number, string> {
   return out;
 }
 
-// Memoized: a selection, a hover or a camera move never re-renders the rules (107 ms per selection
 export const RulesTree = memo(function RulesTree({
   snapshot,
   priced,
@@ -59,11 +49,9 @@ export const RulesTree = memo(function RulesTree({
 }: {
   snapshot: DuctSnapshot;
   priced: Priced;
-  /** The groups of the system in the sentence (stable, `systemScope`); `wide` widens to every system. */
   groups: readonly string[];
   wide: boolean;
   work: LossesWork;
-  /** The rule key the tree last jumped to; it is the cursor and scrolls into view. */
   focus: string | null;
   landing?: { readonly id: number; readonly key: string } | null;
   onFocus: (key: string | null) => void;
@@ -82,12 +70,10 @@ export const RulesTree = memo(function RulesTree({
     const ids = new Map<string, Set<number>>();
     for (const [id, key] of ruleOf)
       if (inScope(id)) (ids.get(key) ?? ids.set(key, new Set()).get(key)!).add(id);
-    // Owner crossings retain their rule even when this scope has no matching fittings.
     if (focus && ruleByKey(focus) && !ids.has(focus)) ids.set(focus, new Set());
     const overrides = [
       ...new Set([
         ...Object.keys(priced.effective.componentDrops).map((key) => workElementId(snapshot, key)),
-        // A restored selection lands on its fitting's drop even where no fan calc reaches it yet.
         ...(landing ? [landing.id] : []),
       ]),
     ].filter(inScope);
@@ -99,7 +85,6 @@ export const RulesTree = memo(function RulesTree({
           .filter((id) => ruleOf.get(id) === key)
           .map((id): RuleNode => ({ kind: "override", key: `${key}/o${id}`, id })),
       ]);
-    // A stated drop with no pricing rule has no type row to sit under.
     return [
       ...rules,
       ...overrides
@@ -108,11 +93,9 @@ export const RulesTree = memo(function RulesTree({
     ];
   }, [priced, ruleOf, groupOf, groups, wide, landing, focus]);
 
-  // What staging each rule's table would move, known before anything is edit: the grilles
   const fanOuts = useMemo(() => {
     const runs = runsOf(priced.calcs);
     const count = (key: string) => ({
-      // Every grille whose path on any fan's calc carries one of the rule's fittings.
       grilles: new Set(
         runs.flatMap((run) =>
           run.terminal != null && run.rows.some((row) => row.rule === key) ? [run.terminal] : [],
@@ -127,7 +110,6 @@ export const RulesTree = memo(function RulesTree({
     );
   }, [roots, priced, ruleOf, groupOf]);
 
-  // Fittings no rule prices, by family, plus the families a person has assigned a rule to.
   const unruled = useMemo(() => {
     const own = new Set(groups);
     const inScope = (id: number) => wide || own.has(groupOf.get(id) ?? "");
@@ -164,14 +146,12 @@ export const RulesTree = memo(function RulesTree({
       unruled.find((row) => row.ids.has(landing.id))?.family ??
       focus)
     : focus;
-  // The tree's jump (or a review's landing) brings its row into view.
   useEffect(() => {
     if (at)
       root.current
         ?.querySelector(`[data-key="${CSS.escape(at)}"]`)
         ?.scrollIntoView({ block: "nearest" });
   }, [at]);
-  /** A plain row: pressing a rule's row (not one of its controls) picks it; controls are their own. */
   const row = (
     key: string,
     subject: SubjectKey | null,
@@ -223,7 +203,6 @@ export const RulesTree = memo(function RulesTree({
                   <span data-tone="caution">override</span> · {nameOf(n.id)}
                 </span>,
                 null,
-                // The drop cell takes its own line: inline beside the name it clipped at 280 px (Manual D #5).
                 <DropCell
                   segment="componentDrops"
                   id={n.id}

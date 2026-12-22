@@ -69,7 +69,6 @@ export async function resolveRibbonPage(
   return page;
 }
 
-/** Read one tier. A withdrawn choice stays on disk and is returned with its refusal. */
 async function readRibbonTier(
   tier: SettingTier,
   pointer?: string | null,
@@ -145,9 +144,7 @@ export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
         try {
           await resolveRibbonPage(picker.tier, key, pointer, scratch);
           eligible.push(key);
-        } catch {
-          // Withdrawn and narrower Pages are absent from this tier's selection list.
-        }
+        } catch {}
       }
       return { projectHome, projectSettingsHomeId, tiers, eligible };
     },

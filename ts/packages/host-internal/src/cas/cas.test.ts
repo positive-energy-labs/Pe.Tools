@@ -128,7 +128,6 @@ test("failed publication preserves the obstruction, cleans its temp and retries 
   expect(readFileSync(path)).toEqual(bytes);
 });
 
-// Node's own file trace observes the real open, fdatasync, rename and directory fsync in order.
 test.skipIf(process.platform === "win32")(
   "durable writes, promotions and repairs flush file and parent, first disposable writes do neither",
   () => {

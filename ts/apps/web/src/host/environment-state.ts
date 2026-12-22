@@ -1,8 +1,3 @@
-/**
- * Environment and shell resource readings over `POST /pe/reads/value` (`host.resource`) + `#/work/feed`.
- * All canonical `deps` and `seq` come strictly from the host's `StatelessRead` answer — zero
- * browser-side dep tables.
- */
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import {
   readingKey,
@@ -63,8 +58,6 @@ type ResourceSnapshot = {
 const EVICT_GRACE_MS = 500;
 const SHELL_REQUEST: ReadingRequest = { kind: "shell" };
 
-// The window's Places, connections and discovery lists stay current at a checkpoint.
-// Document-scoped catalogues, field options and Work still carry the viewed point.
 const currentShell = (request: ReadingRequest) =>
   request.kind === "shell" ||
   request.kind === "inventory" ||
@@ -203,7 +196,6 @@ export function createResourceStore(
 
 const resources = createResourceStore();
 
-/** Force an active resource reading (`machine`, `shell`, etc.) to re-read immediately. */
 export const { refresh: refreshResource, readShellCut, subscribeShellCut } = resources;
 
 export function useResourceReading<T = unknown>(request: ReadingRequest | null): Reading<T> {

@@ -12,9 +12,6 @@ using File = ModularPipelines.FileSystem.File;
 
 namespace Build.Modules;
 
-/// <summary>
-///     Generate the changelog for publishing the add-in.
-/// </summary>
 [DependsOn<ResolveVersioningModule>]
 public sealed class GenerateChangelogModule(IOptions<PublishOptions> publishOptions) : Module<string> {
     protected override async Task<string?> ExecuteAsync(IModuleContext context, CancellationToken cancellationToken) {
@@ -41,9 +38,6 @@ public sealed class GenerateChangelogModule(IOptions<PublishOptions> publishOpti
         return changelog.ToString();
     }
 
-    /// <summary>
-    ///     Parse the changelog file to extract the entries for a specific version.
-    /// </summary>
     private static async Task<StringBuilder> ParseChangelog(File changelogFile, string version) {
         const string separator = "# ";
 
@@ -65,9 +59,6 @@ public sealed class GenerateChangelogModule(IOptions<PublishOptions> publishOpti
         return changelog;
     }
 
-    /// <summary>
-    ///     Remove empty lines from the beginning and end of the changelog builder.
-    /// </summary>
     private static void TrimEmptyLines(StringBuilder changelog) {
         if (changelog.Length == 0) return;
 
@@ -82,9 +73,6 @@ public sealed class GenerateChangelogModule(IOptions<PublishOptions> publishOpti
         if (start > 0) changelog.Remove(0, start);
     }
 
-    /// <summary>
-    ///     Call the GitHub API to generate release notes for a specific version.
-    /// </summary>
     private static async Task<string?> GenerateReleaseNotesAsync(IModuleContext context,
         ResolveVersioningResult versioning) {
         var repositoryId = long.Parse(context.GitHub().EnvironmentVariables.RepositoryId!);

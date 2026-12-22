@@ -1,19 +1,3 @@
-/**
- * ADR 0029 rule 2, the ratchet: a run call ends a fiber, so it is legal only where a real
- * `// effect-edge: <reason>` comment sits on the site's line, or leads the line above it. A string
- * that contains the marker is not a comment and licenses nothing.
- *
- * The reason vocabulary is closed. `island, phase 5` is a mid-program site phase 5 deletes; the
- * repo-guards suite counts those per file against `effect-islands.baseline.json`, which may only
- * shrink. Every other reason is an edge id below, legal only in the files listed for it, so a new
- * edge is an edit to this file and shows up in review as one.
- *
- * The rule follows the run family by name (`runPromise`, `runSync`, `runFork`, `runCallback`, every
- * `*With`/`*Exit` variant, `Fiber.runIn`, `NodeRuntime.runMain`, `Runtime.makeRunMain`), not by the
- * identifier `Effect`, so `import { Effect as E }`, namespace imports, named imports, destructuring,
- * computed access and `ManagedRuntime` instance methods are all sites. An alias that carries a run
- * function out of a marked site is itself followed.
- */
 const RUN_NAMES = new Set([
   "runFork",
   "runForkWith",
@@ -33,7 +17,6 @@ const RUN_NAMES = new Set([
 ]);
 const EFFECT_SOURCE = /^(?:effect(?:\/.*)?|@effect\/.*)$/;
 const ISLAND = "island, phase 5";
-/** edge id -> the files (path suffixes under `ts/`) that may carry it. */
 const EDGE_FILES = {
   "process-main": [
     "apps/host/src/plugin.ts",
@@ -48,13 +31,18 @@ const EDGE_FILES = {
   ],
   "test-runner": [
     "apps/host/tests/effect-test.ts",
-    // `vite-plus/test`-free, so the J8 browser seed boots `space-host.ts` from a plain script.
     "apps/host/tests/settle.ts",
     "packages/host-core/tests/effect-test.ts",
     "packages/host-internal/src/tests/effect-test.ts",
   ],
 };
 const MARKER = /^\s*effect-edge:\s*(.*?)\s*$/;
+
+export function isEffectEdge(file, reason) {
+  return (
+    reason === ISLAND || (Object.hasOwn(EDGE_FILES, reason) && EDGE_FILES[reason].includes(file))
+  );
+}
 
 const keyName = (key) =>
   key?.type === "Identifier"
@@ -66,7 +54,6 @@ const keyName = (key) =>
 const effectEdge = {
   meta: {
     type: "problem",
-    // `edgeFiles` replaces EDGE_FILES; the probe test uses it to name its own fixture as an edge.
     schema: [
       {
         type: "object",
@@ -108,7 +95,6 @@ const effectEdge = {
       return lo;
     };
     const startOf = (node) => (node.range ? node.range[0] : node.start);
-    // Real comment tokens only, keyed by the line they start on.
     const markers = new Map();
     for (const comment of sourceCode.getAllComments()) {
       if (comment.type !== "Line") continue;
@@ -116,7 +102,6 @@ const effectEdge = {
       if (!match) continue;
       const start = comment.range ? comment.range[0] : comment.start;
       const line = lineOf(start);
-      // Alone on its line, or after only the operator a formatter leaves there (`? // marker`).
       const alone = /^[\s?:(&|,=>]*$/.test(text.slice(lineStarts[line], start));
       markers.set(line, { reason: match[1], alone });
     }

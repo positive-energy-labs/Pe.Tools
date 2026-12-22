@@ -15,35 +15,10 @@ internal sealed record RuntimeReferenceScope(
     IScriptRuntimeScope ResolverScope
 );
 
-/// <summary>
-///     Owns dependency resolution for one script run AND loads the compiled script assembly
-///     itself. The script must be loaded through this scope: on .NET Core the default load
-///     context silently satisfies binds for any assembly the host already has loaded, BEFORE
-///     resolve events fire — so hot-reloading a lib the host loaded only works when the script
-///     lives in a context whose Load() gets first say.
-/// </summary>
 internal interface IScriptRuntimeScope : IDisposable {
     Assembly LoadScriptAssembly(byte[] assemblyBytes);
 }
 
-/// <summary>
-///     Builds the per-run reference scope: what a script compiles against and what its binds
-///     load at runtime. The hot-reload policy lives here and is decided by ownership and STALENESS:
-///     <list type="bullet">
-///         <item>Pinned assemblies (script/host contracts, Revit API) always use the host's
-///         loaded copy — their types cross the script&lt;-&gt;host boundary and two loaded copies
-///         of an assembly are two incompatible sets of .NET types.</item>
-///         <item>Host-shipped payload assemblies (dlls sitting beside the scripting runtime in
-///         the payload directory, such as <c>Pe.Space.dll</c> or <c>Pe.Revit.Space.dll</c>) are
-///         bound into the host's own non-collectible load context on first use, never first-loaded
-///         into a collectible <c>ScriptLoadContext</c>. This prevents a script from poisoning
-///         subsequent native host binds with <c>0x80131515</c> or splitting type identity.</item>
-///         <item>User pod assemblies (outside the payload directory) and explicit MVID-changed
-///         overrides are byte-loaded fresh into the collectible per-run <c>ScriptLoadContext</c>,
-///         so user files are never locked and "rebuild -&gt; rerun script" hot-reloads cleanly.</item>
-///     </list>
-///     Compile-side references follow the same rule so compile-time and runtime always agree.
-/// </summary>
 public sealed class ScriptAssemblyLoadService {
 #if NET5_0_OR_GREATER
     private readonly AssemblyLoadContext _hostLoadContext;
@@ -81,11 +56,8 @@ public sealed class ScriptAssemblyLoadService {
         foreach (var assemblyPath in compileReferencePaths)
             this.AddAssemblyPath(referencePaths, assemblyPath, diagnostics, alreadyLoadedAssemblyNames);
 
-        // Use the very same binding decision for compilation and execution.
         foreach (var pair in runtimeMap) referencePaths[pair.Key] = pair.Value;
 
-        // CreateFromFile memory-maps and holds the file handle until GC; byte-images keep freshly
-        // built dev dlls rebuildable. Host-loaded files are locked by the host anyway.
         var hostLoadedPaths = new HashSet<string>(
             AppDomain.CurrentDomain.GetAssemblies()
                 .Where(assembly =>
@@ -144,14 +116,9 @@ public sealed class ScriptAssemblyLoadService {
             return;
 
         var alreadyLoaded = this.FindHostLoadedAssembly(simpleName, assemblyPath, requireExistingLocation: true);
-        // Compile-time and run-time must agree: whatever path lands in this map is BOTH what the
-        // script compiles against and what the resolver loads. Compiling against one build and
-        // running another ends in MissingMethodException.
         if (alreadyLoaded != null && ShouldUseLoadedCopy(alreadyLoaded, assemblyPath)) {
             assemblyMap[simpleName] = alreadyLoaded.Location;
             if (alreadyLoadedAssemblyNames.Add(simpleName)) {
-                // A pinned assembly whose disk candidate is a newer build cannot hot-reload (its
-                // types cross the script<->host boundary) — but it must never be SILENT about it.
                 diagnostics.Add(IsLoadedCopyStaleVsDisk(alreadyLoaded, assemblyPath)
                     ? ScriptDiagnosticFactory.Warning(
                         "resolve",
@@ -227,10 +194,6 @@ public sealed class ScriptAssemblyLoadService {
     private Assembly? TryLoadIntoHostContext(string simpleName, string hostSiblingPath) {
         try {
 #if NET5_0_OR_GREATER
-            // In an installed PayloadLoadContext, LoadFromAssemblyName routes through PayloadLoadContext.Load
-            // (honoring deps.json, culture probing, and the Pe.Revit.Loader identity skip-list).
-            // In the dev lane (AssemblyLoadContext.Default via Assembly.LoadFrom), LoadFromAssemblyPath loads
-            // directly into Default without triggering Default.Resolving / AppDomain.AssemblyResolve.
             if (!ReferenceEquals(this._hostLoadContext, AssemblyLoadContext.Default))
                 return this._hostLoadContext.LoadFromAssemblyName(new AssemblyName(simpleName));
 
@@ -252,11 +215,6 @@ public sealed class ScriptAssemblyLoadService {
             : null;
     }
 
-    // Types from these assemblies cross the script<->host boundary: the host hands the script a
-    // PeScriptContainer context, Revit API objects, and shared contract types. In .NET, two loaded
-    // copies of the same assembly are two DISTINCT sets of types ("type X is not castable to type
-    // X"), so for these the script must use the exact copies the host already has — a newer build
-    // on disk is deliberately ignored. Everything else may be swapped per run.
     private static readonly string[] HostPinnedAssemblyNames = [
         "Pe.Revit.Scripting",
         "Pe.Shared.Scripting",
@@ -267,33 +225,19 @@ public sealed class ScriptAssemblyLoadService {
         HostPinnedAssemblyNames.Contains(assemblyName, StringComparer.OrdinalIgnoreCase)
         || assemblyName.StartsWith("RevitAPI", StringComparison.OrdinalIgnoreCase);
 
-    // Decides the core hot-reload question: may this bind reuse the copy the host already loaded,
-    // or must the script get a fresh copy read from disk? "Loaded copy" is only correct when it is
-    // pinned (type identity required) or literally the same build as the disk candidate.
     private static bool ShouldUseLoadedCopy(Assembly loadedAssembly, string? diskCandidatePath) {
         var simpleName = loadedAssembly.GetName().Name ?? string.Empty;
         if (IsHostPinnedAssemblyName(simpleName) || IsFrameworkAssemblyName(simpleName))
             return true;
 
-        // No alternative on disk to offer — the loaded copy is all there is.
         if (string.IsNullOrWhiteSpace(diskCandidatePath) || !File.Exists(diskCandidatePath))
             return true;
 
-        // NO same-path fast path: "a loaded dll's file cannot have changed" is false — a build can
-        // replace the file at the loaded path (rename-and-write) while the old image stays mapped,
-        // so same path is NOT proof of same bytes. That assumption silently executed a stale
-        // ProjectReference dll in the field (2026-08-10); the MVID read below is the only truth.
-        // MVID = a GUID the compiler stamps into every build; equal MVIDs means literally the
-        // same build. Different MVID means the disk file is a different (typically rebuilt)
-        // binary -> hot-reload it. Unreadable disk file -> keep the safe loaded copy.
+        // FOOTGUN: A rebuild can replace a loaded DLL by rename. The same path can now identify different assembly bytes.
         var diskMvid = TryReadDiskMvid(diskCandidatePath);
         return diskMvid == null || diskMvid.Value == loadedAssembly.ManifestModule.ModuleVersionId;
     }
 
-    /// <summary>True when the loaded copy is being kept even though the disk candidate is a
-    /// different build — only possible for host-pinned assemblies (everything else hot-reloads).
-    /// Surfaced loudly: silently executing code that differs from disk corrupts verification
-    /// verdicts.</summary>
     private static bool IsLoadedCopyStaleVsDisk(Assembly loadedAssembly, string? diskCandidatePath) {
         if (string.IsNullOrWhiteSpace(diskCandidatePath) || !File.Exists(diskCandidatePath))
             return false;
@@ -339,10 +283,6 @@ public sealed class ScriptAssemblyLoadService {
         private readonly IReadOnlyDictionary<string, string> _assemblyMap;
         private readonly string? _runtimeDirectory;
 #if NET5_0_OR_GREATER
-        // The script and its hot-reloaded dependencies live in this per-run context. Its Load()
-        // override is consulted BEFORE the default context, which is the only way a fresh disk
-        // build can beat a copy the host already loaded (the default context resolves already-
-        // loaded names silently, without ever raising a Resolving event).
         private readonly ScriptLoadContext _scriptLoadContext;
 #endif
         private readonly IReadOnlyList<string> _probeDirectories;
@@ -371,8 +311,6 @@ public sealed class ScriptAssemblyLoadService {
 #if NET5_0_OR_GREATER
             return this._scriptLoadContext.LoadFromStream(new MemoryStream(assemblyBytes));
 #else
-            // .NET Framework has no load contexts; byte-loaded assemblies bind their deps via
-            // AssemblyResolve (subscribed above), which applies the same staleness rules.
             return Assembly.Load(assemblyBytes);
 #endif
         }
@@ -380,8 +318,6 @@ public sealed class ScriptAssemblyLoadService {
 #if NET5_0_OR_GREATER
         private sealed class ScriptLoadContext(ResolverSubscription owner)
             : AssemblyLoadContext($"PeScript-{Guid.NewGuid():N}", isCollectible: true) {
-            // Returning null falls through to the default context (host copies, framework);
-            // returning an assembly short-circuits it. Resolve() makes that call per name.
             protected override Assembly? Load(AssemblyName assemblyName) => owner.Resolve(assemblyName);
         }
 #endif
@@ -414,22 +350,8 @@ public sealed class ScriptAssemblyLoadService {
             if (!this._assemblyMap.TryGetValue(simpleName, out var assemblyPath))
                 assemblyPath = this.FindProbeAssemblyPath(simpleName);
 
-            // A copy the host loaded from a real file wins only when it is pinned (type identity
-            // crosses the script<->host boundary) or identical to the disk candidate. A stale
-            // host copy loses to the rebuilt dll — that is the hot-reload path. Collectible
-            // script copies never count as host copies, so a previous run's version can't satisfy
-            // this run's binds.
             var alreadyLoaded = this._service.FindHostLoadedAssembly(simpleName, assemblyPath, requireExistingLocation: false);
 
-            // Host-shipped payload assemblies (e.g. Pe.Space.dll, Pe.Revit.Space.dll, Pe.Revit.Placement.dll)
-            // must be bound in the host's own non-collectible context BEFORE any script byte-loads them into
-            // the collectible ScriptLoadContext. Otherwise:
-            //  - On .NET 8 dev lane (Assembly.LoadFrom -> Default ALC), an early Revit/addin resolver can return
-            //    the collectible copy when a native op later binds the same name, throwing FileLoadException 0x80131515.
-            //  - In installed PayloadLoadContext or net48, script and host get split type identities.
-            // Pre-loading the payload sibling into the host context also protects the host when a user explicitly
-            // overrides that assembly with a rebuilt DLL elsewhere (ShouldUseLoadedCopy then hot-reloads the override
-            // into ScriptLoadContext while the host keeps its own non-collectible copy cached).
             if (alreadyLoaded == null) {
                 var hostSiblingPath = this.FindHostPayloadAssemblyPath(simpleName);
                 if (hostSiblingPath != null)
@@ -443,10 +365,6 @@ public sealed class ScriptAssemblyLoadService {
                 return null;
 
             try {
-                // Byte-load user pod assemblies (and explicit MVID-changed overrides) so the dll file is
-                // never locked and each run rereads the freshly built dll; the collectible per-run context
-                // becomes unloadable after execution.
-                // Ceiling: dlls with native sidecars lose next-to-file probing — none exist today.
 #if NET5_0_OR_GREATER
                 var loaded = this._scriptLoadContext.LoadFromStream(
                     new MemoryStream(File.ReadAllBytes(assemblyPath)));

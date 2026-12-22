@@ -16,7 +16,6 @@ export type RehearsalAlternative = RehearsalNativeRun.Req.RehearsalAlternativeRe
 export const nativeOutcome = nativeResponseSchema("rehearsal.native-run");
 type Outcome = z.infer<typeof nativeOutcome>;
 
-// A cancelled recipe still owes proof if it opened a group. No whole-model scan is implied.
 const checks = [
   "rollback-status",
   "document-not-modifiable",
@@ -42,8 +41,6 @@ export function standingOf({ state, reason, restoration: r }: Outcome) {
     : { state, reason: reason ?? null };
 }
 
-// Only host metadata lives outside the generated outcome. A missing placement is history,
-// never authority to build. No row stores a private Space staging token.
 const metadata = z.object({
   run: z.uuid(),
   alternative: z.strictObject({ id: z.uuid(), revision: z.int().nonnegative() }),

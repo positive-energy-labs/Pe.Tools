@@ -1,10 +1,6 @@
 namespace Pe.Revit.Space;
 
 public static class RegionBounds {
-    /// <summary>
-    ///     A region is admission for Probe: the probe point lies inside the region; the vertical column may leave it.
-    ///     A floor slab and a ceiling sit at or just past a room's box, and they are exactly what Probe reads.
-    /// </summary>
     public static void AdmitProbe(this Aabb region, XYZ at) {
         if (!region.Contains(at))
             throw new ArgumentException($"Probe point ({at.X:0.###}, {at.Y:0.###}, {at.Z:0.###}) lies outside the region {region}; the point must lie inside it (its column may leave).");

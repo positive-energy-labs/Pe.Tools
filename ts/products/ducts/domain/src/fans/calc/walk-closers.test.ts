@@ -7,8 +7,6 @@ import { withHealth } from "../../health.fixture.ts";
 import { graphOf, walkFrom } from "./walk.ts";
 
 type Connector = DuctSnapshot["nodes"][number]["connectors"][number];
-// Both casts below are kept: `withHealth` keys the recorded C# health by a hash of the exact node and
-// segment JSON, so the partial shapes are load-bearing until the fixture is re-recorded through Revit.
 const port = (index: number, x: number, facing: number[], to: [number, number] | null): Connector =>
   ({
     index,
@@ -86,7 +84,6 @@ it("auto-joins exactly 3 inches, records sheet input and leg provenance, and obe
     ),
   ).toBe(true);
   expect(chain.legs["2:0>1"]!.lossSource.ref).toContain("auto-joined");
-  // The auto-join gap is a TypeScript design criterion: the same capture decides differently at 2 in.
   const smaller = walkFrom(graphOf(calcSnapshot1), snapshot.nodes[0]!, 0, {
     roster: [],
     criteria: { autoJoinGapIn: 2 },

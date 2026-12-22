@@ -5,12 +5,6 @@ using Pe.Shared.Product;
 
 namespace Pe.Revit.Scripting.Bootstrap;
 
-/// <summary>
-///     Seeds a pod for script authoring (homes freeze shape 8). A pod may sit in a shared home, so bootstrap
-///     writes into it only authored seeds, each create-exclusive: the same bytes on every machine, and never over
-///     a file that exists. Everything this machine derives goes outside every home: the props file the pod's
-///     project imports, and the agent's guide in the agent's working directory.
-/// </summary>
 public sealed class ScriptWorkspaceBootstrapService(
     ScriptProjectGenerator projectGenerator,
     Func<string, string>? podFolderResolver = null,
@@ -42,13 +36,11 @@ public sealed class ScriptWorkspaceBootstrapService(
                  })
             _ = Directory.CreateDirectory(Path.Combine(podFolder, directoryName));
 
-        // An empty pod: a manifest with no entrypoints. Shipped examples arrive by import, never by bootstrap.
         Seed(podManifestPath, ScriptFileTemplates.CreatePodManifest(workspaceKey), generatedFiles);
         Seed(projectFilePath, ScriptFileTemplates.CreateProject(), generatedFiles);
         Seed(agentsPath, ScriptFileTemplates.CreatePodAgents(), generatedFiles);
         Seed(readmePath, ScriptFileTemplates.CreatePodReadme(), generatedFiles);
 
-        // The two machine files are the only ones rewritten: a later bootstrap corrects them in place.
         WriteIfChanged(this._machinePropsPath,
             this._projectGenerator.GenerateMachineProps(targetFramework, runtimeAssemblyPath), generatedFiles);
         WriteIfChanged(agentGuidePath, ScriptFileTemplates.CreateAgentGuide(), generatedFiles);
@@ -70,7 +62,6 @@ public sealed class ScriptWorkspaceBootstrapService(
         );
     }
 
-    /// <summary>Create-exclusive: a file that exists, written by this machine or another, is left alone.</summary>
     private static void Seed(string path, string content, List<string> generatedFiles) {
         _ = Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         try {

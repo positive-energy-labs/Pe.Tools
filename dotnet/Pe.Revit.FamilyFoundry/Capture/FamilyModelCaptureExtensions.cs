@@ -11,15 +11,6 @@ using System.Globalization;
 
 namespace Pe.Revit.FamilyFoundry.Capture;
 
-/// <summary>
-///     Reads a family document BY NAME into the native <see cref="FamilyModel" /> (VERDICTS-R2 §L2). Only a
-///     Document goes in: no authored profile, no plan, no metadata. Every section reports its
-///     <see cref="FamilyModel.Coverage" />; every fact the schema cannot say lands in
-///     <see cref="FamilyModel.Unmodeled" /> with a closed reason. Capture never folds a macro back (§1).
-///     Method proofs: r2-revit claims 3 (nested alignments by <c>FamilyInstanceReferenceType</c>),
-///     4 (sketch locks via <c>Sketch.GetAllElements</c> + Constraints alignments), 5 (array anchor is not
-///     stored); c-revit §4 (visibility both directions), §5 LAW rows.
-/// </summary>
 public static class FamilyModelCaptureExtensions {
     public static FamilyModel CaptureFamilyModel(this Document document) {
         if (document == null) throw new ArgumentNullException(nameof(document));
@@ -132,7 +123,6 @@ internal sealed class FamilyModelCapturer {
             Unmodeled = this._un,
             CaptureIssues = this._issues
         };
-        // What the executable model cannot express leaves the member and becomes a fact of the run.
         model.Unmodeled.AddRange(FamilyModelPrune.RefLinesWithoutTwoPlanes(model));
         var incomplete = this._un.Select(fact => fact.Path.Split('.').ElementAtOrDefault(1))
             .OfType<string>().ToHashSet(StringComparer.Ordinal);
@@ -141,7 +131,6 @@ internal sealed class FamilyModelCapturer {
         return model;
     }
 
-    // ───────────────────────────── datums, refPlanes, refLines ─────────────────────────────
 
     private (Dictionary<string, FamilyModelDatum>, Dictionary<string, FamilyModelRefPlane>) Planes() {
         var datums = new Dictionary<string, FamilyModelDatum>(StringComparer.Ordinal);
@@ -169,9 +158,6 @@ internal sealed class FamilyModelCapturer {
             }
 
             if (definesOrigin) {
-                // RULING (kaitpw, 2026-09-06): a datum normal is unsigned. Revit's stored sign for a
-                // template plane varies ('Center (Front/Back)' reads MinusY here), and a datum carries no
-                // seed for the sign to drive, so the sign is folded away.
                 datums[name] = new FamilyModelDatum { Normal = axis.Value.Unsigned() };
                 continue;
             }
@@ -184,8 +170,6 @@ internal sealed class FamilyModelCapturer {
             };
         }
 
-        // A generated midway plane (FamilyRefs.Midway) is not authored truth: it reads back as the `midway:A|B` entry
-        // that made it, and neither it nor the EQ dimension that holds it is emitted. A and B come from that dimension.
         foreach (var rp in this._refPlanes.Where(p => p.Name.StartsWith(ConnectorAt.PlanePrefix, StringComparison.Ordinal))) {
             var eq = this._dimensions.FirstOrDefault(dim => dim.NumberOfSegments == 2 && dim.AreSegmentsEqual &&
                 dim.References.Cast<Reference>().Any(r => r.ElementId == rp.Id));
@@ -199,19 +183,6 @@ internal sealed class FamilyModelCapturer {
         return (datums, planes);
     }
 
-    /// <summary>
-    ///     RULING (kaitpw, 2026-09-06): a reference line keys as `line-&lt;n&gt;` in document order.
-    ///     Revit gives a reference line no user name. `Element.Name` of a reference line is its line STYLE,
-    ///     for example `Reference Lines`. Every reference line in a family therefore reads the same name,
-    ///     and a name cannot be the key.
-    ///     Capture numbers the reference lines in the order the document returns them, and writes `line-1`,
-    ///     `line-2`, and so on. The author writes the same keys. Capture also records each reference line as
-    ///     `unmodeled` with reason `PlaneNotNamed`, because the key is a position and not a name.
-    ///     This naming scheme is a PLACEHOLDER. A positional key changes when the author adds a reference
-    ///     line before an existing one, and the diff then reports every later reference line as changed.
-    ///     Replace this scheme when Revit gives a reference line a stable user name, or when the reconciler
-    ///     keys a reference line on its own structure.
-    /// </summary>
     private Dictionary<string, FamilyModelRefLine> RefLines(ISet<string> known) {
         var result = new Dictionary<string, FamilyModelRefLine>(StringComparer.Ordinal);
         var n = 0;
@@ -239,7 +210,6 @@ internal sealed class FamilyModelCapturer {
             result[name] = new FamilyModelRefLine {
                 On = on,
                 From = from,
-                // An end pinned to two planes has no length of its own.
                 To = to.Count == 2 ? to : null,
                 Length = to.Count == 2 ? null : lengthLabel is null ? PortableLength.FromFeet(line.GeometryCurve.Length) : PortableLength.Parse($"param:{lengthLabel}"),
                 AngleFrom = angular.Other,
@@ -251,7 +221,6 @@ internal sealed class FamilyModelCapturer {
         return result;
     }
 
-    // ───────────────────────────── dimensions ─────────────────────────────
 
     private Dictionary<string, FamilyModelDim> Dimensions(ISet<string> known) {
         var result = new Dictionary<string, FamilyModelDim>(StringComparer.Ordinal);
@@ -263,16 +232,13 @@ internal sealed class FamilyModelCapturer {
             var label = SafeLabel(dim);
             if (refs.Any(r => this._refLines.Any(line => line.Id == r.ElementId)) &&
                 (dim.DimensionShape == DimensionShape.Angular || refs.Select(r => r.ElementId).Distinct().Count() == 1)) continue;
-            // A dimension inside the stub sketched on a reference line (its EQ about the line, its height, labeled or
-            // locked) is built with that line's connector (MakeConnectors), which owns it.
             if (refs.Any(r => stubCurves.Contains(r.ElementId)) && refs.All(r => stubCurves.Contains(r.ElementId) || this._refLines.Any(line => line.Id == r.ElementId))) continue;
             var eq = dim.NumberOfSegments > 1 && dim.AreSegmentsEqual;
             var locked = dim.NumberOfSegments <= 1 && Try(() => dim.IsLocked);
-            if (label == null && !eq && !locked) continue; // annotation only; not authored truth
+            if (label == null && !eq && !locked) continue;
 
             var names = refs.Select(r => this.NameOf(r)).ToList();
             if (names.Any(x => x == null)) {
-                // A labeled radial/diameter dimension on a sketch curve belongs to its form (forms[].profile).
                 if (label != null && refs.All(r => this._d.GetElement(r.ElementId) is CurveElement curve && curve is not ModelCurve { IsReferenceLine: true })) continue;
                 this.Add(UnmodeledReason.DimensionToFace, "$.dimensions",
                     ("label", label ?? ""), ("references", string.Join(" | ", refs.Select(r => this.Describe(r)))));
@@ -313,7 +279,6 @@ internal sealed class FamilyModelCapturer {
         return stock;
     }
 
-    // ───────────────────────────── forms ─────────────────────────────
 
     private Dictionary<string, FamilyModelForm> Forms(ISet<string> known) {
         var result = new Dictionary<string, FamilyModelForm>(StringComparer.Ordinal);
@@ -327,8 +292,6 @@ internal sealed class FamilyModelCapturer {
 
             var sketchPlane = ext.Sketch?.SketchPlane?.Name ?? string.Empty;
             if (!known.Contains(sketchPlane)) {
-                // The solid sketched on a reference line that carries a connector is that connector's stub (MakeConnectors);
-                // the connector entry owns it, so it is no form and no gap.
                 if (lineStubs.Contains(ext.Id)) continue;
                 this.Add(sketchPlane == "Reference Lines" ? UnmodeledReason.FormSketchPlaneOnReferenceLine : UnmodeledReason.PlaneNotNamed,
                     "$.forms", ("name", ext.Name ?? ""), ("sketchPlane", sketchPlane));
@@ -415,8 +378,6 @@ internal sealed class FamilyModelCapturer {
     private FamilyModelSketchCurve? SketchCircle(IReadOnlyList<CurveElement> elements, string path) {
         var arcs = elements.Select(element => element.GeometryCurve).OfType<Arc>().ToList();
         var ids = elements.Select(element => element.Id).ToHashSet();
-        // The two planes the centre is LOCKED to name it; geometry only breaks the tie when the circle carries no locks,
-        // because two planes that coincide on the current type would otherwise read back under the wrong name.
         var locks = this._alignments.Where(a => a.Refs.Any(r => ids.Contains(r.ElementId)))
             .SelectMany(a => a.Refs.Where(r => !ids.Contains(r.ElementId)).Select(this.NameOf)).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
         if (arcs.Count == elements.Count && FamilyRefs.IsCompleteCircle(arcs) &&
@@ -535,20 +496,10 @@ internal sealed class FamilyModelCapturer {
         var geometric = this.NamedPlanesThrough(support.Origin + support.Normal * offset,
             plane => Math.Abs(Math.Abs(plane.Normal.DotProduct(support.Normal)) - 1) < Tol);
         if (geometric.Count == 1) return geometric[0];
-        // A cap at offset zero lies on its own sketch plane, and Revit measures the offset from that plane. When other
-        // named planes coincide with it (the template's origin datum `Reference Plane` sits on `Ref. Level`), the
-        // sketch plane is the one the cap follows, so it names the cap rather than making it ambiguous.
         var own = extrusion.Sketch?.SketchPlane?.Name;
         return own != null && geometric.Contains(own) ? own : null;
     }
 
-    /// <summary>
-    ///     A form's slug comes from the form, never from a plane name. The common prefix of author-named profile planes
-    ///     (`neck (Left)`, `neck (Right)` -> `neck`) is the author's own word for the form and is kept unless it is itself a
-    ///     plane name. Otherwise the slug is the form's subcategory, else its kind (`extrusion`, `void`), numbered from 1
-    ///     in document order. Capture-invented placeholders (`plane-3`, `line-2`) are positions, not names, so their prefix
-    ///     is never a slug: on 2026-10-06 that produced forms `plane` and `plane-1`, the second equal to a ref plane key.
-    /// </summary>
     private string FormSlug(Extrusion ext, IReadOnlyList<string> lockedTo, Func<string, bool> formTaken) {
         bool Taken(string key) => formTaken(key) || this._planeName.ContainsValue(key);
         if (!lockedTo.Any(this._placeholderNames.Contains) && SlugFromPlanes(lockedTo) is { } named && !this._planeName.ContainsValue(named))
@@ -580,7 +531,6 @@ internal sealed class FamilyModelCapturer {
         return slug.Length == 0 ? null : slug;
     }
 
-    // ───────────────────────────── nested ─────────────────────────────
 
     private Dictionary<string, FamilyModelNested> Nested(ISet<string> known) {
         var result = new Dictionary<string, FamilyModelNested>(StringComparer.Ordinal);
@@ -617,7 +567,6 @@ internal sealed class FamilyModelCapturer {
                 Associate = associate.Count == 0 ? null : associate,
                 Visible = visible
             };
-            // Array seeds are reusable specifications; equal standalone placements remain distinct.
             var definition = Newtonsoft.Json.JsonConvert.SerializeObject(spec, FamilyModelJson.Settings);
             if (seeds.Contains(fi.Id) && seedDefinitions.TryGetValue(definition, out var existing)) {
                 this._nestedSlug[fi.Id] = existing;
@@ -646,18 +595,12 @@ internal sealed class FamilyModelCapturer {
         if (sketchPlane?.StorageType == StorageType.ElementId && this._planeName.TryGetValue(sketchPlane.AsElementId(), out var planeName))
             return planeName;
         var display = sketchPlane?.StorageType == StorageType.String ? sketchPlane.AsString() : null;
-        // Native display text can be qualified (e.g. "Reference Plane: Name"); emit only a known plane name.
         var names = this._planeName.Values.Distinct(StringComparer.Ordinal)
             .Where(name => display == name || display?.EndsWith(": " + name, StringComparison.Ordinal) == true).ToArray();
         return names.Length == 1 ? names[0] : null;
     }
 
-    /// <summary>
-    ///     r2-revit claim 3: the host-side reference of a nested instance resolves to a
-    ///     <see cref="FamilyInstanceReferenceType" /> with no `EditFamily`; the named strengths ARE the nested
-    ///     plane's name. Only a Strong/Weak reference needs the nested document opened (read-only) to learn which
-    ///     plane carries it.
-    /// </summary>
+    // FOOTGUN: Revit exposes only strength for Strong and Weak nested references. Identifying their plane requires opening the nested family.
     private string? NestedReferenceName(FamilyInstance fi, Reference mine) {
         var stable = StableOf(mine);
         foreach (FamilyInstanceReferenceType type in Enum.GetValues(typeof(FamilyInstanceReferenceType))) {
@@ -702,7 +645,6 @@ internal sealed class FamilyModelCapturer {
         return this._nestedPlaneNames[family.Id] = cached;
     }
 
-    // ───────────────────────────── arrays ─────────────────────────────
 
     private Dictionary<string, FamilyModelArray> Arrays() {
         var result = new Dictionary<string, FamilyModelArray>(StringComparer.Ordinal);
@@ -761,7 +703,6 @@ internal sealed class FamilyModelCapturer {
         _ => []
     };
 
-    // ───────────────────────────── connectors ─────────────────────────────
 
     private Dictionary<string, FamilyModelConnector> Connectors(ISet<string> known, IReadOnlyDictionary<string, FamilyModelForm> forms) {
         var result = new Dictionary<string, FamilyModelConnector>(StringComparer.Ordinal);
@@ -780,7 +721,6 @@ internal sealed class FamilyModelCapturer {
             }
 
             var normal = c.CoordinateSystem.BasisZ.Normalize();
-            // A connector hosted by a nested instance is unmodeled, whatever plane happens to be coplanar with it.
             var nestedHost = this.NestedHostOf(c);
             if (nestedHost != null) {
                 this.Add(UnmodeledReason.ConnectorOnNestedFace, "$.connectors", ("domain", domain.ToString()!), ("systemType", system.ToString()!),
@@ -788,12 +728,7 @@ internal sealed class FamilyModelCapturer {
                 continue;
             }
 
-            // Constraints name the planes before geometry does: two planes that coincide on the current type read back under
-            // one name otherwise, and the connector never converges. The stub a duct or pipe connector is hosted on names
-            // them through its own locks; a plane-hosted connector through its two centre locks and its host plane.
-            // A connector on a reference line's end is named by that line before any plane that happens to pass through it.
-            // ponytail: read from the line's dependents or from geometry (at the line's far end, facing along it); a
-            // plane-hosted connector that coincides with a line end on the current type would read as line-hosted.
+            // TODO: 2026-12-21 Before supporting coincident hosts, distinguish plane-hosted connectors from a reference line ending at the same point.
             var lineHost = this._refLines.Where(line => line.GeometryCurve is Line g &&
                     (line.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Contains(c.Id) ||
                      (g.GetEndPoint(1).DistanceTo(c.Origin) < Tol && g.Direction.DotProduct(normal) > 1 - Tol)))
@@ -858,7 +793,6 @@ internal sealed class FamilyModelCapturer {
                 LossMethod = isDuct ? EnumOf<DuctLossMethodType, LossMethod>(loss) : isPipe ? EnumOf<PipeLossMethodType, LossMethod>(loss) : null,
                 Associate = associate.Count == 0 ? null : associate
             };
-            // A line-hosted connector owns the stub sketched on its line, so deleting the entry deletes both.
             var lineStub = lineHost is null ? null : Collect<Extrusion>().FirstOrDefault(e => !this._formSlug.ContainsKey(e.Id) &&
                 e.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Contains(c.Id));
             this._elements.Add(result[slug], lineStub is null ? [c.Id] : [c.Id, lineStub.Id]);
@@ -867,7 +801,6 @@ internal sealed class FamilyModelCapturer {
         return result;
     }
 
-    /// <summary>The solids sketched on a reference line that carry a connector: that connector's stub (MakeConnectors).</summary>
     private IEnumerable<Extrusion> LineStubs(ISet<string> known) => Collect<Extrusion>().Where(ext =>
         ext is { IsSolid: true, Sketch.SketchPlane: { } own } && !known.Contains(own.Name ?? string.Empty) &&
         this._refLines.Any(line => line.SketchPlane is { } host && Coplanar(host.GetPlane(), own.GetPlane())) &&
@@ -876,10 +809,6 @@ internal sealed class FamilyModelCapturer {
     private static bool Coplanar(Plane a, Plane b) =>
         Math.Abs(Math.Abs(a.Normal.DotProduct(b.Normal)) - 1) < Tol && Math.Abs(a.Normal.DotProduct(b.Origin - a.Origin)) < Tol;
 
-    /// <summary>
-    ///     The two planes a stub is centred on, read from its constraints: a circle's centre planes, or for a four-line
-    ///     profile the middle plane of the EQ dimension across each pair of opposite sides. Null when it has neither.
-    /// </summary>
     private List<string>? StubCentre(FamilyModelForm stub) {
         if (stub.Profile is not { Count: 1 }) return null;
         var curves = stub.Profile[0].Curves;
@@ -894,13 +823,6 @@ internal sealed class FamilyModelCapturer {
         return result.All(name => name is not null) ? result.Select(name => name!).ToList() : null;
     }
 
-    /// <summary>
-    ///     What capture can say about a connector whose face lies on <paramref name="on" /> but whose centre no two named
-    ///     planes cross. Revit centres a face-hosted connector on the face, typically midway between the face's bounding
-    ///     planes. `at` lists the named planes that do cross the centre; `midway` the nearest pair of parallel named planes
-    ///     the centre is equidistant from, per in-face direction no named plane crosses. Sizes keep their associations, so
-    ///     an author who declares the centre planes loses nothing.
-    /// </summary>
     private (string Key, string Value)[] CenterFacts(ConnectorElement c, ConnectorDomain domain, ConnectorSystemType system, string on, XYZ normal) {
         var facts = new List<(string Key, string Value)> { ("domain", domain.ToString()), ("systemType", system.ToString()), ("on", on), ("origin", Fmt(c.Origin)) };
         if (domain != ConnectorDomain.Electrical) facts.Add(("shape", c.Shape.ToString()));
@@ -918,16 +840,11 @@ internal sealed class FamilyModelCapturer {
         return facts.ToArray();
     }
 
-    /// <summary>
-    ///     `at` for a face-centred connector: per in-face direction, the named plane through the centre (datums first, then
-    ///     by name), else the nearest midway pair (<see cref="ConnectorAt" />). Null when a direction has neither.
-    /// </summary>
     private List<string>? MidwayAt(XYZ point, XYZ axis) {
         var entries = this.InFaceDirections(point, axis).Select(direction => direction.Through ?? direction.Midway).ToList();
         return entries.Count == 2 && entries.All(entry => entry != null) ? entries.Select(entry => entry!).ToList() : null;
     }
 
-    /// <summary>Per in-face axis direction: the named plane through <paramref name="point" />, else the nearest pair of parallel named planes it lies midway between.</summary>
     private List<(string? Through, string? Midway)> InFaceDirections(XYZ point, XYZ axis) {
         var planes = this.NamedPlanes().Where(p => Math.Abs(p.Normal.DotProduct(axis)) < Tol && ToAxis(p.Normal) != null).ToList();
         double Along(NamedPlane p, XYZ n) => (p.Origin - point).DotProduct(n);
@@ -942,7 +859,7 @@ internal sealed class FamilyModelCapturer {
                               let da = Along(a, n)
                               let db = Along(b, n)
                               where da < -FaceTol && db > FaceTol && Math.Abs(da + db) < FaceTol
-                              orderby Math.Round(db, 6), a.Name, b.Name // coincident planes tie; the ordinal name breaks it
+                              orderby Math.Round(db, 6), a.Name, b.Name
                               select ConnectorAt.Midway(a.Name, b.Name)).FirstOrDefault();
                 return ((string?)null, midway);
             }).ToList();
@@ -959,7 +876,6 @@ internal sealed class FamilyModelCapturer {
         .OfType<FamilyInstance>()
         .FirstOrDefault(instance => instance.GetDependentElements(null).Contains(connector.Id));
 
-    // ───────────────────────────── settings, lookup tables, room point, template ─────────────────────────────
 
     private FamilyModelSettings? Settings() {
         var family = this._d.OwnerFamily;
@@ -967,7 +883,7 @@ internal sealed class FamilyModelCapturer {
         var shared = Bool(family, BuiltInParameter.FAMILY_SHARED);
         var cutWithVoids = Bool(family, BuiltInParameter.FAMILY_ALLOW_CUT_WITH_VOIDS);
 #if REVIT2026_OR_GREATER
-        string? omniClass = null; // Revit 2026 replaced OMNICLASS_CODE with ClassificationEntries; a different shape, not read here.
+        string? omniClass = null;
 #else
         var omniClass = family.get_Parameter(BuiltInParameter.OMNICLASS_CODE)?.AsString();
 #endif
@@ -1039,7 +955,7 @@ internal sealed class FamilyModelCapturer {
         position.GetLength() > 1e-9 && position.Normalize().IsAlmostEqualTo(direction.Normalize(), Tol);
 
     private string InferTemplate(FamilyCategory category, FamilyModelPlacement placement) {
-        // Revit keeps no .rft path in an .rfa; only proven category+placement conventions name a template.
+        // FOOTGUN: Revit does not retain the .rft path in an .rfa, so the exact original template cannot be recovered.
         var generic = category is FamilyCategory.GenericModels or FamilyCategory.AirTerminals;
         var template = (placement, generic, category) switch {
             (FamilyModelPlacement.OneLevelBased, true, _) => "Generic Model",
@@ -1056,7 +972,6 @@ internal sealed class FamilyModelCapturer {
         return "Unknown";
     }
 
-    // ───────────────────────────── reference and plane helpers ─────────────────────────────
 
     private string? NameOf(Reference r) => this._planeName.TryGetValue(r.ElementId, out var n) ? n : null;
 
@@ -1067,10 +982,6 @@ internal sealed class FamilyModelCapturer {
 
     private string StableOf(Reference r) => Try(() => r.ConvertToStableRepresentation(this._d)) ?? string.Empty;
 
-    /// <summary>
-    ///     The family parameter driving <paramref name="p" />. A read that throws on an associable parameter is an unmodeled fact,
-    ///     not a silent "no association": the caller would fall back to the current type's literal (F-J3-2 candidate).
-    /// </summary>
     private string? Assoc(Parameter? p) {
         if (p == null) return null;
         try {
@@ -1086,15 +997,6 @@ internal sealed class FamilyModelCapturer {
 
     private string? Length(Parameter? p) => this.LengthOf(p)?.Text;
 
-    /// <summary>
-    ///     A round connector's diameter: its association, else its literal. A connector sized through its Radius slot (Radius = a type
-    ///     parameter) has no diameter association, and its literal is the CURRENT type's size, so it changed with
-    ///     <c>FamilyManager.CurrentType</c> and a value-only patch left connector residue (F-J3-2, project-a Mechanical Damper). The vocabulary
-    ///     names diameter only, so the radius association is recorded as unmodeled rather than as a type-dependent literal.
-    ///     Evidence: project-a joint hold 2 read (`Pe.Tools-crusade-journal/.artifacts/proof/domains/F-J3-2-project-a/`): both round connectors have
-    ///     CONNECTOR_RADIUS associated to "Duct Radius", DIAMETER unassociated. No test fixture exists: Revit 2025 refuses to CREATE a radius
-    ///     association through the API ("This parameter cannot be associated", hold #3), though UI-authored content has one. Proof is session.
-    /// </summary>
     private PortableLength? RoundSize(ConnectorElement connector, string slug) {
         var diameter = connector.get_Parameter(BuiltInParameter.CONNECTOR_DIAMETER);
         if (this.Assoc(diameter) is { } driven) return PortableLength.Parse(driven);
@@ -1124,12 +1026,10 @@ internal sealed class FamilyModelCapturer {
         }
     }
 
-    /// <summary>Named planes containing <paramref name="point" />, datums first then by name, filtered by <paramref name="where" />.</summary>
     private List<string> NamedPlanesThrough(XYZ point, Func<NamedPlane, bool> where) =>
         this.NamedPlanes().Where(p => Math.Abs((point - p.Origin).DotProduct(p.Normal)) < FaceTol && where(p))
             .OrderByDescending(p => p.IsDatum).ThenBy(p => p.Name, StringComparer.Ordinal).Select(p => p.Name).ToList();
 
-    /// <summary>Two named planes through <paramref name="point" />, both containing <paramref name="axis" />, with crossing normals.</summary>
     private List<string>? CrossingPlanesThrough(XYZ point, XYZ axis) {
         var candidates = this.NamedPlanes().Where(p => Math.Abs(p.Normal.DotProduct(axis)) < Tol && Math.Abs((point - p.Origin).DotProduct(p.Normal)) < FaceTol)
             .OrderByDescending(p => p.IsDatum).ThenBy(p => p.Name, StringComparer.Ordinal).ToList();

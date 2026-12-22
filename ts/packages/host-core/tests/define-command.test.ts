@@ -1,9 +1,3 @@
-/**
- * Gate 3 two-instance real `:memory:` SQLite proof for Wave 2 Phase 1:
- * `defineCommand`, durable cell evidence, single-use preview
- * claims, concurrent double-apply refusal, newer-edit survival, partial confirmed retirement on
- * cancel & crash recovery (ADR 0050 / Shape E-B), Stop between steps, and two-instance isolation.
- */
 import { Context, Deferred, Effect, Exit, Fiber, Layer } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
@@ -324,7 +318,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
           bindGate,
         });
 
-        // Preview runs without claiming a receipt or retiring Work.
         const preview = yield* asWrite(
           host,
           human,
@@ -340,7 +333,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(preview.claims).toEqual([]);
         expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1, b: 2, c: 3 } });
 
-        // Concurrent double-apply on the exact same preview: one claims and runs, the other is refused 409.
         const run = { thread: "apply", turn: "one" };
         yield* Context.get(host.ctx, RunRegistry).open(run, [], false);
         const collaborator = pea(run.thread, run.turn);
@@ -384,12 +376,10 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(["action.claimed", "action.receipt-consumed"]).toContain(loser.failure.problem);
         expect(loser.failure.status).toBe(409);
 
-        // Admission ID was NEVER rewritten to preview ID; previewRef stayed separate.
         const applyBinds = seenBind.filter((b) => b.admissionId !== "prev-1");
         expect(applyBinds.every((b) => b.previewRef === "prev-1")).toBe(true);
         expect(applyBinds.map((b) => b.admissionId).sort()).toEqual(["apply-1", "apply-2"]);
 
-        // Single-use preview: a third apply against the spent preview is refused `action.receipt-consumed`.
         const reseeded = yield* asWrite(
           host,
           human,
@@ -423,7 +413,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
       const host = yield* bootHost("single-use");
       const journal = Context.get(host.ctx, ActionJournal);
       const seeded = yield* seedCells(host, { a: 1 });
-      // Skip retirement so Work revision stays 1 while apply still dispatched and succeeded.
       const pair = makeBatchPair({ skipRetirement: true });
       yield* asWrite(
         host,
@@ -622,7 +611,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
           ),
         );
         yield* Deferred.await(holdA.started);
-        // Both a changed value and a nested edit restored to the original hash must survive.
         yield* asWrite(
           host,
           human,
@@ -690,7 +678,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
             { id: "pc-apply", target: docTarget, wait: false },
           ),
         );
-        // Leaves a & b succeeded with verified evidence; pause before leaf c and cancel!
         yield* Deferred.await(pause.reached);
         yield* asWrite(host, human)((by) => journal.cancel("pc-apply", by));
         yield* Deferred.succeed(pause.resume, undefined);
@@ -711,7 +698,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
             ],
           },
         ]);
-        // Exactly 2 retired (`a`, `b`); unconfirmed leaf `c` remains intact!
         expect((yield* readCells(host)).doc).toEqual({ cells: { c: 3 } });
       }),
   );
@@ -756,7 +742,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
               { id: "cr-prev", target: docTarget },
             ),
           );
-          // The first two leaves are confirmed. The third has no verified evidence yet.
           yield* asWrite(
             booted,
             human,
@@ -769,12 +754,9 @@ describe("defineCommand: bound edits and partial retirement", () => {
             ),
           );
           yield* Deferred.await(pause.reached);
-          // Verify cells are NOT yet retired before crash.
           expect((yield* readCells(booted)).doc).toEqual({ cells: { a: 1, b: 2, c: 3 } });
 
-          // A fresh journal has only the SQLite row to recover from.
           const recovered = yield* restart(booted);
-          // Before reconcile: leaf `c` is still open/unknown, so nothing has retired yet.
           expect((yield* readCells(recovered)).doc).toEqual({ cells: { a: 1, b: 2, c: 3 } });
           yield* Context.get(recovered.ctx, ActionJournal).reconcile();
           const [after] = yield* as(
@@ -792,7 +774,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
               ],
             },
           ]);
-          // Only the 2 durably confirmed & evidenced leaves (`a`, `b`) retired; unconfirmed `c` stayed staged!
           expect((yield* readCells(recovered)).doc).toEqual({ cells: { c: 3 } });
           const rows = yield* attempts(recovered, "cr-apply");
           expect(rows.map((r) => [r.id, r.state])).toEqual([
@@ -884,7 +865,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
             { id: "shared-prev-id", target: docTarget },
           ),
         );
-        // Host B cannot see Host A's preview receipt!
         expect(
           yield* refusal(
             asWrite(
@@ -914,7 +894,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         );
         expect(doneA.state).toBe("succeeded");
         expect((yield* readCells(hostA)).doc).toEqual({ cells: {} });
-        // Host B's Work is untouched, and Host A's cell (valueHash for 10) cannot retire Host B's cell (value 20)!
         expect((yield* readCells(hostB)).doc).toEqual({ cells: { a: 20 } });
         const pairB = makeBatchPair({
           select: () => [cellFromA!],
@@ -1051,7 +1030,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         const seeded = yield* seedCells(host, { a: 1 });
         const pair = makeBatchPair({ stepIdPrefix: "pi" });
 
-        // Two distinct succeeded previews for the same Work revision.
         const p1 = yield* asWrite(
           host,
           human,
@@ -1077,7 +1055,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(p1.state).toBe("succeeded");
         expect(p2.state).toBe("succeeded");
 
-        // Apply preview 1 under actionId `pi-apply`.
         const first = yield* asWrite(
           host,
           human,
@@ -1092,7 +1069,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(first.state).toBe("succeeded");
         expect(host.sent).toEqual(["pi:a"]);
 
-        // Resubmitting SAME actionId with SAME previewRef replays the first receipt cleanly.
         const sameReplay = yield* asWrite(
           host,
           human,
@@ -1107,7 +1083,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(sameReplay.id).toBe("pi-apply");
         expect(sameReplay.state).toBe("succeeded");
 
-        // Resubmitting SAME actionId with DIFFERENT explicit previewRef MUST refuse action.id-reused!
         const reusedProblem = yield* refusal(
           asWrite(
             host,
@@ -1122,7 +1097,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
           ),
         );
         expect(reusedProblem).toBe("action.id-reused");
-        // Zero second dispatch!
         expect(host.sent).toEqual(["pi:a"]);
       }),
   );
@@ -1197,7 +1171,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
           },
         };
 
-        // Historical pre-admission home_write (seq 1) must NEVER satisfy a later command!
         const historical = yield* asWrite(
           host,
           human,
@@ -1250,7 +1223,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
             },
           );
 
-        // 1. Pre-admission historical seq rejected (`retirement.unproven`), Work untouched.
         yield* putFileWork(firmKey, { k: "firm-v1" });
         const histReceipt = yield* asWrite(
           host,
@@ -1270,7 +1242,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
           fields: { x: { k: "firm-v1" } },
         });
 
-        // Both commands are admitted before the write, so its watermark alone cannot stop reuse.
         const disputed = yield* Deferred.make<HomeWrite>();
         yield* asWrite(
           host,
@@ -1310,7 +1281,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(firmOk.state).toBe("succeeded");
         expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({ fields: {} });
 
-        // 3. Single-spend: a second command citing the SAME already-claimed home_write.seq is rejected!
         yield* asWrite(
           host,
           human,
@@ -1329,7 +1299,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
           fields: { x: { k: "firm-v2" } },
         });
 
-        // 4. Pod settings file write (`Pods/p1/settings/a.json`) retires `pod:p1` Work cleanly.
         yield* putFileWork(podKey, { p: 1 });
         const podOk = yield* asWrite(
           host,
@@ -1351,7 +1320,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(podOk.state).toBe("succeeded");
         expect((yield* as(host, human)(workRead.get(podKey))).doc).toEqual({ fields: {} });
 
-        // 5. Project A write retires Project A Work, while Project A's home_write CANNOT retire Project B Work (same relPath)!
         yield* putFileWork(projAKey, { p: "A" });
         yield* putFileWork(projBKey, { p: "B" });
         const crossProj = yield* asWrite(
@@ -1396,7 +1364,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(projAOk.state).toBe("succeeded");
         expect((yield* as(host, human)(workRead.get(projAKey))).doc).toEqual({ fields: {} });
 
-        // 6. Rolled-back (`undone_by_seq !== null`) and cross-file writes are rejected!
         const undoneReceipt = yield* asWrite(
           host,
           human,
@@ -1442,7 +1409,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         );
         expect(crossFileReceipt.state).toBe("failed");
 
-        // 7. Document-bound Work can NEVER cite a home-write!
         const docSeed = yield* seedCells(host, { a: 1 });
         const docHomeWriteCmd = defineCommand<
           Record<string, never>,
@@ -1524,7 +1490,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(yield* attempts(host, "no-evidence")).toEqual([]);
         expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1 } });
 
-        // `step.retire` with nonexistent stepId refuses `retirement.unproven`!
         let confirmProblem: string | undefined;
         const badStepCmd = defineCommand<
           Record<string, never>,
@@ -1575,7 +1540,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
     "15. Loop-Breaker Falsifiers 5b/5c/5d: leaf-3 failure retires 2/3; crash between leaf-2 confirm & leaf-3 dispatch retires 2/3; crash before any confirm (G13) retires 0/3",
     () =>
       Effect.gen(function* () {
-        // 5b. Leaf 3 fails in Revit -> settles `incomplete`, retires exact 2/3 (`a`, `b`), keeps `c` staged.
         const hostFail = yield* bootHost("leaf3-fail");
         const seedFail = yield* seedCells(hostFail, { a: 1, b: 2, c: 3 });
         const failGate = yield* hostFail.controls.revit.holdOp("f3:c");
@@ -1606,7 +1570,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(failRes.state).toBe("incomplete");
         expect((yield* readCells(hostFail)).doc).toEqual({ cells: { c: 3 } });
 
-        // 5c. Crash between leaf-2 confirm and leaf-3 dispatch (no open step) -> retires exact 2/3 (`a`, `b`), keeps `c` staged.
         const hostMid = yield* bootHost("crash-mid-batch");
         const seedMid = yield* seedCells(hostMid, { a: 1, b: 2, c: 3 });
         const pauseMid = {
@@ -1641,7 +1604,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         yield* Context.get(recMid.ctx, ActionJournal).reconcile();
         expect((yield* readCells(recMid)).doc).toEqual({ cells: { c: 3 } });
 
-        // 5d. Crash before ANY step.retire (G13) -> settles `retirements: "unrecorded"`, retires 0/3!
         const hostG13 = yield* bootHost("crash-g13");
         const seedG13 = yield* seedCells(hostG13, { a: 1, b: 2, c: 3 });
         const pauseG13 = {
@@ -1742,7 +1704,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
               }),
             run: (prepared, step) =>
               Effect.gen(function* () {
-                // Record a real nonempty succeeded op_attempt on this command first.
                 const real = yield* step.native({
                   key: "families.edit",
                   sessionId: SESSION,
@@ -1807,7 +1768,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
           relPath: "Settings/ducts.json",
         };
 
-        // Seed staged file Work ("staged-X") for firm Settings/ducts.json.
         const seeded = yield* asWrite(
           host,
           human,
@@ -1819,7 +1779,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
           ),
         );
 
-        // A bound write with no cell confirmation cannot use an independent same-author home write.
         let concurrentWrite: { readonly seq: number; readonly sha256: string | null } | undefined;
         const zeroWriteCmd = defineCommand<Record<string, never>, null>(
           { key: "settings.zero-write" },
@@ -1874,7 +1833,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
           fields: { x: { edit: { value: "staged-X" } } },
         });
 
-        // A later undo invalidates proof even when the exact write had already been recorded.
         const cell = {
           work: firmKey,
           consumedAt: seeded.revision,
@@ -1939,7 +1897,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(undone.boundRetirement?.confirmed).toHaveLength(1);
         expect((yield* as(host, human)(workRead.get(firmKey))).revision).toBe(seeded.revision);
 
-        // A fresh exact write claims its sequence and retires the edit.
         let ownedSeq = 0;
         let ownedSha: HomeWrite["sha256"] = null;
         const owningWrite = defineCommand(
@@ -1986,7 +1943,6 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect(Array.isArray(ownedReceipt.retirements) && ownedReceipt.retirements.length).toBe(1);
         expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({ fields: { x: {} } });
 
-        // 3. Reusing that already-claimed seq on a later command is refused (`retirement.unproven`).
         const afterOwned = yield* as(host, human)(workRead.get(firmKey));
         const reseeded = yield* asWrite(
           host,

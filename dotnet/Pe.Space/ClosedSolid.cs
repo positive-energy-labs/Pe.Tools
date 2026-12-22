@@ -2,15 +2,11 @@ namespace Pe.Space;
 
 public enum Containment { Unknown, Inside, Outside }
 
-/// <summary>Point containment for a single, known solid. The caller must supply one complete,
-/// non-self-intersecting shell. A point result alone cannot certify a swept path.</summary>
 public static class ClosedSolid {
     public static Containment Classify<T>(IReadOnlyList<T> faces, Vec3 point, PrimKind kind, bool coverageComplete)
         where T : struct, ITriangle {
         if (!coverageComplete || kind != PrimKind.Solid || faces.Count < 4) return Containment.Unknown;
 
-        // Require exactly two opposing uses of every edge, without snapping cracks shut.
-        // Reject separate components before their signed angles can cancel each other.
         var edges = new Dictionary<(Vec3 From, Vec3 To), int>();
         var parents = Enumerable.Range(0, faces.Count).ToArray();
         var first = faces[0].AsTriangle();
@@ -24,7 +20,6 @@ public static class ClosedSolid {
             if (!(normal.Length > 1e-12) || !(Geom.PointTriangle(point, t) > 1e-9)) return Containment.Unknown;
             volume6 += (t.A - first.A).Dot(normal);
 
-            // Signed solid angle avoids ray ties at shared edges and vertices. Either winding is valid.
             var a = (t.A - point).Normalized();
             var b = (t.B - point).Normalized();
             var c = (t.C - point).Normalized();

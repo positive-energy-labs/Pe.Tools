@@ -27,8 +27,6 @@
     // tsc reuses its last check; the build info lives under ignored node_modules.
     "incremental": true,
     "tsBuildInfoFile": "node_modules/.cache/tsc.tsbuildinfo",
-    /* @pe/ui/revit is plain JS with JSDoc types so pages can load it unbuilt */
-    "allowJs": true,
 
     /* Linting */
     "skipLibCheck": true,

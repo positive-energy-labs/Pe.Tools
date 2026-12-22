@@ -31,7 +31,6 @@ function ioError(operation: string, sha256: string, cause: unknown) {
   });
 }
 
-// Only the disposable pool receives a digest already verified by HeavyReadCache or staging.
 export type CasPutOptions = { sync?: boolean; sha256?: never } | { sync: false; sha256: string };
 
 async function inspect(path: string, sha256: string, size: number, durable: boolean) {
@@ -40,7 +39,6 @@ async function inspect(path: string, sha256: string, size: number, durable: bool
     if (!info.isFile() || info.size !== size) return "corrupt";
     await using file = await open(path, durable && process.platform === "win32" ? "r+" : "r");
     if (sha256Hex(await file.readFile()) !== sha256) return "corrupt";
-    // A previous or competing put may have skipped syncing. Verify and flush the same handle.
     if (durable) {
       await file.datasync();
       await syncParent(dirname(path));
@@ -60,7 +58,6 @@ async function syncParent(dir: string) {
 
 export type CasStore = ReturnType<typeof createCasStore>;
 
-/** One immutable byte pool under <root>/blobs/sha256/<aa>/<sha>. */
 export function createCasStore(rootDir: string, role: "retained" | "disposable" = "retained") {
   const local = (path: string) => {
     if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
@@ -68,8 +65,6 @@ export function createCasStore(rootDir: string, role: "retained" | "disposable" 
     return path;
   };
   const shardsRoot = () => {
-    // A retained root can name relocated storage. The cache owns its root and must
-    // recheck it after resets so disposal cannot follow a link into retained bytes.
     if (role === "disposable") local(rootDir);
     const blobs = local(join(rootDir, "blobs"));
     return local(join(blobs, "sha256"));
@@ -90,7 +85,6 @@ export function createCasStore(rootDir: string, role: "retained" | "disposable" 
     bytes: Uint8Array,
     { sync = true, sha256: verified }: CasPutOptions = {},
   ) => {
-    // Capture both bytes and policy before yielding, including views backed by shared memory.
     const snapshot = new Uint8Array(bytes);
     const sha256 = verified ?? sha256Hex(snapshot);
     const path = pathOf(sha256);
@@ -99,7 +93,6 @@ export function createCasStore(rootDir: string, role: "retained" | "disposable" 
     const existing = await inspect(path, sha256, blob.sizeBytes, sync);
     if (existing === "intact") return { ...blob, existed: true };
 
-    // Healing always forces the file and its parent, even for disposable bytes.
     const durable = sync || existing === "corrupt";
     const temporary = join(dir, `.${sha256}.${randomUUID()}.tmp`);
     let ownsTemp = false;
@@ -115,7 +108,6 @@ export function createCasStore(rootDir: string, role: "retained" | "disposable" 
         await rename(temporary, path);
         ownsTemp = false;
       } catch (error) {
-        // Accept a competing writer only after verifying its bytes and requested durability.
         if ((await inspect(path, sha256, blob.sizeBytes, durable)) !== "intact") throw error;
         return { ...blob, existed: true };
       }

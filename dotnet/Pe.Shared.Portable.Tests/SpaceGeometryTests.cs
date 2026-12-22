@@ -107,7 +107,6 @@ public sealed class SpaceGeometryTests {
     private static Vec3[] Points(double[] ring) =>
         Enumerable.Range(0, ring.Length / 2).Select(i => new Vec3(ring[2 * i], ring[(2 * i) + 1], 0)).ToArray();
 
-    // Shoelace about the first point keeps tiny areas exact enough at large offsets.
     private static double Area(double[] ring) {
         var p = Points(ring);
         var sum = 0.0;
@@ -125,14 +124,11 @@ public sealed class SpaceGeometryTests {
         }));
     }
 
-    // Double vertical walls are clipped, not classified: off-axis traces may come back as rounding
-    // slivers, so check where the points fall rather than the ring's dimension (SCT-16).
     [TestCase(100000, 100000, 0, 100008.66025403784, 100005, 0, 100003.46410161514, 100002, 10)]
     public void DoubleVerticalWallTraceStaysOnItsCutsWithinTheInputExtent(
         double ax, double ay, double az, double bx, double by, double bz, double cx, double cy, double cz) =>
         AssertWallTrace(new(new(ax, ay, az), new(bx, by, bz), new(cx, cy, cz)));
 
-    // Two corners at z = 0 and an apex above them: the band [2, 8] keeps the trace between the z = 2 cuts.
     private static void AssertWallTrace(Triangle3 wall) {
         var ring = HorizontalSlice.ClipToSlab(wall, 8, 2);
         Assert.That(ring, Is.Not.Null);
@@ -152,7 +148,6 @@ public sealed class SpaceGeometryTests {
         Assert.That(points.Select(Across), Is.All.EqualTo(0).Within(tolerance));
     }
 
-    // Slopes that a vertical-wall tolerance flattened (SCT-16 review) keep every clipped vertex and their area.
     [TestCase(65536, 65536, 0, 65546, 65546, 10, 65541, 65541 + 2.9103830456733704E-11, 5, 0, 10, 3, 5 * 2.9103830456733704E-11)]
     public void GenuineSlopesKeepTheirArea(double ax, double ay, double az, double bx, double by, double bz,
         double cx, double cy, double cz, double z0, double z1, int vertices, double area) {
@@ -161,7 +156,6 @@ public sealed class SpaceGeometryTests {
         Assert.That(Math.Abs(Area(ring)), Is.EqualTo(area).Within(0.01).Percent);
     }
 
-    // Captured slices keep float32 cut arithmetic; values pinned from the pre-SCT-16 clipper.
     [Test]
     public void PackedRotatedWallRetainsTheCapturedRingValues() {
         var c = (float)Math.Cos(Math.PI / 6);
@@ -190,9 +184,6 @@ public sealed class SpaceGeometryTests {
         Assert.That((near.Verdict, near.Gap, near.Point.Z, near.Prim), Is.EqualTo(("NEAR", 0.5, 1d, 7)));
     }
 
-    /// <summary>Astra D4: one placement law for the live Revit path (packed float32, session and scene) and offline replay
-    ///     (double). Across rotated and reflected placements both keep outward winding, row boxes from placed triangles,
-    ///     contiguous prims and the same vertices to float precision; curves drop only when asked.</summary>
     [TestCase(false)]
     [TestCase(true)]
     public void LiveAndReplayedPlacementAgreeOnRotatedAndReflectedFrames(bool reflected) {

@@ -4,21 +4,13 @@ import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { observeSubject, subjectScopeKey, type SubjectState } from "@pe/web-kernel/shell/subject";
 
 export interface RouteSubject<I extends string = string> {
-  /** The address field that holds the subject. */
   readonly field: string;
   readonly noun: string;
-  /** The roster's choices; null while it is being read. */
   readonly options: readonly { readonly id: I; readonly label: string }[] | null;
-  /** The chosen subject, or null with none chosen. */
   readonly chosen: I | null;
   choose(id: I): void;
 }
 
-/**
- * Hand a plain route's one subject (an operation, a Page) to the frame: the line's subject chooser
- * lists `options` and writes through `choose`, and the Place's tab is titled with the chosen one.
- * `search` is the route's own address, the scope a question about another Place is refused by.
- */
 export function useRouteSubject<I extends string>(
   route: string,
   search: string,
@@ -64,7 +56,6 @@ export function useRouteSubject<I extends string>(
           options: subject.options ?? [],
           chosen: subject.chosen === null ? [] : [canonicalRouteInput(subject.chosen)],
           refusal: subject.options ? null : `Reading the ${subject.noun} list`,
-          // The frame hands back an id this route listed.
           choose: (id) => {
             const option = now.current.subject.options?.find((o) => o.id === id);
             if (option) now.current.subject.choose(option.id);
@@ -81,7 +72,6 @@ export function useRouteSubject<I extends string>(
       stop();
     };
   }, [route]);
-  // The frame reads the subject again when what this route says about it changed.
   useEffect(() => {
     for (const notify of listeners.current) notify();
   }, [search, subject.options, subject.chosen]);

@@ -75,7 +75,6 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
         },
         human,
       );
-    // Before replay can fill the gap, the run survived but its staged region did not attach.
     const recovered = await compare();
     expect(recovered.json, recovered.text).toMatchObject({
       left: { rehearsals: [{ run: rehearsalRunId, state: "confirmed", observationId: null }] },
@@ -128,7 +127,6 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
       const refused = await build(extra);
       expect(refused.text).toContain("build.rehearsed-design");
     }
-    // Even identical native evidence cannot rebind the same run to a different placement.
     const replay = (level: string) =>
       host!.http(
         "/call",
@@ -162,7 +160,6 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
     mutate.run("$.placementDraft.digest", "checked", rehearsalRunId);
     mutate.run("$.placement", null, rehearsalRunId);
     expect((await build({})).text).toContain("rehearsal.recipe-unknown");
-    // Keep an older confirmed run underneath the one whose placement is absent.
     answeredRun = crypto.randomUUID();
     const newer = await replay("Level 9");
     expect(newer.status, newer.text).toBe(200);
@@ -198,7 +195,6 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
       "rehearsal.recipe-unknown",
     );
     expect(host.wire.count()).toBe(before);
-    // Malformed evidence must never silently select the older confirmed rehearsal.
     mutate.run("$.placement", "invalid", answeredRun);
     const broken = await compare();
     expect(broken.status, broken.text).toBe(200);

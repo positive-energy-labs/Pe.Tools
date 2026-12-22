@@ -14,9 +14,6 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>
-///     Revit-aware host operations served through the bridge.
-/// </summary>
 public class RequestService {
     private static readonly TimeSpan FieldOptionsThrottleWindow = TimeSpan.FromMilliseconds(350);
 
@@ -41,7 +38,6 @@ public class RequestService {
         CancellationToken cancellationToken
     ) {
         var context = request.Context ?? [];
-        // The document is in the key: two documents asking for one domain must never share an answer.
         var throttleKey = $"field-options:{PeDocumentIdentity.KeyOf(document.Value).Value}:{request.Key}:" + string.Join(
 
             "&",

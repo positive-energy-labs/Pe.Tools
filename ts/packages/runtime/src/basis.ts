@@ -8,10 +8,8 @@ export function basis(incarnation: number, epoch: number, rev: number): Basis {
   return Object.freeze({ incarnation, epoch, rev });
 }
 
-/** Only compare revisions already scoped to the same authority and lifetime. */
 export const revisionBasis = (revision: number): Basis => basis(0, 0, revision);
 
-/** Compare revisions within an existing Work or publication scope. */
 export const compareRevision = (a: number, b: number): number => a - b;
 
 export function compareBasis(a: Basis, b: Basis): number {
@@ -28,7 +26,6 @@ export type ReadingOutcome<T, E> =
 
 type Reading<T, E> = ReadingOutcome<T, E> & { readonly basis: Basis };
 
-/** One ratchet per domain. A strictly newer delivery replaces the whole reading. */
 export function createBasisRatchet<T, E = unknown>() {
   let current: Reading<T, E> | null = null;
   const ratchet = {

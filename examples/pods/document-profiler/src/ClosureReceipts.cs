@@ -1,6 +1,5 @@
 public static class ClosureReceipts
 {
-    // Keep full metadata once. Reserve room for trial checkpoints, the plan and final report.
     public static List<object> Write(Pe.Revit.Scripting.Storage.ScriptArtifactWriter artifacts,
         string prefix, List<ProfilerElement> closure, ProfilerBudget budget, int repeatedIdReceipts)
     {

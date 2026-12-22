@@ -61,8 +61,6 @@ public sealed class SchemaDefinitionProcessor(JsonSchemaBuildOptions options) : 
 
             var descriptor = binding.ValueDomain;
             IReadOnlyList<FieldOptionItem>? samples = null;
-            // HostOnly domains need no document, so their values are baked into the schema; a
-            // LiveDocument domain is read through the field-options Reading instead.
             if (this._options.ResolveValueDomainSamples &&
                 descriptor.RequiredRuntimeMode == SettingsRuntimeMode.HostOnly) {
                 try {

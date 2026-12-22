@@ -16,7 +16,6 @@ const bounds = z
     "Section faces must enclose a volume",
   );
 
-/** Camera-independent section coordinates in host internal feet. */
 export const sceneSectionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("cuts"), cuts: spaceCutsSchema }),
   z.object({ kind: z.literal("box"), bounds }),

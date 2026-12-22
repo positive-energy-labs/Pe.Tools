@@ -4,13 +4,6 @@ using Pe.Shared.RevitData.Schedules;
 
 namespace Pe.Revit.DocumentData.Schedules.Collect;
 
-/// <summary>
-///     Resolves the write surface behind rendered schedule cells: for each (bound row × visible
-///     column), which element(s) a cell edit would write to and through which parameter. Columns
-///     without a writable parameter (calculated, combined, count/totals display, unresolvable)
-///     carry a blocker instead — those are exactly the columns Revit's own schedule editor
-///     refuses to type into, so nothing is lost for editing flows.
-/// </summary>
 internal static class ScheduleBindingResolver {
 
     public sealed record BindingColumn(
@@ -42,9 +35,6 @@ internal static class ScheduleBindingResolver {
         var parameterId = column.Field.GetSchedulableField().ParameterId;
         var resolved = new List<(Element Source, Parameter Parameter)>();
         foreach (var element in boundElements) {
-            // First parameter source that HAS the parameter wins — deliberately not
-            // ReadParameterDisplayValue's first-non-blank-value rule: an empty Mark is
-            // still the editable target, not a reason to fall through to the type.
             foreach (var source in ScheduleCollectorSupport.CollectParameterSourceElements(doc, element)) {
                 var parameter = resolutionCache.Resolve(source, parameterId, column.FieldName);
                 if (parameter == null)
@@ -62,8 +52,6 @@ internal static class ScheduleBindingResolver {
             .Distinct().OrderBy(item => item.ElementId).ThenBy(item => item.ParameterId).ToList();
         var first = resolved[0].Parameter;
         var rawValues = targets.Select(item => item.RawValue).ToList();
-        // Deliberately NOT gated on Parameter.UserModifiable: Revit reports it false for writable
-        // built-ins (Mark, Type Comments) whose Set() succeeds — proven in ScheduleCellBindingProofTests.
         var isReadOnly = targets.All(item => item.IsReadOnly);
         return new ScheduleCellBinding(
             column.ColumnNumber,

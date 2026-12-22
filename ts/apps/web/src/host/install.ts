@@ -10,7 +10,6 @@ const updateReply = z.object({
   error: z.string().optional(),
 });
 
-/** Update mutation only. Machine owns checks and durable receipt recovery. */
 export async function acknowledgeUpdate(planId: string, surface: AppSurface): Promise<void> {
   const response = await hostFetch("/host/update", {
     method: "POST",
@@ -68,10 +67,6 @@ const decodeHostProcess = Schema.decodeUnknownSync(
   }),
 );
 
-/**
- * Read process identity after a disconnect. The installer can bring back the previous version,
- * and a new host can answer before this page's subscription recovers.
- */
 export async function probeSuccessor(
   version: string | null,
   processId: number | null,

@@ -1,13 +1,3 @@
-/**
- * The fan sheet's picture doors (protoui round 1): every blocker drawn where it can be drawn, with
- * the /ducts primitives only. Open ends and inferred joins are the finding shapes `/ducts` draws
- * (`finding-layers.ts`), read from the snapshot over the walked elements and kept only where a
- * blocker stands; flow, drop and pricing gaps are damage skins (`scene/damage.ts`); shared legs
- * and class changes are centreline marks; not-priced and implausible legs a dashed centreline
- * over their damage; a heal proposal is the amber heal volume, ghost until its pair is accepted.
- * The worst complete path draws heavy. Every layer carries `targets` and `findings`, so hover,
- * pick and pins work through the picture's one plumbing.
- */
 import { damageLayers } from "@pe/web-kernel/scene/damage";
 import { inkOf } from "@pe/web-kernel/scene/ink";
 import { markFrame, markLines } from "@pe/web-kernel/scene/marks";
@@ -21,7 +11,6 @@ import type { Detail } from "./model.ts";
 import { isConsequence, presentIds, type CalcBlocker } from "./tiers.ts";
 
 type Kind = DuctsCalcOverview["blockers"][number]["kind"];
-/** Kinds whose door is the element's damage skin. */
 const DAMAGE: ReadonlySet<Kind> = new Set([
   "unknown-drop",
   "no-flow",
@@ -32,18 +21,15 @@ const DAMAGE: ReadonlySet<Kind> = new Set([
   "backflow",
   "direction-mismatch",
 ]);
-/** Kinds whose door is the leg's centreline; dashed ones read as MISSING pricing. */
 const CENTRELINE: ReadonlyMap<Kind, { dashed: boolean }> = new Map([
   ["shared-leg", { dashed: false }],
   ["class-change", { dashed: false }],
   ["not-priced", { dashed: true }],
   ["implausible-loss", { dashed: true }],
 ]);
-/** Kinds whose door is a face finding the snapshot already draws. */
 const FACE: ReadonlySet<Kind> = new Set(["open-end", "inferred-join"]);
 
 type Edge = readonly [readonly number[], readonly number[]];
-/** Half the arms of the cross a node draws, in feet (as `noRunLayers`). */
 const CROSS = 0.25;
 
 export interface CalcLayerInput {
@@ -52,13 +38,10 @@ export interface CalcLayerInput {
   inputs: Detail<"inputs"> | null;
   blockers: readonly CalcBlocker[];
   meshes: SceneMeshes | null;
-  /** Element ids on the worst complete path(s), drawn heavy; the other paths stay thin. */
   worstPathIds: ReadonlySet<number>;
-  /** The walked elements: the scope the snapshot's findings are read over. */
   focus: ReadonlySet<number>;
 }
 
-/** The elements a blocker stands on: its own, and the candidate or proposal it names. */
 export const blockerElements = (blocker: CalcBlocker): number[] => [
   ...new Set(
     [
@@ -69,7 +52,6 @@ export const blockerElements = (blocker: CalcBlocker): number[] => [
   ),
 ];
 
-/** Blockers as stage issues: the row identity every layer answers to (`targets[].key`). */
 export function calcIssues(
   blockers: readonly CalcBlocker[],
   shapes: FindingShapes | null,
@@ -94,13 +76,11 @@ export function calcIssues(
       ids,
       findings: [...new Set([blocker.id, ...(FACE.has(blocker.kind) ? partsOf(ids) : [])])],
       damage: DAMAGE.has(blocker.kind) ? blocker.kind : null,
-      // A consequence names its cause so the picture can dim and tether it; an orphan stands alone.
       ...(isConsequence(blocker, present) ? { causedBy: blocker.causedBy! } : {}),
     };
   });
 }
 
-/** The face shapes kept to the blockers' elements; a heal box is a ghost until its pair is accepted. */
 function blockerShapes(
   snapshot: DuctSnapshot,
   work: DuctsDesign | null,
@@ -135,7 +115,6 @@ function blockerShapes(
   };
 }
 
-/** An element's centreline edges: a duct's polyline, a node's cross. */
 function centrelines(snapshot: DuctSnapshot) {
   const segments = new Map(snapshot.segments.map((s) => [s.id, s.polyline]));
   const nodes = new Map(snapshot.nodes.map((n) => [n.id, n.point]));
@@ -161,7 +140,6 @@ const hash = (value: unknown) => {
   return h;
 };
 
-/** One centreline mark per blocker leg, answering its own row. */
 function centrelineLayers(snapshot: DuctSnapshot, blockers: readonly CalcBlocker[]) {
   const edgesOf = centrelines(snapshot);
   return blockers.flatMap((blocker): Layer3D[] => {
@@ -186,7 +164,6 @@ function centrelineLayers(snapshot: DuctSnapshot, blockers: readonly CalcBlocker
   });
 }
 
-/** The worst complete path, heavy; drawn as weight and ink, which `markLines` already expresses. */
 function worstPathLayer(snapshot: DuctSnapshot, worstPathIds: ReadonlySet<number>): Layer3D | null {
   if (!worstPathIds.size) return null;
   const edgesOf = centrelines(snapshot);

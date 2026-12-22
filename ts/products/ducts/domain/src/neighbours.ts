@@ -7,7 +7,6 @@ export interface NeighbourOptions {
   hop: Hop;
 }
 
-/** A cut perpendicular to a duct's centreline. Keep the side toward `from`. */
 export interface StubCut {
   id: number;
   from: number[];
@@ -15,7 +14,6 @@ export interface StubCut {
 }
 export interface Neighbour {
   group: string;
-  /** The connecting subject element: equipment, plenum, fitting or shared duct. */
   unit: number;
   systems: string[];
   stub: number[];
@@ -25,14 +23,12 @@ export interface Neighbour {
 type Element = DuctSnapshot["nodes"][number] | DuctSnapshot["segments"][number];
 const distance = (a: number[], b: number[]) => Math.hypot(...a.map((v, i) => v - b[i]!));
 
-/** The duct centreline from its entering connector, independent of Revit's curve orientation. */
 export function enteredLine(element: Element, point: number[]): number[][] {
   if (!("polyline" in element) || element.polyline.length < 2) return [];
   const line = element.polyline;
   return distance(point, line[0]!) <= distance(point, line.at(-1)!) ? line : [...line].reverse();
 }
 
-/** A prefix measured along the actual polyline, including the interpolated crossing point. */
 export function cutLine(line: readonly number[][], ft: number): number[][] {
   if (!line.length) return [];
   const out = [line[0]!];
@@ -50,10 +46,6 @@ export function cutLine(line: readonly number[][], ft: number): number[][] {
   return out;
 }
 
-/**
- * Walk connector edges out of the subject, including boundaries inside shared groups. Never use
- * mesh bounds to infer connectivity. Stop at the next equipment and at the developed-length cut.
- */
 export function neighboursOf(
   snapshot: DuctSnapshot,
   open: ReadonlySet<number>,

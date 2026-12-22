@@ -65,7 +65,6 @@ import { settle } from "./effect-test.ts";
 import { historyRoutes, keepHistoryPose } from "../src/reads/history-routes.ts";
 
 const hostDir = join(dirname(fileURLToPath(import.meta.url)), "..");
-/** Stated upper bound for pe.db-wal during sustained checkpoint capture. */
 const WAL_BOUND_BYTES = 16 * 1024 * 1024;
 
 const fileSize = (filePath: string): number => (existsSync(filePath) ? statSync(filePath).size : 0);
@@ -80,8 +79,6 @@ const makeAnswer = (value: unknown, seq: number, evaluation: string): StatelessR
   evaluation,
 });
 
-// Each call runs a fresh service scope. Close the shared authority after its worker and
-// cache finish, before the next reopen. The isolated-home fixture owns root removal.
 const desktopSession = (
   dir: string,
   walCheckpointInterval: `${number} millis` | null = null,
@@ -110,9 +107,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
     const root = makeTempDir("pe-history-wal-bound-");
     const doc = docKey("wal-bound");
     const basePayload = "x".repeat(4096);
-    // This proves the WAL bound, not per-ask cost (each ask is a synced commit; BACKLOG
-    // w4-history-ask-sync-cost). 400 points × ~16 KiB kv rows write ~60 MiB per stream through the
-    // WAL and leave a ~13 MiB pe.db, sampled 40 times (2,000 × 2 KiB measured ~180 MiB, 4× the time).
     const argsPad = "a".repeat(16_384);
     const totalPoints = 400;
     const sampleEvery = 10;
@@ -200,7 +194,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           yield* history.record(doc, { kind: "captured" });
         }
 
-        // Wait ≤ 3 s for off-thread idle PASSIVE checkpoint without closing the database.
         let grew = false;
         const deadline = Date.now() + 3000;
         while (Date.now() < deadline) {
@@ -228,7 +221,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
         sha256: sha256Hex(work),
         sizeBytes: work.byteLength,
       };
-      // Exercise both a first ask and a re-ask that must end a standing answer.
       const old = {
         read: blocked === "answer" ? "other" : "main",
         argsKey: "{}",
@@ -245,8 +237,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       const bytes = blocked === "answer" ? Buffer.from(JSON.stringify(next.answer)) : work;
       const path = cas.pathOf(sha256Hex(bytes));
       const open = desktopSession(dir);
-      // Windows refuses r+ on an intact read-only winner. On POSIX a directory at the
-      // target refuses publication even under root, without changing file permissions.
       if (process.platform === "win32") {
         await cas.putBytesAsync(bytes, { sync: false });
         chmodSync(path, 0o444);
@@ -261,12 +251,9 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           return point;
         }),
       ).finally(() => {
-        // Release before sealing, including on failure so the fixture can be removed.
         if (process.platform === "win32") chmodSync(path, 0o666);
         else rmSync(path, { recursive: true });
       });
-      // Neither readable bytes nor a later successful retry can retroactively turn
-      // the failed keep into a durable publication.
       const gap = await open(
         Effect.gen(function* () {
           const history = yield* CheckpointHistory;
@@ -276,7 +263,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
             publications: [peer],
             gaps: [{ role: "publication", subject: "main", reason: "missing" }],
           });
-          // Only the intact answer shared by the first point and its peer is pinned.
           const pins = yield* (yield* AuthorityDb).read((db) =>
             db
               .select({ key: historyKv.key })
@@ -312,7 +298,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
     const codec = jsonCacheCodec<{ readonly label: FaultKind; readonly payload: string }>();
 
     const cas = createCasStore(dir);
-    // HeavyReadCache bytes live in the disposable pool beside cache.db, never in the authority CAS.
     const cachePool = createCasStore(join(dir, "disposable"));
     const cases = new Map<
       FaultKind,
@@ -327,7 +312,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       }
     >();
 
-    // Phase 1: Write checkpoints and heavy cache entries to real disk SQLite + CAS.
     await open(
       Effect.gen(function* () {
         const history = yield* CheckpointHistory;
@@ -370,7 +354,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       }),
     );
 
-    // Phase 2: Corrupt CAS blobs on disk for all 4 power-loss failure modes.
     const corruptFile = (label: Exclude<FaultKind, "intact">, targetPath: string) => {
       if (label === "missing") {
         unlinkSync(targetPath);
@@ -393,8 +376,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       corruptFile(label, entry.cacheBlobPath);
     }
 
-    // Phase 3: Reopen cold — intact entry serves exact data; every torn entry refuses with
-    // verified BlobStore corruption/absence and never serves corrupt bytes.
     await open(
       Effect.gen(function* () {
         const history = yield* CheckpointHistory;
@@ -410,7 +391,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
         }
         expect(Option.isSome(yield* cache.get(intact.digestKey, codec))).toBe(true);
 
-        // Torn/missing/zero/truncated/garbage entries NEVER serve corrupt bytes.
         for (const label of ["missing", "zero", "truncated", "garbage"] as const) {
           const target = cases.get(label)!;
           const blobExit = yield* Effect.exit(blobs.get(target.blobSha));
@@ -427,7 +407,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
               expect(err?.code).toBe("corrupt");
             }
           }
-          // The point still opens; only the torn answer is a named gap, never its bytes.
           const torn = Option.getOrThrow(yield* history.at(target.pointId));
           expect(torn.publications, `${label}: no torn answer served`).toEqual([]);
           expect(torn.gaps).toEqual([
@@ -443,14 +422,11 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           ).toBe(true);
         }
 
-        // `list` never crashes on torn entries.
         const listed = yield* history.list(doc);
         expect(listed.length).toBe(faultKinds.length);
       }),
     );
 
-    // Phase 4 (P43): Recapture through CheckpointHistory's own keep() + record() path (and
-    // HeavyReadCache.put()) -> heals zero + truncated CAS blobs on disk!
     await open(
       Effect.gen(function* () {
         const history = yield* CheckpointHistory;
@@ -474,7 +450,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       }),
     );
 
-    // Phase 5: Cold reopen verifies the original historical points & cache entries are healed.
     await open(
       Effect.gen(function* () {
         const history = yield* CheckpointHistory;
@@ -603,7 +578,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
         });
       });
 
-      // Verify SQLite integrity after SIGKILL and read stored publication refs for refusal checks.
       const pubShaBySeq = new Map<number, Sha256>();
       const peDb = openPeDb(join(dir, "pe.db"));
       try {
@@ -617,7 +591,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           .from(historyKv)
           .where(eq(historyKv.ns, "history_answer"))
           .all();
-        // Answer keys end in the zero-padded seq of the point that first showed the answer.
         for (const row of pubRows) {
           const seq = Number(row.key.slice(row.key.lastIndexOf("\0") + 1));
           const parsed = JSON.parse(row.value) as { readonly blobSha?: string };
@@ -627,8 +600,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
         peDb.close();
       }
 
-      // Verify every committed checkpoint serves intact payload or has a specifically verified
-      // missing/corrupt CAS blob refusal (never accepting unexplained empty answers).
       await open(
         Effect.gen(function* () {
           const history = yield* CheckpointHistory;
@@ -749,7 +720,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
         yield* write(1, original);
         yield* keepHistoryPose(history, doc, pose);
         yield* ask("rooms.flow");
-        // This superseded answer alone buys enough space for the retry once pruning runs.
         yield* history.keep(
           doc,
           {
@@ -787,7 +757,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       value: `3:${input.bytes.length}`,
     });
 
-    // Two victims are known, but a returned refusal commits, so even their rows must be unchanged.
     await desktopSession(dir, null, { maxPointsPerDocument: 2, maxBytes: 1 })(
       Effect.gen(function* () {
         const history = yield* CheckpointHistory;
@@ -798,7 +767,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       }),
     );
 
-    // The lower bound without pruning exceeds the cap. The authoritative pass must release first.
     const maxBytes = Number(before.find((r) => r.ns === "history_meta")?.value);
     expect(maxBytes).toBeGreaterThan(4096);
     const open = desktopSession(dir, null, { maxPointsPerDocument: 2, maxBytes });
@@ -848,7 +816,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           latest.publications.filter((p) => p.read.startsWith("rooms.")).map((p) => p.inputs),
         ).toEqual([{ work: [input.ref] }, { work: [input.ref] }]);
 
-        // Exercise the real route projection in-process. Only sibling routes use the in-memory host.
         const web = HttpRouter.toWebHandler(
           historyRoutes(history).pipe(
             Layer.provide(hostCoreLayer().pipe(Layer.provide(createInMemoryTestLayer().layer))),
@@ -880,7 +847,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
   test("reaching the byte cap stops atomically with zero partial points or missing blobs (HOLD #4)", async () => {
     const dir = makeTempDir("pe-history-cap-atomic-");
     const doc = docKey("cap-atomic");
-    // Fill close to maxBytes so the next distinct checkpoint crosses the byte cap.
     const limits: Partial<CheckpointHistoryLimitsConfig> = {
       maxBytes: 22_000,
       maxPointsPerDocument: 100,
@@ -925,7 +891,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
     expect(kept).toBeLessThan(8);
     expect(refused).toBe(8 - kept);
 
-    // Reopen cold and verify every kept point has an intact publication blob and zero partial rows exist.
     await open(
       Effect.gen(function* () {
         const history = yield* CheckpointHistory;
@@ -946,7 +911,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       }),
     );
 
-    // Verify raw pe.db rows contain zero orphaned point/publication rows and seq did not advance on refusal.
     const peDb = openPeDb(join(dir, "pe.db"));
     try {
       const pointRows = peDb.db
@@ -965,7 +929,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           ),
         )
         .all();
-      // One answer row per kept point; a refused seal writes none, not even a `withdrawn` one.
       const answerRows = peDb.db
         .select({ key: historyKv.key })
         .from(historyKv)

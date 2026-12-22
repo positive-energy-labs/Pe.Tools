@@ -25,20 +25,10 @@ internal static class DuctLossEntities {
     internal static readonly Guid SpecificLoss = new(SpecificLossId);
 }
 
-/// <summary>
-///     The Revit half of `ducts.apply`. Plans every write first (preview stops there, no transaction), then follows
-///     the campaign recipe (pressure-drop ledger): every targeted fitting and accessory to Not Defined and committed,
-///     then each one's server entity and its server, terminal connector drops, fan static and Pe's store, committed.
-///     Fittings go to the Pe loss server (live) or Specific Coefficient (the frozen export); Revit's own table route
-///     is never written, it keeps a stale per-leg slot across method switches (Decided 2026-10-08, 2026-10-12). The
-///     commits sit in one TransactionGroup: a failed stage rolls the whole apply back and names itself, a clean
-///     apply is one undo step.
-/// </summary>
 public static class DuctApplier {
     private static readonly Guid NotDefined = new("76eff5da-2e71-45f7-b940-cc5716328ba0");
     private static readonly Guid AshraeTable = new("8baf7d75-8b9b-46d0-b8ce-3ad1c19e6b19");
 
-    // The entity fields of Revit's servers (campaign s6_schemas, V2 e1_elbowpd). PressureLoss is internal units.
     private const string CoefficientField = "Coefficient";
     private const string PressureLossField = "PressureLoss";
     private const string TableField = "ASHRAETableName";
@@ -58,9 +48,7 @@ public static class DuctApplier {
         return (blob, read, replacement);
     }
 
-    /// <summary>One planned target. Write runs inside the stage's transaction and returns the After text.</summary>
     private sealed record Item(long? Id, string Kind, string? Before) {
-        /// <summary>A store entry's key: the slot name, or the verdict's issue or finding id.</summary>
         public string? Key { get; init; }
         public string? ElementLabel { get; init; }
         public string? UniqueId { get; init; }
@@ -73,9 +61,7 @@ public static class DuctApplier {
         public string? After { get; set; }
         public Func<string>? Write { get; set; }
         public Element? Element { get; init; }
-        /// <summary>Fan parameters: the element that owns the written parameter (the instance, or its shared type).</summary>
         public ElementId? Owner { get; init; }
-        /// <summary>Fittings and accessories: the server to set after the Not Defined commit, and its entity fields.</summary>
         public (Guid Server, Schema Schema, IReadOnlyList<(string Field, string Value)> Fields)? Loss { get; init; }
 
         public Item Refuse(string reason) {
@@ -92,11 +78,8 @@ public static class DuctApplier {
     }
 
     public static DuctApplyResult Apply(Document doc, DuctApplyRequest request, bool preview) {
-        // Request slot overrides win over C# defaults; stored slots are write receipts only.
         var (blob, read, replacement) = ReadStoreState(doc, reportReplacement: preview);
         var stored = read.Value;
-        // The native preflight first, plan and apply alike (DuctWritePreflight): any difference from what the proposal's
-        // reads measured refuses every write and the store before anything is planned. The checks below still run.
         if (DuctWritePreflight.Refusal(doc, request) is { } guard) {
             var refused = new[] {
                 ("fitting", request.Fittings?.Select(w => w.Id)), ("component", request.Components?.Select(w => w.Id)),
@@ -116,7 +99,6 @@ public static class DuctApplier {
         var items = new List<Item>();
         var seen = new HashSet<(string, long)>();
         Item? Duplicate(string kind, long id) => seen.Add((kind, id)) ? null : new Item(id, kind, null).Refuse("the request names this id twice");
-        // A Revit refusal while reading one target is that target's refusal, never the whole call's.
         Item Plan(string kind, long id, Func<Item> plan) {
             try {
                 var item = plan();
@@ -132,8 +114,7 @@ public static class DuctApplier {
 
         foreach (var w in request.Fittings ?? [])
             items.Add(Duplicate("fitting", w.Id) ?? Plan("fitting", w.Id, () => Fitting(doc, w, slots, schemas)));
-        // TODO: Chadds DS-1 14577394 / SH-1 14577396 are Mechanical Equipment; prove a
-        // parameter-backed component-drop write/readback before extending the accessory-only writer.
+        // TODO: 2026-12-21 Prove equipment drop writes and readback on Chadds 14577394 and 14577396 before widening accessory support.
         foreach (var w in request.Components ?? [])
             items.Add(Duplicate("component", w.Id) ?? Plan("component", w.Id, () => Lossy(doc, w.Id, "component", BuiltInCategory.OST_DuctAccessory, SpecificLoss, schemas,
                 [(PressureLossField, Finite(w.InWg) ? UnitUtils.ConvertToInternalUnits(w.InWg, InWg).ToString("R", CultureInfo.InvariantCulture) : "")], w.InWg, $"specific-loss {w.InWg:0.####} in-wg")));
@@ -147,14 +128,10 @@ public static class DuctApplier {
         var storeRevision = stored?.WorkRevision ?? 0;
         var now = DateTimeOffset.UtcNow;
         var next = Compose(request, stored, items, now, slots, storeRevision + 1);
-        // The store entries this write changes against the model's store, one line each, from the same merged next
-        // store the write lands, so plan and apply review one truth (they land with the store).
         items.AddRange(StoreEntries(doc, stored, next));
         var store = new Item(null, "store", stored is null ? read.Refusal is null ? "absent" : "unreadable" : $"revision {storeRevision}") {
             After = $"revision {storeRevision + 1}"
         };
-        // The plan asks the one gate, so preview and apply refuse what a write would: a newer record, an unreadable
-        // one with no preview evidence, and evidence that no longer matches the stored bytes.
         string? gate = null;
         try { _ = OwnerBlob.Replace(blob, next.ToData(), (_, _) => { }, preview ? replacement : request.Replacement); }
         catch (InvalidOperationException ex) { gate = ex.Message; }
@@ -163,8 +140,6 @@ public static class DuctApplier {
         else if (request.Store.WorkRevision < storeRevision)
             store.Refuse($"stale: the model holds store revision {storeRevision}, the request carries {request.Store.WorkRevision}; re-read ducts.snapshot");
         items.Add(store);
-        // A type write the request cannot scope refuses the whole apply, store included, before any transaction:
-        // nothing lands beside a refusal that would otherwise move units the request does not name.
         if (unscoped)
             foreach (var i in items.Where(i => i.Outcome == "planned"))
                 i.Refuse("not written: a shared type parameter in this apply would move units it does not name (see the refused equipment)");
@@ -181,10 +156,8 @@ public static class DuctApplier {
             return Result(false, items, null, storeRevision);
         }
 
-        // Other writes can change which provenance lands. Recheck against their actual outcomes.
         store.Outcome = "planned";
         store.Write = () => {
-            // Composed at write time: terminals and equipment ran first in this stage, so a refused write is not recorded.
             next = Compose(request, stored, items, now, slots, storeRevision + 1);
             if (request.Replacement is null && SameStoreContent(stored, next)) {
                 store.Outcome = "unchanged";
@@ -221,15 +194,9 @@ public static class DuctApplier {
         return Result(false, items, systems, store.Outcome == "written" ? next.WorkRevision : storeRevision);
     }
 
-    /// <summary>
-    ///     The slots and rulings this write changes against the model's store: a slot whose name moves, a verdict or a
-    ///     role added, changed or taken back. Each writes nothing itself; the store item carries them.
-    /// </summary>
     private static IEnumerable<Item> StoreEntries(Document doc, DuctLossStore? stored, DuctLossStore next) {
         Item Entry(long? id, string kind, string? key, string before, string after) =>
             new(id, kind, before) { Key = key, After = after, Write = () => after };
-        // A model with no record held no slot: "none", never the C# defaults (Manual D #5 defect 8 read
-        // PE_M_Fan_AirFlowDesign there while the resolver used PE_M_Fan_AirFlow).
         var had = stored?.Slots?.Resolve();
         var will = next.Slots!.Resolve();
         var names = new[] {
@@ -244,8 +211,6 @@ public static class DuctApplier {
         foreach (var (name, before, after) in names)
             if (!string.Equals(before, after, StringComparison.Ordinal))
                 yield return Entry(null, "slot", name, before ?? "none", after ?? "none");
-        // Every map, per key, against the merged next store: an entry is removed only by an explicit delete, never
-        // by omission. Values are shown without their timestamps, so a plan and its apply disclose the same change.
         foreach (var e in Changes("verdict", stored?.Verdicts, next.Verdicts, v => v.Verdict, FirstId)) yield return e;
         foreach (var e in Changes("role", stored?.Roles, next.Roles, v => v.Role)) yield return e;
         foreach (var e in Changes("store-rule", stored?.Rules, next.Rules, v => v.Table ?? "none")) yield return e;
@@ -276,10 +241,6 @@ public static class DuctApplier {
         }
     }
 
-    /// <summary>
-    ///     Provenance records only writes that land (Compose). A request entry that changes stored provenance with no
-    ///     write of its id in this request would be silently dropped, so it is named and the store refuses instead.
-    /// </summary>
     private static string? UnbackedProvenance(DuctApplyRequest request, DuctLossStore? stored, List<Item> items) {
         var asked = request.Store;
         IEnumerable<string?> Targets(params string[] kinds) => items.Where(i => kinds.Contains(i.Kind)).Select(i => i.UniqueId);
@@ -297,29 +258,21 @@ public static class DuctApplier {
             : $"the request authors provenance with no write of its own ({string.Join(", ", unbacked)}); provenance records only writes that land, so stage the write or delete the entry";
     }
 
-    /// <summary>The first element id an issue or finding id names: `open-end:123:1` is 123, `proximity:12:0|34:1` is 12.</summary>
     private static long? FirstId(string key) =>
         key.Split(':', '|').Skip(1).FirstOrDefault(part => part.Length > 0 && part.All(char.IsDigit)) is { } id
         && long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
             ? value
             : null;
 
-    /// <summary>
-    ///     The write door for one apply. Revit's own loss servers are homes by server id, and the Pe server's home is
-    ///     its results schema.
-    /// </summary>
     internal static void RequireHomes(IEnumerable<Guid> servers, bool store) {
         foreach (var server in servers)
             HomeDoor.Require("entity", server == PeLossServer.Id ? DuctLossResult.Owner.Guid : server);
         if (store) HomeDoor.Require("owner-blob", DuctLossStore.Owner.Guid);
     }
 
-    /// <summary>Runs the stages in one group; returns the failed stage's name, or null when all committed.</summary>
     private static string? Execute(Document doc, List<Item> items) {
         var planned = items.Where(i => i.Outcome == "planned").ToList();
         var lossy = planned.Where(i => i.Loss is not null).ToList();
-        // Before the first effect. A door refusal is not caught by a stage below, so the group rolls the model back.
-        // Refused later, a store replacement would already have kept its recovery file and posted its notice, which no rollback undoes.
         RequireHomes(lossy.Select(i => i.Loss!.Value.Server).Distinct(), planned.Any(i => i.Kind == "store"));
         var stages = new List<(string Name, Action Run)>();
         if (lossy.Count > 0)
@@ -329,8 +282,7 @@ public static class DuctApplier {
                         throw new InvalidOperationException($"Element {i.Id}: Revit refused to reset the loss method");
             }));
         stages.Add(("losses", () => {
-            // Terminals, equipment and the store first: a terminal's SubTransaction rollback after the server change
-            // discards Revit's recalculation and the fittings commit with a 0 drop (W3, Project A).
+            // FOOTGUN: Rolling back a terminal subtransaction after changing loss servers discards Revit's recalculation and commits zero fitting drops.
             foreach (var i in planned.Where(i => i.Loss is null)) Write(i);
             foreach (var i in lossy) {
                 var (server, schema, fields) = i.Loss!.Value;
@@ -365,7 +317,6 @@ public static class DuctApplier {
                 try {
                     _ = group.RollBack();
                 } catch (Exception rollback) {
-                    // Dispose of an unassimilated group rolls back too; the stage failure is the answer.
                     Log.Error(rollback, "ducts.apply group rollback after stage {Stage}", name);
                 }
                 foreach (var i in items.Where(i => i.Outcome == "written")) i.Outcome = "planned";
@@ -388,7 +339,6 @@ public static class DuctApplier {
         }
     }
 
-    /// <summary>Native code validates and persists host results. Tables are provenance, never a native pricing fallback.</summary>
     private static Item Fitting(Document doc, DuctFittingWrite w, DuctParameterSlots slots, Dictionary<Guid, Schema?> schemas) {
         const string kind = "fitting";
         switch (w.Method) {
@@ -425,7 +375,6 @@ public static class DuctApplier {
         if (e is null) return new Item(id, kind, null).Refuse($"element {id} is not in the document");
         var method = e.get_Parameter(BuiltInParameter.RBS_DUCT_FITTING_LOSS_METHOD_SERVER_PARAM);
         var current = method?.AsString();
-        // The element's own server's entity, read through that schema's own string fields (they may differ from the target's).
         var existing = Guid.TryParse(current, out var g) && schemas.TryGetValue(g, out var s) && s is not null
                        && e.GetEntity(s) is { } en && en.IsValid()
             ? s.ListFields().Where(f => f.ValueType == typeof(string)).Select(f => en.Get<string>(f) ?? "").Where(v => v.Length > 0).ToList()
@@ -446,7 +395,6 @@ public static class DuctApplier {
         if (method is null) return new Item(id, kind, null) { Element = e, Parameter = "Loss Method" }
             .Refuse("the element has no readable loss method server parameter");
         var parameter = server == SpecificLoss ? "Specific Loss" : server == SpecificCoefficient ? "Loss Coefficient" : "Pe loss server results";
-        // Stored setting and effective pressure are different facts. An inactive or absent setting is unset, never zero.
         var before = g == server ? shown ?? "unset" : "unset";
         var settingAfter = server == SpecificLoss ? $"{number:0.####} in-wg"
             : server == SpecificCoefficient ? $"{number:0.####}" : after;
@@ -464,7 +412,6 @@ public static class DuctApplier {
         foreach (var (field, _) in fields)
             if (schema.GetField(field) is null)
                 return item.Refuse($"the {Name(server.ToString())} schema has no field {field} (fields: {string.Join(", ", schema.ListFields().Select(f => f.FieldName))})");
-        // Unchanged: the same server, and the same fields (a number compares as a number).
         var want = fields.Select(f => f.Value).Where(v => v.Length > 0).ToList();
         if (g == server && existing is not null && existing.Count == want.Count && existing.Zip(want, (first, second) => (First: first, Second: second)).All(pair =>
                 double.TryParse(pair.First, NumberStyles.Float, CultureInfo.InvariantCulture, out var had) && double.TryParse(pair.Second, NumberStyles.Float, CultureInfo.InvariantCulture, out var w)
@@ -474,18 +421,13 @@ public static class DuctApplier {
         return item with { Loss = (server, schema, fields), After = settingAfter };
     }
 
-    /// <summary>
-    ///     Two routes, both proven on Project A (pressure-drop ledger, W3): the connector setter, which Revit refuses on
-    ///     every family connector it does not own, and the instance parameter the family binds to its connector drop
-    ///     (the campaign recipe), named by the TerminalDrop slot. The slot route runs in a SubTransaction and keeps the
-    ///     write only when the connector reads the new drop after regeneration.
-    /// </summary>
+    // FOOTGUN: Revit refuses direct drop writes on family-owned connectors. The instance parameter must drive the connector.
     private static Item Terminal(Document doc, DuctDropWrite w, DuctParameterSlots slots) {
         var e = doc.GetElement(w.Id.ToElementId());
         if (e is null) return new Item(w.Id, "terminal", null).Refuse($"element {w.Id} is not in the document");
         var c = DuctSnapshots.HvacConnectors(e).FirstOrDefault();
         var method = c is null ? null : Try(() => (DuctLossMethodType?)c.AssignedDuctLossMethod);
-        // Re-fetched on every read: a Regenerate invalidates the Connector wrapper (W3, InvalidObjectExceptionProxy).
+        // FOOTGUN: Revit Regenerate invalidates Connector wrappers. Reading the old wrapper can throw InvalidObjectExceptionProxy.
         double? Read() => Try(() => DuctSnapshots.HvacConnectors(e).FirstOrDefault() is { } live
             ? (double?)UnitUtils.ConvertFromInternalUnits(live.AssignedPressureDrop, InWg)
             : null);
@@ -497,14 +439,12 @@ public static class DuctApplier {
             return item.Refuse($"the connector's loss method is {method}; Revit takes a drop only when the family connector is Specific Loss");
         if (!Finite(w.InWg) || w.InWg < 0) return item.Refuse("the drop must be a finite number of 0 or more");
         if (had is { } h && Math.Abs(h - w.InWg) < 1e-6) return item.Unchanged($"{w.InWg:0.#####} in-wg");
-        // TODO: Chadds louver 14088043 has no writable default TerminalDrop parameter;
-        // establish its actual connector-bound parameter before claiming this loss writes successfully.
+        // TODO: 2026-12-21 Identify a writable connector-bound drop for louver 14088043 before enabling that terminal write.
         var bound = slots.TerminalDrop is { } name ? e.LookupParameter(name) : null;
         if (slots.TerminalDrop is { } named && (bound is null || bound.IsReadOnly || bound.StorageType != StorageType.Double))
             return item.Refuse($"the instance has no writable number parameter '{named}' (the TerminalDrop slot)");
         var value = UnitUtils.ConvertToInternalUnits(w.InWg, InWg);
         return item with {
-            // What a preview shows; the write replaces it with what the connector reads after.
             After = bound is null ? $"connector {w.InWg:0.#####} in-wg" : $"'{bound.Definition.Name}' {w.InWg:0.#####} in-wg",
             Write = () => {
                 if (bound is null) {
@@ -530,13 +470,6 @@ public static class DuctApplier {
         };
     }
 
-    /// <summary>
-    ///     A parameter owned by a shared type moves every instance of that type. Its write is allowed only when the
-    ///     request names every instance of the type with one value (a cohort the Work expresses); otherwise each
-    ///     requested unit of the type is refused, naming the type and its peers: units the request does not name, or
-    ///     named units asking different values. Membership is read here, on the Revit thread, at plan and at apply.
-    ///     Returns whether any unit was refused for scope.
-    /// </summary>
     private static bool SharedTypes(Document doc, List<Item> items, string kind, IEnumerable<(long Id, double Value)> asked, string what) {
         var value = asked.GroupBy(w => w.Id).ToDictionary(g => g.Key, g => g.First().Value);
         var refused = false;
@@ -544,7 +477,6 @@ public static class DuctApplier {
             .Where(i => i.Kind == kind && i is { Outcome: not "refused", Id: { } } && i.Owner is { } owner && owner != i.Element!.Id)
             .GroupBy(i => i.Owner!.Value());
         foreach (var set in shared) {
-            // An unchanged type writes nothing; any planned write in the set moves every unit of the type.
             if (set.All(i => i.Outcome != "planned")) continue;
             var owner = doc.GetElement(set.First().Owner!);
             string? reason = null;
@@ -568,10 +500,6 @@ public static class DuctApplier {
     private static string Unit(Element e) =>
         e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString() is { Length: > 0 } mark ? $"{mark} ({e.Id.Value()})" : $"{e.Id.Value()}";
 
-    /// <summary>
-    ///     The same instance-first native ownership as apply, with every document instance of a type. A caller asking for
-    ///     many units passes <paramref name="membersOf" /> to find each type's instances once.
-    /// </summary>
     public static DuctFanParameterCohort? ParameterCohort(Document doc, long elementId, string name, string basis, Func<FamilySymbol, IList<Element>>? membersOf = null) {
         var e = doc.GetElement(elementId.ToElementId());
         if (e is null) return null;
@@ -587,10 +515,6 @@ public static class DuctApplier {
             basis, members.Count > 0 && members.Any(m => m.Id == e.Id));
     }
 
-    /// <summary>
-    ///     Every document instance of a family type. An instance's category is its family's, so the quick category filter
-    ///     drops no member and spares the slow filter the whole document (Chadds: ~111 ms per type without it).
-    /// </summary>
     internal static IList<Element> TypeMembers(Document doc, FamilySymbol type) =>
         new FilteredElementCollector(doc).OfCategoryId(type.Category.Id).WherePasses(new FamilyInstanceFilter(doc, type.Id)).ToElements();
 
@@ -600,7 +524,6 @@ public static class DuctApplier {
     internal static Parameter? ResolveFanParameter(Element e, string name) =>
         e.LookupParameter(name) ?? (e as FamilyInstance)?.Symbol?.LookupParameter(name);
 
-    /// <summary>The unit's design flow, written to the FanFlow slot: instance first, then type, the rules of the fan static.</summary>
     private static Item EquipmentFlow(Document doc, DuctFlowWrite w, DuctParameterSlots slots) =>
         FanParameter(doc, "equipment-flow", w.Id, w.Cfm, slots.FanFlow, nameof(DuctParameterSlots.FanFlow), SpecTypeId.AirFlow, Cfm, "cfm", "flow");
 
@@ -608,7 +531,6 @@ public static class DuctApplier {
         var e = doc.GetElement(id.ToElementId());
         if (e is null) return new Item(id, kind, null).Refuse($"element {id} is not in the document");
         var p = ResolveFanParameter(e, name);
-        // The owner is the parameter's element, never the wrapper it was looked up through.
         var where = p is null || p.Element.Id == e.Id ? "instance" : "type";
         var item = new Item(id, kind, p is { HasValue: true, StorageType: StorageType.Double } ? $"{Shown(p, unit):0.####} {unitText}" : p is null ? null : "unset") { Element = e, Owner = p?.Element.Id, Parameter = p?.Definition.Name ?? name, Scope = where };
         if (e.Category.ToBuiltInCategory() != BuiltInCategory.OST_MechanicalEquipment) return item.Refuse($"not mechanical equipment ({e.Category?.Name ?? "no category"})");
@@ -619,10 +541,9 @@ public static class DuctApplier {
         if (!Finite(value) || value < 0) return item.Refuse($"the {noun} must be a finite number of 0 or more");
         var after = $"{where} '{name}' {value:0.####} {unitText}";
         if (p.HasValue && Math.Abs(Shown(p, unit) - value) < 1e-6 * Math.Max(1, Math.Abs(value))) return item.Unchanged(after);
-        // A preview names the instance-or-type target too: a type write moves every unit of that type.
         return item with {
             After = after,
-            // Re-resolved: a Regenerate earlier in the stage can invalidate the planned Parameter wrapper.
+            // FOOTGUN: Revit Regenerate can invalidate the planned Parameter wrapper before the write.
             Write = () => doc.GetElement(item.Owner!)?.LookupParameter(name)
                 ?.Set(UnitUtils.ConvertToInternalUnits(value, unit)) == true
                 ? after
@@ -630,8 +551,7 @@ public static class DuctApplier {
         };
     }
 
-    /// <summary>The terminal's design flow, written to its previewed slot on the instance (a terminal carries no type fallback).</summary>
-    // TODO: Prove per-element Flow writes and readback in controlled u2-r2; deterministic slot checks do not prove Revit writability.
+    // TODO: 2026-12-21 Prove per-element Flow writes in Revit before inferring writability from slot checks.
     private static Item TerminalFlow(Document doc, DuctFlowWrite w) {
         const string kind = "terminal-flow";
         var slot = w.Slot;
@@ -641,7 +561,6 @@ public static class DuctApplier {
             : element.GetParameters(slot).ToList();
         var e = doc.GetElement(w.Id.ToElementId());
         if (e is null) return new Item(w.Id, kind, null).Refuse($"element {w.Id} is not in the document");
-        // A family parameter can share the built-in `Flow`'s name: write the writable air flow one.
         var named = Parameters(e);
         var p = named.FirstOrDefault(x => !x.IsReadOnly && IsAirFlow(x)) ?? named.FirstOrDefault();
         var item = new Item(w.Id, kind, p is { HasValue: true, StorageType: StorageType.Double } ? $"{Shown(p, Cfm):0.####} cfm" : p is null ? null : "unset") { Element = e, Parameter = p?.Definition.Name ?? slot, Scope = "instance" };
@@ -665,11 +584,6 @@ public static class DuctApplier {
     private static bool IsAirFlow(Parameter p) =>
         p.StorageType == StorageType.Double && Try(() => p.Definition.GetDataType()) is { } spec && spec == SpecTypeId.AirFlow;
 
-    /// <summary>
-    ///     The next store: the model's store overlaid per key (K3). Rulings (rules, verdicts, roles) take the request's
-    ///     entries; provenance (instances, drops, flows) takes only writes that land, so a refused or rolled-back write
-    ///     never records. A stored key the request omits survives; only an explicit delete removes one.
-    /// </summary>
     private static DuctLossStore Compose(DuctApplyRequest request, DuctLossStore? stored, List<Item> items, DateTimeOffset now,
         DuctParameterSlots slots, int revision) {
         var asked = request.Store;
@@ -717,7 +631,6 @@ public static class DuctApplier {
         Roles = s.Roles.ToDictionary(kv => kv.Key, kv => kv.Value with { RuledAt = default })
     }).ToJson();
 
-    /// <summary>The elements a commit changes (the store's line is Project Information) and the parameter it may bind.</summary>
     private static WorksharingDisclosure? Borrows(Document doc, List<Item> items) {
         var planned = items.Where(i => i.Outcome == "planned").ToList();
         var store = planned.Any(i => i.Kind == "store");
@@ -756,7 +669,6 @@ public static class DuctApplier {
 
     private static double Shown(Parameter p, ForgeTypeId unit) => Math.Round(UnitUtils.ConvertFromInternalUnits(p.AsDouble(), unit), 6) + 0.0;
 
-    // + 0.0 turns -0 into 0 for display.
     private static double? Pressure(Parameter? p) => p is { HasValue: true, StorageType: StorageType.Double } ? Shown(p, InWg) : null;
     private static bool Finite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
 

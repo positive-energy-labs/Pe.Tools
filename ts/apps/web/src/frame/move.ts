@@ -1,18 +1,10 @@
 import { flushSync } from "react-dom";
 import "./move.css";
 
-/**
- * The frame's named moves (COHESION 17, re-derived at ub-frame from kit's Web Animations engine):
- * one change drawn as a view transition. A piece is one identity across moves, whatever element
- * draws it; only drawn pieces take a name, so a piece in a hidden layer never doubles one. The
- * root takes no snapshot and the transition layer takes no pointer, so the page stays live and
- * pressable under a move (move.css). Reduced motion and a browser without the API just commit.
- */
 export type Move = "open" | "desk" | "find" | "unfold";
 type Travel = "box" | "slide" | "reveal" | "fade";
 type Arrival = PromiseLike<{ kind: "landed" | "stayed" }>;
 
-/** `hidden` keeps the piece's layout (out of flow) and hides it by visibility, inert. */
 export const piece = (id: string, o: { travel?: Travel; hidden?: boolean } = {}) => ({
   "data-piece": id,
   "data-piece-travel": o.travel ?? "box",
@@ -29,7 +21,6 @@ const name = () => {
   }
 };
 
-/** Run one change as one move; an arrival that stays draws nothing. Never throws. */
 export async function move(kind: Move, change: () => void | Arrival) {
   const root = document.documentElement;
   if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches)

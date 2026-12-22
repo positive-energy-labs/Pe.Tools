@@ -72,8 +72,6 @@ afterEach(() => {
   }
 });
 
-/* ── Shared fixture builder parameterized over { in-memory, desktop } ─────────────────────── */
-
 type AdapterKind = "in-memory" | "desktop";
 
 interface ConformanceHarness {
@@ -172,8 +170,6 @@ function openFdCount(): number | null {
   }
 }
 
-/* ── 1. Shared Port-Contract Conformance Suite ({ InMemory, Desktop }) ────────────────────── */
-
 describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (kind) => {
   effectTest(
     "AuthorityDb + CacheDb: sync tx, rollback on throw, and immutable outcome trigger",
@@ -190,7 +186,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
         const intentSha = sha256Hex("intent-conformance");
         const evidenceSha = sha256Hex("wire-evidence-1");
 
-        // Commit a command + settled native attempt with evidence.
         yield* authority.tx("seed-settled-attempt", (tx) => {
           tx.insert(peDbSchema.command)
             .values({
@@ -225,7 +220,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
             .all();
         });
 
-        // Application throw inside tx rolls back and surfaces as a defect (never DbError).
         const rollbackExit = yield* Effect.exit(
           authority.tx("rollback-check", (tx) => {
             tx.insert(peDbSchema.kv)
@@ -245,7 +239,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
           ),
         ).toHaveLength(0);
 
-        // Real `op_attempt_outcome_immutable` trigger rejects mutating a settled native outcome (kills G3-M3).
         const immutableFailure = yield* Effect.result(
           authority.tx("mutate-settled-outcome", (tx) =>
             tx
@@ -263,7 +256,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
           expect(immutableFailure.failure.code).toBe("constraint");
         }
 
-        // CacheDb sync tx + read work independently.
         const blobSha = sha256Hex("cache-entry");
         yield* cache.tx("seed-cache", (tx) =>
           tx
@@ -290,7 +282,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
         const ctx = yield* Layer.build(harness.layer);
         const blobs = Context.get(ctx, BlobStore);
 
-        // Multi-chunk (>256 KiB) payload so `Stream.take(1)` interrupts mid-stream on desktop fs.
         const payload = new Uint8Array(256 * 1024);
         for (let i = 0; i < payload.length; i++) payload[i] = i & 0xff;
         const expectedSha = sha256Hex(payload);
@@ -305,12 +296,10 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
         expect(Option.isSome(got)).toBe(true);
         if (Option.isSome(got)) expect(sha256Hex(got.value)).toBe(expectedSha);
 
-        // Full stream collects identical bytes.
         const chunks = yield* Stream.runCollect(blobs.stream(expectedSha));
         const total = chunks.reduce((acc, c) => acc + c.byteLength, 0);
         expect(total).toBe(payload.byteLength);
 
-        // Missing blob fails `unavailable` before first chunk.
         const missingSha = sha256Hex("does-not-exist");
         expect(Option.isNone(yield* blobs.get(missingSha))).toBe(true);
         const missingStream = yield* Effect.result(Stream.runCollect(blobs.stream(missingSha)));
@@ -321,7 +310,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
           expect(missingStream.failure.code).toBe("unavailable");
         }
 
-        // Repeated early stream interruption (`Stream.take(1)`) must NOT leak FileHandle fds (P-020).
         const beforeFds = openFdCount();
         for (let i = 0; i < 40; i++) {
           const firstChunk = yield* Stream.runCollect(
@@ -334,7 +322,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
           expect(afterFds - beforeFds).toBeLessThan(10);
         }
 
-        // Tampering stored bytes causes `get` to fail `corrupt`.
         harness.corruptBlob(expectedSha, encoder.encode("tampered"));
         const corrupt = yield* Effect.result(blobs.get(expectedSha));
         expect(corrupt._tag).toBe("Failure");
@@ -364,13 +351,11 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
           relPath: "Settings/ui.json",
         };
 
-        // First-save create (`priorSha256: null`).
         const v1Bytes = encoder.encode('{"v":1}');
         const created = yield* content.write(addr, v1Bytes, { priorSha256: null });
         expect(created.priorSha256).toBeNull();
         expect(created.sha256).toBe(sha256Hex(v1Bytes));
 
-        // Concurrent creator (`priorSha256: null` on existing file) fails `conflict` with `actualSha256`.
         const conflictCreate = yield* Effect.result(
           content.write(addr, encoder.encode('{"v":2}'), { priorSha256: null }),
         );
@@ -380,8 +365,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
           expect(conflictCreate.failure.actualSha256).toBe(created.sha256);
         }
 
-        // CAS overwrite succeeds; prior-byte resting is owned solely by `HomesService` via `BlobStore`
-        // (P-022a), so desktop `ContentStore` writes no duplicate rest-blob in `state/Blobs/sha256`.
         const v2Bytes = encoder.encode('{"v":2}');
         const updated = yield* content.write(addr, v2Bytes, { priorSha256: created.sha256 });
         expect(updated.priorSha256).toBe(created.sha256);
@@ -391,7 +374,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
           expect(existsSync(duplicateRestedPath)).toBe(false);
         }
 
-        // Seed both `name.<uuid>.tmp` (writeHome staging) and `.name.<uuid>.tmp` files on desktop; `list` must exclude both (P-016).
         harness.seedStagingTempFile?.(
           "Settings",
           "ui.json.11111111-2222-3333-4444-555555555555.tmp",
@@ -404,7 +386,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
         const listed = yield* content.list({ tier: "user", homeId: user.homeId, relPath: "" });
         expect(listed.map((e) => e.address.relPath)).toEqual(["Settings/ui.json"]);
 
-        // `remove` rejects stale precondition with `conflict` + `actualSha256`, then deletes on match.
         const badRemove = yield* Effect.result(
           content.remove(addr, { priorSha256: created.sha256 }),
         );
@@ -424,7 +405,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
       const ctx = yield* Layer.build(harness.layer);
       const verifier = Context.get(ctx, PrincipalVerifier);
 
-      // Auth outage must resolve to `{ kind: "rejected" }`, never fail or return `"absent"`.
       harness.setAuthOutage();
       const verdict = yield* verifier.verify(
         new Request("http://127.0.0.1:4123/pe/status"),
@@ -432,7 +412,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
       );
       expect(verdict).toEqual({ kind: "rejected" });
 
-      // `runs` lifecycle stream delivers events.
       const seenRuns = yield* Queue.unbounded<RunLifecycle>();
       yield* Stream.runForEach(verifier.runs, (ev) => Queue.offer(seenRuns, ev)).pipe(
         Effect.forkScoped,
@@ -447,8 +426,6 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
     }),
   );
 });
-
-/* ── 2. Desktop Security, Data Integrity & Wire Invariants (P-013–P-020) ──────────────────── */
 
 describe("Desktop adapter invariants (P-013 to P-020)", () => {
   effectTest(
@@ -510,7 +487,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
             },
           });
 
-        // Valid direct-loopback client turn MUST keep `initiator: "client"` (kills initiatingRole -> "owner" mutant!).
         const clientVerdict = yield* verifier.verify(loopbackReq("tok-client"), "local");
         expect(clientVerdict).toEqual({
           kind: "agent",
@@ -521,15 +497,12 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
           initiator: "client",
         });
 
-        // Guest initiatingRole MUST NOT escalate to "owner".
         const guestVerdict = yield* verifier.verify(loopbackReq("tok-guest"), "local");
         expect(guestVerdict).toMatchObject({ kind: "agent", initiator: "guest" });
 
-        // Valid owner turn succeeds on direct loopback.
         const ownerVerdict = yield* verifier.verify(loopbackReq("tok-owner"), "local");
         expect(ownerVerdict).toMatchObject({ kind: "agent", initiator: "owner" });
 
-        // Forwarding/proxy headers on loopback MUST BE REJECTED (Tailscale Serve / reverse proxy).
         const proxyHeaders: ReadonlyArray<Record<string, string>> = [
           { "x-forwarded-for": "100.64.0.2" },
           { forwarded: "for=100.64.0.2" },
@@ -543,7 +516,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
           });
         }
 
-        // Wrong Host or missing Host MUST BE REJECTED.
         for (const badHost of ["localhost:4123", "127.0.0.1:9999", "evil.example:4123"]) {
           expect(
             yield* verifier.verify(loopbackReq("tok-owner", { host: badHost }), "local"),
@@ -558,7 +530,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
           ),
         ).toEqual({ kind: "rejected" });
 
-        // Browser headers (`origin`, `sec-fetch-site`) MUST BE REJECTED.
         expect(
           yield* verifier.verify(
             loopbackReq("tok-owner", { origin: "http://127.0.0.1:4123" }),
@@ -572,7 +543,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
           ),
         ).toEqual({ kind: "rejected" });
 
-        // Non-local `via` or non-loopback raw socket peer MUST BE REJECTED.
         expect(yield* verifier.verify(loopbackReq("tok-owner"), "tailnet")).toEqual({
           kind: "rejected",
         });
@@ -583,12 +553,10 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
         } as unknown as IncomingMessage);
         expect(yield* verifier.verify(spoofedSocketReq, "local")).toEqual({ kind: "rejected" });
 
-        // Auth outage on resolveMcpSession returns `{ kind: "rejected" }`.
         expect(yield* verifier.verify(loopbackReq("tok-boom"), "local")).toEqual({
           kind: "rejected",
         });
 
-        // Missing or unknown `initiatingRole` at runtime MUST fail closed to `{ kind: "rejected" }` (kills P013-M3).
         const badRoleCtx = yield* Layer.build(
           desktopPrincipalVerifierLayer({
             port: 4123,
@@ -610,7 +578,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
           kind: "rejected",
         });
 
-        // Missing `port` option fails closed on bearer admission.
         const noPortCtx = yield* Layer.build(
           desktopPrincipalVerifierLayer({
             resolveMcpSession: async (b) => sessions.get(b),
@@ -629,7 +596,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
     const rawArgv = ["session", "start", "--request-id", SDK_REQUEST_ID];
     const args = ["session", "start", "--request-id", "req-1"];
 
-    // 1. Mismatched or missing requestId on every terminal state MUST map to `unknown` (kills P014-M1).
     for (const terminalResult of [
       { state: "ok", requestId: "req-OTHER" },
       { state: "failed", requestId: "req-OTHER" },
@@ -646,7 +612,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       ).toMatchObject({ kind: "unknown", dispatched: true });
     }
 
-    // Matching requestId on terminal `ok` settles as `succeeded`.
     expect(
       classifyRevitCliReply(rawArgv, args, "req-1", {
         exitCode: 0,
@@ -655,7 +620,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       }),
     ).toEqual({ kind: "succeeded", result: { state: "ok", requestId: "req-1", value: 42 } });
 
-    // 2. Legless `refused`/`bad-invocation` without `doc` or explicit `NOT_DISPATCHED` MUST map to `unknown`.
     expect(
       classifyRevitCliReply(rawArgv, args, "req-1", {
         exitCode: 1,
@@ -672,7 +636,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       }),
     ).toMatchObject({ kind: "unknown", dispatched: false });
 
-    // 3. Legless `refused` WITH explicit `NOT_DISPATCHED` or `doc` maps to `refused` (unless requestId mismatches!).
     expect(
       classifyRevitCliReply(rawArgv, args, "req-1", {
         exitCode: 1,
@@ -702,7 +665,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       ),
     ).toMatchObject({ kind: "refused" });
 
-    // 4. `refused` WITH legs maps to terminal `failed` (409), never retryable `refused`.
     expect(
       classifyRevitCliReply(rawArgv, args, "req-1", {
         exitCode: 1,
@@ -711,7 +673,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       }),
     ).toMatchObject({ kind: "failed", status: 409 });
 
-    // 5. `opState` MUST NOT treat `failed`/`refused` as terminal without `response` (except `op.unknown-request`).
     const stateOnly = (state: OpStateResult["state"]): OpStateResult => ({
       requestId: "req-1",
       state,
@@ -742,7 +703,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       }),
     ).toMatchObject({ kind: "refused" });
 
-    // 6. `opState` with mismatched requestId MUST map to `unknown`.
     expect(
       classifyRevitCliOpState("req-1", {
         exitCode: 0,
@@ -751,7 +711,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       }),
     ).toMatchObject({ kind: "unknown", dispatched: true });
 
-    // 7. `opState` with `abandoned` + `op.process-dead`: doc op -> 410 failed; supervisor -> unknown.
     expect(
       classifyRevitCliOpState("req-1", {
         exitCode: 1,
@@ -777,7 +736,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       }),
     ).toMatchObject({ kind: "unknown", dispatched: true });
 
-    // 8. `opState` with `failed` + non-null `response` -> terminal `failed` (502).
     const failedWithResponse = {
       requestId: "req-1",
       state: "failed",
@@ -851,7 +809,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
             .all();
         });
 
-        // Building a second desktopAuthorityDbLayer for the same path MUST reuse the singleton handle & incarnation.
         const ctx2 = yield* Layer.build(desktopAuthorityDbLayer(dbPath));
         const auth2 = Context.get(ctx2, AuthorityDb);
         expect(auth2.incarnation).toBe(auth1.incarnation);
@@ -888,7 +845,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
                     return;
                   }
                   if (req.url === "/events-hang-headers") {
-                    // Intentionally hold headers open to prove `eventsSilenceTimeout` (not hardcoded 7s) fires.
                     return;
                   }
                   if (req.url === "/events-one-then-silent") {
@@ -938,7 +894,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
         );
         const transport = Context.get(ctx, RevitTransport);
 
-        // Exchange attaches private token header and returns status + body.
         const reply = yield* transport.exchange("sess-loopback", {
           method: "POST",
           path: "/op/run",
@@ -947,7 +902,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
         expect(reply.status).toBe(200);
         expect(JSON.parse(decoder.decode(reply.body))).toEqual({ verdict: "ok" });
 
-        // Hanging SSE connect MUST honor `eventsSilenceTimeout` (150ms), NOT hardcoded 7s.
         const hangFiber = yield* Stream.runCollect(
           transport.events("sess-loopback", "/events-hang-headers"),
         ).pipe(Effect.result, Effect.forkChild);
@@ -960,7 +914,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
           expect(hangResult.failure.sent).toBe("uncertain");
         }
 
-        // Live SSE delivers first event, then fails `TransportLost` after `eventsSilenceTimeout` of silence.
         const seen = yield* Queue.unbounded<string>();
         const sseFiber = yield* Stream.runForEach(
           transport.events("sess-loopback", "/events-one-then-silent"),
@@ -1006,7 +959,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       const ctx1 = yield* Layer.build(layer);
       const ctx2 = yield* Layer.build(layer);
 
-      // AuthorityDb: distinct incarnations + isolated tables.
       const auth1 = Context.get(ctx1, AuthorityDb);
       const auth2 = Context.get(ctx2, AuthorityDb);
       expect(auth1.incarnation).not.toBe(auth2.incarnation);
@@ -1019,14 +971,12 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       );
       expect(yield* auth2.read((db) => db.select().from(peDbSchema.kv).all())).toHaveLength(0);
 
-      // BlobStore: blob put into ctx1 is invisible in ctx2.
       const blobs1 = Context.get(ctx1, BlobStore);
       const blobs2 = Context.get(ctx2, BlobStore);
       const ref = yield* blobs1.put(encoder.encode("only-in-1"));
       expect(Option.isSome(yield* blobs1.get(ref.sha256))).toBe(true);
       expect(Option.isNone(yield* blobs2.get(ref.sha256))).toBe(true);
 
-      // ContentStore: distinct homeIds + isolated files.
       const content1 = Context.get(ctx1, ContentStore);
       const content2 = Context.get(ctx2, ContentStore);
       const user1 = (yield* content1.homes).find((h) => h.tier === "user")!;

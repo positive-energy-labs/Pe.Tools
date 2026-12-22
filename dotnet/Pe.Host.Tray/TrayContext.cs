@@ -32,7 +32,6 @@ internal sealed class TrayContext : ApplicationContext {
     private bool _checking;
     private bool _retired;
     private volatile bool _closing;
-    /** The person asked the host to stop: its exit is a quit, not an update to come back from. */
     private volatile bool _quitRequested;
     private bool _connected;
     private string? _showRequest;
@@ -48,7 +47,6 @@ internal sealed class TrayContext : ApplicationContext {
         _launch = launch;
         _service = service;
         _parent = parent;
-        // No route asked for: a predecessor tray that went away with its host left where the person was.
         var resumed = TrayResume.Take(ResumePath, DateTimeOffset.UtcNow, launch.RecoveryRequestId);
         _pendingPath = (launch.Route ?? resumed) is { } route ? TrayPath(route) : null;
         _window.Controls.Add(_web);
@@ -95,7 +93,6 @@ internal sealed class TrayContext : ApplicationContext {
         _ = Task.Run(WatchDisposalAsync);
     }
 
-    /** Under the product's one machine-local root, which `PE_TOOLS_PRODUCT_HOME` moves. */
     internal static string WebViewProfileRoot => Path.Combine(ProductRuntimeLayout.Current.RootPath, "tray-webview");
 
     private void SetStatus(string text) => _icon.Text = text + _activity?.Status;
@@ -103,8 +100,6 @@ internal sealed class TrayContext : ApplicationContext {
     private async Task WatchParentAsync() {
         try {
             await _parent.WaitForExitAsync(_stop.Token);
-            // The installed parent is the Node server from the service receipt. Its launcher can
-            // disappear independently, so wait on the server handle before disposing the tray.
             ExitOnUiThread(remember: true);
         } catch (OperationCanceledException) { }
     }
@@ -197,7 +192,6 @@ internal sealed class TrayContext : ApplicationContext {
     }
 
     private async Task WatchDisposalAsync() {
-        // Host disposal closes stdin; parent death is independently watched even if that pipe is wedged.
         try {
             string? command;
             while ((command = await Console.In.ReadLineAsync(_stop.Token)) is not null
@@ -244,7 +238,6 @@ internal sealed class TrayContext : ApplicationContext {
                                        or System.Text.Json.JsonException or FormatException
                                        or InvalidOperationException or KeyNotFoundException or ArgumentException
                                        or System.ComponentModel.Win32Exception) { }
-        // Never rediscover or adopt a successor, even when it reuses the same loopback port.
         _retired = !_launch.IsDev;
         return false;
     }
@@ -419,8 +412,6 @@ internal sealed class TrayContext : ApplicationContext {
         panel.BringToFront();
     }
 
-    // Both WebViews use the same browser session flow as Edge. Only the native
-    // client may present a service credential, even on the installed origin.
     private void BindBrowserRequests(CoreWebView2 core) {
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
             CoreWebView2WebResourceRequestSourceKinds.All);
@@ -483,7 +474,6 @@ internal sealed class TrayContext : ApplicationContext {
     private void PostPanelState() => PostNativeMessage(new { type = "panel-state", pinned = _window.TopMost });
 
     private void RelayNavigation(string value) {
-        // The current renderer owns route policy; an intercepted load must not become a health retry.
         _pendingPath = null; _navigating = false; _hasPage = true;
         if (_closing || !IsOriginalService()
             || !TryGetNavigationRequest(_rendererReady, value, _service.ViewOrigin, out var destination)) return;
@@ -545,7 +535,6 @@ internal sealed class TrayContext : ApplicationContext {
             _checking = false;
         }
         if (!_closing) {
-            // The claim can precede HTTP route readiness. Retry only until the first page arrives.
             if (_ready && _connected && !_hasPage && !_navigating) {
                 var path = _pendingPath ?? (_web.Source is { } source && IsViewUrl(source.AbsoluteUri)
                     ? source.PathAndQuery : "/?shell=tray");
@@ -563,7 +552,6 @@ internal sealed class TrayContext : ApplicationContext {
         if (_closing || !_ready) return;
         SetStatus(_connected ? $"Pe.Tools {(_launch.IsDev ? "DEV" : _service.Version)}" : "Pe.Tools: disconnected");
         _web.Enabled = _connected;
-        // Keep the host-rendered page in place; this shell only marks its transport as stale.
         try {
             await _web.ExecuteScriptAsync($$"""
                 (() => {
@@ -635,7 +623,6 @@ internal sealed class TrayContext : ApplicationContext {
     private async Task<InstalledPwa?> FindPwaAsync() {
         if (!IsOriginalService()) throw new InvalidOperationException("Parent service unavailable");
         var service = _service;
-        // The resolver uses its own token-free frontend client.
         var installed = await PwaLauncher.ResolveAsync(service.ViewOrigin, _stop.Token);
         if (!IsOriginalService() || service != _service) throw new InvalidOperationException("Parent service changed");
         return installed;
@@ -731,7 +718,6 @@ internal sealed class TrayWindow : Form {
         Activated += (_, _) => _dismiss.Stop();
         VisibleChanged += (_, _) => { if (!Visible) _dismiss.Stop(); };
         _dismiss.Tick += (_, _) => {
-            // A held drag can leave Revit before entering WebView2; wait for its drop/activation.
             if (Control.MouseButtons != MouseButtons.None) return;
             _dismiss.Stop();
             if (ShouldDismiss(TopMost, ContainsFocus, OwnsForeground())) Hide();
@@ -785,7 +771,6 @@ internal sealed class TrayWindow : Form {
         MinimumSize = new Size(Math.Min((int)Math.Round(360 * dpi / 96d), MaximumSize.Width),
             Math.Min((int)Math.Round(360 * dpi / 96d), MaximumSize.Height));
     }
-    // Keep the 560 default on short screens; larger panels stop at half the work area.
     internal static Size MaximumFor(Size work, int dpi) => new(
         Math.Min(work.Width, Math.Max((int)Math.Round(560 * dpi / 96d), work.Width / 2)),
         Math.Min(work.Height, Math.Max((int)Math.Round(560 * dpi / 96d), work.Height / 2)));

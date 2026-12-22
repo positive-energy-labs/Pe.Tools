@@ -80,7 +80,6 @@ export function matrixModel(families: readonly FamilySnapshotRecord[]) {
   return { rows, params: [...params.values()].map(({ seen: _seen, ...rest }) => rest) };
 }
 
-/** The wire split of `matrixModel`'s rows: values per type, facts once per family. */
 export function splitRows(rows: readonly TypeRow[]) {
   const facts: Record<string, Omit<TypeRow, keyof TypeValues>> = {};
   const values = rows.map(({ scopes, formulas, storageTypes, displayUnits, yesNos, ...row }) => {

@@ -1,5 +1,3 @@
-// Copper K method at 75 C, unity power factor, negligible reactance.
-// Formula and circular-mil areas: IAEI, Voltage Drop Formulas (March 2017).
 export const sizes = [
   ["14", 4110], ["12", 6530], ["10", 10380], ["8", 16510], ["6", 26240],
   ["4", 41740], ["3", 52620], ["2", 66360], ["1", 83690], ["1/0", 105600],

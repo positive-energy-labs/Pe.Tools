@@ -1,15 +1,11 @@
-/** Lifted from `losses.ts` (ruleRow, ductRows, terminalRow, the implausible guard) and `equivalent-length.ts`; network-free: prices one leg from explicit facts and flows. */
 import { GridError, lookupBranchLoss, lookupGrid, type Grids } from "../loss-grid.ts";
 import { friction, sectionOf } from "../loss-physics.ts";
 import { LOSS_RULES, ruleByKey, type FittingFacts, type Leg } from "../loss-rules.ts";
 import { ruleFlows, type LegFlows, type Node, type Segment } from "./fitting-facts.ts";
 
-/** First guesses to recalibrate (kaitpw 2026-10-22); one fitting dropping more than this fell off its table. */
 export const IMPLAUSIBLE_ROW_IN_WG = 0.5;
-/** Residential sanity bound on a fitting's velocity, fpm. */
 export const IMPLAUSIBLE_FPM = 4000;
 
-// firm-default: 0.08 in-wg per 100 ft is a typical residential design friction rate (equivalent-length.ts).
 export const DEFAULT_DESIGN_FRICTION_RATE = 0.08;
 
 export type LegInput =
@@ -20,9 +16,7 @@ export type LegInput =
       facts: FittingFacts;
       flows: LegFlows;
       leg: Leg;
-      /** A person's rule assignment for the family, read before any rule's own `when`. */
       ruleKey?: string | null;
-      /** A typed drop, in-wg, replacing the rule lookup (not for a tap). */
       statedInWg?: number | null;
     }
   | {
@@ -30,12 +24,10 @@ export type LegInput =
       element: Node;
       cfm: number | null;
       inWg: number | null;
-      /** Where the drop came from: typed, parameter, firm default (with version), catalog. */
       source: string;
       isDefault?: boolean;
     };
 
-/** Why a fitting leg is not trusted: the lookup, the velocity and the flow behind it. */
 export interface ImplausibleLoss {
   coefficient: number;
   res: "Co" | "Cb" | "Cs";
@@ -77,16 +69,12 @@ export interface PricedLeg {
   lossInWg: number | null;
   velocityFpm: number | null;
   source: LegSource | null;
-  /** Why the leg has no price; null when priced. */
   unpriced: string | null;
   implausible?: ImplausibleLoss;
-  /** Friction legs: the straight length priced, ft. */
   lengthFt?: number;
-  /** Signed equivalent feet, including tap regain; distinct from physical straight length. */
   equivalentFt?: number;
 }
 
-/** Table name per rule key, upper case; absent keys use the rule default. */
 export type Choices = Readonly<Record<string, string>>;
 
 const round4 = (n: number) => +n.toFixed(4);
@@ -106,7 +94,6 @@ const unpriced = (input: LegInput, reason: string, extra: Partial<PricedLeg> = {
   ...extra,
 });
 
-/** Price one leg. Duct friction (Altshul-Tsal with the duct's roughness), fitting via rule + grid, or a typed drop. */
 export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): PricedLeg {
   if (input.kind === "duct") {
     const s = input.segment;
@@ -164,7 +151,6 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
         : `no rule matches ${node.kind}${node.partType ? ` ${node.partType}` : ""}${facts.family ? ` (${facts.family})` : ""}`,
     );
   const chosen = choices[rule.key]?.toUpperCase();
-  // A rule's fallback stands in only for its own default, when that grid is not served at all.
   const fallback =
     !chosen && rule.fallback && !grids[rule.table] && grids[rule.fallback] ? rule.fallback : null;
   const table = chosen ?? fallback ?? rule.table;
@@ -193,7 +179,6 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
   if (!basis.section) return unpriced(input, "no cross-section for the velocity pressure");
   const f = friction(basis.section, basis.cfm, 0);
   const reasons: ImplausibleLoss["reasons"] = [];
-  // Either sign: a converging Cb off its table's geometry can "gain" as implausibly as it can lose.
   if (Math.abs(found.value * f.pv) > IMPLAUSIBLE_ROW_IN_WG) reasons.push("drop");
   if (f.fpm > IMPLAUSIBLE_FPM) reasons.push("velocity");
   const source: LegSource = {
@@ -251,18 +236,6 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
   };
 }
 
-/**
- * Equivalent feet per leg (`equivalent-length.ts` semantics, the RHVAC convention): a duct leg is
- * its own length; a rule-priced fitting leg is `dp / rate x 100` at the rate of the nearest duct
- * leg before it on the path, else after it, else `designRate`. A typed drop stays in in-wg
- * (null); so does an unpriced leg.
- *
- * A fitting that gains pressure (a converging tap's branch, ER5-1 Cb below zero at a low branch
- * velocity) counts 0 ft, not a negative length: equivalent length is Manual D's sizing convenience
- * and never negative there, and the reference rate is the neighbouring duct's, so a small rate
- * blew FC-23's return run to -577 ft and MUAS-1's to -1049 ft (2026-10-29). The signed loss stays
- * on the leg and still sums into the path's in-wg and the required ESP; only the feet clamp.
- */
 export function equivalentFeet(
   legs: readonly PricedLeg[],
   designRate = DEFAULT_DESIGN_FRICTION_RATE,

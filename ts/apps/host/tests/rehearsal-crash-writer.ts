@@ -42,8 +42,6 @@ const fork = await host.http(
   human,
 );
 const alternative = { id: fork.json.alternativeId, revision: 0 };
-// The SQLite transaction is synchronous. Kill at the first yield after the run insert,
-// while the host still owes region ingestion and a response to /call.
 const db = sharedPeDb(host.dbPath).raw;
 db.function("interrupt_run", () => {
   queueMicrotask(() => {

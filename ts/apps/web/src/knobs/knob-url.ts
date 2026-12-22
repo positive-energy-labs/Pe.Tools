@@ -4,7 +4,6 @@ import { browserAddress, replaceStartupAddress } from "#/route/url";
 const knobParam = "knobs";
 
 function withKnobSearch(url: URL, encoded?: string): URL {
-  // Editing URLSearchParams would re-encode the route's independently authored query.
   if (url.searchParams.has(knobParam)) {
     url.search = url.search
       .slice(1)

@@ -32,7 +32,6 @@ export function withStore<A>(
         tx: (label, fn) =>
           inner.tx(label, (tx) => {
             const result = fn(tx);
-            // The real index writes ran, but BEGIN IMMEDIATE still owns the transaction.
             if (label === "heavy-cache.put") {
               writeFileSync(join(root, "before-commit"), "999");
               process.kill(process.pid, "SIGKILL");

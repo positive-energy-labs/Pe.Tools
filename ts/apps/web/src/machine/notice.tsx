@@ -51,7 +51,6 @@ import { peClient } from "#/host/pe-client";
 import { followNotices, type Due } from "./notice-follow";
 import { AutomaticUpdates } from "./update";
 
-// The WebView2 bridge's type is the app's (kit's `theme.ts` declared the same `chrome` until ADR 0069).
 declare global {
   interface Window {
     chrome?: PeBrowserChrome;
@@ -66,7 +65,6 @@ declare global {
 type TrayMessage = Extract<RendererMessage, { type: `notice-${string}` }>;
 const tray = (message: TrayMessage) => postRendererMessage(window.chrome?.webview, message);
 
-/** How long each item holds before the card walks on. */
 const NOTICE_DRAIN_MS = 8_000;
 const TICK_MS = 100;
 export function NoticeCard({ reading }: { reading: Reading<Machine> }) {
@@ -163,7 +161,6 @@ export function NoticeCard({ reading }: { reading: Reading<Machine> }) {
     );
   };
   const act = item.act;
-  /** A failure's door opens in the tray panel at that route; the card steps aside. */
   const door = (href: string) => {
     see();
     close({ type: "notice-panel", url: href });
@@ -195,7 +192,6 @@ export function NoticeCard({ reading }: { reading: Reading<Machine> }) {
           <span className="font-mono text-ink-2">{`${at + 1}/${items.length}`}</span>
           <Button kind="quiet" nav="back" iconOnly label="previous" onPress={() => step(-1)} />
           <Button kind="quiet" nav="forward" iconOnly label="next" onPress={() => step(1)} />
-          {/* A dismissed card stays unread in Activity. */}
           <Button
             {...{ kind: "quiet", icon: glyph(X), iconOnly: true, label: "dismiss" }}
             onPress={() => close({ type: "notice-hide" })}
@@ -205,7 +201,6 @@ export function NoticeCard({ reading }: { reading: Reading<Machine> }) {
           <FailureNote text={item.body} onDoor={door} />
         </div>
         {act?.kind === "automatic-updates" ? <AutomaticUpdates reading={reading} /> : null}
-        {/* The drain: what is left of this item's hold. */}
         <div
           aria-hidden
           className="-mx-2 shrink-0 border-t border-line-2"

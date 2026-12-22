@@ -6,8 +6,6 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.Partition.Tests;
 
-// network.py reads this projection. Bench owns fixture loading and solving; both evaluation
-// views receive the same input and answer, including proposals, holes and the selected knobs.
 [TestFixture]
 public sealed class RailsRun {
     internal static void Write(string directory, string name, PartitionInput input, PartitionAnswer answer, string? networkDirectory) {

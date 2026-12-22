@@ -1,4 +1,3 @@
-// Metadata only. A directly unsheeted parent remains a candidate when its dependents are sheeted.
 public sealed class MechanicalPlanCensus : PeScriptContainer
 {
     public const int MaxPlans = 5000, MaxSheets = 5000, MaxPlacements = 20000, MaxRelatedReferences = 50000, MaxRows = 200;
@@ -38,7 +37,6 @@ public sealed class MechanicalPlanCensus : PeScriptContainer
                 var primary = view.GetPrimaryViewId();
                 var dependentIds = view.GetDependentViewIds();
                 var relatedIds = new[] { view.Id, primary }.Concat(dependentIds).Where(id => id.Value > 0).Distinct().ToList();
-                // Include siblings of dependent plans when describing the primary/dependent family.
                 if (doc.GetElement(primary) is View parent)
                     relatedIds = relatedIds.Concat(parent.GetDependentViewIds()).Distinct().ToList();
                 var room = Math.Min(200, Math.Max(0, MaxRelatedReferences - relatedReferences));
@@ -114,7 +112,6 @@ public sealed class MechanicalPlanCensus : PeScriptContainer
         });
         Result(new { status, artifact = artifact.FullPath, mechanicalPlans = plans.Count,
             directlyUnsheeted = plans.Count(p => p.DirectUnsheeted == true), plansComplete, placementsComplete, diagnostics,
-            // What a Page draws and Pea reads without opening the artifact. null means unknown, never no.
             rowsListed = Math.Min(plans.Count, MaxRows),
             rows = plans.Take(MaxRows).Select(p => new { uniqueId = p.UniqueId, name = p.Name, level = p.Level?.Name,
                 sheets = p.DirectSheetIds.Length, directlyUnsheeted = p.DirectUnsheeted,

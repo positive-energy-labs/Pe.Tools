@@ -213,13 +213,11 @@ internal static class RevitFamilyFixtureHarness {
                ?? throw new InvalidOperationException($"Failed to open family document '{familyPath}'.");
     }
 
-    /// <summary>`Fixtures/FamilyModel/&lt;name&gt;.json`, parsed strictly and macro-expanded.</summary>
     public static FamilyModel LoadFamilyModelFixture(string name) {
         var parsed = FamilyModelJson.Parse(File.ReadAllText(GetFamilyModelFixturePath($"{name}.json")));
         return parsed.Value ?? throw new InvalidOperationException(string.Join(Environment.NewLine, parsed.Diagnostics.Select(d => $"{d.Path} {d.Code}: {d.Message}")));
     }
 
-    /// <summary>`Fixtures/FamilyModel/&lt;name&gt;.patch.json`.</summary>
     public static FamilyPatch LoadPatchFixture(string name) =>
         FamilyPatch.Parse(File.ReadAllText(GetFamilyModelFixturePath($"{name}.patch.json")));
 
@@ -325,7 +323,6 @@ internal static class RevitFamilyFixtureHarness {
     }
 
     private static void CloseActiveFixture(UIApplication uiApplication, Document document, string directory) {
-        // A sync or reload can activate either local. Revit runs its own Close after the test callback returns.
         var application = uiApplication.Application;
         var close = RevitCommandId.LookupPostableCommandId(PostableCommand.Close);
         if (!document.Equals(uiApplication.ActiveUIDocument?.Document) ||
@@ -340,7 +337,6 @@ internal static class RevitFamilyFixtureHarness {
             if (args.DocumentId != closingId)
                 return;
             Unsubscribe();
-            // DocumentClosed also fires when closing was cancelled.
             if (!document.IsValidObject)
                 Directory.Delete(directory, true);
             else
@@ -367,11 +363,6 @@ internal static class RevitFamilyFixtureHarness {
         _ = document.Close(false);
     }
 
-    /// <summary>
-    ///     A test's documents stay the test's: closes, unsaved, every document open now that was not open in <paramref name="before" />, then
-    ///     fails naming them. A document left open changes what the next test in the session reads (Mission 5 hold: the Alternator
-    ///     title-block refusal vanished after the identity probes ran first).
-    /// </summary>
     public static void CloseLeftoverDocuments(Autodesk.Revit.ApplicationServices.Application application, IReadOnlyCollection<Document> before) {
         var leftovers = application.Documents.Cast<Document>().Where(document => !before.Any(document.Equals)).ToList();
         var names = leftovers.Select(document => $"'{document.Title}' ({(string.IsNullOrEmpty(document.PathName) ? "unsaved" : document.PathName)})").ToList();

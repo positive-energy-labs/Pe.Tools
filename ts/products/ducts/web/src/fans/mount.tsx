@@ -91,7 +91,6 @@ export function useCalcData(
     roster,
     nameOf,
     selected,
-    /** The focused blocker: the selection's `issue:<key>` place, bare. */
     issue: issueOf(selected),
     state: value?.calcView ?? EMPTY_CALC_STATE,
     fanKey: stableFanKey,
@@ -111,7 +110,6 @@ export function RosterBody({
   onQuery,
   onSelect,
 }: FansRosterProps) {
-  // This pane's read is the roster; the open sheet is a second reading, and it wins where it is held.
   const held = valueOf(calc) ?? valueOf(rosterRead);
   const snapshot = calcSnapshot(held?.calcSnapshot);
   const fans = held?.fans;
@@ -203,7 +201,6 @@ function LedgerContent({
   ): Closer => {
     const closer = describeCloser(blocker, typed, {
       terminalDrop: state.inputs?.criteria.terminalDropInWg ?? null,
-      // A terminal of this walk is a row of the resolved inputs; the blocker's prose is never read.
       terminal: (id) => Object.hasOwn(state.inputs?.terminals ?? {}, String(id)),
       fix: (blocker) => blocker.typedCloser ?? null,
       nameOf,
@@ -233,8 +230,6 @@ function LedgerContent({
       tableTitles: sheet?.inputs?.tableTitles ?? {},
     });
     const labelled = (verb: string) => verb;
-    // No cross-route write (ruling 2026-11-10): a fix whose Work is /ducts' is a link that opens /ducts
-    // on the blocker's element, named by what it fixes; only Fans' own fixes stage here.
     const linkTo = (action: CloserAction | null | undefined): CloserLink | null => {
       if (!action || !DUCTS_FIXES.has(action.kind)) return null;
       const name = nameOf(blocker.elementId);
@@ -250,14 +245,11 @@ function LedgerContent({
                 : action.kind === "table"
                   ? `table ${action.rule}`
                   : `fitting ${name}`;
-      // Never a fallback to a write or an ElementId (slice 5): the blocker's producer stamps its
-      // UniqueId SubjectRef; /ducts resolves the open fan's port walk, not the model's whole roster.
       return {
         says: `Fix in /duct-systems: ${what} ›`,
         href: ductsLink(
           port ?? null,
           search,
-          // The contract admitted it as an element UniqueId code (`elementSubjectSchema`).
           blocker.subject
             ? { kind: "subject", code: blocker.subject as SubjectRefCode }
             : { kind: "route" },
@@ -316,7 +308,6 @@ function LedgerContent({
           return {
             ...edits,
             [segment]: { ...edits[segment], [key]: { inWg: action.value } },
-            // An offered default cites where it came from on the cell's own ref; the host stamps who took it.
             ...(action.ref
               ? {
                   refs: {
@@ -343,7 +334,6 @@ function LedgerContent({
               [elementSubject(nativeElement(action.unitId))]: action.value,
             },
           };
-        // /ducts' fixes never reach here: `closerOf` made each a link (DUCTS_FIXES).
         default:
           return edits;
       }
@@ -370,7 +360,6 @@ function LedgerContent({
       }}
     />
   );
-  // The per-fitting loss readouts explain this fan's ESP; their tables are chosen on /ducts.
   const groups = fittingGroups(
     sheet?.inputs?.fittings ?? [],
     state.inputs,
@@ -387,7 +376,6 @@ function LedgerContent({
     </CalcFrame>
   );
 }
-/** Drawing consumers own a mutable clone; the kernel retains immutable evidence. */
 export function calcSnapshot(
   value: Immutable<DuctSnapshot | { kind: "absent" }> | undefined,
 ): (DuctSnapshot & { sourceVersion?: string }) | { kind: "absent" } {

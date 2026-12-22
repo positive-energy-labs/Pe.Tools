@@ -4,18 +4,12 @@ using Pe.Shared.RevitData.Takeoffs;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     D4 leg B item 2 (projectA): zones adopted in Pool House and Guest House lie outside those views' own crops, likely copied
-///     there by Duplicate with Detailing. Adoption keeps them (ruling: adopt + flag) and says where each lies against the view's
-///     model crop: a duplicated view cropped to 80 x 80 ft around one region owns a copy of the other region outside its crop.
-/// </summary>
 public sealed class TakeoffOwnerCropProofTests {
     private static List<double[]> Square(double x, double y, double size) =>
         [[x, y], [x + size, y], [x + size, y + size], [x, y + size]];
 
     [Test]
     public void Adoption_flags_a_duplicated_region_outside_the_views_crop(UIApplication uiApplication) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {

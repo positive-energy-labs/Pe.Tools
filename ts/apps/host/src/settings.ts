@@ -79,29 +79,14 @@ import {
 } from "@pe/host-internal/local-files";
 import { runFileKind } from "./run-files.ts";
 
-/**
- * Pod members are host-native file I/O under `Pods/<folder>/` in the home that holds the pod; a pod
- * is found by its manifest `id`, never its folder name or its home. Structural (JSON schema)
- * validation runs here, offline. Composition and semantic validation belong to the Revit session
- * and arrive through the bridge.
- */
 export type PodContext = {
   readonly machine?: StateRoot;
   readonly podsRoot?: string;
-  /**
-   * `data.path` of the target document's project-home blob (ADR 0037): undefined when the call
-   * targets no document, null when the document names no project home.
-   */
   readonly pointer?: string | null;
   readonly invokeBridge?: (key: string, payload: unknown) => Effect.Effect<unknown, unknown>;
   readonly homesServices?: Context.Context<HomesServices>;
 };
 
-/**
- * One pod's run output, `state\Runs\<pod-id>` (homes freeze shape 7); a run no pod owns goes to
- * `_no-pod`. A custom Pods root changes authored input, never the machine that owns run output.
- * This agrees with C# ProductRuntimeStateLayout.RunPath, independent of the Pods location.
- */
 export const runsDirectory = (
   pod: string | null | undefined,
   ctx: Pick<PodContext, "machine" | "podsRoot"> = {},
@@ -113,32 +98,20 @@ export const runsDirectory = (
 };
 
 const ajv = new Ajv({ allErrors: true, strict: false, allowUnionTypes: true });
-// ponytail: one host-wide write lane; per-member locks only if unrelated writes contend.
 const writeLock = Semaphore.makeUnsafe(1);
 const schemaCache = new Map<string, ValidateFunction | string>();
 
-/**
- * The host answers healthy before the shipped-pod import ends (shipped examples are optional
- * content, not a prerequisite for the host door), so a listing of the product's own Pods waits
- * for that import: the first `pod.list` on a fresh home names every shipped pod. An owner that
- * supplies its own Pods root has no import to wait for.
- */
-/** Provenance on a read (ADR 0037): the home a pod's folder sits in, when it sits in one. */
 const withHome = (directory: string, ctx: PodContext) => {
   const home = podHome(directory, ctx.pointer);
   return home ? { home } : {};
 };
 
-/** The Pods a call reads: the owner's own folder, else every home's, the target document's project home among them. */
 const podsRoots = (ctx: PodContext) => ctx.podsRoot ?? productPodsRoots(ctx.pointer);
-/** A listing with no project home says why, so "no project Pods" is never read as "none exist". */
 const projectPodsNote = (ctx: PodContext) =>
   ctx.podsRoot !== undefined
     ? {}
     : projectPodsRoot(ctx.pointer)
       ? {
-          // Only the user and firm homes are censused at start, so a project Pod's entrypoints and
-          // contributions are served by no door. Say so, or Pea calls one and meets a bare not-found.
           projectPods:
             "Project-home Pods list, read, write and compose here. They serve no Pages, skills or entrypoints and do not run, because only the user and firm homes are censused at start.",
         }
@@ -207,20 +180,14 @@ export const resolvePodIdentity = Effect.fnUntraced(function* (
   });
 });
 
-/**
- * Runs of one pod, newest first. `pod.list` returns members; a run is not a member, so the reader
- * that lists runs says so by name (w4-revit defect 11).
- */
 export const listRuns = Effect.fnUntraced(function* (
   request: PodRunsRequest,
   ctx: PodContext = {},
 ) {
-  // The pod must exist and be enabled; its runs sit under machine state, keyed by its id.
   yield* podFolder(request.pod, ctx);
   const folder = runsDirectory(request.pod, ctx).path;
   const entries = yield* readDirectoryEntriesOrEmpty(folder, "pod.runs");
   const runs: PodRuns["runs"][number][] = [];
-  /** The member each run wrote, from its `written-member.json` output (a capture's product). */
   const wrote = new Map<string, string>();
   for (const entry of entries.sort((a, b) => b.name.localeCompare(a.name))) {
     if (entry.info.type !== "Directory") continue;
@@ -248,8 +215,7 @@ export const listRuns = Effect.fnUntraced(function* (
   }
   return {
     runs: request.path
-      ? // A member's runs are the ones that consumed it or wrote it.
-        runs.filter(
+      ? runs.filter(
           (run) =>
             (run.source?.path ?? run.receipt?.memberPath) === request.path ||
             wrote.get(run.runId) === request.path,
@@ -260,7 +226,6 @@ export const listRuns = Effect.fnUntraced(function* (
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-/** The member path a run's `written-member.json` names; undefined when it is unreadable. */
 function writtenMemberPath(content: string): string | undefined {
   try {
     const value: unknown = JSON.parse(content.replace(/^﻿/, ""));
@@ -270,7 +235,6 @@ function writtenMemberPath(content: string): string | undefined {
   }
 }
 
-/** What `input.json` says the run consumed; undefined when it is unreadable. */
 function parseRunSource(content: string): PodRunSource | undefined {
   try {
     const value: unknown = JSON.parse(content.replace(/^﻿/, ""));
@@ -300,7 +264,6 @@ const origins: readonly NonNullable<PodReceipt["origin"]>[] = [
   "Operation",
 ];
 
-/** The receipt, or the reason it could not be read. A crashed apply leaves that state on disk. */
 function parseReceipt(content: string): PodReceipt | string {
   try {
     const value: unknown = JSON.parse(content.replace(/^﻿/, ""));
@@ -315,8 +278,6 @@ function parseReceipt(content: string): PodReceipt | string {
     const origin = origins.includes(value.origin as never)
       ? (value.origin as PodReceipt["origin"])
       : null;
-    // An operation run consumed no member, so it names none: one that does is a writer defect,
-    // refused rather than normalized so it surfaces. Only saved bytes carry a member hash.
     if (origin === "Operation" && (value.memberPath != null || value.memberSha256 != null))
       return "receipt.json is an Operation run that names a member; an operation consumed no member, so its memberPath and memberSha256 must be null.";
     const member =
@@ -345,8 +306,6 @@ function parseReceipt(content: string): PodReceipt | string {
 }
 
 const readMemberPod = Effect.fnUntraced(function* (pod: string, ctx: PodContext) {
-  // A fresh home activates shipped pods only when the background import lands; reading before
-  // it would answer "inactive" for a pod that is about to be active (bounded, installed-pods.ts).
   yield* podContentReady(ctx);
   yield* Effect.tryPromise({
     try: async () => requirePackageEnabled(pod, ctx.podsRoot, await projectPodIds(ctx.pointer)),
@@ -358,7 +317,6 @@ const readMemberPod = Effect.fnUntraced(function* (pod: string, ctx: PodContext)
       new LocalOpError(
         "pod.member.read",
         errorMessage(error),
-        // A discovery that ran out of its wait read nothing: it is not a Pod that is gone.
         error instanceof PackageDiscoveryExceeded || error instanceof ContentHomeUnavailable
           ? 503
           : errorMessage(error).includes("claimed")
@@ -398,11 +356,6 @@ export const readMember = Effect.fnUntraced(function* (member: PodMember, ctx: P
   };
 });
 
-/**
- * One run's folder, `state\Runs\<pod-id>\<run-id>` (dogma law 10); returns its full path. Runs are
- * not members and never sit in a home, so the writer that files a run says so by name. Overwrites,
- * so a resumed action files one run.
- */
 export const writeRun = (
   pod: string,
   runId: string,
@@ -416,7 +369,6 @@ export const writeRun = (
       const folder = join(runsDirectory(pod, ctx).path, runId);
       yield* makeDirectory(folder, key);
       for (const [name, content] of Object.entries(files))
-        // Run output is kept machine evidence, so replacement preserves the prior bytes.
         yield* Effect.try({
           try: () =>
             storedFiles.writeRunOutput(
@@ -429,7 +381,6 @@ export const writeRun = (
     }),
   );
 
-/** The Pod write door also returns the exact Homes receipt for Work retirement. */
 export const writeMemberWithEvidence = (
   request: PodMemberWriteRequest | PodMemberSaveRequest,
   ctx: PodContext = {},
@@ -461,7 +412,6 @@ export const writeMember = (request: PodMemberWriteRequest, ctx?: PodContext) =>
 export const saveMember = (request: PodMemberSaveRequest, ctx?: PodContext) =>
   writeMemberWithEvidence(request, ctx).pipe(Effect.map(({ file }) => file));
 
-/** A member write lands in the pod's own home, in place, through the one Homes door. */
 const resolvePodHomesContext = (ctx: PodContext) =>
   Effect.gen(function* () {
     if (ctx.homesServices) return ctx.homesServices;
@@ -534,12 +484,6 @@ const writablePath = Effect.fnUntraced(function* (
   return target;
 });
 
-/**
- * Where a member write lands, after every check the Pod write door owns: the Pod is enabled and was
- * read completely, no segment follows a link, the member is not a run or the manifest, and each
- * existing segment has the casing it has on disk (NTFS folds case, so `Fans.json` would otherwise
- * save over `fans.json` under another name). Saves and Pod undo both pass here.
- */
 const memberTarget = Effect.fnUntraced(function* (
   request: PodMember,
   ctx: PodContext,
@@ -566,12 +510,6 @@ const memberTarget = Effect.fnUntraced(function* (
   return { file, root, tier, directory };
 });
 
-/**
- * Pod undo (ADR 0071 Seam 3) through the Pod write door: under its write lock, `member` must still
- * be a member of the enabled Pod, pass every member write check, and still sit at the logical
- * address it was saved at; then `undo` runs. A Pod that moved, was disabled, or now reaches the
- * file through a link keeps the file.
- */
 export const throughPodUndoDoor = <A>(
   pod: string,
   member: string,
@@ -751,14 +689,12 @@ export const composeMember = Effect.fnUntraced(function* (
   } satisfies PodMemberComposeResponse;
 });
 
-/** The composed spec an engine consumes; refuses anything that did not compose cleanly. */
 export const composedSpec = Effect.fnUntraced(function* (
   member: PodMemberSource | PodDraftSource,
   ctx: PodContext,
 ) {
   let result: PodMemberComposeResponse;
   if ("content" in member) {
-    // A supplied draft may carry real pod context for @local; otherwise its run is operation-owned.
     if (member.pod) yield* podFolder(member.pod, ctx);
     result = yield* composeMember(member, ctx);
   } else {
@@ -795,11 +731,8 @@ export const composedSpec = Effect.fnUntraced(function* (
 export const podFolder = Effect.fnUntraced(function* (
   podId: string,
   ctx: PodContext = {},
-  /** A write target: the Pod must come from a read that completed, not a kept last-good copy. */
   forWrite = false,
 ) {
-  // A fresh home activates shipped pods only when the background import lands; reading before
-  // it would answer "inactive" for a pod that is about to be active (bounded, installed-pods.ts).
   yield* podContentReady(ctx);
   const root = podsRoots(ctx);
   yield* Effect.tryPromise({
@@ -815,8 +748,6 @@ export const podFolder = Effect.fnUntraced(function* (
         errorMessage(error).includes("claimed") ? 409 : 404,
       ),
   });
-  // A kept last-good Pod (its re-read failed) still runs and reads, but its folder may now hold
-  // another Pod: a write waits for a read that completed.
   if (forWrite && pod.rereadFailure)
     return yield* Effect.fail(
       new LocalOpError(
@@ -852,7 +783,6 @@ const memberFile = Effect.fnUntraced(function* (
   });
 });
 
-/** Reads bytes once; a member that is not UTF-8 still lists, it just declares no schema. */
 const readText = Effect.fnUntraced(function* (path: string, operationKey: string) {
   const fs = yield* FileSystem.FileSystem;
   const result = yield* Effect.result(fs.readFile(path));
@@ -920,7 +850,6 @@ function issue(code: string, message: string, severity: MemberIssue["severity"] 
   return { code, message, path: "$", severity } satisfies MemberIssue;
 }
 
-/** Member text with every library `$schema` stored as its path. Other bytes, and other schemas, are untouched. */
 const storedSchemaPaths = (content: string): string =>
   content.replace(
     /("\$schema"\s*:\s*)("(?:[^"\\]|\\.)*")/g,

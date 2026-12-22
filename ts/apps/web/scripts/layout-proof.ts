@@ -1,5 +1,3 @@
-// node scripts/layout-proof.ts '<full /duct-systems or /fans Place URL>' [before|after] [width]
-// Use a populated Place with a system or fan open. The browser only changes its own dock size.
 import assert from "node:assert/strict";
 import { appendFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -23,7 +21,6 @@ await mkdir(resolve(output, ".."), { recursive: true });
 const roster = fans ? "calc-roster" : "e-systems";
 const support = fans ? "calc-ledger" : "e-inbox";
 const picture = fans ? "picture" : "e-picture";
-// Headless Edge uses overlay scrollbars and misses a route scroller stealing pane width.
 const browser = await chromium.launch({ channel: "msedge", headless: false });
 try {
   for (const [width, height] of sizes) {

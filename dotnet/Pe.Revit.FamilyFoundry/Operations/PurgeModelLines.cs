@@ -9,7 +9,6 @@ public class PurgeModelLines(DefaultOperationSettings settings) : DocOperation<D
     public override OperationLog Execute(FamilyDocument famDoc,
         FamilyProcessingContext processingContext,
         OperationContext groupContext) {
-        // make settings later?
         var deleteGroupedLines = true;
         var deleteAlignedLines = true;
 
@@ -51,7 +50,6 @@ public class PurgeModelLines(DefaultOperationSettings settings) : DocOperation<D
                 var shouldDeleteGrouped = deleteGroupedLines && groupId > 0;
                 var shouldDeleteAligned = deleteAlignedLines && alignments.Count != 0;
                 var isOther = !(groupId > 0) && alignments.Count == 0;
-                // Keep "other" line deletion tied to purge intent; do nothing when all deletion flags are off.
                 var shouldDeleteOther = isOther && (deleteGroupedLines || deleteAlignedLines);
                 var shouldDelete = shouldDeleteGrouped || shouldDeleteAligned || shouldDeleteOther;
                 if (!shouldDelete) continue;
@@ -62,7 +60,6 @@ public class PurgeModelLines(DefaultOperationSettings settings) : DocOperation<D
                 else if (shouldDeleteGrouped) grouped++;
                 else other++;
             } catch (InvalidObjectException) {
-                // Element was cascade-deleted when a group mate was deleted
             }
         }
 

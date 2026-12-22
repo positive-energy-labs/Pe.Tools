@@ -3,7 +3,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.Tests.LibraryBehavior.NoDocumentRuntime;
 
-/// <summary>The reconciler's lookup-table diff: preview, apply residue and Build all read this one comparison.</summary>
 [TestFixture]
 public sealed class FamilyLookupTableDiffTests {
     private const string Head = """{"family":{"name":"x","category":"GenericModels","template":"Generic Model","placement":"OneLevelBased"}""";

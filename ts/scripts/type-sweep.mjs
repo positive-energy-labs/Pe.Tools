@@ -19,8 +19,6 @@ await page.send("Emulation.setDeviceMetricsOverride", {
   mobile: false,
 });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// Trusted input at a control's centre. `find` runs in Chrome and returns the control's box or null.
-// Waits up to 15 s for the control to render, as a click on a route still loading must.
 async function box(find, ...args) {
   for (const end = Date.now() + 15_000; Date.now() < end; await sleep(200)) {
     const at = await page.evaluate(find, ...args);

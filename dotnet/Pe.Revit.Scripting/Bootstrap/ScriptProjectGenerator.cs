@@ -22,10 +22,6 @@ public sealed class ScriptProjectGenerator(
 
     private readonly CsProjReader _csProjReader = csProjReader;
 
-    /// <summary>
-    ///     The effective project one run compiles against. It is never written into a pod: the references a
-    ///     person authored (no <c>&lt;Private&gt;false&lt;/Private&gt;</c> fingerprint) plus this machine's own.
-    /// </summary>
     public string GenerateProjectContent(
         string? existingProjectContent,
         string workspaceRoot,
@@ -35,11 +31,6 @@ public sealed class ScriptProjectGenerator(
     ) {
         var generatedRuntimeReferences = GetGeneratedRuntimeReferences(runtimeAssemblyPath);
         var existingProject = this._csProjReader.Read(existingProjectContent ?? "<Project />", workspaceRoot);
-        // References the USER wrote (no <Private>false</Private> fingerprint) always survive
-        // regeneration; machine entries are discarded and re-derived fresh each run. When a user
-        // reference names the same assembly as an auto-enumerated bundle sibling, the user's
-        // HintPath wins and the auto entry is dropped — that is the override hook for pointing a
-        // script at a rebuilt dll when the host has the bundle copy loaded (and its file locked).
         var preservedReferences = existingProject.References
             .Where(reference => !reference.IsGenerated)
             .GroupBy(reference => reference.HintPath, StringComparer.OrdinalIgnoreCase)
@@ -68,11 +59,6 @@ public sealed class ScriptProjectGenerator(
         );
     }
 
-    /// <summary>
-    ///     The per-machine half of a pod's project (homes freeze shape 8): build settings and this machine's Revit
-    ///     and Pe assembly paths, written to the one props file every authored <c>PeScripts.csproj</c> imports.
-    ///     The authored file keeps only what a person adds, so it is byte-identical on every machine.
-    /// </summary>
     public string GenerateMachineProps(string targetFramework, string runtimeAssemblyPath) =>
         CreateProjectContent(
             "<Project>",
@@ -133,8 +119,6 @@ public sealed class ScriptProjectGenerator(
         foreach (var runtimeReference in generatedRuntimeReferences) {
             _ = builder.AppendLine($"    <Reference Include=\"{EscapeXml(runtimeReference.Include)}\">");
             _ = builder.AppendLine($"      <HintPath>{EscapeXml(runtimeReference.HintPath)}</HintPath>");
-            // <Private>false</Private> doubles as the "machine wrote this" fingerprint that
-            // CsProjReader reads back as IsGenerated — do not add it to hand-written references.
             _ = builder.AppendLine("      <Private>false</Private>");
             _ = builder.AppendLine("    </Reference>");
         }

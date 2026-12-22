@@ -105,16 +105,13 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
     "/pair",
     "/.well-known/t3/config",
     "/unknown-host-endpoint",
-    // T3's own MCP door and home-screen icon share the listener; Pe claims neither.
     "/mcp",
     "/mcp/",
     "/apple-touch-icon.png",
     "/apple-touch-icon-precomposed.png",
-    // Dot segments resolve before the claim: these are T3's paths, not Pe's.
     "/pe/../api/auth/session",
     "/pe/%2e%2e/api/auth/session",
     "/pe/%2E%2E%2Fapi/auth/session",
-    // Encoded slashes never ride Pe: admission and routing would see different segments.
     "/pe/plugins/pod%2Fx",
     "/pe/plugins/pod%5cx",
     "/pe\\..\\api/auth/session",
@@ -122,9 +119,7 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
   ]) {
     expect(claimsPeHttpPath(path), `expected Pe NOT to claim ${path}`).toBe(false);
   }
-  // Every declared Pe route rides the plugin: a route added to the contract is claimed or this fails.
   for (const [id, route] of Object.entries(peRoutes)) {
-    // Commands carry no address of their own: they ride `/call`.
     if (!("path" in route)) continue;
     const path = route.path.replace(/:\w+/g, "x");
     expect(claimsPeHttpPath(path), `expected Pe to claim ${id} at ${path}`).toBe(true);
@@ -164,7 +159,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
   let active = false;
   await mod.default({ ...harness.host, hasLiveRun: () => active });
 
-  // `pea` rides beside `t3-code` in every provider session T3 opens, at Pe's one MCP path.
   expect(harness.mcpServers).toEqual([{ name: "pea", path: "/pe/mcp" }]);
   expect(harness.agents).toEqual([
     {
@@ -182,7 +176,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     const { port, base } = await harness.listen();
     harness.fireListening(port);
 
-    // 1. Verify exact schemaVersion 3 service receipt file is written on onListening.
     const receipt = await expect
       .poll(() =>
         serviceCredentials.readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName),
@@ -201,7 +194,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     );
     expect(serviceFile).not.toBeNull();
 
-    // 2. Direct loopback works cleanly without a T3 browser cookie (authResult.authenticated = false).
     const statusRes = await fetch(`${base}/host/status`);
     expect(statusRes.status).toBe(200);
     expect(await statusRes.json()).toMatchObject({ serviceName: hostOwnership.serviceName });
@@ -247,13 +239,10 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     await warmFind.text();
     expect(performance.now() - t0).toBeLessThan(500);
 
-    // Local Pe.App / CLI / MCP loopback callback succeeds even when T3 returns unauthenticated.
     const localFeatures = await fetch(`${base}/pe/features`);
     expect(localFeatures.status).toBe(200);
     await localFeatures.body?.cancel();
 
-    // P22: aperture.gateway stays readable via settings.tiers.read (firm/user) while generic
-    // settings.tiers.write refuses it so PUT /pe/aperture remains the single write owner.
     const tokenPath = hostContextTokenPath(hostOwnership.rootPath, hostOwnership.serviceName);
     await expect.poll(() => existsSync(tokenPath)).toBe(true);
     const humanHeaders = {
@@ -308,15 +297,12 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       error: expect.stringContaining("PUT /pe/aperture"),
     });
 
-    // The one change door (ADR 0067, Contract 3) rides the plugin: the `/feed?after=<seq>` SSE
-    // stream answers with its first frame, and `POST /pe/reads/value` answers a snapshot with host deps.
     const feed = await fetch(`${base}/feed?after=0`);
     expect(feed.status).toBe(200);
     expect(feed.headers.get("content-type")).toContain("text/event-stream");
     const feedReader = feed.body!.getReader();
     expect(new TextDecoder().decode((await feedReader.read()).value)).toContain("event: ");
     await feedReader.cancel();
-    // The machine publishes shortly after boot; until then the door answers a named refusal.
     await expect
       .poll(async () => {
         const reading = await fetch(`${base}/pe/reads/value`, {
@@ -328,14 +314,12 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       })
       .toMatchObject({ status: 200, deps: expect.arrayContaining(["machine"]) });
 
-    // 3. Verify T3 paths fall through untouched (explicit prefix ownership).
     for (const t3Path of ["/_t3/health", "/api/threads", "/pair", "/.well-known/t3/info"]) {
       const res = await fetch(`${base}${t3Path}`);
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ owner: "t3-host", url: t3Path });
     }
 
-    // 4. S1 + L4: Remote / forwarded unauthenticated caller -> 401 on /pe/mcp, /call, WS /pe/bridge, /find, /host/status.
     const mcpHeaders = {
       accept: "application/json, text/event-stream",
       "content-type": "application/json",
@@ -372,7 +356,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     const unauthWs = await probeWs(`ws://127.0.0.1:${port}/pe/bridge`, remoteHeaders);
     expect(unauthWs.status).toBe(401);
 
-    // L4: Spoofed forwarding headers on loopback /find & /host/status without owner auth are rejected.
     const forwardingProbes: ReadonlyArray<Record<string, string>> = [
       { "x-forwarded-for": "100.64.0.5" },
       { "x-forwarded-host": "evil.example" },
@@ -391,7 +374,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       expect(spoofedFind.status).toBe(401);
       await spoofedFind.body?.cancel();
     }
-    // A loopback peer that names another host is not the local person (DNS rebinding).
     const typed = {
       host: `localhost:${port}`,
       accept: "text/html",
@@ -419,7 +401,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       expect((await raw(port, "/find", { host: name })).status, name).toBe(401);
     }
 
-    // 5. S1: a Guest Share visitor, or a credential T3 rejected -> 403 on all Pe surfaces.
     for (const deniedAuth of [
       { kind: "authenticated", role: "guest" },
       { kind: "rejected" },
@@ -472,7 +453,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       await guestStatus.body?.cancel();
     }
 
-    // 5b. A paired client reads Pe and nothing else: no MCP session, no write, no browser context.
     authResult = { kind: "authenticated", role: "client" };
     const clientStatus = await fetch(`${base}/host/status`, { headers: remoteHeaders });
     expect(clientStatus.status).toBe(200);
@@ -504,8 +484,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     await clientShutdown.body?.cancel();
     expect(harness.shutdownRequested).toBe(0);
 
-    // 6. S1: Remote owner -> 200 on /pe/mcp & 101 on WS /pe/bridge,
-    //    while /admin/shutdown stays 403 (never promoted to principal: { kind: "local" }).
     authResult = { kind: "authenticated", role: "owner", sessionKind: "tailnet" };
     const remoteInitRes = await fetch(`${base}/pe/mcp`, {
       method: "POST",
@@ -535,7 +513,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     await remoteAdmin.body?.cancel();
     expect(harness.shutdownRequested).toBe(0);
 
-    // 7. Verify real @pe/mcps on direct loopback: session enforcement, tools/list, live pe_find call.
     authResult = { kind: "authenticated", role: "owner" };
     const noSession = await fetch(`${base}/pe/mcp`, {
       method: "POST",
@@ -599,7 +576,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     const findPayload = (await findCall.json()) as { result?: { isError?: boolean } };
     expect(findPayload.result?.isError).not.toBe(true);
 
-    // 8. Verify WS /pe/bridge streams real RevitBridge snapshot + ping/pong, while /ws hits T3.
     const bridgeProbe = await probeWs(`ws://127.0.0.1:${port}/pe/bridge`);
     expect(bridgeProbe.status).toBe(101);
     expect(JSON.parse(bridgeProbe.firstMessage!)).toMatchObject({
@@ -619,7 +595,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     expect(JSON.parse(t3Probe.firstMessage!)).toEqual({ owner: "t3-ws" });
     t3Probe.ws!.close();
 
-    // 9. S2: POST /admin/shutdown refuses without token, and invokes host.requestShutdown() with token.
     const missingTokenShutdown = await fetch(`${base}/admin/shutdown`, { method: "POST" });
     expect(missingTokenShutdown.status).toBe(403);
     await missingTokenShutdown.body?.cancel();
@@ -633,11 +608,9 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     expect(await authorizedShutdown.json()).toMatchObject({ shuttingDown: true });
     await expect.poll(() => harness.shutdownRequested).toBe(1);
 
-    // 10. Pe has released its receipt before the outer server is asked to leave.
     expect(
       await serviceCredentials.readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName),
     ).toBeNull();
-    // The database files remain readable after shutdown, in WAL mode.
     const peDbPath = join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db");
     const cacheDbPath = join(
       hostState().directory("host", hostOwnership.serviceName, "cache").path,
@@ -648,7 +621,6 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     expect(existsSync(`${peDbPath}.epoch`)).toBe(false);
     expect(existsSync(cacheDbPath)).toBe(true);
 
-    // 11. Fire onShutdown and prove clean release of service receipt + WAL DB handles.
     await harness.closeAll();
 
     expect(
@@ -684,7 +656,6 @@ test("S2 + L5: POST /admin/shutdown before onListening does not hang and invokes
   await mod.default(harness.host);
   try {
     const { base } = await harness.listen();
-    // Deliberately do NOT invoke harness.fireListening(port) — service claim has not started yet.
     const res = await fetch(`${base}/admin/shutdown`, {
       method: "POST",
       signal: AbortSignal.timeout(3_000),
@@ -798,7 +769,6 @@ test("S2: refused service claim stops serving immediately, closes DB handles, an
     expect(outcome.status).toBe(503);
     expect(outcome.openDbFds).toEqual([]);
 
-    // Incumbent service file remains completely untouched.
     const recorded = await serviceCredentials.readServiceFile(tempRoot, hostOwnership.serviceName);
     expect(recorded?.port).toBe(49999);
     const db = new DatabaseSync(
@@ -871,7 +841,6 @@ test("L1: boot error closes pe.db and cache.db handles cleanly so temp dir delet
           PE_HOST_RUNTIME_ROOT: tempRoot,
           PE_HOST_LANE: "dev",
           T3CODE_PLUGIN_ENTRY: pluginBundlePath,
-          // Triggers a deterministic boot throw in makeCallRoute AFTER pe.db and cache.db open.
           PE_TOOLS_CALL_FORWARD: "http://127.0.0.1:19999",
         },
         timeout: 15_000,
@@ -895,7 +864,6 @@ test("L1: boot error closes pe.db and cache.db handles cleanly so temp dir delet
   }
 }, 20_000);
 
-/** One raw request: Node's client lets a test name its own Host and never follows a redirect. */
 function raw(
   port: number,
   path: string,
@@ -937,7 +905,6 @@ test("the sign-in door hands T3's owner session only to the local person's own p
       "sec-fetch-mode": "navigate",
     };
 
-    // The local person: a same-origin (or typed) navigation on the direct loopback.
     for (const site of ["same-origin", "none"]) {
       const admitted = await raw(port, "/pe/sign-in", { ...navigate, "sec-fetch-site": site });
       expect(admitted).toMatchObject({
@@ -959,7 +926,6 @@ test("the sign-in door hands T3's owner session only to the local person's own p
     expect(withOrigin.headers["set-cookie"]).toEqual([cookie]);
     const issued = harness.desktop.issued;
 
-    // Every other caller lands on the same page with no session, and pairs there.
     const refused: Array<[string, Record<string, string>]> = [
       ["cross-site navigation", { ...navigate, "sec-fetch-site": "cross-site" }],
       ["same-site navigation", { ...navigate, "sec-fetch-site": "same-site" }],
@@ -988,7 +954,6 @@ test("the sign-in door hands T3's owner session only to the local person's own p
     expect((await raw(port, "/pe/sign-in", navigate, "POST")).status).toBe(405);
     expect(harness.desktop.issued).toBe(issued);
 
-    // `next` lands only on this origin: never another site, never the door again.
     for (const [next, landing] of [
       ["//evil.example/x", "/_t3/?embed=pea"],
       ["/\\evil.example", "/_t3/?embed=pea"],
@@ -1001,14 +966,11 @@ test("the sign-in door hands T3's owner session only to the local person's own p
       expect(answer.headers.location, next).toBe(landing);
     }
 
-    // A request already holding an owner session gets nothing new minted.
     authResult = { kind: "authenticated", role: "owner" };
     const held = harness.desktop.issued;
     expect((await raw(port, "/pe/sign-in", navigate)).headers["set-cookie"]).toBeUndefined();
     expect(harness.desktop.issued).toBe(held);
 
-    // A stale T3 credential on the local person's page load re-enters through the door; anything
-    // else it presents is refused, never read as the anonymous local person (P15).
     authResult = { kind: "rejected" };
     expect(await raw(port, "/fans", navigate)).toMatchObject({
       status: 303,
@@ -1055,7 +1017,6 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
       fetch(`${base}/pe/mcp`, { method: "POST", headers: { ...mcp, ...headers }, body });
     const bearer = { authorization: "Bearer thread-bearer" };
 
-    // Refused: a bearer T3 does not know, a forwarded one, one a browser presents.
     const unknown = await post({ authorization: "Bearer forged" });
     expect(unknown.status).toBe(401);
     expect(unknown.headers.get("x-pe-refusal")).toBe("context.unknown");
@@ -1068,11 +1029,9 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     expect(browser.status).toBe(403);
     expect(browser.headers.get("x-pe-refusal")).toBe("context.unknown");
     await browser.body?.cancel();
-    // `/mcp` is T3's: Pe never answers it, with or without a bearer.
     const t3Mcp = await fetch(`${base}/mcp`, { method: "POST", headers: { ...mcp, ...bearer } });
     expect(await t3Mcp.json()).toEqual({ owner: "t3-host", url: "/mcp" });
 
-    // Admitted: one session per thread, reused as T3 moves the thread's live turn.
     const opened = await post(bearer);
     expect(opened.status).toBe(200);
     const session = opened.headers.get("mcp-session-id")!;
@@ -1093,8 +1052,6 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
       initiatingRole: "owner",
     });
     expect((await post(inSession, list(3))).status).toBe(200);
-    // The isolated host has no ingest key. Owner requests reach the in-process door, which
-    // reports unconfirmed delivery. A client-initiated turn cannot write at all.
     let loopbackFeedbackHits = 0;
     const observeLoopbackHop = (req: { url?: string }) => {
       if (req.url === "/pe/agent-feedback") loopbackFeedbackHits += 1;
@@ -1128,8 +1085,6 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     expect(unknownCtx.status).toBe(403);
     expect(unknownCtx.headers.get("x-pe-refusal")).toBe("context.unknown");
     await unknownCtx.body?.cancel();
-    // Client-initiated turn on the same thread/session stays read-only: tools/list & pe_find work,
-    // while Pea writes (pe_feedback, POST /actions) are refused 403.
     harness.mcpSessions.set("thread-bearer", {
       thread: "T",
       turn: "R3",
@@ -1164,7 +1119,6 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     expect(clientDirectWrite.status).toBe(403);
     await clientDirectWrite.body?.cancel();
 
-    // Guest-initiated turn is refused 403 at /pe/mcp outright.
     harness.mcpSessions.set("thread-bearer", {
       thread: "T",
       turn: "R4",
@@ -1177,7 +1131,6 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     expect(guestTurn.headers.get("x-pe-refusal")).toBe("identity.host");
     await guestTurn.body?.cancel();
 
-    // Overlapping calls keep their own turn permissions.
     harness.mcpSessions.set("thread-bearer", {
       thread: "T",
       turn: "R5",
@@ -1236,7 +1189,6 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     expect(await resA.text()).toContain("503");
     expect(await resB.text()).toContain("403");
 
-    // Another thread's bearer cannot ride this thread's session.
     harness.mcpSessions.set("other-bearer", {
       thread: "U",
       turn: "R9",
@@ -1247,7 +1199,6 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     const stolen = await post({ ...inSession, authorization: "Bearer other-bearer" }, list(4));
     expect(stolen.status).toBe(403);
     await stolen.body?.cancel();
-    // An engine on an older MCP version still connects; a version the SDK does not know is refused.
     const older = (protocolVersion: string) =>
       JSON.stringify({
         ...JSON.parse(init),
@@ -1262,7 +1213,6 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     );
     expect(unknownVersion.status).toBe(400);
     await unknownVersion.body?.cancel();
-    // T3 ended the thread: its bearer resolves to nothing and the session refuses.
     harness.mcpSessions.delete("thread-bearer");
     expect((await post(inSession, list(5))).status).toBe(401);
   } finally {

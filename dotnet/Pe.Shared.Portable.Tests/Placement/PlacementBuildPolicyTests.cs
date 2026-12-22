@@ -16,7 +16,6 @@ public sealed class PlacementBuildPolicyTests {
             new PlacementCheckedTerminal(101, "uid-term-101", Exists: true, HasHvacConnector: true, ConnectorConnected: false, SystemCompatible: true)
         ]);
 
-    // A kept outcome is built only from Keep's proof (PlacementKeepProofTests prove the decision itself).
     private static readonly PlacementKeepProof Proof = ((PlacementKeepDecision.Proven)PlacementKeepRules.Decide(new PlacementKeepEvidence(
         RecordedMembers: ["uid-201", "uid-202"], PresentMembers: ["uid-201", "uid-202"], IdentityIntact: true, MovedMembers: [],
         RecordedJoints: [PlacementJoint.Of("uid-201", "uid-202")], PresentJoints: [PlacementJoint.Of("uid-201", "uid-202")],
@@ -132,7 +131,6 @@ public sealed class PlacementBuildPolicyTests {
         Assert.That(success.ClearanceVerified, Is.True);
 
 
-        // Fresh automatic refusal leaves zero partial elements (DraftRetained = false, ResidueCount = 0).
         var freshRefusal = PlacementBuildRules.RefusedOutcome(
             PlacementBuildAction.Convert,
             PlacementBuildMode.Automatic,
@@ -147,7 +145,6 @@ public sealed class PlacementBuildPolicyTests {
             residueCount: 0,
             report: "COMMIT REFUSED");
 
-        // Existing-draft automatic refusal retains the prior draft with zero residue.
         var existingDraftRefusal = freshRefusal with { DraftRetained = true };
 
     }
@@ -260,20 +257,17 @@ public sealed class PlacementBuildPolicyTests {
         Assert.That(roundTripped!.FailureKind, Is.EqualTo(PlacementFailureKind.TerminalLoop));
         Assert.That(roundTripped.State, Is.EqualTo(PlacementBuildState.Refused));
 
-        // N3: native PlacementBuildRequest carries only native fields (no dead Alternative/RehearsalRunId fields).
         Assert.That(typeof(PlacementBuildRequest).GetProperty("Alternative"), Is.Null);
         Assert.That(typeof(PlacementBuildRequest).GetProperty("RehearsalRunId"), Is.Null);
     }
 
     [Test]
     public void RequestShapeValidation_RefusesManualConvertWithIntentJson_AndPinsPostRollbackGeneration() {
-        // F1: Manual Convert operates strictly on an existing draft; non-empty IntentJson is refused.
         var manualWithIntent = new PlacementBuildRequest(
             PlacementBuildAction.Convert, "Level 1", PlacementBuildMode.Manual, IntentJson: """{"name":"a"}""");
         Assert.That(PlacementBuildRules.ValidateRequestShape(manualWithIntent),
             Is.Not.Null.And.Contains("Manual conversion").And.Contains("intentJson"));
 
-        // Manual Convert without IntentJson, Solve with IntentJson, Automatic Convert with/without IntentJson, and Keep without IntentJson are valid.
         Assert.That(PlacementBuildRules.ValidateRequestShape(
             new PlacementBuildRequest(PlacementBuildAction.Convert, "Level 1", PlacementBuildMode.Manual)), Is.Null);
         Assert.That(PlacementBuildRules.ValidateRequestShape(
@@ -285,14 +279,11 @@ public sealed class PlacementBuildPolicyTests {
         Assert.That(PlacementBuildRules.ValidateRequestShape(
             new PlacementBuildRequest(PlacementBuildAction.Keep, "Level 1", PlacementBuildMode.Manual)), Is.Null);
 
-        // Solve without IntentJson and Keep with IntentJson are refused.
         Assert.That(PlacementBuildRules.ValidateRequestShape(
             new PlacementBuildRequest(PlacementBuildAction.Solve, "Level 1", PlacementBuildMode.Manual)), Is.Not.Null);
         Assert.That(PlacementBuildRules.ValidateRequestShape(
             new PlacementBuildRequest(PlacementBuildAction.Keep, "Level 1", PlacementBuildMode.Manual, IntentJson: """{"name":"a"}""")), Is.Not.Null);
 
-        // Post-rollback refusal with no surviving draft reports Generation = null and DraftRetained = false;
-        // refusal with a surviving prior draft reports that prior generation and DraftRetained = true.
         var noDraftRefusal = PlacementBuildRules.RefusedOutcome(
             PlacementBuildAction.Convert, PlacementBuildMode.Automatic, DocKey, generation: null, checkedGeneration: null, CleanRecheck,
             PlacementFailureKind.Collision, "COMMIT REFUSED (trunk BLOCKED)", "Pipe 1", draftRetained: false, residueCount: 0, "COMMIT REFUSED");
@@ -309,7 +300,6 @@ public sealed class PlacementBuildPolicyTests {
 
     [Test]
     public void ExpectedTerminalIds_MustMatchLiveDraftOrIntentTargetSet() {
-        // F2: Expecting terminal 101 against a draft targeting terminal 202 must fail TargetRecheck as TargetInvalid.
         var mismatch = PlacementBuildRules.EvaluateTargetRecheck(
             actualDocumentKey: DocKey,
             expectedDocumentKey: DocKey,
@@ -325,12 +315,10 @@ public sealed class PlacementBuildPolicyTests {
         Assert.That(mismatch.Passed, Is.False);
         Assert.That(mismatch.Reason, Does.Contain("101").And.Contain("202").And.Contain("draft"));
 
-        // Missing or extra terminals in expectedTerminalIds also fail.
         Assert.That(PlacementBuildRules.ValidateExpectedTerminalsMatchTargets([101, 202], [202], "draft"), Is.Not.Null);
         Assert.That(PlacementBuildRules.ValidateExpectedTerminalsMatchTargets([101], [], "draft"), Is.Not.Null);
         Assert.That(PlacementBuildRules.ValidateExpectedTerminalsMatchTargets([], [202], "draft"), Is.Not.Null);
 
-        // Order-insensitive, duplicate-tolerant exact set match passes; omitted (null) passes.
         Assert.That(PlacementBuildRules.ValidateExpectedTerminalsMatchTargets([202, 101, 202], [101, 202], "draft"), Is.Null);
         Assert.That(PlacementBuildRules.ValidateExpectedTerminalsMatchTargets(null, [202], "draft"), Is.Null);
     }

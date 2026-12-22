@@ -1,24 +1,13 @@
-/**
- * The one canonical measured capture shared by traversal, pricing, planning, write evidence and identity.
- *
- * `toCapture(decoded)` sorts every unordered collection by stable identity while keeping ordered geometry and
- * chronology (`polyline`, `point`, `facing`, `widthAxis`, `inline.ports`, `phases.order`, `criticalPath`,
- * `tapPoint`) in order. It computes `digest` once over the canonical capture minus four timing paths
- * (`document.readAt`, `document.elapsedMs`, `walk.elapsedMs`, `parameterCohorts[*].basis`), so two reads of one
- * unchanged model give one identity: the walk cache, a fan's pricing basis and a proposal's staleness compare it.
- */
 import type { CalcSnapshot } from "./input-snapshot.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 declare const CAPTURE_BRAND: unique symbol;
 
-/** Nominal brand: a structural spread (`{ ...capture }`) drops the non-enumerable digest, so it no longer types as one. */
 declare class IssuedCapture {
   private readonly [CAPTURE_BRAND]: true;
   readonly digest: string;
 }
 
-/** A canonical capture carrying its content digest. */
 export type Capture<T extends CalcSnapshot = DuctSnapshot> = Readonly<T> & IssuedCapture;
 
 const cmpStr = (a: string | null | undefined, b: string | null | undefined) => {
@@ -36,10 +25,8 @@ const cmpBool = (a: boolean | null | undefined, b: boolean | null | undefined) =
 
 const sortNums = (values: readonly number[]) => [...values].sort((a, b) => a - b);
 const sortStrs = (values: readonly string[]) => [...values].sort(cmpStr);
-/** Maps a present value; keeps `null` and `undefined` as they are. */
 const opt = <T, R>(value: T | null | undefined, f: (v: T) => R): R | null | undefined =>
   value == null ? (value as null | undefined) : f(value);
-/** Callers read `"issues" in capture`, so a field the snapshot did not carry stays absent. */
 const present = <T extends object>(o: T): T => {
   for (const key of Object.keys(o))
     if ((o as Record<string, unknown>)[key] === undefined)
@@ -135,15 +122,7 @@ function hashStringPair(s: string): readonly [number, number] {
   return pair;
 }
 
-/**
- * Dual-lane 64-bit structural hash over canonical JSON values.
- * Arrays are hashed in exact index order (preserving ordered geometry and chronology);
- * object key-value pairs are combined commutatively (sum + xor of avalanched pair hashes)
- * so object hashing is mathematically invariant under any key permutation with zero
- * `Object.keys()` array allocations and zero per-object `.sort()` calls.
- */
 export function hashCanonical(root: unknown, omitTimingPaths = false): string {
-  // Returns two 32-bit hash lanes via module-free out slots (no tuple allocation per node).
   let r1 = 0;
   let r2 = 0;
 
@@ -226,7 +205,6 @@ export function hashCanonical(root: unknown, omitTimingPaths = false): string {
             : 0;
           evalNode(v, nextScope);
           const kp = hashStringPair(k);
-          // Avalanche key + value lanes together before commutative accumulation.
           let p1 = Math.imul(kp[0] ^ r1, 0x85ebca6b) >>> 0;
           p1 = Math.imul(p1 ^ (p1 >>> 13) ^ r2, 0xc2b2ae35) >>> 0;
           let p2 = Math.imul(kp[1] ^ r2, 0xc2b2ae35) >>> 0;
@@ -257,7 +235,6 @@ export function hashCanonical(root: unknown, omitTimingPaths = false): string {
   return `${r1.toString(16).padStart(8, "0")}${r2.toString(16).padStart(8, "0")}`;
 }
 
-/** Canonicalize a decoded snapshot into its `Capture`; a capture passed again comes back as it is. */
 export function toCapture<T extends CalcSnapshot>(snapshot: T): Capture<T> {
   if (Object.hasOwn(snapshot, "digest")) return snapshot as Capture<T>;
   const { evidence, ...s } = snapshot as unknown as DuctSnapshot;
@@ -278,7 +255,6 @@ export function toCapture<T extends CalcSnapshot>(snapshot: T): Capture<T> {
     nodes: s.nodes
       .map((n) => ({ ...n, connectors: sortConnectors(n.connectors), facts: sortFacts(n.facts) }))
       .sort((a, b) => a.id - b.id),
-    // Polylines stay ordered; connectors are unordered by index.
     segments: s.segments
       .map((x) => ({ ...x, connectors: sortConnectors(x.connectors) }))
       .sort((a, b) => a.id - b.id),
@@ -341,11 +317,7 @@ export function toCapture<T extends CalcSnapshot>(snapshot: T): Capture<T> {
   };
   present(canonical);
   const digest = hashCanonical(canonical, true);
-  // The read's native write evidence rides on the capture so the write can send it back unchanged. It stays outside
-  // the digest: it names the opening it was read in, so two reads of one unchanged model in different openings would
-  // otherwise get different identities.
   if (evidence !== undefined) canonical["evidence"] = evidence;
-  // Non-enumerable, so JSON and strict response decoders see only snapshot fields.
   Object.defineProperty(canonical, "digest", { value: digest, enumerable: false });
   return canonical as unknown as Capture<T>;
 }

@@ -1,10 +1,3 @@
-/**
- * `state\homes.json`: the homes a person chose for this machine in Settings (ADR 0037 rule 2 as built:
- * the product, not an environment variable, is where a coworker sets a home). Browser-safe, so the
- * route contract and the resolver share it. `project` is absent by design: a project home is named by
- * the model's pointer, never by the machine. The C# twin reads the same two fields
- * (`ProductPathing.HomesConfig`).
- */
 import { z } from "zod";
 
 const absolutePath = z
@@ -18,9 +11,7 @@ const absolutePath = z
   );
 
 export const homesConfigSchema = z.strictObject({
-  /** The firm content folder. No marker is required. */
   firm: absolutePath.optional(),
-  /** The user home. Needs no marker: the user home always exists. */
   user: absolutePath.optional(),
 });
 export const homesPatchSchema = z.strictObject({
@@ -29,10 +20,8 @@ export const homesPatchSchema = z.strictObject({
 });
 export type HomesConfig = z.infer<typeof homesConfigSchema>;
 
-/** How a home was found: env override (dev/test isolation), this machine's homes.json, or the default. */
 const homeFoundValues = ["documents", "override", "config", "pointer", "default"] as const;
 
-/** What Settings reads and what a write answers: the file, and the homes as resolved after it. */
 export const homesStatusSchema = z.strictObject({
   config: homesConfigSchema,
   homes: z.array(

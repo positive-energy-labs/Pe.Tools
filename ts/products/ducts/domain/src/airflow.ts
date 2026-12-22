@@ -1,39 +1,19 @@
-/**
- * The airflow read slot as a walk step (pressure-drop ledger, 2026-10-20): projects carry a
- * terminal's design airflow in whatever parameter the drafter used, so which one is read is a
- * person's choice in the walk, never a hidden setting. `ducts.snapshot` lists every air flow
- * parameter the terminals carry (`airflowCandidates`) with its coverage; the choice is saved through tier doors as the
- * project or firm `parameters.terminalFlow` slot, the snapshot re-reads under it, and a write keeps
- * it in the model's store. A unit's design flow is the same step over equipment (2026-10-21):
- * `fanFlowCandidates`, the `parameters.fanFlow` slot, coverage counted over the system's units.
- */
 import type { SystemScope } from "./system-scope.ts";
 import type { DuctSnapshot } from "./types.ts";
 
-/** A slot in a person's words. */
 export const slotWord = (slot: string | null | undefined) => slot ?? "no parameter";
 
 export interface AirflowOption {
   slot: string;
-  /** The slot, where it sits and whether it is shared, in a person's words. */
   label: string;
-  /** Terminals in scope with a nonzero value, of every terminal in scope. */
   have: number;
   of: number;
 }
 
-/** Which elements a slot reads: terminals (`terminalFlow`) or units (`fanFlow`). */
 export type AirflowOf = "terminal" | "unit";
 
 const NOUN: Record<AirflowOf, string> = { terminal: "terminal", unit: "unit" };
 
-/**
- * The current slot and every candidate with its coverage over the chosen system (the document when
- * none): its terminals, or the units on its runs, across every group it is in (`system-scope.ts`).
- * The snapshot counts coverage per group; a group the system shares counts the other systems'
- * terminals too, so `have` is capped at the system's own count. The slot read now is counted
- * exactly: the members whose stated flow (`flow`, or a unit's `fanFlow`) it supplied.
- */
 export function airflowOptions(
   snapshot: Pick<DuctSnapshot, "slots" | "airflowCandidates" | "fanFlowCandidates" | "nodes">,
   scope: Pick<SystemScope, "groups" | "terminals" | "units"> | null,
@@ -67,7 +47,6 @@ export function airflowOptions(
     const where = ` · ${c.where}${c.shared ? ", shared" : ""}`;
     return { slot: c.slot, label: `${slotWord(c.slot)}${where}`, have, of: scope ? inScope : c.of };
   });
-  // A slot can name a parameter no terminal carries (the firm default on a foreign model).
   if (!options.some((o) => o.slot === current))
     options.push({
       slot: current,
@@ -75,7 +54,6 @@ export function airflowOptions(
       have: read,
       of: inScope,
     });
-  // The same parameter as instance and type reads as one slot; keep the better-covered entry.
   const best = new Map<string, AirflowOption>();
   for (const o of options) if ((best.get(o.slot)?.have ?? -1) < o.have) best.set(o.slot, o);
   return {

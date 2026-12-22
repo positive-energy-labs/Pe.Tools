@@ -12,7 +12,6 @@ public sealed class SceneAcquisitionBudgetProofTests {
         try {
             DirectShape focus;
             using (var tx = new Transaction(doc, "Create streaming scope")) {
-                // Default templates can contain eligible model elements; isolate this exact acquisition count.
                 tx.Start(); focus = Cube(doc, 10000);
                 for (var i = 1; i <= 40; i++) Cube(doc, 10000 + i * 2);
                 tx.Commit();

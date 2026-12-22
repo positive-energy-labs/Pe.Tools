@@ -5,14 +5,6 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.Partition.Tests;
 
-/// <summary>
-///     Project A's IFC link has 0 Floors: its slabs are nameless Generic Models (IfcBuildingElementProxy), so a
-///     category-only height role left the live RoomHeights probe with no floor anywhere on the file (every Main
-///     Level face held no-floor). The live read under ML09 (.artifacts/runs/rails/w13/rays.json): proxy slab top at
-///     z -0.0, and in the island closet a Return Air duct top at 0.25; w15/no-ceiling-rays.json: a vaulted proxy roof
-///     sloped 9.5 to 33.7 degrees overhead and sunken proxy slabs to -1.19. The columns below are those reads through
-///     the probe's own role predicates; the Bvh ray itself needs RevitAPI loaded.
-/// </summary>
 public sealed class NoFloorTests {
     private static readonly double[] Levels = [0.0, 12.1];
 
@@ -49,14 +41,12 @@ public sealed class NoFloorTests {
         Assert.That(HeightRoles.Floor(HeightRole.ByGeometry, ramp, Levels), Is.False);
     }
 
-    // A roof plane rising along x through z at its centroid.
     private static Tri Sloped(double z, double degrees) {
         var rise = (float)(10 * Math.Tan(degrees * Math.PI / 180.0));
         var f = (float)z - (rise / 3f);
         return new Tri { A = new Vector3(0, 0, f), B = new Vector3(0, 10, f), C = new Vector3(10, 0, f + rise) };
     }
 
-    // Wound down on purpose: facing is not read, so a slab reads the same either way up.
     private static Tri Flat(double z) {
         var f = (float)z;
         return new Tri { A = new Vector3(0, 0, f), B = new Vector3(0, 10, f), C = new Vector3(10, 0, f) };

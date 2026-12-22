@@ -101,9 +101,7 @@ export function sameProcess(expected: ProcessIdentity, actual: ProcessIdentity):
   );
 }
 
-/** Pin the Windows process handle before identity comparison; never kill by a historical PID. */
 export async function rescueProcess(expected: ProcessIdentity): Promise<boolean> {
-  // POSIX has no portable process handle here. A real survivor still fails acceptance; refuse PID-only rescue.
   if (process.platform !== "win32") return false;
   return powershell(
     `$expected=[Console]::In.ReadToEnd() | ConvertFrom-Json;

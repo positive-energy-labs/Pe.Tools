@@ -2,12 +2,9 @@ import type { MachineNotice, RegisterRow } from "@pe/host-contracts/agent";
 import { subscribeShellCut } from "#/host/environment-state";
 import { currentRegister, isUnseen, markSeen } from "#/navigation/notice-feed";
 
-/** A pop-up's card, and what reading it means to the host. */
 export type Due = { notice: MachineNotice; see: () => Promise<unknown> };
 
 export function followNotices(surface: "tray" | "browser", onDue: (due: Due) => void) {
-  // Rows: exactly the candidates in the last list, popped or not, so an identical reading pops
-  // nothing; a row is forgotten only when it leaves the list.
   let known: ReadonlySet<string> | undefined;
   return subscribeShellCut((cut) => {
     const current = currentRegister(cut);
@@ -31,7 +28,6 @@ export function followNotices(surface: "tray" | "browser", onDue: (due: Due) => 
 
 const rowDue = (row: RegisterRow): Due => ({ notice: cardOf(row), see: () => markSeen(row) });
 
-/** The card's drawing input, built from a feed row; the host sends rows, never cards. */
 function cardOf(row: RegisterRow): MachineNotice {
   const act = row.act;
   return {

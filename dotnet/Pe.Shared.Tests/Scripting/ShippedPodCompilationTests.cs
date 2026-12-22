@@ -80,10 +80,6 @@ public sealed class ShippedPodCompilationTests {
         }
     }
 
-    // The bundle production hands C#: capturePackage's sourceBundle, filtered by isCompilerInput
-    // (ts/apps/host/src/packages.ts): pod.json, PeScripts.csproj and every .cs and .csx member. Never the whole
-    // folder: a pod that is a pnpm workspace member holds node_modules junctions into the TS workspace (~400k
-    // files), so the walk skips the folders the host's capture skips.
     private static readonly HashSet<string> Debris = new(StringComparer.OrdinalIgnoreCase) {
         ".state", "output", "bin", "obj", "node_modules", ".git", ".vs", ".idea", ".cache", "cache", "dist", ".artifacts"
     };

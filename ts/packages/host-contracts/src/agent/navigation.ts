@@ -11,10 +11,8 @@ const navigationRowSchema = z.object({
   revision: z.number().int().nonnegative().nullable(),
 });
 
-/** Small read-only summaries. A null URL is an explicit refusal to invent a resume address. */
 export const navigationSnapshotSchema = z.object({
   observedAt: z.string(),
-  /** `staged`: cells holding a staged value, by either author; a Work with any waits on apply. */
   works: z.array(navigationRowSchema.extend({ staged: z.number().int().nonnegative() })),
   observations: z.array(z.string()),
   truncated: z.boolean(),

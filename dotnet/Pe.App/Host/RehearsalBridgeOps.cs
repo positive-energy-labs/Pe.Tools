@@ -34,7 +34,6 @@ internal static class RehearsalBridgeOps {
         if (request is null)
             throw BridgeOperationExceptions.BadRequest("rehearsal.native-run requires a request body.");
 
-        // Always compute canonical recipeSha256 natively; refuse any caller-supplied hash that disagrees.
         var (recipeSha, mismatch) = RehearsalIdentityRules.Verify(request);
         if (mismatch != null) {
             throw BridgeOperationExceptions.BadRequest(
@@ -69,11 +68,8 @@ internal static class RehearsalBridgeOps {
                 if (request.Placement is null || string.IsNullOrWhiteSpace(request.Placement.Level))
                     throw BridgeOperationExceptions.BadRequest("placement-commit rehearsal requires placement.level.");
                 var placement = request.Placement;
-                // One absence rule with the build (PlacementBuildRules.ValidateIntentPresence): null is no solve, blank refuses.
                 if (PlacementBuildRules.ValidateIntentPresence(placement.IntentJson) is { } blankIntent)
                     throw BridgeOperationExceptions.BadRequest($"placement-commit rehearsal: {blankIntent}");
-                // A recipe that converts the current draft records which draft it converted (generation and content,
-                // read before the group opens); a build citing this run is pinned to exactly that draft.
                 var rehearsedDraft = placement.IntentJson is null && placement.ConvertDraft
                     ? DuctPlacer.CurrentDraft(doc)
                     : null;
@@ -94,7 +90,6 @@ internal static class RehearsalBridgeOps {
         }
     }
 
-    // Capture after inner commits, while the changed model is visible and before rollback.
     private static SpaceStagingReceipt? CaptureRegionInsideGroup(RehearsalStepContext ctx, SceneRequest requested) {
         var effective = requested;
         if (effective.Region is null

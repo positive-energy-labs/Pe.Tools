@@ -2,7 +2,6 @@
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Pixel-to-model registration from synthetic crop transforms (no Revit).</summary>
 [TestFixture]
 public sealed class ViewImageRegistrationTests {
     private static (RevitViewImageRegistration? Registration, RevitViewImageRegistrationRefusal? Refusal) Try(
@@ -52,7 +51,6 @@ public sealed class ViewImageRegistrationTests {
             Assert.That(Math.Sqrt(side[0] * side[0] + side[1] * side[1]), Is.EqualTo(45).Within(1e-9));
             Assert.That(top[0] * side[0] + top[1] * side[1], Is.EqualTo(0).Within(1e-9));
             Assert.That(Math.Atan2(top[1], top[0]) * 180 / Math.PI, Is.EqualTo(30).Within(1e-9));
-            // bottom-left pixel corner = crop (min.X, min.Y) through the 30° transform
             var r = Math.PI / 6;
             Assert.That(reg.BottomLeft, Is.EqualTo(new[] {
                 400 + -30 * Math.Cos(r) - 5 * Math.Sin(r), -250 + -30 * Math.Sin(r) + 5 * Math.Cos(r)
@@ -88,17 +86,12 @@ public sealed class ViewImageRegistrationTests {
 
     private static double[][] Box(double x0, double y0, double x1, double y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
-    /// <summary>
-    ///     D4 leg B item 2: project-a Pool House (0 deg crop x 382.6..466.7, y 785.6..869.5) owns zones C/D, yet all six zones lie in
-    ///     x 232.6..438.2, y 570.9..726.2. A region its own view's crop does not contain can never draw under that view's image.
-    /// </summary>
     [Test]
     public void A_region_below_the_Pool_House_crop_is_outside_it() =>
         Assert.That(Cover(Box(232.6, 570.9, 438.2, 726.2), (382.646, 785.610), (466.682, 869.451), (0, 0), 0), Is.EqualTo(RevitCropCoverage.Outside));
 
     [Test]
     public void Coverage_is_read_in_the_crop_frame_not_the_model_box() {
-        // 45 deg crop 100 x 50 at origin (500, 800): the model point (500 - 20h, 800) is crop-local (-10, 10), left of its x = 0 edge.
         var h = Math.Sqrt(0.5);
         Assert.Multiple(() => {
             Assert.That(Cover([[500 + 10 * h - 10 * h, 800 + 10 * h + 10 * h]], (0, 0), (100, 50), (500, 800), 45), Is.EqualTo(RevitCropCoverage.Inside));

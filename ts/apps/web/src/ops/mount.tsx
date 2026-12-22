@@ -14,15 +14,9 @@ import { submitCommand, useCommand } from "#/work/use-command";
 import * as contracts from "@pe/host-contracts/agent/reads/ops";
 import { Operation } from "./workspace";
 
-/** The original receipt's controls: each takes the receipt in view and runs on the host. */
 const receiptControls = ["action.read", "action.cancel"] as const;
 const HOST: ExecutionTarget = { kind: "host" };
 
-/**
- * /ops as a plain file route (ADR 0067, Contract 3). The operation is the subject (`?op=`), the
- * receipt in view is `?actionId=`; the catalog and receipts are one host reading, read again when a
- * command's receipt moves.
- */
 export function OpsRoute() {
   const place = usePlace("ops");
   const target = place.target ?? HOST;
@@ -30,10 +24,8 @@ export function OpsRoute() {
   const query = new URLSearchParams(
     useRouterState({ select: (state) => state.location.searchStr }),
   );
-  // A checkpoint has no editable Place. Keep the receipt selection in its address.
   const at = query.get("at");
   const actionId = at ? (query.get("actionId") ?? "") : place.page.actionId;
-  // The host catalog and journal stay current, outside the recorded document's answers.
   const reading = useRead(
     contracts.workspace,
     { actionId },

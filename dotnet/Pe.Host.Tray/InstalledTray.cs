@@ -16,15 +16,11 @@ internal static class InstalledTray {
                     if (await TraySingleton.RequestShowAsync(running.Launch, null)) return 0;
                 } else if (!OwnerPresent(mutexName)) {
                     if (launcher is { HasExited: true }) {
-                        // A contender exits successfully when another owner wins the mutex.
-                        // If that owner has since gone away, try once more.
                         if (retried || launcher.ExitCode != 0) return 1;
                         retried = true;
                         launcher.Dispose();
                         launcher = null;
                     }
-                    // The previous owner may have been shutting down. A concurrent start
-                    // still has to win the launcher's mutex before it can start Node.
                     launcher ??= Process.Start(new ProcessStartInfo(host) {
                         UseShellExecute = false, CreateNoWindow = true,
                     }) ?? throw new IOException("Pe.Host.exe did not start.");

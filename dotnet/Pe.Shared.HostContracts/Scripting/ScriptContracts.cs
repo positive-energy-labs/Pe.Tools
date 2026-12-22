@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Linq;
@@ -8,11 +9,7 @@ public record ScriptWorkspaceBootstrapRequest(
     string WorkspaceKey = "default"
 );
 
-/// <summary>
-///     What bootstrap seeded. `ProductAgentsPath` is the agent's guide in the agent's working directory and
-///     `MachinePropsPath` the per-machine props file the pod's project imports; both are machine state, outside
-///     every home. The workspace paths are the pod's own folder, in whichever home holds it.
-/// </summary>
+[Description("Bootstrap output. ProductAgentsPath and MachinePropsPath are machine state outside every home. The workspace paths belong to the Pod in its content home.")]
 public record ScriptWorkspaceBootstrapData(
     string WorkspaceKey,
     string ProductHomePath,
@@ -29,10 +26,7 @@ public record ScriptWorkspaceBootstrapData(
     List<string> GeneratedFiles
 );
 
-/// <summary>
-///     `WorkspaceKey` is the host's pod selector when no `SourceBundle` is supplied. Native execution never
-///     resolves it to a path: the captured manifest's id names the pod, and the host says which folder holds it.
-/// </summary>
+[Description("WorkspaceKey selects a Pod when SourceBundle is absent. Native execution uses the captured manifest ID and the directory supplied by the host. Scripts own their transactions.")]
 public record ExecuteRevitScriptRequest(
     string? ScriptContent = null,
     string? SourcePath = null,
@@ -41,7 +35,9 @@ public record ExecuteRevitScriptRequest(
     int TimeoutSeconds = 600,
     ScriptPodSourceBundle? SourceBundle = null,
     JObject? Input = null,
+    [property: Description("Answer Revit dialogs during unattended execution.")]
     bool SuppressDialogs = true,
+    [property: Description("Preview changes in a rollback group on the writable target document only. Changes to other documents and files can persist.")]
     bool Rollback = false,
     string? PodDirectory = null
 );
@@ -70,17 +66,14 @@ public record ExecuteRevitScriptData(
     object? Data = null,
     PodReceipt? Attribution = null,
     ScriptChanges? Changes = null,
-    // Every failure Revit raised while the script ran, and what became of it; null when the script never started.
+    [property: Description("Failures Revit raised during execution and their outcomes. Null when the script never started.")]
     List<ScriptFailure>? Failures = null
 );
 
-/// <summary>Element ids of one kind of change. `Ids` holds at most 2,000; `Total` counts them all.</summary>
+[Description("Element ids of one kind of change. `Ids` holds at most 2,000 and `Total` counts them all.")]
 public record ScriptChangedIds(List<long> Ids, int Total);
 
-/// <summary>
-///     Net committed element ids in the target document. Kept is false after confirmed rollback and null
-///     when recovery is uncertain. Other documents have their own identities and transaction counts.
-/// </summary>
+[Description("Net element changes observed in the target document. Kept is false after confirmed rollback and null when retention is uncertain. Commits can survive failure or cancellation. OtherDocuments reports changes in other documents separately.")]
 public record ScriptChanges(
     ScriptChangedIds Added,
     ScriptChangedIds Modified,
@@ -96,24 +89,20 @@ public record ScriptChanges(
     string? OpenId = null
 );
 
+[Description("Observed transactions and element counts in another document. A null Kept means the final state is uncertain.")]
 public record ScriptDocumentChange(string? DocumentKey, string? OpenId, string Title, List<string> Transactions,
     int Added, int Modified, int Deleted, bool? Kept);
 
-/// <summary>What became of a failure Revit raised during a script run.</summary>
+[Description("What became of a failure Revit raised during a script run.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum ScriptFailureOutcome {
-    /// <summary>The failure's transaction did not commit: nothing it did is in the document.</summary>
     RolledBack,
-    /// <summary>A warning the run acknowledged; its transaction went on.</summary>
     Dismissed,
-    /// <summary>The failure's transaction committed: a warning that stands, or a failure something resolved.</summary>
     Committed,
     Unknown
 }
 
-/// <summary>
-///     One failure in Revit's words. `DefinitionId` is Revit's failure definition GUID; `Severity` is Warning, Error or DocumentCorruption.
-/// </summary>
+[Description("One failure in Revit's words. DefinitionId is the Revit failure definition GUID. Severity is Warning, Error or DocumentCorruption.")]
 public record ScriptFailure(
     string Message,
     string Severity,
@@ -124,7 +113,7 @@ public record ScriptFailure(
     string? DocumentKey = null
 );
 
-/// <summary>What a run's source was: a saved member's bytes, a supplied draft, or operation input with no member.</summary>
+[Description("Source of a run. A saved member, a supplied draft or operation input without a member.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum PodRunOrigin {
     SavedMember,
@@ -132,7 +121,7 @@ public enum PodRunOrigin {
     Operation
 }
 
-/// <summary>A run's settled outcome. Cancelled is its own answer, never a rollback claim.</summary>
+[Description("A run's settled outcome. Cancellation does not establish rollback.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum PodRunOutcome {
     Succeeded,
@@ -140,13 +129,7 @@ public enum PodRunOutcome {
     Cancelled
 }
 
-/// <summary>
-///     One run's receipt: its source origin, outcome, and outputs. `PodId` is null when an unfiled draft stores the run
-///     in operation output.
-///     `MemberSha256` names saved bytes, so only a <see cref="PodRunOrigin.SavedMember" /> run carries it; a
-///     supplied draft keeps the path it drafts and its own bytes and hash stay in `input.json`; operation input
-///     names no member.
-/// </summary>
+[Description("The run's source, outcome and outputs. Only a saved member carries MemberSha256. A supplied draft records its own bytes and hash in input.json. Operation input names no member.")]
 public sealed record PodReceipt {
     private PodReceipt(string? podId, string? memberPath, string? memberSha256, PodRunOrigin origin,
         string operation, string? planHash, PodRunOutcome outcome, List<string> outputs, string? reason) {
@@ -173,7 +156,6 @@ public sealed record PodReceipt {
         PodRunOutcome outcome, List<string> outputs, string? reason) =>
         new(podId, null, null, PodRunOrigin.Operation, operation, planHash, outcome, outputs, reason);
 
-    /// <summary>A draft never claims a saved member's hash; operation input is not a captured member.</summary>
     public static PodReceipt ForSource(PodCapturedSourceData root, string operation, string? planHash, PodRunOutcome outcome, List<string> outputs, string? reason) =>
         root.Origin switch {
             PodRunOrigin.SavedMember => ForSavedMember(root.Id, root.Path, root.Sha256, operation, planHash, outcome, outputs, reason),

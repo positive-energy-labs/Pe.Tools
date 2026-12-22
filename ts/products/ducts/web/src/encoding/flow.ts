@@ -1,10 +1,3 @@
-/**
- * proto: encoding — which way the air runs in each segment of a group, for the flow encoding's
- * arrows. The walk is `groupTree`'s breadth-first walk from the fan's port: a segment's upstream end
- * is the connector that touches its parent in the walk (the root element's, the equipment). Supply
- * air runs with the walk, return and exhaust against it. A segment the walk never reached from the
- * port, or one whose system names neither, has no direction: absent from the map, never guessed.
- */
 import { groupTree } from "@pe/ducts-domain/topology";
 import { peerTarget } from "@pe/ducts-domain/kernel/inferred-joins";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
@@ -19,7 +12,6 @@ const sense = (classification: string | null | undefined): 1 | -1 | null => {
 const dist2 = (a: readonly number[], b: readonly number[]) =>
   (a[0]! - b[0]!) ** 2 + (a[1]! - b[1]!) ** 2 + (a[2]! - b[2]!) ** 2;
 
-/** Segment id → +1 when air runs from `polyline[0]` to its last point, -1 against. */
 export function flowDirections(snapshot: DuctSnapshot, groupId: string): Map<number, 1 | -1> {
   const out = new Map<number, 1 | -1>();
   if (!groupId) return out;

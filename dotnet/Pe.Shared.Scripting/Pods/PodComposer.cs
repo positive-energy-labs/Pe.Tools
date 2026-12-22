@@ -4,7 +4,6 @@ using Pe.Shared.HostContracts.Scripting;
 
 namespace Pe.Shared.Scripting.Pods;
 
-/// <summary>One consumed fragment: the pod whose manifest id owns it, its pod-relative path, and its bytes' SHA-256.</summary>
 public sealed record PodConsumedDependency(
     string PodId,
     string Path,
@@ -19,10 +18,6 @@ public sealed record PodCompositionResult(
     IReadOnlyList<ScriptDiagnostic> Diagnostics
 );
 
-/// <summary>
-///     Composes `$preset` and `$include` for one member. `resolve` receives the reference as written in the
-///     member; inside a foreign fragment, `@local/` is rewritten to that fragment's own `@&lt;pod-id&gt;/`.
-/// </summary>
 public static class PodComposer {
     public const string LocalPrefix = "@local/";
 
@@ -58,7 +53,6 @@ public static class PodComposer {
         );
     }
 
-    /// <summary>Every `$preset`/`$include` string value in the token, in document order.</summary>
     public static IEnumerable<JValue> DirectiveReferences(JToken token) => token switch {
         JObject obj => obj.Properties().SelectMany(property =>
             property.Name is "$preset" or "$include" && property.Value is JValue { Type: JTokenType.String } value
@@ -192,7 +186,6 @@ public static class PodComposer {
                     result.Add(child);
                 continue;
             }
-            // Any other object is one element, inserted as is.
             if (expanded is not JObject)
                 diagnostics.Add(Error("pod.settings.include", owner,
                     $"Include '{candidate["$include"]}' in an array must resolve to an object, an array or an `Items` fragment; it resolved to {Shape(expanded)}."));
@@ -201,7 +194,6 @@ public static class PodComposer {
         return result;
     }
 
-    /// <summary>What an array-position include splices: a raw array, or the `Items` of a `{ "$schema"?, "Items": [...] }` fragment.</summary>
     private static JArray? Spliced(JToken expanded) =>
         expanded switch {
             JArray array => array,

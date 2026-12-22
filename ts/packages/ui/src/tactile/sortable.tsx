@@ -13,19 +13,11 @@ interface SortableOptions {
   onValueChange?: (value: string[]) => void;
 }
 interface SortableState {
-  /** The caller's order (controlled). */
   value: string[];
-  /** The roving Tab stop. */
   focused: string | null;
-  /** The move in progress; the list renders the draft's order until it drops or cancels. */
   moving: ReorderDraft | null;
 }
 
-/**
- * The SDK's reorder + roving focus behaviors as one primitive. The order is controlled: a drop
- * asks the caller through `onValueChange` and the draft stays on screen until the new `value`
- * arrives, so there is one displacement per move and no second copy of the order to drift.
- */
 const sortable = definePrimitive({
   name: "sortable",
   options: { value: "list", onValueChange: "callback" },
@@ -73,7 +65,6 @@ const sortable = definePrimitive({
         "data-dragging": api.reorder.dragging(state, key) ? "" : undefined,
       }),
       on: {
-        // Reorder first: once an item is picked up it owns every key; until then arrows rove.
         keydown: (event, { el, api, key }) =>
           api.reorder.keydown(event as KeyboardEvent, key) ||
           api.roving.keydown(event as KeyboardEvent, el!),
@@ -89,18 +80,9 @@ const sortable = definePrimitive({
 
 const Parts = createParts(sortable, { root: "ul", item: "li" });
 
-/**
- * A list a person puts in order. Drag a row (it lifts and follows the pointer while the others
- * make room), or focus one, press Space or Enter to pick it up, move it with the arrows, Home or
- * End, and press Space or Enter to drop; Escape puts it back. Arrows move focus between rows
- * until one is picked up. `children` draws one row from its id and its current position.
- */
 export function Sortable(p: {
-  /** The accessible name of the list. */
   label: string;
-  /** Row ids in order. */
   value: readonly string[];
-  /** Called once per finished move with the new order. */
   onValueChange: (value: string[]) => void;
   children: (id: string, index: number) => ReactNode;
   className?: string;

@@ -1,7 +1,3 @@
-/**
- * Sided criteria resolve per side (velocity limit, allowance): typing one side never restates the
- * other, so the untyped side keeps its own source through typed > firm. The model store states no criterion (ADR 0053).
- */
 import { expect, it } from "vite-plus/test";
 import { resolveCriteria } from "./index.ts";
 import { stamped, TEST_FIRM } from "../../inputs.fixture.ts";
@@ -11,7 +7,6 @@ it("resolves each side of a sided criterion through its own layers", () => {
     stamped({ velocityLimitFpm: { supply: 850 }, allowanceInWg: { return: 0.1 } }),
     TEST_FIRM,
   );
-  // ba4fd56c: criteria use the shared resolver and retain units, status and version.
   expect(c.velocityLimitFpm).toEqual({
     supply: {
       value: 850,

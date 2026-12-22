@@ -3,7 +3,6 @@ import { parse, parseFragment, type DefaultTreeAdapterMap } from "parse5";
 export { writeArtifact } from "@pe/host-internal/write-artifact";
 export { sha256Hex } from "@pe/host-contracts/node/kinds";
 
-/** Served Page files and exported data URLs name media the same way. */
 export const PAGE_MEDIA: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -27,7 +26,6 @@ export const PAGE_MEDIA: Record<string, string> = {
   ".mp3": "audio/mpeg",
 };
 
-/** Validate without executing or reserializing authored bytes. Modules remain browser-checked. */
 export function validatePageHtml(html: string, fragment = false) {
   const errors: string[] = [];
   const document = (fragment ? parseFragment : parse)(html, {

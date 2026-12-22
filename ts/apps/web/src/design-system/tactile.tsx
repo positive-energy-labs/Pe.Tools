@@ -1,9 +1,3 @@
-/**
- * `@pe/ui/tactile` specimens: every control live, each with a readout a drive can assert on
- * (`data-swatch` marks the specimen, `<output>` carries its state). The popovers sit inside an
- * `AttentionScope`, so the scope's `host.contains(node)` test is visible on the page: a subject
- * inside the nested popover lights the hover readout and wears its reach rung.
- */
 import * as Atom from "effect/reactivity/Atom";
 import { useMemo, useState, type ReactNode } from "react";
 import { Section } from "@pe/ui/pane";
@@ -53,10 +47,8 @@ import {
 import { AttentionScope, useAttention, type SubjectKey } from "@pe/web-kernel/attention";
 
 const SCOPE = "swatch:tactile";
-/** Native buttons the SDK parts render wear write's framed control face. */
 const framed = { "data-control": "framed" } as const;
 
-/** A readout line a drive reads: a label and its live value. */
 const Readout = (p: { name: string; children: ReactNode }) => (
   <p className="text-ink-2">
     {p.name}:{" "}
@@ -282,7 +274,6 @@ function Reorder() {
   );
 }
 
-/** The tactile family's specimens; mount.tsx wraps them in the family's region. */
 export function TactileSpecimens() {
   return (
     <>

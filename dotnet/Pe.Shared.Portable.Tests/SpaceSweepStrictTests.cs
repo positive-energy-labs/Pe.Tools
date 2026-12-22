@@ -5,15 +5,6 @@ using Pe.Space;
 
 namespace Pe.Shared.Portable.Tests;
 
-/// <summary>
-///     Portable engine proofs for strict unexempted sweeps (r-pin-launch-thin-smuggle) and honest
-///     negative burial depth on enclosed runs (r-sweep-enclosed-zero-distance):
-///     1) Free-air path clear of <c>duct-a</c> -&gt; FullClear.
-///     2) Path starting on or inside <c>duct-a</c> -&gt; FullBlocked naming <c>duct-a</c>.
-///     3) Root's thin-beam smuggle cases (c2-c6) -&gt; FullBlocked.
-///     4) Unknown members (e.g. <c>launchElement</c>) on clearance/sweep/filter/question JSON -&gt; Gap(UnsupportedQuestion).
-///     5) Fully enclosed runs report honest strictly-negative burial depth (never 0).
-/// </summary>
 [TestFixture]
 public sealed class SpaceSweepStrictTests {
     private static readonly Placement HostPlacement = new("host-doc", null);
@@ -93,19 +84,16 @@ public sealed class SpaceSweepStrictTests {
     public void FreeAirClearOfDuctA_Clears_WhileStartingOnOrInsideDuctA_Blocks() {
         var world = BuildWorld();
 
-        // Free air clear of duct-a (z >= 1.2 with 0.1 clearance -> start at z=1.7 running +Z).
         var clear = RunClearance(world, [[2, 0.5, 1.7], [2, 0.5, 4]], 1, 1, 0.1);
         Assert.That(clear.Status, Is.EqualTo(SpaceReplayStatus.Answered));
         Assert.That(clear.Clearance!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullClear));
         Assert.That(clear.Clearance.MinClearanceFt, Is.Null);
         Assert.That(clear.Clearance.Obstructions, Is.Empty);
 
-        // Starting ON duct-a top face -> blocked naming duct-a.
         var onFace = RunClearance(world, [[2, 0.5, 1], [2, 0.5, 4]], 1, 1, 0.1);
         Assert.That(onFace.Clearance!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullBlocked));
         Assert.That(onFace.Clearance.Obstructions!.Select(o => o.Handle.UniqueId), Contains.Item("duct-a"));
 
-        // Starting INSIDE duct-a -> blocked naming duct-a.
         var inside = RunClearance(world, [[2, 0.5, 0.5], [2, 0.5, 4]], 1, 1, 0);
         Assert.That(inside.Clearance!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullBlocked));
         Assert.That(inside.Clearance.Obstructions!.Select(o => o.Handle.UniqueId), Contains.Item("duct-a"));
@@ -151,12 +139,10 @@ public sealed class SpaceSweepStrictTests {
         };
 
         foreach (var (label, qJson, badMember) in payloads) {
-            // Direct deserialization with SpaceReplayProtocol settings refuses unknown members via MissingMemberHandling.Error.
             var ex = Assert.Throws<JsonSerializationException>(() =>
                 JsonConvert.DeserializeObject<SpaceReplayQuestion>(qJson, settings), label);
             Assert.That(ex!.Message, Does.Contain(badMember), label);
 
-            // Runner entrance (SpaceReplay.ExecuteJson) turns unknown members into a typed UnsupportedQuestion gap.
             var reqJson = $$"""{"schemaVersion":1,"snapshot":{{snapJson}},"question":{{qJson}}}""";
             var resp = SpaceReplay.ExecuteJson(reqJson, world.Chunks);
             Assert.That(resp.Status, Is.EqualTo(SpaceReplayStatus.Gap), label);
@@ -164,7 +150,6 @@ public sealed class SpaceSweepStrictTests {
             Assert.That(resp.Gap.Reason, Does.Contain(badMember), label);
             Assert.That(resp.Provenance.ObservationId, Is.EqualTo(world.Snap.ObservationId), label);
 
-            // Zero-evidence path also refuses unknown members instead of returning OutsideReach.
             var noEvJson = $$"""{"schemaVersion":1,"snapshot":null,"question":{{qJson}}}""";
             var noEv = SpaceReplay.ExecuteJson(noEvJson, new Dictionary<string, byte[]>());
             Assert.That(noEv.Status, Is.EqualTo(SpaceReplayStatus.Gap), $"{label} (no evidence)");
@@ -172,7 +157,6 @@ public sealed class SpaceSweepStrictTests {
             Assert.That(noEv.Gap.Reason, Does.Contain(badMember), $"{label} (no evidence)");
         }
 
-        // Top-level unknown field on SpaceReplayRequest is also refused cleanly.
         var topLevelJson = "{\"schemaVersion\":1,\"snapshot\":" + snapJson + ",\"rogueTopLevel\":123,\"question\":{\"kind\":\"census\",\"census\":{\"box\":[0,0,0,2,2,2]}}}";
         var topLevelResp = SpaceReplay.ExecuteJson(topLevelJson, world.Chunks);
         Assert.That(topLevelResp.Status, Is.EqualTo(SpaceReplayStatus.Gap));
@@ -184,7 +168,6 @@ public sealed class SpaceSweepStrictTests {
     public void EnclosedInSolid_ReportsHonestNegativeBurialDepth_NeverZero() {
         var world = BuildWorld();
 
-        // Centered tiny needle inside beam-b [5..6, -3..4, 2..3]: centre (5.5, 0.5, 2.5) is 0.5 ft from nearest face.
         var centered = RunClearance(world, [[5.2, 0.5, 2.5], [5.8, 0.5, 2.5]], 0.01, 0.01, 0);
         Assert.That(centered.Clearance!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullBlocked));
         Assert.That(centered.Clearance.Segments.Single().SurfaceObservation, Is.EqualTo("enclosed-in-solid"));
@@ -192,12 +175,10 @@ public sealed class SpaceSweepStrictTests {
         Assert.That(centered.Clearance.MinClearanceFt, Is.EqualTo(-0.5).Within(1e-6));
         Assert.That(centered.Clearance.Obstructions!.Single().DistanceFt, Is.EqualTo(-0.5).Within(1e-6));
 
-        // Off-center needle inside beam-b: centre (5.2, 0.5, 2.5) is 0.2 ft from x=5 face.
         var offCenter = RunClearance(world, [[5.2, 0.0, 2.5], [5.2, 1.0, 2.5]], 0.01, 0.01, 0);
         Assert.That(offCenter.Clearance!.Segments.Single().SurfaceObservation, Is.EqualTo("enclosed-in-solid"));
         Assert.That(offCenter.Clearance.MinClearanceFt, Is.EqualTo(-0.2).Within(1e-6));
 
-        // Enclosed box flush with beam-b's x=5 face (width 0.5, centre at x=5.25 -> 0.25 ft buried, never 0).
         var flushInside = RunClearance(world, [[5.25, 0.0, 2.5], [5.25, 1.0, 2.5]], 0.5, 0.5, 0);
         Assert.That(flushInside.Clearance!.Segments.Single().SurfaceObservation, Is.EqualTo("enclosed-in-solid"));
         Assert.That(flushInside.Clearance.MinClearanceFt, Is.EqualTo(-0.25).Within(1e-6));
@@ -208,9 +189,6 @@ public sealed class SpaceSweepStrictTests {
     public void BuriedProfileWithClearanceReachingEnclosingFace_ReportsNegativeBurialDepth_NeverPositiveNear() {
         var world = BuildWorld();
 
-        // r-sweep-buried-near-positive: 0.9x0.9 profile buried inside beam-b [5..6, -3..4, 2..3] with clearance=0.1.
-        // Distance from profile boundary to beam-b's faces is +0.05 ft (< 0.1 clearance), so surface witness is NEAR (+0.05).
-        // Inside-solid MUST win over NEAR, reporting HIT / enclosed-in-solid with honest negative burial depth (-0.5 ft).
         var buriedNear = RunClearance(world, [[5.5, 0.0, 2.5], [5.5, 1.0, 2.5]], 0.9, 0.9, 0.1);
         Assert.That(buriedNear.Status, Is.EqualTo(SpaceReplayStatus.Answered));
         Assert.That(buriedNear.Clearance!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullBlocked));
@@ -225,7 +203,6 @@ public sealed class SpaceSweepStrictTests {
         Assert.That(obs.SurfaceObservation, Is.EqualTo("enclosed-in-solid"));
         Assert.That(obs.DistanceFt, Is.EqualTo(-0.5).Within(1e-6));
 
-        // Off-center buried 0.5x0.5 inside beam-b (centre at x=5.3, face gap 0.05 < clearance 0.2 -> buried -0.3 ft).
         var offCenterBuried = RunClearance(world, [[5.3, 0.0, 2.5], [5.3, 1.0, 2.5]], 0.5, 0.5, 0.2);
         Assert.That(offCenterBuried.Clearance!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullBlocked));
         Assert.That(offCenterBuried.Clearance.Segments.Single().Verdict, Is.EqualTo("HIT"));

@@ -5,7 +5,6 @@ using Pe.Revit.Extensions.FamDocument;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Revit observations, not an adopted optimization. Every method starts from the same saved family.</summary>
 [TestFixture]
 public sealed class ValueWriteExperimentTests {
     private static readonly ForgeTypeId[] Specs =
@@ -140,7 +139,7 @@ public sealed class ValueWriteExperimentTests {
                     throw new InvalidOperationException("injected after partial formula write");
                 } catch (InvalidOperationException) { tx.RollBack(); }
             }
-            fm = doc.FamilyManager; // Rollback invalidates the previously acquired FamilyManager wrapper.
+            fm = doc.FamilyManager;
             var after = Read(doc);
             var restored = JsonConvert.SerializeObject(before) == JsonConvert.SerializeObject(after)
                 && fm.CurrentType.Name == initialType && fm.get_Parameter("FFSelector") == null;
@@ -224,7 +223,6 @@ public sealed class ValueWriteExperimentTests {
         var sw = Stopwatch.StartNew();
         try { action(); } finally { phases[name] = sw.Elapsed.TotalMilliseconds; }
     }
-    // Called from finally blocks: a failed evidence write is logged, never thrown, so it cannot replace the test's own failure.
     private static void Write(string output, List<object> results, List<string> failures) {
         try {
             File.WriteAllText(Path.Combine(output, "value-experiment.json"), JsonConvert.SerializeObject(new {

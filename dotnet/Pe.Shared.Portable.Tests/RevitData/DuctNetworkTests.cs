@@ -3,7 +3,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Shared.Tests.RevitData;
 
-/// <summary>The Revit-free half of ducts.snapshot over a hand-built graph.</summary>
 [TestFixture]
 public sealed class DuctNetworkTests {
     private static DuctConnector Port(int index, long? to = null, int toPort = 0) =>
@@ -20,8 +19,6 @@ public sealed class DuctNetworkTests {
 
     [Test]
     public void One_root_tree_sums_terminal_flow_and_health_names_its_open_end() {
-        // AHU 1 -> duct 10 -> tee 20 -> duct 11 -> terminal 30 (100 cfm)
-        //                             \-> duct 12 -> terminal 31 (50 cfm), duct 12 also has an open port.
         var nodes = new List<DuctNode> {
             Node(1, DuctNodeKind.Equipment, [Port(1, 10, 1)]),
             Node(20, DuctNodeKind.Fitting, [Port(1, 10, 2), Port(2, 11, 1), Port(3, 12, 1)]),
@@ -43,7 +40,6 @@ public sealed class DuctNetworkTests {
         Assert.That(group.TerminalCount, Is.EqualTo(2));
         Assert.That(a.Flows.ToDictionary(f => f.SegmentId, f => f.Cfm),
             Is.EquivalentTo(new Dictionary<long, double> { [10] = 150, [11] = 100, [12] = 50 }));
-        // Health is keyed by element and connector; the retired root kinds (no-fan-static, no-root) are gone.
         Assert.That(DuctHealth.Assess(a.Nodes, a.Segments, DuctHealth.Tolerances(null)).Select(i => i.Id),
             Is.EquivalentTo(new[] { "open-end:12:3" }));
         Assert.That(a.Nodes.Single(n => n.Id == 1).GroupId, Is.Null, "equipment is cut out of every group");

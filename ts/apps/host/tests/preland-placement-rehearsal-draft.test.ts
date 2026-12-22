@@ -1,12 +1,3 @@
-/** owner-preland-3: a build citing a rehearsal of "convert the current draft" is bound to the exact
- * draft that rehearsal converted (generation and content digest, recorded by Revit on the run).
- * Real desktop host, journal, pe.db, CAS and the Release runner; only the Revit producer is
- * scripted. Revit's own refusal of another draft (`PlacementDraftRules.Pin`) is proven by the
- * portable `PrelandPlacementDraftTests` and the R25 rehearsal proof; here the host must carry the
- * rehearsed pins it alone may set, and refuse early when it already holds a re-solve.
- * preland-astra-01: a blank intent is refused at both doors before Revit sees it (#1), and a pinned
- * replacement earns its receipt by the generation Revit checked, not the one it made (#3); a pin is
- * admitted in Revit's canonical spelling, and a blank one is refused before Revit sees it (#3). */
 import { actionReceiptSchema, type ActionReceipt } from "@pe/host-contracts/agent";
 import type { PlacementBuild } from "@pe/host-contracts/generated";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -21,7 +12,6 @@ import { bootSpaceHost } from "./space-host.ts";
 import { DOC, FENCE } from "./space-snapshot-fixtures.ts";
 
 const key = "placement.build.apply";
-/** The draft the rehearsal converted (G1) and the draft a later solve replaced it with (G2). */
 const G1 = converted(DOC).generation!;
 const G2 = "0b9e7d6c-5a4f-4e3d-9c2b-1a0f9e8d7c6b";
 const REHEARSED = { generation: G1, digest: "rehearsed-content-g1" };
@@ -39,7 +29,6 @@ const drafted = (generation: string): PlacementBuild.Res.Response => ({
   placedUniqueIds: [],
   report: "VERDICT: clear to commit.",
 });
-/** What Revit answers when the live draft is not the pinned one (PlacementDraftRules.Pin). */
 const draftChanged: PlacementBuild.Res.Response = {
   ...converted(DOC),
   state: "refused",
@@ -54,8 +43,6 @@ const draftChanged: PlacementBuild.Res.Response = {
   report: "REFUSED: Draft content changed since it was pinned.",
 };
 
-/** One host over one state root, a forked alternative and a confirmed Level 1 rehearsal that
- * converted the existing draft; Revit recorded `rehearsed` as the draft it converted. */
 async function world(
   rehearsed: typeof REHEARSED | null,
   run: (w: Awaited<ReturnType<typeof open>>) => Promise<void>,
@@ -153,7 +140,6 @@ async function open(
       expect(res.status).toBe(200);
       return json(res.bytes);
     },
-    /** Submit one build; its scripted native reply is `reply`. */
     submit: async (input: Record<string, unknown>, reply: unknown) => {
       state.outcome = reply;
       const id = crypto.randomUUID();
@@ -174,7 +160,6 @@ async function open(
   };
 }
 
-/** A build that settles with Revit's reply kept as its receipt. */
 async function built(
   w: Awaited<ReturnType<typeof open>>,
   input: Record<string, unknown>,
@@ -187,7 +172,6 @@ async function built(
   return action.result as any;
 }
 
-/** Refused at admission: the stated problem, nothing sent to Revit, nothing recorded. */
 async function refusedBefore(
   w: Awaited<ReturnType<typeof open>>,
   input: Record<string, unknown>,
@@ -221,14 +205,11 @@ test("owner-preland-3: rehearse at G1, re-solve to G2, a build citing the G1 reh
 test("owner-preland-3: a build citing the rehearsal is pinned to the rehearsed generation and content, never the caller's", async () => {
   await world(REHEARSED, async (w) => {
     const { rehearsalRunId } = w;
-    // The caller names no draft of its own: the rehearsal names it.
     await refusedBefore(
       w,
       { action: "convert", mode: "manual", expectedGeneration: G2, rehearsalRunId },
       "build.rehearsed-design",
     );
-    // A designer dragged a placeholder after the rehearsal (the host cannot see it): the build carries
-    // the rehearsed pins and Revit's refusal is what the receipt keeps, never a conversion.
     const refused = await built(
       w,
       { action: "convert", mode: "manual", rehearsalRunId },
@@ -243,8 +224,6 @@ test("owner-preland-3: a build citing the rehearsal is pinned to the rehearsed g
       expectedDocumentKey: DOC,
     });
     expect(refused).toMatchObject({ state: "refused", failureKind: "stale-draft", rehearsalRunId });
-    // The unchanged draft converts, and Keep of that increment is pinned to its generation and to the
-    // rehearsed content, which Revit checks against the content the increment was converted from.
     const manual = await built(
       w,
       { action: "convert", mode: "manual", rehearsalRunId },
@@ -320,14 +299,12 @@ test("preland-astra-01 #1: a blank intentJson is refused at the build and rehear
 test("preland-astra-01 #3: a pinned replacement earns its receipt by the generation Revit checked, not the one it made", async () => {
   await world(REHEARSED, async (w) => {
     const design = { level: "Level 1", intentJson: JSON.stringify({ terminal: 55 }) };
-    // Solve pinned to G1 replaces it with G2: Revit checked G1 and made G2.
     const solved = await built(
       w,
       { action: "solve", ...design, expectedGeneration: G1 },
       { ...drafted(G2), checkedGeneration: G1 },
     );
     expect(solved).toMatchObject({ state: "drafted", generation: G2, checkedGeneration: G1 });
-    // Automatic conversion with an intent, pinned to G2, solves G3 and keeps it.
     const G3 = "7d1e2f3a-4b5c-4d6e-8f70-819203a4b5c6";
     const automatic = await built(
       w,
@@ -343,7 +320,6 @@ test("preland-astra-01 #3: a pinned replacement earns its receipt by the generat
       },
     );
     expect(automatic).toMatchObject({ state: "kept", generation: G3, checkedGeneration: G2 });
-    // Revit checked another draft than the pinned one: an incident, never a receipt.
     const wrong = await built(
       w,
       { action: "solve", ...design, expectedGeneration: G1 },
@@ -353,7 +329,6 @@ test("preland-astra-01 #3: a pinned replacement earns its receipt by the generat
     expect(wrong.reasons).toEqual([
       expect.stringMatching(/checked draft generation .* not the admitted/),
     ]);
-    // A generation-preserving action still leaves exactly the pinned draft.
     const manual = await built(
       w,
       { action: "convert", mode: "manual", level: "Level 1", expectedGeneration: G1 },
@@ -370,7 +345,6 @@ test("preland-astra-01 #3: an uppercase or padded pin is admitted canonical and 
   await world(REHEARSED, async (w) => {
     const design = { level: "Level 1", intentJson: JSON.stringify({ terminal: 55 }) };
     for (const pin of [G1.toUpperCase(), `  ${G1} `]) {
-      // Solve pinned to G1 (spelled otherwise): Revit checked canonical G1 and made G2.
       const solved = await built(
         w,
         { action: "solve", ...design, expectedGeneration: pin },
@@ -384,7 +358,6 @@ test("preland-astra-01 #3: an uppercase or padded pin is admitted canonical and 
       expect(w.issued.at(-1), "Revit is sent the canonical pin").toMatchObject({
         expectedGeneration: G1,
       });
-      // Manual conversion pinned to G1 leaves G1.
       const manual = await built(
         w,
         { action: "convert", mode: "manual", level: "Level 1", expectedGeneration: pin },

@@ -3,10 +3,7 @@ using Autodesk.Revit.UI;
 namespace Pe.Revit.Extensions.ProjDocument;
 
 public static class UIApplicationDocumentSessionExtensions {
-    // FOOTGUN: use this handle (Revit's own UIApplication/UIControlledApplication.MainWindowHandle) to
-    // parent modal dialogs and message windows. Starting with Revit 2019,
-    // System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle is no longer a reliable way to
-    // retrieve the Revit main window — MainWindowHandle replaces it.
+    // FOOTGUN: Since Revit 2019, Process.MainWindowHandle can select the wrong parent for modal dialogs. Use UIApplication.MainWindowHandle.
     public static IntPtr GetActiveWindowHandle(this UIApplication uiApp) =>
         uiApp?.MainWindowHandle ?? IntPtr.Zero;
 

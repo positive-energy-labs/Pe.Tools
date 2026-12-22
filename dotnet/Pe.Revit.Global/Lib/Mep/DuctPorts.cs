@@ -4,15 +4,10 @@ using DuctShape = Pe.Shared.RevitData.Ducts.DuctShape;
 
 namespace Pe.Revit.Global.Lib.Mep;
 
-/// <summary>
-///     The Revit half of `ducts.ports`: a bounded exact-element read of every physical HVAC port, independent of
-///     <see cref="DuctSnapshots" />' network analysis. Read-only: opens no transaction.
-/// </summary>
 public static class DuctPorts {
     public static DuctPortsData Read(Document document, IReadOnlyList<long> elementIds) {
         var ids = new DuctPortsRequest(elementIds).UniqueElementIds();
-        // Same FOOTGUN as DuctSnapshots: under network-based calculations Revit 2025's Connector.Flow getter can raise an
-        // uncatchable AccessViolationException. A try/catch cannot guard it, so the read is withheld, never attempted.
+        // FOOTGUN: With network calculations enabled, reading Connector.Flow can crash Revit 2025 with an uncatchable access violation.
 #if REVIT2023
         const bool network = false;
 #else
@@ -63,7 +58,6 @@ public static class DuctPorts {
         if (new[] { diameter, width, height }.Any(value => value is { } size && (!IsFinite(size) || size <= 0)))
             throw new InvalidOperationException($"Element {ownerId} connector {port.Id}: shape dimension is not finite and positive.");
         var connected = Require("IsConnected", () => port.IsConnected);
-        // Every physical peer, where DuctSnapshots keeps only the first.
         var peers = Require("AllRefs", () => MepConnectors.Peers(port, Domain.DomainHvac)
             .Select(other => new DuctRef(other.Owner.Id.Value(), other.Id))
             .Distinct().OrderBy(peer => peer.ElementId).ThenBy(peer => peer.Connector).ToArray());
@@ -93,14 +87,11 @@ public static class DuctPorts {
             Fact(() => FlowParameter(port), error => new DuctFlowParameter(DuctReadState.Error, null, null, null, null, null, null, null, error)));
     }
 
-    /// <summary>Run one optional fact read; a Revit refusal becomes that fact's error instead of failing the row.</summary>
     private static T Fact<T>(Func<T> read, Func<string, T> failed) {
         try { return read(); }
         catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) { return failed($"{ex.GetType().FullName}: {ex.Message}"); }
     }
 
-    // The family connector's RBS_DUCT_FLOW_PARAM association, matched by parameter id on the instance, then its type.
-    // Native-observed only for a shared project parameter; family-to-project id identity is otherwise unproven.
     private static DuctFlowParameter FlowParameter(Connector port) {
         DuctFlowParameter Absent(string why) => new(DuctReadState.Absent, null, null, null, null, null, null, why, null);
         if (port.GetMEPConnectorInfo() is not MEPFamilyConnectorInfo info) return Absent("connector has no family connector info");

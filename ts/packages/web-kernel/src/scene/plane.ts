@@ -1,11 +1,3 @@
-/**
- * The plane viewport (a Page key): one pose math for axis pictures and floor plans (`use-plane-viewport.ts` is its gesture hook). A viewport puts content point
- * (u, v) at canvas px (u * scale + tx, ty -+ v * scale): Space's frames are v up, a plan's
- * content is y down.
- *
- * Space's three axis pictures are right-handed (u x v = w) with w toward the viewer: top (X, Y | Z),
- * north (-X, Z | Y), east (Y, Z | X). The renderer's clip shader (`frameOf`) repeats this mapping.
- */
 import type { PlaneViewport } from "@pe/host-contracts/agent";
 
 import type { Bounds2, Viewport2 } from "../lib/affine-frame.ts";
@@ -16,10 +8,8 @@ export type { PlaneViewport };
 export type PlaneAxis = "top" | "north" | "east";
 export const AXIS_LABEL: Record<PlaneAxis, string> = { top: "Top", north: "North", east: "East" };
 
-/** An axis frame's extent in feet: u, v span the drawing plane, w is the depth toward the viewer. */
 export type Rect = { u0: number; u1: number; v0: number; v1: number; w0: number; w1: number };
 
-/** World (x, y, z) to frame (u, v, w). Linear, so it maps directions too. */
 export function toFrame(axis: PlaneAxis, p: ArrayLike<number>): [number, number, number] {
   const x = p[0]!,
     y = p[1]!,
@@ -47,11 +37,9 @@ export function frameRect(axis: PlaneAxis, b: Bounds): Rect {
   };
 }
 
-/** The interactive zoom range, px per content unit. */
 export const PLANE_ZOOM = [0.02, 24] as const;
 export const clampZoom = (scale: number) => Math.min(PLANE_ZOOM[1], Math.max(PLANE_ZOOM[0], scale));
 
-/** `box` centred in `size` at the scale that fits it, less `pad` px a side and a `margin` divisor. */
 function fitBox(
   box: Bounds2,
   size: Viewport2,
@@ -72,11 +60,9 @@ function fitBox(
   };
 }
 
-/** A plan's content (y down) filling `size`, `pad` px in from each edge, within the zoom range. */
 export const fitView = (box: Bounds2, size: Viewport2, pad = 0): PlaneViewport =>
   fitBox(box, size, { pad, margin: 1, up: false, clamp: true });
 
-/** An axis frame's bounds (v up) filling `size` with a margin; not zoom-clamped, it is in feet. */
 export function fitPlane(axis: PlaneAxis, bounds: Bounds, size: Viewport2): PlaneViewport {
   const r = frameRect(axis, bounds);
   return fitBox({ minX: r.u0, maxX: r.u1, minY: r.v0, maxY: r.v1 }, size, {
@@ -87,13 +73,11 @@ export function fitPlane(axis: PlaneAxis, bounds: Bounds, size: Viewport2): Plan
   });
 }
 
-/** The frame point at the canvas centre. */
 export const planeCentre = (v: PlaneViewport, size: Viewport2): [number, number] => [
   (size.width / 2 - v.tx) / v.scale,
   (v.ty - size.height / 2) / v.scale,
 ];
 
-/** Axis views obey the same subject extent and pan box as the parallel orbit. */
 export function boundPlane(
   axis: PlaneAxis,
   v: PlaneViewport,
@@ -109,7 +93,6 @@ export function boundPlane(
   return scale === v.scale && tx === v.tx && ty === v.ty ? v : { ...v, scale, tx, ty };
 }
 
-/** Zoom by `k` about canvas px (x, y), which stays over the same frame point. */
 export const zoomPlane = (v: PlaneViewport, k: number, x: number, y: number): PlaneViewport => ({
   kind: "plane",
   scale: v.scale * k,
@@ -117,7 +100,6 @@ export const zoomPlane = (v: PlaneViewport, k: number, x: number, y: number): Pl
   ty: y - (y - v.ty) * k,
 });
 
-/** Same pose within what a page key keeps (three decimals). */
 export const samePlane = (a: PlaneViewport, b: PlaneViewport) =>
   Math.abs(a.scale / b.scale - 1) < 1e-3 &&
   Math.abs(a.tx - b.tx) < 0.01 &&

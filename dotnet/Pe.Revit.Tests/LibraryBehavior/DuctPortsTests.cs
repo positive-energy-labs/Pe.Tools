@@ -6,10 +6,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     `ducts.ports` on one real duct: both end ports with finite frames, and Connector.Flow withheld (absent, never read)
-///     under network-based calculations, where its getter can kill Revit. Both reads see committed changes before rollback.
-/// </summary>
 [TestFixture]
 public sealed class DuctPortsTests {
     [Test]
@@ -20,7 +16,6 @@ public sealed class DuctPortsTests {
             using var group = new TransactionGroup(document, "ducts.ports proof");
             Assert.That(group.Start(), Is.EqualTo(TransactionStatus.Started));
 
-            // Create the duct with legacy calculations already active. Never read flow during an engine change.
             SetNetworkCalculations(false);
             var ductType = Rehearse.First<DuctType>(document, t => t.Shape == ConnectorProfileType.Round).Id;
             var systemType = Rehearse.First<MechanicalSystemType>(document,
@@ -33,7 +28,6 @@ public sealed class DuctPortsTests {
                 Assert.That(create.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
 
-            // A native crash can close the runner pipe before NUnit returns any output.
             app.WriteJournalComment("DuctPortsTests: legacy read starting", true);
             var legacy = DuctPorts.Read(document, [ductId]);
             app.WriteJournalComment("DuctPortsTests: legacy read returned", true);

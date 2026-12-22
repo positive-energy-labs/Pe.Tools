@@ -1,4 +1,3 @@
-// Compiled by this package's `check`, never run: every `@ts-expect-error` is a declaration `tsc` must refuse.
 import { z } from "zod";
 import {
   cell,
@@ -42,7 +41,6 @@ define({ ...base, commands: { "rooms.merge": { ...write, writes: { traces: ["nam
 // @ts-expect-error a reading whose source is no home of the product
 define({ ...base, readings: { plans: { ...product.readings.plans, sources: ["carriers"] } } });
 
-// M1: a route reads only a declared reading, by its name.
 const route = { fields: {} };
 const routed = define({ ...base, routes: { rooms: { ...route, core: "plans" } } });
 const key: "rooms" = routed.routes.rooms.key;
@@ -51,12 +49,10 @@ define({ ...base, routes: { rooms: { ...route, core: "stray" } } });
 // @ts-expect-error a route's reads, by pane, are held to the same list
 define({ ...base, routes: { rooms: { ...route, reads: { a: ["stray", () => ({})] } } } });
 
-// M2: a cell carries a value domain, and the sheet's placement follows from the home it lands in.
 const placed = sheetCells(product).name?.home;
 // @ts-expect-error a cell with a bare schema and no value domain
 cell(z.string(), "subject");
 
-// M3: only the constructors and the generated handle make a home.
 const carrier = familyParameter("room.name");
 const homes = { ...product.homes, carrier };
 const { kind, key: homeKey, takes, cost, place } = carrier;
@@ -69,7 +65,6 @@ const byHand = { domain: product.cells.people.domain, per: "route" } as const;
 // @ts-expect-error a cell written by hand
 define({ ...base, cells: { ...product.cells, byHand } });
 
-// M4: a cell lands in at most one home across every command.
 const one = { ...write, writes: { regions: ["name"] } } as const;
 define({ ...base, homes, commands: { "rooms.merge": one } });
 define({

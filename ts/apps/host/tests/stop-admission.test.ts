@@ -1,14 +1,3 @@
-/**
- * Stop at the desktop host's live `@pe/host-core` doors (ADR 0038, P-024), with zero mocks:
- * - Real `RunRegistry` + `writer()` + `WorkWrite` + real `/actions/blobs` HTTP route (`blobUploadRoute`)
- * - Real `ActionJournal` + `RevitFleet` + `desktopRevitTransportLayer` over a real loopback HTTP+SSE bridge
- *   and a tmpdir `pe.db` with a write gate on `AuthorityDb.tx`
- *
- * Proves:
- * 1. A stopped or ended Pea turn never writes Work or stages an upload (`run.closed` / `run.none` 403),
- *    while a human and an open Pea turn succeed.
- * 2. Stop sends `POST /op/:id/cancel` over the wire to Revit IMMEDIATELY while `AuthorityDb`'s write lock is held.
- */
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
@@ -49,7 +38,6 @@ const idOf = (caller: Caller): RequestIdentityValue => ({
   caller,
   readOnly: false,
 });
-/** Lets every fiber and Promise queued now run before the test looks again. */
 const settleTurn = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 effectTest(
@@ -120,7 +108,6 @@ effectTest(
       for (const pea of [stopped, ended, open])
         if (pea.kind === "pea" && pea.run) yield* runs.open(pea.run, [], false);
 
-      // While the turns are open, both doors admit them.
       expect(
         yield* Effect.exit(writer(idOf(stopped)).pipe(Effect.provideService(RunRegistry, runs))),
       ).toSatisfy(Exit.isSuccess);
@@ -146,7 +133,6 @@ effectTest(
         expect(blobs.headers.get("x-pe-refusal")).toBe(problem);
       }
 
-      // A turn with no run is refused too; a person and an untouched turn are not.
       const loose: Caller = { kind: "pea", context: "ctx-loose", thread: "t-loose" };
       expect(yield* workRefusal(loose)).toMatchObject({ status: 403, problem: "run.none" });
       const looseBlobs = yield* upload(loose);
@@ -308,7 +294,6 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
         const journal = Context.get(ctx, ActionJournal);
         const fleet = Context.get(ctx, RevitFleet);
 
-        // Wait until RevitFleet has attached the loopback bridge session.
         for (let i = 0; i < 100; i++) {
           const roster = yield* fleet.roster;
           if (roster.sessions.some((s) => s.sessionId === endpoint.sessionId)) break;
@@ -347,7 +332,6 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
           .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx));
         const stepId = yield* Deferred.await(entered);
 
-        // Hold AuthorityDb's write gate: a second admission waits on the gate.
         gate = new Promise<void>((resolve) => {
           openGate = resolve;
         });
@@ -363,7 +347,6 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
         for (let i = 0; i < 50 && !parked.has("journal.execute"); i++) yield* settleTurn;
         const admissionWaiting = parked.has("journal.execute");
 
-        // Stop must send POST /op/:id/cancel over the wire IMMEDIATELY while AuthorityDb's write gate is still held.
         const stopFiber = yield* Effect.forkChild(
           runs.apply({ type: "stop-requested", thread: "t-stop", turn: "turn-1" }),
         );
@@ -371,7 +354,6 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
           if (cancels.length && parked.has("journal.cancel-run")) break;
           yield* Effect.promise(() => new Promise((r) => setTimeout(r, 15)));
         }
-        // The reply can park step settlement too. Observe Stop itself before releasing the gate.
         const sent = [...cancels];
         openGate();
         gate = null;

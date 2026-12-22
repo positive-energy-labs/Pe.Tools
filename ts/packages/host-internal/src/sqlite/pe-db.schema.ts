@@ -15,7 +15,6 @@ export { documentLineage } from "./schema-revit.ts";
 export { homeWrite } from "./schema-homes.ts";
 export { kv } from "./schema-meta.ts";
 
-/** Authoritative tables and constraints for the host’s durable SQLite database. */
 export const peDbSchema = {
   geometryChunk,
   pendingGeometry,

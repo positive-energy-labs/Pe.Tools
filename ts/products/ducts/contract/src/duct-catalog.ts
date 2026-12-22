@@ -27,10 +27,6 @@ const axisSchema = z.strictObject({
   input: inputSchema.optional(),
 });
 
-/** Published orientation stays intact. `result.from` selects direct lookup or inversion.
- * Inputs use snapshot US units; scale and divideBy are explicit, never executable expressions.
- * Each grid shares one page citation; split a multi-page table into separate table ids.
- */
 const fileTableSchema = z.strictObject({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -50,11 +46,9 @@ const fileTableSchema = z.strictObject({
     toInWg: z.number().positive(),
     velocityBasis: z.literal("connector"),
     note: z.string().min(1),
-    /** Return/exhaust static multiplier and the page that states it. */
     returnAir: z
       .strictObject({ factor: z.number().positive(), page: z.number().int().positive() })
       .optional(),
-    /** The page that says total = static + velocity pressure. */
     totalPage: z.number().int().positive().optional(),
   }),
 });
@@ -77,7 +71,6 @@ const grid = (t: FileTable, ctx: z.RefinementCtx) => {
       message: "Invalid grid dimensions, monotonic axes, input mappings or pressure units",
     });
 };
-/** A served table, the shape pricing consumes: its home is required, so a table recorded before homes were stamped no longer decodes. */
 export const catalogTableSchema = fileTableSchema
   .extend({
     home: z.strictObject({ tier: z.enum(["user", "project", "firm"]), file: z.string().min(1) }),

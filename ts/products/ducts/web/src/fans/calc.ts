@@ -47,7 +47,6 @@ const baseSlot = createFansDomainSlot({
 
 export const fansCalc = {
   ...baseSlot,
-  // The design it depends on, read across routes: one line and a link that opens /ducts on it.
   from: (read: FansSlotRead, search) => {
     if (read?.ductSystemsRevision == null) return null;
     const firm = read.calcView.firm;
@@ -84,7 +83,6 @@ export const fansCalc = {
     ...baseSlot.bindings,
     writeIntent: {
       ...baseSlot.bindings.writeIntent!,
-      // The contract declares the enum; the browser only lists the scopes this read offers.
       domain:
         baseSlot.bindings.writeIntent!.domain.kind === "enum"
           ? { ...baseSlot.bindings.writeIntent!.domain, choices: scopeChoices }

@@ -5,10 +5,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     `ConnectorRevitNames` against the Revit enums themselves: every contract value names a member apply can parse,
-///     and every member capture can read maps back. A Revit year that renames a member fails here, not in an apply.
-/// </summary>
 [TestFixture]
 public sealed class ConnectorRevitNamesCensusTests {
     [Test]

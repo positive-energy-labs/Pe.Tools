@@ -6,20 +6,6 @@ import {
   defaultApertureGateway,
 } from "@pe/host-contracts/aperture";
 import { z } from "zod";
-/**
- * The Aperture gateway lane (ADR 0068; MAP `wa-aperture-gateway`). Pe keeps one value, the gateway
- * URL (`Settings/aperture.json`, user tier over firm tier). From `GET <gateway>/v1/models` it derives
- * one T3 provider instance per wire family (`/v1/messages` -> Claude, `/v1/responses` -> Codex) and
- * writes them through T3's own settings path (`T3PluginHost.providerInstances`). The model list is a
- * reading, never stored. A gateway that does not answer changes nothing. A save is file first
- * (ADR 0072 seam 5): the tier file lands, then T3 is changed; when T3 refuses, the file is put
- * back and the answer says so, so an error never leaves T3 changed behind "Nothing changed".
- *
- * MCP: this T3 fork has no settings-held MCP servers yet (upstream added `mcpServers` after the
- * fork base), so the Aperture MCP (`<gateway>/v1/mcp`, named `aperture`) rides each Aperture
- * instance's launch arguments. Those add a server and strip none: no custom home is set, so the
- * engines still load the person's own settings and MCP servers (SEAMS P9).
- */
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -29,7 +15,6 @@ import type { Context } from "effect";
 import type { HomesServices } from "./home-apply.ts";
 import { writeSettingTierThen } from "./tiered-settings.ts";
 
-/** Bounded, control-char-free model id allowlist for `GET <gateway>/v1/models` rows. */
 const apertureModelIdSchema = z
   .string()
   .min(1)
@@ -40,7 +25,6 @@ type ApertureFamily = (typeof apertureFamilies)[number];
 
 type ApertureStatus = z.infer<typeof apertureStatusSchema>;
 
-/** The T3 plugin-host seam, as `t3code-pe` serves it: plain JSON, decoded on T3's side. */
 type SetupStatus = "skipped" | "checked" | "current" | "installed" | "updated" | "retry";
 export interface T3ProviderInstances {
   read(): Promise<Readonly<Record<string, unknown>>>;
@@ -54,15 +38,12 @@ export interface T3ProviderInstances {
   }): Promise<{ status: SetupStatus; detail?: string }>;
 }
 
-// Process-scoped like T3's own plugin hooks: one T3 server mounts one Pe plugin. Routes reach the
-// seam here instead of threading it through every app layer; unbound means Pe runs outside T3.
 let t3: T3ProviderInstances | undefined;
 export function bindT3ProviderInstances(seam: T3ProviderInstances) {
   t3 = seam;
   return () => void (t3 === seam && (t3 = undefined));
 }
 
-// --- Wire: `GET <gateway>/v1/models`, decoded here (shape from the pre-Wave-3 gateway-models.ts).
 export type GatewayModel = {
   id: string;
   requiresClientAuth?: boolean;
@@ -121,7 +102,6 @@ async function readGatewayModels(
   try {
     const response = await fetchImpl(`${gateway}/v1/models`, {
       credentials: "omit",
-      // A followed redirect could leave the gateway.
       redirect: "manual",
       signal: AbortSignal.timeout(5000),
     });
@@ -164,17 +144,11 @@ async function readGatewayModels(
   };
 }
 
-// --- Derivation: pure, so idempotency is a property of the function.
 const lanes = {
   messages: { endpoint: "/v1/messages", prefix: "claude-", label: "Aperture Claude" },
   responses: { endpoint: "/v1/responses", prefix: "gpt-", label: "Aperture Codex" },
 } as const satisfies Record<ApertureFamily, unknown>;
 
-/**
- * Models the gateway pays for: on the family's endpoint, unlocked, needing no client credential (the
- * instance carries none), and in the engine's own family (a namespaced id has no native driver
- * capabilities to borrow).
- */
 function laneModels(models: readonly GatewayModel[], family: ApertureFamily): string[] {
   const { endpoint, prefix } = lanes[family];
   return [
@@ -205,12 +179,9 @@ const apertureInstanceId = (gateway: string, family: ApertureFamily) =>
   `aperture-${family}-${createHash("sha256").update(gateway).digest("hex").slice(0, 10)}`;
 
 const mcpUrl = (gateway: string) => `${gateway}/v1/mcp`;
-// Encodes a CLI argument token for T3's `tokenizeCliArgs` (single-quoted, escaping `'`).
 const cliToken = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-// Encodes a Codex `-c key=value` TOML basic string setting via JSON string escaping.
 const tomlSetting = (key: string, value: string) => `${key}=${JSON.stringify(value)}`;
 
-/** The T3 `ProviderInstanceConfig` (wire form) a family derives. Keep T3-owned CLI settings when refreshing the gateway. */
 function apertureInstance(
   gateway: string,
   family: ApertureFamily,
@@ -234,8 +205,6 @@ function apertureInstance(
       ...common,
       environment: [
         { name: "ANTHROPIC_BASE_URL", value: gateway, sensitive: false },
-        // Claude Code refuses a signed-out turn locally without a nonempty token.
-        // This public marker grants no access. laneModels admits only gateway-paid models.
         { name: "ANTHROPIC_AUTH_TOKEN", value: "aperture", sensitive: false },
         { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
       ],
@@ -266,7 +235,6 @@ function apertureInstance(
   };
 }
 
-/** Key-order-independent equality for JSON values. */
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, inner: unknown) =>
     inner && typeof inner === "object" && !Array.isArray(inner)
@@ -274,13 +242,6 @@ const canonical = (value: unknown): string =>
       : inner,
   );
 
-/**
- * What T3 must change so its Aperture instances match the reading: an upsert per family whose
- * instance differs, and (when `remove` permits) a removal per Pe-owned instance the reading no
- * longer derives. Start-up refresh passes `remove: "none"` so a transient empty reading never
- * wipes lanes without a person in the loop; explicit saves remove stale lanes. Instances Pe does
- * not own are never named.
- */
 function planAperture(
   gateway: string,
   models: readonly GatewayModel[],
@@ -316,7 +277,6 @@ function planAperture(
   ];
 }
 
-// --- The gateway URL Pe keeps: user tier over firm tier (explicit `false` at user tier stays off).
 function readGatewayValue(tier: "user" | "firm"): unknown {
   const json = readTier(tier, "aperture", null).json;
   return json && typeof json === "object" && "gateway" in json ? json.gateway : undefined;
@@ -435,14 +395,12 @@ export type ApertureRefusal = {
   status: number;
   message: string;
 };
-/** T3 answers its settings only once they have loaded (a few seconds after start). */
 const t3Unavailable = (error: unknown): ApertureRefusal => ({
   refused: true,
   status: 503,
   message: `T3 settings are unavailable: ${error instanceof Error ? error.message : String(error)}`,
 });
 
-// One in-process mutex so concurrent saves and start-up refresh retries never interleave.
 let apertureQueue: Promise<void> = Promise.resolve();
 async function withApertureLock<T>(work: () => Promise<T>): Promise<T> {
   const previous = apertureQueue;
@@ -458,8 +416,6 @@ async function withApertureLock<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Probe, provision T3 first, and only after apply succeeds keep the URL at the user tier.
- * Passing `gateway: null` is an explicit clear: removes all Pe-owned lanes and clears the user tier. */
 export async function saveApertureGateway(
   body: unknown,
   services: Context.Context<HomesServices>,
@@ -477,7 +433,6 @@ export async function saveApertureGateway(
       status: 503,
       message: `T3 settings are unavailable: ${error instanceof Error ? error.message : String(error)}`,
     });
-  /** File first: keep `value` at the user tier, then `change` T3; a T3 failure puts the file back. */
   const keepThen = async (
     value: string | false,
     change: () => Promise<Readonly<Record<string, unknown>>>,
@@ -551,7 +506,6 @@ function initialApertureModel(gateway: string, models: readonly GatewayModel[]) 
   })[0];
 }
 
-/** Re-read settings after every network wait. Only an explicit opt-out removes managed instances. */
 export async function refreshApertureOnStart(
   log: (line: string) => void,
   release?: string,
@@ -610,7 +564,6 @@ export async function refreshApertureOnStart(
     });
     if (step === "done") return;
     if (Array.isArray(step)) {
-      // Never hold the settings lock while downloading, or touch tools on a developer's machine.
       if (!release || !seam.maintain) return;
       await Promise.all(
         step.map(async ({ instanceId, family }) => {

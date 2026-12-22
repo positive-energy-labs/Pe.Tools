@@ -3,7 +3,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>A detail item instance placed in a stock view and aligned, or a loop of symbolic lines locked to planes.</summary>
 public sealed class PlaceDetails((string Slug, FamilyModelDetail Spec)[] details, FamilyModel model) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => $"Place {details.Length} details: {string.Join(", ", details.Select(d => d.Slug))}";
 

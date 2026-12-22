@@ -1,8 +1,3 @@
-/**
- * The live run book behind `RunRegistry`. Runs live in memory only: a host restart
- * closes every run, so a Pea write after a restart is refused until its turn re-opens. Every
- * method is synchronous, so a check and the write it guards share one transaction closure.
- */
 import type { Caller } from "@pe/host-contracts/agent";
 import type { AgentRunRef, RunLifecycle } from "../ports.ts";
 import { Refused } from "../services.ts";
@@ -12,12 +7,10 @@ interface Run {
   readonly ancestors: ReadonlyArray<AgentRunRef>;
   ended: Ended | null;
 }
-/** `admit`: a new write needs an open run. `continue`: an admitted command outlives a completed turn. */
 export type Moment = "admit" | "continue";
 
 export const runKey = (run: AgentRunRef) => `${run.thread}:${run.turn}`;
 
-/** The agent a call acts for: a Pea caller, or the Pea turn that pressed a Page's pane. */
 export const agentOf = (caller: Caller) => {
   const actor = caller.kind === "page" && caller.initiator ? caller.initiator : caller;
   return actor.kind === "pea" ? actor : null;
@@ -45,7 +38,6 @@ export function makeRunBook() {
       runs.set(key, own);
       if (reason === "stopped") stopped.add(key);
     },
-    /** The run and every registered run that descends from it. */
     family(run: AgentRunRef): ReadonlySet<string> {
       const root = runKey(run);
       const keys = new Set([root]);
@@ -53,7 +45,6 @@ export function makeRunBook() {
         if (own.ancestors.some((ancestor) => runKey(ancestor) === root)) keys.add(key);
       return keys;
     },
-    /** Null admits. A non-agent caller always passes; an agent needs its own live run. */
     refusal(caller: Caller, moment: Moment): Refused | null {
       const agent = agentOf(caller);
       if (!agent) return null;

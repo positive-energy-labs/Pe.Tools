@@ -8,11 +8,7 @@ type Call = {
   system?: string; mode?: string; radius?: number; artifact?: string; members?: number;
   status?: number; mime?: string; bytes?: number; encodedBytes?: number; error?: string;
   response?: string; headers?: Record<string, string>;
-  /** A scene artifact's own `sources[]` and `evidence.sources` (PSC1 metadata): which placements
-   * the picture read, so a receipt shows the links it covered, not only the census. */
   sources?: unknown; evidenceSources?: unknown;
-  /** PICTURE_PHASES=1 only: the scene body's `scene.work` (native ms, holds, phase ms; SceneContracts.cs SceneWork) and
-   * CDP's own clocks (`wallTime` epoch s; `sent`/`received`/`finished` monotonic s; `timing` per Network.ResourceTiming). */
   work?: unknown;
   cdp?: { wallTime?: number; sent?: number; received?: number; finished?: number; timing?: Record<string, number>; nativeRequestId?: string };
 };
@@ -23,27 +19,19 @@ type Wire = {
   dataLength?: number; encodedDataLength?: number; timestamp?: number; wallTime?: number;
   eventName?: string; eventId?: string; data?: string;
 };
-/** One server-sent event the page received (Network.eventSourceMessageReceived): the feed's `fact`, `gap` and `ping`
- * events, so a receipt shows what arrived on an open stream (crusade D1-ABORT: which event made the page re-read).
- * `t` is CDP's monotonic seconds, the same clock as a call's `cdp.sent`/`finished`; `afterCall` is calls.length then, so a
- * step's slice also holds events that arrived after the previous step's last request (read `t` against the calls). */
 type StreamEvent = { requestId: string; event: string; id?: string; data: string; t?: number; ms: number; afterCall: number };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const scene = "revit.detail.space-scene";
 const sceneQuery = "space.query";
 const network = "ducts.network";
 
-/** A picked readout's identity (scene/readout.tsx, ducts screen/picture.tsx): the element it names
- * (`data-pe-loss`) or the subject and its members (`data-picture-subject`, `data-picture-members`). */
 export type Readout = { text: string; loss: string | null; subject: string | null; members: string | null };
-/** The element ids a hit carries: `data-revit-ids` ("1,2") or `data-revit-refs` (JSON refs). */
 export function hitIds(hit: string): number[] {
   if (!hit) return [];
   if (/^\d+(,\d+)*$/.test(hit)) return hit.split(",").map(Number);
   const refs: unknown = JSON.parse(hit);
   return Array.isArray(refs) ? refs.flatMap((r: { elementId?: unknown }) => typeof r?.elementId === "number" ? [r.elementId] : []) : [];
 }
-/** Null when the readout names what was clicked; else why not. A NaN anywhere is a misread pick. */
 export function pickedIdentity(readout: Readout | null, hit: readonly number[], issue?: string | null): string | null {
   if (!readout) return "no selection readout";
   if (/\bNaN\b/.test([readout.text, readout.loss, readout.members].join(" "))) return `readout reads NaN: ${readout.text.slice(0, 160)}`;
@@ -57,7 +45,6 @@ export function pickedIdentity(readout: Readout | null, hit: readonly number[], 
     : `readout names ${readout.subject ?? "element"} [${named.slice(0, 8).join(",")}], not the clicked hit [${hit.join(",")}]`;
 }
 
-// PSC1: "PSC1", u32 metadata length, metadata JSON (scene/psc1.ts). Read the header only.
 async function psc1Metadata(url: string, headers: Record<string, string>) {
   const response = await fetch(url, { headers, cache: "no-store" });
   if (!response.ok || !response.body) throw Error(`artifact header HTTP ${response.status}`);
@@ -75,9 +62,6 @@ async function psc1Metadata(url: string, headers: Record<string, string>) {
   } finally { await reader.cancel().catch(() => {}); }
 }
 
-// use-read.ts:135-159, host-read.ts:64-77, host/client.ts:32-49, scene/scene-source.ts (`fetchScene`,
-// `Source.resolve`). Record all HTTP, including streams and boot failures. Only picture work
-// gates quiescence. A long-lived feed is reported in flight, never awaited.
 export function record(page: BrowserPage, target: string, phases = false) {
   const calls: Call[] = [];
   const streamEvents: StreamEvent[] = [];
@@ -85,7 +69,6 @@ export function record(page: BrowserPage, target: string, phases = false) {
   const ids = new Map<Call, ReadonlySet<number>>();
   const uids = new Map<Call, ReadonlySet<string>>();
   const inspecting = new Set<Call>();
-  // Each artifact's element rows, kept out of the receipt: a pick records only its own subject's row.
   const rows = new Map<Call, { handle: { elementId: number; uniqueId?: string; linkInstanceId?: number | null }; focus?: boolean; [k: string]: unknown }[]>();
   const start = performance.now();
   const elapsed = () => Math.round(performance.now() - start);
@@ -250,8 +233,6 @@ export function record(page: BrowserPage, target: string, phases = false) {
     const requests = calls.slice(from);
     const duplicates = requests.filter(c => c.duplicateOf).map(c => c.requestId);
     const picture = requests.filter(pictureCall);
-    // A repeat is one of three things, never one count: a native scene recapture (a completed scene
-    // call repeating an earlier request), an aborted call, or a Ducts re-read (checkpoint-j1 §1).
     const idsOf = (keep: (c: Call) => boolean) => picture.filter(keep).map(c => c.requestId);
     const failed = (c: Call) => !!c.error;
     const nativeCaptures = idsOf(c => c.operation === scene && !failed(c));
@@ -266,7 +247,6 @@ export function record(page: BrowserPage, target: string, phases = false) {
       artifactRefetches, ductsRereads, aborted, scenes, duplicates, inFlight: [...active.keys()], requests,
       streamEvents: streamEvents.filter(e => e.afterCall >= from) };
   }
-  /** The latest artifact's rows for these host element ids: handle, representation and host-internal-ft bounds. */
   function subject(hit: readonly number[]) {
     const artifact = calls.findLast(c => rows.has(c));
     return (artifact ? rows.get(artifact)! : []).filter(r => hit.includes(r.handle.elementId) && r.handle.linkInstanceId == null)

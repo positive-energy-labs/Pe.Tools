@@ -91,7 +91,6 @@ test("the tail delivers startup commits in order, bounds replay and closes strea
     const slow = connect(8);
     await facts.appendAll([read("x".repeat(4 * 1024 * 1024))]);
     await facts.flush();
-    // Closing on backpressure is observable before host shutdown.
     expect((await slow.text()).match(/^id: \d+/gm)).toEqual(["id: 9"]);
     const final = connect(9);
     facts.append(read("last"));
@@ -189,8 +188,6 @@ effectTest("export follows only new recognized settlements on the journal feed",
   }),
 );
 
-/* ── Space observations: real pe.db + real CAS, restart, failure, staleness, corruption, cache ── */
-
 const hostKey = documentKeySchema.parse("doc:space-host");
 const linkKey = documentKeySchema.parse("doc:space-link");
 const opening = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 0 };
@@ -213,7 +210,6 @@ const wallMesh = bytes("wall-1 mesh triangles");
 const ductMesh = bytes("duct-9 mesh triangles, read once, placed twice");
 const scenePsc1 = bytes("PSC1 scene picture bytes");
 
-/** One source as Revit read it (C# `SourceObservation`, null members omitted). */
 const observedSource = (
   basis: DocumentBasisRef,
   linkUniqueId: string | null,
@@ -272,7 +268,6 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
           hostDocumentKey: hostKey,
           fence,
           revision,
-          // C# `SourceObservation`s as Newtonsoft writes them: the rows `sources` reduces.
           sources: [
             observedSource(host, null, moved(0)),
             ...["link-a", "link-b"].map((linkUniqueId, i) =>
@@ -313,7 +308,6 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
   };
 };
 
-/** Desktop shell ports exactly as `localPortsLayer` builds them; `pool` overrides the cache pool. */
 const spaceStack = (root: string, options: { pool?: string; maxBytes?: number } = {}) => {
   const ports = Layer.mergeAll(
     desktopAuthorityDbLayer(join(root, "pe.db"), { walCheckpointInterval: null }),
@@ -333,7 +327,6 @@ const spaceStack = (root: string, options: { pool?: string; maxBytes?: number } 
         );
   return Layer.mergeAll(spaceObservationsLayer, cache).pipe(Layer.provideMerge(ports));
 };
-/** One host lifetime: build, run, close every handle (the next call is a cold restart). */
 const lifetime = <A, E>(
   root: string,
   body: (
@@ -362,7 +355,6 @@ effectTest(
       const published = yield* lifetime(root, (ctx) =>
         Effect.gen(function* () {
           const result = yield* Context.get(ctx, SpaceObservations).publish(capture);
-          // A second publication died after staging bytes, before publishing a manifest.
           const stale = bytes("abandoned payload");
           const sha = sha256Hex(stale);
           yield* Context.get(ctx, AuthorityDb).tx("interrupted geometry batch", (tx) => {
@@ -397,11 +389,9 @@ effectTest(
             (yield* store.getByBasisId(published.record.basisId)).map((r) => r.observationId),
           ).toEqual([id]);
           expect((yield* store.getByBasis(hostBasis(7))).map((r) => r.observationId)).toEqual([id]);
-          // Exact basis: any one field off is a different basis, never a nearby match.
           expect(yield* store.getByBasis(hostBasis(8))).toEqual([]);
           expect(yield* store.getByBasis(hostBasis(7, reopened))).toEqual([]);
           expect(yield* store.getByBasis({ ...hostBasis(7), source: linkKey })).toEqual([]);
-          // Republishing the same capture overwrites nothing.
           const again = yield* store.publish(capture);
           expect(again).toEqual({ record: published.record, created: false });
         }),
@@ -423,7 +413,6 @@ effectTest(
           expect(yield* store.getById(unknown)).toEqual(Option.none());
           expect(yield* store.readVerifiedObservation(unknown)).toEqual(Option.none());
 
-          // Same length, different bytes: only the digest can tell.
           const wall = sha256Hex(wallMesh);
           const flipped = Buffer.from(wallMesh);
           flipped[0] = flipped[0]! ^ 0xff;
@@ -462,7 +451,6 @@ effectTest(
           expect(yield* repair()).toEqual({ record, created: false });
           verified(yield* store.readVerifiedObservation(record.observationId));
           unlinkSync(authorityPath(root, sha256Hex(scenePsc1)));
-          // A lost picture is scoped to the picture: verified geometry still replays.
           expect(
             Option.getOrThrow(yield* store.readVerifiedObservation(record.observationId)),
           ).toMatchObject({
@@ -476,7 +464,6 @@ effectTest(
               observedAt: "2026-12-16T10:00:00.000Z",
             },
           });
-          // A corrupt manifest is a gap too, never a parse of damaged text.
           const manifestPath = authorityPath(root, record.observationId);
           const manifest = readFileSync(manifestPath);
           writeFileSync(manifestPath, Buffer.from(manifest).fill(0x20, 0, 1));
@@ -508,7 +495,6 @@ effectTest(
         );
       const manifestText = (bytesIn: Uint8Array) =>
         new TextDecoder().decode(bytesIn).startsWith('{"chunks"');
-      // The real desktop CAS, with the manifest write held open (interrupt) or refused (failure).
       const held = (mode: "hold" | "fail", landed: Deferred.Deferred<void>) =>
         Layer.effect(
           BlobStore,
@@ -558,7 +544,6 @@ effectTest(
           }),
         ).pipe(Effect.ensuring(Effect.sync(() => closeSharedPeDb(join(root, "pe.db")))));
       }
-      // After restart the store is empty and a clean publication succeeds.
       yield* lifetime(root, (ctx) =>
         Effect.gen(function* () {
           const store = Context.get(ctx, SpaceObservations);
@@ -580,7 +565,6 @@ effectTest(
         Effect.gen(function* () {
           const store = Context.get(ctx, SpaceObservations);
           const newer = yield* store.publish(captureOf(9, "2026-12-16T11:00:00.000Z", reopened));
-          // An older capture of the earlier opening is kept, indexed only under its own basis.
           const older = yield* store.publish(captureOf(7, "2026-12-16T10:00:00.000Z"));
           expect(newer.record.basisId).not.toBe(older.record.basisId);
           expect(
@@ -589,7 +573,6 @@ effectTest(
           expect(
             (yield* store.getByBasisId(older.record.basisId)).map((r) => r.observationId),
           ).toEqual([older.record.observationId]);
-          // A capture whose replay basis disagrees with manifest.host is refused whole.
           const mosaic = captureOf(11, "2026-12-16T13:00:00.000Z", reopened);
           const invalid = yield* Effect.flip(
             store.publish({
@@ -621,7 +604,6 @@ effectTest(
       const filler = bytes("x".repeat(64));
       const sceneKey = cacheKey(HEAVY_READ_KINDS.spaceScene, "doc:space-host", sceneSha);
       let id = "";
-      // Byte limit: the cache holds at most one of these entries.
       yield* lifetime(
         root,
         (ctx) =>
@@ -630,7 +612,6 @@ effectTest(
             const cache = Context.get(ctx, HeavyReadCache);
             id = (yield* store.publish(captureOf(7, "2026-12-16T10:00:00.000Z"))).record
               .observationId;
-            // The same PSC1 digest now lives in both pools.
             yield* cache.put(sceneKey, bytesCacheCodec, scenePsc1);
             expect(existsSync(poolPath(sceneSha))).toBe(true);
             expect(existsSync(authorityPath(root, sceneSha))).toBe(true);
@@ -640,7 +621,6 @@ effectTest(
               bytesCacheCodec,
               filler,
             );
-            // Oldest out: the disposable copy is gone; the retained copy is intact.
             expect(yield* cache.get(sceneKey, bytesCacheCodec)).toEqual(Option.none());
             expect(existsSync(poolPath(sceneSha))).toBe(false);
             verified(yield* store.readVerifiedObservation(id));
@@ -651,13 +631,11 @@ effectTest(
         Effect.gen(function* () {
           const store = Context.get(ctx, SpaceObservations);
           const cache = Context.get(ctx, HeavyReadCache);
-          // Scope eviction leaves an unreferenced byte; reclaim unlinks it.
           yield* cache.put(sceneKey, bytesCacheCodec, scenePsc1);
           yield* cache.invalidateScope("doc:space-host");
           expect(existsSync(poolPath(sceneSha))).toBe(true);
           expect((yield* cache.reclaim).blobs).toBeGreaterThanOrEqual(1);
           expect(existsSync(poolPath(sceneSha))).toBe(false);
-          // Age: thirty-one days later the next write prunes the stale entry.
           yield* cache.put(sceneKey, bytesCacheCodec, scenePsc1);
           yield* TestClock.adjust("31 days");
           yield* cache.put(
@@ -671,7 +649,6 @@ effectTest(
           yield* cache.put(sceneKey, bytesCacheCodec, scenePsc1);
         }),
       );
-      // Reset: cache.db is wiped while the host is down; the next open sweeps every orphan byte.
       expect(existsSync(poolPath(sceneSha))).toBe(true);
       for (const suffix of ["", "-wal", "-shm"])
         rmSync(join(root, "cache", `cache.db${suffix}`), { force: true });

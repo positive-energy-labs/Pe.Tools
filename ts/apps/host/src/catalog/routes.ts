@@ -18,7 +18,6 @@ const workTools = Object.values(tools).flatMap((tool) =>
     : [],
 );
 
-/** Pea's doors list every Work, including those whose edits need admission. */
 export function createRouteRegistrations(run: RunAdmission): HostWorkRegistration[] {
   return workTools.map(({ spec, name }) => ({
     spec,
@@ -26,7 +25,6 @@ export function createRouteRegistrations(run: RunAdmission): HostWorkRegistratio
   }));
 }
 
-// The catalog offers both pages without Work and Work without a page.
 const routes = new Set([
   ...routeManifest.map(({ key }) => key),
   ...workTools.map(({ spec }) => spec.route),

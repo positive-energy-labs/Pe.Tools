@@ -19,7 +19,6 @@ class Secret {
     return secret;
   }
 
-  /** Only live slots participate. Looking up presented bytes never registers them. */
   static find(this: void, value: string | null | undefined, match?: (secret: Secret) => boolean) {
     if (typeof value !== "string") return;
     for (const secret of slots.values())
@@ -40,7 +39,6 @@ class Secret {
 
 export type { Secret };
 
-/** Read a credential the host holds, including values it issues itself. */
 function readCredential<T extends string | null | undefined>(
   slot: string,
   read: () => T,
@@ -52,12 +50,10 @@ function readCredential(slot: string, read: () => string | null | undefined) {
   return value;
 }
 
-/** An old scope cannot release a replacement published in the same slot. */
 function releaseCredential(slot: string, expected?: Secret): void {
   if (!expected || slots.get(slot) === expected) slots.delete(slot);
 }
 
-/** Only credential sinks may turn a registered value back into transport bytes. */
 export const reveal = (value: Secret): string => Secret.unwrap(value);
 
 export const credentialRegistry = {

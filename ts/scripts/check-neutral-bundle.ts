@@ -1,9 +1,3 @@
-/**
- * Gate 2 (ADR 0072): the portable core bundles for a Worker. Each target is bundled with Rolldown
- * on `platform: "neutral"` under the workerd export conditions; the gate fails on any `node:*` or
- * bare Node builtin import, and on any import the bundler cannot resolve, anywhere in the graph.
- * Nothing is written: the bundle is generated in memory and dropped.
- */
 import { spawnSync } from "node:child_process";
 import { createRequire, isBuiltin } from "node:module";
 import { relative, resolve } from "node:path";
@@ -12,9 +6,6 @@ import type { Rolldown } from "vite-plus";
 
 const root = resolve(import.meta.dirname, "..");
 
-/**
- * The core and product entries that must stay Worker-portable.
- */
 const NEUTRAL_TARGETS = [
   "packages/host-core/src/index.ts",
   "packages/host-core/src/fleet/index.ts",
@@ -34,7 +25,6 @@ const NEUTRAL_TARGETS = [
   "products/rooms/host/src/product.ts",
 ] as const;
 
-// Rolldown ships inside vite-plus's core; resolve it the way the repo's other tool probes do.
 const vitePlus = createRequire(import.meta.url).resolve("vite-plus/package.json");
 const rolldownEntry = createRequire(vitePlus).resolve("@voidzero-dev/vite-plus-core/rolldown");
 const { rolldown } = (await import(pathToFileURL(rolldownEntry).href)) as {
@@ -47,7 +37,6 @@ for (const target of NEUTRAL_TARGETS) {
   const bundle = await rolldown({
     input: resolve(root, target),
     platform: "neutral",
-    // Wrangler's resolution: workerd conditions, then `module`/`main` for packages without exports.
     resolve: { conditionNames: ["workerd", "import", "default"], mainFields: ["module", "main"] },
     logLevel: "warn",
     onLog: (_level, log) => {
@@ -60,7 +49,6 @@ for (const target of NEUTRAL_TARGETS) {
           if (source.startsWith("node:") || isBuiltin(source)) {
             const from = importer ? relative(root, importer) : "(entry)";
             problems.push(`Node builtin "${source}" imported by ${from}`);
-            // Mark it external so the walk continues and every offender is listed in one run.
             return { id: source, external: true };
           }
           return null;
@@ -74,7 +62,6 @@ for (const target of NEUTRAL_TARGETS) {
   if (bundle) {
     const { output } = await bundle.generate({ format: "esm" });
     await bundle.close();
-    // Anything the bundle still imports was left external: in a Worker it would not resolve.
     for (const chunk of output)
       if (chunk.type === "chunk")
         for (const spec of chunk.imports)

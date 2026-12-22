@@ -4,10 +4,8 @@ import type { Caller } from "@pe/host-contracts/agent";
 import type { RequestIdentityValue } from "@pe/host-core";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 
-/** Host-minted callers for fixtures that mount routes without the identity middleware. */
 export const human: Caller = { kind: "human", via: "local" };
 
-/** Bind a pages handler `(request, requestWait?, identity?) => Promise<Response>` to `caller`. */
 export const asCaller =
   <W, R>(
     caller: Caller,
@@ -20,7 +18,6 @@ export const asCaller =
       readOnly: false,
     });
 
-/** The marker a same-runtime request carries. */
 export const serviceHeaders = () => ({
   [HOST_RUNTIME_SERVICE_HEADER]: resolveDesktopHostConfig().serviceName,
 });

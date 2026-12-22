@@ -4,7 +4,6 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Native witnesses for PI-P1: an unread placement never certifies. Clearance itself answers in Pe.Space.</summary>
 public sealed class SpaceCoverageProofTests {
     [Test]
     public void Qualified_exclusion_keeps_both_link_placements_and_unread_sources(UIApplication uiApplication) {

@@ -2,10 +2,6 @@
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     A plain ExportImage (FitToPage) of a cropped plan covers View.Outline (paper) x Scale in the crop box's own frame, not the crop.
-///     PROVEN[session, projectA, e696ff6], `probe-lines.txt` of the project-a probe hold: the four views below, their recorded numbers verbatim.
-/// </summary>
 [TestFixture]
 public sealed class ViewImageOutlineTests {
     public sealed record ProjectAView(
@@ -34,7 +30,6 @@ public sealed class ViewImageOutlineTests {
     public void The_outline_predicts_each_plain_export_and_places_the_crop_in_it(ProjectAView view) {
         var (rect, refusal) = Cut(view);
         Assert.That(refusal, Is.Null, "the plain PNG's aspect is the outline's, within the gate");
-        // The cut is exactly the crop: it registers against the crop box, which the plain PNG (except Guest House's) does not.
         var (registration, cropRefusal) = RevitViewImageRegistration.FromCrop(rect!.Width, rect.Height, "sha", view.CropMin, view.CropMax,
             view.Origin, view.BasisX, view.BasisY);
         Assert.That(cropRefusal, Is.Null);
@@ -60,7 +55,6 @@ public sealed class ViewImageOutlineTests {
         });
     }
 
-    // Guest House: outline x 96 == CropBox Min..Max, so its registration is the crop's corners through the transform, the product quad of the hold.
     [Test]
     public void Guest_House_registers_to_its_crop_box_corners_through_the_transform() {
         var rect = Cut(GuestHouse).Rect!;
@@ -83,7 +77,6 @@ public sealed class ViewImageOutlineTests {
         });
     }
 
-    // The requested width is the crop's: a crop that is a small part of the outline exports wider, up to the 8000 px cap.
     [Test]
     public void The_export_width_gives_the_crop_the_requested_pixels_up_to_the_cap() {
         Assert.Multiple(() => {
@@ -93,8 +86,6 @@ public sealed class ViewImageOutlineTests {
         });
     }
 
-    // The fresh-rung focus case (804 ft outline at 1:96, 10 ft crop): with annotation crop off the cap binds and the cut is a thumbnail that
-    // must be named; with it on (focus capture) the outline is the crop and the cut is the requested size.
     [Test]
     public void A_crop_far_smaller_than_its_outline_is_a_named_thumbnail_and_annotation_crop_restores_the_requested_size() {
         (double X, double Y) cropMin = (-5, -5), cropMax = (5, 5);

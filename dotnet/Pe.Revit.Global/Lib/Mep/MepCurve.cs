@@ -1,9 +1,6 @@
 namespace Pe.Revit.Global.Lib.Mep;
 
 public class MepCurve {
-    /// <summary>
-    ///     Get the level of an MEPCurve. First attempt is curve.ReverenceLevel, second is curve's level param.
-    /// </summary>
     public static Result<Level> GetReferenceLevel(MEPCurve mepCurve) {
         try {
             var levelId = mepCurve.ReferenceLevel?.Id;
@@ -19,9 +16,6 @@ public class MepCurve {
         }
     }
 
-    /// <summary>
-    ///     Get the system type from the main duct to ensure proper inheritance
-    /// </summary>
     public static Result<MEPSystemType> GetSystemType(MEPCurve mainDuct) {
         try {
             if (mainDuct.MEPSystem == null) {

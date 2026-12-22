@@ -41,7 +41,6 @@ interface RootSearch {
   work?: string;
   at?: string;
   atInstance?: string;
-  /** The design alternative revision every Space read shows (`#/scene/design`); none is observed. */
   design?: string;
   shell?: "tray" | "card";
 }
@@ -56,7 +55,6 @@ const routeSearch = (search: Record<string, unknown>): RootSearch => ({
   ...(search.shell === "tray" || search.shell === "card" ? { shell: search.shell } : {}),
 });
 
-/** T3's own address space. Pe only ever draws here when no T3 server is in front of this host. */
 const isT3Path = (pathname: string) => pathname === "/_t3" || pathname.startsWith("/_t3/");
 
 const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater")) : null;
@@ -70,7 +68,6 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
     ...routeSearch(search),
     shell: search.shell === "tray" || search.shell === "card" ? search.shell : undefined,
   }),
-  // Resource identity crosses links; shell presentation belongs to the local surface adapter.
   search: {
     middlewares: [retainSearchParams(["thread", "target", "work", "at", "atInstance", "design"])],
   },
@@ -106,7 +103,6 @@ function RootComponent() {
   const t3 = useRouterState({ select: (state) => isT3Path(state.location.pathname) });
   if (shell === "card") return <NoticeShell />;
   if (t3) return <T3Absent />;
-  // One Find's overlay page: no frame chrome around it (frame/find.tsx).
   if (find) return <Outlet />;
   return (
     <>
@@ -125,7 +121,6 @@ const renderSurfaceRoute = (body: React.ReactNode) => <SurfaceOutlet>{body}</Sur
 function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
   const host = useSurfaceHost();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  // The route's work registers with the tools `Pane` around it (pane B21); this column only lays out.
   if (surfaceMountsPath(host.surface, pathname))
     return <div className="flex size-full min-h-0 min-w-0 flex-col">{children ?? <Outlet />}</div>;
   return (
@@ -148,7 +143,6 @@ function RootDocument({ children }: { children: React.ReactNode }) {
     setHydrated(true);
     window.dispatchEvent(new Event("pe:hydrated"));
   }, []);
-  // The notice card, One Find's overlay page and the absent-T3 note mount without the app shell.
   const bare = useRouterState({
     select: ({ location }) =>
       location.search.shell === "card" ||
@@ -166,8 +160,6 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <RegistryContext.Provider value={appAtomRegistry}>
           <FaultReport value={report}>
             <ElementActionSubmission value={submitAction}>
-              {/* The app draws in the browser only. The prerendered page is its loading shell, the
-              same for every address (it is prerendered once), which the startup watch reports into. */}
               {!hydrated ? (
                 <LoadingContext name="Positive Energy Tools" says="Opening Tools…" />
               ) : bare ? (
@@ -180,7 +172,6 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                   </OpenControlsFactory>
                 </SurfaceHostProvider>
               )}
-              {/* @pe/ui's one hover controller. */}
               {hydrated && <HintHost />}
             </ElementActionSubmission>
           </FaultReport>

@@ -25,10 +25,6 @@ import type { DocumentRow } from "../session-inventory.ts";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
 import { readPromise } from "./read-promise.ts";
 
-/**
- * A second source of Timeline rows and steps beside the Work journals (contract K-A5). It answers
- * for the Works of one Place: its rows oldest first, and the caller's next step each way.
- */
 export interface TimelineSource {
   read(
     works: readonly WorkKey[],
@@ -36,13 +32,8 @@ export interface TimelineSource {
     documents: readonly DocumentRow[],
     settingsOwners: readonly string[],
   ): Promise<TimelinePart> | TimelinePart;
-  /** Takes the step the Timeline chose from this source; the result is the door's response. */
   step(direction: "undo" | "redo", expected: StepRef, writer: Writer): Promise<unknown>;
 }
-/**
- * K-A4: the document's findings Work is a member of every Place bound to a document. The host adds
- * it; a client never sends it.
- */
 const timelineMembers = (works: readonly WorkKey[]): WorkKey[] => {
   const bound = works.find((key) => key.binding === "document");
   const members = works.filter((key) => key.route !== FINDINGS_OWNER);
@@ -51,8 +42,6 @@ const timelineMembers = (works: readonly WorkKey[]): WorkKey[] => {
 const timelineInput = workTimelineArgsSchema.extend({ by: z.string().nullable() });
 type Input = z.output<typeof timelineInput>;
 
-/** One host owns its registrations, documents and home source. Read and step expand the
- * same members, including findings, before choosing one candidate across all of them. */
 export function hostTimeline(
   workspace: RouteWorkspace,
   documents: () => Promise<readonly DocumentRow[]>,
@@ -85,11 +74,6 @@ export function hostTimeline(
   };
 }
 
-/**
- * What a Timeline read consumes (Seam 2): its Works, or every Work at its document head with that
- * document's receipts; each file Work's file; every declared setting owner's tier files, which the
- * home-write source reads (`tiered-settings.ts` `undoRefusal`); and `shell` (every action receipt).
- */
 const workTimelineDeps = (members: readonly WorkKey[], document?: WorkKey) => {
   return [
     feedDep.shell,

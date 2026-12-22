@@ -64,8 +64,6 @@ import type { ThreadPointerPort } from "./thread-pointers.ts";
 import { hostDescriptorSchema } from "@pe/host-contracts/host-descriptor";
 import { NATIVE_ADAPTER_VERSION } from "@pe/host-contracts/native-adapter";
 
-/** A recent document's path as words: folders and file for a local one; region, project and
- * model for a cloud one (its `{guid}` prefixes and %-escapes gone). */
 function recentSegments(recent: Pick<Agent.CapabilityRecent, "path" | "isCloud">): string[] {
   const parts = recent.path
     .replace(/^cld:\/\//, "")
@@ -76,15 +74,9 @@ function recentSegments(recent: Pick<Agent.CapabilityRecent, "path" | "isCloud">
     : parts;
 }
 
-/** A path or a cloud guid, the way two observations of one document compare. */
 const sameDocument = (value: string) =>
   value.replace(/\//g, "\\").replace(/[{}]/g, "").toLowerCase();
 
-/**
- * Revit's recent documents as capability rows. A recent document that is open now is dropped: its
- * `doc:` row wins. One row per key (a file in several years' lists keeps its most recent entry).
- * They rank below every open document: the SDK's rank 1 (most recent) is -1 here.
- */
 function recentRows(catalog: {
   machine: Agent.MentionMachine;
   recents?: Agent.CapabilityRecent[];
@@ -102,37 +94,32 @@ function recentRows(catalog: {
       ),
   ]);
   const seen = new Set<string>();
-  return (
-    [...(catalog.recents ?? [])]
-      .sort((a, b) => a.rank - b.rank || b.year - a.year)
-      // A template is never a document Pea acts on; families stay and say so.
-      .filter((recent) => !/\.rte$/i.test(recent.path))
-      .filter((recent) => {
-        const key = sameDocument(Agent.recentKey(recent));
-        const isOpen =
-          open.has(sameDocument(recent.path)) ||
-          (recent.modelGuid !== null && open.has(sameDocument(recent.modelGuid)));
-        if (isOpen || seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      })
-      .map((recent) => ({
-        key: Agent.recentKey(recent),
-        kind: "recent" as const,
-        icon: Agent.defaultCapabilityIcon("recent"),
-        title: recent.title,
-        // A local key already carries the path, so its words count once; a cloud key is guids, so its
-        // decoded project and model names are the search words. Open documents then win the tie on rank.
-        finds: recent.isCloud ? recentSegments(recent) : [],
-        description: `Recent ${recent.isCloud ? "cloud model" : /\.rfa$/i.test(recent.path) ? "family file" : "local file"} from Revit ${recent.year}'s recent list; ${Agent.inventoryKnown(catalog.machine) ? "not open" : "open state unknown"}. pe_read it for openWith, then resolve an open lifetime before an op can target it.`,
-        needs: "nothing" as const,
-        effect: "query" as const,
-        mutates: false,
-        input: {},
-        source: "recents",
-        rank: -recent.rank,
-      }))
-  );
+  return [...(catalog.recents ?? [])]
+    .sort((a, b) => a.rank - b.rank || b.year - a.year)
+    .filter((recent) => !/\.rte$/i.test(recent.path))
+    .filter((recent) => {
+      const key = sameDocument(Agent.recentKey(recent));
+      const isOpen =
+        open.has(sameDocument(recent.path)) ||
+        (recent.modelGuid !== null && open.has(sameDocument(recent.modelGuid)));
+      if (isOpen || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map((recent) => ({
+      key: Agent.recentKey(recent),
+      kind: "recent" as const,
+      icon: Agent.defaultCapabilityIcon("recent"),
+      title: recent.title,
+      finds: recent.isCloud ? recentSegments(recent) : [],
+      description: `Recent ${recent.isCloud ? "cloud model" : /\.rfa$/i.test(recent.path) ? "family file" : "local file"} from Revit ${recent.year}'s recent list; ${Agent.inventoryKnown(catalog.machine) ? "not open" : "open state unknown"}. pe_read it for openWith, then resolve an open lifetime before an op can target it.`,
+      needs: "nothing" as const,
+      effect: "query" as const,
+      mutates: false,
+      input: {},
+      source: "recents",
+      rank: -recent.rank,
+    }));
 }
 
 type HostDescriptor = z.infer<typeof hostDescriptorSchema>;
@@ -149,19 +136,15 @@ const callerThread = (caller: Agent.Caller) => (caller.kind === "pea" ? caller.t
 export interface HostWork {
   workspace: RouteWorkspace;
   registrations: readonly RouteWorkspaceRegistration[];
-  /** Bound here to the thread service so the call route dispatches pointers into thread meta. */
   pointers: ThreadPointerPort;
 }
 
 interface PeRoutesOptions {
   shell: ShellState;
   timeline: ReturnType<typeof hostTimeline>;
-  /** Runs a scoped route Effect for the verified writer. */
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
   runSpace: <A>(work: Effect.Effect<A, Refused, SpaceServices>) => Promise<A>;
-  /** The one Work door, over the core Work owner. */
   workspace: RouteWorkspace;
-  /** The newest `host_fact.seq`, which `work.get` returns beside the Work (`/feed?after=<seq>`). */
   seq: () => number;
   openDocuments: () => Promise<unknown>;
   turnElementNames: (
@@ -188,9 +171,7 @@ interface PeRoutesOptions {
 }
 
 interface PeRouteInvocation {
-  /** The identity the door admitted this request under (core `RequestIdentity`). */
   readonly identity: RequestIdentityValue;
-  /** Mints a core `Writer` for this request, or returns a refusal Response. */
   readonly mintWriter: () => Promise<
     | { readonly ok: true; readonly writer: import("@pe/host-core").Writer }
     | { readonly ok: false; readonly response: Response }
@@ -213,22 +194,17 @@ export type PeOwnerRouteHandler = (
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/**
- * Pe routes a viewed History point admits. Pin and scene reads are addressed by UUID or digest and
- * never depend on the viewed point; pin creation is a live-view act and stays refused here.
- */
 const HISTORICAL_PE_ROUTES = new Set([
   "reads.value",
   "features.get",
   "capabilities.list",
-  "capabilities.act", // Only receipt controls, checked after decoding the Do key.
+  "capabilities.act",
   "space.pin-read",
   "space.scene-artifact",
 ]);
 const asInvalidRead = (error: Refused) =>
   new InvalidRead({ message: error.message, status: error.status, problem: error.problem });
 
-/** A Place act's refusal, in words Pea and a person can act on. */
 const placeRefusal = (result: Agent.ShellActResult) =>
   result.kind !== "refused"
     ? { error: `unexpected ${result.kind}` }
@@ -237,7 +213,6 @@ const placeRefusal = (result: Agent.ShellActResult) =>
 type RouteContext<B = unknown> = {
   readonly id: string;
   readonly params: Record<string, string>;
-  /** The body `serveDeclaredRoute` already validated against this route's declared schema. */
   readonly body: B;
   readonly request: Request;
   readonly url: URL;
@@ -252,10 +227,8 @@ type DeclaredBody<K extends PeRouteId> = (typeof peRoutes)[K] extends {
 }
   ? z.output<S>
   : unknown;
-/** One handler per declared route id, typed by the body that route declares. */
 type RouteHandlers = { [K in PeRouteId]?: RouteHandler<DeclaredBody<K>> };
 
-/** The host doors for typed route Work, readings, and discovery. */
 export function createPeRoutes(options: PeRoutesOptions) {
   const shell = options.shell;
   const work = options.workspace;
@@ -295,10 +268,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
       : { ok: false as const, status: 409, ...placeRefusal(result) };
   }
 
-  /** The open models, which resolve a `project:<id>` file home and a document's project root. */
   const openDocuments = async () => z.array(documentRowSchema).parse(await options.openDocuments());
-  // ponytail: route options carry no Pods root yet, so a `pod:` file resolves under the product's
-  // Pods roots here while command admission uses the runtime's; pass it in with the composition.
+  // TODO: 2026-12-21 Pass the same Pods roots as command admission before supporting custom roots in route options.
   const homes = fileHomes(openDocuments);
 
   const runWorkWrite =
@@ -315,7 +286,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
     async ({ params, url, request, body, invocation }) => {
       const route = params.route;
       if (!route) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
-      // A read-only identity, or a stopped or ended Pea run, writes no Work: no Writer, no write.
       const minted = await invocation.mintWriter();
       if (!minted.ok) return minted.response;
       const scope = await workKey(url, route, "write", homes);
@@ -471,7 +441,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
         if (matches.length > 1) return json({ error: "ambiguous" }, 409);
         return familySpecAsset(url, undefined, matches[0]?.projectHome);
       }
-      // No key names no document, so no project home: the spec resolves from the member homes alone.
       return familySpecAsset(url, undefined, undefined);
     },
 
@@ -536,8 +505,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
         );
       let resolvedTarget: Agent.ExecutionTarget | undefined;
       let notDispatched = false;
-      // Limit one response wait below the transport's five-minute headers timeout.
-      // The command continues under its original id if the observer detaches.
       const wait = /^wait=(\d+)$/i.exec(request.headers.get("prefer") ?? "");
       const outcome = await actCapability(
         body,
@@ -633,8 +600,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
           session:
             sdk === undefined ? undefined : Agent.sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
         };
-        // An unfiltered document address is also used to look up declared keys before dispatch.
-        // Only a search (including query="") or an explicit session asks for live capabilities.
         const searching = Object.keys(filters).length > 0;
         const observe = async () => {
           if (!target || !(searching || session || sdk)) return;
@@ -676,7 +641,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
           });
         }
         const catalog = await options.capabilityCatalog.read(selected, revalidate);
-        // Open and recent documents are rows too, so every door's one search finds them to mention.
         const capabilities = [
           ...catalog.capabilities,
           ...Agent.documentRows(catalog),
@@ -691,7 +655,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    // Agent feedback (owner ruling 2026-10-14): any admitted caller may file; the host stamps it.
     "agent-feedback.submit": async ({ body, caller }) => {
       const result = await options.telemetry.submitAgentFeedback(body, caller);
       return result.delivery === "accepted"
@@ -748,8 +711,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const places = shell.read().Places.outcome;
       const rows: readonly Agent.Place[] =
         places.kind === "success" && Array.isArray(places.value?.places) ? places.value.places : [];
-      // The named instance, else the Place Pea last opened for this conversation, else the
-      // route's newest: never an older Place another conversation or window left behind.
       const wanted = url.searchParams.get("instance") ?? shell.shownFor(thread);
       const ofRoute = rows.filter((p) => p.route === route);
       const openPlaceRow = wanted ? ofRoute.find((p) => p.id === wanted) : ofRoute.at(-1);
@@ -802,8 +763,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const scope = await workKey(url, route, "read", homes);
       if (scope instanceof Response) return scope;
       try {
-        // Read before the Work: a commit between the two reads is then a fact after `seq`, which
-        // `/feed?after=<seq>` delivers, never one the reader's cursor has already passed.
         const seq = options.seq();
         const view = await work.view(scope, route);
         return view ? json({ ...view, seq }) : json({ error: `unknown route '${route}'` }, 404);
@@ -847,14 +806,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
     return new Response(null, { status: 404 });
   }
 
-  /** Direct dispatch by already-matched `(id, params)` — zero path re-matching. */
   async function dispatch(
     id: string,
     { params, body }: Pick<ParsedPeInput, "params" | "body">,
     request: Request,
     invocation: PeRouteInvocation,
   ): Promise<Response> {
-    // `serveDeclaredRoute` validated `body` against this id's declared schema before dispatch.
     const handler = routeHandlers[id as PeRouteId] as RouteHandler | undefined;
     const url = new URL(request.url);
     if (!handler) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
@@ -879,11 +836,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
   return { workspace: work, icon, handle };
 }
 
-/**
- * A request names document Work with `?target=<DocumentKey>` or a file's Work with
- * `?file=<home>/<path>`; there is no other binding. A file binds only when its home resolves and
- * its path names the file with the casing it has on disk (`FileHomes.admit`).
- */
 async function workKey(
   url: URL,
   route: string,
@@ -913,14 +865,11 @@ async function workKey(
     : invalid("Expected a document key");
 }
 
-/** Marks error responses already normalized by `addPeHttpRoutes` so `peApiErrorsLayer` skips rebuild. */
 const normalizedPeResponses = new WeakSet<HttpServerResponse.HttpServerResponse>();
 
-/** Single-pass Effect `HttpRouter` registration for every declared Pe door. */
 export const addPeHttpRoutes = (
   router: HttpRouter.HttpRouter,
   handlers: Readonly<Record<string, PeOwnerRouteHandler>>,
-  /** Absent (a bare route table): a viewed point serves nothing and every write stays closed. */
   selections?: DesignSelectionResolver["Service"],
 ) =>
   Effect.gen(function* () {
@@ -934,7 +883,6 @@ export const addPeHttpRoutes = (
           const rawParams = yield* HttpRouter.params;
           const held = historyHeaders(request.headers);
           if (held.point !== null && !HISTORICAL_PE_ROUTES.has(id)) {
-            // Only a point's own Work, and its one explicit revision-checked Restore, pass a point.
             const restoring = id === "work.apply" && held.restore;
             if (!selections || (id !== "work.get" && !restoring))
               return yield* asInvalidRead(historyReadOnly());
@@ -953,15 +901,12 @@ export const addPeHttpRoutes = (
             const saved = yield* selections
               .savedWork(selection, rawParams.route)
               .pipe(Effect.mapError(asInvalidRead));
-            // Viewing serves the point's recorded Work, never live Work; only the explicit Restore
-            // reads the live revision (to fence its one Work edit) and then applies.
             if (id === "work.get" && !held.restore)
               return HttpServerResponse.jsonUnsafe({
                 route: rawParams.route,
                 doc: saved.doc,
                 revision: saved.revision,
                 handle: Agent.workHandle(saved.key, saved.revision),
-                // A checkpoint keeps the bare document and its revision, not the schema stamp.
                 schemaVersion: null,
                 seq: 0,
               });
@@ -1010,7 +955,6 @@ function matchPeRouteChecked(method: string, path: string) {
   }
 }
 
-/** One error-envelope boundary for errors produced outside `addPeHttpRoutes` (identity, `httpProblems`, non-Pe owners). */
 export const peApiErrorsLayer = HttpRouter.middleware(
   (handler) =>
     Effect.gen(function* () {
@@ -1018,8 +962,6 @@ export const peApiErrorsLayer = HttpRouter.middleware(
       const path = new URL(request.originalUrl, "http://host").pathname;
       const outcome = yield* Effect.result(handler);
       if (outcome._tag === "Failure") {
-        // Effect's HttpRouter turns malformed percent-encoding in :param segments into RouteNotFound.
-        // Only inspect RouteNotFound here so unrelated typed failures are never masked as 400.
         if (
           HttpServerError.isHttpServerError(outcome.failure) &&
           outcome.failure.reason._tag === "RouteNotFound" &&

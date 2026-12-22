@@ -5,15 +5,6 @@ using Pe.Space;
 
 namespace Pe.Shared.Portable.Tests;
 
-/// <summary>
-///     Slice 3 portable proofs for unified Scene evaluation through <see cref="SpaceCoverage.Cover" />,
-///     <see cref="FocusReading" />, post-emission <see cref="FocusOutcome" />, and <see cref="SceneCompleteness" />:
-///     - Absent focus returns Gap(OutsideReach, NeededFocus) even when unrelated evidence is retained (r-pic-unrelated-suppresses).
-///     - Cropped / unresolved / confirmed-absent focus is NEVER Exact / Complete with 0 omissions (r-pic3-focus-cropped-exact, r-pic-unresolved-complete).
-///     - Duplicate focus subjects are deduplicated cleanly (r-pic-duplicate-focus).
-///     - Overview &amp; focus-only captures answer matching asks without blocking Mesh asks (r-pic-overview-no-answer).
-///     - Compose refusal stamps composite observationId on provenance (rev-s1-compose-gap-502).
-/// </summary>
 public sealed class SceneFocusTruthTests {
     private static readonly DateTime FixedTime = new(2026, 12, 17, 12, 0, 0, DateTimeKind.Utc);
     private static readonly DocumentOpenFence Fence = new("inc-s3", "open-s3", 1);
@@ -105,7 +96,6 @@ public sealed class SceneFocusTruthTests {
             FocusReadings: [new FocusReading(Sub("duct-a"), FocusReadingStatus.Present, focusBox)]);
 
         var chunks = new Dictionary<string, byte[]> { [duct.Ref.Sha256] = duct.Bytes };
-        // Explicit Bounds [5..15] clips half of duct-a [0..10].
         var resp = SpaceReplay.Execute(
             new SpaceReplayRequest(1, snapshot, new SpaceReplayQuestion(
                 SpaceReplayQuestionKind.Scene,
@@ -147,7 +137,6 @@ public sealed class SceneFocusTruthTests {
         Assert.That(partialUnresolved.Scene.Artifact.Scene.Completeness.Class, Is.EqualTo(SceneCompletenessClass.Limited));
         Assert.That(partialUnresolved.Scene.Omissions.Any(o => o.SubjectUniqueId == "element-id:999" && o.Reason == CoverageReason.FailedGeometry), Is.True);
 
-        // All unresolved (no focus, no bounds) returns Omitted gap, never OutsideReach.
         var allUnresolved = SpaceReplay.Execute(
             new SpaceReplayRequest(1, snapshot, new SpaceReplayQuestion(
                 SpaceReplayQuestionKind.Scene,
@@ -206,7 +195,7 @@ public sealed class SceneFocusTruthTests {
         var focusOnlySnap = new SpaceObservationSnapshot(
             1, "obs-focus-only", FixedTime, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
             basis,
-            [], // Zero searched boxes!
+            [],
             [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "doc-s3",
                 [new PlacedElementRef(101, "duct-a", ductMesh.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, focusBox, "Ducts")])],
@@ -226,7 +215,6 @@ public sealed class SceneFocusTruthTests {
         var emptyChunks = new Dictionary<string, byte[]>();
         var meshChunks = new Dictionary<string, byte[]> { [ductMesh.Ref.Sha256] = ductMesh.Bytes };
 
-        // 1. Overview answers Overview ask (Approximate, never Exact), and refuses Mesh ask with NeededFocus!
         var ovOnOv = SpaceReplay.Execute(
             new SpaceReplayRequest(1, overviewSnap, new SpaceReplayQuestion(
                 SpaceReplayQuestionKind.Scene,
@@ -244,7 +232,6 @@ public sealed class SceneFocusTruthTests {
         Assert.That(meshOnOv.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
         Assert.That(meshOnOv.Gap.NeededFocus, Is.Not.Null);
 
-        // 2. Focus-only answers None context (0 searched boxes), refuses Meshes context with NeededBox!
         var noneOnFocus = SpaceReplay.Execute(
             new SpaceReplayRequest(1, focusOnlySnap, new SpaceReplayQuestion(
                 SpaceReplayQuestionKind.Scene,
@@ -262,7 +249,6 @@ public sealed class SceneFocusTruthTests {
         Assert.That(meshOnFocus.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
         Assert.That(meshOnFocus.Gap.NeededBox, Is.EqualTo(focusBox.Expand(5)));
 
-        // 3. Composing Overview + Mesh at the same BasisId answers Mesh cleanly (Overview does NOT block Mesh!).
         var composedMesh = SpaceReplay.Execute(
             new SpaceReplayRequest(1, overviewSnap, new SpaceReplayQuestion(
                 SpaceReplayQuestionKind.Scene,
@@ -318,8 +304,6 @@ public sealed class SceneFocusTruthTests {
                 new FocusReading(Sub("fit-1"), FocusReadingStatus.Present, fittingBox)
             ]);
 
-        // 1. Overview -> Meshes: run-1 already satisfies focus detail (Run), fit-1 does not.
-        // NeededFocus MUST include BOTH so one capture covers run-1's mesh context too (no round-2 hull).
         var upgrade = SpaceReplay.Execute(
             new SpaceReplayRequest(1, ovSnap, new SpaceReplayQuestion(
                 SpaceReplayQuestionKind.Scene,
@@ -330,8 +314,6 @@ public sealed class SceneFocusTruthTests {
         Assert.That(upgrade.Gap.NeededBox, Is.Null);
         Assert.That(upgrade.Gap.NeededFocus!.Subjects.Select(s => s.SubjectUniqueId), Is.EquivalentTo(new[] { "fit-1", "run-1" }));
 
-        // 2. Wider radius (10 -> 12 ft) with both focus subjects already observed at Meshes:
-        // returns NeededFocus for both subjects and NO union hull NeededBox.
         var fitMesh = EncodeBox(2, "fit-1", fittingBox);
         var meshSearch = new SpaceSearch(
             [runBox.Expand(10), fittingBox.Expand(10)],

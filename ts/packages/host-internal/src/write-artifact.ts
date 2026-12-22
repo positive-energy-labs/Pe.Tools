@@ -9,7 +9,6 @@ function inside(root: string, path: string) {
   return from;
 }
 
-/** Picture bytes belong to machine state. A link cannot redirect the pool, a child or the leaf. */
 export async function writeArtifact(
   root: string,
   file: StoredFile<unknown, "state">,

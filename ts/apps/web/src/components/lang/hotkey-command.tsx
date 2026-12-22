@@ -1,7 +1,6 @@
 import { Key } from "@pe/ui/teach";
 import { Button } from "@pe/ui/write";
 
-/** A press that names its chord beside its word. The caller binds the chord (write's `useKeys`). */
 export const HotkeyCommand = (p: {
   label: string;
   word?: string;

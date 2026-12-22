@@ -18,7 +18,6 @@ public sealed class DocumentChangesProofTests {
             var before = PeDocumentIdentity.Observe(doc);
             Assert.That(Unchanged(before), Is.True);
 
-            // Same revision, different fence: an empty history cannot prove continuity.
             var other = before with { Fence = before.Fence with { KeyEpoch = before.Fence.KeyEpoch + 1 } };
             Assert.That(PeDocumentIdentity.ChangesSince(doc, other).Complete, Is.False);
             Assert.That(Unchanged(other), Is.False);
@@ -32,10 +31,8 @@ public sealed class DocumentChangesProofTests {
             Assert.That(after.Revision, Is.GreaterThan(before.Revision));
             Assert.That(Unchanged(before), Is.False);
             Assert.That(Unchanged(after), Is.True);
-            // A Level affects Ducts (DuctSnapshots reads Levels), so Domain=Ducts must return Affected.
             Assert.That(Check(before, DocumentChangeDomain.Ducts).Verdict, Is.EqualTo(DocumentChangeVerdict.Affected));
 
-            // A non-MEP DirectShape edit is Unaffected for Ducts while Any still reports Affected.
             var beforeBox = PeDocumentIdentity.Observe(doc);
             using (var transaction = new Transaction(doc, "Unrelated DirectShape edit")) {
                 transaction.Start();

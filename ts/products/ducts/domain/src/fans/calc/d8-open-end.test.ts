@@ -8,7 +8,6 @@ import { inputsFor } from "../../inputs.fixture.ts";
 import { calcBreakdown } from "./calc-breakdown.ts";
 import type { Walk } from "./walk.ts";
 
-// The diagnosis reproducer, with complete typed states instead of a cast to Walk.
 const openWalk = (): Walk => ({
   states: [
     {

@@ -1,4 +1,3 @@
-/** Network picture layer names. Context is the pose's `context`, never a layer. */
 export const DUCTS_LAYERS = [
   "meshes",
   "system-colours",
@@ -22,6 +21,5 @@ const LAYER_WORDS: Record<
   findings: { label: "findings" },
 };
 
-/** E's flat picture: the schematic one-line (`picture=schematic` on the URL). */
 export const DUCTS_FLAT = { key: "schematic", label: "schematic" } as const;
 export const DUCTS_LAYER_OPTIONS = DUCTS_LAYERS.map((key) => ({ key, ...LAYER_WORDS[key] }));

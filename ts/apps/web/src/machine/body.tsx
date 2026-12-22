@@ -1,4 +1,3 @@
-/** One canonical Settings renderer on web, PWA, and tray: every machine group, then appearance. */
 import type { ReactNode } from "react";
 import type { AppSurface, Machine, Reading } from "@pe/host-contracts/agent";
 import { OutcomeLine } from "@pe/ui/write";
@@ -47,7 +46,6 @@ export function SettingsBody({
 }: {
   reading: Reading<Machine>;
   shell: AppSurface;
-  /** The addressed group; `null` is every group folded, absent is no address (the tray). */
   group?: GroupKey | null;
   session?: string;
   appearance?: boolean;
@@ -133,8 +131,6 @@ export function SettingsBody({
         ]
       : []),
   ];
-  // An address names the group (`null`: all folded); without one (the tray), what waits opens, else
-  // the first header that disagrees. The Page owns every subsequent choice.
   const automatic =
     autoOpen(machine) ??
     (machine ? (machineGroups.find((entry) => entry.tone === "caution")?.key ?? null) : null);
@@ -154,7 +150,6 @@ export function SettingsBody({
                 ? `${waits.join(". ")}.`
                 : "Nothing waits on you."}
       </p>
-      {/* One open at a time (`name`); the address owns which, so a closed group stays closed. */}
       <div role="group" aria-label="Settings sections">
         {groups.map((g) => (
           <details
@@ -163,7 +158,7 @@ export function SettingsBody({
             open={open === g.key}
             aria-label={g.label}
             className="border-t border-line"
-            // React's own `open` writes fire toggle too; only a change of hand reaches the address.
+            // FOOTGUN: React writes to open also fire toggle. Treating every toggle as user input echoes navigation changes.
             onToggle={(e) =>
               e.newState === "open"
                 ? open !== g.key && onGroup?.(g.key)

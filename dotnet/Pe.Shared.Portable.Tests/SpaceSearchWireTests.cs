@@ -6,15 +6,6 @@ using Pe.Space;
 
 namespace Pe.Shared.Portable.Tests;
 
-/// <summary>
-///     What a snapshot records of its searched boxes: one <see cref="SpaceSearch" /> per capture, each omission once. Dense
-///     MEP systems search one padded box per focus member, and those boxes overlap in one ceiling plenum, so per-box omission
-///     lists (even scoped to the box) repeated each omission once per overlapping box: Walden EX 37 15×, Cleremont SA 19 12×,
-///     SA 2 25×. Chadds SA 7's overview wrote 41.4 MB and Cleremont SA 19 + SA 2 on one basis 46.8 MB, past the runner's
-///     32 MiB frame (HTTP 502). These proofs model both and hold the search records to the exact verdicts the per-box
-///     lists gave. Chadds SA 7 detailed then wrote each slice-budget deferral as a row, an omission and a gap (39.46 MB);
-///     the deferral proofs hold one omission and one counted gap per placement to the per-element verdicts and counts.
-/// </summary>
 [TestFixture]
 public sealed class SpaceSearchWireTests {
     private const string Host = "0f8a2c4e-6b1d-4e3f-9a7c-5d2e8b1f3a60-host-model";
@@ -30,7 +21,6 @@ public sealed class SpaceSearchWireTests {
 
     private const string LinkKey = "a41c7e2b-9d3f-4b6a-8c1e-0f5d2a7b9e34-architecture-model";
 
-    /// <summary>The host and one loaded architectural link, both read at this opening.</summary>
     private static EvidenceBasis Basis() => new(Host, Fence, 1, [
         new SourceObservation(HostPlacement, Host,
             new SourceRevision(RevisionKind.Observed, 1, "v1", null, Fence, new DocumentBasisRef(Host, Host, Fence, 1)),
@@ -41,18 +31,11 @@ public sealed class SpaceSearchWireTests {
     ]);
     private static readonly DocumentOpenFence LinkFence = new("inc-link", "open-link", 0);
 
-    /// <summary>A Revit UniqueId: an episode GUID and an element id, 45 characters.</summary>
     private static string Uid(int system, int i) => $"3f2a9c1e-7b4d-4e8a-9c6f-{system:x4}a1b2c3d4-{i:x8}";
 
     private static readonly CoverageReason[] BoundedReasons =
         [CoverageReason.Approximate, CoverageReason.Approximate, CoverageReason.FailedGeometry, CoverageReason.Deferred];
 
-    /// <summary>
-    ///     One system in a ceiling plenum: <paramref name="members" /> focus boxes, each a duct run padded by the context
-    ///     padding, scattered so neighbours overlap, and <paramref name="elements" /> context elements in the same plenum, half
-    ///     of them in the architectural link. Every element is drawn approximately, failed or deferred, so each is a bounded
-    ///     omission. Coordinates are full-precision host feet, as Revit reports them.
-    /// </summary>
     private static (Aabb[] Members, Omission[] Omissions, PlacedElementRef[] Elements) Plenum(
         int system, int members, int elements, double width, double depth, double reach, int seed
     ) {
@@ -90,10 +73,6 @@ public sealed class SpaceSearchWireTests {
                 new PlacedSourceSnapshot(1, SourceKind.RevitLink, LinkPlacement, LinkKey, elements.Where((_, i) => i % 2 == 1).ToArray())
             ], []);
 
-    /// <summary>
-    ///     The exact bytes the per-box shape wrote for this request: the same JSON with each snapshot's searches replaced by
-    ///     its searched boxes, every box with its own scoped omission list.
-    /// </summary>
     private static long PerBoxBytes(object value) {
         var serializer = JsonSerializer.Create(SpaceReplayProtocol.CreateJsonSettings());
         var json = JToken.FromObject(value, serializer);
@@ -112,7 +91,6 @@ public sealed class SpaceSearchWireTests {
 
     [Test]
     public void ChaddsFiveHundredOneOverlappingMemberBoxesStayFarUnderTheFrame() {
-        // Chadds SA 7 overview: 501 focus members in one plenum, ~3,000 bounded approximate, failed or deferred elements.
         var (members, omissions, elements) = Plenum(7, 501, 3_000, width: 270, depth: 105, reach: 20, seed: 7);
         var search = new SpaceSearch(members, SpaceDetail.Outline, OverviewRules, omissions);
         var snapshot = Snapshot("obs-chadds-sa7", [search], elements);
@@ -128,9 +106,6 @@ public sealed class SpaceSearchWireTests {
 
     [Test]
     public void CleremontSystemSwitchTravelsInOneFrame() {
-        // Cleremont SA 19 overview (93 boxes, 2,769 elements, 33,082 per-box occurrences live), SA 2 overview (53 boxes,
-        // 1,448 elements, 35,725 live) and SA 19 detailed (3,358 elements, nothing omitted) at one basis: what a system
-        // switch sends in one request.
         var (sa19Members, sa19Omissions, sa19Elements) = Plenum(19, 93, 2_769, width: 150, depth: 80, reach: 18, seed: 19);
         var (sa2Members, sa2Omissions, sa2Elements) = Plenum(2, 53, 1_448, width: 70, depth: 45, reach: 22, seed: 2);
         var sa19 = Snapshot("obs-sa19-overview", [new SpaceSearch(sa19Members, SpaceDetail.Outline, OverviewRules, sa19Omissions)], sa19Elements);
@@ -144,7 +119,6 @@ public sealed class SpaceSearchWireTests {
         foreach (var s in new[] { sa19, sa2, detailed })
             TestContext.WriteLine($"{s.ObservationId}: {Occurrences(s)} per-box occurrences, snapshot per-box {PerBoxBytes(s) / 1048576.0:F2} MiB -> searches {JsonBytes(s) / 1048576.0:F2} MiB");
         TestContext.WriteLine($"Request: per-box {before} bytes ({before / 1048576.0:F2} MiB) -> searches {after} bytes ({after / 1048576.0:F2} MiB)");
-        // The live switch also carried a radius capture (46.8 MB in all); these three alone fill most of the 32 MiB frame.
         Assert.That(before, Is.GreaterThan(SpaceReplayProtocol.MaxJsonBytes * 3 / 4), "The fixture reproduces the per-box growth.");
         Assert.That(after, Is.LessThan(10L * 1024 * 1024));
         Assert.That(JsonBytes(sa19), Is.LessThan(3L * 1024 * 1024));
@@ -156,12 +130,6 @@ public sealed class SpaceSearchWireTests {
         Assert.That(composed.Snapshot.SearchedBoxes(), Has.Count.EqualTo(sa19Members.Length * 2 + sa2Members.Length));
     }
 
-    /// <summary>
-    ///     Exact equivalence: over overlapping boxes, every omission reason (global, unbounded, bounded), two captures at
-    ///     one basis, single- and multi-box asks, and strict and disclosed asks, the search records read back from JSON and
-    ///     composed give the very verdict, gap, disclosed omissions, detail exactness and contributing boxes that the per-box
-    ///     lists they replace gave. One capture's omission never withholds another capture's box.
-    /// </summary>
     [Test]
     public void SearchRecordsGiveExactlyThePerBoxVerdicts() {
         var random = new Random(20261218);
@@ -176,7 +144,6 @@ public sealed class SpaceSearchWireTests {
                 4 => CoverageReason.PartialGeometry, 5 => CoverageReason.Nested, _ => CoverageReason.SourceUnread
             };
             var placement = reason == CoverageReason.SourceUnread ? LinkPlacement : HostPlacement;
-            // Global reasons are rare in a real capture; keep most trials free of them so bounded scoping is exercised.
             if (reason is CoverageReason.PartialGeometry or CoverageReason.Nested or CoverageReason.SourceUnread && random.Next(4) != 0)
                 reason = CoverageReason.Approximate;
             return new Omission(placement, i % 11 == 10 ? null : Uid(0, i), reason, i % 9 == 8 ? null : RandomBox(4));
@@ -195,7 +162,6 @@ public sealed class SpaceSearchWireTests {
             var (detailA, rulesA) = random.Next(2) == 0 ? (SpaceDetail.Outline, OverviewRules) : (SpaceDetail.Mesh, MeshRules);
             var (detailB, rulesB) = random.Next(2) == 0 ? (SpaceDetail.Outline, OverviewRules) : (SpaceDetail.Mesh, MeshRules);
 
-            // What the per-box wire carried and Compose concatenated: each capture's boxes with their scoped lists.
             var perBox = SpaceCoverage.SearchedBoxes(membersA, detailA, rulesA, omissionsA)
                 .Concat(SpaceCoverage.SearchedBoxes(membersB, detailB, rulesB, omissionsB)).ToArray();
             var snapA = RoundTrip(Snapshot("obs-a", [new SpaceSearch(membersA, detailA, rulesA, omissionsA)], []));
@@ -242,13 +208,6 @@ public sealed class SpaceSearchWireTests {
         }
     }
 
-    /// <summary>
-    ///     The integrity hold's probe: a deferred duct at (4,4,4)..(6,6,6) inside a searched [0,20]³, recorded as a coverage
-    ///     gap, a matching omission and a placed element, under a 1 ft sweep from (3,5,5) to (7,5,5). Valid bounds and unknown
-    ///     extent leave it omitted. Inverted, coordinate-less (<c>{}</c>), NaN or infinite bounds on the omission, the placed
-    ///     element or both once read as "outside the ask" and certified it clear; each is now refused as invalid evidence,
-    ///     alone or composed. Through JSON, as the runner reads it.
-    /// </summary>
     [Test]
     public void MalformedOmissionOrPlacedBoundsNeverCertifyClearance() {
         var settings = SpaceReplayProtocol.CreateJsonSettings();
@@ -289,11 +248,6 @@ public sealed class SpaceSearchWireTests {
         }
     }
 
-    /// <summary>
-    ///     A single snapshot composes to itself only when replay and n-way composition would accept it: empty, inverted, NaN
-    ///     or infinite searched boxes, malformed omission or placed extents, incomplete rules, null entries, undefined enums
-    ///     and missing coverage, sources or frame are refused as invalid evidence, never a crash.
-    /// </summary>
     [Test]
     public void SingletonCompositionRefusesWhatReplayRefuses() {
         var (good, question) = DeferredDuctWorld();
@@ -342,7 +296,6 @@ public sealed class SpaceSearchWireTests {
         }
     }
 
-    /// <summary>A null rule category on the wire is refused as invalid evidence, not a runner crash.</summary>
     [Test]
     public void NullRuleCategoriesOnTheWireAreInvalidEvidence() {
         var (snapshot, question) = DeferredDuctWorld();
@@ -356,7 +309,6 @@ public sealed class SpaceSearchWireTests {
         }
     }
 
-    /// <summary>A host-only capture of [0,20]³ holding one budget-deferred duct at (4,4,4)..(6,6,6), and a 1 ft sweep through it.</summary>
     private static (SpaceObservationSnapshot Snapshot, SpaceReplayQuestion Question) DeferredDuctWorld() {
         var ductBox = new Aabb(4, 4, 4, 6, 6, 6);
         var basis = new EvidenceBasis(Host, Fence, 1, [Basis().Sources[0]]);
@@ -374,18 +326,14 @@ public sealed class SpaceSearchWireTests {
         return (snapshot, question);
     }
 
-    // ---- Chadds SA 7 detailed: a slice stop's deferrals, once per placement ----------------------------------------------
 
-    /// <summary>Chadds SA 7 detailed discovers 35,657 elements: 7,302 in the host and 28,355 in the Global IFC link.</summary>
     private const int ChaddsDiscovered = 35_657;
     private const int ChaddsHost = 7_302;
     private const int SliceOneRead = 280;
     private const int SliceThirtyTwoRead = 9_000;
 
-    /// <summary>The live overview snapshot after the omission dedup (window 7, seq=30): 5.44 MB.</summary>
     private const long ChaddsOverviewBytes = 5_440_000;
 
-    /// <summary>One discovered element in SA 7's plenum: its placement, UniqueId and full-precision host box.</summary>
     private sealed record Discovered(Placement Placement, string UniqueId, long ElementId, Aabb Box);
 
     private static Discovered[] ChaddsElements() {
@@ -398,12 +346,6 @@ public sealed class SpaceSearchWireTests {
         }).ToArray();
     }
 
-    /// <summary>
-    ///     One SA 7 detailed slice as <c>Scene.Capture</c> records it: the first <paramref name="read" /> elements read (meshes
-    ///     with a chunk each, or <paramref name="readAs" />), the rest deferred by the slice budget with their bounds known.
-    ///     <paramref name="perElement" /> is the shape before this fix: one row, one omission and one coverage gap per deferred
-    ///     element. Either way a stopped read adds the host-wide unknown-remainder deferral when nothing else is unbounded.
-    /// </summary>
     private static SpaceObservationSnapshot DetailedSlice(
         string id, Aabb[] members, Discovered[] elements, int read, bool perElement,
         AcquisitionOutcome readAs = AcquisitionOutcome.Acquired
@@ -454,8 +396,6 @@ public sealed class SpaceSearchWireTests {
         new([SourceKind.Host, SourceKind.RevitLink], [], [PrimKind.Solid, PrimKind.Mesh], [], [], AcquisitionRequested: true);
     private static readonly SpaceCaptureRules ChaddsOverviewRules = ChaddsMeshRules with { AcquisitionRequested = false };
 
-    /// <summary>The overview the picture sends with every detailed ask: approximate boxes over the same members, at least as
-    ///     large as the live 5.44 MB snapshot.</summary>
     private static SpaceObservationSnapshot ChaddsOverview(Aabb[] members, Discovered[] elements) {
         var approximate = elements.Take(4_700).ToArray();
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "obs-chadds-sa7-overview", T0,
@@ -476,12 +416,6 @@ public sealed class SpaceSearchWireTests {
                 [(e.Box.MaxX - e.Box.MinX) / 2, (e.Box.MaxY - e.Box.MinY) / 2, (e.Box.MaxZ - e.Box.MinZ) / 2], SceneBoxFrame.Bounds))).ToArray();
     }
 
-    /// <summary>
-    ///     Chadds SA 7 detailed (window 7, live R25): slice 1 read 280 of 35,657 elements and wrote each of the 35,377 it
-    ///     deferred three times, as an element row, a bounded omission and a coverage gap: 39.46 MB, and 44.84 MB with the
-    ///     overview in one replay frame, past the runner's 32 MiB. One deferral omission and one counted gap per placement
-    ///     carry the same withholding and the same count, so slice 1 and slice 32 (9,000 read) both travel with the overview.
-    /// </summary>
     [Test]
     public void ChaddsDetailedSlicesTravelWithTheOverviewInOneFrame() {
         var (members, _, _) = Plenum(7, 501, 0, width: 270, depth: 105, reach: 20, seed: 7);
@@ -517,11 +451,6 @@ public sealed class SpaceSearchWireTests {
         }
     }
 
-    /// <summary>
-    ///     Zero false clear against the per-element shape it replaces: over random captures with bounded deferrals and the
-    ///     host-wide remainder, alone or composed with a complete capture of part of the region, strict sweeps through JSON
-    ///     never answer where the per-element records withheld, and never clear a sweep that meets an element nobody read.
-    /// </summary>
     [Test]
     public void CollapsedDeferralsNeverClearWhatPerElementDeferralsWithheld() {
         var random = new Random(20261218);
@@ -544,7 +473,6 @@ public sealed class SpaceSearchWireTests {
             var before = DetailedSlice("obs-a", members, elements, read, perElement: true, AcquisitionOutcome.Empty);
             var after = DetailedSlice("obs-a", members, elements, read, perElement: false, AcquisitionOutcome.Empty);
 
-            // A complete capture of part of the region: it read every element in its box, so it holds them all.
             SpaceObservationSnapshot? complete = null;
             Aabb? completeBox = null;
             if (random.Next(3) != 0) {
@@ -562,7 +490,6 @@ public sealed class SpaceSearchWireTests {
             var unread = elements.Skip(read).Where(e => completeBox is not { } cb || !e.Box.Overlaps(cb)).ToArray();
 
             for (var ask = 0; ask < 12; ask++) {
-                // Half the sweeps start inside the complete capture, where an answer is possible at all.
                 var (x, y, z) = completeBox is { } within && ask % 2 == 0
                     ? (within.MinX + Next(within.MaxX - within.MinX), within.MinY + Next(within.MaxY - within.MinY), 1 + Next(8))
                     : (Next(60), Next(30), 1 + Next(8));
@@ -592,15 +519,8 @@ public sealed class SpaceSearchWireTests {
             null, AcquisitionOutcome.Empty, AcquisitionReason.None, e.Box, "Duct Fittings")).ToArray();
     }
 
-    /// <summary>
-    ///     What the picture, Pea and the host's warm continuation read from a slice whose deferrals are one gap per placement:
-    ///     every deferral is still counted (35,377 on slice 1, 26,657 on slice 32), the picture is incomplete for an acquisition
-    ///     budget (the host continues it, never for an output budget), a strict ask through a deferred element is withheld,
-    ///     and the complete slice that supersedes it composes clean.
-    /// </summary>
     [Test]
     public void ChaddsDetailedSliceCountsEveryDeferralAndACompleteSliceSupersedesIt() {
-        // One searched box over the whole plenum, so one picture asks for all of it.
         var bounds = new Aabb(-1, -1, 8, 280, 110, 14);
         Aabb[] members = [bounds];
         var elements = ChaddsElements();
@@ -645,7 +565,6 @@ public sealed class SpaceSearchWireTests {
         Assert.That(resumed.Scene.Omissions.Any(o => o.Reason == CoverageReason.Deferred), Is.False);
     }
 
-    /// <summary>A deferral gap's extent and count are evidence: a malformed extent or an empty count is refused, alone or composed.</summary>
     [Test]
     public void MalformedDeferralGapsAreInvalidEvidence() {
         var (good, question) = DeferredDuctWorld();
@@ -663,16 +582,7 @@ public sealed class SpaceSearchWireTests {
         }
     }
 
-    // ---- Integrity hold on the deferral fix: unpaired gaps, distinct counts, strict count tokens ---------------------------
 
-    /// <summary>
-    ///     The hold's probe: a mesh search over [0,20]³ with no element rows and one placement-wide deferral gap at [4,6]³ or
-    ///     of unknown extent, host or loaded link, under a 1 ft sweep from (3,5,5) to (7,5,5). Without the matching omission
-    ///     the snapshot contradicts itself and composition once let a clean capture of x=10..20 clear the gap (vacuously: no
-    ///     searched box deferred), answering full-clear through the deferred duct. It is now refused, alone or composed in
-    ///     either order. With the omission it stays withheld beside the disjoint capture and clears only under a clean
-    ///     recapture of the deferring box.
-    /// </summary>
     [Test]
     public void ADisjointCaptureNeverClearsAnUnpairedOrUnprovenDeferral() {
         var settings = SpaceReplayProtocol.CreateJsonSettings();
@@ -720,16 +630,10 @@ public sealed class SpaceSearchWireTests {
         }
     }
 
-    /// <summary>
-    ///     Two distinct overview captures of one placement, both in focus, each deferring seven unbounded candidates, once
-    ///     disclosed seven: value-equal gaps were deduplicated before summing, though equal counts never prove equal subjects.
-    ///     They now disclose fourteen (eight and seven disclose fifteen); only the same observation repeated counts once.
-    /// </summary>
     [Test]
     public void DistinctCapturesDeferringEqualCountsAddUp() {
         var (west, east) = (OverviewDeferral("obs-west", new Aabb(0, 0, 0, 10, 20, 12), 7), OverviewDeferral("obs-east", new Aabb(10, 0, 0, 20, 20, 12), 7));
         int Disclosed(SpaceObservationSnapshot a, params SpaceObservationSnapshot[] more) {
-            // The picture asks for exactly what the captures searched.
             var scene = new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene, Scene: new SceneReplayRequest([], 10,
                 SceneContextRepresentation.Overview, Bounds: more.Prepend(a).SelectMany(c => c.Searches[0].Boxes).Aggregate((x, y) => x.Union(y))));
             var drawn = SpaceReplay.Execute(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, a, scene, AdditionalSnapshots: more),
@@ -748,11 +652,6 @@ public sealed class SpaceSearchWireTests {
         Assert.That(Disclosed(west, west), Is.EqualTo(7), "One observation sent twice is one capture.");
     }
 
-    /// <summary>
-    ///     A deferral total no <see cref="CoverageGap.Count" /> can carry is invalid evidence, never an overflow: 2,147,483,647
-    ///     and seven composed once ended the persistent runner with exit 1, and two placements of one snapshot overflowed the
-    ///     picture's tally. Both are refused as typed invalid snapshots, through JSON as the runner reads them.
-    /// </summary>
     [Test]
     public void DeferralTotalsPastInt32AreInvalidEvidenceNotAnOverflow() {
         var settings = SpaceReplayProtocol.CreateJsonSettings();
@@ -778,11 +677,6 @@ public sealed class SpaceSearchWireTests {
         Assert.That(Run(bothPlacements).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot));
     }
 
-    /// <summary>
-    ///     A coverage count is a JSON integer in Int32 range, as TypeScript reads it: the string <c>"1"</c> was coerced to one,
-    ///     and <c>1.5</c> or <c>2147483648</c> threw a reader exception that ended the runner with exit 4. Each is now a typed
-    ///     invalid snapshot for its own request, in the primary or an additional snapshot.
-    /// </summary>
     [Test]
     public void CoverageCountsAreStrictInt32OnTheWire() {
         var (snapshot, question) = DeferredDuctWorld();
@@ -803,7 +697,6 @@ public sealed class SpaceSearchWireTests {
 
         foreach (var additional in new[] { false, true }) {
             Assert.That(Run("1", additional).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted), $"1 additional={additional}");
-            // Alone the largest count reads; beside the primary's one it is a total no count can carry.
             Assert.That(Run("2147483647", additional).Gap?.Kind,
                 Is.EqualTo(additional ? SpaceReplayGapKind.InvalidSnapshot : SpaceReplayGapKind.Omitted), $"max additional={additional}");
             foreach (var bad in new[] { "\"1\"", "1.5", "1.0", "2147483648", "-2147483649", "1e3", "true", "null" }) {
@@ -814,9 +707,6 @@ public sealed class SpaceSearchWireTests {
         }
     }
 
-    /// <summary>An outline capture of <paramref name="searched" /> that drew one duct approximately before its slice stop
-    ///     deferred <paramref name="count" /> host candidates of unknown extent, recorded as the producer records them: one
-    ///     omission and one counted gap.</summary>
     private static SpaceObservationSnapshot OverviewDeferral(string id, Aabb searched, int count) {
         var uid = $"{id}-duct";
         var (cx, cy, cz) = ((searched.MinX + searched.MaxX) / 2, (searched.MinY + searched.MaxY) / 2, (searched.MinZ + searched.MaxZ) / 2);

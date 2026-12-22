@@ -35,7 +35,6 @@ export const makePlan = (
   return {
     installedRoot: "/installed/pe",
     available: true,
-    // Intentionally empty global blockers when blockedByRevit=true to prove per-Revit blocker refusal.
     blockers: [],
     current: "0.7.42",
     effects: {

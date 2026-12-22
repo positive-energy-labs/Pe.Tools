@@ -1,7 +1,3 @@
-/**
- * Mechanical import, layer, route, and AST boundary rules enforced natively by oxlint.
- * Replaces redundant Vitest regex/AST guard suites with instant per-edit lint checks.
- */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { extname, join, posix, resolve } from "node:path";
@@ -24,7 +20,6 @@ const ROOT_SCHEMA = [
   },
 ];
 
-// Discover product packages and route folders once at plugin load time.
 function loadProductPackages() {
   const productsDir = join(TS_ROOT, "products");
   if (!existsSync(productsDir)) return [];
@@ -51,7 +46,6 @@ function loadProductPackages() {
 
 function loadRouteFolders() {
   const routes = new Set();
-  // The file router names each screen even when its contracts and reads live elsewhere.
   const webRoutes = join(TS_ROOT, "apps/web/src/routes");
   if (existsSync(webRoutes)) {
     for (const file of readdirSync(webRoutes)) {
@@ -145,7 +139,6 @@ const literalString = (node) => {
   return undefined;
 };
 
-// Helper to visit all module specifiers in a file.
 function visitModuleSpecifiers(onSpec) {
   return {
     ImportDeclaration(node) {
@@ -261,12 +254,10 @@ const importBoundariesRule = {
     const uiSdkBindings = new Set();
 
     const visitors = visitModuleSpecifiers(({ node, spec, kind, typeOnly }) => {
-      // 2. No @tanstack/react-query anywhere in ts/
       if (spec === "@tanstack/react-query" || spec.startsWith("@tanstack/react-query/")) {
         report(node, "@tanstack/react-query is retired; do not import it.");
       }
 
-      // 2b. No retired UI kits (@pe/kit, @base-ui/*, @radix-ui/*) anywhere in ts/
       if (
         spec === "@pe/kit" ||
         spec.startsWith("@pe/kit/") ||
@@ -276,8 +267,6 @@ const importBoundariesRule = {
         report(node, `"${spec}" is retired; build on @pe/ui instead.`);
       }
 
-      // 2c. Facade rule (ADR 0070): @ui-sdk/* may only be imported inside packages/ui/,
-      //     and createHistory from @ui-sdk/* is forbidden everywhere (Host Work owns undo/redo).
       if (spec.startsWith("@ui-sdk/")) {
         if (!file.startsWith("packages/ui/")) {
           report(
@@ -338,7 +327,6 @@ const importBoundariesRule = {
         }
       }
 
-      // 3. One hotkey door: only @pe/ui's key modules (write's `useKeys`, list's keys) import it
       if (
         !file.startsWith("packages/ui/src/") &&
         (spec === "@tanstack/react-hotkeys" || spec.startsWith("@tanstack/react-hotkeys/"))
@@ -349,17 +337,14 @@ const importBoundariesRule = {
         );
       }
 
-      // 4. Production files cannot import test/spec files
       if (prodFile && /\.(?:test|spec)(?:\.[cm]?[jt]sx?)?$/.test(spec)) {
         report(node, `Production file cannot import test module "${spec}".`);
       }
 
-      // 5. Product path modules cannot import ambient node:path / path
       if (PRODUCT_PATH_MODULES.has(file) && (spec === "node:path" || spec === "path")) {
         report(node, `${file} must use shared path rules instead of "${spec}".`);
       }
 
-      // 6. Generated catalog modules compose product declarations. Shared packages cannot depend on MCP.
       if (inSharedPkg) {
         const normalized = spec.startsWith(".") ? posix.join(posix.dirname(file), spec) : spec;
         const pkgRoot = spec
@@ -391,7 +376,6 @@ const importBoundariesRule = {
         }
       }
 
-      // 7. Products cannot import apps
       if (inProducts) {
         const normalized = spec.startsWith(".") ? posix.join(posix.dirname(file), spec) : spec;
         if (
@@ -403,7 +387,6 @@ const importBoundariesRule = {
         }
       }
 
-      // 8. Lower packages direction (host-contracts, runtime, ui)
       if (inLowerPkgSrc) {
         const forbidden =
           /^@pe\/(?:mcps|product-catalog|host|web)(?:\/|$)/.test(spec) ||
@@ -416,7 +399,6 @@ const importBoundariesRule = {
         }
       }
 
-      // Portable contracts and assembled registries cannot pull Node adapters into their graphs.
       const contractSource = "packages/host-contracts/src/";
       const catalogSource = "packages/product-catalog/src/";
       const portable =
@@ -435,7 +417,6 @@ const importBoundariesRule = {
           report(node, `Portable module "${file}" cannot import Node module "${spec}".`);
       }
 
-      // 9. host-contracts/agent leaf & ducts-domain boundary
       if (
         file === "packages/host-contracts/src/agent/families-progress.ts" &&
         spec.startsWith(".")
@@ -466,7 +447,6 @@ const importBoundariesRule = {
         }
       }
 
-      // 10. Host obtains invocation scope and runtime capabilities below MCP
       if (inHostSrc && (/^@pe\/mcps(?:\/|$)/.test(spec) || spec.includes("packages/mcps/"))) {
         const badPath = /invocation-context|\/context$/.test(spec);
         const badName =
@@ -484,7 +464,6 @@ const importBoundariesRule = {
         }
       }
 
-      // 11. Route modules never eagerly import fixture payloads or ?raw
       if (
         routeMod &&
         (kind === "import" || kind === "export") &&
@@ -493,7 +472,6 @@ const importBoundariesRule = {
         report(node, `Route module cannot eagerly import fixture/seed/raw payload "${spec}".`);
       }
 
-      // 12. Neutral modules: explicit extensions + no React/styles/host runtime
       visitors.MemberExpression = (node) => {
         if (uiSdkBindings.size === 0) return;
         if (node.object?.type !== "Identifier" || !uiSdkBindings.has(node.object.name)) return;
@@ -637,7 +615,6 @@ const routeBoundariesRule = {
     const checkDuctsComposition = DUCTS_COMPOSITION_FILES.has(file);
 
     const specVisitors = visitModuleSpecifiers(({ node, spec, kind }) => {
-      // 1. Route chrome imports (ADR 0035 rule 5)
       if (inRouteFolder && kind === "import") {
         if (PANE_MODULE.test(spec)) {
           const taken = (node.specifiers ?? [])
@@ -652,7 +629,6 @@ const routeBoundariesRule = {
         }
       }
 
-      // 2. Route closure (D1): no route->route or shared->route imports
       if ((inWeb || inProductWeb) && !isDesignSystem && fromFolder) {
         const to = resolveWebTarget(file, spec);
         if (to !== null) {
@@ -661,7 +637,6 @@ const routeBoundariesRule = {
             fromFolder === "routes" && file === `apps/web/src/routes/${targetFolder}.tsx`;
           if (
             targetFolder !== fromFolder &&
-            // A plain file route (ADR 0067) is its own route folder's mount: `routes/ops.tsx` draws `ops/`.
             targetFolder !== ownRouteFolder &&
             !isOwnRouteFile &&
             targetFolder !== "design-system" &&
@@ -683,7 +658,6 @@ const routeBoundariesRule = {
         }
       }
 
-      // 3. Host door (ADR 0026)
       if (checkHostDoor) {
         const resolved = spec.startsWith("#/")
           ? WEB_KEY + spec.slice(2)
@@ -703,7 +677,6 @@ const routeBoundariesRule = {
             !named ||
             node.specifiers.some((s) => {
               const name = getImportedName(s);
-              // The root route supplies the action client to ElementActionSubmission.
               return (
                 !INERT_ACTION_CLIENT_EXPORTS.has(name ?? "") &&
                 !(file === "apps/web/src/routes/__root.tsx" && name === "submitAction")
@@ -755,7 +728,6 @@ const routeBoundariesRule = {
       ...specVisitors,
       CallExpression(node) {
         specVisitors.CallExpression(node);
-        // Route closure rule 3: no route calls host doors or fetch(
         if (inRouteFolder) {
           const callee = node.callee;
           const name =
@@ -773,7 +745,6 @@ const routeBoundariesRule = {
             report(node, `Route module cannot call host door "${name}".`);
           }
         }
-        // One AtomRegistry.make( in apps/web/src/state/atom-registry.ts
         if (
           inWeb &&
           file !== "apps/web/src/state/atom-registry.ts" &&
@@ -788,7 +759,6 @@ const routeBoundariesRule = {
         }
       },
       Identifier(node) {
-        // Raw JSON transport
         if (checkRawTransport && (node.name === "requestJson" || node.name === "jsonSource")) {
           if (
             node.parent?.type === "Property" &&
@@ -799,7 +769,6 @@ const routeBoundariesRule = {
             return;
           report(node, `Web callers cannot use raw JSON transport "${node.name}".`);
         }
-        // One stream opener: EventSource is allowed ONLY inside class FeedClient in feed.ts (ADR 0067, Contract 3).
         if (inWeb && node.name === "EventSource" && !insideType(node)) {
           const parent = node.parent;
           if (parent?.type === "MemberExpression" && parent.property === node && !parent.computed)
@@ -1014,14 +983,8 @@ const domainInvariantsRule = {
 };
 
 const HOST_CORE_SRC = "packages/host-core/src/";
-/** Process globals the core replaces with ports; naming one means a global leaked back in. */
 const HOST_CORE_GLOBALS = new Set(["hostPeDb", "sharedPeDb", "hostState", "hostOwnership"]);
 
-/**
- * ADR 0072 Gates 1/4 at the line: `@pe/host-core` source imports nothing Node-bound and reaches
- * SQLite only through the `CoreDb` port. Gate 2 (neutral bundle) catches the same imports
- * transitively; this names the offending line as it is typed.
- */
 const hostCoreRule = {
   meta: {
     type: "problem",
@@ -1034,7 +997,6 @@ const hostCoreRule = {
     if (!file.startsWith(HOST_CORE_SRC)) return {};
     const report = (node, message) =>
       context.report({ node, messageId: "violation", data: { message } });
-    // `Stream.run(...)` and friends are Effect's, not a driver's.
     const effectBindings = new Set();
     const specVisitors = visitModuleSpecifiers(({ node, spec, kind }) => {
       if (kind === "import" && (spec === "effect" || spec.startsWith("effect/")))

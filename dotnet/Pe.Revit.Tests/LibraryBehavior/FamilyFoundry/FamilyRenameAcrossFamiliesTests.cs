@@ -8,12 +8,6 @@ using Pe.Revit.Extensions.FamParameter;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Verdict-2 acceptance for the ops library: one caller renames a parameter across THREE families in one
-///     project, live. This drives <see cref="RenameParamAcross.Run" /> — the same function the
-///     `family-rename-proof` pod's single entrypoint calls — so the pod is proven by this test rather than by
-///     being pressed against a user document.
-/// </summary>
 [TestFixture]
 public sealed class FamilyRenameAcrossFamiliesTests {
     private const string OldName = "PE Tag";
@@ -52,8 +46,6 @@ public sealed class FamilyRenameAcrossFamiliesTests {
                     $"{outcome.Family} after: {string.Join(", ", outcome.After)}\nreceipt: {JsonConvert.SerializeObject(outcome.Receipt, Formatting.Indented)}");
             }
 
-            // The receipts and the before/after snapshots are the library's own account of itself. The proof is
-            // what Revit holds: re-open each LOADED family and read its FamilyManager.
             foreach (var name in FamilyNames) {
                 var parameters = ParameterNamesOf(project, name, from, to, dataType);
                 Assert.That(parameters, Does.Contain(to), $"{name}: {string.Join(", ", parameters)}");
@@ -64,7 +56,6 @@ public sealed class FamilyRenameAcrossFamiliesTests {
         }
     }
 
-    /// <summary>Retain the unreferenced text case and cover native width labels, type values and formula references.</summary>
     private static FamilyModel TaggedBox(string familyName, DataType dataType) {
         var json = JObject.Parse(File.ReadAllText(RevitFamilyFixtureHarness.GetFamilyModelFixturePath("a-box.json")));
         json["family"]!["name"] = familyName;

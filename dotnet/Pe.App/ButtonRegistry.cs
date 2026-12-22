@@ -5,14 +5,7 @@ using Pe.App.Commands.PeTools;
 
 namespace Pe.App;
 
-/// <summary>
-///     Centralized, type-safe registry for all ribbon buttons.
-///     Eliminates runtime errors by ensuring compile-time validation of command types and metadata.
-/// </summary>
 public sealed class ButtonRegistry {
-    /// <summary>
-    ///     All button registrations. This is the single source of truth for button configuration.
-    /// </summary>
     private static readonly List<IButtonRegistration> Registrations = new() {
         Register(new ButtonRegistration<CmdPeToolsHome> {
             Text = "Home",
@@ -28,8 +21,6 @@ public sealed class ButtonRegistry {
             Container = new ButtonContainer.Panel("Pe.Tools")
         }),
 #endif
-        // Revit 2023/2024 have no One Find (no WebView2 there): Home, Pea and Pods open the framed web
-        // shell in the browser, whose finder owns document selection.
         Register(new ButtonRegistration<CmdPea> {
             Text = "Pea",
             SmallImage = "square-terminal16.png",
@@ -136,23 +127,14 @@ public sealed class ButtonRegistry {
         })
     };
 
-    /// <summary>
-    ///     Helper method to create a registration entry. Improves readability in the registry definition.
-    /// </summary>
     private static IButtonRegistration Register<TCommand>(ButtonRegistration<TCommand> registration)
         where TCommand : IExternalCommand, new() => registration;
 
-    /// <summary>
-    ///     Builds the entire ribbon from the registry definitions.
-    ///     Every button points at the target the context's binder hands back: the real command
-    ///     type in the dev lane, a stable loader slot in the installed lane.
-    /// </summary>
     public static void BuildRibbon(PePayloadContext context, string tabName) {
         var panels = new Dictionary<string, RibbonPanel>();
         var pulldowns = new Dictionary<string, PulldownButton>();
         var splitButtons = new Dictionary<string, SplitButton>();
 
-        // Extract unique panel names in order of first appearance
         var panelNames = Registrations
             .Select(r => r.Container switch {
                 ButtonContainer.Panel p => p.PanelName,
@@ -165,11 +147,9 @@ public sealed class ButtonRegistry {
             .Distinct()
             .ToList();
 
-        // Create all panels upfront
         foreach (var panelName in panelNames)
             panels[panelName] = context.Application.CreatePanel(panelName, tabName);
 
-        // Create all buttons in registration order
         var stacks = new HashSet<ButtonContainer.Stack>();
         foreach (var registration in Registrations) {
             if (registration.Container is not ButtonContainer.Stack stack) {
@@ -189,31 +169,16 @@ public sealed class ButtonRegistry {
         }
     }
 
-    /// <summary>
-    ///     Container discriminated union representing where a button should be placed.
-    /// </summary>
     public abstract record ButtonContainer {
-        /// <summary>
-        ///     Button should be added directly to a ribbon panel.
-        /// </summary>
         public sealed record Panel(string PanelName) : ButtonContainer;
 
-        /// <summary>
-        ///     Button should be added to a pulldown button within a panel.
-        /// </summary>
         public sealed record PullDown(string PullDownName, string PanelName) : ButtonContainer;
 
-        /// <summary>
-        ///     Button should be added to a split button within a panel.
-        /// </summary>
         public sealed record Split(string SplitName, string PanelName) : ButtonContainer;
 
         public sealed record Stack(string PanelName) : ButtonContainer;
     }
 
-    /// <summary>
-    ///     Non-generic interface for button registrations to allow heterogeneous collections.
-    /// </summary>
     private interface IButtonRegistration {
         ButtonContainer Container { get; }
 
@@ -227,9 +192,6 @@ public sealed class ButtonRegistry {
             Dictionary<string, SplitButton> splitButtons);
     }
 
-    /// <summary>
-    ///     Strongly-typed button registration that includes command type, display metadata, and container.
-    /// </summary>
     private sealed record ButtonRegistration<TCommand> : IButtonRegistration where TCommand : IExternalCommand, new() {
         public string Text { get; init; } = string.Empty;
         public string SmallImage { get; init; } = string.Empty;
@@ -289,9 +251,6 @@ public sealed class ButtonRegistry {
                         $"Panel '{pullDownContainer.PanelName}' not found for pulldown '{pullDownContainer.PullDownName}'.");
                 }
 
-                // Two-arg overload: the single-arg one generates a GUID internal name, and the
-                // internal name is the container segment in child command ids, read back as the
-                // group prefix ("General: APS Auth").
                 pulldown = panel.AddPullDownButton(pullDownContainer.PullDownName, pullDownContainer.PullDownName);
                 pulldowns[key] = pulldown;
             }
@@ -312,7 +271,6 @@ public sealed class ButtonRegistry {
                         $"Panel '{splitContainer.PanelName}' not found for split button '{splitContainer.SplitName}'.");
                 }
 
-                // Two-arg overload for the same reason as AddPullDownButton above.
                 splitButton = panel.AddSplitButton(splitContainer.SplitName, splitContainer.SplitName);
                 splitButtons[key] = splitButton;
             }

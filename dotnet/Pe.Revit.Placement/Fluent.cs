@@ -1,29 +1,22 @@
 namespace Pe.Revit.Placement;
 
-// VerbRoute — the fluent escape hatch (from mep-route's VSession, cut to 6 verbs). Same clearance
-// owner (Pe.Space CheckPolyline through Clearance), same draft medium (placeholders via
-// Draft.Materialize), same marker, same draft identity — so DuctPlacer.Commit() converts a verbs
-// draft exactly like an intent draft. No search here: you place legs, Space says what they meet.
-//
-// Config injected by DuctPlacer: the resolved level/system/duct-types replace the pod's hardcoded
-// "L4"/"Supply Air" defaults.
 public sealed class VerbRoute
 {
     readonly Document Doc;
     readonly StringBuilder Buf = new StringBuilder();
     readonly SolveDto Dto;
     readonly DuctType BranchType;
-    readonly double LvlZ;
-    double X, Y, Z;          // cursor
+    readonly double LevelZFt;
+    double CursorXFt, CursorYFt, CursorZFt;
     bool HasCursor;
-    PathDto Trunk;           // Points3 polyline
+    readonly PathDto Trunk;
 
     void W(string s) => Buf.AppendLine(s);
 
     internal VerbRoute(Document doc, Level level, MechanicalSystemType system,
         DuctType trunkType, DuctType branchType, string name, string size, double elevationFt, double clearanceIn)
     {
-        Doc = doc; BranchType = branchType; LvlZ = level.ProjectElevation;
+        Doc = doc; BranchType = branchType; LevelZFt = level.ProjectElevation;
         var parts = size.ToLowerInvariant().Replace("\"", "").Split('x');
         if (parts.Length != 2 || !double.TryParse(parts[0], out var wIn) || !double.TryParse(parts[1], out var hIn))
             throw new InvalidOperationException($"trunk size '{size}' unreadable. Use inches as \"WxH\", e.g. \"12x8\".");
@@ -34,50 +27,45 @@ public sealed class VerbRoute
             LevelId = level.Id.Value(), LevelElev = level.ProjectElevation, SystemTypeId = system.Id.Value(),
             ClearanceIn = clearanceIn,
         };
-        Z = level.ProjectElevation + elevationFt;
+        CursorZFt = LevelZFt + elevationFt;
         Trunk = new PathDto
         {
             Key = "trunk", Kind = "trunk", DuctTypeId = trunkType.Id.Value(), Shape = "rect",
-            WidthIn = wIn, HeightIn = hIn, ZFt = level.ProjectElevation + elevationFt,
+            WidthIn = wIn, HeightIn = hIn, ZFt = CursorZFt,
             Points3 = new List<double[]>(),
         };
-        W($"VERBS '{name}' level={level.Name} sys={system.Name} trunk {wIn:F0}x{hIn:F0}in z={Z:F2} ({elevationFt:F2} above level)");
+        W($"VERBS '{name}' level={level.Name} sys={system.Name} trunk {wIn:F0}x{hIn:F0}in z={CursorZFt:F2} ({elevationFt:F2} above level)");
     }
 
-    /// Verb 1 — put the cursor somewhere (model feet).
-    public VerbRoute StartAt(double x, double y)
+    public VerbRoute StartAt(double modelXFt, double modelYFt)
     {
-        X = x; Y = y; HasCursor = true;
-        Trunk.Points3.Add(new[] { X, Y, Z });
-        W($"STAGE start at ({x:F1},{y:F1},{Z:F2})");
+        CursorXFt = modelXFt; CursorYFt = modelYFt; HasCursor = true;
+        Trunk.Points3.Add(new[] { CursorXFt, CursorYFt, CursorZFt });
+        W($"STAGE start at ({modelXFt:F1},{modelYFt:F1},{CursorZFt:F2})");
         return this;
     }
 
-    /// Verb 2 — straight trunk leg to (x,y) at the current elevation.
-    public VerbRoute Toward(double x, double y)
+    public VerbRoute Toward(double modelXFt, double modelYFt)
     {
         if (!HasCursor) { W("STAGE Toward skipped: call StartAt first"); return this; }
-        if (Math.Abs(x - X) < 0.05 && Math.Abs(y - Y) < 0.05) { W("STAGE Toward skipped: degenerate leg"); return this; }
-        X = x; Y = y;
-        Trunk.Points3.Add(new[] { X, Y, Z });
-        W($"STAGE T{Trunk.Points3.Count - 1} toward ({x:F1},{y:F1}) at z={Z:F2}");
+        if (Math.Abs(modelXFt - CursorXFt) < 0.05 && Math.Abs(modelYFt - CursorYFt) < 0.05) { W("STAGE Toward skipped: degenerate leg"); return this; }
+        CursorXFt = modelXFt; CursorYFt = modelYFt;
+        Trunk.Points3.Add(new[] { CursorXFt, CursorYFt, CursorZFt });
+        W($"STAGE T{Trunk.Points3.Count - 1} toward ({modelXFt:F1},{modelYFt:F1}) at z={CursorZFt:F2}");
         return this;
     }
 
-    /// Verb 3 — vertical trunk move to a new centerline elevation (feet above level). Down is fine.
-    public VerbRoute RiseTo(double elevationFt)
+    public VerbRoute RiseTo(double elevationAboveLevelFt)
     {
-        double nz = LvlZ + elevationFt;
-        if (!HasCursor) { Z = nz; W($"STAGE elevation set to {nz:F2} (no cursor yet)"); return this; }
-        if (Math.Abs(nz - Z) < 0.05) { W($"STAGE RiseTo skipped: already at z={Z:F2}"); return this; }
-        W($"STAGE {(nz > Z ? "RISE" : "DROP")} {Math.Abs(nz - Z):F1} ft to z={nz:F2} at ({X:F1},{Y:F1})");
-        Z = nz;
-        Trunk.Points3.Add(new[] { X, Y, Z });
+        double nextZFt = LevelZFt + elevationAboveLevelFt;
+        if (!HasCursor) { CursorZFt = nextZFt; W($"STAGE elevation set to {nextZFt:F2} (no cursor yet)"); return this; }
+        if (Math.Abs(nextZFt - CursorZFt) < 0.05) { W($"STAGE RiseTo skipped: already at z={CursorZFt:F2}"); return this; }
+        W($"STAGE {(nextZFt > CursorZFt ? "RISE" : "DROP")} {Math.Abs(nextZFt - CursorZFt):F1} ft to z={nextZFt:F2} at ({CursorXFt:F1},{CursorYFt:F1})");
+        CursorZFt = nextZFt;
+        Trunk.Points3.Add(new[] { CursorXFt, CursorYFt, CursorZFt });
         return this;
     }
 
-    /// Verb 4 — branch from the nearest horizontal trunk leg to an air terminal.
-    /// Reads the connector (size/facing/IsConnected); occupied terminals get a stub-short end.
     public VerbRoute BranchTo(long terminalId, double stubFt = 1.5)
     {
         var fi = Doc.GetElement(terminalId.ToElementId()) as FamilyInstance;
@@ -86,11 +74,10 @@ public sealed class VerbRoute
         XYZ o = tc.Origin, d = tc.CoordinateSystem.BasisZ;
         bool occupied = tc.IsConnected;
         double diaIn = tc.Shape == ConnectorProfileType.Round ? tc.Radius * 24.0
-            : Math.Round(Math.Sqrt(tc.Width * 12.0 * tc.Height * 12.0)); // rect neck -> equivalent round dia
+            : Math.Round(Math.Sqrt(tc.Width * 12.0 * tc.Height * 12.0));
         W($"STAGE BRANCH -> terminal {terminalId} \"{fi.Name}\" conn {(tc.Shape == ConnectorProfileType.Round ? $"rnd{diaIn:F0}in" : $"{tc.Width * 12:F0}x{tc.Height * 12:F0}in")} facing ({d.X:F1},{d.Y:F1},{d.Z:F1}) at ({o.X:F1},{o.Y:F1},{o.Z:F2}){(occupied ? " [ALREADY CONNECTED]" : "")}");
 
-        // nearest horizontal trunk segment
-        int seg = -1; double best = double.MaxValue; double segZ = Z;
+        int seg = -1; double best = double.MaxValue; double segZ = CursorZFt;
         for (int k = 1; k < Trunk.Points3.Count; k++)
         {
             var a = Trunk.Points3[k - 1]; var b = Trunk.Points3[k];
@@ -126,7 +113,6 @@ public sealed class VerbRoute
         }
         else
         {
-            // Always depart along the connector's true outward normal (d.X, d.Y); never flip into the terminal body (FE #4).
             double ux = d.X, uy = d.Y;
             double ul = Math.Sqrt(ux * ux + uy * uy);
             if (ul < 1e-9) { W(Dto.Incomplete = $"  BRANCH {terminalId} SKIPPED: degenerate horizontal connector normal"); return this; }
@@ -153,8 +139,6 @@ public sealed class VerbRoute
         return this;
     }
 
-    /// Verb 5 — check everything staged against the full model + links. Mutates nothing. Returns the report.
-    /// The current draft's members are the route's own: the verbs Commit would replace them.
     public string Preview()
     {
         Seal();
@@ -165,7 +149,6 @@ public sealed class VerbRoute
         return Buf.ToString();
     }
 
-    // Self is only the recorded draft members (the current draft in Preview, the new placeholders in Commit).
     void Check(IEnumerable<Element> self)
     {
         if (Dto.Paths.Count == 0) { W("CHECK: nothing staged"); return; }
@@ -173,8 +156,6 @@ public sealed class VerbRoute
         Report.Apply(Clearance.For(Doc, Dto, staged.Values).Check(Dto, staged, Clearance.Self(Doc, self)), W);
     }
 
-    /// Verb 6 — replace the marked draft with this session's placeholders, bound to their solve record
-    /// in one owned unit (a caught failure keeps the previous draft). DuctPlacer.Commit() then converts.
     public string Commit()
     {
         Seal();

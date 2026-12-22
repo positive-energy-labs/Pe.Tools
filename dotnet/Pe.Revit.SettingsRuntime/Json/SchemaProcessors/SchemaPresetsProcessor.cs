@@ -58,7 +58,6 @@ public sealed class SchemaPresetsProcessor : ISchemaProcessor {
     }
 
     private static JsonSchema CreatePresetDirectiveObjectSchema(string fragmentSchemaName) {
-        // Inline fields override the preset; the composed object receives full provider validation.
         var schema = new JsonSchema { Type = JsonObjectType.Object, AllowAdditionalProperties = true };
 
         var normalizedRoot = IncludableFragmentRoots.NormalizeRoot(fragmentSchemaName);

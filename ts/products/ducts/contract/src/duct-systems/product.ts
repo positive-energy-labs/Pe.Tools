@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { listSearchSchema } from "@pe/host-contracts/agent";
+import { listSearchSchema } from "@pe/host-contracts/agent/list-search";
+import { ductSystemWrites as writes } from "../work-cells.neutral.ts";
 import { product as define, type ProductCommand } from "@pe/host-contracts/agent/product";
 import {
   picturePose,
@@ -11,7 +12,7 @@ import {
 } from "@pe/host-contracts/agent/route";
 import { DUCTS_CRITERIA_CELLS } from "../duct-inputs.ts";
 import { fanRoster } from "../fans/product.ts";
-import type { Many } from "@pe/host-contracts/agent";
+import type { Many } from "@pe/host-contracts/agent/route-types";
 import { subjectOf, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
 import { workIntent, workWriteCommands } from "@pe/host-contracts/agent/write-intent";
 import { DUCT_SYSTEMS_ROUTE, ductSystemCells, type DuctsRouteDocument } from "../system-work.ts";
@@ -99,9 +100,6 @@ const actions = {
   ),
 } as const satisfies Record<string, ProductCommand>;
 
-const writes = { losses: ["rules", "assumptions"] } as const;
-/** The cells a /duct-systems apply lands, from the declared `writes`; `rulingsRequest` holds one handler per cell. */
-export const ductSystemWriteSegments = Object.values(writes).flat();
 const derive = (work: unknown): DuctsRouteDocument => product.work.schema.parse(work);
 export const product = define({
   id: DUCT_SYSTEMS_ROUTE,
@@ -134,7 +132,6 @@ export const product = define({
       "equipment tag",
     ],
   },
-  // `ducts.apply` may write a fitting's entity. This route stages no fitting write, so no cell lands there.
   homes: {
     settings: base.homes.settings,
     catalogs: base.homes.catalogs,
@@ -175,7 +172,6 @@ export const product = define({
       derive,
       preview: { key: "ducts.plan-heal", definition: actions["ducts.plan-heal"] },
     }),
-    // A rehearsal derives the same request from Work but is no plan: it carries no seal and cannot arm apply.
     ...workIntent(DUCT_SYSTEMS_ROUTE, "ducts.rehearse-heal", actions["ducts.rehearse-heal"], {
       derive,
     }),

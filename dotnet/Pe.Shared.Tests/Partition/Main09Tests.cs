@@ -6,15 +6,8 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.Partition.Tests;
 
-/// <summary>
-///     The deterministic lane. A zone fixture is three files and a test is a solve; no Revit runs
-///     here. Fixture: <c>project-a/partition/main-09</c>, Main Level#09, epoch 0.
-/// </summary>
 [TestFixture]
 public sealed class Main09Tests {
-    // The Python rails reference for this zone, REPORT-RAILS-SCALE.md row "Main Level#09":
-    // zone 1687.8 sqft, 10 rooms, 1687.8 sqft of room, 16/16 adjacent pairs sharing exactly.
-    // The face count is printed, not asserted: the rail solver finds 8 at that reference's 15 sf floor.
     private const int ReferenceFaces = 10;
     private const double ReferenceZoneSqft = 1687.8;
     private const double ReferenceCoverage = 1.0;
@@ -95,7 +88,6 @@ public sealed class Main09Tests {
         var loop = zoneJson["loop"]!.Select(v => (double)v!).ToArray();
         var levelZ = (double)zoneJson["levelZ"]!;
 
-        // Stage 6 stub for this round: a floor at the level plane and a ceiling 9 ft over it.
         ProbeAnswer Probe(double x, double y) => new(
             knee.Evidence, knee.Searched,
             new ProbeHit(Stub, 0.0, levelZ),
@@ -119,11 +111,8 @@ public sealed class Main09Tests {
                 $"{r.Index,3} {r.Disposition,-11} {r.Reason ?? "-",-16} {r.AreaSqft,11:F3} {r.InkBacked,10:F3} {r.Loop.Length / 2,4} {r.Shared.Count,7}");
         TestContext.Out.WriteLine("");
 
-        // (a) Accounting closes.
         Assert.That(Math.Abs(residual), Is.LessThanOrEqualTo(1e-6), $"accounting residual {residual:E3} sqft");
 
-        // (b) Every adjacent pair shares its boundary exactly: the shared record is symmetric, has
-        // real length, and the two rooms do not overlap.
         var pairs = 0;
         for (var i = 0; i < answer.Rooms.Count; i++)
             foreach (var e in answer.Rooms[i].Shared) {
@@ -137,7 +126,6 @@ public sealed class Main09Tests {
 
         TestContext.Out.WriteLine($"shared edges: {pairs / 2} adjacent pairs, all symmetric to 1e-6 ft");
 
-        // (c) Coverage within 10% of the Python rails result for Main#09.
         var coverage = (acc.Accepted + acc.Held + acc.Void) / acc.ZoneSqft;
         TestContext.Out.WriteLine(
             $"faces {answer.Rooms.Count} vs python {ReferenceFaces}; coverage {coverage:P2} vs python {ReferenceCoverage:P2}; "

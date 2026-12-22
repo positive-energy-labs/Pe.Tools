@@ -1,10 +1,3 @@
-/** Lit elements get silhouettes: selection, row lighting and pointer hover. One depth rule
- * (`LOOK.depth.occluded*`): the part in front of real subject geometry draws bold, the part behind
- * it draws thin and faint in the same hue, constant however deep, so it reads as behind yet stays
- * findable. Translucent context owns no depth here: behind context counts as visible (the
- * renderer composites this after the context pass; see its `drawScene` exception note).
- * The ink and dark casing keep the outline visible on light meshes and ground alike. The element
- * itself and its outline read the kit's F10 attention colours. */
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { BLACK } from "@pe/web-kernel/scene/grounds";
@@ -13,20 +6,16 @@ import { veilMaterial, type VeilUniforms } from "./veil";
 
 export const OUTLINE_LAYER = 2;
 
-/** A context-tier outline fades by the veil like its lines and glass ("line" kind: alpha × falloff).
- * The seen pass carries that factor into the ring once; subject and stub outlines stay unveiled. */
 export function veilOutline(material: THREE.Material, veil: VeilUniforms, context: boolean) {
   if (context) veilMaterial(material, veil, "line");
   return material;
 }
 
-const vertexShader = /* glsl */ `
+const vertexShader = `
 varying vec2 vUv;
 void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
-// RGB: each channel's whole silhouette (no depth test). A: where any outlined surface passed the
-// depth test against the subject occluders. Visible ring = ring of (channel AND seen).
-const fragmentShader = /* glsl */ `
+const fragmentShader = `
 uniform sampler2D mask;
 uniform vec2 texel;
 uniform vec3 selectedInk, hoverInk, indirectInk;
@@ -79,7 +68,6 @@ void main() {
   gl_FragColor = vec4(mix(casing, ink, l / max(alpha, 1e-3)), alpha);
 }`;
 
-/** The seen pass writes alpha only; the silhouette pass writes colour only. */
 const SEEN = {
   depthTest: true,
   blending: THREE.CustomBlending,
@@ -134,12 +122,10 @@ export function createOutline(
       material.uniforms.hoverInk!.value.copy(colours.hover);
       material.uniforms.indirectInk!.value.copy(colours.lit);
     },
-    /** Device px per channel and the dark casing outside them (`LOOK.outline`). */
     setWidths(w: { selected: number; lit: number; hover: number; casing: number }) {
       material.uniforms.width!.value.set(w.selected, w.lit, w.hover);
       material.uniforms.casingPx!.value = w.casing;
     },
-    /** `LOOK.depth`: the occluded part's alpha and width factor. */
     setOccluded(alpha: number, width: number) {
       material.uniforms.occludedAlpha!.value = alpha;
       material.uniforms.occludedWidth!.value = width;
@@ -149,7 +135,6 @@ export function createOutline(
       mask.setSize(Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio)));
       material.uniforms.texel!.value.set(1 / mask.width, 1 / mask.height);
     },
-    /** `seed` draws the occluders' depth (no colour) into the bound target. */
     render(scene: THREE.Scene, camera: THREE.Camera, group: THREE.Object3D, seed: () => void) {
       renderer.getClearColor(clear);
       const alpha = renderer.getClearAlpha();

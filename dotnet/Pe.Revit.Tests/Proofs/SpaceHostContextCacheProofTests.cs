@@ -5,7 +5,6 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Host context cache reuse must preserve native per-body region rejection and its scene budget.</summary>
 public sealed class SpaceHostContextCacheProofTests {
     [Test]
     public void CachedCompoundHostKeepsScopedBodiesAndInteriorCacheReuse(UIApplication uiApplication) {
@@ -34,7 +33,6 @@ public sealed class SpaceHostContextCacheProofTests {
                 var whole = Scene.Write(document, new SceneRequest([compound.Id.Value()], FocusOnly: true, ContextRepresentation: SceneContextRepresentation.None), warm);
                 Assert.That(whole.Triangles, Is.EqualTo(24), "Prewarm includes both near and remote bodies.");
             }
-            // Verb preparation records whole, uncropped source-local captures in session memory.
             SpaceWorld.Prepare(document);
             var scope = SpaceAcquisitionStore.ScopeOf(document);
             Assert.That(SpaceAcquisitionStore.TryGet(scope, SpaceAcquisitionStore.KeyOf(PeDocumentIdentity.KeyOf(document).Value, compound, includeCurves: true), out var prepared),
@@ -49,7 +47,6 @@ public sealed class SpaceHostContextCacheProofTests {
             Assert.That(scoped.OmittedElements, Is.Zero, "Remote bodies must not consume the interior element's budget.");
             Assert.That(scoped.Elements.Single(row => row.Handle.ElementId == compound.Id.Value()).VertexCount, Is.EqualTo(36));
 
-            // A marked session capture, so a native fallback cannot mimic a hit.
             var triangles = new List<Tri>();
             var rows = new List<PrimRow>();
             Ingest.Element(interior, 0, 0, triangles, Transform.Identity, rows, new GeometryRead(), false);

@@ -7,8 +7,6 @@ import { productPathNames } from "@pe/host-contracts/contracts";
 const peaProductHomeEnvVar = productPathNames.productHomeVariable;
 
 test("no CLI subcommand and no --help materializes skills into the user's Documents", async () => {
-  // w5-revit defect 8: one `pea --help` from a second checkout rewrote the user's skills with
-  // that checkout's text. No CLI path materializes skills.
   const productHome = await mkdtemp(path.join(os.tmpdir(), "pea-help-"));
   const originalHome = process.env[peaProductHomeEnvVar];
   const log = console.log;
@@ -57,7 +55,6 @@ test("real pea CLI rejects unsupported preview/mode flags (including = forms) wh
     for (const [bad, pattern] of badCases) {
       await expect(runPeaMain(bad), bad.join(" ")).rejects.toThrow(pattern);
     }
-    // `--` option terminator stops option checking so trailing tokens reach the command body instead of Unknown option.
     await expect(runPeaMain(["host", "call", "--", "--mode", "safe"])).rejects.toThrow(
       /Provide --key <operation\.key>\./,
     );

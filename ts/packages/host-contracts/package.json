@@ -71,6 +71,13 @@
       "default": "./src/agent/command-catalog.ts"
     },
     "./agent/diagnostic-redaction": "./src/agent/diagnostic-redaction.ts",
+    "./agent/author": "./src/agent/author.ts",
+    "./agent/route-doc": "./src/agent/route-doc.ts",
+    "./agent/route-types": "./src/agent/route-types.ts",
+    "./agent/immutable": "./src/agent/immutable.ts",
+    "./agent/subject-code": "./src/agent/subject-code.ts",
+    "./agent/slots/domain": "./src/agent/slots/domain.ts",
+    "./agent/work-schema": "./src/agent/work-schema.ts",
     "./agent/route": "./src/agent/route.ts",
     "./agent/route-manifest": "./src/agent/route-manifest.ts",
     "./agent/subject-ref": {

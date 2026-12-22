@@ -19,10 +19,6 @@ import {
 } from "@pe/host-contracts/agent";
 import { commands, type SemanticActionKey } from "../product-actions.generated.ts";
 
-/**
- * A refused admission. A door's typed refusal rides on the error (`refusal`) and its sentence is
- * the message; any other body stays text, because only a host door speaks the typed shape.
- */
 async function refusedAdmission(id: string, response: Response) {
   const problem = await readPeError(response);
   const notDispatched =
@@ -40,7 +36,6 @@ async function refusedAdmission(id: string, response: Response) {
   });
 }
 
-// Diagnostic projection only; persisted outbox bytes decide every retry.
 const retained = new Map<string, InvocationRecord>();
 function getRetained(slot: string): InvocationRecord | undefined {
   return readOutbox(slot);
@@ -61,7 +56,6 @@ async function assertIdentity(
   admission: ActionAdmission | ActionReceipt,
   row: Pick<ActionReceipt, "id" | "key" | "target" | "input">,
 ) {
-  // A receipt already owns frozen input. Current admission schemas cannot reinterpret its old Work.
   const retained = "state" in admission;
   if (
     row.id !== admission.id ||
@@ -89,7 +83,6 @@ type ActionObserver = (
   fail: (error: Error) => void,
 ) => () => void;
 let actionObserver: ActionObserver | undefined;
-/** The browser binds its existing receipt owner; Node uses the authenticated GET wait door. */
 export function bindActionObserver(observer: ActionObserver): () => void {
   if (actionObserver) throw Error("Action completion already has an observer");
   actionObserver = observer;
@@ -133,10 +126,8 @@ export async function submitAction(
     canonicalRouteInput(prior.admission) !== canonicalRouteInput(retainedAdmission)
   )
     throw Error(`Action '${prior.id}' has an unacknowledged immutable request`);
-  // Retained pre-ACK bytes mean an earlier send may have arrived; so does a transport lost below.
   let resent = prior?.admission !== undefined;
   const sentAt = prior?.admission ? prior.sentAt : new Date().toISOString();
-  // Upload bytes travel in the POST only. Recovery retains the same digest intent, not a PDF in localStorage.
   retain(slot, { id: admission.id, admission: retainedAdmission, sentAt });
   const deadline = Date.now() + waitMs;
   let row: ActionReceipt | undefined;
@@ -159,7 +150,6 @@ export async function submitAction(
       if (!row) {
         if (Date.now() >= deadline)
           return { state: "detached", id: admission.id, key: admission.key, acceptance };
-        // HTTP refusals are decisions. Only a lost transport may repeat the same retained bytes.
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
       continue;
@@ -258,8 +248,6 @@ export async function waitForAction(
     } catch (error) {
       if (Date.now() >= deadline)
         return { state: "detached", id, key: row.key, acceptance: "admitted" };
-      // A slice is a poll interval, not a budget: a host that answers late is asked again, so
-      // `waitMs` is the only deadline (D35). The caller's own abort and a refusal still throw.
       if (signal?.aborted || !(error instanceof Error) || error.name !== "TimeoutError")
         throw error;
     }
@@ -273,22 +261,12 @@ export class ActionResultError extends Error {
         "error" in action
           ? action.error
           : action.state === "detached"
-            ? // The journal keeps the receipt; a client that stopped waiting names how to read it.
-              `this client stopped waiting; the run is not cancelled and its receipt is kept. Read it with action.read { "id": "${action.id}" } (pea host call --key action.read --request-file <json>)`
+            ? `this client stopped waiting; the run is not cancelled and its receipt is kept. Read it with action.read { "id": "${action.id}" } (pea host call --key action.read --request-file <json>)`
             : "outcome pending"
       }`,
     );
   }
 }
-/**
- * A receipt as a model reads it. The journal row keeps each step's native bytes, the prepared value
- * and the consumed member bytes; a field family capture is 300 KB in each (gate-9d6ce645), which
- * leaves a tool result no room for its answer. The bound is a trigger on the whole receipt, not a
- * size the copy is cut to: a receipt at or under it passes whole, and over it only those three
- * copies are cut and counted. `result`, `input`, `recovery`, the refusal and a consumed Work fact's
- * `expected` stay whole, so the copy can still be over the bound. A failed `scripting.execute`
- * receipt never comes here: `pe_do` relays it whole as the script result's `problem`.
- */
 export const RECEIPT_RELAY_BYTES = 16_000;
 export function receiptForModel(row: unknown): unknown {
   const size = (value: unknown) => JSON.stringify(value ?? null).length;
@@ -319,5 +297,4 @@ export function actionResult(row: ActionReceipt | DetachedAction): unknown {
   return row.result;
 }
 
-/** Retained local admission evidence only; no recovery or dispatch. */
 export const inspectRetainedActions = () => structuredClone([...retained.values()]);

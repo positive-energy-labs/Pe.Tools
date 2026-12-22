@@ -26,10 +26,6 @@ internal static class ScriptFileTemplates {
         "Pe.Space"
     ];
 
-    /// <summary>
-    ///     The authored project a pod keeps (homes freeze shape 8). It carries one import, spelled the same on
-    ///     every machine, and whatever references a person adds. Bootstrap never rewrites it.
-    /// </summary>
     public static string CreateProject() =>
         $$"""
         <Project Sdk="Microsoft.NET.Sdk">
@@ -50,7 +46,6 @@ internal static class ScriptFileTemplates {
         - Inspect `changes.summary`, `changes.kept`, `changes.otherDocuments`, `failures` and diagnostics even on failure. Missing or null retention is unknown. Read back before claiming a change or retrying.
         """;
 
-    /// <summary>The agent guide. It lives in the agent's working directory, never in a home, and is rewritten.</summary>
     public static string CreateAgentGuide() =>
         $$"""
         # Pe.Tools

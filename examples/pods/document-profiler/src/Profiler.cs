@@ -90,7 +90,6 @@ public static class Profiler
     public static void ViewOwnership(Document d, ProfilerBudget budget, ProfilerViewOwnership inventory)
     {
         budget.Check();
-        // Invalid owner matches view-independent elements; invert this native quick filter before expansion.
         using (var filter = new ElementOwnerViewFilter(ElementId.InvalidElementId, true)) {
             using (var count = new FilteredElementCollector(d).WhereElementIsNotElementType().WherePasses(filter))
                 inventory.TotalViewOwnedElements = count.GetElementCount();
@@ -128,7 +127,6 @@ public static class Profiler
                     budget.Check();
                     var e = d.GetElement(uid);
                     if (e == null) { absent.Add(uid); continue; }
-                    // Consume the same parameter on the same anchors; missing parameters stay in the denominator.
                     var p = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
                     var value = p?.AsString();
                     consumed.Append(uid.Length).Append(':').Append(uid).Append('|')
@@ -154,7 +152,6 @@ public static class Profiler
         return result;
     }
 
-    // Deterministic FNV-1a over UTF-8; an integrity checksum, never a security/provenance hash.
     private static string Checksum(string value)
     {
         ulong hash = 14695981039346656037UL;

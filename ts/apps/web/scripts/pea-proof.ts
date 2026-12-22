@@ -1,5 +1,3 @@
-// Drive the real built Pe desk and P3 with a fresh test home. No model calls, settings writes or Revit required.
-// node ts/apps/web/scripts/pea-proof.ts http://127.0.0.1:<checkout port>
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 

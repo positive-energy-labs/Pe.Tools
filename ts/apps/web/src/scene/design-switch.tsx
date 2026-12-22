@@ -1,8 +1,3 @@
-/**
- * The design picker and its plain-words label (ADR 0075, MAP J8). The picker writes the one design
- * selection (`#/scene/design`); the label says what the host actually drew and answered, from the
- * answer's own `selection`, so a proposed picture is never shown as observed.
- */
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import type { alternativeListSchema } from "@pe/host-contracts/agent";
@@ -19,15 +14,10 @@ import {
   type Design,
 } from "./design";
 
-/**
- * What the host drew, as far as the label needs it: a picture's selection (`PicturedSelection`)
- * fits. A rehearsal is never drawn (`pictured` refuses it), so it is no `Drawn`.
- */
 type Drawn =
   | { readonly origin: "observed" }
   | { readonly origin: "proposed"; readonly alternative: { id: string; revision: number } };
 
-/** The label for what is drawn; every origin is named, so a new one breaks compile here. */
 function drawnWords(drawn: Drawn, nameOf: (id: string) => string): string {
   switch (drawn.origin) {
     case "observed":
@@ -41,7 +31,6 @@ function drawnWords(drawn: Drawn, nameOf: (id: string) => string): string {
 
 type Alternative = z.output<typeof alternativeListSchema>["alternatives"][number];
 
-/** The document's named alternatives, newest revision each; empty until read or on failure. */
 function useAlternatives(document: string | null) {
   const [state, setState] = useState<{
     document: string;
@@ -65,18 +54,13 @@ function useAlternatives(document: string | null) {
 const alternativeName = (name: string) =>
   /^alternative\b/i.test(name) ? name : `Alternative ${name}`;
 
-/** "Proposed · Alternative B, revision 1": what a proposed answer is, in words. */
 const proposedWords = (name: string, revision: number) =>
   `Proposed · ${alternativeName(name)}, revision ${revision}`;
 
 export function DesignBar(p: {
-  /** The document whose alternatives can be picked; null while unknown. */
   document: string | null;
-  /** The host's own label of what is drawn; null while nothing is drawn. */
   drawn: Drawn | null;
-  /** A reason the selected design cannot be asked here, shown plainly; null when it can. */
   refusal?: string | null;
-  /** Draw nothing while the document has no alternative and observed reality is drawn. */
   quiet?: boolean;
 }) {
   const router = useRouter();
@@ -95,7 +79,6 @@ export function DesignBar(p: {
       label: `${alternativeName(a.name)} · r${a.latest}`,
       hint: `Proposed edits forked from History point ${a.basePointId.slice(0, 8)}`,
     })),
-    // An older revision named by the address stays selectable as itself.
     ...(design.kind === "proposed" &&
     !alternatives.some((a) => a.alternativeId === design.id && a.latest === design.revision)
       ? [

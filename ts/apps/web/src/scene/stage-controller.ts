@@ -30,7 +30,6 @@ import { DOCKED, FIELD, type usePlaneViewport } from "@pe/web-kernel/scene/use-p
 
 import { STAGE_ACTIONS } from "./stage-teaching";
 
-/** World bounds in client pixels, shared by placement, framing and landing marks. */
 export function projectBounds(
   bounds: Bounds,
   project: Project,
@@ -68,7 +67,6 @@ type OrbitStage = Common & {
   orbit: LiveOrbit;
   bounds: PictureBounds | null;
   selectedBounds: Bounds | null;
-  /** An orthographic axis retains its return pose and fit-only framing. */
   axis?: { label: string; escape: () => void; frame: () => void } | null;
 };
 type PlaneStage = Common & {
@@ -78,7 +76,6 @@ type PlaneStage = Common & {
   selectedBounds: Bounds2 | null;
 };
 
-/** Selection is input to the pivot only. Only these named verbs may move a stage. */
 function useStageBindings(options: OrbitStage | PlaneStage) {
   const readProjection = () =>
     (options.kind === "orbit" ? options.orbit.read()?.projection : null) ?? "perspective";
@@ -92,7 +89,6 @@ function useStageBindings(options: OrbitStage | PlaneStage) {
     const pose = options.orbit.read();
     if (pose && next !== projection) options.orbit.move({ ...pose, projection: next });
   };
-  /** A temporary cone about the target; never history, address or selection (`live-orbit.ts`). */
   const wiggleCamera = () => {
     if (options.kind !== "orbit" || options.axis) return;
     const { camera } = LOOK.read();
@@ -170,8 +166,7 @@ function useStageBindings(options: OrbitStage | PlaneStage) {
   return {
     projection:
       options.kind === "orbit" && !options.axis
-        ? // One pressed/unpressed button, not a two-word switcher: the cube glyph shows which.
-          createElement(Button, {
+        ? createElement(Button, {
             label: "parallel",
             iconOnly: true,
             hint: `${projection} projection · O switches projection`,
@@ -180,9 +175,7 @@ function useStageBindings(options: OrbitStage | PlaneStage) {
             onPress: () => setProjection(projection === "parallel" ? "perspective" : "parallel"),
           })
         : null,
-    /** Null on an axis picture or a plane stage; the globe hosts it. */
     wiggle: options.kind === "orbit" && !options.axis ? wiggleCamera : null,
-    /** The picture pane's help: its gestures and every stage chord, from the bindings themselves. */
     help,
     frameOn,
     poseOf,
@@ -191,7 +184,6 @@ function useStageBindings(options: OrbitStage | PlaneStage) {
   };
 }
 
-/** A wire cube: the back face shrinks in perspective and matches the front in parallel. */
 function ProjectionCube({ projection }: { projection: NonNullable<OrbitViewport["projection"]> }) {
   const back = projection === "parallel" ? "M7 2h7v7H7z" : "M8 4h4v4H8z";
   const rails =
@@ -217,12 +209,10 @@ function ProjectionCube({ projection }: { projection: NonNullable<OrbitViewport[
 
 type Stage = ReturnType<typeof useStageBindings> & {
   goTo: ReactNode;
-  /** The selection's client box now, for an overlay `SubjectFrame`; null with nothing selected. */
   box: () => DOMRect | null;
 };
 const StageContext = createContext<Stage | null>(null);
 
-/** The picture host supplies its state once; every nested part gets the same verbs. */
 export const PictureStage = memo(function PictureStage({
   children,
   goTo,
@@ -265,15 +255,12 @@ export const PictureStage = memo(function PictureStage({
   );
 });
 
-/** The picture owns the bindings; consumers only read its verbs. */
 export function useStage() {
   const stage = useContext(StageContext);
   if (!stage) throw new Error("useStage requires a PictureStage");
   return stage;
 }
 
-/** A framed subject keeps its neighbours in view: never under this many feet across, and the
- * subject itself fills at most about half the frame, so one fitting is never a 400x close-up. */
 const CONTEXT_FT = 18;
 const CONTEXT_GROW = 2;
 const inContext = (b: Bounds): Bounds => {
@@ -290,11 +277,6 @@ const inContext = (b: Bounds): Bounds => {
   };
 };
 
-/**
- * The pose that shows `ids` with their neighbours, seen the way the camera already looks (yaw and
- * elevation kept, so a jump never spins the model). A zoom already within reach of the frame is
- * kept: hopping between nearby subjects pans rather than pumping in and out.
- */
 function subjectPose(
   bounds: PictureBounds,
   target: Bounds,
@@ -312,11 +294,6 @@ const overlap = (a: DOMRect, b: DOMRect) =>
   Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
 const ANCHORS = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88];
 
-/**
- * `view` slid so `target` lands in the most open part of the picture: clear of the readout and
- * every surface docked over it (readout, legend, floater), the centre preferred. A narrow picture
- * stacks its floaters down the middle; a subject framed dead centre would land under one.
- */
 function clearPose(
   view: OrbitViewport,
   target: Bounds,

@@ -1,6 +1,5 @@
 import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
 import { createPeCatalog } from "./assemble-catalog.ts";
-// Compiled by this package's `check`, never run: every `@ts-expect-error` is a call `tsc` must refuse.
 
 import { builtinHostActions } from "@pe/host-contracts/agent/semantic-actions";
 

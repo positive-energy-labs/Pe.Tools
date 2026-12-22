@@ -6,7 +6,6 @@ using System.IO;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>A group rollback can restore geometry with no changed ids; the production filter must admit it.</summary>
 public sealed class SpaceRollbackEpochProofTests {
     [Test]
     public void ProductionTrackerAdvancesRevisionAfterEmptyGroupRollback(UIApplication uiApplication) {
@@ -69,7 +68,6 @@ public sealed class SpaceRollbackEpochProofTests {
             var blocked = rechecked.Advisory.Single();
             Assert.That(blocked.Verdict, Is.EqualTo(RouteVerdict.Blocked));
             Assert.That(blocked.Obstacle?.SubjectUniqueId, Is.EqualTo(uid));
-            // An open transaction bypasses both session reuse and the saved host pack.
             using (var fresh = new Transaction(document, "Independent corridor read")) {
                 fresh.Start();
                 var cold = Routing.Route(document, corridor);

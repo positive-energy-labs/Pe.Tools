@@ -4,7 +4,6 @@ import { Loading, Pane } from "@pe/ui/pane";
 import { OutcomeDetails } from "@pe/ui/write";
 import { RouteBand } from "#/navigation/route-controls";
 
-/** Each plain route's panes and how their bodies lay out: a scroller, or a fill that owns its own. */
 const plainRoutes = {
   versions: { versions: "scroll" },
   "design-system": { main: "scroll" },
@@ -39,7 +38,6 @@ function readinessOf(name: string, reading: RouteReading | undefined) {
   return { kind: "ready", says: null, detail: null } as const;
 }
 
-/** Where a lazily loaded route surface suspends: busy on its owner meanwhile (pane B21). */
 export const DrawingBoundary = ({ children }: { children: ReactNode }) => (
   <Suspense fallback={<Loading what="drawing" />}>{children}</Suspense>
 );
@@ -49,10 +47,6 @@ interface PaneContent {
   readonly busy?: boolean;
 }
 
-/**
- * A plain file route's panes (ADR 0067, Contract 3): the Route Manifest's titles and purposes,
- * rendered directly with pane's `Pane`; each pane's purpose is its manual region's help.
- */
 export function PlainRoute<K extends PlainRouteKey>({
   route,
   panes,

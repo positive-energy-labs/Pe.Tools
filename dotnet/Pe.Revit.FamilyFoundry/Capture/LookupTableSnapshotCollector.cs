@@ -42,7 +42,6 @@ public sealed class LookupTableSnapshotCollector : IFamilySnapshotCollector {
             try {
                 Directory.Delete(workingDirectory, true);
             } catch {
-                // temp cleanup is best-effort only
             }
         }
     }

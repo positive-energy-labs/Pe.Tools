@@ -46,7 +46,7 @@ Rules:
 - Delete `Owed` lines when done; git history keeps them.
 - Rebuild rather than append when a ledger passes ~2 screens or predates current code—rewrite as current truth in one dated commit, cutting lines current code makes obvious or impossible.
 - Cross-surface gaps belong in one owning ledger (e.g., design-system gaps in `docs/features/design-system/LEDGER.md` naming consumer routes); other ledgers cite it instead of duplicating.
-- Mid-session repo tooling gaps go at the code site as `TODO:`, not in a ledger. Upstream/SDK gaps with no repo code site go as one `Owed` line in the owning surface's ledger.
+- Track small tooling gaps at the site only when they meet the root comment policy. Upstream/SDK gaps with no repo code site go as one `Owed` line in the owning surface's ledger.
 - Promote and delete in the same commit—never leave `HISTORICAL` or `CLOSED` banners on tracked docs. Use `git mv` (or append + delete) so git history follows. Before removing a file a guard names, grep for prose citations too.
 - When sweeping a finished `MAP.md`, promote only expensive-to-rebuild or likely-to-be-reproposed items (`Tried & rejected` or rejected-architecture ADR); delete the rest with the map.
 
@@ -83,9 +83,10 @@ Add any new authority doc to this registry.
 
 ## Grounding & greppable prose
 
-- Behavior-proven hostile-platform facts (Revit API, Jet/RHVAC, DWG) default to a code comment (`FOOTGUN:`) or test at the site. On the second re-derivation or dispute, pin it with a proof test in `Pe.Revit.Tests/Proofs/` quoting the `FOOTGUN:` phrase verbatim so one grep links both.
-- Name code identifiers verbatim in docs (`FamilyModel`, `build_evidence`), never paraphrased.
-- Code markers: `TODO:` (small owed item), `SHIM:` (temporary stand-in + replacement condition), `FOOTGUN:` (behavior-proven platform trap). Prefer these over new markdown files when a code site exists.
+- Follow the [root source comment policy](../../../AGENTS.md#source-comments) in all authored C# and JS/TS sources. Put behavior in code and schema descriptions in `[Description]` attributes. Preserve calibration and numerical reasoning in tests.
+- A `// FOOTGUN:` names an observed external platform trigger and its consequence. On a second investigation or dispute, capture the behavior in a proof test at the owning surface.
+- Use `// TODO:` and `// SHIM:` only for a concrete condition tied to a date or verified document or ADR. Together they are capped at 50 across the repo. Keep each marker on one line of at most 160 characters.
+- Keep references standalone and link-only. Name code identifiers verbatim in docs (`FamilyModel`, `build_evidence`).
 
 ## Commits & deleted homes
 

@@ -5,7 +5,6 @@ using Newtonsoft.Json.Linq;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Native repro for the project-a joint-hold clear-to-empty defect F-J4-2 (tip 3231934, /families bulk path).</summary>
 [TestFixture]
 public sealed class JointFindingsFamilyTests {
     private UIApplication _ui = null!;
@@ -23,8 +22,6 @@ public sealed class JointFindingsFamilyTests {
         return (error, preview, operation);
     }
 
-    // F-J4-2 (ruling 1530-1: empty is a value, not delete): the per-type table dropped "" as "no value", so Revit kept the old text and
-    // reconciliation reported residue.
     [TestCase("Text", TestName = "Text_type_parameter_cleared_to_empty_reads_back_empty")]
     [TestCase("Url", TestName = "Url_type_parameter_cleared_to_empty_reads_back_empty")]
     public void Type_parameter_cleared_to_empty_reads_back_empty(string spec) {

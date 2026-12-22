@@ -11,10 +11,8 @@ const panes = () => import("@pe/ducts-web/duct-loss/panes");
 const Wheel = lazy(() => panes().then((m) => ({ default: m.WheelBody })));
 const Inputs = lazy(() => panes().then((m) => ({ default: m.InputsBody })));
 const Charts = lazy(() => panes().then((m) => ({ default: m.ChartsBody })));
-/** Each pane's title and purpose from the Route Manifest: its region of the Foldout manual. */
 const words = routeDeclarations["duct-loss"].manifest.panes;
 
-/** /duct-loss?shape=&a=&b=&cfm=&length=&roughness=&density=&face=: the duct friction calculator. */
 export const Route = createFileRoute("/duct-loss")({
   component: () => <WorkRoute route="duct-loss" screen={useDuctLoss} />,
 });

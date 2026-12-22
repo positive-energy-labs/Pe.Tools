@@ -44,7 +44,6 @@ const path = (
 });
 const SELF = { unitId: 300, portIndex: 0 };
 const HOST = { unitId: 200, portIndex: 0 };
-// This fan: duct 30 to a tie-in on duct 20 (the host's trunk), and a return run through duct 32.
 const legs = { a: leg("a", 30, 0.1), tie: leg("tie", 20, 0.05, 2), r: leg("r", 32, 0.2) };
 const tieIn = path("supply", ["a", "tie"], 0.15, {
   kind: "sibling-fan",
@@ -64,7 +63,6 @@ const facts = (over: Partial<ClaimFacts> = {}): ClaimFacts => ({
   allowanceInWg: { supply: 0.01, return: 0.02 },
   ...over,
 });
-// The host: fan 200 -> duct 10 (0.3) -> duct 20 (0.4, the tie-in) -> terminal.
 const hostLegs = { h1: leg("h1", 10, 0.3), h2: leg("h2", 20, 0.4) };
 const host = (over: Partial<HostCalc> = {}): HostCalc => ({
   network: "n",
@@ -106,13 +104,11 @@ it("an unruled encounter never reads complete: backflow is a boundary with its e
   const claim = claimOf(facts());
   expect(claim).toMatchObject({ kind: "to-boundary", coverage: [] });
   expect(claim.blockingIds).toEqual([backflowId({ elementId: 20, connector: 2 })]);
-  // Unexpected missing data beside it is incomplete, not a boundary.
   expect(claimOf(facts({ blockingIds: ["no-flow:90"] })).kind).toBe("incomplete");
 });
 
 it("H5 clause 1: rated pressure remaining at N", () => {
   const e = encountersOf(SELF, paths, legs)[0]!.encounter;
-  // Clause 1: rated 1.2 - upstream 0.3 = 0.9 (old 0.3).
   expect(
     hostStatic(
       host({ esp: { rated: resolveValue({ model: { value: 1.2, author: null, ref: "rated" } }) } }),
@@ -128,7 +124,6 @@ it("H5 clause 1: rated pressure remaining at N", () => {
 
 it("H5 clause 2: missing rating assumes the host is balanced", () => {
   const e = encountersOf(SELF, paths, legs)[0]!.encounter;
-  // Clause 2: required 1.0 - upstream 0.3 = 0.7 (old 0.3); warning, never a coverage gap.
   expect(hostStatic(host(), e, "n")).toEqual({
     inWg: 0.7,
     basis: "hb",
@@ -144,7 +139,6 @@ it.each([
 ] as const)("P-090: %s host rated ESP is a host-calc gap, never a number", (_name, value) => {
   const valid = resolveValue({ model: { value: 1.2, author: null, ref: "rated" } });
   if (valid.status !== "valid") throw Error("Expected a valid fixture rating");
-  // Inject at hostStatic's boundary without normalizing malformed ratings through resolveValue.
   const rated =
     value === "invalid"
       ? { ...valid, status: "invalid" as const, value: null }
@@ -159,7 +153,6 @@ it.each([
 
 it("H5 clause 5: a rating below required ESP is backflow/deadhead", () => {
   const e = encountersOf(SELF, paths, legs)[0]!.encounter;
-  // Clause 5: rated 0.8 < required 1.0, so no pressure can authorize a write.
   expect(
     hostStatic(
       host({ esp: { rated: resolveValue({ model: { value: 0.8, author: null, ref: "rated" } }) } }),
@@ -193,14 +186,12 @@ it("a positive tie-in static is added once, on its own path; an accepted tie-in 
     encountersOf(SELF, paths, legs, [
       { at: { elementId: 20, connector: 2 }, verdict: "accepted", by: "human", ref: "work:test" },
     ]);
-  // Accepted, but no host calc answered: never complete.
   expect(claimOf(facts({ met: accepted() }))).toMatchObject({
     kind: "incomplete",
     coverage: [{ kind: "host-calc", elementId: 20 }],
   });
   const met = accepted();
   met[0]!.encounter.static = { kind: "host-calc", basis: "hb", inWg: 0.7, source: "host" };
-  // Clause 2: 0.15 + (1 - 0.3) + 0.2 + 0.03 = 1.08 (old 0.68).
   expect(claimOf(facts({ met }))).toEqual({
     kind: "complete",
     basis: "b",
@@ -221,12 +212,10 @@ it("H5 clause 3: a priced run beyond N pays the downstream loss once", () => {
     { at: { elementId: 20, connector: 2 }, verdict: "accepted", by: "human", ref: "work:test" },
   ]);
   met[0]!.encounter.static = { kind: "host-calc", basis: "hb", inWg: 0.7, source: "host" };
-  // 0.55 full supply + 0.2 return + 0.03 allowances = 0.78; no extra 0.7 at N.
   expect(claimOf(facts({ paths: sharedPaths, legs: sharedLegs, met }))).toMatchObject({
     kind: "complete",
     requiredEspInWg: 0.78,
   });
-  // An unpriced onward run or a different branch is not evidence that N onward was paid.
   expect(
     pricesBeyond(met[0]!, sharedPaths, { ...sharedLegs, downstream: leg("downstream", 50, null) }),
   ).toBe(false);
@@ -255,7 +244,6 @@ it("a return tie-in takes no credit and adds nothing", () => {
     verdict: "accepted",
     static: { kind: "none" },
   });
-  // Clause 4: 0.1 supply + 0.2 return + 0.03 allowances + 0 host pressure = 0.33.
   expect(claimOf(facts({ paths: onReturn, met }))).toMatchObject({
     kind: "complete",
     requiredEspInWg: 0.33,
@@ -275,9 +263,7 @@ it("an unpriced leg with no blocker is a pricing gap, and a side with no path is
   ]);
 });
 
-// RULES 2026-11-16 18:00 (P-028, P-033(a), P-035): one table over every way coverage can fail.
 it("coverage: every way a read can fail withholds `complete`, and only a fully read snapshot grants it", () => {
-  // This fan walked element 30; element 99 is in the read and belongs to another fan; 12345 is in no read.
   const held = { nodes: [nodeOf(30, "fitting"), nodeOf(99, "fitting")], segments: [] };
   const walked = new Set([30]);
   const reach = { complete: true, uncoveredPeers: [] };
@@ -302,7 +288,7 @@ it("coverage: every way a read can fail withholds `complete`, and only a fully r
       mergeCoverage([{}, { reach: { complete: false, uncoveredPeers: [peer(99)] } }]),
     "a walk that does not say whether it was truncated (P-047)": {
       walk: JSON.parse(JSON.stringify({ ...TEST_WALK, truncated: undefined })),
-    }, // off the wire: the key is gone
+    },
     "a walk's uncovered peer on a walked element": {
       walk: { ...TEST_WALK, uncoveredPeers: [peer(30)] },
     },

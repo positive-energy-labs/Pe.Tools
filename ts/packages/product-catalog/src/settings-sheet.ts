@@ -4,7 +4,6 @@ import { settingOwners } from "./product-contracts.generated.ts";
 
 type SettingsSlotRead = { settings?: Record<string, readonly SettingTierRead[]> } | null;
 
-/** Settings sheet slot built from the declared setting owners. */
 export const settingsSheet: SheetSlot = {
   bindings: Object.fromEntries(
     Object.values(settingOwners).flatMap((owner) =>

@@ -1,13 +1,7 @@
-/** An open subject set and its one active member, two explicit concepts (kaitpw 2026-11-03).
- * `active` is omitted while it is the first member, so a URL without it means the first; `all`
- * opens the whole roster and its active is the roster's first. */
 export type OpenSet<T> =
   | { readonly kind: "ids"; readonly ids: readonly T[]; readonly active?: T }
   | { readonly kind: "all" };
 
-/** The set's moves over a roster, by identity key. Adding never moves the active member, except
- * that the first subject into an empty set is active; removing the active one hands it to its
- * next neighbour, else the previous. */
 export function openSet<T>(key: (id: T) => string, roster: readonly T[]) {
   const same = (a: T | undefined, b: T | undefined) =>
     a !== undefined && b !== undefined && key(a) === key(b);

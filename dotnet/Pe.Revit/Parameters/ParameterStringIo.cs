@@ -2,18 +2,7 @@ using System.Globalization;
 
 namespace Pe.Revit.Parameters;
 
-/// <summary>
-///     Storage-type- and datatype-aware string IO for element <see cref="Parameter" />s, the
-///     project-document sibling of <c>FamilyDocumentSetValue.ParseStringValue</c>: measurable
-///     doubles accept unit-formatted strings ("10'", "120V") via <see cref="UnitValueResolver" /> before
-///     falling back to invariant-culture numbers, and reads round-trip invariantly.
-/// </summary>
 public static class ParameterStringIo {
-    /// <summary>
-    ///     Parses <paramref name="value" /> per the parameter's StorageType/DataType and sets it.
-    ///     Null clears string parameters and is rejected for numeric ones. Requires an open
-    ///     transaction; gates writability on <see cref="Parameter.IsReadOnly" /> only.
-    /// </summary>
     public static bool TrySetFromString(this Parameter parameter, string? value, out string? error) {
         if (parameter.IsReadOnly) {
             error = $"Parameter '{parameter.Definition.Name}' is read-only.";
@@ -45,10 +34,6 @@ public static class ParameterStringIo {
         }
     }
 
-    /// <summary>
-    ///     Reads the parameter's value as an invariant-culture string (raw internal value for
-    ///     doubles — no unit conversion). Null when the parameter has no value.
-    /// </summary>
     public static string? AsInvariantString(this Parameter parameter) {
         if (!parameter.HasValue)
             return null;

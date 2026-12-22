@@ -26,7 +26,6 @@ internal static class CopyInspectionOp {
             if ((File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0)
                 throw BridgeOperationExceptions.BadRequest("The copy path was redirected.");
 
-        // Exclude writers and replacement throughout the digest check and native inspection.
         using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[128 * 1024];

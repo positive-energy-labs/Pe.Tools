@@ -155,7 +155,6 @@ function writeAssemblyFixture(root: string, declaration = fixtureFiles["contract
   return { assembly, authored, write };
 }
 
-// Inherit the host's workspace links so real package exports resolve every subpath.
 function fixtureRoot() {
   const parent = join(ROOT, "apps/host/.artifacts");
   mkdirSync(parent, { recursive: true });
@@ -164,7 +163,6 @@ function fixtureRoot() {
 
 function loadFixtureModules(root: string, commandTable?: string) {
   const jiti = createJiti(import.meta.url, {
-    // The production generator loads the catalog in a fresh process after writing the table.
     moduleCache: !commandTable,
     alias: {
       "@pe/proof-contract/product": join(root, product, "contract/src/product.ts"),
@@ -273,7 +271,6 @@ test("an authored product folder feeds Host, web and Pea without editing their s
       "ts/apps/web/package.json": ["@pe/proof-contract", "@pe/proof-web"],
     });
 
-    // Both the main product and each additional product require a host source export.
     write(
       product + "contract/package.json",
       JSON.stringify({

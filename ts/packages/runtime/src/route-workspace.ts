@@ -46,7 +46,6 @@ const seedEdit = Agent.deletableRung(z.unknown())
   .loose()
   .refine(Agent.oneWrite, Agent.ONE_WRITE);
 
-/** Check the submitted subtree, including when a patch addresses the stamp itself. */
 function checkInput(
   path: RouteStatePatch["path"],
   value: unknown,
@@ -134,7 +133,6 @@ function formatZodError(error: z.ZodError): string {
   );
 }
 
-/** Clients author values; the runtime stamps provenance for every changed slot. */
 function stampChanges(
   next: unknown,
   prior: unknown,
@@ -186,15 +184,10 @@ function stampChanges(
   );
 }
 
-/** Serialized history detail ceiling at the host write door. */
 const HISTORY_META_MAX_BYTES = 4096;
 
 export type WorkWrite = z.infer<typeof workWriteSchema>;
 
-/**
- * The Timeline's ack of one stored edit, derived (never stored): forward patches from each change's
- * `after`, inverse from its `before`. A `retire` is a host publication carrying its receipt.
- */
 function workEditAck(key: WorkKey, edit: WorkEdit): WorkWriteAck {
   const { record } = edit;
   const patch = (path: RouteStatePatch["path"], value: unknown): RouteStatePatch =>
@@ -218,7 +211,6 @@ function workEditAck(key: WorkKey, edit: WorkEdit): WorkWriteAck {
   };
 }
 
-/** Expand the declared locations without interpreting a user's property names as cell metadata. */
 function editableCells(
   doc: unknown,
   paths: readonly Agent.WorkPath[],
@@ -249,25 +241,20 @@ function workCounts(doc: unknown, paths: readonly Agent.WorkPath[]) {
 }
 
 export interface RouteWorkspaceRegistration extends Agent.HostWorkRegistration {
-  /** Captured neutral schema; presentation decoding belongs at the host write boundary. */
   readonly historyDetail?: z.ZodType;
-  /** Optional sheet slot metadata for `sheet.plan` / `sheet.apply`. */
   readonly sheet?: SheetSlotData;
 }
 
-/** One native Save As event: `id` is its lineage identity (lineageId#seq), never the key pair. */
 export type LineageWorkMove = Readonly<{
   id: string;
   from: Agent.DocumentKey;
   to: Agent.DocumentKey;
 }>;
 
-/** A Work changed (a door write, or any core write the host announces): readers re-read it. */
 export type RouteWorkspaceEvent = {
   type: "route_workspace";
   scope: WorkKey;
   route: string;
-  /** The Work's revision once this change landed. */
   revision: number;
 };
 
@@ -279,10 +266,8 @@ export type RouteWorkspaceOptions = {
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
 };
 
-// Retired close-sweep metadata contains no authored Work. Keep it out of the census.
 const OPEN_REGISTER = { targetKey: "open-work", route: "register" };
 
-/** A Save As refused whole because a successor key already holds Work; typed through to Inventory. */
 export class SaveAsOccupied extends Error {
   readonly code = "save-as.occupied";
   readonly routes: readonly string[];
@@ -292,15 +277,10 @@ export class SaveAsOccupied extends Error {
   }
 }
 
-/**
- * The stateless Work door over core WorkRead and WorkWrite: it validates, stamps, admits and
- * announces; it holds no Work and no history. Its write tail only orders announcements and Save As.
- */
 export class RouteWorkspace {
   readonly #registry = new Map<string, RouteWorkspaceRegistration>();
   #tail = Promise.resolve();
   #lineageBlocked = false;
-  /** An occupied-destination refusal, held until a Work write changes the store. */
   readonly #heldLineage = new Map<string, SaveAsOccupied>();
   readonly #listeners = new Set<(event: RouteWorkspaceEvent) => void>();
   private readonly options: RouteWorkspaceOptions;
@@ -312,7 +292,6 @@ export class RouteWorkspace {
     this.ready = this.#retireRoutes();
   }
 
-  /** Startup retirement uses only indexed identities, never the retired Work's schema. */
   readonly ready: Promise<void>;
   async #retireRoutes(specs = this.options.registrations.map(({ spec }) => spec)): Promise<void> {
     const retired = new Set(specs.flatMap((spec) => spec.retired ?? []));
@@ -323,19 +302,16 @@ export class RouteWorkspace {
     await this.options.run(this.options.workWrite.retireRoutes([...retired]));
   }
 
-  /** A trusted plugin's lifetime owns registration, never its saved Work bytes. */
   register(registration: RouteWorkspaceRegistration): () => void {
     const route = registration.spec.route;
     const stamp = registration.spec.schemaVersion ?? 1;
     if (!Number.isSafeInteger(stamp) || stamp < 1) throw new Error("Invalid Work schema version");
     if (route.includes(":")) throw new Error(`route name '${route}' cannot contain ':'`);
     if (this.#registry.has(route)) throw new Error(`duplicate route '${route}'`);
-    // A file route's Work is a file's and every other route's is a document's (`workKeySchema`).
     if ((registration.spec.scopeKind === "file") !== Agent.isFileWorkRoute(route))
       throw new Error(`route '${route}' cannot bind ${registration.spec.scopeKind} Work`);
     toJsonSchema(registration.spec.schema);
     this.#registry.set(route, registration);
-    // Core checks every put against the route as registered here, and reads its stamp.
     const unregister = this.options.workRoutes.register(route, {
       check: (doc) => decodeStored(registration.spec, doc).problem,
       defaults: () => registration.spec.schema.safeParse({}).data,
@@ -348,19 +324,16 @@ export class RouteWorkspace {
     };
   }
 
-  /** The routes whose Work a document holds: these and `also`, never a file Work route. */
   #documentRoutes(also: Iterable<string> = []): string[] {
     return [...new Set([...this.#registry.keys(), ...also])].filter(
       (route) => !Agent.isFileWorkRoute(route),
     );
   }
 
-  /** The Work spec registered for a route: a door every route shares (the sheet pair) resolves its owner here. */
   spec(workRoute: string): RouteStateSpec<z.ZodType> | undefined {
     return this.#registry.get(workRoute)?.spec;
   }
 
-  /** The sheet slot of the route that owns this Work, if it declares one. */
   sheet(workRoute: string): SheetSlotData | undefined {
     return this.#registry.get(workRoute)?.sheet;
   }
@@ -381,7 +354,6 @@ export class RouteWorkspace {
     }));
   }
 
-  /** Persisted instances, not the registration catalogue. Never calls read/view or carry-over. */
   async instances() {
     return this.#serialized(async () => {
       await this.ready;
@@ -396,7 +368,6 @@ export class RouteWorkspace {
           return [];
         }
         const spec = this.#registry.get(record.route)?.spec;
-        // List Work with an old schema or invalid data as unreadable. Keep it until the next save.
         const doc = spec && record.current ? decodeStored(spec, record.doc).doc : undefined;
         return [
           {
@@ -424,12 +395,10 @@ export class RouteWorkspace {
     });
   }
 
-  /** The route's Work at the scope; null when the route is unregistered or no Work exists yet. */
   read(scope: WorkKey, route: string) {
     return this.#read(scope, route, false);
   }
 
-  /** A registered route at r0 includes schema defaults when available, and retained history. */
   view(scope: WorkKey, route: string) {
     return this.#read(scope, route, true);
   }
@@ -455,7 +424,6 @@ export class RouteWorkspace {
     });
   }
 
-  /** A trusted host publication uses the same validation, admission and durable fence. */
   publish(
     scope: WorkKey,
     route: string,
@@ -499,7 +467,6 @@ export class RouteWorkspace {
     const registration = this.#registry.get(route);
     if (!registration) return unknownRoute(route);
 
-    // Decode untrusted presentation once, before any Work mutation or history retention.
     let meta = input.meta;
     if (meta !== undefined) {
       const invalid = (
@@ -512,12 +479,10 @@ export class RouteWorkspace {
         error,
         hint: `Submit detail matching the admitted route schema within ${HISTORY_META_MAX_BYTES} bytes.`,
       });
-      // `meta` is typed JSON already (workWriteSchema); the door checks size and the route schema.
       if (new TextEncoder().encode(JSON.stringify(meta)).byteLength > HISTORY_META_MAX_BYTES)
         return invalid("meta_too_large", `History detail exceeds ${HISTORY_META_MAX_BYTES} bytes`);
       if (!registration.historyDetail?.safeParse(meta).success)
         return invalid("invalid_meta", "History detail does not match the admitted schema");
-      // Capture submitted JSON before waiting on the write tail. Schema transforms never rewrite history.
       meta = structuredClone(meta);
     }
     return this.#serialized(async () => {
@@ -604,7 +569,6 @@ export class RouteWorkspace {
     };
   }
 
-  /** The Work's retained edits as the Timeline's acks, oldest first, and the first revision held. */
   async #history(scope: WorkKey, revision: number) {
     const edits = await this.options.run(
       this.options.workRead.history(scope).pipe(Effect.provide(FeedDepsNoopLayer)),
@@ -613,7 +577,6 @@ export class RouteWorkspace {
     return { from: acks[0]?.revision ?? revision + 1, acks };
   }
 
-  /** Retained, owner-written revisions for the shell's document history. */
   async documentWorkHistory(document: import("@pe/host-contracts/agent").DocumentKey) {
     return this.#serialized(async () => {
       const writes: WorkWriteAck[] = [];
@@ -626,8 +589,6 @@ export class RouteWorkspace {
     });
   }
 
-  /** Serialize selection with earlier edits, Save As, and the complete group. The database
-   * rechecks the author's next transition, values and all receipts at every commit. */
   timeline(works: readonly WorkKey[], author: string | null, home?: () => Promise<TimelinePart>) {
     return this.#serialized(async (): Promise<Agent.WorkTimeline> => {
       const { rows, undo, redo } = await this.#select(works, author, home);
@@ -720,24 +681,15 @@ export class RouteWorkspace {
     );
   }
 
-  /** Invalidation events only: no Work body is acquired. */
   subscribe(listener: (event: RouteWorkspaceEvent) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
 
-  /**
-   * A core Work fact the host observed (a write that did not pass this door, such as the journal's
-   * retirement): announced on the write tail like the door's own writes.
-   */
   changed(scope: WorkKey, revision: number): Promise<void> {
     return this.#serialized(async () => this.#announce(scope, revision));
   }
 
-  /**
-   * The stored Work, decoded whole under the route's schema; Work that no longer decodes reads as
-   * absent and stays as stored until the next save replaces it (the owner's 2026-12-01 ruling).
-   */
   async #load(
     scope: WorkKey,
     spec: RouteStateSpec<z.ZodType>,
@@ -752,11 +704,6 @@ export class RouteWorkspace {
     return value === undefined ? null : { revision: stored.revision, doc: value };
   }
 
-  /**
-   * Move every route's Work in one store commit, then run the shell commit inside the same Work
-   * turn. A retry sees already moved rows. An occupied destination refuses the whole Save As
-   * before any Work is blocked, and the refusal is held until a Work write changes the store.
-   */
   applyDocumentLineage(moves: readonly LineageWorkMove[], publish: () => void): Promise<void> {
     const held = Agent.canonicalRouteInput(moves);
     return this.#serialized(async () => {
@@ -769,22 +716,16 @@ export class RouteWorkspace {
         throw Error(
           "Work inventory is incomplete. Retry Save As lineage after repairing the store.",
         );
-      // Every stored row, by address: a destination is occupied by any Work, readable or not.
       const stored = new Map(saved.records.map((row) => [row.address, row.revision]));
       const routes = this.#documentRoutes(saved.records.map((row) => row.route));
-      // An event this store already landed (its install threw, the host may have restarted) is
-      // done; a different event naming the same pair is its own move (WorkCommit.tla landed).
       const landed = new Set(await run(workRead.landedMoves));
       const pending = moves.filter(({ id }) => !landed.has(id));
       const moving: WorkMove[] = [];
       const conflicts: string[] = [];
       for (const route of routes) {
-        // Each route walks its own Work through the hops against the store as it stands: a hop
-        // into a key holding other Work of this route conflicts, even if a later hop returns.
         const at = (key: Agent.DocumentKey) => Agent.workKey(Agent.bindWork(route, key));
-        // Where each walker stands -> the source it left and the revision it carries.
         const walkers = new Map<string, { source: string; revision: number }>();
-        const left = new Set<string>(); // sources a walker has vacated
+        const left = new Set<string>();
         for (const { from, to } of pending) {
           let walker = walkers.get(at(from));
           if (walker) walkers.delete(at(from));
@@ -859,7 +800,6 @@ export class RouteWorkspace {
   }
 }
 
-/** The ack of the edit that produced `revision`; core always retains the latest edit. */
 function ackAt(acks: readonly WorkWriteAck[], revision: number): WorkWriteAck {
   const ack = acks.findLast((entry) => entry.revision === revision);
   if (!ack) throw Error(`Work history holds no edit at r${revision}`);
@@ -879,11 +819,6 @@ function decodeStored(spec: RouteStateSpec<z.ZodType>, doc: unknown) {
   return { problem, doc: problem ? undefined : parsed.data };
 }
 
-/**
- * The staged rows of a stored record, read by structure alone (any object holding an `edit` rung
- * with a value), so a record no schema decodes is still listed. `source` and `ref` are whatever
- * text the rung or its value states, `by` the host's stamp; an unstamped row reports none, never an invented one.
- */
 function stagedRows(route: string, raw: unknown) {
   const record = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === "object" && !Array.isArray(value);

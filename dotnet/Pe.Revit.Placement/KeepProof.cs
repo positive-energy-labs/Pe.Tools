@@ -3,13 +3,6 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.Revit.Placement;
 
-/// <summary>
-///     Reads the evidence Keep decides on (<see cref="PlacementKeepRules.Decide" />). Convert records what it proved
-///     (<see cref="Converted" />): the joint graph read from connectors, each member's converted geometry and the
-///     centrelines its post-commit clearance check cleared. Keep reads the same facts again from the current model and
-///     re-runs that clearance check, so a member deleted, a joint disconnected, a member moved or a blocker inserted
-///     between Convert and Keep refuses instead of being kept.
-/// </summary>
 internal static class KeepProof {
     internal static ConvertedDto Converted(Document doc, IReadOnlyList<Element> members, IReadOnlyDictionary<string, double[][]> live, string from) => new() {
         From = from,
@@ -41,8 +34,6 @@ internal static class KeepProof {
             Clearance: converted is { Live.Count: > 0 } ? Recheck(doc, solve, converted, present) : []);
     }
 
-    // The post-commit check (DuctPlacer.ConvertDraftDetailed) again, now: the cleared centrelines and every converted
-    // fitting against the current model, this increment's own members as self.
     private static IReadOnlyList<PlacementClearanceReading> Recheck(Document doc, SolveDto solve, ConvertedDto converted, IReadOnlyList<Element> present) {
         var live = converted.Live.ToDictionary(p => p.Key, p => p.Points, StringComparer.Ordinal);
         var space = Clearance.For(doc, solve, live.Values);
@@ -54,9 +45,6 @@ internal static class KeepProof {
         return runs.Concat(fittings).ToList();
     }
 
-    // Every physical joint a member holds, read from connectors both ways: to another owned member, to an air terminal it
-    // serves, or to anything else. Conversion joins only its own members and their terminals, so a joint to any other
-    // element is one someone made since (owner-preland-1: a replacing call must not cut it; Keep still requires the rest).
     internal static IEnumerable<PlacementJoint> Joints(IEnumerable<Element> members) =>
         members.SelectMany(member => Draft.Physical(member).SelectMany(c => c.AllRefs.Cast<Connector>()
                 .Where(r => r.Owner.Id != member.Id

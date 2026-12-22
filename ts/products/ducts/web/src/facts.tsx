@@ -1,7 +1,3 @@
-/**
- * What the drawings say about one element on hover or selection: its size, length and flows, each
- * value beside where it came from. A missing value is printed as missing, never left blank.
- */
 import { ISSUE_KINDS } from "./issues.tsx";
 import type { ReactNode } from "react";
 import { useHint } from "@pe/ui/overlay";
@@ -12,7 +8,6 @@ import type { DuctNode, Issue, Segment } from "./encoding.tsx";
 const num = (value: number | null | undefined, unit: string, digits = 0) =>
   value == null ? null : `${value.toFixed(digits)} ${unit}`;
 
-/** Precision belongs to the measured unit, not the binary float's string representation. */
 const factNumber = (value: number, unit: string) =>
   `${value.toFixed(({ cfm: 0, fpm: 0, deg: 1, in: 2, ft: 2, "in-wg": 4 } as Record<string, number>)[unit] ?? 3)} ${unit}`.trim();
 type Row = [label: string, value: string | null, source: string];
@@ -30,7 +25,6 @@ function Rows({ rows }: { rows: readonly Row[] }) {
   );
 }
 function Issues({ issues: all }: { issues: readonly Issue[] }) {
-  // One line per finding as a person reads it: a unit in several groups repeats the same issue.
   const issues = all.filter(
     (issue, k) => all.findIndex((x) => x.kind === issue.kind && x.note === issue.note) === k,
   );
@@ -55,7 +49,6 @@ function Issues({ issues: all }: { issues: readonly Issue[] }) {
     </ul>
   );
 }
-/** One element's facts under its heading line, then the findings that name it. */
 const Facts = (p: {
   label: ReactNode;
   id: number;

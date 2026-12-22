@@ -1,13 +1,3 @@
-/**
- * Homes, Settings and logical paths (ADR 0072 seam 5; MAP slice `w2-homes-and-settings`).
- *
- * Every person-authored home file moves through `HomesService`, by logical address only. One write
- * is: prior and next bytes into `BlobStore` (durable), the `home_write` row (`pending`), the file
- * (`ContentStore`, compare-and-swap on the bytes this write read), then `applied`. A failed file
- * step deletes its row. Undo and the Timeline key on the row's integer `seq`, never on a content
- * hash, so `A -> B -> A` stays three writes. An undo is its own later write (`undo_of_seq`) that
- * marks the write it restores (`undone_by_seq`).
- */
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { Cause, Context, Clock, Effect, Exit, Layer, Option, References } from "effect";
 import {
@@ -52,9 +42,6 @@ import { homeWrite } from "./schema.ts";
 
 export { homeWrite } from "./schema.ts";
 
-/* ── Addresses and refusals ───────────────────────────────────────────────────────────────── */
-
-/** The `home_write` CHECK, spelled for a refusal before the database sees it. */
 export const isLogicalRelPath = (relPath: string): boolean =>
   relPath.length > 0 &&
   !relPath.includes("\\") &&
@@ -95,13 +82,8 @@ const fromBlob = (error: BlobError): Refused =>
 const fromDb = (error: DbError): Refused =>
   refused("home.db", error.code === "busy" ? 503 : 500, `pe.db ${error.label}: ${error.code}.`);
 
-/* ── Rows ─────────────────────────────────────────────────────────────────────────────────── */
-
 const localSettingsAuthor = workAuthor({ kind: "human", via: "local" })!.key;
 
-/** Revit's picker uses the desktop profile's terminal context. Its Undo lives in local Settings.
- * Only that profile's unqualified toolbar saves cross surfaces, in this direction alone.
- * Keep the original caller on each row, including when reopening an existing journal. */
 export function isHomeUndoAuthor(
   { by, at, undoOfSeq }: { by: Caller; at: ContentAddress; undoOfSeq: number | null },
   author: string | null,
@@ -140,7 +122,6 @@ const sameAddress = (at: ContentAddress) =>
     eq(homeWrite.homeId, at.homeId),
     eq(homeWrite.relPath, at.relPath),
   );
-/** Every file under `under`; `relPath: ""` is the whole home. */
 const underAddress = (under: ContentAddress) =>
   and(
     eq(homeWrite.tier, under.tier),
@@ -149,18 +130,14 @@ const underAddress = (under: ContentAddress) =>
       ? sql`1`
       : sql`(${homeWrite.relPath} = ${under.relPath} OR substr(${homeWrite.relPath}, 1, ${under.relPath.length + 1}) = ${`${under.relPath}/`})`,
   );
-/* ── HomesService ─────────────────────────────────────────────────────────────────────────── */
 
-/** What `applyOne` lands, and why. `undoOf` names the write a restore undoes. */
 interface Landing {
   readonly edit: HomeEdit;
   readonly caller: Caller;
-  /** False only for compensation: putting back what this same call just changed. */
   readonly admit: boolean;
   readonly undoOf: number | null;
 }
 
-/** A dep the clock can hold, or none: an adapter-minted id a dep cannot spell is one no read recorded. */
 export const spelled = (spell: () => FeedDep): ReadonlyArray<FeedDep> => {
   try {
     return [spell()];
@@ -169,11 +146,6 @@ export const spelled = (spell: () => FeedDep): ReadonlyArray<FeedDep> => {
   }
 };
 
-/**
- * What one content hint moves, matching what `HomeRead` records: the file, every directory that
- * lists it, and the home root. A whole-home hint (`relPath: ""`) moves the home root only: the
- * clock matches deps exactly, so a read of one file under that home is not fenced by it.
- */
 export const contentDeps = (at: ContentAddress): ReadonlyArray<FeedDep> => {
   const { homeId, relPath } = at;
   const setting = settingFileDep(at);
@@ -186,7 +158,6 @@ export const contentDeps = (at: ContentAddress): ReadonlyArray<FeedDep> => {
   ];
 };
 
-/** The home journal publishes its own writes. Adapters only announce out-of-band changes. */
 export const JournaledHomeWrite = Context.Reference<boolean>("pe/JournaledHomeWrite", {
   defaultValue: () => false,
 });
@@ -197,14 +168,12 @@ const makeHomesService = Effect.gen(function* () {
   const content = yield* ContentStore;
   const runs = yield* RunRegistry;
   const factClock = Option.getOrUndefined(yield* Effect.serviceOption(FactClock));
-  /** Rows this instance recorded and has not settled; recovery never touches them. */
   const inflight = new Set<number>();
 
   const tx = <A>(label: string, f: (tx: CoreDb) => Sync<A>) =>
     db.tx(label, f).pipe(Effect.mapError(fromDb));
   const read = <A>(f: (db: CoreDb) => Sync<A>) => db.read(f).pipe(Effect.mapError(fromDb));
 
-  // Only the transaction that changes pending to applied can stamp the write, including recovery.
   const markApplied = (seq: number) =>
     tx("home-write-applied", (t) => {
       const row = t
@@ -250,7 +219,6 @@ const makeHomesService = Effect.gen(function* () {
           404,
           `${describe(at)} does not exist. Nothing was removed.`,
         );
-      // Blob first: the prior bytes an undo restores, and the bytes this write lands.
       if (Option.isSome(current))
         yield* blobs.put(current.value.bytes, true).pipe(Effect.mapError(fromBlob));
       const next =
@@ -258,8 +226,6 @@ const makeHomesService = Effect.gen(function* () {
           ? null
           : yield* blobs.put(edit.bytes, true).pipe(Effect.mapError(fromBlob));
       const atMs = yield* Clock.currentTimeMillis;
-      // Check after asynchronous staging. Desktop inserts the row and performs the file CAS
-      // synchronously from here. Once the file lands, a late Stop must leave its evidence intact.
       if (admit) yield* runs.assertRunAdmission(caller, edit.admissionId);
       const recorded = yield* tx("home-write", (t) => {
         if (undoOf !== null) {
@@ -305,7 +271,6 @@ const makeHomesService = Effect.gen(function* () {
         ).pipe(Effect.provideService(JournaledHomeWrite, true)),
       );
       if (Exit.isFailure(landed)) {
-        // The file did not move: the row is taken back, and so is the undo mark it set.
         yield* tx("home-write-retract", (t) => {
           t.delete(homeWrite).where(eq(homeWrite.seq, recorded)).returning().all();
           if (undoOf !== null)
@@ -333,7 +298,6 @@ const makeHomesService = Effect.gen(function* () {
       return toWrite(row!);
     }).pipe(Effect.uninterruptible);
 
-  /** A row a crash left `pending`: applied if its bytes are there, gone if the prior bytes are. */
   const settle = (rows: ReadonlyArray<Row>) =>
     Effect.forEach(
       rows.filter((row) => row.state === "pending" && !inflight.has(row.seq)),
@@ -354,7 +318,6 @@ const makeHomesService = Effect.gen(function* () {
                   .returning()
                   .all();
               });
-            // Neither: someone else moved the file. The row stays pending, which history never shows.
             return Effect.void;
           }),
           Effect.ignore,
@@ -362,7 +325,6 @@ const makeHomesService = Effect.gen(function* () {
       { discard: true },
     );
 
-  /** Puts back what `writes` changed, newest first. Never admission-checked: it is the same call's own repair. */
   const compensate = (writes: ReadonlyArray<HomeWrite>, caller: Caller) =>
     Effect.forEach([...writes].reverse(), (write) =>
       Effect.gen(function* () {
@@ -395,7 +357,6 @@ const makeHomesService = Effect.gen(function* () {
       ),
     );
 
-  /** The honest refusal after a failure that followed applied writes: which changed, which came back. */
   const afterRollback = (
     failure: Refused,
     rolled: ReadonlyArray<{ readonly write: HomeWrite; readonly kept: string | null }>,
@@ -418,7 +379,6 @@ const makeHomesService = Effect.gen(function* () {
     );
   };
 
-  /** Lands each edit in order; a failure undoes the earlier ones and says so. */
   const applyAll = (edits: ReadonlyArray<HomeEdit>, caller: Caller) =>
     Effect.gen(function* () {
       yield* runs.assertRunAdmission(caller);
@@ -458,7 +418,6 @@ const makeHomesService = Effect.gen(function* () {
         if (Exit.isSuccess(after)) return { writes, result: after.value };
         const rolled = yield* compensate(writes, caller);
         const error = Cause.findErrorOption(after.cause);
-        // A defect or an interruption still puts the files back; it then propagates as it was.
         return yield* Option.isSome(error)
           ? Effect.fail(afterRollback(error.value, rolled))
           : Effect.failCause(after.cause as Cause.Cause<never>);
@@ -487,8 +446,6 @@ const makeHomesService = Effect.gen(function* () {
       const saved = { by: JSON.parse(row.byJson) as Caller, at, undoOfSeq: row.undoOfSeq };
       if (!isHomeUndoAuthor(saved, author))
         return yield* refused("home.not-author", 403, "Only the save's author can undo it.");
-      // Moved since `seq`: a later write of this file that is still in effect. A later write that
-      // was undone, or the restore that undid it, leaves the file as `seq` left it.
       const later = yield* read((d) =>
         d
           .select({ seq: homeWrite.seq })
@@ -556,24 +513,18 @@ const makeHomesService = Effect.gen(function* () {
       const settled = first.some((row) => row.state === "pending")
         ? yield* settle(first).pipe(Effect.andThen(rows))
         : first;
-      // A row still pending did not land as far as anyone can tell: history never shows it.
       return settled.filter((row) => row.state === "applied").map(toWrite);
     }).pipe(Effect.orDie);
 
   return HomesService.of({ apply, applyThen, undo, history });
 });
 
-/** `HomesService` over the core's ports. Needs `RunRegistry` from `w2-journal-and-stop`. */
 export const homesServiceLayer = Layer.effect(HomesService, makeHomesService);
 
-/* ── HomeRead ─────────────────────────────────────────────────────────────────────────────── */
-
 export interface HomeReadOptions {
-  /** A shell without Fleet may supply its own document lookup. */
   readonly projectPointer?: (document: DocumentKey) => Effect.Effect<Option.Option<string>>;
 }
 
-/** The tier fact subscribers hold for a settings file, independent of the adapter's opaque home ID. */
 export function settingFileDep(at: ContentAddress) {
   const match = HOME_SETTINGS_FILE.exec(at.relPath);
   return match && feedDep.settings(at.tier, match[1]!);
@@ -645,7 +596,6 @@ const makeHomeRead = (options: HomeReadOptions) =>
       Effect.gen(function* () {
         if (!settingOwner.test(owner))
           return yield* refused("home.invalid-owner", 422, `${owner} is not a settings owner.`);
-        // Stamp even missing tiers: their first save can invalidate this answer.
         for (const tier of SETTING_TIERS) yield* record(feedDep.settings(tier, owner));
         const homes = yield* content.homes.pipe(Effect.mapError(fromContent(null)));
         const project = document === null ? Option.none<HomeRef>() : yield* projectHome(document);
@@ -680,7 +630,6 @@ const makeHomeRead = (options: HomeReadOptions) =>
         return dirs.map(({ name, read, has }) => {
           const member = <A>(path: string, effect: Effect.Effect<A, ContentError>) => {
             const relPath = `${under.relPath}/${name}/${path}`;
-            // The prefix above still invalidates members whose OS names a FeedDep cannot spell.
             return Effect.forEach(
               spelled(() => feedDep.file(under.homeId, relPath)),
               record,
@@ -696,6 +645,5 @@ const makeHomeRead = (options: HomeReadOptions) =>
     return HomeRead.of({ file, list, tiers, projectHome, folders });
   });
 
-/** `HomeRead` over `ContentStore`: every call records its canonical dep into the read's `FeedDeps`. */
 export const homeReadLayer = (options: HomeReadOptions = {}) =>
   Layer.effect(HomeRead, makeHomeRead(options));

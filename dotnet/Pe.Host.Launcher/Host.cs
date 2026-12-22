@@ -29,14 +29,11 @@ internal static class Host {
             .Replace('/', '_');
         var mutexName = "Global\\PeTools.Host." + rootKey;
         if (!open) {
-            // Drop the contender's handle before activation. The relay can then detect an
-            // owner that exits between this check and publication of its service receipt.
             using var owner = new Mutex(false, mutexName);
             bool acquired;
             try { acquired = owner.WaitOne(0); }
             catch (AbandonedMutexException) { acquired = true; }
             if (acquired) {
-                // Manual updaters track the first Pe.Host.exe they start with --show-tray.
                 try { return Serve(root, showTray); }
                 finally { owner.ReleaseMutex(); }
             }
@@ -60,7 +57,6 @@ internal static class Host {
     }
 
     internal static ProcessStartInfo ServerCommand(string bin, string host, string root, int port) {
-        // The former sidecar owns state/t3. Windows folds case, so state/T3 would open its databases.
         var command = Launcher.Command(Path.Combine(bin, "runtime", "node.exe"), Path.Combine(bin, "t3", "dist", "bin.mjs"),
             "serve", "--mode", "desktop", "--port", port.ToString(CultureInfo.InvariantCulture),
             "--host", "127.0.0.1", "--base-dir", Path.Combine(root, "state", "PeaServer"), "--bootstrap-fd", "0");
@@ -73,8 +69,6 @@ internal static class Host {
         return command;
     }
 
-    // T3's DesktopBackendBootstrap is one UTF-8 JSON line. Only fixed strings, JSON numbers
-    // and a generated hex value occur here, so there is no ambient input to escape or persist.
     internal static void WriteBootstrap(TextWriter stdin, int port) {
         using var random = RandomNumberGenerator.Create();
         var bytes = new byte[32];

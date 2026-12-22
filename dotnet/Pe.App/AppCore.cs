@@ -25,13 +25,6 @@ using System.Reflection;
 
 namespace Pe.App;
 
-/// <summary>
-///     The real application, hosted two ways: by <see cref="Application"/> in the dev lane
-///     (Revit loads Pe.App directly, hot reload intact) and by Pe.Revit.Loader in the installed
-///     lane (versioned payload staged until Revit restart).
-///     Shutdown must release every exclusive resource
-///     (bridge socket, Revit event subscriptions); leaked memory is fine, leaked handles are not.
-/// </summary>
 public sealed class AppCore : IPePayload {
     private static RevitTaskQueue? _revitTaskQueue;
     internal static RevitTaskQueue ApiQueue => _revitTaskQueue
@@ -45,8 +38,6 @@ public sealed class AppCore : IPePayload {
 #endif
 
     public void Startup(PePayloadContext context) {
-        // The SDK decided the lane and roots at load time; every state path (including the log
-        // below) derives from the record Capture builds, so a fault here predates Serilog.
         try {
             TsHostLauncher.Capture(context);
         } catch (Exception error) {
@@ -59,9 +50,6 @@ public sealed class AppCore : IPePayload {
 
         var app = context.Application;
 
-        // The SDK document tracker is the app's single document-event surface: identity, MRU,
-        // and caches subscribe here instead of raw Revit events.
-        // The SDK owns tracker teardown. The observation sender owns its pending work.
         var documents = context.Documents;
         DocumentTrackerAccessor.Current = documents;
         this._observations = new RevitActivityObserver(documents, context.BuildStamp);
@@ -79,7 +67,6 @@ public sealed class AppCore : IPePayload {
             Toolbar?.Focus.ClearDrawingWindow();
 #endif
             MruViewBuffer.Instance.RecordViewActivation(doc, viewId);
-            // Tab coloring hooks lazily here: the docking manager only exists once a document is open.
             RevitTabColorizer.EnsureStarted();
         };
         documents.Closed += key => MruViewBuffer.Instance.RemoveDocumentViews(key);
@@ -100,7 +87,6 @@ public sealed class AppCore : IPePayload {
                 registry.RegisterRootBindings(FamilyModelSettingsRegistration.RootBindings);
             }
         );
-        // The SDK HTTP/SSE bridge is the single native door: `pe-revit op run` and Pe.Host both enter here.
         SdkOperations.Bind(context.Operations, revitTaskQueue);
         this.StartHostReadiness();
 
@@ -108,7 +94,6 @@ public sealed class AppCore : IPePayload {
         ButtonRegistry.BuildRibbon(context, ribbonTab);
 #if REVIT2025_OR_GREATER
         Toolbar = new ToolbarWebViews(app, ribbonTab);
-        // Revit finishes building its keyboard shortcut registry after add-in startup.
         void SeedOneFindOnIdle(object? sender, Autodesk.Revit.UI.Events.IdlingEventArgs args) {
             app.Idling -= SeedOneFindOnIdle;
             this._cancelShortcutSeed = null;
@@ -118,8 +103,7 @@ public sealed class AppCore : IPePayload {
         app.Idling += SeedOneFindOnIdle;
 #endif
 
-        // The live reader of a fitting family's own loss coefficient (pressure-drop ledger, 2026-10-08). Revit hands
-        // the server an element id with no document, so it resolves across the SDK tracker's open documents.
+        // FOOTGUN: Revit passes the loss server a bare element ID. Multiple open documents can contain that ID.
         try {
             Pe.Revit.Global.Lib.Mep.PeLossServer.Register();
         } catch (Exception ex) {
@@ -132,7 +116,6 @@ public sealed class AppCore : IPePayload {
     private void StartHostReadiness() {
         var runtime = ProductRuntimeLayout.Current;
         if (runtime.Lane == ProductLane.Installed) {
-            // Installed host lifetime belongs to login/tray and explicit open, never respawned behind Quit.
             _ = Task.Run(() => {
                 RevitReceipts.ReportHostVersion();
                 RevitReceipts.FlushPending();
@@ -165,7 +148,7 @@ public sealed class AppCore : IPePayload {
 #endif
         AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
         Autodesk.Windows.ComponentManager.ItemExecuted -= OnRibbonItemExecuted;
-        RevitTabColorizer.Stop(); // unhook LayoutUpdated from Revit's docking manager (leaked handles are not fine)
+        RevitTabColorizer.Stop();
         DocumentTrackerAccessor.Current = null;
 
         this._observations?.Dispose();
@@ -186,10 +169,6 @@ public sealed class AppCore : IPePayload {
         Log.CloseAndFlush();
     }
 
-    /// <summary>
-    ///     Ribbon buttons bind Revit straight to command classes (no runtime wrapper), so click
-    ///     analytics hook the one UI-level seam: AdWindows item execution, filtered to our commands.
-    /// </summary>
     private static void OnRibbonItemExecuted(object? sender,
         Autodesk.Internal.Windows.RibbonItemExecutedEventArgs e) {
         var id = e.Item?.Id;

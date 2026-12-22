@@ -22,14 +22,12 @@ const runRoot =
     );
   };
 
-/** Run an Effect test with a managed Scope that closes on test finish or interruption. */
 export const effectTest = <A, E>(
   name: string,
   body: () => Effect.Effect<A, E, Scope.Scope>,
   timeout?: number,
 ) => test(name, runRoot(body), timeout);
 
-/** Run a single Effect to a Promise for Promise-style assertions. */
 export const runEffect = <A, E>(effect: Effect.Effect<A, E>): Promise<A> =>
   // effect-edge: test-runner
   Effect.runPromise(effect);

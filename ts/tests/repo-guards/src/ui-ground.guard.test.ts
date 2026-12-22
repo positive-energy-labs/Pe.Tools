@@ -1,8 +1,3 @@
-/**
- * Static CSS & TSX authoring guards for `@pe/ui` ground (F1–F6) and native title hints (F7).
- * Migrated from `packages/ui/tests/{ground,native-title}.test.ts` so they run once in Node
- * without jsdom.
- */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -37,13 +32,11 @@ const walk = (dir: string, ext: RegExp): string[] =>
         : [];
   });
 const uncomment = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "");
-/** Innermost `selector { body }` blocks (nesting flattened to its leaves). */
 const blocks = (text: string) =>
   [...uncomment(text).matchAll(/([^{}]*)\{([^{}]*)\}/g)].map(([, sel, body]) => ({
     sel: sel!.trim(),
     body: body!,
   }));
-/** Every block `:root` heads, alone or with the planes that restore a root token (F4's hairline). */
 const rootBlock = blocks(css)
   .filter((b) => b.sel.split(/\s*,\s*/).includes(":root"))
   .map((b) => b.body)
@@ -93,7 +86,6 @@ describe("F1 candidates against the real entry", async () => {
 });
 
 describe("F2 every Token exists", () => {
-  // The union is a string the compiler splits, so its source text is the list varOf accepts.
   const union = readFileSync(join(src, "ground", "index.ts"), "utf8")
     .match(/Words<"([^"]+)">/)![1]!
     .split(" ");
@@ -106,7 +98,6 @@ describe("F2 every Token exists", () => {
 describe("F3 sibling rendering", () => {
   const invariant = ["alarm", "scrim", "on", "select", "hover", "indirect", "press"];
   const notColour = /^(shadow-|radius|dash-|motion-|ease-)/;
-  /** The arms of a top-level `light-dark(a, b)`, split on depth-0 commas. */
   const arms = (value: string) => {
     let depth = 0;
     return value
@@ -134,10 +125,6 @@ describe("F3 sibling rendering", () => {
   });
 });
 
-/**
- * Every web stylesheet: `@pe/ui`'s, the app's, the kernel's and each product's. F4 and F5 hold
- * across all of them, so a rule outside `packages/ui/src` cannot restyle a name another file owns.
- */
 const webRoots = ["packages/ui/src", "apps/web/src", "packages/web-kernel/src"].concat(
   readdirSync(join(TS, "products"))
     .map((p) => `products/${p}/web/src`)
@@ -146,11 +133,6 @@ const webRoots = ["packages/ui/src", "apps/web/src", "packages/web-kernel/src"].
 const webCss = webRoots.flatMap((root) => walk(join(TS, root), /\.css$/));
 const rel = (file: string) => file.slice(TS.length + 1).replaceAll("\\", "/");
 
-/**
- * A selector's names, by role. In each compound a class is its subject; a compound with no class
- * has its first attribute as subject. Any other attribute modifies its compound's subject (a state
- * such as `.pe-option[data-disabled]`), so two files may each qualify their own class by it.
- */
 const selectorNames = (sel: string) => {
   const [subjects, modifiers] = [new Set<string>(), new Set<string>()];
   let compound: string[] = [];
@@ -190,7 +172,6 @@ describe("F4 declared once across every web stylesheet", () => {
       for (const name of names.flatMap(({ modifiers }) => [...modifiers]))
         used.set(name, (used.get(name) ?? new Set()).add(rel(file)));
     }
-    // A modifier may qualify many files' own classes, never a name another file declares bare.
     for (const [name, files] of used)
       for (const file of files)
         expect(owners.get(name) ?? file, `${name} declared in one file, qualified in another`).toBe(
@@ -231,8 +212,6 @@ describe("F5 hover moves nothing", () => {
 });
 
 describe("F8 data-slot is the SDK's", () => {
-  // `@ui-sdk` names its parts with `data-slot` and its `layer.css` keys on it (a `[data-slot][hidden]`
-  // rule wins with `!important`), so app markers take their own attribute and never collide.
   it("no web source authors a data-slot", () => {
     for (const root of webRoots)
       for (const file of walk(join(TS, root), /\.(tsx?|css)$/))
@@ -242,27 +221,20 @@ describe("F8 data-slot is the SDK's", () => {
   });
 });
 
-/** Authoring guard: rows 7 and 19, plus native `title=` and SVG `<title>` hints are zero (LEDGER L211). */
 const authoringFaults = (text: string) =>
   [
     /\bdark:/.test(text) && "dark: variant",
     /\b[a-z-]+-\[[^\]]+\]/.test(text) && "arbitrary value",
-    /\bopacity-(?!0\b|100\b)\d/.test(text) && "opacity utility", // row 15: the 0/100 fade pair is legal on chrome
-    // A lowercase (native) element's title; a component's `title` prop and an iframe's accessible
-    // name are not hover hints.
+    /\bopacity-(?!0\b|100\b)\d/.test(text) && "opacity utility",
     /<(?!iframe\b)[a-z][\w-]*(?:\s[^<>]*?)?\stitle=/.test(text) && "native title",
     /\b(z-\d+|rounded-[a-z0-9]+|duration-\d+|ring-[a-z0-9]+|outline-[a-z0-9]+|leading-\d+)\b/.test(
       text,
-    ) && "styling utility outside the ladder", // row 19: z, radius, motion, strokes need a primitive
+    ) && "styling utility outside the ladder",
     [...text.matchAll(/["'`][^"'`]*["'`]/g)].some(
       ([s]) => s.includes("font-mono") && s.includes("text-ink-mute"),
     ) && "mono below ink-2",
   ].filter(Boolean);
 
-/**
- * Residue of the "arbitrary value" rule outside @pe/ui, listed 2026-12-09 at ub-delete-kit for a
- * follow-up to judge (a family layout primitive or a product CSS rule); every other rule still bites.
- */
 const arbitraryResidue: Record<string, string> = {
   "apps/web/src/frame/find.tsx": "max-h-[60dvh]: a viewport-share cap with no ladder step",
   "apps/web/src/scene/picture/floaters.tsx": "max-w-[50cqi]: a container-query share",

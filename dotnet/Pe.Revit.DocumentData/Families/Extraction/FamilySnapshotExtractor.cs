@@ -9,19 +9,7 @@ using System.Reflection;
 
 namespace Pe.Revit.DocumentData.Families.Extraction;
 
-/// <summary>
-///     One-pass family truth extraction: all types × all parameters (values + formulas) read via
-///     <c>FamilyType.As*(FamilyParameter)</c> accessors — no <c>FamilyManager.CurrentType</c> switching,
-///     no transaction. This is the single reader behind both the loaded-families matrix and FamilyFoundry
-///     snapshot capture; both speak <see cref="AuthoredFamilySnapshot" />.
-/// </summary>
 public static class FamilySnapshotExtractor {
-    /// <summary>
-    ///     Extracts from an already-open family document (FamilyFoundry pipeline path). No EditFamily,
-    ///     no transaction, read-only. Family identity fields are best-effort here (a standalone family doc
-    ///     has no project-side Family element); callers with project context should prefer
-    ///     <see cref="ExtractFromProjectFamily" /> or overwrite identity afterwards.
-    /// </summary>
     public static AuthoredFamilySnapshot ExtractFromFamilyDocument(Document familyDocument) {
         var famDoc = new FamilyDocument(familyDocument);
         var issues = new List<RevitDataIssue>();
@@ -32,7 +20,7 @@ public static class FamilySnapshotExtractor {
             FamilyUniqueId: string.Empty,
             FamilyName: familyDocument.Title,
             CategoryName: familyDocument.OwnerFamily?.FamilyCategory?.Name,
-            VersionGuid: null, // stamped only at save boundaries by the persistence layer
+            VersionGuid: null,
             TypeNames: typeNames,
             AuthoredParameters: parameters,
             Issues: issues,
@@ -40,10 +28,6 @@ public static class FamilySnapshotExtractor {
         );
     }
 
-    /// <summary>
-    ///     Extracts a loaded family's authored truth from its exact project via EditFamily (outside any transaction), always
-    ///     Close(false) when we opened it. Failure degrades to an IsPartial record with an issue.
-    /// </summary>
     public static AuthoredFamilySnapshot ExtractFromProjectFamily(Document projectDocument, Family family) {
         var issues = new List<RevitDataIssue>();
         IReadOnlyList<FamilyParameterSnapshot> parameters = [];

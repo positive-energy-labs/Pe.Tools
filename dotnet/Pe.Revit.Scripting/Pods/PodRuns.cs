@@ -9,15 +9,9 @@ using Pe.Shared.StorageRuntime;
 
 namespace Pe.Revit.Scripting.Pods;
 
-/// <summary>One file a run consumed: its role, owning pod when it has one, logical address, run-relative path, and exact bytes.</summary>
 public sealed record PodRunInputFile(string Role, string? Pod, string Address, string File, byte[] Bytes);
 
-/// <summary>
-///     One run per apply: `receipt.json` plus its output files in `&lt;state root&gt;\state\Runs\&lt;pod-id&gt;\&lt;run-id&gt;\`.
-///     Run output is machine state (ADR 0037 rule 6): a pod may sit in a shared home, so a run writes no byte into it.
-/// </summary>
 public static class PodRuns {
-    // Other processes may have in-flight writes in sibling folders under the shared user state root.
     private const int TemporaryFileStaleAgeHours = 1;
 
     private static readonly JsonSerializerSettings Json = new() {
@@ -27,10 +21,6 @@ public static class PodRuns {
 
     private static readonly JsonSerializer Serializer = JsonSerializer.Create(Json);
 
-    /// <summary>
-    ///     A new empty run folder for the pod with this manifest id, or for no pod when it is null, for a caller
-    ///     that must write its output before the receipt exists. Keyed on the id, never on where the pod sits.
-    /// </summary>
     public static string NewRunFolder(string? podId) {
         var staleBefore = DateTime.UtcNow.AddHours(-TemporaryFileStaleAgeHours);
         var runFolder = ProductRuntimeLayout.Current.State.RunPath(podId, RunId());
@@ -48,13 +38,8 @@ public static class PodRuns {
         return runFolder;
     }
 
-    /// <summary>
-    ///     The native run edge: validates the captured composition, stores the run under the root's pod id, and
-    ///     writes the run input before any effect. A failure here throws before the caller acts.
-    /// </summary>
     public static (string Run, List<string> Inputs) StartComposedRun(PodComposedSource source, object metadata, string effectiveInput, string? planActionId = null, ScriptPodPreparationService? pods = null) {
         var files = ComposedInput(source, effectiveInput);
-        // The run folder no longer needs the pod's folder, but a root pod the host cannot resolve still refuses here.
         if (source.Root.Id is { } pod) _ = (pods ?? new ScriptPodPreparationService()).ResolveFolder(pod);
         string run;
         try { run = NewRunFolder(source.Root.Id); }
@@ -66,10 +51,6 @@ public static class PodRuns {
         return (run, WriteInputIn(run, input, files));
     }
 
-    /// <summary>
-    ///     The reviewed basis a run names: the host plan action whose journal preparation sealed this input, or,
-    ///     for a direct call with no plan, the explicit gap. Never both.
-    /// </summary>
     private static JObject WithReviewBasis(object metadata, string? planActionId) {
         var input = metadata as JObject ?? JObject.FromObject(metadata, Serializer);
         if (planActionId is null) {
@@ -81,7 +62,6 @@ public static class PodRuns {
         return input;
     }
 
-    /// <summary>The exact effective input, then the root, then each dependency in consumed order; every hash is checked against its bytes.</summary>
     private static List<PodRunInputFile> ComposedInput(PodComposedSource source, string effectiveInput) {
         var root = source.Root;
         if (root.Origin == PodRunOrigin.SavedMember && root.Id is null)
@@ -108,10 +88,6 @@ public static class PodRuns {
 
     private static string RunId() => $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
 
-    /// <summary>
-    ///     Writes each consumed file, then `input.json` listing role, address, SHA-256, and run path for each. All or
-    ///     nothing: a partial input is deleted before the error returns. Returns the run-relative names written.
-    /// </summary>
     private static List<string> WriteInputIn(string runFolder, object metadata, IReadOnlyList<PodRunInputFile> files) {
         var written = new List<string>();
         try {
@@ -138,10 +114,6 @@ public static class PodRuns {
         }
     }
 
-    /// <summary>
-    ///     The receipt after a native effect. A write failure never erases the known outcome and never implies
-    ///     rollback, so the reason returns in place of the path.
-    /// </summary>
     public static (string? Path, string? Unsaved) SettleReceiptIn(string runFolder, PodReceipt receipt, IEnumerable<(string name, byte[] bytes)> outputs) {
         try { return (WriteReceiptIn(runFolder, receipt, outputs), null); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException) {
@@ -149,7 +121,6 @@ public static class PodRuns {
         }
     }
 
-    /// <summary>Write outputs and their receipt into a run folder <see cref="NewRunFolder" /> already handed out.</summary>
     public static string WriteReceiptIn(string runFolder, PodReceipt receipt, IEnumerable<(string name, byte[] bytes)> outputs) {
         _ = Directory.CreateDirectory(runFolder);
         var written = new List<string>();

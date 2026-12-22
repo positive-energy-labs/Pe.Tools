@@ -41,8 +41,6 @@ test("SDK verified discovery finds a live claimed incumbent via its owner lock w
     expect(await serviceCredentials.discoverService(root, "host")).toEqual(
       claimed.handle.serviceFile,
     );
-    // SDK beta.242 probes the kernel-released SQLite owner lock rather than spawning PowerShell,
-    // so discovery succeeds even when PATH holds no executables.
     process.env.PATH = emptyPathDir;
     if (prevPathWin !== undefined) process.env.Path = emptyPathDir;
     expect(await serviceCredentials.discoverService(root, "host", { verifyOwner: true })).toEqual(

@@ -11,11 +11,6 @@ using ModularPipelines.Modules;
 
 namespace Build.Modules;
 
-/// <summary>
-///     Resolves signing inputs for locally packaged Revit payloads. Certificate creation and trust
-///     remain SDK responsibilities; this module only invokes the pinned SDK CLI and forwards its
-///     result to the SDK build targets.
-/// </summary>
 public sealed class ResolvePackageSigningModule : Module<PackageSigningResult> {
     protected override async Task<PackageSigningResult?> ExecuteAsync(
         IModuleContext context,
@@ -331,7 +326,7 @@ public sealed record PackageSigningResult(
 
         X509Certificate2 certificate;
         try {
-#pragma warning disable SYSLIB0057 // Authenticode extraction has no X509CertificateLoader equivalent.
+#pragma warning disable SYSLIB0057
             certificate = new X509Certificate2(X509Certificate.CreateFromSignedFile(path));
 #pragma warning restore SYSLIB0057
         } catch (Exception exception) when (exception is CryptographicException or ArgumentException) {

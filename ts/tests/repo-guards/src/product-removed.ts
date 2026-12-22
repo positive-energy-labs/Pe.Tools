@@ -1,8 +1,3 @@
-/**
- * Prints, as one JSON line, the errors of the host program with each product removed from the
- * generated registration in turn. The guard runs this in a child process: four whole programs
- * outgrow a test worker.
- */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import ts from "typescript";
@@ -26,12 +21,9 @@ if (!parsed) throw Error(`No TypeScript program at ${config}`);
 const options = { ...parsed.options, noEmit: true, incremental: false, composite: false };
 
 const broken = hosts.flatMap(([line, name = "", from]) => {
-  // The registration as the generator would write it with this product gone.
   const text = generated
     .replace(line, "")
     .replace(new RegExp(`\\b${name}, |, ${name}(?=\\])|\\b${name}(?=\\])`), "")
-    // A type the registration derives from every product loses this one's term, so the error
-    // reported is the generic line that reads the term's members.
     .replace(new RegExp(` & [^&;]*\\b${name}\\b[^&;]*|= [^&;]*\\b${name}\\b[^&;]* & `), (term) =>
       term.startsWith("=") ? "= " : "",
     );

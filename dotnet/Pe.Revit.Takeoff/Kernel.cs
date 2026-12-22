@@ -3,15 +3,8 @@ using NetTopologySuite.Operation.Overlay.Snap;
 
 namespace Pe.Revit.Takeoff;
 
-// The pure geometry the surviving takeoff path still needs, lifted out of the raster before it was
-// deleted (ADR 0011, partition-close round 3). These three were the only reason Detector.cs and
-// Annotate.cs were load-bearing for ZoneMaterializer and TakeoffAtlas: sixteen files referenced
-// Detector, and one of those references was a five-line shoelace.
-//
-// Nothing here reads a pixel. Keep it that way.
 public static class Kernel
 {
-    // Signed area of a closed ring, model feet. Positive is CCW. Was Detector.Shoelace.
     public static double Shoelace(List<double[]> p)
     {
         double s = 0;
@@ -26,17 +19,12 @@ public static class Kernel
         return s / 2;
     }
 
-    // FOOTGUN: WeldFt keeps FilledRegion.Create from refusing a loop whose consecutive points are closer than
-    // Revit's short-curve tolerance (1/256 ft). SpikeFt drops a vertex within that distance of the chord of its
-    // neighbours: a collinear midpoint, or a spike that runs out and back along one line, which Revit reads as
-    // self-intersection (Project D L1's 719 sf room, 2026-09-25: a 0.19 ft retrace off by 1e-7 ft was refused R14).
-    // Neither is a smoothing knob.
+    // FOOTGUN: Revit refuses filled regions with edges below ShortCurveTolerance and reads near-collinear retraces as self-intersections.
     public const double WeldFt = 0.01;
     public const double SpikeFt = 0.005;
 
     public const double MinRingSqft = 1.0;
 
-    // The rings a FilledRegion is made from; empty when nothing is buildable (every part under MinRingSqft).
     public static List<CurveLoop> ToLoops(List<double[]> outer, IEnumerable<List<double[]>> holes, double z = 0) =>
         Rings(outer, holes).Select(r => ToLoop(r, z)).ToList();
 
@@ -49,10 +37,7 @@ public static class Kernel
         return cl;
     }
 
-    // FOOTGUN: Revit refuses a hole that touches its outer ring (Project A Main 27022a9d R02, 2026-09-25: an 18 sf hole
-    // filling a notch of the outer, 2.7e-5 ft off two of its edges). Such a hole is snapped to the outer and
-    // subtracted, which can split the face; every cleaned ring, part or hole, under MinRingSqft is dropped (a 0 sf
-    // face of three collinear points on a zone edge builds nothing).
+    // FOOTGUN: Revit refuses a filled region when a hole touches its outer loop, even when the contact is a narrow notch.
     public static List<List<double[]>> Rings(List<double[]> outer, IEnumerable<List<double[]>> holes)
     {
         var f = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory();
@@ -70,8 +55,6 @@ public static class Kernel
             .Where(r => Math.Abs(Shoelace(r)) >= MinRingSqft).ToList();
     }
 
-    // Pure: welds points within WeldFt (the closing point too) and drops vertices within SpikeFt of their
-    // neighbours' chord, until nothing changes. Fewer than three points left is a degenerate ring.
     public static List<double[]> CleanRing(List<double[]> pts)
     {
         var ring = new List<double[]>();

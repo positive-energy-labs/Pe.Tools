@@ -1,11 +1,3 @@
-/**
- * Interrupt the real `@pe/host-core` `ActionJournal.execute` path with SIGKILL
- * (TerminateProcess on Windows). Each child stops at a known SQLite/external-effect boundary and
- * the parent independently checks the latest receipt, `op_attempt` row, `host_fact`, `BlobStore`
- * evidence, and external effect witness on a fresh `ActionJournal` over the same `pe.db`.
- *
- * Run from ts: node --import jiti/register apps/host/scripts/pe-db-crash-loop.ts <kills> <new scratch directory>
- */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -50,10 +42,6 @@ function park(phase: Phase): never {
   for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 }
 
-/**
- * Wraps the real `desktopAuthorityDbLayer` so a writer child can park (and get SIGKILLed) inside
- * the exact SQLite transaction BEFORE commit — proving SQLite WAL rollback & recovery invariants.
- */
 function makeInstrumentedAuthorityDb(path: string, id: string, phase: Phase) {
   const baseLayer = desktopAuthorityDbLayer(path, { walCheckpointInterval: null });
   return Layer.effect(
@@ -159,7 +147,6 @@ async function check(root: string, id: string, phase: Phase, floor: number) {
     if (!holds) throw Error(`${id} (${phase}): ${reason}`);
   };
 
-  // First inspect raw SQLite before recovery runs (after SQLite WAL rollback of any uncommitted tx).
   const preDb = openPeDb(dbPath(root));
   let preRow: typeof commandRow.$inferSelect | undefined;
   let preStep: typeof opAttempt.$inferSelect | undefined;
@@ -182,7 +169,6 @@ async function check(root: string, id: string, phase: Phase, floor: number) {
     preDb.close();
   }
 
-  // Boot a fresh `@pe/host-core` ActionJournal on the same `pe.db` (triggers crash recovery).
   const crashRecoveryStep: StepContribution = {
     kind: STEP_KIND,
     dispatch: () => Effect.die(new Error("Recovery must never re-dispatch a step")),
@@ -238,7 +224,6 @@ async function check(root: string, id: string, phase: Phase, floor: number) {
     ),
   );
 
-  // Re-inspect SQLite after recovery.
   const db = openPeDb(dbPath(root));
   try {
     const { n: deadDispatches } = db.db
@@ -365,7 +350,6 @@ if (arg === "--writer") {
   const kills = Number(arg);
   if (!Number.isSafeInteger(kills) || kills < phases.length) throw Error("Use at least five kills");
   mkdirSync(root, { recursive: true });
-  // First boot is not itself a crash target. Every writer sees the same discard identity.
   openPeDb(dbPath(root)).close();
   let floor = 0;
   let commits = 0;

@@ -1,6 +1,3 @@
-// The one build identity source for receipt export: product version (product.payloads.json, shared with
-// Pe.App) plus the git commit, stamped at build time into the host bundle and the web bundle. Callers
-// cannot override it per file or per request; a build that cannot name its commit fails.
 import { execHostFileSync } from "@pe/host-internal/host-child";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -8,12 +5,10 @@ import { resolve } from "node:path";
 
 export type ReceiptBuildStamp = { version: string; build: string; commit: string };
 
-// Browser recovery needs the served build even when no install ID can be recorded.
 declare const __PE_WEB_RECEIPT_BUILD__: ReceiptBuildStamp | undefined;
 export const servedWebStamp =
   typeof __PE_WEB_RECEIPT_BUILD__ !== "undefined" ? __PE_WEB_RECEIPT_BUILD__ : undefined;
 
-/** `release` carries the product version; `dev` carries version `dev` (export still needs its opt-in key). */
 export function receiptBuildStamp(
   kind: "release" | "dev",
   root = resolve(import.meta.dirname, "../../../.."),
@@ -33,8 +28,6 @@ export function receiptBuildStamp(
           }
         ).version;
   if (kind === "release") return { version, build: commit.slice(0, 12), commit };
-  // Source launches have no baked artifact. Hash the working bytes too, so two dirty builds
-  // at the same HEAD cannot share a recording identity. Ignored outputs are not source inputs.
   const git = (args: string[]) =>
     execHostFileSync("git", args, { cwd: root, maxBuffer: 64 * 1024 * 1024 });
   const hash = createHash("sha256")
@@ -57,7 +50,6 @@ export function receiptBuildStamp(
   return { version, build: `${commit.slice(0, 12)}-${hash.digest("hex")}`, commit };
 }
 
-/** Compile-time defines read by receipt-export.ts and the web bundle. */
 export function receiptBuildDefines(kind: "release" | "dev") {
   const receipt = receiptBuildStamp(kind);
   const stamp = JSON.stringify(receipt);
@@ -68,5 +60,4 @@ export function receiptBuildDefines(kind: "release" | "dev") {
   };
 }
 
-// 58: host.ops.catalog answers { hostContractVersion, keys }; the generated catalog owns every row.
 export const HOST_CONTRACT_VERSION = 58 as const;

@@ -1,15 +1,12 @@
 import { z } from "zod";
 
-/** Validator details belong to diagnostics, never to a product sentence. */
 export function readableRefusal(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : String(error);
   let issues: unknown = error instanceof z.ZodError ? error.issues : null;
   if (!issues) {
     try {
       issues = JSON.parse(message);
-    } catch {
-      /* Domain sentences remain readable. */
-    }
+    } catch {}
   }
   return Array.isArray(issues) &&
     issues.length > 0 &&

@@ -14,7 +14,6 @@ public sealed class ParameterLinksBehaviorTests {
     public void Electrical_equipment_values_resolve_to_circuit_defaults_and_target_overrides(
         UIApplication uiApplication
     ) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["parameterLinks"]);
         var template = Directory.GetFiles(
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
@@ -165,7 +164,6 @@ public sealed class ParameterLinksBehaviorTests {
                 Assert.That(circuit.get_Parameter(mocpResultGuid).AsDouble(), Is.EqualTo(expected).Within(1e-9));
             });
 
-            // Exercise the product updater before adding this fixture's separate circuit trigger.
             CheckProfilePreview(uiApplication, document, profile, firstEquipment, circuit, tagInstanceGuid, tagResultGuid);
             updater = new ParameterLinksUpdater(uiApplication.ActiveAddInId, _ => profile, Guid.NewGuid());
             UpdaterRegistry.RegisterUpdater(updater, true);
@@ -239,7 +237,6 @@ public sealed class ParameterLinksBehaviorTests {
                 Assert.That(watch.Changes.Any(c => c.RolledBack && c.Ids!.Modified.Contains(document.ProjectInformation.Id.Value())), Is.True);
                 Assert.That(watch.RecoveryUncertain, Is.False);
             }
-            // No Detail call here. A refresh would repair a missing trigger and hide the regression.
             foreach (var tag in new[] { "AFTER-PREVIEW", "AHU-1" }) {
                 using var change = new Transaction(document, "Change source after rollback");
                 change.Start();
@@ -279,7 +276,6 @@ public sealed class ParameterLinksBehaviorTests {
 
     [Test]
     public void Same_storage_different_specs_are_rejected(UIApplication uiApplication) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["parameterLinks"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var sourceGuid = Guid.NewGuid();
@@ -322,7 +318,6 @@ public sealed class ParameterLinksBehaviorTests {
     public void Updater_rolls_back_all_link_writes_when_a_later_write_fails(
         UIApplication uiApplication
     ) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["parameterLinks"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var sourceGuid = Guid.NewGuid();
@@ -441,7 +436,6 @@ public sealed class ParameterLinksBehaviorTests {
                 Assert.That(document.ProjectInformation.get_Parameter(targetGuid).AsDouble(), Is.Zero);
                 Assert.That(document.ProjectInformation.get_Parameter(owner.Guid).AsString(), Is.EqualTo(raw));
                 Assert.That(File.ReadAllText(backup), Is.EqualTo(raw));
-                // ADR 0057 rule 3: the backup is durable before the replacement can commit.
             });
             Assert.That(service.Apply(document, sealedRequest with { Reconcile = false }, preview: false).ProfileChanged, Is.True);
         } finally {
@@ -455,7 +449,6 @@ public sealed class ParameterLinksBehaviorTests {
     public void Stored_profile_and_same_element_reconcile_round_trip_in_project(
         UIApplication uiApplication
     ) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["parameterLinks"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var sourceGuid = Guid.NewGuid();
@@ -529,7 +522,6 @@ public sealed class ParameterLinksBehaviorTests {
                 Assert.That(document.ProjectInformation.get_Parameter(sourceGuid).Set(51.5), Is.True);
                 Assert.That(document.ProjectInformation.get_Parameter(targetGuid).Set(0), Is.True);
                 (blockedEvaluation, blockedApplied) = ParameterLinksEngine.Reconcile(document, blockedProfile);
-                // Read the attempted reconcile before the registered product updater runs at transaction commit.
                 Assert.That(document.ProjectInformation.get_Parameter(targetGuid).AsDouble(), Is.Zero);
                 _ = transaction.RollBack();
             }

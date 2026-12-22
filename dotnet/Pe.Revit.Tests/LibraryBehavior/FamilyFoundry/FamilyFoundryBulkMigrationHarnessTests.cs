@@ -19,7 +19,6 @@ using Pe.Revit.Failures;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Normalization acceptance through the processor. Runtime owner runs these on disposable documents.</summary>
 [TestFixture]
 public sealed class FamilyFoundryBulkMigrationHarnessTests {
     private Application _application = null!;
@@ -263,7 +262,6 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             var type = manager.CurrentType;
             var expectedSize = new XYZ(type.AsDouble(manager.get_Parameter("Width"))!.Value,
                 type.AsDouble(manager.get_Parameter("Depth"))!.Value, type.AsDouble(manager.get_Parameter("Height"))!.Value);
-            // Identify the authored box independently by its native extents, not the writer's lookup or every extrusion.
             var body = new FilteredElementCollector(document).OfClass(typeof(Extrusion)).Cast<Extrusion>().Single(form => {
                 var bounds = form.get_BoundingBox(null);
                 return bounds is not null && (bounds.Max - bounds.Min).IsAlmostEqualTo(expectedSize, 1e-6);
@@ -490,7 +488,6 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
         File.Copy(original, copy);
         var project = this._application.OpenDocumentFile(copy);
         try {
-            // The AprilAire 800 profile as FamilyProfileConverter lowered it, frozen before the converter retired.
             var frozen = JObject.Parse(File.ReadAllText(RevitFamilyFixtureHarness.GetFamilyModelFixturePath("aprilaire-dimension-labels.patch.json")));
             Assert.That((string)frozen["source"]!, Is.EqualTo(profilePath));
             var serializer = JsonSerializer.Create(FamilyModelJson.Settings);
@@ -551,9 +548,6 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
         try {
             var mappings = CompanyNormalizationFixture.MechanicalMappings();
             var names = mappings.MappingData.Select(m => m.NewName).ToHashSet(StringComparer.Ordinal);
-            // 2026-09-07 ruling: connector Number of Poles routes explicitly to PE_E___NumberOfPoles, never through legacy Phase.
-            // The company MechEquip profiles route all four connector slots; the sweep carries the same rule for every family
-            // that already has an electrical connector and never creates one (creation belongs to the profile lane).
             var connectorRule = new ElectricalConnectorParameterRule { Voltage = "PE_E___Voltage", NumberOfPoles = "PE_E___NumberOfPoles",
                 ApparentPower = "PE_E___ApparentPower", MinimumCircuitAmpacity = "PE_E___MCA", CreateIfAbsent = false };
             names.UnionWith([connectorRule.Voltage, connectorRule.NumberOfPoles, connectorRule.ApparentPower, connectorRule.MinimumCircuitAmpacity]);
@@ -566,8 +560,6 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             var patch = WithRule(CompanyNormalizationFixture.Convert(mappings, names));
             var scopedOverride = CompanyNormalizationFixture.OldTemplateHorsepowerOverride();
             var scopedPatch = WithRule(CompanyNormalizationFixture.Convert(scopedOverride.Mappings, names));
-            // 2026-09-08 ruling: PVFY's one-way angular rig (`z Duct Angle = z Type Flow * 180 deg`) posts "Constraints are not satisfied"
-            // whenever the type cursor moves; this family alone lets Revit unlock that constraint, and the receipt must say so.
             const string pvfy = "Mitsubishi_PVFY-NAMU-E1";
             var pvfyPatch = WithRule(CompanyNormalizationFixture.Convert(mappings, names), new() { ["constraintsNotSatisfied"] = FailureAction.Resolve });
             var families = new FilteredElementCollector(project).OfClass(typeof(Family)).Cast<Family>()
@@ -594,7 +586,6 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                 var originalId = family.Id;
                 var originalUniqueId = family.UniqueId;
                 var before = Pe.Revit.DocumentData.Families.Extraction.FamilySnapshotExtractor.ExtractFromProjectFamily(project, family);
-                // The immutable fixture holds the source alias (`Minimum Circuit Ampacity` = `Amperage`); migration creates PE_E___MCA.
                 var fantechMcaBefore = familyName == "Fantech - MUAH Heater"
                     ? before.AuthoredParameters.SingleOrDefault(parameter => parameter.Definition.Identity.Name == "PE_E___MCA")
                       ?? before.AuthoredParameters.Single(parameter => parameter.Definition.Identity.Name == "Minimum Circuit Ampacity")
@@ -612,9 +603,6 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                     familyFailures.Add("PVFY receipt does not record the resolved constraint as a RunEffect");
                 if (loaded is null) familyFailures.Add("loaded family disappeared");
                 else if (error is null && Environment.GetEnvironmentVariable("PE_FF_OLD_TEMPLATE_SAVE_DIR") is { Length: > 0 } saveDir) {
-                    // Review export only: the migrated family as an .rfa beside the checkpoint. The project itself is never saved.
-                    // Re-opening a family Revit resolved under run.failures can post the same error again (PVFY, run 17); the
-                    // failure scope records it on the row instead of a modal dialog, and the export is skipped.
                     var exportDiagnostics = new List<(bool IsError, string Message)>();
                     try {
                         Pe.Revit.Tasks.RevitFailureScope.Execute(project, accessor => FamilyFailurePolicy.Reject.Apply(accessor, exportDiagnostics), () => {
@@ -664,7 +652,6 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                 ((JArray)evidence["completed"]!).Add(new JObject { ["familyName"] = familyName, ["familyId"] = originalId.Value(),
                     ["familyUniqueId"] = originalUniqueId, ["result"] = familyFailures.Count == 0 ? "passed" : "failed",
                     ["elapsedMs"] = timer.Elapsed.TotalMilliseconds, ["processorMs"] = processorMs,
-                    // OperationsMs is the reconcile body alone; elapsedMs - operationsMs is EditFamily + LoadFamily + close.
                     ["operationsMs"] = contexts.Single().OperationsMs,
                     ["operations"] = new JArray((operationLogs ?? []).Select(log => new JObject { ["name"] = log.OperationName, ["msElapsed"] = log.MsElapsed })),
                     ["complexity"] = contexts.Single().Complexity is { } complexity ? new JObject { ["sketchPlanes"] = complexity.SketchPlanes,
@@ -758,7 +745,6 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                 ["wasNamed"] = new JArray("Horsepower (HP)", "Pump HP", "PE_G___Horsepower"),
                 ["mappingStrategy"] = "CoerceByStorageType", ["fillBlanksFromSources"] = false
             };
-            // The Old_template overlay is the only mapping that authors N/A as a missing source value.
             if (companyMapping) parameter["sourceValuesTreatedAsMissing"] = new JArray("N/A");
             var patch = new FamilyPatch {
                 Patch = new JObject { ["parameters"] = new JObject { [definition.Name!] = parameter } },
@@ -781,7 +767,6 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             Assert.That(document.FamilyManager.FindParameter("Horsepower (HP)"), Is.Null);
             var target = document.FamilyManager.FindParameter(definition.Name!);
             Assert.That(target, Is.Not.Null);
-            // kaitpw 2026-09-08 (blank sentinels): a created numeric parameter with nothing to say reads -1, never a silent 0.
             foreach (var type in document.FamilyManager.Types.Cast<FamilyType>()) {
                 Assert.That(type.HasValue(target), Is.True, $"{type.Name}: the missing source leaves the created target at the -1 sentinel (kaitpw 2026-09-08).");
                 Assert.That(type.AsDouble(target), Is.Not.EqualTo(0d), $"{type.Name}: never a silent 0 (kaitpw 2026-09-08).");
@@ -1130,7 +1115,6 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             var json = JObject.Parse(FamilyModelJson.Serialize(captured));
             var offline = new FamilyPatch { Patch = new JObject { ["parameters"] = json["parameters"]!.DeepClone(), ["types"] = json["types"]!.DeepClone() } };
             using (var processor = new OperationProcessor(target)) {
-                // Empty injected source deliberately makes every APS lookup fail.
                 var operation = new ReconcileFamily(offline, sharedSource: d => new FamilySharedParameterSource(d, []));
                 var (contexts, _) = processor.ProcessQueue(new OperationQueue().Add(operation));
                 var (_, error) = contexts.Single().OperationLogs;
@@ -1214,7 +1198,6 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
         var document = this.NewFamily("FF normalization rollback");
         try {
             var operation = WidthPatch();
-            // The per-operation shape is the execution options the Constrained Box profile authored.
             var options = singleTransaction
                 ? new ExecutionOptions()
                 : new ExecutionOptions { SingleTransaction = false, OptimizeTypeOperations = false };

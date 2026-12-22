@@ -2,7 +2,6 @@ import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema, type OpenFence } from "./document-key.ts";
 import { sdkSessionSelectionSchema } from "./sdk-session.ts";
 
-// The Pod read door imports this effect-free subpath; the key travels with the target contract.
 export { documentKeySchema, type DocumentKey } from "./document-key.ts";
 
 export const sameOpenFence = (a: OpenFence, b: OpenFence): boolean =>
@@ -11,7 +10,6 @@ export const sameOpenFence = (a: OpenFence, b: OpenFence): boolean =>
 const documentAddressPattern =
   /^(?:[A-Za-z]:[\\/]|\\\\)|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** A Revit document's cloud model GUID or absolute Windows path. */
 export const addressSchema = z
   .string()
   .refine(
@@ -29,8 +27,6 @@ export const documentRequestSchema = z.strictObject({
 
 const exactIdentity = documentActTargetSchema.unwrap().shape;
 
-// ADR 0060: an address is the key alone; an act carries the key and its exact open lifetime.
-// A caller can constrain either to one bridge session.
 const documentExecutionTarget = z.union([
   documentRequestSchema.extend(exactIdentity),
   documentRequestSchema,
@@ -44,7 +40,6 @@ export const executionTargetSchema = z.union([
 ]);
 export type ExecutionTarget = z.infer<typeof executionTargetSchema>;
 
-/** Document reads accept a bare key or a document target and read by the key alone. */
 export const documentReadTargetSchema = z.union([
   documentKeySchema,
   documentExecutionTarget.transform((target) => target.key),

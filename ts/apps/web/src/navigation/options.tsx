@@ -8,7 +8,6 @@ const THEMES = [
   { value: "auto", label: "Auto", hint: "Follow the system theme" },
 ] as const;
 
-/** The theme choice; the Revit pane follows Revit's own theme, so it offers none (ground row 3). */
 export function AppearanceSettings() {
   const theme = useTheme();
   if (useSurfaceHost().surface.startsWith("revit")) return null;

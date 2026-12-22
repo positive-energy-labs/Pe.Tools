@@ -1,4 +1,3 @@
-/** Settings shares the host’s update evidence and result copy with the root banner. */
 import {
   blockersOf,
   INSTALL_FAILED,
@@ -71,7 +70,6 @@ function useUpdateOp() {
   return { busy, error, run, wrap };
 }
 
-/** The automatic-update off switch: one instrument, drawn in the Update group and on its card. */
 export function AutomaticUpdates({ reading }: { reading: Reading<Machine> }) {
   const machine = machineOf(reading);
   const op = useUpdateOp();
@@ -173,7 +171,6 @@ export function UpdateGroup({
   checking = false,
 }: {
   reading: Reading<Machine>;
-  /** A recheck is in flight somewhere this group cannot see (a specimen draws it). */
   checking?: boolean;
 }) {
   const machine = machineOf(reading);

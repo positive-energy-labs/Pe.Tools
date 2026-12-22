@@ -1,10 +1,3 @@
-/**
- * Single desktop composition root (ADR 0072).
- *
- * Wires all `@pe/host-core` bottom ports (`CorePorts`) plus desktop-only services
- * (`DesktopHostConfig`, `RhvacRunner`) from an explicit
- * `DesktopHostConfigValue` — ZERO import-time side effects and ZERO module globals.
- */
 import {
   HostConfig,
   Refused,
@@ -55,7 +48,6 @@ import { nativeOutputLayer } from "./native-output.ts";
 import { verifyDesktopDocumentFence } from "./instances-actions.ts";
 import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
-/** Desktop-only services provided beside the portable `CorePorts`. */
 type DesktopOnlyServices =
   | DesktopBlobStore
   | PictureCaptureStore
@@ -64,10 +56,8 @@ type DesktopOnlyServices =
   | SpaceRunner
   | SpaceStagingInbox;
 
-/** Every bottom-layer service provided by `localPortsLayer`. */
 export type DesktopPorts = CorePorts | DesktopOnlyServices;
 
-/** Full service graph provided by `desktopHostLayer` (portable `CoreServices` + `DesktopPorts`). */
 export type DesktopHostServices = CoreServices | DesktopPorts;
 
 export interface LocalPortsOptions {
@@ -90,14 +80,9 @@ export interface LocalPortsOptions {
 export interface DesktopHostOptions {
   readonly ports?: LocalPortsOptions;
   readonly core?: HostCoreOptions;
-  /** Per-host late-bound read runtime bridged into `@pe/host-core`'s `ReadRegistry`. */
   readonly readRuntime?: DesktopReadRuntime;
 }
 
-/**
- * Build the complete desktop bottom-port layer from explicit `DesktopHostConfigValue`.
- * Provides all `CorePorts` plus `DesktopHostConfig` and `RhvacRunner`.
- */
 export function localPortsLayer(
   config: DesktopHostConfigValue,
   options: LocalPortsOptions = {},
@@ -140,16 +125,11 @@ export function localPortsLayer(
       ...options.contributions,
     }).pipe(Layer.provideMerge(rhvac)),
     options.spaceRunner ?? desktopSpaceRunnerLayer({ config }),
-    // Revit writes here through `ProductRuntimeLayout.Cache` ("space-staging"); see space-staging.ts.
     options.spaceStaging ??
       desktopSpaceStagingLayer(join(config.rootPath, "cache", "space-staging")),
   );
 }
 
-/**
- * Compose `@pe/host-core`'s `hostCoreLayer` over `localPortsLayer(config)`.
- * The scoped desktop graph built by the T3 plugin.
- */
 export function desktopHostLayer(
   config: DesktopHostConfigValue,
   options: DesktopHostOptions = {},

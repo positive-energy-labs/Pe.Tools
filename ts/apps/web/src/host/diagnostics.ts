@@ -17,7 +17,6 @@ const subscribe = (listener: () => void) => {
 
 export const useDiagnostics = () => useSyncExternalStore(subscribe, snapshot, snapshot);
 
-/** Messages stay in this tab. The host gets one attempt at the closed fact. */
 export function reportFault(fact: DiagnosticFact, error?: unknown) {
   const at = new Date().toISOString();
   if (!fact.navigation) {

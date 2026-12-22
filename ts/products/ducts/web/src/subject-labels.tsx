@@ -31,7 +31,6 @@ export const pathOf = (line: readonly (readonly number[])[], project: Project) =
   return d;
 };
 
-/** Text and geometry share the annotation plane; all captions compete with pins and badges. */
 export function layoutCaptions(
   labels: readonly ScreenLabel[],
   bounds: Box,
@@ -125,10 +124,7 @@ export function layoutCaptions(
         (bounds.width + bounds.height);
     candidates.sort((a, b) => cost(a) - cost(b));
     const slot = candidates.find(
-      (b) =>
-        b.width <= bounds.width &&
-        // Kit owns collision admission. The candidate's own bounds forbid a second search.
-        declutter([b], b, taken).length === 1,
+      (b) => b.width <= bounds.width && declutter([b], b, taken).length === 1,
     );
     if (!slot) continue;
     taken.push(slot);

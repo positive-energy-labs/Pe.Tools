@@ -3,11 +3,6 @@ using Pe.Revit.Partition;
 
 namespace Pe.Partition.Tests;
 
-/// <summary>
-///     The one boundary-joining seam behind zone loops and native Room proposals (<c>Verbs.Ring</c>): real Revit Room
-///     boundaries leave sub-tolerance gaps between consecutive segments, and an open-plan Room has a genuinely open
-///     boundary. The first joins; the second is named, never thrown or repaired, so Capture can drop that proposal.
-/// </summary>
 public sealed class BoundaryRingTests {
     private static IReadOnlyList<(double X, double Y, double Z)> Seg(double ax, double ay, double bx, double by) =>
         [(ax, ay, 0), (bx, by, 0)];
@@ -27,7 +22,6 @@ public sealed class BoundaryRingTests {
         });
     }
 
-    /// <summary>Two live Room boundaries dumped from Revit (host feet, link transform applied), mileage 2026-09-26.</summary>
     [Test]
     public void Live_room_boundaries_join_or_are_named() {
         var closed = Load("project-d/partition");

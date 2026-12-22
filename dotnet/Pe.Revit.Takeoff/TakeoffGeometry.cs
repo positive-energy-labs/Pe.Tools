@@ -2,29 +2,8 @@ using NetTopologySuite.Geometries;
 
 namespace Pe.Revit.Takeoff;
 
-/// <summary>
-/// One geometry currency for the takeoff solver: a single loop → NTS polygon converter and a
-/// single shoelace area. Every gate now argues about the same coordinates.
-/// </summary>
-/// <remarks>
-/// There are exactly two precision models, and which one a call site uses is a stated choice, not
-/// an accident of which file it lives in:
-/// <list type="bullet">
-/// <item><see cref="Factory"/> — floating. The measurement currency: promotion, the frame
-/// projector, and evidence fidelity all measure areas here, because the accounting law closes to
-/// 1e-6 sqft and snapping coordinates to any grid spends more than that budget outright
-/// (measured on the project-a zones: closure error up to 1.3e-5 sqft under a 1e-6 ft grid).</item>
-/// <item><see cref="Coverage"/> — fixed 1e-6 ft. The shared-edge currency: the coverage simplifier
-/// and validator need two rooms' shared vertices to compare exactly equal, which floating overlay
-/// output does not guarantee. Used by TSV read-back validation and the RHVAC candidate
-/// builder; SpaceBoundaryNetwork and TakeoffEditability, its other callers, went with the
-/// raster (ADR 0011).</item>
-/// </list>
-/// A call site picks one by passing it; it never copies the converter.
-/// </remarks>
 internal static class TakeoffGeometry
 {
-    /// <summary>Grid of the <see cref="Coverage"/> model: 1e-6 ft.</summary>
     internal const double CoverageScale = 1_000_000;
 
     internal static readonly GeometryFactory Factory = new(new PrecisionModel(), 0);
@@ -55,11 +34,6 @@ internal static class TakeoffGeometry
             holes.Select(hole => Ring(hole, target, owner)).ToArray());
     }
 
-    /// <summary>
-    /// Builds a closed <see cref="LinearRing"/> from an open or closed loop of model-foot points,
-    /// dropping repeated vertices. Rejects non-finite and degenerate input rather than handing a
-    /// malformed ring to NTS.
-    /// </summary>
     internal static LinearRing Ring(
         IReadOnlyList<double[]> points, GeometryFactory? factory = null, string? owner = null)
     {
@@ -82,7 +56,6 @@ internal static class TakeoffGeometry
         return target.CreateLinearRing(coordinates.ToArray());
     }
 
-    /// <summary>Shoelace area; positive = counter-clockwise.</summary>
     internal static double SignedArea(IReadOnlyList<double[]> points)
     {
         double area = 0;
@@ -95,7 +68,6 @@ internal static class TakeoffGeometry
         return area / 2;
     }
 
-    /// <summary>Loop vertices of a ring, open (the repeated closing vertex dropped).</summary>
     internal static List<double[]> Points(LineString ring) => ring.Coordinates
         .Take(ring.NumPoints - 1)
         .Select(point => new[] { point.X, point.Y })

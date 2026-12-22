@@ -33,13 +33,6 @@ import { Effect, Option } from "effect";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
 import { readPromise } from "./read-promise.ts";
 
-/**
- * Moves with this document's lifecycle and receipts, and with `shell`: the host publishes it for
- * every shell-log fact (`publishFeedSources`). A Work write moves it too,
- * and its fact names only that Work: the Timeline cannot name every Work at a document from its
- * args (Wave 2 owes that dep). Its design owners (History seal, alternatives, pins, rehearsals) and
- * imported syncs publish `feedDep.document` for each document key it consults, moved keys included.
- */
 export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
   defineRead({
     key: SHELL_TIMELINE_READ,
@@ -70,7 +63,6 @@ const savedDocument = z.object({
 function receiptMatchesDocument(action: ActionReceipt, document: DocumentKey) {
   return (
     (action.target.kind === "document" && action.target.key === document) ||
-    // The SDK session target does not include a document key. A committed save reply does.
     (action.target.kind === "sdk-session" &&
       action.key === "instances.save" &&
       action.steps.some(
@@ -83,7 +75,6 @@ function receiptMatchesDocument(action: ActionReceipt, document: DocumentKey) {
   );
 }
 
-/** Refresh only for facts this Timeline projects. */
 export function shellTimelineLogFact(
   { event }: HostFactEntry,
   document: DocumentKey | null = null,
@@ -98,17 +89,12 @@ export function shellTimelineLogFact(
   );
 }
 
-/**
- * One imported sync with the Space observations taken at exactly its `After` basis, and whether its
- * capture can be served now (the same answer `document.sync.compare` gives).
- */
 export interface TimelineSync {
   readonly occurrence: SyncOccurrence;
   readonly observations: ReadonlyArray<string>;
   readonly capture: CaptureState;
 }
 
-/** Outcome, synchronizer and content against the previous servable capture, or the gap. */
 function syncLabel({ occurrence: o, capture }: TimelineSync, previous: SyncOccurrence | undefined) {
   const content =
     capture === "none"
@@ -138,7 +124,6 @@ function syncDetail({ occurrence: o, capture }: TimelineSync) {
 
 type Pin = z.output<typeof spacePinSchema>;
 type Revision = Extract<ShellTimelineTarget, { kind: "alternative" }>;
-/** The document's design record, read from durable History, alternatives, pins and rehearsals. */
 export interface TimelineDesign {
   readonly points: ReadonlyArray<{
     readonly point: HistoryPoint;
@@ -147,7 +132,6 @@ export interface TimelineDesign {
   }>;
   readonly alternatives: ReadonlyArray<{
     readonly summary: AlternativeSummary;
-    /** Each event's own revision (the fork's 0 and every adopted one): its pins and evidence. */
     readonly revisions: ReadonlyMap<number, Pick<Revision, "pins" | "evidence">>;
   }>;
   readonly pins: ReadonlyArray<Pin>;
@@ -163,12 +147,6 @@ const verdictOf = (pin: Pin) =>
       }`
     : `${pin.measurement.verdict} (sampled by the caller, ${pin.measurement.valueFt} ft)`;
 
-/**
- * Every History point, alternative and crossing pin of these documents, from their owners in pe.db
- * and durable blobs: never Revit, never the disposable cache. Each alternative event carries what
- * its own revision kept: a crossing it observed blocked, an input that cannot be read, its standing
- * rehearsal. None of that is a rejection, and a later revision never rewrites an earlier event.
- */
 export const timelineDesign = Effect.fn("Shell.timelineDesign")(function* (
   documents: ReadonlyArray<DocumentKey>,
 ) {
@@ -199,7 +177,6 @@ export const timelineDesign = Effect.fn("Shell.timelineDesign")(function* (
     for (const gap of view.value.gaps)
       unreadable(gap.subject, `Work ${gap.subject} is ${gap.reason}`);
     const outcomes = yield* rehearsals.ofRevision({ id, revision });
-    // Keep the confirmed comparison and disclose a later rollback incident alongside it.
     const incident = outcomes.runs.find((run) => run.state === "incident");
     for (const standing of [
       outcomes.standing,
@@ -353,7 +330,6 @@ export function projectShellTimeline(
         observations: [...observations],
       },
     });
-    // Only a capture that can be served is a baseline: a lost one never decides "same content".
     if (sync.capture === "retained") previous = occurrence;
   }
   for (const ack of writes) {
@@ -429,6 +405,5 @@ export function projectShellTimeline(
       });
     }
   }
-  // Owner replay order breaks equal timestamps, including distinct revisions of the same item.
   return { events: events.sort((left, right) => left.at - right.at).slice(-SHELL_TIMELINE_LIMIT) };
 }

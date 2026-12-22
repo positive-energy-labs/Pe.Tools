@@ -1,19 +1,3 @@
-/**
- * A passive unit passes air through it (pressure-drop ledger, 2026-10-21, multi-fan spike).
- * `ducts.snapshot` cuts groups at every unit (DuctNetwork.cs), so a filter chassis between a return
- * plenum and its air handler splits one network into two groups and the air handler's critical
- * run stops at the filter (Project A RA 8, g11055286: FC-33 to filter FR-1; FR-1 on to g6312628).
- *
- * Here, for pricing only, every passive unit (`unit-roles.ts`) becomes an inline part: its ports
- * are one node, the groups its ports reach merge into one group under the merged group's fans,
- * and a non-passive unit its port meets directly becomes a root of that group. The unit prices as
- * a component (its stated drop, else nothing, `losses.ts`). Rules:
- * - The merged group's id is the lowest `g<id>` among the groups it merges (DuctNetwork's naming).
- * - The merged group indexes its members' issues (issues are keyed by element, never by group).
- * - A passive unit's port that connects to nothing is a person's fix (`open-end`, blocking): the
- *   model is missing that connection, so the air has no path through to the fan on that side.
- * Revit is untouched: the model's groups stay as they are; this is the route's reading.
- */
 import { peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 
@@ -25,7 +9,6 @@ type Group = DuctSnapshot["groups"][number];
 export interface PassThrough {
   snapshot: DuctSnapshot;
   findings: DuctFinding[];
-  /** Merged group id to the group ids it took in (two or more). */
   merged: Map<string, string[]>;
 }
 
@@ -37,7 +20,6 @@ export function passThrough(snapshot: DuctSnapshot, passive: ReadonlySet<number>
   for (const n of snapshot.nodes) if (n.groupId) holder.set(n.id, n.groupId);
   for (const s of snapshot.segments) if (s.groupId) holder.set(s.id, s.groupId);
 
-  // Union-find over group ids; a passive unit joins the groups its ports reach.
   const up = new Map<string, string>();
   const find = (g: string): string => {
     const p = up.get(g) ?? g;

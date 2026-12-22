@@ -20,7 +20,6 @@ interface TimelineCandidate {
   ref: StepRef;
   at: number;
   refusal: string | null;
-  /** Internal only. The first transition names the step the client saw. */
   plan?: { key: WorkKey; head: number; revisions: number[] };
 }
 export interface TimelinePart {
@@ -29,7 +28,6 @@ export interface TimelinePart {
   redo: TimelineCandidate | null;
 }
 
-/** Apply only a recorded inverse. Never turn a later scalar, array or null into a parent. */
 export function restored(doc: unknown, edit: WorkEdit): unknown {
   for (const { path, before, after, created } of edit.record.changes) {
     if (!sameJson(valueAt(doc, path), after)) return undefined;
@@ -53,7 +51,6 @@ type Group = {
   author: string | null;
   label: string;
   at: number;
-  // Each member is the latest accepted transition of one original apply.
   members: WorkEdit[];
   applied: number;
   gap: boolean;
@@ -103,8 +100,6 @@ function fold(key: WorkKey, edits: readonly WorkEdit[], rows: Row[]) {
         first: indexInHistory,
       };
       if (!last) displayed.set(group, []);
-      // Unattributed edits stand alone. Only a verified author can extend a press,
-      // link a restore or contribute a candidate to either stack.
       if (edit.author !== null) {
         if (!last) stack.undo.push(group);
         stack.redo = stack.redo.filter((g) => g.author !== edit.author);
@@ -142,8 +137,6 @@ function fold(key: WorkKey, edits: readonly WorkEdit[], rows: Row[]) {
 
 const rowTime = (row: Row) => (typeof row.at === "number" ? row.at : Date.parse(row.at) || 0);
 
-/** Fold the retained window once. Only contiguous applies by the same author share a press.
- * A failed group leaves some members pointing at durable restores, ready to resume. */
 export function projectWorks(
   works: readonly Work[],
   receipts: readonly ActionReceipt[],
@@ -152,7 +145,6 @@ export function projectWorks(
 ): TimelinePart {
   const rows: Row[] = [];
   const result: TimelinePart = { rows, undo: null, redo: null };
-  // Strict comparison keeps member order on ties, followed by home writes.
   const offer = (direction: "undo" | "redo", candidate: TimelineCandidate | null) => {
     if (candidate && candidate.at > (result[direction]?.at ?? -Infinity))
       result[direction] = candidate;
@@ -196,7 +188,6 @@ export function projectWorks(
         group.gap ||
         edits.at(-1)?.revision !== revision ||
         members.some((e) => e.record.undone) ||
-        // Every intermediate restore must leave the group's first apply available for recovery.
         edits.length + pending.length - 1 - group.first > RETAINED_EDITS
           ? "The retained history is incomplete"
           : null;

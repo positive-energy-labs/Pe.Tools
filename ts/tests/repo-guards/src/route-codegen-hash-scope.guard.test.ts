@@ -1,7 +1,3 @@
-/**
- * C# launch rows (`PeRoutes.generated.cs`) derive from the route declarations (`route-links-cs.ts`),
- * and stay outside the C# op catalog digest (`ops-catalog-hash.ts`) so a route edit moves no digest.
- */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,9 +32,6 @@ test("the checked launch and web addresses agree with the declared route identit
   expect(routeViewRoutes).not.toContain("session-admin");
 });
 
-// The frame mounts a path with no manifest entry in Pea's dock and again in the (hidden) tool
-// sheet (`frame/r4.tsx`): two WebGL contexts for a picture. Every web file route is declared,
-// except One Find's bare overlay, which the root draws outside the frame.
 test("every web file route the frame mounts has a manifest entry", () => {
   const tree = readFileSync(join(repo, "ts/apps/web/src/routeTree.gen.ts"), "utf8");
   const paths = new Set([...tree.matchAll(/fullPath: "([^"]+)"/g)].map((match) => match[1]!));

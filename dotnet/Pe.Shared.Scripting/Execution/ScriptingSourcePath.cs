@@ -1,7 +1,6 @@
 namespace Pe.Shared.Scripting.Execution;
 
 public static class ScriptingSourcePath {
-    /// <summary>A script is any `.cs` or `.csx` member of a Pod, wherever it lives (pods map, contract C1).</summary>
     public static bool IsScript(string path) =>
         path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".csx", StringComparison.OrdinalIgnoreCase);
 

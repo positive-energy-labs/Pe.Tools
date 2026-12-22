@@ -71,7 +71,6 @@ public sealed class ScriptReferenceResolver(CsProjReader csProjReader) {
                 ".nuget", "packages");
         var directory = Path.Combine(root!, name.ToLowerInvariant());
         if (!Directory.Exists(directory)) throw new DirectoryNotFoundException($"Not installed in the NuGet cache at '{directory}'.");
-        // Exact if installed, otherwise the latest cached version. A wildcard always restricts the search.
         var installed = Directory.EnumerateDirectories(directory).ToList();
         var exact = installed.FirstOrDefault(path => string.Equals(Path.GetFileName(path), version, StringComparison.OrdinalIgnoreCase));
         if (exact != null) return exact;
@@ -85,8 +84,6 @@ public sealed class ScriptReferenceResolver(CsProjReader csProjReader) {
             ?? throw new InvalidDataException($"No installed version matched '{version}'.");
     }
 
-    // One TFM reduction for ref, lib and RID-specific runtime assemblies. A folder reader also
-    // handles unpacked local packages without a nuspec. Revit is a Windows x64 process.
     private sealed class Assets {
         private readonly string _root;
         private readonly NuGetFramework _target;

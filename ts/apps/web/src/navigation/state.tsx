@@ -34,8 +34,6 @@ export function useDestination() {
       const url = new URL(admitted, browserAddress().origin);
       const query = withoutWindowKeys(url.searchParams);
       const current = rawQuery(router);
-      // Tool entry neither creates nor switches a conversation: it carries the selected `?thread`
-      // unchanged; only an explicit conversation link names its own. `target` and `work` are the link's own, never inferred.
       for (const key of windowHeldKeys)
         if (!query.has(key) && current.has(key)) query.set(key, current.get(key)!);
       if (host.surface === "tray") query.set("shell", "tray");

@@ -19,7 +19,6 @@ import { join } from "node:path";
 import { DesktopHostConfig, type HostLane } from "./desktop-config.ts";
 import { runPeRevitCliWithConfig, type SdkCliLaunchConfig } from "./local/sdk-cli-step.ts";
 
-/** Dev/prod payload routing: the host lane decides whether `session start` passes `--project`. */
 export function resolveStartProject(lane: HostLane, sourceRoot: string | null): string | undefined {
   return lane === "dev" && sourceRoot
     ? join(sourceRoot, checkoutLayout.dotnet, "Pe.App", "Pe.App.csproj")

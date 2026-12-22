@@ -8,9 +8,7 @@ import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 
 export interface FeedSubscriber {
-  /** One host fact, in `seq` order, never twice. */
   readonly fact?: (fact: FeedFact) => void;
-  /** Facts were missed and will not be replayed: read every held snapshot again. */
   readonly gap?: () => void;
 }
 
@@ -18,7 +16,6 @@ type FeedSource = Pick<EventSource, "addEventListener" | "close"> & {
   onerror: ((event: Event) => unknown) | null;
 };
 
-/** Retry `attempt` (from 1) waits 1 s doubled each time up to 30 s, drawn from the upper half. */
 const retryDelayMs = (attempt: number) => {
   const full = Math.min(30_000, 1000 * 2 ** (attempt - 1));
   return full / 2 + Math.random() * (full / 2);
@@ -27,11 +24,6 @@ const retryDelayMs = (attempt: number) => {
 const eventData = (event: Event): string =>
   "data" in event && typeof event.data === "string" ? event.data : "";
 
-/**
- * The tab's one `/feed` SSE stream (ADR 0067, Contract 3; Seam 1 & 2). Every subscriber shares this
- * stream; it opens lazily while someone listens, releases when hidden,
- * tracks `seq`, emits canonical `{ seq, event }` facts, and notifies subscribers on `gap`.
- */
 export class FeedClient {
   private readonly subscribers = new Set<FeedSubscriber>();
   private source?: FeedSource;
@@ -49,12 +41,10 @@ export class FeedClient {
     private readonly delay: (attempt: number) => number = retryDelayMs,
   ) {}
 
-  /** The last `seq` this tab has seen, or null before the first stream opens. */
   get seq(): number | null {
     return this.cursor;
   }
 
-  /** Settles once the stream is live or could not open (blind reads hear `gap` once it does). */
   ready(): Promise<void> {
     if (this.cursor !== null || this.blind) return Promise.resolve();
     return (this.settled ??= new Promise((resolve) => (this.settle = resolve)));
@@ -86,7 +76,6 @@ export class FeedClient {
       this.cursor = fact.seq;
       for (const subscriber of this.subscribers) subscriber.fact?.(fact);
     });
-    // A browser's own retry was seen never to fire after a host restart: close and reconnect here.
     source.onerror = () => {
       this.release();
       this.unseen();
@@ -133,5 +122,4 @@ export class FeedClient {
   }
 }
 
-/** This tab's feed. */
 export const feed = new FeedClient();

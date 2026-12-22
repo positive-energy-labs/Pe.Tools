@@ -10,8 +10,6 @@ using System.IO;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>One disposable mechanical project per test (or a reopened copy of its own fixture). Readbacks come
-/// from the model: tags, marks, live lines and connector references, never from a Placement report.</summary>
 internal sealed class PlacementFixture : IDisposable {
     internal const string DraftTag = "PEA-TK-PLACE", KeptTag = "PEA-TK-DONE";
     internal readonly Document Doc;
@@ -21,7 +19,6 @@ internal sealed class PlacementFixture : IDisposable {
     private readonly UIApplication _ui;
     private readonly string _rect, _round;
     internal double Z => Level.ProjectElevation + 9;
-    /// <summary>The solve record bound to the draft in the model (DraftIdentity), or null.</summary>
     internal SolveDto? Record => DraftIdentity.Read(Doc);
     internal Duct[] Placeholders => Ducts(BuiltInCategory.OST_PlaceHolderDucts, DraftTag);
     internal Duct[] Real => Ducts(BuiltInCategory.OST_DuctCurves, DraftTag);
@@ -57,7 +54,6 @@ internal sealed class PlacementFixture : IDisposable {
         .OfCategory(category).WhereElementIsNotElementType().OfType<Duct>().Where(d => Tag(d) == tag).ToArray();
     internal static Line LineOf(Duct duct) => (Line)((LocationCurve)duct.Location).Curve;
 
-    /// <summary>Every MEP element and every tagged element: UniqueId, category, tag, mark and live endpoints.</summary>
     internal string[] Snapshot() {
         var rows = new FilteredElementCollector(Doc).WhereElementIsNotElementType()
             .Where(e => e is MEPCurve or FamilyInstance || Tag(e) is DraftTag or KeptTag)
@@ -91,7 +87,6 @@ internal sealed class PlacementFixture : IDisposable {
 
     internal void Edit(Action action) => Write(() => { action(); return ""; });
 
-    /// <summary>Runs a Pea script in an explicit transaction, with `placer` bound to this fixture's level.</summary>
     internal ExecuteRevitScriptData Script(string action) {
         var script = $$"""
             using Pe.Revit.Placement;
@@ -109,7 +104,6 @@ internal sealed class PlacementFixture : IDisposable {
         return result;
     }
 
-    /// <summary>A caught refusal: the script commits, its failing call left nothing behind, and no error stands.</summary>
     internal static void CaughtCleanly(ExecuteRevitScriptData result) {
         Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded));
         Assert.That(result.Changes, Is.Not.Null);
@@ -118,7 +112,6 @@ internal sealed class PlacementFixture : IDisposable {
         Assert.That((result.Failures ?? []).Where(f => f.Severity == "Error"), Is.Empty);
     }
 
-    /// <summary>An escaped refusal unwinds the script's transaction.</summary>
     internal static void EscapedRolledBack(ExecuteRevitScriptData result) {
         Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
         Assert.That(result.Changes, Is.Not.Null);
@@ -129,7 +122,6 @@ internal sealed class PlacementFixture : IDisposable {
 
     internal static int Index(Duct d) => int.Parse(Mark(d)!.Split('#')[1]);
 
-    /// <summary>A C# string literal for an intent JSON (JSON string escapes are valid C# escapes).</summary>
     internal static string Literal(string json) => JsonConvert.SerializeObject(json);
 
     internal Pipe CrossPipe(double y, double z, double halfLength = 2, double x = 10) {
@@ -146,8 +138,6 @@ internal sealed class PlacementFixture : IDisposable {
         return pipe;
     }
 
-    /// <summary>A 30 ft basic wall along the plan line <paramref name="from" />-<paramref name="to" /> on the fixture
-    /// level whose Comments carry the draft tag: a foreign element that only looks like a Placement member.</summary>
     internal Wall TaggedWall(XYZ from, XYZ to) {
         var type = All<WallType>().First(t => t.Kind == WallKind.Basic);
         var wall = Wall.Create(Doc, Line.CreateBound(new XYZ(from.X, from.Y, Level.Elevation), new XYZ(to.X, to.Y, Level.Elevation)),
@@ -156,7 +146,6 @@ internal sealed class PlacementFixture : IDisposable {
         return wall;
     }
 
-    /// <summary>A duct placeholder someone drew and tagged by hand: the draft tag in its Comments, no Placement stamp.</summary>
     internal Duct ManualPlaceholder(XYZ from, XYZ to) {
         var system = All<MechanicalSystemType>().First(t => t.SystemClassification == MEPSystemClassification.SupplyAir);
         var duct = Duct.CreatePlaceholder(Doc, system.Id, long.Parse(_rect).ToElementId(), Level.Id, from, to);
@@ -164,8 +153,6 @@ internal sealed class PlacementFixture : IDisposable {
         return duct;
     }
 
-    /// <summary>An axis-aligned solid box (a Generic Model DirectShape) between <paramref name="min" /> and
-    /// <paramref name="max" />: an obstacle of any thinness Revit will accept.</summary>
     internal DirectShape Box(XYZ min, XYZ max) {
         using var loop = new CurveLoop();
         XYZ[] corners = [new(min.X, min.Y, min.Z), new(max.X, min.Y, min.Z), new(max.X, max.Y, min.Z), new(min.X, max.Y, min.Z)];
@@ -173,7 +160,6 @@ internal sealed class PlacementFixture : IDisposable {
         using var solid = GeometryCreationUtilities.CreateExtrusionGeometry([loop], XYZ.BasisZ, max.Z - min.Z);
         var shape = DirectShape.CreateElement(Doc, new ElementId(BuiltInCategory.OST_GenericModel));
         shape.SetShape([solid]);
-        // A new DirectShape has no bounds until the open transaction regenerates (mk-cut-5: read before this, null).
         Doc.Regenerate();
         var box = shape.get_BoundingBox(null);
         Assert.That(box, Is.Not.Null, $"DirectShape {shape.Id.Value()} has no bounds after regeneration");
@@ -181,9 +167,6 @@ internal sealed class PlacementFixture : IDisposable {
         return shape;
     }
 
-    /// <summary>Reloads <paramref name="family" /> over itself with one more solid: a collar box around every form,
-    /// nested instance and connector it holds, <paramref name="by" /> ft past them on every side. Every placed
-    /// instance (at any axis-aligned rotation) then reaches that far past its stock body on every face.</summary>
     internal void Collar(Family family, double by) {
         Assert.That(family.IsEditable, Is.True, $"family '{family.Name}' cannot be edited");
         var edit = Doc.EditFamily(family);
@@ -208,13 +191,10 @@ internal sealed class PlacementFixture : IDisposable {
                 edit.FamilyCreate.NewExtrusion(true, loops, plane, hi.Z - lo.Z);
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
-            // DefaultFamilyLoadOptions answers OnFamilyFound with overwrite = true: the loaded family is replaced.
             edit.LoadFamily(Doc, new DefaultFamilyLoadOptions());
         } finally { edit.Close(false); }
     }
 
-    /// <summary>A one-port box terminal, 1 ft square and <paramref name="heightFt" /> tall, whose round 8 in connector
-    /// sits exactly at (x, 10, Z + <paramref name="topFt" />) on its top face, facing up.</summary>
     internal long Terminal(double x = 10, DuctSystemType system = DuctSystemType.SupplyAir, double heightFt = 1, double topFt = -3) {
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(_ui.Application, BuiltInCategory.OST_DuctTerminal, "PlacementTerminal");
         Family loaded;
@@ -265,8 +245,6 @@ internal sealed class PlacementFixture : IDisposable {
             && c.ConnectorType is ConnectorType.End or ConnectorType.Curve).ToArray();
     }
 
-    /// <summary>The physical peer of a connected connector, proven from both sides. End joints meet at one point;
-    /// a takeoff meets its trunk's Curve connector across the trunk wall, proven by <see cref="Tap" />.</summary>
     internal static Connector Peer(Connector port) {
         Assert.That(port.IsConnected, Is.True, $"open {port.Owner.UniqueId}/{port.Id} at {port.Origin}");
         var peer = port.AllRefs.Cast<Connector>().Single(c => c.Owner.Id != port.Owner.Id
@@ -280,9 +258,6 @@ internal sealed class PlacementFixture : IDisposable {
         return peer;
     }
 
-    // A takeoff seats its trunk-side End connector on the trunk wall while the trunk's Curve connector stays on the
-    // trunk centerline (J7 live run: 0.5 ft apart on a 12 in wide trunk). The joint is exact in the trunk frame:
-    // same station along the axis, offset by half the width (side tap) or half the height (top or bottom tap).
     private static void Tap(Connector curve, Connector takeoff) {
         Assert.That(takeoff.ConnectorType, Is.EqualTo(ConnectorType.End));
         Assert.That(curve.Owner, Is.InstanceOf<Duct>());
@@ -303,8 +278,6 @@ internal sealed class PlacementFixture : IDisposable {
 
     internal static Connector Other(Connector entry) => Ports(entry.Owner).Single(c => c.Id != entry.Id);
 
-    /// <summary>Walks from the terminal through every duct and fitting until the rectangular trunk; returns the tap's UniqueId.
-    /// Each fixture branch stays in the plane x = <paramref name="x" />.</summary>
     internal string CheckBranch(long id, double x) {
         var port = Port(id);
         var through = new HashSet<string>();

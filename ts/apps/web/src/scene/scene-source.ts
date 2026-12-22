@@ -1,10 +1,3 @@
-/**
- * One scene source per selection. Live observed pictures call `revit.detail.space-scene` directly
- * (`kind: "direct"`, single-read PSC1 into `HeavyReadCache`, matching main's picture path); History
- * points, proposed designs, crossings and Pea ask `space.query` (`kind: "query"`). Decoded scene
- * bytes are keyed strictly by the host-returned `PictureRef.id` SHA-256 in the bounded `sceneCache`
- * (768 MB / 32 scenes).
- */
 import { useMemo, useSyncExternalStore } from "react";
 import type { DocumentBasisRef, DocumentKey } from "@pe/host-contracts/agent";
 import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
@@ -22,7 +15,6 @@ import { sceneCache } from "./scene-cache";
 export type ContextRepresentation = RevitDetailSpaceScene.Req.SceneContextRepresentation;
 const SHA256 = /^[a-f0-9]{64}$/;
 
-/** Normalized focus/representation intent passed from picture panes into `usePictureScene`. */
 export const sceneFocusRequest = (
   elementIds: readonly number[],
   focusOnly: boolean,
@@ -44,7 +36,6 @@ export const sceneFocusRequest = (
 };
 export type SceneFocusRequest = ReturnType<typeof sceneFocusRequest>;
 
-/** The web's door to `space.query`: every Space question except a live observed picture. */
 export type SpaceAsk = OpRequestOf<"space.query">;
 export const askSpace = (request: SpaceAsk, signal?: AbortSignal) =>
   callHostRpc("space.query", request, { signal });
@@ -59,24 +50,15 @@ export type SceneAsk =
     }
   | {
       readonly kind: "query";
-      /** History point or proposed design revision: re-asks the host when either changes. */
       readonly revision: string | number;
       readonly request: SpaceAsk & { question: { kind: "scene" } };
     };
 
-/** How the host says it used evidence for an answer: observed, proposed, or rehearsed. */
 type SpaceSelection = OpResponseOf<"space.query">["selection"];
-/** What a picture is drawn from: observed reality or a proposed design, never a rehearsal. */
 export type PicturedSelection = Exclude<SpaceSelection, { readonly origin: "rehearsed" }>;
-/** The plain words for a rehearsal's picture, as the host refuses it (`rehearsal.scene-unavailable`). */
 export const REHEARSAL_PICTURE_UNAVAILABLE =
   "Pictures of a rehearsal aren't available yet. Ask the rehearsal for sections instead.";
 
-/**
- * The selection a scene answer may be drawn under. The host refuses a rehearsal's scene; should one
- * arrive anyway it is refused here in the same words, never drawn as observed or proposed. Every
- * origin is named, so a new one breaks compile until someone decides how it draws.
- */
 export function pictured(selection: SpaceSelection): PicturedSelection {
   switch (selection.origin) {
     case "observed":
@@ -88,8 +70,6 @@ export function pictured(selection: SpaceSelection): PicturedSelection {
       return selection satisfies never;
   }
 }
-/** Host-returned picture reference binding digest, observations, basis, omissions and the design
- * the host drew as one unit. `selection` is null for a bare digest (a pin's saved bytes). */
 type PictureRef = {
   readonly id: string;
   readonly observationIds: readonly string[] | null;
@@ -104,7 +84,6 @@ type Snapshot =
   | { state: "failed"; error: unknown };
 const PENDING: Snapshot = { state: "pending" };
 
-/** Transient Revit queue busy (`revit.busy`) backs off 1 s -> 15 s while subscribed. */
 const BUSY_RETRY_FIRST_MS = 1_000;
 const BUSY_RETRY_CEILING_MS = 15_000;
 const LIVE_OBSERVED: PicturedSelection = {
@@ -233,8 +212,6 @@ class Source {
       const receipt = await this.resolve(abort.signal);
       return { state: "ready", data: await fetchScene(receipt.id, abort.signal), receipt };
     };
-    // The Host keeps a direct picture only in its bounded cache, with no recipe to re-draw it: once
-    // both caches dropped a remembered picture, forget it and read Revit once more.
     const remembered = this.ask.kind === "direct" && directReceipts.has(this.key);
     void load()
       .catch((error: unknown) => {
@@ -272,12 +249,10 @@ class Source {
       if (directReceipts.size > 32) directReceipts.delete(directReceipts.keys().next().value!);
       return receipt;
     }
-    // Let selection replacement release the previous subscription before the host may ask Revit.
     await Promise.resolve();
     const queryAsk = this.ask;
     const result = await retryWhileBusy(() => askSpace(queryAsk.request, signal), signal);
     if (result.kind !== "scene" || !result.answer) {
-      // A named gap carries its own plain reason (a design's refusal names the edit ids).
       const reason = result.gap?.["reason"];
       throw Error(
         `No scene: ${typeof reason === "string" ? reason : JSON.stringify(result.gap ?? result.status)}`,
@@ -297,7 +272,6 @@ export type SourceRead = {
   meshes: SceneMeshes | null;
   metadata: Psc1Metadata | null;
   receipt: PictureRef | null;
-  /** Why there are no meshes: the query or the artifact failed; null otherwise. */
   error: unknown;
   pending: boolean;
 };
@@ -311,7 +285,6 @@ const IDLE: SourceRead = {
 const none = () => null;
 const unsubscribed = () => () => {};
 
-/** React declares the one scene it shows and subscribes; the shared source executes it. */
 export function useSceneSource(ask: SceneAsk | null): SourceRead {
   const key = ask && identity(ask);
   const source = useMemo(() => {

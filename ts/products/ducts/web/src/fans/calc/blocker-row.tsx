@@ -1,13 +1,3 @@
-/**
- * One blocker as a row: kind glyph, the element as a Subject (named by the snapshot, never a raw
- * id as the only noun; hover lights it, press goes to it), effect on the total ("—" until
- * recomputed), the inline number the closer needs (typed cfm or in-wg; the verb is live as it is
- * typed, and Enter or leaving the box runs it, like every authored-value cell), the closer verb as a framed house button naming the action and value,
- * and the refusal reason as row text as well as the button's tooltip. Hovering the row lights the
- * element and its mark on the picture; the picture's pick of the mark focuses the row (`focused`).
- * A `consequence` row (R-B: a blocker that exists only because of its cause row's assumed heal)
- * sits indented and muted under its cause with no input and no verb; its detail stands in.
- */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Menu, useCollection } from "@pe/ui/list";
 import { Button } from "@pe/ui/write";
@@ -51,11 +41,8 @@ export function BlockerRow({
 }) {
   const mention = useMention();
   const [typed, setTyped] = useState<number | null>(null);
-  // The box's uncommitted number: the verb is live while the person types (undefined: no draft).
   const [draft, setDraft] = useState<number | null | undefined>(undefined);
   const closer = closerOf(blocker, draft === undefined ? typed : draft);
-  // The action the cell's own commit already ran: leaving the box for the verb commits on blur,
-  // and the press that follows must not run it twice.
   const committed = useRef<string | null>(null);
   const run = (next: Closer) => {
     const key = JSON.stringify(next.action);
@@ -66,7 +53,6 @@ export function BlockerRow({
   useEffect(() => {
     if (focused) row.current?.scrollIntoView({ block: "nearest" });
   }, [focused]);
-  // A fix /ducts owns is a link that opens /ducts on the blocker's element (ruling 2026-11-10).
   const fixLink = (link: { says: string; href: string }) => (
     <a
       href={link.href}
@@ -111,8 +97,6 @@ export function BlockerRow({
       data-blocker={blocker.id}
       data-focused={focused ? "" : undefined}
       data-caused-by={consequence ? blocker.causedBy : undefined}
-      // Glyph, subject, effect on the first line; the input and verbs, then the refusal or the
-      // consequence detail, on lines under the subject, so a long verb never runs off the pane.
       className={`grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 py-1${consequence ? " pl-6 text-ink-2" : ""}`}
       {...mention(`issue:${blocker.id}`)}
       onClick={() => onFocus(focused ? null : blocker.id)}
@@ -143,14 +127,11 @@ export function BlockerRow({
         <span className="text-small col-span-2 col-start-2 truncate">{blocker.detail}</span>
       ) : (
         <>
-          {/* The input and verb act on the blocker, not the row's focus toggle. */}
           <span
             className="col-span-2 col-start-2 flex min-w-0 flex-wrap items-center gap-1"
             onClick={(event) => event.stopPropagation()}
           >
             {closer.input && (
-              // The cell commits on Enter or leaving the box (Escape cancels): a committed
-              // number runs the closer, so an ask commits exactly as an Inputs cell does.
               <CalcCell
                 label={`${blocker.kind} ${closer.input.unit}`}
                 value={typed}
@@ -178,7 +159,6 @@ export function BlockerRow({
             {closer.link ? (
               fixLink(closer.link)
             ) : closer.choices?.length ? (
-              // "price with…": each table the fitting may read, named with the rule it reads under.
               <PriceChoiceMenu
                 key={`${blocker.id}:${closer.refusal}`}
                 verb={closer.verb}

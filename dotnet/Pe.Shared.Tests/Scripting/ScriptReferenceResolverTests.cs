@@ -326,7 +326,6 @@ public sealed class ScriptReferenceResolverTests {
             if (Directory.Exists(workspaceRoot))
                 Directory.Delete(workspaceRoot, true);
         } catch {
-            // Best effort temp cleanup.
         }
     }
 

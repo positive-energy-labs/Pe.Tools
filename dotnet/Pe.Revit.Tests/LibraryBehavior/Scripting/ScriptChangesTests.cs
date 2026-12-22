@@ -4,9 +4,6 @@ using Pe.Shared.HostContracts.Scripting;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Compare returned element ids and failures with the document and Revit's own messages.
-/// </summary>
 [TestFixture]
 public sealed class ScriptChangesTests {
     private const string TwoTransactions = """
@@ -45,8 +42,6 @@ public sealed class ScriptChangesTests {
         TestContext.Out.WriteLine(result.Changes!.Summary);
     }
 
-    // D5, found on a real session: a script's Transaction.Commit() answered RolledBack with no exception and no
-    // words, because a handler outside the script rolled the failure back. Here the test failure guard is that handler.
     [Test]
     public void A_commit_revit_rolled_back_is_reported_in_revits_words(UIApplication uiApplication) =>
         CheckRejection(uiApplication, false);
@@ -223,7 +218,6 @@ public sealed class ScriptChangesTests {
         }
     }
 
-    // The shape of a family heal: EditFamily and LoadFamily back, which Revit allows inside the run's undo group.
     [Test]
     public void A_family_round_trip_runs_inside_the_undo_group(UIApplication uiApplication) {
         var document = OpenBlankProject(uiApplication, "family-round-trip");
@@ -261,8 +255,6 @@ public sealed class ScriptChangesTests {
         });
     }
 
-    // A warning under Transact is read by its preprocessor and may reach the event too.
-    // It is one failure, acknowledged, and its transaction goes on.
     [Test]
     public void A_warning_in_Transact_is_dismissed_once_and_the_write_is_kept(UIApplication uiApplication) =>
         CheckWarning(uiApplication, false);
@@ -344,7 +336,6 @@ public sealed class ScriptChangesTests {
     private static string Words(ExecuteRevitScriptData result) =>
         string.Join("; ", result.Diagnostics.Select(diagnostic => $"{diagnostic.Stage} {diagnostic.Severity}: {diagnostic.Message}"));
 
-    /// <summary>A blank project this test owns, saved under a temp folder and made the active document.</summary>
     private static Document OpenBlankProject(UIApplication uiApplication, string name) {
         var path = Path.Combine(RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("script-changes-" + name), "Changes.rvt");
         var blank = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);

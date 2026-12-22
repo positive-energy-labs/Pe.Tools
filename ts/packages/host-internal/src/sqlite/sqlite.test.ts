@@ -132,7 +132,6 @@ describe("@pe/host-internal/sqlite", () => {
       });
       expect(ok.applied).toEqual(["0001_table_and_trigger"]);
 
-      // Simulate a drizzle-kit style table rebuild that drops trg_docs_after_insert.
       const rebuildDroppingTrigger: readonly SqliteMigration[] = [
         ...initial,
         {

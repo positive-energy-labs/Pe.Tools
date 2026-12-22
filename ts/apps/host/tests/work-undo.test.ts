@@ -269,7 +269,6 @@ test("a person, two threads, two Pages with the same initiator and equally label
       ).toEqual(ids),
     );
     h = await open(dir);
-    // Reconnect directly with the same pairings, then redo through renamed MCP sessions.
     const reloaded = await Promise.all(
       callers("second").map((caller) =>
         caller.kind === "external-mcp"
@@ -466,8 +465,6 @@ test("ambiguous flattened Pea and null stamps retain their past without granting
     ).toBe("Failure");
     expect((await h.view()).revision).toBe(2);
 
-    // Reusing a press without a provable author must not transfer a publication
-    // conflict to its neighbour or run undo preflight for an anonymous reader.
     const me = await h.mint(person);
     expect(await h.ws.publish(key, key.route, me, [cell("left", 3)], 2)).toMatchObject({
       ok: true,
@@ -490,7 +487,6 @@ test("a legacy person tuple recovers only its matching author after reopen", asy
     await h.put(await h.mint(other), [cell("right", 2)]);
     const before = (await h.read(me)).undo!;
     await h.close();
-    // Row two's actor names a different login. Its old by value cannot authorize either person.
     inspect(dir, (db) => db.prepare("UPDATE work_edit SET by=?").run('human:["local",null,null]'));
     h = await open(dir);
     const mine = await h.mint(person);
@@ -616,7 +612,6 @@ test("retention never turns the tail of a group into an independent undo", async
       them = await h.mint(other);
     for (let i = 0; i < 257; i++) {
       if (i === 256) {
-        // A two-edit undo here would evict its own next member on the first commit.
         expect((await h.read(me)).refusal.undo).toMatch(/incomplete/);
         expect((await settle(Effect.result(h.workWrite.undo(key, me))))._tag).toBe("Failure");
       }

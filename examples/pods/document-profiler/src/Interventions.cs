@@ -45,7 +45,6 @@ public static class Interventions
             throw new ArgumentException("Candidate root absent: " + uid)).ToList();
     }
 
-    // The preview itself warms Revit. Metadata is reacquired after rollback, never from invalid wrappers.
     public static List<ProfilerElement> Preview(Document d, List<ElementId> roots, ProfilerBudget budget)
     {
         var arm = Arm(d, roots, null, "closure-preview", budget, false);
@@ -123,7 +122,6 @@ public static class Interventions
             row.Exclusion = row.Eligible ? null : "Missing/error/capped workload, changed survivor denominator or checksum, or incomplete samples.";
             if (row.Eligible) {
                 row.ArmMedianMs = parts.Select(p => Profiler.Median(p.Select(s => s.Milliseconds))).ToArray();
-                // Arms are baseline, sham, treatment, restored baseline; all are separately retained.
                 row.BenefitMs = row.ArmMedianMs[1] - row.ArmMedianMs[2];
                 var controls = new[] { row.ArmMedianMs[0], row.ArmMedianMs[1], row.ArmMedianMs[3] };
                 row.ControlVariationMs = controls.Max() - controls.Min();

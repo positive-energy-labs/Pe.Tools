@@ -24,17 +24,10 @@ import {
   type ProductDocumentMark,
 } from "./product-command.ts";
 
-/** A reading that declares no `emits` can have no emitting body, so an undeclared capture fails `tsc`. */
 type Undeclared<P extends ProductDeclaration> = {
   readonly emits?: { readonly [K in Exclude<keyof P["readings"], Emitting<P>>]?: never };
 };
-/** The slot's name when the product declares a key in it, so a product with none owes no table. */
 type Declares<Table, Slot extends string> = [keyof Table] extends [never] ? never : Slot;
-/**
- * The tables a product owes for what it declares. Kept off `HostBodies` so that type stays one plain
- * object: `implement()` intersects this in, and a declared `http` route or local operation with no
- * body fails `tsc`.
- */
 type OwedBodies<P extends ProductDeclaration, Bodies> = Undeclared<P> &
   Required<
     Pick<
@@ -49,32 +42,18 @@ type OwedBodies<P extends ProductDeclaration, Bodies> = Undeclared<P> &
     >
   >;
 
-/** What a host always holds, so every product body takes it whole, on every path. */
 export type HostOffer = {
-  /** The kernel capture store: a product reads its declared kinds through `captured`. */
   readonly captures: { readonly kept: CaptureKinds };
 };
-/**
- * What a host offers every product body: the offer, and what only a command holds. The host states
- * it once here; a product's dependency type takes the members it needs, so no host line depends on
- * which products are registered.
- */
 export type HostOffers = HostOffer & {
   rhvac?: RhvacRunner["Service"];
   readonly documentMark?: ProductDocumentMark;
-  /** `@pe/host-core`'s `HeavyReadCache` for invalidating/storing product heavy reads (P-025). */
   cache?: HeavyReadCache["Service"];
 };
 type Dependencies = Pick<HostOffers, "cache">;
 
-/** A product constructs its commands from the services provided by this Host. */
 export type CommandBody<D = Dependencies> = (deps: D) => CoreCommand<any, any>;
-/** What a local operation's body answers with: the host's own services, and any failure. */
 export type LocalRun = Effect.Effect<unknown, unknown, RhvacRunner>;
-/**
- * What the kernel hands and takes from an `emits` body: the `snapshot` call it answers through
- * `/call`, and the answer beside the value the kernel keeps.
- */
 export type EmitCall = {
   call: {
     readonly target: Extract<ExecutionTarget, { kind: "document" }>;
@@ -83,11 +62,9 @@ export type EmitCall = {
   answer: { readonly value: unknown };
   needs: RevitRead | Effect.Services<ReturnType<RevitRead["Service"]["native"]>>;
 };
-/** One emitting call as the call route runs it: the declared kind, its schema and the body. */
 export type Emitter<D> = {
   readonly kind: string;
   readonly schema: z.ZodType<{ readonly id: string }>;
-  /** Validate the request before the capture store begins acquisition. */
   readonly bind: (
     call: EmitCall["call"],
     deps: D,
@@ -123,16 +100,10 @@ type ProductBodies<P extends ProductDeclaration, D> = Omit<
   readonly emits?: { [K in keyof EventBodies<P, D>]: BindEmitter<EventBodies<P, D>[K]> };
 };
 
-/**
- * The host half of a product: one body per declared reading, command, `http` route and local
- * operation, and one reader per home only the product can read, or `tsc` fails. Its retained
- * readings are the kernel's from here.
- */
 type ProductMount<P extends ProductDeclaration, D> = {
   product: P;
   reads: ReadonlyArray<RegisteredRead<any, any>>;
   executors: (...args: Parameters<CommandBody<D>>) => Record<string, CoreCommand<any, any>>;
-  /** Outside a command the host hands these bodies the same offer, so each takes `D`. */
   http: ReadonlyArray<{
     readonly route: ProductDeclaration["http"][string];
     readonly run: (
@@ -153,7 +124,6 @@ type ProductMount<P extends ProductDeclaration, D> = {
       }
   >;
   files: Record<string, FileBody<D>>;
-  /** By the call key each emitting reading declares with a `snapshot` policy. */
   emitters: Record<string, Emitter<D>>;
 };
 export function implement<P extends ProductDeclaration, D = Dependencies>(
@@ -161,7 +131,6 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
   checked: ProductBodies<P, D> & OwedBodies<P, ProductBodies<P, D>>,
 ): ProductMount<P, D> {
   const bodies = checked as unknown as ProductBodies<ProductDeclaration, D>;
-  // With its names erased a declaration emits nothing, so the table is read by reading name.
   const emitting: Readonly<Record<string, Emitter<D>["bind"] | undefined>> = bodies.emits ?? {};
   for (const name of Object.keys(bodies.readings))
     if (!Object.hasOwn(product.readings, name)) throw Error(`Undeclared host reading ${name}`);
@@ -186,7 +155,6 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
       Object.fromEntries(
         Object.entries(bodies.commands).map(([key, make]) => [key, make(...args)]),
       ),
-    // A product that declares none passes none: `HostBodies` asks for a table only when a key exists.
     http: Object.entries(product.http).map(([key, route]) => {
       const handler = bodies.http?.[key];
       if (!handler) throw Error(`No host body for the HTTP route ${key}`);
@@ -207,7 +175,6 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
     local: Object.fromEntries(
       Object.entries(product.local).map(
         ([key, entry]): readonly [string, ProductMount<P, D>["local"][string]] => {
-          // Generated local contracts use synchronous, service-free codecs.
           const schema = entry.request as Schema.Codec<unknown, unknown, never, never> | undefined;
           const decode = (raw: unknown) =>
             schema

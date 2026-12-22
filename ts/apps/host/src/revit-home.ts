@@ -14,7 +14,6 @@ async function readHomeRecents(path: string, year?: string) {
   return recents.filter((row) => row.year === fullYear);
 }
 
-/** The pinned SDK resolves recent: through Windows' real Revit.ini regardless of its session roots. */
 export async function resolveHomeRecent(
   recentsFile: string | undefined,
   source: string,
@@ -37,7 +36,6 @@ export async function resolveHomeRecent(
   throw Error("The home's recent document has no usable path or cloud identity.");
 }
 
-/** Both SDK callers take the local read or dispatch the rewritten argv. */
 export async function homeSdkRequest(recentsFile: string, args: readonly string[]) {
   const commandAt = args.findIndex((arg) => !["--json", "--plan", "--installed"].includes(arg));
   const command = args[commandAt];

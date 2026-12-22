@@ -12,12 +12,6 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Tests.Proofs;
 
-/// <summary>
-///     A command that writes in several native steps (a batch Families Apply sends one per family) seals one review.
-///     Its first write moves the SDK revision, so each later step carries the basis the previous step reported
-///     reaching (<see cref="ReviewedStepBasis" />). This drives real model writes through the dispatcher: the chained
-///     step runs, the sealed basis is refused once the command has written, and an edit after a step is refused.
-/// </summary>
 [TestFixture]
 public sealed class ReviewedStepChainProofTests {
     [OneTimeSetUp]
@@ -72,7 +66,6 @@ public sealed class ReviewedStepChainProofTests {
             ParameterValueApplyRequest Write(ParameterTarget current, string value) =>
                 new([new(info, ParameterId: current.ParameterId, Value: value, Expected: current)]);
 
-            // Step 1 at the sealed review.
             var sealedBasis = PeDocumentIdentity.Observe(document).ToWire();
             var first = Run(apply, sealedBasis, Write(Review(sealedBasis, "First"), "First"));
             var afterFirst = PeDocumentIdentity.Observe(document).ToWire();
@@ -82,22 +75,18 @@ public sealed class ReviewedStepChainProofTests {
                 Assert.That(afterFirst.Revision, Is.GreaterThan(sealedBasis.Revision), "A committed write moves the SDK revision.");
             });
 
-            // Step 2 at the sealed review is the regression: the command's own first write reads as a foreign edit.
             var reviewed = Review(first.After!, "Second");
             _ = Run(apply, sealedBasis, Write(reviewed, "Second"), expectedRefusal: "stale-fence");
 
-            // Step 2 chained on step 1's basis runs.
             var second = Run(apply, first.After!, Write(reviewed, "Second"));
             Assert.Multiple(() => {
                 Assert.That(second.After, Is.EqualTo(PeDocumentIdentity.Observe(document).ToWire()));
                 Assert.That(document.ProjectInformation.ClientName, Is.EqualTo("Second"));
             });
 
-            // A source the document does not descend from is another basis.
             _ = Run(apply, second.After! with { Source = "other-source" }, Write(Review(second.After!, "Third"), "Third"),
                 expectedRefusal: "stale-fence");
 
-            // An edit after step 2 is foreign: step 3 chained on step 2's basis is refused and writes nothing.
             var third = Review(second.After!, "Third");
             using (var foreign = new Transaction(document, "foreign edit")) {
                 _ = foreign.Start();

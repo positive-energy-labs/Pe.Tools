@@ -3,21 +3,17 @@ import type { Project, Size } from "./projection.ts";
 import { paintOf } from "./grounds.ts";
 import { boundsCorners, instanceBounds } from "./geometry.ts";
 
-/** The capture bounds and the subject inside them. */
 export type PictureBounds = {
   scene: Bounds;
   subject: Bounds;
   points?: () => Iterable<readonly number[]>;
 };
 
-/** Conservative per-element corners fit the subject without visiting every triangle again. */
 export function* framingPoints(meshes: SceneMeshes) {
   for (const [instance, bounds] of instanceBounds(meshes, (i) => i.focus))
     if (instance.focus) yield* boundsCorners(bounds);
 }
 
-/** Use the raw camera projection: clipping corners can miss a section through a box's middle.
- * Whole boxes conservatively reserve some cut-away space; captions never overlap kept geometry. */
 export function captionObstacles(
   meshes: SceneMeshes,
   project: Project,
@@ -41,7 +37,6 @@ export function captionObstacles(
         y0 = Math.min(y0, p[1]);
         y1 = Math.max(y1, p[1]);
       }
-      // Crossing the eye plane can project to infinity; the visible corners alone underbound it.
       if (projected > 0 && projected < 8) return [{ x: 0, y: 0, ...size }];
       x0 = Math.max(0, x0);
       y0 = Math.max(0, y0);

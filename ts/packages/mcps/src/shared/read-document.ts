@@ -21,7 +21,6 @@ import { LLAMA_TIER, parseWithLlamaCloud } from "./llama-parse.ts";
 import { officeExtensions, readOfficeText } from "./read-office.ts";
 import { createTool, type PeaToolHost } from "./tool.ts";
 
-/** Fraction of the page cut away from each side, top-left origin: LiteParse's own `cropBox`. */
 const cropSchema = z
   .object({
     top: z.number().min(0).max(0.95).default(0),
@@ -74,16 +73,10 @@ export interface ReadDocumentResult {
   warnings?: Array<{ code: "no-text-layer"; page: number }>;
 }
 
-/** The local text parse's identity; bump the revision when its options or the kept shape change. */
 const LITE_PARSER = "liteparse/text/1";
 const MAX_RENDERED_PAGES = 4;
 const MAX_TEXT_CHARS = 60_000;
 
-/**
- * The native binary loads when the module imports, so it is imported on first use and kept. A missing
- * one fails the read_document call that needed it, not the server: an import at module load left a
- * rejection nobody awaited, and Node exits on that.
- */
 let liteparse: Promise<typeof import("@llamaindex/liteparse")> | undefined;
 const loadLiteParse = () =>
   (liteparse ??= import("@llamaindex/liteparse").catch((error: unknown) => {
@@ -92,7 +85,6 @@ const loadLiteParse = () =>
     );
   }));
 
-/** Renders land beside nothing the user owns: one product scratch folder per source file and version, reused on re-read. */
 async function scratchDir(file: string, mtimeMs: number): Promise<string> {
   const id = createHash("sha256").update(`${file}|${mtimeMs}`).digest("hex").slice(0, 8);
   const dir = path.join(
@@ -118,10 +110,8 @@ function cropPng(
   return PNG.sync.write(out);
 }
 
-/** A document's project home, from its pointer; null when the model names none. */
 export type ProjectHomeOf = (documentKey: DocumentKey) => Promise<string | null>;
 
-/** A parse is shared only within its own project: the file's real path is inside the project folder's. */
 async function inside(file: string, folder: string): Promise<boolean> {
   const [real, root] = await Promise.all([
     fs.realpath(file),
@@ -158,12 +148,11 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
     };
   }
 
-  // Built on first use, so parser: llamaparse without a render never loads the native binary.
   const makeParser = async () => {
     const { LiteParse } = await loadLiteParse();
     return new LiteParse({
       outputFormat: "text",
-      ocrEnabled: false, // The local parser makes no network request, including OCR language downloads.
+      ocrEnabled: false,
       quiet: true,
       targetPages: input.pages,
       dpi: input.crop ? 200 : 150,
@@ -171,8 +160,6 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
     });
   };
 
-  // A parse is stored once, by the source bytes and the parser's identity (ADR 0037 rule 6): the
-  // next read, by anyone on the project, finds it and neither parses nor sends.
   const bytes = await fs.readFile(file);
   const hosted = input.parser === "llamaparse";
   if (hosted && input.crop)
@@ -204,7 +191,6 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
         })),
       };
     } else {
-      // LiteParse's own failures (LibreOffice missing, file not a document, bad page range) already name the fix.
       const parsed = await (await makeParser()).parse(file).catch((error: unknown) => {
         throw new Error(`read_document: ${error instanceof Error ? error.message : String(error)}`);
       });
@@ -234,7 +220,6 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
   let truncated = "";
   if (text.length > MAX_TEXT_CHARS) {
     text = text.slice(0, MAX_TEXT_CHARS);
-    // Name the lost pages: a reader told only "cut" concludes a tag is absent when its page never arrived.
     const lastSeen = [...text.matchAll(/^--- page (\d+) ---$/gm)].at(-1)?.[1];
     const lost = pages.filter((p) => p >= Number(lastSeen ?? 0));
     truncated = ` Text was cut at ${MAX_TEXT_CHARS} characters: pages ${lost.join(", ")} were not fully returned, so nothing on them was searched; read them one page at a time or with a crop.`;
@@ -247,7 +232,6 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
     const renders = await (await makeParser()).screenshot(file, pages.slice(0, MAX_RENDERED_PAGES));
     for (const render of renders) {
       const png = input.crop ? cropPng(render.imageBuffer, input.crop) : render.imageBuffer;
-      // A crop is part of the name so a second crop never overwrites the first render a result named.
       const cropId = input.crop
         ? `-crop-${createHash("sha256").update(JSON.stringify(input.crop)).digest("hex").slice(0, 6)}`
         : "";
@@ -267,7 +251,6 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
   return { text: `${header}\n\n${text}${note}`, images, ...(warnings.length ? { warnings } : {}) };
 }
 
-/** `projectHomeOf` answers for the host of each call (P-009: no ambient host). */
 export const createReadDocumentTool = (projectHomeOf: (host: PeaToolHost) => ProjectHomeOf) =>
   createTool({
     id: "read_document",

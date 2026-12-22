@@ -18,7 +18,6 @@ internal static class NativeHostRequest {
         return request;
     }
 
-    // The host alone validates opaque contexts. Re-read on every request across service restarts.
     internal static (string Service, string? Token) OperatorContext(ProductRuntimeLayout runtime, HttpMethod method) {
         var service = HostEndpoint.ResolveServiceName(runtime);
         string? token = null;

@@ -1,25 +1,3 @@
-/**
- * The one Space dispatch (model-knowledge J4): every Space question from Pea, a Pod, `/call` or the
- * web (bar its live observed picture, a direct Revit read) answers here, over retained evidence.
- *
- * - A dated or proposed ask (exact observation, basis, History point or alternative revision)
- *   uses only retained evidence, regardless of which documents are open.
- * - A live ask names only its document. With that document open, the host binds its model state
- *   now (`live-state.ts`: its exact opening and revision, and every source Revit reads in it),
- *   and asks the engine over the active captures of exactly that state, or with zero evidence
- *   when none stands for it. A capture taken before this ask stands only while Revit reads the
- *   same sources; one this ask acquired (by its own observation ID) was read now. Captures of
- *   another state are never consulted,
- *   even at an unchanged host revision. When the engine
- *   answers `outside-reach` with `neededBox` and/or `neededFocus`, the host fulfills that exact need
- *   through bounded `revit.detail.space-scene` slices (resuming on `slice-budget` until covered,
- *   cancelled, or terminal no-progress) and asks again. A digest conflict authorizes one new read of
- *   this question, replacing only the conflicting captures at the same model state.
- * - Every live answer is kept as that document's saved answer to the question, and every live gap
- *   withdraws the older one, durably before the answer returns; the next point seals either.
- *
- * Portable: no Node module.
- */
 import { canonicalRouteInput, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import type { HostSessionScope, OpRequestOf } from "@pe/host-contracts/operation-types";
 import { Effect } from "effect";
@@ -54,11 +32,6 @@ import {
   type SpaceQueryInput,
 } from "./replay.ts";
 
-// Replaying the prefix on every small slice turned a 24.8 s Chadds read into 240.3 s.
-// Give the first read of a picture the J6 element budget and one minute of uncached
-// context. Native checks limits at context candidates. Cold focus misses count toward
-// the element limit, but focus, setup, warm replay and staging are outside the clock.
-// Neither limit interrupts focus or bounds the full Revit hold.
 const FIRST_PICTURE = { sliceMaxElements: 800, sliceMaxMilliseconds: 60_000 };
 const SHORT_SLICE = { sliceMaxElements: 64, sliceMaxMilliseconds: 4_000 };
 const MAX_ACQUISITION_SLICES = 32;
@@ -97,7 +70,6 @@ const neededFocusSchema = z.strictObject({
 
 type CaptureRequest = OpRequestOf<"revit.detail.space-scene">;
 
-/** Translate engine `NeededBox` / `NeededFocus` / `NeededDetail` verbatim into a capture request. */
 function captureRequestFromGap(
   open: FleetDocument,
   gap: Record<string, unknown> | null | undefined,
@@ -140,8 +112,6 @@ function captureRequestFromGap(
   return null;
 }
 
-/** The host owns the hold count. An unfinished read has a single-use native cursor and no
- * staging receipt. Only the terminal read can replace evidence, including on conflict repair. */
 const acquire = Effect.fn("Space.acquire")(function* (
   state: LiveModelState,
   request: CaptureRequest,
@@ -203,10 +173,6 @@ const acquire = Effect.fn("Space.acquire")(function* (
 
 type SpaceAnswer = Effect.Success<ReturnType<typeof querySpace>>;
 
-/**
- * Keep a live answer as its document's saved answer to the question, or withdraw the older one on a
- * gap, and return once that is durable: a restart or a later gap never revives a superseded answer.
- */
 const keep = Effect.fn("Space.keep")(function* (
   document: DocumentKey,
   input: SpaceQueryInput,
@@ -230,7 +196,6 @@ const keep = Effect.fn("Space.keep")(function* (
         ranOn: { kind: "live", capturing: false },
         evaluation: sha256Hex(canonicalRouteInput([SPACE_QUERY_READ, argsKey, result])),
       },
-      // Its evidence is the observation its provenance names, retained by Space, not Work.
       inputs: NO_INPUTS,
     },
     [],
@@ -238,16 +203,9 @@ const keep = Effect.fn("Space.keep")(function* (
   yield* history.settled;
 });
 
-/**
- * `space.query` for every caller. `point` is the History point this side views (the request's own
- * header, after Compare), or null. Only a live ask (its document alone, open in Revit) is kept as
- * the document's saved answer to the question: a dated ask names other evidence than "now", so it
- * never stands in for the live answer (r-host-keep-key-coarse).
- */
 export const answerSpace = Effect.fn("Space.answer")(function* (
   input: SpaceQueryInput,
   point: string | null,
-  /** False while a History point is held (Compare included) or for a Page: never acquires. */
   live: boolean,
   scope: HostSessionScope = {},
 ) {
@@ -288,8 +246,6 @@ const askLive = Effect.fn("Space.askLive")(function* (
 ) {
   const { open, host: basis } = state;
   const store = yield* SpaceObservations;
-  // What this ask acquired was read now, whatever Revit can report of its sources: exactly the
-  // observation IDs its own acquisitions returned, never another commit that landed meanwhile.
   const acquired = new Set<string>();
   const ask = Effect.fn("Space.askAtBasis")(function* (allowZeroEvidencePlan: boolean) {
     const fresh = (yield* store.getByBasis(basis)).filter((r) => acquired.has(r.observationId));
@@ -314,8 +270,6 @@ const askLive = Effect.fn("Space.askLive")(function* (
   let repaired = false;
   for (let round = 0; round < MAX_ACQUISITION_ROUNDS; round++) {
     if (current.status === "answered") return current;
-    // Only the engine can identify a digest conflict. Re-plan the question once from
-    // scratch. Never pick a winner by age or retry malformed evidence.
     const conflict =
       current.gap?.kind === "invalid-snapshot" && !repaired
         ? z.array(z.string()).min(2).safeParse(current.gap.conflictingObservationIds).data
@@ -337,8 +291,6 @@ const askLive = Effect.fn("Space.askLive")(function* (
     );
     if (id) acquired.add(id);
     current = yield* ask(false);
-    // Projection can outlive the revision that was current at publication. Keep the dated
-    // observation, but never save that answer as the new live one.
     if (id && current.status === "answered") yield* confirmLiveSources(yield* RevitFleet, state);
   }
   return current;

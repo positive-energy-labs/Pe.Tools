@@ -17,7 +17,6 @@ type Alternative = NonNullable<BuildReceipt["alternative"]>;
 export class BuildReceipts extends Context.Service<
   BuildReceipts,
   {
-    /** Judge one native attempt (`judgeBuild`) and keep what it earned: a receipt or an incident. */
     readonly record: (attempt: BuildAttempt) => Effect.Effect<BuildReceipt, Refused>;
     readonly get: (id: string) => Effect.Effect<Option.Option<BuildReceipt>, Refused>;
     readonly list: (document: DocumentKey) => Effect.Effect<BuildReceipt[], Refused>;
@@ -57,14 +56,12 @@ export const buildReceiptsLayer = Layer.effect(
       const stored = yield* db
         .tx("build.record", (tx) => {
           const prior = load(tx, receiptId);
-          // Provenance, including observationId, is immutable. Only the store supplies order and time.
           if (prior)
             return sameJson(prior, { ...parsed.data, seq: prior.seq, recordedMs: prior.recordedMs })
               ? prior
               : null;
           const seq = Number(readKv(tx, SEQUENCE, "record") ?? 0) + 1;
           const row = { ...parsed.data, seq };
-          // JSON strings and [id, revision] tuples occupy disjoint ranges of the same index.
           const heads = [
             JSON.stringify(document),
             ...(alternative ? [byRevision(alternative)] : []),

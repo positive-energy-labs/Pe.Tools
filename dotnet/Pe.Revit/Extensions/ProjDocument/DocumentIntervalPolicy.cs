@@ -3,16 +3,11 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Extensions.ProjDocument;
 
-/// <summary>Result of validating an SDK document change interval before domain classification.</summary>
 public readonly record struct IntervalOpacity(bool IsOpaque, string? Reason) {
     public static readonly IntervalOpacity Clear = new(false, null);
     public static IntervalOpacity Opaque(string reason) => new(true, reason);
 }
 
-/// <summary>
-///     The single opacity rule for SDK document edits shared by Space, Families, Ducts, and DocShadow.
-///     Delegates to <see cref="DocumentIntervalEvaluator" /> so Revit and portable .NET share one rule.
-/// </summary>
 public static class DocumentIntervalPolicy {
     public static bool IsOpaqueEdit(this DocumentChange change) =>
         !change.Complete

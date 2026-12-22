@@ -1,6 +1,3 @@
-/**
- * Desktop host command helpers over `@pe/host-core`'s `RevitFleet` and `RevitRead`.
- */
 import {
   type DocumentActTarget,
   type DocumentKey,
@@ -25,7 +22,6 @@ import { Clock, Effect } from "effect";
 
 export type DocumentSelection = DocumentKey | (DocumentActTarget & { session?: string });
 
-/** Provenance grants only the Internal leaves its owner declares in the catalog. */
 export function commandLeafRefusal(
   operationKey: string,
   command: string | undefined,
@@ -41,7 +37,6 @@ export function commandLeafRefusal(
     : `Command '${command ?? "(none)"}' does not declare Internal leaf '${operationKey}'`;
 }
 
-/** Find the unique open document row in a `FleetRoster` matching `key` (and optional fence/session). */
 export function fleetRosterRow(
   roster: FleetRoster,
   key: DocumentKey,
@@ -56,7 +51,6 @@ export function fleetRosterRow(
   return match instanceof Refused ? undefined : match.document;
 }
 
-/** Project a `RevitSessionRef` onto the contract `NativeProcess` identity. */
 function processOfSession(session: RevitSessionRef): NativeProcess {
   return {
     pid: session.process.id,
@@ -83,7 +77,6 @@ export const fleetResolveSession = Effect.fn("Fleet.resolveSession")(function* (
   };
 });
 
-/** Verify the admitted document is still open on the expected fleet session, document kind, and process. */
 export const fleetCurrentDocumentEffect = (
   fleet: Pick<RevitFleet["Service"], "roster">,
   target: DocumentSelection,
@@ -120,7 +113,6 @@ export const fleetCurrentDocumentEffect = (
     return { session, document: row };
   });
 
-/** Promise wrapper for non-Effect callers/tests. */
 export function fleetCurrentDocument(
   fleet: Pick<RevitFleet["Service"], "roster">,
   target: DocumentSelection,
@@ -131,7 +123,6 @@ export function fleetCurrentDocument(
   return Effect.runPromise(fleetCurrentDocumentEffect(fleet, target, requiredKind, process));
 }
 
-/** Resolve one document's current fleet session, act, and process identity. */
 export const fleetLifetimeEffect = (
   fleet: Pick<RevitFleet["Service"], "roster">,
   target: DocumentSelection,
@@ -153,7 +144,6 @@ export function fleetLifetime(
   return Effect.runPromise(fleetLifetimeEffect(fleet, target, requiredKind));
 }
 
-/** Read-only dispatch through `RevitFleet.dispatch` (forwarding `matched.act` on `target.key`, D-011). */
 export const readFleet = <A = unknown>(
   fleet: RevitFleet["Service"],
   target: {
@@ -179,10 +169,6 @@ export const readFleet = <A = unknown>(
     { requestId },
   ).pipe(Effect.map((result) => result.body as A));
 
-/**
- * Fence each project-document read on the open lifetime, process, and document change mark.
- * Parameter Links captures, catalog Work, and sheet plans use the same checks.
- */
 export const projectReader = Effect.fn("Project.reader")(function* (
   fleet: RevitFleet["Service"],
   selection: DocumentKey | DocumentActTarget,

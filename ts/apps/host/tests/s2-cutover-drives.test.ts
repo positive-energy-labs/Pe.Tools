@@ -11,27 +11,6 @@ import { homes } from "@pe/host-internal/target-homes";
 import { hostEventSchema, persistedReceiptSchema } from "../src/host-facts.ts";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { readFeedUntil } from "./feed-test.ts";
-/**
- * Zero-mock Stage S2 Grand Cutover Round 2 product-surface drives and mutant witnesses (`P-062`..`P-072`):
- * - Drive 1 (P-062, H1, H4, H5): Page attribution preserves request admission, read-only
- *   status and service credential scope. /call refuses mutations and Page APS token reads.
- * - Drive 2 (Action receipt -> `/feed` & Register — P-065):
- *   Live action receipt carrying `session` & `via` decodes through `persistedReceiptSchema`, appears
- *   on live `/feed` SSE AND Register; core Work facts conform to `hostEventSchema`; receipt row pruning
- *   actually deletes old core action receipt rows in `host_fact`.
- * - Drive 3 (Unified Read/Feed seq & FactClock coverage — P-064, P-066):
- *   Reading settings through `/pe/reads/value` returns `held.seq` unified with `host_fact.seq`; real
- *   settings save emits `/feed` fact with `fact.seq > held.seq`.
- * - Drive 4 (Family Foundry Work publish, catalog Work routes & pointers — P-067, P-072):
- *   Real `parameter-links` & `data-tables` catalog Work routes mounted & writable; real Family Foundry
- *   command (`families.read`) runs `ctx.work.view` + `ctx.work.publish` through the live command
- *   runtime with zero loopback HTTP; `pointers.point` / `pointers.list` / `pointers.dismiss` work.
- * - Parity & mutant witnesses (H6, H7, P-068, P-070, P-072):
- *   `?at=` keeps remote restores revision-fenced (H6); `HeavyReadCache` isolates documents (H7);
- *   `fleetCurrentDocument` enforces family vs project kind & `listBridgeSessions` reports real
- *   document facts (P-068); single Pe route build & zero import cycle through `home-apply.ts`
- *   (P-070, P-072).
- */
 import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -185,7 +164,6 @@ const makeFakeRevitTransport = (
             };
           }
           if (opKey === "revit.matrix.loaded-families" && body.body?.phase === "Check") {
-            // This fake Revit records no edits: every relevance Check finds nothing since its basis.
             const since = body.body.since;
             return {
               status: 200,
@@ -336,7 +314,6 @@ async function bootCutoverHost(options: {
   if (!address || typeof address === "string") throw new Error("Expected TCP address");
   port = address.port;
 
-  // Publish the claimed handle so `x-pe-service-token` checks run against a live claim.
   Deferred.doneUnsafe(
     handle,
     Effect.succeed({
@@ -440,10 +417,8 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       root: peaRun,
     });
     try {
-      // P-070: routeRegistrations MUST be built ONCE per host boot (zero double-build!).
       expect(routeRegCalls).toBe(1);
 
-      // Seed a real scratch Page in the isolated user home.
       const userHome = homes().find((h) => h.tier === "user")!.root;
       const pagesDir = join(userHome, "Pages", "sec-test");
       mkdirSync(pagesDir, { recursive: true });
@@ -469,8 +444,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         });
         expect(denied.status, await denied.text()).toBe(403);
       }
-      // A fresh WebView or a restarted host bootstraps the same way as the app. A URL alone
-      // confers no authority. The navigation replaces a cookie the new host does not recognize.
       const strip = new URL(
         "/pages/sec-test/?surface=revit-strip&session=strip-session",
         booted.baseUrl,
@@ -530,7 +503,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         expect([403, 409], `Page /call must refuse ${forbiddenKey}`).toContain(res.status);
       }
 
-      // 1b. Direct `/call` refuses host-local mutations (`host.shell.open`, `settings.tiers.write`).
       const ownerHeaders = {
         "content-type": "application/json",
         [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
@@ -545,7 +517,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         expect([403, 409]).toContain(directCall.status);
       }
 
-      // 1c. H1: Read-only client hitting `/actions` for host-local writes is REFUSED 403!
       const clientHeaders = {
         "content-type": "application/json",
         [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
@@ -581,7 +552,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect(roAction.status).toBe(403);
 
-      // A client cannot gain write access by attributing a Page.
       const clientPageAct = await fetch(`${booted.baseUrl}/pe/do`, {
         method: "POST",
         headers: { ...clientHeaders, "x-pe-page": "sec-test" },
@@ -596,11 +566,8 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           },
         }),
       });
-      // Host Do answers the read-only refusal as its outcome.
       expect(await clientPageAct.json()).toMatchObject({ kind: "refused", code: "auth.read-only" });
 
-      // 1e. H5: Read-only client browser navigation mints NO cookie AND even presenting an owner
-      // browser cookie as `role: "client"` stays read-only (403 on write)!
       const ownerNav = await fetch(`${booted.baseUrl}/ops`, {
         headers: {
           accept: "text/html",
@@ -613,7 +580,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const ownerCookie = ownerNav.headers.get("set-cookie")?.split(";")[0];
       expect(ownerCookie).toMatch(/^pe-browser-/);
 
-      // DRV-004: the authenticated app frames a same-origin Page using only its minted cookie.
       const pageUrl = new URL("/pages/sec-test/", booted.baseUrl);
       pageUrl.searchParams.set("peRuntimeService", booted.serviceName);
       const iframeHeaders = {
@@ -648,7 +614,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const topLevel = await fetch(new URL("/ops", booted.baseUrl), {
         headers: { ...iframeHeaders, "sec-fetch-dest": "document", cookie: ownerCookie! },
       });
-      // Only a navigation that passed through identify() can refresh its existing cookie.
       expect(topLevel.headers.get("set-cookie")?.split(";")[0]).toBe(ownerCookie);
       const staleWrite = await fetch(new URL("/pe/aperture", booted.baseUrl), {
         method: "PUT",
@@ -686,7 +651,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect(clientWithOwnerCookie.status).toBe(403);
 
-      // 1f. `/host/update` and `/host/update/automatic`: owner-only (refuse anonymous, client, Pea)!
       for (const path of ["/host/update", "/host/update/automatic"]) {
         const anonRes = await fetch(`${booted.baseUrl}${path}`, {
           method: "POST",
@@ -714,7 +678,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         expect(peaRes.status, `pea ${path}`).toBe(403);
       }
 
-      // 1g. Page `text`, `events`: refuse anonymous (401), read-only client (403), and Pea on text (403)!
       for (const [method, path, body] of [
         ["PUT", "/pages/sec-test/text", JSON.stringify({ seq: 0, text: "hi" })],
         ["POST", "/pages/sec-test/events", JSON.stringify({ type: "note" })],
@@ -748,7 +711,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         expect(peaRes.status, `pea ${method} ${path}`).toBe(403);
       }
 
-      // 1h. Service token (`x-pe-service-token`) refused off `/admin/shutdown` & `/admin/window`!
       for (const offPath of ["/call", "/actions", "/host/update"]) {
         const svcRes = await fetch(`${booted.baseUrl}${offPath}`, {
           method: "POST",
@@ -785,8 +747,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
       };
 
-      // P-065 unit check: core receipt steps carrying `session` and `via` decode cleanly through
-      // BOTH `actionReceiptSchema` and `persistedReceiptSchema`.
       const nowIso = new Date().toISOString();
       const rawReceipt = {
         id: "00000000-0000-4000-8000-000000000201",
@@ -838,7 +798,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect(decodedPersisted.body.kind).toBe("action");
 
-      // P-065 core Work fact schema check: Work fact conforms to hostEventSchema.
       const workEvt = hostEventSchema.parse({
         kind: "work",
         key: "work:families/document:doc-s2-project",
@@ -846,7 +805,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect(workEvt.kind).toBe("work");
 
-      // Drive 3 part 1: read a setting through `/pe/reads/value` and capture `held.seq`.
       const beforeRead = await fetch(`${booted.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: cliHeaders,
@@ -856,7 +814,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const held = (await beforeRead.json()) as { seq: number; value: unknown };
       expect(typeof held.seq).toBe("number");
 
-      // Open `/feed` SSE starting after `held.seq` BEFORE saving settings through `/actions`!
       const actionId = "00000000-0000-4000-8000-000000000202";
       const feedPromise = readFeedUntil(
         `${booted.baseUrl}/feed?after=${held.seq}`,
@@ -879,7 +836,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         },
       );
 
-      // Drive 2 + Drive 3: admit a real settings write action on the live cutover host!
       const admitRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
         method: "POST",
         headers: cliHeaders,
@@ -900,7 +856,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const receipt = (await admitRes.json()) as { id: string; state: string };
       expect(receipt.id).toBe(actionId);
       expect(["succeeded", "running"]).toContain(receipt.state);
-      // Verify the live action receipt row in pe.db decodes through `persistedReceiptSchema` cleanly!
       const inspectDb = openPeDb(booted.dbPath);
       try {
         const factRows = inspectDb.db.select().from(peDbSchema.hostFact).all();
@@ -923,7 +878,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         inspectDb.close();
       }
 
-      // Verify receipt arrived on `/feed` as a decoded `command` fact with `seq > held.seq`!
       const feedReceipt = await feedPromise;
       expect(typeof feedReceipt.seq).toBe("number");
       expect(feedReceipt.seq as number).toBeGreaterThan(held.seq);
@@ -937,13 +891,11 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const settingsFact = await settingsFeedPromise;
       expect(settingsFact.seq as number).toBeGreaterThan(held.seq);
 
-      // Verify receipt appears in Register (`GET /actions`)!
       const registerRes = await fetch(`${booted.baseUrl}/actions`, { headers: cliHeaders });
       expect(registerRes.status).toBe(200);
       const registerRows = (await registerRes.json()) as Array<{ id: string; state: string }>;
       expect(registerRows.some((r) => r.id === actionId && r.state === "succeeded")).toBe(true);
 
-      // P-065 receipt pruning check: `HostFacts` prunes core `{ id, receipt }` rows past retainFacts!
       const pruneDir = mkdtempSync(join(tmpdir(), "pe-prune-check-"));
       try {
         const pruneDbPath = join(pruneDir, "pe.db");
@@ -953,7 +905,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
             retainFacts: 5,
             page: 5,
           });
-          // Initialize delivered cursor at 0 before inserting rows.
           expect(facts.last).toBe(0);
           pruneDb.transaction("seed-receipts-for-prune", (tx) => {
             const nowMs = Date.now();
@@ -1133,7 +1084,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect.soft(conflictingRibbon.status, "conflicting ribbon selectors").toBe(409);
 
-      // 4a. Catalog Work routes (`parameter-links` & `data-tables`) are mounted and reachable!
       const plGet = await fetch(
         `${booted.baseUrl}/pe/route-state/parameter-links?target=${encodeURIComponent(DOC_KEY)}`,
         { headers: cliHeaders },
@@ -1145,7 +1095,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       );
       expect(dtGet.status).toBe(200);
 
-      // 4b. Stage a category scope and run the Family Foundry read through Work.
       const stageScope = await stageFamilies(booted.baseUrl, cliHeaders, []);
       expect(stageScope.status).toBe(200);
       const staged = (await stageScope.json()) as {
@@ -1178,7 +1127,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         ffReadRes.status,
       );
       let ffReceipt = JSON.parse(ffBodyRaw) as { id?: string; state?: string; error?: string };
-      // Wait for completion via `GET /actions?id=<id>&wait=5000` so `ctx.work.publish` MUST land (P-075, kills W1).
       if (ffReceipt.state === "running") {
         const waitRes = await fetch(
           `${booted.baseUrl}/actions?id=${encodeURIComponent(ffActionId)}&wait=5000`,
@@ -1195,7 +1143,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(ffReceipt.error).toBeUndefined();
       expect(ffReceipt.state).toBe("succeeded");
 
-      // Verify the published Work document (`takenAt`) persisted and is readable at a higher revision!
       const famAfterRes = await fetch(
         `${booted.baseUrl}/pe/route-state/families?target=${encodeURIComponent(DOC_KEY)}`,
         { headers: cliHeaders },
@@ -1208,7 +1155,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(famAfter.revision).toBeGreaterThan(staged.revision);
       expect(typeof famAfter.doc?.takenAt).toBe("string");
 
-      // 4c. `pointers.point` (as Pea) -> `pointers.list` -> `pointers.dismiss` work end-to-end!
       const peaRun = { thread: "t-drive4", turn: "u-drive4" } as const;
       const runs = Context.get(booted.serviceContext, RunRegistry);
       await settle(runs.open(peaRun, [], false));
@@ -1236,7 +1182,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           }),
         });
         expect([200, 202]).toContain(pointRes.status);
-        // Wait briefly for the async pointer write to settle if admitted 202.
         let listedPointers: Array<{ id: string }> = [];
         for (let i = 0; i < 40; i++) {
           const listRes = await fetch(`${booted.baseUrl}/call`, {
@@ -1281,8 +1226,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
   });
 
   test("Mutant & Parity Witnesses (H6, H7, P-068, P-072): ?at= remote restore, HeavyReadCache doc isolation, document-kind fence, real session facts, and acyclic home-apply", async () => {
-    // P-068: `fleetCurrentDocument` enforces family vs project document kind, and `listBridgeSessions`
-    // populates real `isFamilyDocument`, `path`, `address`, and `lineage`.
     const sessionRef = makeSessionRef();
     const roster: FleetRoster = {
       sessions: [sessionRef],
@@ -1314,10 +1257,8 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       complete: true,
     };
     const fakeFleet = { roster: Effect.succeed(roster) };
-    // Family op targeting project doc -> REFUSED; project op targeting family doc -> REFUSED!
     await expect(fleetCurrentDocument(fakeFleet, DOC_KEY, true)).rejects.toThrow();
     await expect(fleetCurrentDocument(fakeFleet, FAM_KEY, "project")).rejects.toThrow();
-    // Matching kinds succeed!
     expect((await fleetCurrentDocument(fakeFleet, DOC_KEY, "project")).document.act.key).toBe(
       DOC_KEY,
     );
@@ -1345,7 +1286,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       ]),
     );
 
-    // H6 & H7 on a booted host:
     const booted = await bootCutoverHost({
       revit: false,
       authenticateRequest: async () => ({
@@ -1355,7 +1295,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       }),
     });
     try {
-      // A remote request cannot substitute a live reading when the point has no saved answer.
       const remoteHistoryRes = await fetch(`${booted.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: {
@@ -1369,7 +1308,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(remoteHistoryRes.status).toBe(409);
       expect(await remoteHistoryRes.text()).toContain("history.unavailable");
 
-      // The remote owner may restore the captured Work through its normal revision fence.
       const localCliToken = mintContext({ kind: "human", via: "cli" });
       const localCliHeaders = {
         "content-type": "application/json",
@@ -1450,7 +1388,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       );
       expect(tailnetApplyRes.status, await tailnetApplyRes.text()).toBe(200);
 
-      // The restored value is a new revision. The saved point remains unchanged.
       const readbackRes = await fetch(
         `${booted.baseUrl}/pe/route-state/takeoffs?target=${encodeURIComponent(DOC_KEY)}`,
         { headers: localCliHeaders },
@@ -1464,7 +1401,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(readback.doc?.edits?.["room-1:name"]?.edit?.value).toBe("h3-v1");
       expect(await readPoint()).toEqual(beforeRestore);
 
-      // H7: `HeavyReadCache` / `makeFamiliesHeavyStore` refuses cross-document readback merge (`source.document !== document`)!
       const cache = Context.get(booted.serviceContext, HeavyReadCache);
       const store = makeFamiliesHeavyStore(cache);
       const saved = await store.saveFamilies({
@@ -1485,7 +1421,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         ),
       ).rejects.toThrow(/document/i);
 
-      // P-072: Verify `home-apply.ts` has ZERO import of `./compose.ts` (8-hop cycle permanently broken!)
       const homeApplySrc = readFileSync(
         resolve(import.meta.dirname, "../src/home-apply.ts"),
         "utf8",
@@ -1533,7 +1468,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
       };
 
-      // The same receipt is readable by a client. Only writers can stop it.
       const ownerActionId = "00000000-0000-4000-8000-000000000731";
       const ownerActRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
         method: "POST",
@@ -1584,7 +1518,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(cancel.status).toBe(403);
       await cancel.body?.cancel();
 
-      // Wait for initial Machine census frame to publish before testing `settings.machine` read!
       for (let i = 0; i < 60; i++) {
         const probe = await fetch(`${booted.baseUrl}/pe/reads/value`, {
           method: "POST",
@@ -1595,8 +1528,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         await new Promise((r) => setTimeout(r, 50));
       }
 
-      // --- P-074 (F1c): Holding a real `settings.machine` read while `HostFacts.append` fires a
-      // settings save mid-flight MUST trigger FactClock drift retry and return the updated setting! ---
       const readResource = booted.readRuntime.resource!;
       let machineAttempts = 0;
       let machinePausedResolve!: () => void;
@@ -1647,8 +1578,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         new Promise((_, rej) => setTimeout(() => rej(new Error("timeout: machinePaused")), 4000)),
       ]);
 
-      // Commit a real `ducts` firm settings write mid-flight (`onSettingWritten` -> `HostFacts.append` -> `commitSync`),
-      // and wait for completion so `HostFacts.append` has committed `file:firm/Settings` before release!
       const f1cActionId = "00000000-0000-4000-8000-000000000741";
       const f1cWriteRes = await fetch(`${booted.baseUrl}/actions`, {
         method: "POST",
@@ -1677,7 +1606,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         error?: string;
       }>;
       expect(f1cSettled?.state, `f1cSettled=${JSON.stringify(f1cSettled)}`).toBe("succeeded");
-      // Let `HostFacts.appendAll`'s promise chain run its synchronous transaction + `onCommitted`.
       let f1cClockMoved = false;
       for (let i = 0; i < 20; i++) {
         f1cClockMoved = await settle(
@@ -1686,7 +1614,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         if (f1cClockMoved) break;
         await new Promise((r) => setTimeout(r, 10));
       }
-      // Kills F1c deterministically: ONLY `HostFacts.onCommitted` moves `file:firm/Settings` on FactClock!
       expect(f1cClockMoved).toBe(true);
       machineReleaseResolve();
 
@@ -1709,14 +1636,10 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const f1cFirmTier = f1cRead.value.settings.ducts.find((t) => t.tier === "firm");
       expect(f1cFirmTier?.value?.designFriction ?? f1cFirmTier?.json?.designFriction).toBe(0.12);
 
-      // --- P-082 (ST1): settings.machine records all three canonical settings-tier deps
-      // (`user`, `firm`, `project`) so any tier write invalidates the read! ---
       expect(f1cRead.deps).toContain(feedDep.settings("user", "ducts"));
       expect(f1cRead.deps).toContain(feedDep.settings("firm", "ducts"));
       expect(f1cRead.deps).toContain(feedDep.settings("project", "ducts"));
 
-      // --- P-082 (F1d): `HostFacts.appendAll` commits FactClock SYNCHRONOUSLY inside the
-      // transaction microtask BEFORE `await yieldEventLoop()` and BEFORE `publish()`. ---
       const f1dDir = mkdtempSync(join(tmpdir(), "pe-f1d-check-"));
       try {
         const f1dDb = openPeDb(join(f1dDir, "pe.db"));
@@ -1744,8 +1667,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
             const appendPromise = f1dFacts.appendAll([
               { kind: "reading", key: "settings.machine", dep: f1dDep },
             ]);
-            // Flush microtasks ONLY (zero timers / zero yieldEventLoop): `onCommitted` MUST
-            // already have run synchronously right after the SQLite transaction, before yielding!
             await Promise.resolve();
             await Promise.resolve();
             expect(committedSyncCount).toBe(1);
@@ -1766,8 +1687,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         rmSync(f1dDir, { recursive: true, force: true });
       }
 
-      // --- P-074 (F2c): Holding a real Work read while `pe-db-work.ts` commits a Work change
-      // MUST trigger FactClock drift retry and return the updated Work revision! ---
       const famInitRes = await fetch(
         `${booted.baseUrl}/pe/route-state/families?target=${encodeURIComponent(DOC_KEY)}`,
         { headers: cliHeaders },
@@ -1790,7 +1709,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         new Promise((_, rej) => setTimeout(() => rej(new Error("timeout: workPaused")), 4000)),
       ]);
 
-      // Commit a real Work write mid-flight (`pe-db-work.ts` `setState` -> `onWorkFact` -> `commitSync`).
       const f2cApplyRes = await fetch(
         `${booted.baseUrl}/pe/route-state/families/apply?target=${encodeURIComponent(DOC_KEY)}`,
         {
@@ -1827,14 +1745,11 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       gateMode = "none";
       booted.readRuntime.resource = readResource;
 
-      // --- P-079: Pea calling `/pe/do` without a pane press carries `initiator` so
-      // `assertRunAdmission` refuses a stopped or no-run Pea! ---
       const userHome = homes().find((h) => h.tier === "user")!.root;
       const pagesDir = join(userHome, "Pages", "p079-page");
       mkdirSync(pagesDir, { recursive: true });
       writeFileSync(join(pagesDir, "index.html"), "<!doctype html><h1>p079</h1>");
 
-      // Stop Pea's run first!
       await settle(runs.apply({ type: "stop-requested", ...peaRun }));
       peaToken = mintContext({
         kind: "pea",
@@ -1865,7 +1780,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       ).toContain(stoppedPeaPageAct.status);
       expect(stoppedText.toLowerCase()).toMatch(/stop|run\.stopped/);
 
-      // A Pea caller with NO run calling `/pe/do` is ALSO refused!
       noRunPeaToken = mintContext({
         kind: "pea",
         context: "t3:t-p079:no-run",
@@ -1891,7 +1805,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       );
       expect(noRunText.toLowerCase()).toMatch(/run|turn/);
 
-      // Stop follows the verified initiator across attributed Page requests.
       const pi2Run = { thread: "t-pi2", turn: "u-pi2" } as const;
       await settle(runs.open(pi2Run, [], false));
       const pi2PeaCaller = {
@@ -1910,7 +1823,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
         };
         const pi2WorkKey = bindWork("families", DOC_KEY);
-        // Control: while Pea's run is active, Pea's verified context write is admitted (200/202).
         const beforeStopRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
           method: "POST",
           headers: {
@@ -1933,7 +1845,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           `PI2 beforeStop status=${beforeStopRes.status} body=${beforeStopText}`,
         ).toContain(beforeStopRes.status);
 
-        // Stop fires on Pea's run; subsequent writes under Pea's verified context MUST fail!
         await settle(runs.apply({ type: "stop-requested", ...pi2Run }));
         const afterStopRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
           method: "POST",

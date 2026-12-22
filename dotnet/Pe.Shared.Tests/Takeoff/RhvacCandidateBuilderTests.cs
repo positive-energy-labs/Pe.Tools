@@ -4,8 +4,6 @@ using Pe.Revit.Takeoff.Rhvac;
 
 namespace Pe.Takeoff.Tests;
 
-// Synthetic-geometry tests for the takeoff -> RHVAC envelope converter, plus one integration run
-// over the committed project-a TSV snapshot. No files are written.
 public sealed class RhvacCandidateBuilderTests
 {
     private static Conventions TestConventions(double trueNorthAngleRadians = 0) => new(
@@ -110,9 +108,9 @@ public sealed class RhvacCandidateBuilderTests
 
         var lowerRoom = rooms.Single(room => room.Name == "L1:R01");
         var upperRoom = rooms.Single(room => room.Name == "L2:R01");
-        Assert.That(lowerRoom.Floors, Is.Empty); // bottom level, not slab: conventions gap, no row
-        Assert.That(lowerRoom.Roofs, Is.Empty);  // fully covered by the level above
-        Assert.That(upperRoom.Floors, Is.Empty); // fully over conditioned space
+        Assert.That(lowerRoom.Floors, Is.Empty);
+        Assert.That(lowerRoom.Roofs, Is.Empty);
+        Assert.That(upperRoom.Floors, Is.Empty);
         Assert.That(upperRoom.Roofs, Has.Count.EqualTo(1));
         Assert.That(upperRoom.Roofs[0].AreaSquareFeet, Is.EqualTo(100).Within(1e-9));
         Assert.That(upperRoom.Roofs[0].AreaMultiplier, Is.EqualTo(1.2).Within(1e-9));
@@ -130,7 +128,6 @@ public sealed class RhvacCandidateBuilderTests
         var upperRoom = rooms.Single(room => room.Name == "L2:R01");
         Assert.That(lowerRoom.Roofs, Has.Count.EqualTo(1));
         Assert.That(lowerRoom.Roofs[0].AreaSquareFeet, Is.EqualTo(50).Within(1e-9));
-        // Half hangs past the lower room, so only that exposed half becomes a floor row.
         Assert.That(upperRoom.Floors, Has.Count.EqualTo(1));
         Assert.That(upperRoom.Floors[0].AreaSquareFeet, Is.EqualTo(50).Within(1e-9));
         Assert.That(upperRoom.Floors[0].Assembly.Name, Is.EqualTo("framed"));
@@ -186,7 +183,6 @@ public sealed class RhvacCandidateBuilderTests
             {
                 var before = raw.Rooms[i];
                 var after = simplified.Rooms[i];
-                // Area is the exported truth — simplification must not drift it materially.
                 var areaBefore = NetArea(before);
                 Assert.That(
                     Math.Abs(NetArea(after) - areaBefore),
@@ -199,9 +195,6 @@ public sealed class RhvacCandidateBuilderTests
             }
         }
 
-        // The takeoff engine now ships pre-straightened loops (2026-08-10), so the r10-side
-        // simplification is a light second pass — it must never add vertices, and the combined
-        // pipeline keeps loops at editable vertex counts.
         Assert.That(simplifiedVertices, Is.LessThanOrEqualTo(rawVertices));
     }
 
@@ -220,8 +213,6 @@ public sealed class RhvacCandidateBuilderTests
 
         var rooms = RhvacCandidateBuilder.Build(levels, conventions);
 
-        // One candidate per TSV room — derived from the snapshot itself so re-snapshots don't
-        // require a magic-number edit here (the TSVs already self-check META rooms vs ROOM lines).
         Assert.That(rooms, Has.Count.EqualTo(levels.Sum(level => level.Rooms.Count)));
         Assert.That(rooms, Has.Some.Property("Name").EqualTo("Level 0/Theatre:R01"));
         var walls = rooms.SelectMany(room => room.Walls).ToList();

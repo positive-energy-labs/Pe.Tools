@@ -4,7 +4,6 @@ import { Button } from "@pe/ui/write";
 import { startFeedback } from "../components/feedback-picker";
 import { glyph } from "#/frame/desk/desk";
 
-/** Feedback from Settings; its chord is bound once, in `useWindowChrome`. */
 export function SettingsActions() {
   return (
     <span>

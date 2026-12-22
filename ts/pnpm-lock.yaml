@@ -130,7 +130,7 @@ overrides:
 
 packageExtensionsChecksum: sha256-ur4mMZx5Oj/FFcyuHRbC7/N6DAw4RLJRsD9/Mrw44io=
 
-pnpmfileChecksum: sha256-EcgfTSbZWIgNSjyu6ZOdgeCE2gvVr/1F2Vpu21MR9Z4=
+pnpmfileChecksum: sha256-Zoc2+SEGr+iLgf/9o1g+yll12VIOuO/PxJvGThHaYJM=
 
 patchedDependencies:
   vite-plus@0.2.1: ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09

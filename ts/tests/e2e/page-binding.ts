@@ -7,11 +7,9 @@ export function documentTarget(raw: string | undefined, session: string | undefi
     session && target?.kind === "document" && typeof target.key === "string" && target.key.length,
     "PRECONDITION: explicit document target and session required",
   );
-  // The target names the document by key; the session is the operator's own claim about where.
   return { session, key: target.key } as { session: string; key: string };
 }
 
-/** Fixture linkage is opt-in and refuses any real document target. */
 export async function assertPageBinding(
   page: Pick<Page, "evaluate">,
   mode = process.env.E2E_LINKAGE_MODE,

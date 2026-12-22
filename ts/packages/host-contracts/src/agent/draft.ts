@@ -1,18 +1,15 @@
 import { z } from "zod";
 import { authorSchema, type Author } from "./author.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
-import { type RouteStatePatch } from "./route-state.ts";
 
-/*
- * One staged value per Work cell (ADR 0030 rule 8). The person and Pea write the same `edit`; the
- * host stamps `by`, `at` and `base`; the newest accepted write stands (last writer wins). There is
- * no suggestion lane: a Pea write is already the staged value, shown with its author. Undo is the
- * owner's Work journal restoring the earlier preimage, never a cleared value.
- *
- * Every route sets values, and an empty value is a value. Deleting the addressed property is
- * opt-in per route, kept only where a shipped consumer sets it (rulings 2026-09-18 16:00 #3): on a
- * route without it a delete rung is refused by the schema and has no type.
- */
+export const routeStatePatchSchema = z.strictObject({
+  path: z.array(z.union([z.string(), z.number()]), {
+    error: 'must be a segment array, e.g. ["scope","edit"]',
+  }),
+  value: z.unknown().optional(),
+});
+export type RouteStatePatch = z.infer<typeof routeStatePatchSchema>;
+
 const valueRung = <V extends z.ZodType>(value: V) =>
   z.object({ value, delete: z.never().optional() });
 export const deletableRung = <V extends z.ZodType>(value: V) =>
@@ -60,7 +57,6 @@ const deletableCell = <V extends z.ZodType, E extends z.ZodRawShape>(value: V, e
     .strict()
     .refine((cell) => !cell.invalid || cell.edit == null, "invalid cells cannot carry an edit");
 
-/** One staged edit; domain metadata (`extend`) may ride on it. */
 export function draftCellSchema<V extends z.ZodType, E extends z.ZodRawShape = {}>(
   value: V,
   options?: { deletable?: false; extend?: E },
@@ -76,7 +72,6 @@ export function draftCellSchema(
   return deletable ? deletableCell(value, extend) : valueCell(value, extend);
 }
 
-/** What a rung writes: a value, or the deletion of the addressed property. */
 interface Rung {
   value?: unknown;
   delete?: true;
@@ -94,20 +89,11 @@ export interface CellLike {
   edit?: Change | null | undefined;
 }
 
-/**
- * Every way a cell changes. `set` and `clear` are any author's; `retire` is the host's alone, after
- * proven native success. A `set` equal to `baseline` stages nothing (the cell resolves to the model).
- * `baseline` omitted means the caller already diffed against its own baseline (Family's draft).
- */
 type CellWrite =
   | { kind: "set"; rung: Rung; baseline?: Rung }
   | { kind: "clear" }
   | { kind: "retire"; consumedAt: number; writtenAt: number | null };
 
-/**
- * Whether two rungs write the same thing: canonical JSON of value and delete, never identity, and
- * never note or confidence. Absent on either side is not equal. Every reader compares rungs by this.
- */
 export const sameValue = (a: Rung | null | undefined, b: Rung | null | undefined) =>
   a != null &&
   b != null &&
@@ -116,12 +102,6 @@ export const sameValue = (a: Rung | null | undefined, b: Rung | null | undefined
 const rungOf = (rung: Rung): Rung =>
   rung.delete === true ? { delete: true } : { value: rung.value };
 
-/**
- * The only way anything writes a cell: the patch one write makes at `[...cellsPath, key, "edit"]`.
- * `retire` clears only the exact edit the plan consumed, by identity: the Work revision that last
- * wrote the cell (`writtenAt`, null when history no longer reaches back) is at or before the one the
- * plan read (`consumedAt`). A later write survives, an equal value re-staged included.
- */
 export function cellPatches(
   cellsPath: readonly string[],
   key: string,

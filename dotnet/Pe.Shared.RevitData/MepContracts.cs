@@ -1,28 +1,29 @@
+using System.ComponentModel;
 using Newtonsoft.Json;
 
 namespace Pe.Shared.RevitData.Mep;
 
-/// <summary>One optional fact: a value, absent (Revit has none), or the error raised reading it. Never a silent zero.</summary>
+[Description("One optional fact: a value, absent (Revit has none), or the error raised reading it. Never a silent zero.")]
 public enum MepReadState { Value, Absent, Error }
 public sealed record MepFact<T>(MepReadState State,
     [property: JsonProperty(Required = Required.AllowNull, NullValueHandling = NullValueHandling.Include)] T? Value,
     string? Error = null);
 public sealed record MepElementRef(string UniqueId, long ElementId, string Name);
 public sealed record MepPeer(string UniqueId, long ElementId, int ConnectorId);
-/// <summary>A physical connector. Direction is In, Out or Bidirectional exactly as Revit reports it; never inferred.</summary>
+[Description("A physical connector. Direction is In, Out or Bidirectional exactly as Revit reports it; never inferred.")]
 public sealed record MepPort(int ConnectorId, MepFact<string> Direction, IReadOnlyList<MepPeer> Peers);
-/// <summary>The system's source as Revit declares it: base equipment, its base connector, and any connector Revit reports Out.</summary>
+[Description("The system's source as Revit declares it: base equipment, its base connector, and any connector Revit reports Out.")]
 public sealed record MepSource(MepElementRef Equipment, int? BaseConnectorId, IReadOnlyList<int> OutConnectorIds, IReadOnlyList<MepPort> Connectors);
-/// <summary>Domain is a field value ("piping", "duct"), never part of the contract's shape. Flow is Revit internal cubic feet per second.</summary>
+[Description("Domain is a field value (\"piping\", \"duct\"), never part of the contract's shape. Flow is Revit internal cubic feet per second.")]
 public sealed record MepSystemRow(string UniqueId, long ElementId, string Name, string Domain,
     MepFact<MepElementRef> SystemType, string Classification, MepFact<double?> FlowCubicFeetPerSecond,
     MepFact<MepSource> Source);
-/// <summary>A system member. Lengths and sizes are Revit internal feet; a size a domain does not have reads absent.</summary>
+[Description("A system member. Lengths and sizes are Revit internal feet; a size a domain does not have reads absent.")]
 public sealed record MepMember(string UniqueId, long ElementId, string Name, string Kind,
     MepFact<double?> FlowCubicFeetPerSecond, MepFact<double?> NominalDiameterFt, MepFact<double?> InnerDiameterFt,
     MepFact<double?> WidthFt, MepFact<double?> HeightFt, MepFact<double?> LengthFt,
     MepFact<MepElementRef> Segment, MepFact<MepElementRef> Type, IReadOnlyList<MepPort> Connectors);
-/// <summary>Domain narrows before the roster bound: piping or duct. A system id reads only that system.</summary>
+[Description("Domain narrows before the roster bound: piping or duct. A system id reads only that system.")]
 public sealed record MepSystemMembersRequest(string? SystemUniqueId = null, int MaxSystems = 256, int MaxElements = 4096,
     string? Domain = null);
 public sealed record MepSystemMembersData(IReadOnlyList<MepSystemRow> Systems, string? SystemUniqueId,

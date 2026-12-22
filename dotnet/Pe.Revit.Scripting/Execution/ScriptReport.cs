@@ -8,7 +8,6 @@ using Pe.Shared.Scripting.Diagnostics;
 
 namespace Pe.Revit.Scripting.Execution;
 
-/// <summary>Observe commits while their document wrappers are live. Never combine ids from different documents.</summary>
 internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDiagnostic> diagnostics, Document? document) {
     private readonly string? _title = document?.Title;
     private readonly string? _openId = document != null && PeDocumentIdentity.TryGetOpenId(document, out var id) ? id : null;
@@ -42,14 +41,12 @@ internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDi
 
     public void Finish(ScriptOutputSink output, bool preview, bool failed) {
         var all = window.Changes;
-        // Preprocessor and event can both see a failure. Only the next commit can belong to that attempt.
         output.Failures = this._raised.GroupBy(item => (item.Before, item.Failure.DocumentKey, item.Failure.Transaction,
                 item.Failure.DefinitionId, item.Failure.Message, Elements: string.Join(",", item.Failure.ElementIds)))
             .Select(group => {
                 var (before, failure) = group.First();
                 var next = all.ElementAtOrDefault(before);
-                // Outcome describes the transaction at commit. A later group rollback changes
-                // retention (Changes.Kept), not Revit's decision about the transaction.
+                // FOOTGUN: Revit emits no DocumentChanged for a commit without element changes, so its warning can appear rolled back.
                 var committed = next != null && next.DocumentKey == failure.DocumentKey && next.Transactions.Contains(failure.Transaction);
                 var outcome = window.Unconfirmed || window.Overlapped ? ScriptFailureOutcome.Unknown
                     : committed ? failure.Outcome : ScriptFailureOutcome.RolledBack;
@@ -58,8 +55,6 @@ internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDi
         var target = all.Where(change => change.Ids != null && (!change.Contained || change.RolledBack || window.RecoveryUncertain)).ToList();
         var commits = target.Where(change => !change.RolledBack).ToList();
         var rolled = commits.Count == 0 && target.Count > 0;
-        // Keep a preview's ids inspectable. If a script caught an inner group's exception,
-        // report only the surviving commits alongside the other documents it edited.
         if (rolled) commits = target;
         HashSet<long> added = [], modified = [], deleted = [];
         foreach (var change in commits) {

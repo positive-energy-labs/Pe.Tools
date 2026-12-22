@@ -4,17 +4,9 @@ using Pe.Shared.RevitData.Placement;
 
 namespace Pe.Revit.Placement;
 
-// TK = toolkit core: marker, intent resolution, solve DTOs, resolution helpers, diff.
-// Combined toolkit (mep-place): intent front door from mep-solve, placeholder draft medium from
-// mep-sketch, route-grammar feedback from mep-route. Everything is model feet unless a name says In.
-// Config de-hardcoded from the pod: views/level are injected by DuctPlacer, not consts. The solve
-// record lives on the draft itself (DraftIdentity), never in a file that can outlive a rollback.
 internal static class TK
 {
     public const string Marker = "PEA-TK-PLACE";
-    // Kept increments: retagged on Keep() and dropped from the draft record, so Solve and Cleanup never see them
-    // again and Space reads them as ordinary existing ducts. Both tags are display and filter labels only: the
-    // draft record (DraftIdentity) alone says which elements a Placement call may delete, retag or treat as self.
     public const string DoneMarker = "PEA-TK-DONE";
 
     public static readonly JsonSerializerSettings Json = new JsonSerializerSettings
@@ -23,7 +15,6 @@ internal static class TK
         ContractResolver = new CamelCasePropertyNamesContractResolver(),
     };
 
-    // ---------- marker tag (a display label, never used to select elements: ownership is DraftIdentity's record and stamps) ----------
     public static void Tag(Element e, string mark = null)
     {
         var p = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
@@ -35,8 +26,6 @@ internal static class TK
         }
     }
 
-    // ---------- intent resolution: the decoded intent (PlacementIntent, the one reader of intent JSON) -> Revit objects ----------
-    // `authoritativeLevel` is the DuctPlacer constructor's level; a mismatching intent level warns and is ignored.
     public static Intent ParseIntent(Document doc, PlacementIntentSpec spec, Level authoritativeLevel)
     {
         var it = new Intent { Name = spec.Name, Level = authoritativeLevel };
@@ -110,8 +99,6 @@ internal static class TK
             var byId = all.FirstOrDefault(s => s.Id.Value() == id);
             if (byId != null) return byId;
         }
-        // Exact name wins outright — real projects have both "Exhaust Air" and "ERV Exhaust Air",
-        // so contains-matching alone refuses the most common asks.
         var exact = all.FirstOrDefault(s => s.Name.Equals(q, StringComparison.OrdinalIgnoreCase));
         if (exact != null) return exact;
         var hits = all.Where(s => s.Name.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -147,7 +134,6 @@ internal static class TK
             : $"ductType '{q}' ambiguous ({string.Join(" | ", hits.Select(Label))}). Be more specific.");
     }
 
-    // ---------- diff against the solve record bound to the draft being replaced ----------
     public static IEnumerable<string> Diff(SolveDto? prev, SolveDto cur)
     {
         if (prev == null) { yield return "DIFF: first solve, no baseline."; yield break; }
@@ -168,7 +154,6 @@ internal static class TK
     }
 }
 
-// Parsed intent, with resolved Revit objects. All lengths in feet.
 internal sealed class Intent
 {
     public string Name = "unnamed";
@@ -176,84 +161,78 @@ internal sealed class Intent
     public MechanicalSystemType System;
     public DuctType TrunkType;
     public double TrunkWFt, TrunkHFt;
-    public double TrunkElevFt = 9.0;      // centerline above level
+    public double TrunkElevFt = 9.0;
     public double FromX, FromY, ToX, ToY;
-    public long? FromElementId, ToElementId;   // set when from/to was declared as {"element": id}
+    public long? FromElementId, ToElementId;
     public DuctType BranchType;
     public double BranchDiaFt = 8.0 / 12;
     public List<long> Terminals = new List<long>();
     public bool Connect = true;
     public double ClearanceFt = 2.0 / 12;
     public int MaxBends = 8;
-    public double GridFt = 0.5;              // Space search cell
-    public List<double[]> KeepOut = new List<double[]>();     // x0,y0,x1,y1
+    public double GridFt = 0.5;
+    public List<double[]> KeepOut = new List<double[]>();
     public List<string> KeepOutNames = new List<string>();
     public List<string> Warnings = new List<string>();
 }
 
-// ---------- solve result DTOs (bound to the draft in extensible storage; Commit reads this) ----------
 public sealed class SolveDto
 {
-    public Guid Generation { get; set; }       // one per drafted solve; part of the draft identity
-    public string? Incomplete { get; set; }    // set when a requested piece could not be drafted
+    public Guid Generation { get; set; }
+    public string? Incomplete { get; set; }
     public PlacementFailureKind IncompleteFailureKind { get; set; } = PlacementFailureKind.None;
     public string? IncompleteBlocker { get; set; }
     public string SolvedAt { get; set; } = "";
     public string IntentName { get; set; } = "";
-    public string Source { get; set; } = "intent";  // intent | verbs
+    public string Source { get; set; } = "intent";
     public long LevelId { get; set; }
     public double LevelElev { get; set; }
     public long SystemTypeId { get; set; }
     public double GridFt { get; set; }
     public double ClearanceIn { get; set; }
-    public List<double[]> KeepOut { get; set; } = new List<double[]>();   // x0,y0,x1,y1
+    public List<double[]> KeepOut { get; set; } = new List<double[]>();
     public List<string> KeepOutNames { get; set; } = new List<string>();
     public List<PathDto> Paths { get; set; } = new List<PathDto>();
-    public long? FromElementId { get; set; }   // trunk endpoints declared as {"element": id}
+    public long? FromElementId { get; set; }
     public long? ToElementId { get; set; }
     public List<string> Report { get; set; } = new List<string>();
-    public ConvertedDto? Converted { get; set; }   // set when the draft converts; what Keep re-verifies (KeepProof)
+    public ConvertedDto? Converted { get; set; }
 }
 
-/// <summary>What a conversion proved, recorded with the converted increment so Keep can prove it still holds.</summary>
 public sealed class ConvertedDto
 {
-    public List<string[]> Joints { get; set; } = new List<string[]>();            // [uniqueIdA, uniqueIdB], ordinal-sorted pairs
+    public List<string[]> Joints { get; set; } = new List<string[]>();
     public List<MemberGeometryDto> Geometry { get; set; } = new List<MemberGeometryDto>();
-    public List<LivePathDto> Live { get; set; } = new List<LivePathDto>();        // the centrelines the post-commit check cleared
-    // The placeholder draft's content digest (DraftIdentity.Identity) read just before conversion: the lineage Keep's
-    // content pin checks, so a Keep citing a rehearsal keeps only an increment converted from the rehearsed draft.
+    public List<LivePathDto> Live { get; set; } = new List<LivePathDto>();
     public string? From { get; set; }
 }
 
-// Fingerprint: what the record's digest bound for this member at conversion, so a replacing call names what changed.
 public sealed class MemberGeometryDto { public string UniqueId { get; set; } = ""; public double[] Points { get; set; } = []; public PlacementDraftMemberFingerprint? Fingerprint { get; set; } }
 public sealed class LivePathDto { public string Key { get; set; } = ""; public double[][] Points { get; set; } = []; }
 
 public sealed class PathDto
 {
-    public string Key { get; set; } = "";      // "trunk" or terminal id
-    public string Kind { get; set; } = "";     // trunk | branch
+    public string Key { get; set; } = "";
+    public string Kind { get; set; } = "";
     public long DuctTypeId { get; set; }
-    public string Shape { get; set; } = "";    // rect | round
+    public string Shape { get; set; } = "";
     public double WidthIn { get; set; }
     public double HeightIn { get; set; }
     public double DiaIn { get; set; }
-    public double ZFt { get; set; }            // absolute centerline z
-    public List<double[]> Points { get; set; } = new List<double[]>(); // XY waypoints
-    public List<double[]> Points3 { get; set; } // [x,y,z] centreline polyline (overrides Points for geometry)
+    public double ZFt { get; set; }
+    public List<double[]> Points { get; set; } = new List<double[]>();
+    public List<double[]> Points3 { get; set; }
     public double LengthFt { get; set; }
     public int Bends { get; set; }
-    public string Verdict { get; set; } = "";  // Space verdict: CLEAR | BLOCKED | UNKNOWN
+    public string Verdict { get; set; } = "";
     public string? Reason { get; set; }
     public string? Blocker { get; set; }
-    // branch extras
     public long TerminalId { get; set; }
-    public int ConnectorId { get; set; }       // the solve's chosen target connector on TerminalId
-    public bool Occupied { get; set; }         // that connector was already connected at solve time
-    public double[] Conn { get; set; }         // terminal connector origin xyz
-    public RiserDto Riser { get; set; }        // null when branch z ~= connector z
-    public StubDto Stub { get; set; }          // null when riser lands on connector XY
+    public int ConnectorId { get; set; }
+    public bool Occupied { get; set; }
+    public double[] Conn { get; set; }
+    public RiserDto Riser { get; set; }
+    public StubDto Stub { get; set; }
     public bool Connect { get; set; }
     public string TerminalStatus { get; set; } = "";
 }

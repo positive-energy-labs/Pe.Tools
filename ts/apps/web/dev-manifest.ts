@@ -1,4 +1,3 @@
-// Keep the identity of the already installed Dev PWA stable across checkout and process changes.
 const devManifestId = "/?dev=e342bc78d3d4";
 
 export function devManifest<T extends Record<string, unknown>>(manifest: T) {

@@ -7,11 +7,6 @@ import { expect, test } from "vite-plus/test";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { openShellState } from "../src/places.ts";
 
-/**
- * Pea's open names its conversation (`show`): the host publishes that conversation's newest open
- * in Runs, so the window showing it follows (`frame/t3-embed.tsx`), and a re-open of the same
- * Place still moves it. An open without a conversation publishes nothing.
- */
 test("each Pea open is published once for its own conversation", async () => {
   const shell = openShellState(stateTree(await mkdtemp(join(tmpdir(), "pe-shell-shown-"))));
   const open = (thread?: string) =>

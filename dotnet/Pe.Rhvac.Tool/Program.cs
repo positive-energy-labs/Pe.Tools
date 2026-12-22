@@ -8,8 +8,6 @@ namespace Pe.Rhvac.Tool;
 internal static class Program {
     public static int Main(string[] args) {
         try {
-            // Nothing in the product launches this tool; its launcher (the rhvac-compare Pod's launch.ps1, or a
-            // person) names the owner whose scratch it may use. It never infers one from where its bytes sit.
             var (lane, root, rest) = ProductRuntimeLayout.ParseOwnerArguments(args);
             ProductRuntimeLayout.Configure(lane, root);
             args = rest;
@@ -20,7 +18,6 @@ internal static class Program {
             var inputPath = Option("--input"); var outputPath = Option("--output");
             var inputBytes = File.ReadAllBytes(inputPath); var request = ParseObject(System.Text.Encoding.UTF8.GetString(inputBytes).TrimStart('\uFEFF'));
             if (args[0] == "compare") {
-                // The comparison JSON keeps its UI contract; its exact consumed input is a sidecar in the output set.
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
                 File.WriteAllBytes(outputPath + ".input.json", inputBytes);
             }

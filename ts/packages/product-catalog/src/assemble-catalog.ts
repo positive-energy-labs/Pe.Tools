@@ -42,7 +42,6 @@ export type PeCatalog<Extra extends HttpReads = Record<never, never>> = PeApi<Ro
   linkedCatalog(): LinkedCatalog<CatalogRow>;
 };
 
-/** What the products add to the catalog. Every table is required, so leaving one out drops no row. */
 type ProductRows<Extra extends HttpReads> = {
   readonly local: LocalCatalog;
   readonly reads: { inputs: Readonly<Record<string, z.ZodType>>; help: string };
@@ -143,10 +142,6 @@ export function createPeCatalog<const Extra extends HttpReads>(
   };
 
   let linked: LinkedCatalog<CatalogRow> | undefined;
-  /**
-   * The linked catalog of native ops and Pe routes, linked once on first use (host boot). Not linked at
-   * import, so a module that only imports this file never sees a catalog refusal.
-   */
   function linkedCatalog(): LinkedCatalog<CatalogRow> {
     return (linked ??= requireLinkedCatalog(
       link<CatalogRow>([
@@ -192,7 +187,6 @@ interface CatalogRow extends CatalogLink {
     finds?: readonly string[];
   };
 }
-/** Explicit native write -> plan/rehearsal sibling links (replaces `.plan`/`.preview` suffix inference). */
 const NATIVE_PREVIEW_LINKS: Readonly<Record<string, string>> = {
   "ducts.apply": "ducts.apply.plan",
   "ducts.assign-fan": "ducts.assign-fan.preview",
@@ -210,11 +204,6 @@ function commandAxes(key: string, action: Command): CatalogLink {
   return commandLink(key, action, axes);
 }
 
-/** Audited against pe-routes.ts and its owner dispatchers, not HTTP methods or principals.
- * SessionWrite includes durable host files, caches, receipts and thread events. ModelWrite
- * means a Revit model may change. Dynamic doors declare the union of their possible children;
- * a particular request still needs the selected child's admission and cost assessment.
- */
 function hostRouteAxes(
   leaves: readonly CatalogLink[],
   local: LocalCatalog,
@@ -226,7 +215,6 @@ function hostRouteAxes(
         .map((op) => op.key),
     ),
   ];
-  // The registry resolves both semantic commands and raw gateway operations.
   const commands = leaves.map((row) => row.key);
   const entries = new Map(leaves.map((row) => [row.key, row]));
   const declarations = Object.entries(httpRoutes).map(([id, { policy }]) => {

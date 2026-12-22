@@ -1,22 +1,9 @@
-/**
- * ASHRAE fitting-coefficient grids and their interpolation. Pure.
- * A table is one grid per result (`Co`, or `Cb` / `Cs` for a tee). 1-D grids vary with x only;
- * 2-D grids have one row per y and one column per x; 3-D grids (ER5-1, ED5-3: As/Ac by Ab/Ac by
- * Qb/Qc) have one slice per z, each a 2-D grid whose rows may be null where the table states no
- * row. Interpolation is linear in 1-D, bilinear in 2-D (interpolate each row along x, then the
- * column along y), trilinear in 3-D (bilinear in each bracketing slice over the rows that slice
- * states, then along z). Inputs outside any participating axis are refused.
- * Axes must ascend.
- */
-
-/** The shape `ducts.tables` returns for one result of one table. */
 export interface Grid {
   title: string;
   xLabel: string;
   x: readonly number[];
   yLabel?: string;
   y?: readonly number[];
-  /** The outer axis of a three-axis table (its first printed column); `grid` is then [z][y][x]. */
   zLabel?: string;
   z?: readonly number[];
   grid:
@@ -25,10 +12,8 @@ export interface Grid {
     | ReadonlyArray<ReadonlyArray<readonly number[] | null>>;
 }
 
-/** TABLE (upper case, e.g. "CD3-2") -> result ("Co", "Cb", "Cs") -> grid. */
 export type Grids = Readonly<Record<string, Readonly<Record<string, Grid>>>>;
 
-/** The in-range point a lookup read. */
 export interface LookupPoint {
   x: number;
   y?: number;
@@ -37,10 +22,8 @@ export interface LookupPoint {
 
 export interface Lookup {
   value: number;
-  /** Interpolation policy notes. */
   notes: string[];
   inputs: string;
-  /** Where the value was read, within every participating slice. */
   at: LookupPoint;
 }
 
@@ -65,12 +48,10 @@ function interp1(
   throw new GridError(`${label} ${x} is not on an ascending axis`);
 }
 
-/** The bracketing indices along an ascending axis and the weight of the upper one. */
 function bracket(v: number, vs: readonly number[]): { lo: number; hi: number; t: number } {
   const last = vs.length - 1;
   if (v < vs[0]! || v > vs[last]!)
     throw new GridError(`${v} outside table range ${vs[0]}..${vs[last]}`);
-  // On a node, read that slice alone; a neighbour weighted 0 cannot restrict its domain.
   const node = vs.indexOf(v);
   if (node >= 0) return { lo: node, hi: node, t: 0 };
   const k = vs.findIndex((_, i) => i < last && vs[i]! <= v && v <= vs[i + 1]!);
@@ -115,7 +96,6 @@ function toGrid(raw: unknown, where: string): Grid {
   };
 }
 
-/** Narrow a `ducts.tables` response (typed `unknown` on the wire) to `Grids`; throws on a malformed grid. */
 export function toGrids(response: unknown): Grids {
   const tables = (response as { tables?: Record<string, Record<string, unknown>> } | null)?.tables;
   if (!tables || typeof tables !== "object")
@@ -131,15 +111,10 @@ export function toGrids(response: unknown): Grids {
 
 const round = (v: number) => +v.toPrecision(4);
 
-/**
- * Look `x` (and `y` for a 2-D grid, `y` and `z` for a 3-D one) up; throws `GridError` when the
- * inputs do not fit the grid.
- */
 export function lookupGrid(grid: Grid, x: number, y?: number | null, z?: number | null): Lookup {
   if (grid.x.length > 0 && !Number.isFinite(x))
     throw new GridError(`${grid.xLabel} is not a number`);
   if (grid.x.length === 0) {
-    // A constant table ("Co = 0.12"): one value, no axes.
     const v = (grid.grid as number[])[0];
     if (v == null) throw new GridError(`${grid.title} has no value`);
     return { value: v, notes: [], inputs: "constant", at: { x } };
@@ -155,7 +130,6 @@ export function lookupGrid(grid: Grid, x: number, y?: number | null, z?: number 
     return { value, notes, inputs: `${xLabel}=${round(x)}`, at: { x } };
   }
   if (y == null || !Number.isFinite(y)) throw new GridError(`${grid.title} needs ${yLabel}`);
-  /** Bilinear over the rows a slice states. */
   const plane = (rows: (number[] | null)[], where = "") => {
     const ys: number[] = [];
     const column: number[] = [];
@@ -194,17 +168,8 @@ export function lookupGrid(grid: Grid, x: number, y?: number | null, z?: number 
   };
 }
 
-/** Low-flow branch tables: interpolate loss on a fixed velocity basis, then restore Cb.
- * ASHRAE Fundamentals, Duct Design: C2 = C1 (V1/V2)^2. Each table node's branch
- * velocity changes with Qb/Qc, so interpolating raw Cb across 0.01..0.1 magnifies
- * the near-zero-flow singularity. This is an interpolation policy, not a new DFDB equation.
- * Only the first published flow interval uses it; all published nodes remain exact.
- * TODO: docs/features/routes/LEDGER.md#s7-76a2681e4b compare this interpolation policy with licensed DFDB at interior low-flow points;
- * the published grids establish the nodes and velocity basis, not that proprietary algorithm.
- * Source: https://handbook.ashrae.org/Handbooks/F21/IP/F21_Ch21/F21_Ch21_ip.aspx
- */
+// TODO: 2026-12-21 Compare interior low-flow interpolation with licensed DFDB results before claiming parity between nodes.
 export function lookupBranchLoss(grid: Grid, x: number, y: number): Lookup {
-  // One policy: fixed-Pv loss in the first published flow interval, raw C at and above its end.
   const end = grid.x[1];
   if (end == null || grid.x[0]! <= 0 || x >= end || grid.z || !grid.y)
     return lookupGrid(grid, x, y);

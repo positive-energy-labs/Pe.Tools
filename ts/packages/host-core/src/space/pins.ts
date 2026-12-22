@@ -35,20 +35,12 @@ type Input = z.output<typeof spacePinInputSchema>;
 type Gap = Input["omissions"][number];
 type Measurement = z.output<typeof spacePinMeasurementSchema>;
 
-/** C# `SweepAnswer` as far as a pin keeps it: the engine's verdict, value and witnesses. */
 const sweepVerdictSchema = z.looseObject({
   verdict: z.enum(["full-clear", "full-blocked", "sampled-gap", "unknown"]),
   minClearanceFt: z.number().nullish(),
   obstructions: z.array(z.unknown()),
 });
 
-/**
- * The verdict Pe.Space gives for the pin's own path, swept with the caller's profile over the whole
- * pinned evidence set (strict, unexempted volume of `path[0]..path[n]`). The engine says `full-*`
- * only over complete coverage; a pin whose picture carries omissions is not complete either, so its
- * `full-clear` stands as `sampled-gap`. A gap (missing coverage, unread source, no executor)
- * refuses the pin rather than weakening the claim.
- */
 const deriveVerdict = Effect.fn("Space.pinVerdict")(function* (
   selection: z.output<typeof spacePinSchema>["selection"],
   path: Input["path"],
@@ -87,10 +79,6 @@ const deriveVerdict = Effect.fn("Space.pinVerdict")(function* (
   } satisfies Measurement;
 });
 
-/**
- * Only the host binds a picture to the exact evidence set and derives a full verdict. A digest alone
- * cannot; nor can a caller's word.
- */
 export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   if ("alternative" in input.selection)
     return yield* new Refused({
@@ -150,8 +138,6 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   }
   if (!present) return yield* refuse("Subject is absent from the selected placement");
 
-  // A digest may have many receipts, including proposals. Only the exact observed
-  // replay in resolver order can authorize this projection or re-draw its bytes.
   const projections = (yield* recipesOf(input.scene)).filter(
     ({ alternative, contributingObservationIds: ids }) =>
       alternative === null &&
@@ -169,8 +155,6 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   if (!drawsFocus(header, input.subject))
     return yield* refuse("The picture does not draw the subject");
 
-  // Every producer's gaps survive. One producer's repeated keys are distinct gaps (summed); two
-  // producers naming one key describe the same missing things (the larger count stands).
   const merged = new Map<string, Gap>();
   producers.push(...projections.map((projection) => projection.omissions), input.omissions);
   for (const gaps of producers) {
@@ -220,14 +204,12 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
         .returning({ key: historyKv.key })
         .all();
       commitPinSeq(tx, pin.id);
-      // The pin's document Timeline moved.
       moved(tx, [feedDep.document(pin.selection.basis.key)], pin.pinnedAtMs);
     })
     .pipe(Effect.mapError(unavailable));
   return pin;
 });
 
-/** Keep the saved answer inspectable even when an input can no longer be replayed. */
 export const readSpacePin = Effect.fn("Space.readPin")(function* (id: string) {
   const row = yield* (yield* AuthorityDb)
     .read((db) => readKv(db, ns, id))
@@ -241,7 +223,6 @@ export const readSpacePin = Effect.fn("Space.readPin")(function* (id: string) {
 });
 
 type Pin = z.output<typeof spacePinSchema>;
-/** Each pinned input that can no longer be served: the pin itself stays readable. */
 export const pinGaps = Effect.fn("Space.pinGaps")(function* (pin: Pin) {
   const store = yield* SpaceObservations;
   const gaps: z.output<typeof spacePinReadSchema>["gaps"] = [];
@@ -257,10 +238,6 @@ export const pinGaps = Effect.fn("Space.pinGaps")(function* (pin: Pin) {
   return gaps;
 });
 
-/**
- * Every readable pin kept of one document's model, in commit order; a row that does not decode
- * names no document. With `through`, only pins committed at or below that sealed sequence.
- */
 export const listSpacePins = Effect.fn("Space.listPins")(function* (
   document: string,
   through?: number,

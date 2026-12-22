@@ -30,11 +30,6 @@ internal sealed record RuntimeDimensionProbe(
     bool AreSegmentsEqual
 );
 
-/// <summary>
-///     One rectangular extrusion as Revit reports it. `IsSolid` is read from the extrusion itself: a
-///     bounding box cannot tell a solid from a void, and the intent oracle must never match a predicted
-///     void against a solid.
-/// </summary>
 internal sealed record RuntimePrismProbe(
     ElementId ElementId,
     string? SketchPlaneName,
@@ -86,11 +81,6 @@ internal sealed record RuntimeStateProbe(
     int ConnectorCount
 );
 
-/// <summary>
-///     The family-global switches as REVIT reports them, read straight off the family element and the size
-///     table manager. Capture reads the same places, so this is the independent second reading that proves a
-///     setting survived build → capture → rebuild rather than merely surviving inside the portable document.
-/// </summary>
 internal sealed record RuntimeFamilySettingsProbe(
     bool? AlwaysVertical,
     bool? Shared,

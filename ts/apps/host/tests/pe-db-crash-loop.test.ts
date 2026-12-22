@@ -34,7 +34,6 @@ test("pe-db-crash-loop check decodes host_fact max(seq) as a JS number on a popu
     db.close();
   }
 
-  // Load pe-db-crash-loop's real check() without running its CLI entrypoint.
   const script = new URL("../scripts/pe-db-crash-loop.ts", import.meta.url);
   const source = readFileSync(script, "utf8");
   const cliStart = source.indexOf("\nconst [arg, rootArg");
@@ -55,7 +54,6 @@ test("pe-db-crash-loop check decodes host_fact max(seq) as a JS number on a popu
   const verdict = await mod.__testCheck(root, "attempt-populated", "admission", 0);
   expect(typeof verdict.commits).toBe("number");
   expect(verdict.commits).toBe(0);
-  // Drizzle's node-sqlite session enables setReadBigInts(true); raw sql<number> returns BigInt.
   expect(typeof verdict.last).toBe("number");
   expect(verdict.last).toBe(3);
   expect(verdict.last + 1).toBe(4);

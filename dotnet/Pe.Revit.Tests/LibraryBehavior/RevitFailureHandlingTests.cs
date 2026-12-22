@@ -3,12 +3,6 @@ using Pe.Revit.Tasks;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Proves the shared non-modal failure ladder: a commit that raises a warning-severity failure
-///     (overlapping walls) completes without a modal dialog — in a FreshRevitProcess run a dialog would
-///     hang the test — and the warning text is captured as a diagnostic. This is the exact wiring the
-///     scripting harness uses for host-owned WriteTransaction commits.
-/// </summary>
 [TestFixture]
 public sealed class RevitFailureHandlingTests {
     [Test]

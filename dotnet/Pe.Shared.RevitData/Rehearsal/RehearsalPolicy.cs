@@ -6,7 +6,7 @@ using Pe.Shared.RevitData.Serialization;
 namespace Pe.Shared.RevitData.Rehearsal;
 
 public static class RehearsalPolicy {
-    // Rollback does not release a worksharing checkout, even on a copy that retained worksets.
+    // FOOTGUN: Revit rollback does not release a worksharing checkout, even on a copy that retained worksets.
     public static string? Refusal(bool workshared, bool readOnly, bool modifiable, int optionCount) =>
         workshared ? "Rehearsal could borrow elements on a workshared document. Use a writable non-workshared copy."
         : readOnly ? "Rehearsal requires a writable document."
@@ -18,7 +18,6 @@ public static class RehearsalPolicy {
 public static class RehearsalIdentityRules {
     public const string RecipeShaMismatchCode = "rehearsal.recipe-sha-mismatch";
 
-    // Exclude only the run binding. New behavioral inputs then join the digest by default.
     public static string ComputeRecipeSha256(RehearsalRunRequest request) {
         var settings = RevitDataJson.CreateSerializerSettings();
         settings.DefaultValueHandling = DefaultValueHandling.Include;

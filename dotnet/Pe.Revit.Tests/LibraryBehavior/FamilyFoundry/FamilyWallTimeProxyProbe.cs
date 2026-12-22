@@ -4,11 +4,6 @@ using Pe.Revit.Extensions.FamDocument;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Read-only census of candidate wall-time proxies for Family Foundry, one pass over every editable mechanical
-///     family in the immutable Old Template. Every feature is timed so its cost is part of the result; nothing is
-///     mutated and nothing is loaded back into the project. Joined offline against the measured migration durations.
-/// </summary>
 [TestFixture]
 public sealed class FamilyWallTimeProxyProbe {
     private Application _application = null!;
@@ -16,7 +11,6 @@ public sealed class FamilyWallTimeProxyProbe {
     [OneTimeSetUp]
     public void SetUp(UIApplication application) => this._application = application.Application;
 
-    /// <summary>Times a read and records its cost. Failures are recorded, never thrown: one bad family must not end the census.</summary>
     private static void Measure(JObject features, JObject costs, string name, Func<JToken?> read) {
         var timer = Stopwatch.StartNew();
         try { features[name] = read(); }
@@ -55,8 +49,6 @@ public sealed class FamilyWallTimeProxyProbe {
                 .Select(f => f.Name).OrderBy(name => name, StringComparer.Ordinal).ToList();
             Assert.That(families, Is.Not.Empty, "The real template must provide migration candidates.");
 
-            // One project-wide instance index. Its cost is amortised across all families, so it is reported once and a
-            // per-family dictionary lookup is what a proxy built on it would actually pay.
             var indexTimer = Stopwatch.StartNew();
             var instancesByFamily = new FilteredElementCollector(project).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
                 .GroupBy(instance => instance.Symbol.Family.Id).ToDictionary(group => group.Key, group => group.ToList());
@@ -80,7 +72,6 @@ public sealed class FamilyWallTimeProxyProbe {
                     var family = new FilteredElementCollector(project).OfClass(typeof(Family)).Cast<Family>().Single(f => f.Name == familyName);
                     row["familyId"] = family.Id.Value();
 
-                    // ---- project side: no EditFamily ------------------------------------------------------------
                     var symbolIds = family.GetFamilySymbolIds().ToList();
                     Measure(features, costs, "p_typeCount", () => family.GetFamilySymbolIds().Count);
                     Measure(features, costs, "p_isInPlace", () => family.IsInPlace);
@@ -99,7 +90,6 @@ public sealed class FamilyWallTimeProxyProbe {
                         : ((FamilySymbol)project.GetElement(symbolIds[0])).Parameters.Size * symbolIds.Count);
                     Measure(features, costs, "p_instanceParamCount", () =>
                         instancesByFamily.TryGetValue(family.Id, out var placed) && placed.Count > 0 ? placed[0].Parameters.Size : (int?)null);
-                    // Does the project expose nesting at all? Only shared nested families surface, and only through a placed instance.
                     Measure(features, costs, "p_subComponentCount", () =>
                         instancesByFamily.TryGetValue(family.Id, out var placed) && placed.Count > 0 ? placed[0].GetSubComponentIds().Count : (int?)null);
                     Measure(features, costs, "p_dependentElementCount", () => family.GetDependentElements(null).Count);
@@ -109,7 +99,6 @@ public sealed class FamilyWallTimeProxyProbe {
                         .Select(id => project.GetElement(id)?.GetType().Name ?? "?")
                         .Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal)));
 
-                    // ---- open/close round trip, cold: itself a candidate proxy ----------------------------------
                     var openTimer = Stopwatch.StartNew();
                     var cold = project.EditFamily(family);
                     openTimer.Stop();
@@ -122,7 +111,6 @@ public sealed class FamilyWallTimeProxyProbe {
                     features["f_closeColdMs"] = closeTimer.Elapsed.TotalMilliseconds;
                     features["f_roundTripColdMs"] = openTimer.Elapsed.TotalMilliseconds + closeTimer.Elapsed.TotalMilliseconds;
 
-                    // ---- family side: read-only inside a second EditFamily --------------------------------------
                     var warmTimer = Stopwatch.StartNew();
                     var document = project.EditFamily(family);
                     warmTimer.Stop();
@@ -137,7 +125,6 @@ public sealed class FamilyWallTimeProxyProbe {
                         Measure(features, costs, "f_elementTypeCount", () =>
                             new FilteredElementCollector(document).WhereElementIsElementType().ToElementIds().Count);
 
-                        // One materialising pass, then every class count comes free from it.
                         var classCounts = new JObject();
                         Measure(features, costs, "f_classHistogramTotal", () => {
                             var elements = new FilteredElementCollector(document).WhereElementIsNotElementType().ToElements();
@@ -161,7 +148,6 @@ public sealed class FamilyWallTimeProxyProbe {
                         features["f_arrayCount"] = Klass("LinearArray") + Klass("RadialArray") + Klass("BaseArray");
                         features["f_sketchPlaneCount"] = Klass("SketchPlane");
 
-                        // Individually collected counts, for the cost a single-signal proxy would actually pay.
                         Measure(features, costs, "f_dimensionCountSolo", () =>
                             new FilteredElementCollector(document).OfClass(typeof(Dimension)).ToElementIds().Count);
                         Measure(features, costs, "f_referencePlaneCountSolo", () =>
@@ -177,7 +163,6 @@ public sealed class FamilyWallTimeProxyProbe {
                         Measure(features, costs, "f_curveElementCountSolo", () =>
                             new FilteredElementCollector(document).OfClass(typeof(CurveElement)).ToElementIds().Count);
 
-                        // FamilyManager: the parameter matrix.
                         var parameters = fm.Parameters.OfType<FamilyParameter>().ToList();
                         Measure(features, costs, "f_paramCount", () => fm.Parameters.Size);
                         Measure(features, costs, "f_typeCount", () => fm.Types.Size);
@@ -191,13 +176,11 @@ public sealed class FamilyWallTimeProxyProbe {
                         Measure(features, costs, "f_typeParamCount", () => parameters.Count(parameter => !parameter.IsInstance));
                         Measure(features, costs, "f_reportingParamCount", () => parameters.Count(parameter => parameter.IsReporting));
                         Measure(features, costs, "f_determinedByFormulaCount", () => parameters.Count(parameter => parameter.IsDeterminedByFormula));
-                        // Association count without building the graph: the cheapest family-side geometry-coupling signal.
                         Measure(features, costs, "f_associatedParamCount", () => parameters.Sum(parameter => {
                             try { return parameter.AssociatedParameters.Size; }
                             catch (Autodesk.Revit.Exceptions.ApplicationException) { return 0; }
                         }));
 
-                        // Labelled dimensions, and how many of those labels carry a formula (chained geometry drivers).
                         Measure(features, costs, "f_labelledDimensionCount", () => {
                             var labelled = 0;
                             foreach (var dimension in new FilteredElementCollector(document).OfClass(typeof(Dimension)).Cast<Dimension>()) {
@@ -219,15 +202,12 @@ public sealed class FamilyWallTimeProxyProbe {
                             return driven;
                         });
 
-                        // Nested depth: does any nested family itself contain a nested family? Answered without opening
-                        // the nested family, through the shared-nesting sub-component chain.
                         Measure(features, costs, "f_nestedSubComponentCount", () =>
                             new FilteredElementCollector(document).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
                                 .Sum(instance => instance.GetSubComponentIds().Count));
                         Measure(features, costs, "f_nestedFamilyElementCount", () =>
                             new FilteredElementCollector(document).OfClass(typeof(Family)).ToElementIds().Count);
 
-                        // The dependency-graph fingerprint and its own cost (r 0.01 as a cost proxy; kept for the record).
                         Measure(features, costs, "f_graphSizes", () => {
                             var graph = famDoc.DependencyGraph();
                             features["f_graphParams"] = graph.Nodes.Count;
@@ -238,7 +218,6 @@ public sealed class FamilyWallTimeProxyProbe {
                             return graph.Sizes;
                         });
 
-                        // Calibration only: not a runtime proxy, but the ground truth for "how big is this family".
                         var saveTimer = Stopwatch.StartNew();
                         savedPath = Path.Combine(saveDirectory, SanitizeFileName(familyName) + ".rfa");
                         document.SaveAs(savedPath, new SaveAsOptions { OverwriteExistingFile = true });

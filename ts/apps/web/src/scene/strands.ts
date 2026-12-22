@@ -1,12 +1,3 @@
-/**
- * Strands: ordered paths drawn over the picture's centrelines (a terminal run, a home run). Where
- * strands share an element they ride side by side in screen-space lanes (px, perpendicular to the
- * projected line), so a bundle keeps its width at any camera angle. The heavy strand and any
- * hovered or selected one move a dash in flow direction; the rest hold still.
- *
- * Strand lines stay out of the mark batch (no `markStroke`): each strand owns its materials, so a
- * moving dash is one `dashOffset` uniform write per frame, never a batch re-bucket.
- */
 import * as THREE from "three";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
@@ -18,11 +9,8 @@ import { BLACK, LOOK, markAlpha, sceneLineMaterial, WHITE } from "@pe/web-kernel
 import type { IssueState, Layer3D, LayerFrame } from "@pe/web-kernel/scene/types";
 
 type Point = readonly number[];
-/** Structurally the picture's `PictureStrand`; kept here so the core needs no picture import. */
 export type Strand = { key: SubjectKey; path: readonly SubjectKey[]; heavy?: boolean };
-/** One element of a strand, its points oriented in flow order. */
 type Link = { element: SubjectKey; points: readonly Point[]; reversed: boolean };
-/** A drawn piece of a strand: one element's, with its lane offset (px) at each end. */
 type Segment = {
   from: Point;
   to: Point;
@@ -33,15 +21,11 @@ type Segment = {
 const WIDTH: Record<IssueState, number> = { rest: 2, reach: 2.5, hover: 3, focus: 3 };
 const HEAVY = 1.75;
 const CASING = 1;
-/** A lane's pitch (px): its widest stroke plus its casing, so hovered neighbours never overlap. */
 const pitchOf = (heavy: boolean | undefined) => WIDTH.focus * (heavy ? HEAVY : 1) + 2 * CASING;
-/** One dash period crosses this many seconds. */
 const FLOW_SECONDS = 0.9;
 
 const dist = (a: Point, b: Point) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
 
-/** A path's elements with points, each oriented to continue the previous one (path order is
- * flow). An element without a centreline is skipped; the chain bridges the gap. */
 function chain(
   path: readonly SubjectKey[],
   pointsOf: (key: SubjectKey) => readonly Point[] | undefined,
@@ -65,12 +49,6 @@ function chain(
   return out;
 }
 
-/** Each strand's signed lane offset (px) on every element it passes, right of its own travel.
- * Lanes order by strand order, so two strands never swap along a shared stretch; an element's
- * canonical direction is its first strand's, so a strand crossing it the other way keeps its
- * side. The bundle is centred on the centreline and the heavy lane is wider.
- * ponytail: strand order can cross two strands where they split to opposite sides; ordering lanes
- * by branch side at each split is the upgrade. */
 function lanes(
   strands: readonly Pick<Strand, "heavy">[],
   chains: readonly (readonly Link[])[],
@@ -97,8 +75,6 @@ function lanes(
   return out;
 }
 
-/** A chain as drawn segments in flow order. A gap between elements (a fitting's one point) splits
- * at its midpoint, each half its element's, with the lane ramping across it. */
 function segments(links: readonly Link[], laneOf: ReadonlyMap<SubjectKey, number>) {
   const out: Segment[] = [];
   const push = (from: Point, to: Point, element: SubjectKey, a: number, b: number) => {
@@ -122,9 +98,6 @@ function segments(links: readonly Link[], laneOf: ReadonlyMap<SubjectKey, number
   return out;
 }
 
-/** LineMaterial plus a per-segment screen-space lane shift and the alarm ink on over segments.
- * The lane is perpendicular to the projected segment; each end also extends by |lane| along it,
- * closing the outer corner a shifted bend would open (exact to 90°). */
 function laneMaterial(params: THREE.ShaderMaterialParameters & Record<string, unknown>) {
   const material = sceneLineMaterial(params);
   const overColor = { value: new THREE.Color() };
@@ -156,9 +129,7 @@ const a = new THREE.Vector3();
 const b = new THREE.Vector3();
 const start = new THREE.Vector3();
 const end = new THREE.Vector3();
-/** Picks against the drawn lanes, not the shared centreline: strands bundled on one element all
- * meet the ray at one depth, so the nearer lane on screen breaks the tie (1e-4 of depth per px).
- * ponytail: no near-plane trim; a segment crossing the camera plane is not pickable. */
+// TODO: 2026-12-21 Clip segments crossing the camera plane before including them in strand picking.
 function laneRaycast(this: LineSegments2, raycaster: THREE.Raycaster, hits: THREE.Intersection[]) {
   const camera = raycaster.camera;
   if (!camera) return;
@@ -209,10 +180,6 @@ function laneRaycast(this: LineSegments2, raycaster: THREE.Raycaster, hits: THRE
 const noRaycast = () => {};
 const luminance = (c: THREE.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 
-/** One layer per strand: casing, ink and its occluded twin (strands live inside their segments, so
- * the twin is always drawn), plus a dashed flow stroke on top while it flows. `over` element
- * segments take the one alarm ink (`damageColors.core`, the scene's damage hue). Each target is
- * the strand's own subject, so a pick selects `run:<id>` and a hover lights it. */
 export function strandLayers(
   strands: readonly Strand[],
   lines: readonly { key: SubjectKey; points: readonly Point[] }[],
@@ -226,8 +193,6 @@ export function strandLayers(
   const box = new THREE.Box3();
   for (const s of drawn.flat())
     box.expandByPoint(a.fromArray(s.from)).expandByPoint(b.fromArray(s.to));
-  // ponytail: dashes are feet scaled to the strands' extent (house dash rule); a pixel dash needs
-  // a cumulative screen length the shader does not have.
   const dash = Math.max(0.05, (box.isEmpty() ? 0 : box.getSize(a).length()) / 90);
   const period = dash * 2.2;
   return strands.flatMap((strand, i): Layer3D[] => {
@@ -290,7 +255,6 @@ export function strandLayers(
           const look = at.look ?? LOOK.read();
           const [casingAlpha] = markAlpha(at.state, look);
           const inkColour = at.ink ?? BLACK;
-          // The flow dash reads against the ink in either theme: dark ink, light dash; and back.
           const dashColour = luminance(inkColour) > 0.5 ? BLACK : WHITE;
           const width = WIDTH[at.state] * weight;
           for (const object of group.children) {

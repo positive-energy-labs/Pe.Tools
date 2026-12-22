@@ -1,10 +1,3 @@
-/**
- * Production LOC census (ADR 0072, docs/features/host/LEDGER.md): non-test `.ts`/`.tsx` lines per
- * package at two commits. On demand only; the gate never runs it.
- *   node scripts/prod-loc-census.ts [base=fc18defb3] [head=HEAD]
- * A line is a newline (`wc -l`); a test file is `*.test.*` or `*.spec.*`, which reproduces MAP's
- * baseline for every row but `apps/web/src`, whose MAP figure also counted `.js` and `.css`.
- */
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
@@ -30,7 +23,6 @@ function git(args: string[], input?: string): Buffer {
   return out.stdout;
 }
 
-/** Lines per scope at `ref`, read in one `git cat-file --batch` pass. */
 function census(ref: string): Map<string, number> {
   const paths = SCOPES.flatMap((scope) =>
     git(["ls-tree", "-r", "-z", "--name-only", ref, "--", `ts/${scope}`])

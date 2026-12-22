@@ -1,4 +1,3 @@
-import { GALVANIZED_STEEL_ROUGHNESS } from "@pe/ducts-contract/duct-loss-read";
 import {
   altshulTsalFriction,
   darcyLoss,
@@ -8,26 +7,18 @@ import {
   velocityPressure,
 } from "./loss-physics.ts";
 
-/**
- * Imperial duct friction loss — ASHRAE Fundamentals, Duct Design (Darcy with the Altshul-Tsal
- * friction factor). Units: cfm, ft, in, fpm, lbm/ft³, in. wg.
- */
 export type DuctInput = {
   shape: "round" | "rect";
-  /** Round: diameter (in). Rect: width (in). */
   a: number;
-  /** Rect only: height (in). */
   b: number;
   cfm: number;
-  /** Duct length (ft). */
   length: number;
-  /** Absolute roughness ε (ft). */
   roughness: number;
-  /** Air density (lbm/ft³); 0.075 is standard air. */
   density: number;
 };
 
-/** ASHRAE absolute roughness, ft. */
+export const GALVANIZED_STEEL_ROUGHNESS = 0.0003;
+
 export const materials = {
   "galvanized steel": GALVANIZED_STEEL_ROUGHNESS,
   "aluminum / PVC / stainless": 0.0001,
@@ -37,14 +28,14 @@ export const materials = {
 } as const;
 
 export type DuctResult = {
-  area: number; // ft²
-  velocity: number; // fpm
-  hydraulicDiameter: number; // in — D_h = 4A/P, drives f
-  equivalentDiameter: number; // in — Huebscher: the round duct with the same loss at the same cfm
+  area: number;
+  velocity: number;
+  hydraulicDiameter: number;
+  equivalentDiameter: number;
   reynolds: number;
-  friction: number; // Darcy f
-  lossPer100: number; // in. wg / 100 ft
-  loss: number; // in. wg over `length`
+  friction: number;
+  lossPer100: number;
+  loss: number;
 };
 
 export function ductInputError(d: DuctInput): string | null {

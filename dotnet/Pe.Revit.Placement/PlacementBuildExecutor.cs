@@ -3,7 +3,6 @@ using Pe.Shared.RevitData.Placement;
 
 namespace Pe.Revit.Placement;
 
-/// <summary>Pre-mutation document snapshot used to measure actual post-rollback residue and draft retention.</summary>
 internal sealed record PlacementResidueSnapshot(
     HashSet<long> PreRealDuctIds,
     HashSet<long> PreFittingIds,
@@ -13,15 +12,7 @@ internal sealed record PlacementResidueSnapshot(
     HashSet<long> PreUnconnectedTerminalIds
 );
 
-/// <summary>
-///     Single-owner placement build coordinator used by both <see cref="DuctPlacer.ExecuteBuild" /> and the native
-///     <c>placement.build</c> bridge op. Decodes the intent once (<see cref="PlacementBuildPlan" />) before any
-///     transaction, then enforces the pre-mutation live target recheck, Settled Decision #1 rollback/keep semantics,
-///     FE #3 lookalike preservation (never touches unstamped placeholders), and FE #4 terminal loop refusal.
-/// </summary>
 internal static class PlacementBuildExecutor {
-    /// <summary>Decodes the request's intent once and runs every pre-mutation guard; the plan is what the snapshot and
-    /// the write read. Returns a refusal (and no plan) when any guard fails.</summary>
     internal static PlacementBuildOutcome? Preflight(Document doc, PlacementBuildRequest request, out PlacementBuildPlan? plan) {
         plan = null;
         var docKey = PeDocumentIdentity.KeyOf(doc).Value;
@@ -36,7 +27,6 @@ internal static class PlacementBuildExecutor {
         return null;
     }
 
-    /// <summary>The one guard sequence: read-only document, request shape, live target recheck, draft generation.</summary>
     private static PlacementBuildOutcome? Guard(
         Document doc,
         string docKey,
@@ -64,7 +54,6 @@ internal static class PlacementBuildExecutor {
                 kind, reason, blocker: null, draftRetained: DraftIdentity.HasPlaceholderDraft(doc), residueCount: 0, report: reason);
     }
 
-    /// <summary>A recheck that did not run: never passed, nothing resolved beyond what was read.</summary>
     internal static PlacementTargetRecheck NotPerformed(string docKey, PlacementBuildRequest request, bool levelResolved, string reason) =>
         new(Passed: false,
             DocumentKey: docKey,
@@ -170,7 +159,6 @@ internal static class PlacementBuildExecutor {
         if (Guard(doc, docKey, plan, level, out var recheck, out var activeDraft) is { } refusal) return refusal;
 
         var snapshot = CaptureResidueSnapshot(doc, plan);
-        // The draft the guard read and pinned (request.ExpectedGeneration): what a replacing action replaced.
         var checkedGeneration = FormatGeneration(activeDraft);
         try {
             return request.Action switch {
@@ -204,7 +192,6 @@ internal static class PlacementBuildExecutor {
         string? checkedGeneration,
         PlacementTargetRecheck recheck
     ) {
-        // ValidateRequestShape refused a Solve without intent before the guard passed.
         var (solved, report) = placer.SolveDraft(plan.Intent!);
         return PlacementBuildRules.DraftedOutcome(
             plan.Request.Mode,
@@ -226,7 +213,6 @@ internal static class PlacementBuildExecutor {
         PlacementTargetRecheck recheck
     ) {
         if (plan.Request.Mode == PlacementBuildMode.Automatic) {
-            // Settled Decision #1 (Automatic): success atomically converts + keeps; failure rolls back with zero residue.
             var (solved, keptElements, keepProof, report) = DraftUnit.Run(doc, "Placement automatic build", () => {
                 var sb = new StringBuilder();
                 if (plan.Intent is { } spec) {
@@ -264,8 +250,6 @@ internal static class PlacementBuildExecutor {
                 report: report);
         }
 
-        // Settled Decision #1 (Manual): converts strictly the existing draft; success stays replaceable until Keep;
-        // failure retains the exact editable draft with zero residue.
         var (solveDto, owned, commitReport) = DraftUnit.Run(doc, "Placement commit", placer.ConvertDraftDetailed);
         var (placedIds, placedUids) = ExtractElementIdentities(owned);
         return PlacementBuildRules.ConvertedOutcome(
@@ -286,8 +270,6 @@ internal static class PlacementBuildExecutor {
         string? checkedGeneration,
         PlacementTargetRecheck recheck
     ) {
-        // Keep proves the increment (members, joints, geometry, clearance) before it releases ownership; a refusal
-        // rolls the unit back and leaves the increment recorded and replaceable.
         var (kept, proof, report) = DraftUnit.Run(doc, "Placement keep", placer.KeepConvertedDetailed);
         var (ids, uids) = ExtractElementIdentities(kept);
         return PlacementBuildRules.KeptOutcome(

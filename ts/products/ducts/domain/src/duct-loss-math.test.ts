@@ -11,7 +11,6 @@ test("12 in round at 1500 fpm lands on the ASHRAE friction chart (~0.27 in. wg/1
   expect(r.loss).toBeCloseTo(r.lossPer100);
 });
 
-// A negative flow cannot produce a plausible engineering result (DL-01).
 test("invalid duct inputs refuse calculation while zero flow stays finite", () => {
   const duct = { shape: "round" as const, a: 12, b: 8, cfm: 0, ...std };
   expect(Object.values(solve(duct)).every(Number.isFinite)).toBe(true);

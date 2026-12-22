@@ -1,19 +1,4 @@
 import { inputsFor } from "../../inputs.fixture.ts";
-/**
- * R-Q4, A-INFLOW, A-COMPLETE and the three closers of 2026-10-28 (R-SIB siblings, R-CAP capped
- * ends, R-FACE walked pairs; kaitpw / counsel) on the retained raw Chadds snapshot, slot
- * `revit:Flow`. Skipped when the file is absent, like heal-refusal.test.ts.
- *
- * FC-23 (unit 13760867, port 1). Terrain: the supply reaches grilles 8728831, 8728974 and 8728502
- * and exposes open end 8734004:1 (its only neighbour is its own feeder, 13493814); the return
- * follows 13971111 into the shared 32x11 return trunk 13770924, reaches RV-7 (6953852) at its
- * inlet beyond the class change at 13926753, and three parallel 14x3 ReturnAir plenum stubs
- * (14517389, 14663504, 14663546) whose :0 ends each sit 0.01 in from an unconnected SupplyAir
- * grille (14548688, 14663834, 14663850; 294 cfm each) and whose :1 ends are open.
- *
- * Grid-less reads isolate topology blockers. Constant-grid reads then prove that closing
- * geometry and pricing fittings still withhold totals until the missing inflows are measured.
- */
 import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
 
@@ -35,7 +20,6 @@ const RV25 = 13770618;
 const RV7 = 6953852;
 
 const load = () => {
-  // Kept: an untyped file boundary (a retained host capture outside git), not a constructed shape.
   const rawSnap = (
     JSON.parse(readFileSync(CHADDS, "utf8").replace(/^\uFEFF/, "")) as { result: DuctSnapshot }
   ).result;
@@ -53,7 +37,6 @@ it("Chadds RA 37 leaves both side-tapped stubs open even if Revit reports zero",
   const { rawSnap } = load();
   const ids = [14663504, 14663546];
   expect(rawSnap.systems.find((system) => system.name === "RA 37")?.isWellConnected).toBe(false);
-  // The capture predates the zero/null distinction. Replay the two open ends as explicit zeroes.
   const segments = rawSnap.segments.filter((segment) => ids.includes(segment.id));
   expect(segments.map((segment) => segment.id).sort()).toEqual(ids);
   for (const segment of segments)
@@ -74,15 +57,9 @@ const ids = (bs: Calc["blockers"]) =>
     .sort();
 const noFlow = (s: Calc) =>
   [...s.blockers, ...s.assumed.blockers].filter((b) => b.kind === "no-flow").map((b) => b.id);
-/** Test-only: every table and result prices at a constant, so completeness is about the walk. */
 const CONSTANT = { title: "stub", xLabel: "x", x: [], grid: [0.1] };
 const stubGrids = new Proxy({}, { get: () => new Proxy({}, { get: () => CONSTANT }) }) as Grids;
 
-/**
- * The page's loop: accept every proposal and inferred-join candidate, type every unknown drop, and
- * type a path's drop on a proposed fitting no table can price (a join's turn), until nothing new
- * appears. A proposed tee or tap is left to its table.
- */
 function closeFromPage(input: BuildCalcInput, seed: ConnectorPairRuling[] = []) {
   const rulings: ConnectorPairRuling[] = [...seed];
   const drops: Record<number, number> = {};
@@ -141,11 +118,6 @@ it.skipIf(!existsSync(CHADDS))(
     };
     const sheet = buildCalc(input);
 
-    // R-SIB: RV-7, reached at its inlet 6953852:4 beyond the class change at 13926753 on the
-    // return side, is a sibling sharing the trunk, not an outlet share: the `no-flow` it raised
-    // (no-flow:13926753:1) is gone and nothing else asks for a share. RV-25, reached at its
-    // discharge 13770618:2 beyond 13889080 on the supply side, is a sibling by the same rule.
-    // ba4fd56c (G7): unnamed/ERV inflows remain missing on both passes.
     expect(noFlow(sheet).sort()).toEqual([
       "no-flow:13771684:0",
       "no-flow:13771684:0",
@@ -156,7 +128,6 @@ it.skipIf(!existsSync(CHADDS))(
     expect(siblings.map((p) => `${p.side}:${p.end.elementId}:${p.end.fan!.unitId}`).sort()).toEqual(
       [`return:13926753:${RV7}`, `supply:13889080:${RV25}`],
     );
-    // 0f304f4f: visible notes name the element rather than leaking connector ids.
     expect(sheet.notes).toContainEqual({
       kind: "sibling",
       text: `sibling RV-7 at 10\u2033 tapadjustable: reached at its inlet on this fan's return side; shares the trunk`,
@@ -167,10 +138,6 @@ it.skipIf(!existsSync(CHADDS))(
       text: `sibling RV-25 at 10\u2033 duct: reached at its discharge on this fan's supply side; shares the trunk`,
       value: null,
     });
-    // Priced to the junction only: every leg but the last is shared with another path on the
-    // side; the last (the junction leaving toward the sibling) carries none of this fan's flow.
-    // A sibling raises no blocker of its own: every blocker on its path is one the shared trunk
-    // already carries (here DH 13760866's unknown drop on the return trunk).
     for (const p of siblings) {
       const others = sheet.paths.filter((q) => q !== p && q.side === p.side);
       for (const id of p.legIds.slice(0, -1))
@@ -185,15 +152,12 @@ it.skipIf(!existsSync(CHADDS))(
           `${p.side} ${b}`,
         ).toBe(true);
     }
-    // A-INFLOW kept where air arrives: RV-25's discharge is also reached on the return side, at
-    // 13975612, and stays a source there.
     expect(sheet.notes).toContainEqual({
       kind: "inflow",
       text: `inflow from RV-25 at 6\u2033 tapadjustable: missing flow`,
       value: null,
     });
 
-    // Every supply path ends at a terminal, an open end, or a named fan.
     const supply = sheet.paths.filter((p) => p.side === "supply");
     expect(supply.length).toBeGreaterThan(0);
     for (const p of supply) {
@@ -214,15 +178,10 @@ it.skipIf(!existsSync(CHADDS))(
     ).toEqual([8728502, 8728554, 8728636, 8728831, 8728974, 13883887]);
     expect(supply.some((p) => p.end.kind === "open-end" && p.end.elementId === 8734004)).toBe(true);
 
-    // The trunk's open end is still raised, with its heal.
     const trunk = sheet.blockers.find((b) => b.id === "open-end:13771256:0")!;
     expect(trunk.closer.kind).toBe("heal");
     expect(trunk.proposal).toMatchObject({ kind: "tee", pair: ["13771256:0", "13771267:1"] });
 
-    // R-FACE: the plenum stubs are walked, and each :1 end now proposes the other's vacant :1
-    // (17.56 in apart, parallel, so a fitting change); before, `proposeHeals` never saw a walked
-    // element and these ends had a candidate but no proposal. 8734004:1 keeps no proposal: a
-    // tap onto its own walked feeder would loop back, and taps/tees onto walked elements stay out.
     expect(sheet.blockers.find((b) => b.id === "inferred-join:14663504:1")!.proposal).toMatchObject(
       { kind: "join", pair: ["14663504:1", "14663546:1"], fittingChange: true },
     );
@@ -231,7 +190,6 @@ it.skipIf(!existsSync(CHADDS))(
     );
     expect(sheet.blockers.find((b) => b.id === "open-end:8734004:1")!.proposal).toBeUndefined();
 
-    // R-CAP: 8734004:1 ruled capped is no end and no blocker in either pass, with one input line.
     const endRulings: EndRuling[] = [
       { end: { elementId: 8734004, connector: 1 }, verdict: "capped" },
     ];
@@ -252,8 +210,6 @@ it.skipIf(!existsSync(CHADDS))(
     });
     expect(capped.basis).not.toBe(sheet.basis);
 
-    // Close from the page: accept every proposal and inferred-join candidate as it appears, type
-    // every unknown drop, cap 8734004:1, and nothing else.
     const blind = closeFromPage({
       ...input,
       inputs: inputsFor(snap, { slot: "revit:Flow", endRulings }),
@@ -273,28 +229,18 @@ it.skipIf(!existsSync(CHADDS))(
         .map(Number)
         .sort((x, y) => x - y),
     ).toEqual([13760866]);
-    // kaitpw 2026-10-29: the tee at 13771256:0 is a fitting priced by its table per path, never a
-    // combined drop on 13771256; only the stubs' joins (a turn with no geometry) take typed path drops.
     expect(Object.keys(blind.fittingDrops)).toEqual(["proposed:14663546:0|14663850:1>14663850"]);
-    // ba4fd56c (G7): closing geometry does not supply missing inflow measurements.
     const missing = ["no-flow:13771684:0", "no-flow:13975612:1"];
-    // Q3 (kaitpw 2026-11-16): a real tie-in on this model, not a misread. RV-25 (13770618) discharges
-    // its supply (c2, family direction out) through 13927827 into FC-23's supply trunk 13771256 at c7,
-    // which Revit reads `in`. FC-23's supply meets that discharge, so the encounter is backflow and unruled.
     const met = ["backflow:13771256:7", ...missing];
     expect(ids(blind.closed.blockers)).toEqual(met);
     expect(ids(blind.closed.assumed.blockers)).toEqual(met);
     expect(blind.closed.claim.kind).toBe("incomplete");
-    // Honest reading of that closure: the blind loop accepts the same-class stub 17 in away
-    // before the cross-class grille 0.01 in away (an unruled crossing never heads a candidate
-    // list), so the plenums close in series, 14517389 -> 14663504 -> 14663546 -> grille 14663850.
     const returnTerminals = (s: Calc) =>
       s.paths
         .filter((p) => p.side === "return" && p.end.kind === "terminal")
         .map((p) => p.end.elementId)
         .sort((a, b) => a - b);
     expect(returnTerminals(blind.closed)).toEqual([13884018, 14584961, 14663850]);
-    // A priced table cannot certify a complete total while inflows are missing.
     const blindPriced = buildCalc({
       ...input,
       grids: stubGrids,
@@ -314,8 +260,6 @@ it.skipIf(!existsSync(CHADDS))(
     expect(blindPriced.totals.return.worstPath).toBeNull();
     expect(blindPriced.totals.requiredEspInWg).toBeNull();
 
-    // The per-plenum closure: accept each stub's own grille first (the pair each inferred-join
-    // names once its stub neighbour is taken), then the same loop. Each plenum ends at its grille.
     const seeded = closeFromPage(
       { ...input, inputs: inputsFor(snap, { slot: "revit:Flow", endRulings }) },
       [
@@ -368,8 +312,6 @@ it.skipIf(!existsSync(CHADDS))(
     const all = [...sheet.blockers, ...sheet.assumed.blockers];
     expect(sheet.blockers.some((b) => b.kind === "no-flow")).toBe(false);
     expect(all.some((b) => b.elementId === 13415684)).toBe(false);
-    // The assumed pass still asks one share: beyond the assumed join at 8738359:1 this fan's supply
-    // enters a return stream at the class change 13342116 (an outlet, unnamed); it cites its cause.
     expect(sheet.assumed.blockers.filter((b) => b.kind === "no-flow")).toMatchObject([
       { id: "no-flow:13342116:0", causedBy: "inferred-join:8738359:1" },
       { id: "no-flow:8738359:1", causedBy: "inferred-join:8732550:3" },
@@ -410,8 +352,6 @@ it.skipIf(!existsSync(CHADDS))(
   120_000,
 );
 
-// Verbatim from the live `ducts.tables` op (Revit's shipped .tbl files, 2026-10-28); CD9-1 keeps its
-// Theta 0 column only (Co 0.19 at every D/Do), which is all a fully open damper reads.
 const LIVE: Grids = {
   "ER5-2": {
     Cb: {
@@ -471,15 +411,10 @@ it.skipIf(!existsSync(CHADDS))(
     const fc = flows.get(`${FC23}:1`)!;
     const rv25 = flows.get(`${RV25}:2`)!;
     const rv7 = flows.get(`${RV7}:2`)!;
-    // Before (2026-10-28) all three read 1355 cfm over the same 8 terminals: every fan on the shared
-    // connected network was credited with every terminal in it. Now FC-23 keeps its own supply's six.
     expect(fc).toEqual({
       cfm: 942,
       source: "derived from served terminals (assumed); 6 covered terminals",
     });
-    // RV-25's discharge merges into FC-23's return and RV-7's into another fan's inlet: neither
-    // supplies a terminal through its own discharge, so neither borrows a sum.
-    // ba4fd56c (G7): unknown ERVs are absent from the assumed-flow map.
     expect(rv25).toBeUndefined();
     expect(rv7).toBeUndefined();
     const sheet = buildCalc({
@@ -510,8 +445,6 @@ it.skipIf(!existsSync(CHADDS))(
     };
     const sheet = buildCalc(input);
 
-    // D8: 13971115 feeds unresolved plenum openings as well as a terminal: the known demand
-    // cannot price that shared leg. A known branch off ER5-2's stated geometry is also unpriced.
     const returnLegs = [
       ...new Set(sheet.paths.filter((p) => p.side === "return").flatMap((p) => p.legIds)),
     ].map((id) => sheet.legs[id]!);
@@ -530,8 +463,6 @@ it.skipIf(!existsSync(CHADDS))(
     );
     expect(sheet.notes.some((i) => /diverging-table/.test(i.text))).toBe(false);
 
-    // 3. The supply's round volume damper 13493795 is no longer the 1.0 in-wg "designer-stated" row:
-    // fully open CD9-1 (Co 0.19 at Theta 0), one input line per demoted family.
     expect(sheet.legs["13493795:2>1"]!.lossSource.ref).toMatch(/^damper CD9-1 Co=0\.19/);
     expect(
       Object.values(sheet.legs).some((l) => l.lossSource.ref === "parameter:pressureDrop"),
@@ -547,7 +478,6 @@ it.skipIf(!existsSync(CHADDS))(
       ).toEqual(
         Array.from({ length: n }, () => ({
           value: null,
-          // A refused model value is the kernel's invalid from the model, never a missing value with a ref (P-041).
           source: "model",
           units: "in-wg",
           status: "invalid",
@@ -557,7 +487,6 @@ it.skipIf(!existsSync(CHADDS))(
         })),
       );
 
-    // A demoted family no rule prices raises unknown-drop with the family default in its note.
     const renamed = {
       ...snap,
       nodes: snap.nodes.map((n) =>

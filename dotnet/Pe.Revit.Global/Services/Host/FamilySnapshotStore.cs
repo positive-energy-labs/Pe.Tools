@@ -8,17 +8,9 @@ using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>
-///     Persistent warm-start for DocShadow's family snapshots. Persists at save boundaries (the only
-///     points where Element.VersionGuid is meaningful) and seeds the shadow on DocumentOpened after
-///     validating against Document.GetChangedElements. Any anomaly — schema drift, guid mismatch,
-///     GetChangedElements failure, unresolvable family ids — discards the store: warm-start is an
-///     optimization and must never be trusted over a miss.
-/// </summary>
 internal static class FamilySnapshotStore {
     private const int SchemaVersion = 2;
 
-    /// <summary>Kill switch: deleting the store directory or setting this env var restores pure in-session caching.</summary>
     private static bool Disabled =>
         !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PE_DISABLE_FAMILY_SNAPSHOT_STORE"));
 
@@ -39,17 +31,14 @@ internal static class FamilySnapshotStore {
             var baseVersionGuid = RevitDocument.GetDocumentVersion(document).VersionGUID;
             var entries = new List<StoredFamilySnapshot>();
             foreach (var record in records) {
-                // Stamp per-family VersionGuid now — we are inside a save-boundary handler, the only
-                // context where the guid is a valid identity.
-                // FOOTGUN: A second unsaved edit can change geometry without changing Element.VersionGuid.
-                // See SecondUnsavedWallMoveReusesDocumentGuidAndRollbackRestoresSavedVersion.
+                // FOOTGUN: A second unsaved edit can change Revit geometry without changing Element.VersionGuid.
                 string versionGuid;
                 try {
                     if (document.GetElement(record.FamilyId.ToElementId()) is not Family family)
                         continue;
                     versionGuid = family.VersionGuid.ToString("D");
                 } catch {
-                    continue; // transient/odd element: just don't persist it
+                    continue;
                 }
 
                 entries.Add(new StoredFamilySnapshot(record.FamilyId, versionGuid, record));
@@ -88,8 +77,6 @@ internal static class FamilySnapshotStore {
             });
             if (payload == null) return;
 
-            // Evict everything the document changed since the persisted base version. Any failure here
-            // (baseline unknown to this document lineage, detached copies, ...) means full miss.
             var changedIds = new HashSet<long>();
             using (var difference = document.GetChangedElements(Guid.Parse(payload.BaseVersionGuid))) {
                 foreach (var id in difference.GetCreatedElementIds())
@@ -106,8 +93,6 @@ internal static class FamilySnapshotStore {
                 if (entry?.Record == null || changedIds.Contains(entry.FamilyId))
                     continue;
 
-                // Non-workshared docs never report deletions; a family id that no longer resolves (or
-                // resolves to a different version) is dropped regardless of the diff.
                 if (document.GetElement(entry.FamilyId.ToElementId()) is not Family family)
                     continue;
                 if (!string.Equals(family.VersionGuid.ToString("D"), entry.VersionGuid, StringComparison.OrdinalIgnoreCase))

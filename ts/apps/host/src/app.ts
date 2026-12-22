@@ -116,7 +116,6 @@ const rawNodeRequest = (
 
 const STATIC_PUBLIC_PATH =
   /^\/(?:assets\/|favicon\.ico$|manifest\.(?:json|webmanifest)$|robots\.txt$|[^/]+\.(?:ico|svg|png|webmanifest|txt)$)/i;
-/** Exact host-served Page libraries (never a prefix wildcard over scratch Pages named `ui`). */
 const PAGE_LIBRARY_PATHS = new Set(
   Object.keys(PAGE_LIBRARY_SOURCES).map((file) => `/pages/${file}`),
 );
@@ -141,8 +140,6 @@ const readCookieValue = (cookieHeader: string | undefined, name: string): string
 const serviceControl = (path: string | undefined) =>
   path === hostProcessIdentity.shutdownPath || path === "/admin/window";
 
-// HTTP and in-process requests cross the same boundary. Mixed operations check their decoded
-// effect in the handler so exact retries can recover before a new Writer is required.
 const transportAdmission = HttpRouter.middleware(
   (handler) =>
     Effect.gen(function* () {
@@ -161,7 +158,6 @@ const transportAdmission = HttpRouter.middleware(
           );
         return yield* handler;
       }
-      // Native receipts and window capture enforce their own process and caller custody.
       if (post && (path === "/api/revit/receipts" || path === "/captures/revit-window"))
         return yield* handler;
       const reading =
@@ -183,7 +179,6 @@ const transportAdmission = HttpRouter.middleware(
           /^\/pe\/(?:history|alternatives|builds|targets)(?:\/|$)/.test(path))
       )
         return identityRefusal("context.missing", "This request requires a caller context.", 401);
-      // Updating the installed host is machine administration.
       if (
         post &&
         (path === "/host/update" || path === "/host/update/automatic") &&
@@ -199,13 +194,6 @@ const transportAdmission = HttpRouter.middleware(
   { global: true },
 );
 
-/**
- * Core HTTP identity middleware over `@pe/host-core`'s `PrincipalVerifier` + `identify` + `RunRegistry`.
- * Enforces direct-loopback vs remote boundaries, T3 guest/rejected/client isolation, service-token
- * custody, host-minted caller context tokens, browser session cookie admission & re-admission,
- * Page attribution, and browser runtime service identity — providing `@pe/host-core`'s
- * `RequestIdentity` on every HTTP fiber with zero ALS.
- */
 export const coreRequestIdentityMiddleware = (
   port: () => number,
   config: DesktopHostConfigValue,
@@ -260,7 +248,6 @@ export const coreRequestIdentityMiddleware = (
           !browser &&
           req.method === "GET" &&
           path === hostProcessIdentity.healthPath;
-        // The installed SDK still sends its service header on health. Discard it before verification.
         if (flatHeaders["x-pe-service-token"] !== undefined && !serviceAdmin) {
           if (!health)
             return identityRefusal(
@@ -279,7 +266,6 @@ export const coreRequestIdentityMiddleware = (
                 req.modify({ headers: flatHeaders }),
               );
 
-        // T3 thread bearer rules (only honored on direct loopback and never from a browser).
         const hasBearer = /^Bearer\s+\S+/i.test(flatHeaders.authorization ?? "");
         if (hasBearer) {
           if (!directLoopback) {
@@ -301,7 +287,6 @@ export const coreRequestIdentityMiddleware = (
         const webReq = new Request(url, { method: req.method, headers: flatHeaders });
         const verified = yield* verifier.verify(webReq, via);
 
-        // Rejected credentials or Guest Share visitors are denied on EVERY Pe surface (S1).
         if (verified.kind === "rejected") {
           if (hasBearer) {
             return identityRefusal(
@@ -337,12 +322,10 @@ export const coreRequestIdentityMiddleware = (
             ),
           );
 
-        // Non-loopback requests with no authenticated T3 principal are refused 401 (L4).
         if (!directLoopback && verified.kind === "absent") {
           return identityRefusal("identity.required", "Authentication required.", 401);
         }
 
-        // Admin doors are strictly local-loopback only (remote owner is never promoted to local).
         if (!directLoopback && pathname.startsWith("/admin/")) {
           return identityRefusal(
             "identity.local-only",
@@ -351,7 +334,6 @@ export const coreRequestIdentityMiddleware = (
           );
         }
 
-        // Read-only paired client sessions never open an MCP session.
         if (
           verified.kind === "person" &&
           verified.role === "client" &&
@@ -364,7 +346,6 @@ export const coreRequestIdentityMiddleware = (
           );
         }
 
-        // A pre-claim shutdown must not wait on the very claim it is retiring.
         if (serviceAdmin) {
           const presentedServiceToken = flatHeaders["x-pe-service-token"];
           const polled = yield* Deferred.poll(lifecycle.handle);
@@ -396,8 +377,6 @@ export const coreRequestIdentityMiddleware = (
             return identityRefusal("identity.host", "Service credential rejected.", 403);
         }
 
-        // Attribution follows transport verification. It never authenticates the request or
-        // changes its write access, request id, or the Pea run that Stop must reach.
         const serve = (identity: RequestIdentityValue) => {
           const slug = flatHeaders["x-pe-page"];
           if (slug === undefined) return Effect.provideService(next, RequestIdentity, identity);
@@ -431,7 +410,6 @@ export const coreRequestIdentityMiddleware = (
                 : { kind: "page", page, ...(caller.kind === "pea" && { initiator: caller }) },
           });
         };
-        // Direct-loopback host-minted caller context token (`x-pe-context`).
         const presentedContext = flatHeaders[HOST_CONTEXT_HEADER];
         if (presentedContext !== undefined) {
           if (
@@ -462,7 +440,6 @@ export const coreRequestIdentityMiddleware = (
           return yield* serve(ctxId);
         }
 
-        // Direct-loopback browser origin & runtime service identity checks.
         if (directLoopback && browser) {
           const allowedFrontend = yield* frontendOrigin;
           if (!documentRead && flatHeaders["sec-fetch-site"] === "cross-site")
@@ -479,8 +456,6 @@ export const coreRequestIdentityMiddleware = (
               403,
             );
           }
-          // An open tab can outlive the host that served it. Report the installed
-          // build even on deleted routes, and refuse stale writes before dispatch.
           const pageBuild = flatHeaders["x-pe-web-build"];
           if (webBuild && pageBuild !== undefined) {
             yield* HttpEffect.appendPreResponseHandler((_request, response) =>
@@ -504,7 +479,6 @@ export const coreRequestIdentityMiddleware = (
           }
         }
 
-        // Own-origin browser navigation mints a host-scoped browser session cookie (ADR 0062 / readmit).
         const isClientReadOnly = verified.kind === "person" && verified.role === "client";
         const isPea = verified.kind === "agent";
         const ownNavigation =
@@ -528,8 +502,6 @@ export const coreRequestIdentityMiddleware = (
           return res;
         };
 
-        // The local browser reads a receipt as the same person who submitted it. A stale
-        // session on a write asks the tab to re-admit through its hidden frame.
         const pageFrame = pageDocument && destination === "iframe";
         const cookieRequest =
           (pageFrame && flatHeaders["sec-fetch-site"] === "same-origin") ||
@@ -593,8 +565,6 @@ export const coreRequestIdentityMiddleware = (
   );
 };
 
-// Live settings authoring schema, straight from the connected Revit session via `@pe/host-core` `RevitRead`.
-// Never persisted: value-domain samples inside are derived from the open document.
 const settingsSchemaRoute = HttpRouter.add(
   ...requireHostMount("GET", "/schemas/settings/*", "Reading").address,
   (req) =>
@@ -652,7 +622,6 @@ export const hostStatusRoute = HttpRouter.add(
     }),
 );
 
-/** Live Revit bridge event stream over WebSocket (`/pe/bridge`), backed by `@pe/host-core` `RevitFleet`. */
 const bridgeWsRoute = HttpRouter.add(
   ...requireHostMount("GET", "/pe/bridge", "Reading").address,
   (req) =>
@@ -676,9 +645,7 @@ const bridgeWsRoute = HttpRouter.add(
               try {
                 const msg = JSON.parse(text) as { type?: unknown };
                 if (msg?.type === "ping") return wsWriter.write(JSON.stringify({ type: "pong" }));
-              } catch {
-                // Ignore malformed client frames.
-              }
+              } catch {}
               return Effect.void;
             }),
           ),
@@ -711,9 +678,6 @@ const noRevitBoundary = () =>
     HttpRouter.add(...requireHostMount("*", "/host/install", "Reading").address, emptyNotFound),
   );
 
-// Installed-version readout for the web release chip. The installed layout is fixed (no receipt,
-// no pointer), so the only truth about "which release is this" is the version baked into this
-// bundle at pack time.
 const hostInstallRoute = HttpRouter.add(
   ...requireHostMount("GET", "/host/install", "Reading").address,
   () =>
@@ -730,38 +694,21 @@ const hostInstallRoute = HttpRouter.add(
 export const RevitBridgeSocket = observedNodeWebSocket("Revit bridge", "127.0.0.1");
 
 interface PeAppOptions {
-  /** Immutable desktop host configuration (resolved explicitly at boot). */
   readonly config: DesktopHostConfigValue;
   readonly coreLayer: Layer.Layer<DesktopHostServices>;
-  /** Per-host late-bound read runtime shared between `desktopHostLayer` and `peRoutesLayer`. */
   readonly readRuntime?: DesktopReadRuntime;
   readonly capabilities: PeaRuntimeCapabilities;
-  /** Browser origin of the separately owned dev frontend. API requests stay here. */
   readonly webUrl?: Deferred.Deferred<string>;
-  /** Boot-scoped shutdown latch + service token, injected by the launch root. */
   readonly lifecycle: HostLifecycle["Service"];
   readonly updateReader?: UpdateReader["Service"];
-  /** Whether a Pea turn is live; absent, automatic updates never apply (fail closed). */
   readonly peaActive?: () => boolean;
-  /** The spine's intake for update facts, handed to the reader this app builds. */
   readonly updateFact?: (fact: UpdateFact) => void;
-  /**
-   * The launch root's exporter, so the boot record and update facts share it with the routes; a
-   * composition without one builds its own `ReceiptExport` layer for this app's scope.
-   */
   readonly receipts?: ReceiptExporter;
   readonly activity?: ActivityHistory;
-  /** Built SPA directory, or null to skip static serving (dev/vite). */
   readonly webRoot: string | null;
-  /** Route registrations for the host-owned route surface; tests inject their own. */
   readonly routeRegistrations?: typeof createRouteRegistrations;
 }
 
-/**
- * Pe Host router and services used by the single-server
- * T3 plugin (`plugin.ts`). The plugin supplies its scoped core services to the HTTP router
- * and to the in-process MCP and Page request handlers.
- */
 export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const ReceiptsLive = options.receipts
     ? Layer.succeed(ReceiptExport, options.receipts)
@@ -771,7 +718,6 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     options.updateReader ?? makeInstalledUpdateReader(options.updateFact),
   );
   const webUrl = options.webUrl;
-  // The dev frontend's URL settles after the layer is built.
   const frontendOrigin = webUrl
     ? Deferred.poll(webUrl).pipe(
         Effect.flatMap(
@@ -805,9 +751,6 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     options.peaActive,
   );
 
-  // Build ONE shared inner router (everything except `/pe/mcp`), with ONE `RouteWorkspace`, ONE
-  // `ThreadPointerPort`, ONE `transportAdmission`, and ONE `peRoutesLayer` (zero double-build
-  // and zero loopback HTTP — P-062, P-067, P-070, P-072).
   let liveInProc: InProcDoor | undefined;
   const inProcProxy: InProcDoor = {
     handle: (request, id) => {
@@ -836,7 +779,6 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       const runCallback = yield* FiberSet.runtimePromise(callbacks)<RevitFleet | RevitRead>();
       const registrations = [
         ...(options.routeRegistrations ?? createRouteRegistrations)(runCallback),
-        // Route-free catalog owners: Work with no Page (ADR 0030 rule 2). Pea's doors list them like any Work.
         ...Object.values(catalogWorkSpecs).map((spec) => ({ spec })),
       ];
       const workspace = new RouteWorkspace({

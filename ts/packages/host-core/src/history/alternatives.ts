@@ -1,12 +1,3 @@
-/**
- * `DesignAlternatives` (ADR 0075, J6): named design options forked from one immutable History
- * point with an explicit design parent. Each revision is immutable: its Work and evidence are
- * content-addressed bytes, durable in `BlobStore` before any `kv` row names them, so they outlive
- * the disposable cache, undo pruning (live Work keeps 256 edits) and point retention alike.
- *
- * Adoption copies intent into the live Work owners: every affected Work publishes together, or none
- * does and the conflicts come back editable. The alternative itself is never consumed.
- */
 import {
   canonicalTargetKey,
   parameterValuesWork,
@@ -63,7 +54,6 @@ const ADOPT_ATTEMPTS = 3;
 
 export type AlternativeView = z.infer<typeof alternativeViewSchema>;
 
-/** Schedule reading bytes kept as evidence; the id is the reading's own content id. */
 export interface ReadingEvidence {
   readonly id: string;
   readonly bytes: Uint8Array;
@@ -80,11 +70,10 @@ export type ReviseInput = {
   readonly expectedRevision: number;
   readonly work?: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>;
   readonly readings?: ReadonlyArray<ReadingEvidence>;
-} & ( // Parameters stage only into the document they were resolved in; Work keys name their own.
+} & (
   | { readonly expectedDocument: DocumentKey; readonly parameters: ReadonlyArray<StagedValue> }
   | { readonly expectedDocument?: DocumentKey; readonly parameters?: undefined }
 );
-/** Null `value` withdraws the staged value. */
 type StagedValue = { target: CanonicalTarget; name: string | null; value: ParameterValue | null };
 export type AdoptResult =
   | z.infer<typeof adoptedSchema>
@@ -100,9 +89,7 @@ export class DesignAlternatives extends Context.Service<
   {
     readonly fork: (input: ForkInput, by: Writer) => Effect.Effect<AlternativeView, Refused>;
     readonly list: (document: DocumentKey) => Effect.Effect<AlternativeSummary[], Refused>;
-    /** One exact revision (the latest when omitted), with its Work documents verified. */
     readonly get: (id: string, revision?: number) => Effect.Effect<AlternativeView, Refused>;
-    /** A new immutable revision over the latest one, fenced by `expectedRevision`. */
     readonly revise: (
       id: string,
       input: ReviseInput,
@@ -116,7 +103,6 @@ export class DesignAlternatives extends Context.Service<
       },
       by: Writer,
     ) => Effect.Effect<AdoptResult, Refused>;
-    /** The schedule readings a revision keeps as evidence, verified. */
     readonly readings: (
       id: string,
       revision?: number,
@@ -138,12 +124,10 @@ export const makeDesignAlternatives = Effect.gen(function* () {
   const history = yield* CheckpointHistory;
   const routes = yield* WorkRoutes;
   const workWrite = yield* WorkWrite;
-  // Fork, revision and adoption move the document's Timeline (`feedDep.document`).
   const movedFacts = yield* makeMovedFacts;
   const moved = (tx: CoreDb, document: DocumentKey, atMs: number) =>
     movedFacts(tx, [feedDep.document(document)], atMs);
 
-  // The canonical owner's own rules: a staged value is keyed by its target, nothing else.
   yield* Effect.acquireRelease(
     Effect.sync(() =>
       routes.register(PARAMETER_VALUES_ROUTE, {
@@ -160,7 +144,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
   const read = <A>(f: (db: CoreDb) => Sync<A>) =>
     authority.read(f).pipe(Effect.mapError(unavailable));
 
-  /** Durable bytes before any reference: the one way content enters an alternative. */
   const keep = (bytes: Uint8Array) =>
     blobs.put(bytes, true).pipe(
       Effect.map((ref) => ({ sha256: ref.sha256 as string, sizeBytes: bytes.byteLength })),
@@ -179,7 +162,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       }),
     );
 
-  /** Every Work document of a revision, verified; an unreadable one is a gap, never a guess. */
   const docsOf = Effect.fn("Alternatives.docs")(function* (
     refs: ReadonlyArray<Revision["work"][number]>,
   ) {
@@ -217,7 +199,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       kept.push({ kind: "schedule-reading", id: reading.id, ...(yield* keep(reading.bytes)) });
     return kept;
   });
-  /** The History point's Work, kept again under an alternative: idempotent, never trusted unhashed. */
   const baseOf = Effect.fn("Alternatives.baseOf")(function* (input: ForkInput) {
     const point = yield* history.at(input.point);
     if (Option.isNone(point))
@@ -250,8 +231,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
   });
 
   const fork = Effect.fn("Alternatives.fork")(function* (input: ForkInput, by: Writer) {
-    // A design child shares its parent's base: adoption diffs base against chosen, so a base from
-    // any other point would replay the History between the two points as the design's own edits.
     const parent = input.parent
       ? { ...input.parent, head: yield* loadHead(input.parent.alternativeId) }
       : null;
@@ -348,7 +327,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
     by: Writer,
   ) {
     const head = yield* loadHead(id);
-    // The document the caller resolved its edit against, refused before any byte is kept.
     const claimed = input.expectedDocument ?? (input.parameters ? null : head.document);
     if (claimed !== head.document)
       return yield* refused(
@@ -456,7 +434,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       chosen: chosen.docs.find((d) => sameWork(d.key, key))?.doc,
       current: { doc: doc ?? undefined, revision },
     }));
-    // The alternative's own Work only: a route it does not hold is not part of its design.
     const merge = mergeAdoption(
       sides.filter((side) => side.chosen !== undefined),
       resolutions,
@@ -469,7 +446,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
         live: live.map(({ key, revision }) => ({ key, revision })),
         conflicts: merge.conflicts,
       };
-    // A withdrawn sketch holds zero edits. Report each remaining edit without publishing it.
     const proposals = chosen.docs.find(({ key }) => key.route === SPACE_PROPOSALS_ROUTE);
     const parsed = proposals && proposalsSchema.safeParse(proposals.doc);
     if (parsed && !parsed.success)
@@ -527,8 +503,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
         409,
         `Alternative '${head.name}' has unreadable Work`,
       );
-    // Live Work that moves between the comparison and the publication fails the whole publication
-    // (`work.stale`), never part of it; compare again against the newer live Work.
     for (let attempt = 1; ; attempt++) {
       const outcome = yield* adoptOnce(head, chosen, input.resolutions, by).pipe(
         Effect.map((value) => ({ value }) as const),
@@ -557,7 +531,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
   return DesignAlternatives.of({ fork, list, get, revise, adopt, readings });
 });
 
-/** Alternatives over the host's History, Work owners and durable bytes. */
 export const designAlternativesLayer: Layer.Layer<
   DesignAlternatives,
   never,

@@ -1,8 +1,3 @@
-/**
- * Portable Worker-ready entry for `@pe/ducts-host` (ADR 0072, Gate 2).
- * Built purely on `@pe/host-core` (`ReadR`, `RevitRead`, `WorkRead`, `HomeRead`, `HeavyReadCache`)
- * with zero `node:*` imports.
- */
 import { ductInputError, solve } from "@pe/ducts-domain/duct-loss-math";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
@@ -45,7 +40,6 @@ export {
   type FirmReading,
 };
 
-/** Adapt `@pe/host-core` `HomeRead.tiers` entries to the contract `SettingTierRead` shape. */
 function toSettingTierReads(tiers: ReadonlyArray<SettingTier>): SettingTierRead[] {
   return tiers.map((tier) => ({
     tier: tier.home.tier,
@@ -59,7 +53,6 @@ function toSettingTierReads(tiers: ReadonlyArray<SettingTier>): SettingTierRead[
 }
 
 const ductHomes = Effect.fn("Ducts.homes")(function* (target: DocumentKey | null) {
-  // A pointer change on the same opening publishes only an inventory update.
   if (target) yield* recordFeedDep(feedDep.inventory);
   const homes = yield* HomeRead;
   const tiers = yield* homes.tiers("ducts", target);
@@ -88,7 +81,6 @@ export const ductLayers = Effect.fn("Ducts.layers")(function* (target: DocumentK
   return { settings, firm, catalogs };
 });
 
-/** Portable Effect `ReadDefinition`s for `@pe/ducts-host` on `ReadR`. */
 export const ductsCoreReads = {
   ductLoss: defineRead(product.readings.ductLoss.handle, ({ target: _target, ...args }) =>
     Effect.sync(() => {

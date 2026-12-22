@@ -63,12 +63,10 @@ function timelineDestination(target: ShellTimelineTarget, document: DocumentKey,
       return routeAddress("ops").link({ actionId: target.id }, { target: document });
     case "document":
       return routeAddress("chat").link({}, { target: target.document });
-    // A point opens here as it was sealed; a pin opens its crossing.
     case "point":
       return atHref(pathname, target.document, target.id);
     case "pin":
       return crossingHref(target.id);
-    // These open their detail in place (`timeline-detail.tsx`): provenance, rejection, impact.
     case "alternative":
     case "sync":
       return null;
@@ -126,7 +124,6 @@ function actorLabel(actor: ShellTimelineEvent["actor"]) {
   }
 }
 
-/** The detail a mark opens in place, when its target has more to say than one address. */
 function detailOf(event: ShellTimelineEvent, previousSync: string | null, pathname: string) {
   const target = event.target;
   if (target?.kind === "alternative")
@@ -144,7 +141,6 @@ function Mark({
   event: ShellTimelineEvent;
   offset: number;
   crowded: boolean;
-  /** The sync before this one in the window, for a sync mark's impact check. */
   previousSync: string | null;
 }) {
   const [Glyph, kind] = glyphs[event.kind];
@@ -164,7 +160,6 @@ function Mark({
     .filter(Boolean)
     .join(" · ");
   const content = <Glyph aria-hidden size={14} />;
-  // The frame's one HintHost opens `data-hint`; the label is the accessible name too.
   return (
     <span
       data-timeline="mark"
@@ -265,7 +260,6 @@ function TimelineLanes({
           ))}
         </div>
       </div>
-      {/* Over the tape, so its width never moves the row. */}
       {says && (
         <span role="status" data-timeline="says" className="text-small text-ink-2">
           {says}
@@ -275,7 +269,6 @@ function TimelineLanes({
   );
 }
 
-/** The key retires retained bytes immediately when the Place admits a different document. */
 export function ShellTimelineBand({
   document,
   owner,
@@ -285,8 +278,6 @@ export function ShellTimelineBand({
   owner: TimelineOwner;
   recorded?: ReactNode;
 }) {
-  // The whole tape, also at `?at=`: the point is a place on it, never a read of it at that point
-  // (a point keeps only the answers it sealed, and the Timeline is not one).
   const read = useRead<ShellTimeline>(
     SHELL_TIMELINE_READ,
     { document },
@@ -320,7 +311,6 @@ export function ShellTimelineBand({
   );
 }
 
-/** The route's recorded points, one press away. */
 export function HistoryControls({ recorded }: { recorded?: ReactNode }) {
   if (!recorded) return null;
   return (

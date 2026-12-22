@@ -5,11 +5,9 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
-// Production only. Test-home isolation is a separate guard owned by wave I.
 const testScripts = new Set([
   "tools/release-sandbox/Check.ps1",
   "tools/release-sandbox/CheckAutomatic.ps1",
-  // Times a cold host in a throwaway product root, so it must build that root's env itself.
   "ts/apps/host/scripts/time-cold-start.ts",
 ]);
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
@@ -25,12 +23,9 @@ const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclud
         /^tools\/.*\.ps1$/.test(file)) &&
       !/(?:\.Tests\/|\/tests\/|\.(?:test|spec)\.)/i.test(file) &&
       !testScripts.has(file) &&
-      // git ls-files still lists an unstaged deletion; census the candidate tree's files.
       existsSync(resolve(root, file)),
   );
 
-// Match the root read, even if a later line constructs the path. Exceptions are exact lines,
-// not whole-file exemptions: a second use in an otherwise permitted consumer must be reviewed.
 const rootRead =
   /\b(?:LOCALAPPDATA|APPDATA|USERPROFILE)\b|SpecialFolder(?:\.|\]::)(?:LocalApplicationData|ApplicationData|UserProfile|MyDocuments)|\b(?:homedir|tmpdir|GetTempPath|GetTempFileName)\s*\(/;
 const shellRootRead =

@@ -8,15 +8,7 @@ import {
 
 type SliderValue = number | readonly number[];
 
-/**
- * One slider for a single value or a range. A number draws one thumb; an array draws one thumb
- * per entry (two for a band). Drag a thumb or press the track; arrows step by `step`, Page keys
- * by ten steps, Home and End jump to the ends. `onValueChange` fires while it moves and
- * `onValueCommit` once on release, so a caller can show the live value and stage only the commit.
- * The value is the caller's: the slider holds no state of its own.
- */
 export function Slider<Value extends SliderValue>(p: {
-  /** The accessible name of the whole control. */
   label: string;
   value: Value;
   onValueChange: (value: Value) => void;
@@ -24,9 +16,7 @@ export function Slider<Value extends SliderValue>(p: {
   min?: number;
   max?: number;
   step?: number;
-  /** Range only: the fewest steps two thumbs keep between them. */
   minStepsBetweenThumbs?: number;
-  /** Range only: each thumb's name, in order. Defaults to "<label> minimum" and "<label> maximum". */
   thumbLabels?: readonly string[];
   disabled?: boolean;
   className?: string;

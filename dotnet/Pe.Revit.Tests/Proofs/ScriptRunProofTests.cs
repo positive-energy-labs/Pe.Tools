@@ -8,9 +8,6 @@ using Pe.Shared.HostContracts.Scripting;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Compare the real scripting operation's report with independent reads of the model.
-/// </summary>
 [TestFixture]
 public sealed partial class ScriptRunProofTests {
     private const string FamilyName = "PeProofFam";
@@ -58,7 +55,6 @@ public sealed partial class ScriptRunProofTests {
     private static IEnumerable<string> Said(ExecuteRevitScriptData result, string stage, ScriptDiagnosticSeverity severity) =>
         result.Diagnostics.Where(diagnostic => diagnostic.Stage == stage && diagnostic.Severity == severity).Select(diagnostic => diagnostic.Message);
 
-    /// <summary>A blank project with the test's own commit in it: two walls, one to delete and one to modify.</summary>
     private static (Document Document, long SeedDelete, long SeedKeep) Seeded(bool withFamily = false) {
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(_ui.Application);
         using var transaction = new Transaction(document, "Proof seed");
@@ -91,8 +87,6 @@ public sealed partial class ScriptRunProofTests {
         }
         """;
 
-    // The transaction is never committed, rolled back or disposed, so it is open when the script ends. The test
-    // keeps the object only so that it can end the transaction afterwards and close its document.
     private const string LeftOpen = """
         var open = new Transaction(doc, "Proof 2 left open");
         _ = open.Start();
@@ -103,7 +97,6 @@ public sealed partial class ScriptRunProofTests {
     private static string Seeds(string script, long seedDelete, long seedKeep) =>
         script.Replace("SEED_DELETE", seedDelete.ToString()).Replace("SEED_KEEP", seedKeep.ToString()).Replace("FAMILY_PATH", _familyPath);
 
-    // Keep the leaked object so the test can clean it up after independently checking the document.
     [TestCase(true), TestCase(false)]
     public void A_leaked_transaction_names_the_document_and_fails_the_run(bool throws) {
         var (document, seedDelete, seedKeep) = Seeded();
@@ -124,7 +117,6 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(statusAfterRun, Is.EqualTo(TransactionStatus.Started));
                 Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
                 Assert.That(said.Count(message => message.Contains("still open on '" + document.Title + "'")), Is.EqualTo(1), string.Join(" | ", said));
-                // The first commit is in the document: nothing could roll the run back past an open transaction.
                 Assert.That(after.Walls, Is.EqualTo(before.Walls + 2));
             });
         } finally {
@@ -132,7 +124,6 @@ public sealed partial class ScriptRunProofTests {
         }
     }
 
-    /// <summary>A dialog a script raises goes through the one dialog lane: it is answered, the script goes on, and the result names the dialog and the answer.</summary>
     [Test]
     public void A_dialog_a_script_raises_is_answered_and_recorded() {
         var (document, _, _) = Seeded();
@@ -153,11 +144,6 @@ public sealed partial class ScriptRunProofTests {
         }
     }
 
-    /// <summary>
-    ///     A person's run is not wrapped in the dialog lane: the dialog is the person's to answer. No person is at
-    ///     this Revit, so the test answers No in their place through the same event; were the lane entered, it
-    ///     would answer Cancel after the test and say so in a `dialog` warning.
-    /// </summary>
     [Test]
     public void A_dialog_in_a_persons_run_is_not_answered_by_the_dialog_lane() {
         var (document, _, _) = Seeded();
@@ -203,7 +189,6 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(result.Changes!.Kept, Is.True);
                 Assert.That(result.Changes.Transactions, Is.EqualTo(new[] { "Proof 1 add+modify", "Proof 2 delete+modify" }));
                 Assert.That(result.Changes.Summary, Does.StartWith("Committed in"));
-                // One run and no other call: the run's window is inside its own op's window, which is no overlap.
                 Assert.That(result.Changes.Overlapped, Is.False);
                 Assert.That(result.Changes.Summary, Does.Not.Contain("Another call ran"));
             });
@@ -212,7 +197,6 @@ public sealed partial class ScriptRunProofTests {
         }
     }
 
-    /// <summary>What reading the document says, with no run report in it.</summary>
     private sealed record Snapshot(
         Dictionary<long, Guid> Versions, int Elements, int Walls, string ProjectName, bool SeedDeleteExists, string? SeedKeepComment,
         bool FamilyLoaded, string FamilySymbols, bool IsModifiable) {
@@ -231,7 +215,6 @@ public sealed partial class ScriptRunProofTests {
                 document.IsModifiable);
         }
 
-        /// <summary>The document's own facts as one comparable line, with no element versions in it.</summary>
         public string Facts => $"elements={this.Elements} walls={this.Walls} projectName={this.ProjectName} seedDeleteExists={this.SeedDeleteExists} seedKeepComment={this.SeedKeepComment} familyLoaded={this.FamilyLoaded} familySymbols={this.FamilySymbols} isModifiable={this.IsModifiable}";
 
         public object Versus(Snapshot before) => new {

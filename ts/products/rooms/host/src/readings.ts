@@ -144,7 +144,6 @@ export const readings = {
           body.regions.map((row) => {
             const adopted = row.role === "zoning-region";
             const meta = adopted && !row.unreadable ? readZoneMeta(row.blob) : null;
-            // Keyed by the UniqueId of the view, never its name: two plans of a level may share one.
             const key = `${view}:${row.elementId}`;
             return {
               key,

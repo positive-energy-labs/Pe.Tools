@@ -8,12 +8,10 @@ import { closeAllSharedPeDbs } from "../../packages/host-internal/src/sqlite/pe-
 
 const temporaryRoots = new Set<string>();
 afterAll(() => {
-  // An open shared `pe.db` pins its directory on Windows (`EBUSY`): close them before removing.
   closeAllSharedPeDbs();
   for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 });
 
-/** Fixtures live beneath a real state root, so the public brands need no test-only casts. */
 export function mkdtempSync(prefix: string): string {
   const root = makeTempSync(prefix);
   temporaryRoots.add(root);

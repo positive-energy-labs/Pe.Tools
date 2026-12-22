@@ -2,7 +2,6 @@ import type { Bounds, SceneInstance, SceneMeshes } from "./types.ts";
 
 const prepared = new WeakMap<SceneMeshes, ReadonlyMap<SceneInstance, Bounds>>();
 
-/** SceneMeshes is immutable: retain one spatial summary, never another position buffer. */
 export function instanceBounds(
   meshes: SceneMeshes,
   keep: (instance: SceneInstance) => boolean = () => true,

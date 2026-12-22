@@ -11,30 +11,11 @@ using Serilog;
 
 namespace Pe.Revit.Global.Lib.Mep;
 
-/// <summary>
-///     The Revit half of `ducts.heal` (pressure-drop ledger 2026-10-20; spike `.artifacts/runs/close-ducts-v1/heal/`).
-///     Caps a dangling end with its duct type's Caps routing rule (NewFamilyInstance, rotated and sized by hand: there
-///     is no cap API), connects coincident ends, and bridges a small same-size gap with a union (two ducts) or by
-///     extending the duct (duct to part). Each item runs in a SubTransaction and must pass our own post-check
-///     (connected, sizes equal, origins within <see cref="CheckTolIn" />, no system split or merged, and Revit's own
-///     calculation of the system no worse: <see cref="DuctSystemHarm" />); Revit's
-///     "connected" alone is not proof: it reports a 13.7 in extend as connected. A failing item rolls back alone.
-///     Apply commits one transaction per group; preview delegates to the single rehearsal owner
-///     (<see cref="RehearsalRunner" />, J1 Stage B), so the failure processing a real commit meets is met in preview
-///     too while enforcing the portable legality gate and restoration proof.
-/// </summary>
 public static class DuctHealer {
-    /// <summary>Ends this close are coincident and only ConnectTo. Mirrors HEAL_COINCIDENT_IN (ducts-domain heal.ts).</summary>
     public const double CoincidentIn = 1.0 / 16;
 
-    /// <summary>
-    ///     The widest gap a union or an extend heals: fixed 3 in physical repair limit, independent of any
-    ///     TypeScript design criterion (spike PROVED 3 in union and 2.8 in extend; FALSIFIED 13.7 in extend).
-    ///     Mirrors HEAL_JOIN_GAP_IN (ducts-domain heal.ts).
-    /// </summary>
     public const double JoinGapIn = 3.0;
 
-    /// <summary>The post-check: the most two joined connector origins may differ, and the most an end may sit off its partner's axis.</summary>
     public const double CheckTolIn = 1.0 / 16;
 
     private const double SizeTolIn = 0.01;
@@ -135,7 +116,6 @@ public static class DuctHealer {
         if (assigned is not null) byId[assigned.Id] = assigned;
         foreach (var sys in result?.Groups.SelectMany(g => g.SystemsAfter) ?? [])
             byId[sys.Id] = sys;
-        // Re-read any system present on the target ends before the heal if it still exists post-commit.
         foreach (var sys in result?.Groups.SelectMany(g => g.SystemsBefore) ?? []) {
             if (!byId.ContainsKey(sys.Id))
                 Add(doc.GetElement(sys.Id.ToElementId()) as MechanicalSystem);
@@ -195,14 +175,9 @@ public static class DuctHealer {
     }
 
     private static DuctHealOutcome Item(Document doc, DuctHealItem item, bool preview) {
-        // Revit creates in the active view's phase; a fitting in another phase than the run it heals is
-        // filtered out of the working phase and the end reads open again (Project A: cap in Future on a New
-        // Construction duct). Read before the heal: a union may replace the owner.
         var phase = Try(() => Find(doc, item.End))?.Owner.CreatedPhaseId;
-        // Revit's own calculation of the end's system, read again after the item: a heal that cuts the air's way refuses.
         var system = Try(() => Find(doc, item.End).MEPSystem as MechanicalSystem)?.Id;
         var before = system is null ? null : Try(() => doc.GetElement(system) as MechanicalSystem) is { } m ? DuctSnapshots.RevitSystem(m) : null;
-        // Per-item SubTransaction inside a committed inner transaction isolates failing items (not a rehearsal method).
         using var sub = new SubTransaction(doc);
         _ = sub.Start();
         try {
@@ -236,7 +211,6 @@ public static class DuctHealer {
 
     private static string Word(DuctHealKind kind) => kind == DuctHealKind.Cap ? "cap" : "join";
 
-    /// <summary>A dangling end gets its duct type's cap, faced and sized onto it.</summary>
     private static Done Cap(Document doc, string key) {
         var end = Open(doc, key);
         var owner = end.Owner;
@@ -304,8 +278,6 @@ public static class DuctHealer {
         const RoutingPreferenceRuleGroupType caps = RoutingPreferenceRuleGroupType.Caps;
         bool Has(DuctType? t) => t is not null && t.Shape == end.Shape && t.RoutingPreferenceManager.GetNumberOfRules(caps) > 0;
         var own = end.Owner is Duct d ? doc.GetElement(d.GetTypeId()) as DuctType : null;
-        // A fitting's end takes the cap of a duct it already joins. No document-wide pick of an arbitrary duct type (root
-        // ruling, wave/R4/coordination.txt): with neither the end's own duct nor a joined duct carrying a rule, a person picks.
         var type = Has(own)
             ? own
             : Neighbours(end.Owner).OfType<Duct>().Select(x => doc.GetElement(x.GetTypeId()) as DuctType).FirstOrDefault(Has);
@@ -314,7 +286,6 @@ public static class DuctHealer {
                ?? throw new Refused($"duct type {type.Name}'s Caps rule names no family type", "cap");
     }
 
-    /// <summary>Two open ends of one size, class and system: connect when coincident, else union two ducts or extend the duct.</summary>
     private static Done Join(Document doc, string keyA, string keyB) {
         var a = Open(doc, keyA);
         var b = Open(doc, keyB);
@@ -362,7 +333,6 @@ public static class DuctHealer {
         }
         doc.Regenerate();
         var replaced = new[] { ida, idb }.Where(id => doc.GetElement(id.ToElementId()) is null).ToList();
-        // The joint as it now stands: the two connector pairs to check (one for connect and extend, two through a union).
         List<(Connector X, Connector? Y)> pairs = how == "union"
             ? DuctSnapshots.HvacConnectors(doc.GetElement(created[0].ToElementId())).Select(u => (u, Partner(u))).ToList()
             : [(Find(doc, keyA), Find(doc, keyB))];
@@ -385,9 +355,7 @@ public static class DuctHealer {
         return new Done(how, created, replaced, $"{how} {Size(dims)}, {gap:0.###} in gap closed, {SystemName(pairs[0].X)}");
     }
 
-    /// <summary>A heal that moves or replaces an element refuses a pinned one; a cap or a coincident connect moves nothing.</summary>
     private static void Unpinned(string how, params Element[] moved) {
-        // Pin is user intent: Naviate's unpin, heal, repin was rejected (counsel 2026-10-22); the person unpins.
         foreach (var e in moved)
             if (e.Pinned) throw new Refused($"{e.Id.Value()} is pinned; unpin it to heal", how);
     }
@@ -408,7 +376,6 @@ public static class DuctHealer {
     private static IEnumerable<Element> Neighbours(Element e) =>
         DuctSnapshots.HvacConnectors(e).Where(c => c.IsConnected).Select(Partner).OfType<Connector>().Select(c => c.Owner);
 
-    /// <summary>The one parse of an `elementId:connector` heal key.</summary>
     internal static DuctEnd? ParseEnd(string? key) {
         var parts = (key ?? "").Split(':');
         return parts.Length == 2 && long.TryParse(parts[0], out var id) && int.TryParse(parts[1], out var index)

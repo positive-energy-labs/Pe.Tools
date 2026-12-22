@@ -10,7 +10,6 @@ using System.Net.Http;
 namespace Pe.App.Host;
 
 internal sealed record CapabilityTarget(string? Session, string? DocumentKey, DocumentOpenFence? Fence) {
-    // Call on the Revit API thread. An unidentified active document must never become an unscoped request.
     internal static CapabilityTarget Capture(UIApplication uiapp) {
         var session = HostRuntime.ConnectedSessionId;
         if (uiapp.ActiveUIDocument?.Document is not { } doc) return new(session, null, null);
@@ -37,7 +36,6 @@ internal sealed record CapabilityTarget(string? Session, string? DocumentKey, Do
 
 internal sealed record CapabilityCatalogRow(string Key, string Kind, string Title);
 
-/// <summary>The native adapter to the host's capability catalog. Dispatch belongs to the host.</summary>
 internal static class CapabilityCatalogClient {
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false }) {
         Timeout = TimeSpan.FromMinutes(5)
@@ -57,7 +55,6 @@ internal static class CapabilityCatalogClient {
         ct.ThrowIfCancellationRequested();
         var host = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cancel = ct.Register(() => host.TrySetCanceled(ct));
-        // Discovery performs a synchronous health check on first contact. A cancelled caller stops waiting immediately.
         _ = Task.Run(() => {
             if (host.Task.IsCompleted) return;
             try { host.TrySetResult(new Uri(HostEndpoint.ResolveHostBaseUrl())); }
@@ -78,7 +75,6 @@ internal static class CapabilityCatalogClient {
 
     internal static async Task<JToken> SendJsonAsync(HttpRequestMessage request, CancellationToken ct) {
         using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-        // SendAsync buffers the body under ct before returning.
         var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (response.IsSuccessStatusCode) return JToken.Parse(body);

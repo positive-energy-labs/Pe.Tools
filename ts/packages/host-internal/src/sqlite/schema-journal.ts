@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-/** One admitted action: caller-minted `id`, its intent hash, and the receipt it settles into. */
 export const command = sqliteTable(
   "command",
   {
@@ -46,7 +45,6 @@ export const opAttemptStates = [
 ] as const;
 export type OpAttemptState = (typeof opAttemptStates)[number];
 
-/** One step of a command. Native rows are SDK op attempts: their outcome is evidence-bound. */
 export const opAttempt = sqliteTable(
   "op_attempt",
   {
@@ -67,7 +65,6 @@ export const opAttempt = sqliteTable(
     primaryKey({ columns: [t.commandId, t.id] }),
     index("op_attempt_state").on(t.state),
     check("op_attempt_ord", sql`${t.ord} >= 0`),
-    // P-095 owns narrowing this CHECK through a forward migration. migrate.ts hashes the full DDL.
     check("op_attempt_kind", sql`${t.kind} IN ('native', 'file', 'publication')`),
     check("op_attempt_fence", sql`${t.openFence} IS NULL OR json_valid(${t.openFence})`),
     check(

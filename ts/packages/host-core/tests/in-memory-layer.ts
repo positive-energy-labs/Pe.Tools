@@ -45,14 +45,11 @@ import {
 
 export { cacheDbSchema, peDbSchema };
 
-/* ── Real pe.db / cache.db migrations (loaded dynamically so Gate 4 stays zero-Node) ─────── */
-
 interface RawSqliteHandle {
   exec(sql: string): void;
   close(): void;
 }
 
-/** The one production runner (`applyEmbeddedMigrations`), bound to each db's real migration list. */
 interface LoadedMigrations {
   readonly migratePe: (raw: RawSqliteHandle) => void;
   readonly migrateCache: (raw: RawSqliteHandle) => void;
@@ -69,8 +66,6 @@ let loadedMigrationsPromise: Promise<LoadedMigrations> | undefined;
 
 function loadMigrations(): Promise<LoadedMigrations> {
   if (!loadedMigrationsPromise) {
-    // Dynamic URL import loads the real production runner and migration modules at runtime
-    // without pulling `node:sqlite` types into `tsconfig.do-compat.json` (Gate 4, `types: []`).
     const url = (name: string) =>
       new URL(`../../host-internal/src/sqlite/${name}.ts`, import.meta.url).href;
     loadedMigrationsPromise = Promise.all([
@@ -91,8 +86,6 @@ function loadMigrations(): Promise<LoadedMigrations> {
   }
   return loadedMigrationsPromise;
 }
-
-/* ── Canonical SQLite execution wrapper (shared classifier with desktop adapter) ─────────── */
 
 function runInMemoryDb<A>(
   dbKind: "authority" | "cache",
@@ -118,8 +111,6 @@ function runInMemoryDb<A>(
     }
   });
 }
-
-/* ── Content path validation ─────────────────────────────────────────────────────────────── */
 
 type ContentOp = "homes" | "locate" | "read" | "list" | "write" | "remove";
 
@@ -152,8 +143,6 @@ function validateRelPath(
   return Effect.succeed(relPath);
 }
 
-/* ── FakeRevitTransport types & op simulation ────────────────────────────────────────────── */
-
 interface FakeOpRecord {
   readonly requestId: string;
   readonly key: string;
@@ -163,7 +152,6 @@ interface FakeOpRecord {
   detail?: string;
 }
 
-/** One document row of an SDK inventory frame, as far as the fake reads it. */
 interface InventoryRow {
   readonly key: DocumentBasisRef["key"];
   readonly source: DocumentBasisRef["source"];
@@ -189,7 +177,6 @@ interface NextFault {
 interface FakeRevitControls {
   readonly setRoster: (roster: RevitRoster) => Effect.Effect<void>;
   readonly addSession: (session: RevitSessionRef) => Effect.Effect<void>;
-  /** Install a gate that holds `POST /op/run` for `requestId` until the Deferred completes. */
   readonly holdOp: (requestId: string) => Effect.Effect<{
     readonly started: Deferred.Deferred<void>;
     readonly release: (outcome?: {
@@ -197,24 +184,14 @@ interface FakeRevitControls {
       result?: unknown;
     }) => Effect.Effect<void>;
   }>;
-  /** Inject a one-shot `TransportLost` failure on the next `exchange` for `sessionId`. */
   readonly failNextExchange: (
     sessionId: string,
     sent: "not-sent" | "uncertain",
     options?: { readonly admitBeforeFail?: boolean },
   ) => void;
-  /** Inspect admitted ops on a session (proves dedupe / execution count). */
   readonly executionCount: (sessionId: string, requestId: string) => number;
-  /** Publish one JSON text event onto a session's SSE stream. */
   readonly pushEvent: (sessionId: string, jsonText: string) => Effect.Effect<void>;
-  /** End a session's SSE stream cleanly (must surface as `TransportLost`). */
   readonly endEvents: (sessionId: string) => Effect.Effect<void>;
-  /**
-   * The links loaded in `hostKey` as Revit reads them (`revit.detail.space-status`): each placement
-   * at its own basis and transform, the host at identity. `null` is a Revit that cannot read them.
-   * Unset, the host loads none. The roster never carries these: the SDK inventory stream has
-   * top-level documents only.
-   */
   readonly setLinks: (
     sessionId: string,
     hostKey: string,
@@ -222,7 +199,6 @@ interface FakeRevitControls {
   ) => void;
 }
 
-/** One loaded link placement as the fake Revit reports it. */
 interface FakeLink {
   readonly linkUniqueId: string;
   readonly basis: DocumentBasisRef;
@@ -234,10 +210,8 @@ export interface InMemoryHostControls {
     readonly setFence: (fence: AuthorityFence) => Effect.Effect<void>;
   };
   readonly blobs: {
-    /** Overwrite stored bytes under `sha256` with mismatched bytes to test corruption detection. */
     readonly corrupt: (sha256: Sha256, bytes: Uint8Array) => void;
   };
-  /** The same, in the disposable `CacheBlobStore` pool. */
   readonly cacheBlobs: {
     readonly corrupt: (sha256: Sha256, bytes: Uint8Array) => void;
   };
@@ -257,11 +231,6 @@ export interface InMemoryHostControls {
   };
 }
 
-/**
- * What survives a host restart: the authority SQLite database and the durable blob bytes. Pass the
- * same storage to a second build to reopen them on fresh service layers (a new incarnation, an
- * empty disposable cache, an empty staged-keep queue); without it every build starts empty.
- */
 export interface DurableStorage {
   authority: ReturnType<typeof drizzle> | null;
   readonly blobs: Map<Sha256, Uint8Array>;
@@ -301,17 +270,11 @@ const jsonWireResponse = (status: number, payload: unknown) => ({
   body: textEncoder.encode(JSON.stringify(payload)),
 });
 
-/**
- * Create an isolated in-memory host Layer + test controls.
- * All mutable state (SQLite DBs, blobs, content homes, fences, Revit sessions, verifier) is allocated fresh inside each `Layer.effect`/`Layer.sync` build so building one
- * `Layer` twice yields two completely isolated host instances.
- */
 export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}): {
   readonly layer: Layer.Layer<InMemoryHostServices>;
   readonly layerWithClock: Layer.Layer<InMemoryHostServices | TestClock.TestClock>;
   readonly controls: InMemoryHostControls;
 } {
-  /* ── 1. AuthorityDb (real :memory: Drizzle SQLite + real PE_DB_MIGRATIONS & triggers) ── */
   let initialFence: AuthorityFence = { open: true, discardedAt: null };
   let latestFenceRef: Ref.Ref<AuthorityFence> | undefined;
 
@@ -336,7 +299,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
         }),
         (instance) =>
           Effect.sync(() => {
-            // This build stops using it either way; durable storage outlives the host.
             if (!closed) {
               closed = true;
               if (!durable) (instance.$client as unknown as RawSqliteHandle).close();
@@ -369,7 +331,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     }),
   );
 
-  /* ── 2. CacheDb (real :memory: Drizzle SQLite + real CACHE_DB_MIGRATIONS) ── */
   const cacheLayer = Layer.effect(
     CacheDb,
     Effect.gen(function* () {
@@ -412,7 +373,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     }),
   );
 
-  /* ── 3. MemBlobStore (per-build Map) ── */
   let latestBlobMap: Map<Sha256, Uint8Array> | undefined;
 
   const blobLayer = Layer.sync(BlobStore, () => {
@@ -460,13 +420,11 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     });
   });
 
-  /* ── 3b. MemCacheBlobStore: the disposable pool, a separate per-build Map ── */
   let latestCachePool: Map<Sha256, Uint8Array> | undefined;
   const cacheBlobLayer = Layer.sync(CacheBlobStore, () => {
     const pool = new Map<Sha256, Uint8Array>();
     latestCachePool = pool;
     return CacheBlobStore.of({
-      // Stored under the caller's digest, as the desktop pool does; `get` below verifies it.
       put: (sha256, bytes) =>
         Effect.sync((): BlobRef => {
           const snapshot = new Uint8Array(bytes);
@@ -493,7 +451,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     });
   });
 
-  /* ── 4. MemContentStore (per-build homes, files, pointers, PubSub) ── */
   const configuredHomes = options.initialHomes ?? [
     { tier: "user" as const, label: "User", writable: true },
     { tier: "firm" as const, label: "Firm", writable: true },
@@ -682,7 +639,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     }),
   );
 
-  /* ── 5. FakeRevitTransport (per-build roster, ops, holds, faults, SSE) ── */
   let latestRevit: FakeRevitControls | undefined;
 
   const revitLayer = Layer.effect(
@@ -695,7 +651,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
       const opHolds = new Map<string, OpHold>();
       const nextFaults = new Map<string, NextFault>();
       const eventPubSubs = new Map<string, PubSub.PubSub<EventSignal>>();
-      /** Each session's open documents, as its last pushed inventory frame names them. */
       const sessionDocs = new Map<string, ReadonlyArray<InventoryRow>>();
       const loadedLinks = new Map<string, ReadonlyArray<FakeLink> | null>();
 
@@ -766,7 +721,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
         },
       };
 
-      /** `SpaceView.Status` for the target document: its host source, then each loaded link. */
       const spaceStatus = (sessionId: string, target: { readonly key?: string } | undefined) => {
         const hostKey = target?.key ?? "";
         const row = sessionDocs.get(sessionId)?.find((d) => d.key === hostKey);
@@ -851,7 +805,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           const requestId = parsed.requestId ?? "";
           const key = parsed.key ?? "";
 
-          // A metadata read Revit answers from its open model; never admitted as an op.
           if (key === "revit.detail.space-status") {
             const result = spaceStatus(sessionId, parsed.target);
             return result
@@ -988,7 +941,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     }),
   );
 
-  /* ── 6. FakePrincipalVerifier (per-build verifier & PubSub) ── */
   type VerifierFn = (request: Request, via: "local" | "tailnet" | "lan" | "remote") => Verified;
   let initialVerifier: VerifierFn = () => ({ kind: "absent" });
   let latestPrincipal:
@@ -1018,7 +970,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     }),
   );
 
-  /* ── 7. HostConfig + HostContributions.none + optional desktop layers ── */
   const configLayer = Layer.sync(HostConfig, () => ({
     serviceName: options.serviceName ?? `test-${crypto.randomUUID().slice(0, 8)}`,
     lane: options.lane ?? "dev",

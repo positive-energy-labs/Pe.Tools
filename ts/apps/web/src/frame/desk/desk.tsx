@@ -20,11 +20,8 @@ import { DeskPlus } from "./plus";
 import { WholeDesk } from "./whole";
 import "./desk.css";
 
-/** A lucide glyph at the frame's icon size, for an icon-only button's face. */
 export const glyph = (Icon: LucideIcon) => <Icon size={16} strokeWidth={1.75} aria-hidden />;
 
-/** The desk's state and commands, one reading for the frame: its reach from the address
- *  (spine rail or whole desk), and every move between reaches. */
 export function useDeskState() {
   const address = useDeskAddress();
   const reach = reachOf({ tool: address.tool, down: address.down });
@@ -32,7 +29,6 @@ export function useDeskState() {
   const toggle = () => {
     if (address.tool) void move("desk", () => address.put(!address.down));
   };
-  // Ctrl+. puts the tool down on the whole desk and picks it back up beside the spine rail.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || chordOf(event) !== "desk") return;
@@ -48,7 +44,6 @@ export function useDeskState() {
     tool: address.tool,
     revealed: reach === "whole" ? revealed : null,
     toggle,
-    /** The whole desk, at one row (a Register row, a Revit session). */
     reveal: (row?: string) => {
       setRevealed(row ?? null);
       if (address.down || !address.tool) return;
@@ -77,11 +72,6 @@ const useActs = () => {
   return acts;
 };
 
-/**
- * The desk is the tools pane: the up tool's sheet beside the desk's spine rail, or the whole
- * desk with the tool put down on its card. A Place is one object at two sizes (a spine or a
- * card); it is pressed to open, and its X is inside it.
- */
 export function Desk({ sheet }: { sheet: ReactNode }) {
   const desk = useDesk();
   const line = useShellLine();
@@ -191,7 +181,6 @@ export function Desk({ sheet }: { sheet: ReactNode }) {
   );
 }
 
-/** The desk's Spine ↔ Whole-Desk toggle, at the desk's top left in both reaches. */
 function DeskToggle({ active }: { active: DeskPlace | null }) {
   const desk = useDesk();
   const tool = active?.tool ?? "the tool";
@@ -214,7 +203,6 @@ function DeskToggle({ active }: { active: DeskPlace | null }) {
 
 type Group = { key: string; doc: DeskDoc | null; places: readonly DeskPlace[] };
 
-/** The whole desk's boards: one per open document. */
 function Boards({ groups }: { groups: readonly Group[] }) {
   return (
     <div data-desk-boards="" data-shape="card">
@@ -248,7 +236,6 @@ function Boards({ groups }: { groups: readonly Group[] }) {
   );
 }
 
-/** A Place, one object at two sizes (spine or card). Its X is inside it; a press or Enter opens it. */
 function PlaceObject({
   shape,
   place,
@@ -312,9 +299,6 @@ function PlaceObject({
   );
 }
 
-/** A document's name, cut in the middle to the room its slot gives it: the start and the end of
- *  a file name are what tell documents apart. `turned` stands it on the rail's edge. One piece
- *  per document, so the name travels between the rail's edge and a board's head. */
 function DocWord({ id, title, turned = false }: { id: string; title: string; turned?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [fit, setFit] = useState(title.length);
@@ -337,7 +321,6 @@ function DocWord({ id, title, turned = false }: { id: string; title: string; tur
       data-doc-word=""
       data-turned={turned || undefined}
       {...piece(`doc:${id}`)}
-      // Pointer-only, as list's cut titles: the name is the hint, never a tab stop.
       data-hint={title}
     >
       {middle(title, fit)}

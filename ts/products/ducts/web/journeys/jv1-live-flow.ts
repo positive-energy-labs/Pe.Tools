@@ -1,12 +1,4 @@
 import { plan } from "./fans-plan.ts";
-// Real-Revit target (operator-assisted, never launches Revit):
-// node --import jiti/register products/ducts/web/journeys/jv1-live-flow.ts
-// E2E_WEB, CDP_PORT, CDP_TARGET, E2E_TARGET, E2E_SESSION, E2E_FAN, E2E_PORT,
-// E2E_TERMINAL (UniqueId SubjectRef). Use a disposable controlled Chadds copy.
-// Before starting, write terminal 200 cfm through /fans and retain its receipt.
-// Each prompt takes a path to an independent native read JSON, never a route receipt:
-// {session, key, terminal, fan, port, parameter, flowCfm, receiptCfm, requiredEspInWg, readAt}.
-// The driver performs the hand edit and native reads outside this script.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { join } from "node:path";
@@ -85,7 +77,6 @@ try {
     const edited = await native("hand-edit-terminal-to-400-cfm-in-Revit", editAt);
     assert.equal(edited.flowCfm, 400);
     assert.equal(edited.receiptCfm, 200);
-    // Explicit next read. Capture the first failure before any further recovery.
     await page.reload();
     await page.until(async () => settled(await marks(page)), "settled next read");
     await page.dump(dir, "first-read-after-hand-edit");
@@ -106,9 +97,6 @@ try {
       ),
       "model-store",
     );
-    // The real page marks drift with data-drift and puts the note in the cell's aria-description (the hover
-    // tooltip repeats it), never as inline text (45c670d4 c2-jv1-drift-tooltip). The note is exact; only the
-    // source tail "model model:<element id>/revit:Flow" carries an id this script is never given.
     assert.equal(
       await page.evaluate(
         (selector: string) => document.querySelector(selector)?.getAttribute("data-drift") ?? null,

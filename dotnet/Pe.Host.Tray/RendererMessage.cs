@@ -15,7 +15,6 @@ internal abstract record RendererMessage {
         if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("type", out var type)
             || type.ValueKind != JsonValueKind.String) return null;
 
-        // Counting properties alongside required names rejects extras, including duplicate keys.
         var count = body.EnumerateObject().Count();
         string? url = body.TryGetProperty("url", out var target) && target.ValueKind == JsonValueKind.String
             ? target.GetString() : null;

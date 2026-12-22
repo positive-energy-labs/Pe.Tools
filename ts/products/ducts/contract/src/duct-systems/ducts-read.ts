@@ -119,7 +119,6 @@ const systemRow = z.object({
 export const ductsOverviewData = z.object({ rows: z.array(systemRow), sourceVersion: z.string() });
 export const ductsRosterArgs = z.object({ target: documentKeySchema });
 export const DUCTS_SYSTEM_MAX = 512;
-/** Detailed pricing publishes the whole selected network and its fan calculations. */
 export const DUCTS_DETAIL_LIMIT = 16;
 export const ductDetailLimitMessage = `Open up to ${DUCTS_DETAIL_LIMIT} systems at a time from the Systems list.`;
 export const ductsNetworkArgs = ductsRosterArgs.extend({
@@ -165,15 +164,10 @@ export const ductsPricingData = z.object({
   ductSystemsWork: ductsDocumentSchema,
   fansWork: fansDocumentSchema,
   catalogFindings: z.array(z.string()),
-  /** The resolved design criteria, each with the source pricing used. */
   criteria: ductsInputsSchema.shape.criteria,
-  /** The firm line, or refused without a shared root (slice 2b): criteria then resolve on the seed. */
   firm: ductFirmLineSchema,
-  /** Each owner's `Settings/<owner>.json` in every home tier, as the host read it: a `setting` cell's tiers (ADR 0037 rule 8). */
   settings: z.record(z.string(), settingTiersSchema),
-  /** Every roster fan's calc on this network, in roster order. No group pressure and no owner exist beside them (invariant 6). */
   calcs: z.array(ductsFanCalcSchema),
-  /** The network as surveyed: flows, roles, findings and the staged Work values. It prices nothing. */
   survey: z.object({
     snapshot: nativeResponseSchema("ducts.snapshot.walk"),
     flows: record(flow),
@@ -216,7 +210,6 @@ export const ductsPricingData = z.object({
     systems: z.array(systemRow),
     inference: inferenceReadSchema,
   }),
-  /** Host-computed 7-axis design sheet cells (Seam 4). */
   cells: z.array(stateCellSchema).default([]),
 });
 export const ductsPricingReadResponse = statelessReadResponse(ductsPricingData);

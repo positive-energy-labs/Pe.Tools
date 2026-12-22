@@ -40,14 +40,12 @@ export async function searchBlog(input: {
   return parseBlogSearch(await response.json());
 }
 
-/** Post body as text with code kept fenced. */
 function parseBlogPost(json: unknown): string {
   const [post] = postBodySchema.parse(json);
   if (!post) throw new Error("Blog post not found for that URL slug.");
   return `# ${plainText(post.title.rendered)}\n${post.link} (${post.date.slice(0, 10)})\n\n${htmlToText(post.content.rendered)}`;
 }
 
-/** The post is resolved from the URL's last path segment. */
 export async function fetchBlogPost(url: string): Promise<string> {
   const slug = new URL(url).pathname.split("/").filter(Boolean).at(-1);
   if (!slug) throw new Error(`Blog URL has no post slug: ${url}`);

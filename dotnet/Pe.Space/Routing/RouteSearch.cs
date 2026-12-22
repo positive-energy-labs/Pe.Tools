@@ -1,12 +1,6 @@
 namespace Pe.Space.Routing;
 
 public sealed partial class CorridorRouter {
-    // Sparse orthogonal grid. Keep the exact coordinates of ports and steering points and
-    // put search planes one cell beyond expanded obstacles. Never snap a requested point.
-    // Reserve what Verify will check: each edge sweeps its run, and only a real turn adds a bend box.
-    // A lead exit sits closer to its port's body than a bend box reaches, so it can only carry a run straight on.
-    // The terminal a route lands on is in the index like every obstacle: every searched edge and bend avoids it. Only
-    // the final approach, the unsearched lead from the last exit to To, may meet it, and Verify alone judges that run.
     private sealed class Search(CorridorRouter route, List<Obstacle> obstacles, CancellationToken cancellation) {
         private readonly SceneFocusIndex _index = new(obstacles.Select(o => o.Box.Expand(o.Error)).ToArray());
         private readonly double _pad = route.Elbow + route._clearance + 1e-7;
@@ -18,8 +12,6 @@ public sealed partial class CorridorRouter {
             var a = route._from;
             var b = route._to;
             var seen = new List<Vec3[]>();
-            // A straight run needs no fitting room. Leave its contact and coverage decisions
-            // to the same verifier as edited paths, even when a search plane is blocked.
             if (Axis(b.Point - a.Point) >= 0 && route._waypoints.Length == 0) {
                 Vec3[] straight = [a.Point, b.Point];
                 seen.Add(straight);
@@ -44,12 +36,8 @@ public sealed partial class CorridorRouter {
                 yield break;
             }
 
-            // Cross the middle of the corridor freely, then on each side and at each elevation.
-            // The extra planes change only the search. Verification never consults the grid.
             for (var variant = 0; variant < 5 && this._remaining > 0; variant++)
                 if (Trace(variant) is { } path) yield return path;
-            // Boxed in (a lead exit inside another body, such as a sibling branch at a shared tap): propose the one
-            // obstacle-blind path so Verify, still the only verdict owner, names the first body that blocks it.
             if (seen.Count == 0 && this._remaining > 0) {
                 this._blind = true;
                 if (Trace(0) is { } path) yield return path;
@@ -76,7 +64,6 @@ public sealed partial class CorridorRouter {
                     if (variant != 0 && (Coord(p, span) - cut) * (Coord(q, span) - cut) <= 0
                         && Math.Min(sign * (Coord(p, across) - Coord(mid, across)),
                             sign * (Coord(q, across) - Coord(mid, across))) < offset) return true;
-                    // Across the run, as wide as a bend box at either end; along it, only the run itself.
                     var run = Axis(q - p);
                     var side = new Vec3(run == 0 ? 0 : this._pad, run == 1 ? 0 : this._pad, run == 2 ? 0 : this._pad);
                     return !this.Clear(Aabb.Empty.Include(p - side).Include(p + side).Include(q - side).Include(q + side));
@@ -113,9 +100,6 @@ public sealed partial class CorridorRouter {
             public int CompareTo(Visit other) => (this.Score, this.Serial).CompareTo((other.Score, other.Serial));
         }
 
-        /// <summary><paramref name="heading" /> is the run's axis into <paramref name="start" /> and, on success, into
-        /// <paramref name="end" />. Arriving off the <paramref name="landing" /> axis turns at <paramref name="end" />;
-        /// a steering point (no landing) leaves that turn to the next leg.</summary>
         private bool Connect(double[][] axes, Vec3 start, Vec3 end, int landing, ref int heading,
             Func<Vec3, Vec3, bool> blocked, List<Vec3> line) {
             Vec3 At(Node n) => new(axes[0][n.X], axes[1][n.Y], axes[2][n.Z]);
@@ -124,11 +108,8 @@ public sealed partial class CorridorRouter {
                 Array.BinarySearch(axes[2], start.Z), heading);
             var cost = new Dictionary<Node, double> { [first] = 0 };
             var parent = new Dictionary<Node, Node>();
-            // The bend each run leaves (none for a leg's first run): two bends need both setbacks between them, as
-            // Verify requires. A lead exit already carries its own setback.
             var bend = new Dictionary<Node, Vec3?> { [first] = null };
             bool Spaced(Vec3? from, Vec3 at) => from is not { } b || (at - b).Length >= 2 * route.Setback;
-            // A serial breaks all ties deterministically, including on .NET Framework.
             var queue = new SortedSet<Visit> { new(0, 0, first, 0) };
             var serial = 0;
             while (queue.Count > 0) {

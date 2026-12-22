@@ -13,7 +13,6 @@ import {
 import type { PictureCaptures } from "./captures-route.ts";
 import type { HostOperationKey, OpResponseOf } from "@pe/host-contracts/operation-types";
 
-/** One operation-owned asset projection, before public response delivery. */
 export const projectNativeOutput = (
   pictures: PictureCaptures,
   key: string,

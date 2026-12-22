@@ -128,10 +128,6 @@ public static class TakeoffAtlas
         return new TakeoffAdoptResult(adopted);
     }
 
-    // ADR 0011: the partition runs on Pe.Revit.Space. The solver never writes to the document; this
-    // maps its answer onto the materializer exactly as the raster result was mapped — Accepted to
-    // Room Regions, Held and Void to held regions, Excluded drawn as nothing — and the
-    // rebind-by-geometry rule in ZoneMaterializer is untouched.
     public static TakeoffPartitionResult Partition(Document doc, TakeoffPartitionRequest request) {
         var zone = doc.GetElement(request.ZoneRegion.ToElementId()) as FilledRegion
             ?? throw new InvalidOperationException("Partition requires a native Zoning Region");
@@ -140,7 +136,6 @@ public static class TakeoffAtlas
             || zone.OwnerViewId != PlanView(doc, request.View).Id)
             throw new InvalidOperationException(record.Recovery ?? "Partition target does not match the adopted zone identity and view");
         ValidateRunId(request.RunId);
-        // The partition's own scope also holds every room label the measurement probes: rooms lie inside their zone.
         var partition = new Pe.Revit.Partition.PartitionRequest(request.ZoneRegion);
         var world = Pe.Revit.Partition.Verbs.PrepareSpace(doc, partition);
         return MaterializePartition(doc, request, Pe.Revit.Partition.Verbs.Partition(doc, partition, world), world, record);
@@ -173,7 +168,7 @@ public static class TakeoffAtlas
         foreach (var r in answer.Rooms)
         {
             var poly = Outer(r.Loop);
-            if (r.Disposition == Pe.Revit.Partition.Disposition.Excluded) continue;   // wall: drawn as nothing
+            if (r.Disposition == Pe.Revit.Partition.Disposition.Excluded) continue;
             if (r.Disposition == Pe.Revit.Partition.Disposition.Accepted)
             {
                 rooms.Add(new RoomResult {
@@ -290,10 +285,6 @@ public static class TakeoffAtlas
             throw new InvalidOperationException($"FilledRegion {elementId} no longer matches UniqueId '{expectedUniqueId}'.");
     }
 
-    /// <summary>
-    ///     The one plan resolver: a plan is its view UniqueId within this Document. Name and view type are
-    ///     display metadata, so two plans of one name never resolve by collector order.
-    /// </summary>
     internal static ViewPlan PlanView(Document doc, string uniqueId) =>
         (string.IsNullOrWhiteSpace(uniqueId) ? null : doc.GetElement(uniqueId)) is ViewPlan { IsTemplate: false } view
             ? view

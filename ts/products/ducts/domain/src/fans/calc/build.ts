@@ -1,8 +1,3 @@
-/**
- * The fan sheet (MAP step 3): walk each side from the fan port, carry real flow shares, price
- * every leg through the kernel, rank paths worst first, and claim required ESP only when both
- * sides are complete. An implausible or unpriced leg is a blocker and stays out of totals.
- */
 import { familyDischarge, type FanPort } from "../../roster.ts";
 import type { Grids } from "../../loss-grid.ts";
 import {
@@ -74,7 +69,7 @@ import {
   type DuctsInputs,
   type Resolved,
 } from "@pe/ducts-contract/duct-inputs";
-import { resolveValue } from "@pe/host-contracts/agent";
+import { resolveValue } from "@pe/host-contracts/agent/work-value";
 import { hashCanonical, type Capture } from "../../capture.ts";
 import { elementSubject } from "../../work-subject.ts";
 import { peerTarget } from "../../kernel/inferred-joins.ts";
@@ -103,23 +98,17 @@ export type { CalcSnapshot } from "../../input-snapshot.ts";
 
 export interface PricingInput {
   terminalFlowNote?: string;
-  /** Immutable canonical capture produced by `toCapture`; decisions and digest read this same value. */
   snapshot: Capture<CalcSnapshot>;
   grids: Grids;
-  /** Everything the engine prices from, resolved by the host (`resolveInputs`); the engine defaults nothing. */
   inputs: DuctsInputs;
   roster: readonly FanPort[];
 }
 
 export interface BuildCalcInput extends PricingInput {
   fan: FanPortRef;
-  /** Proof switch: compare topology assumptions with/without derived fan flow. Known is unaffected. */
   assumeServedFlow?: boolean;
-  /** A person's verdicts on this read's encounters (`encounterRulings`). */
   encounterRulings?: readonly EncounterRuling[];
-  /** Host calcs already built for this read, by `unitId:portIndex`; one at another basis is stale. */
   hosts?: ReadonlyMap<string, HostCalc>;
-  /** The fans whose calcs are waiting on this one (cycle guard); callers leave it unset. */
   dependents?: readonly string[];
 }
 
@@ -127,7 +116,6 @@ export interface BuildChainInput extends PricingInput {
   start: { elementId: number; connector?: number };
   end: { elementId: number };
   direction: Side;
-  /** The chain's asserted flow, cfm; request-scoped, not a design value. */
   flowCfm?: number;
 }
 
@@ -137,7 +125,6 @@ const fnv = (text: string) => {
   return h.toString(16).padStart(8, "0");
 };
 const fanKey = (f: FanPortRef) => `${f.unitId}:${f.portIndex}`;
-/** Set where a leg is created; `Pricer.evidence` replaces it once the leg is priced. */
 const PENDING: LegEvidence = { kind: "unpriced", issueId: "" };
 
 const basisOf = (captureDigest: string, rest: object) =>
@@ -145,8 +132,6 @@ const basisOf = (captureDigest: string, rest: object) =>
 const round = (n: number) => +n.toFixed(6);
 const terminalDropCriterion = criteriaCellOf("terminalDropInWg");
 
-/** A resolved value's provenance as a leg's `lossSource.ref` reads it. */
-// A staged value names its tier (and revision); an observed one its tier and the parameter or key its ref ends in.
 const provenance = (v: Resolved<unknown>) => {
   const what =
     v.source === "Work" || v.source === "run" ? v.version : (v.version ?? v.ref?.split("/").pop());
@@ -154,10 +139,6 @@ const provenance = (v: Resolved<unknown>) => {
 };
 const positive = (v: number | null | undefined) => (v != null && v > 0 ? v : null);
 
-/**
- * The rules a person may price a fitting with: those of its own sort (a round elbow's elbow rules, a
- * takeoff's takeoff and junction rules), else those naming its family.
- */
 function candidatesFor(f: FittingFacts): FittingPricing["candidates"] {
   const fits = (r: LossRule) =>
     f.takeoff
@@ -177,7 +158,6 @@ function candidatesFor(f: FittingFacts): FittingPricing["candidates"] {
   }));
 }
 
-/** A priced leg's source as a leg row reads it. */
 function lossSourceOf(src: NonNullable<PricedLeg["source"]>, note = ""): Leg["lossSource"] {
   return src.kind === "friction"
     ? { kind: "friction", ref: `Altshul-Tsal, roughness ${src.roughnessFt} ft${note}` }
@@ -191,45 +171,33 @@ function lossSourceOf(src: NonNullable<PricedLeg["source"]>, note = ""): Leg["lo
 
 type ProposedPath = NonNullable<FittingPricing["proposed"]>;
 
-/** Shared state of one build: every leg priced once, every blocker keyed once. */
 class Pricer {
   legs: Record<string, Leg> = {};
   priced = new Map<string, { blockerIds: string[]; p: PricedLeg | null }>();
   blockers = new Map<string, Blocker>();
   autoJoinNotes = new Set<string>();
   healNotes = new Set<string>();
-  /** Every fitting priced, by census key (element id, or a proposed fitting's path key). */
   fittings = new Map<string, FittingPricing>();
-  /**
-   * The census keys each leg priced: a fitting leg its own, a duct leg the taps it passes (Cs), a
-   * proposed fitting's path leg its path key. The census keeps only fittings a path of this sheet
-   * crosses (`fittingsOn`): a heal or a branch the walk priced past another fan's cut is not this
-   * fan's (MUAS-1 listed FC-23's assumed tee 13771256|13771267, 2026-10-29).
-   */
   private censusOf = new Map<string, Set<string>>();
-  /** The typed drop a proposed fitting's leg was priced from, kept so its evidence carries the author and ref (P-031). */
   private typedOn = new Map<string, Resolved<number>>();
   private pricingLeg: string | undefined;
   private onLeg(legId: string, key: string) {
     this.censusOf.set(legId, (this.censusOf.get(legId) ?? new Set()).add(key));
   }
-  /** The census rows the given paths cross, in census order. */
   fittingsOn(paths: readonly CalcPath[]): FittingPricing[] {
     const keys = new Set(
       paths.flatMap((p) => p.legIds.flatMap((id) => [...(this.censusOf.get(id) ?? [])])),
     );
     return [...this.fittings.values()].filter((f) => keys.has(f.key));
   }
-  /** A heal's proposed-fitting leg per main element its branch path continues into. */
   private healPaths = new Map<string, Map<number, string>>();
-  /** R-B: the cause of the leg being priced, stamped on every blocker it raises. */
   private cause: string | undefined;
-  /** Loss-rule key to table, where a person swapped one (`inputs.tables`). */
   readonly choices: Choices;
-  constructor(
-    readonly input: PricingInput,
-    readonly g: Graph,
-  ) {
+  readonly input: PricingInput;
+  readonly g: Graph;
+  constructor(input: PricingInput, g: Graph) {
+    this.input = input;
+    this.g = g;
     this.choices = Object.fromEntries(
       Object.entries(input.inputs.tables).map(([key, table]) => [key, table.value]),
     );
@@ -241,7 +209,6 @@ class Pricer {
     return minted.id;
   };
 
-  /** A kernel result as a leg's loss, or the blocker that withholds it. */
   private take(
     p: PricedLeg,
     el: number,
@@ -254,7 +221,6 @@ class Pricer {
         ids: [
           this.block({
             kind: "implausible-loss",
-            // The element the leg is charged to: a proposed transition's stand-in node has no id.
             elementId: el,
             effectInWg: round(p.implausible.coefficient * pv),
             detail: p.unpriced!,
@@ -287,11 +253,6 @@ class Pricer {
     return { lossInWg: p.lossInWg, ids: [] };
   }
 
-  /**
-   * Price the leg of state `s` leaving by `out`. `share`: one path through a takeoff entered from
-   * its branch whose air divides both ways along the main (`splitShare`), keyed by the main element
-   * the path continues into and carrying that path's own flow.
-   */
   leg(
     w: Walk,
     flows: Flows,
@@ -316,10 +277,6 @@ class Pricer {
     }
   }
 
-  /**
-   * The landing a takeoff entered from its branch hands its air to (R-Q4 split: the landing is a
-   * walked child), and the flow on each way out of it along the main.
-   */
   private landingOf(w: Walk, flows: Flows, s: number) {
     const st = w.states[s]!;
     const tap = st.el;
@@ -340,11 +297,6 @@ class Pricer {
     return { landing, ways };
   }
 
-  /**
-   * On the supply, the path's own share through a takeoff entered from its branch whose collar air
-   * divides both ways along the main: the main element it continues into and the flow it carries
-   * there. Null for every other leg (one shared leg prices them).
-   */
   private splitShare(w: Walk, flows: Flows, side: Side, chain: number[], k: number, e: End) {
     if (side !== "supply") return null;
     const at = this.landingOf(w, flows, chain[k]!);
@@ -398,7 +350,6 @@ class Pricer {
       leg.lossSource = { kind: "default", ref: "carries none of this fan's flow" };
     } else if (cfm != null) {
       const r = this.price(w, flows, side, s, out, cfm);
-      // Test-visible receipt: the wire evidence omits per-piece length, cfm and drop; keep this off the wire.
       if (r.testVisiblePieceReceipt)
         Object.defineProperty(leg, "testVisiblePieceReceipt", { value: r.testVisiblePieceReceipt });
       p = r.p;
@@ -428,12 +379,6 @@ class Pricer {
     return ids;
   }
 
-  /**
-   * A fitting on a leg whose flow is unknown stays in the census, unpriced, under the rule it would
-   * match: the path's no-flow blockers withhold it, never a not-priced blocker of its own. Without
-   * this row the census silently lost every fitting of a fan whose flow went unknown (MUAS-1 at
-   * cloud Chadds r22: 44 rows to 1 after two kind rulings, 2026-10-30).
-   */
   private unknownFlowRow(w: Walk, side: Side, s: number, out: number | undefined) {
     const st = w.states[s]!;
     const e = st.el;
@@ -444,8 +389,6 @@ class Pricer {
     const conn = (i: number | undefined) => e.connectors.find((c) => c.index === i);
     const [inlet, outlet] = side === "supply" ? [conn(st.in), conn(out)] : [conn(out), conn(st.in)];
     const facts = fittingFacts({ fitting: e, inlet, outlet });
-    // Elbows and transitions match on geometry alone; a junction rule reading flow ratios may not
-    // match at a nominal flow, and then the row names no rule (it is priced once the flow is known).
     const rule = facts.inputError ? undefined : LOSS_RULES.find((r) => r.when(facts, { q: 1 }));
     const chosen = rule ? this.input.inputs.tables[rule.key] : undefined;
     this.fittings.set(key, {
@@ -493,8 +436,6 @@ class Pricer {
     };
     const stated = this.input.inputs.components[String(e.id)]?.drop;
     if (stated && stated.value != null) return drop(stated.value, provenance(stated));
-    // A refused drop (invalid) withholds the leg with its ref unless it is a model placeholder a loss rule prices.
-    // An invalid winning layer blocks fallback (work-value.ts), so a person's or Pea's unreadable drop never falls to a rule (P-054).
     if (stated?.status === "invalid" && stated.source !== "model")
       return drop(
         null,
@@ -505,16 +446,12 @@ class Pricer {
     if (e.kind === "terminal") {
       const resolved = this.input.inputs.terminals[String(e.id)]?.drop;
       if (!resolved) return drop(null, "terminal not in inputs");
-      // A catalogue and the terminal-drop criterion can come from the same settings tier.
       const isDefault = resolved.ref === `${resolved.source}:${terminalDropCriterion}`;
       return drop(resolved.value, provenance(resolved), isDefault);
     }
     if (e.kind === "equipment") return drop(null, "inline equipment; no typed drop");
-    // What is left is the model's refused family placeholder (Chadds' 302 dampers at 1.0).
     const placeholder = stated && stated.value == null ? stated.ref : undefined;
     if (isTap(e)) return this.tap(w, flows, side, s, cfm);
-    // A tee walked in at its run: the run port faces the fan on both sides. On the return the air
-    // leaves by that port, so the branch and straight converge into it.
     const tee = teePorts(e, conn(st.in));
     const converging = side === "return" && tee != null;
     const [inlet, outlet] =
@@ -536,13 +473,6 @@ class Pricer {
     return { p, ids: this.take(p, e.id).ids };
   }
 
-  /**
-   * Price a fitting leg and record it in the census. The rule's own match prices it; where none
-   * matches, the rule a person assigned its family (ducts LEDGER 2026-10-29: `ruleAssignments` by
-   * family, then the rule's own match). The sheet reads an assignment only where no rule matches, so
-   * closing one unmatched elbow never reprices the family's matched ones; `inputs.tables` swaps the
-   * table either reads.
-   */
   private fit(
     input: Extract<LegInput, { kind: "fitting" }>,
     key = String(input.fitting.id),
@@ -564,7 +494,6 @@ class Pricer {
       this.input.grids,
       this.choices,
     );
-    // P-107: a typed branch drop substitutes only for a refused straight loss, never a rule price.
     if (
       p.lossInWg == null &&
       stated &&
@@ -587,8 +516,6 @@ class Pricer {
     const src = p.source?.kind === "rule" ? p.source : null;
     const rule = src ? ruleByKey(src.rule) : assigned ? ruleByKey(assigned.value) : matched;
     const chosen = rule ? this.input.inputs.tables[rule.key] : undefined;
-    // A proposed fitting is no element: its identity is its path key and pair (a transition's
-    // stand-in node has no id), never a sentinel element id.
     const identity = proposed
       ? { key, elementId: null, proposed }
       : { key, elementId: input.fitting.id };
@@ -623,8 +550,6 @@ class Pricer {
       unpriced: p.unpriced,
       typed: null,
     };
-    // A tap has both branch and straight prices. Show its controlling loss, never visitation order.
-    // An unpriced leg still withholds the fitting regardless of other priced legs.
     const had = this.fittings.get(key);
     if (
       !had ||
@@ -635,7 +560,6 @@ class Pricer {
     return p;
   }
 
-  /** Taps on duct state `s` with their branch flow; null when a branch's flow is unknown. */
   private tapsOn(w: Walk, flows: Flows, s: number) {
     const duct = w.states[s]!.el as Segment;
     const taps = [];
@@ -651,7 +575,6 @@ class Pricer {
       );
       if (draws.some((d) => d.cfm == null)) return null;
       const siblingCfm = draws.reduce((sum, d) => sum + (d.cfm ?? 0), 0);
-      // A sibling joins the walk at this station; splitTappedDuct subtracts in walk order.
       taps.push({ tap, branchCfm: (f?.cfm ?? 0) - siblingCfm, siblingCfm });
     }
     return taps;
@@ -701,9 +624,7 @@ class Pricer {
             ],
       );
     } else {
-      // Entered by a tap on its side (or at a proposed tap's landing point, R-Q4): friction from
-      // the tap to the connector it leaves by.
-      // ponytail: taps passed on the way are not charged here; the split above covers the usual entry.
+      // TODO: 2026-12-21 Include intervening tap losses before pricing paths that enter a duct at a side tap and cross another.
       const first = duct.connectors
         .filter((c) => c.kind !== "curve")
         .sort((a, b) => dist(a.point, duct.polyline[0]!) - dist(b.point, duct.polyline[0]!))[0];
@@ -744,7 +665,6 @@ class Pricer {
       velocityFpm: head?.velocityFpm ?? null,
       source: head?.source?.kind === "friction" ? { ...head.source, rateInWgPer100Ft: rate } : null,
       unpriced: null,
-      // Equivalent feet: the straight length, plus any Cs charged on it at this duct's own rate.
       equivalentFt: rate ? (loss / rate) * 100 : length,
       lengthFt: length,
     };
@@ -757,9 +677,6 @@ class Pricer {
         lossInWg: priced[i]?.lossInWg ?? null,
       })),
       note: `, ${round(length)} ft${cs.length ? `, ${cs.length} tap(s) passed (Cs: ${cs.map((p) => p.elementId).join(", ")})` : ""}${cs.flatMap((p) => (p.source?.kind === "drop" ? [`; ${p.source.source}`] : [])).join("")}`,
-      // The flow the leg is priced at where it enters, the same piece its velocity is read from: a
-      // duct left by a tap on its side carries the upstream flow up to that tap (RV-15's tap on
-      // 14682079 is fed 150 cfm through 4.93 ft of the 10 in main), never the branch's 35.
       ...(head && pieces[0] ? { cfm: pieces[0].cfm } : {}),
     };
   }
@@ -777,10 +694,6 @@ class Pricer {
     const main = isSegment(parent.el) ? parent.el : null;
     const fromSide = main && main.connectors.find((c) => c.index === st.via)?.kind === "curve";
     if (!main || !fromSide) {
-      // Entered from the branch. R-Q4 split: the landing duct is a walked child, so the main's
-      // flows are the ones the walk carries each way along it. Q4 merge (foreign landing): the
-      // receiving stream is not this fan's to invent; its connector flow metadata, else the branch
-      // is unpriced.
       const mainPort = tap.connectors.find((c) => c.index !== st.in);
       const mainPeer = mainPort ? peerTarget(mainPort) : null;
       const receiving = mainPeer && this.g.byId.get(mainPeer.elementId);
@@ -795,17 +708,6 @@ class Pricer {
           : receiving && isSegment(receiving)
             ? receiving.connectors.reduce((max, c) => Math.max(max, c.flowCfm ?? 0), 0)
             : 0;
-      // Air direction at the junction: a merge on the supply is this fan's branch joining the
-      // receiving main (converging); on the return the branch draws from that main (diverging).
-      // A split (the landing walked by this fan) carries air along the main from the collar. On
-      // the return the streams meet in the collar: a converging bullhead tee, branch 1 the larger
-      // stream (ER5-5 / ED5-4). On the supply, when the collar's air divides both ways, each path is
-      // its own leg (`splitShare`) at its own share of the real collar total, a diverging bullhead
-      // (SD5-18, loss-rules' bullhead-diverging-round), never one leg charged on both paths at a
-      // main flow invented beside the collar (MUAS-1 takeoff 14806947, fix6 4). One way along the
-      // main on the supply, the same rule with one path on the tap table: Qc is the real collar
-      // total, never the branch plus the main it turns into (2x the collar flow, FC-23's 13885163,
-      // 9448322, 9448375; fix6, coordinator ruling 2026-10-29).
       const split = modelled > 0;
       const bullhead = split && side === "return";
       const divides = split && side === "supply";
@@ -839,8 +741,6 @@ class Pricer {
           outlet: undefined,
           main: receiving,
           converging: split ? side === "return" : side === "supply",
-          // With loss-rules' bullhead-diverging-round (SD5-18), the two-way supply split is a
-          // diverging bullhead per path.
           bullhead: bullhead || (divides && twoWay),
         }),
       });
@@ -887,14 +787,12 @@ class Pricer {
         inlet: tap.connectors.find((c) => c.index === st.in),
         outlet: undefined,
         main,
-        // Walked main to branch: on the return the air runs branch to main, converging.
         converging: side === "return",
       }),
     });
     return { p, ids: this.take(p, tap.id).ids };
   }
 
-  /** One path per end, legs priced, equivalent feet at each leg's own rate. */
   paths(w: Walk, flows: Flows, side: Side, ends: readonly End[] = w.ends): CalcPath[] {
     const uses = (e: End, h: Walk["heals"][number]) =>
       (e.state === h.state && e.out === h.out) ||
@@ -938,7 +836,6 @@ class Pricer {
         const after = h.state === 0 ? -1 : chain.indexOf(h.state);
         const id = after < 0 ? null : legsOf(w, e)[after];
         const at = id == null ? 0 : legIds.indexOf(id) + 1;
-        // The extension, then the one path through its proposed fitting this end takes.
         const own = [`heal:${h.proposal.pair.join("|")}:extension`];
         const toward = this.towardOf(w, h, chain, e);
         const fitting =
@@ -977,10 +874,6 @@ class Pricer {
     });
   }
 
-  /**
-   * Every leg's typed evidence (L2-1), from the kernel's own result before any text is formatted:
-   * a coefficient and its velocity pressure reproduce the loss; a drop names the resolved value.
-   */
   evidence() {
     const { inputs } = this.input;
     for (const leg of Object.values(this.legs)) {
@@ -991,7 +884,6 @@ class Pricer {
         inputs.components[String(leg.elementId)]?.drop ??
         inputs.terminals[String(leg.elementId)]?.drop;
       leg.evidence =
-        // Straight geometry remains evidence when a passed tap's lookup leaves this leg unpriced.
         leg.lossInWg == null && src?.kind !== "friction"
           ? { kind: "unpriced", issueId: done?.blockerIds[0] ?? `pricing:${leg.id}` }
           : src?.kind === "friction"
@@ -1019,8 +911,7 @@ class Pricer {
                     ? sourced(typed)
                     : src?.kind === "drop" && stated?.value === leg.lossInWg
                       ? sourced(stated)
-                      : // No resolved input states this number: the engine set it (a leg carrying none of this fan's flow, an untyped proposed path).
-                        resolveValue(
+                      : resolveValue(
                           {
                             default: observed(
                               "default",
@@ -1045,9 +936,7 @@ class Pricer {
     const { proposal } = h;
     const source = w.states[h.state]!.el;
     const key = `heal:${proposal.pair.join("|")}`;
-    // TODO: Y3 (Manual D #5 defect 7) owed: this note still spells `id:port to id:port`; no web pane
-    // renders heal notes today, and heal-refusal.test parses the ids out of it. Carry the pair as a
-    // field and name the ends with g.name before any surface draws it.
+    // TODO: 2026-12-21 Carry both port IDs as fields and show names before rendering heal notes.
     const note = `${proposal.kind} ${proposal.pair.join(" to ")}; ${proposal.risk}`;
     this.healNotes.add(note);
     const port = source.connectors.find((c) => c.index === proposal.from.connector)!;
@@ -1083,13 +972,7 @@ class Pricer {
     const legs = [extension];
     const paths = new Map<number, string>();
     if (proposal.fittingChange) {
-      // kaitpw 2026-10-29: a proposed tee or tap is an ordinary fitting with two sides, priced per
-      // path from the flows on its main and branch, never one combined number charged on the source
-      // element (which keeps its own loss). Walked from its open end, every path this fan takes
-      // through it is a branch path, one per main side it continues into; the run through it is
-      // priced where a fan crosses the occupied connection (`straightRuns`).
       const directions = this.healDirections(w, flows, h);
-      // A transition's one direction is its landing: one straight path, keyed `>straight`.
       for (const d of directions) {
         const leg = this.proposedBranch(side, h, source, d, directions, flowSource);
         paths.set(d.toward, leg.id);
@@ -1100,11 +983,6 @@ class Pricer {
     proposal.assumedLegs = legs;
   }
 
-  /**
-   * The main sides a heal's branch path continues into, with this fan's flow on each: a tee's two
-   * entered elements (the occupied connection's both sides), a tap's landing duct both ways along
-   * its body, a join's one target.
-   */
   private healDirections(w: Walk, flows: Flows, h: Walk["heals"][number]) {
     const kids = w.states.flatMap((st, i) =>
       i > 0 && st.parent === h.state && st.via === h.out ? [i] : [],
@@ -1125,7 +1003,6 @@ class Pricer {
       );
     }
     return kids.map((k) => {
-      // Every leg leaving the kid; a terminal's has no out connector (`${k}>`).
       const outs = [...flows.leg.keys()]
         .filter((key) => key.startsWith(`${k}>`))
         .map((key) => key.slice(key.indexOf(">") + 1))
@@ -1138,7 +1015,6 @@ class Pricer {
     });
   }
 
-  /** The main element an end's path continues into past a heal's proposed fitting. */
   private towardOf(w: Walk, h: Walk["heals"][number], chain: number[], e: End): number | null {
     const at = chain.findIndex(
       (s) => w.states[s]!.parent === h.state && w.states[s]!.via === h.out,
@@ -1151,14 +1027,6 @@ class Pricer {
     return (outPort && peerTarget(outPort)?.elementId) ?? kid.el.id;
   }
 
-  /**
-   * One branch path through a heal's proposed fitting: a takeoff whose collar is the open end's
-   * section and whose main is the landing's, priced by the takeoff and junction rules (or the rule
-   * a person assigned `proposed tee` / `proposed tap`) from this fan's flow on each main side. A
-   * typed drop on this path stands in only where a person typed one; there is no default.
-   * A proposed transition (C3: a capped landing, the cap removed) has one path, `straight`, priced
-   * by the transition rules between the open end's and the landing's sections.
-   */
   private proposedBranch(
     side: Side,
     h: Walk["heals"][number],
@@ -1191,7 +1059,6 @@ class Pricer {
     };
     this.legs[leg.id] = leg;
     this.onLeg(leg.id, key);
-    // The same proposal may be priced on both walks; a path some walk could not price stays shown.
     const census = (row: Partial<Omit<FittingPricing, "key" | "elementId" | "proposed">>) =>
       this.fittings.get(key)?.unpriced != null ||
       this.fittings.set(key, {
@@ -1222,7 +1089,6 @@ class Pricer {
       return leg;
     }
     if (d.cfm == null) {
-      // The path's own no-flow blockers withhold it; the fitting is priced once the flow is known.
       leg.lossSource.ref = `proposed ${proposal.kind} ${pairText} branch toward ${d.toward}: flow unknown`;
       census({ unpriced: "this path's flow is unknown" });
       settle([]);
@@ -1262,7 +1128,6 @@ class Pricer {
       );
     const port = source.connectors.find((c) => c.index === proposal.from.connector);
     const target = this.g.byId.get(proposal.to.elementId);
-    // A tap lands on a duct body (the duct's section); a tee on an occupied connector (its section).
     const landing =
       proposal.kind === "tap"
         ? target && isSegment(target)
@@ -1313,10 +1178,6 @@ class Pricer {
     const active = directions.filter((x) => (x.cfm ?? 0) > 0);
     const total = active.reduce((a, x) => a + x.cfm!, 0);
     const largest = Math.max(...active.map((x) => x.cfm!));
-    // One main side carrying this fan's air: the air turns between branch and main (converging on
-    // the supply, the branch drawing from the main on the return). Both sides: a bullhead on the
-    // return (the larger stream's Cb1, as a real takeoff entered from its branch); on the supply the
-    // collar's air divides, each path read on the diverging takeoff table at its own share.
     const twoWay = active.length > 1;
     const legFlows: LegFlows = !twoWay
       ? { through: d.cfm, branch: d.cfm, upstreamMain: d.cfm, downstreamMain: 0 }
@@ -1361,7 +1222,6 @@ class Pricer {
   }
 
   private sites?: { pair: [string, string]; ends: [string, string] }[];
-  /** Accepted tees: the occupied connection each replaces (both sides), from the join rulings alone. */
   private teeSites() {
     if (this.sites) return this.sites;
     const parse = (k: string) => {
@@ -1389,13 +1249,7 @@ class Pricer {
     return this.sites;
   }
 
-  /**
-   * The straight path through an accepted tee: a fan crossing the occupied connection the tee
-   * replaces. Its branch is the other side's open end, which carries none of this fan's air, so the
-   * run is passed without a Cs leg, as a real takeoff with no branch flow is (`splitTappedDuct`);
-   * a typed drop on the straight path is charged where a person typed one.
-   * ponytail: a fan that also reaches the branch (both paths its own) is not priced Cs here.
-   */
+  // TODO: 2026-12-21 Price the straight-through coefficient when a fan reaches both sides of the proposed tee.
   private straightRuns(w: Walk, flows: Flows, chain: number[], legIds: string[]) {
     const sites = this.teeSites();
     if (!sites.length) return [];
@@ -1455,12 +1309,6 @@ class Pricer {
 
 const dist = (p: number[], q: number[]) => Math.hypot(...p.map((v, k) => v - q[k]!));
 
-/**
- * The flow on leg (`s`, `out`) that crossed into `s` from its parent: the leg's flow less the
- * R-SHARE draws whose junction is `s` itself. A sibling joining at `s` (the four ERVs at plenum
- * 14106988) draws its air from there out to the shared terminal; that air never crosses what feeds
- * `s`, so a proposed fitting in front of `s` carries this fan's own flow, not the section's sum.
- */
 function crossing(w: Walk, flows: Flows, s: number, out: number | undefined): number | null {
   const f = flows.leg.get(legKey(s, out));
   if (!f || f.cfm == null) return f ? null : 0;
@@ -1476,15 +1324,6 @@ function crossing(w: Walk, flows: Flows, s: number, out: number | undefined): nu
 }
 
 type Port = Node["connectors"][number];
-/**
- * The virtual fitting a proposed transition prices (C3): one In and one Out connector in the air's
- * direction (supply leaves by the landing, return arrives through it) and an included angle taken
- * from the proposal's own geometry, the transition filling the gap it closes: per axis
- * 2 atan(|size difference| / 2 gap), the larger axis (ASHRAE SD4/SR4 use the larger angle), 180 deg
- * (abrupt) at a zero gap. That is a geometric reading of the proposal, not a type-name guess
- * (geometry.ts); a longer transition is gentler, so a person swaps the table or types the drop.
- * Equal sections state no angle and price nothing.
- */
 function proposedTransition(side: Side, source: Port, landing: Port, gapIn: number) {
   const dims = (c: Port) =>
     c.shape === "round"
@@ -1527,7 +1366,6 @@ function totals(pricer: Pricer, paths: CalcPath[], allowanceInWg: number): SideT
   const legs = worst ? worst.legIds.map((id) => pricer.legs[id]!) : [];
   const telFt = round(legs.reduce((a, l) => a + (l.equivalentFt ?? 0), 0));
   const worstPath = complete && worst ? worst.knownInWg : null;
-  // Rate the duct and fittings actually run at: the worst path less its typed drops, over TEL.
   const drops = legs
     .filter((l) => l.lossSource.kind === "drop" || l.lossSource.kind === "default")
     .reduce((a, l) => a + (l.lossInWg ?? 0), 0);
@@ -1542,7 +1380,6 @@ function totals(pricer: Pricer, paths: CalcPath[], allowanceInWg: number): SideT
   };
 }
 
-/** Worst first; A-INFLOW source paths after every outlet path, since a source is never the critical run. */
 const rank = (paths: CalcPath[], inflowEnds: ReadonlySet<number>) => {
   const order = new Map(paths.map((p, i) => [p, inflowEnds.has(i) ? 1 : 0]));
   return paths.sort(
@@ -1556,7 +1393,6 @@ const rank = (paths: CalcPath[], inflowEnds: ReadonlySet<number>) => {
 const carrying = (e: End) =>
   e.end.kind === "terminal" || e.end.kind === "roster-fan-port" || e.end.kind === "joins-other-fan";
 
-/** The ends choose direction; connector metadata breaks ties only. */
 function endDirection(
   w: Walk,
   g: Graph,
@@ -1567,9 +1403,6 @@ function endDirection(
   for (const e of w.ends) {
     const el = g.byId.get(e.end.elementId);
     if (!el) continue;
-    // An end at another fan is an encounter, and `ENCOUNTERS` explains it on either side (a discharge
-    // met on the supply is backflow, on the return an inflow), so it is no evidence of this fan's
-    // direction and does not vote (FANS-W2-COSUPPLY).
     if (e.end.fan && e.end.fan.unitId !== w.states[0]?.el.id) continue;
     if (e.directionHint) {
       score += e.directionHint === "supply" ? 1 : -1;
@@ -1585,10 +1418,6 @@ function endDirection(
       .replaceAll(" ", "")
       .toLowerCase();
     if (!isSegment(el) && e.end.kind === "terminal") {
-      // Q1 (kaitpw): an outdoor louver is where outside air enters, so its side is the inlet whatever
-      // else that side reaches (MUAS-1's louver plenum also feeds four ERV intakes, each a discharge vote).
-      // Greenheck's stationary louver series (ESD, EDD, EDJ, EHH, ESJ, ESK) carry no "louver" word:
-      // Chadds' "Greenheck Circular ESD-403" is classified Supply Air, flow in, 1120 cfm.
       if (
         /louver|louvre|outside|outdoor|intake|\b(ESD|EDD|EDJ|EHH|ESJ|ESK)-?\d/i.test(
           `${el.family ?? ""} ${el.type ?? ""}`,
@@ -1619,15 +1448,10 @@ function endDirection(
       reasons.add("outdoor-air end");
     }
   }
-  // A merge into another fan's return is discharge evidence even when no terminal lies on this fan's side.
 
   return { score, source: [...reasons].join("; ") || "no classified end" };
 }
 
-/**
- * A side's delivered flow: the sum of its carrying outlet ends; null if any lacks one. A side
- * with no outlet (an ERV intake fed by a MUAS) carries the sum of its inflows.
- */
 const sideSum = (f: Flows, w: Walk) => {
   const inflow = new Set(f.inflows.map((x) => x.end));
   const all = w.ends.map((e, i) => [e, f.end[i], i] as const).filter(([e]) => carrying(e));
@@ -1669,8 +1493,6 @@ function buildCalcPass(
   if (b) terminateMerges(b, input.roster);
   const aRule = endDirection(a, g, input.roster),
     bRule = b ? endDirection(b, g, input.roster) : null;
-  // Q4 (kaitpw 2026-11-16): the family's connector direction sets the roles; the ends decide only
-  // where the family states none (unknown or bidirectional metadata manufactures no direction).
   const family =
     pairedInlet == null ? null : familyDischarge(unit, input.fan.portIndex, pairedInlet);
   const networkSwap = !!bRule && bRule.score > aRule.score;
@@ -1691,9 +1513,6 @@ function buildCalcPass(
           evidence: `c${input.fan.portIndex} ${aRule.source} (score ${aRule.score}); c${pairedInlet} ${bRule.source} (score ${bRule.score})`,
         }
       : null;
-  // The unit's own flow: typed is the side-stream exception's asserted flow, a Revit value (a retired flow included, ADR 0053)
-  // its design parameter; absent both, an ordinary fan's flow is the sum of its ends (never an input). A `model` 0 is a 0 Pe
-  // wrote (the resolver states an unwritten 0 as null), so it stays the flow it was while typed.
   const unitCfm = input.inputs.units[String(unit.id)]?.cfm;
   const authored = unitCfm?.source === "Work" || unitCfm?.source === "run";
   const typedCfm = authored ? unitCfm.value : null;
@@ -1713,25 +1532,15 @@ function buildCalcPass(
           },
         )
       : new Map();
-  // An unknown assumed flow (an unbounded ERV, 0 with a line) is no flow to split: shares stay no-flow.
   const known = (f: AssumedFlow | undefined) => (f && f.cfm > 0 ? f : null);
   const assumedDesign = known(derived.get(`${unit.id}:${input.fan.portIndex}`));
-  // A-INFLOW / A-COMPLETE: an ordinary fan's flow is the sum of its ends; other-fan ends are sources.
   const ordinary = designCfm == null && typedCfm == null;
-  // R-SIB: other fans reached at the port that shares this side's trunk are siblings. Departs from
-  // R-SIB's "ordinary fans only" (2026-10-28) under R-SHARE (ducts LEDGER 2026-10-29, receiving
-  // design flows weight the split): a side-stream unit's intake shares its louver with other units'
-  // inlets, and those are co-consumers drawing their own flow, not receivers of this unit's flow.
-  // What still holds: a sibling never takes a share of this fan's flow.
   markSiblings(swap ? b! : a, "supply");
   if (b) markSiblings(swap ? a : b, "return");
   const flowOpts: FlowOptions = {
     terminalFlowNote: input.terminalFlowNote,
     name: g.name,
     terminalCfm,
-    // Whatever its source: a receiving unit's design flow read from Revit weights the split exactly
-    // as a typed one does (ducts LEDGER 2026-10-29). A 0 is a share, typed or written by Pe (ADR 0053);
-    // a 0 Pe never wrote resolves null and is unset.
     unitCfm: (unitId) => {
       const u = input.inputs.units[String(unitId)]?.cfm;
       return u?.value != null ? { cfm: u.value, source: provenance(u) } : null;
@@ -1761,9 +1570,6 @@ function buildCalcPass(
     if (w) {
       for (const [id, blocker] of w.blockers) pricer.blockers.set(id, blocker);
     }
-  // A side whose one end carries nothing (an intake, an open end) carries the other side's flow;
-  // so does a side whose one end is a terminal its siblings share (R-SHARE: its stated flow is a
-  // cross-check). Siblings are not this fan's ends. The lone end's index, else null.
   const lone = (w: Walk) => {
     const own = w.ends.flatMap((e, i) => (e.end.kind === "sibling-fan" ? [] : [i]));
     const i = own.length === 1 ? own[0]! : null;
@@ -1790,7 +1596,6 @@ function buildCalcPass(
           },
         }
       : onSide(w);
-  // Both sides lone and shared (a co-supplied grille and a shared intake): the supply states its share first.
   const retFirst = !!ret && single(supply.w) && !single(ret.w);
   const retFlows = ret && retFirst ? flowsOf(ret.w, onSide(ret.w), pricer.block) : null;
   const supplyFlows = flowsOf(
@@ -1858,8 +1663,6 @@ function buildCalcPass(
       "direction",
       `inlet ${inlet ?? "none"}, discharge ${discharge}: ${directionMismatch ? `the network's ends read discharge c${directionMismatch.networkDischarge} (${directionMismatch.evidence}); ` : ""}${directionSource}`,
     ),
-    // Compare the shared resolver's authored/model value with the independently walked sum.
-    // Open ends make the sum partial; never allocate their unknown flow to erase a conflict.
     ...(unitCfm?.value != null && walkedFlow != null && Math.abs(unitCfm.value - walkedFlow) > 0.5
       ? [
           note(
@@ -1890,7 +1693,6 @@ function buildCalcPass(
         x.cfm,
       );
     }),
-    // R-SIB: one line per sibling end, named for the fan and where it was reached.
     ...[
       ...supply.w.ends.map((e) => [e, "supply"] as const),
       ...(ret ? ret.w.ends.map((e) => [e, "return"] as const) : []),
@@ -1903,8 +1705,6 @@ function buildCalcPass(
           `sibling ${tagOf(fan.unitId) || g.name(fan.unitId)} at ${g.name(e.end.elementId)}: reached at its ${e.reached} on this fan's ${side} side; shares the trunk`,
         );
       }),
-    // R-SHARE: each sibling's draw on a shared terminal, then each shared terminal's consumers
-    // summed against the flow it states (a cross-check, not the source).
     ...[[supply.w, supplyFlows] as const, ...(ret ? [[ret.w, returnFlows!] as const] : [])].flatMap(
       ([w, f]) => [
         ...f.draws.map((d) => {
@@ -1920,9 +1720,6 @@ function buildCalcPass(
           const own = f.end[k];
           const drawn = f.draws.filter((d) => d.terminal === k);
           const id = w.ends[k]!.end.elementId;
-          // The flow the terminal states: its resolved design value, else Revit's own connector flow.
-          // History 6 bars Revit's flow as a per-terminal source; a cross-check only reads it (the
-          // Chadds louver 14088043 states 1120 there while its airflow slot is empty).
           const resolved = input.inputs.terminals[String(id)]?.cfm;
           const node = g.byId.get(id);
           const revit =
@@ -1946,14 +1743,11 @@ function buildCalcPass(
         }),
       ],
     ),
-    // R-CAP: every open end the walk skipped on a person's capped ruling.
     ...[
       ...new Map(
         [...a.capped, ...(b?.capped ?? [])].map((c) => [`${c.elementId}:${c.connector}`, c]),
       ).values(),
     ].map((c) => note("capped", `an open end on ${g.name(c.elementId)} ruled capped`)),
-    // Every auto-join the walks took, priced leg or not: a join that closes two walked stubs
-    // into a loop (R-FACE) leaves no leg on any path, and is still a closure the engine took.
     ...[
       ...new Set([
         ...pricer.autoJoinNotes,
@@ -1966,8 +1760,6 @@ function buildCalcPass(
     ...Object.values(pricer.legs)
       .filter((l) => l.lossSource.ref.startsWith("merge boundary"))
       .map((l) => note("merge", `merge ${g.name(l.elementId)} branch loss: ${l.lossSource.ref}`)),
-    // Disclose canonical loop cuts on sides this claim walks: estimate is shown under a named cut,
-    // while CoverageGap{kind:"loop"} keeps required ESP incomplete.
     ...[
       ...supply.w.rejoins.map((r) => ["supply" as const, r] as const),
       ...(ret ? ret.w.rejoins.map((r) => ["return" as const, r] as const) : []),
@@ -1983,16 +1775,13 @@ function buildCalcPass(
   const captureDigest = input.snapshot.digest;
   const basis = basisOf(captureDigest, [input.fan, inlet, input.inputs, input.assumeServedFlow]);
   const network = basisOf(captureDigest, [input.inputs, input.roster]);
-  // ENCOUNTERS: every other fan this fan's air meets; a tie-in's static is the host's own calc (H5).
   const self = fanKey(input.fan);
   const buildHost = (host: FanPortRef): HostCalc => {
-    // H5 consumes the known claim only; a host's heal preview cannot supply required pressure.
     const calc = buildCalcPass(
       { ...input, fan: host, dependents: [...(input.dependents ?? []), self] },
       false,
       hosts,
     );
-    // Accepted cycle gaps depend on the ancestor chain; unruled reads do not enter the claim.
     if (!calc.claim.coverage.some((gap) => gap.kind === "cycle")) hosts.set(fanKey(host), calc);
     return calc;
   };
@@ -2063,7 +1852,6 @@ function buildCalcPass(
         source: `${read.source} (fan ${fanKey(m.encounter.host)} at ${g.name(m.encounter.elementId)})`,
       };
   }
-  // Q3: backflow is an error on the calc and the picture whatever a person ruled.
   for (const m of met) {
     const reason =
       deadheads.get(backflowId(m.encounter)) ??
@@ -2083,8 +1871,6 @@ function buildCalcPass(
         },
       });
   }
-  // Q4 (implementor default 2026-11-16, queued to the owner): a family direction the network reads the
-  // other way is an error, and an unruled error is never a warning, so it withholds `complete`.
   if (directionMismatch)
     pricer.blockers.set(`direction-mismatch:${unit.id}`, {
       id: `direction-mismatch:${unit.id}`,
@@ -2124,7 +1910,6 @@ function buildCalcPass(
     basis,
     network,
     claim,
-    // P-030: rated reads its own slot or stated inputs; required reads only the claim.
     esp: {
       rated: sourced(input.inputs.units[unitId]?.esp),
       required: claim,
@@ -2152,7 +1937,6 @@ function buildCalcPass(
     paths,
     totals: { supply: sT, return: rT, requiredEspInWg: required, requiredEspAssumedInWg: required },
     assumed: { paths, legs: pricer.legs, blockers },
-    // Only what a path or the fan carries; a branch cut to another fan keeps its blockers off this sheet.
     blockers,
     notes,
     fittings: pricer.fittingsOn(paths),
@@ -2160,7 +1944,6 @@ function buildCalcPass(
   };
 }
 
-/** A blocker's typed row: where its closer writes and what it offers, as data (L1-3). */
 function issueOf(
   b: Blocker,
   g: Graph,
@@ -2188,9 +1971,7 @@ function issueOf(
         : b.closer.candidate
           ? { kind: "heal", pair: b.closer.candidate.pair }
           : b.kind === "unknown-drop" && kind === "terminal"
-            ? // No offer rides here: an offer names its caller, and the engine has none. The firm's terminal
-              // drop a caller may take is `inputs.criteria.terminalDropInWg`, with its own source and ref.
-              cell("terminalDrops")
+            ? cell("terminalDrops")
             : b.kind === "unknown-drop" || b.kind === "not-priced" || b.kind === "implausible-loss"
               ? cell("componentDrops")
               : b.kind === "no-flow" && kind === "terminal"
@@ -2207,9 +1988,7 @@ function issueOf(
   };
 }
 
-/** Reuse exactly the same flow/pricing rules for known and continued heal walks. */
 export function buildCalc(input: BuildCalcInput): Calc {
-  // Share known host claims across both passes; cycle checks precede reuse, and caller maps stay read-only.
   const hosts = new Map(input.hosts);
   const known = buildCalcPass(input, false, hosts);
   const assumed = buildCalcPass(input, true, hosts);
@@ -2227,8 +2006,6 @@ export function buildCalc(input: BuildCalcInput): Calc {
       );
     }
   known.notes.push(...assumed.notes.filter((n) => n.kind === "heal" || n.kind === "assumed-flow"));
-  // One row per fitting across both passes: the known pass's, unless the assumed pass could not
-  // price it (an assumed-only blocker cites that row, so the row must say why).
   const rows = new Map(known.fittings.map((f) => [f.key, f]));
   for (const f of assumed.fittings)
     if (!rows.has(f.key) || (f.unpriced != null && rows.get(f.key)!.unpriced == null))
@@ -2240,13 +2017,11 @@ export function buildCalc(input: BuildCalcInput): Calc {
   return known;
 }
 
-/** One chain between an asserted start and end; priced at the typed flow; no ESP claim. */
 export function buildChain(input: BuildChainInput): Chain {
   const g = graphOf(input.snapshot);
   const pricer = new Pricer(input, g);
   const start = g.byId.get(input.start.elementId);
   if (!start) throw new Error(`start ${input.start.elementId} is not in the snapshot`);
-  // ponytail: the start element is the root and is not priced; start at the unit or terminal itself.
   const w = walkFrom(g, start, input.start.connector, {
     roster: input.roster,
     rulings: input.inputs.rulings.joins,

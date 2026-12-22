@@ -15,23 +15,16 @@ import { said } from "./command-button";
 import type { CommandOutcome } from "./use-command";
 import type { WorkDoor, WorkOutcome } from "./use-work";
 
-/** A home file as its route last read it. `sha256` null: the home holds no such file yet. */
 export interface SavedFile {
   readonly text: string;
   readonly sha256: string | null;
 }
 
-/** A file's Work as the editor reads it: the `{ basis, fields }` document and its write door. */
 export type FileWork = Pick<WorkDoor, "key" | "apply"> & {
   readonly doc: FileDoc | undefined;
 };
-/** Any file Work's document: a settings tier file's basis may record an absent file (`sha256` null). */
 type FileDoc = z.output<typeof settingsRouteState.schema>;
 
-/**
- * A route's basis-adopting host command (`settings.adopt`, `settings.observe`) as `FileEditor`'s
- * `adoptBasis` door: it pins the adoption to the hash the person was shown and answers the refusal.
- */
 export const basisDoor =
   (
     run: (input: Record<string, unknown>) => Promise<CommandOutcome>,
@@ -39,17 +32,10 @@ export const basisDoor =
   ) =>
   async (sha256: string | null): Promise<string | null> => {
     if (!key || revision === undefined) return "Reading Work…";
-    // `null` is a pin too: the person was shown no file, so one created since refuses.
     const outcome = await run({ sha256, work: { key, revision } });
     return outcome.kind === "done" ? null : (said(outcome)?.text ?? "This tab stopped waiting");
   };
 
-/**
- * What a file's Work stages over its saved bytes: the candidate text an Apply would land and who
- * staged it. Edits keep the basis they were staged on, so a file that moved since then is `drift`,
- * never a silent rebase; `blocked` says why the staged edits cannot land (drift, or edits staged
- * with no recorded basis). With nothing staged the candidate is the saved file, never a stale basis.
- */
 export function fileStage(doc: FileDoc | undefined, saved: SavedFile | null) {
   const fields = doc?.fields ?? {};
   const staged = Object.entries(fields).filter(([, cell]) => cell.edit);
@@ -82,26 +68,11 @@ export function fileStage(doc: FileDoc | undefined, saved: SavedFile | null) {
   };
 }
 
-/**
- * The one editor of a home file's JSON, over its file-scoped Work (`file:<home>/<path>`). Typing is
- * local until Stage puts the whole text in the Work as the root edit, where Pea and the Timeline
- * see it; Discard drops the typing, or with none, every staged edit. Stage never puts an edit in a
- * Work that holds no current basis: with none recorded, or a stale one under no edits, it adopts the
- * saved bytes first and stages once the Work shows them. The adoption is pinned to the hash the
- * typing began over (`over`), so a file that moved while the person typed refuses instead of being
- * overwritten. Landing the candidate on disk is the route's band verb, and undo is the route's
- * Timeline.
- */
 export function FileEditor(p: {
   readonly label: string;
   readonly work: FileWork;
   readonly saved: SavedFile | null;
-  /** Why this view stages nothing: a recorded snapshot, or a home that was not found. */
   readonly refusal?: string | null;
-  /**
-   * Record the saved file (at the hash this view was shown) as the Work's basis. Answers why the
-   * host refused, or null once it is recorded.
-   */
   readonly adoptBasis: (sha256: string | null) => Promise<string | null>;
   readonly onOutcome?: (outcome: WorkOutcome) => void;
 }) {
@@ -109,7 +80,6 @@ export function FileEditor(p: {
   const [typed, setTyped] = useState<{
     address: string;
     text: string;
-    /** The hash of the bytes this typing began over (null: no file). */
     over: string | null;
   } | null>(null);
   const draft = typed?.address === address ? typed.text : null;
@@ -126,16 +96,12 @@ export function FileEditor(p: {
   });
   const basis = p.work.doc?.basis;
   const stageTyping = (text: string) => send([edit("", { value: text })], `Edit ${p.label}`);
-  // An adoption this editor asked for, pinned to `target`: the hash the host is asked to record
-  // (null: no file yet). It is recorded once the Work's basis shows that hash. Stage only adopts
-  // while the basis does not show it already, so a `null` target settles as surely as a hash.
   const [adopting, setAdopting] = useState<{ address: string; target: string | null } | null>(null);
   const recorded = adopting?.address === address && !!basis && basis.sha256 === adopting.target;
   useEffect(() => {
     if (!recorded) return;
     setAdopting(null);
     if (draft !== null) void stageTyping(draft);
-    // Fires on the adoption landing only; the draft it stages is the one on screen when it lands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recorded]);
   const stageOnBasis = async (text: string) => {

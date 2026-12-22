@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.Serialization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
@@ -6,7 +7,7 @@ using Newtonsoft.Json.Serialization;
 
 namespace Pe.Shared.HostContracts.Bridge;
 
-/// <summary>A view is named with its document: an op can touch more than one.</summary>
+[Description("A view and its document. An operation can touch several documents.")]
 public sealed record ViewRef(string DocumentKey, string UniqueId, long Id);
 
 [JsonConverter(typeof(StringEnumConverter))]
@@ -19,7 +20,7 @@ public enum ViewLeftover {
     [EnumMember(Value = "phaseFilter")] PhaseFilter
 }
 
-/// <summary>A view a failed restore left changed, and which of its temporaries are still set.</summary>
+[Description("A view that remained changed after a failed restore and the temporary settings left in place.")]
 public sealed record ViewLeft(ViewRef View, List<ViewLeftover> Left);
 
 [JsonConverter(typeof(StringEnumConverter))]
@@ -28,15 +29,10 @@ public enum TouchedUnknownReason {
     [EnumMember(Value = "cancelled-mid-effect")] CancelledMidEffect,
     [EnumMember(Value = "process-exit")] ProcessExit,
     [EnumMember(Value = "posted-command")] PostedCommand,
-    /// <summary>A commit landed while another call's window was open, so it cannot be pinned on this call or cleared from it.</summary>
     [EnumMember(Value = "overlapped")] Overlapped
 }
 
-/// <summary>
-///     What one op call did to the document, as the scope and the change monitor saw it. Never set by an op.
-///     The TS twin is <c>touchedSchema</c> in host-contracts/agent <c>action-receipts.ts</c>; both assert
-///     <c>receipt-response.fixture.json</c>. <c>Kind</c> is the wire discriminator.
-/// </summary>
+[Description("Observed document effects of an operation, including changes that survive failure or cancellation. Kind identifies the result variant.")]
 [JsonConverter(typeof(TouchedConverter))]
 public abstract record Touched {
     private Touched() { }
@@ -77,15 +73,7 @@ public abstract record Touched {
     }
 }
 
-/// <summary>
-///     The one object <c>SdkOperationReply</c> writes to an op receipt's response file, which <c>pe-revit op result</c>
-///     returns as <c>response</c> and the host's <c>native-receipts.ts</c> reads after a lost HTTP response. It replaces
-///     the bare payload (success) and the bare <c>{error, statusCode, outcome}</c> (failure).
-///     A success has <c>Payload</c> and no <c>Error</c>; a failure has <c>Error</c> and no <c>Payload</c>. Both carry
-///     <c>Touched</c>: a failed or cancelled call may still have written. <c>Evidence</c> is the response's
-///     <c>IEvidenced&lt;T&gt;.Evidence</c>, absent when the response type declares none. The verdict stays on the
-///     SDK receipt and is not repeated here.
-/// </summary>
+[Description("The native receipt contains a payload on success or an error on failure. Both include observed document effects.")]
 public sealed record OpReceiptResponse {
     private OpReceiptResponse(Touched touched) => this.Touched = touched;
 
@@ -96,7 +84,6 @@ public sealed record OpReceiptResponse {
     public int? StatusCode { get; private init; }
     public string? Outcome { get; private init; }
 
-    /// <summary>A success always writes its <c>payload</c> key, as JSON <c>null</c> when the op returned nothing.</summary>
     public static OpReceiptResponse Ok(JRaw? payload, Touched touched, JRaw? evidence = null) =>
         new(touched ?? throw new ArgumentNullException(nameof(touched))) { Payload = payload ?? new JRaw("null"), Evidence = evidence };
 
@@ -105,7 +92,6 @@ public sealed record OpReceiptResponse {
             Error = error ?? throw new ArgumentNullException(nameof(error)), StatusCode = statusCode, Outcome = outcome
         };
 
-    // The bytes are the contract, so the shape serializes itself and no caller's settings can change them.
     private static readonly JsonSerializerSettings Json = new() {
         NullValueHandling = NullValueHandling.Ignore,
         ContractResolver = new DefaultContractResolver { NamingStrategy = new CamelCaseNamingStrategy() }
@@ -114,10 +100,6 @@ public sealed record OpReceiptResponse {
     public string ToJson() => JsonConvert.SerializeObject(this, Json);
 }
 
-/// <summary>
-///     Reads a <see cref="Touched" /> by its <c>kind</c>; a bridge frame carries one back to a C# reader.
-///     Writing stays the default, which emits <c>Kind</c> with the case's own members.
-/// </summary>
 public sealed class TouchedConverter : JsonConverter<Touched> {
     public override bool CanWrite => false;
 

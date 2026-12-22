@@ -19,23 +19,13 @@ const targetSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("run"), id: z.string() }),
   z.strictObject({ kind: z.literal("document"), document: documentKeySchema }),
-  /**
-   * One synchronize attempt by its occurrence UUID. `after` is its exact basis: `space.query` replays a
-   * new question there. `observations` are Space captures taken at exactly that basis, never by time.
-   */
   z.strictObject({
     kind: z.literal("sync"),
     id: z.uuid(),
     after: documentBasisSchema,
     observations: z.array(z.string()),
   }),
-  /** One immutable History point: `?at=<id>` views the document as it was sealed. */
   z.strictObject({ kind: z.literal("point"), id: z.string(), document: documentKeySchema }),
-  /**
-   * One alternative revision (the event's own: 0 for its fork, the adopted one for an adoption),
-   * with the point it forked from, the crossing pins that revision keeps and what its own kept
-   * evidence says. Evidence is never a decision: nobody recorded a rejection.
-   */
   z.strictObject({
     kind: z.literal("alternative"),
     id: z.uuid(),
@@ -45,20 +35,13 @@ const targetSchema = z.discriminatedUnion("kind", [
     pins: z.array(z.uuid()),
     evidence: z.array(
       z.strictObject({
-        /**
-         * `blocked-crossing`: a kept pin observed its path blocked; `unreadable-input`: a kept pin
-         * or Work of the revision cannot be read; `rehearsal`: the revision's standing rehearsal
-         * (its confirmed run, else its newest), with Revit's state.
-         */
         kind: z.enum(["blocked-crossing", "unreadable-input", "rehearsal"]),
-        /** The pin id, Work address or rehearsal run it is about. */
         subject: z.string(),
         state: z.enum(["confirmed", "cancelled", "refused", "incident"]).nullable(),
         text: z.string(),
       }),
     ),
   }),
-  /** One kept crossing pin (`/crossing?pin=<id>`) with the host's verdict and its placed subject. */
   z.strictObject({
     kind: z.literal("pin"),
     id: z.uuid(),
@@ -74,11 +57,8 @@ const shellTimelineEventSchema = z.strictObject({
     id: z.string(),
     revision: z.number().int().nonnegative(),
   }),
-  /** Unix time in milliseconds from the owner record. Display only; join by id. */
   at: z.number(),
-  /** Document at the time of the event. */
   scope: shellTimelineArgsSchema,
-  /** Null when the owner did not record a Caller for this event. */
   actor: shellTimelineActorSchema.nullable(),
   label: z.string(),
   detail: z.string().nullable(),
@@ -106,7 +86,6 @@ const shellTimelineEventSchema = z.strictObject({
 export type ShellTimelineEvent = z.infer<typeof shellTimelineEventSchema>;
 
 export const shellTimelineSchema = z.strictObject({
-  /** Oldest first in host order. Each reading replaces the previous bounded window. */
   events: z.array(shellTimelineEventSchema).max(SHELL_TIMELINE_LIMIT).readonly(),
 });
 export type ShellTimeline = z.infer<typeof shellTimelineSchema>;

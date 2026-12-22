@@ -22,13 +22,10 @@ public class PurgeParams : DocOperation<PurgeParamsSettings> {
 
         if (snapshot == null) return false;
 
-        // If parameter has a formula, check if it's a constant empty/zero value
         if (!string.IsNullOrWhiteSpace(snapshot.Formula))
             return this.IsFormulaEmpty(snapshot.Formula);
 
-        // For non-formula parameters, check actual values
         var values = snapshot.ValuesPerType.Values.ToList();
-        // Absence of evidence is not emptiness: a capture gap must never authorize a delete.
         if (values.Count == 0) return false;
 
         return values.All(this.IsValueEmpty);
@@ -43,34 +40,25 @@ public class PurgeParams : DocOperation<PurgeParamsSettings> {
 
     private static bool IsZeroValue(string value) {
         if (string.IsNullOrWhiteSpace(value)) return false;
-        // Handle numeric zero (int, double)
         if (double.TryParse(value, out var d) && d == 0) return true;
         return false;
     }
 
-    /// <summary>
-    ///     Checks if a formula is a constant that evaluates to empty/zero.
-    ///     Handles patterns like: 0", 0', 0' 0", 0.0, 0, ""
-    /// </summary>
     private bool IsFormulaEmpty(string formula) {
         if (string.IsNullOrWhiteSpace(formula)) return true;
 
         var trimmed = formula.Trim();
 
-        // Empty string formula
         if (trimmed == "\"\"") return this.Settings.ConsiderEmptyStringAsEmpty;
 
-        // Check for zero-value formulas (0", 0', 0' 0", 0, 0.0, etc.)
         if (!this.Settings.ConsiderZeroValueAsEmpty) return false;
 
-        // Remove unit indicators and whitespace, check if remaining is all zeros/dots
         var cleaned = trimmed
-            .Replace("\"", "") // Remove inch marks
-            .Replace("'", "") // Remove foot marks
-            .Replace(" ", "") // Remove spaces
-            .Replace(".", ""); // Remove decimal points
+            .Replace("\"", "")
+            .Replace("'", "")
+            .Replace(" ", "")
+            .Replace(".", "");
 
-        // If what remains is empty or all zeros, it's a zero formula
         return string.IsNullOrEmpty(cleaned) || cleaned.All(c => c == '0');
     }
 
@@ -99,10 +87,8 @@ public class PurgeParams : DocOperation<PurgeParamsSettings> {
         foreach (var param in parameters) {
             var parameterName = param.Definition.Name;
 
-            // A parameter that labels a dimension or array, or drives a connector, is load-bearing whatever its value.
             if (param.HasDirectAssociation(doc)) continue;
 
-            // If empty AND DirectDelete is enabled, delete immediately (its own dependents are not consulted)
             if (this.Settings.DirectDeleteEmptyParameters
                 && this.IsParameterEmpty(param, processingContext)) {
                 var log = new LogEntry(parameterName);
@@ -129,7 +115,6 @@ public class PurgeParams : DocOperation<PurgeParamsSettings> {
             }
 
 
-            // For non-empty parameters, do the normal association checks
             if (param.GetDependents(allParams).Any(p => p.HasDirectAssociation(doc))) continue;
 
             var normalLog = new LogEntry(parameterName);

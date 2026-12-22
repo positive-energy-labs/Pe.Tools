@@ -1,20 +1,16 @@
-/** Split: a binary, hand-rolled splitter (SPEC B3–B13 as amended: controlled size and fold, no B5). */
 import { Activity, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Rail } from "./rail.tsx";
 
 type End = "start" | "end";
-/** `fold` names the lip and makes the side foldable; it folds when dragged below `collapseBelow`. */
 type Side = { floor?: number; fold?: string; collapseBelow?: number };
 type Pose = { size: number; folded: End | null };
 export type Ground = "page" | "artifact" | "recess" | "desk";
 
-const GUTTER = 8; // ground's --spacing-gutter
+const GUTTER = 8;
 
-/** The sized side's px: at least its floor, at most `max` and the box less the other floor. */
 const clampSize = (px: number, box: number, a: number, b: number, max = Infinity) =>
   Math.round(Math.max(a, Math.min(px, max, box - b - GUTTER)));
 
-/** Reads the saved pose, or saves one; prerender and a refusing store both land in the catch. */
 function saved(key: string, pose?: Pose): Pose | undefined {
   try {
     return pose ? void (localStorage[key] = JSON.stringify(pose)) : JSON.parse(localStorage[key]);
@@ -22,7 +18,7 @@ function saved(key: string, pose?: Pose): Pose | undefined {
 }
 
 type SplitProps = {
-  id?: string; // persistence key when uncontrolled
+  id?: string;
   axis: "row" | "column";
   sized: { side: End; px: number; max?: number };
   size?: number;
@@ -49,7 +45,6 @@ export function Split(p: SplitProps) {
   const floors = sides.map((s) => s.floor ?? (row ? 220 : 80));
   const s = ends.indexOf(p.sized.side);
   const [a, b, max, dir] = [floors[s]!, floors[1 - s]!, p.sized.max, s ? -1 : 1];
-  /** Box, sized side and its drawn px, read once per gesture. */
   const measure = (seam: HTMLElement) => {
     const side = seam.parentElement!.children[2 * s] as HTMLElement;
     const px = (el: HTMLElement) => (row ? el.offsetWidth : el.offsetHeight);
@@ -58,7 +53,6 @@ export function Split(p: SplitProps) {
   const foldable = ends.find((_, i) => sides[i]!.fold);
   const collapse = sides.map((x, i) => (x.fold ? (x.collapseBelow ?? floors[i]!) : -Infinity));
 
-  // Preview writes a non-inheriting --drag on the sized side (no React render); release commits.
   const drag = (e: PointerEvent<HTMLElement>) => {
     const seam = e.currentTarget;
     const { side, box, at } = measure(seam);
@@ -96,9 +90,6 @@ export function Split(p: SplitProps) {
     className: `flex-none basis-gutter ${row ? "cursor-col-resize" : "cursor-row-resize"}`,
   } as const;
 
-  // One wrapper per side at a fixed position, so fold and reopen never remount the content (B11).
-  // Size containment: content never sizes a side, so an inner floor never widens it (COHESION 18).
-  // A lip beside an open side: "1e9 1 0" and "1 1 0" draw alike when the other side cannot grow.
   const side = (i: 0 | 1) => {
     const folded = pose.folded === ends[i];
     const basis = `clamp(${a}px, var(--drag, ${size}px), 100% - ${b + GUTTER}px)`;
@@ -120,7 +111,6 @@ export function Split(p: SplitProps) {
       </div>
     );
   };
-  // A row split wraps (stacks) when the two floors no longer fit (B4); wrapped lines share the height.
   return (
     <div
       data-ground={p.ground}

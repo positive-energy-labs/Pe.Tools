@@ -3,10 +3,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Shared.Tests.RevitData;
 
-/// <summary>
-///     ducts.family-patch over the four shipped CD3 grids: the dense PeElbowC recipe the 2026-10-08 lookup spike
-///     stamped (3132 rows, PROVEN charged to the digit on Project A), and the no-flow-leg lint for junctions.
-/// </summary>
 [TestFixture]
 public sealed class DuctFamilyTablesTests {
     private static string Folder() => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "Ashrae");
@@ -21,7 +17,6 @@ public sealed class DuctFamilyTablesTests {
         Assert.That(rows, Is.EqualTo(3 * 18 * 58), "r/D {1, 1.5, 2} x 18 angles x 58 diameters");
         Assert.That(lines[0], Is.EqualTo(",rD##number##general,AngleDeg##number##general,D##length##inches,C##number##general"), "first header cell empty");
         Assert.That(lines, Has.Length.EqualTo(rows + 1));
-        // Values the spike CSV held (PeElbowC.csv, 2026-10-08): CD3-1 at 6 in is 0.14 and at 12 in holds the 10 in value 0.11.
         Assert.That(lines, Does.Contain("r1.5_a90_d6,1.5,90,6,0.14"));
         Assert.That(lines, Does.Contain("r1.5_a90_d12,1.5,90,12,0.11"));
         Assert.That(lines, Does.Contain("r1_a45_d6,1,45,6,0.11"), "CD3-4 at 6 in");
@@ -44,7 +39,6 @@ public sealed class DuctFamilyTablesTests {
         Assert.That(patch["patch"]!["lookupTables"]!["PeElbowC"]!["csv"]!.ToString(), Does.StartWith(",rD##number##general"));
         Assert.That(patch["run"]!["failures"]!["cantKeepConnectivity"]!.ToString(), Is.EqualTo("Resolve"));
         Assert.That(data.Rows, Is.EqualTo(3132));
-        // The patch parses as Family Foundry reads it.
         var parsed = Pe.Shared.RevitData.Families.FamilyPatch.Parse(patch.ToString());
         Assert.That(parsed.Run!.Failures!["cantKeepConnectivity"], Is.EqualTo(Pe.Shared.RevitData.Families.FailureAction.Resolve));
         Assert.That(DuctFamilyTables.Patch(new DuctFamilyPatchRequest("Round Elbow", Parameter: "PE_M_C"), Tables()).Patch["patch"]!["parameters"]!["PE_M_C"], Is.Not.Null);

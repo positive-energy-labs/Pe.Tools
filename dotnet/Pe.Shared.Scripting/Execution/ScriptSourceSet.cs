@@ -13,7 +13,6 @@ public sealed record ScriptSourceSet(
     string EntryPointSourceName
 );
 
-/// <summary>The bound on a run's `Input`: one JSON object, at most 256 KiB as compact UTF-8.</summary>
 public static class ScriptInputBounds {
     public const int MaxInputBytes = 256 * 1024;
 
