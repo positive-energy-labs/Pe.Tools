@@ -97,7 +97,6 @@ export { native } from "./catalog-work.ts";
 
 export { type Routes } from "./command-catalog.ts";
 
-export { maskLiterals, orderedSecrets, pair, redactTokens } from "./diagnostic-redaction.ts";
 export { CALLER_META, ONE_WRITE, deletableRung, oneWrite } from "./draft.ts";
 export { type Safety } from "./handle.ts";
 export { updateEvidence } from "./machine.ts";

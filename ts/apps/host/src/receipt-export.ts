@@ -1,15 +1,18 @@
 import {
   callerSchema,
-  maskLiterals,
-  orderedSecrets,
-  pair,
   readingRequestSchema,
   receiptReasonCodeSchema,
-  redactTokens,
   safeMcpMetadataSchema,
   type Caller,
 } from "@pe/host-contracts/agent";
-import { redacted } from "@pe/host-contracts/agent/diagnostic-redaction";
+import {
+  jsonAtom,
+  maskLiterals,
+  orderedSecrets,
+  pair,
+  redacted,
+  redactTokens,
+} from "@pe/host-contracts/agent/diagnostic-redaction";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { diagnosticSecrets, reveal } from "@pe/host-contracts/credential-read";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
@@ -65,26 +68,20 @@ const defined = (obj: Record<string, unknown>) =>
 /** Mask a serialized outbound JSON payload without cutting escapes or producing invalid JSON. */
 export function maskSerializedSecrets(json: string): string {
   const known = orderedSecrets(diagnosticSecrets.current());
-  const exact = new Set(known);
-  return json.replace(
-    /"(?:\\.|[^"\\])*"|[\[,:]\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])/g,
-    (literal, number?: string) => {
-      if (number !== undefined)
-        return exact.has(number)
-          ? literal.slice(0, -number.length) + JSON.stringify(redacted)
-          : literal;
-      const decoded: unknown = literal.includes("\\") ? JSON.parse(literal) : literal.slice(1, -1);
-      if (typeof decoded !== "string") return literal;
-      const masked = redactTokens(
-        maskLiterals(decoded, known).replace(pair, (match, name, quote) =>
-          !quote && name && /^(?:[\w-]*(?:key|token|secret|password)|credential)$/i.test(name)
-            ? redacted
-            : match,
-        ),
-      );
-      return masked === decoded ? literal : JSON.stringify(masked);
-    },
-  );
+  return json.replace(jsonAtom, (literal, prefix?: string, number?: string) => {
+    if (number !== undefined)
+      return known.includes(number) ? prefix + JSON.stringify(redacted) : literal;
+    const decoded: unknown = literal.includes("\\") ? JSON.parse(literal) : literal.slice(1, -1);
+    if (typeof decoded !== "string") return literal;
+    const masked = redactTokens(
+      maskLiterals(decoded, known).replace(pair, (match, name, quote) =>
+        !quote && name && /^(?:[\w-]*(?:key|token|secret|password)|credential)$/i.test(name)
+          ? redacted
+          : match,
+      ),
+    );
+    return masked === decoded ? literal : JSON.stringify(masked);
+  });
 }
 
 const mcpFields = Object.keys(safeMcpMetadataSchema.shape)

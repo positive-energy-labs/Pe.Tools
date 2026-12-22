@@ -71,7 +71,7 @@ import {
   type PodsRoots,
 } from "./pod-index.ts";
 
-import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
+import { logPage } from "./diagnostics/diagnostic.ts";
 
 type PageLibraryConfig = Pick<
   DesktopHostConfigValue,
@@ -758,7 +758,7 @@ export function createPagesHandler(
       const { code, ...report } = seen.data;
       const known = pageSeenCodes.find((seenCode) => seenCode === code);
       await live.writeDiagnostic?.(
-        engineDiagnostics.event("page", {
+        logPage({
           ...report,
           ...(code !== undefined && { code: known ?? "other" }),
         }),

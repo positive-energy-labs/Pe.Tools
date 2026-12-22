@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { contentHomes } from "./content-roots.ts";
-import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
+import { logPage } from "./diagnostics/diagnostic.ts";
 import { applyHome, withHomesServices, type HomesServices } from "./home-apply.ts";
 
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
@@ -259,9 +259,7 @@ export const pagePublicationExecutor = (
           ),
         ).pipe(
           // One line per Page moment (published here; opened, loaded, refused from its frame).
-          Effect.tap((page) =>
-            engineDiagnostics.event("page", { stage: "published", page: page.key }),
-          ),
+          Effect.tap((page) => logPage({ stage: "published", page: page.key })),
           Effect.map((result) => ({ result })),
         ),
     },
