@@ -13,8 +13,6 @@ namespace Pe.Revit.Global.Ui;
 public class ShortcutsService {
     private static readonly Lazy<ShortcutsService> _instance = new(() => new ShortcutsService());
     private string? _cachedFilePath;
-
-    private DateTime _lastFileModified;
     private Dictionary<string, ShortcutInfo>? _shortcuts;
     private bool _uiFrameworkCommandsLoaded;
 
@@ -86,7 +84,6 @@ public class ShortcutsService {
     /// </summary>
     private void ClearXmlCache() {
         this._shortcuts = null;
-        this._lastFileModified = default;
         // Keep _cachedFilePath - the path doesn't change
     }
 
@@ -314,9 +311,6 @@ public class ShortcutsService {
                     shortcuts[commandId] = shortcutInfo;
                 }
             }
-
-            // Store file modification time for cache validation (much faster than hashing)
-            this._lastFileModified = File.GetLastWriteTimeUtc(filePath);
         } catch (Exception ex) {
             Console.WriteLine($"Error loading keyboard shortcuts: {ex.Message}");
         }
