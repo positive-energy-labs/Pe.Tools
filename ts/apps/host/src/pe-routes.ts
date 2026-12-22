@@ -230,6 +230,7 @@ const HISTORICAL_PE_ROUTES = new Set([
   "reads.value",
   "features.get",
   "capabilities.list",
+  "capabilities.act", // Only receipt controls, checked after decoding the Do key.
   "space.pin-read",
   "space.scene-artifact",
 ]);
@@ -538,6 +539,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
     },
 
     "capabilities.act": async ({ body, request, invocation }) => {
+      if (
+        historyHeaders(request.headers).point !== null &&
+        body.key !== "op:action.read" &&
+        body.key !== "op:action.cancel"
+      )
+        throw asInvalidRead(historyReadOnly());
       const { capabilityAct } = options;
       const rawHeaderId = request.headers.get("x-pe-action-id");
       const headerActionId = rawHeaderId?.trim() || undefined;

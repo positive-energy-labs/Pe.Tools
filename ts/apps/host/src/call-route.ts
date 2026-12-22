@@ -701,7 +701,6 @@ const actionsRead = Effect.fn("Actions.read")(function* (req: HttpServerRequest.
 const actionCancel = Effect.fn("Actions.cancel")(function* (
   req: HttpServerRequest.HttpServerRequest,
 ) {
-  yield* requireLive(req.headers);
   const identity = yield* RequestIdentity;
   const body = yield* req.json;
   if (!isRecord(body) || typeof body.id !== "string")

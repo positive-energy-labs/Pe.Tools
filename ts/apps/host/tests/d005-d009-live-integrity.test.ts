@@ -17,7 +17,7 @@ import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credenti
  *   records a `succeeded` receipt in `pe.db` with `caller.kind === "pea"` and exact `thread:turn`,
  *   and refuses a read-only `client`-initiated Pea turn.
  * - D-006: `ActionJournal` `stepRunner` ownership through `toCoreCommand`:
- *   (1) Live `POST /actions/cancel` AND `RunRegistry.stop` (Pea turn) abort an in-flight Revit
+ *   (1) Receipt Stop (live or History) and `RunRegistry.stop` (Pea turn) abort an in-flight Revit
  *       mutation by delivering `POST /op/<requestId>/cancel` for the exact in-flight `requestId`
  *       to `FakeRevitTransport`, preventing the mutation from landing, persisting `op_attempt`,
  *       and settling `cancelled` with `steps.length >= 1`.
@@ -707,18 +707,14 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
     }
   });
 
-  test("D-006: Live POST /actions/cancel AND RunRegistry.stop deliver cancel(requestId) to Revit, abort in-flight mutation, persist op_attempt, and succeeded writes record automatic afterWrite CheckpointHistory", async () => {
+  test("D-006: Stop from live, History and RunRegistry targets the dispatched request, and only successful writes create checkpoints", async () => {
     const inFlight = new Map<
       string,
       { readonly deferred: Deferred.Deferred<boolean>; readonly opKey: string }
     >();
     const cancelledRequestIds: string[] = [];
     let mutationLanded = false;
-    let firstDispatched!: (requestId: string) => void;
-    let secondDispatched!: (requestId: string) => void;
-    const waitFirst = new Promise<string>((r) => (firstDispatched = r));
-    const waitSecond = new Promise<string>((r) => (secondDispatched = r));
-    let blockingRuns = 0;
+    const dispatched = await settle(Queue.unbounded<string>());
 
     const host = await bootLiveHost({
       exchange: (_sessionId, request) => {
@@ -742,10 +738,8 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         if (opKey === "scripting.execute" && scriptContent.includes("STOP_SHOULD_NOT_LAND")) {
           const deferred = Deferred.makeUnsafe<boolean>();
           inFlight.set(requestId, { deferred, opKey });
-          blockingRuns += 1;
-          if (blockingRuns === 1) firstDispatched(requestId);
-          else if (blockingRuns === 2) secondDispatched(requestId);
           return Effect.gen(function* () {
+            yield* Queue.offer(dispatched, requestId);
             const wasCancelled = yield* Deferred.await(deferred);
             inFlight.delete(requestId);
             if (wasCancelled) {
@@ -803,66 +797,79 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
 
-      // ── Witness 6A-1: Live POST /actions/cancel aborts in-flight Revit mutation ──
-      const cancelActionId = randomUUID();
-      const admitRes = await rawHttp(`${host.baseUrl}/actions`, {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({
-          id: cancelActionId,
-          key: "scripting.execute",
-          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-          input: { scriptContent: "// STOP_SHOULD_NOT_LAND" },
-        }),
-      });
-      expect(admitRes.status).toBe(202);
-
-      // Wait until the Revit transport actually receives the in-flight op.
-      const inFlightReqId1 = await waitFirst;
-
-      // Verify `op_attempt` in pe.db ALREADY has the dispatched row with exact requestId!
-      // Open read-only via `node:sqlite` so inspecting mid-flight does not trigger boot recovery.
-      const inspectMid = new DatabaseSync(host.dbPath, { readOnly: true });
-      try {
-        const attempt = inspectMid
-          .prepare(
-            "SELECT command_id, id, kind, op_key, state, dispatched_ms FROM op_attempt WHERE id = ?",
-          )
-          .get(inFlightReqId1) as
-          | {
-              command_id: string;
-              id: string;
-              kind: string;
-              op_key: string;
-              state: string;
-              dispatched_ms: number | null;
-            }
-          | undefined;
-        expect(attempt).toBeDefined();
-        expect(attempt!.command_id).toBe(cancelActionId);
-        expect(attempt!.kind).toBe("native");
-        expect(attempt!.op_key).toBe("scripting.execute");
-        expect(attempt!.state).toBe("dispatched");
-        expect(attempt!.dispatched_ms).not.toBeNull();
-      } finally {
-        inspectMid.close();
+      const point = await settle(host.history.record(DOC_KEY, { kind: "captured" }));
+      const snapshot = await settle(host.history.at(point.id));
+      expect(snapshot._tag).toBe("Some");
+      const held = { ...apiHeaders, "x-pe-history-point": point.id };
+      const post = (path: string, body: unknown, headers: Record<string, string> = held) =>
+        rawHttp(host.baseUrl + path, { method: "POST", headers, body: JSON.stringify(body) });
+      const script = {
+        key: "scripting.execute",
+        target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+        input: { scriptContent: "// STOP_SHOULD_NOT_LAND" },
+      };
+      for (const blocked of [
+        await post("/actions", { ...script, id: randomUUID() }),
+        await post("/pe/do", { ...script, key: "op:scripting.execute" }),
+      ]) {
+        expect(blocked.status).toBe(409);
+        expect(blocked.text).toContain("history.read-only");
       }
 
-      // Send POST /actions/cancel while in-flight -> MUST signal Revit cancel(inFlightReqId1)!
-      const cancelRes = await rawHttp(`${host.baseUrl}/actions/cancel`, {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({ id: cancelActionId }),
-      });
-      expect(cancelRes.status).toBe(202);
+      for (const mode of ["live", "history", "history-do"]) {
+        const id = randomUUID();
+        expect((await post("/actions", { ...script, id }, apiHeaders)).status).toBe(202);
+        const requestId = await settle(Queue.take(dispatched));
+        const db = new DatabaseSync(host.dbPath, { readOnly: true });
+        try {
+          expect(db.prepare("SELECT * FROM op_attempt WHERE id = ?").get(requestId)).toMatchObject({
+            command_id: id,
+            kind: "native",
+            op_key: script.key,
+            state: "dispatched",
+            dispatched_ms: expect.any(Number),
+          });
+        } finally {
+          db.close();
+        }
 
-      const settled1 = await settle(host.journal.wait(cancelActionId));
-      expect(cancelledRequestIds).toContain(inFlightReqId1);
-      expect(mutationLanded).toBe(false);
-      expect(settled1.state).toBe("cancelled");
-      expect(settled1.steps.length).toBeGreaterThanOrEqual(1);
-      expect(settled1.steps[0]!.id).toBe(inFlightReqId1);
-      expect(settled1.steps[0]!.state).toBe("cancelled");
+        const denied = await host.inProc.handle(
+          new Request(`${IN_PROC_BASE_URL}/actions/cancel`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-pe-history-point": point.id },
+            body: JSON.stringify({ id }),
+          }),
+          { requestId: randomUUID(), caller: { kind: "human", via: "local" }, readOnly: true },
+        );
+        expect(denied.status).toBe(403);
+        expect(cancelledRequestIds).toEqual([]);
+
+        if (mode === "history-do") {
+          for (const key of ["op:action.read", "op:action.cancel"]) {
+            const response = await post("/pe/do", { key, input: { id } });
+            expect(response.status).toBe(200);
+            expect(JSON.parse(response.text).result.receipt).toMatchObject({
+              id,
+              state: "running",
+            });
+          }
+        } else {
+          const headers = mode === "live" ? apiHeaders : held;
+          const rows = await rawHttp(host.baseUrl + "/actions?id=" + id, { headers });
+          expect(JSON.parse(rows.text)).toMatchObject([{ id, state: "running" }]);
+          expect((await post("/actions/cancel", { id }, headers)).status).toBe(202);
+        }
+        expect(await settle(host.journal.wait(id))).toMatchObject({
+          state: "cancelled",
+          caller: { kind: "human", via: "local" },
+          steps: [{ id: requestId, state: "cancelled" }],
+        });
+        expect((await post("/actions/cancel", { id })).status).toBe(200);
+        expect(cancelledRequestIds.splice(0)).toEqual([requestId]);
+        expect(mutationLanded).toBe(false);
+      }
+      expect(await settle(host.history.at(point.id))).toEqual(snapshot);
+      expect(await settle(host.history.list(DOC_KEY))).toEqual([point]);
 
       // ── Witness 6A-2: RunRegistry.stop for a Pea turn aborts in-flight Revit mutation ──
       const peaRun = { thread: "thr-stop-d006", turn: "turn-stop-1" };
@@ -872,14 +879,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         new Request(`${IN_PROC_BASE_URL}/actions`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            id: peaActionId,
-            key: "scripting.execute",
-            target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-            input: {
-              scriptContent: "// STOP_SHOULD_NOT_LAND #2",
-            },
-          }),
+          body: JSON.stringify({ ...script, id: peaActionId }),
         }),
         {
           requestId: randomUUID(),
@@ -894,16 +894,16 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       );
       expect(peaInProcRes.status).toBe(202);
 
-      const inFlightReqId2 = await waitSecond;
+      const peaRequestId = await settle(Queue.take(dispatched));
       await settle(host.runs.apply({ type: "stop-requested", ...peaRun }));
 
-      const settled2 = await settle(host.journal.wait(peaActionId));
-      expect(cancelledRequestIds).toContain(inFlightReqId2);
+      expect(await settle(host.journal.wait(peaActionId))).toMatchObject({
+        state: "cancelled",
+        caller: { kind: "pea", run: peaRun },
+        steps: [{ id: peaRequestId, state: "cancelled" }],
+      });
+      expect(cancelledRequestIds).toEqual([peaRequestId]);
       expect(mutationLanded).toBe(false);
-      expect(settled2.state).toBe("cancelled");
-      expect(settled2.steps.length).toBeGreaterThanOrEqual(1);
-      expect(settled2.steps[0]!.id).toBe(inFlightReqId2);
-      expect(settled2.steps[0]!.state).toBe("cancelled");
 
       // ── Witness 6B: Succeeded document write triggers automatic afterWrite CheckpointHistory ──
       const beforePoints = await settle(host.history.list(DOC_KEY));
