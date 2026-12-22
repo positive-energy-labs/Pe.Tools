@@ -1,6 +1,8 @@
 import {
   actionReceiptSchema,
   bindWork,
+  capabilityCatalogSchema,
+  machineAttachments,
   documentKeySchema,
   feedDep,
   type DocumentKey,
@@ -381,6 +383,32 @@ async function bootCutoverHost(options: {
 }
 
 describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witnesses", () => {
+  test("Machine discovery stays with its host while another host starts and stops", async () => {
+    const sessions = async (host: Awaited<ReturnType<typeof bootCutoverHost>>) => {
+      const response = await fetch(host.baseUrl + "/pe/capabilities", {
+        headers: { [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName },
+      });
+      const catalog = capabilityCatalogSchema.parse(await response.json());
+      return machineAttachments(catalog.machine)
+        .map((row) => row.session)
+        .sort();
+    };
+    const first = await bootCutoverHost({ revit: true });
+    try {
+      await expect.poll(() => sessions(first)).toEqual([SESSION_ID]);
+      const second = await bootCutoverHost({ revit: "duplicate" });
+      try {
+        await expect.poll(() => sessions(second)).toEqual([SESSION_ID, "second-session"]);
+        expect(await sessions(first)).toEqual([SESSION_ID]);
+      } finally {
+        await second.close();
+      }
+      expect(await sessions(first)).toEqual([SESSION_ID]);
+    } finally {
+      await first.close();
+    }
+  }, 30_000);
+
   test("Drive 1 (P-062 + H1/H4/H5): Page attribution, owner-only /host/update, page writes, service token scoping, and read-only client isolation", async () => {
     let authMode: "owner" | "client" | "absent" = "owner";
     let routeRegCalls = 0;

@@ -96,6 +96,7 @@ import { settle } from "./effect-test.ts";
 
 const makeTestMachineLayer = (overrides: { attachments?: readonly AttachmentRead[] }) => {
   const sources: MachineSources = {
+    events: Stream.never,
     host: () =>
       Effect.succeed({
         serviceName: "test",
@@ -2253,20 +2254,23 @@ process.exit(1);
       const revitCli = contribs.steps.find((s) => s.kind === "pe-revit-cli");
       expect(revitCli).toBeDefined();
       const outcome = await settle(
-        revitCli!.dispatch({
-          requestId: "req-compose-fence-1",
-          key: "instances.save",
-          input: {
-            argv: ["doc", "save", "--request-id", "req-compose-fence-1"],
-            document: DOC_ACT,
-            process: { pid: 99999, processStartUtc: "2026-12-13T10:00:00.000Z" },
-          },
-        }),
+        revitCli!
+          .dispatch({
+            requestId: "req-compose-fence-1",
+            key: "instances.save",
+            input: {
+              argv: ["doc", "save", "--request-id", "req-compose-fence-1"],
+              document: DOC_ACT,
+              process: { pid: 99999, processStartUtc: "2026-12-13T10:00:00.000Z" },
+            },
+          })
+          .pipe(Effect.provide(ctx)),
       );
       // Fails closed inside `verifyDesktopDocumentFence` (NOT "verification is required" and NOT spawning pe-revit).
       expect(outcome.kind).toBe("refused");
       if (outcome.kind === "refused") {
         expect(outcome.message).not.toMatch(/verification is required/);
+        expect(outcome.message).toMatch(/document key or open fence changed/);
       }
     } finally {
       await settle(Scope.close(scope, Exit.void));

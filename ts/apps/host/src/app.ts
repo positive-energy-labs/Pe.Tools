@@ -78,7 +78,7 @@ import { identityRefusal, refusalJson } from "./http-problems.ts";
 import { getHostStatus } from "./local-ops.ts";
 import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
 import { isDirectLoopback } from "./local/plugin-types.ts";
-import { currentMachine } from "./machine.ts";
+import { MachineOwner } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import type { ActivityHistory } from "./activity.ts";
@@ -89,7 +89,7 @@ import { contextCallerOf } from "./page-identity.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
-import { peRoutesLayer } from "./pe-services.ts";
+import { desktopMachineLayer, peRoutesLayer } from "./pe-services.ts";
 import { productHomeReaders } from "./product-executors.generated.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
@@ -858,7 +858,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         pointers,
         families: revit ? yield* FamiliesReader : undefined,
       });
-      const sdkReadings = yield* makeSdkReadings(currentMachine);
+      const sdkReadings = yield* makeSdkReadings((yield* MachineOwner).current);
       const instancesRead = revit
         ? sdkReadings
         : () =>
@@ -898,7 +898,6 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           readRuntime,
           callOwners,
           instancesRead,
-          options.peaActive,
         ),
         demoRoutes(),
         pagesRoute(undefined, undefined, inProcProxy),
@@ -938,7 +937,9 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     ReceiptsLive.pipe(Layer.provide(core)),
     NodeServices.layer,
   );
-  const services = familiesReaderLayer.pipe(Layer.provideMerge(baseServices));
+  const services = Layer.merge(familiesReaderLayer, desktopMachineLayer(options.peaActive)).pipe(
+    Layer.provideMerge(baseServices),
+  );
   return { routes, services, inProc: inProcProxy };
 }
 

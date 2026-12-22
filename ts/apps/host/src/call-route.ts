@@ -16,6 +16,7 @@ import {
 import type { HomesServices } from "./home-apply.ts";
 import { receiptsForWork } from "./host-facts.ts";
 import { refusalJson } from "./http-problems.ts";
+import { MachineOwner } from "./machine.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
 import { NodeFileSystem } from "@effect/platform-node";
@@ -259,7 +260,7 @@ const rosterStatus = Effect.gen(function* () {
 
 const sessionRows = Effect.gen(function* () {
   const fleet = yield* RevitFleet;
-  return yield* listBridgeSessions(fleet.roster);
+  return yield* listBridgeSessions(fleet.roster, yield* MachineOwner);
 });
 
 type LocalReadKey = {
@@ -323,7 +324,7 @@ const localReadEntries = {
         Object.keys(scope).length === 0 && roster.sessions.length <= 1
           ? roster.sessions[0]?.sessionId
           : (yield* resolveSessionInRoster(roster, scope)).sessionId;
-      return yield* getBridgeSessionSummary(roster, sessionId);
+      return yield* getBridgeSessionSummary(roster, sessionId, yield* MachineOwner);
     }),
   "toolbar.ribbon.read": ({ request, scope }: LocalCall) =>
     Effect.gen(function* () {
@@ -723,6 +724,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     return yield* Effect.die(
       Error("Host forwarding is disabled: execution requires this runtime's own host and Revit."),
     );
+  const machine = yield* MachineOwner;
   const aps = makeAutodeskSignIn();
   yield* Effect.addFinalizer(() => Effect.sync(aps.close));
   const config = yield* DesktopHostConfig;
@@ -755,7 +757,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
           message: `Unknown product file ${name}`,
         });
       const roster = yield* fleet.roster;
-      const sessions = yield* listBridgeSessions(Effect.succeed(roster));
+      const sessions = yield* listBridgeSessions(Effect.succeed(roster), machine);
       const read = Effect.tryPromise({
         try: () =>
           file.run(args, {
@@ -883,6 +885,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     offer,
     {
       config,
+      machine,
       workspace: composition.workspace,
       pictures,
       families: composition.families,

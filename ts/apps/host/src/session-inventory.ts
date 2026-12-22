@@ -26,6 +26,7 @@ import { type TargetDocumentRow } from "@pe/host-internal/target-homes";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { InvalidRead } from "./http-problems.ts";
+import type { MachineOwner } from "./machine.ts";
 import { listBridgeSessions } from "./local-ops.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { observeRevitRoster, recordRevitConnection } from "./update-startup.ts";
@@ -101,8 +102,11 @@ export function readExecutionTarget(
 }
 
 /** Translate the SDK roster and lineage from a `@pe/host-core` `FleetRoster` snapshot. */
-const shellRoster = Effect.fnUntraced(function* (roster: FleetRoster) {
-  const sessions = yield* listBridgeSessions(Effect.succeed(roster));
+const shellRoster = Effect.fnUntraced(function* (
+  roster: FleetRoster,
+  machine?: MachineOwner["Service"],
+) {
+  const sessions = yield* listBridgeSessions(Effect.succeed(roster), machine);
   const documents = roster.documents.map((doc) => ({
     key: doc.act.key,
     fence: doc.act.fence as OpenFence | null,
@@ -172,6 +176,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
     moves: ReturnType<typeof lineageWorkMoves>,
     commit: Parameters<NonNullable<Parameters<ShellState["ingest"]>[1]>>[1],
   ) => ReturnType<RouteWorkspace["applyDocumentLineage"]>,
+  machine?: MachineOwner["Service"],
 ) {
   const config = yield* DesktopHostConfig;
   let rollover = false;
@@ -181,7 +186,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
       rollover ||= roll;
       const sampled = inventoryInput.current;
       return fleet.roster.pipe(
-        Effect.flatMap(shellRoster),
+        Effect.flatMap((roster) => shellRoster(roster, machine)),
         Effect.flatMap((snapshot) =>
           Effect.tryPromise({
             try: async () => {

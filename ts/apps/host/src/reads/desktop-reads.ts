@@ -48,6 +48,7 @@ import { contentHomesFound } from "../content-roots.ts";
 import { makeFamiliesHeavyStore } from "../heavy-read-stores.ts";
 import { operationRows } from "../ops-catalog.ts";
 import type { openHostCatalog } from "../host-catalog.ts";
+import type { MachineOwner } from "../machine.ts";
 import { getHostStatus, listBridgeSessions } from "../local-ops.ts";
 import { readThreadWork } from "../navigation.ts";
 import type { openShellState } from "../places.ts";
@@ -131,6 +132,7 @@ function resourceDeps(request: z.output<typeof readingRequestSchema>): readonly 
 }
 
 type ResourceSources = {
+  machine: MachineOwner["Service"];
   fleet: RevitFleet["Service"];
   journal: ActionJournal["Service"];
   shell: ReturnType<typeof openShellState>;
@@ -183,7 +185,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
       // The same merged catalog `GET /ops` serves without a bridge: one public answer per key.
       return { operations: operationRows(hostOpCatalog) };
     case "inventory":
-      return yield* listBridgeSessions(fleet.roster);
+      return yield* listBridgeSessions(fleet.roster, source.machine);
     case "work": {
       const { kind: _kind, admission: _admission, ...work } = request;
       return yield* readPromise(() => workspace.read(work, work.route));
