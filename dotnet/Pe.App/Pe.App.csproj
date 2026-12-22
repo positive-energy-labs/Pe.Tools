@@ -5,10 +5,6 @@
         <!-- Release artifact intent: the orchestrated release (pe-revit release, build mode)
              discovers RevitBundle projects by this property and runs the PeCreateBundle target. -->
         <PeProductKind>RevitBundle</PeProductKind>
-        <PeAddinId>43B12CEC-8FCF-4E33-AF86-904DCF056087</PeAddinId>
-        <PeAddinVendorId>Development</PeAddinVendorId>
-        <PeAddinUseRevitContext>False</PeAddinUseRevitContext>
-        <PeAddinContextName>Pe.Tools</PeAddinContextName>
         <PeDefaultRevitYear>2025</PeDefaultRevitYear>
     </PropertyGroup>
     <!-- PeCreateBundle selects years in its outer build. The SDK's per-year PublishAddin builds
