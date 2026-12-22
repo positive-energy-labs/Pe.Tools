@@ -869,7 +869,11 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
             page.evaluate(() =>
               Array.from(
                 document.querySelector("iframe")!.contentDocument!.querySelectorAll("button"),
-              ).some((b) => b.textContent?.trim() === "Apply chosen diameters" && !b.disabled),
+              ).some(
+                (b) =>
+                  b.textContent?.trim() === "Apply chosen diameters" &&
+                  b.getAttribute("aria-disabled") !== "true",
+              ),
             ),
           )
           .toBe(true);
