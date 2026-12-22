@@ -1,7 +1,10 @@
 import { generatedJsonSchema } from "@pe/host-contracts/native-schemas";
+import { RunRegistry } from "@pe/host-core";
+import { Context } from "effect";
 import { expect, test } from "vite-plus/test";
 import { mintContext } from "../src/page-identity.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
+import { settle } from "./settle.ts";
 import { bootRehearsalHost, NATIVE_REHEARSAL, type RehearsalAsk } from "./space-host.ts";
 import {
   DOC,
@@ -15,7 +18,6 @@ import {
 } from "./space-snapshot-fixtures.ts";
 
 const human = mintContext({ kind: "human", via: "local" });
-const pea = mintContext({ kind: "pea", context: "context-lift", thread: "thread-lift" });
 
 const RECIPE_A = sha(new TextEncoder().encode("recipe-lift-a"));
 
@@ -192,10 +194,19 @@ test("J9 lift (L1): /pe/do runs rehearsal.run with Revit's optionals omitted and
       published.safeParse({ ...answer, region: { token: "leaked", chunks: [] } }).success,
     ).toBe(false);
 
-    // Pea on /call gets the same answer type (this run captures no region).
+    // Rehearsal retains evidence, so Pea between turns cannot dispatch it.
+    const pea = { kind: "pea", context: "context-lift", thread: "thread-lift" } as const;
+    const request = { kind: "duct-heal", alternative: alt };
+    const denied = await call("rehearsal.run", request, mintContext(pea));
+    expect([denied.status, denied.json?.error?.code], denied.text).toEqual([403, "run.none"]);
+    expect(host.wire.rehearsals).toHaveLength(1);
+
+    // The same Pea in a running turn gets the published answer type (no region).
+    const run = { thread: pea.thread, turn: "turn-lift" };
+    await settle(Context.get(host.context, RunRegistry).open(run, [], false));
     state.next = (req) =>
       outcomeFor(req, { uid: TRIAL_DUCT, id: 4294967297 }, { systems: [system([4294967297])] });
-    const peaCall = await call("rehearsal.run", { kind: "duct-heal", alternative: alt }, pea);
+    const peaCall = await call("rehearsal.run", request, mintContext({ ...pea, run, root: run }));
     expect(peaCall.status, peaCall.text).toBe(200);
     expect(peaCall.json.createdElementIds).toEqual([4294967297]);
     expect(published.safeParse(peaCall.json).error?.message).toBeUndefined();
