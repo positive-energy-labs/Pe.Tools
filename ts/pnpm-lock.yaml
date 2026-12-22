@@ -128,7 +128,7 @@ overrides:
   vite: npm:@voidzero-dev/vite-plus-core@0.2.1
   '@smithy/core': 3.33.3
 
-packageExtensionsChecksum: sha256-M/BYuIgXwwjCxZ+53UVi8V5Bw/WEEknP8Vn1mH/8Hfk=
+packageExtensionsChecksum: sha256-ur4mMZx5Oj/FFcyuHRbC7/N6DAw4RLJRsD9/Mrw44io=
 
 pnpmfileChecksum: sha256-EcgfTSbZWIgNSjyu6ZOdgeCE2gvVr/1F2Vpu21MR9Z4=
 
@@ -6434,6 +6434,7 @@ snapshots:
     dependencies:
       '@oxc-project/runtime': 0.136.0
       '@oxc-project/types': 0.136.0
+      '@typescript/native-preview': 7.0.0-dev.20260509.2
       lightningcss: 1.32.0
       postcss: 8.5.15
       vite-plus: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
