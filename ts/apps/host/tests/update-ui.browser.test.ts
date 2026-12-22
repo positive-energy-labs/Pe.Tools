@@ -183,25 +183,31 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
       const bodyText = () => page.evaluate(() => document.body.innerText);
       const input = gestures(page);
       const clickButton = async (name: string) =>
-        expect(await input.click({ role: "button", name: new RegExp(name, "i") })).toMatchObject({
-          outcome: "done",
-        });
+        expect
+          .poll(() => input.click({ role: "button", name: new RegExp(name, "i") }))
+          .toMatchObject({
+            outcome: "done",
+          });
       const clickSwitch = () =>
         expect.poll(() => input.click('input[role="switch"]')).toMatchObject({ outcome: "done" });
       const navigate = async (url: string) => page.send("Page.navigate", { url });
 
       await navigate(`${base}/settings?section=update`);
+      const planText = () =>
+        page.evaluate(
+          () => document.querySelector<HTMLElement>('[aria-label="update plan"]')?.innerText ?? "",
+        );
       await expect
-        .poll(bodyText)
+        .poll(planText)
         .toContain("Close Revit to update Pe.Tools, then check for updates again.");
       await expect(host1.reader.apply(planId, "web")).rejects.toThrow("Close Revit");
       await expect(host1.reader.apply(planId, "automatic")).rejects.toThrow("Close Revit");
       expect(admittedRequestId).toBeNull();
 
       const blockedBtn = await page.evaluate(() => {
-        const btn = [...document.querySelectorAll("button")].find(
-          (el) => el.textContent?.trim() === "Update",
-        );
+        const btn = [
+          ...document.querySelectorAll<HTMLButtonElement>('[aria-label="update plan"] button'),
+        ].find((el) => el.textContent?.trim() === "Update");
         return btn
           ? { disabled: btn.disabled || btn.getAttribute("aria-disabled") === "true" }
           : null;
@@ -211,7 +217,7 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
       blockedByRevit = false;
       await clickButton("recheck");
       await expect
-        .poll(bodyText)
+        .poll(planText)
         .toContain("Pe.Tools will close to install the update and restart automatically.");
 
       const switchState = () =>
@@ -228,16 +234,22 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
 
       await clickButton("^update$");
       await expect.poll(() => admittedRequestId).toBeTruthy();
-      await expect.poll(bodyText).toContain("Updating to 0.7.43");
+      const dialogText = () =>
+        page.evaluate(
+          () =>
+            document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')?.innerText ??
+            "",
+        );
+      await expect.poll(dialogText).toContain("Updating to 0.7.43");
 
       await navigate(`${base}/`);
-      await expect.poll(bodyText).toContain("Updating to 0.7.43");
+      await expect.poll(dialogText).toContain("Updating to 0.7.43");
 
       const port = host1.port;
       applyGate.resolve();
       await host1.close();
       await expect
-        .poll(bodyText, { timeout: 15_000 })
+        .poll(dialogText, { timeout: 15_000 })
         .toContain("This window lost its connection. The update may still be running.");
 
       writeProgress(isolatedDir, admittedRequestId!, admittedPlanId!, process.pid + 1, "ok");
@@ -264,6 +276,7 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
       expect(await bodyText()).not.toContain("Revit started.");
       expect(await bodyText()).not.toContain("Revit documents reopened.");
       await expect.poll(bodyText).toContain("Pe.Tools restarted.");
+      await expect.poll(dialogText).toBe("");
 
       await expect
         .poll(() => {
