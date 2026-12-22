@@ -37,7 +37,7 @@ import {
 import { documentWorks } from "../journal/work-rows.ts";
 import { workContentBytes } from "../selection/inputs.ts";
 import { capturesNow, type LiveOpening } from "../space/live-state.ts";
-import { newestRead, SpaceObservations } from "../space/observations.ts";
+import { newestRead, readKv, SpaceObservations } from "../space/observations.ts";
 import { pinsCommittedThrough } from "../space/pin-seq.ts";
 import type { FactClock } from "../reads/fact-clock.ts";
 import { makeMovedFacts } from "../reads/reading-facts.ts";
@@ -232,7 +232,15 @@ const padIndex = (index: number): string => String(index).padStart(6, "0");
 
 const docPointKey = (document: DocumentKey, seq: number): string => `${document}\0${padSeq(seq)}`;
 
-const utf8ByteLength = (text: string): number => textEncoder.encode(text).byteLength;
+const parseJson = (text: string): Option.Option<unknown> => {
+  try {
+    return Option.some(JSON.parse(text) as unknown);
+  } catch {
+    return Option.none();
+  }
+};
+const parsePoint = (value: string) =>
+  storedPointSchema.safeParse(Option.getOrUndefined(parseJson(value))).data;
 
 const parseNonNegativeInt = (raw: string | undefined): number => {
   if (!raw) return 0;
@@ -240,6 +248,7 @@ const parseNonNegativeInt = (raw: string | undefined): number => {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
 };
 
+type BlobHold = { readonly blobSha: Sha256; readonly sizeBytes: number };
 interface BlobRefState {
   count: number;
   readonly sizeBytes: number;
@@ -274,9 +283,7 @@ const storedBlobRefSchema = z.object({
  * Every blob one child row pins: its own, plus a publication's consumed Work. Pruning releases
  * exactly these, so consumed and captured Work live as long as a point names them.
  */
-const parseStoredBlobRefs = (
-  rawJson: string,
-): ReadonlyArray<{ readonly blobSha: Sha256; readonly sizeBytes: number }> => {
+const parseStoredBlobRefs = (rawJson: string): readonly BlobHold[] => {
   let raw: unknown;
   try {
     raw = JSON.parse(rawJson);
@@ -294,22 +301,85 @@ const parseStoredBlobRefs = (
   ];
 };
 
-/** History's running byte total, read and written inside the caller's transaction. */
-const totalBytesOf = (tx: CoreDb) =>
-  parseNonNegativeInt(
-    tx
-      .select({ value: historyKv.value })
-      .from(historyKv)
-      .where(and(eq(historyKv.ns, NS_META), eq(historyKv.key, META_TOTAL_BYTES_KEY)))
-      .get()?.value,
-  );
-const writeTotalBytes = (tx: CoreDb, total: number) => {
-  const value = String(Math.max(0, total));
+type ImmutableRow = typeof NS_POINT | typeof NS_DOC_POINT | typeof NS_ANSWER | typeof NS_WORK;
+type MutableRow =
+  | typeof NS_PENDING
+  | typeof NS_META
+  | typeof NS_DOC_COUNT
+  | typeof NS_DOC_SEQ
+  | typeof NS_BLOB_REF;
+
+const insertRow = (tx: CoreDb, ns: ImmutableRow, key: string, value: string) => {
+  tx.insert(historyKv).values({ ns, key, value }).returning({ key: historyKv.key }).all();
+};
+const upsertRow = (tx: CoreDb, ns: MutableRow, key: string, value: string) => {
   tx.insert(historyKv)
-    .values({ ns: NS_META, key: META_TOTAL_BYTES_KEY, value })
+    .values({ ns, key, value })
     .onConflictDoUpdate({ target: [historyKv.ns, historyKv.key], set: { value } })
     .returning({ key: historyKv.key })
     .all();
+};
+const deleteRow = (tx: CoreDb, ns: ImmutableRow | MutableRow | typeof NS_STOPPED, key: string) => {
+  tx.delete(historyKv)
+    .where(and(eq(historyKv.ns, ns), eq(historyKv.key, key)))
+    .returning({ key: historyKv.key })
+    .all();
+};
+const indexRows = (db: CoreDb, document: DocumentKey, order: typeof asc, limit: number) =>
+  db
+    .select({ key: historyKv.key, value: historyKv.value })
+    .from(historyKv)
+    .where(and(eq(historyKv.ns, NS_DOC_POINT), pendingRange(document)))
+    .orderBy(order(historyKv.key))
+    .limit(limit)
+    .all();
+const workRows = (db: CoreDb, pointId: string) =>
+  db
+    .select({ key: historyKv.key, value: historyKv.value })
+    .from(historyKv)
+    .where(
+      and(
+        eq(historyKv.ns, NS_WORK),
+        gte(historyKv.key, `${pointId}:`),
+        lt(historyKv.key, `${pointId};`),
+      ),
+    )
+    .orderBy(asc(historyKv.key))
+    .all();
+
+const totalBytesOf = (db: CoreDb) => parseNonNegativeInt(readKv(db, NS_META, META_TOTAL_BYTES_KEY));
+const pointCount = (db: CoreDb, document: DocumentKey) =>
+  parseNonNegativeInt(readKv(db, NS_DOC_COUNT, document));
+
+/** A fresh tally per pass. Count every hold, charge a blob only while its count is positive. */
+const blobAccounting = (db: CoreDb) => {
+  const refs = new Map<Sha256, BlobRefState>();
+  const stateOf = ({ blobSha, sizeBytes }: BlobHold) => {
+    let state = refs.get(blobSha);
+    if (!state) {
+      state = parseBlobRefState(readKv(db, NS_BLOB_REF, blobSha)) ?? { count: 0, sizeBytes };
+      refs.set(blobSha, state);
+    }
+    return state;
+  };
+  const retain = (holds: readonly BlobHold[]) => {
+    let added = 0;
+    for (const hold of holds) {
+      const state = stateOf(hold);
+      if (state.count === 0) added += hold.sizeBytes;
+      state.count++;
+    }
+    return added;
+  };
+  const release = (value: string) => {
+    let freed = 0;
+    for (const hold of parseStoredBlobRefs(value)) {
+      const state = stateOf(hold);
+      if (state.count > 0 && --state.count === 0) freed += state.sizeBytes;
+    }
+    return freed;
+  };
+  return { refs, retain, release };
 };
 
 const encodeJsonBytes = (value: unknown): Uint8Array => {
@@ -372,20 +442,9 @@ export const makeCheckpointHistory: Effect.Effect<
   let pendingKeeps = 0;
   let closed = false;
 
-  const upsertPending = (tx: CoreDb, key: string, pending: Pending) => {
-    const value = JSON.stringify(pending);
-    tx.insert(historyKv)
-      .values({ ns: NS_PENDING, key, value })
-      .onConflictDoUpdate({ target: [historyKv.ns, historyKv.key], set: { value } })
-      .returning({ key: historyKv.key })
-      .all();
-  };
-  const deletePending = (tx: CoreDb, key: string) =>
-    tx
-      .delete(historyKv)
-      .where(and(eq(historyKv.ns, NS_PENDING), eq(historyKv.key, key)))
-      .returning({ key: historyKv.key })
-      .all();
+  const upsertPending = (tx: CoreDb, key: string, pending: Pending) =>
+    upsertRow(tx, NS_PENDING, key, JSON.stringify(pending));
+  const deletePending = (tx: CoreDb, key: string) => deleteRow(tx, NS_PENDING, key);
   /** A refused pending write leaves the document uncertain rather than its older answers standing. */
   const pendingTx = (document: DocumentKey, label: string, f: (tx: CoreDb) => void) =>
     authority
@@ -612,66 +671,26 @@ export const makeCheckpointHistory: Effect.Effect<
         sizeBytes: entry.sizeBytes,
       }),
     );
-    const allBlobRefs: ReadonlyArray<{ readonly blobSha: Sha256; readonly sizeBytes: number }> = [
-      ...durable,
-      ...consumedRefs,
-      ...workEntries,
-    ];
+    const allBlobRefs: readonly BlobHold[] = [...durable, ...consumedRefs, ...workEntries];
     const refMetaBytes = [...pubRefJsons, ...workRefJsons].reduce(
-      (sum, json) => sum + utf8ByteLength(json),
+      (sum, json) => sum + sizeOf(json),
       0,
     );
 
-    const docPrefixStart = `${document}\0`;
-    const docPrefixEnd = `${document}\x01`;
-
-    // Fast read-only pre-check when no points will be pruned so rejected writes do not bloat CAS.
-    const preCheck = yield* authority
-      .read((db) => {
-        const docCountRow = db
-          .select({ value: historyKv.value })
-          .from(historyKv)
-          .where(and(eq(historyKv.ns, NS_DOC_COUNT), eq(historyKv.key, document)))
-          .limit(1)
-          .get();
-        const docCount = parseNonNegativeInt(docCountRow?.value);
-        if (docCount + 1 > maxPointsPerDocument) return { reject: false as const };
-
-        const totalRow = db
-          .select({ value: historyKv.value })
-          .from(historyKv)
-          .where(and(eq(historyKv.ns, NS_META), eq(historyKv.key, META_TOTAL_BYTES_KEY)))
-          .limit(1)
-          .get();
-        const currentBytes = parseNonNegativeInt(totalRow?.value);
-        const seen = new Set<string>();
-        let addedBytes = refMetaBytes;
-        for (const ref of allBlobRefs) {
-          if (seen.has(ref.blobSha)) continue;
-          seen.add(ref.blobSha);
-          const existing = db
-            .select({ value: historyKv.value })
-            .from(historyKv)
-            .where(and(eq(historyKv.ns, NS_BLOB_REF), eq(historyKv.key, ref.blobSha)))
-            .limit(1)
-            .get();
-          const parsed = parseBlobRefState(existing?.value);
-          if (!parsed || parsed.count === 0) addedBytes += ref.sizeBytes;
-        }
-        const neededBytes = currentBytes + addedBytes;
-        return neededBytes > maxBytes
-          ? { reject: true as const, currentBytes, neededBytes }
-          : { reject: false as const };
-      })
-      .pipe(Effect.catch(() => Effect.succeed({ reject: false as const })));
-
-    if (preCheck.reject) {
-      return yield* new Refused({
+    const storageFull = (neededBytes: number) =>
+      new Refused({
         problem: "history.storage-full",
-        message: `Checkpoint history byte cap exceeded (${preCheck.neededBytes} > ${maxBytes} bytes)`,
+        message: `Checkpoint history byte cap exceeded (${neededBytes} > ${maxBytes} bytes)`,
         status: 507,
       });
-    }
+    // Before putting Work, reject only if even the lower bound (without point metadata) won't fit.
+    const minimumBytes = yield* authority
+      .read((db) => {
+        if (pointCount(db, document) >= maxPointsPerDocument) return 0;
+        return totalBytesOf(db) + refMetaBytes + blobAccounting(db).retain(allBlobRefs);
+      })
+      .pipe(Effect.orElseSucceed(() => 0));
+    if (minimumBytes > maxBytes) return yield* storageFull(minimumBytes);
 
     // Persist every document Work blob durably in BlobStore before committing (kept answers and
     // their consumed Work already are).
@@ -692,46 +711,10 @@ export const makeCheckpointHistory: Effect.Effect<
       | { readonly ok: true; readonly point: HistoryPoint }
       | { readonly ok: false; readonly neededBytes: number };
 
-    const readBlobRef = (
-      tx: CoreDb,
-      cache: Map<string, BlobRefState>,
-      sha: string,
-      fallbackSizeBytes: number,
-    ): BlobRefState => {
-      const cached = cache.get(sha);
-      if (cached) return cached;
-      const row = tx
-        .select({ value: historyKv.value })
-        .from(historyKv)
-        .where(and(eq(historyKv.ns, NS_BLOB_REF), eq(historyKv.key, sha)))
-        .limit(1)
-        .get();
-      const state = parseBlobRefState(row?.value) ?? { count: 0, sizeBytes: fallbackSizeBytes };
-      cache.set(sha, state);
-      return state;
-    };
-
     const commitResult: CommitResult = yield* authority
       .tx("history.record", (tx): CommitResult => {
-        const currentTotalBytes = totalBytesOf(tx);
-
-        const seqRow = tx
-          .select({ value: historyKv.value })
-          .from(historyKv)
-          .where(and(eq(historyKv.ns, NS_DOC_SEQ), eq(historyKv.key, document)))
-          .limit(1)
-          .get();
-        const prevSeq = parseNonNegativeInt(seqRow?.value);
-        const seq = prevSeq + 1;
-
-        const docCountRow = tx
-          .select({ value: historyKv.value })
-          .from(historyKv)
-          .where(and(eq(historyKv.ns, NS_DOC_COUNT), eq(historyKv.key, document)))
-          .limit(1)
-          .get();
-        const docCount = parseNonNegativeInt(docCountRow?.value);
-
+        const seq = parseNonNegativeInt(readKv(tx, NS_DOC_SEQ, document)) + 1;
+        const docCount = pointCount(tx, document);
         const point: HistoryPoint = {
           id,
           document,
@@ -745,101 +728,35 @@ export const makeCheckpointHistory: Effect.Effect<
         const pinnedThrough = pinsCommittedThrough(tx);
         const pointJson = JSON.stringify({ ...point, observedThrough, pinnedThrough });
 
-        // Identify oldest points to prune if retention exceeds `maxPointsPerDocument`.
+        // Plan only. Returning a refusal commits the transaction, so no row may change yet.
         const excess = Math.max(0, docCount + 1 - maxPointsPerDocument);
-        const evictDocRows =
-          excess > 0
-            ? tx
-                .select({ key: historyKv.key, value: historyKv.value })
-                .from(historyKv)
-                .where(
-                  and(
-                    eq(historyKv.ns, NS_DOC_POINT),
-                    gte(historyKv.key, docPrefixStart),
-                    lt(historyKv.key, docPrefixEnd),
-                  ),
-                )
-                .orderBy(asc(historyKv.key))
-                .limit(excess)
-                .all()
-            : [];
-
-        const blobRefs = new Map<string, BlobRefState>();
-        const evictTargets: Array<{ readonly docKey: string; readonly pointId: string }> = [];
+        const index = excess ? indexRows(tx, document, asc, excess + 1) : [];
+        const victims = index.slice(0, excess);
+        const survivor = index[excess];
+        const oldest = survivor
+          ? Number.parseInt(survivor.key.slice(document.length + 1), 10)
+          : seq;
+        const deletions: Array<{ ns: ImmutableRow; key: string }> = [];
+        const accounting = blobAccounting(tx);
         let freedBytes = 0;
-        /** Drop one row's hold on each blob it names; a blob no row holds frees its bytes. */
-        const release = (rowValue: string) => {
-          for (const ref of parseStoredBlobRefs(rowValue)) {
-            const state = readBlobRef(tx, blobRefs, ref.blobSha, ref.sizeBytes);
-            if (state.count > 0 && --state.count === 0) freedBytes += state.sizeBytes;
-          }
+        const releaseChild = (
+          ns: typeof NS_WORK | typeof NS_ANSWER,
+          row: { key: string; value: string },
+        ) => {
+          deletions.push({ ns, key: row.key });
+          freedBytes += sizeOf(row.value) + accounting.release(row.value);
         };
-
-        for (const evictRow of evictDocRows) {
-          let evictPointId: string | null = null;
-          try {
-            const parsed = storedPointSchema.safeParse(JSON.parse(evictRow.value));
-            if (parsed.success) evictPointId = parsed.data.id;
-          } catch {
-            // Skip malformed index row; still delete it below.
-          }
-          if (!evictPointId) {
-            evictTargets.push({ docKey: evictRow.key, pointId: "" });
-            continue;
-          }
-          evictTargets.push({ docKey: evictRow.key, pointId: evictPointId });
-
-          const evictPointRow = tx
-            .select({ value: historyKv.value })
-            .from(historyKv)
-            .where(and(eq(historyKv.ns, NS_POINT), eq(historyKv.key, evictPointId)))
-            .limit(1)
-            .get();
-          if (evictPointRow) {
-            freedBytes += utf8ByteLength(evictPointRow.value);
-          }
-
-          const evictPrefixStart = `${evictPointId}:`;
-          const evictPrefixEnd = `${evictPointId};`;
-          for (const ns of [NS_WORK] as const) {
-            const childRows = tx
-              .select({ value: historyKv.value })
-              .from(historyKv)
-              .where(
-                and(
-                  eq(historyKv.ns, ns),
-                  gte(historyKv.key, evictPrefixStart),
-                  lt(historyKv.key, evictPrefixEnd),
-                ),
-              )
-              .all();
-            for (const child of childRows) {
-              freedBytes += utf8ByteLength(child.value);
-              release(child.value);
-            }
-          }
+        for (const row of victims) {
+          deletions.push({ ns: NS_DOC_POINT, key: row.key });
+          // An unreadable index identifies only itself. Never guess which point or Work to drop.
+          const victim = parsePoint(row.value);
+          if (!victim) continue;
+          const pointId = victim.id;
+          deletions.push({ ns: NS_POINT, key: pointId });
+          freedBytes += sizeOf(readKv(tx, NS_POINT, pointId) ?? "");
+          for (const child of workRows(tx, pointId)) releaseChild(NS_WORK, child);
         }
 
-        // Answers belong to the document's timeline, not to a point: this point writes the answers it
-        // seals and withdraws the older answer of every other question asked since the last point;
-        // pruning takes only the rows no retained point can show (r2-history-prune-drops-inherited).
-        const firstRetained = tx
-          .select({ key: historyKv.key })
-          .from(historyKv)
-          .where(
-            and(
-              eq(historyKv.ns, NS_DOC_POINT),
-              gte(historyKv.key, docPrefixStart),
-              lt(historyKv.key, docPrefixEnd),
-            ),
-          )
-          .orderBy(asc(historyKv.key))
-          .limit(1)
-          .offset(evictDocRows.length)
-          .get();
-        const oldest = firstRetained
-          ? Number.parseInt(firstRetained.key.slice(docPrefixStart.length), 10)
-          : seq;
         // A standing Space answer given at another model state than this point's ends here, as if
         // asked again with no answer kept.
         const foreign = standingAt(documentRows(tx, document, SPACE_QUERY_READ), seq - 1)
@@ -847,14 +764,12 @@ export const makeCheckpointHistory: Effect.Effect<
           .map((row) => row.slot);
         const asked = askedSlots === "every" ? "every" : new Set([...askedSlots, ...foreign]);
         const answerRows =
-          evictTargets.length > 0 ||
-          asked === "every" ||
-          [...asked].some((slot) => !sealing.has(slot))
+          victims.length > 0 || asked === "every" || [...asked].some((slot) => !sealing.has(slot))
             ? documentRows(tx, document)
             : [];
         const withdrawn = withdrawals(answerRows, asked, seq, sealing);
         const deadAnswers =
-          evictTargets.length > 0
+          victims.length > 0
             ? prunable(
                 answerRows,
                 oldest,
@@ -862,139 +777,37 @@ export const makeCheckpointHistory: Effect.Effect<
                 new Set([...sealing, ...withdrawn.map((row) => row.slot)]),
               )
             : [];
-        for (const dead of deadAnswers) {
-          freedBytes += sizeOf(dead.value);
-          release(dead.value);
-        }
+        for (const dead of deadAnswers) releaseChild(NS_ANSWER, dead);
 
-        // Compute exact bytes added by the new checkpoint (metadata + newly referenced unique blobs).
-        let addedBytes =
-          utf8ByteLength(pointJson) +
+        // A predecessor answer can outlive its point. Only now are all releases known.
+        const addedBytes =
+          sizeOf(pointJson) +
           refMetaBytes +
-          withdrawn.reduce((sum, row) => sum + sizeOf(row.value), 0);
-        for (const ref of allBlobRefs) {
-          const state = readBlobRef(tx, blobRefs, ref.blobSha, ref.sizeBytes);
-          if (state.count === 0) addedBytes += ref.sizeBytes;
-          state.count++;
+          withdrawn.reduce((sum, row) => sum + sizeOf(row.value), 0) +
+          accounting.retain(allBlobRefs);
+        const nextTotalBytes = Math.max(0, totalBytesOf(tx) - freedBytes + addedBytes);
+        if (nextTotalBytes > maxBytes) return { ok: false, neededBytes: nextTotalBytes };
+
+        for (const { ns, key } of deletions) deleteRow(tx, ns, key);
+        upsertRow(tx, NS_DOC_SEQ, document, String(seq));
+        upsertRow(tx, NS_DOC_COUNT, document, String(docCount + 1 - victims.length));
+        insertRow(tx, NS_POINT, id, pointJson);
+        insertRow(tx, NS_DOC_POINT, docPointKey(document, seq), pointJson);
+        for (const [i, entry] of pubEntries.entries()) {
+          const key = answerKey(document, entry.read, entry.argsKey, seq);
+          insertRow(tx, NS_ANSWER, key, pubRefJsons[i]!);
         }
+        for (const row of withdrawn) insertRow(tx, NS_ANSWER, row.key, row.value);
+        for (const [i, value] of workRefJsons.entries())
+          insertRow(tx, NS_WORK, `${id}:${padIndex(i)}`, value);
 
-        const nextTotalBytes = Math.max(0, currentTotalBytes - freedBytes + addedBytes);
-        if (nextTotalBytes > maxBytes) {
-          // Atomic byte-cap stop: zero rows written, sequence unchanged, existing points intact.
-          return { ok: false, neededBytes: nextTotalBytes };
-        }
-
-        // Commit pruning + new checkpoint atomically in one transaction.
-        for (const target of evictTargets) {
-          tx.delete(historyKv)
-            .where(and(eq(historyKv.ns, NS_DOC_POINT), eq(historyKv.key, target.docKey)))
-            .returning({ key: historyKv.key })
-            .all();
-          if (target.pointId.length > 0) {
-            const evictPrefixStart = `${target.pointId}:`;
-            const evictPrefixEnd = `${target.pointId};`;
-            tx.delete(historyKv)
-              .where(and(eq(historyKv.ns, NS_POINT), eq(historyKv.key, target.pointId)))
-              .returning({ key: historyKv.key })
-              .all();
-            for (const ns of [NS_WORK] as const)
-              tx.delete(historyKv)
-                .where(
-                  and(
-                    eq(historyKv.ns, ns),
-                    gte(historyKv.key, evictPrefixStart),
-                    lt(historyKv.key, evictPrefixEnd),
-                  ),
-                )
-                .returning({ key: historyKv.key })
-                .all();
-          }
-        }
-
-        tx.insert(historyKv)
-          .values({ ns: NS_DOC_SEQ, key: document, value: String(seq) })
-          .onConflictDoUpdate({
-            target: [historyKv.ns, historyKv.key],
-            set: { value: String(seq) },
-          })
-          .returning({ key: historyKv.key })
-          .all();
-
-        const nextDocCount = Math.max(1, docCount + 1 - evictTargets.length);
-        tx.insert(historyKv)
-          .values({ ns: NS_DOC_COUNT, key: document, value: String(nextDocCount) })
-          .onConflictDoUpdate({
-            target: [historyKv.ns, historyKv.key],
-            set: { value: String(nextDocCount) },
-          })
-          .returning({ key: historyKv.key })
-          .all();
-
-        tx.insert(historyKv)
-          .values({ ns: NS_POINT, key: id, value: pointJson })
-          .returning({ key: historyKv.key })
-          .all();
-
-        tx.insert(historyKv)
-          .values({ ns: NS_DOC_POINT, key: docPointKey(document, seq), value: pointJson })
-          .returning({ key: historyKv.key })
-          .all();
-
-        for (const dead of deadAnswers)
-          tx.delete(historyKv)
-            .where(and(eq(historyKv.ns, NS_ANSWER), eq(historyKv.key, dead.key)))
-            .returning({ key: historyKv.key })
-            .all();
-        for (let i = 0; i < pubRefJsons.length; i++) {
-          const entry = pubEntries[i]!;
-          const value = pubRefJsons[i]!;
-          tx.insert(historyKv)
-            .values({
-              ns: NS_ANSWER,
-              key: answerKey(document, entry.read, entry.argsKey, seq),
-              value,
-            })
-            .returning({ key: historyKv.key })
-            .all();
-        }
-        for (const row of withdrawn)
-          tx.insert(historyKv)
-            .values({ ns: NS_ANSWER, key: row.key, value: row.value })
-            .returning({ key: historyKv.key })
-            .all();
-
-        for (let i = 0; i < workRefJsons.length; i++)
-          tx.insert(historyKv)
-            .values({ ns: NS_WORK, key: `${id}:${padIndex(i)}`, value: workRefJsons[i]! })
-            .returning({ key: historyKv.key })
-            .all();
-
-        tx.delete(historyKv)
-          .where(and(eq(historyKv.ns, NS_STOPPED), eq(historyKv.key, document)))
-          .returning({ key: historyKv.key })
-          .all();
-        // Taken by this point: what it sealed and what it withdrew. A refused seal keeps them.
+        deleteRow(tx, NS_STOPPED, document);
         for (const row of pending) deletePending(tx, row.key);
-
-        for (const [sha, state] of blobRefs) {
-          if (state.count <= 0) {
-            tx.delete(historyKv)
-              .where(and(eq(historyKv.ns, NS_BLOB_REF), eq(historyKv.key, sha)))
-              .returning({ key: historyKv.key })
-              .all();
-          } else {
-            tx.insert(historyKv)
-              .values({ ns: NS_BLOB_REF, key: sha, value: formatBlobRefState(state) })
-              .onConflictDoUpdate({
-                target: [historyKv.ns, historyKv.key],
-                set: { value: formatBlobRefState(state) },
-              })
-              .returning({ key: historyKv.key })
-              .all();
-          }
+        for (const [sha, state] of accounting.refs) {
+          if (state.count === 0) deleteRow(tx, NS_BLOB_REF, sha);
+          else upsertRow(tx, NS_BLOB_REF, sha, formatBlobRefState(state));
         }
-
-        writeTotalBytes(tx, nextTotalBytes);
+        upsertRow(tx, NS_META, META_TOTAL_BYTES_KEY, String(nextTotalBytes));
         moved(tx, [feedDep.document(document)], atMs);
 
         return { ok: true, point };
@@ -1010,13 +823,7 @@ export const makeCheckpointHistory: Effect.Effect<
         ),
       );
 
-    if (!commitResult.ok) {
-      return yield* new Refused({
-        problem: "history.storage-full",
-        message: `Checkpoint history byte cap exceeded (${commitResult.neededBytes} > ${maxBytes} bytes)`,
-        status: 507,
-      });
-    }
+    if (!commitResult.ok) return yield* storageFull(commitResult.neededBytes);
     // The point now holds them; the next point inherits them through `at` rather than storing them again.
     yield* Effect.sync(() => uncertain.delete(document));
     return commitResult.point;
@@ -1168,36 +975,14 @@ export const makeCheckpointHistory: Effect.Effect<
   const list = Effect.fn("CheckpointHistory.list")(function* (
     document: DocumentKey,
   ): Effect.fn.Return<ReadonlyArray<HistoryPoint>> {
-    const docPrefixStart = `${document}\0`;
-    const docPrefixEnd = `${document}\x01`;
     const rows = yield* authority
-      .read((db) =>
-        db
-          .select({ value: historyKv.value })
-          .from(historyKv)
-          .where(
-            and(
-              eq(historyKv.ns, NS_DOC_POINT),
-              gte(historyKv.key, docPrefixStart),
-              lt(historyKv.key, docPrefixEnd),
-            ),
-          )
-          .orderBy(desc(historyKv.key))
-          .limit(maxPointsPerDocument)
-          .all(),
-      )
+      .read((db) => indexRows(db, document, desc, maxPointsPerDocument))
       .pipe(Effect.catch(() => Effect.succeed([] as const)));
     const points: HistoryPoint[] = [];
     for (const row of rows) {
-      let raw: unknown;
-      try {
-        raw = JSON.parse(row.value);
-      } catch {
-        continue;
-      }
-      const parsed = storedPointSchema.safeParse(raw);
-      if (parsed.success && parsed.data.document === document) {
-        const { observedThrough: _, pinnedThrough: __, ...point } = parsed.data;
+      const parsed = parsePoint(row.value);
+      if (parsed?.document === document) {
+        const { observedThrough: _, pinnedThrough: __, ...point } = parsed;
         points.push(point);
       }
     }
@@ -1220,58 +1005,25 @@ export const makeCheckpointHistory: Effect.Effect<
         ),
       ),
     );
-  const parseJson = (text: string): Option.Option<unknown> => {
-    try {
-      return Option.some(JSON.parse(text) as unknown);
-    } catch {
-      return Option.none();
-    }
-  };
   const decodeJson = (bytes: Uint8Array) => parseJson(textDecoder.decode(bytes));
-  const childRows = (db: CoreDb, ns: string, pointId: string) =>
-    db
-      .select({ value: historyKv.value })
-      .from(historyKv)
-      .where(
-        and(
-          eq(historyKv.ns, ns),
-          gte(historyKv.key, `${pointId}:`),
-          lt(historyKv.key, `${pointId};`),
-        ),
-      )
-      .orderBy(asc(historyKv.key))
-      .all()
-      .map((row) => parseJson(row.value));
 
   /** The whole point: each unreadable input is a scoped gap beside every input that still reads. */
   const at = Effect.fn("CheckpointHistory.at")(function* (pointId: string) {
     const snapshot = yield* authority
       .read((db) => {
-        const pointRow = db
-          .select({ value: historyKv.value })
-          .from(historyKv)
-          .where(and(eq(historyKv.ns, NS_POINT), eq(historyKv.key, pointId)))
-          .limit(1)
-          .get();
-        if (!pointRow) return null;
-        const point = parseJson(pointRow.value);
-        const own = storedPointSchema.safeParse(Option.getOrUndefined(point));
+        const value = readKv(db, NS_POINT, pointId);
+        const point = value === undefined ? undefined : parsePoint(value);
+        if (!point) return null;
         // The answers standing at this point: each question's newest row at or before its seq.
-        const answers = own.success
-          ? standingAt(documentRows(db, own.data.document), own.data.seq).map((row) =>
-              parseJson(row.value),
-            )
-          : [];
+        const answers = standingAt(documentRows(db, point.document), point.seq);
         return {
           point,
-          pubs: answers,
-          work: childRows(db, NS_WORK, pointId),
+          pubs: answers.map((row) => parseJson(row.value)),
+          work: workRows(db, pointId).map((row) => parseJson(row.value)),
         };
       })
       .pipe(Effect.catch(() => Effect.succeed(null)));
-    if (!snapshot || Option.isNone(snapshot.point)) return Option.none();
-    const point = storedPointSchema.safeParse(snapshot.point.value);
-    if (!point.success) return Option.none();
+    if (!snapshot) return Option.none();
 
     const gaps: PointGap[] = [];
     const publications: Publication[] = [];
@@ -1325,7 +1077,7 @@ export const makeCheckpointHistory: Effect.Effect<
       work.push({ key, revision, sha256: blobSha, sizeBytes, doc: doc.value });
     }
 
-    const { observedThrough, pinnedThrough, ...stored } = point.data;
+    const { observedThrough, pinnedThrough, ...stored } = snapshot.point;
     return Option.some({ point: stored, publications, work, observedThrough, pinnedThrough, gaps });
   });
 
