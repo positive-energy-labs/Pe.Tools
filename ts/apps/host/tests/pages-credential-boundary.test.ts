@@ -18,3 +18,19 @@ test("terminal contexts retire independently and release their registered values
     retireContext(otherTerminal);
   }
 });
+
+test("an earlier consumer slot holding the same bytes never shadows a host-minted caller context", () => {
+  const earlier = credentialRegistry.read("caller:terminal", () => "initial-terminal-seed");
+  const minted = mintContext({ kind: "human", via: "cli" });
+  const raw = reveal(minted);
+  const adopted = credentialRegistry.read("caller:terminal", () => raw);
+  try {
+    expect(adopted).not.toBe(earlier);
+    expect(contextCallerOf(raw)).toEqual({ kind: "human", via: "cli" });
+    retireContext(minted);
+    expect(contextCallerOf(raw)).toBeUndefined();
+  } finally {
+    retireContext(minted);
+    credentialRegistry.release("caller:terminal", adopted);
+  }
+});

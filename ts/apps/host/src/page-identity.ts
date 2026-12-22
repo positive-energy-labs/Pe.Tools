@@ -24,7 +24,7 @@ export function retireContext(token: Secret): void {
 
 /** Resolve a host-minted caller context token presented on `x-pe-context`. */
 export function contextCallerOf(rawHeader: string | undefined): Caller | undefined {
-  const token = credentialRegistry.find(rawHeader);
+  const token = credentialRegistry.find(rawHeader, (secret) => contexts.has(secret));
   return token ? contexts.get(token)?.caller : undefined;
 }
 

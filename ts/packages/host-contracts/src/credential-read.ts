@@ -20,9 +20,10 @@ class Secret {
   }
 
   /** Only live slots participate. Looking up presented bytes never registers them. */
-  static find(this: void, value: string | null | undefined) {
+  static find(this: void, value: string | null | undefined, match?: (secret: Secret) => boolean) {
     if (typeof value !== "string") return;
-    for (const secret of slots.values()) if (secret.#value === value) return secret;
+    for (const secret of slots.values())
+      if (secret.#value === value && (!match || match(secret))) return secret;
   }
 
   static unwrap(value: unknown): string {
