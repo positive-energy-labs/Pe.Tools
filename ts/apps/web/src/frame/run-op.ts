@@ -6,7 +6,8 @@ import type {
   OpResponseOf,
 } from "@pe/host-contracts/operation-types";
 import { z } from "zod";
-import { admitOp, readOp } from "./host-call";
+import { browserAddress } from "#/route/url";
+import { admitOp, postRevitCommand, readOp, type OpenedTarget } from "./host-call";
 
 export type OpOutcome<T = unknown> =
   | { ok: true; outcome: "ok"; verdict: string; result: T }
@@ -56,26 +57,67 @@ export const findPage = (): FindWebView | undefined => {
   return isWebView(view) ? view : undefined;
 };
 
+const nativeDoor = () => (browserAddress().pathname === "/find" ? findPage() : undefined);
+
 export type FindTarget = { key: string; fence: OpenFence | null; session: string | null };
 export type FindOp = (target: FindTarget | null) => Promise<OpOutcome>;
+type PublicOperationKey = {
+  [K in HostOperationKey]: (typeof hostOpSafety)[K]["internal"] extends true ? never : K;
+}[HostOperationKey];
 export const findOp =
-  <K extends HostOperationKey>(key: K, request: OpRequestOf<K>): FindOp =>
+  <K extends PublicOperationKey>(key: K, request: OpRequestOf<K>): FindOp =>
   (target) =>
     runOp(key, request, target);
 
-export function runOp<K extends HostOperationKey>(
+export const findRevitCommand =
+  (commandId: string): FindOp =>
+  async (target) => {
+    const door = nativeDoor();
+    if (door) return viaPage(door, "revit.apply.command.execute", { commandId });
+    const opened = openForAct(target);
+    if ("outcome" in opened) return opened;
+    try {
+      const said = await postRevitCommand(commandId, opened);
+      if (said.kind === "posted") return { ok: true, outcome: "ok", verdict: "ok", result: said };
+      if (said.kind !== "refused")
+        return unknown("Unconfirmed", "Revit has not confirmed this command.");
+      return said.notDispatched || said.code.startsWith("revit.command.")
+        ? refused(said.code, said.reason)
+        : unknown(said.code, said.reason);
+    } catch (error) {
+      return unknown("HostError", error instanceof Error ? error.message : String(error));
+    }
+  };
+
+function openForAct(target: FindTarget | null): OpenedTarget | OpOutcome {
+  if (!target?.key) return refused("NoDocument", "Open a Revit document to run this here.");
+  const { key, fence, session } = target;
+  if (!fence)
+    return refused(
+      "NoDocumentFence",
+      "Revit has not identified this document's open session. Reopen Find and try again.",
+    );
+  try {
+    findPage()?.postMessage({ kind: "pe.focus-return" });
+  } catch (error) {
+    return refused("FocusReturnFailed", error instanceof Error ? error.message : String(error));
+  }
+  return { key, fence, session };
+}
+
+export function runOp<K extends PublicOperationKey>(
   key: K,
   request: OpRequestOf<K>,
   target: FindTarget | null,
 ): Promise<OpOutcome<OpResponseOf<K>>>;
 export async function runOp(
-  key: HostOperationKey,
+  key: PublicOperationKey,
   request: object,
   target: FindTarget | null,
 ): Promise<OpOutcome> {
-  const page = findPage();
+  const door = nativeDoor();
   const { effect, allowsFind } = hostOpSafety[key];
-  if (page && allowsFind) return viaPage(page, key, request);
+  if (door && allowsFind) return viaPage(door, key, request);
   if (effect === "Read") {
     try {
       return {
@@ -88,20 +130,10 @@ export async function runOp(
       return unknown("HostError", error instanceof Error ? error.message : String(error));
     }
   }
-  if (!target?.key) return refused("NoDocument", "Open a Revit document to run this here.");
-  const { fence, session, key: documentKey } = target;
-  if (!fence)
-    return refused(
-      "NoDocumentFence",
-      "Revit has not identified this document's open session. Reopen Find and try again.",
-    );
+  const opened = openForAct(target);
+  if ("outcome" in opened) return opened;
   try {
-    page?.postMessage({ kind: "pe.focus-return" });
-  } catch (error) {
-    return refused("FocusReturnFailed", error instanceof Error ? error.message : String(error));
-  }
-  try {
-    const action = await admitOp(key, request, { key: documentKey, fence, session });
+    const action = await admitOp(key, request, opened);
     if (action.state === "detached")
       return unknown("Detached", "Revit did not settle in time; the operation may have run.");
     const { state, reason } = invocationOutcome(action);
