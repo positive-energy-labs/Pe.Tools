@@ -12,7 +12,6 @@ import {
 import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { HostOps } from "@pe/host-contracts/generated";
-import { sessionMayBeLive } from "@pe/host-contracts/pe-api";
 import {
   docCloseArgv,
   docListArgv,
@@ -62,7 +61,12 @@ import {
   sdkEnvelope as sdkEnvelopeEffect,
   type SdkCliLaunchConfig,
 } from "./local/index.ts";
-import { MachineOwner, receiptProcessOf, type AttachmentRead } from "./machine.ts";
+import {
+  MachineOwner,
+  receiptProcessOf,
+  sessionMayBeLive,
+  type AttachmentRead,
+} from "./machine.ts";
 import { resolveHomeRecent } from "./revit-home.ts";
 import { documentCensus, sdkDocumentActSchema } from "./sdk-document-identity.ts";
 import { resolveStartProject } from "./session-route.ts";

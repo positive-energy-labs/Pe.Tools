@@ -1,7 +1,6 @@
 import * as Agent from "@pe/host-contracts/agent";
 import { machineSessionObservationSchema } from "@pe/host-contracts/decoders";
 import { filesystemPath, windowsPath } from "@pe/host-contracts/node/windows-path";
-import { sessionMayBeLive } from "@pe/host-contracts/pe-api";
 import { execHostFile } from "@pe/host-internal/host-child";
 import {
   Cause,
@@ -658,6 +657,12 @@ export function processCustody(
   });
   return row ? (row.row.case === "observed-active" ? "observed" : "controlled") : null;
 }
+
+/** A journal failure still names a running incarnation. Unverified and pending rows block by default. */
+export const sessionMayBeLive = (row: SessionObservation | SdkSessionObservation) =>
+  row.case !== "gone-receipt" &&
+  row.case !== "stopped-receipt" &&
+  (row.case !== "failed-receipt" || row.failure.source === "journal");
 
 /** A failed journal retains provenance, but does not certify a live attachment or document read. */
 export const receiptProcessOf = (row: SessionObservation): ProcessIdentity | null =>

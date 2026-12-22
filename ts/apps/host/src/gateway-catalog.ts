@@ -101,22 +101,6 @@ export async function operationDefinition(
   return bound;
 }
 
-/** A human-only door: anonymous is `context.missing`, any other caller `human.only`. */
-export function requireHuman(caller: Caller, door: string, what: string) {
-  if (caller.kind === "human") return caller;
-  throw caller.kind === "anonymous"
-    ? refuse(
-        "context.missing",
-        401,
-        `Refused at ${door}: no caller context; ${what} is a human act.`,
-      )
-    : refuse(
-        "human.only",
-        403,
-        `Refused at ${door}: ${what} is human-only; ${caller.kind} calls are refused.`,
-      );
-}
-
 /** Admit a script action on `target`, returning its document footprint. */
 export function admitScript(
   caller: Caller,

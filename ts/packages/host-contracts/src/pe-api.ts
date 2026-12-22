@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { SessionObservation } from "./sdk-contract.ts";
 
 /** An authored scratch Page. Publication needs no document target. */
 export const pagePublicationSchema = z.strictObject({
@@ -57,11 +56,6 @@ export const threadPresenceSchema = z.strictObject({
   visible: z.boolean(),
   focused: z.boolean(),
 });
-/** A journal failure still names a running incarnation. Unverified and pending rows block by default. */
-export const sessionMayBeLive = (row: SessionObservation) =>
-  row.case !== "gone-receipt" &&
-  row.case !== "stopped-receipt" &&
-  (row.case !== "failed-receipt" || row.failure.source === "journal");
 
 type Owner = "history" | "pe" | "pages" | "gateway" | "plugins";
 
