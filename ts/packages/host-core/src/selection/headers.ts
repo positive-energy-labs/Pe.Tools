@@ -7,7 +7,7 @@ import { OBSERVED, type SavedSelection } from "./schema.ts";
 import { Effect } from "effect";
 import { Refused } from "../services.ts";
 
-/** A viewed History point: reads answer from it; any write carrying it fails `409 history.read-only`. */
+/** A viewed point freezes design data. Receipt status and Stop still address the live journal. */
 export const HISTORY_POINT_HEADER = "x-pe-history-point";
 /** Equal to the point header: the one explicit Restore of that point's Work. */
 export const HISTORY_RESTORE_HEADER = "x-pe-history-restore";
@@ -54,6 +54,6 @@ export const historyReadOnly = () =>
     message: "History checkpoints are read-only; return to live Revit before writing",
   });
 
-/** Fail closed whenever a write carries a viewed point. */
+/** Require a live view for new actions and edits. */
 export const requireLive = (headers: HeaderBag | undefined): Effect.Effect<void, Refused> =>
   historyHeaders(headers).point === null ? Effect.void : Effect.fail(historyReadOnly());

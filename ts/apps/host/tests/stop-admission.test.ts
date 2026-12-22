@@ -171,7 +171,7 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
 
         let gate: Promise<void> | null = null;
         let openGate = () => {};
-        let held = 0;
+        const parked = new Set<string>();
 
         const entered = yield* Deferred.make<string>();
         const released = yield* Deferred.make<void>();
@@ -276,7 +276,7 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
               tx: (label, fn) =>
                 Effect.gen(function* () {
                   if (gate) {
-                    held++;
+                    parked.add(label);
                     yield* Effect.promise(() => gate!);
                   }
                   return yield* inner.tx(label, fn);
@@ -360,26 +360,28 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
             })
             .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx)),
         );
-        for (let i = 0; i < 50 && held === 0; i++) yield* settleTurn;
-        expect(held).toBeGreaterThan(0);
+        for (let i = 0; i < 50 && !parked.has("journal.execute"); i++) yield* settleTurn;
+        const admissionWaiting = parked.has("journal.execute");
 
         // Stop must send POST /op/:id/cancel over the wire IMMEDIATELY while AuthorityDb's write gate is still held.
         const stopFiber = yield* Effect.forkChild(
           runs.apply({ type: "stop-requested", thread: "t-stop", turn: "turn-1" }),
         );
-        for (let i = 0; i < 100 && cancels.length === 0; i++) {
+        for (let i = 0; i < 100; i++) {
+          if (cancels.length && parked.has("journal.cancel-run")) break;
           yield* Effect.promise(() => new Promise((r) => setTimeout(r, 15)));
         }
-        expect(cancels).toEqual([stepId]);
-        const parked = held;
-        yield* settleTurn;
-        expect(held).toBe(parked);
-
+        // The reply can park step settlement too. Observe Stop itself before releasing the gate.
+        const sent = [...cancels];
         openGate();
         gate = null;
+        expect(admissionWaiting).toBe(true);
+        expect(parked.has("journal.cancel-run")).toBe(true);
+        expect(sent).toEqual([stepId]);
         yield* Fiber.await(stopFiber);
         yield* Fiber.await(queuedFiber);
         const settled = yield* journal.wait("stop-1");
+        expect(cancels).toEqual([stepId]);
         expect(settled.state).not.toBe("running");
         expect(settled.cancellationRequested).toBe(true);
       }),
