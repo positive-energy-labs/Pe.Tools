@@ -20,7 +20,7 @@ import type {
 } from "@pe/host-contracts/generated";
 import {
   computeWriteSeal,
-  defineWorkWrite,
+  defineCommand,
   Refused,
   sealDiff,
   sealedMarkProbe,
@@ -30,7 +30,7 @@ import {
   type RevitFleet,
 } from "@pe/host-core";
 import {
-  confirmable,
+  editCell,
   verifyDocumentMark,
   consumedWork,
   openProductDocument,
@@ -152,7 +152,7 @@ function parameterExecutor(
 ): CoreCommand<any, any> {
   const contract = commands[key];
   const previewOnly = key === SHEET_COMMANDS.plan;
-  return defineWorkWrite(
+  return defineCommand(
     { key, input: contract.input },
     {
       bind: (admission, ctx) =>
@@ -263,15 +263,12 @@ function parameterExecutor(
           }
           const request: RevitApplyParameterValues.Req.Request = { edits };
           const evidence = { before };
-          const tokens =
+          const retirementCells =
             !previewOnly && sheet.draft
-              ? writes.flatMap((write) => {
-                  const token = confirmable(ctx.mintConfirmation, handle, doc, [
-                    ...write.binding.split("."),
-                    write.subject,
-                  ]);
-                  return token ? [token] : [];
-                })
+              ? writes.flatMap(
+                  (write) =>
+                    editCell(handle, doc, [...write.binding.split("."), write.subject]) ?? [],
+                )
               : [];
           const editable =
             "editable" in workSpec ? (workSpec.editable as readonly (readonly string[])[]) : [];
@@ -307,8 +304,9 @@ function parameterExecutor(
               input,
               seal,
               previewOnly,
-              tokens,
+              retirementCells,
             },
+            retirementCells,
             target: opening.target,
             previewRef: selected?.preview.id,
             claims:
@@ -330,14 +328,7 @@ function parameterExecutor(
             body: p.derivedRequest,
           });
           const body = yield* stepResult(dispatched);
-          if (p.tokens.length) {
-            yield* step.confirm(
-              p.tokens.map((token) => ({
-                token,
-                evidence: { kind: "op-attempt" as const, stepId: dispatched.stepId },
-              })),
-            );
-          }
+          yield* step.retire(p.retirementCells, { kind: "op-attempt", stepId: dispatched.stepId });
           return { result: workWriteEnvelope(p, body) };
         }),
     },

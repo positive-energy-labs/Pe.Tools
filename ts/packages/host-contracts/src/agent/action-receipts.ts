@@ -155,7 +155,7 @@ const retirementState = z.union([
 const hexSha = z.string().regex(/^[0-9a-f]{64}$/);
 const nonNeg = z.number().int().nonnegative();
 const posInt = z.number().int().positive();
-const writeEvidence = z.discriminatedUnion("kind", [
+export const writeEvidenceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("op-attempt"), stepId: z.string().min(1) }),
   z.strictObject({ kind: z.literal("home-write"), seq: posInt, sha256: hexSha.nullable() }),
 ]);
@@ -172,9 +172,14 @@ const boundRetirementOf = <W extends z.ZodType>(work: W) =>
         valueHash: hexSha,
       }),
     ),
-    confirmed: z.array(z.strictObject({ cellIndex: nonNeg, evidence: writeEvidence })),
+    confirmed: z.array(z.strictObject({ cellIndex: nonNeg, evidence: writeEvidenceSchema })),
     claimedHomeWrites: z.array(posInt).optional(),
   });
+
+const boundRetirement = boundRetirementOf(workKeySchema);
+export const retirementCellsSchema = boundRetirement.shape.cells.element
+  .extend({ path: z.array(z.string()).min(1), stepId: z.string().regex(/\S/).optional() })
+  .array();
 
 const actionAttempt = z.object({
   retirements: retirementState,
@@ -182,7 +187,7 @@ const actionAttempt = z.object({
   /** Optional and never defaulted: a receipt written before this field decodes without it. */
   emitted: z.array(captureRefSchema).optional(),
   previewRef: z.string().min(1).optional(),
-  boundRetirement: boundRetirementOf(workKeySchema).optional(),
+  boundRetirement: boundRetirement.optional(),
   id: z.string().min(1),
   key: z.string(),
   outcome: invocationOutcomeSchema.optional(),

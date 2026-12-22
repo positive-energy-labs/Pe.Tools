@@ -298,11 +298,11 @@ export function ductActionBody(
             subject,
           ]);
           const paths = action.entry.intentPath ? [action.entry.intentPath] : cells;
-          const tokens = new Map(
+          const edits = new Map(
             paths.map((path) => [
               JSON.stringify(path),
               owner.work.editable.some((pattern) => pattern[0] === path[0])
-                ? ctx.mint(path)
+                ? ctx.bindEdit(path)
                 : undefined,
             ]),
           );
@@ -312,7 +312,7 @@ export function ductActionBody(
             evidence: p.dependencies,
             replacement,
             cells,
-            tokens,
+            edits,
             consumes: [
               primary.key.route === ductsRoute
                 ? consumedWork(fansHandle, fans, [], fansTool.work.editable)
@@ -355,13 +355,9 @@ export function ductActionBody(
                     p.subjects ?? {},
                     p.cells,
                   );
-                  yield* step.confirm(
-                    confirmed.flatMap((path) => {
-                      const token = p.tokens.get(JSON.stringify(path));
-                      return token
-                        ? [{ token, evidence: { kind: "op-attempt", stepId: answer.stepId } }]
-                        : [];
-                    }),
+                  yield* step.retire(
+                    confirmed.flatMap((path) => p.edits.get(JSON.stringify(path)) ?? []),
+                    { kind: "op-attempt", stepId: answer.stepId },
                   );
                 } else if (action.entry.refusePlan?.(value)) {
                   return {

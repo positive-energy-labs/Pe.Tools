@@ -41,6 +41,8 @@ import type {
 import {
   documentChangeSpanSchema,
   normalizePersistedReceipt,
+  retirementCellsSchema,
+  writeEvidenceSchema,
   sameOpenFence,
   SPACE_PROPOSALS_ROUTE,
 } from "@pe/host-contracts/agent";
@@ -78,7 +80,6 @@ import {
   WorkRoutes,
   WorkWrite,
   type CommandRunResult,
-  type ConfirmedToken,
   type Dispatched,
   type RetirementCellSpec,
   type StepRecovery,
@@ -87,7 +88,6 @@ import {
   type WorkPut,
   type WriteEvidence,
 } from "../services.ts";
-import { readBoundAuthority, readConfirmationToken } from "./confirmation.ts";
 import { FactClock } from "../reads/fact-clock.ts";
 import { workInput } from "../selection/inputs.ts";
 import { sha256Hex } from "../sha256.ts";
@@ -311,7 +311,7 @@ function conclude(draft: Draft, open: boolean) {
   }
 }
 
-/** Concludes the command; a terminal command that did not succeed retires nothing. */
+/** Leave proven batches undecided until finish or strand rechecks them, even on failure. */
 function decide(draft: Draft, open = false): CommandState {
   conclude(draft, open);
   const state: CommandState = draft.state;
@@ -319,7 +319,8 @@ function decide(draft: Draft, open = false): CommandState {
     state !== "running" &&
     state !== "unknown" &&
     state !== "succeeded" &&
-    draft.retirements === "undecided"
+    draft.retirements === "undecided" &&
+    !draft.boundRetirement?.confirmed.length
   )
     draft.retirements = [];
   return state;
@@ -339,7 +340,7 @@ const blockPending = (draft: Draft, error: string) => {
 
 const parseDraft = (json: string): Draft => {
   const draft = JSON.parse(json) as Draft;
-  // Historical receipts can still carry retirement metadata from before token authority.
+  // Only the indexed evidence format can retire cells. Legacy plans cannot.
   if (draft.boundRetirement?.mode !== "tokens") delete draft.boundRetirement;
   return draft;
 };
@@ -703,22 +704,19 @@ const maxHomeWriteSeq = (db: CoreDb) =>
       .from(homeWrite)
       .get()?.s ?? 0,
   );
-const hasAttemptWhere = (db: CoreDb, ...preds: Parameters<typeof and>) =>
+const hasExactSucceededOpAttempt = (db: CoreDb, commandId: string, stepId: string) =>
   db
     .select({ id: opAttempt.id })
     .from(opAttempt)
     .where(
       and(
-        ...preds,
+        eq(opAttempt.commandId, commandId),
+        eq(opAttempt.id, stepId),
         eq(opAttempt.state, "succeeded"),
         sql`length(${opAttempt.evidenceSha}) = 64 AND ${opAttempt.evidenceSha} NOT GLOB '*[^0-9a-f]*'`,
       ),
     )
     .get() !== undefined;
-const hasExactSucceededOpAttempt = (db: CoreDb, commandId: string, stepId: string) =>
-  typeof stepId === "string" &&
-  stepId.trim().length > 0 &&
-  hasAttemptWhere(db, eq(opAttempt.commandId, commandId), eq(opAttempt.id, stepId));
 const homeWriteMatchesFileWork = (
   hw: Pick<typeof homeWrite.$inferSelect, "tier" | "publicHomeId" | "relPath">,
   work: WorkKey,
@@ -778,15 +776,16 @@ function findValidHomeWrite(
 const verifyWriteEvidence = (
   db: CoreDb,
   draft: Draft,
-  work: WorkKey,
+  cell: RetirementCellSpec,
   ev: WriteEvidence,
   extraStep?: string,
 ) =>
   ev.kind === "op-attempt"
-    ? typeof ev.stepId === "string" &&
+    ? (cell.stepId === undefined || cell.stepId === ev.stepId) &&
+      typeof ev.stepId === "string" &&
       ev.stepId.trim().length > 0 &&
       (ev.stepId === extraStep || hasExactSucceededOpAttempt(db, draft.id, ev.stepId))
-    : findValidHomeWrite(db, draft, work, ev) !== null;
+    : cell.stepId === undefined && findValidHomeWrite(db, draft, cell.work, ev) !== null;
 function retireConfirmedCells(
   db: CoreDb,
   draft: Draft,
@@ -803,11 +802,7 @@ function retireConfirmedCells(
   >();
   for (const { cellIndex, evidence } of br.confirmed) {
     const cell = br.cells[cellIndex];
-    const stepMismatch =
-      cell?.stepId !== undefined &&
-      (evidence.kind !== "op-attempt" || evidence.stepId !== cell.stepId);
-    if (!cell || stepMismatch || !verifyWriteEvidence(db, draft, cell.work, evidence, extraStep))
-      continue;
+    if (!cell || !verifyWriteEvidence(db, draft, cell, evidence, extraStep)) continue;
     if (evidence.kind === "home-write") recordClaimedHomeWrite(br, evidence.seq);
     const k = canonicalJson({ work: cell.work, consumedAt: cell.consumedAt });
     const g = grouped.get(k) ?? {
@@ -957,8 +952,6 @@ export const makeJournal = () =>
     const executing = new Set<string>();
     /** `execute` rows that concluded `unknown`, with what settling them later needs (this process). */
     const parked = new Map<string, Parked>();
-    /** Live per-command bindId symbols for `defineWorkWrite` token verification (in-process only). */
-    const liveBindIds = new Map<string, symbol>();
     /** Whether this process still owns an `execute` row's `Command`. */
     const owned = (id: string) => executing.has(id) || parked.has(id);
 
@@ -1338,38 +1331,46 @@ export const makeJournal = () =>
         status: 422,
       });
 
-    const appendConfirmed = (
-      tx: CoreDb,
-      draft: Draft,
-      bindId: symbol | undefined,
-      entries: ReadonlyArray<ConfirmedToken>,
-      strict: boolean,
-    ): Refused | null => {
-      const br = draft.boundRetirement;
-      if (!br || br.mode !== "tokens" || !bindId)
-        return strict
-          ? refuse("retirement.invalid-token", "Command has no bound token authority")
-          : null;
-      for (const { token, evidence } of entries) {
-        const rec = readConfirmationToken(token, bindId);
-        if (!rec) {
-          if (strict)
-            return refuse("retirement.invalid-token", "Invalid or foreign confirmation token");
-          continue;
-        }
-        const badStep =
-          rec.stepId !== undefined &&
-          (evidence.kind !== "op-attempt" || evidence.stepId !== rec.stepId);
-        if (badStep || !verifyWriteEvidence(tx, draft, rec.work, evidence)) {
-          if (strict) return refuse("retirement.unproven", "Write evidence could not be verified");
-          continue;
-        }
-        if (!br.confirmed.some((c) => c.cellIndex === rec.index))
-          br.confirmed.push({ cellIndex: rec.index, evidence });
-        if (evidence.kind === "home-write") recordClaimedHomeWrite(br, evidence.seq);
-      }
-      return null;
-    };
+    const retire =
+      (id: string): StepRunner["retire"] =>
+      (cells, evidence) =>
+        Effect.gen(function* () {
+          if (!cells.length) return;
+          const at = yield* Clock.currentTimeMillis;
+          const err = yield* db
+            .tx("journal.retire", (tx) => {
+              const row = load(tx, id);
+              // A resumed recovery owns its parked row before opState resolves the unknown step.
+              if (
+                !row ||
+                !executing.has(id) ||
+                (row.draft.state !== "running" && row.draft.state !== "unknown")
+              )
+                return refuse("action.settled", `Action ${id} is no longer running`);
+              const br = row.draft.boundRetirement;
+              if (!br) return refuse("retirement.unbound", "No Work cells were bound");
+              if (!writeEvidenceSchema.safeParse(evidence).success)
+                return refuse("retirement.unproven", "Invalid write evidence");
+              const indices = new Map(br.cells.map((cell, i) => [canonicalJson(cell), i]));
+              const seen = new Set(br.confirmed.map((entry) => entry.cellIndex));
+              // Only save the loaded draft after every cell in this batch passes.
+              for (const cell of cells) {
+                const cellIndex = indices.get(canonicalJson(cell));
+                if (cellIndex === undefined)
+                  return refuse("retirement.unbound", "This Work cell was not bound to the action");
+                if (!verifyWriteEvidence(tx, row.draft, br.cells[cellIndex]!, evidence))
+                  return refuse("retirement.unproven", "Write evidence could not be verified");
+                if (seen.has(cellIndex)) continue;
+                seen.add(cellIndex);
+                br.confirmed.push({ cellIndex, evidence });
+                if (evidence.kind === "home-write") recordClaimedHomeWrite(br, evidence.seq);
+              }
+              save(tx, row, at, undefined, onFact);
+              return null;
+            })
+            .pipe(Effect.mapError(storage));
+          if (err) return yield* err;
+        });
 
     const stepRunner = (id: string): StepRunner => ({
       native: (step) =>
@@ -1398,22 +1399,7 @@ export const makeJournal = () =>
           act: null,
         });
       },
-      confirm: (entries) =>
-        Effect.gen(function* () {
-          if (!entries.length) return;
-          const at = yield* Clock.currentTimeMillis;
-          const err = yield* db
-            .tx("journal.confirm", (tx) => {
-              const row = load(tx, id);
-              if (!row) return refuse("action.unknown", `Action ${id} not found`, 404);
-              const bad = appendConfirmed(tx, row.draft, liveBindIds.get(id), entries, true);
-              if (bad) return bad;
-              save(tx, row, at, undefined, onFact);
-              return null;
-            })
-            .pipe(Effect.mapError(storage));
-          if (err) return yield* err;
-        }),
+      retire: retire(id),
     });
 
     /** Recovery reads for one command's own steps: `opState` only, never a second send. */
@@ -1436,6 +1422,7 @@ export const makeJournal = () =>
           return yield* settleStep(id, requestId, answer, sha, "recovery");
         });
       return {
+        retire: retire(id),
         opState: (sessionId, requestId) =>
           reread(
             requestId,
@@ -1495,7 +1482,7 @@ export const makeJournal = () =>
     /**
      * Concludes an `execute` row from its steps (the truth) and its run's answer, in one
      * transaction with the retirement, and parks an `unknown` outcome for `reconcile`. A run
-     * that failed after a step landed is `incomplete`. Retirement requires a bound token and
+     * that failed after a step landed is `incomplete`. Retirement requires a bound cell and
      * verified write evidence for each cell. `retireWork` keeps cells edited after `consumedAt`.
      */
     const finish = (id: string, park: Parked) =>
@@ -1529,38 +1516,16 @@ export const makeJournal = () =>
             }
             const answer = Exit.isSuccess(exit) ? exit.value : undefined;
             const br = draft.boundRetirement;
-            if (answer?.confirmedTokens?.length)
-              appendConfirmed(tx, draft, liveBindIds.get(id), answer.confirmedTokens, false);
             if (draft.state === "succeeded") {
               if (answer?.result !== undefined) draft.result = answer.result;
-              if (br?.mode === "tokens") {
-                const retired = retireConfirmedCells(tx, draft, workRoutes, at, onFact);
-                draft.retirements =
-                  Array.isArray(retired) && retired.length
-                    ? retired
-                    : br.cells.length
-                      ? []
-                      : "none";
-              } else {
-                draft.retirements = "none";
-              }
-            } else if (
-              br?.mode === "tokens" &&
-              br.confirmed.length > 0 &&
-              (draft.state === "incomplete" ||
-                draft.state === "cancelled" ||
-                draft.state === "failed")
-            ) {
-              // ADR 0050 exception (Shape E-B addendum): multi-leaf batches retire only leaves backed
-              // by BOTH a genuine ConfirmationToken and verified AuthorityDb evidence (`op_attempt` or
-              // `home_write`) with untouched valueHash; unconfirmed leaves stay staged.
-              const retired = retireConfirmedCells(tx, draft, workRoutes, at, onFact);
-              if (Array.isArray(retired) && retired.length) draft.retirements = retired;
+              draft.retirements = br?.cells.length ? [] : "none";
             }
+            // ADR 0050: a later failure or Stop preserves proven leaves of a partial batch.
+            if (br?.confirmed.length && draft.state !== "unknown" && draft.state !== "running")
+              draft.retirements = retireConfirmedCells(tx, draft, workRoutes, at, onFact);
             remark(tx, draft, ran);
             save(tx, row, at, undefined, onFact);
             if (draft.state === "unknown") parked.set(id, park);
-            else liveBindIds.delete(id);
           })
           .pipe(Effect.mapError(storage));
         yield* announce([id]);
@@ -1694,7 +1659,9 @@ export const makeJournal = () =>
         const at = yield* Clock.currentTimeMillis;
         const agent = agentOf(caller);
         const runRef = agent?.run ? runKey(agent.run) : null;
-        const authority = readBoundAuthority(bound);
+        const cells = retirementCellsSchema.safeParse(bound.retirementCells ?? []);
+        if (!cells.success)
+          return yield* refuse("retirement.invalid-cell", cells.error.message, 422);
         const previewRef = bound.previewRef ?? options?.previewRef;
         const claims: Claim[] = [...bound.claims];
         if (
@@ -1719,7 +1686,7 @@ export const makeJournal = () =>
           // The prepared value lives in this process only: it is the run's, never a receipt field.
           prepared: { state: "unprepared" },
           recovery: [],
-          retirements: (authority?.cells.length ?? 0) > 0 ? "undecided" : "none",
+          retirements: cells.data.length ? "undecided" : "none",
           ...(previewRef !== undefined ? { previewRef } : {}),
           state: "running",
           steps: [],
@@ -1734,14 +1701,16 @@ export const makeJournal = () =>
                 // Run admission, claims and the single-use receipt burn: one transaction, no await.
                 const refused = book.refusal(caller, "admit") ?? claimConflict(tx, draft.claims);
                 if (refused) return { kind: "refused" as const, refused };
-                if (authority) {
+                if (cells.data.length) {
                   draft.boundRetirement = {
                     mode: "tokens",
                     admittedHomeWriteSeq: maxHomeWriteSeq(tx),
-                    cells: authority.cells.map(({ bindId: _, index: __, ...cell }) => cell),
+                    cells: cells.data.map((cell) => ({
+                      ...cell,
+                      valueHash: cell.valueHash as Sha256,
+                    })),
                     confirmed: [],
                   };
-                  liveBindIds.set(id, authority.bindId);
                 }
                 record(tx, draft, intentSha, runRef, at, onFact);
                 remark(tx, draft, false);
@@ -1749,12 +1718,7 @@ export const makeJournal = () =>
                 return { kind: "admitted" as const };
               })
               .pipe(
-                Effect.tapError(() =>
-                  Effect.sync(() => {
-                    executing.delete(id);
-                    liveBindIds.delete(id);
-                  }),
-                ),
+                Effect.tapError(() => Effect.sync(() => executing.delete(id))),
                 Effect.mapError(storage),
               );
             if (result.kind !== "admitted") return result;

@@ -18,7 +18,7 @@ import {
   computeWriteSeal,
   documentMarkOf,
   sameDocumentMark,
-  defineWorkWrite,
+  defineCommand,
   Refused,
   resolveOpenDocument,
   sealDiff,
@@ -30,7 +30,7 @@ import {
   type BindContext,
   type Bound,
   type Command as CoreCommand,
-  type ConfirmationToken,
+  type RetirementCellSpec,
   type FeedDeps,
   type HomeRead,
   type RevitRead,
@@ -115,22 +115,21 @@ const workValue = (doc: unknown, path: WorkPath) =>
     doc,
   );
 
-export const confirmable = (
-  mint: (cell: ConfirmationToken) => ConfirmationToken,
+export const editCell = (
   work: WorkHandle,
   doc: unknown,
   path: WorkPath,
-) => {
+): RetirementCellSpec | undefined => {
   const edit = [...path, "edit"];
   const value = workValue(doc, edit);
   return value == null
     ? undefined
-    : mint({
+    : {
         work: work.key,
         consumedAt: work.revision,
         path: edit,
         valueHash: valueHashOf(value),
-      });
+      };
 };
 
 export const stepResult = (step: StepDispatched) => {
@@ -176,7 +175,7 @@ type ProductWriteContext<D> = BindContext &
     readonly readWorks?: Record<string, WorkHandle>;
     readonly preview?: import("@pe/host-contracts/agent").ActionReceipt;
     readonly previewId: string;
-    readonly mint: (path: WorkPath) => ConfirmationToken | undefined;
+    readonly bindEdit: (path: WorkPath) => RetirementCellSpec | undefined;
   };
 type WorkAdmission = { work: WorkHandle; readWorks?: Record<string, WorkHandle> };
 type ProductPrepared = {
@@ -197,7 +196,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
 ): CoreCommand<WorkAdmission, any> {
   const { phase, previewKey } = contract.writeBoundary;
   const previewOnly = phase === "preview";
-  return defineWorkWrite(contract, {
+  return defineCommand(contract, {
     bind: (admission, ctx) =>
       Effect.gen(function* () {
         const opening = yield* openProductDocument(ctx.target);
@@ -232,6 +231,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
         const authored = yield* productTry("domain.refused", () =>
           contract.writeBoundary.derive(doc),
         );
+        const retirementCells: RetirementCellSpec[] = [];
         const p = yield* prepare({
           ...ctx,
           ...opening,
@@ -241,8 +241,12 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           readWorks: admission.readWorks,
           preview: selected?.preview,
           previewId: selected?.preview.id ?? ctx.admissionId,
-          mint: (path) =>
-            previewOnly ? undefined : confirmable(ctx.mintConfirmation, handle, doc, path),
+          bindEdit: (path) => {
+            if (previewOnly) return;
+            const cell = editCell(handle, doc, path);
+            if (cell) retirementCells.push(cell);
+            return cell;
+          },
         });
         const consumes = [consumedWork(handle, doc, [], work.editable), ...(p.consumes ?? [])];
         yield* verifyDocumentMark(opening, mark);
@@ -270,6 +274,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
             "preview.stale",
           );
         return {
+          retirementCells,
           prepared: {
             opening,
             p,
