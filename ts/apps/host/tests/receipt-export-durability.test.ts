@@ -107,6 +107,9 @@ effectTest(
       const updateRequestId = randomUUID();
       const plantedSecret = "sk-ant-synthetic999999abcdef";
       const queued = "planted-before-replay";
+      const retired = "previous-generation";
+      credentialRegistry.read("feedback-fixture", () => "12345678");
+      credentialRegistry.read("feedback-fixture", () => retired);
       credentialRegistry.read("feedback-fixture", () => queued);
       const rawThread = "local-thread-secret-42";
       const rawTurn = "local-turn-secret-7";
@@ -244,16 +247,25 @@ effectTest(
                 surface: "pea",
                 expected: "clean retry",
                 observed: `leaked ${plantedSecret} and ${queued}`,
-                refs: [],
+                refs: [`button ${retired}`, "12345678".repeat(37) + " end"],
               },
               "pea",
               rawThread,
-              { turnId: rawTurn, provider: "google", model: "gemini" },
+              { turnId: rawTurn, provider: "google", model: `gemini ${queued}` },
             ));
             // The feedback row has committed but the automatic sender still has work queued.
             credentialRegistry.read("feedback-fixture", () => "planted-replacement");
             credentialRegistry.release("feedback-fixture");
             await expect.poll(() => collector.received.length).toBeGreaterThanOrEqual(2);
+            const rows = await run(db.read((tx) => tx.select().from(peDbSchema.kv).all()));
+            const saved = rows.find((r) => r.ns === "agent-feedback" && r.key === agentFeedbackId)!;
+            expect(JSON.parse(saved.value)).toMatchObject({
+              observed: "leaked [redacted] and [redacted]",
+              refs: ["button [redacted]", "*".repeat(37) + " end"],
+              harnessModel: "gemini [redacted]",
+              threadId: rawThread,
+              turnId: rawTurn,
+            });
           } finally {
             await exp.close();
           }
@@ -265,6 +277,27 @@ effectTest(
       // Because `readKvPage` orders `asc(kv.key)`, delivering the sentinel proves the drain
       // scanned installA's row before `close()` and skipped it strictly via install isolation.
       failCollector = false;
+      const agentSeed = (key: string, installId: string, masked?: true) => ({
+        ns: "agent-feedback",
+        key,
+        value: JSON.stringify({
+          masked,
+          surface: "pea",
+          expected: "delivery control",
+          observed: masked ? "sentinel" : "unverified free text",
+          refs: [],
+          feedbackId: key,
+          at: new Date().toISOString(),
+          commit: "b".repeat(40),
+          version: "0.7.43",
+          installId,
+          callerKind: "pea",
+          threadId: null,
+          turnId: null,
+          harnessProvider: null,
+          harnessModel: null,
+        }),
+      });
       const sentinelFeedbackB = "ffffffff-ffff-4fff-8fff-ffffffffffff";
       const beforeInstallB = collector.received.length;
       yield* withFileDb(dbPath, (db, run) =>
@@ -281,26 +314,7 @@ effectTest(
               db.tx("seed.sentinel-install-b", (tx) =>
                 tx
                   .insert(peDbSchema.kv)
-                  .values({
-                    ns: "agent-feedback",
-                    key: sentinelFeedbackB,
-                    value: JSON.stringify({
-                      surface: "pea",
-                      expected: "install B control",
-                      observed: "sentinel",
-                      refs: [],
-                      feedbackId: sentinelFeedbackB,
-                      at: new Date().toISOString(),
-                      commit: "b".repeat(40),
-                      version: "0.7.43",
-                      installId: installB,
-                      callerKind: "pea",
-                      threadId: null,
-                      turnId: null,
-                      harnessProvider: null,
-                      harnessModel: null,
-                    }),
-                  })
+                  .values(agentSeed(sentinelFeedbackB, installB, true))
                   .run(),
               ),
             );
@@ -383,11 +397,19 @@ effectTest(
         install_id: installA,
         feedback_id: agentFeedbackId,
         observed: "leaked [redacted] and [redacted]",
+        refs: ["button [redacted]", "*".repeat(37) + " end"],
+        harness_provider: "google",
+        harness_model: "gemini [redacted]",
         expected: "clean retry",
         caller_kind: "pea",
       });
       expect(agentEvent.properties.thread_id).toMatch(/^[0-9a-f-]{36}$/);
       expect(agentEvent.properties.turn_id).toMatch(/^[0-9a-f-]{36}$/);
+      const firstAttempt = collector.received.find((e) => e.uuid === agentFeedbackId)!;
+      expect(firstAttempt.properties).toMatchObject({
+        thread_id: agentEvent.properties.thread_id,
+        turn_id: agentEvent.properties.turn_id,
+      });
       expect(JSON.stringify(collector.received)).not.toContain(queued);
       expect(JSON.stringify(agentEvent)).not.toContain(plantedSecret);
       expect(JSON.stringify(agentEvent)).not.toContain(rawThread);
@@ -397,6 +419,10 @@ effectTest(
       // fresh installA sentinel feedback row (key > agentFeedbackId, drained after update.pending)
       // BEFORE `close()` to prove zero duplicate replay of updateRequestId or agentFeedbackId.
       const sentinelDedupA = "ffffffff-ffff-4fff-8fff-fffffffffffe";
+      // An entire page of pre-masking rows must remain intact and unacknowledged ahead of it.
+      const legacy = Array.from({ length: 16 }, (_, i) =>
+        agentSeed(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, installA),
+      );
       const beforeFinal = collector.received.length;
       yield* withFileDb(dbPath, (db, run) =>
         Effect.promise(async () => {
@@ -412,26 +438,7 @@ effectTest(
               db.tx("seed.sentinel-dedup-a", (tx) =>
                 tx
                   .insert(peDbSchema.kv)
-                  .values({
-                    ns: "agent-feedback",
-                    key: sentinelDedupA,
-                    value: JSON.stringify({
-                      surface: "pea",
-                      expected: "dedup control",
-                      observed: "sentinel",
-                      refs: [],
-                      feedbackId: sentinelDedupA,
-                      at: new Date().toISOString(),
-                      commit: "b".repeat(40),
-                      version: "0.7.43",
-                      installId: installA,
-                      callerKind: "pea",
-                      threadId: null,
-                      turnId: null,
-                      harnessProvider: null,
-                      harnessModel: null,
-                    }),
-                  })
+                  .values([...legacy, agentSeed(sentinelDedupA, installA, true)])
                   .run(),
               ),
             );
@@ -448,6 +455,10 @@ effectTest(
                 ),
               )
               .toBe(true);
+            const rows = await run(db.read((tx) => tx.select().from(peDbSchema.kv).all()));
+            for (const original of legacy) {
+              expect(rows.filter((r) => r.key === original.key)).toEqual([original]);
+            }
           } finally {
             await exp.close();
           }
@@ -592,20 +603,77 @@ effectTest(
             const badBuild = await exp.submitFeedback(note, "wrong-build");
             expect(badBuild.delivery).toBe("failed");
 
+            const key = randomUUID();
+            const legacy = { ns: "feedback", key, value: JSON.stringify(note) };
+            await run(
+              db.tx("seed.legacy-note", (tx) => tx.insert(peDbSchema.kv).values(legacy).run()),
+            );
+            await exp.record(
+              {
+                kind: "feedback",
+                explicitHumanSubmit: true,
+                localRef: { feedbackId: key, path: `pe.db#feedback/${key}` },
+              },
+              { requestId: randomUUID() },
+              webStamp,
+              { id: key },
+            );
+            expect(await exp.deliverFeedback(key)).toMatchObject({
+              delivery: "failed",
+              error: expect.stringContaining("submit a new note"),
+            });
+            const rows = () => run(db.read((tx) => tx.select().from(peDbSchema.kv).all()));
+            expect((await rows()).filter((r) => r.key === key)).toEqual([legacy]);
+            expect(collector.received).toHaveLength(0);
+
             // HTTP 500 refusal reports failed and keeps note retryable.
             verdict = "500";
-            const refused = await exp.submitFeedback(note, webStamp.build);
+            const marker = 'fixture/"old\\key';
+            const late = "learned-after-enqueue";
+            credentialRegistry.read("ui-fixture", () => marker);
+            const refused = await exp.submitFeedback(
+              {
+                ...note,
+                comment: `Clipped ${marker} at 125%`,
+                components: [`Button ${marker}`, "Bearer x".padStart(200, ".")],
+                selector: `button.${late}`,
+                picture: `data:image/png;base64,${marker}`,
+              },
+              webStamp.build,
+            );
+            credentialRegistry.release("ui-fixture");
             expect(refused.delivery).toBe("failed");
+            const saved = (await rows()).find(
+              (r) => r.ns === "feedback" && r.key === refused.feedbackId,
+            )!;
+            expect(JSON.parse(saved.value)).toMatchObject({
+              comment: "Clipped [redacted] at 125%",
+              components: ["Button [redacted]", "Bearer *".padStart(200, ".")],
+              selector: `button.${late}`,
+              rect: note.rect,
+              viewport: note.viewport,
+              picture: null,
+              picture_error: "Picture omitted for privacy.",
+            });
 
             // Socket drop (lost ack) reports uncertain without marking delivered.
+            credentialRegistry.read("ui-fixture", () => late);
             verdict = "drop";
             const uncertain = await exp.deliverFeedback(refused.feedbackId);
             expect(uncertain?.delivery).toBe("uncertain");
+            expect(collector.received.at(-1)?.properties.selector).toBe("button.[redacted]");
 
             // Retry after collector recovers: accepts with exact same UUID.
             verdict = "ok";
             const accepted = await exp.deliverFeedback(refused.feedbackId);
+            credentialRegistry.release("ui-fixture");
             expect(accepted).toEqual({ feedbackId: refused.feedbackId, delivery: "accepted" });
+            expect(collector.received.at(-1)?.properties).toMatchObject({
+              comment: "Clipped [redacted] at 125%",
+              selector: "button.[redacted]",
+              rect: note.rect,
+              viewport: note.viewport,
+            });
 
             // Subsequent deliver is a no-op (zero extra HTTP sends).
             const countAfterAccept = collector.received.length;
