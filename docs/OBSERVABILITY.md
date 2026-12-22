@@ -39,12 +39,18 @@ Neither signal proves a crash or identifies an add-in. A bridge disconnect alone
 no exit event. Observation requires the installed host and Tray to have seen the process
 before it exited and to stay running through the exit.
 
-Run the shared `pe-diagnostics` export promptly. Even limited exports include summaries
-of up to three recent journals per Revit year (2023–2026). Timings can include linked
-models. For files above 24 MiB only the first and last 12 MiB are scanned. Full text is
-opt-in with `-IncludeRevitJournals` and no `-Destination`. Review the local archive under
-`%LOCALAPPDATA%\Pe.Diagnostics-Review` before sharing. Redaction can miss private data.
-Journal text stays out of PostHog.
+## Support ZIP
+
+Run [Export-PeDiagnostics.ps1](../tools/diagnostics/Export-PeDiagnostics.ps1) promptly.
+The shared `pe-diagnostics` Pod writes to the firm's `Diagnostics` folder. Use
+`-Destination` for local review. The standalone script defaults to the desktop.
+The ZIP contains recent host, Revit, Tray and PeaServer stall logs plus summaries of up
+to three journals per Revit year (2023–2026). The default window is seven days.
+Journal timings can include linked models. Above 24 MiB only the first and last 12 MiB
+are scanned. Full journal text stays local.
+
+Review logs before sharing. The exporter masks Bearer tokens, `sk-` and `ghp_` values,
+and the active host service token. Other credentials and private information may remain.
 
 ## Update diagnostics
 
@@ -73,16 +79,6 @@ an `update.pending` key together in `pe.db`. Delivery runs in the background. Fa
 retry after a minute and on startup with the same request UUID. Success clears the key.
 Ordinary fast successes remain best effort. An unsettled update or a host that never starts
 cannot send this summary. Resetting the database also discards pending reports.
-
-For a specific update, run `tools/diagnostics/pe-update-diagnostics/tools/Export-Update.ps1`
-with `-Request` and the request UUID or its first eight characters. The shared Pod writes a
-JSON file under `Pe.Tools/Diagnostics`. Use `-Destination` for local inspection. The file
-includes PC and Windows account, installed version at collection, update steps, timings,
-MSI markers and validation gaps, and matching Windows Installer event codes. For completed
-updates lasting up to a day the script also checks for sleep, resume and Modern Standby
-transitions during the update. It records only their event IDs and UTC timestamps.
-An empty query does not prove the computer stayed awake. Raw logs, wake sources, document
-paths and event messages stay local.
 
 ## What Pe.Tools collects
 
