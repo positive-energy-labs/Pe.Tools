@@ -145,7 +145,7 @@ async function commitPagePublication(
   prepared: Awaited<ReturnType<typeof preparePagePublication>>,
   expectedVersion: string | null,
   caller: Caller,
-  requestId: string,
+  admissionId: string,
   options?: {
     readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
     readonly homesServices?: Context.Context<HomesServices>;
@@ -166,7 +166,7 @@ async function commitPagePublication(
     : undefined;
   const tier = matched?.tier ?? "user";
   const tree = options?.config ? options.config.stateTree() : stateTree(homeRoot);
-  const identity: RequestIdentityValue = { requestId, caller, readOnly: false };
+  const identity: RequestIdentityValue = { requestId: admissionId, caller, readOnly: false };
   const outcome = await withHomesServices(options?.homesServices, tree, homeRoot, (services) =>
     applyHome(
       services,
@@ -174,6 +174,7 @@ async function commitPagePublication(
       input.html,
       expectedVersion,
       identity,
+      admissionId,
     ),
   );
   if (!outcome.ok) {
@@ -234,7 +235,7 @@ export const pagePublicationExecutor = (
               version,
               publication,
               caller: ctx.by.caller,
-              requestId: ctx.admissionId,
+              admissionId: ctx.admissionId,
             },
             claims: [],
             consumes: [
@@ -254,7 +255,7 @@ export const pagePublicationExecutor = (
             frozen.publication,
             frozen.version,
             frozen.caller,
-            frozen.requestId,
+            frozen.admissionId,
             options,
           ),
         ).pipe(

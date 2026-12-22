@@ -303,10 +303,12 @@ export class RunRegistry extends Context.Service<
     ) => Effect.Effect<void>;
     /** Fed from `PrincipalVerifier.runs`. `stop-requested` calls `ActionJournal.cancelRun` before it returns. */
     readonly apply: (event: RunLifecycle) => Effect.Effect<void>;
-    /** Every write door calls this (journal admission, Work, Homes). A non-agent caller passes; an
-     *  agent needs an open, unstopped run with no stopped ancestor. Synchronous inside: no await
-     *  separates this check from the write it guards. */
-    readonly assertRunAdmission: (caller: Caller) => Effect.Effect<void, Refused>;
+    /** An agent needs an open, unstopped run with no stopped ancestor. A write for an admitted
+     *  action also checks its own Stop, for any caller. Keep the write in the same synchronous turn. */
+    readonly assertRunAdmission: (
+      caller: Caller,
+      admissionId?: string,
+    ) => Effect.Effect<void, Refused>;
   }
 >()("pe/RunRegistry") {}
 
@@ -722,6 +724,8 @@ export interface HomeEdit {
   readonly at: ContentAddress;
   readonly bytes: Uint8Array | null;
   readonly expect: Expect;
+  /** The journal action that owns this write, when it can be stopped individually. */
+  readonly admissionId?: string;
 }
 export class HomesService extends Context.Service<
   HomesService,

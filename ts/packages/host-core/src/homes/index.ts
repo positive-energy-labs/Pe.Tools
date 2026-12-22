@@ -9,7 +9,7 @@
  * marks the write it restores (`undone_by_seq`).
  */
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
-import { Cause, Context, Clock, Effect, Exit, Layer, Option } from "effect";
+import { Cause, Context, Clock, Effect, Exit, Layer, Option, References } from "effect";
 import {
   callerSchema,
   SETTING_TIERS,
@@ -258,8 +258,9 @@ const makeHomesService = Effect.gen(function* () {
           ? null
           : yield* blobs.put(edit.bytes, true).pipe(Effect.mapError(fromBlob));
       const atMs = yield* Clock.currentTimeMillis;
-      // Synchronous from here to the row: a Stop cannot land between the check and the write.
-      if (admit) yield* runs.assertRunAdmission(caller);
+      // Check after asynchronous staging. Desktop inserts the row and performs the file CAS
+      // synchronously from here. Once the file lands, a late Stop must leave its evidence intact.
+      if (admit) yield* runs.assertRunAdmission(caller, edit.admissionId);
       const recorded = yield* tx("home-write", (t) => {
         if (undoOf !== null) {
           const target = t
@@ -423,7 +424,12 @@ const makeHomesService = Effect.gen(function* () {
       yield* runs.assertRunAdmission(caller);
       const writes: HomeWrite[] = [];
       for (const edit of edits) {
-        const landed = yield* Effect.exit(applyOne({ edit, caller, admit: true, undoOf: null }));
+        const write = applyOne({ edit, caller, admit: true, undoOf: null });
+        const landed = yield* Effect.exit(
+          edit.admissionId === undefined
+            ? write
+            : Effect.provideService(write, References.PreventSchedulerYield, true),
+        );
         if (Exit.isSuccess(landed)) {
           writes.push(landed.value);
           continue;
