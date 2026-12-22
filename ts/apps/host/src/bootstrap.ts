@@ -12,7 +12,6 @@ import {
 } from "@pe/host-contracts/pe-revit-contract";
 import { Refused, type ActionJournal, type Command, type Writer } from "@pe/host-core";
 import { requireHuman } from "./gateway-catalog.ts";
-import { resolveDesktopHostConfig } from "./desktop-config.ts";
 import { bootstrapEvidence, sdkEnvelope, type SdkCliLaunchConfig } from "./local/sdk-cli-step.ts";
 
 type Installation = z.infer<typeof sdkInstallationSchema>;
@@ -69,8 +68,8 @@ const inspect = Effect.fn("Bootstrap.inspect")(function* (
 });
 
 /** Only the composition root can direct the CLI to a disposable root. The request never supplies it. */
-export const bootstrapExecutor = (
-  config: SdkCliLaunchConfig = resolveDesktopHostConfig(),
+const bootstrapExecutor = (
+  config: SdkCliLaunchConfig,
   root?: string,
 ): Command<BootstrapInput, Installation> => ({
   key: "machine.bootstrap",
@@ -137,7 +136,11 @@ export const alignBootstrap = Effect.fn("Bootstrap.align")(function* (
   by: Writer,
   owner: ActionJournal["Service"],
   config: SdkCliLaunchConfig,
+  root?: string,
 ) {
   requireHuman(by.caller, "/pe/machine/bootstrap", "Align Revit add-ins with this build");
-  return yield* owner.execute(bootstrapExecutor(config), input, by, { id: input.id, wait: true });
+  return yield* owner.execute(bootstrapExecutor(config, root), input, by, {
+    id: input.id,
+    wait: true,
+  });
 });

@@ -30,7 +30,6 @@ import { isAnyOperationKey } from "@pe/product-catalog/operations";
 import { Context, Effect, Scope, Stream, type FileSystem } from "effect";
 import type { HttpRouter } from "effect/http";
 import { resolve as absolutePath } from "node:path";
-import { bootstrapExecutor } from "./bootstrap.ts";
 import { catalogWorkExecutors } from "./catalog-work-actions.ts";
 import type { RouteWorkspace } from "@pe/runtime";
 import { operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
@@ -265,7 +264,6 @@ export function bindCommandRuntime(
       readWork: (work) => deps.workspace.read(work, work.route),
     }),
     "placement.build.apply": deps.placementBuild,
-    "machine.bootstrap": bootstrapExecutor(deps.config),
     "work.start": workStartExecutor(deps.workspace, deps.config),
     "page.publish": pagePublicationExecutor(productPagesRoots, origin, pageLibrary, {
       config: deps.config,
