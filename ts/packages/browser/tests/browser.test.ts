@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterAll, afterEach, beforeAll, expect, test } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
 import {
   attachBrowser,
   connectBrowser,
@@ -169,9 +169,11 @@ test("attached session preserves pre-existing user tabs and closes only created 
   const createdId = created.targetId;
   await attached.close();
 
-  const remainingIds = (await foreign.targets()).map((t) => t.id);
-  expect(remainingIds).toContain(userTargetId);
-  expect(remainingIds).not.toContain(createdId);
+  await vi.waitFor(async () => {
+    const remainingIds = (await foreign.targets()).map((t) => t.id);
+    expect(remainingIds).toContain(userTargetId);
+    expect(remainingIds).not.toContain(createdId);
+  });
 });
 
 test("snapshot produces compact @e1 refs that drive clicks and typing (including password inputs)", async () => {

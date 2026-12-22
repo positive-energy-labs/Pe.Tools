@@ -200,7 +200,9 @@ test("two chats share one connection to the browser, and one's stop leaves the o
 
     await second.close();
     const third = await attach();
-    expect((await third.targets()).map(({ id }) => id)).not.toContain(p2.targetId);
+    await vi.waitFor(async () =>
+      expect((await third.targets()).map(({ id }) => id)).not.toContain(p2.targetId),
+    );
     expect(connections).toBe(1);
     await upstream.close();
     await vi.waitFor(async () => {
