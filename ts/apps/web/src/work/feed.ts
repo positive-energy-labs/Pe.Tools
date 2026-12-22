@@ -5,8 +5,7 @@ import {
   type FeedFact,
 } from "@pe/host-contracts/agent";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
-import { browserHasDocument, browserHasWindow } from "@pe/web-kernel/shell/browser-address";
-import { currentFixture, fixtureName } from "@pe/web-kernel/shell/fixture-name";
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 
 export interface FeedSubscriber {
   /** One host fact, in `seq` order, never twice. */
@@ -19,11 +18,6 @@ type FeedSource = Pick<EventSource, "addEventListener" | "close"> & {
   onerror: ((event: Event) => unknown) | null;
 };
 
-interface FeedAddress {
-  readonly location: { readonly search: string };
-  subscribe(listener: () => void): () => void;
-}
-
 /** Retry `attempt` (from 1) waits 1 s doubled each time up to 30 s, drawn from the upper half. */
 const retryDelayMs = (attempt: number) => {
   const full = Math.min(30_000, 1000 * 2 ** (attempt - 1));
@@ -35,7 +29,7 @@ const eventData = (event: Event): string =>
 
 /**
  * The tab's one `/feed` SSE stream (ADR 0067, Contract 3; Seam 1 & 2). Every subscriber shares this
- * stream; it opens lazily while someone listens, releases when hidden or in `?fixture=` mode,
+ * stream; it opens lazily while someone listens, releases when hidden,
  * tracks `seq`, emits canonical `{ seq, event }` facts, and notifies subscribers on `gap`.
  */
 export class FeedClient {
@@ -48,8 +42,6 @@ export class FeedClient {
   private settle?: () => void;
   private settled?: Promise<void>;
   private unwatch?: () => void;
-  private address?: FeedAddress;
-  private unbindAddress?: () => void;
 
   constructor(
     private readonly connect: (after: number | null) => FeedSource = (after) =>
@@ -64,7 +56,7 @@ export class FeedClient {
 
   /** Settles once the stream is live or could not open (blind reads hear `gap` once it does). */
   ready(): Promise<void> {
-    if (this.cursor !== null || this.blind || this.fixtureActive()) return Promise.resolve();
+    if (this.cursor !== null || this.blind) return Promise.resolve();
     return (this.settled ??= new Promise((resolve) => (this.settle = resolve)));
   }
 
@@ -81,42 +73,8 @@ export class FeedClient {
     };
   }
 
-  /** Re-evaluate whether the current URL allows a live stream (leaving or entering `?fixture=`). */
-  syncLocation() {
-    if (!this.subscribers.size) return;
-    if (this.fixtureActive()) {
-      this.release();
-      this.unseen();
-      return;
-    }
-    this.open();
-  }
-
-  /** Re-evaluate fixture mode whenever client-side router navigation changes the URL. */
-  bindAddress(history: FeedAddress): () => void {
-    this.unbindAddress?.();
-    this.address = history;
-    const stop = history.subscribe(() => this.syncLocation());
-    const unbind = () => {
-      stop();
-      if (this.address === history) this.address = undefined;
-      if (this.unbindAddress === unbind) this.unbindAddress = undefined;
-    };
-    this.unbindAddress = unbind;
-    return unbind;
-  }
-
-  private fixtureActive(): boolean {
-    if (this.address)
-      return (
-        fixtureName(Object.fromEntries(new URLSearchParams(this.address.location.search))) !== null
-      );
-    return currentFixture() !== null;
-  }
-
   private open() {
     if (this.source || this.retry || !this.subscribers.size) return;
-    if (this.fixtureActive()) return this.unseen();
     if (browserHasDocument() && document.visibilityState === "hidden") return this.unseen();
     const source = (this.source = this.connect(this.cursor));
     const cursorOf = (event: Event) => feedCursorSchema.parse(JSON.parse(eventData(event))).seq;
@@ -170,15 +128,8 @@ export class FeedClient {
       this.release();
       this.unseen();
     };
-    const onLocation = () => this.syncLocation();
     document.addEventListener("visibilitychange", onVisibility);
-    const hasWindowEvents = browserHasWindow() && typeof window.addEventListener === "function";
-    if (hasWindowEvents) window.addEventListener("popstate", onLocation);
-    this.unwatch = () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      if (hasWindowEvents && typeof window.removeEventListener === "function")
-        window.removeEventListener("popstate", onLocation);
-    };
+    this.unwatch = () => document.removeEventListener("visibilitychange", onVisibility);
   }
 }
 

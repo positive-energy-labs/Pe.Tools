@@ -45,8 +45,8 @@ function ResultBanner({ result, abandoned }: { result: UpdateResult; abandoned: 
 
 /** Mounted once at the app root, over every page including the tray. */
 export function InstallScrim() {
-  const { reading, fixture } = useMachine();
-  const machine = fixture ? null : machineOf(reading);
+  const reading = useMachine();
+  const machine = machineOf(reading);
   const lifecycle = machine?.update.lifecycle;
   const state = lifecycle && updateInProgress(lifecycle) ? lifecycle : null;
   const requestId = state?.requestId;

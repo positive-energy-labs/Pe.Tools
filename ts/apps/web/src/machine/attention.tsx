@@ -4,7 +4,7 @@ import { useMachine } from "./use-machine";
 
 /** Runtime attention stays observable even while Settings is not mounted. */
 export function MachineAttention() {
-  const { reading } = useMachine();
+  const reading = useMachine();
   const waiting = reading.state === "ready" ? !!planWaits(reading.observation) : false;
   useEffect(() => {
     if (!("setAppBadge" in navigator)) return;

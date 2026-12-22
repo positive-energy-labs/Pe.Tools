@@ -29,25 +29,24 @@ function RoomsRoute() {
 
 function useRoomsScreen(s: WorkSurface<"rooms", typeof roomsWork.schema>): WorkView {
   const { work, readOnly, say } = s;
-  const { page, patch, search, target, fixture, selected, select } = s.place;
+  const { page, patch, search, target, selected, select } = s.place;
   const { view, room } = page;
   const subject = useMemo(() => openSet(room, (next) => patch({ room: next })), [room, patch]);
   const selectedPlan = useMemo(() => new Set(selected), [selected]);
-  const options = { target, fixture };
-  const enabled = target || fixture;
+  const options = { target };
   const core = useRead<z.output<typeof regions.output>["value"]>(
     regions,
-    enabled ? regions.args({ view, room }) : null,
+    target ? regions.args({ view, room }) : null,
     options,
   );
   const plans = useRead<z.output<typeof reads.plans.output>["value"]>(
     reads.plans,
-    enabled ? {} : null,
+    target ? {} : null,
     options,
   );
   const image = useRead<z.output<typeof reads.planImage.output>["value"]>(
     reads.planImage,
-    enabled && view ? { view } : null,
+    target && view ? { view } : null,
     options,
   );
   const status = s.statusOf(core, "Loading Rooms…");

@@ -21,7 +21,7 @@ import {
 } from "#/host/install";
 import { disconnected, hhmm, machineOf } from "./model";
 import { updateStatus } from "./update-state";
-import { SEED_REFUSAL, useUpdateConsent } from "./use-machine";
+import { useUpdateConsent } from "./use-machine";
 
 const mb = (bytes: number) => `${Math.round(bytes / 1_048_576)} MB`;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -74,18 +74,12 @@ function useUpdateOp() {
 }
 
 /** The automatic-update off switch: one instrument, drawn in the Update group and on its card. */
-export function AutomaticUpdates({
-  reading,
-  fixture,
-}: {
-  reading: Reading<Machine>;
-  fixture: boolean;
-}) {
+export function AutomaticUpdates({ reading }: { reading: Reading<Machine> }) {
   const machine = machineOf(reading);
   const op = useUpdateOp();
   if (!machine) return null;
   const { pausedVersion } = machine.update;
-  const off = fixture ? SEED_REFUSAL : disconnected(reading) ? "Tools is disconnected." : null;
+  const off = disconnected(reading) ? "Tools is disconnected." : null;
   return (
     <>
       <Switch
@@ -191,29 +185,27 @@ const formatTiming = (time: UpdateTimingReport["timings"][number]) =>
 
 export function UpdateGroup({
   reading,
-  fixture,
   checking = false,
 }: {
   reading: Reading<Machine>;
-  fixture: boolean;
   /** A recheck is in flight somewhere this group cannot see (a specimen draws it). */
   checking?: boolean;
 }) {
   const machine = machineOf(reading);
   const receipt = machine?.update.receipt;
   const gap = disconnected(reading);
-  const consent = useUpdateConsent(reading, fixture);
+  const consent = useUpdateConsent(reading);
   const [timings, setTimings] = useState<UpdateTimingReport | null>(null);
   const check = useUpdateOp();
   const abandon = useUpdateOp();
   useEffect(() => {
-    if (!receipt || fixture || gap || check.busy) return;
+    if (!receipt || gap || check.busy) return;
     const controller = new AbortController();
     void readSavedUpdateTimings(controller.signal)
       .then((report) => report && !controller.signal.aborted && setTimings(report))
       .catch(() => {});
     return () => controller.abort();
-  }, [receipt, fixture, gap, check.busy]);
+  }, [receipt, gap, check.busy]);
   if (!machine) return null;
   const { lifecycle, applyRefusal, requestId } = machine.update;
   const timingDetails = timings?.requestId === requestId ? timings.timings.map(formatTiming) : null;
@@ -223,7 +215,7 @@ export function UpdateGroup({
       <Button
         label="recheck"
         hint="Check for updates and check which Revit windows are open."
-        refusal={fixture ? SEED_REFUSAL : gap ? "Tools is disconnected." : null}
+        refusal={gap ? "Tools is disconnected." : null}
         busy={check.busy}
         onPress={() => check.run(recheckUpdate, () => refreshResource({ kind: "machine" }))}
       />
@@ -344,7 +336,7 @@ export function UpdateGroup({
       aria-label={isPlan ? "update plan" : `update ${status.state}`}
     >
       {body}
-      <AutomaticUpdates reading={reading} fixture={fixture} />
+      <AutomaticUpdates reading={reading} />
       <div className="flex flex-col gap-1 pt-1" aria-label="Update progress">
         {gap ? (
           <p>This window lost its connection. The update may still be running.</p>

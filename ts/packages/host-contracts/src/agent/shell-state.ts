@@ -126,7 +126,6 @@ const placeCommitSchemas = [
     bases: shellBasisSchema,
   }),
 ] as const;
-export type PlaceCommit = z.infer<(typeof placeCommitSchemas)[number]>;
 
 export const shellRefusalCodes = [
   "read-set",

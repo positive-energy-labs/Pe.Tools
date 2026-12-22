@@ -69,7 +69,7 @@ const tray = (message: TrayMessage) => postRendererMessage(window.chrome?.webvie
 /** How long each item holds before the card walks on. */
 const NOTICE_DRAIN_MS = 8_000;
 const TICK_MS = 100;
-export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fixture: boolean }) {
+export function NoticeCard({ reading }: { reading: Reading<Machine> }) {
   const [items, setItems] = useState<Due[]>([]);
   const [at, setAt] = useState(0);
   const [elapsed, setElapsed] = useState(0);
@@ -101,7 +101,6 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
       end();
     };
     webview?.addEventListener("message", receive);
-    if (fixture) return () => webview?.removeEventListener("message", receive);
     const caller = crypto.randomUUID();
     const send = (visible: boolean) =>
       peClient.call("notices.presence", {
@@ -116,7 +115,7 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
       void send(false).catch(console.error);
       webview?.removeEventListener("message", receive);
     };
-  }, [fixture]);
+  }, []);
 
   const live = items.length > 0;
   const last = at >= items.length - 1;
@@ -205,9 +204,7 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
         <div className="min-h-0 overflow-auto">
           <FailureNote text={item.body} onDoor={door} />
         </div>
-        {act?.kind === "automatic-updates" ? (
-          <AutomaticUpdates reading={reading} fixture={fixture} />
-        ) : null}
+        {act?.kind === "automatic-updates" ? <AutomaticUpdates reading={reading} /> : null}
         {/* The drain: what is left of this item's hold. */}
         <div
           aria-hidden

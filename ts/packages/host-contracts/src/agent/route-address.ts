@@ -1,12 +1,6 @@
 import { z } from "zod";
 import { documentKeyCodec } from "./document-key.ts";
-import {
-  jsonValue,
-  placeFieldsSchema,
-  type JsonValue,
-  type Place,
-  type PlaceFields,
-} from "./places.ts";
+import { jsonValue, type JsonValue, type Place } from "./places.ts";
 import {
   keysWhere,
   setKeys,
@@ -136,7 +130,7 @@ function build(route: RouteKey) {
       }
       if (!field) throw Error(`${route} links carry no '${key}'`);
       if (field.share === false) continue;
-      if (value !== undefined && !isDefault(field, value))
+      if (value !== undefined && !isRouteDefault(field, value))
         params.set(key, field.codec.encode(value));
     }
     for (const key of carryKeys) if (carry[key]) params.set(key, carry[key]);
@@ -206,9 +200,10 @@ export function placeFieldsOf(route: string) {
 
 /** Root keys no Place stores as a field: the window's, the shell's, and its own columns. */
 const notFields = new Set<string>([...windowKeys, ...carryKeys]);
+export const isPlaceRootKey = (name: string) => notFields.has(name);
 
 /** `value` is `field`'s default, which a Place leaves absent. */
-const isDefault = (field: RouteField, value: unknown) =>
+export const isRouteDefault = (field: RouteField, value: unknown) =>
   field.initial !== undefined && field.codec.encode(value) === field.codec.encode(field.initial);
 
 /** The document a link names (`target`), or null. */
@@ -228,7 +223,7 @@ function placeValues(
   if (!table) return { ok: false, error: `${route} is not a registered route` };
   const fields: Record<string, JsonValue> = {};
   for (const [name, text] of texts) {
-    const field = notFields.has(name) ? undefined : table[name];
+    const field = isPlaceRootKey(name) ? undefined : table[name];
     if (!field) return { ok: false, error: `a ${route} Place holds no field '${name}'` };
     const json = jsonValue.safeParse(text === null ? null : field.codec.decode(text));
     if (!json.success) return { ok: false, error: `${route} '${name}' does not read: ${text}` };
@@ -245,7 +240,7 @@ export function openerOf(
   route: string,
   search: URLSearchParams,
 ): { ok: true; opener: PlaceShape } | { ok: false; error: string } {
-  const named = [...search].filter(([name]) => !notFields.has(name));
+  const named = [...search].filter(([name]) => !isPlaceRootKey(name));
   const read = placeValues(route, named);
   if (!read.ok) return read;
   const work = search.get("work") || null;
@@ -277,89 +272,10 @@ export function placeLink(path: string, place: PlaceShape & Pick<Place, "route">
   return `${path}${search ? `?${search}` : ""}`;
 }
 
-/** The field names the document a Place of `route` is on owns: they reset when it moves. */
-export function documentFields(route: string): readonly string[] {
-  const table = placeFieldsOf(route) ?? {};
-  return Object.keys(table).filter((name) => table[name]!.document);
-}
-
-/**
- * `after` as one write that moved the route's subject from `before` stores it: each `onSubject`
- * field the write did not `name` takes its subject value (absent at its default). Unchanged when
- * the subject stayed.
- */
-export function followSubject(
-  route: string,
-  before: PlaceFields,
-  after: PlaceFields,
-  named: object,
-): PlaceFields {
-  const table = Object.entries(placeFieldsOf(route) ?? {});
-  // A value its schema refuses spells as nothing here; `canonicalPlace` refuses it after.
-  const spell = (field: RouteField, value: unknown) => {
-    const parsed = field.schema.safeParse(value);
-    return parsed.success ? field.codec.encode(parsed.data) : undefined;
-  };
-  const moved = table.some(
-    ([name, field]) => field.subject && spell(field, before[name]) !== spell(field, after[name]),
-  );
-  if (!moved) return after;
-  const next = { ...after };
-  for (const [name, field] of table) {
-    if (!field.onSubject || Object.hasOwn(named, name)) continue;
-    next[name] = field.onSubject(field.schema.parse(after[name]));
-    if (isDefault(field, next[name])) delete next[name];
-  }
-  return next;
-}
-
-/**
- * A Place's fields, canonical for its route, or why they are not. Each value must be one its
- * field's schema takes. Any other name is refused. A field at its default and a draft
- * (`share: false`) are not stored. A field the document owns needs a Place on a document.
- */
-export function canonicalPlace(
-  route: string,
-  place: PlaceShape,
-  preserveDefaults?: ReadonlySet<string>,
-): { ok: true; fields: PlaceFields } | { ok: false; error: string } {
-  const table = placeFieldsOf(route);
-  if (!table) return { ok: false, error: `${route} is not a registered route` };
-  const kept: Page = {};
-  for (const [name, value] of Object.entries(place.fields)) {
-    const field = notFields.has(name) ? undefined : table[name];
-    if (!field) return { ok: false, error: `a ${route} Place holds no field '${name}'` };
-    if (field.share === false) continue;
-    const parsed = field.schema.safeParse(value);
-    if (!parsed.success)
-      return { ok: false, error: `${route} '${name}' does not read: ${JSON.stringify(value)}` };
-    if (preserveDefaults?.has(name) || !isDefault(field, parsed.data)) kept[name] = parsed.data;
-  }
-  // A Place on no document holds nothing a document owns (`PlaceStore.tla`, the rows invariant).
-  const owned = place.document === null && Object.keys(kept).find((name) => table[name]!.document);
-  if (owned) return { ok: false, error: `a ${route} Place on no document holds no '${owned}'` };
-  const checked = placeFieldsSchema.safeParse(kept);
-  if (!checked.success) return { ok: false, error: checked.error.issues[0]!.message };
-  return { ok: true, fields: checked.data };
-}
-
 export function placePolicy(route: string) {
   const key = routeOf(route);
   const declaration = key ? routeDeclarations[key] : undefined;
   return declaration && "placePolicy" in declaration ? declaration.placePolicy : undefined;
-}
-
-/** Which Places an opener finds, as declared by the route. */
-export function placeBinding(route: string, place: PlaceShape): string {
-  const policy = placePolicy(route);
-  if (policy === "singleton") return route;
-  const subject = typeof policy === "object" ? policy.subject : undefined;
-  return JSON.stringify([
-    route,
-    place.document,
-    place.work,
-    subject ? (place.fields[subject] ?? placeFieldsOf(route)?.[subject]?.initial ?? null) : null,
-  ]);
 }
 
 /* ── The registry ────────────────────────────────────────────────────────────── */

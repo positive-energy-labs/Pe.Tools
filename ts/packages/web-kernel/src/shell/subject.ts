@@ -29,7 +29,7 @@ const readers = new Map<string, Set<SubjectReader>>();
 const listeners = new Set<() => void>();
 let revision = 0;
 export const subjectScopeKey = (search: Record<string, unknown>) =>
-  canonicalRouteInput(["target", "work", "fixture"].map((key) => search[key] ?? null));
+  canonicalRouteInput([search.target ?? null, search.work ?? null]);
 function changed() {
   revision++;
   for (const notify of listeners) notify();

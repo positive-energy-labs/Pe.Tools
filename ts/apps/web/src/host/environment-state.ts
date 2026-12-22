@@ -1,9 +1,9 @@
 /**
  * Environment and shell resource readings over `POST /pe/reads/value` (`host.resource`) + `#/work/feed`.
  * All canonical `deps` and `seq` come strictly from the host's `StatelessRead` answer — zero
- * browser-side dep tables. Chrome reads the same mounted seed as its route when `?fixture=` is active.
+ * browser-side dep tables.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import {
   readingKey,
   shellTransferSchema,
@@ -19,8 +19,7 @@ import {
   type BridgeSessionListEntry,
   type HostOpResponse,
 } from "@pe/host-contracts/operation-types";
-import { currentFixture, fixtureName } from "@pe/web-kernel/shell/fixture-name";
-import { deepEqual, useRouter } from "@tanstack/react-router";
+import { deepEqual } from "@tanstack/react-router";
 import { Exit, Schema } from "effect";
 import { explicitPeClient, peClient } from "./pe-client";
 import { feed, type FeedClient } from "#/work/feed";
@@ -225,69 +224,20 @@ export function useResourceReading<T = unknown>(request: ReadingRequest | null):
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-export function useEnvironmentAccess() {
-  const router = useRouter({ warn: false });
-  const subscribe = useCallback(
-    (notify: () => void) => (router ? router.subscribe("onResolved", notify) : () => {}),
-    [router],
-  );
-  const snapshot = () => {
-    const search = router?.state.location.search;
-    return search == null ? currentFixture() : fixtureName(search);
-  };
-  const name = useSyncExternalStore(subscribe, snapshot, snapshot);
-  return { key: name, remote: name === null };
-}
-
-export const useEnvironmentReading = <T>(
-  request: ReadingRequest | null,
-  slot: string = request?.kind ?? "",
-) => useEnvironmentReadingSlice<T, Reading<T>>(request, (reading) => reading, slot);
-
-export function useEnvironmentReadingSlice<T, S>(
-  request: ReadingRequest | null,
+export function useResourceSlice<T, S>(
+  request: ReadingRequest,
   select: (reading: Reading<T>) => S,
-  slot: string = request?.kind ?? "",
 ) {
-  const access = useEnvironmentAccess();
-  const liveRaw = useResourceReading<T>(access.remote ? request : null);
+  const liveRaw = useResourceReading<T>(request);
   const held = useRef<S | undefined>(undefined);
   const nextLive = select(liveRaw);
-  const live =
-    held.current !== undefined && deepEqual(held.current, nextLive)
-      ? held.current
-      : (held.current = nextLive);
-  const name = access.key;
-  const identity = useMemo(() => ({ name, slot }), [name, slot]);
-  const [saved, setSaved] = useState<{ key: typeof identity; reading: Reading<T> } | null>(null);
-  useEffect(() => {
-    if (name === null) return;
-    let active = true;
-    void import("./environment-examples.fixture")
-      .then(({ environmentExample }) => {
-        if (active)
-          setSaved({ key: identity, reading: environmentExample(name, slot) as Reading<T> });
-      })
-      .catch((error: unknown) => {
-        if (active)
-          setSaved({ key: identity, reading: { state: "failed", message: String(error) } });
-      });
-    return () => {
-      active = false;
-    };
-  }, [identity, name, slot]);
-  return {
-    ...access,
-    reading: access.remote
-      ? live
-      : select(saved?.key === identity ? saved.reading : { state: "absent" }),
-  };
+  return held.current !== undefined && deepEqual(held.current, nextLive)
+    ? held.current
+    : (held.current = nextLive);
 }
 
-export const useInventory = (enabled = true) =>
-  useResourceReading<{ sessions: BridgeSessionListEntry[] }>(
-    enabled ? { kind: "inventory" } : null,
-  );
+export const useInventory = () =>
+  useResourceReading<{ sessions: BridgeSessionListEntry[] }>({ kind: "inventory" });
 
 export type FieldOptionsData = HostOpResponse<"revit.catalog.field-options">;
 

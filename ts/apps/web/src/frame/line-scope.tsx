@@ -15,11 +15,9 @@ import {
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { move } from "./move";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
-import { useEnvironmentAccess } from "#/host/environment-state";
 import { noRevitConnection } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
 import { currentRegister, isUnseen, useShellCut } from "#/navigation/notice-feed";
-import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { linkOf, useShellNavigation, type Landing } from "#/frame/navigation";
 import { tabTitle } from "#/shell/places";
 import { useDocuments } from "./documents";
@@ -54,8 +52,7 @@ function useLineValue(compact: boolean) {
   const cut = useShellCut();
   const router = useRouter();
   const location = useRouterState({ select: (s) => s.location });
-  const { remote } = useEnvironmentAccess();
-  const { all: documents, revits: sessions, ready } = useDocuments(remote);
+  const { all: documents, revits: sessions, ready } = useDocuments();
   const noConnection = useMachineSlice(noRevitConnection);
   useSubjects();
   useEffect(() => send({ kind: "address" }), [location.href]);
@@ -111,9 +108,9 @@ function useLineValue(compact: boolean) {
           : {
               state: "none",
               word:
-                remote && nav?.document.busy && !ready
+                nav?.document.busy && !ready
                   ? "Reading documents…"
-                  : revits.length || !remote
+                  : revits.length
                     ? "No document open"
                     : noConnection,
             },
@@ -182,9 +179,6 @@ function useLineValue(compact: boolean) {
       // A sendable link from the shown Place's stored fields; a page that is no Place is its address.
       const link = shown && linkOf(shown);
       const url = link ? new URL(link, browserAddress().origin) : browserAddress();
-      // A fixture window's link opens the same fixture, never the host.
-      const fixture = currentFixture();
-      if (link && fixture !== null) url.searchParams.set("fixture", fixture);
       const href = url.href;
       void navigator.clipboard?.writeText(href).catch(() => {});
       act({ kind: "find-open", text: href });

@@ -42,12 +42,11 @@ function FamiliesRoute() {
 
 function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.schema>): WorkView {
   const { work, readOnly, say: setFailure } = s;
-  const { page, patch, document: documentKey, target, fixture } = s.place;
+  const { page, patch, document: documentKey, target } = s.place;
   const [scoping, setScoping] = useState(false);
 
-  const core = useRead<FamiliesViewData>(view, target || fixture ? {} : null, {
+  const core = useRead<FamiliesViewData>(view, target ? {} : null, {
     target,
-    fixture,
   });
   const readCmd = useCommand();
   const stopCmd = useCommand();

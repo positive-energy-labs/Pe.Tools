@@ -37,7 +37,6 @@ export type ReadDescriptor<T> =
 
 export interface ReadOptions<T = unknown> {
   readonly target?: ExecutionTarget | null;
-  readonly fixture?: string | null;
   readonly schema?: z.ZodType<T>;
   readonly feed?: FeedClient;
   readonly client?: Pick<typeof peClient, "response">;
@@ -75,7 +74,7 @@ class RefreshRefusal extends Error {
 }
 
 const isHostRead = (read: ReadDescriptor<unknown>): read is HostRead =>
-  typeof read === "object" && "output" in read && "source" in read;
+  typeof read === "object" && "request" in read;
 
 const readKeyOf = (read: ReadDescriptor<unknown>): string =>
   typeof read === "string" ? read : read.key;
@@ -93,7 +92,6 @@ async function fetchStateless<T>(
   args: Record<string, unknown>,
   options: {
     readonly target: ExecutionTarget | null;
-    readonly fixture: string | null;
     readonly schema?: z.ZodType<T>;
     readonly client: Pick<typeof peClient, "response">;
   },
@@ -113,22 +111,14 @@ async function fetchStateless<T>(
     readonly evaluation: string;
   };
   if (isHostRead(read)) {
-    if (options.fixture !== null && read.source.provide) {
-      answer = read.output.parse(
-        await read.source.provide(options.fixture, read.input.parse(args)),
-      );
-    } else {
-      const parsedArgs = z.record(z.string(), z.unknown()).parse(read.input.parse(args));
-      const picked: ExecutionTarget = options.target ?? { kind: "host" };
-      const built = builtRequestSchema.parse(
-        (read.request ?? (() => ({ read: read.key })))(parsedArgs, picked),
-      );
-      const body = {
-        read: built.read ?? read.key,
-        args: { ...parsedArgs, target: normalizeTarget(picked), ...built.args },
-      };
-      answer = read.output.parse(await postReadsValue(options.client, read.key, body, signal));
-    }
+    const parsedArgs = z.record(z.string(), z.unknown()).parse(read.input.parse(args));
+    const picked: ExecutionTarget = options.target ?? { kind: "host" };
+    const built = builtRequestSchema.parse(read.request(parsedArgs, picked));
+    const body = {
+      read: built.read ?? read.key,
+      args: { ...parsedArgs, target: normalizeTarget(picked), ...built.args },
+    };
+    answer = read.output.parse(await postReadsValue(options.client, read.key, body, signal));
   } else {
     const key = readKeyOf(read);
     const body = {
@@ -213,28 +203,22 @@ export function useRead<T>(
   const source = options.feed ?? feed;
   const client = options.client ?? peClient;
   const target = normalizeTarget(options.target);
-  const fixture = options.fixture ?? null;
   const schema = options.schema;
   const key = readKeyOf(read);
   const decoder = typeof read === "object" ? (isHostRead(read) ? read : read.data) : schema;
   const signature = useMemo(
-    () => (args === null ? null : canonicalRouteInput({ read: key, args, target, fixture })),
-    [key, args, target, fixture],
+    () => (args === null ? null : canonicalRouteInput({ read: key, args, target })),
+    [key, args, target],
   );
 
   const store = useMemo(() => {
     if (signature === null || args === null) return idleStore;
-    const captured = { read, args: { ...args }, target, fixture, schema, client };
-    const isFixture =
-      captured.fixture !== null &&
-      isHostRead(captured.read) &&
-      Boolean(captured.read.source.provide);
+    const captured = { read, args: { ...args }, target, schema, client };
     const initial: ReadState<T> = { ...IDLE_STATE, status: "loading" };
     const mounted = mountable(initial, () =>
       createLiveRead<ReadState<T>>({
         initial,
         source,
-        waitReady: isFixture ? () => Promise.resolve() : undefined,
         isStale: staleBySeq,
         project: (state, loading) =>
           loading && (state.status !== "loading" || state.error !== null)
@@ -266,7 +250,7 @@ export function useRead<T>(
       }),
     );
     return { ...mounted, refresh: () => mounted.current()?.refresh() };
-    // `signature` canonically encodes `read` key, `args`, `target`, and `fixture`; `decoder` tracks descriptor/schema identity.
+    // `signature` canonically encodes `read` key, `args`, and `target`; `decoder` tracks descriptor/schema identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, source, client, decoder]);
 

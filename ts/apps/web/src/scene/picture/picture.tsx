@@ -356,7 +356,6 @@ export function Picture<L extends string, F extends string>({
     { document: request ? pictureDocument : null, focus: detailScope, system: source.label },
     source.refreshing,
     content.capture?.cuts,
-    content.capture?.meshes,
   );
   const pictureKey = request ? pictureDocument : null;
   const meshes = read.meshes;

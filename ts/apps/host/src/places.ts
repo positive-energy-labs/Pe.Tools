@@ -1,9 +1,7 @@
 import {
-  canonicalPlace,
   documentLineageEventSchema,
   placePolicy,
   placesFileSchema,
-  sameFields,
   type Place,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
@@ -13,6 +11,7 @@ import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { isDeepStrictEqual } from "node:util";
 
 import { readKvJson, updateKvJson, writeKvJson } from "./pe-db-kv.ts";
+import { canonicalPlace, sameFields } from "./place-acts.ts";
 import { createShellState } from "./shell-state.ts";
 
 export type PlacesFile = z.infer<typeof placesFileSchema>;

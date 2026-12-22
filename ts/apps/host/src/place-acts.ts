@@ -1,35 +1,109 @@
-import type { DocumentKey, DocumentLineageEvent } from "./document-key.ts";
-import { THREAD_TABS_MAX, type JsonValue, type Place, type PlaceFields } from "./places.ts";
 import {
-  canonicalPlace,
-  documentFields,
-  followSubject,
-  placeBinding,
+  canonicalRouteInput,
+  isPlaceRootKey,
+  isRouteDefault,
+  placeFieldsOf,
+  placeFieldsSchema,
   placePolicy,
-} from "./route-address.ts";
-import { canonicalRouteJson } from "./route-graph.ts";
-import type { PlaceAct, PlaceCommit, ShellActRefusal } from "./shell-state.ts";
+  THREAD_TABS_MAX,
+  type DocumentKey,
+  type DocumentLineageEvent,
+  type JsonValue,
+  type Place,
+  type PlaceAct,
+  type ShellActRefusal,
+  type ShellActResult,
+} from "@pe/host-contracts/agent";
 
-type Saved = Omit<Extract<PlaceCommit, { kind: "place-saved" }>, "bases">;
-type Closed = Omit<Extract<PlaceCommit, { kind: "place-closed" }>, "bases">;
+type PlaceFields = Place["fields"];
+type PlaceShape = Pick<Place, "document" | "work" | "fields">;
+type Saved = Omit<Extract<ShellActResult, { kind: "place-saved" }>, "bases">;
+type Closed = Omit<Extract<ShellActResult, { kind: "place-closed" }>, "bases">;
 type Applied = (Saved | Closed) & { places: readonly Place[] };
 
-/** One spelling of a value, whatever order its keys were written in. */
-const spelled = (value: JsonValue) => {
-  try {
-    return canonicalRouteJson(value);
-  } catch {
-    // A lone surrogate has no canonical form; its plain JSON still tells it apart.
-    return JSON.stringify(value);
-  }
-};
-/** Two stored values are the same JSON, whatever order their keys were written in. */
-const samePlaceValue = (a: JsonValue | undefined, b: JsonValue | undefined) =>
-  a !== undefined && b !== undefined && spelled(a) === spelled(b);
-/** Two field records hold the same values under the same names. */
+/** Both records have passed the Place JSON schema. Compare their values independent of key order. */
 export const sameFields = (a: PlaceFields, b: PlaceFields) =>
-  Object.keys(a).length === Object.keys(b).length &&
-  Object.entries(a).every(([name, value]) => samePlaceValue(value, b[name]));
+  canonicalRouteInput(a) === canonicalRouteInput(b);
+
+/** The field names the document a Place of `route` is on owns: they reset when it moves. */
+function documentFields(route: string): readonly string[] {
+  const table = placeFieldsOf(route) ?? {};
+  return Object.keys(table).filter((name) => table[name]!.document);
+}
+
+/**
+ * `after` as one write that moved the route's subject from `before` stores it: each `onSubject`
+ * field the write did not `name` takes its subject value (absent at its default). Unchanged when
+ * the subject stayed.
+ */
+function followSubject(
+  route: string,
+  before: PlaceFields,
+  after: PlaceFields,
+  named: object,
+): PlaceFields {
+  const table = Object.entries(placeFieldsOf(route) ?? {});
+  // A value its schema refuses spells as nothing here; `canonicalPlace` refuses it after.
+  const spell = (field: NonNullable<ReturnType<typeof placeFieldsOf>>[string], value: unknown) => {
+    const parsed = field.schema.safeParse(value);
+    return parsed.success ? field.codec.encode(parsed.data) : undefined;
+  };
+  const moved = table.some(
+    ([name, field]) => field.subject && spell(field, before[name]) !== spell(field, after[name]),
+  );
+  if (!moved) return after;
+  const next = { ...after };
+  for (const [name, field] of table) {
+    if (!field.onSubject || Object.hasOwn(named, name)) continue;
+    next[name] = field.onSubject(field.schema.parse(after[name]));
+    if (isRouteDefault(field, next[name])) delete next[name];
+  }
+  return next;
+}
+
+/**
+ * A Place's fields, canonical for its route, or why they are not. Each value must be one its
+ * field's schema takes. Any other name is refused. A field at its default and a draft
+ * (`share: false`) are not stored. A field the document owns needs a Place on a document.
+ */
+export function canonicalPlace(
+  route: string,
+  place: PlaceShape,
+  preserveDefaults?: ReadonlySet<string>,
+): { ok: true; fields: PlaceFields } | { ok: false; error: string } {
+  const table = placeFieldsOf(route);
+  if (!table) return { ok: false, error: `${route} is not a registered route` };
+  const kept: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(place.fields)) {
+    const field = isPlaceRootKey(name) ? undefined : table[name];
+    if (!field) return { ok: false, error: `a ${route} Place holds no field '${name}'` };
+    if (field.share === false) continue;
+    const parsed = field.schema.safeParse(value);
+    if (!parsed.success)
+      return { ok: false, error: `${route} '${name}' does not read: ${JSON.stringify(value)}` };
+    if (preserveDefaults?.has(name) || !isRouteDefault(field, parsed.data))
+      kept[name] = parsed.data;
+  }
+  // A Place on no document holds nothing a document owns (`PlaceStore.tla`, the rows invariant).
+  const owned = place.document === null && Object.keys(kept).find((name) => table[name]!.document);
+  if (owned) return { ok: false, error: `a ${route} Place on no document holds no '${owned}'` };
+  const checked = placeFieldsSchema.safeParse(kept);
+  if (!checked.success) return { ok: false, error: checked.error.issues[0]!.message };
+  return { ok: true, fields: checked.data };
+}
+
+/** Which Places an opener finds, as declared by the route. */
+function placeBinding(route: string, place: PlaceShape): string {
+  const policy = placePolicy(route);
+  if (policy === "singleton") return route;
+  const subject = typeof policy === "object" ? policy.subject : undefined;
+  return JSON.stringify([
+    route,
+    place.document,
+    place.work,
+    subject ? (place.fields[subject] ?? placeFieldsOf(route)?.[subject]?.initial ?? null) : null,
+  ]);
+}
 
 const refuse = (reason: Exclude<ShellActRefusal["reason"], "invalid-place-link">) =>
   ({ kind: "refused", reason }) as const satisfies ShellActRefusal;
