@@ -86,6 +86,8 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
                 menu.IsOpen = false;
             control.Present(choosingFolder, title, row.Refusal);
             var page = choosingFolder ? null : ToolbarPageNavigation.SameOrigin(read.Host, row.Href);
+            if (page is not null && target.Session is { } session)
+                page = ToolbarPageNavigation.InView(page, "revit-strip", session);
             strip.SetContent(page, control, async gear => await this.PickAsync(app, target, wire, control, opening, gear));
         }
     }

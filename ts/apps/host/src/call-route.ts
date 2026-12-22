@@ -66,6 +66,8 @@ import { compareSyncOccurrences } from "./sync-store.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
+import { productTry } from "@pe/host-internal/product-command";
+import { checkDocumentKind } from "./gateway-catalog.ts";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { commandTool } from "@pe/product-catalog/actions";
 import {
@@ -172,7 +174,7 @@ const nativeTarget = (
   named: ExecutionTarget | undefined,
   roster: FleetRoster,
 ): Effect.Effect<ExecutionTarget, Refused> => {
-  if (!named && needs !== "nothing" && needs !== "session")
+  if (named?.kind !== "document" && needs !== "nothing" && needs !== "session")
     return Effect.fail(
       refuse(
         "read.target",
@@ -180,14 +182,15 @@ const nativeTarget = (
         "A matching exact open document lifetime is required; no active-document fallback",
       ),
     );
-  if (named && (named.kind !== "document" || "fence" in named)) return Effect.succeed(named);
+  if (named && named.kind !== "document") return Effect.succeed(named);
   const match = resolveRoster(roster, executionTargetScope(named), named ? "native" : "command");
   if (match instanceof Refused) return Effect.fail(match);
-  return Effect.succeed(
-    match.document
-      ? { kind: "document", ...match.document.act, session: match.sessionId }
-      : { kind: "session", session: match.sessionId },
-  );
+  const { document, sessionId: session } = match;
+  if (!document) return Effect.succeed({ kind: "session", session });
+  return productTry("target.mismatch", () => {
+    checkDocumentKind(needs, document);
+    return { kind: "document" as const, ...document.act, session };
+  });
 };
 
 /** What the call ran against, as headers: a tool card shows what was touched, not what was typed. */
@@ -289,13 +292,9 @@ const pointReadEntries = {
         ? Effect.fail(
             refuse("read.invalid", 400, "An alternative cannot be combined with a History point."),
           )
-        : answerSpace(
-            input,
-            call.point ?? null,
-            // A Page asks retained evidence only (r-host-space-query-axes): its door binds no opening.
-            !call.held && call.identity.caller.kind !== "page",
-            call.scope,
-          ).pipe(Effect.provideService(RequestIdentity, call.identity)),
+        : answerSpace(input, call.point ?? null, !call.held, call.scope).pipe(
+            Effect.provideService(RequestIdentity, call.identity),
+          ),
     ),
 };
 
@@ -1054,7 +1053,10 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     const held = historyHeaders(req.headers);
     const identity = yield* RequestIdentity;
     yield* Effect.annotateCurrentSpan({
-      origin: req.headers[HOST_RPC_ORIGIN_HEADER]?.trim() || "unknown",
+      origin:
+        identity.caller.kind === "page"
+          ? identity.caller.page
+          : req.headers[HOST_RPC_ORIGIN_HEADER]?.trim() || "unknown",
       originClass: originClass(identity.caller),
     });
     const { key, request } = yield* callBody(req);

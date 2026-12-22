@@ -8,7 +8,7 @@
  *    only) asks the engine first and acquires through `revit.detail.space-scene` only the extent
  *    the engine proves missing, once; a pin's full verdict is the host's own clearance replay.
  * 2. Revit closes and the host restarts over the same `pe.db` and CAS.
- * 3. A new question through HTTP `/call`, Pea's MCP `pe_read` and a Pod's Page door answers from the
+ * 3. A new question through HTTP `/call`, Pea's MCP `pe_read` and a Pod Page answers from the
  *    dated observation with zero Revit exchanges, identical to direct `Pe.Space.Replay` and to each
  *    other (answer, provenance and gaps); boundary, unloaded link, missing
  *    ID, other basis and a same-length corrupted chunk each return their named gap.
@@ -20,16 +20,10 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { reveal } from "@pe/host-contracts/credential-read";
 import { sha256Hex } from "@pe/host-core";
 import { findOpenSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { eq } from "drizzle-orm";
-import {
-  mintContext,
-  mintPageLoad,
-  PAGE_LOAD_HEADER,
-  retireContext,
-} from "../src/page-identity.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
 import { bootSpaceHost, type WireLog } from "./space-host.ts";
 import { ROTATED_LINK, RUNNER_BINARY } from "./space-fixtures.ts";
 import {
@@ -442,7 +436,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           return (res.parsed.value ?? res.parsed.result ?? res.parsed) as Record<string, any>;
         };
 
-        // A Pod: a published Page bound to the document, calling through its own Page door as
+        // A Pod: a published Page bound to the document, calling /call as
         // `pe.read("space.query", ...)` does. Revit is closed, so no opening is there to resolve.
         const published = await offline.http(
           "/actions",
@@ -460,32 +454,14 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           human,
         );
         expect([200, 202], published.text).toContain(published.status);
-        const podLoad = mintPageLoad("page:@pages/space-pod", DOC, Date.now(), null, false);
-        const podCall = async (
-          key: string,
-          request: unknown,
-          extra: Record<string, string> = {},
-        ) => {
-          const res = await fetch(
-            `${offline.baseUrl}/pages/space-pod/call?target=${encodeURIComponent(DOC)}`,
-            {
-              method: "POST",
-              headers: {
-                origin: "null",
-                "content-type": "application/json",
-                [PAGE_LOAD_HEADER]: reveal(podLoad),
-                ...extra,
-              },
-              body: JSON.stringify({ key, request }),
-            },
+        const podCall = (key: string, request: unknown, extra: Record<string, string> = {}) =>
+          offline.http(
+            "/call",
+            { key, request },
+            human,
+            { document: DOC },
+            { "x-pe-page": "space-pod", ...extra },
           );
-          const text = await res.text();
-          let json: any = null;
-          try {
-            json = JSON.parse(text);
-          } catch {}
-          return { status: res.status, text, json };
-        };
         const viaPod = async (input: unknown) => {
           const res = await podCall("space.query", input);
           expect(res.status, res.text).toBe(200);
@@ -897,13 +873,12 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "corrupt-chunk",
           beam.ref.sha256,
         ]);
-        // r-host-space-query-axes: a Page asks retained evidence only. Its document alone selects
-        // nothing even with Revit open, so a Pod never acquires, whatever the question needs.
-        const podLive = await podCall("space.query", {
+        // A Page gets the same answer for the same open document and retained evidence.
+        const podLive = await viaPod({
           documentKey: DOC,
-          question: { kind: "route", route: { ...ROUTE, to: { ...ROUTE.to, point: [43, 10, 6] } } },
+          question: { kind: "route", route: emptyRoute },
         });
-        expect([podLive.status, podLive.json?.error?.code]).toEqual([400, "read.invalid"]);
+        expect(podLive).toEqual(covered);
         expect(wire.count() - settled, "covered or held asks never ask a connected Revit").toBe(0);
       } finally {
         await offline.close();

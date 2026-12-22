@@ -17,9 +17,6 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
-import { pairedDevice } from "./page-identity.ts";
-
-export { pairedDevice };
 
 type GeneratedOperation = (typeof hostOpCatalog)[number];
 const generatedByKey = new Map<string, GeneratedOperation>(
@@ -128,14 +125,12 @@ export function admitScript(
 ): Footprint {
   if (caller.kind === "anonymous")
     throw refuse("context.missing", 401, `Refused at ${door}: no caller context.`);
-  if (caller.kind === "service" || (caller.kind === "external-mcp" && !pairedDevice(caller)))
+  if (caller.kind === "service" || (caller.kind === "external-mcp" && !caller.device))
     throw refuse(
       "grant.context-cannot-hold",
       403,
       `Refused at ${door}: ${caller.kind === "service" ? "service callers have no product write authority" : "an MCP client writes only once a person pairs it in Sharing settings"}.`,
     );
-  if (caller.kind === "page" && caller.load)
-    throw refuse("page.use-page-door", 403, `Pages act through their Page door, not ${door}.`);
   if (!target.fence)
     throw refuse("grant.required", 403, "A script write requires an exact document fence.");
   return [{ kind: "document", key: target.key }];

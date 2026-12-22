@@ -1,6 +1,6 @@
 /**
  * J4 for every Space question kind (census, slice, probe, sweep, route) through the one dispatch.
- * Zero mocks: a real desktop host (real `pe.db`, CAS, HTTP, MCP and Page doors) over a scripted Revit
+ * Zero mocks: a real desktop host (real `pe.db`, CAS, HTTP, MCP and Page attribution) over a scripted Revit
  * transport, and the real built Linux `Pe.Space.Runner`.
  *
  * 1. Live, before any capture: a linked focus belonging to another host opening
@@ -11,7 +11,7 @@
  * 3. Live asks inside that capture answer with zero Revit calls and are kept as saved answers.
  * 4. Live asks outside it: the engine answers `outside-reach` naming `neededBox`, and the host
  *    captures exactly that box, once, then answers from the new capture.
- * 5. Revit closes and the host restarts: Pea (MCP) and a Pod (Page door) get the same bounded
+ * 5. Revit closes and the host restarts: Pea (MCP) and a Pod Page get the same bounded
  *    answer, equal to direct replay, with zero Revit calls.
  * 6. At a History point: a saved slice and sweep come back unchanged; a never-recorded slice is a
  *    dated analysis naming its evidence and rules; a slice past the retained reach is a gap with
@@ -24,11 +24,10 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { reveal } from "@pe/host-contracts/credential-read";
 import { sha256Hex } from "@pe/host-core";
 import { findOpenSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { eq } from "drizzle-orm";
-import { mintContext, mintPageLoad, PAGE_LOAD_HEADER } from "../src/page-identity.ts";
+import { mintContext } from "../src/page-identity.ts";
 import { bootSpaceHost } from "./space-host.ts";
 import { RUNNER_BINARY, type Aabb } from "./space-fixtures.ts";
 import {
@@ -314,23 +313,16 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
           human,
         );
         expect([200, 202], published.text).toContain(published.status);
-        const podLoad = mintPageLoad("page:@pages/every-kind-pod", DOC, Date.now(), null, false);
         const viaPod = async (input: unknown) => {
-          const res = await fetch(
-            `${offline.baseUrl}/pages/every-kind-pod/call?target=${encodeURIComponent(DOC)}`,
-            {
-              method: "POST",
-              headers: {
-                origin: "null",
-                "content-type": "application/json",
-                [PAGE_LOAD_HEADER]: reveal(podLoad),
-              },
-              body: JSON.stringify({ key: "space.query", request: input }),
-            },
+          const res = await offline.http(
+            "/call",
+            { key: "space.query", request: input },
+            human,
+            { document: DOC },
+            { "x-pe-page": "every-kind-pod" },
           );
-          const text = await res.text();
-          expect(res.status, text).toBe(200);
-          return JSON.parse(text) as Record<string, any>;
+          expect(res.status, res.text).toBe(200);
+          return res.json as Record<string, any>;
         };
 
         // 5. Every kind, both doors, Revit closed: one bounded answer, equal to direct replay.

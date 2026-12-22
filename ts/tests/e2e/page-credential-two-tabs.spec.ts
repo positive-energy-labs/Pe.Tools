@@ -29,8 +29,9 @@ pe-do button{bottom:0}
 <script src="/pages/pe.js"></script>
 <script>
   const documentId = String(crypto.getRandomValues(new Uint32Array(2)));
+  document.body.dataset.documentId = documentId;
   const kernel = pe.state({
-    base: 0, reduce: (count) => count + 1, render: () => {},
+    base: 0, reduce: (count) => count + 1, render: count => document.body.dataset.count = count,
     describe: () => documentId,
   });
   const command = document.querySelector("pe-do");
@@ -72,10 +73,16 @@ async function openPage(tab: BrowserPage, origin: string, previous: string | nul
   assert.equal(navigation.errorText, undefined);
   return wait(
     async () => {
-      const { text } = await readState(origin);
-      return text && text !== previous ? text : undefined;
+      // Both tabs publish their text after every event. Match this frame's document too.
+      const id = await tab.evaluate(
+        (pageSlug) =>
+          document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)
+            ?.contentDocument?.body?.dataset.documentId ?? null,
+        slug,
+      );
+      return id && id !== previous && (await readState(origin)).text === id ? id : undefined;
     },
-    "sandboxed Page wrote a new document ID",
+    "same-origin Page wrote a new document ID",
     30_000,
   );
 }
@@ -123,7 +130,7 @@ async function write(tab: BrowserPage, origin: string, documentId: string) {
     "Page note click emitted a focus return",
     5000,
   );
-  assert.deepEqual(message, { mounted: true, origin: "null", data: { kind: "pe.focus-return" } });
+  assert.deepEqual(message, { mounted: true, origin, data: { kind: "pe.focus-return" } });
   await wait(
     async () =>
       (await readState(origin)).events.find(({ event }) => event.documentId === documentId),
@@ -137,6 +144,11 @@ try {
   await mkdir(directory, { recursive: true });
   await mkdir(join(root, "firm"));
   await writeFile(join(directory, "index.html"), fixture);
+  for (const visibility of ["hidden", "visible"]) {
+    const next = join(home, "Pages", `opened-${visibility}`);
+    await mkdir(next);
+    await writeFile(join(next, "index.html"), `<!doctype html><p>Opened while ${visibility}</p>`);
+  }
   const env = {
     ...process.env,
     PE_LANE: "dev",
@@ -153,11 +165,15 @@ try {
     "PE_TEST_HOME_ROOT",
   ] as const)
     Reflect.deleteProperty(env, key);
-  const host = spawn(process.execPath, checkoutHostArgs(built), {
-    cwd: new URL("../../apps/host/", import.meta.url),
-    env,
-    stdio: ["ignore", "pipe", "pipe", "ipc"],
-  });
+  const host = spawn(
+    process.execPath,
+    [...checkoutHostArgs(built), "--base-dir", join(root, "t3")],
+    {
+      cwd: new URL("../../apps/host/", import.meta.url),
+      env,
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+    },
+  );
   let output = "";
   let spawnError: Error | undefined;
   host.once("error", (error) => {
@@ -201,7 +217,7 @@ try {
       const observed = await wait(
         async () =>
           (await readState(origin)).events.find(({ event }) => event.type === "host-status"),
-        "sandboxed <pe-do> received its host.status result and wrote it to Page state",
+        "same-origin <pe-do> received its host.status result and wrote it to Page state",
         15_000,
       );
       assert.deepEqual(observed.event, {
@@ -209,6 +225,71 @@ try {
         documentId: firstDocument,
         state: "succeeded",
       });
+      const count = (tab: BrowserPage) =>
+        tab.evaluate(
+          (pageSlug) =>
+            document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)
+              ?.contentDocument?.body?.dataset.count ?? null,
+          slug,
+        );
+      await wait(
+        async () => ((await count(second)) === "3" ? true : undefined),
+        "the other tab applied the event stream",
+        5000,
+      );
+      await openPage(second, origin, secondDocument);
+      assert.equal(await count(second), "3", "a fresh Page replayed all three events");
+      // A hidden shell pauses its feed. Check the acknowledged Place as soon as the tab
+      // is visible again, then run the same handoff from the foreground.
+      for (const [tab, visibility] of [
+        [second, "hidden"],
+        [first, "visible"],
+      ] as const) {
+        if (visibility === "visible") await tab.send("Page.bringToFront");
+        const result = await tab.evaluate(
+          async (pageSlug, mode) => {
+            const frame = document.querySelector<HTMLIFrameElement>(
+              `iframe[title="Page ${pageSlug}"]`,
+            )!;
+            const pe = Reflect.get(frame.contentWindow!, "pe");
+            const pointers = await pe.read("host.resource", {
+              kind: "thread-pointers",
+              thread: "page-open",
+            });
+            const initial = document.visibilityState;
+            const opened = await pe.do(`page:@pages/opened-${mode}`);
+            return {
+              thread: pointers.threadId,
+              kind: opened.kind,
+              place: opened.place.id,
+              initial,
+              acknowledged: document.visibilityState,
+            };
+          },
+          slug,
+          visibility,
+        );
+        assert.equal(result.initial, visibility);
+        assert.equal(result.acknowledged, visibility);
+        assert.equal(result.thread, "page-open");
+        assert.equal(result.kind, "opened");
+        if (visibility === "hidden") await tab.send("Page.bringToFront");
+        await wait(
+          async () =>
+            (await tab.evaluate(
+              (place, mode) =>
+                document.visibilityState === "visible" &&
+                new URL(location.href).searchParams.get("place") === place &&
+                document.querySelector<HTMLIFrameElement>(`iframe[title="Page opened-${mode}"]`)
+                  ?.contentDocument?.body?.innerText === `Opened while ${mode}`,
+              result.place,
+              visibility,
+            )) || undefined,
+          `the ${visibility} frame handed its exact Place back to the visible app`,
+          10000,
+        );
+        console.log(`Rendered ${result.place} from the ${visibility} tab`);
+      }
     } finally {
       await browser.close();
     }
@@ -226,5 +307,5 @@ try {
   });
 }
 console.log(
-  "Two Chromium Page tabs committed independent notes, and <pe-do> recorded a successful host.status result.",
+  "Two Chromium tabs committed and replayed Page events, ran host.status, read thread pointers and opened another Page.",
 );

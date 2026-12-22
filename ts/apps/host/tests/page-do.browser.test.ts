@@ -4,20 +4,6 @@ import {
   type ServiceHostHandle,
   serviceCredentials,
 } from "@pe/host-contracts/node/service-credentials";
-/**
- * In-process Host Chromium falsifier for Trap 2 & Trap 3 (`w1-b1-caller-host-owns-do`):
- * - Serves a published HTML Page framed inside a host shell under the real `ADR 0062`
- *   opaque-origin CSP sandbox (`window.origin === "null"`).
- * - Records every real HTTP request arriving at the booted Host server from Chromium.
- * - Proves:
- *   1. `<pe-do>` op mutation (`op:scripting.execute`) sends **exactly 1 `page.act` and 0 `page.call`**,
- *      settles `succeeded`, and dispatches to Revit.
- *   2. `<pe-do>` op queries (`op:revit.context.summary` + `op:host.status`) send **1 `page.act`
- *      and 0 `page.call`** each and answer with live data.
- *   3. The Autodesk token (`op:aps.auth.token`) is refused on `<pe-do>` AND refused (`grant.context-cannot-hold`)
- *      when invoked through `pe.do("op:aps.auth.token")` (`page.act`), with 0 `page.call`.
- *   4. Raw mutation sent to read-only `pe.call("scripting.execute", ...)` is refused with 403.
- */
 import { NodeHttpServer } from "@effect/platform-node";
 import { gestures, openBrowser } from "@pe/browser";
 import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
@@ -154,10 +140,6 @@ const PAGE_HTML = `<!doctype html>
           } else if (action === "return") {
             pe.focusReturn();
             payload = true;
-          } else if (action === "click") {
-            const el = document.querySelector(selector);
-            (el.querySelector("button") ?? el).click();
-            payload = { clicked: selector };
           } else if (action === "probeDeniedAct") {
             try {
               const result = await window.pe.do("op:aps.auth.token", {});
@@ -244,7 +226,7 @@ const SHELL_HTML = `<!doctype html>
       const returns = [];
       window.addEventListener("message", (event) => {
         if (event.data?.kind === "pe.focus-return")
-          returns.push({ origin: event.origin, mounted: event.source === document.querySelector("#page-frame").contentWindow });
+          returns.push({ origin: event.origin, mounted: event.source === document.querySelector("iframe")?.contentWindow });
         const { reqId, payload } = event.data ?? {};
         if (reqId && pending.has(reqId)) {
           const resolve = pending.get(reqId);
@@ -271,9 +253,9 @@ const SHELL_HTML = `<!doctype html>
   </body>
 </html>`;
 
-test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 page.call, pe.script/pe.diff run once without modes, op queries answer via act, denied ops refuse through act, and pe.call stays read-only", async () => {
+test("Chromium: same-origin Page focus, attributed Do, script and diff, read-only call and stale Hydronic edits", async () => {
   const dispatchedOps: Array<{ key: string; body: Record<string, unknown> }> = [];
-  const wireRequests: Array<{ method: string; path: string; status?: number }> = [];
+  const wireRequests: Array<{ method: string; path: string; page?: string; status?: number }> = [];
   const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-b1-page-do-browser-"));
   const stateDir = join(isolatedRoot, "state");
   const userHome = join(isolatedRoot, "user-home");
@@ -590,8 +572,9 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
   );
   server.on("request", (req, res) => {
     const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
-    const entry: { method: string; path: string; status?: number } = {
+    const entry: { method: string; path: string; page?: string; status?: number } = {
       method: req.method ?? "GET",
+      ...(req.headers["x-pe-page"] && { page: String(req.headers["x-pe-page"]) }),
       path,
     };
     wireRequests.push(entry);
@@ -709,7 +692,7 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
           ),
         ) as T;
 
-      // Wait for the sandboxed Page iframe to boot pe.js and resolve all <pe-do> buttons.
+      // Wait for the same-origin Page iframe to boot pe.js and resolve all <pe-do> buttons.
       await expect
         .poll(
           async () => {
@@ -732,7 +715,7 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
           { timeout: 6_000 },
         )
         .toEqual({
-          origin: "null",
+          origin: baseUrl,
           hasPe: true,
           errs: [],
           mutateState: "ready",
@@ -742,14 +725,32 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
           wire: [{ method: "GET", path: "/pages/pe.js", status: 200 }],
         });
 
-      const countDoor = (suffix: "/act" | "/call") =>
+      const offset = await page.evaluate(() => {
+        const frame = document.querySelector("iframe")!;
+        const box = frame.getBoundingClientRect();
+        return { x: box.x + frame.clientLeft, y: box.y + frame.clientTop };
+      });
+      const click = async (selector: string) => {
+        const point = await askPage<{ x: number; y: number }>("point", selector);
+        const x = offset.x + point.x,
+          y = offset.y + point.y;
+        for (const type of ["mousePressed", "mouseReleased"] as const)
+          await page.send("Input.dispatchMouseEvent", {
+            type,
+            x,
+            y,
+            button: "left",
+            clickCount: 1,
+          });
+      };
+      const countDoor = (suffix: "/pe/do" | "/call") =>
         wireRequests.filter(
-          (r) => r.method === "POST" && r.path === `/pages/page-do-witness${suffix}`,
+          (r) => r.method === "POST" && r.path === suffix && r.page === "page-do-witness",
         ).length;
 
-      // 1. Click <pe-do id="do-mutate"> (op:scripting.execute): MUST send 1 page.act and 0 page.call!
+      // 1. Click <pe-do id="do-mutate"> (op:scripting.execute): MUST send 1 /pe/do and 0 /call!
       wireRequests.length = 0;
-      await askPage("click", "#do-mutate");
+      await click("#do-mutate button");
       await expect
         .poll(
           async () =>
@@ -758,8 +759,15 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
           { timeout: 15_000 },
         )
         .toBe("succeeded");
-      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
+      const firstEvent = (await askPage<PageSnapshot>("snapshot")).events.find(
+        (e) => e.id === "do-mutate",
+      );
+      expect(firstEvent?.detail.receipt).toMatchObject({
+        caller: { kind: "page", page: "page:@pages/page-do-witness" },
+        target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+      });
       const firstScriptCalls = dispatchedOps.filter((d) => d.key === "scripting.execute");
       expect(firstScriptCalls).toHaveLength(1);
       expect(firstScriptCalls[0]!.body.suppressDialogs).toBe(true);
@@ -776,7 +784,7 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
       }>("probeScriptRollback");
       expect(preview.data, JSON.stringify(preview)).toEqual({ edited: 2, rollback: true });
       expect(preview.lastRun?.changes?.kept).toBe(false);
-      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/pe/do")).toBe(1);
       const previewScriptCalls = dispatchedOps.filter((d) => d.key === "scripting.execute");
       expect(previewScriptCalls).toHaveLength(2);
       expect(previewScriptCalls[1]!.body.rollback).toBe(true);
@@ -794,7 +802,7 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
         unread: number;
         truncated: boolean;
       }>("probeDiffSingleRun");
-      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/pe/do")).toBe(1);
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(3);
       expect(diff.data).toEqual({ edited: 2, rollback: false });
       expect(diff.changes.kept).toBe(true);
@@ -808,7 +816,7 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
       expect(diff.unread).toBe(1);
       expect(diff.truncated).toBe(false);
 
-      // 1d. Unsupported preview intent / control attributes refuse BEFORE any HTTP /act or Revit dispatch!
+      // 1d. Unsupported preview intent / control attributes refuse BEFORE any HTTP /pe/do or Revit dispatch!
       wireRequests.length = 0;
       const scriptsBeforeRejects = dispatchedOps.filter(
         (d) => d.key === "scripting.execute",
@@ -821,9 +829,9 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
       expect(rejectedSnap.badPermStatus).toMatch(/permission-mode/);
       expect(rejectedSnap.badRollbackState).toBe("refused");
       expect(rejectedSnap.badRollbackStatus).toMatch(/rollback/);
-      await askPage("click", "#do-bad-mode");
-      await askPage("click", "#do-bad-perm");
-      await askPage("click", "#do-bad-rollback");
+      await click("#do-bad-mode button");
+      await click("#do-bad-perm button");
+      await click("#do-bad-rollback button");
       const rejectedProbes = await askPage<{
         scriptMode: { ok: boolean; message?: string };
         scriptPerm: { ok: boolean; message?: string };
@@ -849,15 +857,15 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
       expect(rejectedProbes.badModePress).toBeNull();
       expect(rejectedProbes.badPermPress).toBeNull();
       expect(rejectedProbes.badRollbackPress).toBeNull();
-      expect(countDoor("/act")).toBe(0);
+      expect(countDoor("/pe/do")).toBe(0);
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(
         scriptsBeforeRejects,
       );
       expect(detailReadCount).toBe(detailReadsBeforeRejects);
 
-      // 2. Click <pe-do id="do-doc-query"> (op:revit.context.summary): MUST send 1 page.act and 0 page.call!
+      // 2. Click <pe-do id="do-doc-query"> (op:revit.context.summary): MUST send 1 /pe/do and 0 /call!
       wireRequests.length = 0;
-      await askPage("click", "#do-doc-query");
+      await click("#do-doc-query button");
       await expect
         .poll(
           async () => {
@@ -874,12 +882,12 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
           state: "succeeded",
           result: { documentTitle: "Hospital.rvt", activeViewName: "Level 1" },
         });
-      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
       // 3. Click <pe-do id="do-host-query"> (op:host.status): documentless op query via act (1 act, 0 call)!
       wireRequests.length = 0;
-      await askPage("click", "#do-host-query");
+      await click("#do-host-query button");
       await expect
         .poll(
           async () =>
@@ -888,12 +896,12 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
           { timeout: 15_000 },
         )
         .toBe("succeeded");
-      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 4. Click <pe-do id="do-denied" key="op:aps.auth.token"> -> 1 page.act, 0 page.call, refused!
+      // 4. Click <pe-do id="do-denied" key="op:aps.auth.token"> -> 1 /pe/do, 0 /call, refused!
       wireRequests.length = 0;
-      await askPage("click", "#do-denied");
+      await click("#do-denied button");
       await expect
         .poll(
           async () => {
@@ -913,10 +921,10 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
           state: "refused",
           error: expect.stringMatching(/Autodesk token/),
         });
-      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 4b. Also invoke `pe.do("op:aps.auth.token")` directly -> 1 page.act, 0 page.call, refused!
+      // 4b. Also invoke `pe.do("op:aps.auth.token")` directly -> 1 /pe/do, 0 /call, refused!
       wireRequests.length = 0;
       const deniedAct = await askPage<{
         ok: boolean;
@@ -925,10 +933,10 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
       }>("probeDeniedAct");
       expect(deniedAct.ok).toBe(false);
       expect(deniedAct.message).toMatch(/Autodesk token/);
-      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 5. Raw mutation via `pe.read("scripting.execute", ...)` -> refused 403 on read-only page.call door!
+      // 5. Raw mutation via `pe.read("scripting.execute", ...)` -> refused on read-only /call door!
       wireRequests.length = 0;
       const deniedCall = await askPage<{
         ok: boolean;
@@ -936,34 +944,17 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
         status?: number | null;
       }>("probeDeniedCallMutation");
       expect(deniedCall.ok).toBe(false);
-      expect(deniedCall.message).toMatch(/Read|grant\.context-cannot-hold|403/i);
+      expect(deniedCall.status).toBe(409);
       expect(countDoor("/call")).toBe(1);
-      expect(countDoor("/act")).toBe(0);
+      expect(countDoor("/pe/do")).toBe(0);
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(3);
 
       // Trusted input exercises Page → parent emission. Only WebView2 can prove the native relay.
-      const offset = await page.evaluate(() => {
-        const frame = document.querySelector("iframe")!;
-        const box = frame.getBoundingClientRect();
-        return { x: box.x + frame.clientLeft, y: box.y + frame.clientTop };
-      });
-      const click = async (selector: string) => {
-        const point = await askPage<{ x: number; y: number }>("point", selector);
-        const x = offset.x + point.x,
-          y = offset.y + point.y;
-        for (const type of ["mousePressed", "mouseReleased"] as const)
-          await page.send("Input.dispatchMouseEvent", {
-            type,
-            x,
-            y,
-            button: "left",
-            clickCount: 1,
-          });
-      };
+      await askPage("focus"); // Clear earlier field and command notifications.
       const focus = async (count: number, state: Record<string, unknown> = {}) => {
         expect(await askPage("focus")).toMatchObject({
           ...state,
-          returns: Array.from({ length: count }, () => ({ origin: "null", mounted: true })),
+          returns: Array.from({ length: count }, () => ({ origin: baseUrl, mounted: true })),
         });
       };
       const { press } = gestures(page);
@@ -1002,7 +993,7 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
         .toEqual(Array(4).fill("succeeded"));
       await focus(2); // Trusted click and settled action.
 
-      // 6. Load the real shipped Hydronic sizing Page inside a real same-host iframe (opaque origin):
+      // 6. Load the real shipped Hydronic sizing Page inside a real same-origin iframe:
       //    (a) Read system populates PageState; choosing 32 mm and clicking Apply runs Heal.cs ONCE
       //        with captured podDirectory + suppressDialogs:true (no permissionMode) and performs
       //        independent mep.system.members readback updating the table to 32 mm;
@@ -1014,209 +1005,160 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
           frame.src = src;
           frame.style.width = "900px";
           frame.style.height = "700px";
-          document.body.appendChild(frame);
+          document.body.replaceChildren(frame);
           return true;
         },
         `/pages/hydronic--sizing/?target=${encodeURIComponent(DOC_KEY)}`,
       );
-      let hydronicTargetId: string | undefined;
-      await expect
-        .poll(
-          async () => {
-            const targets = await browser.targets();
-            const found = targets.find((t) => t.url.includes("/pages/hydronic--sizing/"));
-            hydronicTargetId = found?.id;
-            return found?.id ?? null;
+      const hydronicText = () =>
+        page.evaluate(
+          () => document.querySelector("iframe")!.contentDocument?.body.textContent ?? "",
+        );
+      const useControl = async (label: string, value?: string) => {
+        const { x, y, steps } = await page.evaluate(
+          ({ label, value }) => {
+            const frame = document.querySelector("iframe")!;
+            const doc = frame.contentDocument!;
+            const control = value
+              ? doc.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)
+              : Array.from(doc.querySelectorAll("button")).find(
+                  (b) => b.textContent?.trim() === label,
+                );
+            if (!control || control.disabled) throw Error(`Unavailable control: ${label}`);
+            control.scrollIntoView({ block: "center" });
+            const box = control.getBoundingClientRect();
+            const outer = frame.getBoundingClientRect();
+            const steps = value
+              ? Array.from((control as HTMLSelectElement).options).findIndex(
+                  (o) => o.value === value,
+                )
+              : 0;
+            return {
+              x: outer.x + frame.clientLeft + box.x + box.width / 2,
+              y: outer.y + frame.clientTop + box.y + box.height / 2,
+              steps,
+            };
           },
-          { timeout: 10_000 },
+          { label, value: value ?? null },
+        );
+        expect(steps).toBeGreaterThanOrEqual(0);
+        for (const type of ["mousePressed", "mouseReleased"] as const)
+          await page.send("Input.dispatchMouseEvent", {
+            type,
+            x,
+            y,
+            button: "left",
+            clickCount: 1,
+          });
+        if (value) {
+          await press("Home");
+          for (let i = 0; i < steps; i++) await press("ArrowDown");
+          await press("Enter");
+        }
+      };
+      const chooseDiameter = async (value: string) => {
+        await useControl("Diameter for Pipe 101", value);
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              Array.from(
+                document.querySelector("iframe")!.contentDocument!.querySelectorAll("button"),
+              ).some((b) => b.textContent?.trim() === "Apply chosen diameters" && !b.disabled),
+            ),
+          )
+          .toBe(true);
+      };
+      await expect.poll(hydronicText).toContain("Read system");
+      await useControl("Read system");
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              !!document
+                .querySelector("iframe")!
+                .contentDocument!.querySelector('select[aria-label="Diameter for Pipe 101"]'),
+          ),
         )
-        .not.toBeNull();
-      const hydronicPage = await browser.page({ targetId: hydronicTargetId! });
-      try {
-        await expect
-          .poll(
-            () =>
-              hydronicPage.evaluate(() =>
-                Array.from(document.querySelectorAll("button")).map(
-                  (b) => b.textContent?.trim() ?? "",
-                ),
-              ),
-            { timeout: 10_000 },
-          )
-          .toContain("Read system");
-        expect(await hydronicPage.evaluate(() => window.origin)).toBe("null");
-        await hydronicPage.evaluate(() => {
-          const btn = Array.from(document.querySelectorAll("button")).find(
-            (b) => b.textContent?.trim() === "Read system",
-          );
-          (btn as HTMLButtonElement).click();
-          return true;
-        });
-        await expect
-          .poll(
-            () =>
-              hydronicPage.evaluate(
-                () => document.querySelector('select[aria-label="Diameter for Pipe 101"]') !== null,
-              ),
-            { timeout: 10_000 },
-          )
-          .toBe(true);
-        await hydronicPage.evaluate(() => {
-          const sel = document.querySelector(
-            'select[aria-label="Diameter for Pipe 101"]',
-          ) as HTMLSelectElement;
-          const setter = Object.getOwnPropertyDescriptor(
-            HTMLSelectElement.prototype,
-            "value",
-          )!.set!;
-          setter.call(sel, "32");
-          sel.dispatchEvent(new Event("change", { bubbles: true }));
-          return true;
-        });
-        await expect
-          .poll(
-            () =>
-              hydronicPage.evaluate(() => {
-                const btn = Array.from(document.querySelectorAll("button")).find(
-                  (b) => b.textContent?.trim() === "Apply chosen diameters",
-                ) as HTMLButtonElement | undefined;
-                return !!btn && !btn.disabled && btn.getAttribute("aria-disabled") !== "true";
-              }),
-            { timeout: 5_000 },
-          )
-          .toBe(true);
-
-        // (a) Apply chosen diameters on the unchanged opening -> 1 Heal.cs run + independent readback!
-        const hydronicMemberReadsBeforeApply = dispatchedOps.filter(
-          (d) => d.key === "mep.system.members",
-        ).length;
-        const scriptsBeforeFirstApply = dispatchedOps.filter(
-          (d) => d.key === "scripting.execute",
-        ).length;
-        await hydronicPage.evaluate(() => {
-          const btn = Array.from(document.querySelectorAll("button")).find(
-            (b) => b.textContent?.trim() === "Apply chosen diameters",
-          );
-          (btn as HTMLButtonElement).click();
-          return true;
-        });
-        await expect
-          .poll(() => hydronicPage.evaluate(() => document.body.textContent ?? ""), {
-            timeout: 10_000,
-          })
-          .toContain('"after": 32');
-        await expect
-          .poll(
-            () =>
-              hydronicPage.evaluate(() =>
-                Array.from(document.querySelectorAll("tbody tr td")).map(
-                  (td) => td.textContent?.trim() ?? "",
-                ),
-              ),
-            { timeout: 10_000 },
-          )
-          .toContain("32");
-        const healDispatches = dispatchedOps
-          .filter((d) => d.key === "scripting.execute")
-          .slice(scriptsBeforeFirstApply);
-        expect(healDispatches).toHaveLength(1);
-        expect(healDispatches[0]!.body.sourcePath).toBe("pages/sizing/Heal.cs");
-        expect(healDispatches[0]!.body.podDirectory).toBe(join(userHome, "Pods", "hydronic"));
-        expect(healDispatches[0]!.body.suppressDialogs).toBe(true);
-        expect(healDispatches[0]!.body).not.toHaveProperty("permissionMode");
-        expect(dispatchedOps.filter((d) => d.key === "mep.system.members").length).toBeGreaterThan(
-          hydronicMemberReadsBeforeApply,
-        );
-        expect(hydronicPipeDiameterMm).toBe(32);
-
-        // (b) Choose 25 mm, then reopen document with a new openId via real SSE before Apply.
-        await hydronicPage.evaluate(() => {
-          const sel = document.querySelector(
-            'select[aria-label="Diameter for Pipe 101"]',
-          ) as HTMLSelectElement;
-          const setter = Object.getOwnPropertyDescriptor(
-            HTMLSelectElement.prototype,
-            "value",
-          )!.set!;
-          setter.call(sel, "25");
-          sel.dispatchEvent(new Event("change", { bubbles: true }));
-          return true;
-        });
-        await expect
-          .poll(
-            () =>
-              hydronicPage.evaluate(() => {
-                const btn = Array.from(document.querySelectorAll("button")).find(
-                  (b) => b.textContent?.trim() === "Apply chosen diameters",
-                ) as HTMLButtonElement | undefined;
-                return !!btn && !btn.disabled && btn.getAttribute("aria-disabled") !== "true";
-              }),
-            { timeout: 5_000 },
-          )
-          .toBe(true);
-        await settle(
-          Queue.offer(
-            sseQueue,
-            JSON.stringify({
-              event: "snapshot",
-              incarnationId: DOC_FENCE.incarnationId,
-              seq: 1,
-              documents: [
-                {
-                  openId: "open-page-do-2",
-                  key: DOC_KEY,
-                  source: DOC_KEY,
-                  fence: { ...DOC_FENCE, openId: "open-page-do-2", keyEpoch: 2 },
-                  title: "Hospital.rvt",
-                  path: "/models/Hospital.rvt",
-                  isActive: true,
-                  isFamilyDocument: false,
-                  changeRevision: 2,
-                  projectHome: null,
-                },
-              ],
-            }),
+        .toBe(true);
+      await chooseDiameter("32");
+      const hydronicMemberReadsBeforeApply = dispatchedOps.filter(
+        (d) => d.key === "mep.system.members",
+      ).length;
+      const scriptsBeforeFirstApply = dispatchedOps.filter(
+        (d) => d.key === "scripting.execute",
+      ).length;
+      await useControl("Apply chosen diameters");
+      await expect.poll(hydronicText).toContain('"after": 32');
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            Array.from(
+              document.querySelector("iframe")!.contentDocument!.querySelectorAll("tbody tr td"),
+            ).map((td) => td.textContent?.trim()),
           ),
-        );
-        await expect
-          .poll(async () => (await settle(fleet.roster)).documents[0]?.act.fence.openId ?? null, {
-            timeout: 5_000,
-          })
-          .toBe("open-page-do-2");
+        )
+        .toContain("32");
+      const healDispatches = dispatchedOps
+        .filter((d) => d.key === "scripting.execute")
+        .slice(scriptsBeforeFirstApply);
+      expect(healDispatches).toHaveLength(1);
+      expect(healDispatches[0]!.body.sourcePath).toBe("pages/sizing/Heal.cs");
+      expect(healDispatches[0]!.body.podDirectory).toBe(join(userHome, "Pods", "hydronic"));
+      expect(healDispatches[0]!.body.suppressDialogs).toBe(true);
+      expect(healDispatches[0]!.body).not.toHaveProperty("permissionMode");
+      expect(dispatchedOps.filter((d) => d.key === "mep.system.members").length).toBeGreaterThan(
+        hydronicMemberReadsBeforeApply,
+      );
+      expect(hydronicPipeDiameterMm).toBe(32);
 
-        const hydronicActsBefore = wireRequests.filter(
-          (r) => r.method === "POST" && r.path === "/pages/hydronic--sizing/act",
-        ).length;
-        const scriptsBeforeHydronicApply = dispatchedOps.filter(
-          (d) => d.key === "scripting.execute",
-        ).length;
-        await hydronicPage.evaluate(() => {
-          const btn = Array.from(document.querySelectorAll("button")).find(
-            (b) => b.textContent?.trim() === "Apply chosen diameters",
-          );
-          (btn as HTMLButtonElement).click();
-          return true;
-        });
-        await expect
-          .poll(
-            () =>
-              hydronicPage.evaluate(
-                () => document.querySelector('[role="status"]')?.textContent?.trim() ?? "",
-              ),
-            { timeout: 5_000 },
-          )
-          .toContain("The document changed");
-        expect(
-          wireRequests.filter(
-            (r) => r.method === "POST" && r.path === "/pages/hydronic--sizing/act",
-          ),
-        ).toHaveLength(hydronicActsBefore);
-        expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(
-          scriptsBeforeHydronicApply,
-        );
-      } finally {
-        await hydronicPage.release();
-      }
+      // (b) Choose 25 mm, then reopen document with a new openId via real SSE before Apply.
+      await chooseDiameter("25");
+      await settle(
+        Queue.offer(
+          sseQueue,
+          JSON.stringify({
+            event: "snapshot",
+            incarnationId: DOC_FENCE.incarnationId,
+            seq: 1,
+            documents: [
+              {
+                openId: "open-page-do-2",
+                key: DOC_KEY,
+                source: DOC_KEY,
+                fence: { ...DOC_FENCE, openId: "open-page-do-2", keyEpoch: 2 },
+                title: "Hospital.rvt",
+                path: "/models/Hospital.rvt",
+                isActive: true,
+                isFamilyDocument: false,
+                changeRevision: 2,
+                projectHome: null,
+              },
+            ],
+          }),
+        ),
+      );
+      await expect
+        .poll(async () => (await settle(fleet.roster)).documents[0]?.act.fence.openId ?? null, {
+          timeout: 5_000,
+        })
+        .toBe("open-page-do-2");
+
+      const hydronicActsBefore = wireRequests.filter(
+        (r) => r.method === "POST" && r.path === "/pe/do" && r.page === "hydronic--sizing",
+      ).length;
+      const scriptsBeforeHydronicApply = dispatchedOps.filter(
+        (d) => d.key === "scripting.execute",
+      ).length;
+      await useControl("Apply chosen diameters");
+      await expect.poll(hydronicText).toContain("The document changed");
+      expect(
+        wireRequests.filter(
+          (r) => r.method === "POST" && r.path === "/pe/do" && r.page === "hydronic--sizing",
+        ),
+      ).toHaveLength(hydronicActsBefore);
+      expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        scriptsBeforeHydronicApply,
+      );
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

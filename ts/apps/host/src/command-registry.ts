@@ -68,8 +68,6 @@ const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>>
   "actions.admit": "Command",
   "blobs.put": "File",
   "operation.call": "Command",
-  "page.call": "Command",
-  "page.act": "Command",
   "page.publish": "Command",
 };
 

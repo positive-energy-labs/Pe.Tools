@@ -267,12 +267,11 @@ export async function actCapability(
       await run(asWriter(identity, runs));
       if (!request.opening)
         return refuseUnsent("capability.open-failed", "Open the tool again with the current host.");
-      const document =
-        caller.kind === "page" && caller.load
-          ? caller.load.document
-          : target?.kind === "document"
-            ? documentKeySchema.parse(target.key)
-            : null;
+      const document = target?.kind === "document" ? documentKeySchema.parse(target.key) : null;
+      if (caller.kind === "page" && document) {
+        const match = resolveRoster(await run(fleet.roster), scope, "native");
+        if (match instanceof Refused) throw match;
+      }
       if (kind === "page") {
         const page = pageSlugOf(key);
         const rows = page
@@ -402,7 +401,9 @@ export async function actCapability(
           409,
           "Target choose: missing. Pass documentKey from pe_find.",
         );
-      if ("fence" in target && target.fence) {
+      if (caller.kind === "page" && intent.mutates && !scope.documentFence)
+        return refuseUnsent("stale-fence", "Read the document opening before acting.");
+      if (caller.kind !== "page" && "fence" in target && target.fence) {
         resolvedDoc = {
           ...documentActTargetSchema.parse({ key: target.key, fence: target.fence }),
           ...(target.session && { session: target.session }),
@@ -410,6 +411,7 @@ export async function actCapability(
       } else {
         const resolved = resolveRoster(await run(fleet.roster), scope, "native");
         if (resolved instanceof Refused || !resolved.document) {
+          if (caller.kind === "page" && resolved instanceof Refused) throw resolved;
           const ambiguous = resolved instanceof Refused && resolved.problem === "ambiguous";
           throw refuse(
             ambiguous ? "target.ambiguous" : "target.closed",
@@ -472,7 +474,10 @@ export async function actCapability(
 
     const resolveSession = async (): Promise<ExecutionTarget> => {
       if (target?.kind === "session") return target;
-      if (target?.kind === "sdk-session") {
+      if (
+        target?.kind === "sdk-session" ||
+        (caller.kind === "page" && target?.kind === "document")
+      ) {
         const m = resolveRoster(await run(fleet.roster), scope);
         if (m instanceof Refused) throw m;
         return { kind: "session", session: m.sessionId };
@@ -483,7 +488,9 @@ export async function actCapability(
       ? !docTarget &&
         cmd.needs === "session" &&
         !("target" in cmd && cmd.target) &&
-        (target?.kind === "session" || target?.kind === "sdk-session")
+        (target?.kind === "session" ||
+          target?.kind === "sdk-session" ||
+          (caller.kind === "page" && target?.kind === "document"))
         ? await resolveSession()
         : commandTarget(
             operation,

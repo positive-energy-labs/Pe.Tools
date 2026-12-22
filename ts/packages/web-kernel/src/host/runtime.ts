@@ -136,13 +136,13 @@ async function sendToHost(url: string, init: RequestInit | undefined, viewed: bo
 
 /**
  * A framed Page's address: its navigation sends no header, so the URL names this tab's runtime
- * owner. With the person's cookie that is what lets the host mint the Page's load (ADR 0062 rule 7).
- * With no owner (an example, a test) the address stays bare: the host does not take the frame's
- * request as the person's, refuses the Page document (403 `context.missing`), and nothing draws.
+ * owner and the History selection this Page is viewing.
  */
 export function runtimeFrameUrl(address: string): string {
   if (currentFixture() !== null || !serviceName) return address;
   const bound = new URL(address, browserAddress().href);
+  const point = browserAddress().searchParams.get("at");
+  if (point) bound.searchParams.set("at", point);
   bound.searchParams.set(HOST_RUNTIME_SERVICE_QUERY, serviceName);
   return `${bound.pathname}${bound.search}${bound.hash}`;
 }

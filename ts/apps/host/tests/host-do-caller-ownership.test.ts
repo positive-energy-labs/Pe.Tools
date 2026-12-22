@@ -14,7 +14,7 @@ import {
  * 1. Trap 1: Admitted mutations run 100% in-process with ZERO loopback HTTP, ZERO `/ops` /
  *    `revit.commands.list` fetches, and ZERO `content.read`/`build` catalog enrichment.
  * 2. Trap 3: A Page cannot obtain the Autodesk token (`aps.auth.token`) at any door; the other
- *    operations it once could not run answer through its door; `page.call` stays read-only.
+ *    operations it once could not run answer through its door; `/call` stays read-only.
  * 3. Trap 4 (P-107): Read-only external MCP clients whose label is NOT `"t3-client"` (and T3
  *    client turns) fail closed on `pe_do` mutations while still answering `pe_read`.
  * 4. Trap 5: Pea Stop preserves `runRef` across in-process Host Do for BOTH `op:scripting.execute`
@@ -80,7 +80,6 @@ import { describe, expect, test } from "vite-plus/test";
 import { cliDo } from "../../../packages/mcps/src/shared/scripting.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
-import { actCapability, type CapabilityActPorts } from "../src/capability-act.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import {
   desktopPeDbPath,
@@ -89,12 +88,7 @@ import {
   type DesktopHostConfigValue,
 } from "../src/desktop-config.ts";
 import type { T3McpSession, T3PluginAuthResult } from "../src/local/plugin-types.ts";
-import {
-  mintContext,
-  mintPageLoad,
-  PAGE_LOAD_HEADER,
-  retireContext,
-} from "../src/page-identity.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
 
@@ -593,7 +587,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     }
   });
 
-  test("Trap 3: a Page cannot obtain the Autodesk token at any door, runs other ops, and page.call refuses mutations", async () => {
+  test("Trap 3: a Page cannot obtain the Autodesk token at any door, runs other ops, and /call refuses mutations", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
     const humanCtx = mintContext({ kind: "human", via: "local" });
@@ -622,98 +616,76 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const pubReceipt = await settle(host.journal.wait(pubId));
       expect(pubReceipt.state).toBe("succeeded");
 
-      const pageLoadToken = mintPageLoad(
-        "page:@pages/door-witness",
-        DOC_KEY,
-        Date.now(),
-        null,
-        false,
-      );
       const pageHeaders = {
-        origin: "null",
         "content-type": "application/json",
-        [PAGE_LOAD_HEADER]: reveal(pageLoadToken),
+        "x-pe-page": "door-witness",
+        [HOST_CONTEXT_HEADER]: reveal(humanCtx),
       };
-
-      // The one operation a Page cannot run (owner, 2026-12-20), refused at each door it could reach.
-      const tokenKey = "op:aps.auth.token";
-      // 1. Refused through /pages/:slug/act
-      const pageActRes = await rawHttp(
-        `${host.baseUrl}/pages/door-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
+      const post = (path: string, body: unknown, headers: Record<string, string> = pageHeaders) =>
+        rawHttp(host.baseUrl + path, {
           method: "POST",
-          headers: pageHeaders,
-          body: JSON.stringify({ key: tokenKey, input: {} }),
-        },
-      );
-      // Host Do answers the refusal as its outcome, as it answers every Page act.
-      expect(pageActRes.status, `${tokenKey} via /pages/act`).toBe(200);
-      expect(JSON.parse(pageActRes.text), pageActRes.text).toMatchObject({
+          headers,
+          body: JSON.stringify(body),
+        });
+      const token = await post("/pe/do", { key: "op:aps.auth.token" });
+      expect(JSON.parse(token.text)).toMatchObject({
         kind: "refused",
         code: "grant.context-cannot-hold",
       });
-      // 2. Also refused at Host Do directly (HTTP door refuses opaque-origin direct /pe/do with 403,
-      //    AND actCapability itself refuses Page callers with grant.context-cannot-hold).
-      const directDoRes = await rawHttp(`${host.baseUrl}/pe/do`, {
-        method: "POST",
-        headers: pageHeaders,
-        body: JSON.stringify({ key: tokenKey, target: { kind: "host" }, input: {} }),
-      });
-      expect(directDoRes.status, `${tokenKey} via /pe/do`).toBe(403);
-      const directAct = await actCapability(
-        { key: tokenKey, target: { kind: "host" }, input: {} },
-        {
-          requestId: randomUUID(),
-          caller: { kind: "page", page: "page:@pages/door-witness" },
-          readOnly: false,
-        },
-        {} as CapabilityActPorts,
+      expect((await post("/call", { key: "aps.auth.token" })).status).toBe(403);
+      // Reach input validation without invoking the native sign-in helper.
+      expect((await post("/call", { key: "aps.auth.status", request: 42 })).status).toBe(400);
+      for (const slug of ["", "bad/slug", "door-witness, other", "a--b--c"]) {
+        const bad = await post(
+          "/call",
+          { key: "host.status" },
+          { ...pageHeaders, "x-pe-page": slug },
+        );
+        expect(bad.status, bad.text).toBe(400);
+      }
+      const anon = await post("/call", { key: "host.status" }, { "x-pe-page": "door-witness" });
+      expect(anon.status, anon.text).toBe(401);
+      const opaque = await post(
+        "/call",
+        { key: "host.status" },
+        { origin: "null", "x-pe-page": "door-witness" },
       );
-      expect(directAct.kind, `${tokenKey} via actCapability`).toBe("refused");
-      if (directAct.kind === "refused")
-        expect(directAct.code, `${tokenKey} via actCapability`).toBe("grant.context-cannot-hold");
-
+      expect(opaque.status).toBe(403);
       // 2b. Reads the Page door once refused now answer through it.
       for (const [opKey, input] of [
         ["op:pointers.list", { thread: "t" }],
         ["op:settings.tiers.read", { owner: "toolbar" }],
       ] as const) {
-        const res = await rawHttp(
-          `${host.baseUrl}/pages/door-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
-          { method: "POST", headers: pageHeaders, body: JSON.stringify({ key: opKey, input }) },
-        );
+        const res = await rawHttp(`${host.baseUrl}/pe/do`, {
+          method: "POST",
+          headers: pageHeaders,
+          body: JSON.stringify({ key: opKey, input }),
+        });
         expect(res.status, `${opKey}: ${res.text}`).toBe(200);
         expect((JSON.parse(res.text) as CapabilityActOutcome).kind, opKey).toBe("executed");
       }
 
-      // 3. Allowed documentless read (op:host.status) succeeds through /pages/:slug/act on a document-bound Page.
-      const statusActRes = await rawHttp(
-        `${host.baseUrl}/pages/door-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: pageHeaders,
-          body: JSON.stringify({ key: "op:host.status", input: {} }),
-        },
-      );
+      // 3. Allowed documentless read (op:host.status) succeeds through /pe/do on a document-bound Page.
+      const statusActRes = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: pageHeaders,
+        body: JSON.stringify({ key: "op:host.status", input: {} }),
+      });
       expect(statusActRes.status, statusActRes.text).toBe(200);
       const statusOutcome = JSON.parse(statusActRes.text) as CapabilityActOutcome;
       expect(statusOutcome.kind).toBe("executed");
 
-      // 4. Raw mutation sent to read-only /pages/:slug/call is refused 403.
-      const callMutRes = await rawHttp(
-        `${host.baseUrl}/pages/door-witness/call?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: pageHeaders,
-          body: JSON.stringify({
-            key: "scripting.execute",
-            request: { scriptContent: 'WriteLine("nope");' },
-            expectedDocument: { key: DOC_KEY, fence: host.currentFence() },
-          }),
-        },
-      );
-      expect(callMutRes.status, callMutRes.text).toBe(403);
-      expect(callMutRes.text).toContain("grant.context-cannot-hold");
+      // 4. Raw mutation sent to read-only /call is refused.
+      const callMutRes = await rawHttp(`${host.baseUrl}/call`, {
+        method: "POST",
+        headers: pageHeaders,
+        body: JSON.stringify({
+          key: "scripting.execute",
+          request: { scriptContent: 'WriteLine("nope");' },
+        }),
+      });
+      expect(callMutRes.status, callMutRes.text).toBe(409);
+      expect(callMutRes.text).toContain("operation.mutation");
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
     } finally {
       retireContext(humanCtx);
@@ -751,6 +723,72 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       expect(readRes.isError, readRes.text).toBe(false);
       expect(readRes.parsed.ok).toBe(true);
     } finally {
+      await host.close();
+    }
+  });
+
+  test("Pages and a person keep separate undo histories after SQLite reopens", async () => {
+    const start = (isolatedRoot?: string) =>
+      bootHost({ isolatedRoot, exchange: defaultScriptExchange([]) });
+    let host = await start();
+    const context = mintContext({ kind: "human", via: "cli" });
+    const route = (suffix = "") => `/pe/route-state/takeoffs${suffix}?target=${DOC_KEY}`;
+    const call = async (slug: string, path: string, body?: unknown) => {
+      const result = await rawHttp(host.baseUrl + path, {
+        headers: {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: reveal(context),
+          ...(slug && { "x-pe-page": slug }),
+        },
+        ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }),
+      });
+      expect(result.status, result.text).toBe(200);
+      return JSON.parse(result.text);
+    };
+    try {
+      for (const [expectedRevision, slug] of ["first", "kit--second", ""].entries())
+        await call(slug, route("/apply"), {
+          expectedRevision,
+          press: randomUUID(),
+          patches: [
+            { path: ["edits", slug || "person", "edit"], value: { value: slug || "person" } },
+          ],
+        });
+      await host.close();
+      host = await start(host.isolatedRoot);
+      const db = new DatabaseSync(host.dbPath, { readOnly: true });
+      try {
+        expect(
+          db
+            .prepare("SELECT by FROM work_edit ORDER BY ord")
+            .all()
+            .map((row) => row.by),
+        ).toEqual([
+          workAuthor({ kind: "page", page: "page:@pages/first" })!.key,
+          workAuthor({ kind: "page", page: "page:@kit/pages/second" })!.key,
+          workAuthor({ kind: "human", via: "cli" })!.key,
+        ]);
+      } finally {
+        db.close();
+      }
+      const restored = await call("first", route());
+      expect(restored.doc.edits.first.edit.value).toBe("first");
+      const works = [restored.handle.key];
+      const timeline = await call("first", "/pe/reads/value", {
+        read: "work.timeline",
+        args: { works },
+      });
+      await call("first", route("/history"), {
+        direction: "undo",
+        works,
+        expected: timeline.value.undo,
+      });
+      const { doc } = await call("first", route());
+      expect(doc.edits.first?.edit).toBeUndefined();
+      expect(doc.edits["kit--second"].edit.value).toBe("kit--second");
+      expect(doc.edits.person.edit.value).toBe("person");
+    } finally {
+      retireContext(context);
       await host.close();
     }
   });
@@ -2190,7 +2228,7 @@ process.exit(1);
     }
   });
 
-  test("B1-03: exact shared Page library allowlist rejects scratch Page 'ui' bypass and POST /pages/pe.js while allowing opaque-origin GETs of /pages/pe.js and /pages/ui/pe-ui.js", async () => {
+  test("B1-03: exact shared Page library allowlist rejects scratch Page 'ui' bypass and POST /pages/pe.js while allowing same-origin GETs of /pages/pe.js and /pages/ui/pe-ui.js", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const host = await bootHost({
       exchange: defaultScriptExchange(dispatched),
@@ -2226,18 +2264,18 @@ process.exit(1);
       });
       expect(postPeJs.status, postPeJs.text).toBe(403);
 
-      // 3. Opaque-origin GET of exact shared Page libraries (/pages/pe.js & /pages/ui/pe-ui.js)
+      // 3. Same-origin GET of exact shared Page libraries (/pages/pe.js & /pages/ui/pe-ui.js)
       //    still succeeds with 200!
       const getPeJs = await rawHttp(`${host.baseUrl}/pages/pe.js`, {
         method: "GET",
-        headers: { "sec-fetch-site": "cross-site" },
+        headers: { "sec-fetch-site": "same-origin" },
       });
       expect(getPeJs.status, getPeJs.text).toBe(200);
       expect(getPeJs.headers["content-type"]).toContain("javascript");
 
       const getPeUiJs = await rawHttp(`${host.baseUrl}/pages/ui/pe-ui.js`, {
         method: "GET",
-        headers: { "sec-fetch-site": "cross-site" },
+        headers: { "sec-fetch-site": "same-origin" },
       });
       expect(getPeUiJs.status, getPeUiJs.text).toBe(200);
       expect(getPeUiJs.headers["content-type"]).toContain("javascript");
@@ -2249,6 +2287,10 @@ process.exit(1);
   test("B1-04: Page act separates inherited read scope from mutation write fences (doc-bound pod.list inherits projectHome, documentless native session read uses sole session, direct doc query needs no fence while mutation requires exact fence)", async () => {
     const dispatched: Array<{ sessionId: string; key: string; body: unknown }> = [];
     const host = await bootHost({
+      authenticateRequest: async (req) =>
+        req.headers["x-test-auth"] === "client"
+          ? { kind: "authenticated", role: "client", sessionKind: "paired" }
+          : { kind: "absent" },
       projectHome: "Projects/Hospital",
       setupHomes: ({ isolatedRoot }) => {
         const projPodDir = join(
@@ -2302,20 +2344,17 @@ process.exit(1);
       expect(pubRes.status, pubRes.text).toBe(201);
 
       // 1. Document-bound Page `op:pod.list` WITHOUT expectedDocument inherits document/projectHome scope!
-      const docLoad = reveal(mintPageLoad(`page:@pages/${slug}`, DOC_KEY, Date.now(), null, false));
       const docPageHeaders = {
-        origin: "null",
         "content-type": "application/json",
-        [PAGE_LOAD_HEADER]: docLoad,
+        "x-pe-page": slug,
+        [HOST_CONTEXT_HEADER]: reveal(cliCtx),
       };
-      const podListRes = await rawHttp(
-        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: docPageHeaders,
-          body: JSON.stringify({ key: "op:pod.list", input: {} }),
-        },
-      );
+      const documentTarget = { kind: "document", key: DOC_KEY };
+      const podListRes = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: docPageHeaders,
+        body: JSON.stringify({ target: documentTarget, key: "op:pod.list", input: {} }),
+      });
       expect(podListRes.status, podListRes.text).toBe(200);
       const podListOutcome = JSON.parse(podListRes.text) as CapabilityActOutcome;
       expect(podListOutcome.kind, podListRes.text).toBe("executed");
@@ -2329,64 +2368,54 @@ process.exit(1);
 
       // 2. Direct `pe.do` document query (`op:revit.context.summary`) on document-bound Page
       //    succeeds 200 WITHOUT a write fence, while a mutation with missing OR stale fence refuses 409!
-      const docQueryRes = await rawHttp(
-        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: docPageHeaders,
-          body: JSON.stringify({ key: "op:revit.context.summary", input: {} }),
-        },
-      );
+      const docQueryRes = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: docPageHeaders,
+        body: JSON.stringify({
+          target: documentTarget,
+          key: "op:revit.context.summary",
+          input: {},
+        }),
+      });
       expect(docQueryRes.status, docQueryRes.text).toBe(200);
       expect((JSON.parse(docQueryRes.text) as CapabilityActOutcome).kind).toBe("executed");
 
-      const missingFenceMut = await rawHttp(
-        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: docPageHeaders,
-          body: JSON.stringify({
-            key: "op:scripting.execute",
-            input: { scriptContent: 'WriteLine("no-fence");' },
-          }),
-        },
-      );
-      expect(missingFenceMut.status, missingFenceMut.text).toBe(403);
+      const missingFenceMut = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: docPageHeaders,
+        body: JSON.stringify({
+          key: "op:scripting.execute",
+          target: documentTarget,
+          input: { scriptContent: 'WriteLine("no-fence");' },
+        }),
+      });
+      expect(missingFenceMut.status, missingFenceMut.text).toBe(200);
       expect(missingFenceMut.text).toContain("stale-fence");
 
-      const staleFenceMut = await rawHttp(
-        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: docPageHeaders,
-          body: JSON.stringify({
-            key: "op:scripting.execute",
-            expectedDocument: {
-              key: DOC_KEY,
-              fence: { incarnationId: "inc-b1", openId: "stale-open-999", keyEpoch: 99 },
-            },
-            input: {
-              scriptContent: 'WriteLine("stale-fence");',
-            },
-          }),
-        },
-      );
-      expect(staleFenceMut.status, staleFenceMut.text).toBe(403);
+      const staleFenceMut = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: docPageHeaders,
+        body: JSON.stringify({
+          key: "op:scripting.execute",
+          target: {
+            kind: "document",
+            key: DOC_KEY,
+            fence: { incarnationId: "inc-b1", openId: "stale-open-999", keyEpoch: 99 },
+          },
+          input: {
+            scriptContent: 'WriteLine("stale-fence");',
+          },
+        }),
+      });
+      expect(staleFenceMut.status, staleFenceMut.text).toBe(200);
       expect(staleFenceMut.text).toContain("stale-fence");
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
 
       // 3. Documentless Page invoking native session read (`op:ducts.tables`) preserves sole-session
       //    selection (hits FakeRevitTransport on SESSION_ID, NOT `{ kind: "host" }`)!
-      const doclessLoad = reveal(
-        mintPageLoad(`page:@pages/${slug}`, null, Date.now(), null, false),
-      );
-      const sessionReadRes = await rawHttp(`${host.baseUrl}/pages/${slug}/act`, {
+      const sessionReadRes = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
-        headers: {
-          origin: "null",
-          "content-type": "application/json",
-          [PAGE_LOAD_HEADER]: doclessLoad,
-        },
+        headers: docPageHeaders,
         body: JSON.stringify({ key: "op:ducts.tables", input: {} }),
       });
       expect(sessionReadRes.status, sessionReadRes.text).toBe(200);
@@ -2396,48 +2425,37 @@ process.exit(1);
         true,
       );
 
-      // 4. With 2 Revit sessions connected, a documentless Revit-strip Page with load.view.session
+      // 4. With 2 Revit sessions connected, a documentless Revit-strip Page with a session hint
       //    routes directly to that session (never failing session-ambiguous!), and a read-only
-      //    Page load can still run read queries while mutations refuse auth.read-only (P-107).
+      //    Page can still run read queries while mutations refuse auth.read-only (P-107).
       const sessionB = "revit-b1-session-b";
       await host.setSessions([
         makeSessionRef(),
         { ...makeSessionRef(), sessionId: sessionB, sdkSessionId: "sdk-b1-session-b" },
       ]);
-      const stripLoad = reveal(
-        mintPageLoad(
-          `page:@pages/${slug}`,
-          null,
-          Date.now(),
-          { id: "view-b1-04-strip", surface: "revit-strip", session: sessionB },
-          true,
-        ),
-      );
-      const stripReadRes = await rawHttp(`${host.baseUrl}/pages/${slug}/act`, {
-        method: "POST",
-        headers: {
-          origin: "null",
-          "content-type": "application/json",
-          [PAGE_LOAD_HEADER]: stripLoad,
-        },
-        body: JSON.stringify({ key: "op:ducts.tables", input: {} }),
-      });
+      const strip = (key: string) =>
+        rawHttp(`${host.baseUrl}/pe/do`, {
+          method: "POST",
+          headers: {
+            "x-pe-page": slug,
+            "x-test-auth": "client",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            key,
+            surface: "revit-strip",
+            target: { kind: "session", session: sessionB },
+            input: {},
+          }),
+        });
+      const stripReadRes = await strip("op:ducts.tables");
       expect(stripReadRes.status, stripReadRes.text).toBe(200);
       expect((JSON.parse(stripReadRes.text) as CapabilityActOutcome).kind).toBe("executed");
       expect(dispatched.some((d) => d.key === "ducts.tables" && d.sessionId === sessionB)).toBe(
         true,
       );
 
-      // Read-only Page load trying a session mutation refuses auth.read-only!
-      const stripMutRes = await rawHttp(`${host.baseUrl}/pages/${slug}/act`, {
-        method: "POST",
-        headers: {
-          origin: "null",
-          "content-type": "application/json",
-          [PAGE_LOAD_HEADER]: stripLoad,
-        },
-        body: JSON.stringify({ key: "op:revit.apply.parameters-service-cache.refresh", input: {} }),
-      });
+      const stripMutRes = await strip("op:revit.apply.parameters-service-cache.refresh");
       expect(stripMutRes.status, stripMutRes.text).toBe(200);
       const stripMutOutcome = JSON.parse(stripMutRes.text) as CapabilityActOutcome;
       expect(stripMutOutcome.kind, stripMutRes.text).toBe("refused");

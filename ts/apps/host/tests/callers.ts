@@ -7,14 +7,14 @@ import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 /** Host-minted callers for fixtures that mount routes without the identity middleware. */
 export const human: Caller = { kind: "human", via: "local" };
 
-/** Bind a pages handler `(request, requestWait?, view?, identity?) => Promise<Response>` to `caller`. */
+/** Bind a pages handler `(request, requestWait?, identity?) => Promise<Response>` to `caller`. */
 export const asCaller =
-  <W, V, R>(
+  <W, R>(
     caller: Caller,
-    handler: (request: Request, wait?: W, view?: V, identity?: RequestIdentityValue) => R,
+    handler: (request: Request, wait?: W, identity?: RequestIdentityValue) => R,
   ) =>
-  (request: Request, wait?: W, view?: V): R =>
-    handler(request, wait, view, {
+  (request: Request, wait?: W): R =>
+    handler(request, wait, {
       requestId: randomUUID(),
       caller,
       readOnly: false,
