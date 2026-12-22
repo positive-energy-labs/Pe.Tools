@@ -6,5 +6,4 @@ export {
   type RuntimeTraceSink,
 } from "./trace-port.ts";
 export * from "./route-workspace.ts";
-export * from "./input-clock.ts";
 export type { PeaRuntimeCapabilities } from "./capabilities.ts";

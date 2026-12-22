@@ -68,7 +68,7 @@ import { DesktopHostConfig } from "./desktop-config.ts";
 import { publishFeedSources } from "./feed.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { importShippedPods } from "./installed-pods.ts";
-import { MachineOwner, hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
+import { MachineOwner, machineSources } from "./machine.ts";
 import { readWorkCensus } from "./navigation.ts";
 import { resolvePodActScript } from "./operation-script.ts";
 import { productPagesRoots } from "./page-libraries.ts";
@@ -116,6 +116,34 @@ function readOutwardSends(machine: StateRoot): OutwardSend[] {
   return read.kind === "ok" ? read.values : [];
 }
 
+export const desktopMachineLayer = (peaActive?: () => boolean) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const config = yield* DesktopHostConfig;
+      const telemetry = yield* ReceiptExport;
+      const sources = machineSources(
+        yield* RevitFleet,
+        yield* UpdateReader,
+        config,
+        (yield* HostLifecycle).handle,
+      );
+      return MachineOwner.layer(sources, {
+        yearsState: config.stateTree().directory("host", config.serviceName),
+        fault: (fault) =>
+          telemetry.track(
+            telemetry.record({
+              kind: "diagnostic",
+              code: fault.kind === "deadline" ? "reading.timeout" : "reading.failed",
+              readingKind: "machine",
+              readingLeg: fault.leg,
+              elapsedMs: fault.elapsedMs,
+            }),
+          ),
+        automaticUpdates: config.lane === "installed" && peaActive ? { peaActive } : undefined,
+      });
+    }),
+  );
+
 const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   facts: HostFacts,
   readRecents: Effect.Effect<unknown, unknown>,
@@ -123,7 +151,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime: DesktopReadRuntime,
   callOwners: CallRouteOwners,
   readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
-  peaActive: (() => boolean) | undefined,
 ) {
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
@@ -136,7 +163,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const selections = yield* DesignSelectionResolver;
   const bootstrapReads = yield* Effect.context<HomeRead | RevitRead | WorkRead>();
   const runs = yield* RunRegistry;
-  const update = yield* UpdateReader;
   const telemetry = yield* ReceiptExport;
   const homesServices = yield* Effect.context<HomesServices>().pipe(
     Effect.map(Context.pick(HomesService, ContentStore, AuthorityDb, RunRegistry)),
@@ -377,8 +403,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
           if (event.kind === "receipt") receipt(event.receipt);
         }),
         routes.workspace.subscribe(readWorks),
-        // Keep the Machine owner observing its inputs even when no surface is mounted.
-        hostMachineFace.observe(() => {}),
         shell.subscribe(({ frames }) => {
           if (frames.some(({ domain }) => domain === "Inventory")) readWorks();
         }),
@@ -418,33 +442,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
         changed();
     },
   };
-  const machineSpec = {
-    sources: machineSources(fleet, update, config, (yield* HostLifecycle).handle),
-    options: {
-      yearsState: hostState().directory("host", config.serviceName),
-      shellPublication: () => {
-        const inputs = censusInputs();
-        const roster = inventoryInput.committed;
-        return (value) => {
-          if (!shell.matches(inputs) || roster !== inventoryInput.current) return;
-          // The Register publisher commits Machine and its rows together.
-          pendingMachine = { inputs: { Inventory: inputs.Inventory }, roster, value };
-          changed();
-        };
-      },
-      fault: (fault) =>
-        telemetry.track(
-          telemetry.record({
-            kind: "diagnostic",
-            code: fault.kind === "deadline" ? "reading.timeout" : "reading.failed",
-            readingKind: "machine",
-            readingLeg: fault.leg,
-            elapsedMs: fault.elapsedMs,
-          }),
-        ),
-      automaticUpdates: config.lane === "installed" && peaActive ? { peaActive } : undefined,
-    } satisfies MachineOptions,
-  };
+  const machine = yield* MachineOwner;
   const { catalog, scopedPointer, scopedPages } = yield* openHostCatalog({
     readRecents,
     fleet,
@@ -549,6 +547,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       workspace: routes.workspace,
       openDocuments,
       catalog,
+      machine,
       pointers,
     });
   readRuntime.workspace = routes.workspace;
@@ -606,52 +605,33 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     },
     fetch: createPluginsHandler(content, () => contributionPublication),
   };
-  return {
-    routes,
-    selections,
-    machineSpec,
-    register,
-    plugins,
+  const releaseRegister = register.start();
+  yield* Effect.addFinalizer(() => Effect.sync(releaseRegister));
+  yield* machine.start(() => {
+    const inputs = censusInputs();
+    const roster = inventoryInput.committed;
+    return (value) => {
+      if (!shell.matches(inputs) || roster !== inventoryInput.current) return;
+      // The Register publisher commits Machine and its rows together.
+      pendingMachine = { inputs: { Inventory: inputs.Inventory }, roster, value };
+      changed();
+    };
+  });
+  yield* bindShellInventory(
+    fleet,
     shell,
     inventoryInput,
-  };
+    (moves, commit) => routes.workspace.applyDocumentLineage(moves, commit),
+    machine,
+  );
+  yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
+  return { routes, selections, plugins };
 });
 
-export const peRoutesLayer = (
-  facts: HostFacts,
-  readRecents: Effect.Effect<unknown, unknown>,
-  hostWork: HostWork,
-  readRuntime: DesktopReadRuntime,
-  callOwners: CallRouteOwners,
-  readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
-  peaActive?: () => boolean,
-) =>
+export const peRoutesLayer = (...args: Parameters<typeof makeHostPeRoutes>) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
-      const fleet = yield* RevitFleet;
-      const { routes, selections, machineSpec, register, plugins, shell, inventoryInput } =
-        yield* makeHostPeRoutes(
-          facts,
-          readRecents,
-          hostWork,
-          readRuntime,
-          callOwners,
-          readInstances,
-          peaActive,
-        );
-      // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
-      const machineContext = yield* Layer.build(
-        MachineOwner.layer(machineSpec.sources, machineSpec.options),
-      );
-      const machine = Context.get(machineContext, MachineOwner);
-      const releaseRegister = register.start();
-      yield* Effect.addFinalizer(() => Effect.sync(releaseRegister));
-      yield* bindShellInventory(fleet, shell, inventoryInput, (moves, commit) =>
-        routes.workspace.applyDocumentLineage(moves, commit),
-      );
-      const stopShellMachine = machine.observe(() => {});
-      yield* Effect.addFinalizer(() => Effect.sync(stopShellMachine));
-      yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
+      const { routes, selections, plugins } = yield* makeHostPeRoutes(...args);
       const handlers = {
         pe: routes.handle,
         plugins: plugins.fetch,

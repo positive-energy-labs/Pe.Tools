@@ -37,6 +37,7 @@ import type { PictureCaptureStore } from "./captures-route.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
+import { MachineOwner } from "./machine.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import { pagePublicationExecutor } from "./page-publication.ts";
@@ -179,6 +180,7 @@ export const operationDeclaration = (key: string) => linkedCatalog().entries.get
 
 type CommandDependencies = PodDependencies &
   Pick<HostOffers, "rhvac"> & { nativeRead: RevitRead["Service"] } & InstancesActionDependencies & {
+    machine: MachineOwner["Service"];
     families?: FamiliesReader["Service"];
     pictures: PictureCaptureStore["Service"];
     workspace: RouteWorkspace;
@@ -356,7 +358,11 @@ export function bindCommandRuntime(
               message: error instanceof Error ? error.message : String(error),
               status: 404,
             }),
-    }).pipe(Effect.flatMap((cmd) => journal.execute(cmd, admission.input, by, journalOptions)));
+    }).pipe(
+      Effect.flatMap((cmd) => journal.execute(cmd, admission.input, by, journalOptions)),
+      // Both admission and the journal's pre-spawn document check use this host's fresh roster.
+      Effect.provideService(MachineOwner, deps.machine),
+    );
   };
   const subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     yield* Effect.forkScoped(reconcile());

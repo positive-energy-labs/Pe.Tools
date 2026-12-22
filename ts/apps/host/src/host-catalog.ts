@@ -14,7 +14,7 @@ import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { createCapabilityCatalogSource } from "./catalog/capabilities.ts";
 import { Effect, Stream } from "effect";
 import type { createContributionContent } from "./content-catalog.ts";
-import { hostMachineFace } from "./machine.ts";
+import { MachineOwner } from "./machine.ts";
 import { readOpsCatalog } from "./ops-catalog.ts";
 import { scopedPageUrl } from "./page-libraries.ts";
 import { bindPageCatalog } from "./pages-route.ts";
@@ -131,7 +131,7 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     revitCommands,
     // A catalog read used to start a census pass of its own (`session list --all` plus holdings per
     // session: 1 to 3 s here, far more with a big cloud model) although the poll already ran one.
-    machine: () => hostMachineFace.current(),
+    machine: (yield* MachineOwner).current,
     content: async () => {
       return content.read();
     },

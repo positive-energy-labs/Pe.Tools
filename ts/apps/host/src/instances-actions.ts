@@ -49,7 +49,7 @@ import {
   stepResult,
 } from "@pe/host-internal/product-command";
 import { commands } from "@pe/product-catalog/actions";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { constants, copyFile, lstat, mkdir, realpath } from "node:fs/promises";
@@ -62,7 +62,7 @@ import {
   sdkEnvelope as sdkEnvelopeEffect,
   type SdkCliLaunchConfig,
 } from "./local/index.ts";
-import { hostMachineFace, receiptProcessOf, type AttachmentRead } from "./machine.ts";
+import { MachineOwner, receiptProcessOf, type AttachmentRead } from "./machine.ts";
 import { resolveHomeRecent } from "./revit-home.ts";
 import { documentCensus, sdkDocumentActSchema } from "./sdk-document-identity.ts";
 import { resolveStartProject } from "./session-route.ts";
@@ -276,15 +276,31 @@ function assertLifecycleAct(
     );
 }
 
+// Portable commands and steps have no desktop dependency in their signature. Refuse when
+// invoked outside a desktop host, never infer an empty roster or consult another host.
+const lifecycleRoster = Effect.fnUntraced(function* (problem: string) {
+  const machine = yield* Effect.serviceOption(MachineOwner);
+  if (Option.isNone(machine))
+    return yield* productRefusal("Machine census is unavailable.", problem);
+  return yield* machine.value
+    .roster()
+    .pipe(
+      Effect.mapError((error) =>
+        productRefusal(error instanceof Error ? error.message : String(error), problem),
+      ),
+    );
+});
+
 /** Desktop `verifyDocumentFence` wired into `makeRevitLaunchStep` adjacent to `pe-revit` spawn. */
 export const verifyDesktopDocumentFence = (
   proc: { readonly pid: number; readonly processStartUtc: string },
   document: DocumentActTarget,
 ): Effect.Effect<void, { readonly message: string }> =>
-  Effect.tryPromise({
-    try: async () => assertLifecycleAct(await hostMachineFace.roster(), proc, document),
-    catch: (error) => ({ message: error instanceof Error ? error.message : String(error) }),
-  });
+  lifecycleRoster("lifecycle.fence").pipe(
+    Effect.flatMap((roster) =>
+      productTry("lifecycle.fence", () => assertLifecycleAct(roster, proc, document)),
+    ),
+  );
 
 /** One fresh SDK selection per bind. A displayed Machine row cannot certify a mutation. */
 const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
@@ -345,9 +361,7 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
     };
     const documents =
       document || !bridge ? yield* listDocuments(config, selection, process) : bridge;
-    const roster = yield* productIO("lifecycle.ungranted-documents", () =>
-      hostMachineFace.roster(),
-    );
+    const roster = yield* lifecycleRoster("lifecycle.ungranted-documents");
     const sockets = roster.filter(
       (s) =>
         s.pid === process.pid && s.processStartUtcUnixMs === Date.parse(process.processStartUtc),
@@ -684,7 +698,7 @@ const inspectCopy = Effect.fn("Instances.inspectCopy")(function* (
   const { process, selection } = target;
   const key = "instances.inspect-copy";
   for (let attempt = 0; attempt < 40; attempt++) {
-    const roster = yield* productIO("copy.roster", () => hostMachineFace.roster());
+    const roster = yield* lifecycleRoster("copy.roster");
     const matches = roster.filter(
       (s) =>
         s.pid === process.pid && s.processStartUtcUnixMs === Date.parse(process.processStartUtc),
