@@ -3,7 +3,7 @@ import { planWaits } from "@pe/host-contracts/agent";
 import { useMachine } from "./use-machine";
 
 export function MachineAttention() {
-  const { reading } = useMachine();
+  const reading = useMachine();
   const waiting = reading.state === "ready" ? !!planWaits(reading.observation) : false;
   useEffect(() => {
     if (!("setAppBadge" in navigator)) return;

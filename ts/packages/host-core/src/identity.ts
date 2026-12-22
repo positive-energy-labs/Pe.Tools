@@ -1,4 +1,12 @@
-import { humanViaSchema, type Caller } from "@pe/host-contracts/agent";
+import {
+  humanViaSchema,
+  pageKeySchema,
+  pairingIdSchema,
+  type Caller,
+  type Author,
+  type ShellTimelineActor,
+} from "@pe/host-contracts/agent";
+import { sha256Hex } from "./sha256.ts";
 import { z } from "zod";
 import { Effect } from "effect";
 
@@ -101,6 +109,8 @@ export const writer: (id: RequestIdentityValue) => Effect.Effect<Writer, Refused
   Effect.fn("identity.writer")(function* (id: RequestIdentityValue) {
     if (id.readOnly !== false)
       return yield* refused("auth.read-only", 403, "This session is read-only.");
+    if (id.caller.kind === "external-mcp" && !workAuthor(id.caller))
+      return yield* refused("device.unpaired", 403, "This session has no verified pairing.");
     yield* (yield* RunRegistry).assertRunAdmission(id.caller);
     return Object.freeze({ requestId: id.requestId, caller: id.caller, readOnly: false }) as Writer;
   });
@@ -109,3 +119,26 @@ export const writerFromContext: Effect.Effect<Writer, Refused, RequestIdentity |
   Effect.gen(function* () {
     return yield* writer(yield* RequestIdentity);
   });
+
+export function workAuthor(caller: ShellTimelineActor): { key: string; by: Author } | null {
+  const stamp = (by: Author, identity: unknown) => ({
+    by,
+    key: `work:${by}:${sha256Hex(JSON.stringify(identity))}`,
+  });
+  if (
+    (caller.kind === "human" || caller.kind === "external-mcp") &&
+    caller.device !== undefined &&
+    pairingIdSchema.safeParse(caller.device).success
+  )
+    return stamp("device", caller.device);
+  switch (caller.kind) {
+    case "human":
+      return stamp("human", [caller.via, caller.login ?? null, caller.device ?? null]);
+    case "pea":
+      return caller.thread ? stamp("pea", caller.thread) : null;
+    case "page":
+      return pageKeySchema.safeParse(caller.page).success ? stamp("page", caller.page) : null;
+    default:
+      return null;
+  }
+}

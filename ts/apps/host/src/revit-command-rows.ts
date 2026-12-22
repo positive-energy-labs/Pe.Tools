@@ -1,5 +1,4 @@
 import {
-  capabilityPrincipals,
   defaultCapabilityIcon,
   doCapabilityKindOf,
   type Capability,
@@ -48,7 +47,6 @@ export function projectRevitCommandRows(
       needs: "document",
       effect: "command",
       mutates: true,
-      principal: capabilityPrincipals(true),
       input: { type: "object", additionalProperties: false },
       source: "revit.read.commands.list",
       rank: 0,

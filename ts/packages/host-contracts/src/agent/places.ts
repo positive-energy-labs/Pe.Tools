@@ -19,7 +19,6 @@ export const placeFieldsSchema = z
     (fields) => JSON.stringify(fields).length <= PLACE_FIELDS_MAX,
     `a Place's fields hold at most ${PLACE_FIELDS_MAX} characters`,
   );
-export type PlaceFields = z.infer<typeof placeFieldsSchema>;
 
 export const placeSchema = z.strictObject({
   id: z.uuid(),

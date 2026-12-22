@@ -4,5 +4,5 @@ import { NoticeCard } from "./notice";
 
 export function NoticeShell() {
   const reading = useResourceReading<Machine>({ kind: "machine" });
-  return <NoticeCard reading={reading} fixture={false} />;
+  return <NoticeCard reading={reading} />;
 }

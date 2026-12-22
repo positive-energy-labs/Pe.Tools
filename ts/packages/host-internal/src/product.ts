@@ -1,4 +1,4 @@
-import type { Emitting, ExecutionTarget, OwnRead } from "@pe/host-contracts/agent";
+import type { Emitting, ExecutionTarget } from "@pe/host-contracts/agent";
 import type {
   FileBody,
   HostBodies,
@@ -16,7 +16,6 @@ import {
   type RhvacRunner,
 } from "@pe/host-core";
 import type { RegisteredRead } from "@pe/host-core/reads";
-import type { DeclaredHomeReader, HomeFiles, HomeReader } from "./home-files.ts";
 import type { CaptureKinds } from "./kept-captures.ts";
 import {
   productDecode,
@@ -38,7 +37,6 @@ type OwedBodies<P extends ProductDeclaration, Bodies> = Undeclared<P> &
         | Declares<P["local"], "local">
         | Declares<P["files"], "files">
         | ([Emitting<P>] extends [never] ? never : "emits")
-        | ([OwnRead<P>] extends [never] ? never : "homes")
       ) &
         keyof Bodies
     >
@@ -46,7 +44,6 @@ type OwedBodies<P extends ProductDeclaration, Bodies> = Undeclared<P> &
 
 export type HostOffer = {
   readonly captures: { readonly kept: CaptureKinds };
-  readonly files: HomeFiles["Service"];
 };
 export type HostOffers = HostOffer & {
   rhvac?: RhvacRunner["Service"];
@@ -83,8 +80,7 @@ type ContractBodies<P extends ProductDeclaration, D> = HostBodies<
   CommandBody<D>,
   D,
   LocalRun,
-  EmitCall,
-  HomeReader
+  EmitCall
 >;
 type EventBodies<P extends ProductDeclaration, D> = NonNullable<ContractBodies<P, D>["emits"]>;
 type BindEmitter<F> = F extends (...args: infer A) => infer R
@@ -128,7 +124,6 @@ type ProductMount<P extends ProductDeclaration, D> = {
       }
   >;
   files: Record<string, FileBody<D>>;
-  readonly homeReaders: Readonly<Record<string, DeclaredHomeReader>>;
   emitters: Record<string, Emitter<D>>;
 };
 export function implement<P extends ProductDeclaration, D = Dependencies>(
@@ -137,33 +132,25 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
 ): ProductMount<P, D> {
   const bodies = checked as unknown as ProductBodies<ProductDeclaration, D>;
   const emitting: Readonly<Record<string, Emitter<D>["bind"] | undefined>> = bodies.emits ?? {};
-  const readers: Readonly<Record<string, HomeReader | undefined>> = bodies.homes ?? {};
-  const homes = Object.entries(product.homes).flatMap(([key, home]) => {
-    if (home.read !== "product" || home.owner !== product.id) return [];
-    const reader = readers[key];
-    if (!reader) throw Error(`No host reader for home ${key}`);
-    const place = home.place(key);
-    return [
-      [home.key, { ...reader, directory: place.at === "setting" ? place.owner : key }] as const,
-    ];
-  });
+  for (const name of Object.keys(bodies.readings))
+    if (!Object.hasOwn(product.readings, name)) throw Error(`Undeclared host reading ${name}`);
+  for (const [name, home] of Object.entries(product.homes)) {
+    if (home.read !== "product" || home.owner !== product.id) continue;
+    const readers = Object.values(product.readings).filter((r) => r.sources.includes(name));
+    if (readers.length !== 1)
+      throw Error(`Home ${home.key} needs exactly one reading from ${product.id}`);
+  }
   const reads = Object.entries(product.readings).map(([name, { handle }]) => {
     const definition = bodies.readings[name];
     if (definition?.key !== handle.key) throw Error(`Wrong host body for ${handle.key}`);
     return definition;
   });
-  const homeReaders: Record<string, DeclaredHomeReader> = Object.create(null);
-  for (const [key, reader] of homes) {
-    if (Object.hasOwn(homeReaders, key)) throw Error(`Home '${key}' already has a reader`);
-    homeReaders[key] = Object.freeze(reader);
-  }
   const local: Readonly<
     Record<string, LocalStep | ((input: unknown, deps: D) => LocalRun) | undefined>
   > = bodies.local ?? {};
   return {
     product,
     reads,
-    homeReaders: Object.freeze(homeReaders),
     executors: (...args: Parameters<CommandBody<D>>) =>
       Object.fromEntries(
         Object.entries(bodies.commands).map(([key, make]) => [key, make(...args)]),

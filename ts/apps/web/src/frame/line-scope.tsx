@@ -5,7 +5,8 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
   placePolicy,
   placeSearch,
-  routeOf,
+  appRouteByKey,
+  type RouteKey,
   shellWorkSchema,
   oneName,
   type DocumentKey,
@@ -14,36 +15,24 @@ import {
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { move } from "./move";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
-import { useEnvironmentAccess } from "#/host/environment-state";
 import { noRevitConnection } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
 import { currentRegister, isUnseen, useShellCut } from "#/navigation/notice-feed";
-import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { linkOf, useShellNavigation, type Landing } from "#/frame/navigation";
 import { tabTitle } from "#/shell/places";
 import { useDocuments } from "./documents";
 import { chordOf, line, lineMove, LINE_START, type LineChord, type LineEvent } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
 
-const manifestByKey = new Map<string, (typeof routeManifest)[number]>(
-  routeManifest.map((entry) => [entry.key, entry]),
-);
-
 type ToolRow = {
-  readonly route: NonNullable<ReturnType<typeof routeOf>>;
+  readonly route: RouteKey;
   readonly name: string;
   readonly needs: "nothing" | "project" | "document" | "family";
 };
 
-const manifestTools: readonly ToolRow[] = routeManifest.flatMap((entry): ToolRow[] => {
-  const route = routeOf(entry.key);
-  return route &&
-    placePolicy(route) !== "none" &&
-    entry.listed !== false &&
-    entry.exposure === "Main"
-    ? [{ route, name: entry.title, needs: entry.needs }]
-    : [];
-});
+const manifestTools: readonly ToolRow[] = routeManifest
+  .filter((entry) => placePolicy(entry.key) !== "none" && entry.listed && entry.exposure === "Main")
+  .map(({ key, title, needs }) => ({ route: key, name: title, needs }));
 
 const LineContext = createContext<ReturnType<typeof useLineValue> | null>(null);
 export function useShellLine() {
@@ -63,14 +52,13 @@ function useLineValue(compact: boolean) {
   const cut = useShellCut();
   const router = useRouter();
   const location = useRouterState({ select: (s) => s.location });
-  const { remote } = useEnvironmentAccess();
-  const { all: documents, revits: sessions, ready } = useDocuments(remote);
+  const { all: documents, revits: sessions, ready } = useDocuments();
   const noConnection = useMachineSlice(noRevitConnection);
   useSubjects();
   useEffect(() => send({ kind: "address" }), [location.href]);
 
   const route = nav?.route ?? null;
-  const manifest = route ? (manifestByKey.get(route) ?? null) : null;
+  const manifest = route ? (appRouteByKey(route) ?? null) : null;
   const needs = manifest?.needs;
   const shown = nav?.active ?? null;
   const subject = route ? subjectPicker(route) : null;
@@ -119,9 +107,9 @@ function useLineValue(compact: boolean) {
           : {
               state: "none",
               word:
-                remote && nav?.document.busy && !ready
+                nav?.document.busy && !ready
                   ? "Reading documents…"
-                  : revits.length || !remote
+                  : revits.length
                     ? "No document open"
                     : noConnection,
             },
@@ -187,8 +175,6 @@ function useLineValue(compact: boolean) {
     if (chord === "link") {
       const link = shown && linkOf(shown);
       const url = link ? new URL(link, browserAddress().origin) : browserAddress();
-      const fixture = currentFixture();
-      if (link && fixture !== null) url.searchParams.set("fixture", fixture);
       const href = url.href;
       void navigator.clipboard?.writeText(href).catch(() => {});
       act({ kind: "find-open", text: href });
@@ -271,7 +257,7 @@ function useLineValue(compact: boolean) {
     duplicate: () => void nav?.duplicate(captureVisit(historyOf(router))),
     canDuplicate: nav?.canDuplicate,
     openTool: (
-      route: NonNullable<ReturnType<typeof routeOf>>,
+      route: RouteKey,
       target?: DocumentKey,
       page?: string,
       source: "plus" | "picker" | "find" = "picker",

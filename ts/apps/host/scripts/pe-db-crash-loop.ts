@@ -8,7 +8,6 @@ import {
   AuthorityDb,
   BlobStore,
   hostCoreLayer,
-  RequestIdentity,
   writer,
   type Command,
   type StepContribution,
@@ -30,6 +29,8 @@ const HUMAN = {
   caller: { kind: "human", via: "cli" },
   readOnly: false,
 } as const;
+
+const PLANNER = { ...HUMAN, caller: { kind: "human", via: "local" } } as const;
 
 const stateDir = (root: string) => stateTree(root).directory("crash");
 const dbPath = (root: string) => join(stateDir(root).path, "pe.db");
@@ -70,15 +71,24 @@ function makeInstrumentedAuthorityDb(path: string, id: string, phase: Phase) {
   ).pipe(Layer.provide(baseLayer));
 }
 
-const crashCommand: Command<{ readonly id: string }, { readonly id: string }> = {
+type Input = { readonly id: string };
+const plan: Command<Input, Input> = {
+  key: "test.crash.plan",
+  bind: (prepared) => Effect.succeed({ claims: [], consumes: [], footprint: [], prepared }),
+  run: (result) => Effect.succeed({ result }),
+};
+const crashCommand: Command<Input, Input> = {
   key: OP_KEY,
-  bind: (input) =>
-    Effect.succeed({
-      target: { kind: "host" },
-      claims: [],
-      consumes: [],
-      footprint: [],
-      prepared: input,
+  bind: (input, ctx) =>
+    Effect.gen(function* () {
+      const [preview] = yield* ctx.readReceipts({ id: `plan-${input.id}` });
+      if (
+        preview?.state !== "succeeded" ||
+        preview.key !== plan.key ||
+        preview.input.id !== input.id
+      )
+        throw Error("The shared plan is missing");
+      return { claims: [], consumes: [], footprint: [], prepared: input, previewRef: preview.id };
     }),
   run: (prepared, step) =>
     Effect.gen(function* () {
@@ -121,16 +131,12 @@ async function runWriter(root: string, id: string, phase: Phase) {
   const program = Effect.gen(function* () {
     const journal = yield* ActionJournal;
     const by = yield* writer(HUMAN);
+    yield* journal.execute(plan, { id }, yield* writer(PLANNER), { id: `plan-${id}` });
     const receipt = yield* journal.execute(crashCommand, { id }, by, { id, wait: true });
     if (receipt.state !== "succeeded") throw Error(JSON.stringify(receipt));
     if (phase === "committed") park(phase);
     throw Error(`The writer passed its ${phase} checkpoint`);
-  }).pipe(
-    Effect.provide(FeedDepsNoopLayer),
-    Effect.provideService(RequestIdentity, HUMAN),
-    Effect.provide(core),
-    Effect.scoped,
-  );
+  }).pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(core), Effect.scoped);
   // effect-edge: process-main
   await Effect.runPromise(program);
 }
@@ -177,12 +183,33 @@ async function check(root: string, id: string, phase: Phase, floor: number) {
       const blobs = yield* BlobStore;
       yield* journal.reconcile();
       const [answer] = yield* journal.read({ id });
+      if (existsSync(witnessPath(root, id))) {
+        const owner = yield* writer(HUMAN);
+        const planner = yield* writer(PLANNER);
+        const exact = yield* journal.execute(crashCommand, { id }, owner, { id, wait: false });
+        assert(
+          exact.id === answer?.id && exact.state === answer.state,
+          "retry changed the recovered receipt",
+        );
+        const foreign = yield* Effect.flip(
+          journal.execute(crashCommand, { id }, planner, { id, wait: false }),
+        );
+        assert(foreign.problem === "action.id-reused", "planner replayed another author's write");
+        const again = yield* Effect.flip(
+          journal.execute(crashCommand, { id }, planner, { id: `again-${id}`, wait: false }),
+        );
+        assert(
+          again.problem ===
+            (answer?.state === "running" ? "action.claimed" : "action.receipt-consumed"),
+          "plan burn lost across restart",
+        );
+      }
       const evidencePresent = preStep?.evidenceSha
         ? (yield* blobs.stat(preStep.evidenceSha as never)) !== null
         : false;
       return { answer, evidencePresent };
     }).pipe(
-      Effect.provideService(RequestIdentity, HUMAN),
+      Effect.provide(FeedDepsNoopLayer),
       Effect.provide(
         desktopHostLayer(config, {
           ports: {

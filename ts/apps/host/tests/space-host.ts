@@ -1,3 +1,5 @@
+import type { Touched } from "@pe/host-contracts/agent";
+import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import {
   HOST_CONTEXT_HEADER,
@@ -36,7 +38,6 @@ import {
   type DesktopHostConfigValue,
 } from "../src/desktop-config.ts";
 import { desktopSpaceRunnerLayer } from "../src/local/index.ts";
-import type { RehearsalWorkerCli } from "../src/local/rehearsal-worker.ts";
 import { mintContext } from "../src/page-identity.ts";
 import { settle } from "./settle.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
@@ -62,6 +63,7 @@ export interface RosterState {
 }
 
 export interface WireLog {
+  readonly rehearsals: readonly { via: unknown; target: unknown }[];
   readonly count: () => number;
   readonly keys: () => ReadonlyArray<string>;
   readonly linkReads: () => number;
@@ -95,7 +97,12 @@ export async function bootSpaceHost(options: {
   readonly sessions: boolean;
   readonly copy?: { sessionId: string; fence: RosterLink["fence"] };
   readonly reply: (key: string, body: unknown) => unknown;
-  readonly rehearsalWorkerCli?: Layer.Layer<RehearsalWorkerCli>;
+  readonly effects?: (
+    key: string,
+  ) =>
+    | { verdict: "ok"; touched: Touched }
+    | { verdict: "failed"; code: string; detail: string; touched: Touched }
+    | undefined;
   readonly roster?: () => RosterState;
 }) {
   const stateDir = options.desktopRoot ?? join(options.stateRoot, "state");
@@ -118,6 +125,7 @@ export async function bootSpaceHost(options: {
   };
 
   const exchanged: string[] = [];
+  const rehearsals: { via: unknown; target: unknown }[] = [];
   let linkReads = 0;
   const rosterState = options.roster ?? (() => ({ revision: 9, links: [] }));
   const docFrame = (seq: number, fence = options.fence) => {
@@ -230,13 +238,27 @@ export async function bootSpaceHost(options: {
       );
     }
     exchanged.push(key || request.path);
+    if (key === NATIVE_REHEARSAL) rehearsals.push({ via: body.via, target: body.target });
     const result =
       key === "host.ops.catalog"
-        ? { hostContractVersion: HOST_CONTRACT_VERSION, keys: ["host.ops.catalog"] }
+        ? {
+            hostContractVersion: HOST_CONTRACT_VERSION,
+            keys: ["host.ops.catalog", NATIVE_REHEARSAL],
+          }
         : (options.reply(key, body.body) ?? {});
+    const effects = options.effects?.(key);
     return Effect.succeed({
-      status: 200,
-      body: encoder.encode(JSON.stringify({ requestId, key, verdict: "ok", result })),
+      status: effects?.verdict === "failed" ? 500 : 200,
+      body: encoder.encode(
+        JSON.stringify({
+          requestId,
+          key,
+          verdict: "ok",
+          ...effects,
+          ...(effects ? { ranOn: body.target } : {}),
+          ...(effects?.verdict === "failed" ? {} : { result }),
+        }),
+      ),
     });
   };
   const transport = Layer.succeed(
@@ -254,7 +276,7 @@ export async function bootSpaceHost(options: {
   const handle = Deferred.makeUnsafe<ServiceHostHandle>();
   const dbPath = desktopPeDbPath(config);
   const activity = options.recordActivity ? new ActivityHistory(sharedPeDb(dbPath)) : undefined;
-  const readRuntime = {};
+  const readRuntime: DesktopReadRuntime = {};
   const coreLayer = desktopHostLayer(config, {
     readRuntime,
     ports: {
@@ -268,10 +290,9 @@ export async function bootSpaceHost(options: {
       revitTransportLayer: transport,
       principalVerifier: { port: () => port },
       spaceRunner: desktopSpaceRunnerLayer({ config, command: { executable: RUNNER_BINARY } }),
-      ...(options.rehearsalWorkerCli ? { rehearsalWorkerCli: options.rehearsalWorkerCli } : {}),
     },
   });
-  const { routes, services } = makePeAppLayer(
+  const { routes, services, inProc } = makePeAppLayer(
     {
       config,
       coreLayer,
@@ -334,11 +355,15 @@ export async function bootSpaceHost(options: {
 
   return {
     stateDir,
+    inProc,
+    context,
+    readRuntime,
     dbPath,
     activity,
     baseUrl,
     openings,
     wire: {
+      rehearsals,
       count: () => exchanged.length,
       keys: () => [...exchanged],
       linkReads: () => linkReads,

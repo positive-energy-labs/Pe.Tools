@@ -7,12 +7,12 @@ import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 export const human: Caller = { kind: "human", via: "local" };
 
 export const asCaller =
-  <W, V, R>(
+  <W, R>(
     caller: Caller,
-    handler: (request: Request, wait?: W, view?: V, identity?: RequestIdentityValue) => R,
+    handler: (request: Request, wait?: W, identity?: RequestIdentityValue) => R,
   ) =>
-  (request: Request, wait?: W, view?: V): R =>
-    handler(request, wait, view, {
+  (request: Request, wait?: W): R =>
+    handler(request, wait, {
       requestId: randomUUID(),
       caller,
       readOnly: false,

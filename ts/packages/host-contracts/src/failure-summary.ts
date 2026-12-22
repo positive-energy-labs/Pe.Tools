@@ -3,18 +3,13 @@ import type { CoreDiagnosticCode } from "./sdk-contract.ts";
 interface FailureSummary {
   code: string | null;
   summary: string;
-  door: { label: string; section: "revit" | "update"; hash?: "align-addins" } | null;
+  door: { label: string; section: "revit" | "update" } | null;
   detail: string | null;
 }
 
 const REVIT_DOOR: NonNullable<FailureSummary["door"]> = {
   label: "Revit in Settings",
   section: "revit",
-};
-const ALIGN_DOOR: NonNullable<FailureSummary["door"]> = {
-  label: "Align Revit add-ins with this build",
-  section: "revit",
-  hash: "align-addins",
 };
 const UPDATE_DOOR: NonNullable<FailureSummary["door"]> = {
   label: "Update in Settings",
@@ -25,11 +20,9 @@ const LINES: Partial<Record<CoreDiagnosticCode, { line: string; door?: FailureSu
   {
     "session.kernel-selection-unavailable": {
       line: "Revit's shared dev bootstrap needs updating for this build",
-      door: ALIGN_DOOR,
     },
     "session.bootstrap-missing": {
       line: "Revit has no Pe.Revit add-ins for this year",
-      door: ALIGN_DOOR,
     },
     "session.no-revit": { line: "No Revit is installed for this year", door: REVIT_DOOR },
     "session.year-mismatch": {
@@ -51,7 +44,7 @@ const LINES: Partial<Record<CoreDiagnosticCode, { line: string; door?: FailureSu
     "op.timed-out": { line: "Revit took too long and the request was stopped" },
     "update.download-failed": { line: "The update did not download", door: UPDATE_DOOR },
     "update.feed-unreachable": { line: "The update feed is not reachable", door: UPDATE_DOOR },
-    "update.stop-failed": { line: "The update could not confirm Revit stopped", door: UPDATE_DOOR },
+    "update.revit-blocks": { line: "Close Revit to update Pe.Tools", door: UPDATE_DOOR },
   };
 
 const MAX = 120;

@@ -1,37 +1,31 @@
 import { useState } from "react";
-import { planWaits, type Machine, type Reading } from "@pe/host-contracts/agent";
+import { planWaits, updatePlanRefusal, type Machine, type Reading } from "@pe/host-contracts/agent";
 import { useBusy } from "@pe/ui/pane";
-import { useEnvironmentReading, useEnvironmentReadingSlice } from "#/host/environment-state";
+import { useResourceReading, useResourceSlice } from "#/host/environment-state";
 import { acknowledgeUpdate } from "#/host/install";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { machineOf } from "./model";
 
-export const SEED_REFUSAL = "Actions are unavailable in this example.";
-
-export function useMachine(): { reading: Reading<Machine>; fixture: boolean } {
-  const { reading, remote } = useEnvironmentReading<Machine>({ kind: "machine" });
-  return { reading, fixture: !remote };
+export function useMachine() {
+  return useResourceReading<Machine>({ kind: "machine" });
 }
 
 export function useMachineSlice<S>(select: (reading: Reading<Machine>) => S): S {
-  return useEnvironmentReadingSlice<Machine, S>({ kind: "machine" }, select).reading;
+  return useResourceSlice<Machine, S>({ kind: "machine" }, select);
 }
 
-export function useUpdateConsent(reading: Reading<Machine>, fixture: boolean) {
+export function useUpdateConsent(reading: Reading<Machine>) {
   const machine = machineOf(reading);
   const { surface } = useSurfaceHost();
   const [pending, setPending] = useState(false);
   useBusy(pending, "saving…");
   const waiting = machine ? planWaits(machine) : null;
-  const refusal = fixture
-    ? SEED_REFUSAL
-    : reading.state !== "ready"
+  const refusal =
+    reading.state !== "ready"
       ? "Settings are out of date. Installing updates is unavailable."
       : !waiting
         ? "No update plan waits for consent."
-        : waiting.blockers.length
-          ? "Resolve the issue above before installing the update."
-          : null;
+        : updatePlanRefusal(waiting);
   return {
     plan: waiting,
     refusal,

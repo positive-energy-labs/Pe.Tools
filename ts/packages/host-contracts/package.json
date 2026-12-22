@@ -71,7 +71,6 @@
       "default": "./src/agent/command-catalog.ts"
     },
     "./agent/diagnostic-redaction": "./src/agent/diagnostic-redaction.ts",
-    "./agent/pea-session": "./src/agent/pea-session.ts",
     "./agent/author": "./src/agent/author.ts",
     "./agent/route-doc": "./src/agent/route-doc.ts",
     "./agent/route-types": "./src/agent/route-types.ts",
@@ -145,7 +144,7 @@
     "codegen:verify-live": "node --import jiti/register scripts/verify-live.ts"
   },
   "dependencies": {
-    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.249.tgz",
+    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.251.tgz",
     "effect": "catalog:",
     "json-schema-to-typescript": "catalog:",
     "zod": "4.3.6"

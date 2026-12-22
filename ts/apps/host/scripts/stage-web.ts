@@ -8,9 +8,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { classicRevit } from "../src/pages/classic.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { classicRevit } from "../src/pages/classic.ts";
 import { splitWebMaps } from "./web-maps.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -21,7 +21,6 @@ if (!existsSync(src)) {
   console.error(`web build not found at ${src} — run \`pnpm --filter @pe/web build\` first`);
   process.exit(1);
 }
-// FOOTGUN: Lowering light-dark() to a media query ignores an explicit color-scheme and can render the wrong saved theme.
 const lowered = (file: string) => {
   const css = readFileSync(file, "utf8");
   if (css.includes("--lightningcss-dark"))

@@ -1,24 +1,17 @@
 import {
-  ROUTE_DIRECTORY,
-  agentFields,
-  builtinViewRoute,
-  capabilityPrincipals,
   defaultCapabilityIcon,
   isDoToolRoute,
-  nativePrincipals,
   packageProjectionSchema,
   parseContributionKey,
   routeAddress,
   routeFacingSchema,
   routeViewRoutes,
-  viewRoute,
   type Capability,
   type RouteStateSpec,
-  type ViewRoute,
+  type RouteViewRoute,
 } from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { z } from "zod";
-
-import type { AdmittedListing } from "./capability-rows.ts";
 
 import { isReadEffect, type HostOperationDefinition } from "@pe/host-contracts/contracts";
 import type { CapabilitySources, ScriptRevision } from "./capability-rows.ts";
@@ -32,76 +25,34 @@ const routeNeeds = (spec: Pick<RouteStateSpec<z.ZodType>, "scopeKind">): "docume
 
 const routeOpenKey = (tool: string) => `route:${tool}.open` as const;
 
-const viewRoutes = (admitted: readonly AdmittedListing[]): ViewRoute[] => [
-  ...routeViewRoutes.map(
-    (key) => viewRoute(key, admitted.find((each) => each.key === key) ?? null)!,
-  ),
-  ...admitted.flatMap((each) =>
-    builtinViewRoute(each.key) ? [] : (viewRoute(each.key, each) ?? []),
-  ),
-];
-
-export type OpsCatalogEntry = HostOperationDefinition & {
-  principal?: readonly import("@pe/host-contracts/agent").Principal[];
-};
+export type OpsCatalogEntry = HostOperationDefinition & {};
 
 export function dynamicCapabilityProvider(
   sources: CapabilitySources,
   scriptRevision: ScriptRevision,
 ): Capability[] {
-  const admitted = sources.admittedRoutes?.() ?? [];
   return [
-    ...[
-      ...sources.routes,
-      ...admitted.flatMap((view) =>
-        view.work && !sources.routes.some((spec) => spec.route === view.work!.route)
-          ? [view.work]
-          : [],
-      ),
-    ].flatMap(routeRows),
-    ...viewRoutes(admitted).flatMap(routeViewRows),
-    ...ROUTE_DIRECTORY.filter(isDoToolRoute).map(
+    ...sources.routes.flatMap(routeRows),
+    ...routeViewRoutes.flatMap(routeViewRows),
+    ...routeManifest.filter(isDoToolRoute).map(
       (route): Capability => ({
         key: routeOpenKey(route.key),
         kind: "tool",
-        icon: { glyph: route.iconKey },
+        icon: { glyph: route.icon },
         title: route.title,
-        description: route.description,
+        description: route.blurb,
         needs: "nothing",
         effect: "command",
         mutates: false,
-        principal: ["human", "pea", "page"],
         input: {},
         source: "route directory",
         rank: 1,
       }),
     ),
-    ...admitted
-      .filter((route) => !ROUTE_DIRECTORY.some((builtin) => builtin.key === route.key))
+    ...routeManifest
+      .filter(({ key }) => !sources.routes.some((route) => route.route === key))
       .map(
-        (route): Capability => ({
-          key: routeOpenKey(route.key),
-          kind: "tool",
-          icon: defaultCapabilityIcon("tool"),
-          title: route.title,
-          description: `Open ${route.title}.`,
-          needs: "nothing",
-          effect: "command",
-          mutates: false,
-          principal: ["human", "pea", "page"],
-          input: {},
-          source: "route registration",
-          rank: 1,
-        }),
-      ),
-    ...[...new Set([...ROUTE_DIRECTORY.map((row) => row.key), ...admitted.map((row) => row.key)])]
-      .filter(
-        (key) =>
-          !sources.routes.some((route) => route.route === key) &&
-          !admitted.some((row) => row.work?.route === key),
-      )
-      .map(
-        (key): Capability => ({
+        ({ key }): Capability => ({
           key: `route:${key}`,
           kind: "route-doc",
           icon: defaultCapabilityIcon("route-doc"),
@@ -110,7 +61,6 @@ export function dynamicCapabilityProvider(
           needs: "nothing",
           effect: "query",
           mutates: false,
-          principal: capabilityPrincipals(false),
           input: {},
           source: "route graph",
           rank: 1,
@@ -140,7 +90,6 @@ export function opRow(op: OpsCatalogEntry): Capability {
     needs: op.needs === "nothing" && !isTsOnlyOperationKey(op.key) ? "session" : op.needs,
     effect: mutates ? "command" : "query",
     mutates,
-    principal: capabilityPrincipals(mutates, op.principal ?? nativePrincipals(op.actor)),
     input: parseSchema(op.requestSchemaJson),
     output: op.responseSchemaJson ? parseSchema(op.responseSchemaJson) : undefined,
     source: "catalog",
@@ -148,26 +97,11 @@ export function opRow(op: OpsCatalogEntry): Capability {
   };
 }
 
-function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRoute): Capability[] {
-  const spec = builtin && routeAddress(builtin).agent;
-  const settable = admitted && agentFields(admitted, "set").map(([key]) => key);
+function routeViewRows(route: RouteViewRoute): Capability[] {
   const {
-    policy,
-    words,
-    keys,
-    fields,
-    finds = [],
-  } = settable
-    ? {
-        policy: "Read the view, then patch a key with a value of the kind the view shows.",
-        words: undefined,
-        keys: agentFields(admitted!).map(([key]) => key),
-        fields: z.object(
-          Object.fromEntries(settable.map((key) => [key, spec?.fields.shape[key] ?? z.json()])),
-        ),
-        finds: spec ? spec.finds : [],
-      }
-    : spec!;
+    title,
+    agent: { policy, keys, fields },
+  } = routeAddress(route);
   const sets = Object.keys(fields.shape);
   const lower = title.toLowerCase();
   return [
@@ -177,11 +111,10 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
       icon: defaultCapabilityIcon("route-command"),
       title: `${title} visible view`,
       description: `Read the ${title} page associated with this conversation in the person's browser: its keys (${keys.join(", ")}; settable: ${sets.join(", ")}) with their current values, the identity of what is shown, and the facts it derives. ${policy} Needs a window showing it; ${`route:${route}.set`} needs none. If two panes are open, pass an instance from the ambiguity result. No Revit read.`,
-      finds: [lower, "visible", "page", ...finds],
+      finds: [lower, "visible", "page"],
       needs: "nothing",
       effect: "query",
       mutates: false,
-      principal: capabilityPrincipals(false),
       input: z.toJSONSchema(z.object({ instance: z.uuid().optional() })) as Record<string, unknown>,
       source: "browser Page",
       rank: 2,
@@ -191,18 +124,16 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
       kind: "route-command",
       icon: defaultCapabilityIcon("route-command"),
       title: `Set ${title} visible view`,
-      description: `${policy} Opens or changes this tool's Place on a document in Pe itself; no browser window is needed, and a window showing this conversation draws the result. Omit place to open the tool on documentKey's document with the keys you pass: the newest Place there already holding them, else a new one seeded with them (a Place someone else is using is never changed this way). Pass place (from an earlier answer) to change that Place. With facing (tutorial or settings) a window shows the tool's Tutorial or its settings in front of it; facing alone sets nothing. Pass a nonempty subset of ${sets.join(", ")}${words ? ` or ${Object.keys(words.shape).join(", ")}` : ""}. The answer is Pe's saved Place, or why it was refused.`,
-      finds: [lower, "filter", "visible", "page", ...finds],
+      description: `${policy} Opens or changes this tool's Place on a document in Pe itself; no browser window is needed, and a window showing this conversation draws the result. Omit place to open the tool on documentKey's document with the keys you pass: the newest Place there already holding them, else a new one seeded with them (a Place someone else is using is never changed this way). Pass place (from an earlier answer) to change that Place. With facing (tutorial or settings) a window shows the tool's Tutorial or its settings in front of it; facing alone sets nothing. Pass a nonempty subset of ${sets.join(", ")}. The answer is Pe's saved Place, or why it was refused.`,
+      finds: [lower, "filter", "visible", "page"],
       needs: "nothing",
       effect: "command",
       mutates: true,
-      principal: capabilityPrincipals(true),
       input: z.toJSONSchema(
         z.object({
           place: z.uuid().optional(),
           facing: routeFacingSchema.optional(),
           ...fields.partial().shape,
-          ...words?.partial().shape,
         }),
         { io: "input", unrepresentable: "any" },
       ) as Record<string, unknown>,
@@ -224,7 +155,6 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     needs,
     effect: "query",
     mutates: false,
-    principal: capabilityPrincipals(false),
     input: z.toJSONSchema(z.object({ schema: z.boolean().optional() })) as Record<string, unknown>,
     source: "route registry",
     rank: 1,
@@ -239,7 +169,6 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     needs,
     effect: "command",
     mutates: true,
-    principal: capabilityPrincipals(true),
     input: z.toJSONSchema(
       z.object({
         patches: z
@@ -261,7 +190,6 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     needs,
     effect: "command",
     mutates: true,
-    principal: capabilityPrincipals(true),
     input: z.toJSONSchema(z.object({ direction: z.enum(["undo", "redo"]) })) as Record<
       string,
       unknown
@@ -286,7 +214,7 @@ function packageRows(
     .map((entry) => {
       const reference = parseContributionKey(entry.key)!;
       const member = pod.members.find((m) => m.path === entry.sourcePath)!;
-      const writes = reference.kind === "script" && entry.mode !== "ReadOnly";
+      const writes = reference.kind === "script";
       return {
         key: entry.key,
         kind: reference.kind,
@@ -295,18 +223,14 @@ function packageRows(
         description:
           entry.description ||
           (reference.kind === "script"
-            ? entry.mode === "ReadOnly"
-              ? "Runs the admitted source ReadOnly through scripting.execute: a read, every change rolls back."
-              : "Runs the admitted source through scripting.execute; ReadOnly rolls back changes."
+            ? "Runs the admitted source through scripting.execute; pass rollback: true to preview target-document changes."
             : reference.kind === "member"
               ? "Read or mention this member. It cannot execute."
               : "Read this Page's shared state or append events through pe_do."),
         needs: reference.kind === "script" ? "document" : "nothing",
         effect: writes ? "command" : "query",
         mutates: writes,
-        principal: capabilityPrincipals(reference.kind === "script"),
         input: reference.kind === "script" ? podInputSchema : {},
-        ...(entry.mode ? { mode: entry.mode } : {}),
         package: {
           id: pod.id,
           path: member.path,
@@ -325,6 +249,10 @@ const podInputSchema = z.toJSONSchema(
       .record(z.string(), z.unknown())
       .optional()
       .describe('What the script reads with Arg<T>("name"): one JSON object, at most 256 KiB.'),
+    rollback: z
+      .boolean()
+      .optional()
+      .describe("Preview changes to the target document only and roll them back."),
     timeoutSeconds: z.number().int().min(1).max(3600).optional(),
   }),
 ) as Record<string, unknown>;
@@ -339,7 +267,6 @@ function skillRow(skill: SkillSnapshot): Capability {
     needs: "nothing",
     effect: "query",
     mutates: false,
-    principal: capabilityPrincipals(false),
     input: {},
     source: "skills",
     package: skill.package,

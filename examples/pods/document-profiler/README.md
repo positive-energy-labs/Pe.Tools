@@ -8,10 +8,10 @@ Find suspects, test them on a copy, recommend only measured improvements. Requir
 
 Open the Page `pages/profile` (key `page:@document-profiler/pages/profile`), open it on a document, and press a census button. Each run is kept on the Page with its document, time and who ran it, and its rows are drawn as a table. A number box left blank keeps the script's default.
 
-Or ask Pea. Each script is an entrypoint with its mode declared in [pod.json](pod.json), so the Page and Pea run the same key:
+Or ask Pea. Pea uses `pe_do` and the Page uses `pe.script` to run the same censuses declared in [pod.json](pod.json).
 
-- `script:@document-profiler/src/Profile.cs` (ReadOnly): inventories, repeated API timings and whole-process memory observations. Input: `maxElements`, `budgetSeconds`, `samples`.
-- `script:@document-profiler/src/MechanicalPlanCensus.cs` (ReadOnly): mechanical working views. It preserves the distinction between parents and their sheeted dependents. Input: `budgetSeconds`.
+- `script:@document-profiler/src/Profile.cs` reports inventories, repeated API timings and whole-process memory observations. Input: `maxElements`, `budgetSeconds`, `samples`.
+- `script:@document-profiler/src/MechanicalPlanCensus.cs` lists mechanical working views. It preserves the distinction between parents and their sheeted dependents. Input: `budgetSeconds`.
 
 Options are read with `Arg(name, fallback)` in [Settings.cs](src/Settings.cs), the one home of each default. The answer carries up to 200 `rows`; the artifact file it names holds everything. [skills/profile-document/SKILL.md](skills/profile-document/SKILL.md) tells Pea the keys, the inputs and what the Page records.
 
@@ -19,7 +19,7 @@ These reads identify candidates. They do not measure element RAM or finished dra
 
 ## Revit read cost census — why it exists
 
-Before designing a read around a model, run `script:@document-profiler/src/ReadCostCensus.cs` with **NoTransaction** permission. It starts no transaction and stops if the document becomes modified. It writes `read-cost-census.json` and a short `read-cost-census.txt`. Its sample sizes are input too (`censusBudgetSeconds`, `firstTouchSample`, `categoryWalk`, `orientationSample`, `obbSample`, `fidelitySample`, `chunk`, `seed`). A document pinned by a person allows ReadOnly scripts only, so run this one from a thread that holds the document. Every row says whether it is measured, sampled or projected, and each section records its own seconds and Revit private-bytes change.
+Before designing a read around a model, run `script:@document-profiler/src/ReadCostCensus.cs` directly. A preview group can skew memory measurements. The census starts no transaction and stops if the document’s modified flag changes. It writes `read-cost-census.json` and a short `read-cost-census.txt`. Its sample sizes are input too (`censusBudgetSeconds`, `firstTouchSample`, `categoryWalk`, `orientationSample`, `obbSample`, `fidelitySample`, `chunk`, `seed`). Every row says whether it is measured, sampled or projected, and each section records its own seconds and Revit private-bytes change.
 
 It guards five lessons from a week of reading Chadds:
 
@@ -57,7 +57,7 @@ Experiments ship disabled. Configure [Settings.cs](src/Settings.cs) on an acknow
 - [SaveVariant.cs](src/SaveVariant.cs): save a new deletion variant for fresh-process comparisons. Save/reopen behavior and RAM savings still need native proof.
 - [ViewOpenProbe.cs](src/ViewOpenProbe.cs): time activation, refresh and zoom API calls, then check state restoration. These are not drawing-completion times.
 
-All three require **NoTransaction** permission. Read their guards before enabling them. RAM comparisons require matched variants in fresh processes; rollback does not reset caches or allocations.
+Read the copy checks before enabling the experiments. A failed Save As can leave the deletion committed in the copy. RAM comparisons require matched variants in fresh processes; rollback does not reset caches or allocations.
 
 **Chadds result: no deletion winner is proven for mechanical-plan opening or navigation.** The GUI trial had CU/load interference. Keep API speed, drawing phases and RAM as separate outcomes.
 

@@ -1,20 +1,18 @@
 ---- MODULE HostWorldRefinesQueue ----
 \* @audience dev-internal
 \* HostWorld.tla refines the SDK's RevitQueueContract on r1's first incarnation. Every op slot r1
-\* queued directly (read, write, preview) during incarnation 1 is a contract op.
+\* queued during incarnation 1 is a contract op, including sync and detached bring-back.
 \*   health: HostWorld "hung" and "modal" are a call that has not returned, which the SDK still calls
 \*     responsive; "blocked" is the SDK's abandon decision, which HostWorld does not model, so Refuse
 \*     and BlockRunning are never taken here (SdkQueueLadderRefinesContract carries them).
 \*   incarnation: SessionResetRevit from "hung" kills and restarts in one step, so the contract sees
 \*     r1's first process end there and stays crashed; later incarnations are not projected.
-\*   held acts (sync, apply_back) are left out: an approval can straddle a reset and enter the next
-\*     incarnation's queue under an incarnation-1 fence, which this projection cannot place.
+\*   refused_base fails at intake before queue admission. A later conflict evicts an already queued op.
 \*   receipt: HostWorld keeps only the SDK's landed fact, no wire verdict, so SealReceipt is not taken.
 \* ponytail: one Revit, one incarnation; project r2/r3 or later incarnations when a law depends on it.
 EXTENDS HostWorld
 
-Direct == {"read", "write", "preview"}
-InC(i) == ops[i].revit = "r1" /\ ops[i].kind \in Direct /\ ops[i].fInc = 1
+InC(i) == ops[i].revit = "r1" /\ ops[i].stage # "refused_base" /\ ops[i].fInc = 1
 
 OpStateOf(i) ==
     CASE ~InC(i)                                       -> "idle"
@@ -22,7 +20,7 @@ OpStateOf(i) ==
       [] ops[i].stage = "queued"                       -> "queued"
       [] ops[i].stage \in {"in_revit", "committed", "previewed"} -> "done"  \* in_revit off-thread: landed while the host was down
       [] ops[i].stage = "cancelled"                    -> IF ops[i].appliedDoc # NONE THEN "done" ELSE "evicted"
-      [] ops[i].stage \in {"refused_stale", "refused_closed"} -> "evicted"  \* the fence gate dequeues it
+      [] ops[i].stage \in {"refused_stale", "refused_closed", "refused_conflict"} -> "evicted"  \* the fence gate dequeues it
       [] ops[i].stage = "abandoned"                    -> "lost"
       [] OTHER                                         -> "idle"
 

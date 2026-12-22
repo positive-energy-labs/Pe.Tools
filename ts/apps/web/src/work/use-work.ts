@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
-  WORK_TIMELINE_READ,
   bindFile,
   bindWork,
   feedDep,
   refusalText,
   staleUnder,
-  statelessReadResponse,
   workKey,
   workQuery,
-  workTimelineSchema,
+  type WorkStepRequest,
   type DocumentKey,
   type FeedFact,
   type FileAddress,
@@ -51,8 +49,7 @@ export interface WorkDoor {
     patches: readonly RouteStatePatch[],
     edit: Omit<WorkEdit, "kind"> & { readonly pointId: string },
   ) => Promise<WorkOutcome>;
-  readonly undo: () => Promise<WorkOutcome>;
-  readonly redo: () => Promise<WorkOutcome>;
+  readonly step: (request: WorkStepRequest) => Promise<string | null>;
 }
 
 interface Held<T> {
@@ -73,14 +70,32 @@ interface WorkPorts {
 }
 
 const viewSchema = z.object({ doc: z.unknown(), revision: z.number(), seq: z.number() });
-const timelineSchema = statelessReadResponse(workTimelineSchema);
 
 async function writeResult(response: Response): Promise<RouteStateWriteResult> {
   const wire = await response.json().catch(() => null);
   const result = response.ok ? wire : wire?.error?.details;
   if (typeof result?.ok === "boolean") return result;
-  const error = wire?.error?.message ?? `Work write failed (${response.status})`;
+  const error =
+    typeof wire?.error === "string"
+      ? wire.error
+      : (wire?.error?.message ?? `Work write failed (${response.status})`);
   return { ok: false, kind: "error", error, hint: "Read the Work again before retrying" };
+}
+
+export async function submitStep(client: WorkPorts["client"], key: WorkKey, body: WorkStepRequest) {
+  const response = await client.response("work.history", {
+    params: { route: key.route },
+    query: workQuery(key),
+    body,
+  });
+  if (response.ok && "homeWrite" in body.expected) {
+    const wire = await response.json();
+    return { result: wire?.ok === false ? String(wire.error) : null };
+  }
+  const answer = await writeResult(response);
+  return answer.ok
+    ? { result: null, answer }
+    : { result: refusalText(answer), reload: "code" in answer && answer.code === "stale_revision" };
 }
 
 export function openWork<TSchema extends z.ZodType>(
@@ -159,25 +174,6 @@ export function openWork<TSchema extends z.ZodType>(
 
   const unloaded = { result: { ok: false as const, stale: false, error: "Work is not loaded" } };
 
-  const step = (direction: "undo" | "redo") =>
-    write<WorkOutcome>(async (held) => {
-      if (!held) return unloaded;
-      const body = { read: WORK_TIMELINE_READ, args: { works: [key] } };
-      const read = await client.response("reads.value", { body });
-      if (!read.ok) throw Error(`Timeline read refused (${read.status})`);
-      const timeline = timelineSchema.parse(await read.json()).value;
-      const expected = timeline[direction];
-      if (!expected) {
-        const error = timeline.refusal[direction] ?? `Nothing to ${direction}`;
-        return { result: { ok: false, stale: false, error } };
-      }
-      const response = await client.response("work.history", {
-        ...input,
-        body: { direction, works: [key], expected },
-      });
-      return adopt(held, await writeResult(response));
-    });
-
   return {
     key,
     get: engine.get,
@@ -241,8 +237,14 @@ export function openWork<TSchema extends z.ZodType>(
               },
         };
       }),
-    undo: () => step("undo"),
-    redo: () => step("redo"),
+    step: (body: WorkStepRequest) =>
+      write<string | null>(async (held) => {
+        if (!held) return { result: unloaded.result.error };
+        const response = await submitStep(client, key, body);
+        const answer = response.answer;
+        if (!answer || workKey(answer.handle.key) !== workKey(key)) return response;
+        return { ...adopt(held, answer), result: null };
+      }),
   };
 }
 
@@ -260,8 +262,7 @@ const closedWork = {
   mount: () => undefined,
   apply: closedOutcome,
   restore: closedOutcome,
-  undo: closedOutcome,
-  redo: closedOutcome,
+  step: async (_body: WorkStepRequest) => "No Work is open",
 };
 
 export function useWork<TSchema extends z.ZodType>(
@@ -289,8 +290,7 @@ export function useWork<TSchema extends z.ZodType>(
       ...mounted,
       apply: ((p, e) => live().apply(p, e)) satisfies WorkDoor["apply"],
       restore: ((p, e) => live().restore(p, e)) satisfies WorkDoor["restore"],
-      undo: () => live().undo(),
-      redo: () => live().redo(),
+      step: (request: WorkStepRequest) => live().step(request),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address, tool.schema, ports.feed, ports.client]);
@@ -305,7 +305,6 @@ export function useWork<TSchema extends z.ZodType>(
     error,
     apply: work.apply,
     restore: work.restore,
-    undo: work.undo,
-    redo: work.redo,
+    step: work.step,
   };
 }

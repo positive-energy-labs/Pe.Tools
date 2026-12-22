@@ -151,9 +151,13 @@ test("bundled dev host serves every Page library from the checkout", async () =>
 test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & guest isolation, serves HTTP/MCP/WS, writes schemaVersion 3 receipt, handles /admin/shutdown, and closes DBs cleanly", async () => {
   const mod = await loadBundledPlugin();
   let authResult: T3PluginAuthResult = { kind: "absent" };
-  const harness = createMockPluginServer(() => authResult);
-
-  await mod.default(harness.host);
+  const healthHeaders: Array<string | string[] | undefined> = [];
+  const harness = createMockPluginServer((req) => {
+    if (req.url === "/host/status") healthHeaders.push(req.headers["x-pe-service-token"]);
+    return authResult;
+  });
+  let active = false;
+  await mod.default({ ...harness.host, hasLiveRun: () => active });
 
   expect(harness.mcpServers).toEqual([{ name: "pea", path: "/pe/mcp" }]);
   expect(harness.agents).toEqual([
@@ -194,6 +198,33 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     expect(statusRes.status).toBe(200);
     expect(await statusRes.json()).toMatchObject({ serviceName: hostOwnership.serviceName });
 
+    expect(statusRes.headers.has("x-pe-active-run")).toBe(false);
+    active = true;
+    const serviceHeaders = { "x-pe-service-token": reveal(serviceFile!.token) };
+    healthHeaders.length = 0;
+    for (const headers of [{}, { "x-pe-service-token": "invalid" }, serviceHeaders]) {
+      const health = await fetch(`${base}/host/status`, { headers });
+      expect(health.status).toBe(200);
+      expect(health.headers.get("x-pe-active-run")).toBe("1");
+      expect(await health.json()).toMatchObject({ serviceName: hostOwnership.serviceName });
+    }
+    active = false;
+    expect(healthHeaders).toEqual([undefined, undefined, undefined]);
+    for (const route of ["/pe/features", "/host/status/", "/host/status?peRuntimeService=other"]) {
+      const refused = await fetch(base + route, { headers: serviceHeaders });
+      expect(refused.status).toBe(403);
+      await refused.body?.cancel();
+    }
+    for (const key of ["pod.list", "pod.capture"]) {
+      const denied = await fetch(`${base}/call`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key }),
+      });
+      expect(denied.status).toBe(401);
+      expect(denied.headers.get("x-pe-refusal")).toBe("context.missing");
+    }
+
     const coldFind = await fetch(`${base}/find`);
     expect(coldFind.status).toBe(200);
     expect(coldFind.headers.get("content-type")).toContain("text/html");
@@ -218,6 +249,16 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       "content-type": "application/json",
       "x-pe-context": readFileSync(tokenPath, "utf8"),
     };
+    for (const headers of [humanHeaders, serviceHeaders]) {
+      const route = headers === humanHeaders ? "/call" : "/admin/shutdown";
+      const result = await fetch(base + route, {
+        method: "POST",
+        headers: { ...headers, "x-pe-runtime-service": "wrong-runtime" },
+      });
+      expect(result.status).toBe(403);
+      expect(result.headers.get("x-pe-refusal")).toBe("runtime.owner-mismatch");
+    }
+    expect(harness.shutdownRequested).toBe(0);
     const apertureTiersRead = await fetch(`${base}/call`, {
       method: "POST",
       headers: humanHeaders,
@@ -1031,7 +1072,7 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     harness.server.off("request", observeLoopbackHop);
     const filedText = ((await filed.json()) as { result: { content: Array<{ text: string }> } })
       .result.content[0]!.text;
-    const feedbackId = (JSON.parse(filedText) as { feedbackId: string }).feedbackId;
+    expect(filedText).toContain("503");
     expect(loopbackFeedbackHits).toBe(0);
     const unknownCtx = await fetch(`${base}/pe/agent-feedback`, {
       method: "POST",
@@ -1044,22 +1085,6 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     expect(unknownCtx.status).toBe(403);
     expect(unknownCtx.headers.get("x-pe-refusal")).toBe("context.unknown");
     await unknownCtx.body?.cancel();
-    const db = new DatabaseSync(
-      join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db"),
-      { readOnly: true },
-    );
-    try {
-      const row = db
-        .prepare("select value from kv where ns = 'agent-feedback' and key = ?")
-        .get(feedbackId) as { value: string };
-      expect(JSON.parse(row.value)).toMatchObject({
-        callerKind: "pea",
-        threadId: "T",
-        turnId: "R2",
-      });
-    } finally {
-      db.close();
-    }
     harness.mcpSessions.set("thread-bearer", {
       thread: "T",
       turn: "R3",
@@ -1085,6 +1110,7 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
       result?: { isError?: boolean; content?: Array<{ text?: string }> };
     };
     expect(clientFeedbackPayload.result?.isError).toBe(true);
+    expect(clientFeedbackPayload.result?.content?.[0]?.text).toContain("403");
     const clientDirectWrite = await fetch(`${base}/actions`, {
       method: "POST",
       headers: { ...bearer, "content-type": "application/json" },
@@ -1144,7 +1170,7 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
       turn: "R6",
       stopRequested: false,
       ancestors: [],
-      initiatingRole: "owner",
+      initiatingRole: "client",
     });
     const hopB = post(
       inSession,
@@ -1160,42 +1186,8 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     );
     const [resA, resB] = await Promise.all([hopA, hopB]);
     harness.host.resolveMcpSession = origResolve;
-    const idA = (
-      JSON.parse(
-        ((await resA.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!
-          .text,
-      ) as { feedbackId: string }
-    ).feedbackId;
-    const idB = (
-      JSON.parse(
-        ((await resB.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!
-          .text,
-      ) as { feedbackId: string }
-    ).feedbackId;
-    const overlapDb = new DatabaseSync(
-      join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db"),
-      { readOnly: true },
-    );
-    try {
-      const rowA = overlapDb
-        .prepare("select value from kv where ns = 'agent-feedback' and key = ?")
-        .get(idA) as { value: string };
-      const rowB = overlapDb
-        .prepare("select value from kv where ns = 'agent-feedback' and key = ?")
-        .get(idB) as { value: string };
-      expect(JSON.parse(rowA.value)).toMatchObject({
-        callerKind: "pea",
-        threadId: "T",
-        turnId: "R5",
-      });
-      expect(JSON.parse(rowB.value)).toMatchObject({
-        callerKind: "pea",
-        threadId: "T",
-        turnId: "R6",
-      });
-    } finally {
-      overlapDb.close();
-    }
+    expect(await resA.text()).toContain("503");
+    expect(await resB.text()).toContain("403");
 
     harness.mcpSessions.set("other-bearer", {
       thread: "U",

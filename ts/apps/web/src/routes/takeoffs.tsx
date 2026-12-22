@@ -23,23 +23,22 @@ function TakeoffsRoute() {
 }
 
 function useTakeoffsScreen(s: WorkSurface<"takeoffs", typeof takeoffsWork.schema>): WorkView {
-  const { page, patch, target, fixture } = s.place;
+  const { page, patch, target } = s.place;
   const { views, capture } = page;
-  const options = { target, fixture };
-  const enabled = target || fixture;
+  const options = { target };
   const core = useRead<z.output<typeof adoption.output>["value"]>(
     adoption,
-    enabled ? { views } : null,
+    target ? { views } : null,
     options,
   );
   const plans = useRead<z.output<typeof reads.plans.output>["value"]>(
     reads.plans,
-    enabled ? {} : null,
+    target ? {} : null,
     options,
   );
   const captures = useRead<z.output<typeof reads.captures.output>["value"]>(
     reads.captures,
-    enabled ? { capture } : null,
+    target ? { capture } : null,
     options,
   );
 

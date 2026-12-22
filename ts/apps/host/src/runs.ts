@@ -9,7 +9,6 @@ import {
   type RegisterRow,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
-import { scriptHoldResultSchema } from "./host-facts.ts";
 
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
 import type { OutwardSend } from "@pe/host-contracts/outward-sends";
@@ -27,8 +26,6 @@ export interface NoticeSources {
   readonly machine: Machine | null;
   readonly outwardSends?: readonly OutwardSend[];
 }
-
-const HELD_FOR_MS = 24 * 3_600_000;
 
 const OUTWARD_SEND_FOR_MS = 7 * 24 * 3_600_000;
 
@@ -48,46 +45,11 @@ const RECEIPT_GROUP: Partial<Record<ActionReceipt["state"], NoticeDraft["group"]
   failed: "failed",
 };
 
-export function receiptHold(receipt: ActionReceipt) {
-  const scriptResult =
-    "result" in receipt
-      ? receipt.result
-      : "evidence" in receipt
-        ? receipt.evidence?.result
-        : undefined;
-  const resultHeld =
-    receipt.key === "scripting.execute"
-      ? scriptHoldResultSchema.safeParse(scriptResult).data
-      : undefined;
-  const heldRefusal = receipt.refusal?.kind === "held" ? receipt.refusal : null;
-  const origin = heldRefusal?.identity.origin ?? resultHeld?.heldDetails?.origin;
-  return { heldRefusal, resultHeld, origin };
-}
-
-function receiptRow(
-  { revision, action: receipt }: NoticeSources["receipts"][number],
-  now: number,
-  hold: ReturnType<typeof receiptHold>,
-): NoticeDraft | null {
+function receiptRow({
+  revision,
+  action: receipt,
+}: NoticeSources["receipts"][number]): NoticeDraft | null {
   const who = callerWord(receipt.caller);
-  const { heldRefusal, resultHeld, origin } = hold;
-  if (heldRefusal || resultHeld)
-    return now - Date.parse(receipt.startedAt) > HELD_FOR_MS
-      ? null
-      : {
-          key: `action:${receipt.id}`,
-          group: "waits",
-          revision,
-          verb: "held",
-          what: receipt.key,
-          where: who,
-          says: resultHeld?.held ?? heldRefusal?.message ?? null,
-          at: receipt.startedAt,
-          url: origin ? routeAddress("chat").link({}, { thread: origin.threadId }) : null,
-          ...(origin
-            ? {}
-            : { refusal: "Nothing to open: do this in Revit or the web app yourself" }),
-        };
   const last = receipt.steps?.at(-1);
   const refusedTail =
     receipt.state === "incomplete" && last?.state === "failed" && last.notDispatched === true;
@@ -140,9 +102,7 @@ function receiptRow(
     where: who,
     says: `${refused && "error" in receipt ? receipt.error : failure.summary}${refusedTail ? " Earlier steps already changed something; clean up before running it again." : ""}`,
     at: receipt.startedAt,
-    url: failure.door
-      ? `${routeAddress("settings").link({ section: failure.door.section })}${failure.door.hash ? `#${failure.door.hash}` : ""}`
-      : null,
+    url: failure.door ? routeAddress("settings").link({ section: failure.door.section }) : null,
     ...(failure.door ? {} : { refusal: "No address yet: this receipt has no page" }),
     ...(failure.detail || kept.length
       ? {
@@ -180,7 +140,11 @@ function nativeTouchedRows(receipt: ActionReceipt): NoticeDraft[] {
           refusal: "No address yet: this receipt has no page",
         },
       ];
-    if (!step.touched || !["restoreFailed", "unauthorized", "unknown"].includes(step.touched.kind))
+    const failedWrite = step.touched?.kind === "wrote" && step.state !== "succeeded";
+    if (
+      !step.touched ||
+      (!failedWrite && !["restoreFailed", "unknown"].includes(step.touched.kind))
+    )
       return [];
     const touched = step.touched;
     return [
@@ -194,8 +158,8 @@ function nativeTouchedRows(receipt: ActionReceipt): NoticeDraft[] {
         says:
           touched.kind === "restoreFailed"
             ? "Revit could not restore the captured view. Check its view settings."
-            : touched.kind === "unauthorized"
-              ? "Revit changed the document outside the permitted scope."
+            : touched.kind === "wrote"
+              ? "Revit changed the document even though this step did not succeed. Check Revit before running it again."
               : touched.kind === "unknown" && touched.reason === "process-exit"
                 ? "Revit exited before answering. It may have changed the model; the outcome is unknown."
                 : "The native call's changes are unknown. Check Revit before running it again.",
@@ -219,7 +183,6 @@ function identify(
     act: row.act ?? null,
     threadId,
     author: action?.caller ?? null,
-    basis: action?.basis ?? null,
     target: action?.target ?? null,
     delivery:
       row.group === "working" || row.verb === "review"
@@ -246,10 +209,9 @@ export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
       }),
     ),
     ...sources.receipts.flatMap((receipt) => {
-      const hold = receiptHold(receipt.action);
       const caller = receipt.action.caller;
-      const threadId = hold.origin?.threadId ?? (caller.kind === "pea" ? caller.thread : null);
-      const parent = receiptRow(receipt, now, hold);
+      const threadId = caller.kind === "pea" ? caller.thread : null;
+      const parent = receiptRow(receipt);
       return [
         ...(parent ? [identify(parent, receipt, threadId)] : []),
         ...nativeTouchedRows(receipt.action).map((row) => identify(row, receipt, threadId)),

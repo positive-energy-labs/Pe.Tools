@@ -6,7 +6,6 @@ using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Loader;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
-using Pe.Revit.Scripting.Transport;
 using Pe.Revit.Tasks;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
@@ -30,7 +29,6 @@ public sealed class ReviewedStepChainProofTests {
             var detail = OpRegistry.All.Single(op => op.Key == "revit.detail.parameter-values");
             var apply = OpRegistry.All.Single(op => op.Key == "revit.apply.parameter-values");
             using var queue = new RevitTaskQueue(ui);
-            using var scripting = new ScriptingBridgeMessageHandler(() => ui);
             var serializer = JsonSerializer.Create(SdkOperations.Json);
 
             (ParameterTarget? Current, DocumentBasisRef? After) Run(
@@ -43,7 +41,7 @@ public sealed class ReviewedStepChainProofTests {
                 }.ToString(Formatting.None);
                 var reply = ProductOpDispatcher.RunSdkAsync(op, ui, Guid.NewGuid().ToString(),
                     JsonConvert.SerializeObject(request, SdkOperations.Json), target, "test-reviewed-chain",
-                    (_, _, _, _, _, _) => { }, CancellationToken.None, queue, scripting);
+                    (_, _, _, _, _, _) => { }, CancellationToken.None, queue);
                 Assert.That(reply.IsCompleted, Is.True, "The SDK must dispatch inline in this Revit API context.");
                 var (verdict, code, message, result, _, evidence) = reply.GetAwaiter().GetResult();
                 var diagnostic = $"{op.Key} returned verdict={verdict}, code={code}, message={message}";

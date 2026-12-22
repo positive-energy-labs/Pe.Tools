@@ -12,6 +12,7 @@ interface Access {
 
 export interface RouteField<S extends z.ZodType = z.ZodType> extends Access {
   schema: S;
+  readonly initial?: unknown;
   codec: Codec<z.output<S>>;
 }
 
@@ -74,24 +75,14 @@ export function field<S extends z.ZodType, const A extends Access>(
   return { schema, codec: codec ?? codecOf(schema), ...access };
 }
 
-export type Resolve = (
-  input: Record<string, unknown>,
-  facts: Record<string, unknown>,
-) => { ok: true; patch: Record<string, JsonValue> } | { ok: false; error: string };
-
 export type Fields = Record<string, RouteField>;
 
 export interface RouteDeclaration<F extends Fields = Fields> {
   path: `/${string}`;
   title: string;
   fields: F;
-  module?: string;
-  conflict?: (page: Record<string, unknown>) => { key: string; error: string } | null;
   agent?: {
     policy: string;
-    finds?: readonly string[];
-    words?: z.ZodObject<Record<string, z.ZodString>>;
-    resolve?: Resolve;
   };
 }
 

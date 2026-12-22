@@ -208,7 +208,6 @@ export function createContributionContent(options: {
           sourcePath: c.memberPath,
           title: `${pod.name}: ${c.name}`,
           description: c.description ?? "",
-          ...(c.mode ? { mode: c.mode } : {}),
         })),
       }),
     );

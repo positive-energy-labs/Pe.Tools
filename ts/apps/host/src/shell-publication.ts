@@ -71,6 +71,3 @@ export const immutable = <T>(value: T): T => {
   freeze(copy);
   return copy;
 };
-
-export const inventoryIdentity = ({ Inventory: { outcome } }: HostCut) =>
-  outcome.kind === "success" && [outcome.value.documents, outcome.value.saveAs];

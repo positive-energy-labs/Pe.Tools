@@ -50,7 +50,7 @@ import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { closeSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { tools } from "@pe/product-catalog/actions";
-import { runSemanticAction } from "@pe/product-catalog/client/actions";
+import { submitAction } from "@pe/product-catalog/client/actions";
 import { localOperations } from "@pe/rooms-contract/local-operations";
 import { regionCode, roomsWork, takeoffsWork } from "@pe/rooms-contract/product";
 import {
@@ -1087,7 +1087,17 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     },
   });
   const token = mintContext({ kind: "human", via: "cli" });
+  const run = { thread: "families-review", turn: "one" };
+  const planner = {
+    kind: "pea",
+    context: "t3:families-review:one",
+    thread: run.thread,
+    run,
+  } as const;
+  const peaToken = mintContext(planner);
   try {
+    await settle(Context.get(host.serviceContext, RunRegistry).open(run, [], false));
+    const peaClient = commandClient(host, peaToken);
     const client = commandClient(host, token);
     const work = bindWork("families", DOC_KEY);
     const store = makeFamiliesHeavyStore(Context.get(host.serviceContext, HeavyReadCache));
@@ -1129,8 +1139,10 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     const preview = await client.execute("families.apply.preview", input);
     expect(preview).toMatchObject({ state: "succeeded" });
     expect(nativeInputs).toHaveLength(0);
-    const applied = await client.execute("families.apply", input);
+    const applied = await peaClient.execute("families.apply", input);
     expect(applied).toMatchObject({
+      caller: planner,
+      claims: [{ kind: "receipt", id: preview.id }],
       state: "succeeded",
       previewRef: preview.id,
       retirements: [{ paths: [["cells", cells[0], "edit"]] }],
@@ -1210,22 +1222,33 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     );
     const namedInput = await readScope(reviewed.revision);
     expect(
-      await client.execute("families.plan", namedInput, exactTarget, namedPlanId),
+      await peaClient.execute("families.plan", namedInput, exactTarget, namedPlanId),
     ).toMatchObject({
       state: "succeeded",
       prepared: { state: "unprepared" },
       result: { sealedPlan: { kind: "batch" } },
     });
     convergedPatch = true;
-    expect(await client.execute("families.apply.preview", namedInput)).toMatchObject({
+    const shared = await peaClient.execute("families.apply.preview", namedInput);
+    expect(shared).toMatchObject({
       state: "succeeded",
+      caller: planner,
+      result: { seal: { caller: planner } },
     });
+    const author = { kind: "human", via: "cli" };
     expect(await client.execute("families.apply", namedInput)).toMatchObject({
       state: "succeeded",
+      caller: author,
+      result: { seal: { caller: author } },
+      claims: [
+        { kind: "receipt", id: namedPlanId },
+        { kind: "receipt", id: shared.id },
+      ],
       retirements: [{ paths: [["patch", "edit"]] }],
     });
     expect(nativeInputs.at(-1)).toMatchObject({ plan: namedPlanId });
   } finally {
+    retireContext(peaToken);
     retireContext(token);
     await host.close();
   }
@@ -1999,13 +2022,9 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
         sha256: null,
         work: { key: fileWork, revision: workEnv.revision },
       };
-      const adoptReceipt = await runSemanticAction(
-        "settings.adopt",
-        adoptInput,
-        { kind: "host" },
-        undefined,
+      const adoptReceipt = await submitAction(
+        { id: adoptId, key: "settings.adopt", target: { kind: "host" }, input: adoptInput },
         origin.baseUrl,
-        () => adoptId,
         10_000,
       );
       expect(adoptReceipt.state).toBe("succeeded");
@@ -2064,13 +2083,9 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       expect(staged.ok).toBe(true);
 
       const applyInput = { work: { key: fileWork, revision: staged.revision } };
-      const applyReceipt = await runSemanticAction(
-        "settings.apply",
-        applyInput,
-        { kind: "host" },
-        undefined,
+      const applyReceipt = await submitAction(
+        { id: randomUUID(), key: "settings.apply", target: { kind: "host" }, input: applyInput },
         origin.baseUrl,
-        () => randomUUID(),
         10_000,
       );
       expect(applyReceipt.state).toBe("succeeded");
@@ -2120,13 +2135,14 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       const applyUrl = `${host.baseUrl}/pe/route-state/settings/apply?file=${encodeURIComponent("firm/Settings/ducts.json")}`;
 
       const work0 = (await (await fetch(workUrl)).json()) as { revision: number };
-      const adoptReceipt = await runSemanticAction(
-        "settings.adopt",
-        { sha256: null, work: { key: fileWork, revision: work0.revision } },
-        { kind: "host" },
-        undefined,
+      const adoptReceipt = await submitAction(
+        {
+          id: randomUUID(),
+          key: "settings.adopt",
+          target: { kind: "host" },
+          input: { sha256: null, work: { key: fileWork, revision: work0.revision } },
+        },
         origin.baseUrl,
-        () => randomUUID(),
         10_000,
       );
       expect(adoptReceipt.state).toBe("succeeded");
@@ -2171,13 +2187,14 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
         });
       });
 
-      const applyReceipt = await runSemanticAction(
-        "settings.apply",
-        { work: { key: fileWork, revision: stagedA.revision } },
-        { kind: "host" },
-        undefined,
+      const applyReceipt = await submitAction(
+        {
+          id: randomUUID(),
+          key: "settings.apply",
+          target: { kind: "host" },
+          input: { work: { key: fileWork, revision: stagedA.revision } },
+        },
         origin.baseUrl,
-        () => randomUUID(),
         10_000,
       );
       expect(applyReceipt.state).toBe("succeeded");
@@ -2223,13 +2240,14 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       const workUrl = `${host.baseUrl}/pe/route-state/settings?file=${encodeURIComponent("firm/Settings/ducts.json")}`;
       const applyUrl = `${host.baseUrl}/pe/route-state/settings/apply?file=${encodeURIComponent("firm/Settings/ducts.json")}`;
       const work0 = (await (await fetch(workUrl)).json()) as { revision: number };
-      const adopted = await runSemanticAction(
-        "settings.adopt",
-        { sha256: null, work: { key: fileWork, revision: work0.revision } },
-        { kind: "host" },
-        undefined,
+      const adopted = await submitAction(
+        {
+          id: randomUUID(),
+          key: "settings.adopt",
+          target: { kind: "host" },
+          input: { sha256: null, work: { key: fileWork, revision: work0.revision } },
+        },
         origin.baseUrl,
-        () => randomUUID(),
         10_000,
       );
       expect(adopted.state).toBe("succeeded");

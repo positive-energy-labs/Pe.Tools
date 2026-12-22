@@ -349,11 +349,6 @@ export async function resolveHomes(
   return result;
 }
 
-export function firmSettingsDir(facts?: HomeFacts): string | null {
-  const firm = firmHome(facts).root;
-  return firm && productPath(firm).join(firm, productPathNames.homeSettingsDirectoryName);
-}
-
 export interface TargetDocumentRow {
   readonly sessionId: string;
   readonly act: DocumentActTarget;

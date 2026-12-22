@@ -1,5 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
-import { homeWriteRowSchema, type Caller, type SettingTier } from "@pe/host-contracts/agent";
+import { homeWriteRowSchema, type SettingTier } from "@pe/host-contracts/agent";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
 import { desktopProject } from "@pe/host-internal/home-files";
 import { homes, projectHomeAcceptance } from "@pe/host-internal/target-homes";
@@ -20,11 +20,11 @@ import {
 } from "./home-apply.ts";
 import { reconcilePackageChanges } from "./pod-index.ts";
 import { throughPodUndoDoor } from "./settings.ts";
-import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
 
 import { productPathNames } from "@pe/host-contracts/contracts";
-import type { Refused, RequestIdentityValue } from "@pe/host-core";
+import { workAuthor, type Refused, type RequestIdentityValue } from "@pe/host-core";
+import { isHomeUndoAuthor } from "@pe/host-core/homes";
 import type { TimelineSource } from "./reads/work-timeline.ts";
 
 type HomeWriteRow = z.infer<typeof homeWriteRowSchema>;
@@ -79,7 +79,7 @@ const timelineRow = (row: HomeWriteRecord, of: HomeWriteOf): HomeWriteRow => ({
   relPath: row.at.relPath,
   sha256: row.sha256,
   priorSha256: row.priorSha256,
-  by: row.by,
+  by: workAuthor(row.by)?.by ?? "unknown",
   at: new Date(row.atMs).toISOString(),
   owner: of.kind === "setting" ? of.owner : of.pod,
   undoneBySeq: row.undoneBySeq,
@@ -134,16 +134,18 @@ export function createHomeWriteTimelineSource(
           of.kind === "setting"
             ? owners.has(of.owner) && homeIds.has(row.at.homeId)
             : podFiles.has(`${of.pod}/${of.member}`);
-        return shown ? [{ row, of }] : [];
+        if (!shown) return [];
+        const ownSave = row.undoOfSeq === null && isHomeUndoAuthor(row, by);
+        return [{ row, of, ownSave }];
       });
-      const saves = log.filter(({ row }) => row.undoOfSeq === null && row.by.kind === by);
+      const saves = log.filter(({ ownSave }) => ownSave);
       const latest = saves.findLast(({ row }) => row.undoneBySeq === null);
       const undone = saves.findLast(({ row }) => row.undoneBySeq !== null);
       const undoneAt = undone && all.find((row) => row.seq === undone.row.undoneBySeq)?.atMs;
       return {
-        rows: log.map(({ row, of }) => ({
+        rows: log.map(({ row, of, ownSave }) => ({
           ...timelineRow(row, of),
-          undoable: row.undoOfSeq === null && undoRefusal(row, of, all) === null,
+          undoable: ownSave && undoRefusal(row, of, all) === null,
         })),
         undo: latest
           ? {
@@ -161,28 +163,28 @@ export function createHomeWriteTimelineSource(
           : null,
       };
     },
-    async step(direction, ref, caller) {
+    async step(direction, ref, writer) {
       if (direction !== "undo" || !("homeWrite" in ref))
         throw Error("Home writes support undo only.");
       const row = (await homeWriteLog(services)).find((write) => write.seq === ref.homeWrite);
       const of = row && homeWriteOf(row);
-      if (!row || !of)
+      if (
+        !row ||
+        !of ||
+        row.undoOfSeq !== null ||
+        !isHomeUndoAuthor(row, workAuthor(writer.caller)?.key ?? null)
+      )
         throw Error("This home write is no longer available to undo. Re-read the Timeline.");
       const managed = ownerUndoRefusal(of);
       if (managed) throw Error(managed);
-      const identity: RequestIdentityValue = {
-        requestId: randomUUID(),
-        caller,
-        readOnly: caller.kind !== "human" && caller.kind !== "pea",
-      };
       if (of.kind === "setting") {
-        const undone = await undoHome(services, row.seq, identity);
+        const undone = await undoHome(services, row.seq, writer);
         if (!undone.ok) throw refusedError(undone.refused);
         return undone.value;
       }
       // effect-edge: island, phase 5
       const undone = await Effect.runPromise(
-        throughPodUndoDoor(of.pod, of.member, row.at, () => undoHome(services, row.seq, identity), {
+        throughPodUndoDoor(of.pod, of.member, row.at, () => undoHome(services, row.seq, writer), {
           homesServices: services,
         }).pipe(Effect.provide(NodeServices.layer)),
       );
@@ -200,29 +202,17 @@ export const settingsGatewayLocal = (
   "settings.tiers.write": async (
     input: unknown,
     scope: { readonly documentKey?: string } | undefined,
-    ctx:
-      | {
-          readonly caller?: Caller;
-          readonly identity?: RequestIdentityValue;
-          readonly expectedPath?: string;
-        }
-      | undefined,
+    {
+      identity,
+      expectedPath,
+    }: { readonly identity: RequestIdentityValue; readonly expectedPath?: string },
   ) => {
     const pointer = scope ? await resolvePointer(scope) : undefined;
-    const identity: RequestIdentityValue =
-      ctx?.identity ??
-      (ctx?.caller
-        ? {
-            requestId: randomUUID(),
-            caller: ctx.caller,
-            readOnly: ctx.caller.kind !== "human" && ctx.caller.kind !== "pea",
-          }
-        : { requestId: randomUUID(), caller: { kind: "anonymous" }, readOnly: true });
     const wrote = await writeSettingTier(input as never, {
       pointer,
       identity,
       services,
-      expectedPath: ctx?.expectedPath,
+      expectedPath,
     });
     if (!wrote.ok)
       throw { status: wrote.status, message: wrote.message, problem: "settings.write" };

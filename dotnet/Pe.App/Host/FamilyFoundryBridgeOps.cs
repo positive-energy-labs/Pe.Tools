@@ -39,33 +39,33 @@ internal static class FamilyFoundryBridgeOps {
         return PlanFamilies(request.SpecJson, document.Value, null, request.ExecutionOptions, cancellationToken);
     }
 
-    [Op("family.apply", OpSubject.FamilyDocument, OpTouches.Geometry, Internal = true, Does = "Reconcile the active family document to a saved spec or supplied draft, refusing plan drift, and write the run receipt beside its operation output.", Title = "Apply Family", Finds = ["family", "spec", "apply", "plan-hash", "receipt"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
+    [Op("family.apply", OpSubject.FamilyDocument, OpTouches.Geometry, Internal = true, Does = "Reconcile the active family document to a saved spec or supplied draft, refusing plan drift, and write the run receipt beside its operation output.", Title = "Apply Family", Finds = ["family", "spec", "apply", "plan-hash", "receipt"], Cost = OpCost.Mutation)]
     private static FamilyFoundryApplyData ApplyFamily(FamilyApplyRequest request, FamilyDocument document, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         return ApplyWithReceipt("family.apply", request.SpecJson, request.Source,
             request.ExpectedPlanHashes, document.Value, request.ExecutionOptions, plan: request.Plan, cancellationToken: cancellationToken);
     }
 
-    [Op("families.capture", OpSubject.Elements, OpTouches.Geometry, Does = "Open selected loaded families read-only and capture each as a family.json spec with coverage.", Title = "Capture Loaded Families", Finds = ["families", "family-json", "capture", "spec", "coverage"], Cost = OpCost.Expensive, Actor = OpActor.Any)]
+    [Op("families.capture", OpSubject.Elements, OpTouches.Geometry, Does = "Open selected loaded families read-only and capture each as a family.json spec with coverage.", Title = "Capture Loaded Families", Finds = ["families", "family-json", "capture", "spec", "coverage"], Cost = OpCost.Expensive)]
     private static FamiliesCaptureData CaptureLoaded(FamiliesCaptureRequest request, ProjectDocument document, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         return CaptureFamilies(request.FamilyIds, document.Value);
     }
 
-    [Op("families.plan", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Diff an inline family spec against exactly the passed `familyNames` (exact loaded family names; the spec's `select` only when none are passed) and return the plan per family, each with the id its name resolved to and a deterministic hash. A name that resolves to no single editable family is a refused entry with a null id.", Title = "Plan Loaded Families", Finds = ["families", "spec", "plan", "plan-hash", "reconcile", "bulk"], Cost = OpCost.Expensive, Actor = OpActor.Any)]
+    [Op("families.plan", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Diff an inline family spec against exactly the passed `familyNames` (exact loaded family names; the spec's `select` only when none are passed) and return the plan per family, each with the id its name resolved to and a deterministic hash. A name that resolves to no single editable family is a refused entry with a null id.", Title = "Plan Loaded Families", Finds = ["families", "spec", "plan", "plan-hash", "reconcile", "bulk"], Cost = OpCost.Expensive)]
     private static FamilyFoundryPlanData PlanLoaded(FamiliesPlanRequest request, ProjectDocument document, TransactRead scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         return PlanFamilies(request.SpecJson, document.Value, request.FamilyNames, request.ExecutionOptions, cancellationToken);
     }
 
-    [Op("families.apply", OpSubject.Document, OpTouches.Geometry, Internal = true, Does = "Reconcile explicit loaded families to a saved spec or supplied draft, refusing plan drift per family and any family reloaded since the plan (its name now resolves to another id), and write the run receipt beside its operation output.", Title = "Apply Loaded Families", Finds = ["families", "spec", "apply", "plan-hash", "receipt", "bulk"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
+    [Op("families.apply", OpSubject.Document, OpTouches.Geometry, Internal = true, Does = "Reconcile explicit loaded families to a saved spec or supplied draft, refusing plan drift per family and any family reloaded since the plan (its name now resolves to another id), and write the run receipt beside its operation output.", Title = "Apply Loaded Families", Finds = ["families", "spec", "apply", "plan-hash", "receipt", "bulk"], Cost = OpCost.Mutation)]
     private static FamilyFoundryApplyData ApplyLoaded(FamiliesApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         return ApplyWithReceipt("families.apply", request.SpecJson, request.Source,
             request.ExpectedPlanHashes, document.Value, request.ExecutionOptions, familyNames: request.FamilyNames, plan: request.Plan, cancellationToken: cancellationToken);
     }
 
-    [Op("family.build", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Build a new Revit family (.rfa) from a family spec JSON file on disk. Nested families resolve beside the spec, or in `modelDirectory`, as a sibling .json spec or .rfa. Touches no open document: the .rfa lands in a fresh run folder beside its receipt and the result names both paths. A build converges or fails; the failure message lists the residue.", Title = "Build Family", Finds = ["family", "family-json", "build", "rfa", "template", "spec", "receipt", "create family"], Cost = OpCost.Mutation, Actor = OpActor.Any,
+    [Op("family.build", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Build a new Revit family (.rfa) from a family spec JSON file on disk. Nested families resolve beside the spec, or in `modelDirectory`, as a sibling .json spec or .rfa. Touches no open document: the .rfa lands in a fresh run folder beside its receipt and the result names both paths. A build converges or fails; the failure message lists the residue.", Title = "Build Family", Finds = ["family", "family-json", "build", "rfa", "template", "spec", "receipt", "create family"], Cost = OpCost.Mutation,
         Example = "{ \"specPath\": \"C:/Pods/my-pod/settings/family/air-handler.json\" }", Thread = OpThread.Revit)]
     private static FamilyBuildData BuildFamily(FamilyBuildRequest request, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();

@@ -17,7 +17,6 @@ const contracts = `${contractPackage}src/`;
 const tooling = new Set([
   "apps/host/scripts/run-t3-pe.ts",
   "apps/web/vite.config.ts",
-  "packages/host-contracts/scripts/native-adapter-schema.ts",
   "packages/host-contracts/scripts/route-links-cs.ts",
   "packages/host-contracts/scripts/verify-live.ts",
 ]);
@@ -142,7 +141,6 @@ const insulation = [
       ["agent/history.ts", "historyListSchema"],
       ["agent/instances.ts", "InstancesStart"],
       ["agent/machine.ts", "MachineNotice"],
-      ["agent/machine.ts", "UpdateTimingReport"],
       ["agent/page-keys.ts", "OrbitLook"],
       ["agent/page-keys.ts", "orbitLooks"],
       ["agent/page-keys.ts", "toggleLayer"],
@@ -156,7 +154,6 @@ const insulation = [
       ["agent/reading.ts", "Reading"],
       ["agent/reading.ts", "ReadingRequest"],
       ["agent/reading.ts", "readingKey"],
-      ["agent/receipts.ts", "ReceiptFaultCode"],
       ["agent/route-address.ts", "placeLink"],
       ["agent/route-address.ts", "placeSearch"],
       ["agent/route-directory.ts", "routePath"],
@@ -181,6 +178,7 @@ const insulation = [
       ["agent/subject-ref.ts", "documentKeyOf"],
       ["agent/subject-ref.ts", "nameOf"],
       ["native-adapter.ts", "NativeMessageEvent"],
+      ["native-adapter.ts", "nativeMessageSchema"],
       ["native-adapter.ts", "NativeWebView"],
       ["native-adapter.ts", "RendererMessage"],
       ["native-adapter.ts", "postRendererMessage"],
@@ -225,10 +223,6 @@ const insulation = [
 ] as const;
 
 const toolingOnly = [
-  [
-    "native-adapter.ts#nativeAdapterSchema",
-    "packages/host-contracts/scripts/native-adapter-schema.ts",
-  ],
   ["node/service-identity.ts#devFrontendPort", "apps/web/vite.config.ts"],
   ["node/service-identity.ts#devT3Home", "apps/host/scripts/run-t3-pe.ts"],
 ] as const;
@@ -249,8 +243,6 @@ function forwarded(entry: string, origin: string) {
       return /\/node_modules\/@pe\/revit-client\/pe-service\.ts$/.test(origin);
     case `${contracts}agent/catalog.ts`:
       return origin === `${contractPackage}generated/host-ops.generated.ts`;
-    case `${contracts}operation-types.ts`:
-      return origin === `${contractPackage}generated/host-answers.generated.ts`;
     default:
       return false;
   }

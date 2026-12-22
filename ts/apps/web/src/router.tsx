@@ -7,9 +7,8 @@ import {
 } from "@tanstack/react-router";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { routeTree } from "./routeTree.gen";
-import { historyOf, searchCodec } from "./route/url";
+import { searchCodec } from "./route/url";
 import { restoreKnobsFromUrl } from "./knobs/knob-url";
-import { feed } from "#/work/feed";
 const appRouteTree = routeTree;
 function NotFound() {
   return (
@@ -36,7 +35,7 @@ function RouteError({ error, reset }: ErrorComponentProps) {
 
 export function getRouter() {
   if (import.meta.env.DEV && browserHasDocument()) restoreKnobsFromUrl();
-  const router = createTanStackRouter({
+  return createTanStackRouter({
     routeTree: appRouteTree,
     ...(!browserHasDocument() ? { history: createMemoryHistory({ initialEntries: ["/"] }) } : {}),
     scrollRestoration: true,
@@ -46,9 +45,6 @@ export function getRouter() {
     defaultErrorComponent: RouteError,
     ...searchCodec,
   });
-  if (browserHasDocument()) feed.bindAddress(historyOf(router));
-
-  return router;
 }
 
 declare module "@tanstack/react-router" {

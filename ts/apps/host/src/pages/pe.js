@@ -10,17 +10,17 @@
       null,
     lastRun: null,
   };
-  const target = new URLSearchParams(location.search).get("target");
+  const address = new URLSearchParams(location.search);
+  const target = address.get("target");
+  const session = address.get("session") || undefined;
+  const nativeSurface = address.get("surface");
+  const scope = { target: target ?? undefined, session };
   Object.defineProperty(pe, "doc", { value: target, enumerable: true });
-  const pageInput = (body) => ({
+  const pageInput = (body, after) => ({
     params: { slug: pe.slug },
-    ...(body === undefined ? {} : { body }),
+    query: { ...scope, after },
+    body,
   });
-  const doorInput = pageInput;
-  const LOAD =
-    (typeof document !== "undefined" &&
-      document.querySelector?.('meta[name="pe-page-load"]')?.getAttribute("content")) ||
-    null;
   pe.fetch = (input, init = {}) => {
     const url = new URL(
       typeof input === "string" || input instanceof URL ? input : input.url,
@@ -29,19 +29,15 @@
     if (url.origin !== location.origin) return fetch(input, init);
     const h = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
     h.set(RUNTIME.header, RUNTIME.service);
-    if (LOAD) h.set(RUNTIME.load.header, LOAD);
+    if (RUNTIME.build) h.set("x-pe-web-build", RUNTIME.build);
+    if (pe.slug) h.set("x-pe-page", pe.slug);
+    if (address.get("at")) h.set("x-pe-history-point", address.get("at"));
     return fetch(input, { ...init, headers: h });
   };
   const client = "__PE_CLIENT_SLOT__";
-  const nativeView =
-    typeof document === "undefined"
-      ? null
-      : document.querySelector?.('meta[name="pe-native-view"]');
-  const nativeSurface = nativeView?.getAttribute("data-surface");
   const streamUrl = (path) => {
     const url = new URL(path, location.href);
     url.searchParams.set(RUNTIME.query, RUNTIME.service);
-    if (LOAD) url.searchParams.set(RUNTIME.load.query, LOAD);
     return url.href;
   };
   const line = (id, role, background, message) => {
@@ -133,7 +129,7 @@
       j = typeof b === "string" ? JSON.parse(b) : b;
       if (j.error && typeof j.error === "object")
         j = { ...j.error.details, message: j.error.message };
-      m = j.message || j.error || j.title || m;
+      m = j.message || j.reason || j.refusal?.detail || j.error || j.title || m;
     } catch {}
     const issue = j?.issues?.[0] ?? j?.evidence?.issues?.[0];
     const discoveryRefusal = j?.code === "pod.discovery.exceeded" && j.notDispatched === true;
@@ -173,7 +169,7 @@
 
   pe.documentAct = async () => {
     if (target === null) throw new Error("This Page was opened on no document.");
-    const r = await summary();
+    const r = await operationRead("revit.context.summary", {});
     if (!r.ok) return fail(r);
     const opened = openingOf(r);
     if (!opened) throw new Error(`The host named no exact opening of ${target}.`);
@@ -189,17 +185,19 @@
     first.fence.keyEpoch === second.fence.keyEpoch;
 
   const catalogListeners = new Set();
-  const summary = () =>
-    whenDiscovered(() =>
-      client.response("page.call", doorInput({ key: "revit.context.summary", request: {} })),
-    );
   const openingOf = (r) => {
     const key = r.headers.get("x-pe-resolved-document-key");
     const fence = r.headers.get("x-pe-resolved-fence");
-    return key && fence
+    const resolved = r.headers.get("x-pe-resolved-session");
+    return key &&
+      fence &&
+      decodeURIComponent(key) === target &&
+      resolved &&
+      (!session || session === resolved)
       ? {
           kind: "document",
-          key: decodeURIComponent(key),
+          key: target,
+          session: resolved,
           fence: JSON.parse(decodeURIComponent(fence)),
         }
       : null;
@@ -216,7 +214,7 @@
   const readCatalog = async (query) => {
     const answers = answeredFor;
     const response = await whenDiscovered(() =>
-      client.response("page.find", { ...pageInput(), query }),
+      client.response("capabilities.find", { query: { ...query, ...scope } }),
     );
     const answer = await json(response);
     const opened = openingOf(response);
@@ -231,12 +229,38 @@
       ...(actions ? { actions: "true" } : {}),
     });
 
-  pe.read = async (key, request = {}, expectedDocument) =>
-    json(
-      await whenDiscovered(() =>
-        client.response("page.call", doorInput({ key, request, expectedDocument })),
-      ),
+  const checkOpening = (expected) => {
+    if (expected && (expected.key !== target || !expected.fence))
+      throw Error("Expected the opening of this Page's document.");
+  };
+  const operationRead = async (key, request, expected) => {
+    checkOpening(expected);
+    if (expected && RUNTIME.operations[key] === "nothing")
+      throw Error(`'${key}' selects its evidence in its request`);
+    const headers = {
+      ...(session && { "x-pe-bridge-session-id": session }),
+      ...(target && { "x-pe-document-key": encodeURIComponent(target) }),
+      ...(expected && {
+        "x-pe-document-fence": encodeURIComponent(JSON.stringify(expected.fence)),
+      }),
+    };
+    const response = await whenDiscovered(() =>
+      client.response("operation.call", { body: { key, request } }, { headers }),
     );
+    if (response.ok && expected && !pe.sameDocumentAct(openingOf(response), expected))
+      throw Error("The document opening changed. Read it again before acting.");
+    return response;
+  };
+  pe.read = async (key, request = {}, expectedDocument) => {
+    const read = key.replace(/^op:/, "");
+    if (Object.hasOwn(RUNTIME.operations, read))
+      return json(await operationRead(read, request, expectedDocument));
+    if (expectedDocument) throw Error(`'${read}' selects its evidence in its request`);
+    const answer = await json(
+      await whenDiscovered(() => client.response("reads.value", { body: { read, args: request } })),
+    );
+    return answer.value ?? null;
+  };
 
   const beginFrameOpen = () => {
     const { port1, port2 } = new MessageChannel();
@@ -261,31 +285,54 @@
     };
   };
 
-  const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
+  const act = async (key, input, expectedDocument, canOpen = () => true) => {
     const requestId = crypto.randomUUID();
     const opens = key.startsWith("page:") || (key.startsWith("route:") && key.endsWith(".open"));
     const frameOpen = opens && window.parent && window.parent !== window ? beginFrameOpen() : null;
     let reply = null;
     try {
       if (frameOpen) await frameOpen.ready;
-      const opening = opens
+      checkOpening(expectedDocument);
+      let opening;
+      if (opens) {
+        const { hostStart, ticket } = await json(
+          await whenDiscovered(() => client.response("places.get", {})),
+        );
+        opening = { requestId, hostStart, ticket };
+      }
+      const doKey = key.includes(":") ? key : `op:${key}`;
+      const needs = RUNTIME.operations[doKey.slice(3)];
+      const destination = target
         ? {
-            requestId,
-            ...(await json(
-              await client.response("page.state", { ...pageInput(), query: { opening: 1 } }),
-            )),
+            kind: "document",
+            key: target,
+            session,
+            fence: expectedDocument?.fence,
           }
-        : undefined;
+        : session && (opens || needs === "session")
+          ? { kind: "session", session }
+          : needs === "session"
+            ? undefined
+            : { kind: "host" };
+      const body = {
+        key: doKey,
+        input,
+        id: requestId,
+        opening,
+        target: destination,
+        surface: nativeSurface || "web",
+      };
       const outcome = await json(
-        await sendAct(() =>
-          client.response(
-            "page.act",
-            doorInput({ key, input, expectedDocument, mode, id: requestId, opening }),
-          ),
-        ),
+        await sendAct(() => client.response("capabilities.act", { body })),
       );
-      if (outcome.kind === "refused")
-        throw Object.assign(new Error(outcome.reason), { refusal: outcome });
+      if (outcome.kind === "refused") {
+        banner(outcome.reason, outcome);
+        throw Object.assign(new Error(outcome.reason), {
+          refusal: outcome,
+          code: outcome.code,
+          actionId: outcome.actionId,
+        });
+      }
       if (outcome.kind === "opened") {
         if (canOpen()) {
           if (nativeSurface === "revit-strip" && window.top === window)
@@ -300,25 +347,44 @@
       let row = outcome.result.receipt;
       const id = row.id;
       while (row.state === "running") {
-        await new Promise((ok) => setTimeout(ok, 250));
-        [row = row] = await json(
+        const rows = await json(
           await whenDiscovered(() =>
-            client.response("page.actions", { ...pageInput(), query: { id } }),
+            client.response(
+              "actions.read",
+              { query: { id, wait: 30000 } },
+              {
+                headers:
+                  row.target.kind === "document"
+                    ? { "x-pe-document-key": encodeURIComponent(row.target.key) }
+                    : {},
+              },
+            ),
           ),
         );
+        if (rows[0]?.id !== id) throw Error(`Action ${id} is unconfirmed. Check its receipt.`);
+        row = rows[0];
       }
       return row;
+    } catch (error) {
+      error.actionId ??= requestId;
+      throw error;
     } finally {
       frameOpen?.finish(reply);
     }
   };
 
   pe.do = async (key, input = {}, expectedDocument) => {
-    if (key.startsWith("script:"))
+    if (key.startsWith("script:")) {
+      if (
+        input !== undefined &&
+        (typeof input !== "object" || input === null || Array.isArray(input))
+      )
+        throw new Error("pe.do script options must be a plain object.");
       return pe.script(key, {
         ...input,
-        expectedDocument: expectedDocument ?? input.expectedDocument,
+        ...(expectedDocument !== undefined ? { expectedDocument } : {}),
       });
+    }
     const row = await act(key, input, expectedDocument);
     if (row.state !== "succeeded")
       throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
@@ -333,10 +399,43 @@
     return `script:@${at[1]}/${member}`;
   };
 
-  pe.script = async (
-    keyOrPath,
-    { input, mode, permissionMode, timeoutSeconds = 120, expectedDocument } = {},
-  ) => {
+  const SCRIPT_OPTION_KEYS = new Set(["input", "rollback", "timeoutSeconds", "expectedDocument"]);
+  const DIFF_OPTION_KEYS = new Set([
+    "script",
+    "input",
+    "timeoutSeconds",
+    "expect",
+    "expectedDocument",
+  ]);
+  const assertPlainObject = (value, label) => {
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+      throw new Error(`${label} must be a plain object.`);
+  };
+  const validateScriptOptions = (options, allowedKeys, label) => {
+    assertPlainObject(options, label);
+    for (const key of Object.keys(options)) {
+      if (!allowedKeys.has(key))
+        throw new Error(
+          `${label} does not accept option '${key}'. Scripts own their Revit transactions natively; pass { rollback: true } to pe.script(keyOrPath, { input, rollback: true, expectedDocument }) to preview changes.`,
+        );
+    }
+    if (
+      "rollback" in options &&
+      options.rollback !== undefined &&
+      typeof options.rollback !== "boolean"
+    )
+      throw new Error(`${label} option 'rollback' must be a boolean.`);
+    if (
+      "timeoutSeconds" in options &&
+      options.timeoutSeconds !== undefined &&
+      (typeof options.timeoutSeconds !== "number" || !Number.isFinite(options.timeoutSeconds))
+    )
+      throw new Error(`${label} option 'timeoutSeconds' must be a finite number.`);
+  };
+
+  pe.script = async (keyOrPath, options = {}) => {
+    validateScriptOptions(options, SCRIPT_OPTION_KEYS, "pe.script");
+    const { input, rollback, timeoutSeconds = 120, expectedDocument } = options;
     const inline = keyOrPath.includes("\n") || !/^script:@|\.csx?$/i.test(keyOrPath);
     let key = inline || keyOrPath.startsWith("script:@") ? keyOrPath : scriptKey(keyOrPath);
     let scriptContent = inline ? keyOrPath : undefined;
@@ -347,30 +446,15 @@
       if (!r.ok) return fail(r);
       scriptContent = await r.text();
     }
-    const permission =
-      mode === "safe"
-        ? "ReadOnly"
-        : mode === "full"
-          ? "WriteTransaction"
-          : (mode ?? permissionMode ?? "ReadOnly");
+    const body = {
+      ...(input === undefined ? {} : { input }),
+      ...(rollback === undefined ? {} : { rollback }),
+      timeoutSeconds,
+    };
     const row =
       scriptContent === undefined
-        ? await act(
-            key,
-            { input, timeoutSeconds },
-            expectedDocument,
-            mode === "safe" || mode === "full" ? mode : permission === "ReadOnly" ? "safe" : "full",
-          )
-        : await act(
-            "op:scripting.execute",
-            {
-              input,
-              timeoutSeconds,
-              scriptContent,
-              permissionMode: permission,
-            },
-            expectedDocument,
-          );
+        ? await act(key, body, expectedDocument)
+        : await act("op:scripting.execute", { ...body, scriptContent }, expectedDocument);
     const answered = row.result ?? row.evidence?.result;
     const record = answered && typeof answered === "object" ? answered : null;
     pe.lastRun = record;
@@ -451,10 +535,14 @@
       typeof run.script !== "string"
     )
       throw new Error(
-        'pe.diff takes the run itself: pe.diff({ script: "heals/x.csx", input, expect: [ids] }, parameterNames). The (elementIds, parameterNames, run) form is retired; the changed ids now come from the run.',
+        'pe.diff takes the run itself: pe.diff({ script: "heals/x.csx", input, expect: [ids], expectedDocument }, parameterNames).',
       );
-    const { script, input, mode, timeoutSeconds, expect = [] } = run;
-    const { expectedDocument } = run;
+    if ("rollback" in run && run.rollback !== undefined)
+      throw new Error(
+        "pe.diff does not support rollback because it reads after-values after Revit finishes; use pe.script(keyOrPath, { input, rollback: true, expectedDocument }) to preview changes.",
+      );
+    validateScriptOptions(run, DIFF_OPTION_KEYS, "pe.diff");
+    const { script, input, timeoutSeconds, expect = [], expectedDocument } = run;
     if (!expectedDocument)
       throw new Error("pe.diff requires the document act that produced its input.");
     const cap = 500;
@@ -484,23 +572,8 @@
       return elements;
     };
     const ids = (changes, ...kinds) => kinds.flatMap((kind) => changes?.[kind]?.ids || []);
-    const dry = { ran: false, why: null, changes: null };
-    try {
-      await pe.script(script, { input, mode: "safe", timeoutSeconds, expectedDocument });
-      Object.assign(dry, { ran: true, changes: pe.lastRun?.changes ?? null });
-    } catch (error) {
-      if (!error.run) throw error;
-      dry.why = error.message;
-    }
-    const before = await read([
-      ...new Set([...ids(dry.changes, "modified", "deleted"), ...expect]),
-    ]);
-    const data = await pe.script(script, {
-      input,
-      mode: mode ?? "full",
-      timeoutSeconds,
-      expectedDocument,
-    });
+    const before = await read([...new Set(expect)]);
+    const data = await pe.script(script, { input, timeoutSeconds, expectedDocument });
     const changes = pe.lastRun?.changes ?? null;
     const after = await read(ids(changes, "added", "modified"));
     const elements = [];
@@ -540,7 +613,6 @@
     return {
       data,
       changes,
-      dry,
       elements,
       rows,
       unchanged,
@@ -584,14 +656,15 @@
     if (document.hasFocus?.() && !keepsFocus(document.activeElement)) pe.focusReturn();
   };
   if (typeof document !== "undefined" && document.addEventListener) {
-    document.addEventListener("click", (event) => {
+    const returnAfterClick = (event) => {
       if (!event.isTrusted || keepsFocus(event.target)) return;
       const before = document.activeElement;
       setTimeout(() => {
         const now = document.activeElement;
         if (now === before || !keepsFocus(now)) pe.focusReturn();
       });
-    });
+    };
+    document.addEventListener("click", returnAfterClick, { capture: true });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) pe.focusReturn();
     });
@@ -676,11 +749,13 @@
   const notifyPress = (id, settledRow) => {
     for (const listener of pressListeners) listener(id, settledRow);
   };
+  const UNSUPPORTED_DO_ATTRIBUTES = ["mode", "permission-mode", "permissionmode", "rollback"];
+  const DO_SCRIPT_INPUT_KEYS = new Set(["input", "rollback", "timeoutSeconds"]);
   if (typeof customElements !== "undefined" && !customElements.get("pe-do"))
     customElements.define(
       "pe-do",
       class PeDo extends HTMLElement {
-        static observedAttributes = ["key"];
+        static observedAttributes = ["key", ...UNSUPPORTED_DO_ATTRIBUTES];
         #row = null;
         #receipt = null;
         #seed = null;
@@ -741,8 +816,22 @@
             ++this.#seen;
           });
         }
-        attributeChangedCallback() {
-          if (this.button && this.isConnected) void this.resolve();
+        attributeChangedCallback(name) {
+          if (!this.button || !this.isConnected) return;
+          if (name === "key") void this.resolve();
+          else if (this.#row) this.#ready();
+          else {
+            const attrError = this.#attributeError();
+            if (attrError) this.#refuse(attrError);
+            else void this.resolve();
+          }
+        }
+        #attributeError() {
+          const bad = UNSUPPORTED_DO_ATTRIBUTES.find((name) => this.hasAttribute(name));
+          if (!bad) return null;
+          return bad === "rollback"
+            ? "<pe-do> does not support a 'rollback' attribute; pass { rollback: true } in input or call pe.script(keyOrPath, { input, rollback: true, expectedDocument })."
+            : `<pe-do> does not support '${bad}'; script modes were removed. Pass { rollback: true } in input or call pe.script(keyOrPath, { input, rollback: true, expectedDocument }) to preview changes.`;
         }
         #show(state, text, busy = false) {
           if (busy) this.setAttribute("aria-busy", "true");
@@ -754,8 +843,10 @@
         #ready() {
           const { row, id } = this.#row;
           const busy = pendingPresses.has(id);
+          const attrError = this.#attributeError();
           this.#disable(busy || this.#blocked(this.#row));
-          if (this.#problem) this.#show("refused", this.#problem, busy);
+          if (attrError) this.#show("refused", attrError, busy);
+          else if (this.#problem) this.#show("refused", this.#problem, busy);
           else if (unavailable(row))
             this.#show(
               "refused",
@@ -783,7 +874,7 @@
           let catalog;
           try {
             if (!seed) {
-              null;
+              await Promise.resolve();
               if (seen !== this.#seen) return;
             }
             catalog = seed ? { capabilities: [seed] } : await readCatalog({ key, actions: "true" });
@@ -867,7 +958,6 @@
           return {
             input: this.input === undefined ? undefined : JSON.parse(JSON.stringify(this.input)),
             inputText: this.getAttribute("input"),
-            mode: this.getAttribute("mode"),
           };
         }
         press() {
@@ -897,10 +987,13 @@
           const { row, target, id } = opening;
           const isCurrent = () =>
             this.isConnected && this.#row === pendingPresses.get(id) && !this.#blocked(opening);
-          const mode = row.kind === "script" ? (clicked.mode ?? undefined) : undefined;
           let detail;
           try {
+            const attrError = this.#attributeError();
+            if (attrError) throw Error(attrError);
             const input = clicked.input ?? JSON.parse(clicked.inputText ?? "{}");
+            if (row.kind === "script")
+              validateScriptOptions(input, DO_SCRIPT_INPUT_KEYS, "<pe-do> script input");
             let expectedDocument;
             if (row.needs !== "nothing") {
               if (target?.kind === "document" && target.fence)
@@ -908,7 +1001,7 @@
               else if (row.needs !== "session")
                 throw Error("This Page has no open document to act on.");
             }
-            const receipt = await act(row.key, input, expectedDocument, mode, isCurrent);
+            const receipt = await act(row.key, input, expectedDocument, isCurrent);
             const run = row.kind === "script" ? (receipt.result ?? receipt.evidence?.result) : null;
             const state = run && run.status !== "Succeeded" ? "failed" : receipt.state;
             const why = run?.diagnostics
@@ -916,7 +1009,13 @@
               ?.message.split("\n")[0];
             detail = { key: row.key, state, receipt, error: why ?? receipt.error ?? null };
           } catch (error) {
-            detail = { key: row.key, state: "refused", receipt: null, error: error.message };
+            detail = {
+              key: row.key,
+              state: "refused",
+              receipt: null,
+              error: error.message,
+              actionId: error.actionId,
+            };
           }
           const current = isCurrent();
           pendingPresses.delete(id);
@@ -941,7 +1040,7 @@
           return detail;
         }
         #blocked(opening) {
-          return !!this.#problem || unavailable(opening.row);
+          return !!this.#attributeError() || !!this.#problem || unavailable(opening.row);
         }
         #disable(off) {
           if (this.button === this) this.setAttribute("aria-disabled", String(off));
@@ -962,7 +1061,7 @@
   const follow = () => {
     if (stopped) return;
     const es = new EventSource(
-      streamUrl(client.url("page.events", { ...pageInput(), query: { after: streamSeq } })),
+      streamUrl(client.url("page.events", pageInput(undefined, streamSeq))),
     );
     pe.events = es;
     heard = Date.now();
@@ -1010,9 +1109,7 @@
     if (stateMounted) throw Error("pe.state may be called only once per Page");
     stateMounted = true;
     const loadState = (after = 0) =>
-      whenDiscovered(() =>
-        client.response("page.state", { ...pageInput(), query: { after } }),
-      ).then(json);
+      whenDiscovered(() => client.response("page.state", pageInput(undefined, after))).then(json);
     const publishText = async () => {
       const r = await whenDiscovered(() =>
         client.response("page.text", pageInput({ seq, text: String(describe(k.state)) })),

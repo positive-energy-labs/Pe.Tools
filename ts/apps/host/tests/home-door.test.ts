@@ -4,13 +4,16 @@ import { homes } from "@pe/host-internal/target-homes";
 
 import {
   AuthorityDb,
+  workAuthor,
+  writer,
+  type Writer,
   ContentStore,
   HomesService,
   RunRegistry,
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { readTier } from "@pe/host-internal/settings-files";
-import { Context, Exit, Layer, Scope } from "effect";
+import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
@@ -18,7 +21,13 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { bindT3ProviderInstances, saveApertureGateway } from "../src/aperture-gateway.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import { homeFileKind, homeWriteLog, type HomesServices } from "../src/home-apply.ts";
+import {
+  applyHome,
+  undoHome,
+  homeFileKind,
+  homeWriteLog,
+  type HomesServices,
+} from "../src/home-apply.ts";
 import { createHomeWriteTimelineSource, writeSettingTier } from "../src/tiered-settings.ts";
 import { settle } from "./effect-test.ts";
 
@@ -35,6 +44,7 @@ const ribbonFile = () => readTier("user", "toolbar", null);
 
 describe("desktop Homes door", () => {
   let scope: Scope.Closeable;
+  let by: Writer;
   let services: Context.Context<HomesServices>;
   let homeWriteTimelineSource: ReturnType<typeof createHomeWriteTimelineSource>;
 
@@ -48,6 +58,7 @@ describe("desktop Homes door", () => {
       Context.add(AuthorityDb, Context.get(full, AuthorityDb)),
       Context.add(RunRegistry, Context.get(full, RunRegistry)),
     );
+    by = await settle(writer(humanIdentity).pipe(Effect.provide(services)));
     homeWriteTimelineSource = createHomeWriteTimelineSource(services);
   });
 
@@ -55,12 +66,12 @@ describe("desktop Homes door", () => {
     await settle(Scope.close(scope, Exit.void));
   });
 
-  const save = (value: string, expectedSha256: string | null) =>
+  const save = (value: string, expectedSha256: string | null, identity = humanIdentity) =>
     writeSettingTier(
       { owner: "toolbar", tier: "user", path: ["ribbon"], value, expectedSha256 },
-      { identity: humanIdentity, services },
+      { identity, services },
     );
-  const timeline = () => homeWriteTimelineSource.read([], "human", [], ["toolbar"]);
+  const timeline = () => homeWriteTimelineSource.read([], workAuthor(human)!.key, [], ["toolbar"]);
 
   test("A -> B -> A settings saves are three seq-keyed writes, undone one seq at a time", async () => {
     const user = homes().find((home) => home.tier === "user")!;
@@ -85,13 +96,36 @@ describe("desktop Homes door", () => {
     ]);
     expect(before.undo).toMatchObject({ ref: { homeWrite: 3 }, refusal: null });
 
-    await homeWriteTimelineSource.step("undo", before.undo!.ref, human);
+    const foreign = await settle(
+      writer({ ...humanIdentity, caller: { ...human, login: "other" } }).pipe(
+        Effect.provide(services),
+      ),
+    );
+    const theirs = await homeWriteTimelineSource.read(
+      [],
+      workAuthor(foreign.caller)!.key,
+      [],
+      ["toolbar"],
+    );
+    expect(theirs.undo).toBeNull();
+    expect(theirs.rows.every((row) => row.kind === "home-write" && !row.undoable)).toBe(true);
+    await expect(homeWriteTimelineSource.step("undo", before.undo!.ref, foreign)).rejects.toThrow(
+      /no longer available/,
+    );
+    const sha = ribbonFile().sha256;
+    expect(await undoHome(services, 3, foreign)).toMatchObject({
+      ok: false,
+      refused: { problem: "home.not-author" },
+    });
+    expect(ribbonFile().sha256).toBe(sha);
+    expect(await homeWriteLog(services)).toEqual(log);
+    await homeWriteTimelineSource.step("undo", before.undo!.ref, by);
     expect((ribbonFile().json as { ribbon: string }).ribbon).toBe(page("b"));
     const middle = await timeline();
     expect(middle.undo).toMatchObject({ ref: { homeWrite: 2 }, refusal: null });
-    await homeWriteTimelineSource.step("undo", middle.undo!.ref, human);
+    await homeWriteTimelineSource.step("undo", middle.undo!.ref, by);
     expect((ribbonFile().json as { ribbon: string }).ribbon).toBe(page("a"));
-    await homeWriteTimelineSource.step("undo", (await timeline()).undo!.ref, human);
+    await homeWriteTimelineSource.step("undo", (await timeline()).undo!.ref, by);
     expect(ribbonFile().sha256).toBeNull();
     expect((await homeWriteLog(services)).map((w) => [w.seq, w.undoneBySeq, w.undoOfSeq])).toEqual([
       [1, 6, null],
@@ -107,6 +141,83 @@ describe("desktop Homes door", () => {
     ).toEqual([]);
   });
 
+  test("the local Settings UI can undo the operator's toolbar save without taking other authors' history", async () => {
+    const operator = { ...humanIdentity, caller: { kind: "human", via: "cli" } } as const;
+    const picked = await save(page("picker"), null, operator);
+    if (!picked.ok) throw Error(picked.message);
+    const shown = await timeline();
+    expect(shown.undo).toMatchObject({ ref: { homeWrite: picked.seq }, refusal: null });
+    expect(shown.rows.at(-1)).toMatchObject({ by: "human", undoable: true });
+    expect(workAuthor(operator.caller)).not.toEqual(workAuthor(human));
+    for (const caller of [
+      { ...human, login: "other" },
+      { ...human, device: "other" },
+      { ...human, via: "tailnet" },
+      { ...operator.caller, login: "other" },
+    ] as const) {
+      const theirs = await homeWriteTimelineSource.read(
+        [],
+        workAuthor(caller)!.key,
+        [],
+        ["toolbar"],
+      );
+      expect(theirs.undo).toBeNull();
+      expect(await undoHome(services, picked.seq, { ...humanIdentity, caller })).toMatchObject({
+        ok: false,
+        refused: { problem: "home.not-author" },
+      });
+    }
+
+    const local = await save(page("browser"), ribbonFile().sha256);
+    if (!local.ok) throw Error(local.message);
+    expect(await undoHome(services, local.seq, operator)).toMatchObject({
+      ok: false,
+      refused: { problem: "home.not-author" },
+    });
+    expect(await undoHome(services, picked.seq, by)).toMatchObject({
+      ok: false,
+      refused: { problem: "home.conflict" },
+    });
+    await homeWriteTimelineSource.step("undo", (await timeline()).undo!.ref, by);
+    expect((await timeline()).undo).toEqual(shown.undo);
+    await homeWriteTimelineSource.step("undo", shown.undo!.ref, by);
+    expect(ribbonFile().sha256).toBeNull();
+    const log = await homeWriteLog(services);
+    expect(log.find((row) => row.seq === picked.seq)?.by).toEqual(operator.caller);
+    expect(log.at(-1)).toMatchObject({ by: human, undoOfSeq: picked.seq });
+
+    for (const fields of [{ device: "another" }, { login: "another" }]) {
+      const named = { ...operator, caller: { ...operator.caller, ...fields } };
+      const foreign = await save(page("foreign"), null, named);
+      if (!foreign.ok) throw Error(foreign.message);
+      expect((await timeline()).undo).toBeNull();
+      expect(await undoHome(services, foreign.seq, by)).toMatchObject({
+        ok: false,
+        refused: { problem: "home.not-author" },
+      });
+      expect((await undoHome(services, foreign.seq, named)).ok).toBe(true);
+    }
+
+    const another = await save(page("another"), null, operator);
+    if (!another.ok) throw Error(another.message);
+    const restore = await undoHome(services, another.seq, operator);
+    if (!restore.ok) throw Error(restore.refused.message);
+    expect(await undoHome(services, restore.value.seq, by)).toMatchObject({
+      ok: false,
+      refused: { problem: "home.not-author" },
+    });
+
+    const { root } = homes().find((home) => home.tier === "user")!;
+    const file = { tier: "user", root, path: join(root, "Settings", "ducts.json") } as const;
+    const other = await applyHome(services, file, "{}", null, operator);
+    if (!other.ok) throw Error(other.refused.message);
+    expect(await undoHome(services, other.value.seq, by)).toMatchObject({
+      ok: false,
+      refused: { problem: "home.not-author" },
+    });
+    expect((await undoHome(services, other.value.seq, operator)).ok).toBe(true);
+  });
+
   test("a hand edit after a save refuses its undo and writes nothing", async () => {
     const wrote = await save(page("c"), ribbonFile().sha256);
     expect(wrote.ok).toBe(true);
@@ -114,7 +225,7 @@ describe("desktop Homes door", () => {
     writeFileSync(path, '{"ribbon":"edited by hand"}\n');
     const current = await timeline();
     expect(current.undo?.refusal).toBeNull();
-    await expect(homeWriteTimelineSource.step("undo", current.undo!.ref, human)).rejects.toThrow(
+    await expect(homeWriteTimelineSource.step("undo", current.undo!.ref, by)).rejects.toThrow(
       /moved since write \d+\. Nothing was written\./,
     );
     expect(readFileSync(path, "utf8")).toBe('{"ribbon":"edited by hand"}\n');

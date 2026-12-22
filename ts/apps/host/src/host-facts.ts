@@ -14,23 +14,6 @@ import { executionTargetSchema, type ExecutionTarget } from "@pe/host-contracts/
 
 type RetainedOriginalTarget = z.infer<typeof Agent.retainedOriginalTargetSchema>;
 
-export const scriptHoldResultSchema = z.object({
-  held: z.string(),
-  heldDetails: z
-    .strictObject({
-      origin: Agent.holdOriginSchema.nullable(),
-      documents: z
-        .array(
-          z.strictObject({
-            act: Agent.guardedActSchema,
-            documentKey: Agent.documentKeySchema.nullable(),
-          }),
-        )
-        .min(1),
-    })
-    .nullish(),
-});
-
 type ReceiptTarget = ExecutionTarget | z.infer<typeof Agent.unavailableOriginalTargetSchema>;
 
 function projectReceiptTarget(original: RetainedOriginalTarget): ReceiptTarget {
@@ -48,7 +31,7 @@ const persistedActionReceiptSchema = Agent.receiptStates(
 export const receiptStampSchema = z
   .strictObject({
     installId: z.uuid(),
-    processSessionId: z.uuid(),
+    processSessionId: Agent.receiptProcessSchema,
     component: Agent.receiptComponentSchema,
     lane: z.enum(["dev", "installed"]),
     version: Agent.receiptLabelSchema,
@@ -107,13 +90,17 @@ export const persistedReceiptSchema = receiptEnvelope
   .extend({
     body: z.discriminatedUnion("kind", [
       actionBody.extend({ value: persistedActionReceiptSchema }),
-      ...otherBodies,
+      ...otherBodies.map((body) =>
+        body.shape.kind.value === "usage"
+          ? usage.extend({ counters: usage.shape.counters.strip() })
+          : body,
+      ),
     ]),
   })
   .refine(checkReceiptJoin, joinMismatch)
   .readonly();
-export type PersistedReceipt = z.infer<typeof persistedReceiptSchema>;
-export function projectReceipt(receipt: PersistedReceipt): Receipt {
+type PersistedReceipt = z.infer<typeof persistedReceiptSchema>;
+function projectReceipt(receipt: PersistedReceipt): Receipt {
   return {
     ...receipt,
     body:
@@ -192,7 +179,25 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const CORE_RECEIPT_FALLBACK_UUID = "00000000-0000-4000-8000-000000000000";
 
 const decodeReceiptPayload = (row: typeof hostFact.$inferSelect, payload: unknown) => {
-  const legacy = persistedReceiptSchema.safeParse(payload);
+  const envelope =
+    typeof payload === "object" &&
+    payload !== null &&
+    "body" in payload &&
+    typeof payload.body === "object" &&
+    payload.body !== null &&
+    (payload.body as { readonly kind?: unknown }).kind === "action" &&
+    "value" in payload.body
+      ? {
+          ...payload,
+          body: {
+            ...payload.body,
+            value: Agent.normalizePersistedReceipt(
+              (payload.body as { readonly value: unknown }).value,
+            ),
+          },
+        }
+      : payload;
+  const legacy = persistedReceiptSchema.safeParse(envelope);
   if (legacy.success) return { kind: "receipt", receipt: projectReceipt(legacy.data) };
   if (
     typeof payload === "object" &&
@@ -201,10 +206,11 @@ const decodeReceiptPayload = (row: typeof hostFact.$inferSelect, payload: unknow
     typeof (payload as { id?: unknown }).id === "string"
   ) {
     const raw = payload as { readonly id: string; readonly receipt: unknown };
-    const value =
+    const value = Agent.normalizePersistedReceipt(
       raw.receipt && typeof raw.receipt === "object" && "claims" in raw.receipt
         ? (({ claims: _claims, ...rest }) => rest)(raw.receipt as Record<string, unknown>)
-        : raw.receipt;
+        : raw.receipt,
+    );
     const envelopeId = UUID_RE.test(raw.id) ? raw.id : CORE_RECEIPT_FALLBACK_UUID;
     const wrapped = persistedReceiptSchema.safeParse({
       schema: 1,
@@ -305,7 +311,6 @@ export class HostFacts {
     private readonly retention: {
       readonly retainFacts?: number;
       readonly page?: number;
-      readonly receiptCursor?: () => number;
     } = {},
     start = lastSeq(open().db),
   ) {
@@ -466,11 +471,7 @@ export class HostFacts {
         let deleted = 0;
         do {
           deleted = await handle.write("host-fact.retain", (tx) => {
-            const cutoff = Math.min(
-              lastSeq(tx) - retainFacts,
-              this.delivered,
-              this.retention.receiptCursor?.() ?? Infinity,
-            );
+            const cutoff = Math.min(lastSeq(tx) - retainFacts, this.delivered);
             if (cutoff <= 0) return 0;
             const stale = tx
               .select({ seq: hostFact.seq })

@@ -10,41 +10,23 @@ export interface HostRead {
   output: z.ZodType<StatelessRead>;
   axes: EntryContract["axes"];
   readonly load?: ReadingLoad;
-  fixtures?: FixtureProviders<any, unknown>;
   endpoint?: PeRouteId;
-  request?(args: any, target?: ExecutionTarget): object;
-  source: {
-    provide?(name: string, args: unknown): StatelessRead | Promise<StatelessRead>;
-  };
+  request(args: unknown, target?: ExecutionTarget): object;
 }
-type FixtureValue<D> = {
-  data: D;
-  coverage: {
-    requested: string[];
-    covered: string[];
-    unknown: string[];
-    refused: { keys: string[]; reason: string }[];
-  };
-};
-type FixtureTable<I, D> = Readonly<Record<string, (args: I) => FixtureValue<D>>>;
-type FixtureProviders<I, D> = FixtureTable<I, D> | (() => Promise<FixtureTable<I, D>>);
 
 export function hostRead<K extends string, S extends z.ZodRawShape, D>(
   contract: ReadHandle<K, z.output<z.ZodObject<S>>, D> & { input: z.ZodObject<S> },
-  fixtures?: FixtureProviders<z.output<z.ZodObject<Omit<S, "target">>>, D>,
 ): HostRead & { input: z.ZodObject<Omit<S, "target">>; output: z.ZodType<StatelessRead<D>> };
 export function hostRead<K extends string, I, D>(
   contract: ReadHandle<K, I, D>,
-  fixtures?: FixtureProviders<I, D>,
 ): HostRead & { input: z.ZodType<I>; output: z.ZodType<StatelessRead<D>> };
 export function hostRead<K extends string, D>(
   contract: ReadHandle<K, unknown, D>,
-  fixtures?: HostRead["fixtures"],
 ): HostRead & { output: z.ZodType<StatelessRead<D>> } {
   const { key } = contract;
   let input: z.ZodType = contract.input;
   if (contract.input instanceof z.ZodObject && "target" in contract.input.shape) {
-    const { target, ...shape } = contract.input.shape;
+    const { target: _target, ...shape } = contract.input.shape;
     input = z.object(shape).clone({ ...contract.input.def, shape });
   }
   return {
@@ -70,36 +52,6 @@ export function hostRead<K extends string, D>(
             : args,
         ),
       };
-    },
-    fixtures,
-    source: {
-      ...(fixtures
-        ? {
-            provide(name: string, args: unknown) {
-              const publish = (table: FixtureTable<unknown, unknown>): StatelessRead => {
-                const provider = table[name];
-                if (!provider) throw Error(`No fixture '${name}' for ${key}`);
-                const parsed = input.parse(args);
-                const { data, coverage } = provider(parsed);
-                const gaps = [
-                  ...coverage.refused.map((part) => part.reason),
-                  ...(coverage.unknown.length
-                    ? [`Coverage unknown for ${coverage.unknown.join(", ")}`]
-                    : []),
-                ];
-                if (gaps.length) throw Error(gaps.join("; "));
-                return {
-                  value: data,
-                  seq: 0,
-                  deps: [],
-                  ranOn: { kind: "fixture", name },
-                  evaluation: `fixture:${key}:${name}:${JSON.stringify(parsed)}`,
-                };
-              };
-              return typeof fixtures === "function" ? fixtures().then(publish) : publish(fixtures);
-            },
-          }
-        : {}),
     },
   };
 }

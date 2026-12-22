@@ -37,7 +37,7 @@ export interface CellProps {
   label: string;
   value: unknown;
   model?: unknown;
-  staged?: "human" | "pea";
+  staged?: "human" | "pea" | "page" | "device";
   unit?: string;
   placeholder?: string;
   locked?: string | null;
@@ -73,7 +73,12 @@ export function Cell(p: CellProps) {
     <span className="inline-flex min-w-0 items-center gap-1">
       <Field unit={p.unit} damage={drift}>
         <input
-          {...{ ref, placeholder: p.placeholder, "aria-label": p.label, "data-tone": p.staged }}
+          {...{
+            ref,
+            placeholder: p.placeholder,
+            "aria-label": p.label,
+            "data-tone": p.staged === "pea" ? "pea" : undefined,
+          }}
           {...{ "data-staged": p.staged, "aria-busy": !!s.busy || undefined }}
           {...(hint && { "data-hint": hint, "aria-description": hint })}
           aria-disabled={!!p.locked || undefined}

@@ -9,19 +9,16 @@ The Pod `document-profiler` is a tool: it works on any model. Its scripts are en
 
 ## Keys
 
-| Key | Mode | Door | Answers |
-|---|---|---|---|
-| `script:@document-profiler/src/MechanicalPlanCensus.cs` | ReadOnly | `pe_read` | `rows`: one per mechanical plan: `uniqueId`, `name`, `level`, `sheets`, `directlyUnsheeted`, `noRelatedPlacements`, `dependents` |
-| `script:@document-profiler/src/Profile.cs` | ReadOnly | `pe_read` | `rows`: element groups by `category`, `family`, `kind` with `observedCount`, largest first |
-| `script:@document-profiler/src/ReadCostCensus.cs` | NoTransaction | `pe_do` | `rows`: `subject`, `finding` headlines; each says measured, sampled or projected |
-| `script:@document-profiler/src/DeletionExperiment.cs` | NoTransaction | `pe_do` | experiment, see below |
-| `script:@document-profiler/src/SaveVariant.cs` | NoTransaction | `pe_do` | experiment, see below |
-| `script:@document-profiler/src/ViewOpenProbe.cs` | NoTransaction | `pe_do` | experiment, see below |
-| `page:@document-profiler/pages/profile` | | `pe_read`, `pe_do` | the Page's readings and notes |
+Run all scripts with `pe_do` and the document key. On success read `result.response.data` and follow its `artifact` for full evidence. Relay a `refused` reason verbatim.
 
-Every answer also carries `status`, `artifact` (the full evidence file) and `diagnostics`. A `refused` field is the script declining in its own words; relay it.
-
-The mode is declared in `pod.json`, so you never pass one. A ReadOnly key is a read: use `pe_read`. Asking a write mode for it is refused.
+| Key | Effect and result |
+|---|---|
+| `script:@document-profiler/src/MechanicalPlanCensus.cs` | Lists mechanical plans with `uniqueId`, `name`, `level`, `sheets`, `directlyUnsheeted`, `noRelatedPlacements` and `dependents` |
+| `script:@document-profiler/src/Profile.cs` | Groups elements by `category`, `family` and `kind`, largest `observedCount` first |
+| `script:@document-profiler/src/ReadCostCensus.cs` | Reports measured, sampled or projected findings |
+| `script:@document-profiler/src/DeletionExperiment.cs` | Compares deletion and control trials and checks restoration |
+| `script:@document-profiler/src/SaveVariant.cs` | Commits deletion before Save As. A failed save can leave the copy modified |
+| `script:@document-profiler/src/ViewOpenProbe.cs` | Switches views and checks restoration |
 
 ## Input
 
@@ -29,16 +26,16 @@ Options are `input` names. Leave a name out to keep the default.
 
 - `MechanicalPlanCensus.cs`: `budgetSeconds` (45).
 - `Profile.cs`: `maxElements` (10000, at most 20000), `budgetSeconds` (45, at most 300), `samples` (5, 3 to 15).
-- `ReadCostCensus.cs`: `censusBudgetSeconds` (180), `firstTouchSample` (1000), `categoryWalk` (5000), `orientationSample` (2000), `obbSample` (200), `fidelitySample` (500), `chunk` (250), `seed` (20261027). Give `timeoutSeconds` at least 60 above the budget.
+- `ReadCostCensus.cs`: `censusBudgetSeconds` (180), `firstTouchSample` (1000), `categoryWalk` (5000), `orientationSample` (2000), `obbSample` (200), `fidelitySample` (500), `chunk` (250), `seed` (20261027). Set `input.timeoutSeconds` at least 60 above the budget and allow enough time for the outer `pe_do` call.
 
-Example: `pe_read script:@document-profiler/src/Profile.cs { "input": { "maxElements": 2000 } }`.
+For a smaller sample, use `pe_do({ key: "script:@document-profiler/src/Profile.cs", documentKey, input: { input: { maxElements: 2000 } } })`.
 
 A value out of bounds throws with the bounds in the message. Rows are capped at 200; `rowsListed` says how many came back, and the artifact holds the rest.
 
 ## Procedure
 
 1. **Target.** Confirm the Page is open on one document, the target in its address. If it is not, say so and stop; never pick one.
-2. **Read.** Run `MechanicalPlanCensus.cs` or `Profile.cs` with `pe_read`. Run `ReadCostCensus.cs` with `pe_do` only when the question is what reading this model costs; it starts no transaction and stops if the document changes.
+2. **Read.** Run `MechanicalPlanCensus.cs` or `Profile.cs` with `pe_do`. Use `ReadCostCensus.cs` to measure the cost of reading a model. Omit `rollback` because a preview group can skew the measurements. The census starts no transaction and stops if the modified flag changes.
 3. **Report what the rows say and no more.** A count is inventory, not cost. `null` in a row means unknown, not no. An unsheeted parent plan can have sheeted dependents, so `directlyUnsheeted` alone never means unused; `noRelatedPlacements` is the stronger reading. Name the document title and the time with every number.
 4. **Record.** Append what you ran to the Page so the person sees it there marked as yours (next section).
 
@@ -60,4 +57,4 @@ After a deletion experiment, no winner is proven by one run: require a benefit a
 
 ## Changing the Pod
 
-Copy it under a new manifest id first; never edit `document-profiler` in place. To add a census: write `src/<Name>.cs`, read options with `Arg<T>(name, fallback)`, answer `Result(new { status, rows = ... })`, declare it in `pod.json` entrypoints with its `mode`, and add one row to `RUNS` in `pages/profile/index.html`.
+Copy it under a new manifest id first; never edit `document-profiler` in place. To add a census: write `src/<Name>.cs`, read options with `Arg<T>(name, fallback)`, answer `Result(new { status, rows = ... })`, declare its `sourcePath`, `name` and `description` in `pod.json` entrypoints, and add one row to `RUNS` in `pages/profile/index.html`.

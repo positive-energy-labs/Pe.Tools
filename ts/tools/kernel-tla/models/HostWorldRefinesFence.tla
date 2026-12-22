@@ -1,19 +1,19 @@
 ---- MODULE HostWorldRefinesFence ----
 \* @audience dev-internal
 \* HostWorld.tla refines the SDK's DocFenceContract across every Revit and op slot. The roster is every
-\* open doc, d_link included: a read on a link is fenced and admitted, and write scope (InScope) is a
-\* refusal at intake that the contract allows. The fence is <<fInc, fOpenId, fEpoch>>.
-\*   prepared: queued or held for the person; both still face the fence gate at DispatchHead.
+\* open doc, d_link included: a read on a link is fenced and admitted, and the contract allows a conflict
+\* refusal at intake. The fence is <<fInc, fOpenId, fEpoch>>.
+\*   prepared: queued operations face the fence gate at DispatchHead.
 \*   admitted: dispatched (in_revit and after); a cancel or abandon after dispatch stays admitted, told
 \*     apart from a pre-dispatch one by appliedDoc, which only DispatchHead sets.
 \*   A crash or reset that abandons queued ops while docs close is the contract's ChangeLive.
 EXTENDS HostWorld
 
 ActState(op) ==
-    CASE op.stage \in {"queued", "held_for_human"}             -> "prepared"
+    CASE op.stage = "queued"                                  -> "prepared"
       [] op.stage \in {"in_revit", "committed", "previewed"}   -> "admitted"
       [] op.stage \in {"cancelled", "abandoned"}               -> IF op.appliedDoc # NONE THEN "admitted" ELSE "refused"
-      [] OTHER                                                 -> "refused"  \* refused_*, rejected_by_human
+      [] OTHER                                                 -> "refused"  \* refused_*
 
 C == INSTANCE DocFenceContract WITH
     Keys <- Docs,

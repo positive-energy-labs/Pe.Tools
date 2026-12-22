@@ -32,7 +32,7 @@ const BACKLOG_MAX_BYTES = 4 * 1024 * 1024;
 const READING_QUIET_MS = 50;
 const TAIL_MS = 200;
 
-export const openHostFacts = Effect.fn("HostFacts.open")(function* (receiptCursor: () => number) {
+export const openHostFacts = Effect.fn("HostFacts.open")(function* () {
   const factClock = yield* FactClock;
   const path = desktopPeDbPath(yield* DesktopHostConfig);
   const clock = yield* Clock.clockWith(Effect.succeed);
@@ -42,7 +42,7 @@ export const openHostFacts = Effect.fn("HostFacts.open")(function* (receiptCurso
     (entries) => {
       for (const { dep, seq } of entries) factClock.commitSync(dep, seq);
     },
-    { receiptCursor },
+    undefined,
     yield* HostFactStart,
   );
   const tail = setInterval(() => facts.publish(), TAIL_MS);
@@ -80,11 +80,12 @@ function feedEventOf(event: HostEvent): FeedEvent | null {
       };
     case "receipt": {
       if (event.receipt.body.kind !== "action") return null;
-      const { id, key, state, refusal, target } = event.receipt.body.value;
-      const held = refusal?.kind === "held" ? refusal.message : null;
-      const command = { kind: "command", id, key, state, held } as const;
+      const { id, key, state, target } = event.receipt.body.value;
       return {
-        ...command,
+        kind: "command",
+        id,
+        key,
+        state,
         dep: target.kind === "document" ? feedDep.receipts(target.key) : feedDep.shell,
       };
     }

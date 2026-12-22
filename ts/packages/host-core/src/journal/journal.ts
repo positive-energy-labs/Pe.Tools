@@ -1,4 +1,5 @@
 import type { NativeStepEvidence } from "../ports.ts";
+import { z } from "zod";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
   Cause,
@@ -29,6 +30,10 @@ import type {
 } from "@pe/host-contracts/agent";
 import {
   documentChangeSpanSchema,
+  normalizePersistedReceipt,
+  retainedAttempt,
+  workKeySchema,
+  writeEvidenceSchema,
   sameOpenFence,
   SPACE_PROPOSALS_ROUTE,
 } from "@pe/host-contracts/agent";
@@ -40,7 +45,6 @@ import { kv } from "../../../host-internal/src/sqlite/schema-meta.ts";
 import { adoptionHead, recordAdoption } from "../history/alternative-rows.ts";
 import { insertReadingFacts } from "../reads/reading-facts.ts";
 import { homeWrite } from "../homes/schema.ts";
-import { notReality } from "../rehearsal/trial.ts";
 import {
   AuthorityDb,
   BlobStore,
@@ -66,7 +70,6 @@ import {
   WorkRoutes,
   WorkWrite,
   type CommandRunResult,
-  type ConfirmedToken,
   type Dispatched,
   type RetirementCellSpec,
   type StepRecovery,
@@ -75,11 +78,11 @@ import {
   type WorkPut,
   type WriteEvidence,
 } from "../services.ts";
-import { readBoundAuthority, readConfirmationToken } from "./confirmation.ts";
 import { FactClock } from "../reads/fact-clock.ts";
 import { workInput } from "../selection/inputs.ts";
 import { sha256Hex } from "../sha256.ts";
 import { canonicalJson, sameJson, workAddress } from "./json.ts";
+import { projectWorks } from "./work-timeline.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
 import {
   authorOf,
@@ -126,7 +129,6 @@ interface Draft {
   readonly target: ExecutionTarget;
   readonly input: Record<string, unknown>;
   readonly startedAt: string;
-  readonly basis: null;
   readonly effects: Footprint;
   readonly consumes: ReadonlyArray<Consumed>;
   readonly claims: ReadonlyArray<Claim>;
@@ -143,27 +145,25 @@ interface Draft {
   status?: number;
   notDispatched?: true;
 }
-const asReceipt = (r: Draft): ActionReceipt => r as unknown as ActionReceipt;
+const asReceipt = (r: Draft): ActionReceipt =>
+  normalizePersistedReceipt(r) as unknown as ActionReceipt;
 const asFactReceipt = ({ claims: _, boundRetirement: __, ...r }: Draft): ActionReceipt =>
   r as unknown as ActionReceipt;
-const rawAdmissionHash = (a: {
-  readonly key: string;
-  readonly target: ExecutionTarget;
-  readonly input: Record<string, unknown>;
-}): Sha256 => sha256Hex(canonicalJson({ key: a.key, target: a.target, input: a.input }));
-const isLegacyAdmissionHash = (storedSha: string, draft: Draft): boolean => {
-  const t = draft.target;
-  if (
-    storedSha === rawAdmissionHash({ key: draft.key, target: t, input: draft.input }) ||
-    storedSha === sha256Hex(canonicalJson({ key: draft.key, input: draft.input }))
-  )
-    return true;
-  if (t.kind !== "document" || !t.session) return false;
-  const { session: _, ...noSession } = t;
-  return storedSha === rawAdmissionHash({ key: draft.key, target: noSession, input: draft.input });
-};
+
+const retirementCellsSchema = retainedAttempt.shape.boundRetirement
+  .unwrap()
+  .shape.cells.element.extend({
+    work: workKeySchema,
+    path: z.array(z.string()).min(1),
+    stepId: z.string().regex(/\S/).optional(),
+  })
+  .array();
 
 const CANCELLED = 499;
+const cancellationRefusal = (draft: Draft, message: string) =>
+  draft.cancellationRequested
+    ? new Refused({ problem: "action.cancelled", message, status: CANCELLED })
+    : null;
 const encoder = new TextEncoder();
 const EXECUTE_NS = "journal.execute";
 const blocked = {
@@ -184,36 +184,10 @@ const storage = (error: DbError) =>
     status: 503,
   });
 const notFound = (id: string) =>
-  new Refused({ problem: "action.not-found", message: `No action ${id} you can see`, status: 404 });
+  new Refused({ problem: "action.not-found", message: `No action ${id}`, status: 404 });
 const iso = (ms: number) => new Date(ms).toISOString();
 const sessionOf = (target: ExecutionTarget) =>
   ((target.kind === "session" || target.kind === "document") && target.session) || null;
-const visible = (caller: Caller, owner: Caller): boolean => {
-  if (caller.kind === "anonymous" || caller.kind === "service") return false;
-  if (caller.kind === "human" && (caller.via === "local" || caller.via === "cli")) return true;
-  if (caller.kind === "pea") {
-    const ownerAgent = agentOf(owner);
-    return (
-      ownerAgent !== null &&
-      (ownerAgent.thread === caller.thread ||
-        (caller.root !== undefined &&
-          ownerAgent.root !== undefined &&
-          sameJson(ownerAgent.root, caller.root)))
-    );
-  }
-  if (caller.kind === "page") {
-    return owner.kind === "page" && owner.page === caller.page;
-  }
-  if (caller.kind === "external-mcp") {
-    return (
-      owner.kind === "external-mcp" &&
-      (owner.context === caller.context ||
-        (caller.device !== undefined && owner.device === caller.device))
-    );
-  }
-  return authorOf(caller) === authorOf(owner);
-};
-
 const receiptDepsOf = (draft: Draft): ReadonlyArray<FeedDep> => [
   `receipts:${draft.id}` as FeedDep,
   draft.target.kind === "document" ? feedDep.receipts(draft.target.key) : feedDep.shell,
@@ -225,7 +199,7 @@ const hasWriteStep = (draft: Draft): boolean =>
       s.state === "succeeded" &&
       (s.transport !== "bridge" ||
         !s.touched ||
-        ["wrote", "unauthorized", "unknown", "restoreFailed"].includes(s.touched.kind)),
+        ["wrote", "unknown", "restoreFailed"].includes(s.touched.kind)),
   );
 
 function attemptState(step: Step) {
@@ -279,7 +253,8 @@ function decide(draft: Draft, open = false): CommandState {
     state !== "running" &&
     state !== "unknown" &&
     state !== "succeeded" &&
-    draft.retirements === "undecided"
+    draft.retirements === "undecided" &&
+    !draft.boundRetirement?.confirmed.length
   )
     draft.retirements = [];
   return state;
@@ -442,15 +417,6 @@ const reusedRefusal = (id: string) =>
     message: `Action id ${id} already names a different command`,
     status: 409,
   });
-const foreignCallerRefusal = (id: string, caller: Caller, owner: Caller) =>
-  visible(caller, owner)
-    ? new Refused({
-        problem: "context.foreign-caller",
-        message: "Original command belongs to another caller",
-        status: 403,
-      })
-    : reusedRefusal(id);
-
 function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
   const stored = db
     .select({ intentSha: command.intentSha, json: command.receiptJson })
@@ -459,9 +425,7 @@ function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
     .get();
   if (!stored) return null;
   const draft = parseDraft(stored.json);
-  if (authorOf(draft.caller) !== authorOf(caller))
-    return { kind: "refused" as const, refused: foreignCallerRefusal(id, caller, draft.caller) };
-  return stored.intentSha === intentSha
+  return stored.intentSha === intentSha && authorOf(draft.caller) === authorOf(caller)
     ? { kind: "replay" as const, draft }
     : { kind: "refused" as const, refused: reusedRefusal(id) };
 }
@@ -638,22 +602,19 @@ const maxHomeWriteSeq = (db: CoreDb) =>
       .from(homeWrite)
       .get()?.s ?? 0,
   );
-const hasAttemptWhere = (db: CoreDb, ...preds: Parameters<typeof and>) =>
+const hasExactSucceededOpAttempt = (db: CoreDb, commandId: string, stepId: string) =>
   db
     .select({ id: opAttempt.id })
     .from(opAttempt)
     .where(
       and(
-        ...preds,
+        eq(opAttempt.commandId, commandId),
+        eq(opAttempt.id, stepId),
         eq(opAttempt.state, "succeeded"),
         sql`length(${opAttempt.evidenceSha}) = 64 AND ${opAttempt.evidenceSha} NOT GLOB '*[^0-9a-f]*'`,
       ),
     )
     .get() !== undefined;
-const hasExactSucceededOpAttempt = (db: CoreDb, commandId: string, stepId: string) =>
-  typeof stepId === "string" &&
-  stepId.trim().length > 0 &&
-  hasAttemptWhere(db, eq(opAttempt.commandId, commandId), eq(opAttempt.id, stepId));
 const homeWriteMatchesFileWork = (
   hw: Pick<typeof homeWrite.$inferSelect, "tier" | "publicHomeId" | "relPath">,
   work: WorkKey,
@@ -713,15 +674,16 @@ function findValidHomeWrite(
 const verifyWriteEvidence = (
   db: CoreDb,
   draft: Draft,
-  work: WorkKey,
+  cell: RetirementCellSpec,
   ev: WriteEvidence,
   extraStep?: string,
 ) =>
   ev.kind === "op-attempt"
-    ? typeof ev.stepId === "string" &&
+    ? (cell.stepId === undefined || cell.stepId === ev.stepId) &&
+      typeof ev.stepId === "string" &&
       ev.stepId.trim().length > 0 &&
       (ev.stepId === extraStep || hasExactSucceededOpAttempt(db, draft.id, ev.stepId))
-    : findValidHomeWrite(db, draft, work, ev) !== null;
+    : cell.stepId === undefined && findValidHomeWrite(db, draft, cell.work, ev) !== null;
 function retireConfirmedCells(
   db: CoreDb,
   draft: Draft,
@@ -738,11 +700,7 @@ function retireConfirmedCells(
   >();
   for (const { cellIndex, evidence } of br.confirmed) {
     const cell = br.cells[cellIndex];
-    const stepMismatch =
-      cell?.stepId !== undefined &&
-      (evidence.kind !== "op-attempt" || evidence.stepId !== cell.stepId);
-    if (!cell || stepMismatch || !verifyWriteEvidence(db, draft, cell.work, evidence, extraStep))
-      continue;
+    if (!cell || !verifyWriteEvidence(db, draft, cell, evidence, extraStep)) continue;
     if (evidence.kind === "home-write") recordClaimedHomeWrite(br, evidence.seq);
     const k = canonicalJson({ work: cell.work, consumedAt: cell.consumedAt });
     const g = grouped.get(k) ?? {
@@ -759,32 +717,6 @@ function retireConfirmedCells(
   }
   return grouped.size ? retireCells(db, draft, [...grouped.values()], routes, at, onFact) : [];
 }
-
-const queryVisibleReceipts = (
-  db: CoreDb,
-  query: {
-    readonly id?: string;
-    readonly document?: import("@pe/host-contracts/agent").DocumentKey;
-  },
-  caller: Caller,
-): ActionReceipt[] =>
-  db
-    .select({ json: command.receiptJson })
-    .from(command)
-    .where(
-      and(
-        query.id === undefined ? undefined : eq(command.id, query.id),
-        query.document === undefined
-          ? undefined
-          : sql`json_extract(${command.receiptJson}, '$.target.key') = ${query.document}`,
-      ),
-    )
-    .orderBy(desc(command.firstSeq))
-    .limit(500)
-    .all()
-    .map(({ json }) => parseDraft(json))
-    .filter((d) => visible(caller, d.caller))
-    .map(asReceipt);
 
 function strand(
   db: CoreDb,
@@ -812,10 +744,7 @@ function strand(
 }
 
 export function makeWorkRoutes(): WorkRoutes["Service"] {
-  const rules = new Map<
-    string,
-    { readonly check: (doc: unknown) => string | null; readonly schemaVersion: number }
-  >();
+  const rules = new Map<string, Parameters<WorkRoutes["Service"]["register"]>[1]>();
   return WorkRoutes.of({
     check: (route, doc) => {
       if (route === SPACE_PROPOSALS_ROUTE)
@@ -830,6 +759,7 @@ export function makeWorkRoutes(): WorkRoutes["Service"] {
         : null;
     },
     schemaVersion: (route) => rules.get(route)?.schemaVersion ?? 1,
+    defaults: (route) => rules.get(route)?.defaults?.() ?? {},
     register: (route, entry) => {
       rules.set(route, entry);
       return () => {
@@ -887,7 +817,6 @@ export const makeJournal = () =>
     };
     const executing = new Set<string>();
     const parked = new Map<string, Parked>();
-    const liveBindIds = new Map<string, symbol>();
     const owned = (id: string) => executing.has(id) || parked.has(id);
 
     const runners = new Map<string, StepContribution>(
@@ -1156,15 +1085,8 @@ export const makeJournal = () =>
             const { route } = spec;
             const stopped =
               book.refusal(row.draft.caller, "continue") ??
-              (row.draft.cancellationRequested
-                ? new Refused({
-                    problem: "action.cancelled",
-                    message: "Cancelled before this step was sent.",
-                    status: CANCELLED,
-                  })
-                : null);
-            const refusal =
-              stopped ?? (route instanceof Refused ? route : null) ?? notReality(spec.input);
+              cancellationRefusal(row.draft, "Cancelled before this step was sent.");
+            const refusal = stopped ?? (route instanceof Refused ? route : null);
             const step: Step = {
               id: stepId,
               key: spec.key,
@@ -1237,38 +1159,44 @@ export const makeJournal = () =>
         status: 422,
       });
 
-    const appendConfirmed = (
-      tx: CoreDb,
-      draft: Draft,
-      bindId: symbol | undefined,
-      entries: ReadonlyArray<ConfirmedToken>,
-      strict: boolean,
-    ): Refused | null => {
-      const br = draft.boundRetirement;
-      if (!br || br.mode !== "tokens" || !bindId)
-        return strict
-          ? refuse("retirement.invalid-token", "Command has no bound token authority")
-          : null;
-      for (const { token, evidence } of entries) {
-        const rec = readConfirmationToken(token, bindId);
-        if (!rec) {
-          if (strict)
-            return refuse("retirement.invalid-token", "Invalid or foreign confirmation token");
-          continue;
-        }
-        const badStep =
-          rec.stepId !== undefined &&
-          (evidence.kind !== "op-attempt" || evidence.stepId !== rec.stepId);
-        if (badStep || !verifyWriteEvidence(tx, draft, rec.work, evidence)) {
-          if (strict) return refuse("retirement.unproven", "Write evidence could not be verified");
-          continue;
-        }
-        if (!br.confirmed.some((c) => c.cellIndex === rec.index))
-          br.confirmed.push({ cellIndex: rec.index, evidence });
-        if (evidence.kind === "home-write") recordClaimedHomeWrite(br, evidence.seq);
-      }
-      return null;
-    };
+    const retire =
+      (id: string): StepRunner["retire"] =>
+      (cells, evidence) =>
+        Effect.gen(function* () {
+          if (!cells.length) return;
+          const at = yield* Clock.currentTimeMillis;
+          const err = yield* db
+            .tx("journal.retire", (tx) => {
+              const row = load(tx, id);
+              if (
+                !row ||
+                !executing.has(id) ||
+                (row.draft.state !== "running" && row.draft.state !== "unknown")
+              )
+                return refuse("action.settled", `Action ${id} is no longer running`);
+              const br = row.draft.boundRetirement;
+              if (!br) return refuse("retirement.unbound", "No Work cells were bound");
+              if (!writeEvidenceSchema.safeParse(evidence).success)
+                return refuse("retirement.unproven", "Invalid write evidence");
+              const indices = new Map(br.cells.map((cell, i) => [canonicalJson(cell), i]));
+              const seen = new Set(br.confirmed.map((entry) => entry.cellIndex));
+              for (const cell of cells) {
+                const cellIndex = indices.get(canonicalJson(cell));
+                if (cellIndex === undefined)
+                  return refuse("retirement.unbound", "This Work cell was not bound to the action");
+                if (!verifyWriteEvidence(tx, row.draft, br.cells[cellIndex]!, evidence))
+                  return refuse("retirement.unproven", "Write evidence could not be verified");
+                if (seen.has(cellIndex)) continue;
+                seen.add(cellIndex);
+                br.confirmed.push({ cellIndex, evidence });
+                if (evidence.kind === "home-write") recordClaimedHomeWrite(br, evidence.seq);
+              }
+              save(tx, row, at, undefined, onFact);
+              return null;
+            })
+            .pipe(Effect.mapError(storage));
+          if (err) return yield* err;
+        });
 
     const stepRunner = (id: string): StepRunner => ({
       native: (step) =>
@@ -1297,22 +1225,7 @@ export const makeJournal = () =>
           act: null,
         });
       },
-      confirm: (entries) =>
-        Effect.gen(function* () {
-          if (!entries.length) return;
-          const at = yield* Clock.currentTimeMillis;
-          const err = yield* db
-            .tx("journal.confirm", (tx) => {
-              const row = load(tx, id);
-              if (!row) return refuse("action.unknown", `Action ${id} not found`, 404);
-              const bad = appendConfirmed(tx, row.draft, liveBindIds.get(id), entries, true);
-              if (bad) return bad;
-              save(tx, row, at, undefined, onFact);
-              return null;
-            })
-            .pipe(Effect.mapError(storage));
-          if (err) return yield* err;
-        }),
+      retire: retire(id),
     });
 
     const stepRecovery = (id: string): StepRecovery => {
@@ -1334,6 +1247,7 @@ export const makeJournal = () =>
           return yield* settleStep(id, requestId, answer, sha, "recovery");
         });
       return {
+        retire: retire(id),
         opState: (sessionId, requestId) =>
           reread(
             requestId,
@@ -1413,35 +1327,15 @@ export const makeJournal = () =>
             }
             const answer = Exit.isSuccess(exit) ? exit.value : undefined;
             const br = draft.boundRetirement;
-            if (answer?.confirmedTokens?.length)
-              appendConfirmed(tx, draft, liveBindIds.get(id), answer.confirmedTokens, false);
             if (draft.state === "succeeded") {
               if (answer?.result !== undefined) draft.result = answer.result;
-              if (br?.mode === "tokens") {
-                const retired = retireConfirmedCells(tx, draft, workRoutes, at, onFact);
-                draft.retirements =
-                  Array.isArray(retired) && retired.length
-                    ? retired
-                    : br.cells.length
-                      ? []
-                      : "none";
-              } else {
-                draft.retirements = "none";
-              }
-            } else if (
-              br?.mode === "tokens" &&
-              br.confirmed.length > 0 &&
-              (draft.state === "incomplete" ||
-                draft.state === "cancelled" ||
-                draft.state === "failed")
-            ) {
-              const retired = retireConfirmedCells(tx, draft, workRoutes, at, onFact);
-              if (Array.isArray(retired) && retired.length) draft.retirements = retired;
+              draft.retirements = br?.cells.length ? [] : "none";
             }
+            if (br?.confirmed.length && draft.state !== "unknown" && draft.state !== "running")
+              draft.retirements = retireConfirmedCells(tx, draft, workRoutes, at, onFact);
             remark(tx, draft, ran);
             save(tx, row, at, undefined, onFact);
             if (draft.state === "unknown") parked.set(id, park);
-            else liveBindIds.delete(id);
           })
           .pipe(Effect.mapError(storage));
         yield* announce([id]);
@@ -1510,6 +1404,45 @@ export const makeJournal = () =>
         Effect.catchCause((cause) => Effect.logError(`journal: command ${id} run stopped`, cause)),
       );
 
+    const read: ActionJournal["Service"]["read"] = (query) =>
+      db
+        .read((tx) =>
+          tx
+            .select({ json: command.receiptJson })
+            .from(command)
+            .where(
+              and(
+                query.id === undefined ? undefined : eq(command.id, query.id),
+                query.document === undefined
+                  ? undefined
+                  : sql`json_extract(${command.receiptJson}, '$.target.key') = ${query.document}`,
+              ),
+            )
+            .orderBy(desc(command.firstSeq))
+            .limit(500)
+            .all()
+            .map(({ json }) => asReceipt(parseDraft(json))),
+        )
+        .pipe(Effect.orDie);
+
+    const recoverIntent: ActionJournal["Service"]["recover"] = (id, intentSha, caller, options) =>
+      Effect.gen(function* () {
+        const prior = yield* db
+          .read((tx) => replayOf(tx, id, intentSha, caller))
+          .pipe(Effect.mapError(storage));
+        if (prior?.kind === "refused") return yield* prior.refused;
+        if (prior) return asReceipt(prior.draft);
+        const fence = yield* db.fence.pipe(Effect.mapError(storage));
+        if (!fence.open) return yield* refuse("journal.discarded", fence.reason);
+        const bad = checkResendTimestamp(
+          id,
+          options,
+          yield* Clock.currentTimeMillis,
+          fence.discardedAt,
+        );
+        return bad ? yield* bad : null;
+      });
+
     const execute: ActionJournal["Service"]["execute"] = (cmd, input, by, options) =>
       Effect.gen(function* () {
         const { caller } = by;
@@ -1526,25 +1459,8 @@ export const makeJournal = () =>
           );
         const answer = (receipt: ActionReceipt) =>
           options?.wait === false ? Effect.succeed(receipt) : wait(id);
-        const prior = yield* db
-          .read((tx) => replayOf(tx, id, intentSha, caller))
-          .pipe(Effect.mapError(storage));
-        if (prior?.kind === "refused") return yield* prior.refused;
-        if (prior) return yield* answer(asReceipt(prior.draft));
-        const fence = yield* db.fence.pipe(Effect.mapError(storage));
-        if (!fence.open)
-          return yield* new Refused({
-            problem: "journal.discarded",
-            message: fence.reason,
-            status: 409,
-          });
-        const resendRefusal = checkResendTimestamp(
-          id,
-          options,
-          yield* Clock.currentTimeMillis,
-          fence.discardedAt,
-        );
-        if (resendRefusal) return yield* resendRefusal;
+        const prior = yield* recoverIntent(id, intentSha, caller, options);
+        if (prior) return yield* answer(prior);
 
         const bound = yield* cmd
           .bind(input, {
@@ -1554,21 +1470,16 @@ export const makeJournal = () =>
             ...(options?.target !== undefined ? { target: options.target } : {}),
             ...(options?.previewRef !== undefined ? { previewRef: options.previewRef } : {}),
             incarnation: db.incarnation,
-            readReceipts: (query) =>
-              db.read((tx) => queryVisibleReceipts(tx, query, caller)).pipe(Effect.orDie),
+            readReceipts: read,
           })
           .pipe(Effect.provideService(RequestIdentity, by));
-        if (bound.held)
-          return yield* new Refused({
-            problem: "action.held",
-            message: `${bound.held.kind} is held for the person: ${bound.held.message}`,
-            status: 409,
-          });
 
         const at = yield* Clock.currentTimeMillis;
         const agent = agentOf(caller);
         const runRef = agent?.run ? runKey(agent.run) : null;
-        const authority = readBoundAuthority(bound);
+        const cells = retirementCellsSchema.safeParse(bound.retirementCells ?? []);
+        if (!cells.success)
+          return yield* refuse("retirement.invalid-cell", cells.error.message, 422);
         const previewRef = bound.previewRef ?? options?.previewRef;
         const claims: Claim[] = [...bound.claims];
         if (
@@ -1587,13 +1498,12 @@ export const makeJournal = () =>
               ? (input as Record<string, unknown>)
               : { value: input },
           startedAt: iso(at),
-          basis: null,
           effects: bound.footprint,
           consumes: bound.consumes,
           claims,
           prepared: { state: "unprepared" },
           recovery: [],
-          retirements: (authority?.cells.length ?? 0) > 0 ? "undecided" : "none",
+          retirements: cells.data.length ? "undecided" : "none",
           ...(previewRef !== undefined ? { previewRef } : {}),
           state: "running",
           steps: [],
@@ -1606,14 +1516,16 @@ export const makeJournal = () =>
                 if (replay) return replay;
                 const refused = book.refusal(caller, "admit") ?? claimConflict(tx, draft.claims);
                 if (refused) return { kind: "refused" as const, refused };
-                if (authority) {
+                if (cells.data.length) {
                   draft.boundRetirement = {
                     mode: "tokens",
                     admittedHomeWriteSeq: maxHomeWriteSeq(tx),
-                    cells: authority.cells.map(({ bindId: _, index: __, ...cell }) => cell),
+                    cells: cells.data.map((cell) => ({
+                      ...cell,
+                      valueHash: cell.valueHash as Sha256,
+                    })),
                     confirmed: [],
                   };
-                  liveBindIds.set(id, authority.bindId);
                 }
                 record(tx, draft, intentSha, runRef, at, onFact);
                 remark(tx, draft, false);
@@ -1621,12 +1533,7 @@ export const makeJournal = () =>
                 return { kind: "admitted" as const };
               })
               .pipe(
-                Effect.tapError(() =>
-                  Effect.sync(() => {
-                    executing.delete(id);
-                    liveBindIds.delete(id);
-                  }),
-                ),
+                Effect.tapError(() => Effect.sync(() => executing.delete(id))),
                 Effect.mapError(storage),
               );
             if (result.kind !== "admitted") return result;
@@ -1811,59 +1718,16 @@ export const makeJournal = () =>
 
     const journal = ActionJournal.of({
       execute,
-      recover: (id, intentSha, caller, options) =>
-        Effect.gen(function* () {
-          const stored = yield* db
-            .read((tx) =>
-              tx
-                .select({ intentSha: command.intentSha, json: command.receiptJson })
-                .from(command)
-                .where(eq(command.id, id))
-                .get(),
-            )
-            .pipe(Effect.mapError(storage));
-          if (!stored) {
-            const fence = yield* db.fence.pipe(Effect.mapError(storage));
-            if (!fence.open)
-              return yield* new Refused({
-                problem: "journal.discarded",
-                message: fence.reason,
-                status: 409,
-              });
-            const bad = checkResendTimestamp(
-              id,
-              options,
-              yield* Clock.currentTimeMillis,
-              fence.discardedAt,
-            );
-            return bad ? yield* bad : null;
-          }
-          const draft = parseDraft(stored.json);
-          if (authorOf(draft.caller) !== authorOf(caller))
-            return yield* foreignCallerRefusal(id, caller, draft.caller);
-          const receipt = asReceipt(draft);
-          const matched =
-            stored.intentSha === intentSha ||
-            (isLegacyAdmissionHash(stored.intentSha, draft) &&
-              options?.matchesLegacy?.(receipt) === true);
-          return matched ? receipt : yield* reusedRefusal(id);
-        }),
+      recover: recoverIntent,
       wait,
-
-      read: (query) =>
+      read,
+      cancel: (id) =>
         Effect.gen(function* () {
-          const { caller } = yield* RequestIdentity;
-          return yield* db.read((tx) => queryVisibleReceipts(tx, query, caller)).pipe(Effect.orDie);
-        }),
-
-      cancel: (id, by) =>
-        Effect.gen(function* () {
-          const { caller } = by;
           const at = yield* Clock.currentTimeMillis;
           const hit = yield* db
             .tx("journal.cancel", (tx) => {
               const row = load(tx, id);
-              if (!row || !visible(caller, row.draft.caller)) return null;
+              if (!row) return null;
               if (row.draft.state !== "running")
                 return { receipt: row.draft, inFlight: [], queued: 0 };
               return requestCancel(
@@ -1876,7 +1740,8 @@ export const makeJournal = () =>
               );
             })
             .pipe(Effect.mapError(storage));
-          if (!hit) return yield* notFound(id);
+          if (!hit)
+            return yield* refuse("action.unknown", `Action '${id}' has no admitted receipt`, 404);
           yield* Effect.forEach(hit.inFlight, signal, { concurrency: "unbounded", discard: true });
           yield* announce([id]);
           return {
@@ -1902,14 +1767,44 @@ export const makeJournal = () =>
           const ends = event.type === "stop-requested" || event.reason !== "completed";
           return ends ? Effect.asVoid(cancelRun(event)) : Effect.void;
         }),
-      assertRunAdmission: (caller) =>
-        Effect.suspend(() => {
+      assertRunAdmission: Effect.fn("RunRegistry.assertRunAdmission")(
+        function* (caller, admissionId) {
           const refusal = book.refusal(caller, "admit");
-          return refusal ? Effect.fail(refusal) : Effect.void;
-        }),
+          if (refusal) return yield* refusal;
+          if (admissionId === undefined) return;
+          const row = yield* db.read((tx) => load(tx, admissionId)).pipe(Effect.mapError(storage));
+          if (!row) return yield* notFound(admissionId);
+          if (row.draft.state !== "running" || !executing.has(admissionId))
+            return yield* refuse("action.settled", `Action ${admissionId} is no longer running`);
+          const stopped = cancellationRefusal(row.draft, "Cancelled before the file was written.");
+          if (stopped) return yield* stopped;
+        },
+      ),
     });
 
+    const consuming = (tx: CoreDb) =>
+      tx
+        .select({ json: command.receiptJson })
+        .from(command)
+        .where(sql`json_array_length(${command.receiptJson}, '$.consumes') > 0`)
+        .orderBy(command.firstSeq)
+        .all()
+        .map(({ json }) => asReceipt(parseDraft(json)));
     const workRead = WorkRead.of({
+      timeline: (keys, author, home) =>
+        db
+          .read((tx) =>
+            projectWorks(
+              keys.map((key) => {
+                const stored = readWork(tx, key, workRoutes);
+                return { key, ...stored, edits: workHistory(tx, stored) };
+              }),
+              keys.length ? consuming(tx) : [],
+              author,
+              home,
+            ),
+          )
+          .pipe(Effect.mapError(storage)),
       get: (key) =>
         Effect.gen(function* () {
           yield* (yield* FeedDeps).record(`work:${workAddress(key)}` as FeedDep);
@@ -1923,7 +1818,7 @@ export const makeJournal = () =>
         Effect.gen(function* () {
           yield* (yield* FeedDeps).record(`work:${workAddress(key)}` as FeedDep);
           return yield* db
-            .read((tx) => workHistory(tx, key, workRoutes))
+            .read((tx) => workHistory(tx, readWork(tx, key, workRoutes)))
             .pipe(Effect.mapError(storage));
         }),
       list: db.read((tx) => listWorks(tx, workRoutes)).pipe(Effect.mapError(storage)),
@@ -2011,7 +1906,7 @@ export const makeJournal = () =>
       putAll: (puts, by, adoption) => publish("work.put-all", puts, by, adoption),
       undo: (key, by, options) =>
         guarded("work.undo", by, (tx, caller, at) => {
-          const stored = restoreWork(tx, key, options ?? {}, caller, workRoutes, at);
+          const stored = restoreWork(tx, key, options ?? {}, caller, workRoutes, at, consuming(tx));
           if (stored instanceof Refused) return stored;
           published(tx, key, stored.revision, at);
           return { doc: stored.doc, revision: stored.revision };

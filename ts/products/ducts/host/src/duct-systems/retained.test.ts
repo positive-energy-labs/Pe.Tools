@@ -21,9 +21,11 @@ import {
   writer,
 } from "@pe/host-core";
 import { HEAVY_READ_KINDS, jsonCacheCodec } from "@pe/host-core/cache";
-import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { HomeFiles } from "@pe/host-internal/home-files";
-import { Context, Effect, Layer, Option, Queue, Stream } from "effect";
+import { collectFeedDeps, FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { host as fanHost } from "../fans/product.ts";
+import { fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
+import price from "@pe/ducts-domain/fixtures/catalogs/price-lbp/catalog.json" with { type: "json" };
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Stream } from "effect";
 import { expect } from "vite-plus/test";
 import { z } from "zod";
 import { effectTest } from "../../../../../packages/host-core/tests/effect-test.ts";
@@ -46,7 +48,10 @@ const identity = RequestIdentity.of({
 
 const boot = Effect.gen(function* () {
   const systems = [...snapshot.systems, { ...snapshot.systems[0]!, id: 901, name: "RA" }];
+  const memory = createInMemoryTestLayer();
   const model = {
+    projectHome: null as string | null,
+    atTables: Effect.void,
     current: basis,
     unknown: false,
     unrelated: false,
@@ -71,6 +76,7 @@ const boot = Effect.gen(function* () {
         documents: [
           {
             key,
+            projectHome: model.projectHome,
             source: model.current.source,
             fence: model.current.fence,
             openId: fence.openId,
@@ -81,14 +87,15 @@ const boot = Effect.gen(function* () {
         ],
       }),
     );
-  yield* publish(1);
+  let seq = 1;
+  yield* publish(seq);
   const transport = Layer.succeed(RevitTransport, {
     roster: Stream.make({ sessions: [session("ducts")], complete: true }).pipe(
       Stream.concat(Stream.never),
     ),
     events: () => Stream.fromQueue(events),
     exchange: (_, request) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const envelope = JSON.parse(request.body!);
         const op = envelope[BridgeWireFields.Key];
         const input = envelope[BridgeWireFields.Body];
@@ -106,10 +113,15 @@ const boot = Effect.gen(function* () {
             break;
           case "ducts.snapshot.walk":
             model.walks++;
-            result = model.walk(z.array(z.number()).parse(input.selector.systemIds));
+            result = model.walk(
+              input.selector.kind === "from"
+                ? []
+                : z.array(z.number()).parse(input.selector.systemIds),
+            );
             break;
           case "ducts.tables":
             model.tables++;
+            yield* model.atTables;
             result = { folder: "/ashrae", tables: {}, missing: [], unsupported: {} };
             break;
           case "revit.context.document-changes": {
@@ -159,10 +171,7 @@ const boot = Effect.gen(function* () {
         networkCalcsBody,
         ductsCoreReads.catalogs,
       ],
-    }).pipe(
-      Layer.provideMerge(Layer.merge(createInMemoryTestLayer().layer, transport)),
-      Layer.provideMerge(HomeFiles.layer()),
-    ),
+    }).pipe(Layer.provideMerge(Layer.merge(memory.layer, transport))),
   );
   const fleet = Context.get(ctx, RevitFleet);
   const caughtUp = Stream.runHead(
@@ -175,6 +184,7 @@ const boot = Effect.gen(function* () {
               d.act.key === key &&
               d.connection &&
               d.source === model.current.source &&
+              d.projectHome === model.projectHome &&
               d.changeRevision === model.current.revision &&
               d.act.fence.keyEpoch === model.current.fence.keyEpoch,
           ),
@@ -188,7 +198,7 @@ const boot = Effect.gen(function* () {
       .value({ read, args: { target: key, system: [system] } })
       .pipe(Effect.provideService(RequestIdentity, identity));
   const refresh = Effect.gen(function* () {
-    const command = ductsRefresh({ cache, files: yield* HomeFiles });
+    const command = ductsRefresh({ cache });
     const receipt = yield* (yield* ActionJournal).execute(command, {}, yield* writer(identity), {
       target: { kind: "document", key, fence },
       wait: true,
@@ -197,8 +207,9 @@ const boot = Effect.gen(function* () {
   }).pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer));
   return {
     model,
+    memory,
     refresh,
-    catchUp: Effect.suspend(() => publish(2)).pipe(Effect.andThen(caughtUp)),
+    catchUp: Effect.suspend(() => publish(++seq)).pipe(Effect.andThen(caughtUp)),
     ctx,
     network: (name?: string) => read("ducts.network", name),
     pricing: read("ducts.pricing"),
@@ -423,5 +434,176 @@ effectTest("walkOwnerKey normalizes default search bounds and excludes engineeri
     });
     expect(sysBare).toBe(sysExplicit);
     expect(sysWider).not.toBe(sysBare);
+  }),
+);
+
+effectTest("fan plan binds the same project tables and firm layer as the registered read", () =>
+  Effect.gen(function* () {
+    const { ctx, model, memory, catchUp } = yield* boot;
+    const store = Context.get(ctx, ContentStore);
+    const project = memory.controls.content.registerPointer("Projects/Fans");
+    model.projectHome = "Projects/Fans";
+    model.current = { ...basis, revision: 2 };
+    yield* catchUp;
+    const office = (yield* store.homes).find((h) => h.tier === "firm")!;
+    const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+    yield* store.write({ ...project, relPath: "Catalogs/price/catalog.json" }, encode(price), {
+      priorSha256: null,
+    });
+    const source = { ...project, relPath: "Catalogs/price/lbp.pdf" };
+    const publishSource = store.write(source, encode("PDF"), { priorSha256: null });
+    yield* publishSource;
+    yield* store.write(
+      { ...office, relPath: "Settings/ducts.json" },
+      encode({
+        version: "office",
+        parameters: { terminalFlow: "revit:Flow" },
+        criteria: { healBoxIn: 54 },
+      }),
+      { priorSha256: null },
+    );
+    const by = yield* writer(identity).pipe(Effect.provide(ctx));
+    const work = bindWork("fans", key);
+    const { revision } = yield* Context.get(ctx, WorkWrite).put(
+      work,
+      {
+        expectedRevision: 0,
+        doc: fansDocumentSchema.parse({
+          writeIntent: { edit: { by: "human", value: { walk: { unitId: 100, portIndex: 0 } } } },
+        }),
+      },
+      by,
+    );
+    const [unit, terminal] = [snapshot.nodes[0]!, snapshot.nodes[2]!];
+    const port = (elementId: number) => ({
+      ...unit.connectors[0]!,
+      peer: { kind: "element" as const, target: { elementId, connector: 0 } },
+      shape: "rectangular" as const,
+      widthIn: 12,
+      heightIn: 4,
+      flowCfm: 100,
+    });
+    model.walk = () => ({
+      ...whole,
+      slots: { ...snapshot.slots, requiredEsp: null },
+      nodes: [
+        {
+          ...unit,
+          family: "Fan Coil",
+          connectors: [
+            port(4),
+            { ...port(6), index: 1, direction: "in", classification: "Return Air" },
+          ],
+        },
+        {
+          ...snapshot.nodes[3]!,
+          connectors: [
+            {
+              ...port(100),
+              classification: "Return Air",
+              peer: { kind: "element", target: { elementId: 100, connector: 1 } },
+            },
+          ],
+        },
+        {
+          ...terminal,
+          connectors: [{ ...port(100), direction: "in" }],
+          facts: [
+            { key: "Pe_Catalog", text: "price-lbp-15a", provenance: "revit-reported", unit: "" },
+          ],
+        },
+      ],
+      segments: [],
+      walk: {
+        startId: 100,
+        hops: 1,
+        elementsReached: 2,
+        openEnds: 0,
+        candidates: [],
+        truncated: false,
+        elapsedMs: 1,
+        uncoveredPeers: [],
+      },
+    });
+    const displayed = yield* Context.get(ctx, ReadDoor)
+      .value({ read: ductsCoreReads.catalogs.key, args: { target: key } })
+      .pipe(Effect.provideService(RequestIdentity, identity));
+    const command = fanHost.executors({})["sheet.plan"]!;
+    const bind = collectFeedDeps(
+      command.bind(
+        { work: { key: work, revision } },
+        {
+          target: { kind: "document", key, fence },
+          by,
+          requestId: "fan-read",
+          admissionId: "fan-read",
+          incarnation: "test",
+          readReceipts: () => Effect.succeed([]),
+        },
+      ),
+    ).pipe(Effect.provide(ctx), Effect.provideService(RequestIdentity, identity));
+    const plan = yield* bind;
+    const displayedTables = ductsCoreReads.catalogs.output.parse(displayed.value).tables;
+    expect(displayedTables["price-lbp-15a"]?.home.tier).toBe("project");
+    expect(plan.value.prepared.evidence.catalogs).toEqual(displayedTables);
+    expect(plan.value.prepared.evidence.firm).toMatchObject({
+      version: "office",
+      criteria: { healBoxIn: 54 },
+    });
+    expect(plan.deps).toEqual(expect.arrayContaining(displayed.deps));
+    expect(plan.value.prepared.p.claim.requiredEspInWg).toBeCloseTo(0.081692, 6);
+
+    yield* store.write(
+      { ...project, relPath: "Settings/ducts.json" },
+      encode({ criteria: { healBoxIn: 72 } }),
+      { priorSha256: null },
+    );
+    expect((yield* bind).value.prepared.evidence.firm).toMatchObject({
+      version: "office",
+      criteria: { healBoxIn: 72 },
+      served: { healBoxIn: "project" },
+    });
+
+    const pauseAtTables = Effect.gen(function* () {
+      const paused = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      model.atTables = Deferred.succeed(paused, undefined).pipe(
+        Effect.andThen(Deferred.await(resume)),
+      );
+      const pending = yield* Effect.forkChild(bind);
+      yield* Deferred.await(paused);
+      return { pending, resume: Deferred.succeed(resume, undefined) };
+    });
+    const edit = yield* pauseAtTables;
+    yield* store.remove(source, "any");
+    yield* edit.resume;
+    const changed = yield* Fiber.join(edit.pending);
+    expect(changed.value.prepared.evidence.catalogs).toEqual({});
+    expect(changed.value.prepared.p.claim.requiredEspInWg).toBeCloseTo(0.06, 6);
+    yield* publishSource;
+    const stop = yield* pauseAtTables;
+    yield* Fiber.interrupt(stop.pending);
+    yield* stop.resume;
+    expect(Exit.hasInterrupts(yield* Fiber.await(stop.pending))).toBe(true);
+
+    model.atTables = Effect.suspend(() => {
+      model.projectHome = null;
+      return Effect.asVoid(catchUp);
+    });
+    const moved = yield* Effect.result(bind);
+    expect(moved._tag === "Failure" && moved.failure.problem).toBe("document.stale");
+    model.atTables = Effect.void;
+    const fresh = yield* bind;
+    expect(fresh.value.prepared.evidence.firm).toMatchObject({
+      version: "office",
+      criteria: { healBoxIn: 54 },
+      served: { healBoxIn: "firm" },
+    });
+    expect(fresh.value.prepared.evidence.catalogs).toEqual({});
+    expect(fresh.value.prepared.p.claim.requiredEspInWg).toBeCloseTo(0.06, 6);
+    model.current = { ...model.current, fence: { ...fence, keyEpoch: 1 } };
+    yield* catchUp;
+    const closed = yield* Effect.result(bind);
+    expect(closed._tag === "Failure" && closed.failure.problem).toBe("target.document-closed");
   }),
 );

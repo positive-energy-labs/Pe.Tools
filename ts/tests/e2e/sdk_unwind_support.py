@@ -215,7 +215,7 @@ class OwnedDrive:
 
     def open(self, name, path, *, watchdog_ms=None, **options):
         return self.pea(name, "instances.open", {
-            "source": path, "links": "allow", "into": {"session": {"id": self.session}}, **options,
+            "source": path, "copy": False, "links": "allow", "into": {"session": {"id": self.session}}, **options,
         }, watchdog_ms=watchdog_ms)
 
     def close(self, name, row):

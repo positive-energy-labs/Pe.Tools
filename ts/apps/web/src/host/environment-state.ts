@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import {
   readingKey,
   shellTransferSchema,
@@ -14,11 +14,9 @@ import {
   type BridgeSessionListEntry,
   type HostOpResponse,
 } from "@pe/host-contracts/operation-types";
-import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
-import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { deepEqual } from "@tanstack/react-router";
 import { Exit, Schema } from "effect";
-import { peClient } from "./pe-client";
+import { explicitPeClient, peClient } from "./pe-client";
 import { feed, type FeedClient } from "#/work/feed";
 import { createLiveRead, staleBySeq } from "#/work/live-read";
 
@@ -60,6 +58,14 @@ type ResourceSnapshot = {
 const EVICT_GRACE_MS = 500;
 const SHELL_REQUEST: ReadingRequest = { kind: "shell" };
 
+const currentShell = (request: ReadingRequest) =>
+  request.kind === "shell" ||
+  request.kind === "inventory" ||
+  request.kind === "machine" ||
+  request.kind === "thread-work" ||
+  (request.kind === "sdk" && request.read === "recents") ||
+  (request.kind === "capabilities" && !request.doc && !request.session);
+
 const failedReading = (current: Reading<unknown>, message: string): Reading<unknown> => {
   const prev = previousOf(current);
   return { state: "failed", message, ...(prev === undefined ? {} : { previous: prev }) };
@@ -85,7 +91,6 @@ export function createResourceStore(
   ports: { readonly source?: FeedClient; readonly client?: Pick<typeof peClient, "response"> } = {},
 ) {
   const source = ports.source ?? feed;
-  const client = ports.client ?? peClient;
   const makeEntry = (key: string, request: ReadingRequest) => ({
     key,
     refs: 0,
@@ -101,6 +106,7 @@ export function createResourceStore(
           : s,
       async fetch(signal, startedSeq, current) {
         try {
+          const client = ports.client ?? (currentShell(request) ? explicitPeClient : peClient);
           const response = await client.response(
             "reads.value",
             { body: { read: "host.resource", args: request } },
@@ -210,60 +216,20 @@ export function useResourceReading<T = unknown>(request: ReadingRequest | null):
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-export function useEnvironmentAccess() {
-  const name = useRouteSearchSlice(fixtureName);
-  return { key: name, remote: name === null };
-}
-
-export const useEnvironmentReading = <T>(
-  request: ReadingRequest | null,
-  slot: string = request?.kind ?? "",
-) => useEnvironmentReadingSlice<T, Reading<T>>(request, (reading) => reading, slot);
-
-export function useEnvironmentReadingSlice<T, S>(
-  request: ReadingRequest | null,
+export function useResourceSlice<T, S>(
+  request: ReadingRequest,
   select: (reading: Reading<T>) => S,
-  slot: string = request?.kind ?? "",
 ) {
-  const access = useEnvironmentAccess();
-  const liveRaw = useResourceReading<T>(access.remote ? request : null);
+  const liveRaw = useResourceReading<T>(request);
   const held = useRef<S | undefined>(undefined);
   const nextLive = select(liveRaw);
-  const live =
-    held.current !== undefined && deepEqual(held.current, nextLive)
-      ? held.current
-      : (held.current = nextLive);
-  const name = access.key;
-  const identity = useMemo(() => ({ name, slot }), [name, slot]);
-  const [saved, setSaved] = useState<{ key: typeof identity; reading: Reading<T> } | null>(null);
-  useEffect(() => {
-    if (name === null) return;
-    let active = true;
-    void import("./environment-examples.fixture")
-      .then(({ environmentExample }) => {
-        if (active)
-          setSaved({ key: identity, reading: environmentExample(name, slot) as Reading<T> });
-      })
-      .catch((error: unknown) => {
-        if (active)
-          setSaved({ key: identity, reading: { state: "failed", message: String(error) } });
-      });
-    return () => {
-      active = false;
-    };
-  }, [identity, name, slot]);
-  return {
-    ...access,
-    reading: access.remote
-      ? live
-      : select(saved?.key === identity ? saved.reading : { state: "absent" }),
-  };
+  return held.current !== undefined && deepEqual(held.current, nextLive)
+    ? held.current
+    : (held.current = nextLive);
 }
 
-export const useInventory = (enabled = true) =>
-  useResourceReading<{ sessions: BridgeSessionListEntry[] }>(
-    enabled ? { kind: "inventory" } : null,
-  );
+export const useInventory = () =>
+  useResourceReading<{ sessions: BridgeSessionListEntry[] }>({ kind: "inventory" });
 
 export type FieldOptionsData = HostOpResponse<"revit.catalog.field-options">;
 

@@ -91,8 +91,8 @@ function documentsOf(sessions: readonly SessionDocuments[] | undefined, ready: b
   };
 }
 
-export function useDocuments(enabled = true) {
-  const inventory = useInventory(enabled);
+export function useDocuments() {
+  const inventory = useInventory();
   const sessions = previousOf(inventory)?.sessions;
   const ready = inventory.state === "ready";
   const documents = useMemo(() => documentsOf(sessions, ready), [sessions, ready]);

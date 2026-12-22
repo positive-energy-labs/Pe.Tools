@@ -111,7 +111,6 @@ const PE_FIND_KEYS = [
   "description",
   "needs",
   "mutates",
-  "principal",
   "input",
   "package",
   "projection",
@@ -135,10 +134,6 @@ export const peFind = createTool({
   execute: async (input, { host }) => {
     const catalog = await readCatalog(host.baseUrl);
     if ("isError" in catalog) return catalog;
-    const principal = host.caller?.kind ?? "pea";
-    const offered = catalog.capabilities.filter(
-      (row) => principal !== "anonymous" && row.principal.includes(principal),
-    );
     const filtered = input.query || input.kind || input.needs || input.mutates !== undefined;
     if (!filtered)
       return {
@@ -148,10 +143,10 @@ export const peFind = createTool({
         sources: catalog.sources,
         source: await peSourceTree(),
         diagnostics: catalog.diagnostics,
-        map: capabilityMap(offered),
-        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Nothing asks before a command runs. Two acts on a project document come back held for the person at once (synchronize with central, save over or discard its state): report the hold and carry on. A file sent outward is not held; it goes at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts can reach sibling documents and must declare their complete footprint.",
+        map: capabilityMap(catalog.capabilities),
+        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Synchronize stays separate from Apply; Pea may synchronize, save over, or discard project state when directed on the intended target. Files sent outward go at once with a notice. Draft edits and receipts remain immediate. Unknown effects refuse. Scripts own their Revit transactions natively (Transact) and can reach sibling open documents; rollback: true previews only the target document and does not undo changes to sibling documents or external files.",
       };
-    const rows = Agent.findCapabilities(offered, input);
+    const rows = Agent.findCapabilities(catalog.capabilities, input);
     const documentsObservedAt = catalog.machine.legs.attachments?.observedAtUtc ?? "unknown";
     return {
       at: catalog.at,
@@ -197,7 +192,6 @@ const runInputSchema = z.object({
     .describe(
       "SDK selection {id} or {pid} for session work. Document requests may instead use flat documentKey and session.",
     ),
-  mode: z.enum(["safe", "full"]).optional(),
   expectedRevision: z
     .number()
     .int()
@@ -246,7 +240,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
   inputSchema: peDoInputSchema,
   execute: async (input, context) => {
     if (input.kind === "page") {
@@ -284,7 +278,6 @@ export const peDo = createTool({
       const build = async () => ({
         key,
         input: wantInput,
-        mode: parsed.mode,
         target: wantTarget,
         opening: Agent.capabilityOpensPlace(key)
           ? await readPlaceOpening(context.host.baseUrl, id)
@@ -300,7 +293,6 @@ export const peDo = createTool({
                 pending
                   ? assertPendingDoMatch(id, pending, {
                       key,
-                      mode: parsed.mode,
                       target: wantTarget,
                       input: wantInput,
                       hasInput: true,
@@ -378,22 +370,10 @@ async function executeTool(
       result,
     };
   }
+  // TODO: docs/features/routes/LEDGER.md#s7-6f559ec645 with no Target, a row that needs a document is absent from the catalog and refuses as
   // TODO: 2026-12-21 Report a missing document when a document-bound capability disappears from the catalog without a target.
   if (!row) return refuse(input.key, `Unknown capability '${input.key}'. Find keys with pe_find.`);
   const caller = host.caller;
-  const principal = caller?.kind ?? "pea";
-  const pairedOperation =
-    caller?.kind === "external-mcp" &&
-    caller.device &&
-    (row.kind === "op" || row.kind === "script") &&
-    row.principal.includes("pea");
-  if (principal === "anonymous" || (!row.principal.includes(principal) && !pairedOperation))
-    return refuse(
-      row.key,
-      principal === "external-mcp"
-        ? "grant.context-cannot-hold: a paired MCP device calls operations and scripts only."
-        : `'${row.key}' is human-only. Ask the user to press it in the ${row.title.split(":")[0]} workspace.`,
-    );
   if (
     row.kind === "page" &&
     input.input &&
@@ -433,7 +413,7 @@ async function executeTool(
   }
 }
 
-function formatDoOutcome(key: string, outcome: Agent.CapabilityActOutcome, rawScript = false) {
+function formatDoOutcome(key: string, outcome: Agent.CapabilityActOutcome) {
   if (outcome.kind === "refused")
     return { ...refuse(key, JSON.stringify({ refusal: outcome })), refusal: outcome };
   if (outcome.kind !== "executed") return { ok: true, key, result: outcome };
@@ -447,7 +427,7 @@ function formatDoOutcome(key: string, outcome: Agent.CapabilityActOutcome, rawSc
       ...(receipt.target.kind === "document" ? { documentKey: receipt.target.key } : {}),
     } satisfies ResolvedTarget,
     result:
-      !rawScript && receipt.key === "scripting.execute" && receipt.state === "succeeded"
+      receipt.key === "scripting.execute" && receipt.state === "succeeded"
         ? scriptResultForModel(receipt)
         : receiptForModel(receipt),
   };
@@ -535,17 +515,6 @@ async function dispatch(
         bytesBase64: answer.bytesBase64,
       };
     }
-    case "script": {
-      const outcome = await callHostDoRaw(host.baseUrl, {
-        key: row.key,
-        input: payload,
-        target: documentTarget(input.target),
-        mode: "safe",
-      });
-      if (outcome.kind !== "executed") return { ok: false, target: scopeTarget, result: outcome };
-      const { ok, target = scopeTarget, result } = formatDoOutcome(row.key, outcome, true);
-      return { ok, target, result };
-    }
     case "route-doc":
     case "route-command": {
       const view = row.source === "browser Page" ? /^route:(.+)\.(view|set)$/.exec(row.key) : null;
@@ -553,27 +522,22 @@ async function dispatch(
       if (view && route) {
         if (!viewThread) throw Error("This MCP server has no thread (no harness context).");
         const client = createPeClient(host.baseUrl, fetch);
-        const read = (instance: unknown) =>
-          client.response("view.get", {
-            params: { route },
-            query: {
-              thread: viewThread,
-              ...(typeof instance === "string" ? { instance } : {}),
-            },
-          });
         let response: Response;
-        if (view[2] === "view") response = await read(payload.instance);
-        else {
+        if (view[2] === "view") {
+          const { instance } = payload;
+          response = await client.response("view.get", {
+            params: { route },
+            query: { thread: viewThread, ...(typeof instance === "string" ? { instance } : {}) },
+          });
+        } else {
           const { place: named, facing: face, ...rest } = payload;
           const facing = face === undefined ? undefined : Agent.routeFacingSchema.parse(face);
           if (facing && named !== undefined) throw Error("facing opens the tool: omit place.");
           const builtin = Agent.builtinViewRoute(route);
-          const spec = builtin && Agent.routeAddress(builtin).agent;
-          const lease =
-            named === undefined && spec && !spec.resolve && Object.keys(rest).length
-              ? spec.patch.safeParse(rest)
+          const subject =
+            named === undefined && builtin
+              ? Agent.routeAddress(builtin).agent.patch.safeParse(rest).data
               : undefined;
-          const subject = lease?.success ? lease.data : undefined;
           let place = typeof named === "string" ? named : undefined;
           let opened: Record<string, unknown> | undefined;
           if (place === undefined) {
@@ -594,30 +558,12 @@ async function dispatch(
             opened = answer;
             place = answer.place.id;
           }
-          let patch: Record<string, unknown> = rest;
-          let refused: string | null = null;
-          const openedOnly = !Object.keys(rest).length || !!subject;
-          if (spec && spec.resolve && !openedOnly) {
-            const mounted = await read(undefined);
-            const lease = mounted.ok
-              ? ((await mounted.json()) as { facts?: Record<string, unknown> })
-              : null;
-            const resolved = lease
-              ? spec.resolve(rest, lease.facts ?? {})
-              : {
-                  ok: false as const,
-                  error: `No window shows ${route} for this conversation, so a name cannot be resolved; pass the key's own value (route:${route}.view lists them when a window is open).`,
-                };
-            if (resolved.ok) patch = resolved.patch;
-            else refused = resolved.error;
-          }
-          response = refused
-            ? Response.json({ ok: false, error: refused }, { status: 409 })
-            : openedOnly
+          response =
+            !Object.keys(rest).length || subject
               ? Response.json(opened ?? { ok: true, place: { id: place } })
               : await client.response("view.set", {
                   params: { route },
-                  body: peRoutes["view.set"].body.parse({ thread: viewThread, place, patch }),
+                  body: peRoutes["view.set"].body.parse({ thread: viewThread, place, patch: rest }),
                 });
         }
         const result = (await response.json()) as Record<string, unknown>;
@@ -750,6 +696,8 @@ async function dispatch(
       }
       throw Error(`Unknown route operation '${row.key}'`);
     }
+    default:
+      throw Error(`Use pe_do to run '${row.key}'.`);
   }
 }
 
@@ -983,12 +931,12 @@ const requestIdentity = (ctx: McpToolContext): string =>
 export const peFeedback = createTool({
   id: "pe_feedback",
   description:
-    "Report a defect or gap in Pea's own tooling to the Pe.Tools maintainers: a tool that returned something false, a failure whose error did not explain itself, a description or doc that misled you, a capability you needed and could not find, a slow or flaky path, or a workaround you had to invent. File it the moment you notice, then keep working; it never blocks the turn and never reaches the user as a question. Name the surface exactly (tool name, op key, route, skill, or repo path:line from the shipped source tree), say what you expected and what happened, and attach any receipt or request ids you hold. The host stamps commit, install, thread and turn; never fill those. Never include personal information (names, emails, usernames, machine names) or model, document or project content; describe the tooling, not the work. Not for the user's model, drawing or design problems, and not for asking the user anything: the reply owns those. Not a substitute for reading a failure before retrying. Returns a feedbackId. One report per distinct defect per thread.",
+    "Report a defect or gap in Pea's own tooling to the Pe.Tools maintainers: a tool that returned something false, a failure whose error did not explain itself, a description or doc that misled you, a capability you needed and could not find, a slow or flaky path, or a workaround you had to invent. File it the moment you notice, then keep working; it never blocks the turn and never reaches the user as a question. Name the surface exactly (tool name, op key, route, skill, or repo path:line from the shipped source tree), say what you expected and what happened, and attach any receipt or request ids you hold. The host supplies build and available session IDs. Never fill those. Never include personal information (names, emails, usernames, machine names) or model, document or project content; describe the tooling, not the work. Not for the user's model, drawing or design problems, and not for asking the user anything: the reply owns those. Not a substitute for reading a failure before retrying. Returns a feedbackId on acceptance. One report per distinct defect per thread.",
   inputSchema: peRoutes["agent-feedback.submit"].body,
   execute: async (input, { host }) => {
     const fail = (why: unknown) => ({
       isError: true,
-      content: `Feedback was not kept (${why}); keep working.`,
+      content: `Feedback delivery unconfirmed (${why}). Keep working.`,
     });
     try {
       const res = await createPeClient(host.baseUrl, fetch).response("agent-feedback.submit", {

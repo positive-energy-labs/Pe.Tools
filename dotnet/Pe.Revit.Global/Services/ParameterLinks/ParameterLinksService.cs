@@ -2,6 +2,7 @@ using Pe.Shared.RevitData.Serialization;
 using Pe.Revit.DocumentData.ParameterLinks;
 using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Loader.Documents;
+using Pe.Revit.Operations;
 using Pe.Revit.Tasks;
 using Pe.Revit.Parameters;
 using Pe.Shared.RevitData;
@@ -135,8 +136,12 @@ public sealed class ParameterLinksService {
     }
 
     private void OnDocumentChanged(TrackedDocument tracked, DocumentChange change) {
-        if (change.Kind != DocumentChangeKind.Edit || !change.Complete || DocumentSandbox.RollbackScopeActive
-            || DocumentSandbox.IsSandboxTransaction(change.Transactions)) return;
+        if (change.Kind != DocumentChangeKind.Edit) return;
+        if (OperationMonitor.PreviewOf(tracked.OpenId) is { } preview) {
+            preview.OnPreviewFailure(tracked, this.OnDocumentOpened);
+            return;
+        }
+        if (!change.Complete || DocumentSandbox.RollbackScopeActive || DocumentSandbox.IsSandboxTransaction(change.Transactions)) return;
         try {
             var document = tracked.Resolve();
             if (document.IsFamilyDocument ||
@@ -153,7 +158,7 @@ public sealed class ParameterLinksService {
 
     private DocumentState ResolveState(RevitDocument document, bool refreshTriggers = true) {
         var tracked = refreshTriggers ? this._documents?.Find(document) : null;
-        if (tracked != null) {
+        if (tracked != null && OperationMonitor.PreviewOf(tracked.OpenId) == null) {
             var state = tracked.State(_ => new DocumentState());
             var read = this._storage.Read(document);
             this.UpdateState(state, read);
@@ -167,8 +172,8 @@ public sealed class ParameterLinksService {
     }
 
     private void RegisterTriggers(RevitDocument document, ParameterLinkProfile? profile) {
-        if (this._updater == null)
-            return;
+        if (this._updater == null || (PeDocumentIdentity.TryGetOpenId(document, out var id)
+            && OperationMonitor.PreviewOf(id) != null)) return;
 
         var updaterId = this._updater.GetUpdaterId();
         try {

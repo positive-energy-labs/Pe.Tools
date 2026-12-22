@@ -5,10 +5,6 @@
         <!-- Release artifact intent: the orchestrated release (pe-revit release, build mode)
              discovers RevitBundle projects by this property and runs the PeCreateBundle target. -->
         <PeProductKind>RevitBundle</PeProductKind>
-        <PeAddinId>43B12CEC-8FCF-4E33-AF86-904DCF056087</PeAddinId>
-        <PeAddinVendorId>Development</PeAddinVendorId>
-        <PeAddinUseRevitContext>False</PeAddinUseRevitContext>
-        <PeAddinContextName>Pe.Tools</PeAddinContextName>
         <PeDefaultRevitYear>2025</PeDefaultRevitYear>
     </PropertyGroup>
     <!-- PeCreateBundle selects years in its outer build. The SDK's per-year PublishAddin builds
@@ -47,6 +43,8 @@
         </ItemGroup>
     </Target>
     <ItemGroup>
+        <!-- Keep credential access internal. Friending Pe.App exposes a second System.Index/Range on net48. -->
+        <Compile Include="../Pe.Shared.HostContracts/Transport/NativeHostRequest.cs" Link="Host/NativeHostRequest.cs" />
         <!-- Sees Pe.Revit internals: the one copy of the compiler polyfills it shares (see that file). -->
         <Compile Include="..\Pe.Revit\Compatibility\FriendPolyfills.cs" Link="Compatibility\FriendPolyfills.cs" />
     </ItemGroup>

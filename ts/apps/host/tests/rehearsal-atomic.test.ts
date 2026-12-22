@@ -9,7 +9,7 @@ import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.
 import { converted, PLACEMENT_REPORT } from "../../../packages/host-core/tests/j11-fixtures.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { bootSpaceHost } from "./space-host.ts";
-import { DOC, FENCE } from "./space-snapshot-fixtures.ts";
+import { DOC, FENCE, ROUTE } from "./space-snapshot-fixtures.ts";
 
 test("after a crash at rehearsal commit the cited build uses only the admitted placement", async () => {
   const stateRoot = mkdtempSync(join(tmpdir(), "pe-rehearsal-crash-"));
@@ -62,6 +62,41 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
       id: String(db.prepare("SELECT key FROM kv WHERE ns='alternative'").get()!.key),
       revision: 0,
     };
+    const compare = () =>
+      host!.http(
+        "/call",
+        {
+          key: "decision.compare",
+          request: {
+            document: DOC,
+            left: { kind: "alternative", alternativeId: alternative.id, revision: 0 },
+            right: { kind: "live" },
+          },
+        },
+        human,
+      );
+    const recovered = await compare();
+    expect(recovered.json, recovered.text).toMatchObject({
+      left: { rehearsals: [{ run: rehearsalRunId, state: "confirmed", observationId: null }] },
+    });
+    const missing = await host.http(
+      "/call",
+      {
+        key: "space.query",
+        request: {
+          alternative: { ...alternative, rehearsal: rehearsalRunId },
+          question: { kind: "route", route: ROUTE },
+        },
+      },
+      human,
+      { document: DOC },
+    );
+    expect(missing.json, missing.text).toMatchObject({
+      status: "gap",
+      gap: { kind: "missing-observation" },
+      selection: { origin: "rehearsed", alternative: { run: rehearsalRunId } },
+      provenance: null,
+    });
     const build = (extra: object) =>
       host!.http(
         "/pe/do",
@@ -117,6 +152,12 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
     mutate.run("$.recipeSha256", "b".repeat(64), rehearsalRunId);
     expect((await build({})).text).toContain("rehearsal.recipe-unknown");
     mutate.run("$.recipeSha256", "a".repeat(64), rehearsalRunId);
+    mutate.run("$.placement.level", "Level 1", rehearsalRunId);
+    expect((await build({})).text).toContain("rehearsal.recipe-unknown");
+    mutate.run("$.placement.level", "Level 9", rehearsalRunId);
+    mutate.run("$.placementDraft.digest", "different", rehearsalRunId);
+    expect((await build({})).text).toContain("rehearsal.recipe-unknown");
+    mutate.run("$.placementDraft.digest", "checked", rehearsalRunId);
     mutate.run("$.placement", null, rehearsalRunId);
     expect((await build({})).text).toContain("rehearsal.recipe-unknown");
     answeredRun = crypto.randomUUID();
@@ -143,19 +184,6 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
         }),
       }),
     );
-    const compare = () =>
-      host!.http(
-        "/call",
-        {
-          key: "decision.compare",
-          request: {
-            document: DOC,
-            left: { kind: "alternative", alternativeId: alternative.id, revision: 0 },
-            right: { kind: "live" },
-          },
-        },
-        human,
-      );
     const comparison = await compare();
     expect(comparison.status, comparison.text).toBe(200);
     expect(comparison.json.left.rehearsals).toMatchObject([

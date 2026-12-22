@@ -46,7 +46,7 @@ function VoltageDrop() {
     const target = await api.target(); setBound(target);
     const expectedDocument = await api.documentAct();
     const catalog = await api.read('revit.catalog.electrical-circuits.roster', { filter: { panelNames } }, expectedDocument);
-    const values = await api.do('script:@snowdon-circuits/src/Census.cs', { permissionMode: 'ReadOnly', timeoutSeconds: 60 }, expectedDocument);
+    const values = await api.do('script:@snowdon-circuits/src/Census.cs', { timeoutSeconds: 60 }, expectedDocument);
     if (!values || values.error) throw new Error(values?.error || 'Circuit census returned no data.');
     const current = await api.documentAct();
     if (!api.sameDocumentAct(current, expectedDocument)) throw new Error('The document changed during the reading. Read circuits again.');
@@ -92,7 +92,7 @@ function VoltageDrop() {
   });
   const inspect = () => act('Inspecting selected circuit', async () => {
     const expectedDocument = await show(selected);
-    const response = await api.do('script:@snowdon-circuits/src/InspectRun.cs', { permissionMode: 'ReadOnly', timeoutSeconds: 60 }, expectedDocument);
+    const response = await api.do('script:@snowdon-circuits/src/InspectRun.cs', { timeoutSeconds: 60 }, expectedDocument);
     setInspection({ source: 'script:@snowdon-circuits/src/InspectRun.cs', at: Date.now(), rows: response });
     set('tab', 'trace');
   });

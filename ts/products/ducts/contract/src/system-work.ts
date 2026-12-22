@@ -2,7 +2,7 @@ import { subjects, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject
 import { isRecord } from "@pe/host-contracts/agent/route-doc";
 import { cell, fanSubjectCells } from "./work-cells.neutral.ts";
 import type { FansDocument } from "./fans/fans.ts";
-import type { Author } from "@pe/host-contracts/agent/author";
+import { authorSchema, type Author } from "@pe/host-contracts/agent/author";
 import { workSchema, type Cell } from "@pe/host-contracts/agent/work-schema";
 import { serveSetting, type SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import { z } from "zod";
@@ -187,7 +187,7 @@ export const ductsDesign = (ducts: DuctsRouteDocument | null, fans: FansDocument
   ...(ducts ?? ductsDocumentSchema.parse({})),
 });
 
-export type StagedCell<V> = { value: V; by: "human" | "pea"; ref: string } | InvalidStagedCell;
+export type StagedCell<V> = { value: V; by: Author; ref: string } | InvalidStagedCell;
 export type InvalidStagedCell = { invalid: string; ref: string };
 type Work = "fans" | "duct-systems";
 type Stored<V = unknown> = {
@@ -202,7 +202,7 @@ export const stagedOf = <V>(work: Work, segment: string, cells: Segment<V>) =>
       if (cell?.invalid)
         return [[key, { invalid: cell.invalid, ref: `work:${work}/${segment}/${key}` }]];
       const edit = cell?.edit;
-      return edit?.value === undefined || (edit.by !== "human" && edit.by !== "pea")
+      return edit?.value === undefined || !edit.by || !authorSchema.safeParse(edit.by).success
         ? []
         : [
             [

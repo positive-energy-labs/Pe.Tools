@@ -5,15 +5,15 @@ import { chipText, runtimeIdentity, settingsDestination } from "./model";
 import { useMachine } from "./use-machine";
 
 export function SettingsHelpTrigger({ onOpen }: { onOpen?: () => void }) {
-  const { reading, fixture } = useMachine();
+  const reading = useMachine();
   const go = useDestination();
   const visit = useAddressVisit();
-  const chip = chipText(reading, fixture);
+  const chip = chipText(reading);
   return (
     <Button
       kind="quiet"
       label="Settings"
-      hint={runtimeIdentity(reading, fixture).detail}
+      hint={runtimeIdentity(reading).detail}
       onPress={() => {
         onOpen?.();
         go(settingsDestination(), visit());

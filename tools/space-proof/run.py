@@ -283,7 +283,7 @@ def run_model(name, args, out: Path, fixture, results):
             derived, page_ids = scoped["members"], scoped["page"]
             for ps_path in args.pre_script:  # extra read-only native actions (e.g. a levels witness) before the first scene read
                 before = ps.memory_info().private
-                code, res, wall = s.pea(f"prescript-{Path(ps_path).stem}", ["script", "execute", "--file", str(Path(ps_path).resolve()), "--permission-mode", "NoTransaction", "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
+                code, res, wall = s.pea(f"prescript-{Path(ps_path).stem}", ["script", "execute", "--file", str(Path(ps_path).resolve()), "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
                 mod = s.modified()
                 model.setdefault("preScripts", []).append({"file": str(ps_path), "process": gi, "status": (res or {}).get("status"), "wallS": round(wall, 1),
                                                            "privateDeltaMiB": round((ps.memory_info().private - before) / MIB, 1), "isModified": mod,
@@ -354,7 +354,7 @@ def run_model(name, args, out: Path, fixture, results):
                     text = text.replace(f"__{key}__", value)
                 cs2.write_text(text, encoding="utf8")
                 before = ps.memory_info().private
-                code, res, wall = s.pea(f"post-{Path(ps_path).stem}-{system.replace(' ', '')}", ["script", "execute", "--file", str(cs2), "--permission-mode", "NoTransaction", "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
+                code, res, wall = s.pea(f"post-{Path(ps_path).stem}-{system.replace(' ', '')}", ["script", "execute", "--file", str(cs2), "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
                 mod = s.modified()
                 acc.setdefault("postScripts", []).append({"file": str(ps_path), "status": (res or {}).get("status"), "wallS": round(wall, 1),
                                                           "privateDeltaMiB": round((ps.memory_info().private - before) / MIB, 1), "isModified": mod,
@@ -380,7 +380,7 @@ def run_model(name, args, out: Path, fixture, results):
                 cs = ev / f"frames-{system.replace(' ', '')}.cs"
                 cs.write_text((HERE / "frames.cs.template").read_text(encoding="utf8").replace("__REQ__", str(rf)), encoding="utf8")
                 before = ps.memory_info().private
-                code, res, wall = s.pea(f"frames-{system.replace(' ', '')}", ["script", "execute", "--file", str(cs), "--permission-mode", "NoTransaction", "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
+                code, res, wall = s.pea(f"frames-{system.replace(' ', '')}", ["script", "execute", "--file", str(cs), "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
                 if res is None or res.get("status") != "Succeeded":
                     raise RuntimeError(f"frames script failed for {system}: exit {code}")
                 frames = res["data"]

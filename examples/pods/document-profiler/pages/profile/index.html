@@ -45,7 +45,7 @@ const RUNS = [
     words: "Read-only. Counts elements by category, family and kind, and times repeated API reads. The full evidence is in the artifact file." },
   { path: "src/ReadCostCensus.cs", title: "Read cost", verb: "Measure read cost", seconds: 300,
     args: ["censusBudgetSeconds", "firstTouchSample", "categoryWalk", "orientationSample", "obbSample", "fidelitySample", "chunk", "seed"],
-    words: "Starts no transaction and stops if the document changes, but runs as NoTransaction, so it counts as a write." },
+    words: "Starts no transaction and stops if the document changes." },
   { path: "src/DeletionExperiment.cs", title: "Compare deletions", verb: "Run deletion experiment", experiment: true, seconds: 600, args: [],
     words: "Deletes the configured candidates inside rolled-back transaction groups and times the survivors. Does not measure drawing or RAM." },
   { path: "src/SaveVariant.cs", title: "Save a deletion variant", verb: "Delete and save variant", experiment: true, seconds: 600, args: [],
@@ -147,7 +147,7 @@ document.querySelector("main").addEventListener("click", async (ev) => {
     const expectedDocument = await pe.documentAct();
     const input = Object.fromEntries([...document.querySelectorAll(`input[data-run="${slot(run)}"]`)]
       .filter((box) => box.value !== "").map((box) => [box.dataset.arg, Number(box.value)]));
-    // Pod-relative path: the host resolves it to this Pod's entrypoint key and runs it in the mode pod.json declares.
+    // Pod-relative path: the host resolves it to this Pod's entrypoint key.
     const budget = input.censusBudgetSeconds ?? input.budgetSeconds ?? 0;
     const reading = await pe.reading(POD + run.path.slice(1), () =>
       pe.script(run.path, { input, expectedDocument, timeoutSeconds: Math.max(run.seconds ?? 120, budget + 60) }));

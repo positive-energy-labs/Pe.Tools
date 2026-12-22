@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
 import type { hostOpSafety } from "../../generated/host-ops.generated.ts";
-import type { HostOperationKey, HostOwnedNativeKey } from "../operation-types.ts";
+import type { HostOperationKey } from "../operation-types.ts";
 import { nativeAxes, type CatalogAxes } from "./catalog.ts";
 import {
   nativeReadInput,
@@ -36,15 +36,12 @@ export interface ReadContract<
 }
 const costs = ["Cheap", "Bounded", "Expensive", "Mutation"] as const;
 export type Safety = typeof hostOpSafety;
-export type CatalogReadKey = Exclude<
-  {
-    [K in keyof Safety]: Safety[K] extends { effect: "Read" } | { effect: "TransactRead" }
-      ? K
-      : never;
-  }[keyof Safety] &
-    HostOperationKey,
-  HostOwnedNativeKey
->;
+export type CatalogReadKey = {
+  [K in keyof Safety]: Safety[K] extends { effect: "Read" } | { effect: "TransactRead" }
+    ? K
+    : never;
+}[keyof Safety] &
+  HostOperationKey;
 const nativeHandles = new Map<string, AnyReadHandle>();
 const mintedFor = <K extends CatalogReadKey>(
   h: AnyReadHandle | undefined,

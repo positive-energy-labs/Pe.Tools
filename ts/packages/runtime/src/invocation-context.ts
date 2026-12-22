@@ -12,21 +12,10 @@ import { z } from "zod";
 import { actionAdmissionSchema, capabilityActRequestSchema } from "@pe/host-contracts/agent";
 import { read as readFile, stateKind, updateState } from "@pe/host-contracts/node/kinds";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import type {
-  CliDoOutboxRecord,
-  InvocationContext,
-  InvocationRecord,
-} from "./invocation-context.browser.ts";
-export type {
-  CliDoOutboxRecord,
-  InvocationContext,
-  RequestPrincipal,
-  InvocationRecord,
-} from "./invocation-context.browser.ts";
+import type { CliDoOutboxRecord, InvocationRecord } from "./invocation-context.browser.ts";
+export type { CliDoOutboxRecord, InvocationRecord } from "./invocation-context.browser.ts";
 
 export const PE_AGENT_SHELL_VARIABLE = "PE_AGENT_SHELL";
-
-export const invocationContext = (): InvocationContext | undefined => undefined;
 
 const HOST_ORIGIN_SUFFIX = ".pe.invalid";
 type HostOriginHandler = (request: Request) => Promise<Response>;

@@ -1,6 +1,13 @@
 namespace Pe.App.Toolbar;
 
 internal static class ToolbarPageNavigation {
+    internal static Uri InView(Uri address, string surface, string session) {
+        var query = address.Query.TrimStart('?').Split(['&'], StringSplitOptions.RemoveEmptyEntries)
+            .Where(item => Uri.UnescapeDataString(item.Split('=')[0]) is not ("surface" or "session"))
+            .Append($"surface={surface}").Append($"session={Uri.EscapeDataString(session)}");
+        return new UriBuilder(address) { Query = string.Join("&", query) }.Uri;
+    }
+
     internal static bool IsCanonicalPage(Uri destination) =>
         destination.AbsolutePath.Split('/') is ["", "pages", { Length: > 0 }, ""];
 

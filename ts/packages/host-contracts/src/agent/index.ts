@@ -15,7 +15,6 @@ export * from "./families.ts";
 export * from "./family-actions.ts";
 export * from "./feed.ts";
 export * from "./grounded-doc.ts";
-export * from "./guards.ts";
 export * from "./instances.ts";
 export * from "./list-search.ts";
 export * from "./machine.ts";
@@ -24,7 +23,6 @@ export * from "./navigation.ts";
 export * from "./page-keys.ts";
 export * from "./parameter-links.ts";
 export * from "./plugin.ts";
-export * from "./principal.ts";
 export * from "./reading.ts";
 export * from "./receipts.ts";
 export * from "./route-address.ts";
@@ -39,7 +37,6 @@ export { spaceElementKey } from "./routes/space.ts";
 export * from "./run-registry.ts";
 export * from "./scene-view.ts";
 export * from "./space-pin.ts";
-export * from "./trial-identity.ts";
 export * from "./schedule-actions.ts";
 export * from "./schedule-grid-data.ts";
 export * from "./sdk-session.ts";
@@ -88,7 +85,6 @@ export {
 export * from "./notice-feed.ts";
 export * from "./subject-ref.ts";
 
-export * from "./place-acts.ts";
 export * from "./places.ts";
 export * from "./shell-state.ts";
 export * from "./shell-timeline.ts";
@@ -100,20 +96,15 @@ export { native } from "./catalog-work.ts";
 
 export { type Routes } from "./command-catalog.ts";
 
-export { maskLiterals, orderedSecrets, pair, redactTokens } from "./diagnostic-redaction.ts";
-export { CALLER_META, ONE_WRITE, deletableRung, oneWrite, valueRung } from "./draft.ts";
+export { CALLER_META, ONE_WRITE, deletableRung, oneWrite } from "./draft.ts";
 export { type Safety } from "./handle.ts";
 export { updateEvidence } from "./machine.ts";
 export { inventoryKnown, type MentionMachine } from "./mention.ts";
-export { sameFields } from "./place-acts.ts";
-export { type Emitting, type OwnRead } from "./product-bodies.ts";
+export { type Emitting } from "./product-bodies.ts";
 export {
   retainedConsumedSchema,
   retainedFootprintSchema,
   retainedRefusalSchema,
 } from "./receipt-evidence.ts";
 export { machineReadingLegSchema, nativeProducerBodies, receiptLabelSchema } from "./receipts.ts";
-export { type RouteRefusal } from "./route-doc.ts";
 export { settingOwner } from "./setting-owners.ts";
-export { domain } from "./shell-state.ts";
-export { stampSchema } from "./slots/findings.ts";

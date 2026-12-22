@@ -254,7 +254,9 @@ internal static class DraftIdentity {
 internal static class DraftUnit {
     internal static T Run<T>(Document doc, string name, Func<T> body) {
         if (!doc.IsModifiable)
-            throw new PlacementRefusedException("Placement writes run in a WriteTransaction script.");
+            throw new PlacementRefusedException(
+                "Placement writes require an open transaction on the target document. In a script, wrap the call in Transact(name, edit).",
+                failureKind: PlacementFailureKind.TransactionFailed);
         using var sub = new SubTransaction(doc);
         return Own(name, sub.Start, sub.Commit, sub.RollBack, sub.GetStatus, body);
     }

@@ -1,6 +1,7 @@
 import {
   placementBuildInputSchema,
   sameGeneration,
+  sameOpenFence,
   type BuildReceipt,
   type DocumentActTarget,
   type DocumentKey,
@@ -15,11 +16,9 @@ import {
   RevitFleet,
   SpaceObservations,
   type BuildAttempt,
-  type SpaceObservationRecord,
 } from "@pe/host-core";
 import { DesignAlternatives } from "@pe/host-core/history";
 import {
-  notReality,
   RehearsalOutcomes,
   type RehearsalRun,
   type RehearsedPlacement,
@@ -28,14 +27,9 @@ import { stepResult } from "@pe/host-internal/product-command";
 import { Effect, Option } from "effect";
 import { z } from "zod";
 import { fleetLifetimeEffect } from "../fleet-helpers.ts";
-import { localHistory } from "../reads/history-routes.ts";
 
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, message, status });
-
-type Fence = DocumentActTarget["fence"];
-const sameOpening = (a: Fence, b: Fence) =>
-  a.incarnationId === b.incarnationId && a.openId === b.openId && a.keyEpoch === b.keyEpoch;
 
 type Input = Omit<
   z.infer<typeof placementBuildInputSchema>,
@@ -131,7 +125,7 @@ interface Prepared {
   readonly request: PlacementBuild.Req.Request;
   readonly observationId: BuildAttempt["observationId"];
   readonly alternative: BuildAttempt["alternative"];
-  readonly rehearsal: RehearsalRun | null;
+  readonly rehearsalRunId: string | null;
 }
 
 export const dispatchPlacementBuild = Effect.gen(function* () {
@@ -146,23 +140,6 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
     {
       bind: (raw, ctx) =>
         Effect.gen(function* () {
-          yield* localHistory(ctx.by.caller).pipe(
-            Effect.mapError((e) => refuse(e.problem, e.message, e.status)),
-          );
-          const digests = new Set<string>();
-          const trial = notReality([ctx.admissionId, ctx.target, raw], digests);
-          if (trial) return yield* trial;
-          const observed = new Map<string, SpaceObservationRecord>();
-          for (const digest of digests) {
-            const observation = yield* observations.getById(digest);
-            if (Option.isNone(observation)) continue;
-            if (observation.value.origin.kind === "rehearsal")
-              return yield* refuse(
-                "rehearsal.not-reality",
-                "A rehearsal observation cannot supply live placement evidence.",
-              );
-            observed.set(digest, observation.value);
-          }
           const parsed = placementBuildInputSchema.safeParse(raw);
           if (!parsed.success) return yield* refuse("build.input", parsed.error.message, 400);
           if (ctx.target?.kind !== "document")
@@ -176,15 +153,20 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
           const target = { kind: "document" as const, ...act, session: session.sessionId };
           const { alternative, rehearsalRunId, observationId, ...input } = parsed.data;
           if (observationId) {
-            const evidence = observed.get(observationId);
-            if (evidence === undefined)
+            const evidence = Option.getOrUndefined(yield* observations.getById(observationId));
+            if (!evidence)
               return yield* refuse("build.observation-unknown", "Unknown placement observation.");
+            if (evidence.origin.kind === "rehearsal")
+              return yield* refuse(
+                "rehearsal.not-reality",
+                "A rehearsal observation cannot supply live placement evidence.",
+              );
             if (evidence.document !== act.key)
               return yield* refuse(
                 "selection.document-mismatch",
                 "The placement observation belongs to another document.",
               );
-            if (!sameOpening(evidence.host.fence, act.fence))
+            if (!sameOpenFence(evidence.host.fence, act.fence))
               return yield* refuse(
                 "observation.other-opening",
                 "The placement observation was read in another opening of this model.",
@@ -194,16 +176,16 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
           let rehearsal: RehearsalRun | null = null;
           let recipe: RehearsedPlacement | null = null;
           if (rehearsalRunId) {
-            const found = yield* rehearsals.forBuild(rehearsalRunId);
+            const found = yield* rehearsals.get(rehearsalRunId);
             if (Option.isNone(found))
               return yield* refuse("rehearsal.unknown", "Unknown placement rehearsal.");
-            rehearsal = found.value.run;
+            rehearsal = found.value;
             if (rehearsal.document !== act.key)
               return yield* refuse(
                 "selection.document-mismatch",
                 "The rehearsal belongs to another document.",
               );
-            if (!sameOpening(rehearsal.openingFence, act.fence))
+            if (!sameOpenFence(rehearsal.openingFence, act.fence))
               return yield* refuse(
                 "rehearsal.other-opening",
                 "The rehearsal ran in another opening of this model; rehearse it again here.",
@@ -222,8 +204,8 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
                 "rehearsal.not-confirmed",
                 "The rehearsal did not confirm restoration.",
               );
-            yield* current(alternatives, act.key, rehearsal.alternative);
-            recipe = found.value.placement;
+            if (!alternative) yield* current(alternatives, act.key, rehearsal.alternative);
+            recipe = rehearsal.placement ?? null;
             if (!recipe)
               return yield* refuse(
                 "rehearsal.recipe-unknown",
@@ -248,8 +230,6 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
             ...pin,
             expectedDocumentKey: act.key,
           };
-          const derived = notReality([request]);
-          if (derived) return yield* derived;
           return {
             prepared: {
               actionReceiptId: ctx.admissionId,
@@ -258,7 +238,7 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
               request,
               observationId: observationId ?? null,
               alternative: alternative ?? rehearsal?.alternative ?? null,
-              rehearsal,
+              rehearsalRunId: rehearsal?.run ?? null,
             },
             claims: [],
             consumes: [{ kind: "incarnation", probe: { target, process }, expected: true }],
@@ -268,7 +248,8 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
         }),
       run: (prepared, step) =>
         Effect.gen(function* () {
-          const { actionReceiptId, sessionId, request, target, alternative, rehearsal } = prepared;
+          const { actionReceiptId, sessionId, request, target, alternative, rehearsalRunId } =
+            prepared;
           const result = yield* step
             .native({ key: "placement.build", body: request, sessionId, target })
             .pipe(Effect.flatMap(stepResult));
@@ -281,7 +262,7 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
             document: target.key,
             observationId: prepared.observationId,
             alternative,
-            rehearsalRunId: rehearsal?.run ?? null,
+            rehearsalRunId,
             request,
             native: decoded.data,
           });

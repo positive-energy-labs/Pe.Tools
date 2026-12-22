@@ -95,3 +95,6 @@ packageExtensions:
   "@voidzero-dev/vite-plus-core@0.2.1":
     peerDependencies:
       vite-plus: 0.2.1
+    # Core's bundled declaration plugin resolves tsgo from its own package in the shared store.
+    dependencies:
+      "@typescript/native-preview": 7.0.0-dev.20260509.2

@@ -1,3 +1,4 @@
+import type { UpdatePhase } from "@pe/host-contracts/pe-revit-contract";
 import type { StoredFile } from "@pe/host-contracts/node/kinds";
 import type { FinalUpdateOutcome } from "@pe/host-contracts/agent";
 import { z } from "zod";
@@ -25,11 +26,8 @@ export type UpdateFact =
       readonly state: FinalUpdateOutcome["status"];
       readonly version: string | null;
       readonly fromVersion: string | null;
-      readonly elapsedMs: number | null;
-      readonly receipt: Receipt | null;
-      readonly detail: string | null;
       readonly automatic: boolean | null;
-      readonly failedLeg: Receipt["legs"][number]["name"] | null;
+      readonly failedLeg: Receipt["legs"][number]["name"] | UpdatePhase | null;
       readonly exitCode: number | null;
     };
 
@@ -40,7 +38,7 @@ export interface UpdateReaderOptions {
   readonly pid: number;
   readonly boundPort?: () => number | null;
   readonly manifest?: string;
-  readonly serviceFile?: string;
+  readonly sessionFilesRoot?: string;
   readonly automaticOff?: StoredFile<string, "state">;
   readonly fact?: (fact: UpdateFact) => void;
   readonly handoff?: (requestId: string, warningMs: number) => void;

@@ -18,7 +18,6 @@ import { httpRoutes as peRoutes } from "@pe/host-contracts/agent/pe-api";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
-  ActionJournal,
   DesignSelectionResolver,
   Refused,
   RequestIdentity,
@@ -33,11 +32,7 @@ import {
 
 import { matchPeRoute } from "@pe/product-catalog/catalog";
 import type { CapabilityCatalogSource } from "./catalog/capabilities.ts";
-import {
-  type RouteWorkspace,
-  type RouteWorkspaceRegistration,
-  type TimelineReceipts,
-} from "@pe/runtime";
+import { type RouteWorkspace, type RouteWorkspaceRegistration } from "@pe/runtime";
 import { Context, Effect } from "effect";
 import {
   HttpEffect,
@@ -46,29 +41,21 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
+import { catalogOpening } from "./host-catalog.ts";
 import { resolvedTargetHeaders } from "./call-route.ts";
 import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
 import { requireHostMount, requirePeMount } from "./command-registry.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
 import { familySpecAsset } from "./family-spec.ts";
-import { workActorOf } from "./gateway-catalog.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import {
-  InvalidRead,
-  doorProblemJson,
-  isDoorFailure,
-  refusalHeaders,
-  refusalJson,
-} from "./http-problems.ts";
-import { readThreadWork, type NavigationSources } from "./navigation.ts";
+import { InvalidRead, doorProblemJson, isDoorFailure, refusalJson } from "./http-problems.ts";
+import { readThreadWork } from "./navigation.ts";
 import { PackageDiscoveryExceeded, podIconResponse, type AdmittedPackage } from "./pod-index.ts";
 import { historyHeaders, historyReadOnly, pointSelection } from "@pe/host-core/selection";
-import { localHistory } from "./reads/history-routes.ts";
-import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
+import type { hostTimeline } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { documentRowSchema, readSessionScope } from "./session-inventory.ts";
 import type { ShellState } from "./shell-state.ts";
@@ -129,7 +116,6 @@ function recentRows(catalog: {
       needs: "nothing" as const,
       effect: "query" as const,
       mutates: false,
-      principal: Agent.capabilityPrincipals(false),
       input: {},
       source: "recents",
       rank: -recent.rank,
@@ -143,19 +129,6 @@ const hostDescriptor = (version: string): HostDescriptor =>
     features: { peApi: 1, nativeAdapter: NATIVE_ADAPTER_VERSION },
   });
 
-function viewOpenFields(
-  view: Agent.ViewRoute,
-  subject?: Record<string, Agent.JsonValue>,
-): { ok: true; fields?: Record<string, Agent.JsonValue> } | { ok: false; error: string } {
-  if (!subject) return { ok: true };
-  if (!view.builtin)
-    return { ok: false, error: `${view.key} opens on a document only; set its fields once open` };
-  const checked = Agent.routeAddress(view.builtin).agent.patch.safeParse(subject);
-  return checked.success
-    ? { ok: true, fields: checked.data }
-    : { ok: false, error: `${view.key} subject: ${checked.error.message}` };
-}
-
 type RequestContext = Context.Context<RequestIdentity | RunRegistry>;
 
 const callerThread = (caller: Agent.Caller) => (caller.kind === "pea" ? caller.thread : null);
@@ -168,14 +141,16 @@ export interface HostWork {
 
 interface PeRoutesOptions {
   shell: ShellState;
-  journal: ActionJournal["Service"];
+  timeline: ReturnType<typeof hostTimeline>;
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
-  alignBootstrap: (raw: unknown, by: Writer, identity: RequestIdentityValue) => Promise<unknown>;
   runSpace: <A>(work: Effect.Effect<A, Refused, SpaceServices>) => Promise<A>;
   workspace: RouteWorkspace;
   seq: () => number;
-  navigation: NavigationSources;
-  turnElementNames: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
+  openDocuments: () => Promise<unknown>;
+  turnElementNames: (
+    request: TurnElementNamesRequest,
+    identity: RequestIdentityValue,
+  ) => Promise<TurnElementNamesObservation>;
   capabilityCatalog: Pick<CapabilityCatalogSource, "read" | "search">;
   capabilityAct: Omit<CapabilityActPorts, "tool" | "open">;
   podIconPackages: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
@@ -223,6 +198,7 @@ const HISTORICAL_PE_ROUTES = new Set([
   "reads.value",
   "features.get",
   "capabilities.list",
+  "capabilities.act",
   "space.pin-read",
   "space.scene-artifact",
 ]);
@@ -292,18 +268,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       : { ok: false as const, status: 409, ...placeRefusal(result) };
   }
 
-  const receiptsNow: TimelineReceipts = () =>
-    options.runRouteEffect(
-      timelineReceipts(options.journal).pipe(
-        Effect.provideService(RequestIdentity, {
-          requestId: randomUUID(),
-          caller: { kind: "human", via: "local" },
-          readOnly: true,
-        }),
-      ),
-    );
-  const openDocuments = async () =>
-    z.array(documentRowSchema).parse(await options.navigation.documents());
+  const openDocuments = async () => z.array(documentRowSchema).parse(await options.openDocuments());
   // TODO: 2026-12-21 Pass the same Pods roots as command admission before supporting custom roots in route options.
   const homes = fileHomes(openDocuments);
 
@@ -313,29 +278,20 @@ export function createPeRoutes(options: PeRoutesOptions) {
         input: {
           scope: Agent.WorkKey;
           route: string;
-          by: "pea" | "human";
-          caller: Agent.Caller;
           writer: Writer;
         },
         write: T,
       ) => Promise<unknown>,
     ): RouteHandler<T> =>
-    async ({ params, url, request, caller, body, invocation }) => {
+    async ({ params, url, request, body, invocation }) => {
       const route = params.route;
       if (!route) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
-      let by: "pea" | "human";
-      try {
-        by = workActorOf(caller).kind;
-      } catch (error) {
-        if (error instanceof Refused) return Response.json(...refusalJson("work", error));
-        throw error;
-      }
       const minted = await invocation.mintWriter();
       if (!minted.ok) return minted.response;
       const scope = await workKey(url, route, "write", homes);
       if (scope instanceof Response) return scope;
       try {
-        return json(await run({ scope, route, by, caller, writer: minted.writer }, body));
+        return json(await run({ scope, route, writer: minted.writer }, body));
       } catch (error) {
         return json(
           {
@@ -349,36 +305,21 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     };
 
-  const humanTelemetry =
-    <B>(
-      run: (ctx: RouteContext<B>, telemetry: ReceiptExporter) => Promise<Response>,
-    ): RouteHandler<B> =>
-    async (ctx) => {
-      if (ctx.caller.kind !== "human")
-        return Response.json(
-          { error: "human.only: Feedback and browser diagnostics require a human caller." },
-          { status: 403, headers: refusalHeaders("human.only") },
-        );
-      return run(ctx, options.telemetry);
-    };
-
   const leasedView =
     <B>(
       run: (
         ctx: RouteContext<B>,
-        route: string,
-        leased: NonNullable<ReturnType<typeof Agent.viewRoute>>,
+        route: Agent.RouteViewRoute,
         conversation: (thread: string | null) => string | null,
       ) => Promise<Response> | Response,
     ): RouteHandler<B> =>
     (ctx) => {
-      const route = ctx.params.route;
-      const leased = route ? Agent.viewRoute(route, null) : null;
-      if (!route || !leased)
-        return json({ error: `No route ${ctx.request.method} ${ctx.url.pathname}` }, 404);
-      return run(ctx, route, leased, (thread) =>
-        thread === "self" ? callerThread(ctx.caller) : thread,
-      );
+      const route = Agent.builtinViewRoute(ctx.params.route ?? "");
+      if (!route) return json({ error: `No route ${ctx.request.method} ${ctx.url.pathname}` }, 404);
+      return run(ctx, route, (thread) => {
+        if (thread === null || thread === "self") return callerThread(ctx.caller);
+        return thread.length <= 256 ? thread : null;
+      });
     };
 
   const graphHandler: RouteHandler = async ({ request, invocation }) => {
@@ -484,18 +425,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "features.get": () => Response.json(hostDescriptor(resolveHostVersion())),
 
-    "machine.bootstrap": async ({ request, invocation }) => {
-      const minted = await invocation.mintWriter();
-      if (!minted.ok) return minted.response;
-      return json(
-        await options.alignBootstrap(await request.json(), minted.writer, invocation.identity),
-      );
-    },
-
     "family.spec": async ({ request, url }) => {
       const scope = readSessionScope(Object.fromEntries(request.headers), "asset");
       if (scope.documentKey) {
-        const document = await options.navigation.documents();
+        const document = await options.openDocuments();
         const matches = z
           .array(
             z.object({
@@ -535,29 +468,28 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "thread-work.get": async () => {
       try {
-        return json(await readThreadWork(work, options.navigation));
+        return json(await readThreadWork(work, options.openDocuments));
       } catch (error) {
         return json({ error: message(error) }, 502);
       }
     },
 
-    "turn.element-names": async ({ body }) => {
+    "turn.element-names": async ({ body, invocation }) => {
       try {
-        return json(await options.turnElementNames(body));
+        return json(await options.turnElementNames(body, invocation.identity));
       } catch (error) {
         return json({ error: message(error) }, 409);
       }
     },
 
     "capabilities.act": async ({ body, request, invocation }) => {
+      if (
+        historyHeaders(request.headers).point !== null &&
+        body.key !== "op:action.read" &&
+        body.key !== "op:action.cancel"
+      )
+        throw asInvalidRead(historyReadOnly());
       const { capabilityAct } = options;
-      const findTool = (route: string) => {
-        const builtin = Agent.appRouteByKey(route);
-        return {
-          builtin,
-          path: builtin?.path ?? work.admittedRoutes().find((e) => e.key === route)?.address,
-        };
-      };
       const rawHeaderId = request.headers.get("x-pe-action-id");
       const headerActionId = rawHeaderId?.trim() || undefined;
       if (
@@ -580,19 +512,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
         {
           ...capabilityAct,
           tool: (route) => {
-            const { builtin, path } = findTool(route);
-            return path && (!builtin || (builtin.key === route && Agent.isDoToolRoute(builtin)))
-              ? { address: path }
-              : undefined;
+            const tool = Agent.appRouteByKey(route);
+            return tool && Agent.isDoToolRoute(tool) ? { address: tool.path } : undefined;
           },
           open: async ({ route, document, fields, identity }, sent, principal) => {
-            const { builtin, path } = findTool(route);
+            const path = Agent.appRouteByKey(route)?.path;
             if (!path) return actRefusal("capability.unavailable", "This tool is unavailable.");
-            if (
-              sent.surface === "revit-strip" &&
-              builtin &&
-              !Agent.appRouteMount(path, "revit-pane")
-            )
+            if (sent.surface === "revit-strip" && !Agent.appRouteMount(path, "revit-pane"))
               return actRefusal(
                 "capability.no-surface",
                 "This tool is unavailable in the Revit pane.",
@@ -657,6 +583,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const target = url.searchParams.get("target");
       if (
         url.searchParams.has("open") ||
+        ["target", "session", "sdk"].some((key) => url.searchParams.getAll(key).length > 1) ||
         (target !== null && !Agent.documentKeySchema.safeParse(target).success)
       )
         return json({ error: "Expected a document key" }, 400);
@@ -667,14 +594,35 @@ export function createPeRoutes(options: PeRoutesOptions) {
         if (!parsed.success)
           return json({ error: "Invalid catalog filters", diagnostics: parsed.error.issues }, 400);
         const { session, target, sdk, ...filters } = parsed.data;
-        const selected = {
+        const address = {
           bridgeSessionId: session,
           documentKey: target,
           session:
             sdk === undefined ? undefined : Agent.sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
         };
+        const searching = Object.keys(filters).length > 0;
+        const observe = async () => {
+          if (!target || !(searching || session || sdk)) return;
+          return catalogOpening(
+            await options.runRouteEffect(options.capabilityAct.fleet.roster),
+            address,
+          );
+        };
+        const before = await observe();
+        const selected = before
+          ? { ...address, bridgeSessionId: before.session, documentFence: before.fence }
+          : address;
+        const answer = async (value: unknown) => {
+          const after = before && (await observe());
+          return after &&
+            before &&
+            before.session === after.session &&
+            Agent.sameOpenFence(before.fence, after.fence)
+            ? Response.json(value, { headers: resolvedTargetHeaders(before) })
+            : json(value);
+        };
         const revalidate = Boolean(
-          session &&
+          selected.bridgeSessionId &&
           target &&
           /(?:^|,)\s*no-cache\s*(?:,|$)/i.test(request.headers.get("cache-control") ?? ""),
         );
@@ -687,7 +635,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
             ribbon ? "revit" : "actions",
             revalidate,
           );
-          return json({
+          return await answer({
             ...matching,
             capabilities: Agent.findCapabilities(matching.capabilities, filters),
           });
@@ -698,11 +646,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
           ...Agent.documentRows(catalog),
           ...recentRows(catalog),
         ];
-        return json({
+        return await answer({
           ...catalog,
-          capabilities: Object.keys(filters).length
-            ? Agent.findCapabilities(capabilities, filters)
-            : capabilities,
+          capabilities: searching ? Agent.findCapabilities(capabilities, filters) : capabilities,
         });
       } catch (error) {
         return json({ error: message(error) }, 502);
@@ -710,70 +656,36 @@ export function createPeRoutes(options: PeRoutesOptions) {
     },
 
     "agent-feedback.submit": async ({ body, caller }) => {
-      const run = caller.kind === "pea" ? caller.run : undefined;
-      try {
-        return json(
-          await options.telemetry.submitAgentFeedback(
-            body,
-            caller.kind,
-            callerThread(caller),
-            run ? { turnId: run.turn, provider: null, model: null } : null,
-          ),
-        );
-      } catch {
-        return json({ error: "Agent feedback could not be kept locally" }, 503);
-      }
+      const result = await options.telemetry.submitAgentFeedback(body, caller);
+      return result.delivery === "accepted"
+        ? json({ feedbackId: result.feedbackId })
+        : json({ error: result.error }, 503);
     },
 
-    "diagnostics.submit": humanTelemetry(async ({ body, request, invocation }, telemetry) => {
+    "diagnostics.submit": async ({ body, request, invocation }) => {
       try {
-        const { facts, browserSessionId } = body;
-        for (const { body } of facts)
-          if (body.kind === "diagnostic" && body.navigation)
-            options.navigationLog(body.navigation, {
-              browserSessionId,
-              requestId: invocation.identity.requestId,
-            });
-        await telemetry.diagnostics(
-          {
-            ...body,
-            facts: facts.filter(
-              ({ body }) => body.kind !== "diagnostic" || body.code !== "navigation",
-            ),
-          },
-          request.headers.get("x-pe-web-build"),
-        );
+        if (body.body.navigation)
+          options.navigationLog(body.body.navigation, {
+            browserSessionId: body.browserSessionId,
+            requestId: invocation.identity.requestId,
+          });
+        if (body.body.code !== "navigation")
+          await options.telemetry.diagnostics(body, request.headers.get("x-pe-web-build"));
         return json({ accepted: true });
       } catch {
         return json({ error: "Diagnostic receipt persistence failed" }, 503);
       }
-    }),
+    },
 
-    "feedback.deliver": humanTelemetry(async ({ params }, telemetry) => {
-      const id = z.uuid().safeParse(params.id);
-      if (!id.success) return json({ error: "invalid feedback id" }, 400);
-      const result = await telemetry.deliverFeedback(id.data);
-      return result ? json(result) : json({ error: "Feedback receipt unavailable" }, 404);
-    }),
+    "feedback.submit": async ({ body, request }) =>
+      json(await options.telemetry.submitFeedback(body, request.headers.get("x-pe-web-build"))),
 
-    "feedback.submit": humanTelemetry(async ({ body, request }, telemetry) => {
-      try {
-        return json(await telemetry.submitFeedback(body, request.headers.get("x-pe-web-build")));
-      } catch {
-        return json({ error: "Feedback could not be kept locally" }, 503);
-      }
-    }),
-
-    "view.open": leasedView(async ({ body: open, caller }, route, leased, conversation) => {
+    "view.open": leasedView(async ({ body: open, caller }, route, conversation) => {
       const thread = conversation(open.thread);
       if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
-      if (caller.kind === "pea" && caller.thread !== thread)
-        return json(
-          { ok: false, error: "A Pea context may only open a tool for its own conversation" },
-          403,
-        );
-      const fields = viewOpenFields(leased, open.subject);
-      if (!fields.ok) return json({ ok: false, error: fields.error }, 400);
+      const fields = open.subject && Agent.routeAddress(route).agent.patch.safeParse(open.subject);
+      if (fields && !fields.success)
+        return json({ ok: false, error: `${route} subject: ${fields.error.message}` }, 400);
       const document = open.target ? Agent.documentKeySchema.safeParse(open.target).data : null;
       if (document === undefined)
         return json({ ok: false, error: `not a document key: ${open.target}` }, 400);
@@ -782,7 +694,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         { requestId, hostStart, ticket },
         route,
         document,
-        fields.fields,
+        fields?.data,
         caller.kind === "pea" ? "pea" : "typed",
         { thread, facing: open.facing },
       );
@@ -793,11 +705,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
       return json({ ok: true, place: result.place });
     }),
 
-    "view.get": leasedView(async ({ url, caller }, route, _leased, conversation) => {
+    "view.get": leasedView(async ({ url }, route, conversation) => {
       const thread = conversation(url.searchParams.get("thread"));
       if (!thread) return json({ error: "thread required" }, 400);
-      if (caller.kind === "pea" && caller.thread !== thread)
-        return json({ error: "A Pea context may only read a view for its own conversation" }, 403);
       const places = shell.read().Places.outcome;
       const rows: readonly Agent.Place[] =
         places.kind === "success" && Array.isArray(places.value?.places) ? places.value.places : [];
@@ -822,17 +732,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
       });
     }),
 
-    "view.set": leasedView(async ({ body: set, caller }, route, leased, conversation) => {
+    "view.set": leasedView(async ({ body: set }, route, conversation) => {
       const thread = conversation(set.thread);
       if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
-      if (caller.kind === "pea" && caller.thread !== thread)
-        return json(
-          { ok: false, error: "A Pea context may only move a view for its own conversation" },
-          403,
-        );
-      const keys = leased.builtin
-        ? Object.keys(Agent.routeAddress(leased.builtin).agent.fields.shape)
-        : [];
+      const keys = Object.keys(Agent.routeAddress(route).agent.fields.shape);
       const named = Object.keys(set.patch);
       if (!named.length || named.some((key) => !keys.includes(key)))
         return json({ ok: false, error: `patch names keys Pea may not set on ${route}` }, 400);
@@ -872,18 +775,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
     "work.apply": runWorkWrite(({ scope, route, writer }, write) => {
       const hostAuthored = hostAuthoredRefusal(work.spec(route));
       if (hostAuthored) throw Error(hostAuthored);
-      return work.write(
-        scope,
-        route,
-        writer,
-        write,
-        write.kind === "restore" ? receiptsNow : undefined,
-      );
+      return work.write(scope, route, writer, write);
     }),
 
-    "work.history": runWorkWrite(({ by, caller, writer }, write) =>
-      hostTimeline(work, receiptsNow, openDocuments).step(write, caller, by, writer),
-    ),
+    "work.history": runWorkWrite(({ writer }, write) => options.timeline.step(write, writer)),
   };
 
   async function icon(request: Request): Promise<Response> {
@@ -991,7 +886,6 @@ export const addPeHttpRoutes = (
             const restoring = id === "work.apply" && held.restore;
             if (!selections || (id !== "work.get" && !restoring))
               return yield* asInvalidRead(historyReadOnly());
-            yield* localHistory(Context.get(context, RequestIdentity).caller);
             const query = new URL(request.originalUrl, "http://host").searchParams;
             const target =
               !query.has("file") && !query.has("open") && !query.has("work")

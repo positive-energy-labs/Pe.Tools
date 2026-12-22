@@ -93,7 +93,7 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
         const navigation = await page.send("Page.navigate", { url: `${base}${path}` });
         expect(navigation.errorText, path).toBeUndefined();
         await expect.poll(embedded, { timeout: 30_000, message: path }).toMatchObject({
-          frame: `/pe/sign-in?${HOST_RUNTIME_SERVICE_QUERY}=${resolveDesktopHostConfig().serviceName}`,
+          frame: `${base}/pe/sign-in?${HOST_RUNTIME_SERVICE_QUERY}=${resolveDesktopHostConfig().serviceName}`,
           destination: "/_t3/?embed=pea",
           heard: [{ type: "pe:theme", mode: expect.stringMatching(/^(dark|light)$/) }],
         });

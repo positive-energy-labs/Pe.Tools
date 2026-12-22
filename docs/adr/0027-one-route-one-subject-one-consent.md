@@ -1,6 +1,6 @@
-# 0027: One route, one subject; one consent
+# 0027. One route, one subject
 
-Date: 2026-11-02. Status: accepted. Source: kaitpw, grill rounds 1 and 2 in the route-kernel thread (c0340432), after the `/ducts` real-use drive and four reviews (`.artifacts/tmp/unification-2/`). Amends [ADR 0026](0026-one-route-shell.md). Rule 10 is amended by [ADR 0030](0030-pea-first-goal-core-plan-statecell.md): a write shows its plan, and a rehearsal in Revit is optional. Rule 11's clause "native writes outside the journal stay refused" is superseded by [ADR 0036](0036-harness-tools-are-ungated.md). Rule 11's per-thread consent and its "Reject?" window are deleted by [ADR 0038](0038-consent-is-a-notice-three-guards-on-project-documents.md): consent is a notice, and three acts on a project document return held; rule 12 stands. Supersedes the per-turn consent of [ADR 0024](0024-root-run-consent-and-shared-work.md) and the access switch of [ADR 0021](0021-one-access-switch-and-document-targets.md).
+Accepted 2026-11-02. [ADR 0030](0030-pea-first-goal-core-plan-statecell.md) amends rule 10. [ADR 0077](0077-shared-capabilities-after-admission.md) supersedes rules 11–12 on consent and undo.
 
 ## Context
 
@@ -21,10 +21,10 @@ ADR 0026 gave every route one manifest, but it named no subject. On `/ducts`, tw
 8. An input control shows the authored value (page or Work). The computed result and its freshness show separately.
 9. Each pane head shows its own loading state and a refresh verb. Old content stays while it refreshes. No global sweep, and hiding or refocusing a tab never blanks a pane.
 
-**Writes and consent**
-10. A read never writes. Every Revit write, from a person or Pea, is derived from Work and shows a preview of exactly what it sends.
-11. Commit never requires a human. Run consent lasts per thread, until Stop. Auto-approve is on by default: a "Reject?" notification times out and the command applies. The review level `required` is deleted; a command is at most `shown`. The per-call harness approval (`access.json` `guarded`) is deleted: reads, fetches and Pea's own tools never ask, and native writes outside the journal stay refused.
-12. A person's undo covers Pea's Work edits too, and still refuses on "changed elsewhere". Revit model undo is not built; receipts keep clean groundwork for it (before-values).
+**Writes**
+10. A read never writes. A planned write shows what it will send. Rehearsal is optional.
+11. Commit uses the same semantic command for each admitted author.
+12. Work undo is per author and refuses conflicting changes.
 
 **Engine and manifest**
 13. `ducts-domain` (TS) is the one pressure-loss engine. C# only reads and writes the model.

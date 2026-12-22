@@ -1,14 +1,15 @@
 import { requireHostMount } from "./command-registry.ts";
 import { randomUUID } from "node:crypto";
-import { readdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
+import { lstatSync } from "node:fs";
+import { dirname } from "node:path";
+import { Clock, Context, Effect, Layer } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
-import { captureReceiptSchema, captureUrl, type CaptureReceipt } from "@pe/host-contracts/agent";
+import { captureReceiptSchema, type CaptureReceipt } from "@pe/host-contracts/agent";
 import { readState, stateValue, stateKind } from "@pe/host-contracts/node/kinds";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { z } from "zod";
-import { appendKvLog, kvLogBytes, readKvLog, stateScopeKey } from "./pe-db-kv.ts";
+import { appendKvLog, readKvLog, stateScopeKey } from "./pe-db-kv.ts";
+import { sha256Hex, writeArtifact } from "./page-artifacts.ts";
 
 const CAPTURE_RECEIPTS_NS = "capture-receipts";
 const pictureKind = stateKind({
@@ -16,67 +17,19 @@ const pictureKind = stateKind({
   place: (_sha: string) => "Picture capture",
   segments: (sha: string) => ["blobs", `${sha}.png`],
 });
-import { DesktopHostConfig, resolveDesktopHostConfig } from "./desktop-config.ts";
-import { sha256Hex, writeArtifact } from "./page-artifacts.ts";
-
-const isMissing = (error: unknown) => (error as { code?: string } | null)?.code === "ENOENT";
-
-export class PictureStoreFull extends Schema.TaggedError<PictureStoreFull>()("PictureStoreFull", {
-  message: Schema.String,
-  maxBytes: Schema.Number,
-}) {}
-
-const PICTURE_STORE_MAX_BYTES = 1024 ** 3;
 
 export class PictureCaptures {
-  private readonly blobs: string;
   private readonly scope: string;
-  private used: Promise<number> | undefined;
   constructor(
     private readonly storage: StateDirectory,
-    private readonly maxBytes: number,
     private readonly now: () => number,
   ) {
-    this.blobs = dirname(pictureKind.in(storage, "0".repeat(64)).path);
     this.scope = stateScopeKey(storage);
-  }
-
-  private async reserve(bytes: number) {
-    this.used ??= readdir(this.blobs)
-      .then(
-        (names) =>
-          Promise.all(names.map((name) => stat(join(this.blobs, name)).then((s) => s.size))),
-        (error: unknown) => (isMissing(error) ? [] : Promise.reject(error)),
-      )
-      .then((blobs) =>
-        blobs.reduce(
-          (sum, size) => sum + size,
-          kvLogBytes(this.storage, CAPTURE_RECEIPTS_NS, this.scope),
-        ),
-      );
-    const used = await this.used;
-    if (used + bytes > this.maxBytes)
-      throw new PictureStoreFull({
-        message: `Picture store is full (${used} of ${this.maxBytes} bytes); this taking was not kept`,
-        maxBytes: this.maxBytes,
-      });
-    this.used = Promise.resolve(used + bytes);
-  }
-
-  private isNew(sha: string) {
-    return stat(this.blobPath(sha)).then(
-      () => false,
-      (error: unknown) => (isMissing(error) ? true : Promise.reject(error)),
-    );
   }
 
   // FOOTGUN: Windows can refuse to replace a file while a reader holds it open.
   private write(sha: string, bytes: Buffer) {
-    return writeArtifact(this.blobs, pictureKind.in(this.storage, sha), bytes);
-  }
-
-  blobPath(sha: string): string {
-    return pictureKind.in(this.storage, sha).path;
+    return writeArtifact(this.storage.path, pictureKind.in(this.storage, sha), bytes);
   }
 
   async keep(
@@ -85,32 +38,31 @@ export class PictureCaptures {
       CaptureReceipt,
       "origin" | "document" | "view" | "focus" | "registration" | "marks" | "window"
     >,
+    signal?: AbortSignal,
   ): Promise<CaptureReceipt> {
+    signal?.throwIfAborted();
     const sha = sha256Hex(bytes);
     if (facts.registration && facts.registration.imageSha256 !== sha)
       throw Error(
         `the exported PNG hashes to ${sha}, not the registration's ${facts.registration.imageSha256}; the file changed after Revit registered it`,
       );
     const receipt = captureReceiptSchema.parse({
+      ...facts,
       id: randomUUID(),
       sha,
       at: new Date(this.now()).toISOString(),
       byteSize: bytes.length,
-      url: captureUrl(sha),
-      ...facts,
+      url: `/captures/${sha}.png`,
     });
-    const lineBytes = Buffer.byteLength(JSON.stringify(receipt)) + 1;
-    await this.reserve(((await this.isNew(sha)) ? bytes.length : 0) + lineBytes);
     await this.write(sha, bytes);
-    appendKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema, () => ({
+    signal?.throwIfAborted();
+    return appendKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema, () => ({
       value: receipt,
     }));
-    return receipt;
   }
 
   async adopt(bytes: Buffer): Promise<string> {
     const sha = sha256Hex(bytes);
-    if (await this.isNew(sha)) await this.reserve(bytes.length);
     await this.write(sha, bytes);
     return sha;
   }
@@ -120,9 +72,12 @@ export class PictureCaptures {
   }
 
   async blob(sha: string): Promise<Buffer | null> {
+    const { path } = pictureKind.in(this.storage, sha);
+    for (const entry of [this.storage.path, dirname(path), path])
+      if (lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink()) return null;
     return (
       stateValue(
-        readState(pictureKind.in(this.storage, sha).path, (bytes) => {
+        readState(path, (bytes) => {
           if (sha256Hex(bytes) !== sha) throw Error("Capture hash does not match its address");
           return bytes;
         }),
@@ -134,19 +89,13 @@ export class PictureCaptures {
 export class PictureCaptureStore extends Context.Service<PictureCaptureStore, PictureCaptures>()(
   "pe/PictureCaptures",
 ) {
-  static readonly layer = (root?: StateDirectory, maxBytes = PICTURE_STORE_MAX_BYTES) =>
+  static readonly layer = (root: StateDirectory) =>
     Layer.effect(
       PictureCaptureStore,
-      Effect.gen(function* () {
-        const clock = yield* Effect.service(Clock.Clock);
-        const dir =
-          root ??
-          Option.match(yield* Effect.serviceOption(DesktopHostConfig), {
-            onSome: (config) => config.stateTree().directory("captures"),
-            onNone: () => resolveDesktopHostConfig().stateTree().directory("captures"),
-          });
-        return new PictureCaptures(dir, maxBytes, () => clock.currentTimeMillisUnsafe());
-      }),
+      Effect.map(
+        Clock.Clock,
+        (clock) => new PictureCaptures(root, () => clock.currentTimeMillisUnsafe()),
+      ),
     );
 }
 

@@ -362,15 +362,7 @@ export const product = define({
   },
   http: {
     [observations.key]: {
-      ...route(
-        "GET",
-        "/takeoffs/observations",
-        z.undefined(),
-        observations.data,
-        "read",
-        "gateway",
-        "read",
-      ),
+      ...route("GET", "/takeoffs/observations", z.undefined(), observations.data, "gateway"),
       axes: observations.axes,
     },
   },

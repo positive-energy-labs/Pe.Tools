@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
-import { Cause, Context, Clock, Effect, Exit, Layer, Option } from "effect";
+import { Cause, Context, Clock, Effect, Exit, Layer, Option, References } from "effect";
 import {
+  callerSchema,
   SETTING_TIERS,
   type Caller,
   type DocumentKey,
@@ -8,6 +9,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
 import { feedDep } from "@pe/host-contracts/agent/feed";
+import { workAuthor } from "../identity.ts";
 import { FactClock } from "../reads/fact-clock.ts";
 import { insertReadingFacts } from "../reads/reading-facts.ts";
 import {
@@ -80,6 +82,26 @@ const fromBlob = (error: BlobError): Refused =>
 const fromDb = (error: DbError): Refused =>
   refused("home.db", error.code === "busy" ? 503 : 500, `pe.db ${error.label}: ${error.code}.`);
 
+const localSettingsAuthor = workAuthor({ kind: "human", via: "local" })!.key;
+
+export function isHomeUndoAuthor(
+  { by, at, undoOfSeq }: { by: Caller; at: ContentAddress; undoOfSeq: number | null },
+  author: string | null,
+): boolean {
+  if (!author) return false;
+  if (workAuthor(by)?.key === author) return true;
+  return (
+    author === localSettingsAuthor &&
+    undoOfSeq === null &&
+    by.kind === "human" &&
+    by.via === "cli" &&
+    by.login === undefined &&
+    by.device === undefined &&
+    HOME_SETTINGS_FILE.exec(at.relPath)?.[1] === "toolbar" &&
+    callerSchema.safeParse(by).success
+  );
+}
+
 type Row = typeof homeWrite.$inferSelect;
 const addressOf = (row: Row): ContentAddress => ({
   tier: row.tier as HomeTier,
@@ -108,10 +130,6 @@ const underAddress = (under: ContentAddress) =>
       ? sql`1`
       : sql`(${homeWrite.relPath} = ${under.relPath} OR substr(${homeWrite.relPath}, 1, ${under.relPath.length + 1}) = ${`${under.relPath}/`})`,
   );
-const byKind = (row: Row): string => {
-  const by = JSON.parse(row.byJson) as { readonly kind?: unknown };
-  return typeof by.kind === "string" ? by.kind : "";
-};
 
 interface Landing {
   readonly edit: HomeEdit;
@@ -208,7 +226,7 @@ const makeHomesService = Effect.gen(function* () {
           ? null
           : yield* blobs.put(edit.bytes, true).pipe(Effect.mapError(fromBlob));
       const atMs = yield* Clock.currentTimeMillis;
-      if (admit) yield* runs.assertRunAdmission(caller);
+      if (admit) yield* runs.assertRunAdmission(caller, edit.admissionId);
       const recorded = yield* tx("home-write", (t) => {
         if (undoOf !== null) {
           const target = t
@@ -366,7 +384,12 @@ const makeHomesService = Effect.gen(function* () {
       yield* runs.assertRunAdmission(caller);
       const writes: HomeWrite[] = [];
       for (const edit of edits) {
-        const landed = yield* Effect.exit(applyOne({ edit, caller, admit: true, undoOf: null }));
+        const write = applyOne({ edit, caller, admit: true, undoOf: null });
+        const landed = yield* Effect.exit(
+          edit.admissionId === undefined
+            ? write
+            : Effect.provideService(write, References.PreventSchedulerYield, true),
+        );
         if (Exit.isSuccess(landed)) {
           writes.push(landed.value);
           continue;
@@ -418,9 +441,11 @@ const makeHomesService = Effect.gen(function* () {
           409,
           `Write ${seq} was already undone by write ${row.undoneBySeq}.`,
         );
-      if (byKind(row) !== caller.kind)
-        return yield* refused("home.not-author", 403, "Only the save's author can undo it.");
+      const author = workAuthor(caller)?.key ?? null;
       const at = addressOf(row);
+      const saved = { by: JSON.parse(row.byJson) as Caller, at, undoOfSeq: row.undoOfSeq };
+      if (!isHomeUndoAuthor(saved, author))
+        return yield* refused("home.not-author", 403, "Only the save's author can undo it.");
       const later = yield* read((d) =>
         d
           .select({ seq: homeWrite.seq })
@@ -597,7 +622,27 @@ const makeHomeRead = (options: HomeReadOptions) =>
         );
       });
 
-    return HomeRead.of({ file, list, tiers, projectHome });
+    const folders: HomeRead["Service"]["folders"] = (under) =>
+      Effect.gen(function* () {
+        yield* record(feedDep.home(under.homeId));
+        yield* record(feedDep.file(under.homeId, under.relPath));
+        const dirs = yield* content.folders(under).pipe(Effect.mapError(fromContent(under)));
+        return dirs.map(({ name, read, has }) => {
+          const member = <A>(path: string, effect: Effect.Effect<A, ContentError>) => {
+            const relPath = `${under.relPath}/${name}/${path}`;
+            return Effect.forEach(
+              spelled(() => feedDep.file(under.homeId, relPath)),
+              record,
+            ).pipe(Effect.andThen(effect), Effect.mapError(fromContent({ ...under, relPath })));
+          };
+          return {
+            name,
+            read: (path: string) => member(path, read(path)),
+            has: (path: string) => member(path, has(path)),
+          };
+        });
+      });
+    return HomeRead.of({ file, list, tiers, projectHome, folders });
   });
 
 export const homeReadLayer = (options: HomeReadOptions = {}) =>

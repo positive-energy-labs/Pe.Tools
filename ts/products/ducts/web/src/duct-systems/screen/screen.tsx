@@ -926,7 +926,7 @@ function UnitKind({ node, label, cell }: { node: KindNode; label: string; cell: 
         label={`Unit kind ${label}`}
         value={value}
         model={suggestKind(node)}
-        staged={edit ? (edit.by === "pea" ? "pea" : "human") : undefined}
+        staged={edit?.by}
         locked={cell.refusal}
         format={kindOf}
         pick={(choose) => <KindMenu options={options} onChoose={(kind) => choose({ kind })} />}

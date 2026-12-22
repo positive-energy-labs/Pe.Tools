@@ -28,7 +28,6 @@ import {
   type SpaceObservationManifest,
   type VerifiedSpaceObservation,
 } from "./observations.ts";
-import { rehearsedAnswer } from "../rehearsal/trial.ts";
 import { materializePicture, missingPicture, spaceSceneCacheKey, withRecipe } from "./recipes.ts";
 import { evidenceOf, SPACE_SNAPSHOT_INPUT_SCHEMA, stagingReceiptSchema } from "./staging.ts";
 
@@ -220,8 +219,7 @@ export const querySpace = Effect.fn("Space.query")(function* (
         409,
         "Pictures of a rehearsal are not available yet; ask for sections.",
       );
-    const result = yield* replaySet(input.question, resolution.records, label, null);
-    return yield* rehearsedAnswer(label.alternative.run, result);
+    return yield* replaySet(input.question, resolution.records, label, null);
   }
   const allowScope =
     scopeScene || (input.observationId === undefined && input.observationIds === undefined);

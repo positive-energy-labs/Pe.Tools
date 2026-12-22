@@ -52,17 +52,18 @@ function editable(cells: Cells): readonly (readonly string[])[] {
 }
 
 type RouteWorks<C extends Cells> = Readonly<Record<string, readonly (keyof C & string)[]>>;
-type RouteWork<C extends Cells> = RouteStateSpec<
+type RouteWork<K, C extends Cells> = RouteStateSpec<
   z.ZodObject<
     WorkShape<C> & { writeIntent: z.ZodDefault<typeof writeIntentSchema> },
     z.core.$strict
   >
 > & {
+  readonly route: K;
   readonly editable: readonly (EditablePath<C> | readonly ["writeIntent", "*"])[];
   readonly schemaVersion: number;
 };
 type RouteTools<C extends Cells, W extends RouteWorks<C>> = {
-  readonly [K in keyof W]: Tool & { readonly work: RouteWork<Pick<C, W[K][number]>> };
+  readonly [K in keyof W]: Tool & { readonly work: RouteWork<K, Pick<C, W[K][number]>> };
 };
 function routeTools(
   says: string,
@@ -423,6 +424,7 @@ export function product<
     if (Object.hasOwn(declaration.commands, key)) throw Error(`${key} belongs to the platform`);
   const homes = own(declaration.id, declaration.homes);
   const work: RouteStateSpec<z.ZodObject<WorkShape<C>, z.core.$strict>> & {
+    readonly route: Id;
     readonly editable: readonly EditablePath<C>[];
     readonly schemaVersion: number;
   } = {

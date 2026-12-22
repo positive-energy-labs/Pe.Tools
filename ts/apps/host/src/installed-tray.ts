@@ -72,7 +72,7 @@ export function observeRevitExits(
   service: string,
   { fleet, telemetry, run, activity }: Observation,
 ) {
-  const watched = new Map<string, number>();
+  const watched = new Map<string, { year: number; sessionId: string }>();
   const finished = new Set<string>();
   const stop = new AbortController();
   const lines = createInterface({ input: replies });
@@ -86,34 +86,33 @@ export function observeRevitExits(
     const result = /^revit (\d+) (\d+) (unobserved|-?\d+)$/.exec(line);
     if (!result) return;
     const key = `${result[1]}:${result[2]}`;
-    const year = watched.get(key);
-    if (!year) return;
+    const watch = watched.get(key);
+    if (!watch) return;
     watched.delete(key);
     finished.add(key);
     const code = result[3] === "unobserved" ? undefined : Number(result[3]);
     telemetry.track(
-      run(
-        Effect.gen(function* () {
-          const revitProcessSessionId = yield* telemetry.opaqueId("process", key);
-          yield* telemetry.recordEffect({
-            kind: "usage",
-            event: code === undefined ? "revit_watch_failed" : "revit_process_exit",
-            counters: { revitVersion: String(year), revitProcessSessionId, exitCode: code },
-          });
-        }),
-      ),
+      telemetry.record({
+        kind: "usage",
+        event: code === undefined ? "revit_watch_failed" : "revit_process_exit",
+        counters: {
+          revitVersion: String(watch.year),
+          revitProcessSessionId: watch.sessionId,
+          exitCode: code,
+        },
+      }),
     );
   });
   const watch = Stream.runForEach(fleet.events, (event) =>
     Effect.sync(() => {
       if (event.type !== "roster" || !commands.writable) return;
       const present = new Set<string>();
-      for (const { process, year, selector } of event.roster.sessions) {
+      for (const { process, year, selector, sessionId } of event.roster.sessions) {
         if (selector.lane !== "installed" || selector.serviceName !== service) continue;
         const key = `${process.id}:${process.startUtcUnixMs}`;
         present.add(key);
         if (watched.has(key) || finished.has(key)) continue;
-        watched.set(key, year);
+        watched.set(key, { year, sessionId });
         commands.write(`revit ${process.id} ${process.startUtcUnixMs}\n`);
       }
       if (event.roster.complete)

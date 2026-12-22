@@ -1,15 +1,14 @@
 import { z } from "zod";
-import { hostOpCatalog, hostOwnedOpCatalog } from "../generated/host-catalog.generated.ts";
+import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import type { HostOps } from "../generated/host-ops.generated.ts";
 import type { HostOperationKey } from "./operation-types.ts";
 
-const nativeRows = [...hostOpCatalog, ...hostOwnedOpCatalog];
 const cache = new Map<string, z.ZodType>();
 function generatedSchema(key: string, side: "request" | "response"): z.ZodType {
   const id = `${key}:${side}`;
   let schema = cache.get(id);
   if (!schema) {
-    const op = nativeRows.find((op) => op.key === key);
+    const op = hostOpCatalog.find((op) => op.key === key);
     const json = op?.[side === "request" ? "requestSchemaJson" : "responseSchemaJson"];
     if (!json) throw Error(`Missing generated ${side} schema for ${key}`);
     schema = generatedJsonSchema(JSON.parse(json));

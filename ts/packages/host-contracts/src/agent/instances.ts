@@ -21,19 +21,35 @@ export const cloudVersionSchema = z.strictObject({
   versionId: z.string().regex(/^urn:adsk\.[^:]+:fs\.file:vf\.[^?]+\?version=\d+$/),
 });
 
-export const instancesLaunchSchema = z.strictObject({
+const openOptions = {
   source: z.string().trim().min(1),
-  cloudVersion: cloudVersionSchema.optional(),
-  template: z.boolean().optional(),
-  into: z.union([
-    z.strictObject({ session: sdkSessionSelectionSchema }),
-    z.strictObject({ start: instancesStartSchema }),
-  ]),
-  detach: z.boolean().optional(),
   upgrade: z.boolean().optional(),
   links: z.enum(["allow", "refuse"]).optional(),
-  reload: documentActTargetSchema.optional(),
-});
+};
+const newRevit = z.strictObject({ start: instancesStartSchema });
+
+export const instancesLaunchSchema = z.union([
+  z.strictObject({
+    ...openOptions,
+    into: newRevit,
+    copy: z.literal(true),
+    cloudVersion: cloudVersionSchema.optional(),
+  }),
+  z
+    .strictObject({
+      ...openOptions,
+      into: z.union([z.strictObject({ session: sdkSessionSelectionSchema }), newRevit]),
+      copy: z.literal(false).optional(),
+      template: z.boolean().optional(),
+      detach: z.boolean().optional(),
+      reload: documentActTargetSchema.optional(),
+    })
+    .refine(
+      ({ into, copy, template }) =>
+        !("start" in into) || into.start.owner !== "pea" || template || copy === false,
+      "Choose copy true for a disposable copy or false to open the original in the background.",
+    ),
+]);
 
 const sessionInput = z.strictObject({
   session: z.strictObject({ selection: sdkSessionSelectionSchema, process: nativeProcessSchema }),
@@ -61,7 +77,8 @@ export const instancesActions = {
   },
   "instances.open": {
     catalogEffect: "SessionWrite",
-    says: "Open a source into a running session (into.session) or a new Revit (into.start). A Pea acquisition copies local bytes, or downloads an explicit immutable APS cloudVersion, into its baseline/work folder. Only the local work copy opens, detached when workshared. Pea writes only after native facts certify independence. The receipt names the acquisition and baseline.",
+    native: ["instances.inspect-copy"],
+    says: "Open a path, cld:// model or recent:title into a session or new Revit. Use copy:true with into.start for a disposable local file or an immutable cld:// cloudVersion. Revit inspects the copy and detaches workshared projects. No reload or template with copy. For a background file open explicitly choose copy:true or copy:false (original). Save As to keep a separate result. Inspect the receipt before retrying an incomplete open.",
     dirties: ["sdk"],
     needs: "nothing",
     effect: "command",
@@ -69,15 +86,15 @@ export const instancesActions = {
   },
   "instances.restart": {
     catalogEffect: "SessionWrite",
-    says: "Restart the explicitly supplied session incarnation, discarding unsaved changes and reopening its documents. Held for Pea, as the person's act, when a project document has unsaved changes.",
+    says: "Restart the explicitly supplied session incarnation, keeping (saving first and refusing unsaveable documents) or discarding unsaved changes as the caller chose, then reopening saved sources.",
     dirties: ["sdk"],
     needs: "session",
     effect: "command",
-    input: sessionInput,
+    input: sessionInput.extend({ unsaved }),
   },
   "instances.stop": {
     catalogEffect: "SessionWrite",
-    says: "Stop the explicitly supplied session incarnation, keeping or discarding unsaved changes as the caller chose. Held for Pea, as the person's act, when a project document has unsaved changes.",
+    says: "Stop the explicitly supplied session incarnation, keeping or discarding unsaved changes as the caller chose.",
     dirties: ["sdk"],
     needs: "session",
     effect: "command",
@@ -85,7 +102,7 @@ export const instancesActions = {
   },
   "instances.reset": {
     catalogEffect: "SessionWrite",
-    says: "Recover a stuck session incarnation: dismiss its windows, cancel its operations, close its documents keeping or discarding unsaved work, and restart it if still blocked (or always, with restart). Held for Pea, as the person's act, when a project document has unsaved changes.",
+    says: "Recover a stuck session incarnation: dismiss its windows, cancel its operations, close its documents keeping or discarding unsaved work, and restart it if still blocked (or always, with restart).",
     dirties: ["sdk"],
     needs: "session",
     effect: "command",
@@ -105,7 +122,7 @@ export const instancesActions = {
   },
   "instances.save": {
     catalogEffect: "SessionWrite",
-    says: "Save the explicitly supplied document lifetime in place, by Save As to a new file (the open document then lives at that file and the old file keeps its last save), or by synchronizing with central, optionally returning its workshared ownership. For Pea, an in-place save or a synchronize of a project document is held as the person's act; a Save As to a new path and a family document are not. A Save As of an acquired document records the new file as that acquisition's artifact; cleanup keeps it.",
+    says: "Save the explicitly supplied document lifetime in place, by Save As to a new file (the open document then lives at that file and the old file keeps its last save), or by synchronizing with central, optionally returning its workshared ownership.",
     dirties: ["sdk"],
     needs: "document",
     effect: "command",
@@ -115,25 +132,9 @@ export const instancesActions = {
       release: release.optional(),
     }),
   },
-  "instances.handover": {
-    catalogEffect: "SessionWrite",
-    says: "Hand over one acquisition by its id: save its document to the acquisition's reserved result path (create-only, never central, ownership kept), then write a diff plan against its recorded baseline that names what it could not compare. Review only: nothing merges, loads back, overwrites or syncs.",
-    dirties: ["sdk"],
-    needs: "nothing",
-    effect: "command",
-    input: z.strictObject({ acquisition: z.string().min(1) }),
-  },
-  "instances.cleanup": {
-    catalogEffect: "SessionWrite",
-    says: "Release one acquisition by its id: close its document (keep refuses while it holds changes no handover saved; discard drops them, and is held for Pea on a project document), stop the Revit it started once nothing else is open there, and remove its temporary copies. A handover's result, diff plan and baseline are kept.",
-    dirties: ["sdk"],
-    needs: "nothing",
-    effect: "command",
-    input: z.strictObject({ acquisition: z.string().min(1), unsaved }),
-  },
   "instances.close": {
     catalogEffect: "SessionWrite",
-    says: "Close the explicitly supplied document lifetime (its key and fence), keeping or discarding unsaved changes as the caller chose. Held for Pea, as the person's act, when a project document has unsaved changes.",
+    says: "Close the explicitly supplied document lifetime (its key and fence), keeping or discarding unsaved changes as the caller chose.",
     dirties: ["sdk"],
     needs: "document",
     effect: "command",

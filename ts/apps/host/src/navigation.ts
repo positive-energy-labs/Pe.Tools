@@ -1,20 +1,14 @@
 import {
-  ROUTE_DIRECTORY,
+  appRouteByKey,
   addressSchema,
   documentKeySchema,
-  encodeDocumentKeyForUrl,
   routeAddress,
-  routeAt,
   threadWorkSnapshotSchema,
-  workKey,
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
 
 import type { RouteWorkspace } from "@pe/runtime";
-import type { ThreadWorkContext } from "./thread-work-context.ts";
-
-const READING_MAX_FRAME_BYTES = 2 * 1024 * 1024;
 
 type ThreadWorkSnapshot = z.infer<typeof threadWorkSnapshotSchema>;
 
@@ -22,23 +16,6 @@ const documentSchema = z.object({
   key: documentKeySchema.nullable(),
   address: addressSchema.nullable(),
 });
-export interface NavigationSources {
-  documents(): Promise<unknown>;
-  contexts?(): readonly { threadId: string; context: ThreadWorkContext | null }[];
-  subscribe?(notify: () => void): () => void;
-}
-
-const unreadWork = new Set<string>();
-function rememberUnread(id: string) {
-  unreadWork.add(id);
-  const [oldest] = unreadWork;
-  if (unreadWork.size > 500 && oldest !== undefined) unreadWork.delete(oldest);
-}
-function gapsOf(context: ThreadWorkContext | null) {
-  const lost = context?.works.filter(({ key }) => unreadWork.has(workKey(key))).length ?? 0;
-  return context === null || lost ? { gaps: { links: context === null, unreadable: lost } } : {};
-}
-
 let loggedGaps = "";
 function logGaps(gaps: readonly string[]) {
   const line = gaps.join("; ");
@@ -49,82 +26,24 @@ function logGaps(gaps: readonly string[]) {
 
 export async function readThreadWork(
   workspace: RouteWorkspace,
-  sources?: NavigationSources,
+  openDocuments: () => Promise<unknown>,
 ): Promise<ThreadWorkSnapshot> {
-  const [workResult, contextResult, documentResult] = await Promise.allSettled([
+  const [workResult, documentResult] = await Promise.allSettled([
     workspace.instances(),
-    Promise.resolve().then(() => sources?.contexts?.() ?? null),
-    sources ? sources.documents().then((value) => z.array(documentSchema).parse(value)) : null,
+    openDocuments().then((value) => z.array(documentSchema).parse(value)),
   ]);
   const census = workResult.status === "fulfilled" ? workResult.value : null;
-  const contexts = contextResult.status === "fulfilled" ? contextResult.value : null;
-  const documents = documentResult.status === "fulfilled" ? documentResult.value : null;
-  for (const work of census?.works ?? []) if (work.state === "unreadable") rememberUnread(work.id);
   const unreadable = census?.unreadable ?? 0;
   logGaps(
     [
-      !contexts && "remembered chat connections are unavailable",
       !census?.available && "saved Work could not be listed",
       unreadable && `${unreadable} saved Work files could not be read and were left unchanged`,
-      !documents && "which documents are open is unknown",
-      (census?.truncated || (contexts?.length ?? 0) > 200) && "the Work list was cut short",
+      documentResult.status === "rejected" && "which documents are open is unknown",
+      census?.truncated && "the Work list was cut short",
     ].filter((gap): gap is string => typeof gap === "string"),
   );
-  const snapshot: ThreadWorkSnapshot = {
-    observedAt: new Date().toISOString(),
-    threads: (contexts ?? []).slice(0, 200).map(({ threadId, context }) => ({
-      threadId,
-      ...gapsOf(context),
-      ...(context?.works.at(-1) ? { place: context.works.at(-1)!.key.route } : {}),
-      documents: (context?.documents ?? []).flatMap((doc) =>
-        doc.name === null
-          ? []
-          : [
-              {
-                id: doc.id,
-                name: doc.name,
-                availability:
-                  documents === null
-                    ? ("unknown" as const)
-                    : documents.some((open) => open.key === doc.key)
-                      ? ("open" as const)
-                      : ("closed" as const),
-              },
-            ],
-      ),
-      works: (census?.works ?? []).flatMap((work) => {
-        if (work.state !== "ready" || work.unfinished === 0 || !context) return [];
-        const link = context.works.find(({ key }) => workKey(key) === work.id);
-        if (!link) return [];
-        const document = context.documents.find(({ id }) => id === link.documentId);
-        return [
-          {
-            id: work.id,
-            documentId: document?.name ? document.id : null,
-            route: work.route,
-            intent: work.title,
-            unfinished: work.unfinished,
-          },
-        ];
-      }),
-    })),
-  };
-  let remaining = READING_MAX_FRAME_BYTES - 8192;
-  snapshot.threads = snapshot.threads.filter((thread) => {
-    const bytes = Buffer.byteLength(JSON.stringify(thread));
-    if (bytes > remaining) return false;
-    remaining -= bytes;
-    return true;
-  });
-  return snapshot;
+  return { observedAt: new Date().toISOString(), threads: [] };
 }
-
-const documentRoutes: Readonly<Record<string, string | undefined>> = Object.fromEntries(
-  ROUTE_DIRECTORY.filter((route) => route.resume === "document").map((route) => [
-    route.key,
-    route.path,
-  ]),
-);
 
 function destination(scope: WorkKey, state: string) {
   const unlinked = (reason: string) => ({ url: null, reason });
@@ -134,16 +53,10 @@ function destination(scope: WorkKey, state: string) {
     return unlinked(
       "A file's Work resumes from the file in Settings or Pods, not a document route.",
     );
-  const path = documentRoutes[scope.route];
-  if (!path) return unlinked("This Work has no document route that accepts its identity.");
-  const target = scope.target;
-  const route = routeAt(path);
-  return {
-    url: route
-      ? routeAddress(route).link({}, { target })
-      : `${path}?target=${encodeDocumentKeyForUrl(target)}`,
-    reason: null,
-  };
+  const route = appRouteByKey(scope.route);
+  if (route?.resume !== "document")
+    return unlinked("This Work has no document route that accepts its identity.");
+  return { url: routeAddress(route.key).link({}, { target: scope.target }), reason: null };
 }
 
 const context = (scope: WorkKey) =>

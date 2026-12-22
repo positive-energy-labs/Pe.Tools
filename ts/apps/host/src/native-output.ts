@@ -10,7 +10,7 @@ import {
   nativeReadValue,
   type Caller,
 } from "@pe/host-contracts/agent";
-import { type PictureCaptures, PictureStoreFull } from "./captures-route.ts";
+import type { PictureCaptures } from "./captures-route.ts";
 import type { HostOperationKey, OpResponseOf } from "@pe/host-contracts/operation-types";
 
 export const projectNativeOutput = (
@@ -23,7 +23,7 @@ export const projectNativeOutput = (
   origin = "",
 ) =>
   Effect.tryPromise({
-    try: async () => {
+    try: async (signal) => {
       if (callPolicies[key]?.capture !== true) return value;
       const captureKey = key as HostOperationKey;
       if (
@@ -44,23 +44,27 @@ export const projectNativeOutput = (
       const focus =
         (request as { focus?: import("@pe/host-contracts/agent").CaptureReceipt["focus"] } | null)
           ?.focus ?? null;
-      const capture = await pictures.keep(await readFile(raw.filePath), {
-        origin: /^(?:web|page):./.test(origin)
-          ? origin
-          : caller.kind === "human"
-            ? "human"
-            : "agent",
-        document: documentKeySchema.safeParse(target.documentKey).success
-          ? { key: documentKeySchema.parse(target.documentKey) }
-          : {},
-        view: {
-          ...(raw.view.elementId != null ? { id: raw.view.elementId } : {}),
-          ...(raw.view.label ? { name: raw.view.label } : {}),
+      const capture = await pictures.keep(
+        await readFile(raw.filePath, { signal }),
+        {
+          origin: /^(?:web|page):./.test(origin)
+            ? origin
+            : caller.kind === "human"
+              ? "human"
+              : "agent",
+          document: documentKeySchema.safeParse(target.documentKey).success
+            ? { key: documentKeySchema.parse(target.documentKey) }
+            : {},
+          view: {
+            ...(raw.view.elementId != null ? { id: raw.view.elementId } : {}),
+            ...(raw.view.label ? { name: raw.view.label } : {}),
+          },
+          focus,
+          marks: raw.marks,
+          registration: raw.registration ? { ...raw.registration } : null,
         },
-        focus,
-        marks: raw.marks,
-        registration: raw.registration ? { ...raw.registration } : null,
-      });
+        signal,
+      );
       const { filePath: _, ...body } = raw;
       return nativeOutputSchema(captureKey).parse({
         ...body,
@@ -71,7 +75,7 @@ export const projectNativeOutput = (
     catch: (error) =>
       new Refused({
         message: String(error),
-        status: error instanceof PictureStoreFull ? 409 : 502,
+        status: 502,
         problem: "native.asset",
       }),
   });
@@ -82,7 +86,6 @@ export const nativeOutputLayer = (pictures: PictureCaptures) =>
       const raw = yield* RevitRead;
       return RevitRead.of({
         documents: raw.documents,
-        owned: raw.owned,
         native: (key, args) =>
           Effect.gen(function* () {
             const answer = yield* raw.native(key, args);

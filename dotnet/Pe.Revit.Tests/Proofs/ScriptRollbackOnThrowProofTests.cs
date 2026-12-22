@@ -1,4 +1,5 @@
 using Pe.Revit.Global.Services.Host;
+using Pe.Revit.Loader;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Scripting;
 
@@ -16,7 +17,7 @@ public sealed partial class ScriptRunProofTests {
 
     private const string RoundTrip = """
         public sealed class RoundTrip : PeScriptContainer {
-            public override void Execute() {
+            public override void Execute() => TransactGroup("Family round-trip", () => {
                 var level = new FilteredElementCollector(doc!).OfClass(typeof(Level)).FirstElementId();
                 using (var t = new Transaction(doc, "Proof 1 add wall")) {
                     _ = t.Start();
@@ -34,7 +35,7 @@ public sealed partial class ScriptRunProofTests {
                     WriteLine("loaded back: " + familyDocument.LoadFamily(doc, new Overwrite())?.Name);
                 } finally { _ = familyDocument.Close(false); }
                 throw new System.InvalidOperationException("PROOF-THROW C: after EditFamily and load back");
-            }
+            });
             private sealed class Overwrite : IFamilyLoadOptions {
                 public bool OnFamilyFound(bool familyInUse, out bool overwriteParameterValues) { overwriteParameterValues = true; return true; }
                 public bool OnSharedFamilyFound(Family sharedFamily, bool familyInUse, out FamilySource source, out bool overwriteParameterValues) {
@@ -43,6 +44,61 @@ public sealed partial class ScriptRunProofTests {
             }
         }
         """;
+
+    [Test]
+    public void Preview_rolls_back_both_commits_on_normal_return() {
+        var (document, delete, keep) = Seeded();
+        try {
+            var before = Snapshot.Of(document, delete, keep);
+            var (ran, result) = Run(document, Seeds(Walls + DeleteAndModify, delete, keep), "preview", rollback: true);
+            Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), result.Output);
+            Assert.That(result.Output, Does.Contain("commit 1: Committed").And.Contain("commit 2: Committed"));
+            Assert.That(Snapshot.Of(document, delete, keep).Facts, Is.EqualTo(before.Facts));
+            Assert.That(result.Changes!.Deleted.Ids, Does.Contain(delete));
+            Assert.That(result.Changes.Kept, Is.False);
+            Assert.That(ran.Touched, Is.InstanceOf<Touched.RolledBack>());
+        } finally { _ = document.Close(false); }
+    }
+
+    [TestCase("System.OperationCanceledException")]
+    [TestCase("System.Threading.Tasks.TaskCanceledException")]
+    public void Local_cancellation_is_a_runtime_failure_with_the_script_stack(string exceptionType) {
+        var (document, _, _) = Seeded();
+        try {
+            var script = $"throw new {exceptionType}(\"cancelled by the script\");";
+            var (ran, result) = Run(document, script, "local-cancellation");
+            var diagnostic = Said(result, "runtime", ScriptDiagnosticSeverity.Error).Single();
+            Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
+            Assert.That(diagnostic, Does.Contain(exceptionType).And.Contain("cancelled by the script").And.Contain("InlineScript.Execute"));
+            Assert.That(Said(result, "cancel", ScriptDiagnosticSeverity.Error), Is.Empty);
+            Assert.That(SdkOperationReply.FromRun(ran).Verdict, Is.Not.EqualTo(BridgeWire.Verdicts.Cancelled));
+        } finally { _ = document.Close(false); }
+    }
+
+    [Test]
+    public void Caller_Stop_after_two_commits_unwinds_the_group() {
+        var (document, delete, keep) = Seeded();
+        using var stop = new CancellationTokenSource();
+        void Cancel(object? sender, Autodesk.Revit.DB.Events.DocumentChangedEventArgs args) {
+            if (document.Equals(args.GetDocument()) && args.GetTransactionNames().Contains("Proof 2 delete+modify"))
+                stop.Cancel();
+        }
+        var before = Snapshot.Of(document, delete, keep);
+        _ui.Application.DocumentChanged += Cancel;
+        try {
+            var script = Group(Walls + DeleteAndModify + "ct.ThrowIfCancellationRequested();");
+            var (ran, result) = Run(document, Seeds(script, delete, keep), "stop", cancellation: stop.Token);
+            Assert.That(result.Output, Does.Contain("commit 1: Committed").And.Contain("commit 2: Committed"));
+            Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Cancelled));
+            Assert.That(SdkOperationReply.FromRun(ran).Verdict, Is.EqualTo(BridgeWire.Verdicts.Cancelled));
+            Assert.That(Snapshot.Of(document, delete, keep).Facts, Is.EqualTo(before.Facts));
+            Assert.That(ran.Touched, Is.InstanceOf<Touched.RolledBack>());
+            Assert.That(result.Changes!.Kept, Is.False);
+        } finally {
+            _ui.Application.DocumentChanged -= Cancel;
+            _ = document.Close(false);
+        }
+    }
 
     private const string OpenInUsing = """
         using (var t = new Transaction(doc, "Proof 2 open in using")) {
@@ -55,17 +111,19 @@ public sealed partial class ScriptRunProofTests {
     private const string Throw = "throw new System.InvalidOperationException(\"PROOF-THROW: after the commits\");";
     private const string TimeOut = "System.Threading.Thread.Sleep(2500); ct.ThrowIfCancellationRequested();";
 
+    private static string Group(string body) => "TransactGroup(\"Script proof\", () => {\n" + body + "\n});";
+
     private static string Script(string arm) => arm switch {
-        "two-commits" => Walls + DeleteAndModify + Throw,
-        "family-load" => Walls + LoadFamily + Throw,
+        "two-commits" => Group(Walls + DeleteAndModify + Throw),
+        "family-load" => Group(Walls + LoadFamily + Throw),
         "family-round-trip" => RoundTrip,
-        "throw-in-using" => Walls + OpenInUsing,
-        "timeout" => Walls + DeleteAndModify + TimeOut,
+        "throw-in-using" => Group(Walls + OpenInUsing),
+        "timeout" => Group(Walls + DeleteAndModify + TimeOut),
         _ => throw new ArgumentOutOfRangeException(nameof(arm))
     };
 
     [TestCase("two-commits"), TestCase("family-load"), TestCase("family-round-trip"), TestCase("throw-in-using"), TestCase("timeout")]
-    public void B_run_that_does_not_finish_is_rolled_back_whole(string arm) {
+    public void B_explicit_group_that_does_not_finish_is_rolled_back_whole(string arm) {
         var (document, seedDelete, seedKeep) = Seeded(withFamily: arm == "family-round-trip");
         try {
             var before = Snapshot.Of(document, seedDelete, seedKeep);
@@ -76,6 +134,8 @@ public sealed partial class ScriptRunProofTests {
             Assert.Multiple(() => {
                 Assert.That(result.Status, Is.EqualTo(arm == "timeout" ? ScriptExecutionStatus.TimedOut : ScriptExecutionStatus.RuntimeFailed));
                 Assert.That(result.Output, Does.Contain("commit 1: Committed"), "the script did commit before it ended");
+                if (arm is "two-commits" or "family-load" or "timeout")
+                    Assert.That(result.Output, Does.Contain("commit 2: Committed"));
                 Assert.That(after.Facts, Is.EqualTo(before.Facts));
                 Assert.That(after.Versions.Keys, Is.EquivalentTo(before.Versions.Keys));
                 if (arm == "family-round-trip")
@@ -87,11 +147,9 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(result.Changes!.Kept, Is.False);
                 Assert.That(result.Changes.Undo, Is.Null);
                 Assert.That(result.Changes.Ungrouped, Is.Null);
-                Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Contain($"nothing changed in '{document.Title}'"));
+                Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Contain(document.Title));
                 if (arm == "family-round-trip")
-                    Assert.That(result.Changes.Summary, Does.Contain("The run also committed 1 transaction in").And.Contain("That was not rolled back"));
-                else
-                    Assert.That(result.Changes.Summary, Does.Not.Contain("The run also committed"));
+                    Assert.That(result.Changes.OtherDocuments!.Single().Transactions, Does.Contain("Proof touch family"));
                 if (arm == "timeout")
                     Assert.That(Said(result, "cancel", ScriptDiagnosticSeverity.Error).Single(), Does.Contain("rolled back"));
             });
@@ -101,18 +159,18 @@ public sealed partial class ScriptRunProofTests {
     }
 
     [Test]
-    public void B_host_owned_write_that_throws_changes_nothing_and_keeps_nothing() {
+    public void B_transact_that_throws_changes_nothing_and_keeps_nothing() {
         var (document, seedDelete, seedKeep) = Seeded();
         try {
             var before = Snapshot.Of(document, seedDelete, seedKeep);
-            var (ran, result) = Run(document, "doc!.ProjectInformation.Name = \"__proof_modified__\";" + Throw, "host-owned-throw", mode: ScriptPermissionMode.WriteTransaction);
+            var (ran, result) = Run(document, "Transact(\"Rename\", () => { doc!.ProjectInformation.Name = \"__proof_modified__\";" + Throw + " });", "transact-throw");
             var after = Snapshot.Of(document, seedDelete, seedKeep);
             Row("host-owned-throw", new { read = after.Versus(before), touched = ran.Touched, status = result.Status.ToString(), changes = result.Changes });
             Assert.Multiple(() => {
                 Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
                 Assert.That(after.Facts, Is.EqualTo(before.Facts));
                 Assert.That(result.Changes!.Kept, Is.False);
-                Assert.That(result.Changes.Summary, Is.EqualTo($"The script did not finish. No element changed in '{document.Title}'."));
+                Assert.That(result.Changes.Transactions, Is.Empty);
             });
         } finally {
             _ = document.Close(false);
@@ -140,11 +198,31 @@ public sealed partial class ScriptRunProofTests {
     }
 
     [Test]
+    public void A_native_rollback_with_no_known_commit_range_never_claims_the_writes_survived() {
+        var (document, delete, keep) = Seeded();
+        try {
+            var before = Snapshot.Of(document, delete, keep);
+            var (ran, result) = Run(document, """
+                using var group = new TransactionGroup(doc!, "Native group");
+                group.Start();
+                """ + Walls + """
+                WriteLine("native rollback: " + group.RollBack());
+                """, "raw-group");
+            Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), result.Output);
+            Assert.That(result.Output, Does.Contain("commit 1: Committed").And.Contain("native rollback: RolledBack"));
+            Assert.That(Snapshot.Of(document, delete, keep).Facts, Is.EqualTo(before.Facts));
+            Assert.That(result.Changes!.Kept, Is.Null);
+            Assert.That(result.Changes.Undo, Is.Null);
+            Assert.That(ran.Touched, Is.InstanceOf<Touched.Unknown>());
+        } finally { _ = document.Close(false); }
+    }
+
+    [Test]
     public void B_ungrouped_run_that_throws_keeps_its_commits_and_says_so() {
         var (document, seedDelete, seedKeep) = Seeded();
         try {
             var before = Snapshot.Of(document, seedDelete, seedKeep);
-            var (ran, result) = Run(document, Seeds(Walls + DeleteAndModify + "if (doc.PathName == \"never\") doc.Save();" + Throw, seedDelete, seedKeep), "ungrouped");
+            var (ran, result) = Run(document, Seeds(Walls + DeleteAndModify + Throw, seedDelete, seedKeep), "ungrouped");
             var after = Snapshot.Of(document, seedDelete, seedKeep);
             Row("ungrouped", new { read = after.Versus(before), touched = ran.Touched, status = result.Status.ToString(), changes = result.Changes });
             Assert.Multiple(() => {
@@ -153,8 +231,9 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(after.ProjectName, Is.EqualTo("__proof_modified__"));
                 Assert.That(ran.Touched, Is.InstanceOf<Touched.Wrote>());
                 Assert.That(result.Changes!.Kept, Is.True);
-                Assert.That(result.Changes.Summary, Does.StartWith($"The script did not finish, and what it had committed is still in '{document.Title}': 5 elements (2 added, 2 modified, 1 deleted) in 2 transactions."));
-                Assert.That(result.Changes.Summary, Does.Contain("2 undo entries, not one"));
+                Assert.That(result.Changes.Summary, Does.Contain("did not finish").And.Contain(document.Title));
+                Assert.That(result.Changes.Transactions.Count, Is.EqualTo(2));
+                Assert.That((result.Changes.Added.Total, result.Changes.Modified.Total, result.Changes.Deleted.Total), Is.EqualTo((2, 2, 1)));
                 Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
             });
         } finally {
@@ -176,7 +255,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(new FilteredElementCollector(document).OfClass(typeof(Wall)).GetElementCount(), Is.EqualTo(4), "two seed walls and the two committed");
                 Assert.That(ran.Touched, Is.InstanceOf<Touched.Wrote>());
                 Assert.That(result.Changes!.Kept, Is.True);
-                Assert.That(result.Changes.Summary, Does.StartWith($"The script did not finish, and what it had committed is still in '{document.Title}': 3 elements (2 added, 1 modified, 0 deleted) in 1 transaction."));
+                Assert.That(result.Changes.Transactions, Is.EqualTo(new[] { "Proof 1 add+modify" }));
             });
         } finally {
             _ = document.Close(false);
@@ -200,7 +279,7 @@ public sealed partial class ScriptRunProofTests {
             var level = new FilteredElementCollector(document).OfClass(typeof(Level)).FirstElementId();
             var info = document.ProjectInformation.Id;
             var before = Workshared.Of(document, level, info);
-            var (ran, result) = Run(document, """
+            var (ran, result) = Run(document, Group("""
                 var level = (Level)new FilteredElementCollector(doc!).OfClass(typeof(Level)).FirstElement();
                 using (var t = new Transaction(doc, "WS 1 borrow and add")) {
                     _ = t.Start();
@@ -217,12 +296,15 @@ public sealed partial class ScriptRunProofTests {
                     WriteLine("commit 2: " + t.Commit());
                 }
                 throw new System.InvalidOperationException("WS-THROW: after a borrow and a family load");
-                """.Replace("FAMILY_PATH", _familyPath), "workshared");
+                """.Replace("FAMILY_PATH", _familyPath)), "workshared");
             var after = Workshared.Of(document, level, info);
             var centralWritten = File.GetLastWriteTimeUtc(central);
-            var options = new SynchronizeWithCentralOptions();
-            options.SetRelinquishOptions(new RelinquishOptions(true));
-            document.SynchronizeWithCentral(new TransactWithCentralOptions(), options);
+            var (_, sync) = Run(document, """
+                var options = new SynchronizeWithCentralOptions();
+                options.SetRelinquishOptions(new RelinquishOptions(true));
+                doc!.SynchronizeWithCentral(new TransactWithCentralOptions(), options);
+                """, "sync");
+            Assert.That(sync.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), string.Join(" | ", sync.Diagnostics.Select(d => d.Message)));
             var afterSync = Workshared.Of(document, level, info);
             var centralChangedBySync = File.GetLastWriteTimeUtc(central) != centralWritten;
             WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(central), ModelPathUtils.ConvertUserVisiblePathToModelPath(second));

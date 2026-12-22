@@ -1,3 +1,4 @@
+
 public sealed class CoefficientExperiment : PeScriptContainer
 {
     public const int MaxDucts = 500;

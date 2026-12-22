@@ -29,7 +29,6 @@ import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/eleme
 import { submitAction } from "@pe/product-catalog/client/actions";
 import { R4Frame } from "#/frame/r4";
 import { T3Absent } from "#/frame/t3-embed";
-import { useRouteActivity } from "@pe/web-kernel/shell/activity";
 import { bindActionFeed } from "#/work/action-feed";
 
 import { startupWatch } from "#/route/startup-watch";
@@ -40,7 +39,6 @@ interface RootSearch {
   thread?: string;
   target?: string;
   work?: string;
-  fixture?: string;
   at?: string;
   atInstance?: string;
   design?: string;
@@ -51,7 +49,6 @@ const routeSearch = (search: Record<string, unknown>): RootSearch => ({
   ...(typeof search.thread === "string" ? { thread: search.thread } : {}),
   ...(typeof search.target === "string" ? { target: search.target } : {}),
   ...(typeof search.work === "string" ? { work: search.work } : {}),
-  ...(typeof search.fixture === "string" ? { fixture: search.fixture } : {}),
   ...(typeof search.at === "string" ? { at: search.at } : {}),
   ...(typeof search.atInstance === "string" ? { atInstance: search.atInstance } : {}),
   ...(typeof search.design === "string" ? { design: search.design } : {}),
@@ -72,9 +69,7 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
     shell: search.shell === "tray" || search.shell === "card" ? search.shell : undefined,
   }),
   search: {
-    middlewares: [
-      retainSearchParams(["thread", "target", "work", "fixture", "at", "atInstance", "design"]),
-    ],
+    middlewares: [retainSearchParams(["thread", "target", "work", "at", "atInstance", "design"])],
   },
   head: () => ({
     meta: [
@@ -125,9 +120,7 @@ const renderSurfaceRoute = (body: React.ReactNode) => <SurfaceOutlet>{body}</Sur
 
 function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
   const host = useSurfaceHost();
-  const pathnameNow = useRouterState({ select: (state) => state.location.pathname });
-  const scope = useRouteActivity();
-  const pathname = scope?.pathname ?? pathnameNow;
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   if (surfaceMountsPath(host.surface, pathname))
     return <div className="flex size-full min-h-0 min-w-0 flex-col">{children ?? <Outlet />}</div>;
   return (

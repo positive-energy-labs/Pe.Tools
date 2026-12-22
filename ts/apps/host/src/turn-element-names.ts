@@ -9,7 +9,7 @@ import {
   turnElementNamesSnapshotSchema,
   type DocumentActTarget,
 } from "@pe/host-contracts/agent";
-import { ActionJournal, AuthorityDb, Refused, RequestIdentity } from "@pe/host-core";
+import { ActionJournal, AuthorityDb } from "@pe/host-core";
 import { z } from "zod";
 import { receiptSchema } from "./host-facts.ts";
 
@@ -142,20 +142,6 @@ export const readJournalTurnElementNames = Effect.fn("TurnElementNames.read")(fu
   readNative: TurnElementNamesNativeRead<E, R>,
 ) {
   const request = turnElementNamesRequestSchema.parse(input);
-  const identity = yield* RequestIdentity;
-  const { caller } = identity;
-  if (
-    caller.kind !== "human" &&
-    (caller.kind !== "pea" ||
-      caller.run?.thread !== request.thread ||
-      caller.run.turn !== request.turnId)
-  ) {
-    return yield* new Refused({
-      problem: "turn.element-names-forbidden",
-      message: "Only the person or this turn can read its document evidence.",
-      status: 403,
-    });
-  }
   const journal = yield* ActionJournal;
   const db = yield* AuthorityDb;
   const { command, hostFact } = peDbSchema;

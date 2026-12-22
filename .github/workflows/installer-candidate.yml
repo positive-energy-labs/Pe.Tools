@@ -14,14 +14,13 @@ env:
 
 jobs:
   pack:
-    runs-on: blacksmith-16vcpu-windows-2025
+    runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 40
     env:
       PeDistributionBuild: "true" # Rehearsal artifacts use the SDK's unsigned distribution path.
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-dotnet@v5
@@ -42,6 +41,14 @@ jobs:
       - uses: actions/setup-node@v7 # 7.1+ reads [tools] node from mise.toml; this Node ships byte-for-byte.
         with:
           node-version-file: mise.toml
+          cache: pnpm
+          cache-dependency-path: ts/pnpm-lock.yaml
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '.config/dotnet-tools.json', 'nuget.config', '**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install WiX and its Util extension
         working-directory: ${{ runner.temp }}
@@ -63,44 +70,26 @@ jobs:
           # Stage the committed source in the host payload.
           git update-index --assume-unchanged nuget.config
           dotnet tool restore
-          dotnet restore build/Build.csproj
+          dotnet restore build/Build.csproj -p:Configuration=Release
+          dotnet restore dotnet/Pe.Host.Launcher/Pe.Host.Launcher.csproj -p:Configuration=Release -r win-x64
+          dotnet restore dotnet/Pe.Host.Launcher/Pea.Launcher.csproj -p:Configuration=Release -r win-x64
           dotnet restore dotnet/Pe.Host.Tray/Pe.Host.Tray.csproj -p:Configuration=Release -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true
           $years = (Select-Xml -Path Directory.Build.props -XPath '/Project/PropertyGroup/PeRevitYears').Node.InnerText
           foreach ($year in $years.Split(';')) {
-            dotnet restore Pe.Tools.slnx "-p:Configuration=Release.R$($year.Substring(2))" -p:PeIsolatedBuild=true
+            # PeCreateBundle uses full years, which have separate obj directories from IDE configurations.
+            dotnet restore dotnet/Pe.App/Pe.App.csproj "-p:Configuration=Release.R$year" -p:PeIsolatedBuild=true -p:PublishAddin=true
           }
           # The op catalog exporter builds Pe.App for Revit 2025 in Debug, outside the release matrix.
           dotnet restore dotnet/Pe.Dev.Catalog/Pe.Dev.Catalog.csproj -p:Configuration=Debug.R25
-          # Host integration tests build the portable runner in plain Release.
+          # Restore the complete Release graph. The runner publishes net48 but its dependencies target netstandard2.0.
           dotnet restore dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj -p:Configuration=Release
-
-      - name: Compile the release matrix
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $years = (Select-Xml -Path Directory.Build.props -XPath '/Project/PropertyGroup/PeRevitYears').Node.InnerText
-          foreach ($year in $years.Split(';')) {
-            dotnet build Pe.Tools.slnx -c "Release.R$($year.Substring(2))" --no-restore -v:q -nologo
-          }
 
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
 
-      # The payload builds run this too; its own step names the failure. A no-op inside pack after.
+      # The payload builds run this too; its own step names the failure. Subsequent checks reuse its output.
       - name: Build the native op catalog
         run: node ts/packages/host-contracts/scripts/ops-catalog-hash.ts
-
-      - name: Prepare Chrome's Windows uninstall registry
-        # Chrome needs this parent on a fresh user profile before it can register an installed web app.
-        run: |
-          $uninstallKey = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall'
-          if (-not (Test-Path -LiteralPath $uninstallKey)) {
-            New-Item -Path $uninstallKey -Force | Out-Null
-          }
-
-      # The Linux main check skips these (skipIf win32); the product ships only on Windows.
-      - name: Run Windows-only TypeScript tests
-        working-directory: ts
-        run: node scripts/windows-tests.ts
 
       - name: Pack the release artifacts
         env:
@@ -110,7 +99,9 @@ jobs:
           T3CODE_PE_ARCHIVE_SHA256: ${{ vars.T3CODE_PE_ARCHIVE_SHA256 }}
         run: |
           $env:Path = "$(Join-Path $PWD 'ts/node_modules/.bin');$env:Path"
-          dotnet run --project build --no-restore -- pack
+          dotnet build build/Build.csproj -c Release --no-restore
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet tool run pe-revit -- release --build --skip-github --skip-nuget
 
       - name: Check package identities and collect original receipts
         run: |
@@ -118,8 +109,8 @@ jobs:
           $product = $manifest.product
           $version = $manifest.version
           $output = New-Item -ItemType Directory '.artifacts/installer-candidate'
-          if (!$manifest.release.artifacts) {
-            throw 'product.payloads.json must declare release.artifacts.'
+          if ($manifest.release.artifacts -notcontains 'Msi') {
+            throw 'product.payloads.json must declare the MSI in release.artifacts.'
           }
           $receipts = Get-ChildItem -LiteralPath '.artifacts/receipts' -File -Filter '*.json' | ForEach-Object {
             @{

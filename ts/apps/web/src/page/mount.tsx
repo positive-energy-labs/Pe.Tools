@@ -1,4 +1,4 @@
-import { historyOf, captureVisit } from "#/route/url";
+import { browserAddress, historyOf, captureVisit } from "#/route/url";
 import { pageAddress } from "@pe/host-contracts/agent";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
@@ -48,8 +48,19 @@ function PageFrame({
   const showPlace = useRef(navigation?.showPlace);
   showPlace.current = navigation?.showPlace;
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
-  const { surface } = useSurfaceHost();
-  const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
+  const { surface, paneSession } = useSurfaceHost();
+  const { surface: _surface, session: _session, ...authored } = query;
+  const src = runtimeFrameUrl(
+    pageAddress(
+      slug,
+      target,
+      {
+        ...authored,
+        ...(paneSession && { surface, session: paneSession }),
+      },
+      fragment,
+    ),
+  );
   const opened = useRef<string | null>(null);
   useEffect(() => {
     setRefusal(null);
@@ -63,7 +74,14 @@ function PageFrame({
     let active = true;
     const current = () => active && frame.current === viewer && viewer?.contentWindow === source;
     const hear = (event: MessageEvent) => {
-      if (!viewer || !source || event.source !== source || !current()) return;
+      if (
+        event.origin !== browserAddress().origin ||
+        !viewer ||
+        !source ||
+        event.source !== source ||
+        !current()
+      )
+        return;
       const { data } = event;
       if (data?.pe === "page" && data.kind === "begin-open") {
         const [port] = event.ports;
@@ -84,7 +102,8 @@ function PageFrame({
       }
       if (
         surface === "revit-pane" &&
-        event.origin === "null" &&
+        document.visibilityState === "visible" &&
+        viewer.checkVisibility() &&
         event.data?.kind === "pe.focus-return" &&
         !viewer.closest("[hidden], [inert]")
       ) {
@@ -117,7 +136,6 @@ function PageFrame({
         ref={frame}
         className="size-full flex-1 border-0"
         title={`Page ${slug}`}
-        sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"
         src={src}
         onLoad={() => reportSeen(slug, surface, "loaded")}
       />

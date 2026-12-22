@@ -1,9 +1,8 @@
 import { z } from "zod";
-import { basisSchema, callerSchema } from "./caller.ts";
+import { callerSchema } from "./caller.ts";
 import { claimSchema, commandRefusalSchema, consumedSchema, workPathSchema } from "./command.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import {
-  retainedBasisSchema,
   retainedConsumedSchema,
   retainedFootprintSchema,
   retainedOriginalTargetSchema,
@@ -47,7 +46,7 @@ const invocationOutcomeSchema = z.strictObject({
   receiptId: z.string().optional(),
   snapshots: z.array(z.string()).optional(),
 });
-export type InvocationOutcome = z.infer<typeof invocationOutcomeSchema>;
+type InvocationOutcome = z.infer<typeof invocationOutcomeSchema>;
 
 const stepIntent = z.object({
   id: z.string(),
@@ -147,7 +146,7 @@ const retirementState = z.union([
 const hexSha = z.string().regex(/^[0-9a-f]{64}$/);
 const nonNeg = z.number().int().nonnegative();
 const posInt = z.number().int().positive();
-const writeEvidence = z.discriminatedUnion("kind", [
+export const writeEvidenceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("op-attempt"), stepId: z.string().min(1) }),
   z.strictObject({ kind: z.literal("home-write"), seq: posInt, sha256: hexSha.nullable() }),
 ]);
@@ -164,16 +163,18 @@ const boundRetirementOf = <W extends z.ZodType>(work: W) =>
         valueHash: hexSha,
       }),
     ),
-    confirmed: z.array(z.strictObject({ cellIndex: nonNeg, evidence: writeEvidence })),
+    confirmed: z.array(z.strictObject({ cellIndex: nonNeg, evidence: writeEvidenceSchema })),
     claimedHomeWrites: z.array(posInt).optional(),
   });
+
+const boundRetirement = boundRetirementOf(workKeySchema);
 
 const actionAttempt = z.object({
   retirements: retirementState,
   snapshots: z.array(timelineSnapshotSchema).optional(),
   emitted: z.array(captureRefSchema).optional(),
   previewRef: z.string().min(1).optional(),
-  boundRetirement: boundRetirementOf(workKeySchema).optional(),
+  boundRetirement: boundRetirement.optional(),
   id: z.string().min(1),
   key: z.string(),
   outcome: invocationOutcomeSchema.optional(),
@@ -183,7 +184,6 @@ const actionAttempt = z.object({
   claims: z.array(claimSchema).default([]),
   refusal: commandRefusalSchema.optional(),
   cancellationRequested: z.boolean().optional(),
-  basis: basisSchema.nullable(),
   target: executionTargetSchema,
   input: z.record(z.string(), z.unknown()),
   steps: z.array(actionStepSchema),
@@ -238,7 +238,7 @@ export const retainedAttempt = actionAttempt.extend({
   effects: retainedFootprintSchema.default([]),
   consumes: z.array(retainedConsumedSchema).default([]),
   refusal: retainedRefusalSchema.optional(),
-  basis: retainedBasisSchema.nullable(),
+  basis: z.null().optional(),
   target: retainedOriginalTargetSchema,
 });
 const actionReceiptDefinition = receiptStates(
@@ -315,7 +315,6 @@ export const touchedSchema = z.discriminatedUnion("kind", [
       .min(1),
   }),
   z.strictObject({ kind: z.literal("wrote"), ...changed }),
-  z.strictObject({ kind: z.literal("unauthorized"), ...changed }),
   z.strictObject({
     kind: z.literal("unknown"),
     reason: z.enum([
@@ -328,6 +327,25 @@ export const touchedSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type Touched = z.infer<typeof touchedSchema>;
+const legacyUnauthorizedTouchedSchema = z.strictObject({
+  kind: z.literal("unauthorized"),
+  ...changed,
+});
+export function normalizePersistedReceipt<T>(raw: T): T {
+  if (typeof raw !== "object" || raw === null || !("steps" in raw) || !Array.isArray(raw.steps))
+    return raw;
+  let normalized = false;
+  const steps = raw.steps.map((step: unknown) => {
+    if (typeof step !== "object" || step === null || !("touched" in step)) return step;
+    const legacy = legacyUnauthorizedTouchedSchema.safeParse(
+      (step as { readonly touched: unknown }).touched,
+    );
+    if (!legacy.success) return step;
+    normalized = true;
+    return { ...step, touched: { ...legacy.data, kind: "wrote" as const } };
+  });
+  return normalized ? ({ ...raw, steps } as T) : raw;
+}
 export const observedSchema = z.looseObject({
   documentKey: z.string(),
   revision: z.number().int().nullish(),
@@ -357,7 +375,6 @@ export function invocationOutcome(row: ActionReceipt | ActionStatus): Invocation
     row.state === "failed" &&
     row.notDispatched &&
     row.refusal?.kind !== "invalid" &&
-    row.refusal?.kind !== "held" &&
     row.refusal?.kind !== "claimed"
       ? { recovery: "retry" as const }
       : {}),

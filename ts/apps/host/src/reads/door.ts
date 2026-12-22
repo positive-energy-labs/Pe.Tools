@@ -5,14 +5,13 @@ import {
   statelessReadRequest,
   type DocumentKey,
   type StatelessRead,
-  type WorkAuthor,
 } from "@pe/host-contracts/agent";
 import { CheckpointHistory, ReadDoor, Refused, RequestIdentity } from "@pe/host-core";
 import { historyHeaders, pointSelection, type HeaderBag } from "@pe/host-core/selection";
 import { InvalidRead } from "../http-problems.ts";
 import { Effect } from "effect";
 import { z } from "zod";
-import { keepHistoryPose, localHistory } from "./history-routes.ts";
+import { keepHistoryPose } from "./history-routes.ts";
 import { withTimelineCaller } from "./work-timeline.ts";
 
 const HISTORY_PAGE_HEADER = "x-pe-history-page";
@@ -32,9 +31,6 @@ const documentKeyOfArgs = (args: unknown): DocumentKey | null => {
   const parsed = documentKeySchema.safeParse(candidate);
   return parsed.success ? parsed.data : null;
 };
-
-const workAuthorForCaller = (callerKind: string): WorkAuthor | null =>
-  callerKind === "pea" ? "pea" : callerKind === "human" ? "human" : null;
 
 const mapRefused = (error: Refused): InvalidRead =>
   new InvalidRead({
@@ -60,12 +56,7 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
 
   const identity = yield* RequestIdentity;
   const args = yield* Effect.try({
-    try: () =>
-      withTimelineCaller(
-        parsed.data.read,
-        parsed.data.args,
-        workAuthorForCaller(identity.caller.kind),
-      ),
+    try: () => withTimelineCaller(parsed.data.read, parsed.data.args, identity.caller),
     catch: (error) =>
       new InvalidRead({
         message: error instanceof Error ? error.message : String(error),
@@ -77,7 +68,6 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
   const held = historyHeaders(headers);
   const docKey = documentKeyOfArgs(args);
   if (held.point !== null) {
-    yield* localHistory(identity.caller);
     const selection = docKey ? pointSelection(held, docKey) : null;
     if (!selection)
       return yield* new InvalidRead({
@@ -94,7 +84,7 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
     .value({ read: parsed.data.read, args })
     .pipe(Effect.mapError(mapRefused));
 
-  if (history) {
+  if (history && !identity.readOnly) {
     const rawPose = headerValue(headers, HISTORY_PAGE_HEADER);
     if (docKey && rawPose) {
       const parsedPose = yield* Effect.sync(() => {

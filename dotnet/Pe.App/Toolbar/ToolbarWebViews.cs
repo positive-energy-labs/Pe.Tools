@@ -4,7 +4,6 @@ using Autodesk.Windows;
 using Microsoft.Web.WebView2.Core;
 using Pe.App.Find;
 using Pe.Revit.WebView;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.App.Host;
 using Pe.Revit.Global.Services.Host;
@@ -12,7 +11,6 @@ using Pe.Shared.Product;
 using Serilog;
 using System.IO;
 using System.Net.Http;
-using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -136,24 +134,22 @@ internal sealed class ToolbarWebViews : IDisposable {
 
 // FOOTGUN: Setting WebView2.Source before initialization starts the default environment and bypasses the shared controller setup.
 internal sealed class ToolbarPageView : HostedPageControl {
-    private sealed record NativeView(Uri Host, string Credential, IReadOnlySet<string> Origins, string Session, int Generation);
+    private sealed record Navigation(Uri Host, Uri? Frontend, string Session, int Generation) {
+        internal bool Allows(Uri destination) =>
+            destination.GetLeftPart(UriPartial.Authority) == Host.GetLeftPart(UriPartial.Authority) ||
+            destination.GetLeftPart(UriPartial.Authority) == Frontend?.GetLeftPart(UriPartial.Authority);
+    }
 
-    private const string NativeViewHeader = "X-Pe-Native-View";
     private readonly ToolbarWebViews _owner;
-    private readonly string _surface;
     private readonly string? _tier;
     private Uri? _destination;
     private HostedPage? _page;
-    private NativeView? _view;
-    private Task<NativeView>? _registering;
-    private string? _registeringSession;
-    private int _registeringGeneration;
+    private Navigation? _view;
     private bool _navigating;
 
     internal ToolbarPageView(ToolbarWebViews owner, string? tier = null) {
         this._owner = owner;
         this._tier = tier;
-        this._surface = tier is null ? "revit-pane" : "revit-strip";
         this.Loaded += this.Initialize;
     }
 
@@ -193,11 +189,11 @@ internal sealed class ToolbarPageView : HostedPageControl {
                 JToken.Parse(args.WebMessageAsJson) is not JObject message) return;
             if ((string?)message["kind"] == "pe.focus-return") this._owner.Focus.Restore(this.Handle);
         } catch (Exception error) {
-            Log.Debug(error, "Could not handle a registered Revit pane message");
+            Log.Debug(error, "Could not handle a Revit pane message");
         }
     }
 
-    private bool IsCurrentPane(object? sender, NativeView view, string source, ulong navigation) =>
+    private bool IsCurrentPane(object? sender, Navigation view, string source, ulong navigation) =>
         !this._disposed && this.IsVisible && this.IsEnabled &&
         this._view == view && view.Generation == HostRuntime.ConnectionGeneration &&
         this._page is { Ready: true } page && page.IsCurrent(sender, source, navigation);
@@ -211,64 +207,41 @@ internal sealed class ToolbarPageView : HostedPageControl {
             if (this._owner.Opening?.Target is not { Session: { } session } target)
                 throw new InvalidOperationException("No Revit session is connected.");
             var generation = HostRuntime.ConnectionGeneration;
-            if (this._view is not { } view || view.Session != session || view.Generation != generation) {
-                if (this._registering is null || this._registeringSession != session ||
-                    this._registeringGeneration != generation) {
-                    this._registeringSession = session;
-                    this._registeringGeneration = generation;
-                    this._registering = this.RegisterAsync(target, session, generation);
-                }
-                view = await this._registering;
+            var view = this._view;
+            if (view is null || view.Session != session || view.Generation != generation) {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var host = await CapabilityCatalogClient.ResolveHostAsync(timeout.Token);
+                var frontend = this.IsStrip ? null : await FrontendAsync(host, timeout.Token);
+                view = new(host, frontend, session, generation);
             }
-            if (this._disposed || version != this.NavigationVersion ||
+            if (this._disposed || version != this.NavigationVersion || this._owner.Opening?.Target.Session != session ||
                 (this.IsStrip && !this._owner.IsContentTarget(target)) || generation != HostRuntime.ConnectionGeneration) return;
-            if (!this.IsStrip && !view.Origins.Contains(destination.GetLeftPart(UriPartial.Authority))) {
-                destination = new(view.Host, destination.PathAndQuery + destination.Fragment);
-                this._destination = destination;
+            if (!this.IsStrip) {
+                if (!view.Allows(destination))
+                    destination = ToolbarPageNavigation.SameOrigin(view.Host, destination.PathAndQuery + destination.Fragment)
+                        ?? throw new InvalidOperationException("Invalid Revit pane address.");
+                this._destination = destination = ToolbarPageNavigation.InView(destination, "revit-pane", session);
             }
-            if (!view.Origins.Contains(destination.GetLeftPart(UriPartial.Authority)))
+            if (!view.Allows(destination))
                 throw new InvalidOperationException("The destination is outside this Revit view's Host origins.");
+            this._view = view;
             this.CoreWebView2.Navigate(destination.AbsoluteUri);
         } catch (Exception error) {
             if (this._disposed || version != this.NavigationVersion) return;
-            if (this._registering?.IsFaulted == true || this._registering?.IsCanceled == true)
-                this._registering = null;
             this._navigating = false;
             this.NavigationSettled?.Invoke(false);
             Log.Warning(error, "Could not navigate the Revit toolbar WebView to {Destination}", destination);
         }
     }
 
-    private async Task<NativeView> RegisterAsync(CapabilityTarget target, string session, int generation) {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var host = await CapabilityCatalogClient.ResolveHostAsync(timeout.Token);
-        using var request = CapabilityCatalogClient.Request(HttpMethod.Post, new(host, "/pe/native-view"), target);
-        request.Content = new StringContent(JsonConvert.SerializeObject(new { surface = this._surface, session }),
-            Encoding.UTF8, "application/json");
-        var answer = await CapabilityCatalogClient.SendAsync(request, timeout.Token);
-        var view = new NativeView(host, (string?)answer["credential"] ?? throw new InvalidDataException("Missing view credential."),
-            answer["origins"]!.Values<string>().OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase),
-            session, generation);
-        if (this._disposed || this._registeringSession != session || this._registeringGeneration != generation)
-            this.Retire(view);
-        else {
-            this.Retire(this._view);
-            this._view = view;
-        }
-        return view;
-    }
-
-    private async void Retire(NativeView? view) {
-        if (view is null) return;
-        try {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            using var request = CapabilityCatalogClient.Request(HttpMethod.Delete, new(view.Host, "/pe/native-view"),
-                new(view.Session, null, null));
-            request.Headers.Add(NativeViewHeader, view.Credential);
-            await CapabilityCatalogClient.SendAsync(request, timeout.Token);
-        } catch (Exception error) {
-            Log.Debug(error, "Could not retire a Revit view's Host registration");
-        }
+    private static async Task<Uri?> FrontendAsync(Uri host, CancellationToken ct) {
+        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(host, "/"));
+        request.Headers.Accept.ParseAdd("text/html");
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        return (int)response.StatusCode is >= 300 and < 400 &&
+            response.Headers.Location is { IsAbsoluteUri: true, IsLoopback: true, Scheme: "http" or "https",
+                AbsolutePath: "/", Query: "", UserInfo: "" } frontend ? frontend : null;
     }
 
     private async void Initialize(object sender, RoutedEventArgs args) {
@@ -281,7 +254,7 @@ internal sealed class ToolbarPageView : HostedPageControl {
             var core = this.CoreWebView2;
             this._page = new(core, uri =>
                 this._view is { } view && view.Generation == HostRuntime.ConnectionGeneration &&
-                view.Origins.Contains(uri.GetLeftPart(UriPartial.Authority)) &&
+                view.Allows(uri) &&
                 (!this.IsStrip || this.MatchesCurrentPage(uri)), this.IsStrip ? null : this.OnPaneMessage);
             this._page.NavigationAccepted += () => {
                 this._navigating = true;
@@ -293,33 +266,12 @@ internal sealed class ToolbarPageView : HostedPageControl {
                 this.NavigationSettled?.Invoke(ready);
             };
             this.FollowRevitTheme();
-#if REVIT2026_OR_GREATER
-            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
-                CoreWebView2WebResourceRequestSourceKinds.Document);
-#else
-            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-#endif
-            core.WebResourceRequested += this.Stamp;
             if (this._destination is { } destination) this.NavigateToDestination(destination);
         } catch (Exception error) {
             this._navigating = false;
             this.NavigationSettled?.Invoke(false);
             if (!this._disposed) Log.Error(error, "Could not initialize the Revit toolbar WebView");
         }
-    }
-
-    private void Stamp(object? sender, CoreWebView2WebResourceRequestedEventArgs args) {
-        if (this._view is not { } view || view.Generation != HostRuntime.ConnectionGeneration ||
-            args.Request.Method != "GET" ||
-            !Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var uri) ||
-            !view.Origins.Contains(uri.GetLeftPart(UriPartial.Authority))) return;
-        var headers = args.Request.Headers;
-        if (headers.Contains("Origin") && headers.GetHeader("Origin") == "null") return;
-        if (this.IsStrip
-            ? args.ResourceContext == CoreWebView2WebResourceContext.Document && this.MatchesCurrentPage(uri)
-            : uri.AbsolutePath == "/pe/native-view" ||
-                args.ResourceContext == CoreWebView2WebResourceContext.Document && ToolbarPageNavigation.IsCanonicalPage(uri))
-            headers.SetHeader(NativeViewHeader, view.Credential);
     }
 
     internal void FollowRevitTheme() {
@@ -332,10 +284,8 @@ internal sealed class ToolbarPageView : HostedPageControl {
 
     protected override void ReleasePage() {
         this.Loaded -= this.Initialize;
-        this.Retire(this._view);
         this._view = null;
         if (this._page is { } page) {
-            page.Core.WebResourceRequested -= this.Stamp;
             page.Dispose();
             this._page = null;
         }

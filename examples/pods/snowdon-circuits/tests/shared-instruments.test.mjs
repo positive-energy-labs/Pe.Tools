@@ -127,6 +127,8 @@ test("circuit census consumes the script Result value directly", async () => {
   assert.equal(h.state().reading.total, 0);
   assert.equal(h.state().reading.copyOnly, true);
   assert.deepEqual(h.state().reading.rows, []);
+  const census = h.calls.find((c) => c.key === "script:@snowdon-circuits/src/Census.cs");
+  assert.deepEqual(census?.input, { timeoutSeconds: 60 });
 });
 
 test("the portable Page authors theme changes through its reducer", async () => {

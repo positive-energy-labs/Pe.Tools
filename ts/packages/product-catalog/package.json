@@ -10,7 +10,6 @@
     "./catalog": "./src/product-catalog.generated.ts",
     "./client/actions": "./src/client/action-client.ts",
     "./client/cli-values": "./src/client/cli-values.ts",
-    "./client/script-intent": "./src/client/script-intent.ts",
     "./contracts": "./src/product-contracts.generated.ts",
     "./guides": "./src/guides.generated.ts",
     "./node/host-config": "./src/node/host-config.ts",

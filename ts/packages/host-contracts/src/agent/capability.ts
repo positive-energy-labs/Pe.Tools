@@ -1,7 +1,6 @@
 import { capabilityNeedsSchema, type CapabilityNeeds } from "./capability-needs.ts";
 import { discoveryMachine, discoveryMachineSchema } from "./discovery-machine.ts";
 import { z } from "zod";
-import type { HostOperationActor } from "../contracts/index.ts";
 import {
   capabilityProjectionSchema,
   contributionKindSchema,
@@ -10,25 +9,8 @@ import {
   isCanonicalSlug,
   pageSlugOf,
   parseContributionKey,
-  scriptModeSchema,
 } from "./contribution.ts";
 import { machineSchema } from "./machine.ts";
-import { principalSchema, type Principal } from "./principal.ts";
-
-export const nativePrincipals = (actor: HostOperationActor | undefined): Principal[] | undefined =>
-  actor === "human" ? ["human"] : undefined;
-
-export function capabilityPrincipals(
-  mutates: boolean,
-  principal?: readonly Principal[],
-): Principal[] {
-  return principal
-    ? [...principal]
-    : mutates
-      ? ["human", "pea", "page"]
-      : ["human", "pea", "page", "external-mcp"];
-}
-
 export const DO_CAPABILITY_KINDS = ["op", "script", "page", "tool", "revit"] as const;
 type DoCapabilityKind = (typeof DO_CAPABILITY_KINDS)[number];
 
@@ -44,8 +26,8 @@ export const capabilityKindSchema = z.enum([
 ]);
 type CapabilityKind = z.infer<typeof capabilityKindSchema>;
 
-export const isDoToolRoute = (route: { key: string; directory: boolean }) =>
-  route.directory && route.key !== "ops";
+export const isDoToolRoute = (route: { key: string; listed: boolean }) =>
+  route.listed && route.key !== "ops";
 
 export function doCapabilityKindOf(key: string): DoCapabilityKind | null {
   const reference = parseContributionKey(key);
@@ -100,7 +82,6 @@ export const capabilitySchema = z
     needs: capabilityNeedsSchema,
     effect: z.enum(["query", "command"]),
     mutates: z.boolean(),
-    principal: z.array(principalSchema).min(1),
     input: z.record(z.string(), z.unknown()),
     output: z.record(z.string(), z.unknown()).optional(),
     availability: z
@@ -112,7 +93,6 @@ export const capabilitySchema = z
     source: z.string(),
     package: contributionSourceSchema.optional(),
     projection: capabilityProjectionSchema.optional(),
-    mode: scriptModeSchema.optional(),
     rank: z.number().default(0),
   })
   .strict()

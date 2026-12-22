@@ -90,10 +90,12 @@ internal sealed class PlacementFixture : IDisposable {
     internal ExecuteRevitScriptData Script(string action) {
         var script = $$"""
             using Pe.Revit.Placement;
-            var placer = new DuctPlacer(doc!, "{{Level.Id.Value()}}");
-            {{action}}
+            Transact("Placement proof", () => {
+                var placer = new DuctPlacer(doc!, "{{Level.Id.Value()}}");
+                {{action}}
+            });
             """;
-        var request = new ExecuteRevitScriptRequest(script, PermissionMode: ScriptPermissionMode.WriteTransaction);
+        var request = new ExecuteRevitScriptRequest(script);
         var result = RevitScriptExecutionService.CreateDefault(() => _ui).Execute(Doc, request, Guid.NewGuid().ToString("N"));
         Console.WriteLine($"[script] {result.Status} {result.Output}\n" +
             string.Join("\n", result.Diagnostics.Select(d => d.Message)) +

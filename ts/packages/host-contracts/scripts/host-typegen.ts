@@ -1,10 +1,6 @@
 import { compile } from "json-schema-to-typescript";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { classifiedFreeText } from "./answer-positions.ts";
-import { hostAnswers } from "./host-answers.ts";
-import { TRIAL_IDENTITY_PATTERN } from "../src/agent/trial-identity.ts";
-
 type CatalogEntry = {
   key: string;
   subject: string;
@@ -81,8 +77,6 @@ if (!nativeHomes) throw Error(`host-typegen: ${catalogPath} contains no native h
 const operationWrites = catalog.operationWrites;
 if (!operationWrites) throw Error(`host-typegen: ${catalogPath} names no operation writes`);
 const operations = [...catalog.operations].sort((a, b) => a.key.localeCompare(b.key));
-const ownedNatives: ReadonlySet<string> = new Set(hostAnswers.map((answer) => answer.native));
-const publicOperations = operations.filter((op) => !ownedNatives.has(op.key));
 const constants = catalog.constants ?? {};
 if (operations.length === 0) {
   console.error(`host-typegen: catalog file ${catalogPath} contains no operations.`);
@@ -165,14 +159,14 @@ chunks.push(
   ...mapEntries,
   "}",
   "",
-  "/** Runtime key list of the public native ops (HostOps less the host-owned natives). */",
+  "/** Runtime key list of the native ops. */",
   "export const hostOpKeys = [",
-  ...publicOperations.map((op) => `  "${op.key}",`),
+  ...operations.map((op) => `  "${op.key}",`),
   "] as const satisfies readonly (keyof HostOps)[];",
   "",
-  "/** Runtime read-only key list of the public native ops (Read and TransactRead). */",
+  "/** Runtime read-only key list of the native ops (Read and TransactRead). */",
   "export const hostReadOpKeys = [",
-  ...publicOperations
+  ...operations
     .filter((op) => op.effect === "Read" || op.effect === "TransactRead")
     .map((op) => `  "${op.key}",`),
   "] as const satisfies readonly (keyof HostOps)[];",
@@ -186,114 +180,6 @@ chunks.push(
       `  ${JSON.stringify(op.key)}: ${JSON.stringify({ costTier: op.costTier, subject: op.subject, touches: op.touches, effect: op.effect, cardinality: op.cardinality, internal: op.internal, allowsFind: op.allowsFind })},`,
   ),
   "} as const satisfies Record<keyof HostOps, { costTier: string; subject: string; touches: string; effect: string; cardinality: string; internal: boolean; allowsFind: boolean }>;",
-  "",
-);
-
-function pointed(schema: Record<string, unknown>, pointer: string, key: string) {
-  const path = pointer.split("/");
-  const last = path.pop()!;
-  const parent = path.reduce<Record<string, unknown> | undefined>(
-    (node, part) => node?.[part] as Record<string, unknown> | undefined,
-    schema,
-  );
-  if (!parent || !(last in parent))
-    throw Error(`host-typegen: ${key} answer position #/${pointer} is not in the native schema`);
-  return { parent, last, node: parent[last] as Record<string, unknown> };
-}
-
-const trialSchema = {
-  type: "string",
-  pattern: `^${TRIAL_IDENTITY_PATTERN}$`,
-  description:
-    "An element the rehearsal created: trial:<run>:<uniqueId> or trial:<run>:#<elementId>.",
-};
-const answerChunks: string[] = [
-  ...banner,
-  "/** The public rows of the native operations the host answers in its own shape (scripts/host-answers.ts). */",
-  'import type { TrialIdentity } from "../src/agent/trial-identity.ts";',
-  "",
-];
-const answerRows: Record<string, unknown>[] = [];
-const answerFreeText: Record<string, string[][]> = {};
-for (const answer of hostAnswers) {
-  const op = operations.find((row) => row.key === answer.native);
-  if (!op)
-    throw Error(
-      `host-typegen: ${answer.key} owns ${answer.native}, which is not a native operation`,
-    );
-  if (operations.some((row) => row.key === answer.key))
-    throw Error(
-      `host-typegen: ${answer.key} is a native key too; a host operation never shares one`,
-    );
-  const schema = JSON.parse(op.responseSchemaJson) as Record<string, unknown>;
-  answerFreeText[answer.key] = classifiedFreeText(schema, answer);
-  schema.title = answer.typeName;
-  schema.description = answer.says;
-  for (const pointer of answer.trial) {
-    const { parent, last } = pointed(schema, pointer, answer.key);
-    parent[last] = { ...trialSchema, tsType: "TrialIdentity" };
-  }
-  for (const pointer of answer.elementOrTrial) {
-    const { parent, last, node } = pointed(schema, pointer, answer.key);
-    const nullable = Array.isArray(node.type) && node.type.includes("null");
-    parent[last] = {
-      anyOf: [node, trialSchema],
-      tsType: `(number | TrialIdentity${nullable ? " | null" : ""})`,
-    };
-  }
-  for (const pointer of answer.withheld) {
-    const { parent, last } = pointed(schema, pointer, answer.key);
-    parent[last] = { type: "null" };
-  }
-  const ns = `${pascalCase(answer.key)}Answer`;
-  const typeTs = await compile(schema, answer.typeName, {
-    bannerComment: "",
-    additionalProperties: false,
-  });
-  answerChunks.push(
-    `export namespace ${ns} {`,
-    indent(typeTs.trim()),
-    "}",
-    `export type ${answer.typeName} = ${ns}.${answer.typeName};`,
-    "",
-  );
-  const {
-    intent: _i,
-    rollsBack: _r,
-    usesTransactions: _u,
-    artifactSchemaJson: _a,
-    ...row
-  } = op as CatalogEntry & Record<string, unknown>;
-  answerRows.push({
-    ...row,
-    key: answer.key,
-    internal: false,
-    description: `${op.description} ${answer.says}`,
-    requestTypeName: answer.requestTypeName,
-    responseTypeName: answer.typeName,
-    responseSchemaJson: JSON.stringify(schema, (key, value) =>
-      key === "tsType" ? undefined : value,
-    ),
-  });
-}
-answerChunks.push(
-  "/** Each host operation and the native operation it owns (only its dispatch names that key). */",
-  `export const hostAnswerNatives = ${JSON.stringify(
-    Object.fromEntries(hostAnswers.map((answer) => [answer.key, answer.native])),
-    null,
-    2,
-  )} as const;`,
-  "/**",
-  " * Where each host answer holds free text (`*` is any array item): the only strings its exact-token",
-  " * text pass reads. Every other string position is classified identity or element-id (host-answers.ts).",
-  " */",
-  `export const hostAnswerFreeText = ${JSON.stringify(answerFreeText, null, 2)} as const;`,
-  "/** Each row is the native row with the host's answer: its type name, schema and description. */",
-  `export const hostAnswerRows = ${JSON.stringify(
-    Object.fromEntries(answerRows.map((row) => [row.key, row])),
-    null,
-    2,
-  )} as const;`,
   "",
 );
 
@@ -314,19 +200,13 @@ const catalogOutput = [
       `  | { readonly key: ${JSON.stringify(op.key)}${op.artifactSchemaJson ? "; readonly artifactSchemaJson: string" : ""} }`,
   ),
   ");",
-  "/** The public native ops: what discovery, commands and callers may name. */",
-  `export const hostOpCatalog: readonly CatalogEntry[] = ${JSON.stringify(publicOperations.map(catalogRow), null, 2)};`,
-  "/**",
-  " * The host-owned natives (scripts/host-answers.ts): each implements one host op and is reached only",
-  " * through it, so no public enumeration above lists it. Its schemas serve that one caller.",
-  " */",
-  `export const hostOwnedOpCatalog: readonly CatalogEntry[] = ${JSON.stringify(operations.filter((op) => ownedNatives.has(op.key)).map(catalogRow), null, 2)};`,
+  "/** Native ops including the internal leaves of derived commands. */",
+  `export const hostOpCatalog: readonly CatalogEntry[] = ${JSON.stringify(operations.map(catalogRow), null, 2)};`,
   "",
 ].join("\n");
 const outputs: [string, string][] = [
   [outPath, output],
   [catalogOutPath, catalogOutput],
-  [resolve(dirname(outPath), "host-answers.generated.ts"), answerChunks.join("\n")],
 ];
 if (nativeHomes)
   outputs.push([

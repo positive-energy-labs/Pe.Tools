@@ -1,29 +1,22 @@
 import { catalogSchema, type CatalogTable } from "@pe/ducts-domain/catalog";
-import { ductCatalogReadingSchema } from "@pe/ducts-contract/duct-catalog";
+import type { ductCatalogReadingSchema } from "@pe/ducts-contract/duct-catalog";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import type { Home } from "@pe/host-contracts/homes";
 import {
-  ContentStore,
-  HomeRead,
-  Refused,
-  type ContentAddress,
+  type HomeRead,
+  type ContentFolder,
   type FeedDeps,
-  type HomeRef,
+  type Refused,
+  type SettingTier,
 } from "@pe/host-core";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import type { z } from "zod";
 
-const textDecoder = new TextDecoder();
-
 export type CatalogReading = z.infer<typeof ductCatalogReadingSchema>;
-export const catalogReading = ductCatalogReadingSchema.strict();
 
-export function resolveCatalogSourceRelPath(
-  catalogPrefix: string,
-  sourceFile: string,
-): string | null {
+function sourcePath(sourceFile: string): string | null {
   if (
     !sourceFile ||
+    sourceFile.includes("\0") ||
     sourceFile.includes("\\") ||
     sourceFile.startsWith("/") ||
     /^[A-Za-z]:/.test(sourceFile)
@@ -41,263 +34,67 @@ export function resolveCatalogSourceRelPath(
     }
   }
   if (parts.length === 0) return null;
-  return `${catalogPrefix}/${parts.join("/")}`;
+  return parts.join("/");
 }
 
-function catalogFolderOf(
-  relPath: string,
-  rootName: string,
-): { folder: string; inside: string } | null {
-  const prefix = `${rootName}/`;
-  if (!relPath.startsWith(prefix)) return null;
-  const rest = relPath.slice(prefix.length);
-  const slash = rest.indexOf("/");
-  if (slash <= 0) return null;
-  const folder = rest.slice(0, slash);
-  if (folder.startsWith(".")) return null;
-  return { folder, inside: rest.slice(slash + 1) };
-}
+const readFolder = Effect.fn("Ducts.readCatalog")(function* (
+  folder: ContentFolder<Refused, FeedDeps>,
+) {
+  const bytes = yield* folder.read("catalog.json");
+  if (!bytes) return "catalog.json is missing";
+  const parsed = yield* Effect.result(
+    Effect.try({
+      try: () => catalogSchema.parse(JSON.parse(new TextDecoder().decode(bytes))),
+      catch: (error) => (error instanceof Error ? error.message : String(error)),
+    }),
+  );
+  if (parsed._tag === "Failure") return parsed.failure;
+  const { tables } = parsed.success;
+  for (const file of new Set(tables.map((t) => t.source.file))) {
+    const path = sourcePath(file);
+    if (!path || !(yield* folder.has(path)))
+      return `Source must be a file inside its catalog: ${file}`;
+  }
+  return tables;
+});
 
-function ingestCatalog(
-  home: Pick<HomeRef, "tier">,
-  folder: string,
-  catalogPrefix: string,
-  catalogRelPath: string,
-  files: ReadonlySet<string>,
-  bytes: Uint8Array,
-  tables: Record<string, CatalogTable>,
-  duplicates: Set<string>,
-  findings: string[],
-): void {
-  let decodedJson: unknown;
-  try {
-    decodedJson = JSON.parse(textDecoder.decode(bytes));
-  } catch (error) {
-    findings.push(`${folder}: ${error instanceof Error ? error.message : String(error)}`);
-    return;
-  }
-  const parsed = catalogSchema.safeParse(decodedJson);
-  if (!parsed.success) {
-    findings.push(`${folder}: ${parsed.error.message}`);
-    return;
-  }
-  for (const table of parsed.data.tables) {
-    const resolvedSource = resolveCatalogSourceRelPath(catalogPrefix, table.source.file);
-    if (!resolvedSource || !files.has(resolvedSource)) {
-      findings.push(`${folder}: Source must be a file inside its catalog: ${table.source.file}`);
-      return;
-    }
-  }
-  for (const table of parsed.data.tables) {
-    if (tables[table.id] || duplicates.has(table.id)) {
-      delete tables[table.id];
-      duplicates.add(table.id);
-      findings.push(`Duplicate catalog table ${table.id}; no table with this id is admitted`);
-    } else {
-      tables[table.id] = {
-        ...table,
-        home: { tier: home.tier, file: catalogRelPath },
-      };
-    }
-  }
-}
-
-export const readDuctCatalogsFromHomes = (
-  homes: ReadonlyArray<HomeRef>,
-): Effect.Effect<CatalogReading, Refused, HomeRead | FeedDeps> =>
+export const readDuctCatalogs = (
+  homes: HomeRead["Service"],
+  tiers: readonly SettingTier[],
+): Effect.Effect<CatalogReading, never, FeedDeps> =>
   Effect.gen(function* () {
-    const homeRead = yield* HomeRead;
-    const rootName = productPathNames.catalogsDirectoryName;
+    const relPath = productPathNames.catalogsDirectoryName;
     const tables: Record<string, CatalogTable> = Object.create(null);
     const findings: string[] = [];
     const duplicates = new Set<string>();
-
-    for (const home of homes) {
-      const under: ContentAddress = {
-        tier: home.tier,
-        homeId: home.homeId,
-        relPath: rootName,
-      };
-      const listed = yield* homeRead.list(under).pipe(
-        Effect.catch((err) => {
-          findings.push(`Catalog root (${home.tier}): ${err.message}`);
+    for (const { home } of tiers) {
+      const { tier, homeId } = home;
+      const dirs = yield* homes.folders({ tier, homeId, relPath }).pipe(
+        Effect.catch((error) => {
+          findings.push(`Catalog root (${tier}): ${error.message}`);
           return Effect.succeed([]);
         }),
       );
-      const byFolder = new Map<string, Set<string>>();
-      for (const entry of listed) {
-        const parsed = catalogFolderOf(entry.address.relPath, rootName);
-        if (!parsed) continue;
-        let files = byFolder.get(parsed.folder);
-        if (!files) {
-          files = new Set<string>();
-          byFolder.set(parsed.folder, files);
-        }
-        files.add(entry.address.relPath);
-      }
-      for (const folder of [...byFolder.keys()].sort((a, b) => a.localeCompare(b))) {
-        const files = byFolder.get(folder)!;
-        const catalogPrefix = `${rootName}/${folder}`;
-        const catalogRelPath = `${catalogPrefix}/catalog.json`;
-        const readResult = yield* homeRead
-          .file({ tier: home.tier, homeId: home.homeId, relPath: catalogRelPath })
-          .pipe(
-            Effect.catch((err) => {
-              findings.push(`${folder}: ${err.message}`);
-              return Effect.succeed(Option.none());
-            }),
-          );
-        if (Option.isNone(readResult)) {
-          findings.push(`${folder}: catalog.json is missing`);
+      for (const folder of [...dirs].sort((a, b) => a.name.localeCompare(b.name))) {
+        if (folder.name.startsWith(".")) continue;
+        const result = yield* readFolder(folder).pipe(
+          Effect.catch((error) => Effect.succeed(error.message)),
+        );
+        if (typeof result === "string") {
+          findings.push(`${folder.name}: ${result}`);
           continue;
         }
-        ingestCatalog(
-          home,
-          folder,
-          catalogPrefix,
-          catalogRelPath,
-          files,
-          readResult.value.bytes,
-          tables,
-          duplicates,
-          findings,
-        );
+        const file = `${relPath}/${folder.name}/catalog.json`;
+        for (const table of result) {
+          if (tables[table.id] || duplicates.has(table.id)) {
+            delete tables[table.id];
+            duplicates.add(table.id);
+            findings.push(`Duplicate catalog table ${table.id}; no table with this id is admitted`);
+          } else {
+            tables[table.id] = { ...table, home: { tier, file } };
+          }
+        }
       }
     }
     return { tables, findings };
   });
-
-export const readDuctCatalogsFromContentStore: Effect.Effect<
-  CatalogReading,
-  Refused,
-  ContentStore
-> = Effect.gen(function* () {
-  const content = yield* ContentStore;
-  const homes = yield* content.homes.pipe(
-    Effect.mapError(
-      (err) =>
-        new Refused({
-          problem: `home.${err.code}`,
-          status: 409,
-          message: `Unable to list homes: ${err.code}`,
-        }),
-    ),
-  );
-  const rootName = productPathNames.catalogsDirectoryName;
-  const tables: Record<string, CatalogTable> = Object.create(null);
-  const findings: string[] = [];
-  const duplicates = new Set<string>();
-
-  for (const home of homes) {
-    const listed = yield* content
-      .list({ tier: home.tier, homeId: home.homeId, relPath: rootName })
-      .pipe(
-        Effect.catch((err) => {
-          findings.push(`Catalog root (${home.tier}): ${err.code}`);
-          return Effect.succeed([]);
-        }),
-      );
-    const byFolder = new Map<string, Set<string>>();
-    for (const entry of listed) {
-      const parsed = catalogFolderOf(entry.address.relPath, rootName);
-      if (!parsed) continue;
-      let files = byFolder.get(parsed.folder);
-      if (!files) {
-        files = new Set<string>();
-        byFolder.set(parsed.folder, files);
-      }
-      files.add(entry.address.relPath);
-    }
-    for (const folder of [...byFolder.keys()].sort((a, b) => a.localeCompare(b))) {
-      const files = byFolder.get(folder)!;
-      const catalogPrefix = `${rootName}/${folder}`;
-      const catalogRelPath = `${catalogPrefix}/catalog.json`;
-      const file = yield* content
-        .read({ tier: home.tier, homeId: home.homeId, relPath: catalogRelPath })
-        .pipe(
-          Effect.catch((err) => {
-            findings.push(`${folder}: ${err.code}`);
-            return Effect.succeed(Option.none());
-          }),
-        );
-      if (Option.isNone(file)) {
-        findings.push(`${folder}: catalog.json is missing`);
-        continue;
-      }
-      ingestCatalog(
-        home,
-        folder,
-        catalogPrefix,
-        catalogRelPath,
-        files,
-        file.value.bytes,
-        tables,
-        duplicates,
-        findings,
-      );
-    }
-  }
-  return { tables, findings };
-});
-
-export interface CatalogDirectorySource {
-  readonly listCatalogFolders: (
-    home: Home,
-    rootName: string,
-  ) => Promise<{ readonly folders: readonly string[]; readonly error?: string }>;
-  readonly listFolderFiles: (
-    home: Home,
-    rootName: string,
-    folder: string,
-  ) => Promise<ReadonlySet<string>>;
-  readonly readFileBytes: (home: Home, relPath: string) => Promise<Uint8Array | null>;
-}
-
-export async function readDuctCatalogsFromSource(
-  homes: readonly Home[],
-  source: CatalogDirectorySource,
-): Promise<CatalogReading> {
-  const rootName = productPathNames.catalogsDirectoryName;
-  const tables: Record<string, CatalogTable> = Object.create(null);
-  const findings: string[] = [];
-  const duplicates = new Set<string>();
-
-  for (const home of homes) {
-    const listed = await source.listCatalogFolders(home, rootName);
-    if (listed.error) {
-      findings.push(`Catalog root (${home.tier}): ${listed.error}`);
-      continue;
-    }
-    const folders = [...listed.folders]
-      .filter((folder) => folder.length > 0 && !folder.startsWith("."))
-      .sort((a, b) => a.localeCompare(b));
-    for (const folder of folders) {
-      const catalogPrefix = `${rootName}/${folder}`;
-      const catalogRelPath = `${catalogPrefix}/catalog.json`;
-      try {
-        const [files, bytes] = await Promise.all([
-          source.listFolderFiles(home, rootName, folder),
-          source.readFileBytes(home, catalogRelPath),
-        ]);
-        if (bytes === null) {
-          findings.push(`${folder}: catalog.json is missing`);
-          continue;
-        }
-        ingestCatalog(
-          home,
-          folder,
-          catalogPrefix,
-          catalogRelPath,
-          files,
-          bytes,
-          tables,
-          duplicates,
-          findings,
-        );
-      } catch (error) {
-        findings.push(`${folder}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-  }
-  return { tables, findings };
-}

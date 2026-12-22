@@ -84,7 +84,7 @@ test("only verified references, bounded markers and scoped directives survive", 
     "// https://example.com/doc",
     "// docs/BUILD.md",
     "// ts/package.json:1",
-    "// ADR 0038#decision",
+    "// ADR 0077#decision",
     "// ADR 0038",
     "// docs/features/routes/LEDGER.md#owed",
   ])
@@ -120,7 +120,7 @@ test("only verified references, bounded markers and scoped directives survive", 
     expect(classify(text), text).toBeUndefined();
   expect(classify("// FOOTGUN: Windows rejects " + "x".repeat(132))).toBe("FOOTGUN");
   expect(classify("// TODO: verify on 2026-12-21")).toBe("TODO");
-  expect(classify("// SHIM: remove after ADR 0038#decision")).toBe("SHIM");
+  expect(classify("// SHIM: remove after ADR 0077#decision")).toBe("SHIM");
   expect(classify("// @ts-expect-error bad type", "ts/a.typecheck.ts")).toBe("directive");
   expect(classify("// @ts-expect-error " + "x".repeat(161), "ts/a.test.ts")).toBeUndefined();
   expect(classify("// effect-edge: cli-main", "ts/packages/mcps/src/stdio.ts")).toBe("directive");

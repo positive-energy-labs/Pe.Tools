@@ -30,15 +30,14 @@ import { isAnyOperationKey } from "@pe/product-catalog/operations";
 import { Context, Effect, Scope, Stream, type FileSystem } from "effect";
 import type { HttpRouter } from "effect/http";
 import { resolve as absolutePath } from "node:path";
-import { bootstrapExecutor } from "./bootstrap.ts";
 import { catalogWorkExecutors } from "./catalog-work-actions.ts";
 import type { RouteWorkspace } from "@pe/runtime";
-import { operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
 import { fleetCurrentDocument, fleetLifetime } from "./fleet-helpers.ts";
 import type { PictureCaptureStore } from "./captures-route.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
+import { MachineOwner } from "./machine.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import { pagePublicationExecutor } from "./page-publication.ts";
@@ -70,8 +69,6 @@ const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>>
   "actions.admit": "Command",
   "blobs.put": "File",
   "operation.call": "Command",
-  "page.call": "Command",
-  "page.act": "Command",
   "page.publish": "Command",
 };
 
@@ -181,6 +178,7 @@ export const operationDeclaration = (key: string) => linkedCatalog().entries.get
 
 type CommandDependencies = PodDependencies &
   Pick<HostOffers, "rhvac"> & { nativeRead: RevitRead["Service"] } & InstancesActionDependencies & {
+    machine: MachineOwner["Service"];
     families?: FamiliesReader["Service"];
     pictures: PictureCaptureStore["Service"];
     workspace: RouteWorkspace;
@@ -261,7 +259,6 @@ export function bindCommandRuntime(
       readWork: (work) => deps.workspace.read(work, work.route),
     }),
     "placement.build.apply": deps.placementBuild,
-    "machine.bootstrap": bootstrapExecutor(deps.config),
     "work.start": workStartExecutor(deps.workspace, deps.config),
     "page.publish": pagePublicationExecutor(productPagesRoots, origin, pageLibrary, {
       config: deps.config,
@@ -291,11 +288,6 @@ export function bindCommandRuntime(
           Effect.gen(function* () {
             if (ctx.target?.kind !== "host")
               return yield* productRefusal(`'${key}' requires the host target`, "target.invalid");
-            yield* Effect.tryPromise({
-              try: async () =>
-                requireEligibleCaller(await operationDefinition(key), ctx.by.caller, "/actions"),
-              catch: toRefused,
-            });
             const { input, paths } = yield* op.prepare(raw);
             return {
               prepared: input,
@@ -362,7 +354,10 @@ export function bindCommandRuntime(
               message: error instanceof Error ? error.message : String(error),
               status: 404,
             }),
-    }).pipe(Effect.flatMap((cmd) => journal.execute(cmd, admission.input, by, journalOptions)));
+    }).pipe(
+      Effect.flatMap((cmd) => journal.execute(cmd, admission.input, by, journalOptions)),
+      Effect.provideService(MachineOwner, deps.machine),
+    );
   };
   const subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     yield* Effect.forkScoped(reconcile());

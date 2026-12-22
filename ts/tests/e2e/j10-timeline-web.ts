@@ -271,6 +271,16 @@ const pick = (page: BrowserPage, place: "Left side" | "Right side", item: string
   choose(page, new RegExp(`^${place}:`), item);
 const altSide = (ref: Ref) => `alt:${ref.id}:${ref.revision}`;
 const openHistory = async (page: BrowserPage, kind: "point" | "live") => {
+  if (kind === "point" && process.env.T3CODE_PE_DIR)
+    await until("Pea composer on the point page", async () =>
+      page.evaluate((point) => {
+        const frame = document.querySelector<HTMLIFrameElement>("[data-t3-embed] iframe");
+        return (
+          new URL(location.href).searchParams.get("at") === point &&
+          !!frame?.contentDocument?.querySelector('[data-testid="composer-editor"]')
+        );
+      }, seed.point),
+    );
   await pressShown(page, { role: "button", name: "History" });
   return until(`the ${kind} side panel`, async () => {
     const panel = await attr(page, "[data-side-panel]", "data-side-panel");
@@ -311,10 +321,13 @@ try {
     detail,
   );
   const bWork = (await text(page, `${detail} [data-alternative-work]`))!;
-  const timeline = await pea(hostOrigin, "http:reads.value", {
-    body: { read: "shell.timeline", args: { document: DOC } },
-  });
-  const events: any[] = timeline.value.events;
+  const readTimeline = async (): Promise<any[]> =>
+    (
+      await pea(hostOrigin, "http:reads.value", {
+        body: { read: "shell.timeline", args: { document: DOC } },
+      })
+    ).value.events;
+  const events = await readTimeline();
   const forkB = events.find((e) => e.kind === "alternative-fork" && e.target?.id === B.id);
   const peaEvidence: string[] = forkB.target.evidence.map((e: any) => e.text);
   assert.deepEqual(evidence, peaEvidence, "the mark shows the evidence Pea's Timeline reads");
@@ -364,6 +377,23 @@ try {
     async () => new URL(await url(page)).searchParams.get("at") === seed.point,
   );
   await openHistory(page, "point");
+  if (process.env.T3CODE_PE_DIR) {
+    const composerMounted = () =>
+      page.evaluate(() => {
+        const frame = document.querySelector<HTMLIFrameElement>("[data-t3-embed] iframe");
+        return !!frame?.contentDocument?.querySelector('[data-testid="composer-editor"]');
+      });
+    const mountedAtRead = await composerMounted();
+    if (!mountedAtRead) await until("Pea beside the open History panel", composerMounted);
+    const focused = await page.evaluate(
+      () =>
+        !!document.activeElement
+          ?.closest(":popover-open")
+          ?.querySelector('[data-side-panel="point"]'),
+    );
+    verdict.startup = { mountedAtRead, focused };
+    assert.ok(focused, "History retains focus when Pea starts");
+  }
   const recorded = await sideValue(page, "fans", FAN_PATH);
   assert.equal(recorded, "400", "the point shows its recorded 400 CFM");
   assert.equal(
@@ -521,14 +551,26 @@ try {
   verdict.live = { url: await url(page), fans: "999" };
 
   const beforeRestart = { ab: timeless(ab.result), offline: timeless(offline), pin: pinRead };
+  const beforeEvents = await readTimeline();
+  assert.ok(beforeEvents.some((e) => e.kind === "work-edit" && e.actor?.kind === "human"));
+  const service = cliEnv(hostOrigin).PE_TOOLS_HOST_SERVICE_NAME!;
+  const hostState = join(seed.stateDir, "state", "host", service);
   await page.send("Page.navigate", { url: "about:blank" });
   await stop();
-  const wiped = ["cache", "disposable", "cache.db", "cache.db-wal", "cache.db-shm"].filter((name) =>
-    existsSync(join(seed.stateDir, name)),
-  );
-  for (const name of wiped) rmSync(join(seed.stateDir, name), { recursive: true, force: true });
-  verdict.wiped = wiped;
+  assert.equal(seed.stateDir, join(root, "user-home", ".local-state"));
+  const cache = join(hostState, "cache");
+  const wiped = readdirSync(cache);
+  assert.ok(wiped.includes("cache.db") && wiped.includes("disposable"));
+  rmSync(cache, { recursive: true });
+  rmSync(join(seed.stateDir, "cache"), { recursive: true, force: true });
+  assert.ok(!existsSync(cache) && existsSync(join(hostState, "pe.db")));
+  verdict.wiped = { cache, entries: wiped };
   ({ origin, hostOrigin } = await boot());
+  assert.deepEqual(
+    await readTimeline(),
+    beforeEvents,
+    "Timeline events and authors survive restart",
+  );
   const reopened = new URL(abUrl);
   await page.send("Page.navigate", { url: `${origin}${reopened.pathname}${reopened.search}` });
   const again = await agreeWithPea(page, hostOrigin, altSide(A), altSide(B));
@@ -543,6 +585,12 @@ try {
   });
   await openHistory(page, "point");
   assert.equal(await sideValue(page, "fans", FAN_PATH), "400");
+  await pressShown(page, { role: "button", name: "Sweep this crossing offline at this point" });
+  const replay = await until<string>(
+    "the reopened offline answer",
+    async () => (await attr(page, "[data-offline-answer]", "data-offline-answer")) ?? false,
+  );
+  assert.deepEqual(timeless(JSON.parse(replay)), beforeRestart.offline);
   await page.send("Page.navigate", { url: `${origin}/crossing?pin=${seed.pin.id}` });
   const redrawn = await drawn(page);
   assert.equal(redrawn.scene, beforeRestart.pin.pin.scene);

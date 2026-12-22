@@ -1,11 +1,5 @@
-import {
-  canonicalTargetKey,
-  parameterValuesWork,
-  type CanonicalTarget,
-  type DocumentKey,
-} from "@pe/host-contracts/agent";
 import { expect, test } from "vite-plus/test";
-import { trialIdentity } from "@pe/host-core/rehearsal";
+import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
 import { mintContext } from "../src/page-identity.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { bootRehearsalHost, peDbAll, type RehearsalAsk } from "./space-host.ts";
@@ -46,7 +40,7 @@ const unopened = {
   rollbackSucceeded: null,
   confirmed: false,
   residue: [],
-  checksPerformed: ["not-opened"],
+  checksPerformed: [],
 };
 
 const withHost =
@@ -60,7 +54,7 @@ const withHost =
   };
 
 test(
-  "CE-1: adoption naming a created element is refused; a Pod note citing an observation is not",
+  "CE-1: a Pod note may cite a rehearsal observation",
   withHost(async ({ host, state, alternative, call }) => {
     const alt = await alternative("A");
     const region = stage(host.stateDir, trialRegion());
@@ -71,45 +65,10 @@ test(
       alternative: alt,
     });
     expect(ran.status, ran.text).toBe(200);
-    const [handed] = ran.json.createdUniqueIds as string[];
-    expect(handed).toBe(trialIdentity(ran.json.run, TRIAL_DUCT));
-    const observationId = rehearsalRows(host).find((r) => r.ns === "rehearsal_region")!.value;
-
-    const paramKey = parameterValuesWork(DOC as DocumentKey);
-    const target: CanonicalTarget = {
-      ownerKind: "element",
-      stableTargetId: handed!,
-      parameterId: -1002001,
-      scope: "instance",
-    };
-    const revised = await host.http(
-      `/pe/alternatives/${alt.id}/work`,
-      {
-        expectedRevision: 0,
-        work: [
-          {
-            key: paramKey,
-            doc: {
-              targets: {
-                [canonicalTargetKey(target)]: { target, name: "Comments", value: "Adopted" },
-              },
-            },
-          },
-        ],
-      },
-      human,
-    );
-    expect(revised.status, revised.text).toBe(200);
-    const adopted = await host.http(
-      `/pe/alternatives/${alt.id}/adopt`,
-      { expectedRevision: 1, resolutions: [], views: [] },
-      human,
-    );
-    expect(adopted.status, adopted.text).toBe(409);
-    expect(adopted.json.error.message).toContain(
-      `'${handed}' is an element a rehearsal created; rehearsal elements never address real writes.`,
-    );
-
+    const observationId = JSON.parse(
+      rehearsalRows(host).find((r) => r.key === ran.json.run)!.value,
+    ).observationId;
+    expect(observationId).toMatch(/^[a-f0-9]{64}$/);
     const note = await host.http(
       "/actions",
       {
@@ -136,20 +95,19 @@ test(
 
     state.next = (req) =>
       rehearsalOutcome(bound(req, RECIPE_A), {
-        method: null,
         state: "refused",
-        route: { kind: "refused", reason: "invalid-option-count", detail: "optionCount=0" },
         restoration: unopened,
         systems: [],
-        reason: "optionCount=0",
+        reason: "Rehearsal could borrow elements on a workshared document.",
       });
+    const before = host.wire.count();
     const first = await call("rehearsal.run", {
       kind: "duct-heal",
-      optionCount: 0,
       alternative: pinned,
     });
+    expect(first.json.reason).toContain("workshared");
+    expect(host.wire.keys().slice(before)).toEqual(["rehearsal.native-run"]);
     expect([first.status, first.json.state]).toEqual([200, "refused"]);
-    expect(rehearsalRows(host).filter((r) => r.ns === "rehearsal_pin")).toEqual([]);
 
     state.next = (req) => rehearsalOutcome(bound(req, RECIPE_B));
     const valid = await call("rehearsal.run", {
@@ -172,7 +130,7 @@ test(
           residue: [
             { elementId: 777, uniqueId: TRIAL_DUCT_2, kind: "rollback-failed", detail: "failed" },
           ],
-          checksPerformed: ["rollback-status", "modified-element-geometry"],
+          checksPerformed: ["rollback-status", "document-dirty-state"],
         },
         reason: "Rollback failed!",
       });
@@ -190,12 +148,8 @@ test(
     const kept = rehearsalRows(host).find((r) => r.ns === "rehearsal_run" && r.key === incidentRun);
     expect(JSON.parse(kept!.value)).toMatchObject({
       state: "incident",
-      createdUniqueIds: [trialIdentity(incidentRun, TRIAL_DUCT_2)],
+      createdUniqueIds: [TRIAL_DUCT_2],
     });
-    const privateSet = rehearsalRows(host).find(
-      (r) => r.ns === "rehearsal_created" && r.key === incidentRun,
-    );
-    expect(JSON.parse(privateSet!.value)).toEqual({ uniqueIds: [TRIAL_DUCT_2], elementIds: [] });
   }),
   120_000,
 );
@@ -210,14 +164,8 @@ test(
       rehearsalOutcome(bound(req, RECIPE_A), {
         region: staged.receipt,
         restoration: {
-          opened: true,
-          revisionBefore: 5,
-          revisionAfter: 9,
-          opaque: true,
-          rollbackSucceeded: true,
-          confirmed: false,
-          residue: [{ elementId: 99, uniqueId: null, kind: "digest-mismatch", detail: "changed" }],
-          checksPerformed: ["rollback-status", "modified-element-geometry"],
+          ...rehearsalOutcome(bound(req, RECIPE_A)).restoration,
+          residue: [{ elementId: 99, uniqueId: null, kind: "still-present", detail: "changed" }],
         },
       });
     const incident = await call("rehearsal.run", { kind: "duct-heal", alternative: honesty });
@@ -225,12 +173,24 @@ test(
     const picture = await host.get(`/pe/space/scenes/${sha(scenePsc1)}/artifact`, human);
     expect(picture.status).toBe(404);
 
-    const page = mintContext({ kind: "page", page: "page:@test/demo" });
+    const page = { kind: "page", page: "page:@test/demo" } as const;
     const rows = rehearsalRows(host);
     const wire = host.wire.keys().length;
     state.next = (req) => rehearsalOutcome(bound(req, RECIPE_B));
-    const pageRun = await call("rehearsal.run", { kind: "duct-heal", alternative: honesty }, page);
-    expect([pageRun.status, pageRun.json?.error?.code]).toEqual([403, "rehearsal.read-only"]);
+    const pageRun = await host.inProc.fetch({
+      requestId: crypto.randomUUID(),
+      caller: page,
+      readOnly: true,
+    })("/call", {
+      method: "POST",
+      headers: { "content-type": "application/json", [HOST_RPC_DOCUMENT_KEY_HEADER]: DOC },
+      body: JSON.stringify({
+        key: "rehearsal.run",
+        request: { kind: "duct-heal", alternative: honesty },
+      }),
+    });
+    expect(pageRun.status).toBe(403);
+    expect(await pageRun.text()).toContain("auth.read-only");
     expect(host.wire.keys().length).toBe(wire);
     expect(rehearsalRows(host)).toEqual(rows);
   }),

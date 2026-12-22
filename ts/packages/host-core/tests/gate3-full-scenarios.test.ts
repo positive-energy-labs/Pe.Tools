@@ -60,7 +60,7 @@ import {
   TransportLost,
   WorkRead,
   WorkWrite,
-  defineWorkWrite,
+  defineCommand,
   hostCoreLayer,
   identify,
   makeInProcDoor,
@@ -70,12 +70,11 @@ import {
   writer,
   writerFromContext,
   type Command,
-  type ConfirmationToken,
+  type RetirementCellSpec,
   type ContentAddress,
   type CorePorts,
   type CoreServices,
   type FleetEvent,
-  type HeldActionKind,
   type HomeEdit,
   type HostCoreOptions,
   type RequestIdentityValue,
@@ -772,7 +771,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
   );
 
   effectTest(
-    "Scenario 2: Two-guard held actions (synchronize & discard — ADR 0038 / ADR 0052) leave Host A untouched while Host B succeeds",
+    "Scenario 2: Pre-admission bind refusals leave Host A untouched while Host B succeeds",
     () =>
       Effect.gen(function* () {
         const { a, b } = yield* bootTwoHosts({ name: "s2-host-a" }, { name: "s2-host-b" });
@@ -781,24 +780,23 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const writerA = yield* mintWriter(a, yield* identifyOn(a, OWNER));
         const writerB = yield* mintWriter(b, yield* identifyOn(b, OWNER));
 
-        const makeHeldCommand = (kind: HeldActionKind) => {
+        const makeBindRefusedCommand = (problem: string) => {
           let runCalls = 0;
           const command: Command<{ readonly rid: string }, { readonly rid: string }> = {
-            key: `doc.${kind}`,
-            bind: (input) =>
-              Effect.succeed({
-                prepared: input,
-                claims: [],
-                consumes: [],
-                footprint: [],
-                target: { kind: "document", key: DOC, fence: FENCE },
-                held: { kind, message: `Person must explicitly confirm ${kind}.` },
-              }),
+            key: `doc.${problem}`,
+            bind: () =>
+              Effect.fail(
+                new Refused({
+                  problem,
+                  status: 409,
+                  message: `Refused at bind (${problem}).`,
+                }),
+              ),
             run: (prepared, step) =>
               Effect.gen(function* () {
                 runCalls += 1;
                 const sent = yield* step.native({
-                  key: `doc.${kind}.op`,
+                  key: `doc.${problem}.op`,
                   sessionId: SESSION,
                   body: {},
                   target: { key: DOC, fence: FENCE },
@@ -842,19 +840,19 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
             }),
         };
 
-        const syncCmd = makeHeldCommand("synchronize");
-        const discardCmd = makeHeldCommand("discard");
+        const refusedA = makeBindRefusedCommand("doc.stale-fence");
+        const refusedB = makeBindRefusedCommand("doc.missing-target");
 
-        const [syncRefused, discardRefused, hostBReceipt] = yield* Effect.all(
+        const [firstRefused, secondRefused, hostBReceipt] = yield* Effect.all(
           [
             refusalOf(
-              executeCommand(a, syncCmd.command, { rid: "held-sync-1" }, writerA, {
-                id: "cmd-held-sync",
+              executeCommand(a, refusedA.command, { rid: "refused-a-1" }, writerA, {
+                id: "cmd-refused-a",
               }),
             ),
             refusalOf(
-              executeCommand(a, discardCmd.command, { rid: "held-discard-1" }, writerA, {
-                id: "cmd-held-discard",
+              executeCommand(a, refusedB.command, { rid: "refused-b-1" }, writerA, {
+                id: "cmd-refused-b",
               }),
             ),
             executeCommand(b, normalCommand, { rid: "normal-b-1" }, writerB, {
@@ -864,23 +862,22 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           { concurrency: "unbounded" },
         );
 
-        expect(syncRefused).toMatchObject({ status: 409, problem: "action.held" });
-        expect(syncRefused.message).toContain("synchronize");
-        expect(discardRefused).toMatchObject({ status: 409, problem: "action.held" });
-        expect(discardRefused.message).toContain("discard");
-        expect(syncCmd.getRunCalls()).toBe(0);
-        expect(discardCmd.getRunCalls()).toBe(0);
+        expect(firstRefused).toMatchObject({ status: 409, problem: "doc.stale-fence" });
+        expect(secondRefused).toMatchObject({ status: 409, problem: "doc.missing-target" });
+        expect(refusedA.getRunCalls()).toBe(0);
+        expect(refusedB.getRunCalls()).toBe(0);
         expect(yield* countTable(a, peDbSchema.command)).toBe(0);
         expect(yield* countTable(a, peDbSchema.opAttempt)).toBe(0);
         expect(a.exchanges).toEqual([]);
-        expect(a.controls.revit.executionCount(SESSION, "held-sync-1")).toBe(0);
-        expect(a.controls.revit.executionCount(SESSION, "held-discard-1")).toBe(0);
+        expect(a.controls.revit.executionCount(SESSION, "refused-a-1")).toBe(0);
+        expect(a.controls.revit.executionCount(SESSION, "refused-b-1")).toBe(0);
 
         expect(hostBReceipt).toMatchObject({
           id: "cmd-normal-b",
           state: "succeeded",
           result: { echoedKey: "ducts.size.op" },
         });
+        expect("basis" in hostBReceipt).toBe(false);
         expect(hostBRunCalls).toBe(1);
         expect(yield* countTable(b, peDbSchema.command)).toBe(1);
         expect(yield* countTable(b, peDbSchema.opAttempt)).toBe(1);
@@ -1136,32 +1133,31 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         );
 
         const makeWriteCommand = (key: string, options: { readonly retire?: boolean } = {}) =>
-          defineWorkWrite<
+          defineCommand<
             { readonly rid: string },
-            { readonly rid: string; readonly tokens: ReadonlyArray<ConfirmationToken> }
+            { readonly rid: string; readonly edits: ReadonlyArray<RetirementCellSpec> }
           >(
             { key },
             {
-              bind: (input, { mintConfirmation }) =>
+              bind: (input) =>
                 Effect.gen(function* () {
-                  const tokens = [];
+                  const edits = [];
                   if (options.retire) {
                     const { doc, revision } = yield* (yield* WorkRead).get(FAMILIES_WORK);
                     for (const name of ["a", "b"]) {
                       const path = ["cells", name];
-                      tokens.push(
-                        mintConfirmation({
-                          work: FAMILIES_WORK,
-                          consumedAt: revision,
-                          path,
-                          valueHash: valueHashOf(valueAt(doc, path)),
-                          stepId: input.rid,
-                        }),
-                      );
+                      edits.push({
+                        work: FAMILIES_WORK,
+                        consumedAt: revision,
+                        path,
+                        valueHash: valueHashOf(valueAt(doc, path)),
+                        stepId: input.rid,
+                      });
                     }
                   }
                   return {
-                    prepared: { rid: input.rid, tokens },
+                    retirementCells: edits,
+                    prepared: { rid: input.rid, edits },
                     claims: [],
                     consumes: [],
                     footprint: [],
@@ -1177,11 +1173,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                     target: { key: DOC, fence: FENCE },
                     requestId: prepared.rid,
                   });
-                  const confirmedTokens = prepared.tokens.map((token) => ({
-                    token,
-                    evidence: { kind: "op-attempt" as const, stepId: sent.stepId },
-                  }));
-                  if (sent.outcome.kind === "unknown") return { confirmedTokens };
+                  if (sent.outcome.kind === "unknown") return {};
                   if (sent.outcome.kind !== "succeeded") {
                     return yield* new Refused({
                       problem: `step.${sent.outcome.kind}`,
@@ -1189,8 +1181,21 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                       message: "step failed",
                     });
                   }
-                  return { result: sent.outcome.result, confirmedTokens };
+                  yield* step.retire(prepared.edits, { kind: "op-attempt", stepId: sent.stepId });
+                  return { result: sent.outcome.result };
                 }),
+              ...(options.retire && {
+                recover: (prepared, recovery) =>
+                  Effect.gen(function* () {
+                    const read = yield* recovery.opState(SESSION, prepared.rid);
+                    if (read.outcome.kind !== "succeeded") return {};
+                    yield* recovery.retire(prepared.edits, {
+                      kind: "op-attempt",
+                      stepId: prepared.rid,
+                    });
+                    return { result: read.outcome.result };
+                  }),
+              }),
             },
           );
 
@@ -1766,30 +1771,31 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           },
           step2Problems: string[],
         ) =>
-          defineWorkWrite<
+          defineCommand<
             { readonly rids: readonly [string, string] },
             {
-              readonly tokens: ReadonlyArray<ConfirmationToken>;
+              readonly edits: ReadonlyArray<RetirementCellSpec>;
               readonly rids: readonly [string, string];
             }
           >(
             { key: "families.apply-two-step" },
             {
-              bind: (input, { mintConfirmation }) =>
+              bind: (input) =>
                 Effect.gen(function* () {
                   const { doc, revision } = yield* (yield* WorkRead).get(FAMILIES_WORK);
-                  const tokens = input.rids.map((stepId, index) => {
+                  const edits = input.rids.map((stepId, index) => {
                     const path = ["cells", `s${index + 1}`];
-                    return mintConfirmation({
+                    return {
                       work: FAMILIES_WORK,
                       consumedAt: revision,
                       path,
                       valueHash: valueHashOf(valueAt(doc, path)),
                       stepId,
-                    });
+                    };
                   });
                   return {
-                    prepared: { rids: input.rids, tokens },
+                    retirementCells: edits,
+                    prepared: { rids: input.rids, edits },
                     claims: [],
                     consumes: [],
                     footprint: [],
@@ -1832,16 +1838,12 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                       message: "step 2 failed",
                     });
                   }
-                  return {
-                    result: [first.outcome.result, second.outcome.result],
-                    confirmedTokens: prepared.tokens.map((token, index) => ({
-                      token,
-                      evidence: {
-                        kind: "op-attempt",
-                        stepId: index === 0 ? first.stepId : second.stepId,
-                      },
-                    })),
-                  };
+                  for (const [index, cell] of prepared.edits.entries())
+                    yield* step.retire([cell], {
+                      kind: "op-attempt",
+                      stepId: index === 0 ? first.stepId : second.stepId,
+                    });
+                  return { result: [first.outcome.result, second.outcome.result] };
                 }),
             },
           );

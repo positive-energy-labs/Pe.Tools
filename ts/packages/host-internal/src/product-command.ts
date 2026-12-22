@@ -2,9 +2,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 import {
   bindWork,
-  sameOpenFence,
   workKey,
-  workHandleSchema,
   type WorkPath,
   type WorkHandle,
   type Consumed,
@@ -18,7 +16,7 @@ import {
   computeWriteSeal,
   documentMarkOf,
   sameDocumentMark,
-  defineWorkWrite,
+  defineCommand,
   Refused,
   resolveOpenDocument,
   sealDiff,
@@ -30,7 +28,7 @@ import {
   type BindContext,
   type Bound,
   type Command as CoreCommand,
-  type ConfirmationToken,
+  type RetirementCellSpec,
   type FeedDeps,
   type HomeRead,
   type RevitRead,
@@ -115,22 +113,21 @@ const workValue = (doc: unknown, path: WorkPath) =>
     doc,
   );
 
-export const confirmable = (
-  mint: (cell: ConfirmationToken) => ConfirmationToken,
+export const editCell = (
   work: WorkHandle,
   doc: unknown,
   path: WorkPath,
-) => {
+): RetirementCellSpec | undefined => {
   const edit = [...path, "edit"];
   const value = workValue(doc, edit);
   return value == null
     ? undefined
-    : mint({
+    : {
         work: work.key,
         consumedAt: work.revision,
         path: edit,
         valueHash: valueHashOf(value),
-      });
+      };
 };
 
 export const stepResult = (step: StepDispatched) => {
@@ -176,7 +173,7 @@ type ProductWriteContext<D> = BindContext &
     readonly readWorks?: Record<string, WorkHandle>;
     readonly preview?: import("@pe/host-contracts/agent").ActionReceipt;
     readonly previewId: string;
-    readonly mint: (path: WorkPath) => ConfirmationToken | undefined;
+    readonly bindEdit: (path: WorkPath) => RetirementCellSpec | undefined;
   };
 type WorkAdmission = { work: WorkHandle; readWorks?: Record<string, WorkHandle> };
 type ProductPrepared = {
@@ -196,7 +193,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
 ): CoreCommand<WorkAdmission, any> {
   const { phase, previewKey } = contract.writeBoundary;
   const previewOnly = phase === "preview";
-  return defineWorkWrite(contract, {
+  return defineCommand(contract, {
     bind: (admission, ctx) =>
       Effect.gen(function* () {
         const opening = yield* openProductDocument(ctx.target);
@@ -209,28 +206,11 @@ export function productWorkWrite<D, P extends ProductPrepared>(
         const doc = yield* readProductWork(work.schema, handle);
         const selected = previewOnly
           ? undefined
-          : selectPreviewReceipt(
-              (yield* ctx.readReceipts({ id: ctx.previewRef, document: opening.act.key })).filter(
-                (r) => {
-                  const own = workHandleSchema.safeParse(r.input.work).data?.key;
-                  return (
-                    r.target.kind === "document" &&
-                    "fence" in r.target &&
-                    sameOpenFence(r.target.fence, opening.act.fence) &&
-                    (!r.target.session || r.target.session === opening.sessionId) &&
-                    (ctx.previewRef || (own && workKey(own) === workKey(handle.key)))
-                  );
-                },
-              ),
-              previewKey,
-              opening.act,
-              ctx.by.caller,
-              ctx.previewRef,
-            );
-        if (selected instanceof Refused) return yield* selected;
+          : yield* selectPreviewReceipt(ctx, previewKey, opening, handle);
         const authored = yield* productTry("domain.refused", () =>
           contract.writeBoundary.derive(doc),
         );
+        const retirementCells: RetirementCellSpec[] = [];
         const p = yield* prepare({
           ...ctx,
           ...opening,
@@ -240,8 +220,12 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           readWorks: admission.readWorks,
           preview: selected?.preview,
           previewId: selected?.preview.id ?? ctx.admissionId,
-          mint: (path) =>
-            previewOnly ? undefined : confirmable(ctx.mintConfirmation, handle, doc, path),
+          bindEdit: (path) => {
+            if (previewOnly) return;
+            const cell = editCell(handle, doc, path);
+            if (cell) retirementCells.push(cell);
+            return cell;
+          },
         });
         const consumes = [consumedWork(handle, doc, [], work.editable), ...(p.consumes ?? [])];
         yield* verifyDocumentMark(opening, mark);
@@ -269,6 +253,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
             "preview.stale",
           );
         return {
+          retirementCells,
           prepared: {
             opening,
             p,
@@ -280,12 +265,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           },
           target: opening.target,
           previewRef: selected?.preview.id,
-          claims: previewOnly
-            ? []
-            : [
-                ...(selected ? [{ kind: "receipt" as const, id: selected.preview.id }] : []),
-                ...(p.claims ?? []),
-              ],
+          claims: previewOnly ? [] : (p.claims ?? []),
           consumes: [...consumes, ...sealedMarkProbe(seal.documentMark)],
           footprint: previewOnly
             ? []

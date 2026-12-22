@@ -28,7 +28,7 @@ A local Windows `Pe.Host` is already isomorphic to a single-instance Cloudflare 
    - `BlobStore` — async Effect SHA-256 CAS (`local` disk today, R2 later).
    - `ContentStore` — logical `{ tier, homeId, relPath }` CAS reads/writes/watches (absorbing `Documents`/`G:\` and Google Drive guards locally; DO manifests + R2 later).
    - `RevitTransport` — swappable discovery and wire transport beneath a single generated typed `RevitOps` Effect client (loopback HTTP+SSE today; outbound WSS/Tunnel Remote Revit Relay later).
-   - `AuthPrincipal` — request principal, `RunRegistry` Stop enforcement, and egress credential broker (`p3` + Aperture today; OAuth + firm egress secret proxy later).
+   - `RequestIdentity` — admitted caller, `RunRegistry` Stop enforcement, and egress credential broker (`p3` + Aperture today; OAuth + firm egress secret proxy later).
    - `RuntimeEnv` — `Clock`, `Tracer`/OTel spans, and runtime config (one shared Layer boot graph for both `host-program.ts` and `plugin.ts`).
 
 3. **Product seam:** Keep `ts/products/*/domain` 100% pure synchronous TypeScript and `ts/products/*/contract` on Zod. Convert the five thin `ts/products/*/host` read/command adapters onto Effect handlers so reads get compile-time read-only privilege (`R` excludes write services) and automatic fiber-scoped `FeedDep` capture, deleting `builtin-inputs.ts`, `runPods`, `reads/evaluator.ts`, and `runtime/demand.ts`.

@@ -106,8 +106,7 @@ export const nativeReceiptsRoute = (observations: RevitObservations) =>
             const recorded = yield* acceptNativeProducer(exporter, {
               fact,
               connection: {
-                processId,
-                processStartUtcUnixMs,
+                sessionId,
                 lane: host.lane,
                 buildStamp,
               },

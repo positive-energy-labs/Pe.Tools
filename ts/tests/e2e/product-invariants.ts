@@ -1015,10 +1015,10 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
       const anonHistoryText = await anonHistoryWork.text();
       assert.equal(
         anonHistoryWork.status,
-        403,
-        `Expected 403 history.local-only on anonymous historical work.get, got ${anonHistoryWork.status}: ${anonHistoryText}`,
+        401,
+        `Expected 401 context.missing on anonymous historical work.get, got ${anonHistoryWork.status}: ${anonHistoryText}`,
       );
-      assert.match(anonHistoryText, /history\.local-only/);
+      assert.match(anonHistoryText, /context\.missing/);
     }
 
     for (const [targetUrl, body] of [

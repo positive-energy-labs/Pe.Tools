@@ -12,85 +12,33 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { z } from "zod";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
 
-import {
-  ActionJournal,
-  RequestIdentity,
-  RevitFleet,
-  RevitTransport,
-  type RevitSessionRef,
-} from "@pe/host-core";
-import { HomeFiles, type DeclaredHomeReader } from "@pe/host-internal/home-files";
+import { ActionJournal, RevitFleet, RevitTransport, type RevitSessionRef } from "@pe/host-core";
+import { host as ducts } from "@pe/ducts-host/product";
+import { host as fans } from "@pe/ducts-host/product/fans";
+import { implement } from "@pe/host-internal/product";
+import { ductsCoreReads } from "@pe/ducts-host";
+import { bindProducts } from "../src/product-runtime.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig, toDesktopCapabilities } from "../src/desktop-config.ts";
-import { classifyRevitCliReply, makeRevitLaunchStep } from "../src/local/contributions.ts";
-import { SDK_REQUEST_ID } from "../src/local/sdk-cli-step.ts";
+import { makeRevitLaunchStep } from "../src/local/contributions.ts";
+import { classifyRevitCliReply, SDK_REQUEST_ID } from "../src/local/sdk-cli-step.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
 
-const makeReader = (name: string, tag: string): DeclaredHomeReader => ({
-  name,
-  directory: name,
-  schema: z.object({ tag: z.string() }),
-  read: async () => ({ tag }),
-});
-
 describe("Wave 2 Phase 1 desktop seams", () => {
-  test("HomeFiles.layer owns per-instance reader maps: two independent instances never leak or collide, and duplicates throw", async () => {
-    const layerA = HomeFiles.layer({
-      firm: null,
-      homes: () => [],
-      readers: {
-        catalogs: makeReader("catalogs", "from-host-A"),
-        onlyA: makeReader("onlyA", "secret-A"),
-      },
-    });
-    const layerB = HomeFiles.layer({
-      firm: null,
-      homes: () => [],
-      readers: {
-        catalogs: makeReader("catalogs", "from-host-B"),
-        onlyB: makeReader("onlyB", "secret-B"),
-      },
-    });
-
-    const [aCat, bCat, aOwn, bOwn] = await Promise.all([
-      settle(
-        Effect.flatMap(HomeFiles, (f) => f.home("catalogs", null)).pipe(Effect.provide(layerA)),
-      ),
-      settle(
-        Effect.flatMap(HomeFiles, (f) => f.home("catalogs", null)).pipe(Effect.provide(layerB)),
-      ),
-      settle(Effect.flatMap(HomeFiles, (f) => f.home("onlyA", null)).pipe(Effect.provide(layerA))),
-      settle(Effect.flatMap(HomeFiles, (f) => f.home("onlyB", null)).pipe(Effect.provide(layerB))),
-    ]);
-    expect(aCat).toEqual({ tag: "from-host-A" });
-    expect(bCat).toEqual({ tag: "from-host-B" });
-    expect(aOwn).toEqual({ tag: "secret-A" });
-    expect(bOwn).toEqual({ tag: "secret-B" });
-
-    await expect(
-      settle(Effect.flatMap(HomeFiles, (f) => f.home("onlyB", null)).pipe(Effect.provide(layerA))),
-    ).rejects.toThrow("Home 'onlyB' has no reader on this host");
-    await expect(
-      settle(Effect.flatMap(HomeFiles, (f) => f.home("onlyA", null)).pipe(Effect.provide(layerB))),
-    ).rejects.toThrow("Home 'onlyA' has no reader on this host");
-
-    expect(() =>
-      HomeFiles.layer({
-        firm: null,
-        homes: () => [],
-        readers: [
-          ["dup", makeReader("dup", "1")],
-          ["dup", makeReader("dup", "2")],
-        ],
-      }),
-    ).toThrow("Home 'dup' already has a reader");
+  test("catalog readers require a single owner and match their declared reading", () => {
+    expect(bindProducts([ducts, fans]).productReads).toContain(ductsCoreReads.catalogs);
+    expect(() => bindProducts([ducts, ducts])).toThrow("Duplicate product home");
+    expect(() => bindProducts([fans])).toThrow("No owner for product home");
+    const readings = { ...ductsCoreReads, extra: ductsCoreReads.catalogs };
+    expect(() => implement(ducts.product, { readings, commands: {} })).toThrow(
+      "Undeclared host reading extra",
+    );
   });
 
   test("pe-revit-cli StepContribution enforces pre-send document fence and preserves expectSession/keepEnvelope classification", async () => {
@@ -178,7 +126,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     });
   });
 
-  test("Consented read-only scripting.execute via POST /call runs through journal.execute (200 succeeded & 409 script.failed)", async () => {
+  test("scripting.execute via POST /call is refused as operation.mutation (readOnlyScript backdoor retired)", async () => {
     const encoder = new TextEncoder();
     const docKey = documentKeySchema.parse("doc-ro-script-phase1");
     const docFence = { incarnationId: "inc-ro", openId: "open-ro-1", keyEpoch: 1 };
@@ -337,60 +285,23 @@ describe("Wave 2 Phase 1 desktop seams", () => {
         [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(docFence)),
       });
 
-      const okRes = await fetch(`http://127.0.0.1:${port}/call`, {
+      const refusedCall = await fetch(`http://127.0.0.1:${port}/call`, {
         method: "POST",
         headers: baseHeaders(),
         body: JSON.stringify({
           key: "scripting.execute",
-          request: { source: "Console.WriteLine(42);", permissionMode: "ReadOnly" },
+          request: { scriptContent: "Console.WriteLine(42);" },
         }),
       });
-      const okText = await okRes.text();
-      expect(okRes.status, okText).toBe(200);
-      expect(JSON.parse(okText)).toEqual({ status: "Succeeded", output: "count=42" });
-      expect(sent[0]?.key).toBe("scripting.execute");
-      expect(sent[0]?.body).toEqual({
-        source: "Console.WriteLine(42);",
-        permissionMode: "ReadOnly",
-      });
-
-      const readAll = () =>
-        settle(
-          journal.read({ document: docKey }).pipe(
-            Effect.provideService(RequestIdentity, {
-              requestId: "read-1",
-              caller: { kind: "human", via: "cli" },
-              readOnly: true,
-            }),
-          ),
-        );
-      const afterOk = await readAll();
-      expect(afterOk).toHaveLength(1);
-      expect(afterOk[0]).toMatchObject({
-        key: "scripting.execute",
-        state: "succeeded",
-        target: { kind: "document", key: docKey, session: "revit-ro-session" },
-      });
-
-      failNext = true;
-      const failRes = await fetch(`http://127.0.0.1:${port}/call`, {
-        method: "POST",
-        headers: baseHeaders(),
-        body: JSON.stringify({
-          key: "scripting.execute",
-          request: { source: "bad syntax", permissionMode: "ReadOnly" },
-        }),
-      });
-      const failText = await failRes.text();
-      expect(failRes.status, failText).toBe(409);
-      const failBody = JSON.parse(failText) as {
+      const refusedText = await refusedCall.text();
+      expect(refusedCall.status, refusedText).toBe(409);
+      const refusedBody = JSON.parse(refusedText) as {
         error?: { code?: string; message?: string };
       };
-      expect(failBody.error?.code, failText).toBe("script.failed");
-      const afterFail = await readAll();
-      const failedReceipt = afterFail.find((r) => r.state === "failed");
-      expect(failedReceipt).toBeDefined();
-      expect(failBody.error?.message).toContain(failedReceipt!.id);
+      expect(refusedBody.error?.code, refusedText).toBe("operation.mutation");
+      expect(sent.filter((s) => s.key === "scripting.execute")).toHaveLength(0);
+
+      expect(await settle(journal.read({ document: docKey }))).toHaveLength(0);
     } finally {
       retireContext(ctxToken);
       server.close();

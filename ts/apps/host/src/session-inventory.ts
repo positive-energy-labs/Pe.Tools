@@ -24,11 +24,10 @@ import {
 import { resolveRoster, Refused, RevitFleet, type FleetRoster } from "@pe/host-core";
 import { type TargetDocumentRow } from "@pe/host-internal/target-homes";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
-import { DesktopHostConfig } from "./desktop-config.ts";
 import { InvalidRead } from "./http-problems.ts";
+import type { MachineOwner } from "./machine.ts";
 import { listBridgeSessions } from "./local-ops.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
-import { observeRevitRoster, recordRevitConnection } from "./update-startup.ts";
 
 const sdkSessionTargetSchema = z.union([sdkSessionSelectionSchema, sdkSessionReferenceSchema]);
 
@@ -97,8 +96,11 @@ export function readExecutionTarget(
   return selection && { kind: "sdk-session", selection };
 }
 
-const shellRoster = Effect.fnUntraced(function* (roster: FleetRoster) {
-  const sessions = yield* listBridgeSessions(Effect.succeed(roster));
+const shellRoster = Effect.fnUntraced(function* (
+  roster: FleetRoster,
+  machine?: MachineOwner["Service"],
+) {
+  const sessions = yield* listBridgeSessions(Effect.succeed(roster), machine);
   const documents = roster.documents.map((doc) => ({
     key: doc.act.key,
     fence: doc.act.fence as OpenFence | null,
@@ -167,8 +169,8 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
     moves: ReturnType<typeof lineageWorkMoves>,
     commit: Parameters<NonNullable<Parameters<ShellState["ingest"]>[1]>>[1],
   ) => ReturnType<RouteWorkspace["applyDocumentLineage"]>,
+  machine?: MachineOwner["Service"],
 ) {
-  const config = yield* DesktopHostConfig;
   let rollover = false;
   let knownSessions = new Set<string>();
   const refresh = (roll: boolean) =>
@@ -176,7 +178,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
       rollover ||= roll;
       const sampled = inventoryInput.current;
       return fleet.roster.pipe(
-        Effect.flatMap(shellRoster),
+        Effect.flatMap((roster) => shellRoster(roster, machine)),
         Effect.flatMap((snapshot) =>
           Effect.tryPromise({
             try: async () => {
@@ -224,10 +226,8 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
         knownSessions.delete(event.sessionId);
         return refresh(true);
       }
-      if (config.lane === "installed") observeRevitRoster(event.roster.sessions);
       const nextSessions = new Set(event.roster.sessions.map((s) => s.sessionId));
       const arrivals = event.roster.sessions.filter((s) => !knownSessions.has(s.sessionId));
-      for (const { sdkSessionId } of arrivals) recordRevitConnection(sdkSessionId, config);
       const membershipChanged = nextSessions.size !== knownSessions.size || arrivals.length > 0;
       knownSessions = nextSessions;
       return refresh(membershipChanged);

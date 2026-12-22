@@ -12,7 +12,8 @@ $runtime = @($manifest.payloads | Where-Object {$_.name -eq 'runtime' -and $_.ty
 $drift = [math]::Abs(($process.StartTime.ToUniversalTime() - [datetime]::Parse($claim.processStartUtc).ToUniversalTime()).TotalMilliseconds)
 if ($claim.lane -ne 'installed' -or $claim.executablePath -ne $exe -or $process.Path -ne $exe -or $drift -gt 2000 -or $claim.version -ne $manifest.version) { throw 'Service claim and executable identity disagree.' }
 $uri = 'http://127.0.0.1:' + $claim.port + $hostPayload[0].service.health
-$health = Invoke-RestMethod $uri -TimeoutSec 5
+if (!$claim.token) { throw 'Installed host service token missing.' }
+$health = Invoke-RestMethod $uri -Headers @{'X-Pe-Service-Token'=$claim.token} -TimeoutSec 5
 if ($health.processId -ne $process.Id) { throw 'Responsive host identity disagrees with service claim.' }
 $trayPath = Join-Path (Split-Path $exe) 'tray\Pe.Host.Tray.exe'
 # The launcher owns the service. In builds with a separate runtime its Node child starts Tray.

@@ -675,27 +675,14 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(stale.failure.status).toBe(409);
       }
 
-      const hostOwned = yield* Effect.result(
-        read
-          .native(
-            "rehearsal.native-run" as never,
-            {
-              via: null,
-              request: {},
-              target: { kind: "document", key: DOC_KEY_1 },
-            } as never,
-          )
-          .pipe(Effect.provide(readEnv)),
-      );
-      expect(hostOwned._tag === "Failure" && hostOwned.failure.problem).toBe("native.host-owned");
-      const owned = yield* read
-        .owned("rehearsal.native-run", {
+      const rehearsal = yield* read
+        .native("rehearsal.native-run", {
           via: "rehearsal.run",
-          request: {} as never,
+          request: { kind: "duct-heal", ductHeal: { groups: [] } },
           target: { kind: "document", key: DOC_KEY_1 },
         })
         .pipe(Effect.provide(readEnv));
-      expect(owned.body).toEqual({ echoedKey: "rehearsal.native-run" });
+      expect(rehearsal.body).toEqual({ echoedKey: "rehearsal.native-run" });
     }),
   );
 

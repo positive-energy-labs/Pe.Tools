@@ -7,18 +7,6 @@ import { expect, test } from "vite-plus/test";
 const exceptions = [
   ["app.ts:406", "maybeSetBrowserCookie", ["app.ts middleware"], "Own-origin navigation cookie"],
   [
-    "pages-route.ts:802",
-    "mintPageLoad",
-    ["pages-route.ts /pages/*"],
-    "Serve one document's credential",
-  ],
-  [
-    "pages-route.ts:903",
-    "mintPageDoor",
-    ["pages-route.ts /pages/*"],
-    "Scope one Page lookup crossing",
-  ],
-  [
     "pages-route.ts:827",
     "sse",
     ["pages-route.ts /pages/*"],
@@ -29,7 +17,7 @@ const exceptions = [
     "shell-state.ts:205",
     "issuePlaceTicket",
     ["pe-routes.ts /pe/places"],
-    "Place replay ticket via /pe/places and Page state?opening=1",
+    "Place replay ticket via /pe/places",
   ],
   [
     "update-route.ts:155",
@@ -40,15 +28,13 @@ const exceptions = [
   [
     "content-catalog.ts:309",
     "publishPeaSkills",
-    ["pe-routes.ts /pe/capabilities", "pe-routes.ts /pe/contributions", "pages-route.ts /pages/*"],
-    "Cold catalog refresh for capabilities, contributions and Page find",
+    ["pe-routes.ts /pe/capabilities", "pe-routes.ts /pe/contributions"],
+    "Cold catalog refresh for capabilities and contributions",
   ],
 ] as const;
-const coldCatalogRoutes = new Set(["/pe/capabilities", "/pe/contributions", "/pages/:slug/find"]);
+const coldCatalogRoutes = new Set(["/pe/capabilities", "/pe/contributions"]);
 const exceptionalCalls = new Set([
   "maybeSetBrowserCookie",
-  "mintPageLoad",
-  "mintPageDoor",
   "sse",
   "upgrade",
   "issuePlaceTicket",
@@ -415,16 +401,11 @@ export function getRouteViolations(sources: Readonly<Record<string, string>>): s
         if (route) scan(node.initializer, route);
       }
       if (
-        (file === "pages-route.ts" &&
-          ts.isVariableDeclaration(node) &&
-          name(node.name) === "nativeHandler" &&
-          node.initializer) ||
-        (file === "plugins-handler.ts" &&
-          ts.isFunctionDeclaration(node) &&
-          name(node.name) === "createPluginsHandler")
-      ) {
-        inspect(ts.isVariableDeclaration(node) ? node.initializer! : node, "catalog GET", "GET");
-      }
+        file === "plugins-handler.ts" &&
+        ts.isFunctionDeclaration(node) &&
+        name(node.name) === "createPluginsHandler"
+      )
+        inspect(node, "catalog GET", "GET");
       if (
         file === "app.ts" &&
         ts.isVariableDeclaration(node) &&
@@ -469,7 +450,7 @@ test("No GET/HEAD route can dispatch an application command or change durable us
       .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
       .map((file) => [file.replaceAll("\\", "/"), readFileSync(resolve(host, file), "utf8")]),
   );
-  expect(exceptions.length).toBeLessThanOrEqual(8);
+  expect(exceptions.length).toBeLessThanOrEqual(6);
   expect(getRouteViolations(sources)).toEqual([]);
 });
 

@@ -127,7 +127,6 @@ export const contributionSourceSchema = z.strictObject({
   path: packageMemberPathSchema,
   sha256: packageMemberSchema.shape.sha256,
 });
-export const scriptModeSchema = z.enum(["ReadOnly", "WriteTransaction", "NoTransaction"]);
 const contributionProjectionSchema = z
   .strictObject({
     key: contributionKeySchema,
@@ -136,7 +135,6 @@ const contributionProjectionSchema = z
     description: z.string(),
     projection: capabilityProjectionSchema.optional(),
     icon: packageMemberPathSchema.optional(),
-    mode: scriptModeSchema.optional(),
   })
   .refine(({ key, sourcePath }) => {
     const reference = parseContributionKey(key);

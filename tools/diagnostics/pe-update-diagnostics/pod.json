@@ -1,8 +1,0 @@
-{
-  "schemaVersion": 2,
-  "id": "pe-update-diagnostics",
-  "name": "Pe.Tools update diagnostics",
-  "version": "1.0.0",
-  "description": "Export one SDK update's timings, installer action markers and related Windows event codes into Diagnostics. Includes computer and Windows user. Run tools/Export-Update.ps1. No Revit required.",
-  "entrypoints": []
-}

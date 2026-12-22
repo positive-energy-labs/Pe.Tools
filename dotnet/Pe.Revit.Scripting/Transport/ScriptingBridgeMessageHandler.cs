@@ -1,5 +1,4 @@
 using Autodesk.Revit.UI;
-using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Operations;
 using Pe.Revit.Scripting.Bootstrap;
 using Pe.Revit.Scripting.Execution;
@@ -8,256 +7,42 @@ using Pe.Revit.Scripting.References;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Scripting.Diagnostics;
-using Pe.Shared.Scripting.Execution;
-using Serilog;
 
 namespace Pe.Revit.Scripting.Transport;
 
-public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisposable {
-    private const int AdmissionWaitSeconds = 30;
-    private const int DefaultTimeoutSeconds = 600;
-    private const int MaxTimeoutSeconds = 3600;
+public sealed class ScriptingBridgeMessageHandler(Func<UIApplication?> uiApplicationAccessor, Action<string>? notificationSink = null) {
+    private readonly RevitScriptExecutionService _executionService =
+        RevitScriptExecutionService.CreateDefault(uiApplicationAccessor, notificationSink);
 
-    private readonly ScriptWorkspaceBootstrapService _bootstrapService;
-    private readonly ScriptPodPreparationService _pods = new();
-    private readonly RevitScriptExecutionService _executionService;
-    private readonly ExternalEvent _externalEvent;
-    private readonly SemaphoreSlim _executionSlot = new(1, 1);
-    private readonly object _sync = new();
-    private readonly Func<UIApplication?> _uiApplicationAccessor;
-    private bool _disposed;
-    private PendingRequest? _pendingRequest;
-    private RunningExecution? _runningExecution;
-
-    public ScriptingBridgeMessageHandler(
-        Func<UIApplication?> uiApplicationAccessor,
-        Action<string>? notificationSink = null
-    ) {
-        this._uiApplicationAccessor = uiApplicationAccessor;
-        var csProjReader = new CsProjReader();
-        var projectGenerator = new ScriptProjectGenerator(csProjReader);
-        this._bootstrapService = new ScriptWorkspaceBootstrapService(projectGenerator);
-        this._executionService = RevitScriptExecutionService.CreateDefault(uiApplicationAccessor, notificationSink);
-        this._externalEvent = ExternalEvent.Create(this);
+    [Op("scripting.workspace.bootstrap", OpSubject.None, OpTouches.Metadata, Does = "Seed a pod for C# Revit script authoring: pod.json (no entrypoints until you declare one), an authored PeScripts.csproj, and docs, each created only when missing. Writes this machine's Revit and Pe references to a props file outside every home, which the project imports, so dotnet build in the pod checks its scripts offline. An admitted pod is seeded in its own home; an unknown key creates a pod in your home.", Thread = OpThread.Revit, Title = "Bootstrap Script Workspace", Finds = ["script", "workspace", "pod", "bootstrap", "files"], Cost = OpCost.Mutation, Tier = OpTier.Expert)]
+    public ScriptWorkspaceBootstrapData BootstrapWorkspace(ScriptWorkspaceBootstrapRequest request, SessionWrite scope) {
+        var ui = uiApplicationAccessor() ?? throw new InvalidOperationException("No active UIApplication is available.");
+        var version = ui.Application.VersionNumber ?? "unknown";
+        return new ScriptWorkspaceBootstrapService(new ScriptProjectGenerator(new CsProjReader())).Bootstrap(
+            string.IsNullOrWhiteSpace(request.WorkspaceKey) ? "default" : request.WorkspaceKey, version,
+            RevitRuntimeTargetFramework.Resolve(version), RevitRuntimeTargetFramework.GetRuntimeAssemblyPath());
     }
 
-    public void Dispose() {
-        if (this._disposed)
-            return;
-
-        this._disposed = true;
-        lock (this._sync) {
-            _ = this._pendingRequest?.Cancel();
-            this._pendingRequest = null;
-        }
-
-        this._externalEvent.Dispose();
-    }
-
-    public string GetName() => "Pe.Tools Revit Scripting Bridge";
-
-    public void Execute(UIApplication app) {
-        PendingRequest? pendingRequest;
-        lock (this._sync) {
-            pendingRequest = this._pendingRequest;
-            this._pendingRequest = null;
-        }
-
-        if (pendingRequest == null)
-            return;
-
-        pendingRequest.Execute(this);
-    }
-
-    [Op("scripting.workspace.bootstrap", OpSubject.None, OpTouches.Metadata, Does = "Seed a pod for C# Revit script authoring: pod.json (no entrypoints until you declare one), an authored PeScripts.csproj, and docs, each created only when missing. Writes this machine's Revit and Pe references to a props file outside every home, which the project imports, so dotnet build in the pod checks its scripts offline. An admitted pod is seeded in its own home; an unknown key creates a pod in your home.", Title = "Bootstrap Script Workspace", Finds = ["script", "workspace", "pod", "bootstrap", "files"], Actor = OpActor.Any, Cost = OpCost.Mutation, Tier = OpTier.Expert)]
-    public Task<ScriptWorkspaceBootstrapData> BootstrapWorkspaceAsync(
-        ScriptWorkspaceBootstrapRequest request,
-        SessionWrite scope,
-        CancellationToken cancellationToken
-    ) => this.EnqueueAsync(
-        "bootstrap workspace",
-        () => {
-            var uiApplication = this.RequireUiApplication();
-            var revitVersion = uiApplication.Application.VersionNumber ?? "unknown";
-            var targetFramework = RevitRuntimeTargetFramework.Resolve(revitVersion);
-            var runtimeAssemblyPath = RevitRuntimeTargetFramework.GetRuntimeAssemblyPath();
-            return this._bootstrapService.Bootstrap(
-                NormalizeWorkspaceKey(request.WorkspaceKey),
-                revitVersion,
-                targetFramework,
-                runtimeAssemblyPath
-            );
-        },
-        cancellationToken
-    );
-
-    [Op("scripting.execute", OpSubject.None, OpTouches.Metadata, Does = "Execute trusted in-process C# in connected Revit: scriptContent for an inline snippet (Execute-body statements or a full PeScriptContainer class), or sourcePath for a captured src file in a valid pod workspace — exactly one of the two. sourceBundle may supply captured Pod manifest, project presence and source bytes with sourcePath; the manifest id names the pod, and relative references resolve from the folder the host holds it in. The supplied document is the script target; UI document and selection are available only when it is active. permissionMode defaults to ReadOnly, which discards supplied-document changes via a rollback guard; pass WriteTransaction for one host-owned transaction, or NoTransaction when the script or called library must own transaction boundaries (including APIs such as Document.SaveAs that reject an open transaction). A write run that does not finish (it throws, times out or is cancelled) is rolled back whole and answers changes.kept false; a NoTransaction script keeps partial work only by catching its own errors and returning. When an agent is the caller, a Revit dialog the script raises is answered for it, an unknown one with Cancel.", Title = "Execute Revit Script", Finds = ["script", "execute", "csharp", "revit", "pod"], Actor = OpActor.Any, Cost = OpCost.Mutation, Tier = OpTier.Expert)]
-    public Task<ExecuteRevitScriptData> ExecuteAsync(
-        ExecuteRevitScriptRequest request,
-        RevitDocument target,
-        ModelWrite scope,
-        CancellationToken cancellationToken
-    ) {
-        var act = target.Value.CaptureQueuedAct(ScriptTargetRefused);
-        return this.EnqueueAsync(
-            "execute script",
-            () => this.ExecuteOnApiThread(request,
-                new RevitDocument(act.ResolveQueuedAct(this.RequireUiApplication(), cancellationToken, ScriptTargetRefused)),
-                cancellationToken, scope),
-            cancellationToken
-        );
-    }
-
-    private static BridgeOperationException ScriptTargetRefused(string code) {
-        const string message = "The script's admitted document no longer resolves at its execution fence.";
-        return BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", code, message, null)]);
-    }
-
-    public ExecuteRevitScriptData ExecuteOnApiThread(
-        ExecuteRevitScriptRequest request,
-        RevitDocument target,
-        CancellationToken cancellationToken,
-        OperationScope? within = null
-    ) {
-        var executionId = Guid.NewGuid().ToString("N");
-        var timeoutSeconds = NormalizeTimeoutSeconds(request.TimeoutSeconds);
-        using var timeoutSource = new CancellationTokenSource();
-        using var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(
-            timeoutSource.Token,
-            cancellationToken
-        );
-        var cancellation = new ScriptCancellationScope(
-            linkedSource.Token,
-            () => timeoutSource.IsCancellationRequested,
-            timeoutSeconds,
-            onExecutionStart: () => timeoutSource.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds))
-        );
-        lock (this._sync)
-            this._runningExecution = new RunningExecution(executionId, DateTimeOffset.UtcNow);
-        try {
-            var result = this._executionService.Execute(
-                target.Value,
-                request with { WorkspaceKey = NormalizeWorkspaceKey(request.WorkspaceKey) },
-                executionId,
-                cancellation,
-                within
-            );
-            var elapsed = cancellation.ExecutionElapsed;
-            if (result.Status == ScriptExecutionStatus.Succeeded && elapsed.TotalSeconds > timeoutSeconds)
-                result.Diagnostics.Add(ScriptDiagnosticFactory.Warning(
-                    "cancel",
-                    $"Execution ran {(int)elapsed.TotalSeconds}s, past the {timeoutSeconds}s timeout, but the script never reached a cooperative checkpoint. Check ct or call ThrowIfCancelled() inside loops so it can be interrupted."
-                ));
-            return result;
-        } finally {
-            lock (this._sync)
-                this._runningExecution = null;
-        }
+    [Op("scripting.execute", OpSubject.None, OpTouches.Metadata, Does = "Run trusted C# in Revit. Pass scriptContent (Execute-body statements or a PeScriptContainer) or sourcePath in a captured Pod. Scripts own transactions. Use Transact for an atomic edit or an explicit transaction group for multiple commits. Raw commits survive exceptions. rollback previews changes to the target document only. suppressDialogs answers Revit dialogs during execution.", Title = "Execute Revit Script", Finds = ["script", "execute", "csharp", "revit", "pod"], Cost = OpCost.Mutation, Tier = OpTier.Expert)]
+    public ExecuteRevitScriptData Execute(ExecuteRevitScriptRequest request, RevitDocument target, ModelWrite scope,
+        CancellationToken cancellationToken) {
+        var seconds = request.TimeoutSeconds <= 0 ? 600 : Math.Min(request.TimeoutSeconds, 3600);
+        using var timeout = new CancellationTokenSource();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
+        var cancellation = new ScriptCancellationScope(linked.Token, () => timeout.IsCancellationRequested,
+            seconds, () => timeout.CancelAfter(TimeSpan.FromSeconds(seconds)));
+        var result = this._executionService.Execute(target.Value, request, Guid.NewGuid().ToString("N"), cancellation, scope);
+        if (result.Status == ScriptExecutionStatus.Succeeded && cancellation.ExecutionElapsed.TotalSeconds > seconds)
+            result.Diagnostics.Add(ScriptDiagnosticFactory.Warning("cancel",
+                $"Execution exceeded the {seconds}s timeout. Check ct or call ThrowIfCancelled() inside loops so it can be interrupted."));
+        return result;
     }
 
     [Op("pod.member.compose", OpSubject.None, OpTouches.Metadata, Does = "Compose one JSON member ($include, $preset) from the saved file or the supplied draft content. @local/ resolves inside the pod; @<id>/ resolves to the installed pod with that manifest id. Returns composed JSON, this member's diagnostics only, and consumed fragments with SHA-256.", Title = "Compose Pod Member", Finds = ["pod", "member", "compose", "include", "preset", "settings"])]
-    public Task<PodMemberComposeData> ComposePodMemberAsync(PodMemberComposeRequest request, CancellationToken cancellationToken) {
+    public PodMemberComposeData ComposePodMember(PodMemberComposeRequest request) {
         var captured = request.Source is null ? null : ScriptPodPreparationService.CaptureComposeSource(request);
-        var result = this._pods.Compose(request.Pod, request.Path, request.Content, captured);
+        var result = new ScriptPodPreparationService().Compose(request.Pod, request.Path, request.Content, captured);
         var source = result.ToSource();
-        return Task.FromResult(new PodMemberComposeData(result.Composed, source.Root, result.Diagnostics.ToList(), source.Dependencies));
-    }
-
-    private async Task<T> EnqueueAsync<T>(
-        string operationName,
-        Func<T> action,
-        CancellationToken cancellationToken
-    ) {
-        if (this._disposed)
-            throw new ObjectDisposedException(nameof(ScriptingBridgeMessageHandler));
-
-        if (!await this._executionSlot.WaitAsync(TimeSpan.FromSeconds(AdmissionWaitSeconds), cancellationToken).ConfigureAwait(false))
-            throw new InvalidOperationException(this.DescribeBusy());
-
-        try {
-            if (this._disposed)
-                throw new ObjectDisposedException(nameof(ScriptingBridgeMessageHandler));
-
-            var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            lock (this._sync)
-                this._pendingRequest = PendingRequest.Create(operationName, action, completion);
-
-            try {
-                var raiseResult = this._externalEvent.Raise();
-                if (raiseResult != ExternalEventRequest.Accepted) {
-                    this.ClearPendingRequest();
-                    throw new InvalidOperationException($"Revit rejected the scripting request: {raiseResult}.");
-                }
-
-                return await completion.Task.ConfigureAwait(false);
-            } catch {
-                this.ClearPendingRequest();
-                throw;
-            }
-        } finally {
-            _ = this._executionSlot.Release();
-        }
-    }
-
-    private string DescribeBusy() {
-        lock (this._sync) {
-            var running = this._runningExecution;
-            var runningSeconds = running == null
-                ? (int?)null
-                : (int)(DateTimeOffset.UtcNow - running.StartedUtc).TotalSeconds;
-            return running == null
-                ? $"Revit scripting is busy with another request; waited {AdmissionWaitSeconds}s for it to finish. Retry shortly."
-                : $"Revit scripting is busy: execution '{running.ExecutionId}' has been running for {runningSeconds}s; waited {AdmissionWaitSeconds}s for it to finish. Cancel it with op.cancel on that execution's requestId, or retry.";
-        }
-    }
-
-    private UIApplication RequireUiApplication() =>
-        this._uiApplicationAccessor()
-        ?? throw new InvalidOperationException("No active UIApplication is available.");
-
-    private void ClearPendingRequest() {
-        lock (this._sync)
-            this._pendingRequest = null;
-    }
-
-    private static string NormalizeWorkspaceKey(string workspaceKey) =>
-        string.IsNullOrWhiteSpace(workspaceKey) ? "default" : workspaceKey;
-
-    private static int NormalizeTimeoutSeconds(int timeoutSeconds) =>
-        timeoutSeconds <= 0 ? DefaultTimeoutSeconds : Math.Min(timeoutSeconds, MaxTimeoutSeconds);
-
-    private sealed record RunningExecution(
-        string ExecutionId,
-        DateTimeOffset StartedUtc
-    );
-
-    private sealed class PendingRequest(
-        Action<ScriptingBridgeMessageHandler> execute,
-        Action cancel
-    ) {
-        private readonly Action<ScriptingBridgeMessageHandler> _execute = execute;
-        private readonly Action _cancel = cancel;
-
-        public static PendingRequest Create<T>(
-            string operationName,
-            Func<T> action,
-            TaskCompletionSource<T> completion
-        ) {
-            var run = Pe.Shared.Product.HomeDoor.Carry(() => {
-                try {
-                    _ = completion.TrySetResult(action());
-                } catch (Exception ex) {
-                    Log.Error(ex, "Revit scripting request failed: Operation={Operation}", operationName);
-                    _ = completion.TrySetException(ex);
-                }
-            });
-            return new(_ => run(), () => _ = completion.TrySetCanceled());
-        }
-
-        public void Execute(ScriptingBridgeMessageHandler handler) => this._execute(handler);
-        public bool Cancel() {
-            this._cancel();
-            return true;
-        }
+        return new PodMemberComposeData(result.Composed, source.Root, result.Diagnostics.ToList(), source.Dependencies);
     }
 }

@@ -1,3 +1,4 @@
+import { authorLabel } from "@pe/host-contracts/agent";
 import { useMemo, useState } from "react";
 import {
   schemaOf,
@@ -180,7 +181,7 @@ export function Sheet({
       value: cellText(row, cell.value),
       stagedBy: by,
       editable: !lock,
-      hint: lock ?? (by && `Staged by ${by === "pea" ? "Pea" : "you"}`),
+      hint: lock ?? (by && `Staged by ${authorLabel[by]}`),
       drift:
         cell.drift.modelDrift === true
           ? { value: model || "blank", ...(cell.home.at === "store" ? { holder: "Store" } : {}) }

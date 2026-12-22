@@ -22,7 +22,7 @@ import {
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import { processCustody } from "./machine.ts";
+import { processCustody, type MachineOwner } from "./machine.ts";
 
 import type { TsOnlyOperationSchemas } from "@pe/host-contracts/operation-types";
 
@@ -111,14 +111,18 @@ export function getHostStatus(
   });
 }
 
-export function getBridgeSessionSummary(roster: FleetRoster, sessionId: string | undefined) {
+export function getBridgeSessionSummary(
+  roster: FleetRoster,
+  sessionId: string | undefined,
+  machine: MachineOwner["Service"],
+) {
   const session = roster.sessions.find((row) => row.sessionId === sessionId);
   const docs = session ? roster.documents.filter((doc) => doc.sessionId === session.sessionId) : [];
   const active = docs.find((doc) => doc.isActive);
   return Effect.succeed({
     buildStamp: session?.buildStamp ?? null,
     lane: session ? laneOf(session) : null,
-    custody: processCustody(session?.process.id, session?.process.startUtcUnixMs),
+    custody: processCustody(machine, session?.process.id, session?.process.startUtcUnixMs),
     sdkSessionId: session?.sdkSessionId ?? null,
     activeDocument: active
       ? {
@@ -158,6 +162,7 @@ export function getBridgeSessionSummary(roster: FleetRoster, sessionId: string |
 
 export const listBridgeSessions = Effect.fnUntraced(function* (
   source: Effect.Effect<FleetRoster>,
+  machine?: MachineOwner["Service"],
 ): Effect.fn.Return<BridgeSessionsListData> {
   const roster = yield* source;
   const payload = {
@@ -198,7 +203,7 @@ export const listBridgeSessions = Effect.fnUntraced(function* (
           processStartUtcUnixMs: session.process.startUtcUnixMs ?? null,
           revitVersion: String(session.year),
           runtimeFramework: null,
-          custody: processCustody(session.process.id, session.process.startUtcUnixMs),
+          custody: processCustody(machine, session.process.id, session.process.startUtcUnixMs),
           sdkSessionId: session.sdkSessionId ?? null,
           sessionId: session.sessionId,
         };

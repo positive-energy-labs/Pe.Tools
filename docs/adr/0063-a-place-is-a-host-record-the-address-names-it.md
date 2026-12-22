@@ -9,7 +9,7 @@ A Place's fields lived in two stores: the browser address (with per-history-entr
 ## Decision
 
 1. A Place is one host record: `{ id, route, document, work, fields, at }` (`ts/packages/agent-contracts/src/places.ts`). Each field is stored under its declared name as its value (JSON): a number is a number, a boolean a boolean, an enum its bare string, a structured value its object or array. A default is absent. No link text is stored.
-2. The browser address names the shown Place (`?place=<id>`) with the window keys, `thread` and `fixture`. It is never compared with the record and never saved.
+2. The browser address names the shown Place (`?place=<id>`) with the window key `thread`. It is never compared with the record and never saved.
 3. Every change is a host act that names a Place by id and carries no row: `open-place`, `patch-place {on, basis}`, `duplicate-place`, `retarget-place`, `close-place`. A patch made on one document is refused once the Place moved (`moved`); acts during a Save As are held and then run.
 4. A link with fields is an opener: `open-place` shows the newest Place on its binding that holds every field the link names, or seeds a new Place with them. An opener never changes a Place that stands. A link with no fields shows any Place on its binding. A Page's link (`/page?page=<slug>&target=<key>`) is such an opener; the Page's Place stores `page` as a field and the document in its `document` column.
 5. A move to another document resets the fields its route declares document-owned, for every route kind: a builtin's address row says `document: true`, and a Pod's admitted graph carries the same flag from the same declaration (its field's `target`). Nothing is remembered per document. Each field's value must be one its declared schema takes (`canonicalPlace`); an undeclared name is refused. A Place on no document holds no document-owned field.
@@ -25,4 +25,4 @@ A Place's fields lived in two stores: the browser address (with per-history-entr
 - Places have no owner: Pea in any conversation may change any Place, because Places are the shared world the person and Pea work in (owner, 2026-12-01).
 - A `null` in a patch resets a field; no builtin field takes `null` as anything but its default (`route-address.test.ts` pins it).
 - The host knows a Pod field's schema, not its owner's codec, so it reads a Pod's link by the field type's spelling. A Pod field that declares its own codec would need that codec carried through admission.
-- Model: `ts/tools/kernel-tla/models/PlaceStore.tla`; acts (applied by the host, and by a `?fixture=` window for itself): `ts/packages/agent-contracts/src/place-acts.ts`; window: `ts/apps/web/src/shell/places-navigation.tsx`.
+- Model: `ts/tools/kernel-tla/models/PlaceStore.tla`; acts (applied by the host): `ts/packages/agent-contracts/src/place-acts.ts`; window: `ts/apps/web/src/shell/places-navigation.tsx`.

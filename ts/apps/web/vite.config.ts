@@ -35,8 +35,6 @@ const config = defineConfig(({ mode, command }) => {
     if (rootEnv[key] && !process.env[key]) process.env[key] = rootEnv[key];
   }
 
-  const ductsFixture = mode === "development" ? process.env.PE_DUCTS_FIXTURE : undefined;
-
   const runtimeService =
     command === "build" && !readHostCheckout() && process.env.PE_WEB_CHECKOUT_HOST !== "1"
       ? hostProcessIdentity.serviceName
@@ -44,9 +42,6 @@ const config = defineConfig(({ mode, command }) => {
 
   return {
     define: {
-      "import.meta.env.VITE_DUCTS_FIXTURE": JSON.stringify(
-        ductsFixture ? `/@fs/${ductsFixture.replaceAll("\\", "/")}` : "",
-      ),
       __PE_WEB_RECEIPT_BUILD__: receiptBuildDefines(command === "build" ? "release" : "dev")
         .__PE_WEB_RECEIPT_BUILD__,
       "import.meta.env.PE_RUNTIME_SERVICE": JSON.stringify(runtimeService),
@@ -65,32 +60,6 @@ const config = defineConfig(({ mode, command }) => {
         },
       },
       devIcons(),
-      !!ductsFixture && {
-        name: "proto-fixture-environment",
-        configureServer(server: {
-          middlewares: {
-            use: (
-              fn: (
-                req: { url?: string },
-                res: { setHeader: (k: string, v: string) => void; end: (b: string) => void },
-                next: () => void,
-              ) => void,
-            ) => void;
-          };
-        }) {
-          server.middlewares.use((req, res, next) => {
-            if (!req.url?.startsWith("/pe/environment")) return next();
-            res.setHeader("content-type", "application/json");
-            res.end(
-              JSON.stringify({
-                environmentId: "00000000-0000-4000-8000-000000000001",
-                paired: true,
-                local: true,
-              }),
-            );
-          });
-        },
-      },
       checkoutIngress(),
       {
         name: "pe:web-build-owner",
@@ -138,9 +107,7 @@ const config = defineConfig(({ mode, command }) => {
       fs: {
         allow: [
           searchForWorkspaceRoot(import.meta.dirname),
-
           resolve(checkoutRoot, "examples/pods"),
-          ...(ductsFixture ? [dirname(ductsFixture)] : []),
         ],
       },
       proxy: process.env.PE_TOOLS_HOST_BASE_URL

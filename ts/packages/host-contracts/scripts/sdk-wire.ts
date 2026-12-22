@@ -89,7 +89,6 @@ const selected = [
   "DocumentHoldings",
   "Holdings",
   "UpdatePlan",
-  "UpdateRevit",
   "UpdateReceipt",
 ];
 const sdkExports = checker.getExportsOfModule(checker.getSymbolAtLocation(source)!);

@@ -7,11 +7,9 @@ import { useCommand, type CommandOutcome, type CommandRef } from "./use-command"
 export const said = (o: CommandOutcome): Outcome | null =>
   o.kind === "done"
     ? { kind: "ok", text: "written" }
-    : o.kind === "held"
-      ? { kind: "refused", text: o.notice }
-      : o.kind === "failed"
-        ? { kind: "error", text: o.error }
-        : null;
+    : o.kind === "failed"
+      ? { kind: "error", text: o.error }
+      : null;
 
 export function ReviewedCommandButton(p: {
   readonly name: CommandName;

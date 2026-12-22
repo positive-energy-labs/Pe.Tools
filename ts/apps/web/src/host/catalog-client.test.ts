@@ -12,11 +12,11 @@ test("a host-local row with a published type is read through that schema, the on
   expect(
     web.safeParse({
       run: "not-even-a-uuid",
-      createdUniqueIds: [TRIAL_DUCT],
+      createdElementIds: [TRIAL_DUCT],
       region: { token: "leaked", chunks: [] },
     }).success,
   ).toBe(false);
-  const issues = web.safeParse({ run: RUN, createdUniqueIds: [TRIAL_DUCT], region: null }).error
+  const issues = web.safeParse({ run: RUN, createdElementIds: [TRIAL_DUCT], region: null }).error
     ?.issues;
-  expect(issues?.some((i) => i.path.join(".") === "createdUniqueIds.0")).toBe(true);
+  expect(issues?.some((i) => i.path.join(".") === "createdElementIds.0")).toBe(true);
 });

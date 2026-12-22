@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { Dialog, DialogContent, DialogTitle } from "@pe/ui/tactile";
 import { Button, OutcomeLine, Textarea, useKeys } from "@pe/ui/write";
 import { HotkeyCommand } from "#/components/lang/hotkey-command";
-import { deliverFeedback, sendFeedback, type FeedbackReceipt } from "#/host/feedback";
+import { sendFeedback, type FeedbackReceipt } from "#/host/feedback";
 import "./feedback-picker.css";
 
 type Grab = typeof import("react-grab/primitives");
@@ -33,7 +33,6 @@ export function FeedbackPicker() {
   const [hover, setHover] = useState<Rect | null>(null);
   const [captured, setCaptured] = useState<Picked | null>(null);
   const [note, setNote] = useState("");
-  const [kept, setKept] = useState<FeedbackReceipt | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cancelHost, setCancelHost] = useState<HTMLElement | null>(null);
@@ -53,7 +52,6 @@ export function FeedbackPicker() {
     setHover(null);
     setCaptured(null);
     setNote("");
-    setKept(null);
     setError(null);
   };
 
@@ -67,9 +65,10 @@ export function FeedbackPicker() {
       .then(
         (receipt) =>
           attempt === capture.current &&
-          (receipt.delivery === "accepted" ? close() : setKept(receipt)),
-        (err) =>
-          attempt === capture.current && setError(err instanceof Error ? err.message : String(err)),
+          (receipt.delivery === "accepted" ? close() : setError(receipt.error)),
+        () =>
+          attempt === capture.current &&
+          setError("Delivery couldn’t be confirmed. Sending again may create a duplicate."),
       )
       .finally(() => {
         if (attempt !== capture.current) return;
@@ -78,7 +77,7 @@ export function FeedbackPicker() {
       });
   };
   const submit = () => {
-    if (!captured || !note.trim() || kept || inflight.current) return;
+    if (!captured || !note.trim() || inflight.current) return;
     const { context, rect } = captured;
     void run(async () => {
       const picture = await snapshot(rect).then(
@@ -216,6 +215,7 @@ export function FeedbackPicker() {
                 {captured.context.componentName ?? captured.element.tagName.toLowerCase()}
               </span>
               <Textarea
+                disabled={pending}
                 value={note}
                 placeholder="What's wrong or what should change?"
                 onChange={(e) => setNote(e.target.value)}
@@ -225,33 +225,17 @@ export function FeedbackPicker() {
                   submit();
                 }}
               />
-              {kept && kept.delivery !== "accepted" ? (
-                <OutcomeLine
-                  kind="refused"
-                  text={`kept ${kept.feedbackId.slice(0, 8)}, ${kept.delivery === "failed" ? "not delivered" : "delivery unconfirmed"}: ${kept.error}; the note is on this host, deliver it again or close`}
-                />
-              ) : null}
               {error && <OutcomeLine kind="error" text={error} />}
               <div className="flex justify-end gap-2">
                 <Button label="cancel" hint="Drop this note" onPress={close} />
-                {kept ? (
-                  <Button
-                    kind="commit"
-                    label="deliver again"
-                    busy={pending}
-                    onPress={() => void run(() => deliverFeedback(kept.feedbackId))}
-                    hint="Hand the note this host kept to PostHog again; the browser does not resend it"
-                  />
-                ) : (
-                  <Button
-                    kind="commit"
-                    label="send"
-                    busy={pending}
-                    refusal={note.trim() ? null : "Write a note first"}
-                    onPress={submit}
-                    hint="Send this note and a picture of the marked element to PostHog"
-                  />
-                )}
+                <Button
+                  kind="commit"
+                  label="send"
+                  busy={pending}
+                  refusal={note.trim() ? null : "Write a note first"}
+                  onPress={submit}
+                  hint="Send this note and a picture of the marked element to PostHog"
+                />
               </div>
             </div>
           )}

@@ -240,7 +240,7 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
     state: run.state,
     claimed: run.claimed,
     reason: run.reason,
-    method: run.method,
+    method: run.restoration.opened ? "in-place" : null,
     recipeSha256: run.recipeSha256,
     systems: run.systems.map((s) => jsonValue.parse(s)),
     restorationConfirmed: run.restoration.confirmed,

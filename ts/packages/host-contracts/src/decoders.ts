@@ -63,14 +63,7 @@ export const machineSessionObservationSchema = sdkSchema("SessionObservation").r
   "The SDK returned a Revit session state Pe.Tools cannot interpret.",
 );
 
-const updateRevitSchema = sdkSchema("UpdateRevit").refine(
-  (row): row is Exclude<typeof row, { kind: "unrecognised" }> => row.kind !== "unrecognised",
-  "The SDK returned a Revit update consequence Pe.Tools cannot interpret.",
-);
-
-export const machineUpdatePlanSchema = sdkSchema("UpdatePlan").extend({
-  revits: z.array(updateRevitSchema).readonly(),
-});
+export const machineUpdatePlanSchema = sdkSchema("UpdatePlan");
 export type MachineUpdatePlan = z.infer<typeof machineUpdatePlanSchema>;
 
 export const effectDecoder = <S extends Schema.ConstraintDecoder<unknown, never>>(schema: S) =>

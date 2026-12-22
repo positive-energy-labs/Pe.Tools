@@ -1,7 +1,6 @@
-import { useContext, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { canonicalRouteInput, withoutWindowKeys } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
-import { RouteVisibility } from "@pe/web-kernel/shell/activity";
 import { observeSubject, subjectScopeKey, type SubjectState } from "@pe/web-kernel/shell/subject";
 
 export interface RouteSubject<I extends string = string> {
@@ -17,9 +16,8 @@ export function useRouteSubject<I extends string>(
   search: string,
   subject: RouteSubject<I>,
 ) {
-  const visible = useContext(RouteVisibility);
-  const now = useRef({ search, subject, visible });
-  now.current = { search, subject, visible };
+  const now = useRef({ search, subject });
+  now.current = { search, subject };
   const listeners = useRef(new Set<() => void>());
   useEffect(() => {
     let mounted = true;
@@ -49,7 +47,7 @@ export function useRouteSubject<I extends string>(
       };
     };
     const stop = observeSubject(route, {
-      current: () => mounted && now.current.visible,
+      current: () => mounted,
       read,
       picker: () => {
         const { subject } = now.current;
@@ -76,5 +74,5 @@ export function useRouteSubject<I extends string>(
   }, [route]);
   useEffect(() => {
     for (const notify of listeners.current) notify();
-  }, [search, subject.options, subject.chosen, visible]);
+  }, [search, subject.options, subject.chosen]);
 }

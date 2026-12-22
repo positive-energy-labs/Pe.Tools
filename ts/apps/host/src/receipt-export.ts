@@ -1,33 +1,41 @@
 import {
   callerSchema,
-  canonicalRouteInput,
-  maskLiterals,
-  orderedSecrets,
-  pair,
   readingRequestSchema,
   receiptReasonCodeSchema,
-  redactTokens,
+  safeMcpMetadataSchema,
   type Caller,
-  type DocumentActTarget,
+  type ActionReceipt,
 } from "@pe/host-contracts/agent";
-import { diagnosticSecrets } from "@pe/host-contracts/credential-read";
-import { redacted } from "@pe/host-contracts/agent/diagnostic-redaction";
+import { redactDiagnosticText } from "@pe/host-contracts/agent/diagnostic-redaction";
+import { productPathNames } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
+import { AuthorityDb, HostConfig, type CoreDb } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { peRoutes } from "@pe/product-catalog/catalog";
-import { and, asc, eq, gt, lte, max, notExists, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/sqlite-core";
+import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/product-catalog/operations";
+import { analyticsConfig, readOrCreateInstallId } from "@pe/runtime/analytics";
+import { and, eq, sql } from "drizzle-orm";
 import { Clock, Context, Effect, FiberSet, Layer, Schedule } from "effect";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { productPathNames } from "@pe/host-contracts/contracts";
+import { isDeepStrictEqual } from "node:util";
+import { PostHog } from "posthog-node";
+import { z } from "zod";
 import { readActivity } from "./activity.ts";
 import { receiptBuildStamp, servedWebStamp } from "./build-stamp.ts";
 import {
+  DesktopHostConfig,
+  resolveDesktopHostConfig,
+  type DesktopHostConfigValue,
+} from "./desktop-config.ts";
+import {
+  persistedReceiptSchema,
   receiptSchema,
   receiptStampSchema,
+  type HostFactEntry,
   type Receipt,
   type ReceiptFact,
   type ReceiptJoin,
@@ -35,199 +43,74 @@ import {
   type ReceiptStamp,
 } from "./host-facts.ts";
 import type { Lane } from "./local-ops.ts";
+import type { UpdateFact } from "./update-reader-contract.ts";
+const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+const words = (text: string) => text.split(" ");
+const snakeKeys = (obj: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(obj).map(([k, v]) => [snake(k), v]));
 
-import { hostname, userInfo } from "node:os";
-import { isDeepStrictEqual } from "node:util";
-import { PostHog } from "posthog-node";
-import { z } from "zod";
+const mcpFields = Object.keys(safeMcpMetadataSchema.shape)
+  .filter((k) => k !== "faultCode")
+  .map((k) => (k === "sessionId" ? "$session_id" : `$mcp_${snake(k)}`));
 
-import {
-  ActionJournal,
-  AuthorityDb,
-  HostConfig,
-  HostFactStart,
-  RequestIdentity,
-  type CoreDb,
-} from "@pe/host-core";
-import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/product-catalog/operations";
-import { analyticsConfig, readOrCreateInstallId } from "@pe/runtime/analytics";
-import {
-  DesktopHostConfig,
-  resolveDesktopHostConfig,
-  type DesktopHostConfigValue,
-} from "./desktop-config.ts";
-import type { UpdateFact } from "./update-reader.ts";
-import { updateDiagnostic, updateDurations, type UpdateTimingsReader } from "./update-timings.ts";
-import { readUpdateStandby } from "./update-standby.ts";
-
-export function maskSerializedSecrets(json: string): string {
-  const known = orderedSecrets(diagnosticSecrets.current());
-  const exact = new Set(known);
-  return json.replace(
-    /"(?:\\.|[^"\\])*"|[\[,:]\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])/g,
-    (literal, number?: string) => {
-      if (number !== undefined)
-        return exact.has(number)
-          ? literal.slice(0, -number.length) + JSON.stringify(redacted)
-          : literal;
-      const decoded: unknown = literal.includes("\\") ? JSON.parse(literal) : literal.slice(1, -1);
-      if (typeof decoded !== "string") return literal;
-      const masked = redactOutputPatterns(maskLiterals(decoded, known));
-      return masked === decoded ? literal : JSON.stringify(masked);
-    },
-  );
-}
-
-const redactOutputPatterns = (text: string) =>
-  redactTokens(
-    text.replace(pair, (match, name, quote) =>
-      !quote && name && /^(?:[\w-]*(?:key|token|secret|password)|credential)$/i.test(name)
-        ? redacted
-        : match,
-    ),
-  );
-
-const mcpFields = [
-  "$session_id",
-  "$mcp_source",
-  "$mcp_tool_name",
-  "$mcp_duration_ms",
-  "$mcp_is_error",
-  "$mcp_input_keys",
-  "$mcp_client_name",
-  "$mcp_client_version",
-  "$mcp_protocol_version",
-  "$mcp_server_name",
-  "$mcp_server_version",
-  "$mcp_server_build",
-] as const;
 const eventFields = {
-  revit_document_open: ["revit_version", "open_document_count", "phase", "outcome", "duration_ms"],
+  revit_document_open: words("revit_version open_document_count phase outcome duration_ms"),
   revit_closing: ["revit_version"],
-  revit_process_exit: ["revit_version", "revit_process_session_id", "exit_code"],
-  revit_watch_failed: ["revit_version", "revit_process_session_id"],
-  provider_setup: ["harness", "setup_status", "duration_ms", "count"],
-  app_boot: [
-    "revit_version",
-    "foreign_addin_count",
-    "foreign_addin_years",
-    "boot_to_listen_ms",
-    "claim_ms",
-    "claim_attempts",
-    "post_update",
-  ],
+  revit_process_exit: words("revit_version revit_process_session_id exit_code"),
+  revit_watch_failed: words("revit_version revit_process_session_id"),
+  provider_setup: words("harness setup_status duration_ms count"),
+  app_boot: words("revit_version boot_to_listen_ms claim_ms claim_attempts post_update"),
   version_mismatch: ["host_version"],
-  host_op: ["op", "origin_class", "ts_only", "outcome", "fault_code", "duration_ms", "status"],
-  bridge_queue: ["op", "phase", "queue_depth", "wait_ms"],
+  host_op: words("op origin_class ts_only outcome fault_code duration_ms status"),
+  bridge_queue: words("op phase queue_depth wait_ms"),
   ribbon_click: ["command_code"],
-  palette_action: ["palette", "tab", "item_kind", "mode", "outcome"],
-  reading_timeout: ["reading_kind", "reading_leg", "elapsed_ms"],
-  reading_failure: ["reading_kind", "reading_leg", "fault_code"],
-  stream_fault: ["stream_kind", "fault_code", "elapsed_ms"],
-  host_fault: ["route_code", "fault_code", "status", "claim_ms", "claim_attempts"],
-  telemetry_dropped: ["producer", "count"],
-  refusal_count: ["reason_code", "count"],
-  update_outcome: [
-    "phase",
-    "outcome",
-    "fault_code",
-    "duration_ms",
-    "standby_ms",
-    "outside_standby_ms",
-    "candidate_version",
-    "from_version",
-    "download_ms",
-    "handoff_wait_ms",
-    "install_ms",
-    "package_verification_ms",
-    "file_removal_ms",
-    "file_copy_ms",
-    "host_start_ms",
-    "tray_ready_ms",
-    "package_digest_ms",
-    "first_run_unpack_ms",
-    "revit_bridge_wait_ms",
-    "document_reopen_ms",
-    "last_revit_addin_ready_ms",
-    "download_to_handoff_ms",
-    "handoff_to_install_ms",
-    "install_wall_ms",
-    "install_result_to_done_ms",
-    "install_validate_ms",
-    "process_components_ms",
-    "update_diagnostic",
-    "update_over_budget",
-    "handoff_to_host_ready_ms",
-    "journal_span_ms",
-    "failed_host_start_ms",
-    "failed_install_ms",
-    "files_copied",
-    "files_removed",
-    "install_finalize_ms",
-    "cost_finalize_ms",
-    "write_registry_ms",
-    "remove_registry_ms",
-    "revit_start_before_install_result",
-    "mode",
-    "failed_leg",
-    "exit_code",
-  ],
-  $exception: ["fault_code", "$exception_fingerprint", "$exception_list", ...mcpFields],
+  palette_action: words("palette tab item_kind mode outcome"),
+  reading_timeout: words("reading_kind reading_leg elapsed_ms"),
+  reading_failure: words("reading_kind reading_leg fault_code"),
+  stream_fault: words("stream_kind fault_code elapsed_ms"),
+  host_fault: words("route_code fault_code status claim_ms claim_attempts"),
+  telemetry_dropped: words("producer count"),
+  refusal_count: words("reason_code count"),
+  update_outcome: words(
+    "phase outcome fault_code candidate_version from_version mode failed_leg exit_code",
+  ),
+  $exception: [...words("fault_code $exception_fingerprint $exception_list"), ...mcpFields],
   $mcp_tool_call: mcpFields,
   $mcp_initialize: mcpFields,
-  ui_feedback: [
-    "feedback_id",
-    "comment",
-    "url",
-    "selector",
-    "ui_component",
-    "components",
-    "html",
-    "rect",
-    "viewport",
-    "picture",
-    "picture_error",
-  ],
-  agent_feedback: [
-    "feedback_id",
-    "surface",
-    "expected",
-    "observed",
-    "workaround",
-    "refs",
-    "caller_kind",
-    "thread_id",
-    "turn_id",
-    "harness_provider",
-    "harness_model",
-  ],
+  ui_feedback: words(
+    "feedback_id comment url selector ui_component components html rect viewport picture picture_error",
+  ),
+  agent_feedback: words(
+    "feedback_id surface expected observed workaround refs caller_kind thread_id turn_id",
+  ),
 } as const;
+
+type EventName = keyof typeof eventFields;
 type ExportEvent = {
-  event: keyof typeof eventFields;
+  event: EventName;
   distinctId: string;
   timestamp: Date;
   properties: Record<string, unknown>;
-  uuid?: string;
 };
+
 const commandCodes: ReadonlySet<string> = new Set(nativeCommandCodes);
 const readings = new Set(
-  readingRequestSchema.options.flatMap((s) => {
-    const shape = "shape" in s ? s.shape : null;
-    return shape && "kind" in shape ? [shape.kind.value as string] : ["work"];
-  }),
+  readingRequestSchema.options.flatMap((s) =>
+    "shape" in s && "kind" in s.shape ? [s.shape.kind.value as string] : ["work"],
+  ),
 );
-const streams = new Set(["readings", "machine", "bridge", "notices"]);
-const routes = new Set([
-  "call",
-  "actions",
-  "feedback",
-  "diagnostics",
-  "mcp",
-  "resources",
-  "update",
-  "host",
-]);
+const streams = new Set(words("readings machine bridge notices"));
+const routes = new Set(words("call actions feedback diagnostics mcp resources update host"));
 const reasons = new Set<string>(receiptReasonCodeSchema.options);
+const exceptionCodes = new Set(
+  words("pane.failed parts.failed native.failed process.uncaught process.unhandled-rejection"),
+);
+const diagnosticEvents: Partial<Record<string, EventName>> = {
+  "reading.timeout": "reading_timeout",
+  "reading.failed": "reading_failure",
+  "stream.failed": "stream_fault",
+};
+
 const actionFault = (error: string) => {
   const code = /^(?:\w*Error: )?([a-z][a-z.-]*):/.exec(error)?.[1];
   return code && reasons.has(code) ? code : "action.failed";
@@ -238,183 +121,123 @@ const elapsed = (from: string, to: string) => {
 };
 const validVersion = (v: string) =>
   v.length <= 128 && /^(dev|\d{4}|\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?)$/.test(v);
-const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+const validCommon = (v: { readingKind?: string; streamKind?: string; routeCode?: string }) =>
+  (!v.readingKind || readings.has(v.readingKind)) &&
+  (!v.streamKind || streams.has(v.streamKind)) &&
+  (!v.routeCode || routes.has(v.routeCode));
 const exception = (code: string, component: string, handled: boolean) => ({
   fault_code: code,
   $exception_fingerprint: [component, code],
   $exception_list: [{ type: code, value: code, mechanism: { handled, synthetic: true } }],
 });
 
-const actionTelemetry = z.object({
-  id: z.string().min(1),
-  key: z.string(),
-  startedAt: z.string(),
-  state: z.enum(["running", "succeeded", "failed", "cancelled", "incomplete", "unknown"]),
-  caller: callerSchema,
-  status: z.number().optional(),
-  error: z.string().optional(),
-});
-const actionPublication = z.object({ receipt: actionTelemetry });
-
-function projectAction(
-  action: z.infer<typeof actionTelemetry>,
-  at: Date,
-  stamp: ReceiptStamp,
-  join: ReceiptJoin,
-): ExportEvent | null {
+function projectAction(action: ActionReceipt, at: Date, stamp: ReceiptStamp): ExportEvent | null {
   if (!isAnyOperationKey(action.key) || action.state === "running") return null;
-  const caller = action.caller.kind;
+  const k = action.caller.kind;
+  const actionId = uuid(action.id);
   return stamped(
     "host_op",
     {
       op: action.key,
       outcome: action.state,
       duration_ms: elapsed(action.startedAt, at.toISOString()),
-      ...(action.state === "succeeded" ? {} : { status: action.status }),
-      ...(action.state === "succeeded" || action.state === "cancelled" || !action.error
-        ? {}
-        : { fault_code: actionFault(action.error) }),
+      status: action.state === "succeeded" ? undefined : action.status,
+      fault_code:
+        action.state === "succeeded" || action.state === "cancelled" || !action.error
+          ? undefined
+          : actionFault(action.error),
       ts_only: isTsOnlyOperationKey(action.key),
       origin_class:
-        caller === "pea" || caller === "human" || caller === "page"
-          ? caller
-          : caller === "external-mcp"
+        k === "pea" || k === "human" || k === "page"
+          ? k
+          : k === "external-mcp"
             ? "external"
             : "system",
     },
     at,
     stamp,
-    join,
+    { ...callerReceiptJoin(action.caller), actionId, requestId: actionId ?? randomUUID() },
   );
 }
 
-function projectReceipt(receipt: Receipt, feedback?: Record<string, unknown>): ExportEvent | null {
-  const parsed = receiptSchema.safeParse(receipt);
-  if (!parsed.success || !parsed.data.stamp) return null;
-  const r = parsed.data;
-  const stamp = r.stamp!;
-  let event: keyof typeof eventFields;
-  let properties: Record<string, unknown> = {};
-  const body = r.body;
+function projectReceipt({ at, body, join, stamp }: Receipt): ExportEvent | null {
+  if (!stamp) return null;
+  const ts = new Date(at);
   switch (body.kind) {
-    case "action":
-      return projectAction(body.value, new Date(r.at), stamp, r.join);
     case "queue":
-      if (!isAnyOperationKey(body.op)) return null;
-      event = "bridge_queue";
-      properties = {
-        op: body.op,
-        phase: body.phase,
-        queue_depth: body.depth,
-        wait_ms: body.waitMs,
-      };
-      break;
-    case "turn":
-      return null;
+      return isAnyOperationKey(body.op)
+        ? stamped(
+            "bridge_queue",
+            { op: body.op, phase: body.phase, queue_depth: body.depth, wait_ms: body.waitMs },
+            ts,
+            stamp,
+            join,
+          )
+        : null;
     case "diagnostic": {
-      if (
-        (body.readingKind && !readings.has(body.readingKind)) ||
-        (body.streamKind && !streams.has(body.streamKind)) ||
-        (body.routeCode && !routes.has(body.routeCode))
-      )
-        return null;
-      event =
-        body.code === "reading.timeout"
-          ? "reading_timeout"
-          : body.code === "reading.failed"
-            ? "reading_failure"
-            : body.code === "stream.failed"
-              ? "stream_fault"
-              : [
-                    "pane.failed",
-                    "parts.failed",
-                    "native.failed",
-                    "process.uncaught",
-                    "process.unhandled-rejection",
-                  ].includes(body.code)
-                ? "$exception"
-                : "host_fault";
-      properties =
+      if (!validCommon(body)) return null;
+      const event: EventName =
+        diagnosticEvents[body.code] ??
+        (exceptionCodes.has(body.code) ? "$exception" : "host_fault");
+      const props =
         event === "$exception"
           ? exception(body.code, stamp.component, !body.code.startsWith("process."))
-          : {
-              fault_code: body.code,
-              reading_kind: body.readingKind,
-              reading_leg: body.readingLeg,
-              stream_kind: body.streamKind,
-              route_code: body.routeCode,
-              elapsed_ms: body.elapsedMs,
-            };
-      break;
+          : { ...snakeKeys(body), fault_code: body.code };
+      return stamped(event, props, ts, stamp, join);
     }
     case "usage": {
-      event = body.event;
       const c = body.counters;
+      const badPalette =
+        body.event === "palette_action" &&
+        (c.palette !== "do" ||
+          !words("commands tasks scripts").includes(c.tab ?? "") ||
+          !words("command task script").includes(c.itemKind ?? "") ||
+          (c.mode && !words("read-only write").includes(c.mode)));
       if (
+        !validCommon(c) ||
         (c.op && !isAnyOperationKey(c.op)) ||
         (c.commandCode && !commandCodes.has(c.commandCode)) ||
-        (c.readingKind && !readings.has(c.readingKind)) ||
-        (c.streamKind && !streams.has(c.streamKind)) ||
-        (c.routeCode && !routes.has(c.routeCode)) ||
-        (c.reasonCode && !reasons.has(c.reasonCode))
+        (c.reasonCode && !reasons.has(c.reasonCode)) ||
+        [c.revitVersion, c.hostVersion, c.candidateVersion, c.fromVersion].some(
+          (v) => v && !validVersion(v),
+        ) ||
+        badPalette ||
+        (body.event === "update_outcome" && c.mode && !words("automatic manual").includes(c.mode))
       )
         return null;
-      if (
-        (c.revitVersion && !validVersion(c.revitVersion)) ||
-        (c.hostVersion && !validVersion(c.hostVersion)) ||
-        (c.candidateVersion && !validVersion(c.candidateVersion)) ||
-        (c.fromVersion && !validVersion(c.fromVersion))
-      )
-        return null;
-      if (
-        event === "palette_action" &&
-        (c.palette !== "do" ||
-          !["commands", "tasks", "scripts"].includes(c.tab ?? "") ||
-          !["command", "task", "script"].includes(c.itemKind ?? "") ||
-          (c.mode && !["read-only", "write"].includes(c.mode)))
-      )
-        return null;
-      if (event === "update_outcome" && c.mode && !["automatic", "manual"].includes(c.mode))
-        return null;
-      properties =
-        event === "$exception"
+      return stamped(
+        body.event,
+        body.event === "$exception"
           ? exception(c.faultCode ?? "host.failed", stamp.component, true)
-          : Object.fromEntries(Object.entries(c).map(([k, v]) => [snake(k), v]));
-      break;
+          : snakeKeys(c),
+        ts,
+        stamp,
+        join,
+      );
     }
-    case "mcp": {
-      event = body.event;
-      const m = body.metadata;
-      properties = {
-        $session_id: m.sessionId,
-        $mcp_source: m.source,
-        $mcp_tool_name: m.toolName,
-        $mcp_duration_ms: m.durationMs,
-        $mcp_is_error: m.isError,
-        $mcp_input_keys: m.inputKeys,
-        $mcp_client_name: m.clientName,
-        $mcp_client_version: m.clientVersion,
-        $mcp_protocol_version: m.protocolVersion,
-        $mcp_server_name: m.serverName,
-        $mcp_server_version: m.serverVersion,
-        $mcp_server_build: m.serverBuild,
-        ...(event === "$exception" ? exception("mcp.failed", stamp.component, true) : {}),
-      };
-      break;
-    }
-    case "feedback":
-      if (!body.explicitHumanSubmit || !feedback || stamp.component !== "web") return null;
-      event = "ui_feedback";
-      properties = { ...feedback, feedback_id: body.localRef.feedbackId };
-      break;
+    case "mcp":
+      return stamped(
+        body.event,
+        {
+          ...Object.fromEntries(
+            Object.entries(body.metadata).map(([k, v]) => [
+              k === "sessionId" ? "$session_id" : `$mcp_${snake(k)}`,
+              v,
+            ]),
+          ),
+          ...(body.event === "$exception" ? exception("mcp.failed", stamp.component, true) : {}),
+        },
+        ts,
+        stamp,
+        join,
+      );
     default:
       return null;
   }
-  return stamped(event, properties, new Date(r.at), stamp, r.join);
 }
 
 function stamped(
-  event: keyof typeof eventFields,
+  event: EventName,
   properties: Record<string, unknown>,
   timestamp: Date,
   stamp: ReceiptStamp,
@@ -433,7 +256,7 @@ function stamped(
       ...picked,
       install_id: stamp.installId,
       process_session_id: stamp.processSessionId,
-      ...Object.fromEntries(Object.entries(join ?? {}).map(([k, v]) => [snake(k), v])),
+      ...snakeKeys(join ?? {}),
       component: stamp.component,
       version: stamp.version,
       build: stamp.build,
@@ -483,96 +306,22 @@ export function withPerson(properties: Record<string, unknown>, person: Installe
   };
 }
 
-type AgentReportContext = {
-  turnId: string | null;
-  provider: string | null;
-  model: string | null;
-};
-
 const feedbackSchema = peRoutes["feedback.submit"].body;
-const feedbackRef = (id: string) => `pe.db#feedback/${id}`;
 const diagnosticsSchema = peRoutes["diagnostics.submit"].body;
 const agentFeedbackSchema = peRoutes["agent-feedback.submit"].body;
-const agentFeedbackRowSchema = agentFeedbackSchema.extend({
-  feedbackId: z.uuid(),
-  at: z.iso.datetime(),
-  commit: z.string().nullable(),
-  version: z.string().nullable(),
-  installId: z.string().nullable(),
-  callerKind: z.string(),
-  threadId: z.string().nullable(),
-  turnId: z.string().nullable(),
-  harnessProvider: z.string().nullable(),
-  harnessModel: z.string().nullable(),
-});
-type AgentFeedbackRow = z.infer<typeof agentFeedbackRowSchema>;
+
 type ProducerStamps = { host: ReceiptStamp | null; web: ReceiptStamp | null };
 
 const DEADLINE_MS = 2000;
-async function bounded<T>(work: Promise<T>, ms = DEADLINE_MS): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(Error("Telemetry deadline exceeded")), ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-type FeedbackDelivery =
-  | { feedbackId: string; delivery: "accepted" }
-  | { feedbackId: string; delivery: "failed" | "uncertain"; error: string };
-
-const { command, hostFact, kv, opAttempt } = peDbSchema;
+const { command, hostFact, opAttempt } = peDbSchema;
 const receiptId = sql<string>`json_extract(${hostFact.payloadJson}, '$.id')`;
-const receiptKind = sql<string>`json_extract(${hostFact.payloadJson}, '$.body.kind')`;
-const pendingUpdate = "update.pending";
 
-const decodeReceipt = (json: string) => receiptSchema.safeParse(JSON.parse(json)).data;
-const lookupKv = (db: CoreDb, ns: string, key: string) =>
-  db
-    .select({ value: kv.value })
-    .from(kv)
-    .where(and(eq(kv.ns, ns), eq(kv.key, key)))
-    .get()?.value;
-const insertKv = (db: CoreDb, ns: string, key: string, value: string) =>
-  db.insert(kv).values({ ns, key, value }).onConflictDoNothing().returning({ key: kv.key }).get();
-
-type OpaqueKind =
-  | "thread"
-  | "turn"
-  | "process"
-  | "request"
-  | "action"
-  | "action-request"
-  | "turn-document-read";
-const opaqueId = (db: CoreDb, kind: OpaqueKind, localId: string): string => {
-  const key = JSON.stringify([kind, localId]);
-  const existing = lookupKv(db, "opaque", key);
-  if (existing !== undefined) return z.uuid().parse(existing);
-  const id = randomUUID();
-  insertKv(db, "opaque", key, id);
-  return id;
-};
-
-const callerJoin = (db: CoreDb, caller: Caller): Partial<ReceiptJoin> =>
-  caller.kind === "pea"
-    ? {
-        threadId: opaqueId(db, "thread", caller.run?.thread ?? caller.thread),
-        ...(caller.run
-          ? { turnId: opaqueId(db, "turn", `${caller.run.thread}:${caller.run.turn}`) }
-          : {}),
-      }
+const uuid = (id: unknown) => z.uuid().safeParse(id).data;
+function callerReceiptJoin(caller: Caller) {
+  return caller.kind === "pea"
+    ? { threadId: uuid(caller.run?.thread ?? caller.thread), turnId: uuid(caller.run?.turn) }
     : {};
-
-const actionJoin = (db: CoreDb, id: string, caller: Caller): ReceiptJoin => ({
-  ...callerJoin(db, caller),
-  actionId: opaqueId(db, "action", id),
-  requestId: opaqueId(db, "action-request", id),
-});
+}
 
 const findReceipt = (db: CoreDb, id: string) =>
   db
@@ -581,11 +330,28 @@ const findReceipt = (db: CoreDb, id: string) =>
     .where(and(eq(hostFact.kind, "receipt"), eq(receiptId, id)))
     .get();
 
+const makeReceipt = (
+  body: ReceiptFact,
+  join: ReceiptJoin,
+  stamp: ReceiptStamp | null,
+  at: number,
+  source?: { id: string; at?: string },
+) =>
+  receiptSchema.parse({
+    schema: 1,
+    id: source?.id ?? randomUUID(),
+    revision: 1,
+    at: source?.at ?? new Date(at).toISOString(),
+    body,
+    join,
+    stamp,
+  });
+
 function storeReceipt(db: CoreDb, receipt: Receipt, at: number, keepFirstUpdate = false) {
   const payloadJson = JSON.stringify(receipt);
   const saved = findReceipt(db, receipt.id);
   if (saved) {
-    const previous = decodeReceipt(saved.payloadJson);
+    const previous = persistedReceiptSchema.safeParse(JSON.parse(saved.payloadJson)).data;
     if (
       keepFirstUpdate &&
       previous?.body.kind === "usage" &&
@@ -597,129 +363,94 @@ function storeReceipt(db: CoreDb, receipt: Receipt, at: number, keepFirstUpdate 
       throw Error("Receipt id conflicts with its committed fact");
     return false;
   }
+  const runRef =
+    receipt.body.kind === "document-read"
+      ? `${receipt.body.run.thread}:${receipt.body.run.turn}`
+      : null;
   db.insert(hostFact)
-    .values({
-      kind: "receipt",
-      runRef:
-        receipt.body.kind === "document-read"
-          ? `${receipt.body.run.thread}:${receipt.body.run.turn}`
-          : null,
-      payloadJson,
-      createdMs: at,
-    })
+    .values({ kind: "receipt", runRef, payloadJson, createdMs: at })
     .returning({ seq: hostFact.seq })
     .get();
   return true;
 }
 
-export function actionDrainer(
-  db: AuthorityDb["Service"],
-  after: number,
-  stamp: ReceiptStamp | null,
-  enqueue: ((event: ExportEvent) => void) | undefined,
-) {
-  let cursor = after;
-  const drainActions = Effect.fn("ReceiptExport.drainActions")(
-    function* () {
-      if (!stamp || !enqueue) return;
-      const head = yield* db.read(
-        (tx) =>
-          tx
-            .select({ head: max(hostFact.seq) })
-            .from(hostFact)
-            .get()?.head ?? 0,
-      );
-      while (cursor < head) {
-        const rows = yield* db.read((tx) =>
-          tx
-            .select({
-              seq: hostFact.seq,
-              json: hostFact.payloadJson,
-              at: hostFact.createdMs,
-              admitted: command.firstSeq,
-            })
-            .from(hostFact)
-            .leftJoin(command, eq(command.id, receiptId))
-            .where(
-              and(eq(hostFact.kind, "receipt"), gt(hostFact.seq, cursor), lte(hostFact.seq, head)),
-            )
-            .orderBy(asc(hostFact.seq))
-            .limit(128)
-            .all(),
-        );
-        for (const row of rows) {
-          const action = actionPublication.safeParse(JSON.parse(row.json)).data?.receipt;
-          if (
-            row.admitted !== null &&
-            row.admitted > after &&
-            action &&
-            action.state !== "running" &&
-            isAnyOperationKey(action.key)
-          ) {
-            const join = yield* db.tx("receipt.action-join", (tx) =>
-              actionJoin(tx, action.id, action.caller),
-            );
-            const event = projectAction(action, new Date(row.at), stamp, join);
-            if (event) enqueue(event);
-          }
-          cursor = row.seq;
-        }
-        if (rows.length < 128) cursor = head;
-      }
-    },
-    Effect.catch((error) => Effect.logWarning("Receipt action export unavailable", error)),
-  );
-
-  return { drainActions, actionCursor: () => (enqueue && stamp ? cursor : Infinity) };
+export function actionSubscriber(stamp: ReceiptStamp | null, send?: (event: ExportEvent) => void) {
+  return ({ event, at }: HostFactEntry) => {
+    if (!stamp || !send || event.kind !== "receipt" || event.receipt.body.kind !== "action") return;
+    const projected = projectAction(event.receipt.body.value, new Date(at), stamp);
+    if (projected) send(projected);
+  };
 }
 
 export function createReceiptExport(
   db: AuthorityDb["Service"],
-  journal: ActionJournal["Service"],
   stamps: ProducerStamps,
-  after: number,
   client: PostHog | undefined,
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>,
 ) {
   const person = client && stamps.host ? installedPerson(stamps.host.lane) : null;
   const webStamp = (build: string | null | undefined) =>
     stamps.web && build === stamps.web.build ? stamps.web : null;
-  const outboundProperties = z.record(z.string(), z.unknown());
-  let delivery = Promise.resolve();
-  let drained = false;
-  const send = client
-    ? (event: ExportEvent) => {
-        const next = delivery.then(async () => {
-          if (drained) throw Error("Receipt exporter is closed");
-          const properties = outboundProperties.parse(
-            JSON.parse(maskSerializedSecrets(JSON.stringify(withPerson(event.properties, person)))),
-          );
-          let failure: unknown;
-          const release = client.on("error", (error: unknown) => {
-            failure = error;
-          });
-          try {
-            await client.captureImmediate({ ...event, properties });
-            if (failure) throw failure;
-          } finally {
-            release();
-          }
-        });
-        delivery = next.catch(() => {});
-        return next;
-      }
-    : undefined;
-
   const pending = new Set<Promise<unknown>>();
-  const flights = new Map<string, Promise<FeedbackDelivery | null>>();
-  let closing: Promise<void> | undefined;
-  let remotePending = 0;
-  let dropped = 0;
-  const local = (error: unknown) => console.warn("Receipt telemetry unavailable", error);
   const track = (work: Promise<unknown>) => {
     pending.add(work);
-    void work.catch(local).finally(() => pending.delete(work));
+    void work
+      .catch(() => console.warn("Receipt telemetry unavailable"))
+      .finally(() => pending.delete(work));
   };
+
+  async function send({ event, distinctId, timestamp, properties }: ExportEvent) {
+    if (!client || pending.size >= 64) return "failed";
+    try {
+      const response = await fetch(`${client.host}/batch/`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(DEADLINE_MS),
+        body: JSON.stringify(
+          {
+            api_key: client.apiKey,
+            batch: [
+              {
+                event,
+                distinct_id: distinctId,
+                timestamp,
+                properties: withPerson(properties, person),
+              },
+            ],
+          },
+          (key, value) =>
+            key !== "api_key" && typeof value === "string" ? redactDiagnosticText(value) : value,
+        ),
+      });
+      await response.body?.cancel();
+      return response.ok ? "accepted" : "failed";
+    } catch {
+      return "uncertain";
+    }
+  }
+  const enqueue = client ? (event: ExportEvent) => track(send(event)) : undefined;
+  async function feedback(
+    event: "ui_feedback" | "agent_feedback",
+    fields: Record<string, unknown>,
+    stamp: ReceiptStamp | null,
+  ) {
+    const feedbackId = randomUUID();
+    const delivery =
+      stamp && client
+        ? await send(stamped(event, { ...fields, feedback_id: feedbackId }, new Date(), stamp))
+        : "failed";
+    return delivery === "accepted"
+      ? ({ feedbackId, delivery } as const)
+      : ({
+          feedbackId,
+          delivery,
+          error:
+            delivery === "uncertain"
+              ? "Delivery couldn’t be confirmed. Sending again may create a duplicate."
+              : "Feedback was not sent. The host didn’t save a copy.",
+        } as const);
+  }
 
   const recordEffect = Effect.fn("ReceiptExport.record")(function* (
     body: ReceiptFact,
@@ -728,302 +459,34 @@ export function createReceiptExport(
     source?: { id: string; at?: string; keepFirstUpdate?: true },
   ) {
     const at = yield* Clock.currentTimeMillis;
-    const receipt = receiptSchema.parse({
-      schema: 1,
-      id: randomUUID(),
-      revision: 1,
-      at: new Date(at).toISOString(),
-      ...(source ? { id: source.id, at: source.at ?? new Date(at).toISOString() } : {}),
-      body,
-      join,
-      stamp,
-    });
-    const durable = !!(
-      source?.keepFirstUpdate &&
-      send &&
-      stamp?.lane === "installed" &&
-      body.kind === "usage" &&
-      body.event === "update_outcome" &&
-      body.counters.updateDiagnostic
+    const receipt = makeReceipt(body, join, stamp, at, source);
+    const inserted = yield* db.tx("receipt.record", (tx) =>
+      storeReceipt(tx, receipt, at, source?.keepFirstUpdate),
     );
-    const inserted = yield* db.tx("receipt.record", (tx) => {
-      const stored = storeReceipt(tx, receipt, at, source?.keepFirstUpdate);
-      if (stored && durable && stamp) insertKv(tx, pendingUpdate, receipt.id, stamp.installId);
-      return stored;
-    });
-    if (inserted && receipt.body.kind !== "feedback") {
-      if (durable) wakeUpdateDelivery();
-      else {
-        const event = projectReceipt(receipt);
-        if (event) enqueue(event);
-      }
+    if (inserted && enqueue) {
+      const event = projectReceipt(receipt);
+      if (event) enqueue(event);
     }
     return receipt;
   });
 
-  let deliveringUpdates = false;
-  let anotherUpdate = false;
-  let retryUpdates: ReturnType<typeof setTimeout> | undefined;
-  function wakeUpdateDelivery() {
-    if (!send || closing || stamps.host?.lane !== "installed") return;
-    if (deliveringUpdates) {
-      anotherUpdate = true;
-      return;
-    }
-    clearTimeout(retryUpdates);
-    deliveringUpdates = true;
-    anotherUpdate = false;
-    track(
-      drainUpdates(send, stamps.host.installId)
-        .catch((error) => {
-          if (!closing) retryUpdates = setTimeout(wakeUpdateDelivery, 60_000).unref();
-          throw error;
-        })
-        .finally(() => {
-          deliveringUpdates = false;
-          if (anotherUpdate) wakeUpdateDelivery();
-        }),
-    );
-  }
-
-  async function drainUpdates(
-    deliverEvent: (event: ExportEvent) => Promise<void>,
-    installId: string,
-  ) {
-    let cursor = "";
-    let failed = false;
-    while (!closing) {
-      const page = await run(
-        db.read((tx) =>
-          tx
-            .select({ id: kv.key, install: kv.value })
-            .from(kv)
-            .where(and(eq(kv.ns, pendingUpdate), gt(kv.key, cursor)))
-            .orderBy(asc(kv.key))
-            .limit(16)
-            .all(),
-        ),
-      );
-      if (!page.length) break;
-      for (const { id, install } of page) {
-        if (closing) return;
-        cursor = id;
-        const row = install === installId ? await run(db.read((tx) => findReceipt(tx, id))) : null;
-        const receipt = row && decodeReceipt(row.payloadJson);
-        if (
-          receipt?.stamp?.lane === "installed" &&
-          receipt.stamp.installId === installId &&
-          receipt.join.requestId === id &&
-          receipt.body.kind === "usage" &&
-          receipt.body.event === "update_outcome" &&
-          receipt.body.counters.updateDiagnostic
-        ) {
-          const event = projectReceipt(receipt);
-          if (event) {
-            try {
-              await deliverEvent({ ...event, uuid: id });
-            } catch {
-              failed = true;
-              continue;
-            }
-          }
-        }
-        await run(
-          db.tx("update.ack", (tx) =>
-            tx
-              .delete(kv)
-              .where(and(eq(kv.ns, pendingUpdate), eq(kv.key, id)))
-              .run(),
-          ),
-        );
-      }
-    }
-    if (failed) throw new Error("Update diagnostics pending delivery");
-  }
-
-  function enqueue(event: ExportEvent, delivered?: () => Promise<unknown>) {
-    if (!send || closing) return;
-    if (remotePending >= 64) {
-      dropped++;
-      return;
-    }
-    remotePending++;
-    track(
-      send(event)
-        .then(delivered)
-        .finally(() => {
-          remotePending--;
-          if (!dropped || closing) return;
-          const count = dropped;
-          dropped = 0;
-          track(
-            run(
-              recordEffect({
-                kind: "usage",
-                event: "telemetry_dropped",
-                counters: { producer: "host", count },
-              }),
-            ),
-          );
-        }),
-    );
-  }
-
-  const markDelivered = (ns: string, id: string) =>
-    run(db.tx("feedback.delivered", (tx) => insertKv(tx, ns, id, new Date().toISOString())));
-
-  const deliver = async (id: string): Promise<FeedbackDelivery | null> => {
-    let event: ExportEvent;
-    try {
-      const saved = await run(
-        db.read((tx) => {
-          const row = tx
-            .select({ json: hostFact.payloadJson })
-            .from(hostFact)
-            .where(
-              and(
-                eq(hostFact.kind, "receipt"),
-                eq(receiptKind, "feedback"),
-                eq(
-                  sql<string>`json_extract(${hostFact.payloadJson}, '$.body.localRef.feedbackId')`,
-                  id,
-                ),
-              ),
-            )
-            .get();
-          return {
-            receipt: row && decodeReceipt(row.json),
-            value: lookupKv(tx, "feedback", id),
-            delivered: lookupKv(tx, "feedback.delivered", id) !== undefined,
-          };
-        }),
-      );
-      if (saved.receipt?.body.kind !== "feedback") return null;
-      if (saved.delivered) return { feedbackId: id, delivery: "accepted" };
-      if (saved.receipt.body.localRef.path !== feedbackRef(id) || saved.value === undefined)
-        throw Error("The saved feedback is missing or disagrees with its receipt");
-      const { component: ui_component, ...content } = feedbackSchema.parse(JSON.parse(saved.value));
-      const projected = projectReceipt(saved.receipt, { ...content, ui_component });
-      if (!projected || !send || closing)
-        throw Error("Telemetry export is not configured with verified web identity");
-      event = { ...projected, uuid: id };
-    } catch {
-      return {
-        feedbackId: id,
-        delivery: "failed",
-        error: "The host could not prepare this feedback for delivery.",
-      };
-    }
-    try {
-      await send(event);
-      await markDelivered("feedback.delivered", id);
-      return { feedbackId: id, delivery: "accepted" };
-    } catch (error) {
-      return error instanceof Error && error.name === "PostHogFetchHttpError"
-        ? {
-            feedbackId: id,
-            delivery: "failed",
-            error: "The host kept the feedback. PostHog refused it; try deliver again.",
-          }
-        : {
-            feedbackId: id,
-            delivery: "uncertain",
-            error:
-              "The host kept the feedback. PostHog may or may not have received it; delivering again repeats the same note.",
-          };
-    }
-  };
-
-  const exportAgentFeedback = (row: AgentFeedbackRow) => {
-    const host = stamps.host;
-    if (!host || !send || closing) return;
-    track(
-      run(
-        db.tx("feedback.join", (tx) => ({
-          threadId: row.threadId ? opaqueId(tx, "thread", row.threadId) : undefined,
-          turnId:
-            row.threadId && row.turnId
-              ? opaqueId(tx, "turn", `${row.threadId}:${row.turnId}`)
-              : undefined,
-        })),
-      ).then(({ threadId, turnId }) => {
-        const event = stamped(
-          "agent_feedback",
-          {
-            ...row,
-            feedback_id: row.feedbackId,
-            caller_kind: row.callerKind,
-            thread_id: threadId,
-            turn_id: turnId,
-            harness_provider: row.harnessProvider ?? undefined,
-            harness_model: row.harnessModel ?? undefined,
-          },
-          new Date(row.at),
-          host,
-        );
-        enqueue({ ...event, uuid: row.feedbackId }, () =>
-          markDelivered("agent-feedback.delivered", row.feedbackId),
-        );
-      }),
-    );
-  };
-
-  const replayAgentFeedback = Effect.gen(function* () {
-    if (!stamps.host || !send) return;
-    const delivered = alias(kv, "delivered");
-    const rows = yield* db.read((tx) =>
-      tx
-        .select({ value: kv.value })
-        .from(kv)
-        .where(
-          and(
-            eq(kv.ns, "agent-feedback"),
-            notExists(
-              tx
-                .select({ key: delivered.key })
-                .from(delivered)
-                .where(
-                  and(eq(delivered.ns, "agent-feedback.delivered"), eq(delivered.key, kv.key)),
-                ),
-            ),
-          ),
-        )
-        .orderBy(kv.key)
-        .all(),
-    );
-    for (const { value } of rows) {
-      const row = agentFeedbackRowSchema.safeParse(JSON.parse(value));
-      if (row.success) exportAgentFeedback(row.data);
-    }
-  });
-
   const requestJoin = Effect.fn("ReceiptExport.requestJoin")(function* (requestId: string) {
-    const attempt = yield* db.read((tx) =>
+    const row = yield* db.read((tx) =>
       tx
-        .select({ actionId: opAttempt.commandId })
+        .select({ actionId: opAttempt.commandId, receiptJson: command.receiptJson })
         .from(opAttempt)
+        .innerJoin(command, eq(command.id, opAttempt.commandId))
         .where(eq(opAttempt.id, requestId))
         .get(),
     );
-    if (!attempt) return { requestId };
-    const [action] = yield* journal.read({ id: attempt.actionId }).pipe(
-      Effect.provideService(RequestIdentity, {
-        requestId,
-        caller: { kind: "human", via: "cli" },
-        readOnly: true,
-      }),
-    );
-    const caller = callerSchema.safeParse(action?.caller);
-    if (!caller.success) return { requestId };
-    const parent = yield* db.tx("receipt.request-join", (tx) =>
-      actionJoin(tx, attempt.actionId, caller.data),
-    );
+    if (!row) return { requestId };
+    const actionId = uuid(row.actionId);
+    const caller = callerSchema.safeParse(JSON.parse(row.receiptJson).caller).data;
     return {
       requestId,
-      parentRequestId: parent.requestId,
-      actionId: parent.actionId,
-      threadId: parent.threadId,
-      turnId: parent.turnId,
+      actionId,
+      parentRequestId: actionId,
+      ...(caller && callerReceiptJoin(caller)),
     };
   });
 
@@ -1031,160 +494,50 @@ export function createReceiptExport(
     stamps,
     client,
     track,
-    replayAgentFeedback,
-    wakeUpdateDelivery,
-    ...actionDrainer(db, after, stamps.host, send ? enqueue : undefined),
     recordEffect,
     requestJoin,
-    opaqueId: (kind: OpaqueKind, value: string) =>
-      db.tx("receipt.opaque-id", (tx) => opaqueId(tx, kind, value)),
-    updateAvailableId: (version: string) =>
-      run(
-        db.tx("receipt.opaque-id", (tx) => opaqueId(tx, "request", `update-available:${version}`)),
-      ),
+    callerReceiptJoin,
+    onFact: actionSubscriber(stamps.host, enqueue),
     record: (...args: Parameters<typeof recordEffect>) => run(recordEffect(...args)),
-    callerReceiptJoin: (caller: Caller) =>
-      caller.kind === "pea"
-        ? run(db.tx("receipt.caller-join", (tx) => callerJoin(tx, caller)))
-        : Promise.resolve({}),
-    recordTurnDocumentRead: Effect.fn("ReceiptExport.recordTurnDocumentRead")(function* (
-      caller: Extract<Caller, { kind: "pea" }>,
-      target: DocumentActTarget,
+    submitFeedback: (
+      { component, ...note }: z.infer<typeof feedbackSchema>,
+      build?: string | null,
+    ) => feedback("ui_feedback", { ...note, ui_component: component }, webStamp(build)),
+    submitAgentFeedback: (report: z.infer<typeof agentFeedbackSchema>, caller: Caller) =>
+      feedback(
+        "agent_feedback",
+        { ...report, caller_kind: caller.kind, ...snakeKeys(callerReceiptJoin(caller)) },
+        stamps.host,
+      ),
+    diagnostics(
+      { browserSessionId, body, at }: z.infer<typeof diagnosticsSchema>,
+      build?: string | null,
     ) {
-      if (!caller.run) return;
-      const { thread, turn } = caller.run;
-      const run = { thread, turn };
-      const at = yield* Clock.currentTimeMillis;
-      yield* db.tx("receipt.document-read", (tx) => {
-        const id = opaqueId(tx, "turn-document-read", canonicalRouteInput([run, target]));
-        if (findReceipt(tx, id)) return;
-        const receipt = receiptSchema.parse({
-          schema: 1,
-          id,
-          revision: 1,
-          at: new Date(at).toISOString(),
-          stamp: stamps.host,
-          join: { ...callerJoin(tx, caller), requestId: randomUUID() },
-          body: { kind: "document-read", target, run },
-        });
-        storeReceipt(tx, receipt, at);
-      });
-    }),
-    async submitFeedback(feedback: z.infer<typeof feedbackSchema>, browserBuild?: string | null) {
-      const id = randomUUID();
-      await run(
-        Effect.gen(function* () {
-          const at = yield* Clock.currentTimeMillis;
-          const receipt = receiptSchema.parse({
-            schema: 1,
-            id,
-            revision: 1,
-            at: new Date(at).toISOString(),
-            stamp: webStamp(browserBuild),
-            join: { requestId: randomUUID() },
-            body: {
-              kind: "feedback",
-              explicitHumanSubmit: true,
-              localRef: { feedbackId: id, path: feedbackRef(id) },
-            },
-          });
-          yield* db.tx("feedback.save", (tx) => {
-            insertKv(tx, "feedback", id, JSON.stringify(feedback));
-            storeReceipt(tx, receipt, at);
-          });
+      return run(
+        recordEffect(body, { requestId: randomUUID(), browserSessionId }, webStamp(build), {
+          id: randomUUID(),
+          at,
         }),
       );
-      return (await this.deliverFeedback(id))!;
     },
-    async submitAgentFeedback(
-      report: z.infer<typeof agentFeedbackSchema>,
-      callerKind: string,
-      thread: string | null,
-      context: AgentReportContext | null,
-    ) {
-      const feedbackId = randomUUID();
-      const host = stamps.host;
-      const row: AgentFeedbackRow = {
-        ...report,
-        feedbackId,
-        at: new Date().toISOString(),
-        commit: host?.commit ?? null,
-        version: host?.version ?? null,
-        installId: host?.installId ?? null,
-        callerKind,
-        threadId: thread,
-        turnId: context?.turnId ?? null,
-        harnessProvider: context?.provider ?? null,
-        harnessModel: context?.model ?? null,
-      };
-      await run(
-        db.tx("agent-feedback.save", (tx) =>
-          insertKv(tx, "agent-feedback", feedbackId, JSON.stringify(row)),
-        ),
-      );
-      exportAgentFeedback(row);
-      return { feedbackId };
-    },
-    async deliverFeedback(id: string): Promise<FeedbackDelivery | null> {
-      let flight = flights.get(id);
-      if (!flight) {
-        flight = deliver(id);
-        flights.set(id, flight);
-        track(flight.finally(() => flights.delete(id)));
-      }
+    async close() {
+      if (!pending.size && !client) return;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        return await Promise.race([
-          flight,
-          new Promise<FeedbackDelivery>((resolve) => {
-            timer = setTimeout(
-              () =>
-                resolve({
-                  feedbackId: id,
-                  delivery: "uncertain",
-                  error:
-                    "The host kept the feedback and is still delivering it; ask again before sending it again.",
-                }),
-              DEADLINE_MS * 2,
-            );
+        await Promise.race([
+          Promise.allSettled(pending),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, DEADLINE_MS);
           }),
         ]);
+        await client?.shutdown(DEADLINE_MS);
       } finally {
         clearTimeout(timer);
       }
     },
-    async diagnostics(batch: z.infer<typeof diagnosticsSchema>, browserBuild?: string | null) {
-      for (const fact of batch.facts)
-        await run(
-          recordEffect(
-            fact.body as ReceiptFact,
-            { requestId: randomUUID(), browserSessionId: batch.browserSessionId },
-            webStamp(browserBuild),
-            { id: randomUUID(), at: fact.at },
-          ),
-        );
-      if (batch.dropped)
-        await run(
-          recordEffect(
-            {
-              kind: "usage",
-              event: "telemetry_dropped",
-              counters: { producer: "web", count: batch.dropped },
-            },
-            { requestId: randomUUID(), browserSessionId: batch.browserSessionId },
-            webStamp(browserBuild),
-          ),
-        );
-    },
-    close: () =>
-      (closing ??= (async () => {
-        clearTimeout(retryUpdates);
-        await bounded(Promise.allSettled(pending)).catch(local);
-        drained = true;
-        if (client) await bounded(client.shutdown()).catch(local);
-      })()),
   };
 }
+
 export type ReceiptExporter = ReturnType<typeof createReceiptExport>;
 
 declare const __PE_HOST_RECEIPT_BUILD__:
@@ -1197,19 +550,19 @@ function admitBuild(
   processSessionId: string,
   lane: Lane,
 ): ReceiptStamp | null {
-  const identity = receiptStampSchema
-    .unwrap()
-    .pick({ version: true, build: true, commit: true })
-    .safeParse(metadata);
-  if (!identity.success) return null;
-  const result = receiptStampSchema.safeParse({
-    ...identity.data,
-    component,
-    installId,
-    processSessionId,
-    lane,
-  });
-  return result.success ? result.data : null;
+  if (!metadata || typeof metadata !== "object") return null;
+  const { version, build, commit } = metadata as Record<string, unknown>;
+  return (
+    receiptStampSchema.safeParse({
+      version,
+      build,
+      commit,
+      component,
+      installId,
+      processSessionId,
+      lane,
+    }).data ?? null
+  );
 }
 export function admittedReceiptStamps(
   {
@@ -1219,34 +572,33 @@ export function admittedReceiptStamps(
 ) {
   const install = readOrCreateInstallId();
   const processSessionId = randomUUID();
+  const hostMeta =
+    typeof __PE_HOST_RECEIPT_BUILD__ !== "undefined"
+      ? __PE_HOST_RECEIPT_BUILD__
+      : lane === "dev"
+        ? receiptBuildStamp("dev", sourceRoot ?? undefined)
+        : null;
   return {
-    host: admitBuild(
-      "host",
-      typeof __PE_HOST_RECEIPT_BUILD__ !== "undefined"
-        ? __PE_HOST_RECEIPT_BUILD__
-        : lane === "dev"
-          ? receiptBuildStamp("dev", sourceRoot ?? undefined)
-          : null,
-      install,
-      processSessionId,
-      lane,
-    ),
+    host: admitBuild("host", hostMeta, install, processSessionId, lane),
     web: admitBuild("web", servedWebStamp, install, processSessionId, lane),
   };
 }
 export const activityExportPath = (rootPath: string) =>
   join(rootPath, productPathNames.logsDirectoryName, "host-activity.log.txt");
 
-export const writeActivityExport = (db: AuthorityDb["Service"], file: string) =>
+export const writeActivityExport = (db: AuthorityDb["Service"], file: string, previous?: string) =>
   db
     .read((tx) => readActivity(tx, 0, Number.MAX_SAFE_INTEGER))
     .pipe(
       Effect.flatMap((rows) =>
         Effect.try(() => {
+          const text = rows.map((row) => JSON.stringify(row) + "\n").join("");
+          if (text === previous) return text;
           mkdirSync(dirname(file), { recursive: true });
           const temp = `${file}.${randomUUID()}.tmp`;
-          writeFileSync(temp, rows.map((row) => JSON.stringify(row) + "\n").join(""));
+          writeFileSync(temp, text);
           renameSync(temp, file);
+          return text;
         }),
       ),
     );
@@ -1259,7 +611,6 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
       ReceiptExport,
       Effect.gen(function* () {
         const db = yield* AuthorityDb;
-        const journal = yield* ActionJournal;
         const host = yield* HostConfig;
         const desktop = yield* DesktopHostConfig;
         const admitted = {
@@ -1271,48 +622,31 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
         };
         const analytics =
           admitted.host && desktop.lane === host.lane ? analyticsConfig(host.lane) : null;
-        const after = yield* HostFactStart;
-        const run = yield* FiberSet.makeRuntimePromise();
-        const exporter = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            createReceiptExport(
-              db,
-              journal,
-              admitted,
-              after,
-              analytics
-                ? new PostHog(reveal(analytics.apiKey), {
-                    host: analytics.host,
-                    disableGeoip: true,
-                    flushAt: 1,
-                    requestTimeout: DEADLINE_MS,
-                    fetchRetryCount: 0,
-                    enableExceptionAutocapture: false,
-                  })
-                : undefined,
-              run,
-            ),
-          ),
-          (exporter) =>
-            exporter.drainActions().pipe(Effect.andThen(Effect.promise(() => exporter.close()))),
-        );
-        if (analytics)
-          yield* Effect.forkScoped(
-            exporter.drainActions().pipe(Effect.repeat(Schedule.spaced("250 millis"))),
-          );
-        yield* Effect.forkScoped(
-          writeActivityExport(db, activityExportPath(desktop.rootPath)).pipe(
+        const activityFile = activityExportPath(desktop.rootPath);
+        let lastActivity: string | undefined;
+        const syncActivity = Effect.suspend(() =>
+          writeActivityExport(db, activityFile, lastActivity).pipe(
+            Effect.tap((text) => Effect.sync(() => (lastActivity = text))),
             Effect.catchCause((cause) => Effect.logWarning("Activity export unavailable", cause)),
-            Effect.repeat(Schedule.spaced("5 minutes")),
           ),
         );
-        exporter.wakeUpdateDelivery();
-        yield* exporter.replayAgentFeedback.pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Agent feedback replay unavailable", cause),
-          ),
+        const run = yield* FiberSet.makeRuntimePromise();
+        const client = analytics
+          ? new PostHog(reveal(analytics.apiKey), {
+              host: analytics.host,
+              disableGeoip: true,
+              flushAt: 1,
+              requestTimeout: DEADLINE_MS,
+              fetchRetryCount: 0,
+              enableExceptionAutocapture: false,
+            })
+          : undefined;
+        const exporter = yield* Effect.acquireRelease(
+          Effect.sync(() => createReceiptExport(db, admitted, client, run)),
+          (exp) => syncActivity.pipe(Effect.andThen(Effect.promise(() => exp.close()))),
         );
-        if (!admitted.host) {
+        yield* Effect.forkScoped(syncActivity.pipe(Effect.repeat(Schedule.spaced("5 minutes"))));
+        if (!admitted.host)
           yield* exporter
             .recordEffect({ kind: "diagnostic", code: "identity.unavailable" })
             .pipe(
@@ -1320,7 +654,6 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
                 Effect.logWarning("Receipt telemetry unavailable", cause),
               ),
             );
-        }
         return exporter;
       }),
     );
@@ -1330,8 +663,7 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
 type NativeReceiptProducer = {
   readonly fact: ReceiptProducer;
   readonly connection: Readonly<{
-    processId: number;
-    processStartUtcUnixMs: number;
+    sessionId: string;
     lane: Lane;
     buildStamp: string | null;
   }>;
@@ -1343,14 +675,10 @@ export const acceptNativeProducer = Effect.fn("ReceiptExport.acceptNativeProduce
 ) {
   const { fact, connection: c } = producer;
   const join = yield* exporter.requestJoin(fact.join.requestId);
-  const processSessionId = yield* exporter.opaqueId(
-    "process",
-    `${c.processId}:${c.processStartUtcUnixMs}`,
-  );
   const candidate = receiptStampSchema.safeParse({
     ...fact.emitter,
     installId: exporter.stamps.host?.installId,
-    processSessionId,
+    processSessionId: c.sessionId,
     component: "revit",
     lane: c.lane,
   });
@@ -1358,57 +686,29 @@ export const acceptNativeProducer = Effect.fn("ReceiptExport.acceptNativeProduce
   yield* exporter.recordEffect(fact.body, join, stamp, { id: fact.id, at: fact.at });
 });
 
-export function recordUpdateFact(
-  exporter: ReceiptExporter,
-  fact: UpdateFact,
-  readTimings?: UpdateTimingsReader,
-) {
+export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
+  const requestId = fact.kind === "settled" ? fact.requestId : randomUUID();
+  const counters: Extract<ReceiptFact, { kind: "usage" }>["counters"] = {
+    candidateVersion: fact.version || undefined,
+    mode: fact.automatic === null ? undefined : fact.automatic ? "automatic" : "manual",
+    phase: "available",
+  };
+  if (fact.kind === "settled") {
+    counters.phase = fact.state === "ok" || fact.state === "warning" ? "finished" : "failed";
+    counters.outcome =
+      fact.state === "ok" ? "succeeded" : fact.state === "warning" ? "incomplete" : fact.state;
+    counters.fromVersion =
+      fact.fromVersion && validVersion(fact.fromVersion) ? fact.fromVersion : undefined;
+    counters.faultCode = fact.state === "failed" ? "update.failed" : undefined;
+    counters.failedLeg = fact.failedLeg ?? undefined;
+    counters.exitCode = fact.exitCode ?? undefined;
+  }
   exporter.track(
-    (async () => {
-      const requestId =
-        fact.kind === "settled" ? fact.requestId : await exporter.updateAvailableId(fact.version);
-      const timings = fact.kind === "settled" ? await updateDurations(fact, readTimings) : {};
-      const standby =
-        fact.kind === "settled" && exporter.client && exporter.stamps.host?.lane === "installed"
-          ? await readUpdateStandby(fact.receipt?.legs.at(-1)?.observedAtUtc, fact.elapsedMs)
-          : {};
-      const body: ReceiptFact = {
-        kind: "usage",
-        event: "update_outcome",
-        counters:
-          fact.kind === "available"
-            ? {
-                phase: "available",
-                candidateVersion: fact.version,
-                mode: fact.automatic ? "automatic" : "manual",
-              }
-            : {
-                phase: fact.state === "ok" || fact.state === "warning" ? "finished" : "failed",
-                ...(fact.version ? { candidateVersion: fact.version } : {}),
-                ...(fact.fromVersion && validVersion(fact.fromVersion)
-                  ? { fromVersion: fact.fromVersion }
-                  : {}),
-                outcome:
-                  fact.state === "ok"
-                    ? "succeeded"
-                    : fact.state === "warning"
-                      ? "incomplete"
-                      : fact.state,
-                ...(fact.state === "failed" ? { faultCode: "update.failed" as const } : {}),
-                ...(fact.automatic === null
-                  ? {}
-                  : { mode: fact.automatic ? "automatic" : "manual" }),
-                ...(fact.failedLeg ? { failedLeg: fact.failedLeg } : {}),
-                ...(fact.exitCode === null ? {} : { exitCode: fact.exitCode }),
-                ...timings,
-                ...standby,
-                ...updateDiagnostic(fact.state, timings),
-              },
-      };
-      await exporter.record(body, { requestId }, exporter.stamps.host, {
-        id: requestId,
-        keepFirstUpdate: true,
-      });
-    })(),
+    exporter.record(
+      { kind: "usage", event: "update_outcome", counters },
+      { requestId },
+      exporter.stamps.host,
+      { id: requestId, keepFirstUpdate: true },
+    ),
   );
 }

@@ -4,14 +4,13 @@ using System.Text.RegularExpressions;
 
 namespace Pe.Shared.Scripting.Execution;
 
-public sealed record NormalizedPodSource(ScriptSourceSet SourceSet, PodManifest Manifest, string? ProjectSeed);
+public sealed record NormalizedPodSource(ScriptSourceSet SourceSet, PodManifest Manifest, string? ProjectSeed, byte[] EntryPointBytes);
 
 public static class ScriptPodSourceNormalizer {
-    private const int MaxFiles = ScriptPodSourceBounds.MaxFileCount;
     private const int MaxFileBytes = ScriptPodMemberBounds.MaxFileBytes;
     private static readonly Analysis.ScriptEntryPointResolver Containers = new("PeScriptContainer");
 
-    public static NormalizedPodSource Normalize(ScriptPodSourceBundle bundle, string workspaceKey, string sourcePath) {
+    public static NormalizedPodSource Normalize(ScriptPodSourceBundle bundle, string sourcePath) {
         var captured = DecodeFiles(bundle);
         var selected = ScriptingSourcePath.NormalizeWorkspaceSourcePath(sourcePath, "Pod entrypoint");
         if (!captured.TryGetValue("pod.json", out var manifestBytes))
@@ -20,29 +19,19 @@ public static class ScriptPodSourceNormalizer {
         if (!manifest.Success || manifest.Manifest is null)
             throw new ArgumentException(string.Join("; ", manifest.Diagnostics.Select(d => d.Message)), PodManifestValidator.DiagnosticStage);
         var project = captured.TryGetValue("PeScripts.csproj", out var projectBytes) ? Text(projectBytes) : null;
-        var sources = captured.Where(file => string.Equals(file.Key, selected, StringComparison.OrdinalIgnoreCase)
-            || file.Key.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)).ToList();
-        if (sources.Count is < 1 or > MaxFiles)
-            throw new ArgumentException($"Pod source requires 1 to {MaxFiles} files.");
-        var directories = sources.SelectMany(file => file.Key.Split('/').Select((_, i) => string.Join("/", file.Key.Split('/').Take(i)))).Distinct().Count();
-        if (directories > ScriptPodSourceBounds.MaxDirectoryCount) throw new ArgumentException("Pod source exceeds its directory bound.");
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var files = new List<ScriptSourceFile>();
-        var total = 0;
-        foreach (var file in sources) {
-            var path = ScriptingSourcePath.NormalizeWorkspaceSourcePath(file.Key, "Pod source");
-            if (!names.Add(path)) throw new ArgumentException($"Duplicate Pod source: {path}");
-            var content = Text(file.Value);
-            total += file.Value.Length;
-            if (file.Value.Length > ScriptPodSourceBounds.MaxFileBytes || total > ScriptPodSourceBounds.MaxTotalBytes)
-                throw new ArgumentException("Pod source exceeds its byte bounds.");
+        foreach (var file in captured) {
+            var path = file.Key;
             var isEntrypoint = string.Equals(path, selected, StringComparison.OrdinalIgnoreCase);
+            if (!isEntrypoint && !path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) continue;
+            if (isEntrypoint) selected = path;
+            var content = Text(file.Value);
             if (isEntrypoint) content = Containers.WrapStatementBody(content);
             else if (Containers.IsStatementBody(content)) continue;
             files.Add(new ScriptSourceFile(path, content));
         }
-        if (!names.Contains(selected)) throw new ArgumentException("Captured Pod source lacks the selected entrypoint.");
-        return new NormalizedPodSource(new ScriptSourceSet(files, selected), manifest.Manifest, project);
+        if (!captured.TryGetValue(selected, out var bytes)) throw new ArgumentException("Captured Pod source lacks the selected entrypoint.");
+        return new NormalizedPodSource(new ScriptSourceSet(files, selected), manifest.Manifest, project, bytes);
     }
 
     public static IReadOnlyDictionary<string, byte[]> DecodeFiles(ScriptPodSourceBundle bundle) {

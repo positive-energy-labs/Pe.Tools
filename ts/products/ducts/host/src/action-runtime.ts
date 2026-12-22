@@ -6,11 +6,10 @@ const fansTool = fans.tool;
 
 import { isRecord, siblingWork, subjectOf, workKey, type WorkPath } from "@pe/host-contracts/agent";
 import { ductsDesign, ownerBlobReplacementSchema } from "@pe/ducts-contract/duct-systems/ducts";
-import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
   defineCommand,
-  HomeRead,
+  resolveOpenDocument,
   RevitRead,
   WorkRead,
   type FeedDeps,
@@ -35,16 +34,15 @@ import { z } from "zod";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
 
 import { firmLayer, workLayer, acquireSnapshotInputs, terminalFlowSlot } from "./ducts-inputs.ts";
-import { toSettingTierReads } from "./index.ts";
+import { ductLayers, type CatalogReading } from "./index.ts";
 import { acquireFreshDuctWalk, type WalkRequest } from "./walk-owner.ts";
-import { resolveFirm } from "@pe/host-internal/firm-file";
 
 import type { DuctsApply } from "@pe/host-contracts/generated";
 import { rulingsRequest } from "@pe/ducts-domain/rulings";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 import { ductWriteExpect } from "@pe/ducts-domain/write-expect";
 
-export type DuctActionDependencies = Pick<HostOffers, "files" | "cache" | "documentMark">;
+export type DuctActionDependencies = Pick<HostOffers, "cache" | "documentMark">;
 type ReadResult<A> = Effect.Effect<A, Refused, FeedDeps | RequestIdentity>;
 export type ReadSnapshot = (selector: Record<string, unknown>) => ReadResult<Capture<DuctSnapshot>>;
 type Intent = {
@@ -66,8 +64,7 @@ export interface DuctActionPreparation {
   doc: import("@pe/ducts-contract/system-work").DuctsRouteDocument;
   fans: import("@pe/ducts-contract/fans/fans").FansRouteDocument;
   firm: import("@pe/ducts-contract/duct-inputs").DuctsFirm;
-  pointer: string | null | undefined;
-  deps: DuctActionDependencies;
+  catalogs: ReadResult<CatalogReading>;
   appliedAt: string | undefined;
 }
 const ductCommands = {
@@ -224,12 +221,8 @@ export function ductActionBody(
             groups: ductsScope?.groups?.map((code) => String(subjectOf(code).key)),
             walk: fans.writeIntent.edit?.value?.walk,
           };
-          const pointer = ctx.openDoc.projectHome;
-          const settings = toSettingTierReads(yield* (yield* HomeRead).tiers("ducts", ctx.act.key));
-          const firm = firmLayer(
-            resolveFirm(yield* deps.files.firm("ducts"), ductsFirmSchema, {}),
-            settings,
-          );
+          const { settings, firm: reading, catalogs } = yield* ductLayers(ctx.act.key);
+          const firm = firmLayer(reading, settings);
           const criteria = resolveCriteria(workLayer(design), firm);
           const native = yield* RevitRead;
           const freshWalk = (request: WalkRequest) =>
@@ -279,10 +272,15 @@ export function ductActionBody(
             doc,
             fans,
             firm,
-            pointer,
-            deps,
+            catalogs,
             appliedAt,
           });
+          const { openDoc } = yield* resolveOpenDocument(ctx.target);
+          if ((openDoc.projectHome ?? null) !== (ctx.openDoc.projectHome ?? null))
+            return yield* productRefusal(
+              "The project home changed during preparation. Plan again.",
+              "document.stale",
+            );
           const expect = yield* productTry("ducts.expect", () => ductWriteExpect(decisionReads));
           const request = z.record(z.string(), z.unknown()).parse({ ...p.input, expect });
           const cells = (p.cells ?? []).map(([field, subject]): [string, string] => [
@@ -290,11 +288,11 @@ export function ductActionBody(
             subject,
           ]);
           const paths = action.entry.intentPath ? [action.entry.intentPath] : cells;
-          const tokens = new Map(
+          const edits = new Map(
             paths.map((path) => [
               JSON.stringify(path),
               owner.work.editable.some((pattern) => pattern[0] === path[0])
-                ? ctx.mint(path)
+                ? ctx.bindEdit(path)
                 : undefined,
             ]),
           );
@@ -304,7 +302,7 @@ export function ductActionBody(
             evidence: p.dependencies,
             replacement,
             cells,
-            tokens,
+            edits,
             consumes: [
               primary.key.route === ductsRoute
                 ? consumedWork(fansHandle, fans, [], fansTool.work.editable)
@@ -347,13 +345,9 @@ export function ductActionBody(
                     p.subjects ?? {},
                     p.cells,
                   );
-                  yield* step.confirm(
-                    confirmed.flatMap((path) => {
-                      const token = p.tokens.get(JSON.stringify(path));
-                      return token
-                        ? [{ token, evidence: { kind: "op-attempt", stepId: answer.stepId } }]
-                        : [];
-                    }),
+                  yield* step.retire(
+                    confirmed.flatMap((path) => p.edits.get(JSON.stringify(path)) ?? []),
+                    { kind: "op-attempt", stepId: answer.stepId },
                   );
                 } else if (action.entry.refusePlan?.(value)) {
                   return {

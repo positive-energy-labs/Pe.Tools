@@ -18,7 +18,6 @@ interface InspectorElements {
 
 interface InspectorActions {
   openModel(id: string, cfg?: string): void;
-  stepAction(action: string): void;
   openSource: (opts: { module: string }) => void;
 }
 
@@ -67,30 +66,6 @@ export function renderPartInspector(
       : (guide?.title ?? partId);
   els.inspectTag.textContent =
     (docId ? s.docs[docId]?.role : (op?.kind ?? guide?.role ?? "TLC ENTITY"))?.toUpperCase() ?? "";
-
-  const held = Object.values(s.ops).filter((item) => item.stage === "held_for_human");
-  if (partId === "human-hold" || held.length) {
-    const review = document.createElement("div");
-    review.className = "hw-slice-links";
-    const status = document.createElement("span");
-    status.textContent = `Human Hold · ${held.length} awaiting review`;
-    review.appendChild(status);
-    for (const [label, action] of [
-      ["Approve", "ApproveHeldAct"],
-      ["Reject", "RejectHeldAct"],
-    ]) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "hw-btn";
-      btn.textContent = label;
-      btn.disabled = !snapshot.transitions.some((t) => t.action === action);
-      btn.addEventListener("click", () => {
-        actions.stepAction(action);
-      });
-      review.appendChild(btn);
-    }
-    els.inspectBody.appendChild(review);
-  }
 
   if (guide) {
     for (const [title, copy] of [
@@ -161,13 +136,6 @@ export function renderPartInspector(
       queue: s.revitQueue[rId],
       documents: rDocs,
     };
-  } else if (partId === "human-hold") {
-    slice = held.map(({ seq, kind, doc, baseDigest }) => ({
-      seq,
-      kind,
-      doc: nameDoc(doc),
-      baseDigest,
-    }));
   } else if (partId === "fence-bin") {
     slice = Object.values(s.ops).filter((item) => isRefused(item.stage));
   } else if (partId === "consumers-rail") {

@@ -2,6 +2,7 @@ using Autodesk.Revit.DB.Mechanical;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Placement;
 using Pe.Shared.HostContracts.Scripting;
+using Pe.Shared.RevitData.Placement;
 using System.IO;
 using static Pe.Revit.Tests.PlacementFixture;
 
@@ -284,7 +285,7 @@ public sealed class PlacementDraftProofTests {
     }
 
     [Test]
-    public void Placement_writes_outside_a_WriteTransaction_refuse_without_changing_the_model(UIApplication ui) {
+    public void Placement_writes_without_an_open_transaction_refuse_without_changing_the_model(UIApplication ui) {
         using var f = new PlacementFixture(ui);
         var before = f.Snapshot();
         Assert.That(f.Doc.IsModifiable, Is.False);
@@ -296,7 +297,9 @@ public sealed class PlacementDraftProofTests {
         };
         foreach (var (name, call) in calls) {
             var refused = Assert.Throws<PlacementRefusedException>(() => call(), name);
-            Assert.That(refused!.Message, Does.Contain("WriteTransaction"), name);
+            Assert.That(refused!.Message, Does.Contain("open transaction on the target document").And.Contain("Transact(name, edit)"), name);
+            Assert.That(refused.FailureKind, Is.EqualTo(PlacementFailureKind.TransactionFailed), name);
+            Assert.That(PlacementBuildRules.ClassifyFailure(refused.Message), Is.EqualTo(refused.FailureKind), name);
         }
         Assert.That(f.Snapshot(), Is.EqualTo(before));
         Assert.That(f.Placeholders, Is.Empty);

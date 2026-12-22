@@ -87,7 +87,6 @@ public sealed record HostOperationDefinition(
     string? DisplayName = null,
     HostOperationAgentMetadata? Metadata = null,
     OpNeeds Needs = OpNeeds.Nothing,
-    OpActor Actor = OpActor.Any,
     Type? ArtifactMetadataType = null,
     OpCardinality Cardinality = OpCardinality.One,
     bool Internal = false

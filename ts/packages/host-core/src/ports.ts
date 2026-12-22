@@ -92,6 +92,11 @@ export interface HomeRef {
 export interface ContentEntry extends BlobRef {
   readonly address: ContentAddress;
 }
+export interface ContentFolder<E, R = never> {
+  readonly name: string;
+  readonly read: (path: string) => Effect.Effect<Uint8Array | null, E, R>;
+  readonly has: (path: string) => Effect.Effect<boolean, E, R>;
+}
 export class ContentError extends Schema.TaggedError<ContentError>()("ContentError", {
   op: Schema.Literals(["homes", "locate", "read", "list", "write", "remove"]),
   code: Schema.Literals(["home-unavailable", "conflict", "invalid-path", "denied", "io"]),
@@ -108,6 +113,9 @@ export class ContentStore extends Context.Service<
     readonly read: (
       at: ContentAddress,
     ) => Effect.Effect<Option.Option<BlobRef & { readonly bytes: Uint8Array }>, ContentError>;
+    readonly folders: (
+      under: ContentAddress,
+    ) => Effect.Effect<readonly ContentFolder<ContentError>[], ContentError>;
     readonly list: (
       under: ContentAddress,
     ) => Effect.Effect<ReadonlyArray<ContentEntry>, ContentError>;

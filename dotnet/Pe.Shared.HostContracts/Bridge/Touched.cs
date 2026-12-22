@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.Serialization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
@@ -6,6 +7,7 @@ using Newtonsoft.Json.Serialization;
 
 namespace Pe.Shared.HostContracts.Bridge;
 
+[Description("A view and its document. An operation can touch several documents.")]
 public sealed record ViewRef(string DocumentKey, string UniqueId, long Id);
 
 [JsonConverter(typeof(StringEnumConverter))]
@@ -18,6 +20,7 @@ public enum ViewLeftover {
     [EnumMember(Value = "phaseFilter")] PhaseFilter
 }
 
+[Description("A view that remained changed after a failed restore and the temporary settings left in place.")]
 public sealed record ViewLeft(ViewRef View, List<ViewLeftover> Left);
 
 [JsonConverter(typeof(StringEnumConverter))]
@@ -29,6 +32,7 @@ public enum TouchedUnknownReason {
     [EnumMember(Value = "overlapped")] Overlapped
 }
 
+[Description("Observed document effects of an operation, including changes that survive failure or cancellation. Kind identifies the result variant.")]
 [JsonConverter(typeof(TouchedConverter))]
 public abstract record Touched {
     private Touched() { }
@@ -64,18 +68,12 @@ public abstract record Touched {
         public override string Kind => "wrote";
     }
 
-    public sealed record Unauthorized(List<string> Transactions, int Added, int Modified, int Deleted) : Touched {
-        public int Added { get; } = Count(Added);
-        public int Modified { get; } = Count(Modified);
-        public int Deleted { get; } = Count(Deleted);
-        public override string Kind => "unauthorized";
-    }
-
     public sealed record Unknown(TouchedUnknownReason Reason) : Touched {
         public override string Kind => "unknown";
     }
 }
 
+[Description("The native receipt contains a payload on success or an error on failure. Both include observed document effects.")]
 public sealed record OpReceiptResponse {
     private OpReceiptResponse(Touched touched) => this.Touched = touched;
 
@@ -87,9 +85,7 @@ public sealed record OpReceiptResponse {
     public string? Outcome { get; private init; }
 
     public static OpReceiptResponse Ok(JRaw? payload, Touched touched, JRaw? evidence = null) =>
-        (touched ?? throw new ArgumentNullException(nameof(touched))) is Touched.Unauthorized
-            ? throw new ArgumentException("A success cannot carry touched: unauthorized; that call fails.", nameof(touched))
-            : new OpReceiptResponse(touched) { Payload = payload ?? new JRaw("null"), Evidence = evidence };
+        new(touched ?? throw new ArgumentNullException(nameof(touched))) { Payload = payload ?? new JRaw("null"), Evidence = evidence };
 
     public static OpReceiptResponse Failed(string error, int statusCode, Touched touched, string? outcome = null) =>
         new(touched ?? throw new ArgumentNullException(nameof(touched))) {
@@ -124,7 +120,6 @@ public sealed class TouchedConverter : JsonConverter<Touched> {
             "restored" => new Touched.Restored(Get<List<ViewRef>>("views")),
             "restoreFailed" => new Touched.RestoreFailed(Get<List<ViewLeft>>("views")),
             "wrote" => new Touched.Wrote(Get<List<string>>("transactions"), Get<int>("added"), Get<int>("modified"), Get<int>("deleted")),
-            "unauthorized" => new Touched.Unauthorized(Get<List<string>>("transactions"), Get<int>("added"), Get<int>("modified"), Get<int>("deleted")),
             "unknown" => new Touched.Unknown(Get<TouchedUnknownReason>("reason")),
             _ => throw new JsonSerializationException($"Unknown touched kind '{kind}'")
         };

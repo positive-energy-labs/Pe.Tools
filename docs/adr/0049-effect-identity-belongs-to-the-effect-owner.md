@@ -12,7 +12,6 @@ An Activity can run again after a crash. A host journal cannot establish whether
 2. Native admission fails closed. An absent terminal receipt, lost reply, interruption or ended process does not prove rollback or safe retry. Started without a terminal remains unknown. Committed in an ended incarnation distinguishes witnessed saved and unsaved state and records why the process ended. A crash may leave a recovery copy, so no host projection claims the edit is absent from all copies.
 3. The ActionJournal owns command state and keeps recovery checkpoints for each effect in a composite command. Each host file effect owns a create-only or content-addressed identity keyed by step request id. Consult that effect store to establish the outcome of its write.
 4. For an effect whose recipient cannot deduplicate or report its outcome, the effect owner records a durable started mark before acting. This covers outward delivery, process launch, and authentication transitions (OD8). If a replay finds that mark and lacks terminal evidence, report the outcome as unknown and leave recovery to the person. The mark prevents automatic repeat dispatch.
-5. [ADR 0038](0038-consent-is-a-notice-three-guards-on-project-documents.md) stands as amended by [ADR 0052](0052-no-guard-on-sending-outward.md): project synchronize and overwrite/discard return held immediately with one notice; an outward send is not held. Family saves retain their exemption. The same hold applies when the journal reconciles an earlier attempt.
 
 ## Consequences
 

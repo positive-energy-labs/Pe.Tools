@@ -10,7 +10,7 @@ export function withoutWindowKeys(search: URLSearchParams): URLSearchParams {
   return query;
 }
 
-export const windowHeldKeys = ["thread", "fixture"] as const;
+export const windowHeldKeys = ["thread"] as const;
 
 export function placeQuery(current: URLSearchParams, id: string, point = false): URLSearchParams {
   const next = new URLSearchParams({ place: id });
@@ -21,8 +21,9 @@ export function placeQuery(current: URLSearchParams, id: string, point = false):
   return next;
 }
 
-export const carryKeys = ["thread", "target", "work", "fixture", "open"] as const;
+export const carryKeys = ["thread", "target", "work", "open"] as const;
 export type Carry = Partial<Record<(typeof carryKeys)[number], string>>;
+
 export function serializeRouteQuery(query: URLSearchParams): string {
   const rest = new URLSearchParams(query);
   rest.delete("target");

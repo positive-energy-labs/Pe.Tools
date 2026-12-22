@@ -4,7 +4,6 @@ import {
   type Routes,
   shellActivity,
   callPolicies,
-  capabilityPrincipals,
 } from "@pe/host-contracts/agent";
 import { type CatalogAxes, type CatalogLink, nativeAxes } from "@pe/host-contracts/agent/catalog";
 import { commandCatalogAxes } from "@pe/host-contracts/agent/command-axes";
@@ -99,7 +98,6 @@ export function createPeCatalog<const Extra extends HttpReads>(
                         : discovery.description,
                       needs: "nothing",
                       effect: "query",
-                      principal: ["human", "pea"],
                       input: z.toJSONSchema(
                         discovery.namedReads ? valueReadInput : (discovery.input ?? row.body),
                         { io: "input" },
@@ -136,7 +134,6 @@ export function createPeCatalog<const Extra extends HttpReads>(
               needs: action.needs,
               input: z.toJSONSchema(action.input),
               effect: action.effect,
-              principal: capabilityPrincipals(action.effect === "command", action.principal),
             },
           } satisfies CatalogRow,
         },
@@ -187,7 +184,6 @@ interface CatalogRow extends CatalogLink {
     needs: string;
     input: Record<string, unknown>;
     effect: string;
-    principal?: readonly import("@pe/host-contracts/agent").Principal[];
     finds?: readonly string[];
   };
 }

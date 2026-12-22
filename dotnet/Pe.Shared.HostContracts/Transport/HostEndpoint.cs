@@ -6,7 +6,7 @@ using System.Net.Http;
 namespace Pe.Shared.HostContracts.Transport;
 
 public static class HostEndpoint {
-    private static readonly HttpClient ProbeClient = new() {
+    private static readonly HttpClient ProbeClient = new(new HttpClientHandler { AllowAutoRedirect = false }) {
         Timeout = TimeSpan.FromMilliseconds(HostRuntimeDefaults.DefaultHostProbeTimeoutMs)
     };
 

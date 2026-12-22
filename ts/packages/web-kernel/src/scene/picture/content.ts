@@ -32,7 +32,7 @@ export interface PictureContent<L extends string = string, F extends string = st
   members?: Members;
   hoverGroups?: (group: SubjectKey) => boolean;
   widen?: (key: SubjectKey) => readonly SubjectKey[];
-  capture?: { maxTriangles?: number; cuts?: SceneMeshes["cuts"]; meshes?: SceneMeshes | null };
+  capture?: { maxTriangles?: number; cuts?: SceneMeshes["cuts"] };
   lines: readonly PictureLine[];
   strands?: readonly PictureStrand[];
   over?: ReadonlySet<SubjectKey>;
