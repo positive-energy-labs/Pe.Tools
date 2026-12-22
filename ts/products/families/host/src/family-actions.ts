@@ -14,12 +14,10 @@ import {
   RevitFleet,
   RevitRead,
   defineCommand,
-  defineWorkWrite,
   sameDocumentMark,
   sealedMarkProbe,
   sha256Hex,
   type BindContext,
-  type ConfirmationToken,
   type HeavyReadCache,
   type HomeWrite,
   type Refused,
@@ -35,7 +33,7 @@ import { builtinTools } from "@pe/host-contracts/agent/semantic-actions";
 
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
-  confirmable,
+  editCell,
   consumedWork,
   openProductDocument,
   productDecode,
@@ -775,10 +773,10 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
               included: Object.keys(hashes).length > 0,
               cells: (consumed?.cells ?? []).map((cell) => ({
                 family: Agent.familyCellAddress(cell).familyName,
-                token: ctx.mint(["cells", cell]),
+                edit: ctx.bindEdit(["cells", cell]),
               })),
               patchNames,
-              patch: patchNames.length ? ctx.mint(["patch"]) : undefined,
+              patch: patchNames.length ? ctx.bindEdit(["patch"]) : undefined,
             };
           }),
         );
@@ -849,14 +847,17 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
                     Agent.workKey(p.work.key),
                     HEAVY_READ_KINDS.loadedFamilies,
                   );
-                  yield* step.confirm([
-                    ...leaf.cells.flatMap(({ family, token }) =>
-                      token && succeeded.has(family) ? [{ token, evidence }] : [],
-                    ),
-                    ...(leaf.patch && leaf.patchNames.every((name) => converged.has(name))
-                      ? [{ token: leaf.patch, evidence }]
-                      : []),
-                  ]);
+                  yield* step.retire(
+                    [
+                      ...leaf.cells.flatMap(({ family, edit }) =>
+                        edit && succeeded.has(family) ? [edit] : [],
+                      ),
+                      ...(leaf.patch && leaf.patchNames.every((name) => converged.has(name))
+                        ? [leaf.patch]
+                        : []),
+                    ],
+                    evidence,
+                  );
                 }
                 let readback: { readback?: { id: string }; readbackError?: string } = {};
                 if (succeeded.size)
@@ -973,7 +974,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
   );
   const bindMemberSave = Effect.fn("Settings.bindMemberSave")(function* (
     { work, destination }: z.output<(typeof settingsCommands)["settings.write"]["input"]>,
-    ctx: BindContext & { mintConfirmation: (cell: ConfirmationToken) => ConfirmationToken },
+    ctx: BindContext,
   ) {
     const handle = yield* scopedWork(work);
     const key = handle.key;
@@ -995,24 +996,22 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
       content: Agent.settingsCandidate(doc.basis?.rawContent ?? "{}", doc.fields),
       ...(!destination && doc.basis && { expectedSha256: doc.basis.sha256 }),
     };
-    const tokens = destination
+    const retirementCells = destination
       ? []
-      : Object.keys(doc.fields).flatMap((field) => {
-          const token = confirmable(ctx.mintConfirmation, handle, doc, ["fields", field]);
-          return token ? [token] : [];
-        });
+      : Object.keys(doc.fields).flatMap((field) => editCell(handle, doc, ["fields", field]) ?? []);
     return {
-      prepared: { ctx, handle, request, destination, tokens },
+      retirementCells,
+      prepared: { ctx, handle, request, destination, retirementCells },
       claims: [],
       footprint: [memberFootprint(member)],
       consumes: [consumedWork(handle, doc)],
     };
   });
-  const save = defineWorkWrite(
+  const save = defineCommand(
     { key: "settings.write", input: settingsCommands["settings.write"].input },
     {
       bind: bindMemberSave,
-      run: ({ ctx, handle, request, destination, tokens }, step) =>
+      run: ({ ctx, handle, request, destination, retirementCells }, step) =>
         Effect.gen(function* () {
           const { file, home, content } = yield* deps.writeMember(
             request,
@@ -1020,12 +1019,11 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             ctx.by,
           );
           if (destination) return { result: { file } };
-          yield* step.confirm(
-            tokens.map((token) => ({
-              token,
-              evidence: { kind: "home-write", seq: home.seq, sha256: home.sha256 },
-            })),
-          );
+          yield* step.retire(retirementCells, {
+            kind: "home-write",
+            seq: home.seq,
+            sha256: home.sha256,
+          });
           const live = yield* productIO("settings.publication", () => deps.readWork(handle.key));
           if (!live) return yield* refused("Member saved; its Work is no longer open");
           const publication = yield* publish({ ...handle, revision: live.revision }, ctx, [

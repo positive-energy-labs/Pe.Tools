@@ -1,25 +1,21 @@
 import { writeSealSchema } from "@pe/host-contracts/agent/write-intent";
 import { z } from "zod";
-/** Portable `defineCommand`, `defineWorkWrite`, and seal/preview helpers on `@pe/host-core`'s `Command<I, P>`. Zero Node imports. */
+/** Portable `defineCommand` and seal/preview helpers on `@pe/host-core`'s `Command<I, P>`. Zero Node imports. */
 import { Effect } from "effect";
 
 import type * as A from "@pe/host-contracts/agent";
 import { sameCaller, sameOpenFence, writePreviewSchema } from "@pe/host-contracts/agent";
-import * as C from "./journal/confirmation.ts";
 import { canonicalJson, sameJson } from "./journal/json.ts";
-import type { RequestIdentity } from "./ports.ts";
 import type * as S from "./services.ts";
 import { Refused, RevitRead } from "./services.ts";
 import { sha256Hex } from "./sha256.ts";
 
 type WriteSeal = z.infer<typeof writeSealSchema>;
 
-export const { isConfirmationToken, valueHashOf } = C;
+export const valueHashOf = (value: unknown) => sha256Hex(canonicalJson(value));
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, status, message });
 export type CommandContract<I = unknown> = { readonly key: string; readonly input?: z.ZodType<I> };
-type BindR = RevitRead | S.WorkRead | S.HomeRead | S.FeedDeps | RequestIdentity;
-type MintFn = (cell: S.RetirementCellSpec) => S.ConfirmationToken;
 
 export function defineCommand<I, P = unknown>(
   contract: CommandContract<I>,
@@ -43,62 +39,6 @@ export function defineCommand<I, P = unknown>(
     run: handlers.run,
     recover: handlers.recover,
   };
-}
-
-/** Single-bind Work-write command with deeply frozen, runtime-unforgeable confirmation tokens. */
-export function defineWorkWrite<I = unknown, P = unknown>(
-  contract: CommandContract<I>,
-  handlers: {
-    readonly bind: (
-      input: I,
-      ctx: S.BindContext & { readonly mintConfirmation: MintFn },
-    ) => Effect.Effect<S.Bound<P>, Refused, BindR>;
-    readonly run: (prepared: P, step: S.StepRunner) => Effect.Effect<S.CommandRunResult, Refused>;
-    readonly recover?: (
-      prepared: P,
-      recovery: S.StepRecovery,
-    ) => Effect.Effect<S.CommandRunResult, Refused>;
-  },
-): S.Command<I, P> {
-  return defineCommand(contract, {
-    bind: (input, ctx) =>
-      Effect.suspend(() => {
-        const bindId = Symbol(`bind:${contract.key}`);
-        let active = true;
-        const cells: C.BoundCellRecord[] = [];
-        const revoke = () => void (active = false);
-        const mintConfirmation: MintFn = (cell) => {
-          if (!active)
-            throw new Error(
-              `ConfirmationToken mint for '${contract.key}' was revoked after bind() exited.`,
-            );
-          const { token, record } = C.mintLeafToken(bindId, cells.length, cell);
-          cells.push(record);
-          return token;
-        };
-        let handoff = false;
-        let effect: Effect.Effect<S.Bound<P>, Refused, BindR>;
-        try {
-          effect = handlers.bind(input, { ...ctx, mintConfirmation });
-          if (!Effect.isEffect(effect))
-            throw new TypeError(`defineWorkWrite('${contract.key}').bind must return an Effect.`);
-          handoff = true;
-        } finally {
-          if (!handoff) revoke();
-        }
-        return effect.pipe(
-          Effect.map((bound) => {
-            revoke();
-            const sealed: S.Bound<P> = { ...bound };
-            C.attachBoundAuthority(sealed, { bindId, cells: Object.freeze([...cells]) });
-            return sealed;
-          }),
-          Effect.ensuring(Effect.sync(revoke)),
-        );
-      }),
-    run: handlers.run,
-    recover: handlers.recover,
-  });
 }
 
 const uniq = <T>(xs: ReadonlyArray<T>): T[] =>

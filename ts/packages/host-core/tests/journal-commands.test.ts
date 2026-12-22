@@ -8,7 +8,7 @@ import { eq, sql } from "drizzle-orm";
 import { Context, Deferred, Effect, Fiber } from "effect";
 import { describe, expect } from "vite-plus/test";
 import type { Claim, WorkKey } from "@pe/host-contracts/agent";
-import { AuthorityDb, defineWorkWrite, valueHashOf, type Writer } from "../src/index.ts";
+import { AuthorityDb, defineCommand, valueHashOf, type Writer } from "../src/index.ts";
 import { valueAt } from "../src/journal/json.ts";
 import {
   ActionJournal,
@@ -17,7 +17,7 @@ import {
   WorkRead,
   WorkWrite,
   type Command,
-  type ConfirmationToken,
+  type RetirementCellSpec,
   type StepRunner,
 } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
@@ -52,10 +52,10 @@ interface Input {
 }
 interface Prepared {
   readonly input: Input;
-  readonly tokens: ReadonlyArray<ConfirmationToken>;
+  readonly edits: ReadonlyArray<RetirementCellSpec>;
 }
 interface Options {
-  /** Bind mints tokens for the staged family cells at the read revision. */
+  /** Bind descriptors for the staged family cells at the read revision. */
   readonly retire?: boolean;
   /** Retire only the families the op's result names. */
   readonly perFamily?: boolean;
@@ -66,8 +66,10 @@ interface Options {
   readonly pressOn?: boolean;
   /** Run catches a refused step, notes its problem here, and carries on as if nothing happened. */
   readonly swallowed?: string[];
-  /** Select or tamper with the supplied tokens before the journal verifies them. */
-  readonly confirm?: (tokens: ReadonlyArray<ConfirmationToken>) => ReadonlyArray<ConfirmationToken>;
+  /** Select or tamper with the supplied edits before the journal verifies them. */
+  readonly confirm?: (
+    edits: ReadonlyArray<RetirementCellSpec>,
+  ) => ReadonlyArray<RetirementCellSpec>;
   /** After the first step the run says so, then waits for `resume` (never: a run still going). */
   readonly pause?: {
     readonly reached: Deferred.Deferred<void>;
@@ -85,42 +87,36 @@ const refuse = (problem: string, message: string) => new Refused({ problem, mess
 /** A real typed command: one native step per request id, in order, on the test session. */
 const makeCommand = (key: string, options: Options = {}) => {
   const calls = { bind: 0, run: 0, recover: 0 };
-  const confirmations = (
-    tokens: ReadonlyArray<ConfirmationToken>,
-    stepId: string,
-    result: unknown,
-  ) => {
+  const confirmations = (edits: ReadonlyArray<RetirementCellSpec>, result: unknown) => {
     const families = (result as { families?: string[] } | null)?.families ?? [];
-    const selected = options.confirm
-      ? options.confirm(tokens)
+    return options.confirm
+      ? options.confirm(edits)
       : options.perFamily
-        ? tokens.filter((token) => families.includes(String(token.path[1])))
-        : tokens;
-    return selected.map((token) => ({ token, evidence: { kind: "op-attempt" as const, stepId } }));
+        ? edits.filter((cell) => families.includes(String(cell.path[1])))
+        : edits;
   };
-  const command = defineWorkWrite<Input, Prepared>(
+  const command = defineCommand<Input, Prepared>(
     { key },
     {
-      bind: (input, { mintConfirmation }) =>
+      bind: (input) =>
         Effect.gen(function* () {
           calls.bind++;
           if (options.bindGate) yield* Deferred.await(options.bindGate);
-          const tokens = [];
+          const edits = [];
           if (options.retire) {
             const { doc, revision } = yield* (yield* WorkRead).get(familiesWork);
             for (const path of cells("a", "b", "c")) {
-              tokens.push(
-                mintConfirmation({
-                  work: familiesWork,
-                  consumedAt: revision,
-                  path,
-                  valueHash: valueHashOf(valueAt(doc, path)),
-                }),
-              );
+              edits.push({
+                work: familiesWork,
+                consumedAt: revision,
+                path,
+                valueHash: valueHashOf(valueAt(doc, path)),
+              });
             }
           }
           return {
-            prepared: { input, tokens },
+            retirementCells: edits,
+            prepared: { input, edits },
             claims: input.claims ?? [],
             consumes: [],
             footprint: [],
@@ -160,21 +156,19 @@ const makeCommand = (key: string, options: Options = {}) => {
               yield* Deferred.await(options.pause.resume);
             }
             if (!sent || options.pressOn) continue;
-            // This all-or-nothing fixture can name its attempt while the outcome is unknown.
-            // The journal only accepts the confirmations after that exact attempt succeeds.
-            if (sent.outcome.kind === "unknown")
-              return { confirmedTokens: confirmations(prepared.tokens, sent.stepId, null) };
+            if (sent.outcome.kind === "unknown") return {};
             if (sent.outcome.kind !== "succeeded")
               return yield* refuse(`test.${sent.outcome.kind}`, "The op did not succeed");
             result = sent.outcome.result;
             stepId = sent.stepId;
           }
           if (options.interruptAfter) return yield* Effect.interrupt;
-          return {
-            result,
-            confirmedTokens:
-              stepId && !options.swallowed ? confirmations(prepared.tokens, stepId, result) : [],
-          };
+          if (stepId && !options.swallowed)
+            yield* step.retire(confirmations(prepared.edits, result), {
+              kind: "op-attempt",
+              stepId,
+            });
+          return { result };
         }),
       ...(options.recover && {
         recover: (prepared, recovery) =>
@@ -183,14 +177,11 @@ const makeCommand = (key: string, options: Options = {}) => {
             const read = yield* recovery.opState(SESSION, prepared.input.rids[0]!);
             if (read.outcome.kind !== "succeeded")
               return yield* refuse("test.unrecovered", "Recovery could not confirm the op");
-            return {
-              result: read.outcome.result,
-              confirmedTokens: confirmations(
-                prepared.tokens,
-                prepared.input.rids[0]!,
-                read.outcome.result,
-              ),
-            };
+            yield* recovery.retire(confirmations(prepared.edits, read.outcome.result), {
+              kind: "op-attempt",
+              stepId: prepared.input.rids[0]!,
+            });
+            return { result: read.outcome.result };
           }),
       }),
     },
@@ -381,7 +372,7 @@ describe("ActionJournal.execute on in-process hosts", () => {
           ),
         ).toMatchObject({ problem: "action.receipt-consumed" });
 
-        // A run refused before sending anything gives the token back.
+        // A run refused before sending anything releases the claim.
         const unsent = makeCommand("plan.apply", { refuseFirst: true }).command;
         const refusedRun = yield* execute(
           host,
@@ -473,10 +464,9 @@ describe("ActionJournal.execute on in-process hosts", () => {
         yield* journal.reconcile();
         const settled = yield* journal.wait("park-1");
         expect(settled.state).toBe("succeeded");
-        expect(settled.retirements).toEqual([
-          { work: familiesWork, route: "families", paths: cells("a", "b", "c") },
-        ]);
-        expect(yield* workDoc(host)).toEqual({ cells: {} });
+        // The journal recovered an attempt, but no handler identified successful cells.
+        expect(settled.retirements).toEqual([]);
+        expect(yield* workDoc(host)).toEqual({ cells: { a: 1, b: 2, c: 3 } });
         expect(host.reads).toEqual(["park-1"]);
         expect(host.sent).toEqual(["park-1"]);
         expect(host.controls.revit.executionCount(SESSION, "park-1")).toBe(1);
@@ -568,7 +558,7 @@ describe("ActionJournal.execute on in-process hosts", () => {
         expect(applied.state).toBe("succeeded");
         expect(yield* workDoc(host)).toEqual({ cells: { b: 20 } });
 
-        // Per family: the run confirms only the token for a successful family.
+        // Per family: the run confirms only the cell for a successful family.
         yield* reseed;
         const perFamily = makeCommand("families.apply", { retire: true, perFamily: true }).command;
         const familyHold = yield* host.controls.revit.holdOp("ret-2");
@@ -798,7 +788,7 @@ describe("ActionJournal.execute on in-process hosts", () => {
   );
 
   effectTest(
-    "14. P-051: only bound, confirmed tokens retire cells of the exact Work and revision",
+    "14. P-051: only bound, confirmed edits retire cells of the exact Work and revision",
     () =>
       Effect.gen(function* () {
         const host = yield* bootHost("host-a");
@@ -833,45 +823,47 @@ describe("ActionJournal.execute on in-process hosts", () => {
           );
 
         // Another Work key: nothing retires, in either Work.
-        const foreign = yield* attempt("nar-1", true, (tokens) => [
-          { ...tokens[0]!, work: otherWork, valueHash: valueHashOf(9) },
+        const foreign = yield* attempt("nar-1", true, (edits) => [
+          { ...edits[0]!, work: otherWork, valueHash: valueHashOf(9) },
         ]);
-        expect(foreign).toMatchObject({ state: "succeeded", retirements: [] });
+        expect(foreign).toMatchObject({ state: "incomplete", retirements: [] });
         expect(yield* workDoc(host)).toEqual(seed);
         expect(
           (yield* as(host, human)(Context.get(host.ctx, WorkRead).get(otherWork))).doc,
         ).toEqual({ cells: { a: 9 } });
 
         // A newer consumedAt (which would retire edits made after bind): nothing retires.
-        const newer = yield* attempt("nar-2", true, (tokens) =>
-          tokens.map((token) => ({ ...token, consumedAt: token.consumedAt + 5 })),
+        const newer = yield* attempt("nar-2", true, (edits) =>
+          edits.map((cell) => ({ ...cell, consumedAt: cell.consumedAt + 5 })),
         );
-        expect(newer).toMatchObject({ state: "succeeded", retirements: [] });
+        expect(newer).toMatchObject({ state: "incomplete", retirements: [] });
         expect(yield* workDoc(host)).toEqual(seed);
 
-        // Only the genuine token retires its cell; out-of-scope paths and unconfirmed cells stay.
+        // One unbound path rejects the whole batch, including the valid first cell.
         const outside = yield* attempt("nar-3", true, ([a]) => [
           a!,
           { ...a!, path: ["cells", "z"] },
           { ...a!, path: ["notes"], valueHash: valueHashOf("keep") },
         ]);
-        expect(outside.retirements).toEqual([
-          { work: familiesWork, route: "families", paths: [["cells", "a"]] },
-        ]);
-        expect(yield* workDoc(host)).toEqual({ cells: { b: 2, c: 3 }, notes: "keep" });
+        expect(outside).toMatchObject({
+          state: "incomplete",
+          retirements: [],
+          boundRetirement: { confirmed: [] },
+        });
+        expect(yield* workDoc(host)).toEqual(seed);
 
-        // A strict subset retires exactly those cells. Keep the unconfirmed token for the next run.
-        let priorToken: ConfirmationToken | undefined;
+        // A strict subset retires exactly those cells. Keep the unconfirmed cell for the next run.
+        let priorCell: RetirementCellSpec | undefined;
         yield* attempt("nar-4", true, ([a, ...rest]) => {
-          priorToken = a;
+          priorCell = a;
           return rest;
         });
         expect(yield* workDoc(host)).toEqual({ cells: { a: 1 }, notes: "keep" });
 
-        // With no bound cells, even a genuine token from another admission retires nothing.
-        expect(priorToken).toBeDefined();
-        const unbound = yield* attempt("nar-5", false, () => [priorToken!]);
-        expect(unbound).toMatchObject({ state: "succeeded", retirements: "none" });
+        // With no bound cells, even a genuine cell from another admission retires nothing.
+        expect(priorCell).toBeDefined();
+        const unbound = yield* attempt("nar-5", false, () => [priorCell!]);
+        expect(unbound).toMatchObject({ state: "incomplete", retirements: "none" });
         expect(yield* workDoc(host)).toEqual(seed);
       }),
   );

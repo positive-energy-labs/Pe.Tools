@@ -8,7 +8,7 @@ import { sql } from "drizzle-orm";
 import { Context, Deferred, Effect } from "effect";
 import { describe, expect } from "vite-plus/test";
 import type { DocumentKey, WorkKey } from "@pe/host-contracts/agent";
-import { AuthorityDb, defineWorkWrite, valueHashOf } from "../src/index.ts";
+import { AuthorityDb, defineCommand, valueHashOf } from "../src/index.ts";
 import { valueAt } from "../src/journal/json.ts";
 import {
   ActionJournal,
@@ -16,7 +16,7 @@ import {
   WorkRead,
   WorkRoutes,
   WorkWrite,
-  type ConfirmationToken,
+  type RetirementCellSpec,
 } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
 import { as, asWrite, bootHost, DOC, fence, human, SESSION, type Host } from "./journal-harness.ts";
@@ -32,29 +32,30 @@ const rooms = (target: DocumentKey): WorkKey => ({ binding: "document", route: "
 const address = (key: WorkKey) =>
   key.binding === "document" ? `${key.route}/document:${key.target}` : "";
 
-/** Each named family receives a token, confirmed only by its own successful receipt. */
-const familiesApply = defineWorkWrite<
+/** Only the named families with successful receipts retire. */
+const familiesApply = defineCommand<
   { readonly rid: string; readonly families: readonly string[] },
-  { readonly rid: string; readonly tokens: ReadonlyArray<ConfirmationToken> }
+  { readonly rid: string; readonly edits: ReadonlyArray<RetirementCellSpec> }
 >(
   { key: "families.apply" },
   {
-    bind: (input, { mintConfirmation }) =>
+    bind: (input) =>
       Effect.gen(function* () {
         const work = families(DOC);
         const { doc, revision } = yield* (yield* WorkRead).get(work);
-        const tokens = input.families.map((name) => {
+        const edits = input.families.map((name) => {
           const path = ["cells", name];
-          return mintConfirmation({
+          return {
             work,
             consumedAt: revision,
             path,
             valueHash: valueHashOf(valueAt(doc, path)),
             stepId: input.rid,
-          });
+          };
         });
         return {
-          prepared: { rid: input.rid, tokens },
+          retirementCells: edits,
+          prepared: { rid: input.rid, edits },
           claims: [],
           consumes: [],
           footprint: [],
@@ -79,12 +80,11 @@ const familiesApply = defineWorkWrite<
           sent.outcome.result as { receipts?: { familyName: string; success: boolean }[] } | null
         )?.receipts;
         const ok = new Set((receipts ?? []).filter((r) => r.success).map((r) => r.familyName));
-        return {
-          result: sent.outcome.result,
-          confirmedTokens: prepared.tokens
-            .filter((token) => ok.has(String(token.path[1])))
-            .map((token) => ({ token, evidence: { kind: "op-attempt", stepId: sent.stepId } })),
-        };
+        yield* step.retire(
+          prepared.edits.filter((cell) => ok.has(String(cell.path[1]))),
+          { kind: "op-attempt", stepId: sent.stepId },
+        );
+        return { result: sent.outcome.result };
       }),
   },
 );
@@ -94,28 +94,29 @@ const succeeded = (...names: string[]) => ({
 });
 
 /** The whole write confirms both cells when its exact attempt succeeds. */
-const wholeApply = defineWorkWrite<
+const wholeApply = defineCommand<
   { readonly rid: string },
-  { readonly rid: string; readonly tokens: ReadonlyArray<ConfirmationToken> }
+  { readonly rid: string; readonly edits: ReadonlyArray<RetirementCellSpec> }
 >(
   { key: "families.apply-planned" },
   {
-    bind: (input, { mintConfirmation }) =>
+    bind: (input) =>
       Effect.gen(function* () {
         const work = families(DOC);
         const { doc, revision } = yield* (yield* WorkRead).get(work);
-        const tokens = ["a", "b"].map((name) => {
+        const edits = ["a", "b"].map((name) => {
           const path = ["cells", name];
-          return mintConfirmation({
+          return {
             work,
             consumedAt: revision,
             path,
             valueHash: valueHashOf(valueAt(doc, path)),
             stepId: input.rid,
-          });
+          };
         });
         return {
-          prepared: { rid: input.rid, tokens },
+          retirementCells: edits,
+          prepared: { rid: input.rid, edits },
           claims: [],
           consumes: [],
           footprint: [],
@@ -137,13 +138,8 @@ const wholeApply = defineWorkWrite<
           return yield* Effect.fail(
             new Refused({ problem: "test.failed", message: "The op failed", status: 422 }),
           );
-        return {
-          result: sent.outcome.result,
-          confirmedTokens: prepared.tokens.map((token) => ({
-            token,
-            evidence: { kind: "op-attempt", stepId: sent.stepId },
-          })),
-        };
+        yield* step.retire(prepared.edits, { kind: "op-attempt", stepId: sent.stepId });
+        return { result: sent.outcome.result };
       }),
   },
 );
@@ -239,7 +235,7 @@ describe("Work row integrity through the real journal", () => {
           revision: 4,
         });
         yield* untouchedByRetirement(host, families(DOC));
-        // The moved Work is another key: the tokens were minted for the original key.
+        // The moved Work is another key: the edits were bound to the original key.
         expect((yield* read(host, families(OTHER))).doc).toEqual({
           cells: { a: "OLD-A", b: "OLD-B" },
         });

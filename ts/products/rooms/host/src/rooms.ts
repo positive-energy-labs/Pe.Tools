@@ -52,7 +52,7 @@ export const roomWrite = (
       return {
         request: { ...input, replacing: replacement.regions ?? undefined },
         evidence: replacement,
-        token: ctx.mint(["writeIntent", key]),
+        edit: ctx.bindEdit(["writeIntent", key]),
       };
     }),
     preview
@@ -66,10 +66,7 @@ export const roomWrite = (
               body: p.request,
             });
             const result = yield* stepResult(answer);
-            if (p.token)
-              yield* step.confirm([
-                { token: p.token, evidence: { kind: "op-attempt", stepId: answer.stepId } },
-              ]);
+            if (p.edit) yield* step.retire([p.edit], { kind: "op-attempt", stepId: answer.stepId });
             return result;
           }),
   );
@@ -128,7 +125,7 @@ export const roomsSheet =
                 ([field, value]) =>
                   [
                     JSON.stringify([uniqueId, field]),
-                    { hash: valueHashOf(value), token: ctx.mint([field, regionCode(uniqueId)]) },
+                    { hash: valueHashOf(value), edit: ctx.bindEdit([field, regionCode(uniqueId)]) },
                   ] as const,
               ),
           ),
@@ -167,13 +164,11 @@ export const roomsSheet =
               p.cells.get(JSON.stringify([cell.uniqueId, cell.field]))?.hash ===
               valueHashOf(cell.value),
           );
-          yield* step.confirm(
-            confirmed.flatMap(({ uniqueId, field }) => {
-              const token = p.cells.get(JSON.stringify([uniqueId, field]))?.token;
-              return token
-                ? [{ token, evidence: { kind: "op-attempt", stepId: answer.stepId } }]
-                : [];
-            }),
+          yield* step.retire(
+            confirmed.flatMap(
+              ({ uniqueId, field }) => p.cells.get(JSON.stringify([uniqueId, field]))?.edit ?? [],
+            ),
+            { kind: "op-attempt", stepId: answer.stepId },
           );
           return { ...result, confirmed, refused: p.refused };
         }),

@@ -22,7 +22,7 @@ import {
   RevitFleet,
   RevitTransport,
   sha256Hex,
-  defineWorkWrite,
+  defineCommand,
   valueHashOf,
   writer,
   type AttemptOutcome,
@@ -37,7 +37,7 @@ import {
   WorkRead,
   WorkRoutes,
   WorkWrite,
-  type ConfirmationToken,
+  type RetirementCellSpec,
 } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
@@ -59,27 +59,28 @@ import {
 
 const familiesWork: WorkKey = { binding: "document", route: "families", target: DOC };
 const familiesApplyCmd = (stepId: string) =>
-  defineWorkWrite<
+  defineCommand<
     { readonly families: readonly string[] },
-    { readonly tokens: ReadonlyArray<ConfirmationToken> }
+    { readonly edits: ReadonlyArray<RetirementCellSpec> }
   >(
     { key: "families.apply" },
     {
-      bind: (input, { mintConfirmation }) =>
+      bind: (input) =>
         Effect.gen(function* () {
           const { doc, revision } = yield* (yield* WorkRead).get(familiesWork);
-          const tokens = input.families.map((name) => {
+          const edits = input.families.map((name) => {
             const path = ["cells", name];
-            return mintConfirmation({
+            return {
               work: familiesWork,
               consumedAt: revision,
               path,
               valueHash: valueHashOf(valueAt(doc, path)),
               stepId,
-            });
+            };
           });
           return {
-            prepared: { tokens },
+            retirementCells: edits,
+            prepared: { edits },
             claims: [],
             consumes: [
               {
@@ -113,12 +114,11 @@ const familiesApplyCmd = (stepId: string) =>
             sent.outcome.result as { receipts: { familyName: string; success: boolean }[] }
           ).receipts;
           const ok = new Set(receipts.filter((r) => r.success).map((r) => r.familyName));
-          return {
-            result: sent.outcome.result,
-            confirmedTokens: prepared.tokens
-              .filter((token) => ok.has(String(token.path[1])))
-              .map((token) => ({ token, evidence: { kind: "op-attempt", stepId: sent.stepId } })),
-          };
+          yield* step.retire(
+            prepared.edits.filter((cell) => ok.has(String(cell.path[1]))),
+            { kind: "op-attempt", stepId: sent.stepId },
+          );
+          return { result: sent.outcome.result };
         }),
     },
   );

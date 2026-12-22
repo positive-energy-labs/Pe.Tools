@@ -181,11 +181,6 @@ export interface RetirementCellSpec {
   readonly valueHash: Sha256;
   readonly stepId?: string;
 }
-export type ConfirmationToken = RetirementCellSpec;
-export type ConfirmedToken = {
-  readonly token: ConfirmationToken;
-  readonly evidence: WriteEvidence;
-};
 export interface BindContext {
   readonly by: Writer;
   readonly requestId: string;
@@ -199,6 +194,7 @@ export interface BindContext {
   }) => Effect.Effect<ReadonlyArray<ActionReceipt>>;
 }
 export interface Bound<P> {
+  readonly retirementCells?: readonly RetirementCellSpec[];
   readonly prepared: P;
   readonly claims: ReadonlyArray<Claim>;
   readonly consumes: ReadonlyArray<Consumed>;
@@ -222,10 +218,13 @@ export interface StepRunner {
     readonly input: unknown;
     readonly requestId?: string;
   }) => Effect.Effect<StepDispatched, Refused>;
-  /** Durably records token confirmations after verifying real AuthorityDb write evidence in `tx`. */
-  readonly confirm: (entries: ReadonlyArray<ConfirmedToken>) => Effect.Effect<void, Refused>;
+  /** Record one proven batch now. Settlement rechecks the evidence and protects later edits. */
+  readonly retire: (
+    cells: readonly RetirementCellSpec[],
+    evidence: WriteEvidence,
+  ) => Effect.Effect<void, Refused>;
 }
-export interface StepRecovery {
+export interface StepRecovery extends Pick<StepRunner, "retire"> {
   readonly opState: (sessionId: string, requestId: string) => Effect.Effect<Dispatched, Refused>;
   readonly contributedOpState: (
     kind: string,
@@ -234,8 +233,6 @@ export interface StepRecovery {
 }
 export interface CommandRunResult {
   readonly result?: unknown;
-  /** Runtime-unforgeable confirmation tokens paired with real write evidence for verified leaves. */
-  readonly confirmedTokens?: ReadonlyArray<ConfirmedToken>;
 }
 export interface Command<I, P = unknown> {
   readonly key: string;

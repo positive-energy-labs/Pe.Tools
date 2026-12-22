@@ -16,9 +16,9 @@ import {
 import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/node/kinds";
-import { defineCommand, defineWorkWrite, type RevitFleet, type Sha256 } from "@pe/host-core";
+import { defineCommand, type RevitFleet, type Sha256 } from "@pe/host-core";
 import {
-  confirmable,
+  editCell,
   consumedWork,
   productIO,
   productRefusal,
@@ -224,7 +224,7 @@ export function settingsFileExecutors(
     },
   );
 
-  const apply = defineWorkWrite(
+  const apply = defineCommand(
     { key: "settings.apply", input: commands["settings.apply"].input },
     {
       bind: (input, ctx) =>
@@ -266,18 +266,16 @@ export function settingsFileExecutors(
                 yield* productIO("settings.toolbar", () =>
                   resolveRibbonPage(at.tier, value, at.pointer),
                 );
-          const tokens = Object.entries(doc.fields).flatMap(([field, cell]) => {
-            const token = cell.edit
-              ? confirmable(ctx.mintConfirmation, handle, doc, ["fields", field])
-              : undefined;
-            return token ? [token] : [];
-          });
+          const retirementCells = Object.entries(doc.fields).flatMap(([field, cell]) =>
+            cell.edit ? (editCell(handle, doc, ["fields", field]) ?? []) : [],
+          );
           return {
+            retirementCells,
             prepared: {
               key: handle.key,
               by: ctx.by,
               admissionId: ctx.admissionId,
-              tokens,
+              retirementCells,
               path: saved.path,
               request: {
                 owner: at.owner,
@@ -315,16 +313,11 @@ export function settingsFileExecutors(
           if (!wrote.ok)
             return yield* productRefusal(wrote.message, "settings.write", wrote.status);
           const { ok: _ok, seq, ...file } = wrote;
-          yield* step.confirm(
-            p.tokens.map((token) => ({
-              token,
-              evidence: {
-                kind: "home-write" as const,
-                seq,
-                sha256: (file.sha256 || null) as Sha256 | null,
-              },
-            })),
-          );
+          yield* step.retire(p.retirementCells, {
+            kind: "home-write",
+            seq,
+            sha256: (file.sha256 || null) as Sha256 | null,
+          });
           // The written bytes are the next basis; a writer racing in between leaves the basis unset.
           // Post-confirm basis publish is best-effort (bounded CAS retries) so an already-committed
           // file write + confirmed home-write retirement never falsely settles as failed/notDispatched.

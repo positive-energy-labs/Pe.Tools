@@ -1,7 +1,7 @@
 import type { HostOffers } from "@pe/host-internal/product";
 import { Clock, Effect, Schema } from "effect";
 import { z } from "zod";
-import { RevitRead, RhvacRunner, sha256Hex, type ConfirmationToken } from "@pe/host-core";
+import { RevitRead, RhvacRunner, sha256Hex } from "@pe/host-core";
 import { sameOpenFence, type ActionReceipt, type ExecutionTarget } from "@pe/host-contracts/agent";
 import {
   stagedDecisions,
@@ -253,15 +253,15 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
           deleteUntouchedSeedRoom: inserts.length > 0,
         } satisfies RhvacSyncRequest;
       });
-      const tokens = (rooms: typeof linked) =>
+      const bindEdits = (rooms: typeof linked) =>
         rooms.flatMap(({ guid }) =>
-          Object.keys(edits.get(guid)?.next ?? {}).flatMap((field) => {
-            const token = ctx.mint([
-              "edits",
-              takeoffEditKey(guid, field as keyof StagedRoomEdit["next"]),
-            ]);
-            return token ? [token] : [];
-          }),
+          Object.keys(edits.get(guid)?.next ?? {}).flatMap(
+            (field) =>
+              ctx.bindEdit([
+                "edits",
+                takeoffEditKey(guid, field as keyof StagedRoomEdit["next"]),
+              ]) ?? [],
+          ),
         );
       return {
         request,
@@ -269,8 +269,8 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
         inserts,
         linked,
         replacing,
-        insertsTokens: tokens(inserts.map(({ room }) => room)),
-        updatesTokens: tokens(linked),
+        insertEdits: bindEdits(inserts.map(({ room }) => room)),
+        updateEdits: bindEdits(linked),
         expectedVersion: input.fileVersion,
         consumes: [
           {
@@ -326,12 +326,8 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
             );
             if (!result.swapped)
               return yield* productRefusal("RHVAC did not replace the target file", "rhvac.result");
-            const confirm = (tokens: readonly ConfirmationToken[], stepId: string) =>
-              step.confirm(
-                tokens.map((token) => ({ token, evidence: { kind: "op-attempt", stepId } })),
-              );
             if (result.updated === request.updates.length)
-              yield* confirm(p.updatesTokens, wrote.stepId);
+              yield* step.retire(p.updateEdits, { kind: "op-attempt", stepId: wrote.stepId });
             if (inserts.length) {
               const byNumber = new Map(
                 result.insertedRooms.map((room) => [room.number, room.identifier]),
@@ -350,7 +346,7 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
                 replacing: p.replacing,
               });
               yield* stepResult(changed);
-              yield* confirm(p.insertsTokens, changed.stepId);
+              yield* step.retire(p.insertEdits, { kind: "op-attempt", stepId: changed.stepId });
             }
             return {
               inserted: result.insertedRooms.length,
