@@ -6,6 +6,7 @@ import {
   type BuildReceipt,
 } from "./build-receipt.ts";
 import { Schema } from "effect";
+import type { OpenFence } from "./sdk-contract.ts";
 import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import {
   hostOpSafety,
@@ -87,7 +88,7 @@ const spaceBasisSchema = Schema.Struct({
  * may name later evidence of the point's own model state. `question` is
  * C# `SpaceReplayQuestion`, every payload passed through: Pe.Space validates and bounds it.
  */
-const spaceQuestionKindSchema = Schema.Literals([
+const nonSceneKinds = Schema.Literals([
   "route",
   "clearance",
   "containment",
@@ -96,18 +97,19 @@ const spaceQuestionKindSchema = Schema.Literals([
   "slice",
   "probe",
   "sweep",
-  "scene",
 ]);
+const uuid = Schema.String.check(Schema.isUUID());
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const alternativeSelector = Schema.Struct({
-  id: Schema.String.check(Schema.isUUID()),
-  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  id: uuid,
+  revision: count,
 });
 const proposalExclusions = Schema.optional(Schema.Array(Schema.String));
 const spaceQueryRequestSchema = Schema.Struct({
   alternative: Schema.optional(
     Schema.Struct({
       ...alternativeSelector.fields,
-      rehearsal: Schema.optional(Schema.String.check(Schema.isUUID())),
+      rehearsal: Schema.optional(uuid),
     }),
   ),
   documentKey: Schema.optional(Schema.String),
@@ -116,7 +118,7 @@ const spaceQueryRequestSchema = Schema.Struct({
   basis: Schema.optional(spaceBasisSchema),
   intent: Schema.optional(Schema.Literals(["saved", "analysis"])),
   question: Schema.Struct({
-    kind: spaceQuestionKindSchema,
+    kind: Schema.Literals([...nonSceneKinds.literals, "scene"]),
     proposalExclusions,
     route: Schema.optional(Schema.Unknown),
     clearance: Schema.optional(Schema.Unknown),
@@ -224,24 +226,13 @@ const spaceQueryResultSchema = Schema.Union([
   }),
   Schema.Struct({
     ...spaceQueryCommon,
-    kind: Schema.Literals([
-      "route",
-      "clearance",
-      "containment",
-      "corridor",
-      "census",
-      "slice",
-      "probe",
-      "sweep",
-    ]),
+    kind: nonSceneKinds,
     answer: Schema.Unknown,
   }),
 ]);
 
 // --- J10: Decision Compare and sync impact (host storage and offline Pe.Space only) ------------
 
-const uuid = Schema.String.check(Schema.isUUID());
-const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 /** `agent/route-state.ts` `WorkKey`: a Work bound to a document or a home file. */
 const workKeyShape = Schema.Union([
   Schema.Struct({
@@ -510,31 +501,22 @@ export {
   HOST_RPC_SDK_SESSION_HEADER,
 } from "./contracts/session-contracts.ts";
 
-const hostSessionScopeSchema = Schema.Struct({
-  session: Schema.optional(
-    Schema.Union([
-      Schema.Struct({ id: Schema.String }),
-      Schema.Struct({ pid: Schema.Number }),
-      Schema.Struct({
-        session: Schema.String,
-        processIncarnation: Schema.Struct({ pid: Schema.Number, startedAt: Schema.Number }),
-      }),
-    ]),
-  ),
+/** Transport headers decoded by readSessionScope. Asset lookups also accept plain string keys. */
+export type HostSessionScope = {
+  readonly session?:
+    | { readonly id: string }
+    | { readonly pid: number }
+    | {
+        readonly session: string;
+        readonly processIncarnation: { readonly pid: number; readonly startedAt: number };
+      }
+    | undefined;
   // Private exact attachment, never selector text. A document is named by its key alone; the
   // session is the one roster row that holds the key (ADR 0060).
-  bridgeSessionId: Schema.optional(Schema.String),
-  documentKey: Schema.optional(Schema.NonEmptyString),
-  documentFence: Schema.optional(
-    Schema.Struct({
-      incarnationId: Schema.NonEmptyString,
-      openId: Schema.NonEmptyString,
-      keyEpoch: Schema.Int,
-    }),
-  ),
-});
-
-export type HostSessionScope = Schema.Schema.Type<typeof hostSessionScopeSchema>;
+  readonly bridgeSessionId?: string | undefined;
+  readonly documentKey?: string | undefined;
+  readonly documentFence?: Readonly<OpenFence> | undefined;
+};
 
 export const HostLogTarget = {
   Host: "Host",
@@ -570,31 +552,28 @@ const hostShellOpenDataSchema = Schema.Struct({
   path: Schema.String,
 });
 
-// --- Pointers (ADR 0030 rule 10; host-contracts/agent pointers.ts): per-thread, kept until dismissed ---
-/** A SubjectRef code, or a route place in its attention codec text. */
-const pointerTargetSchema = Schema.Union([
-  Schema.String,
-  Schema.Record(Schema.String, Schema.String),
-]);
+// --- Pointers (ADR 0030 rule 10): per-thread, kept until dismissed ---
+const pointerFields = {
+  route: Schema.String,
+  /** A SubjectRef code, or a route place in its attention codec text. */
+  target: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)]),
+  label: Schema.String,
+};
 const pointerSchema = Schema.Struct({
   id: Schema.String,
-  route: Schema.String,
-  target: pointerTargetSchema,
-  label: Schema.String,
+  ...pointerFields,
   at: Schema.String,
 });
 /** An explicit thread takes precedence. Pea can omit it to use the calling thread. */
-const pointersPointRequestSchema = Schema.Struct({
-  thread: Schema.optional(Schema.String),
-  route: Schema.String,
-  target: pointerTargetSchema,
-  label: Schema.String,
-});
 const pointersThreadRequestSchema = Schema.Struct({
   thread: Schema.optional(Schema.String),
 });
+const pointersPointRequestSchema = Schema.Struct({
+  ...pointersThreadRequestSchema.fields,
+  ...pointerFields,
+});
 const pointersDismissRequestSchema = Schema.Struct({
-  thread: Schema.optional(Schema.String),
+  ...pointersThreadRequestSchema.fields,
   id: Schema.String,
 });
 const pointersDataSchema = Schema.Struct({
@@ -639,8 +618,8 @@ const podContributionSchema = Schema.Struct({
   icon: Schema.optional(Schema.String),
 });
 
-/** The content home a pod sits in (ADR 0037): its tier and the home's folder. Absent outside the homes (the demo lane). */
-const podHomeSchema = Schema.Struct({
+/** A content home's tier and folder (ADR 0037). Absent for Pods outside the homes. */
+const contentHomeSchema = Schema.Struct({
   tier: Schema.Literals(["user", "project", "firm"]),
   path: Schema.String,
 });
@@ -652,7 +631,7 @@ export const podListResponseSchema = Schema.Struct({
       name: Schema.String,
       version: Schema.String,
       folder: Schema.String,
-      home: Schema.optional(podHomeSchema),
+      home: Schema.optional(contentHomeSchema),
       entrypoints: Schema.Array(podEntrypointSchema),
       contributions: Schema.Array(podContributionSchema),
       members: Schema.Array(
@@ -680,6 +659,10 @@ const podListIdentityResponseSchema = Schema.Struct({
   identity: Schema.Struct({ id: Schema.String, folder: Schema.String }),
 });
 
+const podBundleSchema = Schema.Struct({
+  files: Schema.Array(Schema.Struct({ path: Schema.String, bytesBase64: Schema.String })),
+});
+
 /**
  * One pod's frozen execution input, read once from its admitted package. The native palette reads
  * this before it dispatches into Revit; the host never calls back into Revit to answer it.
@@ -691,12 +674,8 @@ const podCaptureResponseSchema = Schema.Struct({
   directory: Schema.String,
   entrypoints: Schema.Array(podEntrypointSchema),
   contributions: Schema.Array(podContributionSchema),
-  sourceBundle: Schema.Struct({
-    files: Schema.Array(Schema.Struct({ path: Schema.String, bytesBase64: Schema.String })),
-  }),
-  memberBundle: Schema.Struct({
-    files: Schema.Array(Schema.Struct({ path: Schema.String, bytesBase64: Schema.String })),
-  }),
+  sourceBundle: podBundleSchema,
+  memberBundle: podBundleSchema,
 });
 
 const podPromoteRequestSchema = Schema.Struct({
@@ -720,7 +699,8 @@ const podRunsRequestSchema = Schema.Struct({
   path: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-/** The C# `PodRunOrigin`: a saved member's bytes, a supplied draft, or operation input with no member. */
+/** The member origins of C# `PodRunOrigin`. Operation input consumes no member. */
+const podMemberOriginSchema = Schema.Literals(["SavedMember", "SuppliedDraft"]);
 /** The C# `PodRunOutcome`; Cancelled is its own answer, never a rollback claim. */
 const podRunOutcomeSchema = Schema.Literals(["Succeeded", "Failed", "Cancelled"]);
 
@@ -747,7 +727,7 @@ const podReceiptSchema = Schema.Union([
   }),
   Schema.Struct({
     ...podReceiptFields,
-    origin: Schema.NullOr(Schema.Literals(["SavedMember", "SuppliedDraft"])),
+    origin: Schema.NullOr(podMemberOriginSchema),
     memberPath: Schema.NullOr(Schema.String),
     memberSha256: Schema.NullOr(Schema.String),
   }),
@@ -785,31 +765,27 @@ const podMemberReadResponseSchema = Schema.Struct({
   content: Schema.String,
   sha256: Schema.String,
   bytesBase64: Schema.String,
-  home: Schema.optional(podHomeSchema),
+  home: Schema.optional(contentHomeSchema),
   /** When the file was last written, from the file itself (ISO instant). It names no writer. */
   modifiedAt: Schema.optional(Schema.String),
 });
 
 /** Create only: refuses an existing path. */
 const podMemberWriteRequestSchema = Schema.Struct({
-  pod: Schema.String,
-  path: Schema.String,
+  ...podMemberSchema.fields,
   content: Schema.String,
 });
 export type PodMemberWriteRequest = Schema.Schema.Type<typeof podMemberWriteRequestSchema>;
 
 /** Overwrite only the exact bytes the editor read. */
 const podMemberSaveRequestSchema = Schema.Struct({
-  pod: Schema.String,
-  path: Schema.String,
-  content: Schema.String,
+  ...podMemberWriteRequestSchema.fields,
   expectedSha256: Schema.String,
 });
 export type PodMemberSaveRequest = Schema.Schema.Type<typeof podMemberSaveRequestSchema>;
 
 const podMemberWrittenSchema = Schema.Struct({
-  pod: Schema.String,
-  path: Schema.String,
+  ...podMemberSchema.fields,
   sha256: Schema.String,
 });
 export type PodMemberWritten = Schema.Schema.Type<typeof podMemberWrittenSchema>;
@@ -824,6 +800,11 @@ const podMemberComposeRequestSchema = Schema.Struct({
   schemaJson: Schema.optional(Schema.String),
 });
 
+const composedMemberFields = {
+  path: Schema.String,
+  sha256: Schema.String,
+  bytesBase64: Schema.String,
+};
 export const podMemberComposeResponseSchema = Schema.Struct({
   sha256: Schema.String,
   schemaUrl: Schema.NullOr(Schema.String),
@@ -832,20 +813,11 @@ export const podMemberComposeResponseSchema = Schema.Struct({
   composed: Schema.NullOr(Schema.String),
   source: Schema.Struct({
     id: Schema.NullOr(Schema.String),
-    path: Schema.String,
-    sha256: Schema.String,
-    bytesBase64: Schema.String,
-    origin: Schema.Literals(["SavedMember", "SuppliedDraft"]),
+    ...composedMemberFields,
+    origin: podMemberOriginSchema,
   }),
   diagnostics: Schema.Array(memberIssueSchema),
-  dependencies: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      path: Schema.String,
-      sha256: Schema.String,
-      bytesBase64: Schema.String,
-    }),
-  ),
+  dependencies: Schema.Array(Schema.Struct({ id: Schema.String, ...composedMemberFields })),
   schemaValidation: Schema.Literals(["passed", "failed", "not-run", "no-schema", "unavailable"]),
   semanticValidation: Schema.Literals(["passed", "failed", "not-run", "unavailable"]),
 });
@@ -915,8 +887,7 @@ export const hostProbeDataSchema = Schema.Struct({
   homes: Schema.optional(
     Schema.Array(
       Schema.Struct({
-        tier: Schema.Literals(["user", "project", "firm"]),
-        path: Schema.String,
+        ...contentHomeSchema.fields,
         found: Schema.Literals(["documents", "override", "config", "pointer", "default"]),
       }),
     ),
@@ -1532,9 +1503,7 @@ export type OpRequestOf<K extends AnyOperationKey> = K extends TsOnlyOperationKe
     ? HostOps[K]["request"]
     : never;
 
-const hostProblemDetailsSchema = Schema.Record(Schema.String, Schema.Unknown);
-
-type HostProblemDetails = Schema.Schema.Type<typeof hostProblemDetailsSchema>;
+type HostProblemDetails = Readonly<Record<string, unknown>>;
 
 export class HostCallError extends Error {
   readonly status: number;
