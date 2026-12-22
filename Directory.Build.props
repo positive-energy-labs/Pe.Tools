@@ -35,4 +35,10 @@
         <PeRevitAddinManifestFileName>Pe.App.addin</PeRevitAddinManifestFileName>
         <PeRevitRuntimeDescriptorFileName>Pe.App.runtime.json</PeRevitRuntimeDescriptorFileName>
     </PropertyGroup>
+
+    <!-- Keep installed Pe XML docs beside the Space and Revit release binaries. -->
+    <PropertyGroup Condition="$(MSBuildProjectName.StartsWith('Pe.')) AND $(Configuration.StartsWith('Release'))">
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <NoWarn>$(NoWarn);CS1591</NoWarn>
+    </PropertyGroup>
 </Project>
