@@ -492,7 +492,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
           Effect.provideService(RequestIdentity, identity),
         ),
       ),
-    turnElementNames: (request) =>
+    turnElementNames: (request, identity) =>
       runRouteEffect(
         readJournalTurnElementNames(request, (operation, req, target) =>
           revitRead
@@ -504,20 +504,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
             .pipe(
               Effect.map((value) => ({ value, target: { ranOn: target } })),
               Effect.provide(FeedDepsNoopLayer),
-              Effect.provideService(RequestIdentity, {
-                requestId: randomUUID(),
-                caller: { kind: "human", via: "local" },
-                readOnly: true,
-              }),
             ),
         ).pipe(
           Effect.provideService(ActionJournal, journal),
           Effect.provideService(AuthorityDb, authorityDb),
-          Effect.provideService(RequestIdentity, {
-            requestId: randomUUID(),
-            caller: { kind: "human", via: "local" },
-            readOnly: true,
-          }),
+          Effect.provideService(RequestIdentity, identity),
         ),
       ),
     openDocuments,
@@ -563,7 +554,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime.workspace = routes.workspace;
   readRuntime.timeline = timeline;
   readRuntime.fleet = fleet;
-  readRuntime.shellTimeline = async (rawArgs, access) => {
+  readRuntime.shellTimeline = async (rawArgs, identified) => {
     const { document } = shellTimelineArgsSchema.parse(rawArgs);
     const { entries } = facts.read(0, (entry) => shellTimelineLogFact(entry));
     const keys = new Set([document]);
@@ -582,8 +573,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     );
     const syncs = await runPort(timelineSyncs([...keys]).pipe(Effect.provideContext(designs)));
     // History points, alternatives and pins, joined by ID from their durable owners (zero Revit).
-    // They are local History: a caller who may not keep it sees the Timeline without them.
-    const design = access.localHistory
+    const design = identified
       ? await runPort(timelineDesign([...keys]).pipe(Effect.provideContext(designs)))
       : undefined;
     return {

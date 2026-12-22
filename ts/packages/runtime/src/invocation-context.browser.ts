@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 /// <reference types="vite-plus/client" />
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import type { ActionAdmission, Caller, CapabilityActRequest } from "@pe/host-contracts/agent";
+import type { ActionAdmission, CapabilityActRequest } from "@pe/host-contracts/agent";
 export type InvocationRecord = { id: string; admission?: ActionAdmission; sentAt?: string };
 export type CliDoOutboxRecord = {
   readonly actionId: string;
@@ -10,27 +10,9 @@ export type CliDoOutboxRecord = {
   readonly contextHash: string;
 };
 
-export type RequestPrincipal =
-  | { readonly kind: "local" }
-  | { readonly kind: "tailnet"; readonly login: string; readonly authority: string };
-
-export interface InvocationContext {
-  readonly hostBaseUrl?: string;
-  readonly signal?: AbortSignal;
-  readonly beforeTool?: (name: string) => Promise<void>;
-  readonly principal?: RequestPrincipal;
-  /** The host-minted caller of the request this context serves (host side only). */
-  readonly caller?: Caller;
-  readonly device?: string;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly admissions?: Map<string, InvocationRecord>;
-}
-
 // Frozen into the served page's module graph by the web build, like `host/runtime.ts`.
 const serviceName = import.meta.env.PE_RUNTIME_SERVICE;
 
-// Browser clients already have a single user and same-origin transport, with no ambient tool scope.
-export const invocationContext = (): InvocationContext | undefined => undefined;
 export const carriesCallerContext = (): boolean => false;
 
 export function readOutbox(slot: string): InvocationRecord | undefined {

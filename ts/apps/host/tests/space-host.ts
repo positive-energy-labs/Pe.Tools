@@ -330,7 +330,7 @@ export async function bootSpaceHost(options: {
       spaceRunner: desktopSpaceRunnerLayer({ config, command: { executable: RUNNER_BINARY } }),
     },
   });
-  const { routes, services } = makePeAppLayer(
+  const { routes, services, inProc } = makePeAppLayer(
     {
       config,
       coreLayer,
@@ -393,6 +393,7 @@ export async function bootSpaceHost(options: {
 
   return {
     stateDir,
+    inProc,
     context,
     readRuntime,
     dbPath,

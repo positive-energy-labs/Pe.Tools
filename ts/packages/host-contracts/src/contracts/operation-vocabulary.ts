@@ -24,10 +24,6 @@ const hostOperationNeedsSchema = Schema.Literals([
   "family-document",
 ]);
 
-/** Source vocabulary of C# OpActor; product eligibility projects to actual principals. */
-const hostOperationActorSchema = Schema.Literals(["any", "human"]);
-export type HostOperationActor = Schema.Schema.Type<typeof hostOperationActorSchema>;
-
 const hostOperationRequestExampleSchema = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
@@ -49,7 +45,6 @@ export const hostOperationDefinitionSchema = Schema.Struct({
   description: Schema.optional(Schema.String),
   searchTerms: Schema.optional(Schema.Array(Schema.String)),
   intent: Schema.optional(hostOperationIntentSchema),
-  actor: Schema.optional(hostOperationActorSchema),
   usesTransactions: Schema.optional(Schema.Boolean),
   needs: hostOperationNeedsSchema,
   costTier: hostOperationCostTierSchema,

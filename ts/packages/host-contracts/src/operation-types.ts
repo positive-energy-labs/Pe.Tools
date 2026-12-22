@@ -583,7 +583,7 @@ const pointerSchema = Schema.Struct({
   label: Schema.String,
   at: Schema.String,
 });
-/** A person or a Page names the thread; Pea's own thread comes from its caller context, never its input. */
+/** An explicit thread takes precedence. Pea can omit it to use the calling thread. */
 const pointersPointRequestSchema = Schema.Struct({
   thread: Schema.optional(Schema.String),
   route: Schema.String,
@@ -1053,7 +1053,6 @@ export type HostLocalCatalogEntry<K extends string = TsOnlyOperationKey> = Omit<
 > & {
   readonly key: K;
   readonly origin: "host-local";
-  readonly principal?: readonly ("human" | "pea" | "page")[];
 };
 
 type BuiltinOperation = Omit<
@@ -1107,7 +1106,6 @@ export const builtinLocalSchemas = {
     needs: "project-document",
     effect: "ModelWrite",
     costTier: "Mutation",
-    principal: ["human", "pea"],
     displayName: "Build placement",
     description:
       "Solve a duct draft with intentJson, convert it on the live level, or Keep a manual conversion. Manual conversion stays replaceable until Keep. Automatic conversion keeps on success. Pin expectedGeneration and expectedTerminalIds to recheck the draft. Optionally name an alternative revision and confirmed rehearsalRunId to compare the real build. Returns a separate build receipt. Synchronization is a separate action.",
@@ -1118,7 +1116,6 @@ export const builtinLocalSchemas = {
     response: pointersDataSchema,
     // Pointing writes thread meta through the action door, never Revit or Work.
     effect: "SessionWrite",
-    principal: ["pea", "page"],
     displayName: "Point At",
     description:
       "Highlight a subject or route place for the person in this thread, without changing their selection, URL or camera. target is a SubjectRef code, or the route's attention field text (route:<r>.view fields). It remains until pointers.dismiss; a durable note is a separate findings.say.",
@@ -1129,7 +1126,6 @@ export const builtinLocalSchemas = {
   "pointers.list": {
     request: pointersThreadRequestSchema,
     response: pointersDataSchema,
-    principal: ["human", "pea", "page"],
     displayName: "Pointers",
     description: "List what this thread is pointing at, newest last.",
     requestTypeName: "PointersThreadRequest",
@@ -1140,7 +1136,6 @@ export const builtinLocalSchemas = {
     request: pointersDismissRequestSchema,
     response: pointersDataSchema,
     effect: "SessionWrite",
-    principal: ["human", "pea", "page"],
     displayName: "Dismiss Pointer",
     description: "Remove one pointer from this thread's list by id.",
     requestTypeName: "PointersDismissRequest",
@@ -1151,7 +1146,6 @@ export const builtinLocalSchemas = {
     request: hostShellOpenRequestSchema,
     response: hostShellOpenDataSchema,
     effect: "SessionWrite",
-    principal: ["human", "pea", "page"],
     displayName: "Open Path",
     description:
       "Open an existing absolute file or directory path with the operating system default handler. No Revit session is needed.",
@@ -1299,7 +1293,6 @@ export const builtinLocalSchemas = {
     request: apsTokenRequestSchema,
     response: apsPersistedTokenStatusSchema,
     effect: "SessionWrite",
-    principal: ["human", "page"],
     displayName: "APS Auth Login",
     description: "Begin an Autodesk Platform Services auth flow and persist the resulting token.",
     visibility: "EscalationVisible",
@@ -1313,7 +1306,6 @@ export const builtinLocalSchemas = {
     requestTypeName: "NoRequest",
     response: apsLogoutResultSchema,
     effect: "SessionWrite",
-    principal: ["human", "page"],
     displayName: "APS Auth Logout",
     description: "Clear the persisted Autodesk Platform Services token.",
     visibility: "EscalationVisible",
@@ -1455,7 +1447,6 @@ export const builtinLocalSchemas = {
     requestTypeName: "RehearsalRunRequest",
     responseTypeName: "RehearsalOutcome",
     responseSchemaJson: JSON.stringify(rehearsalSchema),
-    principal: ["human", "pea"] as const,
   },
   "logs.tail": {
     request: hostLogsRequestSchema,

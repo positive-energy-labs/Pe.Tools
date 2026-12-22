@@ -52,11 +52,7 @@ export const capabilityActRequestSchema = z.union([
       const parsed = scriptActInputSchema.safeParse(req.input);
       if (!parsed.success)
         for (const issue of parsed.error.issues)
-          ctx.addIssue({
-            code: "custom",
-            path: ["input", ...issue.path],
-            message: issue.message,
-          });
+          ctx.addIssue({ ...issue, path: ["input", ...issue.path] });
     }),
 ]);
 export type CapabilityActRequest = z.infer<typeof capabilityActRequestSchema>;

@@ -4,7 +4,6 @@ import {
   actionReceiptSchema,
   canonicalRouteInput,
   capabilityActOutcomeSchema,
-  capabilityPrincipals,
   doCapabilityKindOf,
   documentActTargetSchema,
   documentKeySchema,
@@ -44,6 +43,8 @@ import {
   Refused,
   RequestIdentity,
   RunRegistry,
+  resolveRoster,
+  executionTargetScope,
   sha256Hex,
   writer,
   type ActionJournal,
@@ -59,7 +60,7 @@ import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalo
 import type { RouteWorkspace } from "@pe/runtime";
 import type { CallRouteOwners } from "./call-route.ts";
 import { PackageDiscoveryExceeded } from "./pod-index.ts";
-import { resolveSessionInRoster } from "./session-inventory.ts";
+import { checkDocumentKind } from "./gateway-catalog.ts";
 
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
@@ -135,19 +136,6 @@ export function resolveOperationIntent(key: string) {
     mutates,
   };
 }
-
-const capabilityScope = (t: CapabilityActRequest["target"]): HostSessionScope =>
-  t?.kind === "document"
-    ? {
-        documentKey: t.key,
-        bridgeSessionId: t.session,
-        documentFence: "fence" in t ? t.fence : undefined,
-      }
-    : t?.kind === "session"
-      ? { bridgeSessionId: t.session }
-      : t?.kind === "sdk-session"
-        ? { session: t.selection }
-        : {};
 
 function executionOutcome(key: string, raw: unknown): CapabilityActOutcome {
   if (raw && typeof raw === "object" && "state" in raw && raw.state === "detached") {
@@ -294,7 +282,7 @@ export async function actCapability(
   const { caller } = identity;
   const { key, target, input = {} } = request;
   const kind = doCapabilityKindOf(key);
-  const scope = capabilityScope(target);
+  const scope = executionTargetScope(target);
   const refuseUnsent = (code: string, reason: string, actionId?: string) => {
     if (!AMBIGUOUS_REFUSALS.has(code)) options?.onNotDispatched?.();
     return actRefusal(code, reason, actionId);
@@ -309,11 +297,6 @@ export async function actCapability(
     return refuseUnsent(
       "capability.not-actionable",
       `Command '(none)' does not declare Internal leaf '${operation}'`,
-    );
-  if (kind === "revit" && !capabilityPrincipals(true).some((p) => p === caller.kind))
-    return refuseUnsent(
-      "capability.unavailable",
-      `Revit command '${key}' is unavailable to this caller.`,
     );
   if (kind === "op" && caller.kind === "page" && pageMayNotRun(operation))
     return refuseUnsent(
@@ -485,21 +468,17 @@ export async function actCapability(
           ...(target.session && { session: target.session }),
         };
       } else {
-        const matches = (await run(fleet.roster)).documents.filter(
-          (d) => d.act.key === target.key && (!target.session || d.sessionId === target.session),
-        );
-        if (matches.length !== 1)
+        const resolved = resolveRoster(await run(fleet.roster), scope, "native");
+        if (resolved instanceof Refused || !resolved.document) {
+          const ambiguous = resolved instanceof Refused && resolved.problem === "ambiguous";
           throw refuse(
-            matches.length > 1 ? "target.ambiguous" : "target.closed",
+            ambiguous ? "target.ambiguous" : "target.closed",
             409,
-            `Document key '${target.key}' is ${matches.length > 1 ? "ambiguous" : "closed"}.`,
+            `Document key '${target.key}' is ${ambiguous ? "ambiguous" : "closed"}.`,
           );
-        const doc = matches[0]!;
-        if (
-          (intent.needs === "project-document" && doc.isFamilyDocument === true) ||
-          (intent.needs === "family-document" && doc.isFamilyDocument === false)
-        )
-          throw refuse("target.wrong-document-kind", 409, "Target choose: wrong-document-kind");
+        }
+        const doc = resolved.document;
+        checkDocumentKind(intent.needs, doc);
         resolvedDoc = { key: doc.act.key, fence: doc.act.fence, session: doc.sessionId };
       }
     }
@@ -554,11 +533,8 @@ export async function actCapability(
     const resolveSession = async (): Promise<ExecutionTarget> => {
       if (target?.kind === "session") return target;
       if (target?.kind === "sdk-session") {
-        const m = await run(
-          Effect.flatMap(fleet.roster, (r) =>
-            resolveSessionInRoster(r, { session: target.selection }),
-          ),
-        );
+        const m = resolveRoster(await run(fleet.roster), scope);
+        if (m instanceof Refused) throw m;
         return { kind: "session", session: m.sessionId };
       }
       throw refuse("session-required", 409, `'${operation}' requires an exact Revit session`);

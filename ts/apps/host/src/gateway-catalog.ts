@@ -2,28 +2,24 @@ import {
   type Caller,
   type DocumentActTarget,
   type DocumentKey,
-  type ExecutionTarget,
   type Footprint,
-  type Principal,
 } from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { Effect, Schema } from "effect";
 import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
 
-import { Refused, RequestIdentity, type FleetRoster, type RevitRead } from "@pe/host-core";
+import {
+  Refused,
+  RequestIdentity,
+  type FleetDocument,
+  type Writer,
+  type RevitRead,
+} from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
-import { randomUUID } from "node:crypto";
+import { tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
 import { pairedDevice } from "./page-identity.ts";
 
 export { pairedDevice };
-
-/*
- * The door policy every HTTP door shares: who may call which operation, and what it runs on. Pure
- * functions of the caller, the key and the fleet roster; every refusal is the core `Refused`, so a
- * door answers it with its own status and its dotted code in `x-pe-refusal`. Write admission itself
- * is not here: it is `writer(identity)` in `@pe/host-core`, the only mint of a `Writer`.
- */
 
 type GeneratedOperation = (typeof hostOpCatalog)[number];
 const generatedByKey = new Map<string, GeneratedOperation>(
@@ -67,72 +63,19 @@ export function boundOperations(value: unknown): {
   };
 }
 
-/** One rule for /call and /actions: a declared human-only op refuses every other caller. */
-export function requireEligibleCaller(
-  definition: { key: string; principal?: readonly Principal[] },
-  caller: Caller,
-  door: string,
-) {
-  if (definition.principal && !definition.principal.some((principal) => principal === caller.kind))
-    throw refuse(
-      "human.only",
-      403,
-      `Refused at ${door}: '${definition.key}' is unavailable to ${caller.kind} callers.`,
-    );
-}
-
-/**
- * The exact target an operation runs on, resolved against the fleet roster: a host-local key runs on
- * the host; a session-scoped one on the named session; a document-scoped one on the one open
- * lifetime of the named key in that session. There is no active-document fallback.
- *
- * Departs from the old bridge-snapshot resolution, which also refused a family op on a project
- * document: `FleetDocument` does not carry the family/project bit, so that check is Revit's
- * (it refuses the wrong document kind natively). The boundary that still holds: an unopened,
- * closed or ambiguous key refuses here, before anything is dispatched.
- */
-export function gatewayTarget(
-  key: string,
-  needs: string,
-  roster: FleetRoster,
-  session?: string,
-  documentKey?: string,
-): Exclude<ExecutionTarget, { kind: "sdk-session" }> {
-  if (isTsOnlyOperationKey(key)) return { kind: "host" };
-  const sessions = session
-    ? roster.sessions.filter((row) => row.sessionId === session)
-    : roster.sessions;
-  if (!sessions.length)
-    throw refuse("no-revit-session", 503, "An SDK-resolved attachment is required");
-  if (needs === "nothing" || needs === "session") {
-    if (sessions.length > 1)
-      throw refuse("session-ambiguous", 409, "More than one Revit session is connected; name one.");
-    return { kind: "session", session: sessions[0]!.sessionId };
-  }
-  const held = documentKey
-    ? roster.documents.filter(
-        (document) =>
-          document.act.key === documentKey &&
-          sessions.some((row) => row.sessionId === document.sessionId),
-      )
-    : [];
-  const [document, ...more] = held;
-  if (!document || more.length)
-    throw refuse(
-      "read.target",
-      409,
-      "A matching exact open document lifetime is required; no active-document fallback",
-    );
-  if (needs === "project" && document.isFamilyDocument === true)
-    throw refuse("read.target", 409, `'${key}' requires a project document, not a family.`);
-  if (needs === "family" && document.isFamilyDocument === false)
-    throw refuse("read.target", 409, `'${key}' requires a family document, not a project.`);
-  return { kind: "document", ...document.act, session: document.sessionId };
+export function checkDocumentKind(needs: string, document: FleetDocument) {
+  const family = document.isFamilyDocument;
+  if (
+    (family === true && (needs === "project" || needs === "project-document")) ||
+    (family === false && (needs === "family" || needs === "family-document"))
+  )
+    throw refuse("target.wrong-document-kind", 409, "Target choose: wrong-document-kind");
 }
 
 /** Resolve one operation's catalog metadata (host-local or generated + live Revit bound catalog). */
 export async function operationDefinition(
   key: string,
+  by: Writer,
   revitRead?: RevitRead["Service"],
   sessionId?: string,
 ) {
@@ -149,14 +92,7 @@ export async function operationDefinition(
         request: {},
         target: { kind: "session", session: sessionId },
       })
-      .pipe(
-        Effect.provide(FeedDepsNoopLayer),
-        Effect.provideService(RequestIdentity, {
-          requestId: randomUUID(),
-          caller: { kind: "human", via: "local" },
-          readOnly: true,
-        }),
-      ),
+      .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provideService(RequestIdentity, by)),
   );
   const bound = boundOperations(answer.body).operations.find((row) => row.key === key);
   if (!bound)
@@ -166,21 +102,6 @@ export async function operationDefinition(
       `Operation '${key}' is not bound by the connected Revit session.`,
     );
   return bound;
-}
-
-/* ── Caller policy (moved here from the deleted control module) ─────────────────────────── */
-
-/** What Pe.App's `TsHostCallClient` asks with no context: host-local Pod reads for native scripts. */
-const ANONYMOUS_CALL_KEYS = new Set(["pod.list", "pod.capture"]);
-
-/** At /call an anonymous caller runs only the add-in's two Pod reads; every other key refuses. */
-export function admitAnonymousCall(caller: Caller, key: string): void {
-  if (caller.kind === "anonymous" && !ANONYMOUS_CALL_KEYS.has(key))
-    throw refuse(
-      "context.missing",
-      401,
-      `Refused at /call: an anonymous caller may only read Pods, not '${key}'.`,
-    );
 }
 
 /** A human-only door: anonymous is `context.missing`, any other caller `human.only`. */

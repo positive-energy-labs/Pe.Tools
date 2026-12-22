@@ -129,7 +129,6 @@ export interface Command<I = unknown, R = unknown> {
   says: string;
   dirties: readonly ActionReadingKey[];
   needs: ActionNeed;
-  principal?: readonly import("./principal.ts").Principal[];
   /** Execution category; catalogEffect is the mutation scope. */
   effect: "query" | "command";
   /** Local scope; absent only when native leaves own the effect. */

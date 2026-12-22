@@ -5,7 +5,6 @@ import {
   historyPoseSchema,
   recordedWorkSchema,
   workHandle,
-  type Caller,
   type DocumentKey,
   type HistoryPoint,
   type StatelessRead,
@@ -16,7 +15,6 @@ import { z } from "zod";
 import {
   CheckpointHistory,
   Refused,
-  RequestIdentity,
   sha256Hex,
   type CapturedWork,
   type HistoryPoint as CoreHistoryPoint,
@@ -58,22 +56,6 @@ const mapRefused = (error: Refused) =>
     status: error.status,
     problem: error.problem,
   });
-
-/** Who keeps local History: Pea, or a person here (`local` or `cli`); never a remote/shared caller. */
-export const keepsLocalHistory = (caller: Caller): boolean =>
-  caller.kind === "pea" || (caller.kind === "human" && ["local", "cli"].includes(caller.via));
-
-/** Local History requires a local/cli human caller or Pea; remote/shared callers are refused. */
-export function localHistory(caller: Caller): Effect.Effect<void, InvalidRead> {
-  if (keepsLocalHistory(caller)) return Effect.void;
-  return Effect.fail(
-    new InvalidRead({
-      message: "History is local; sharing a checkpoint needs explicit publication",
-      status: 403,
-      problem: "history.local-only",
-    }),
-  );
-}
 
 /** Off-path pose persistence inside `CheckpointHistory` so sealed checkpoints retain Page poses. */
 export const keepHistoryPose = (
@@ -180,10 +162,6 @@ const projectHistoryWork = (
     recordedWorkSchema.parse({ handle: workHandle(key, revision), revision, doc }),
   );
 
-const requireLocalAccess = Effect.flatMap(RequestIdentity, (identity) =>
-  localHistory(identity.caller).pipe(Effect.as(identity)),
-);
-
 const decodeOrBadRequest = <T>(
   schema: z.ZodType<T>,
   raw: unknown,
@@ -217,7 +195,6 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
       const reading = requireHostMount("GET", "/pe/history", "Reading");
       yield* router.add(reading.method, reading.path, (request) =>
         Effect.gen(function* () {
-          yield* requireLocalAccess;
           const query = new URL(request.originalUrl, "http://host").searchParams;
           const atParam = query.get("at");
           if (atParam) {
@@ -278,14 +255,6 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
       const act = requireHostMount("POST", "/pe/history", "Act");
       yield* router.add(act.method, act.path, (request) =>
         Effect.gen(function* () {
-          const identity = yield* requireLocalAccess;
-          if (identity.readOnly) {
-            return yield* new InvalidRead({
-              message: "Session is read-only; cannot record History checkpoints",
-              status: 403,
-              problem: "history.read-only",
-            });
-          }
           yield* requireLive(request.headers).pipe(Effect.mapError(mapRefused));
 
           const body = yield* request.json.pipe(
@@ -317,8 +286,4 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
         }),
       );
     }),
-  ).pipe(
-    Layer.merge(alternativeRoutes(localHistory)),
-    Layer.merge(buildRoutes(localHistory)),
-    Layer.provide(httpProblems),
-  );
+  ).pipe(Layer.merge(alternativeRoutes), Layer.merge(buildRoutes), Layer.provide(httpProblems));

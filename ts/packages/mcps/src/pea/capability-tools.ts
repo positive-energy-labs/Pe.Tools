@@ -19,7 +19,6 @@ import {
   assertPendingDoMatch,
   callHostDoRaw,
   cliDo,
-  parseScriptDoInput,
   readPlaceOpening,
 } from "../shared/scripting.ts";
 import { createTool, type McpToolContext, type PeaToolHost } from "../shared/tool.ts";
@@ -115,7 +114,6 @@ const PE_FIND_KEYS = [
   "description",
   "needs",
   "mutates",
-  "principal",
   "input",
   "package",
   "projection",
@@ -139,11 +137,6 @@ export const peFind = createTool({
   execute: async (input, { host }) => {
     const catalog = await readCatalog(host.baseUrl);
     if ("isError" in catalog) return catalog;
-    // A human-only row is the person's press, never Pea's move: it is not offered at all.
-    const principal = host.caller?.kind ?? "pea";
-    const offered = catalog.capabilities.filter(
-      (row) => principal !== "anonymous" && row.principal.includes(principal),
-    );
     const filtered = input.query || input.kind || input.needs || input.mutates !== undefined;
     if (!filtered)
       return {
@@ -153,10 +146,10 @@ export const peFind = createTool({
         sources: catalog.sources,
         source: await peSourceTree(),
         diagnostics: catalog.diagnostics,
-        map: capabilityMap(offered),
-        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Synchronize stays separate from Apply; Pea may synchronize, save over, or discard project state when directed on the intended target. Files sent outward go at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts own their Revit transactions natively (Transact) and can reach sibling open documents; rollback: true previews only the target document and does not undo changes to sibling documents or external files.",
+        map: capabilityMap(catalog.capabilities),
+        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Synchronize stays separate from Apply; Pea may synchronize, save over, or discard project state when directed on the intended target. Files sent outward go at once with a notice. Draft edits and receipts remain immediate. Unknown effects refuse. Scripts own their Revit transactions natively (Transact) and can reach sibling open documents; rollback: true previews only the target document and does not undo changes to sibling documents or external files.",
       };
-    const rows = Agent.findCapabilities(offered, input);
+    const rows = Agent.findCapabilities(catalog.capabilities, input);
     const documentsObservedAt = catalog.machine.legs.attachments?.observedAtUtc ?? "unknown";
     return {
       at: catalog.at,
@@ -286,9 +279,7 @@ export const peDo = createTool({
       });
     try {
       const id = parsed.actionId ?? derivedDoId(context);
-      const rawInput = coerceJsonObject(parsed.input) as Record<string, unknown> | undefined;
-      const wantInput =
-        Agent.doCapabilityKindOf(key) === "script" ? parseScriptDoInput(rawInput) : rawInput;
+      const wantInput = coerceJsonObject(parsed.input) as Record<string, unknown> | undefined;
       const wantTarget = toDoTarget(target, documentKey, session);
       const build = async () => ({
         key,
@@ -390,19 +381,6 @@ async function executeTool(
   // "Unknown capability" instead of "no document" (ACP spike 2026-09-26, REPORT2.md reduced run).
   if (!row) return refuse(input.key, `Unknown capability '${input.key}'. Find keys with pe_find.`);
   const caller = host.caller;
-  const principal = caller?.kind ?? "pea";
-  const pairedOperation =
-    caller?.kind === "external-mcp" &&
-    caller.device &&
-    (row.kind === "op" || row.kind === "script") &&
-    row.principal.includes("pea");
-  if (principal === "anonymous" || (!row.principal.includes(principal) && !pairedOperation))
-    return refuse(
-      row.key,
-      principal === "external-mcp"
-        ? "grant.context-cannot-hold: a paired MCP device calls operations and scripts only."
-        : `'${row.key}' is human-only. Ask the user to press it in the ${row.title.split(":")[0]} workspace.`,
-    );
   if (
     row.kind === "page" &&
     input.input &&

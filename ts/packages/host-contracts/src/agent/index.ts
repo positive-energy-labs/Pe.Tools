@@ -23,7 +23,6 @@ export * from "./navigation.ts";
 export * from "./page-keys.ts";
 export * from "./parameter-links.ts";
 export * from "./plugin.ts";
-export * from "./principal.ts";
 export * from "./reading.ts";
 export * from "./receipts.ts";
 export * from "./route-address.ts";

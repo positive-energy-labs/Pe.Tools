@@ -32,7 +32,6 @@ import type { HttpRouter } from "effect/http";
 import { resolve as absolutePath } from "node:path";
 import { catalogWorkExecutors } from "./catalog-work-actions.ts";
 import type { RouteWorkspace } from "@pe/runtime";
-import { operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
 import { fleetCurrentDocument, fleetLifetime } from "./fleet-helpers.ts";
 import type { PictureCaptureStore } from "./captures-route.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
@@ -293,11 +292,6 @@ export function bindCommandRuntime(
           Effect.gen(function* () {
             if (ctx.target?.kind !== "host")
               return yield* productRefusal(`'${key}' requires the host target`, "target.invalid");
-            yield* Effect.tryPromise({
-              try: async () =>
-                requireEligibleCaller(await operationDefinition(key), ctx.by.caller, "/actions"),
-              catch: toRefused,
-            });
             const { input, paths } = yield* op.prepare(raw);
             return {
               prepared: input,

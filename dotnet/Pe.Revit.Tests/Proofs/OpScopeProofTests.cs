@@ -40,7 +40,7 @@ public sealed class OpScopeProofTests {
     private static Committed MutantRead(NoRequest _, ProjectDocument document) => CommitLevel(document.Value);
 
     // The control: the same commit under a ModelWrite scope.
-    [Op("test.scope.control-write", OpSubject.None, OpTouches.Metadata, Does = "Commit a level under a ModelWrite scope.", Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
+    [Op("test.scope.control-write", OpSubject.None, OpTouches.Metadata, Does = "Commit a level under a ModelWrite scope.", IsPublic = false, Thread = OpThread.Revit)]
     private static Committed ControlWrite(NoRequest _, ProjectDocument document, ModelWrite scope) => CommitLevel(document.Value);
 
     [Op("test.scope.failed-discard", OpSubject.None, OpTouches.Metadata, Does = "Leave a committed level after failed discard.", IsPublic = false, Thread = OpThread.Revit)]

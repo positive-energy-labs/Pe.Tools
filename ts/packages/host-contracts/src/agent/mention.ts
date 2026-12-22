@@ -5,12 +5,7 @@ import type { Machine, MachineSession } from "./machine.ts";
  * hop lands aligned. Every door (web composer, `pea find`, `pe_find`) finds mentionable things in
  * the one capability catalog and builds a mention with `mentionOf`.
  */
-import {
-  capabilityPrincipals,
-  defaultCapabilityIcon,
-  type Capability,
-  type CapabilityRecent,
-} from "./capability.ts";
+import { defaultCapabilityIcon, type Capability, type CapabilityRecent } from "./capability.ts";
 
 export type MentionMachine = {
   readonly revit: {
@@ -47,7 +42,6 @@ export function documentRows(catalog: { machine: MentionMachine }): Capability[]
         needs: "nothing",
         effect: "query",
         mutates: false,
-        principal: capabilityPrincipals(false),
         input: {},
         source: "inventory",
         rank: doc.isActive ? 1 : 0,

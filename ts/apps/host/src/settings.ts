@@ -43,7 +43,6 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { invocationContext } from "@pe/runtime/context";
 import { contentHomes, ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
 import { resolveDesktopHostConfig } from "./desktop-config.ts";
 import { fileWorkRefusal } from "./file-homes.ts";
@@ -497,13 +496,10 @@ const throughDoor = (
       );
     }
     const ambientIdentity = Option.getOrUndefined(yield* Effect.serviceOption(RequestIdentity));
-    const fallbackCaller = invocationContext()?.caller ?? { kind: "anonymous" as const };
-    // P-045: prefer the live fiber's RequestIdentity (preserving readOnly); non-HTTP callers
-    // fail closed to readOnly: true for anonymous / external-mcp callers.
     const identity: RequestIdentityValue = ambientIdentity ?? {
       requestId: randomUUID(),
-      caller: fallbackCaller,
-      readOnly: fallbackCaller.kind !== "human" && fallbackCaller.kind !== "pea",
+      caller: { kind: "anonymous" },
+      readOnly: true,
     };
     return yield* Effect.tryPromise({
       try: async () => {

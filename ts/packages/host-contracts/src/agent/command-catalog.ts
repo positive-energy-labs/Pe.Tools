@@ -157,8 +157,6 @@ type DoorPolicy = CatalogAxes & {
 };
 type DoorDiscovery = { description: string; input?: z.ZodType; namedReads?: true };
 type DoorOptions = {
-  principal?: ReturnType<typeof route>["principal"];
-  permission?: ReturnType<typeof route>["permission"];
   format?: ReturnType<typeof route>["format"];
   query?: z.ZodType;
   discovery?: DoorDiscovery;
@@ -175,9 +173,9 @@ function door(owner: ReturnType<typeof route>["owner"]) {
     body: B,
     output: O,
     policy: DoorPolicy,
-    { principal = "read", permission = principal, format, query, discovery }: DoorOptions = {},
+    { format, query, discovery }: DoorOptions = {},
   ): HttpDoor<P, B, O> => {
-    const transport = route(method, path, body, output, principal, owner, permission, format);
+    const transport = route(method, path, body, output, owner, format);
     return {
       ...transport,
       policy,
@@ -217,14 +215,10 @@ const history = door("history");
 /** Each builtin HTTP door owns its transport, budgets and discovery. Domain schemas retain their owners. */
 export const httpRoutes = {
   "places.get": pe("GET", "/pe/places", none, placesReadingSchema, metadataRead),
-  "places.put": pe("PUT", "/pe/places", shellActSchema, shellActResultSchema, metadataWrite, {
-    principal: "human",
-  }),
+  "places.put": pe("PUT", "/pe/places", shellActSchema, shellActResultSchema, metadataWrite),
   // This machine's chosen firm and user homes (`state\homes.json`) and the homes they resolve to.
   "homes.get": pe("GET", "/pe/homes", none, homesStatusSchema, metadataRead),
-  "homes.put": pe("PUT", "/pe/homes", homesPatchSchema, homesStatusSchema, metadataWrite, {
-    principal: "human",
-  }),
+  "homes.put": pe("PUT", "/pe/homes", homesPatchSchema, homesStatusSchema, metadataWrite),
   // The Aperture gateway lane: the URL Pe keeps, and the T3 provider instances it provisions.
   "aperture.get": pe("GET", "/pe/aperture", none, apertureStatusSchema, metadataRead),
   "aperture.put": pe(
@@ -233,7 +227,6 @@ export const httpRoutes = {
     apertureSaveSchema,
     apertureStatusSchema,
     metadataWrite,
-    { principal: "human" },
   ),
   "families.readings": gateway(
     "GET",
@@ -268,7 +261,6 @@ export const httpRoutes = {
     threadPresenceSchema,
     ok,
     sessionWrite,
-    { principal: "caller" },
   ),
   "features.get": pe("GET", "/pe/features", none, hostDescriptorSchema, metadataRead),
   "machine.bootstrap": pe(
@@ -277,7 +269,6 @@ export const httpRoutes = {
     bootstrapAlignmentSchema,
     actionReceipt,
     axes("Session", "SessionWrite", "Mutation"),
-    { principal: "human", permission: "admin" },
   ),
   // Raw reads can retain captures or use transactions. Budget for scripts and the widest footprint.
   "operation.call": gateway(
@@ -286,7 +277,6 @@ export const httpRoutes = {
     z.object({ key: z.string().min(1), request: z.unknown().optional() }),
     z.unknown(),
     modelGateway(({ reads }) => [...reads, "scripting.execute"]),
-    { permission: "operation" },
   ),
   "blobs.put": gateway(
     "POST",
@@ -295,7 +285,6 @@ export const httpRoutes = {
     blobRefSchema,
     axes("None", "SessionWrite", "Bounded"),
     {
-      principal: "human-or-pea",
       discovery: {
         description:
           "Retain uploaded bytes before command admission. Send fileName and base64, then use the returned immutable BlobRef as command input.",
@@ -308,17 +297,12 @@ export const httpRoutes = {
     actionAdmissionSchema,
     actionReceipt,
     modelGateway(({ commands }) => commands),
-    { principal: "caller" },
   ),
   "actions.read": gateway("GET", "/actions", none, actionList, sessionRead),
-  "action.cancel": gateway(
-    "POST",
-    "/actions/cancel",
-    actionControlInputSchema,
-    actionReceipt,
-    { ...commandTable["action.cancel"].axes, uses: [] },
-    { principal: "caller" },
-  ),
+  "action.cancel": gateway("POST", "/actions/cancel", actionControlInputSchema, actionReceipt, {
+    ...commandTable["action.cancel"].axes,
+    uses: [],
+  }),
   // The Pod inventory read survives the route tier (ADR 0045): the lifecycle answers it, plugin.update toggles it.
   "plugins.list": plugins("GET", "/pe/plugins", none, z.array(pluginStatusSchema), metadataRead),
   "plugin.update": plugins(
@@ -327,7 +311,6 @@ export const httpRoutes = {
     z.strictObject({ enabled: z.boolean() }),
     z.array(pluginStatusSchema),
     axes("None", "SessionWrite", "Mutation"),
-    { principal: "human", permission: "admin" },
   ),
   "thread-work.get": pe("GET", "/pe/thread-work", none, threadWorkSnapshotSchema, sessionRead),
   "turn.element-names": pe(
@@ -352,7 +335,6 @@ export const httpRoutes = {
     capabilityActRequestSchema,
     capabilityActOutcome,
     axes("Document", "ModelWrite", "Expensive", ["revit.apply.command.execute"]),
-    { principal: "caller" },
   ),
   "contributions.read": pe(
     "GET",
@@ -375,7 +357,6 @@ export const httpRoutes = {
     feedbackSchema,
     feedbackReceiptSchema,
     axes("None", "SessionWrite", "Bounded"),
-    { principal: "human" },
   ),
   "feedback.deliver": pe(
     "POST",
@@ -383,7 +364,6 @@ export const httpRoutes = {
     none,
     feedbackReceiptSchema,
     axes("None", "SessionWrite", "Expensive"),
-    { principal: "human" },
   ),
   "agent-feedback.submit": pe(
     "POST",
@@ -391,7 +371,6 @@ export const httpRoutes = {
     agentFeedbackSchema,
     z.strictObject({ feedbackId: z.uuid() }),
     axes("Session", "SessionWrite", "Bounded"),
-    { principal: "caller" },
   ),
   "diagnostics.submit": pe(
     "POST",
@@ -399,7 +378,6 @@ export const httpRoutes = {
     diagnosticsSchema,
     z.object({ accepted: z.boolean() }),
     axes("None", "SessionWrite", "Bounded"),
-    { principal: "human" },
   ),
   "work.list": pe("GET", "/pe/route-state", none, z.array(object), metadataRead),
   "work.get": pe(
@@ -415,7 +393,6 @@ export const httpRoutes = {
     workWriteSchema,
     object,
     axes("Document", "SessionWrite", "Bounded"),
-    { principal: "human-or-pea" },
   ),
   // The Timeline's step door (ADR 0042): the caller's own next step across a Place's Works. The
   // caller sends back the step `work.timeline` showed it; `:route` only names the Place's route.
@@ -425,7 +402,6 @@ export const httpRoutes = {
     workStepRequestSchema,
     object,
     axes("Document", "SessionWrite", "Bounded"),
-    { principal: "human-or-pea" },
   ),
   "reads.value": pe(
     "POST",
@@ -447,7 +423,6 @@ export const httpRoutes = {
     spacePinInputSchema,
     spacePinSchema,
     axes("Document", "SessionWrite", "Bounded"),
-    { principal: "human-or-pea" },
   ),
   "space.pin-read": pe(
     "GET",
@@ -492,7 +467,6 @@ export const httpRoutes = {
     alternativeForkRequestSchema,
     alternativeViewSchema,
     axes("Document", "SessionWrite", "Bounded"),
-    { principal: "human-or-pea" },
   ),
   "alternatives.work": history(
     "POST",
@@ -500,7 +474,6 @@ export const httpRoutes = {
     alternativeWorkRequestSchema,
     alternativeViewSchema,
     axes("Document", "SessionWrite", "Bounded"),
-    { principal: "human-or-pea" },
   ),
   "alternatives.adopt": history(
     "POST",
@@ -508,7 +481,6 @@ export const httpRoutes = {
     alternativeAdoptRequestSchema,
     adoptedSchema,
     axes("Document", "SessionWrite", "Bounded"),
-    { principal: "human-or-pea" },
   ),
   "targets.resolve": history(
     "POST",
@@ -523,7 +495,6 @@ export const httpRoutes = {
     targetsStageRequestSchema,
     targetsStageResultSchema,
     axes("Document", "SessionWrite", "Bounded"),
-    { principal: "human-or-pea" },
   ),
   "space.scene-artifact": pe(
     "GET",
@@ -534,12 +505,8 @@ export const httpRoutes = {
     { format: "asset" },
   ),
   "view.get": pe("GET", "/pe/route-view/:route", none, object, axes("Session", "Read", "Cheap")),
-  "view.open": pe("POST", "/pe/route-view/:route/open", routeViewOpenSchema, object, sessionWrite, {
-    principal: "caller",
-  }),
-  "view.set": pe("POST", "/pe/route-view/:route/set", routeViewSetSchema, object, sessionWrite, {
-    principal: "caller",
-  }),
+  "view.open": pe("POST", "/pe/route-view/:route/open", routeViewOpenSchema, object, sessionWrite),
+  "view.set": pe("POST", "/pe/route-view/:route/set", routeViewSetSchema, object, sessionWrite),
   "page.native-view.register": pages(
     "POST",
     "/pe/native-view",
@@ -549,7 +516,6 @@ export const httpRoutes = {
     }),
     z.strictObject({ credential: z.string(), origins: z.array(z.string()) }),
     sessionWrite,
-    { principal: "human" },
   ),
   "page.native-view.read": pages(
     "GET",
@@ -562,16 +528,13 @@ export const httpRoutes = {
     }),
     axes("Session", "Read", "Cheap"),
   ),
-  "page.native-view.retire": pages("DELETE", "/pe/native-view", none, ok, sessionWrite, {
-    principal: "human",
-  }),
+  "page.native-view.retire": pages("DELETE", "/pe/native-view", none, ok, sessionWrite),
   "page.publish": pages(
     "POST",
     "/pe/pages/publish",
     pagePublicationSchema,
     pagePublicationResultSchema,
     axes("None", "SessionWrite", "Mutation"),
-    { principal: "human-or-pea" },
   ),
   "page.seen": pages(
     "POST",
@@ -579,7 +542,6 @@ export const httpRoutes = {
     pageSeenSchema,
     z.strictObject({ accepted: z.literal(true) }),
     metadataWrite,
-    { principal: "human" },
   ),
   "page.call": pages(
     "POST",
@@ -591,7 +553,6 @@ export const httpRoutes = {
     }),
     z.unknown(),
     modelGateway(["route:operation.call"]),
-    { principal: "caller", permission: "operation" },
   ),
   "page.act": pages(
     "POST",
@@ -605,16 +566,13 @@ export const httpRoutes = {
     }),
     object,
     modelGateway(["route:actions.admit"]),
-    { principal: "caller", permission: "operation" },
   ),
   "page.state": pages("GET", "/pages/:slug/state", none, object, axes("None", "Read", "Bounded")),
   // A Page's load works only on its own paths (ADR 0062 rule 3): its catalogue search and its own
   // acts' outcomes are these two doors, which cross to `capabilities.find` and `actions.read` as it.
   "page.find": pages("GET", "/pages/:slug/find", none, capabilityList, sessionRead),
   "page.actions": pages("GET", "/pages/:slug/actions", none, actionList, sessionRead),
-  "page.append": pages("POST", "/pages/:slug/events", object, object, metadataWrite, {
-    principal: "caller",
-  }),
+  "page.append": pages("POST", "/pages/:slug/events", object, object, metadataWrite),
   "page.events": pages(
     "GET",
     "/pages/:slug/events",
@@ -632,7 +590,6 @@ export const httpRoutes = {
     }),
     none,
     axes("None", "SessionWrite", "Bounded"),
-    { principal: "caller" },
   ),
 };
 export type Routes = typeof httpRoutes;

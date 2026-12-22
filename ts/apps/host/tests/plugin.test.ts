@@ -156,9 +156,13 @@ test("bundled dev host serves every Page library from the checkout", async () =>
 test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & guest isolation, serves HTTP/MCP/WS, writes schemaVersion 3 receipt, handles /admin/shutdown, and closes DBs cleanly", async () => {
   const mod = await loadBundledPlugin();
   let authResult: T3PluginAuthResult = { kind: "absent" };
-  const harness = createMockPluginServer(() => authResult);
-
-  await mod.default(harness.host);
+  const healthHeaders: Array<string | string[] | undefined> = [];
+  const harness = createMockPluginServer((req) => {
+    if (req.url === "/host/status") healthHeaders.push(req.headers["x-pe-service-token"]);
+    return authResult;
+  });
+  let active = false;
+  await mod.default({ ...harness.host, hasLiveRun: () => active });
 
   // `pea` rides beside `t3-code` in every provider session T3 opens, at Pe's one MCP path.
   expect(harness.mcpServers).toEqual([{ name: "pea", path: "/pe/mcp" }]);
@@ -202,6 +206,33 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     expect(statusRes.status).toBe(200);
     expect(await statusRes.json()).toMatchObject({ serviceName: hostOwnership.serviceName });
 
+    expect(statusRes.headers.has("x-pe-active-run")).toBe(false);
+    active = true;
+    const serviceHeaders = { "x-pe-service-token": reveal(serviceFile!.token) };
+    healthHeaders.length = 0;
+    for (const headers of [{}, { "x-pe-service-token": "invalid" }, serviceHeaders]) {
+      const health = await fetch(`${base}/host/status`, { headers });
+      expect(health.status).toBe(200);
+      expect(health.headers.get("x-pe-active-run")).toBe("1");
+      expect(await health.json()).toMatchObject({ serviceName: hostOwnership.serviceName });
+    }
+    active = false;
+    expect(healthHeaders).toEqual([undefined, undefined, undefined]);
+    for (const route of ["/pe/features", "/host/status/", "/host/status?peRuntimeService=other"]) {
+      const refused = await fetch(base + route, { headers: serviceHeaders });
+      expect(refused.status).toBe(403);
+      await refused.body?.cancel();
+    }
+    for (const key of ["pod.list", "pod.capture"]) {
+      const denied = await fetch(`${base}/call`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key }),
+      });
+      expect(denied.status).toBe(401);
+      expect(denied.headers.get("x-pe-refusal")).toBe("context.missing");
+    }
+
     const coldFind = await fetch(`${base}/find`);
     expect(coldFind.status).toBe(200);
     expect(coldFind.headers.get("content-type")).toContain("text/html");
@@ -229,6 +260,16 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       "content-type": "application/json",
       "x-pe-context": readFileSync(tokenPath, "utf8"),
     };
+    for (const headers of [humanHeaders, serviceHeaders]) {
+      const route = headers === humanHeaders ? "/call" : "/admin/shutdown";
+      const result = await fetch(base + route, {
+        method: "POST",
+        headers: { ...headers, "x-pe-runtime-service": "wrong-runtime" },
+      });
+      expect(result.status).toBe(403);
+      expect(result.headers.get("x-pe-refusal")).toBe("runtime.owner-mismatch");
+    }
+    expect(harness.shutdownRequested).toBe(0);
     const apertureTiersRead = await fetch(`${base}/call`, {
       method: "POST",
       headers: humanHeaders,

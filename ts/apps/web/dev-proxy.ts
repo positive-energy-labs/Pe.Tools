@@ -70,7 +70,7 @@ function readHostRequest(method: string, url: string, body?: unknown): boolean {
   }
   if (method !== "GET") return false;
   return (
-    matchPeRoute(method, path)?.route.permission === "read" ||
+    matchPeRoute(method, path) !== undefined ||
     [
       FEED_PATH,
       "/host/status",

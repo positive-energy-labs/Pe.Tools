@@ -1,6 +1,6 @@
 import type { ExecutionTarget } from "@pe/host-contracts/agent";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
-import { Refused, RequestIdentity, RevitRead, resolveOpenDocument } from "@pe/host-core";
+import { Refused, writerFromContext, RevitRead, resolveOpenDocument } from "@pe/host-core";
 import {
   ingestRehearsalOutcome,
   publicOutcome,
@@ -20,16 +20,8 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   request: unknown,
   target: ExecutionTarget,
 ) {
-  // Who may rehearse is who may keep local History (`localHistory`): Pea, or a person here.
-  const { caller, readOnly } = yield* RequestIdentity;
-  const local =
-    caller.kind === "pea" || (caller.kind === "human" && ["local", "cli"].includes(caller.via));
-  if (readOnly || !local)
-    return yield* refused(
-      "rehearsal.read-only",
-      403,
-      "A rehearsal keeps durable evidence; only Pea or a person at this host runs one.",
-    );
+  // A rehearsal retains evidence even when its model transaction rolls back.
+  yield* writerFromContext;
   if (target.kind !== "document")
     return yield* refused("read.target", 409, "A rehearsal runs on one exact open document.");
   const parsed = nativeRequestSchema(NATIVE_KEY).safeParse(request);

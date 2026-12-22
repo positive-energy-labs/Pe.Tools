@@ -536,7 +536,6 @@ internal sealed class TrayContext : ApplicationContext {
             if (IsOriginalService()) {
                 var service = _service;
                 using var request = new HttpRequestMessage(HttpMethod.Get, _service.Origin + _service.Health);
-                request.Headers.Add(TokenHeader, _service.Token);
                 using var response = await _http.SendAsync(request, _stop.Token);
                 _connected = response.IsSuccessStatusCode && IsOriginalService() && service == _service;
             }
@@ -674,12 +673,9 @@ internal sealed class TrayContext : ApplicationContext {
     private async Task QuitHostAsync() {
         if (!IsOriginalService()) return;
         try {
-            // Quitting cuts every turn in flight: ask first. A list the host will not give is not a reason to hold the quit.
-            using var threads = new HttpRequestMessage(HttpMethod.Get, _service.Origin + "/pe/threads");
-            threads.Headers.Add(TokenHeader, _service.Token);
-            using var listed = await _http.SendAsync(threads, _stop.Token);
-            var turns = listed.IsSuccessStatusCode ? TrayQuit.ActiveTurns(await listed.Content.ReadAsStringAsync(_stop.Token)) : 0;
-            if (turns > 0 && MessageBox.Show(_window, TrayQuit.Question(turns), "Quit Pe.Tools host",
+            using var health = await _http.GetAsync(_service.Origin + _service.Health, _stop.Token);
+            if (health.Headers.Contains("x-pe-active-run") && MessageBox.Show(_window,
+                    "Pea is working. Quitting the host stops active turns. Quit anyway?", "Quit Pe.Tools host",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             _quitRequested = true;
             using var request = new HttpRequestMessage(HttpMethod.Post, _service.Origin + "/admin/shutdown");

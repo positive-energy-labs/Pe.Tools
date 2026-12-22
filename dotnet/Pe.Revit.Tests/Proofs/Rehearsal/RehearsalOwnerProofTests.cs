@@ -89,12 +89,12 @@ public sealed class RehearsalOwnerProofTests {
     }
 
     [Op("test.rehearsal.incident", OpSubject.None, OpTouches.Geometry, Does = "Leave a transaction open on a disposable project.",
-        Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
+        IsPublic = false, Thread = OpThread.Revit)]
     private static RehearsalOutcome Incident(IncidentRequest request, ProjectDocument doc, TransactRead scope) =>
         LeaveTransactionOpen(doc.Value, scope, request.ThrowAfterCommit).Outcome;
 
     [Op("test.rehearsal.preview", OpSubject.None, OpTouches.Geometry, Does = "Unwrap a duct preview with modifiable residue.",
-        Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
+        IsPublic = false, Thread = OpThread.Revit)]
     private static DuctHealResult PreviewIncident(NoRequest _, ProjectDocument doc, TransactRead scope) =>
         RevitDataRequestService.UnwrapRehearsalPreview(doc.Value, LeaveTransactionOpen(doc.Value, scope), [], CancellationToken.None);
 
@@ -169,7 +169,7 @@ public sealed class RehearsalOwnerProofTests {
     // A real, pending second edit tests a different proposition from a merely modifiable
     // document. Only a failed group AND a surviving first commit can satisfy this test.
     [Op("test.rehearsal.survivor", OpSubject.None, OpTouches.Geometry, Does = "Hold a pending edit after a disposable project commit.",
-        Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
+        IsPublic = false, Thread = OpThread.Revit)]
     private static RehearsalOutcome PendingEdit(NoRequest _, ProjectDocument project, TransactRead scope) {
         var doc = project.Value;
         if (_isolated is null || !ReferenceEquals(_isolated, doc))
