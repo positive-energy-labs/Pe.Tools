@@ -1232,6 +1232,7 @@ test("A7 native full-page journey: trusted input, frames, dialogs, files, networ
     const popupPage = trace.page(await browser.page({ targetId: popup.id }));
     expect(await evaluate(popupPage, "document.body.innerText")).toContain("Native popup");
     await popupPage.release();
+    await page.send("Page.bringToFront");
     await trace.phase("file-upload");
     const document = await page.send("DOM.getDocument");
     const input = await page.send("DOM.querySelector", {
