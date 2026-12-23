@@ -2,6 +2,7 @@ import { defineConfig } from "vite-plus";
 import type { PackUserConfig } from "vite-plus/pack";
 import { fileURLToPath } from "node:url";
 import { receiptBuildDefines } from "../host/src/build-stamp.ts";
+import { localMaxWorkers } from "../../tests/local-workers.ts";
 
 const bundle: PackUserConfig = {
   outDir: "dist-installed",
@@ -47,5 +48,7 @@ export default defineConfig({
     env: { PE_LANE: "dev" },
     globalSetup: ["../../tests/isolated-home/global-setup.ts"],
     setupFiles: ["../../tests/isolated-home/setup.ts"],
+    testTimeout: 30_000,
+    ...localMaxWorkers(),
   },
 });

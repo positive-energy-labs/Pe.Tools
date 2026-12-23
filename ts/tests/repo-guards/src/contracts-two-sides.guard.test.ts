@@ -577,4 +577,4 @@ test("each host-contracts export serves at least two production sides", () => {
     );
   }
   expect(violations.sort()).toEqual([]);
-}, 60_000);
+});

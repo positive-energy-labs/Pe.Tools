@@ -622,6 +622,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
               pending.get(String(args.requestId))?.controller.abort();
             return null;
           case "close":
+            closing = true;
             setTimeout(() => finish?.(), 20);
             return null;
           default:

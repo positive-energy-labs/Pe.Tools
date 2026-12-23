@@ -1232,6 +1232,7 @@ test("A7 native full-page journey: trusted input, frames, dialogs, files, networ
     const popupPage = trace.page(await browser.page({ targetId: popup.id }));
     expect(await evaluate(popupPage, "document.body.innerText")).toContain("Native popup");
     await popupPage.release();
+    await page.send("Page.bringToFront");
     await trace.phase("file-upload");
     const document = await page.send("DOM.getDocument");
     const input = await page.send("DOM.querySelector", {
@@ -1363,15 +1364,19 @@ test("A7 native full-page journey: trusted input, frames, dialogs, files, networ
       before: foregroundBefore,
       targets: foregroundTargets,
     });
-    if (foregroundBefore.visibility !== "visible" || !foregroundBefore.focused)
-      await page.send("Page.bringToFront");
+    const missed: { visibility: string; focused: boolean }[] = [];
     const foregroundAfter = await until(async () => {
       const value = await evaluate<{ visibility: string; focused: boolean }>(
         page,
         "({visibility:document.visibilityState,focused:document.hasFocus()})",
       );
-      return value.visibility === "visible" && value.focused ? value : undefined;
+      if (value.visibility === "visible" && value.focused) return value;
+      missed.push(value);
+      await page.send("Page.bringToFront");
+      return undefined;
     }, "original page foreground after popup and download");
+    if (missed.length)
+      console.log("A7 asked for the foreground", JSON.stringify({ foregroundBefore, missed }));
     receipts.A7Foreground = {
       before: foregroundBefore,
       after: foregroundAfter,

@@ -380,7 +380,7 @@ beforeAll(() => {
     const rel = d.filename.replaceAll("\\", "/");
     diagnosticsByFile.set(rel, [...(diagnosticsByFile.get(rel) ?? []), d.code]);
   }
-}, 60_000);
+});
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
