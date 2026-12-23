@@ -19,4 +19,4 @@ test("Navigate and Handoff handlers open no Revit transactions", () => {
     input: sources.join("\n"),
     timeout: 90_000,
   });
-}, 95_000);
+});
