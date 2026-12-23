@@ -5,8 +5,8 @@
 jobs.json holds real paths, so keep it outside the repo:
 {"standIn": a small .rvt, "folder": where the copies go, "year": "2026",
  "jobs": {alias: {"source": .rvt, "links": {part of the link's name: .rvt to copy}, "reads": {name: [plan view UniqueId]}}}}
-The model opens detached with every workset closed, so no link loads by itself; the named ones are then loaded from
-their copies. Writes <folder>/<name>.envelope.json per read: the answer, the time and Revit's memory.
+The model opens detached with every workset closed, so no link loads by itself. Each copy named in "links" is then
+placed, in memory, where the link of that name sits. Writes <folder>/<name>.envelope.json per read: the answer, the time and Revit's memory.
 """
 import json, shutil, sys, time; sys.path.insert(0, "tools")
 from pathlib import Path
@@ -36,7 +36,7 @@ with Drive("rooms-envelope") as d:
         model = quiet(job["source"], f"{alias}.rvt")
         before = d.script("memory before", MEMORY, stand_in)
         opened = d.script(f"open {alias}", Path("tools/load-geometry/open-copy.cs"), stand_in, input={"copy": model, "links": links}, limit=1500)
-        d.check("the named links loaded", len(opened["loaded"]) >= len(links) and all(row["result"] == "LinkLoaded" for row in opened["loaded"]), opened)
+        d.check("the named links loaded", len(opened["placed"]) >= len(links) and all(row["document"] and row["off"] < 1e-6 for row in opened["placed"]), opened)
         doc = d.document(f"{alias}.rvt")
         after_open = d.script("memory after open", MEMORY, stand_in)
         for name, views in job["reads"].items():

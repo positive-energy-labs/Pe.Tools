@@ -6,13 +6,28 @@ var shared = BasicFileInfo.Extract(file).IsWorkshared;
 var options = new OpenOptions { DetachFromCentralOption = shared ? DetachFromCentralOption.DetachAndPreserveWorksets : DetachFromCentralOption.DoNotDetach };
 if (shared) options.SetOpenWorksetsConfiguration(new WorksetConfiguration(WorksetConfigurationOption.CloseAllWorksets));
 var d = app.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(file), options);
-var loaded = new List<object>();
-foreach (var type in new FilteredElementCollector(d).OfClass(typeof(RevitLinkType)).Cast<RevitLinkType>().ToList()) {
-    var copy = links.Properties().FirstOrDefault(p => type.Name.Contains(p.Name, StringComparison.OrdinalIgnoreCase))?.Value.ToString();
-    if (copy is null) continue;
-    using var open = new WorksetConfiguration(WorksetConfigurationOption.OpenAllWorksets);
-    loaded.Add(new { type.Name, result = type.LoadFrom(ModelPathUtils.ConvertUserVisiblePathToModelPath(copy), open).LoadResult.ToString() });
+var placed = new List<object>();
+var were = new FilteredElementCollector(d).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
+ElementId home = ElementId.InvalidElementId;
+foreach (var (part, copy) in links.Properties().Select(p => (p.Name, p.Value.ToString()))) {
+    using var transaction = new Transaction(d, "Place a local copy of a closed link");
+    transaction.Start();
+    if (shared && placed.Count == 0) d.GetWorksetTable().SetActiveWorksetId(Workset.Create(d, "local link copies").Id);
+    using var linking = new RevitLinkOptions(false);
+    var type = RevitLinkType.Create(d, ModelPathUtils.ConvertUserVisiblePathToModelPath(copy), linking);
+    foreach (var was in were.Where(i => i.Name.Contains(part, StringComparison.OrdinalIgnoreCase))) {
+        var target = was.GetTotalTransform();
+        var now = RevitLinkInstance.Create(d, type.ElementId, ImportPlacement.Origin);
+        using var axis = Line.CreateBound(XYZ.Zero, XYZ.BasisZ);
+        var turn = Math.Atan2(target.BasisX.Y, target.BasisX.X);
+        if (Math.Abs(turn) > 1e-12) ElementTransformUtils.RotateElement(d, now.Id, axis, turn);
+        d.Regenerate();
+        ElementTransformUtils.MoveElement(d, now.Id, target.Origin - now.GetTotalTransform().Origin);
+        d.Regenerate();
+        var got = now.GetTotalTransform();
+        placed.Add(new { was = was.Name, load = type.LoadResult.ToString(), document = now.GetLinkDocument()?.PathName, turnDegrees = turn * 180 / Math.PI,
+            off = got.Origin.DistanceTo(target.Origin) + got.BasisX.DistanceTo(target.BasisX) });
+    }
+    transaction.Commit();
 }
-var instances = new FilteredElementCollector(d).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>()
-    .Select(i => new { i.Name, document = i.GetLinkDocument()?.PathName }).ToList();
-Result(new { title = d.Title, loaded, instances });
+Result(new { title = d.Title, placed });
