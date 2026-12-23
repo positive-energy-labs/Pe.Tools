@@ -211,17 +211,20 @@ function Request-Update([string]$PlanId) {
   $claim = Read-Json "$root\state\service\host.json"
   $context = (Read-Shared "$root\state\service\host.context").Trim()
   $null = $secrets.Add($context)
-  $refusal = $null
-  try {
-    $null = Invoke-WebRequest "http://127.0.0.1:$($claim.port)/host/update" -Method Post -Headers @{ 'x-pe-context' = $context } -ContentType 'application/json' `
-      -Body "{`"planId`":`"$PlanId`"}" -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 180
-  } catch [Net.WebException] {
-    # The host may stop for the installer before it finishes answering. Its admission record is already on disk.
-    if ($_.Exception.Response) { $refusal = [IO.StreamReader]::new($_.Exception.Response.GetResponseStream()).ReadToEnd() }
+  Wait-Until 60 'The host admitting the update' {
+    $refusal = 'no refusal'
+    try {
+      $null = Invoke-WebRequest "http://127.0.0.1:$($claim.port)/host/update" -Method Post -Headers @{ 'x-pe-context' = $context } -ContentType 'application/json' `
+        -Body "{`"planId`":`"$PlanId`"}" -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 180
+    } catch [Net.WebException] {
+      # The host may stop for the installer before it finishes answering. Its admission record is already on disk.
+      $refusal = "$($_.Exception.Message) $($_.ErrorDetails.Message)"
+      "$([datetime]::UtcNow.ToString('o')) $PlanId $refusal" | Add-Content "$out/update-answers.txt"
+    }
+    $admission = Read-Json "$root\state\host-update.json"
+    Need ($admission.planId -eq $PlanId) $refusal
+    $admission.requestId
   }
-  $admission = Read-Json "$root\state\host-update.json"
-  Need ($admission.planId -eq $PlanId) "The host did not admit the update: $refusal"
-  return $admission.requestId
 }
 function Wait-NewUpdate([string]$RequestId) {
   $path = "$sdk\sessions\updates\$RequestId.progress.json"

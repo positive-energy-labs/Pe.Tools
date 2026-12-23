@@ -409,11 +409,13 @@ Phase '0.7.47 updates itself to the candidate' @('0.7.47 installed', 'later rele
   $files = @(Add-UserFiles)
   $now.legacy = Request-Update (New-UpdatePlan '0.7.47' $version "$served\$(Split-Path $candidate -Leaf)" $receipt.sha256 -Old)
   $receipts = "$sdk\sessions\receipts\_update"
-  $legs = Wait-Until 300 'The 0.7.47 updater finishing' {
-    $rows = @(Get-ChildItem "$receipts\$($now.legacy).*.legs" -Filter *.json -ErrorAction Stop | Sort-Object Name | ForEach-Object { Read-Json $_.FullName })
-    if ($rows.name -contains 'done') { $rows }
-  }
-  Save-Update '0.7.47-to-candidate' $receipts $now.legacy
+  try {
+    $legs = Wait-Until 240 'The 0.7.47 updater finishing' {
+      $rows = @(Get-ChildItem "$receipts\$($now.legacy).*.legs\*.json" | Sort-Object Name | ForEach-Object { Read-Json $_.FullName })
+      Need (@($rows | Where-Object { $_.name -in 'done', 'failure' }).Count) "its steps so far: $($rows.name -join ', ')"
+      $rows
+    }
+  } finally { Save-Update '0.7.47-to-candidate' $receipts $now.legacy }
   $verdict = @{}; $legs | ForEach-Object { $verdict[$_.name] = $_ }
   Need ($verdict.install.status -eq 'ok' -and $verdict.install.exitCode -in 0, 3010 -and $verdict.successor.status -eq 'ok' -and $verdict.done.status -eq 'ok') "The updater recorded: $($legs | ConvertTo-Json -Depth 5 -Compress)"
   $claim = Wait-Host $version $before.instanceId
