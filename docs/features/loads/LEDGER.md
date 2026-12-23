@@ -14,6 +14,7 @@ A residential load engine that follows ANSI/ACCA 2 Manual J, 8th edition, Versio
 - 2026-12-23, re-openable: a garage wall does not count as exposed wall when infiltration is shared between rooms. The lab agrees.
 - 2026-12-23, re-openable: latent duct gain is shared between rooms by floor area. No source was found for this.
 - 2026-12-23: OpenStudio-HPXML is a program to compare against, never a source to port. It fits curves where Manual J has tables.
+- 2026-12-23: the table files keep each value as printed, even where a rule shows a misprint, because approval compares against the book. [manual_j_tables.py](../../../tools/loads/manual_j_tables.py) builds and checks them, and each file lists its doubtful places under `suspect`.
 - 2026-12-23: Walker, Cobb and Bell are held back as a final exam. Never print or commit their expected loads.
 
 ## Tried & rejected
