@@ -18,6 +18,9 @@ stops at the first FAIL with what it did, why it failed, the end of the output a
 Leaving the block always tears down the run it set up, writes ev/verdict.json and exits 1 unless all passed.
 Evidence is .artifacts/accept/<run>/ev, one numbered file per step. Do not catch a step's failure.
 To prove a refusal, say what it must mention: d.act(..., refused="unsaved") or d.http(..., status=409).
+While fixing a bug, add `--keep NAME` to any drive: the first pass sets up and leaves Revit open, each later pass
+hot reloads your C# (or restarts Revit when it must), reopens a clean model copy and runs the same steps.
+Finish with `python tools/acceptance.py teardown NAME`, then run the drive once without --keep before landing.
 Commit the drive and send its path to the desk: Windows refuses a command line that carries the script's text.
 A command over its limit is stopped; programs it started can go on until the job ends, since the SDK owns Revit.
 """
@@ -61,14 +64,20 @@ def read_json(path: Path):
 class Drive:
     def __init__(self, name: str):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        self.run = f"{name}-{time.strftime('%m%d-%H%M%S')}"
+        self.kept = None
+        if "--keep" in sys.argv:
+            at = sys.argv.index("--keep")
+            self.kept = sys.argv[at + 1]
+            del sys.argv[at:at + 2]
+        self.run = self.kept or f"{name}-{time.strftime('%m%d-%H%M%S')}"
         self.root = acceptance.run_dir(self.run)
         self.evidence = self.root / "ev"
         self.steps: list[dict] = []
         self.last = None
 
     def __enter__(self):
-        self.evidence.mkdir(parents=True)
+        self.evidence.mkdir(parents=True, exist_ok=bool(self.kept))
+        self.tag = f"{time.strftime('%H%M%S')}-" if self.kept else ""
         self.commit = acceptance.git("rev-parse", "HEAD")
         self.edited = acceptance.git("status", "--porcelain").splitlines()
         print(f"DRIVE {self.run} at {self.commit[:9]}{' with local edits' if self.edited else ''}", flush=True)
@@ -80,7 +89,9 @@ class Drive:
             failure = "no step ran"
         elif error is not None:
             failure = str(error) if isinstance(error, Failed) else self.between_steps(error, trace)
-        if (self.root / "run.json").is_file():
+        if self.kept:
+            print(f"KEPT {self.run}: Revit stays open. Finish with: python tools/acceptance.py teardown {self.run}", flush=True)
+        elif (self.root / "run.json").is_file():
             try:
                 self.teardown()
             except Failed as left:
@@ -125,7 +136,7 @@ class Drive:
                       + (f"\n  output ends:\n{tail(shown.output)}" if shown.output.strip() else ""), flush=True)
 
     def path(self, name: str, suffix: str, step: int | None = None) -> Path:
-        return self.evidence / f"{step or len(self.steps):02d}-{re.sub(r'[^A-Za-z0-9.-]+', '-', name)}{suffix}"
+        return self.evidence / f"{self.tag}{step or len(self.steps):02d}-{re.sub(r'[^A-Za-z0-9.-]+', '-', name)}{suffix}"
 
     def keep(self, name: str, value, *, numbered: bool = True) -> Path:
         """Save a value as evidence and return its path."""
@@ -185,7 +196,38 @@ class Drive:
         return acceptance.env(state) if state["home"] else dict(acceptance.os.environ)
 
     def setup(self, *args, limit: float = 1800) -> None:
+        if self.kept and (self.root / "run.json").is_file():
+            return self.reload()
         self.command("setup", "python", "tools/acceptance.py", "setup", self.run, *args, limit=limit)
+
+    def reload(self) -> None:
+        """Bring a kept Revit to this checkout's C# with clean model copies."""
+        state, session = acceptance.load(self.run), f"acc-{self.run}"
+        with self.step("the running Host is still current"):
+            # Neither a reload nor a Revit restart updates the Host or its operation catalog.
+            stale = acceptance.git("diff", "--name-only", state["commit"], "--", "ts", "dotnet/Pe.Shared.HostContracts",
+                                   ":!ts/tests", ":!ts/products/**/journeys/**")
+            if stale:
+                raise Failed("these changed since setup, so tear down and set up again", output=stale)
+        with self.step("hot reload") as row:
+            answer = self.path("hot-reload", "")
+            sdk = ["python", "tools/acceptance.py", "sdk", self.run, answer.name, "session", "hr", "--id", session]
+            receipt = answer.with_name(answer.name + ".json")
+            self.execute(row, sdk, 600)
+            try:
+                self.envelope(row, receipt, "pe-revit session hr")
+            except Failed as refused:
+                receipt.replace(answer.with_name(answer.name + "-refused.json"))
+                print(f"  cannot hot reload, so restarting Revit: {str(refused)[:300]}", flush=True)
+                row["name"] = "restart Revit"
+                self.execute(row, [*sdk, "--restart"], 600)
+                self.envelope(row, receipt, "pe-revit session hr --restart")
+        for number, doc in enumerate(self.sdk("list models", "doc", "list", "--id", session)["documents"], 1):
+            self.sdk(f"close model {number}", "doc", "close", "--id", session, "--doc", doc["openId"], "--unsaved", "discard")
+        for number, model in enumerate(state["modelCopies"], 1):
+            shutil.copyfile(model["source"], model["copy"])
+            self.sdk(f"open model {number}", "doc", "open", model["copy"], "--id", session, "--year", state["devYear"],
+                     "--links", "allow", *(["--detach"] if state["detach"] else []), "--window", "headless")
 
     def teardown(self) -> None:
         with self.step("teardown") as row:
