@@ -156,7 +156,6 @@ function Get-RequiredFiles($Manifest) {
       default { throw "Unknown payload type $($payload.type): say which files it installs" }
     }
   }
-  $Manifest.release.smokePaths | Where-Object { $_ -like 'app/*' } | ForEach-Object { $_.Substring(4) }
 }
 
 # Everything outside the product's own folders that an install may touch, by name.

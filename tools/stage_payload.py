@@ -94,6 +94,11 @@ def stage(name):
             output.mkdir(parents=True)
             if name == "space":
                 run(*publish, "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-c", "Release", "-f", "net48", "-o", output)
+                ours = [p for p in (output / payload["entry"], *output.glob("Pe.*.dll"))
+                        if Path("dotnet", p.stem, f"{p.stem}.csproj").is_file()]
+                for companion in (output / f"{payload['entry']}.config", *(p.with_suffix(".xml") for p in ours)):
+                    if not companion.is_file():
+                        raise SystemExit(f"The Space publish did not produce {companion.name}.")
             else:
                 pin = tomllib.loads(Path("mise.toml").read_text(encoding="utf-8"))["tools"]["node"]
                 node = run("node", "-p", "JSON.stringify([process.version, process.platform, process.arch, process.execPath])",
@@ -108,10 +113,6 @@ def stage(name):
     if name != "t3":
         run("dotnet", "build", "build/Build.csproj", "-c", "Release")
         subprocess.run(["dotnet", artifacts / "build/Build/Release/Build.dll", *signing_args], check=True)
-    prefix = f"app/bin/{name}/"
-    for path in product["release"]["smokePaths"]:
-        if path.startswith(prefix) and not (output / path.removeprefix(prefix)).is_file():
-            raise SystemExit(f"Missing {name} payload file: {path}")
 
 
 if __name__ == "__main__":

@@ -133,8 +133,8 @@ Phase 'installed tools' @('installer started the host') {
   $run = Invoke-Tool "$root\shims\pe-revit.exe" @('version')
   Need ($run.exitCode -eq 0 -and $run.stdout -match '\d+\.\d+\.\d+') "pe-revit version exited $($run.exitCode): $($run.stdout) $($run.stderr)"
   $doctor = Invoke-Sdk 'doctor'
-  # No Revit is installed here. SDK beta.252 also calls the installer's own start record a corrupt service file.
-  $wrong = @($doctor.result.checks | Where-Object { !$_.ok -and !$_.advisory -and $_.id -ne 'revit-installs' -and $_.detail -notlike 'host.install-start: corrupt; host: running *' })
+  # No Revit is installed here.
+  $wrong = @($doctor.result.checks | Where-Object { !$_.ok -and !$_.advisory -and $_.id -ne 'revit-installs' })
   Need (@($doctor.result.checks).Count -gt 5 -and !$wrong.Count) "doctor: $($wrong | ConvertTo-Json -Depth 6 -Compress)"
   $check = Invoke-Sdk 'update', 'check'
   Need ($check.exitCode -eq 0 -and $check.result.current -eq $version -and !@($check.result.blockers).Count) "update check: $($check | ConvertTo-Json -Depth 6 -Compress)"
