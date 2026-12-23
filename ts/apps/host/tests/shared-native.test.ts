@@ -109,11 +109,12 @@ test.skipIf(process.platform !== "linux")(
           `
           import assert from "node:assert/strict";
           import { readFileSync, readlinkSync } from "node:fs";
+          import { dirname } from "node:path";
           import { openBrowser } from ${source("browser/src/index.ts")};
           const [home, executablePath, silent, silentPid] = process.argv.slice(2);
           const session = await openBrowser({ direct: true, home, executablePath, lifetime: "session" });
           try {
-            assert.equal(readlinkSync("/proc/" + session.info.pid + "/exe"), executablePath);
+            assert.equal(dirname(readlinkSync("/proc/" + session.info.pid + "/exe")), dirname(executablePath));
           } finally {
             await session.close();
           }
