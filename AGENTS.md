@@ -132,7 +132,7 @@ No external issue tracker. Durable knowledge lives in feature ledgers (`docs/fea
 | Term | Meaning | Prefer / Avoid |
 |---|---|---|
 | **dev session** | Controlled session on the `dev` lane for `Pe.App` (`pe-revit session`, byte-copied from `--project`). Expensive state to restart. | Never write `live`, `sandbox`, `Rrd`, or `owner` for a session, lane, or custody value |
-| **HR** | Hot reload via `pe-revit session hr` (hot-applies when allowed, cold-swaps otherwise). Fast feedback, not proof. | Prove fresh code with `session hr --restart` or a fresh test |
+| **HR** | Hot reload via `pe-revit session hr` (refuses an edit it cannot apply; `--restart` then restarts Revit). Fast feedback, not proof. | Prove fresh code with `session hr --restart` or a fresh test |
 
 ### Repo-wide
 
