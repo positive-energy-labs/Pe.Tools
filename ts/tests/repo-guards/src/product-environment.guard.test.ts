@@ -126,6 +126,10 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       line: "$local = $env:LOCALAPPDATA",
       reason: "Reads the installed logs and service claim for the support archive.",
     },
+    {
+      line: "$roaming = $env:APPDATA",
+      reason: "Lists Revit's per-user add-in manifests for the support archive.",
+    },
   ],
   "dotnet/Pe.App/AppCore.cs": [
     {

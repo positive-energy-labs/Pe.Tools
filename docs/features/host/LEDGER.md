@@ -175,6 +175,7 @@ design-system ledger, not restated here.
 - 2026-12-01, connected surfaces block from the same persisted update request on the Machine stream. Hidden tabs reacquire it on show. Disconnected windows say the update may still be running and keep checking. After 15 minutes, beyond the nine-minute normal update observed in the field, they name the Pe.Tools Tray Start menu entry that can find the new address. An elapsed host deadline makes the shared dialog dismissible and leaves the request unresolved.
 - 2026-12-01, after a failed MSI the host keeps reading the request until the successor step confirms Revit restoration is over, then shows each recorded outcome.
 
+- 2026-12-23, owner: the installed CLI may leave out `report` and `diagnostics collect` only if the standalone support ZIP holds everything needed to debug a failure. This replaces the product-logs-only limit in the 2026-12-22 line below; [ADR 0018](../../adr/0018-receipt-spine-and-telemetry-export.md) item 3 names what the ZIP now holds.
 - 2026-12-22, [ADR 0018](../../adr/0018-receipt-spine-and-telemetry-export.md) limits support ZIPs to allowlisted product logs. Automatic idle updates and the install scrim remain. Drop timing and standby diagnostics.
 - 2026-12-01, installed proof in Windows Sandbox covered the 0.7.37 to 0.7.38 upgrade, the installed file inventory, the successor host health response, and reading the new log and journal. The tray renderer handshake and live Revit registration were unobserved in Sandbox. Deterministic fixtures exercised their timing reads.
 

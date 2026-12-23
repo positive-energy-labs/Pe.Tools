@@ -60,6 +60,22 @@ fatal error
 "@
 $expected['revit/2026/journal.0123.summary.json'] = $null
 
+$addins = 'roaming/Autodesk/Revit/Addins'
+$ours = '<RevitAddIns><AddIn><Assembly>bin\Pe.App.dll</Assembly></AddIn></RevitAddIns>'
+$gone = '<RevitAddIns><AddIn><Assembly>gone\Pe.App.dll</Assembly></AddIn></RevitAddIns>'
+Plant "$addins/2026/Pe.Tools.addin" $ours
+Plant "$addins/2026/Pe.Tools.duplicate.addin" $gone
+Plant "$addins/2026/bin/Pe.App.dll" 'x'
+Plant "$addins/2025/Other.addin" '<Assembly>excluded.dll</Assembly>'
+Plant 'outside/Pe.Linked.addin' 'excluded'
+$listed = foreach ($file in "2025/Other.addin", "2026/Pe.Tools.addin", "2026/Pe.Tools.duplicate.addin") {
+  $item = Get-Item -LiteralPath (Join-Path $Root "$addins/$file")
+  "$file $($item.Length) bytes $($item.LastWriteTimeUtc.ToString('o'))"
+  if ($file -like '*/Pe.Tools.addin') { '  assembly bin\Pe.App.dll exists=True' }
+  if ($file -like '*duplicate*') { '  assembly gone\Pe.App.dll exists=False' }
+}
+$expected['revit/addins.txt'] = $listed -join "`r`n"
+
 foreach ($file in '.env', 'auth.json', 'tokens.json', 'host.context', 'host.log.pem', 'secrets/host.log',
     'aps-auth/host.log', 'host.log.bak', 'host-activity.log.txt', 'shot.png') { Plant "$product/logs/$file" 'excluded' }
 foreach ($file in 'service/host.context', 'aps-auth/tokens.json', 'aps-auth/credentials.json', 'captures/blobs/a.png',
@@ -79,6 +95,7 @@ function Link([string]$path, [string]$target) {
   New-Item -ItemType Junction -Path (Join-Path $Root $path) -Target (Join-Path $Root $target) | Out-Null
 }
 Link "$product/state/msi-bootstrap" 'outside'
+Link "$addins/2024" 'outside'
 Link "$update/linked.started.json.legs" 'outside'
 Plant "$product/logs/tray.log.txt" 'excluded'
 
@@ -118,5 +135,11 @@ try {
     } finally { $archive.Dispose() }
     "PASS ${case}: $($names.Count) entries"
   }
+  [IO.Directory]::Delete((Join-Path $Root "$addins/2024"))
+  Rename-Item -LiteralPath (Join-Path $Root 'roaming') 'roaming-moved'
+  & $Exporter -FixtureRoot $Root -Destination (Join-Path $Root 'out-bare') | Out-Null
+  $summary = Get-Content -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $Root 'out-bare') -Filter '*.md').FullName -Raw
+  if ($summary -notmatch 'No Revit add-in folder' -or $summary -match 'revit/addins\.txt') { throw 'bare: a missing add-in folder must only be noted.' }
+  "PASS bare: no add-in folder"
 } finally { $held.Dispose() }
 $expected.Keys | Sort-Object

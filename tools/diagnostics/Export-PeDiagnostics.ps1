@@ -6,7 +6,7 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File Export-PeDiagnostics.ps1
   -Destination defaults to the firm's Diagnostics folder in the Pod, otherwise Desktop.
   Review before sharing. Simple token masking can miss private data in logs.
-  -FixtureRoot reads <root>/local and skips the Windows event logs.
+  -FixtureRoot reads <root>/local and <root>/roaming, and skips the Windows event logs.
 #>
 [CmdletBinding()]
 param(
@@ -18,9 +18,12 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $local = $env:LOCALAPPDATA
+$roaming = $env:APPDATA
 if ($FixtureRoot) {
   if (!$Destination) { throw 'Supply an explicit destination for a fixture export.' }
-  $local = Join-Path (Resolve-Path -LiteralPath $FixtureRoot).Path 'local'
+  $fixture = (Resolve-Path -LiteralPath $FixtureRoot).Path
+  $local = Join-Path $fixture 'local'
+  $roaming = Join-Path $fixture 'roaming'
 }
 if (!$Destination) {
   if ($PSScriptRoot -match '[\\/]Pods[\\/]pe-diagnostics[\\/]tools$') {
@@ -35,9 +38,9 @@ $product = 'Positive Energy/Pe.Tools'
 $notes = [Collections.Generic.List[string]]::new()
 $entries = [Collections.Generic.List[string]]::new()
 
-# Resolve only fixed directories below local app data. Never follow junctions or file links.
-function Get-Source([string]$relative) {
-  $path = $local
+# Resolve only fixed directories below a profile root. Never follow junctions or file links.
+function Get-Source([string]$relative, [string]$base = $local) {
+  $path = $base
   try {
     $item = $null
     foreach ($part in $relative.Split('/')) {
@@ -94,7 +97,7 @@ function Protect-Text([string]$text, [string]$name) {
   $text = $text -replace '\beyJ[\w-]+\.[\w-]+\.[\w-]*', '<redacted>'
   $text = $text -replace '(?i)((?<!publickey)(?:token|secret|password|authorization|cookie|api[_-]?key|code_verifier)["'']?[ \t]*[:=][ \t]*["'']?)[^\s"'',;&<>{}\[\]]{8,}', '$1<redacted>'
   $text = $text -replace '(?i)([?&#](?:code|sig|key)=)[^&\s"''<>]+', '$1<redacted>'
-  if ($name -like 'sdk/*') { $text = $text -replace '(?i)[^\\/"''\r\n:]+\.(rvt|rfa|rte|rft)\b', '<model>.$1' }
+  if ($name -like 'sdk/*') { $text = $text -replace '(?i)(?<![^\\/"''\r\n:])[^\\/"''\r\n:]+\.(rvt|rfa|rte|rft)\b', '<model>.$1' }
   if (!$serviceToken -and $name -match '^(product|state)/') {
     $text = $text -replace '(?i)(?<![\w{-])([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w}-])', '<redacted>'
   }
@@ -185,15 +188,29 @@ function Export-Files([string]$directory, [string]$folder, [string]$pattern, [in
   }
 }
 
+# Names, sizes and times of every manifest; only our own are opened, for the assembly they load.
+function Export-Addins {
+  $root = Get-Source 'Autodesk/Revit/Addins' $roaming
+  if (!$root) { $notes.Add('No Revit add-in folder'); return }
+  $lines = foreach ($file in Find-Files $root.FullName '\.addin$' 1 | Sort-Object FullName) {
+    $relative = $file.FullName.Substring($root.FullName.Length + 1).Replace('\', '/')
+    "$relative $($file.Length) bytes $($file.LastWriteTimeUtc.ToString('o'))"
+    if ($file.Name -notmatch '^(!!)?Pe\.') { continue }
+    try {
+      foreach ($match in [regex]::Matches([IO.File]::ReadAllText($file.FullName), '<Assembly>\s*([^<]+?)\s*</Assembly>')) {
+        $assembly = [Net.WebUtility]::HtmlDecode($match.Groups[1].Value)
+        "  assembly $assembly exists=$([IO.File]::Exists([IO.Path]::Combine($file.DirectoryName, $assembly)))"
+      }
+    } catch { $notes.Add("Skipped unreadable manifest $relative") }
+  }
+  if (!$lines) { $notes.Add('No Revit add-in manifests'); return }
+  Add-Text 'revit/addins.txt' (Protect-Text ($lines -join "`r`n") 'revit/addins.txt')
+}
+
 # Installer, host, app and crash records Windows keeps outside the product folder.
 function Export-Events {
-  $queries = @(
-    @{ LogName = 'Application'; ProviderName = 'MsiInstaller' },
-    @{ LogName = 'Application'; ProviderName = 'Application Error' },
-    @{ LogName = 'Application'; ProviderName = 'Application Hang' },
-    @{ LogName = 'Application'; ProviderName = '.NET Runtime' },
-    @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = 3033, 3077 }
-  )
+  $queries = @('MsiInstaller', 'Application Error', 'Application Hang', '.NET Runtime' | ForEach-Object { @{ LogName = 'Application'; ProviderName = $_ } })
+  $queries += @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = 3033, 3077 }
   $lines = foreach ($query in $queries) {
     $query.StartTime = $since.ToLocalTime()
     try {
@@ -246,16 +263,12 @@ try {
     foreach ($year in 2023..2026) {
       Export-Files "Autodesk/Revit/Autodesk Revit $year/Journals" "revit/$year" '^journal\.\d{4,8}\.txt$' -Newest 3 -Journals
     }
+    Export-Addins
     if (!$FixtureRoot) { Export-Events }
-    $summary = @(
-      "# Pe.Tools diagnostics, last $Days days"
-      'Review logs for private data before sharing. Token masking is best effort.'
-      'Journal timings include links. A missing exit marker alone does not prove a crash.'
-      ''
-      $notes
-      ''
-      $entries
-    ) -join [Environment]::NewLine
+    $summary = @("# Pe.Tools diagnostics, last $Days days", 'Review logs for private data before sharing. Token masking is best effort.',
+      'Journal timings include links. A missing exit marker alone does not prove a crash.', '', $notes, '', $entries
+    ) | ForEach-Object { $_ }
+    $summary = $summary -join [Environment]::NewLine
     Add-Text 'SUMMARY.md' $summary
   } finally { $archive.Dispose() }
   [IO.File]::WriteAllText("$base.SUMMARY.md", $summary)
