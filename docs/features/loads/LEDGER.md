@@ -18,6 +18,7 @@ A residential load engine that follows ANSI/ACCA 2 Manual J, 8th edition, Versio
 - 2026-12-23, from the book: heat recovery uses the maker's published sensible effectiveness, separately for heating and cooling, and latent effectiveness for an ERV (N-6). The lab derives its own, which is why two example houses differ.
 - 2026-12-23: a target ACH50 is not an input. The book bans raw blower-door air changes, and the conversion is in an appendix we do not have.
 - 2026-12-23: OpenStudio-HPXML is a program to compare against, never a source to port. It fits curves where Manual J has tables.
+- 2026-12-23: the table files keep each value as printed, even where a rule shows a misprint, because approval compares against the book. [manual_j_tables.py](../../../tools/loads/manual_j_tables.py) builds and checks them, and each file lists its doubtful places under `suspect`.
 - 2026-12-23: Walker, Cobb and Bell are held back as a final exam. Never print or commit their expected loads.
 
 ## Tried & rejected
