@@ -10,6 +10,8 @@ if (TransmissionData.ReadTransmissionData(path) is { } sent) {
         var reference = sent.GetLastSavedReferenceData(id);
         var was = ModelPathUtils.ConvertModelPathToUserVisiblePath(reference.GetPath());
         if (was.Length == 0 || reference.PathType == PathType.Content) continue;
+        var table = reference.ExternalFileReferenceType is ExternalFileReferenceType.KeynoteTable or ExternalFileReferenceType.AssemblyCodeTable;
+        if (table && !File.Exists(was)) continue;
         var copy = allowed.Properties().FirstOrDefault(p => was.Contains(p.Name, StringComparison.OrdinalIgnoreCase))?.Value.ToString();
         var to = copy ?? Path.Combine(Path.GetDirectoryName(file)!, "switched-off" + Path.GetExtension(was));
         try { sent.SetDesiredReferenceData(id, ModelPathUtils.ConvertUserVisiblePathToModelPath(to), PathType.Absolute, copy is not null); }
