@@ -10,7 +10,7 @@ if (TransmissionData.ReadTransmissionData(path) is { } sent) {
         var reference = sent.GetLastSavedReferenceData(id);
         var was = ModelPathUtils.ConvertModelPathToUserVisiblePath(reference.GetPath());
         if (was.Length == 0 || reference.PathType == PathType.Content) continue;
-        var model = reference.ExternalFileReferenceType is ExternalFileReferenceType.RevitLink or ExternalFileReferenceType.CADLink or ExternalFileReferenceType.PointCloud;
+        var model = reference.ExternalFileReferenceType is ExternalFileReferenceType.RevitLink or ExternalFileReferenceType.CADLink;
         if (!model && !File.Exists(was)) continue;
         var copy = allowed.Properties().FirstOrDefault(p => was.Contains(p.Name, StringComparison.OrdinalIgnoreCase))?.Value.ToString();
         var to = copy ?? Path.Combine(Path.GetDirectoryName(file)!, "switched-off" + Path.GetExtension(was));
