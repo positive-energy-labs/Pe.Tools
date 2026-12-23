@@ -273,7 +273,7 @@ Phase 'tools start without .NET' @('clean install', '.NET probe built') {
 }
 
 $standIn = "$work\Revit.exe"
-Phase 'Revit without Pe.Tools does not block' @('installed tools') {
+Phase 'Revit without Pe.Tools does not block' @('installed tools', 'later releases built') {
   Add-Type -OutputAssembly $standIn -OutputType WindowsApplication -TypeDefinition @'
 public static class Revit {
   public static void Main(string[] args) {
@@ -285,9 +285,9 @@ public static class Revit {
   $revit = Start-Process $standIn -PassThru
   try {
     Start-Sleep -Seconds 1
-    $check = Invoke-Sdk 'update', 'check'
+    $preview = Invoke-Sdk 'update', 'apply', (New-UpdatePlan $version $later $next (Get-FileHash $next).Hash), '--plan'
     Need (!$revit.HasExited) 'The stand-in Revit exited'
-    Need ($check.exitCode -eq 0 -and !@($check.result.blockers).Count) "update check: $($check | ConvertTo-Json -Depth 6 -Compress)"
+    Need ($preview.exitCode -eq 0 -and !@($preview.diagnostics).Count) "update apply --plan: $($preview | ConvertTo-Json -Depth 6 -Compress)"
   } finally { Stop-Process -Id $revit.Id -Force -ErrorAction SilentlyContinue }
 }
 Phase 'Revit with Pe.Tools blocks the update' @('Revit without Pe.Tools does not block', 'later releases built') {
@@ -296,15 +296,17 @@ Phase 'Revit with Pe.Tools blocks the update' @('Revit without Pe.Tools does not
   try {
     $null = Wait-Until 15 'The stand-in Revit loading Pe.Tools' { Need (!$revit.HasExited) 'it exited'; try { [IO.File]::Open($addin, 'Open', 'ReadWrite', 'None').Dispose() } catch [IO.IOException], [UnauthorizedAccessException] { $true } }
     $before = Get-Mark
-    $check = Invoke-Sdk 'update', 'check'
-    Need (@($check.result.blockers).Count -eq 1 -and $check.result.blockers[0].detail -match '^Close Revit to update') "update check: $($check | ConvertTo-Json -Depth 6 -Compress)"
+    $planId = New-UpdatePlan $version $later $next (Get-FileHash $next).Hash
+    $preview = Invoke-Sdk 'update', 'apply', $planId, '--plan'
+    $blockers = @($preview.diagnostics)
+    Need ($preview.exitCode -ne 0 -and $blockers.Count -eq 1 -and $blockers[0].code -eq 'update.revit-blocks' -and $blockers[0].detail -match '^Close Revit to update') "update apply --plan: $($preview | ConvertTo-Json -Depth 6 -Compress)"
     $request = [guid]::NewGuid().ToString()
-    $apply = Invoke-Sdk 'update', 'apply', (New-UpdatePlan $version $later $next (Get-FileHash $next).Hash), '--request-id', $request
-    Need ($apply.exitCode -ne 0 -and $apply.result.state -eq 'refused' -and !(Test-Path "$sdk\sessions\updates\$request.progress.json.msi.log")) "update apply: $($apply | ConvertTo-Json -Depth 6 -Compress)"
+    $apply = Invoke-Sdk 'update', 'apply', $planId, '--request-id', $request
+    Need ($apply.exitCode -ne 0 -and $apply.result.state -eq 'refused' -and $apply.result.code -eq 'update.revit-blocks' -and $apply.result.detail -match '^Close Revit to update' -and !(Test-Path "$sdk\sessions\updates\$request.progress.json.msi.log")) "update apply: $($apply | ConvertTo-Json -Depth 6 -Compress)"
     $null = Invoke-Msi "/i `"$next`"" 'install-with-revit-open' 1603
     Need ((Read-Shared "$out/install-with-revit-open.log") -match 'Revit is running\. Close every Revit window and run this installer again\.') 'The installer refused without telling the user to close Revit'
     Need ((Get-Mark) -eq $before) 'A blocked update changed the installation or its host'
-    @{ blocker = $check.result.blockers[0]; applyExit = $apply.exitCode; msiExit = 1603 }
+    @{ blocker = $blockers[0]; applyExit = $apply.exitCode; msiExit = 1603 }
   } finally { Stop-Process -Id $revit.Id -Force -ErrorAction SilentlyContinue }
 }
 
