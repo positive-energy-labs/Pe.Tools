@@ -47,7 +47,7 @@ internal static class ApsCommand {
                 (request.Operation is "login" or "token" && string.IsNullOrEmpty(secret)))
                 return Failure(3, "credentials");
 
-            var service = new ApsAuthService(new StaticAuthTokenProvider(clientId, secret),
+            var service = new ApsAuthService(new StaticAuthTokenProvider(clientId!, secret),
                 allowInteractiveAuthorization: request.Operation == "login");
             var result = request.Operation switch {
                 "status" => (object)service.GetStatus(input),

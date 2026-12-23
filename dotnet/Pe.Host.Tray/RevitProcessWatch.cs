@@ -19,6 +19,15 @@ internal static class RevitProcessWatch {
         }
     }
 
+    internal static async Task WaitForExitAsync(this Process process, CancellationToken stop) {
+        var exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        process.Exited += (_, _) => exited.TrySetResult(true);
+        process.EnableRaisingEvents = true;
+        if (process.HasExited) return;
+        using var cancel = stop.Register(() => exited.TrySetCanceled(stop));
+        await exited.Task.ConfigureAwait(false);
+    }
+
     internal static async Task ReportAsync(int pid, long start, CancellationToken stop) {
         try {
             var code = await WaitAsync(pid, start, "Revit", stop).ConfigureAwait(false);
