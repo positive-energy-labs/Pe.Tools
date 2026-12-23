@@ -16,6 +16,6 @@ The changed table and lookup evidence emits `ducts-analysis-v6`. Its reader reje
 
 ## Consequences
 
-All table, lookup, artifact and generated-contract consumers move together. Existing web consumers receive a mechanical data adaptation; new UI design remains separate. Preserve primary table fixtures and cross-language exact-sample, sparse-cell and boundary checks.
+All table, lookup, artifact and generated-contract consumers move together. Existing web consumers receive a mechanical data adaptation; new UI design remains separate. Preserve cross-language exact-sample, sparse-cell and boundary checks.
 
 Reading a coefficient does not adopt an engineering law. Published negative coefficients remain data. Existing junction heuristics do not become universal converging/mixing pricing, and passive hydraulic admission still requires qualified ports, directed flows, pressure planes and energy checks.

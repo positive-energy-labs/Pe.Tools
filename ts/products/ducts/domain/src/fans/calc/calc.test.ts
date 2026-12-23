@@ -23,6 +23,7 @@ import {
   buildCalc as rawBuildCalc,
   type CalcSnapshot,
 } from "./index.ts";
+import { itWithPrivateTables, privateGrids } from "../../private-tables.fixture.ts";
 import { grids } from "../../tables.fixture.ts";
 
 const buildCalc = (
@@ -242,76 +243,79 @@ it.each(["firm", "project"] as const)("shows a %s catalogue terminal drop as a d
   });
 });
 
-it("a complete sheet: required ESP = worst supply + worst return + allowances", () => {
-  const sheet = buildCalc({
-    snapshot: network,
-    fan: { unitId: 100, portIndex: 0 },
-    roster: [fanPort(100, 0, 1)],
-    grids,
-    inputs: inputsFor(network, {
-      endCfm: { 6: 200, 8: 100, 10: 300 },
-      drops: { 6: 0.05, 8: 0.08, 10: 0.03 },
-      allowanceInWg: { supply: 0.1, return: 0.05 },
-    }),
-  });
-  const R = friction(roundSection(8), 300, 20, 0.0003).dp + 0.03;
-  const supply = sheet.paths.filter((p) => p.side === "supply");
-  expect(supply.map((p) => p.end.elementId)).toEqual([8, 6]);
-  expect(supply[0]!.knownInWg).toBeCloseTo(T8, 6);
-  expect(supply[1]!.knownInWg).toBeCloseTo(T6, 6);
-  expect(sheet.paths.find((p) => p.side === "return")!.knownInWg).toBeCloseTo(R, 6);
-  expect(sheet.claim.kind).toBe("complete");
-  expect(sheet.blockers).toEqual([]);
-  expect(sheet.totals.supply).toMatchObject({
-    worstPath: expect.closeTo(T8, 6),
-    allowanceInWg: 0.1,
-  });
-  expect(sheet.totals.requiredEspInWg).toBeCloseTo(T8 + R + 0.15, 5);
-  expect(sheet.fan).toMatchObject({ flowCfm: 300, inletPortIndex: 1, mark: "F-100" });
-  expect(supply[0]!.legIds.filter((id) => supply[1]!.legIds.includes(id))).toEqual([
-    "1:0>1",
-    "2:0>1",
-  ]);
-  expect(sheet.legs["3:0>1"]).toMatchObject({ flowCfm: 300, kind: "duct" });
-  expect(sheet.legs["3:0>1"]!.flowSource).toContain(
-    "300 cfm where it enters, 200 cfm leaves by connector 1",
-  );
-  expect(sheet.legs["3:0>2"]).toMatchObject({ flowCfm: 300 });
-  expect(sheet.legs["3:0>2"]!.velocityFpm).toBeCloseTo(300 / roundSection(8).areaFt2, 6);
-  expect(sheet.legs["4:0>1"]).toMatchObject({ flowCfm: 100 });
-  expect(sheet.legs["1:0>1"]).toMatchObject({ flowCfm: 300, equivalentFt: 10 });
-  expect(sheet.legs["4:0>1"]!.lossSource).toMatchObject({
-    kind: "rule",
-    ref: expect.stringContaining("SD5-9 Cb"),
-  });
-  expect(sheet.totals.supply.telFt).toBeGreaterThan(10 + 5 + 3);
-  const again = buildCalc({
-    snapshot: network,
-    fan: { unitId: 100, portIndex: 0 },
-    roster: [fanPort(100, 0, 1)],
-    grids,
-    inputs: inputsFor(network, {
-      endCfm: { 6: 200, 8: 100, 10: 300 },
-      drops: { 6: 0.05, 8: 0.08, 10: 0.03 },
-      allowanceInWg: { supply: 0.1, return: 0.05 },
-    }),
-  });
-  expect(again.basis).toBe(sheet.basis);
-  const missing = buildCalc({
-    snapshot: network,
-    fan: { unitId: 100, portIndex: 0 },
-    roster: [fanPort(100, 0, 1)],
-    grids,
-    inputs: inputsFor(network, {
-      endCfm: { 6: 200, 10: 300 },
-      drops: { 6: 0.05, 8: 0.08, 10: 0.03 },
-    }),
-  });
-  expect(missing.basis).not.toBe(sheet.basis);
-  expect(missing.blockers.map((b) => b.id)).toContain("no-flow:8:0");
-  expect(missing.claim.kind).toBe("incomplete");
-  expect(missing.totals.requiredEspInWg).toBeNull();
-});
+itWithPrivateTables(
+  "a complete sheet: required ESP = worst supply + worst return + allowances",
+  () => {
+    const sheet = buildCalc({
+      snapshot: network,
+      fan: { unitId: 100, portIndex: 0 },
+      roster: [fanPort(100, 0, 1)],
+      grids: privateGrids,
+      inputs: inputsFor(network, {
+        endCfm: { 6: 200, 8: 100, 10: 300 },
+        drops: { 6: 0.05, 8: 0.08, 10: 0.03 },
+        allowanceInWg: { supply: 0.1, return: 0.05 },
+      }),
+    });
+    const R = friction(roundSection(8), 300, 20, 0.0003).dp + 0.03;
+    const supply = sheet.paths.filter((p) => p.side === "supply");
+    expect(supply.map((p) => p.end.elementId)).toEqual([8, 6]);
+    expect(supply[0]!.knownInWg).toBeCloseTo(T8, 6);
+    expect(supply[1]!.knownInWg).toBeCloseTo(T6, 6);
+    expect(sheet.paths.find((p) => p.side === "return")!.knownInWg).toBeCloseTo(R, 6);
+    expect(sheet.claim.kind).toBe("complete");
+    expect(sheet.blockers).toEqual([]);
+    expect(sheet.totals.supply).toMatchObject({
+      worstPath: expect.closeTo(T8, 6),
+      allowanceInWg: 0.1,
+    });
+    expect(sheet.totals.requiredEspInWg).toBeCloseTo(T8 + R + 0.15, 5);
+    expect(sheet.fan).toMatchObject({ flowCfm: 300, inletPortIndex: 1, mark: "F-100" });
+    expect(supply[0]!.legIds.filter((id) => supply[1]!.legIds.includes(id))).toEqual([
+      "1:0>1",
+      "2:0>1",
+    ]);
+    expect(sheet.legs["3:0>1"]).toMatchObject({ flowCfm: 300, kind: "duct" });
+    expect(sheet.legs["3:0>1"]!.flowSource).toContain(
+      "300 cfm where it enters, 200 cfm leaves by connector 1",
+    );
+    expect(sheet.legs["3:0>2"]).toMatchObject({ flowCfm: 300 });
+    expect(sheet.legs["3:0>2"]!.velocityFpm).toBeCloseTo(300 / roundSection(8).areaFt2, 6);
+    expect(sheet.legs["4:0>1"]).toMatchObject({ flowCfm: 100 });
+    expect(sheet.legs["1:0>1"]).toMatchObject({ flowCfm: 300, equivalentFt: 10 });
+    expect(sheet.legs["4:0>1"]!.lossSource).toMatchObject({
+      kind: "rule",
+      ref: expect.stringContaining("SD5-9 Cb"),
+    });
+    expect(sheet.totals.supply.telFt).toBeGreaterThan(10 + 5 + 3);
+    const again = buildCalc({
+      snapshot: network,
+      fan: { unitId: 100, portIndex: 0 },
+      roster: [fanPort(100, 0, 1)],
+      grids: privateGrids,
+      inputs: inputsFor(network, {
+        endCfm: { 6: 200, 8: 100, 10: 300 },
+        drops: { 6: 0.05, 8: 0.08, 10: 0.03 },
+        allowanceInWg: { supply: 0.1, return: 0.05 },
+      }),
+    });
+    expect(again.basis).toBe(sheet.basis);
+    const missing = buildCalc({
+      snapshot: network,
+      fan: { unitId: 100, portIndex: 0 },
+      roster: [fanPort(100, 0, 1)],
+      grids: privateGrids,
+      inputs: inputsFor(network, {
+        endCfm: { 6: 200, 10: 300 },
+        drops: { 6: 0.05, 8: 0.08, 10: 0.03 },
+      }),
+    });
+    expect(missing.basis).not.toBe(sheet.basis);
+    expect(missing.blockers.map((b) => b.id)).toContain("no-flow:8:0");
+    expect(missing.claim.kind).toBe("incomplete");
+    expect(missing.totals.requiredEspInWg).toBeNull();
+  },
+);
 
 it("chain mode prices one asserted chain at a typed flow, with no ESP claim", () => {
   const chain = buildChain({

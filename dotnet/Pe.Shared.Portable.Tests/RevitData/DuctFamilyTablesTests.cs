@@ -1,27 +1,29 @@
 using NUnit.Framework;
 using Pe.Shared.RevitData.Ducts;
+using System.Runtime.CompilerServices;
 
 namespace Pe.Shared.Tests.RevitData;
 
 [TestFixture]
 public sealed class DuctFamilyTablesTests {
-    private static string Folder() => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "Ashrae");
+    private static string Folder([CallerFilePath] string source = "") =>
+        Path.Combine(Path.GetDirectoryName(source)!, "Fixtures", "MadeUpDuctTables");
 
     private static DuctTablesData Tables() => AshraeTables.Read(Folder(), DuctFamilyTables.ElbowSources);
 
     [Test]
-    public void Elbow_table_is_the_spike_csv_row_for_row() {
+    public void Elbow_table_has_a_row_for_every_radius_angle_and_diameter() {
         var (csv, rows) = DuctFamilyTables.ElbowCsv(Tables());
         var lines = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
         Assert.That(rows, Is.EqualTo(3 * 18 * 58), "r/D {1, 1.5, 2} x 18 angles x 58 diameters");
         Assert.That(lines[0], Is.EqualTo(",rD##number##general,AngleDeg##number##general,D##length##inches,C##number##general"), "first header cell empty");
         Assert.That(lines, Has.Length.EqualTo(rows + 1));
-        Assert.That(lines, Does.Contain("r1.5_a90_d6,1.5,90,6,0.14"));
-        Assert.That(lines, Does.Contain("r1.5_a90_d12,1.5,90,12,0.11"));
-        Assert.That(lines, Does.Contain("r1_a45_d6,1,45,6,0.11"), "CD3-4 at 6 in");
-        Assert.That(lines, Does.Contain("r1_a5_d3,1,5,3,0.022"), "5 degrees scales the 45 degree value by 5/45");
-        Assert.That(lines, Does.Contain("r2_a90_d6,2,90,6,0.14"), "r/D 2 reuses the 1.5 grids");
+        Assert.That(lines, Does.Contain("r1.5_a90_d6,1.5,90,6,0.15"));
+        Assert.That(lines, Does.Contain("r1.5_a90_d12,1.5,90,12,0.12"));
+        Assert.That(lines, Does.Contain("r1_a45_d6,1,45,6,0.21"), "CD3-4 at 6 in");
+        Assert.That(lines, Does.Contain("r1_a5_d3,1,5,3,0.03"), "5 degrees scales the 45 degree value by 5/45");
+        Assert.That(lines, Does.Contain("r2_a90_d6,2,90,6,0.15"), "r/D 2 reuses the 1.5 grids");
         Assert.That(lines.Skip(1).Select(l => l.Split(',')[4]), Has.All.Matches<string>(c => double.Parse(c, System.Globalization.CultureInfo.InvariantCulture) > 0));
     }
 

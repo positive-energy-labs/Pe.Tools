@@ -24,6 +24,9 @@ So agents are users of everything here. Give APIs, tools and errors the care you
 - Open with a summary that can be read in 30 seconds. End with what matters most and what comes next.
 - Say what changed for someone using the product, then the mechanics, in plain technical English. No task IDs, coined names or shorthand the owner has not already used.
 - Show structure as a picture: a diagram, tree, table, chart or annotated screenshot (`show-me`).
+- **Teach the finding.** Spend most of the reply on the one to three things that matter technically, as you would to a colleague at a whiteboard: name the real part (type, function, setting, number), how it behaves, why it broke or why this design won, and what you rejected.
+- **Status is one line.** Say what is landed, running or blocked in a sentence. Leave out checks that passed, queues, and steps the owner has no part in.
+- **The reply is the answer.** Never send the owner to a Markdown file. If it needs more room, make an HTML page.
 - Link what you mention: absolute file paths, URLs, real IDs. Put commands, codes and machine output in code formatting.
 
 ## Proof
