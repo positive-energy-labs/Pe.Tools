@@ -106,6 +106,8 @@ Read before multi-module, build, or tooling changes (plus the nearest package `A
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — target architecture (may run ahead of code).
 - [docs/BUILD.md](docs/BUILD.md) — build, deploy, and dev-loop authority (verify claims before editing).
 
+**Client data stays in `.private/`.** This repo is public. Real project names, model lists and captures go in the main checkout's gitignored `.private/` ([README](.private/README.md)); committed files use its aliases (`project-a`).
+
 No external issue tracker. Durable knowledge lives in feature ledgers (`docs/features/<name>/LEDGER.md`), ADRs (`docs/adr/`), authority docs, and disposable handoffs (`.artifacts/handoffs/`). Read `docs` before writing markdown. Scratch and run output go under `.artifacts/` (gitignored).
 
 ### Product surfaces
