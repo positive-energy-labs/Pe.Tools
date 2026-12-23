@@ -11,6 +11,7 @@ using Pe.Shared.Product;
 using Serilog;
 using System.IO;
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -31,7 +32,10 @@ internal sealed class ToolbarWebViews : IDisposable {
         this._application = application;
         this._tabName = tabName;
         var cache = ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("toolbar");
-        var profile = Path.Combine(cache, "WebView2", application.ControlledApplication.VersionNumber);
+        var debugging = Regex.Match(System.Environment.GetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") ?? "",
+            @"--remote-debugging-port=(\d+)");
+        var profile = Path.Combine(cache, "WebView2", debugging.Success
+            ? $"pe-tools-debug-{debugging.Groups[1].Value}" : application.ControlledApplication.VersionNumber);
         this.Environment = new(profile);
         this.Focus = new();
         this.Pane = new(this);

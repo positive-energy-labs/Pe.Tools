@@ -163,7 +163,7 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     };
   });
   const knownSessions = new Set<string>();
-  const knownDocsBySession = new Map<string, Set<DocumentKey>>();
+  const knownDocsBySession = new Map<string, Map<DocumentKey, boolean>>();
   yield* Effect.forkScoped(
     Stream.runForEach(fleet.events, (event) =>
       Effect.sync(() => {
@@ -189,21 +189,21 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
         current = event.roster;
         for (const follow of observers) follow();
         const nextSessions = new Set(event.roster.sessions.map((s) => s.sessionId));
-        const nextDocsBySession = new Map<string, Set<DocumentKey>>();
+        const nextDocsBySession = new Map<string, Map<DocumentKey, boolean>>();
         for (const doc of event.roster.documents) {
-          const set = nextDocsBySession.get(doc.sessionId) ?? new Set<DocumentKey>();
-          set.add(doc.act.key);
-          nextDocsBySession.set(doc.sessionId, set);
+          const docs = nextDocsBySession.get(doc.sessionId) ?? new Map<DocumentKey, boolean>();
+          docs.set(doc.act.key, doc.isActive || docs.get(doc.act.key) === true);
+          nextDocsBySession.set(doc.sessionId, docs);
         }
         for (const sessionId of nextSessions) {
           if (!knownSessions.has(sessionId)) {
             void catalog.changed({ kind: "connected", sessionId });
           } else {
-            const prev = knownDocsBySession.get(sessionId) ?? new Set<DocumentKey>();
-            const next = nextDocsBySession.get(sessionId) ?? new Set<DocumentKey>();
-            const changed: DocumentKey[] = [];
-            for (const k of next) if (!prev.has(k)) changed.push(k);
-            for (const k of prev) if (!next.has(k)) changed.push(k);
+            const prev = knownDocsBySession.get(sessionId) ?? new Map<DocumentKey, boolean>();
+            const next = nextDocsBySession.get(sessionId) ?? new Map<DocumentKey, boolean>();
+            const changed = [...new Set([...prev.keys(), ...next.keys()])].filter(
+              (key) => prev.get(key) !== next.get(key),
+            );
             if (changed.length) {
               void catalog.changed({ kind: "documents", sessionId, documentKeys: changed });
             }

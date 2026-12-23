@@ -46,6 +46,9 @@ public class Commands {
 
     internal static bool IsBuiltinRibbonCommand(string id) => BuiltInIds.Value.Contains(id);
 
+    internal static string MenuCommandId(string id) =>
+        BuiltInIds.Value.FirstOrDefault(name => name.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? id;
+
     internal static bool CanPost(UIApplication uiApp, RevitCommandId id) {
         try {
             return uiApp.CanPostCommand(id);

@@ -29,7 +29,7 @@ Use \`${command}\` for shell work and \`@pe/browser\` for typed Node/TS scripts.
   \`\`\`
   ${command} attach --revit-session REVIT_SESSION_ID
   \`\`\`
-  Use the ID of a controlled Revit session started with \`--devtools\`. Every embedded browser in that Revit gets the same debugging port, so this can reach a page that belongs to Autodesk or another add-in. Run \`targets\`, check each URL, and act only on the page you were asked about.
+  Use the ID of a controlled Revit session started with \`--devtools\`. It reaches only the pages Pe.Tools shows in that Revit, never Autodesk's or another add-in's. Run \`targets\` and act only on the page you were asked about.
 
 Every \`attach\` or \`launch\` returns a new session ID. Keep using the ID you were given: other sessions in \`list\` belong to other chats. Sessions stay alive across CLI commands until the user closes the window or you run \`${command} stop SESSION\`. Check live sessions anytime with \`${command} list\`.
 
