@@ -102,13 +102,25 @@ export function assemble(house: House, factors: Factors): LoadReport {
     pressureAdjustedCfm(factors.infiltration.heatingCfm, exhaustCfm, supplyCfm),
     pressureAdjustedCfm(factors.infiltration.coolingCfm, exhaustCfm, supplyCfm),
   );
-  const exposedArea = (roomId?: RoomId) =>
-    sum(
+  const exposedArea = (rooms: House["rooms"]) => {
+    const ids = new Set(rooms.map(({ id }) => id));
+    return sum(
       house.surfaces
-        .filter((surface) => roomId === undefined || surface.roomId === roomId)
-        .map(windExposedArea),
+        .filter((surface) => ids.has(surface.roomId))
+        .map((surface) => windExposedArea(surface, house.bufferSpaces)),
     );
-  const houseExposedArea = exposedArea();
+  };
+  const exposedShare = (room: House["rooms"][number], served: "heated" | "cooled") => {
+    const all = exposedArea(house.rooms.filter((other) => other[served]));
+    return room[served] && all > 0 ? exposedArea([room]) / all : 0;
+  };
+
+  const servedOnly = (room: House["rooms"][number], row: LoadLine): LoadLine => ({
+    ...row,
+    heatingBtuh: room.heated ? row.heatingBtuh : 0,
+    sensibleBtuh: room.cooled ? row.sensibleBtuh : 0,
+    latentBtuh: room.cooled ? row.latentBtuh : 0,
+  });
 
   const steadyLines = (room: House["rooms"][number]): LoadLine[] => {
     const rated = (
@@ -143,7 +155,8 @@ export function assemble(house: House, factors: Factors): LoadReport {
         }
         return lines;
       });
-    const share = houseExposedArea === 0 ? 0 : exposedArea(room.id) / houseExposedArea;
+    const heatingShare = exposedShare(room, "heated");
+    const coolingShare = exposedShare(room, "cooled");
     const roomSupply = house.ventilation.flatMap((unit) =>
       unit.supply.kind === "rooms"
         ? unit.supply.rooms
@@ -157,11 +170,14 @@ export function assemble(house: House, factors: Factors): LoadReport {
         "infiltration",
         room.id,
         {
-          heatingBtuh: share * netInfiltration.heatingBtuh,
-          sensibleBtuh: share * netInfiltration.sensibleBtuh,
-          latentBtuh: share * netInfiltration.latentBtuh,
+          heatingBtuh: heatingShare * netInfiltration.heatingBtuh,
+          sensibleBtuh: coolingShare * netInfiltration.sensibleBtuh,
+          latentBtuh: coolingShare * netInfiltration.latentBtuh,
         },
-        [step("share of exposed wall", share, "ratio", "formula", "Worksheet E")],
+        [
+          step("share of heated exposed wall", heatingShare, "ratio", "formula", "Worksheet E"),
+          step("share of cooled exposed wall", coolingShare, "ratio", "formula", "Worksheet E"),
+        ],
       ),
       ...roomSupply,
       line(
@@ -177,43 +193,45 @@ export function assemble(house: House, factors: Factors): LoadReport {
         sensibleBtuh: room.applianceSensibleBtuh,
         latentBtuh: room.applianceLatentBtuh,
       }),
-    ];
+    ].map((row) => servedOnly(room, row));
   };
   const steadyByRoom = new Map(house.rooms.map((room) => [room.id, steadyLines(room)]));
 
-  const openingLines = (roomIds: ReadonlySet<RoomId>, procedure: "average" | "peak") => {
-    const own = house.openings
-      .filter((opening) =>
-        roomIds.has(required(surfaces, opening.surfaceId, "host surface").roomId),
-      )
-      .map((opening) => ({
-        opening,
-        rate: required(factors.openings, opening.id, "opening rate"),
-      }));
-    const glass = own.filter(({ opening }) => opening.kind !== "door");
+  const openingLines = (rooms: House["rooms"], procedure: "average" | "peak") => {
+    const served = new Map(rooms.map((room) => [room.id, room]));
+    const own = house.openings.flatMap((opening) => {
+      const room = served.get(required(surfaces, opening.surfaceId, "host surface").roomId);
+      const rate = required(factors.openings, opening.id, "opening rate");
+      return room ? [{ opening, room, rate }] : [];
+    });
+    const glass = own.filter(({ opening, room }) => opening.kind !== "door" && room.cooled);
     const hours = Math.max(0, ...glass.map(({ rate }) => rate.hourlyCooling.length));
     const hourlyBtuh = Array.from({ length: hours }, (_, hour) =>
       sum(glass.map(({ opening, rate }) => opening.areaSquareFeet * rate.hourlyCooling[hour]!)),
     );
     const peakBtuh = Math.max(0, ...hourlyBtuh);
-    const peakHour = hourlyBtuh.indexOf(peakBtuh);
     const limit = EXPOSURE_DIVERSITY_LIMIT * (hours === 0 ? 0 : sum(hourlyBtuh) / hours);
+    const averageBtuh = sum(
+      glass.map(({ opening, rate }) => opening.areaSquareFeet * rate.cooling),
+    );
     return {
       hourlyBtuh,
-      excursion: Math.max(0, peakBtuh - limit),
-      lines: own.map(({ opening, rate }) => {
-        const atPeak = procedure === "peak" && opening.kind !== "door" && peakHour >= 0;
-        const coolingRate = atPeak ? rate.hourlyCooling[peakHour]! : rate.cooling;
-        return line(
-          OPENING_COMPONENT[opening.kind],
-          opening.id,
-          {
-            heatingBtuh: opening.areaSquareFeet * rate.heating,
-            sensibleBtuh: opening.areaSquareFeet * coolingRate,
-          },
-          [step("area", opening.areaSquareFeet, "ft2", "input", "Form J1"), ...rate.trace],
-        );
-      }),
+      adequateExposureDiversity: peakBtuh <= limit,
+      excursion: Math.max(0, peakBtuh - (procedure === "peak" ? averageBtuh : limit)),
+      lines: own.map(({ opening, room, rate }) =>
+        servedOnly(
+          room,
+          line(
+            OPENING_COMPONENT[opening.kind],
+            opening.id,
+            {
+              heatingBtuh: opening.areaSquareFeet * rate.heating,
+              sensibleBtuh: opening.areaSquareFeet * rate.cooling,
+            },
+            [step("area", opening.areaSquareFeet, "ft2", "input", "Form J1"), ...rate.trace],
+          ),
+        ),
+      ),
     };
   };
 
@@ -227,36 +245,34 @@ export function assemble(house: House, factors: Factors): LoadReport {
     rooms: House["rooms"],
     system: HouseSystem,
     procedure: "average" | "peak",
-    systemLines: readonly LoadLine[] = [],
+    whole: { readonly ductLatentBtuh: number; readonly lines: readonly LoadLine[] } = {
+      ductLatentBtuh: 0,
+      lines: [],
+    },
   ): SpaceLoad => {
-    const roomIds = new Set(rooms.map((room) => room.id));
-    const openings = openingLines(roomIds, procedure);
+    const openings = openingLines(rooms, procedure);
     const spaceLines = [
       ...openings.lines,
       ...rooms.flatMap((room) => required(steadyByRoom, room.id, "room")),
     ];
     const subtotal = add(spaceLines);
     const duct = required(factors.ducts, system.id, "duct factor");
-    const area = (of: House["rooms"]) => sum(of.map((room) => room.floorAreaSquareFeet));
-    const excursion = procedure === "average" ? openings.excursion : 0;
     const lines = [
       ...spaceLines,
       line("ducts", system.id, {
         heatingBtuh: subtotal.heatingBtuh * duct.heating,
         sensibleBtuh: subtotal.sensibleBtuh * duct.sensible,
-        latentBtuh: (duct.latentBtuh * area(rooms)) / area(systemRooms(system)),
+        latentBtuh: whole.ductLatentBtuh,
       }),
-      line("glass-excursion", id, { sensibleBtuh: excursion }, [
-        step("limit over average", EXPOSURE_DIVERSITY_LIMIT, "ratio", "formula", "Appendix 3"),
-      ]),
-      ...systemLines,
+      line("glass-excursion", id, { sensibleBtuh: openings.excursion }),
+      ...whole.lines,
     ];
     return {
       id,
       glass: {
         procedure,
         hourlyBtuh: openings.hourlyBtuh,
-        adequateExposureDiversity: openings.excursion === 0,
+        adequateExposureDiversity: openings.adequateExposureDiversity,
       },
       lines,
       subtotal,
@@ -281,18 +297,22 @@ export function assemble(house: House, factors: Factors): LoadReport {
       const rooms = house.rooms.filter((room) => room.zoneId === zone.id);
       return space(zone.id, rooms, system, procedureOf(system));
     }),
-    systems: house.systems.map((system) =>
-      space(system.id, systemRooms(system), system, "average", [
-        ...house.ventilation.flatMap((unit) =>
-          unit.supply.kind === "return-duct" && unit.supply.systemId === system.id
-            ? [line("ventilation", unit.id, supplied(unit, unit.supply.cfm))]
-            : [],
-        ),
-        line("humidification", system.id, { heatingBtuh: system.humidificationBtuh }),
-        line("piping", system.id, { heatingBtuh: system.pipeLossBtuh }),
-        line("blower", system.id, { sensibleBtuh: system.blowerHeatBtuh }),
-        line("moisture-migration", system.id, { latentBtuh: system.moistureMigrationBtuh }),
-      ]),
-    ),
+    systems: house.systems.map((system) => {
+      const load = space(system.id, systemRooms(system), system, "average", {
+        ductLatentBtuh: required(factors.ducts, system.id, "duct factor").latentBtuh,
+        lines: [
+          ...house.ventilation.flatMap((unit) =>
+            unit.supply.kind === "return-duct" && unit.supply.systemId === system.id
+              ? [line("ventilation", unit.id, supplied(unit, unit.supply.cfm))]
+              : [],
+          ),
+          line("humidification", system.id, { heatingBtuh: system.humidificationBtuh }),
+          line("piping", system.id, { heatingBtuh: system.pipeLossBtuh }),
+          line("blower", system.id, { sensibleBtuh: system.blowerHeatBtuh }),
+          line("moisture-migration", system.id, { latentBtuh: system.moistureMigrationBtuh }),
+        ],
+      });
+      return { ...load, latentForEquipmentBtuh: Math.max(0, load.total.latentBtuh) };
+    }),
   };
 }

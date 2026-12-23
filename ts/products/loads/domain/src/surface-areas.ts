@@ -1,4 +1,4 @@
-import type { HouseSurface } from "@pe/loads-contract/house";
+import type { House, HouseSurface } from "@pe/loads-contract/house";
 
 const SHALLOWEST_BURIAL_FEET = 2;
 
@@ -18,8 +18,13 @@ export const areaForOpenings = (surface: HouseSurface) =>
     ? wallSplitAtGrade(surface).aboveGrade
     : surface.areaSquareFeet;
 
-export const windExposedArea = (surface: HouseSurface) =>
-  surface.kind === "exterior-wall" ||
-  (surface.kind === "below-grade-wall" && surface.aboveGradeBufferSpaceId === null)
-    ? areaForOpenings(surface)
-    : 0;
+export function windExposedArea(surface: HouseSurface, buffers: House["bufferSpaces"]) {
+  if (surface.kind === "exterior-wall") return surface.areaSquareFeet;
+  if (surface.kind !== "partition-wall" && surface.kind !== "below-grade-wall") return 0;
+  const beyond =
+    surface.kind === "partition-wall" ? surface.bufferSpaceId : surface.aboveGradeBufferSpaceId;
+  const buffer = buffers.find(({ id }) => id === beyond);
+  const exposed =
+    beyond === null || (buffer?.kind === "garage" && buffer.doorOpen === "hours-a-day");
+  return exposed ? areaForOpenings(surface) : 0;
+}

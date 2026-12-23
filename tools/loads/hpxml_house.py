@@ -16,7 +16,7 @@ from lab import EXAMPLES, fail, is_sealed
 DIRECTIONS = {d: i * 45 for i, d in enumerate(
     ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'])}
 INSIDE = ('conditioned space', 'basement - conditioned')
-ROOFS = {'asphalt or fiberglass shingles': 'asphalt-shingle', 'slate or tile shingles': 'tile-or-slate'}
+ROOFS = {'asphalt or fiberglass shingles': 'asphalt-shingle', 'slate or tile shingles': 'tile-slate-or-concrete'}
 LEAKAGE = {'default not sealed': 'not-sealed', 'partially sealed': 'partially-sealed', 'default sealed': 'sealed',
            'notably sealed': 'notably-sealed', 'extremely sealed': 'extremely-sealed'}
 TIGHTNESS = {'very tight': 'tight', 'tight': 'semi-tight', 'average': 'average', 'leaky': 'semi-loose',
@@ -74,22 +74,23 @@ def roof(house, location):
     found = next((r for r in house.all('Roof') if text(r, 'InteriorAdjacentTo') == location), None)
     return {'material': ROOFS[text(found, 'RoofType', 'asphalt or fiberglass shingles')],
             'color': text(found, 'RoofColor', 'dark'),
-            'radiantBarrier': text(found, 'RadiantBarrier') == 'true'}, found
+            'radiantBarrier': text(found, 'RadiantBarrier') == 'true'}
 
 
 def buffer_space(house, location):
     if location in house.buffers:
         return location
     if location.startswith('attic'):
-        covering, element = roof(house, location)
-        space = {'kind': 'attic', 'venting': location.split(' - ')[1], 'roof': covering, 'roofUValue': u_value(element)}
+        covering = roof(house, location)
+        space = {'kind': 'attic', 'venting': location.split(' - ')[1], 'roof': covering}
     elif location.startswith('crawlspace'):
         walls = [w for w in house.all('FoundationWall') if text(w, 'InteriorAdjacentTo') == location]
         known = number(walls[0], 'Insulation/AssemblyEffectiveRValue')
         space = {'kind': 'crawlspace', 'vented': location.endswith(' - vented'),
-                 'wallUValue': 1 / known if known else house.substitute(location, 'wallUValue', 0.5)}
+                 'wallInsulationRValue': house.substitute(location, 'wallInsulationRValue', 0.0 if not known or known < 4 else known)}
     elif location == 'garage':
-        space = {'kind': 'garage', 'underConditionedSpace': house.substitute(location, 'underConditionedSpace', False)}
+        space = {'kind': 'garage', 'doorOpen': house.substitute(location, 'doorOpen', 'minutes-a-day'),
+                 'underConditionedSpace': house.substitute(location, 'underConditionedSpace', False)}
     elif location in ('other housing unit', 'other multifamily buffer space'):
         like = location == 'other housing unit'
         space = {'kind': 'known-temperature', 'winterF': 70.0 if like else house.substitute(location, 'winterF', 50.0),
@@ -115,7 +116,8 @@ def surfaces(house, room_of, radiant):
             row(wall, kind='exterior-wall', **base, azimuthDegrees=azimuth(house, wall),
                 massGroup=house.substitute(identity(wall), 'massGroup', 'B'), color=text(wall, 'Color', 'dark'))
         else:
-            row(wall, kind='partition-wall', **base, bufferSpaceId=buffer_space(house, beyond), radiantHeated=False)
+            row(wall, kind='partition-wall', **base, bufferSpaceId=buffer_space(house, beyond),
+                massGroup=house.substitute(identity(wall), 'massGroup', 'B'))
     for wall in house.all('FoundationWall'):
         if text(wall, 'InteriorAdjacentTo') not in INSIDE:
             continue
@@ -124,16 +126,19 @@ def surfaces(house, room_of, radiant):
         if beyond == 'ground' or depth >= 2:
             row(wall, kind='below-grade-wall', azimuthDegrees=azimuth(house, wall), lengthFeet=area / height,
                 heightFeet=height, depthBelowGradeFeet=depth,
-                aboveGradeBufferSpaceId=None if beyond == 'ground' else buffer_space(house, beyond), uValue=u_value(wall),
+                aboveGradeBufferSpaceId=None if beyond == 'ground' else buffer_space(house, beyond),
+                aboveGradeUValue=u_value(wall), belowGradeUValue=u_value(wall),
                 massGroup=house.substitute(identity(wall), 'massGroup', 'H'),
                 color=house.substitute(identity(wall), 'color', 'medium'))
         else:
             row(wall, kind='partition-wall', areaSquareFeet=area, uValue=u_value(wall),
-                bufferSpaceId=buffer_space(house, beyond), radiantHeated=False)
+                bufferSpaceId=buffer_space(house, beyond),
+                massGroup=house.substitute(identity(wall), 'massGroup', 'H'))
     for covering in house.all('Roof'):
         if text(covering, 'InteriorAdjacentTo') in INSIDE:
             row(covering, kind='roof-ceiling', areaSquareFeet=number(covering, 'Area'), uValue=u_value(covering),
-                roof=roof(house, text(covering, 'InteriorAdjacentTo'))[0])
+                construction=house.substitute(identity(covering), 'construction', 'deck-on-joists'),
+                insulationRValue=1 / u_value(covering), roof=roof(house, text(covering, 'InteriorAdjacentTo')))
     for floor in house.all('Floor'):
         if text(floor, 'InteriorAdjacentTo') not in INSIDE:
             continue
@@ -144,7 +149,7 @@ def surfaces(house, room_of, radiant):
             continue
         ceiling = beyond.startswith('attic') or text(floor, 'FloorOrCeiling') == 'ceiling'
         row(floor, kind='partition-ceiling' if ceiling else 'partition-floor', **base,
-            bufferSpaceId=buffer_space(house, beyond), radiantHeated=radiant and not ceiling)
+            bufferSpaceId=buffer_space(house, beyond), **({} if ceiling else {'radiantHeated': radiant}))
     for slab in house.all('Slab'):
         location = text(slab, 'InteriorAdjacentTo')
         if location not in INSIDE:
@@ -171,15 +176,25 @@ def shade(element):
     if kind in (None, 'not present'):
         return None
     color, name = kind.split(' ')
-    return {'type': {'curtains': 'drapes'}.get(name, name), 'color': color,
-            'position': 'half-open' if text(element, 'InteriorShading/BlindsSummerClosedOrOpen') == 'half open' else 'closed',
-            'coverage': number(element, 'InteriorShading/SummerFractionCovered', 1.0)}
+    if name == 'blinds':
+        slats = '45-degrees' if text(element, 'InteriorShading/BlindsSummerClosedOrOpen') == 'half open' else 'closed'
+        return {'type': 'blinds', 'color': color, 'slats': slats}
+    coverage = number(element, 'InteriorShading/SummerFractionCovered', 1.0)
+    if name == 'curtains':
+        return {'type': 'drapes', 'openness': {'dark': 'high', 'medium': 'average', 'light': 'low'}[color], 'coverage': coverage}
+    return {'type': 'roller-shade', 'coverage': coverage,
+            'fabric': {'dark': 'dark', 'medium': 'translucent', 'light': 'white'}[color]}
 
 
 def openings(house, kept):
     rows = []
     for window in house.all('Window'):
-        overhang, screen = window.find('Overhangs'), window.find('InsectScreen')
+        overhang, insects = window.find('Overhangs'), window.find('InsectScreen')
+        screen = None if insects is None else {
+            'kind': 'insect', 'side': {'interior': 'inside', 'exterior': 'outside'}[text(insects, 'Location')],
+            'coverage': number(insects, 'SummerFractionCovered', 1.0)}
+        if text(window, 'ExteriorShading/Type') == 'solar screens':
+            screen = {'kind': 'sun', 'shadingCoefficient': house.substitute(identity(window), 'screen.shadingCoefficient', 0.25)}
         depth = number(overhang, 'Depth', 0.0)
         panes = {'single-pane': 1, 'double-pane': 2, 'triple-pane': 3}.get(text(window, 'GlassLayers'))
         rows.append({
@@ -187,11 +202,7 @@ def openings(house, kept):
             'areaSquareFeet': number(window, 'Area'), 'uValue': number(window, 'UFactor'),
             'solarHeatGainCoefficient': number(window, 'SHGC'), 'internalShade': shade(window),
             'panes': panes or house.substitute(identity(window), 'panes', 2),
-            'insectScreen': None if screen is None else {
-                'side': {'interior': 'inside', 'exterior': 'outside'}[text(screen, 'Location')],
-                'coverage': number(screen, 'SummerFractionCovered', 1.0)},
-            'sunScreenCoefficient': house.substitute(identity(window), 'sunScreenCoefficient', 0.25)
-            if text(window, 'ExteriorShading/Type') == 'solar screens' else None,
+            'style': 'standard', 'ratedAsUnit': True, 'screen': screen,
             'overhang': None if depth == 0 else {
                 'depthFeet': depth, 'aboveGlassTopFeet': number(overhang, 'DistanceToTopOfWindow'),
                 'aboveGlassBottomFeet': number(overhang, 'DistanceToBottomOfWindow')}})
@@ -207,6 +218,8 @@ def openings(house, kept):
             'surfaceId': (skylight.find('AttachedToRoof') if host is None else host).get('idref'),
             'areaSquareFeet': number(skylight, 'Area'), 'uValue': number(skylight, 'UFactor'),
             'solarHeatGainCoefficient': number(skylight, 'SHGC'), 'internalShade': shade(skylight),
+            'panes': {'single-pane': 1, 'double-pane': 2, 'triple-pane': 3}.get(text(skylight, 'GlassLayers'))
+            or house.substitute(identity(skylight), 'panes', 2),
             'azimuthDegrees': azimuth(house, skylight),
             'tiltDegrees': math.degrees(math.atan(number(covering, 'Pitch', 0.0) / 12)),
             'domed': text(skylight, 'GlassType') == 'dome', 'curb': part('Curb'), 'shaft': part('Shaft')})
@@ -243,11 +256,14 @@ def ducts(house):
             house.substitute('ducts', 'ducts', 'none: the file describes ducts for a method Manual J does not use')
         return []
     supply, back = number(table, 'SupplySurfaceArea'), number(table, 'ReturnSurfaceArea')
-    group = {'table': text(table, 'TableNumber'), 'lookupFloorAreaSquareFeet': number(table, 'LookupFloorArea'),
-             'insulationRValue': number(table, 'InsulationRValue'), 'leakage': LEAKAGE[text(table, 'LeakageLevel')],
-             'shareInLocation': number(table, 'DSF', 1.0)}
-    return [group if supply is None else
-            {**group, 'surfaceArea': {'supplySquareFeet': supply, 'returnSquareFeet': back}}]
+    leakage, lookup = LEAKAGE[text(table, 'LeakageLevel')], number(table, 'LookupFloorArea')
+    extent = {'kind': 'share', 'share': number(table, 'DSF', 1.0)} if supply is None else {
+        'kind': 'areas', 'supplySquareFeet': supply, 'returnSquareFeet': back}
+    if leakage in ('notably-sealed', 'extremely-sealed'):
+        house.substitute('ducts', 'leakageTested', True)
+    return [{'table': text(table, 'TableNumber'), 'lookupFloorAreaSquareFeet': {'heating': lookup, 'cooling': lookup},
+             'insulationRValue': number(table, 'InsulationRValue'), 'leakage': leakage, 'leakageTested': True,
+             'extent': extent}]
 
 
 def infiltration(house):
@@ -264,7 +280,8 @@ def infiltration(house):
         house.substitute('infiltration', 'shieldingClass', shielding)
     stories = int(number(house.one('BuildingConstruction'), 'NumberofConditionedFloorsAboveGrade', 1.0))
     return {'storiesAboveGrade': stories,
-            'attached': 'apartment' in (text(house.one('BuildingConstruction'), 'ResidentialFacilityType') or ''),
+            'exposures': 'one-or-two' if 'apartment' in (
+                text(house.one('BuildingConstruction'), 'ResidentialFacilityType') or '') else 'three-or-four',
             'shieldingClass': int(shielding), 'winterWindMph': 15.0, 'summerWindMph': 7.5,
             'leakage': {'kind': 'leakage-area', 'at4PascalsSquareInches': area} if area else
             {'kind': 'tightness', 'tightness': TIGHTNESS[description], 'fireplaces': []}}
@@ -299,7 +316,7 @@ def rewrite(path):
         step = 100 if own == 'NumberofOccupants' else 1
         return math.floor(part * step + 0.5) / step if spaces else part
 
-    rooms = [{'id': name, 'name': name, 'zoneId': 'zone', 'floorAreaSquareFeet': area,
+    rooms = [{'id': name, 'name': name, 'zoneId': 'zone', 'heated': True, 'cooled': True, 'floorAreaSquareFeet': area,
               'volumeAboveGradeCubicFeet': volume * area / conditioned, 'volumeBelowGradeCubicFeet': 0.0,
               'occupants': by_room(n, 'NumberofOccupants', 'NumberofOccupants'),
               'applianceSensibleBtuh': by_room(n, 'InternalLoadsSensible', 'InternalLoadsSensible'),

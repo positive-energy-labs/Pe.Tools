@@ -18,28 +18,30 @@ const TraceStep = Schema.Struct({
 });
 export type TraceStep = Schema.Schema.Type<typeof TraceStep>;
 
+export const FORM_J1_LINE = {
+  windows: "6a",
+  skylights: "6b",
+  doors: "7",
+  "above-grade-walls": "8",
+  "partition-walls": "8",
+  "below-grade-walls": "9",
+  ceilings: "10",
+  floors: "11",
+  infiltration: "12",
+  "room-ventilation": "12",
+  occupants: "13a",
+  appliances: "13d",
+  ducts: "15",
+  ventilation: "16",
+  humidification: "17",
+  piping: "18",
+  blower: "19",
+  "glass-excursion": "20",
+  "moisture-migration": "20",
+} as const;
+
 const LoadLine = Schema.Struct({
-  component: Schema.Literals([
-    "windows",
-    "skylights",
-    "doors",
-    "above-grade-walls",
-    "partition-walls",
-    "below-grade-walls",
-    "ceilings",
-    "floors",
-    "infiltration",
-    "room-ventilation",
-    "occupants",
-    "appliances",
-    "ducts",
-    "ventilation",
-    "humidification",
-    "piping",
-    "blower",
-    "glass-excursion",
-    "moisture-migration",
-  ]),
+  component: Schema.Literals(Object.keys(FORM_J1_LINE) as (keyof typeof FORM_J1_LINE)[]),
   subjectId: Schema.String,
   ...load,
   trace: Schema.Array(TraceStep),
@@ -62,6 +64,8 @@ export type SpaceLoad = Schema.Schema.Type<typeof SpaceLoad>;
 export const loadReportSchema = Schema.Struct({
   rooms: Schema.Array(SpaceLoad),
   zones: Schema.Array(SpaceLoad),
-  systems: Schema.Array(SpaceLoad),
+  systems: Schema.Array(
+    Schema.Struct({ ...SpaceLoad.fields, latentForEquipmentBtuh: Schema.Finite }),
+  ),
 });
 export type LoadReport = Schema.Schema.Type<typeof loadReportSchema>;

@@ -27,8 +27,8 @@ const Conditions = Schema.Struct({
 
 const DuctGroup = Schema.Struct({
   table: Schema.NonEmptyString,
-  lookupFloorAreaSquareFeet: Positive,
-  insulationRValue: NonNegative,
+  lookupFloorAreaSquareFeet: Schema.Struct({ heating: Positive, cooling: Positive }),
+  insulationRValue: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(2)),
   leakage: Schema.Literals([
     "not-sealed",
     "partially-sealed",
@@ -36,10 +36,16 @@ const DuctGroup = Schema.Struct({
     "notably-sealed",
     "extremely-sealed",
   ]),
-  surfaceArea: Schema.optionalKey(
-    Schema.Struct({ supplySquareFeet: NonNegative, returnSquareFeet: NonNegative }),
-  ),
-  shareInLocation: Fraction,
+  leakageTested: Schema.Boolean,
+  extent: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("share"), share: Fraction }),
+    Schema.Struct({
+      kind: Schema.Literal("areas"),
+      supplySquareFeet: NonNegative,
+      returnSquareFeet: NonNegative,
+    }),
+    Schema.Struct({ kind: Schema.Literal("risers"), count: Positive }),
+  ]),
 });
 
 const System = Schema.Struct({
@@ -59,6 +65,8 @@ const Room = Schema.Struct({
   id: Id,
   name: Schema.String,
   zoneId: Id,
+  heated: Schema.Boolean,
+  cooled: Schema.Boolean,
   floorAreaSquareFeet: Positive,
   volumeAboveGradeCubicFeet: NonNegative,
   volumeBelowGradeCubicFeet: NonNegative,
@@ -71,11 +79,12 @@ const Roof = Schema.Struct({
   material: Schema.Literals([
     "asphalt-shingle",
     "wood-shake",
-    "tile-or-slate",
+    "tile-slate-or-concrete",
     "metal",
+    "tar-and-gravel",
     "membrane",
   ]),
-  color: Color,
+  color: Schema.Literals(["dark", "light", "white"]),
   radiantBarrier: Schema.Boolean,
 });
 
@@ -83,17 +92,27 @@ const BufferSpace = Schema.Union([
   Schema.Struct({
     id: Id,
     kind: Schema.Literal("attic"),
-    venting: Schema.Literals(["vented", "unvented", "encapsulated"]),
+    venting: Schema.Literals(["unvented", "vented", "fan-or-extra-vents"]),
     roof: Roof,
-    roofUValue: Positive,
   }),
+  Schema.Struct({ id: Id, kind: Schema.Literal("encapsulated-attic") }),
   Schema.Struct({
     id: Id,
     kind: Schema.Literals(["crawlspace", "basement"]),
     vented: Schema.Boolean,
-    wallUValue: Positive,
+    wallInsulationRValue: NonNegative,
   }),
-  Schema.Struct({ id: Id, kind: Schema.Literal("garage"), underConditionedSpace: Schema.Boolean }),
+  Schema.Struct({
+    id: Id,
+    kind: Schema.Literal("garage"),
+    doorOpen: Schema.Literals(["hours-a-day", "minutes-a-day"]),
+    underConditionedSpace: Schema.Boolean,
+  }),
+  Schema.Struct({
+    id: Id,
+    kind: Schema.Literal("sunroom"),
+    glass: Schema.Literals(["clear", "selective"]),
+  }),
   Schema.Struct({
     id: Id,
     kind: Schema.Literal("known-temperature"),
@@ -103,11 +122,8 @@ const BufferSpace = Schema.Union([
 ]);
 
 const surface = { id: Id, roomId: Id };
-const weathered = {
-  azimuthDegrees: Azimuth,
-  massGroup: Schema.Literals(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"]),
-  color: Color,
-};
+const MassGroup = Schema.Literals(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"]);
+const weathered = { azimuthDegrees: Azimuth, massGroup: MassGroup, color: Color };
 const opaque = { ...surface, areaSquareFeet: Positive, uValue: Positive };
 
 const Surface = Schema.Union([
@@ -124,15 +140,33 @@ const Surface = Schema.Union([
     heightFeet: Positive,
     depthBelowGradeFeet: NonNegative,
     aboveGradeBufferSpaceId: Schema.NullOr(Id),
-    uValue: Positive,
+    aboveGradeUValue: Positive,
+    belowGradeUValue: Positive,
   }),
   Schema.Struct({
     ...opaque,
-    kind: Schema.Literals(["partition-wall", "partition-ceiling", "partition-floor"]),
+    kind: Schema.Literal("partition-wall"),
+    bufferSpaceId: Id,
+    massGroup: MassGroup,
+  }),
+  Schema.Struct({
+    ...opaque,
+    kind: Schema.Literal("partition-ceiling"),
+    bufferSpaceId: Id,
+  }),
+  Schema.Struct({
+    ...opaque,
+    kind: Schema.Literal("partition-floor"),
     bufferSpaceId: Id,
     radiantHeated: Schema.Boolean,
   }),
-  Schema.Struct({ ...opaque, kind: Schema.Literal("roof-ceiling"), roof: Roof }),
+  Schema.Struct({
+    ...opaque,
+    kind: Schema.Literal("roof-ceiling"),
+    construction: Schema.Literals(["deck-on-beams", "deck-on-joists"]),
+    insulationRValue: NonNegative,
+    roof: Roof,
+  }),
   Schema.Struct({
     ...opaque,
     kind: Schema.Literal("floor-over-open-air"),
@@ -156,12 +190,23 @@ const glass = {
   ...opening,
   solarHeatGainCoefficient: Fraction,
   internalShade: Schema.NullOr(
-    Schema.Struct({
-      type: Schema.Literals(["blinds", "drapes", "shades"]),
-      color: Color,
-      position: Schema.Literals(["closed", "half-open"]),
-      coverage: Fraction,
-    }),
+    Schema.Union([
+      Schema.Struct({
+        type: Schema.Literal("blinds"),
+        color: Color,
+        slats: Schema.Literals(["closed", "45-degrees"]),
+      }),
+      Schema.Struct({
+        type: Schema.Literal("roller-shade"),
+        fabric: Schema.Literals(["dark", "translucent", "white"]),
+        coverage: Fraction,
+      }),
+      Schema.Struct({
+        type: Schema.Literal("drapes"),
+        openness: Schema.Literals(["high", "average", "low"]),
+        coverage: Fraction,
+      }),
+    ]),
   ),
 };
 
@@ -169,11 +214,19 @@ const Opening = Schema.Union([
   Schema.Struct({
     ...glass,
     kind: Schema.Literal("window"),
+    style: Schema.Literals(["standard", "bay", "garden", "french-door"]),
+    ratedAsUnit: Schema.Boolean,
     panes: Schema.Literals([1, 2, 3]),
-    insectScreen: Schema.NullOr(
-      Schema.Struct({ side: Schema.Literals(["inside", "outside"]), coverage: Fraction }),
+    screen: Schema.NullOr(
+      Schema.Union([
+        Schema.Struct({
+          kind: Schema.Literal("insect"),
+          side: Schema.Literals(["inside", "outside"]),
+          coverage: Fraction,
+        }),
+        Schema.Struct({ kind: Schema.Literal("sun"), shadingCoefficient: Fraction }),
+      ]),
     ),
-    sunScreenCoefficient: Schema.NullOr(Fraction),
     overhang: Schema.NullOr(
       Schema.Struct({
         depthFeet: Positive,
@@ -185,6 +238,7 @@ const Opening = Schema.Union([
   Schema.Struct({
     ...glass,
     kind: Schema.Literal("skylight"),
+    panes: Schema.Literals([1, 2, 3]),
     azimuthDegrees: Azimuth,
     tiltDegrees: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 90 })),
     domed: Schema.Boolean,
@@ -194,19 +248,19 @@ const Opening = Schema.Union([
   Schema.Struct({ ...opening, kind: Schema.Literal("door") }),
 ]);
 
+const Tightness = Schema.Literals(["tight", "semi-tight", "average", "semi-loose", "loose"]);
+
 const Infiltration = Schema.Struct({
-  storiesAboveGrade: Schema.Literals([1, 2, 3]),
-  attached: Schema.Boolean,
+  storiesAboveGrade: Schema.Literals([1, 1.5, 2, 2.5, 3]),
+  exposures: Schema.Literals(["one-or-two", "three-or-four"]),
   shieldingClass: Schema.Literals([1, 2, 3, 4, 5]),
   winterWindMph: Positive,
   summerWindMph: Positive,
   leakage: Schema.Union([
     Schema.Struct({
       kind: Schema.Literal("tightness"),
-      tightness: Schema.Literals(["tight", "semi-tight", "average", "semi-loose", "loose"]),
-      fireplaces: Schema.Array(
-        Schema.Struct({ tightness: Schema.Literals(["tight", "semi-loose", "loose"]) }),
-      ),
+      tightness: Tightness,
+      fireplaces: Schema.Array(Schema.Struct({ tightness: Tightness })),
     }),
     Schema.Struct({ kind: Schema.Literal("leakage-area"), at4PascalsSquareInches: Positive }),
     Schema.Struct({
@@ -215,7 +269,6 @@ const Infiltration = Schema.Struct({
       testPascals: Positive,
       exponent: Positive,
     }),
-    Schema.Struct({ kind: Schema.Literal("target-ach50"), airChangesPerHour: Positive }),
   ]),
 });
 

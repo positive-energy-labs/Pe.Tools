@@ -36,8 +36,7 @@ type LabSpace = Schema.Schema.Type<typeof Space>;
 
 const GROUPS: Record<string, readonly LoadLine["component"][]> = {
   ducts: ["ducts"],
-  windows: ["windows"],
-  skylights: ["skylights"],
+  glass: ["windows", "skylights", "glass-excursion"],
   doors: ["doors"],
   walls: ["above-grade-walls", "partition-walls", "below-grade-walls"],
   overhead: ["ceilings"],
@@ -47,9 +46,9 @@ const GROUPS: Record<string, readonly LoadLine["component"][]> = {
   internalGains: ["occupants", "appliances"],
   blowerHeat: ["blower"],
   piping: ["piping"],
-  aedExcursion: ["glass-excursion"],
 };
 const LAB_GROUPS: Record<string, readonly string[]> = {
+  glass: ["windows", "skylights", "aedExcursion"],
   overhead: ["ceilings", "roofs"],
   underfoot: ["floors", "slabs"],
 };
@@ -144,6 +143,9 @@ for (const file of readdirSync(houses).sort()) {
         const values = (LAB_GROUPS[group] ?? [group]).map((key) => theirs[part][key]);
         const known = values.filter((value) => value !== null && value !== undefined);
         if (known.length === 0) continue;
+        const formHasNoRoomLatent =
+          part === "coolingLatent" && group === "ducts" && ours !== report.systems[0];
+        if (formHasNoRoomLatent) continue;
         const labSharesDucts = part === "coolingSensible" && group === "ducts";
         const mine = labSharesDucts
           ? sensibleDuctsByLabRule(ours)

@@ -4,6 +4,8 @@ import type { Factors } from "./assemble.ts";
 
 const room = {
   zoneId: "zone",
+  heated: true,
+  cooled: true,
   volumeAboveGradeCubicFeet: 1000,
   volumeBelowGradeCubicFeet: 0,
   applianceSensibleBtuh: 0,
@@ -12,12 +14,13 @@ const room = {
 const wall = { kind: "exterior-wall", uValue: 0.1, massGroup: "B", color: "medium" } as const;
 const window = {
   kind: "window",
+  style: "standard",
+  ratedAsUnit: true,
   panes: 2,
   uValue: 0.5,
   solarHeatGainCoefficient: 0.4,
   internalShade: null,
-  insectScreen: null,
-  sunScreenCoefficient: null,
+  screen: null,
   overhang: null,
 } as const;
 
@@ -57,7 +60,7 @@ export const house: House = {
   ],
   infiltration: {
     storiesAboveGrade: 1,
-    attached: false,
+    exposures: "three-or-four",
     shieldingClass: 4,
     winterWindMph: 15,
     summerWindMph: 7.5,

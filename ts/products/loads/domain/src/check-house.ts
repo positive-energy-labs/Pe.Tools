@@ -10,12 +10,14 @@ export interface HouseProblem {
     | "openings-larger-than-surface"
     | "zone-without-rooms"
     | "system-without-zones"
-    | "no-exposed-wall";
+    | "no-exposed-wall"
+    | "low-duct-leakage-not-tested";
   readonly id: string;
   readonly reference?: string;
 }
 
 const HOSTS_WINDOWS = new Set(["exterior-wall", "below-grade-wall", "partition-wall"]);
+const LEAKAGE_NEEDING_A_TEST = new Set(["notably-sealed", "extremely-sealed"]);
 const HOSTS_SKYLIGHTS = new Set(["roof-ceiling", "partition-ceiling"]);
 
 export function checkHouse(house: House): HouseProblem[] {
@@ -44,9 +46,12 @@ export function checkHouse(house: House): HouseProblem[] {
     if (!house.rooms.some((room) => room.zoneId === zone.id))
       problems.push({ code: "zone-without-rooms", id: zone.id });
   }
-  for (const system of house.systems)
+  for (const system of house.systems) {
     if (!house.zones.some((zone) => zone.systemId === system.id))
       problems.push({ code: "system-without-zones", id: system.id });
+    if (system.ducts.some((d) => LEAKAGE_NEEDING_A_TEST.has(d.leakage) && !d.leakageTested))
+      problems.push({ code: "low-duct-leakage-not-tested", id: system.id });
+  }
   for (const room of house.rooms) refer(room.id, room.zoneId, zones);
   for (const { id, supply } of house.ventilation) {
     if (supply.kind === "return-duct") refer(id, supply.systemId, systems);
@@ -76,7 +81,7 @@ export function checkHouse(house: House): HouseProblem[] {
     else if (!allowed.has(host.kind))
       problems.push({ code: "opening-host-not-a-wall-or-roof", id: opening.id });
   }
-  if (!house.surfaces.some((surface) => windExposedArea(surface) > 0))
+  if (!house.surfaces.some((surface) => windExposedArea(surface, house.bufferSpaces) > 0))
     problems.push({ code: "no-exposed-wall", id: "house" });
   return problems;
 }

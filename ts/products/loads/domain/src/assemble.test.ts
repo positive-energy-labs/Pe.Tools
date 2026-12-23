@@ -32,15 +32,70 @@ it("gives each room its own glass excursion, so rooms exceed the system on glass
   expect(excursion(report.systems[0]!.lines)).toBe(0);
 });
 
-it("uses the peak hour for the rooms of a zoned system and the average for the system", () => {
+it("raises the rooms of a zoned system to their peak hour on line 20, after ducts", () => {
   const zoned = { ...house, systems: [{ ...house.systems[0]!, coolingControl: "zoned" as const }] };
   const report = assemble(zoned, factors);
-  const windows = (lines: (typeof report.rooms)[number]["lines"]) =>
-    lines.filter((line) => line.component === "windows").map((line) => line.sensibleBtuh);
-  expect(windows(report.rooms[0]!.lines)).toEqual([1200]);
-  expect(windows(report.rooms[1]!.lines)).toEqual([1200]);
-  expect(windows(report.zones[0]!.lines)).toEqual([1200, 200]);
-  expect(windows(report.systems[0]!.lines)).toEqual([600, 600]);
+  const sensible = (space: (typeof report.rooms)[number], component: string) =>
+    space.lines.filter((line) => line.component === component).map((line) => line.sensibleBtuh);
+  expect(sensible(report.rooms[0]!, "windows")).toEqual([600]);
+  expect(sensible(report.rooms[0]!, "glass-excursion")).toEqual([600]);
+  expect(sensible(report.zones[0]!, "glass-excursion")).toEqual([200]);
+  expect(sensible(report.systems[0]!, "glass-excursion")).toEqual([0]);
+  expect(sensible(report.rooms[0]!, "ducts")).toEqual([
+    expect.closeTo(report.rooms[0]!.subtotal.sensibleBtuh * 0.2, 9),
+  ]);
+});
+
+it("counts a garage wall as exposed unless its door stays shut", () => {
+  const share = (doorOpen: "hours-a-day" | "minutes-a-day") => {
+    const garage = {
+      id: "garage",
+      kind: "garage",
+      doorOpen,
+      underConditionedSpace: false,
+    } as const;
+    const wall = {
+      id: "garage-wall",
+      roomId: "east",
+      kind: "partition-wall",
+      bufferSpaceId: "garage",
+      areaSquareFeet: 100,
+      uValue: 0.1,
+      massGroup: "B",
+    } as const;
+    const report = assemble(
+      { ...house, bufferSpaces: [garage], surfaces: [...house.surfaces, wall] },
+      {
+        ...factors,
+        surfaces: new Map([...factors.surfaces, [wall.id, { heating: 1, cooling: 1, trace: [] }]]),
+      },
+    );
+    return report.rooms[0]!.lines.find((line) => line.component === "infiltration")!.trace[0]!
+      .value;
+  };
+  expect(share("hours-a-day")).toBeCloseTo(200 / 500, 12);
+  expect(share("minutes-a-day")).toBeCloseTo(100 / 400, 12);
+});
+
+it("gives a heated-only room no cooling load and its cooled neighbour all of the cooling leakage", () => {
+  const [east, west] = house.rooms;
+  const report = assemble({ ...house, rooms: [{ ...east!, cooled: false }, west!] }, factors);
+  expect(report.rooms[0]!.total.sensibleBtuh).toBe(0);
+  expect(report.rooms[0]!.total.latentBtuh).toBe(0);
+  expect(report.rooms[0]!.total.heatingBtuh).toBeGreaterThan(0);
+  const leakage = report.rooms[1]!.lines.find((line) => line.component === "infiltration")!;
+  expect(leakage.sensibleBtuh).toBeCloseTo(1.1 * 50 * 20, 9);
+  expect(leakage.heatingBtuh).toBeCloseTo(1.1 * 100 * 50 * 0.75, 9);
+});
+
+it("keeps a negative latent total and offers zero for choosing equipment", () => {
+  const dry = { ...house.conditions.cooling, grainsDifference: -30 };
+  const [system] = assemble(
+    { ...house, conditions: { ...house.conditions, cooling: dry } },
+    factors,
+  ).systems;
+  expect(system!.total.latentBtuh).toBeLessThan(0);
+  expect(system!.latentForEquipmentBtuh).toBe(0);
 });
 
 it("splits heating between rooms without losing any, apart from system-only loads", () => {
@@ -61,7 +116,8 @@ it("splits a basement wall at grade, and treats one buried under 2 ft as fully e
       heightFeet: 10,
       depthBelowGradeFeet,
       aboveGradeBufferSpaceId: null,
-      uValue: 0.1,
+      aboveGradeUValue: 0.1,
+      belowGradeUValue: 0.05,
       massGroup: "H",
       color: "medium",
     } as const;
