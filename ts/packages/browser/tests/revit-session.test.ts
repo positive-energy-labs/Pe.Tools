@@ -5,11 +5,24 @@ import { attachBrowser, revitSessionEndpoint } from "../src/index.ts";
 const id = "test-session";
 const row = { id, case: "controlled-active", devtoolsPort: 9227, process: { pid: 100 } };
 const processes = [
-  { ProcessId: 300, ParentProcessId: 200, Name: "MSEdgeWebView2.EXE" },
+  {
+    ProcessId: 300,
+    ParentProcessId: 200,
+    Name: "MSEdgeWebView2.EXE",
+    CommandLine: '--user-data-dir="C:\\Temp\\pe-tools-webview-9227\\EBWebView"',
+  },
+  {
+    ProcessId: 400,
+    ParentProcessId: 100,
+    Name: "msedgewebview2.exe",
+    CommandLine: '--user-data-dir="C:\\Autodesk\\EBWebView" --remote-debugging-port=9227',
+  },
   { ProcessId: 200, ParentProcessId: 100, Name: "intermediate.exe" },
   { ProcessId: 100, ParentProcessId: 1, Name: "Revit.exe" },
 ];
-const snapshot = { listeners: [300], processes };
+const ours = { LocalAddress: "127.0.0.1", OwningProcess: 300 };
+const autodesk = { LocalAddress: "::1", OwningProcess: 400 };
+const snapshot = { listeners: [ours], processes };
 
 test("requires a controlled-active match and finds Revit among the listener's ancestors", async () => {
   const seenIds: string[] = [];
@@ -57,22 +70,38 @@ test.each([
   expect(probed).toBe(false);
 });
 
+test("reaches the Pe.Tools browser on whichever loopback address Autodesk's left free", async () => {
+  const at = (listeners: (typeof snapshot)["listeners"]) =>
+    revitSessionEndpoint(
+      id,
+      async () => [row],
+      async () => ({ ...snapshot, listeners }),
+    );
+  expect(await at([autodesk, ours])).toBe("http://127.0.0.1:9227");
+  expect(
+    await at([
+      { ...autodesk, LocalAddress: "127.0.0.1" },
+      { ...ours, LocalAddress: "::1" },
+    ]),
+  ).toBe("http://[::1]:9227");
+});
+
 test.each([
-  { report: { ...snapshot, listeners: [] }, message: /single CDP listener/ },
-  { report: { ...snapshot, listeners: [300, 400] }, message: /single CDP listener/ },
+  { report: { ...snapshot, listeners: [] }, message: /No Pe.Tools page/ },
+  { report: { ...snapshot, listeners: [autodesk] }, message: /No Pe.Tools page/ },
   {
     report: {
       ...snapshot,
       processes: [{ ...processes[0]!, Name: "msedge.exe" }, ...processes.slice(1)],
     },
-    message: /WebView2 process under Revit/,
+    message: /No Pe.Tools page/,
   },
   {
     report: {
       ...snapshot,
-      processes: [{ ...processes[0]!, ParentProcessId: 400 }, ...processes.slice(1)],
+      processes: [{ ...processes[0]!, ParentProcessId: 500 }, ...processes.slice(1)],
     },
-    message: /WebView2 process under Revit/,
+    message: /No Pe.Tools page/,
   },
 ])("refuses an unverified listener ($message)", async ({ report, message }) => {
   await expect(
@@ -112,7 +141,7 @@ test.skipIf(process.platform !== "win32")(
         revitSessionEndpoint(id, async () => [{ ...row, devtoolsPort: address.port }]),
       ).rejects.toMatchObject({
         code: "RevitSessionUnavailable",
-        message: expect.stringMatching(/is not a WebView2 process under Revit/),
+        message: expect.stringMatching(/No Pe.Tools page/),
       });
     } finally {
       await new Promise<void>((resolve) => listener.close(() => resolve()));

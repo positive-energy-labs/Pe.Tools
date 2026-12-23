@@ -10,12 +10,13 @@ import { BrowserError } from "./errors.ts";
 import { getBrowserEndpoint } from "./protocol.ts";
 
 const listenerSnapshotSchema = z.object({
-  listeners: z.array(z.number()),
+  listeners: z.array(z.object({ LocalAddress: z.string(), OwningProcess: z.number() })),
   processes: z.array(
     z.object({
       ProcessId: z.number(),
       ParentProcessId: z.number(),
       Name: z.string(),
+      CommandLine: z.string().nullish(),
       StartUtc: z.string().nullish(),
     }),
   ),
@@ -53,8 +54,8 @@ async function listSessions(id: string) {
 async function listenerSnapshot(port: number): Promise<ListenerSnapshot> {
   if (process.platform !== "win32") throw new Error("Revit WebView2 attachment requires Windows");
   const script = [
-    `$listeners = @(Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess)`,
-    "$processes = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,Name)",
+    `$listeners = @(Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | Select-Object LocalAddress,OwningProcess)`,
+    "$processes = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,Name,@{n='CommandLine';e={if ($_.Name -eq 'msedgewebview2.exe') {$_.CommandLine}}})",
     "@{listeners=$listeners;processes=$processes} | ConvertTo-Json -Compress",
   ].join("\n");
   const { stdout } = await promisify(execFile)(
@@ -88,25 +89,27 @@ export async function revitSessionEndpoint(
     if (!positiveInteger(port) || port > 65535 || !positiveInteger(pid))
       throw new Error(`Revit session ${id} needs a Revit PID and a debugging port from --devtools`);
     const { listeners, processes } = await snapshot(port);
-    const owners = new Set(listeners);
-    const owner = owners.values().next().value;
-    if (owners.size !== 1 || !positiveInteger(owner))
-      throw new Error(`Expected a single CDP listener process on port ${port}`);
     const byPid = new Map(processes.map((process) => [process.ProcessId, process]));
-    const browser = byPid.get(owner);
-    if (browser?.Name.toLowerCase() === "msedgewebview2.exe") {
+    for (const { LocalAddress: address, OwningProcess: owner } of listeners) {
+      const browser = byPid.get(owner);
+      if (
+        browser?.Name.toLowerCase() !== "msedgewebview2.exe" ||
+        !browser.CommandLine?.includes(`pe-tools-webview-${port}`)
+      )
+        continue;
       const seen = new Set([owner]);
       for (
         let parent = byPid.get(browser.ParentProcessId);
         parent && !seen.has(parent.ProcessId);
         parent = byPid.get(parent.ParentProcessId)
       ) {
-        if (parent.ProcessId === pid) return `http://127.0.0.1:${port}`;
+        if (parent.ProcessId === pid)
+          return `http://${address.includes(":") ? `[${address}]` : address}:${port}`;
         seen.add(parent.ProcessId);
       }
     }
     throw new Error(
-      `CDP listener on port ${port} is not a WebView2 process under Revit PID ${pid}`,
+      `No Pe.Tools page under Revit PID ${pid} is listening on debugging port ${port}`,
     );
   } catch (cause) {
     throw new BrowserError(

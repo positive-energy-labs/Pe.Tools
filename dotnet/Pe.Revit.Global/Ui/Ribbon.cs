@@ -121,7 +121,7 @@ public class Ribbon {
             items.OfType<RibbonItem>().Where(item => item.IsVisible).SelectMany(item => Walk(
                 item is RibbonMenuItem submenu ? submenu.Items : [], [.. parents, item.Text ?? ""]).Prepend(
                 new DiscoveredCommand {
-                    Id = item.Id ?? "",
+                    Id = Commands.MenuCommandId(item.Id ?? ""),
                     Name = item.Name ?? "",
                     Text = parents.Length == 0 ? item.Text ?? "" : $"{parents[0]}: {item.Text}",
                     MenuPath = string.Join(" > ", ["File", .. parents]),
