@@ -4,45 +4,50 @@
 
 jobs.json holds real paths, so keep it outside the repo:
 {"standIn": a small .rvt, "folder": where the copies go, "year": "2026",
- "jobs": {alias: {"source": .rvt, "links": {part of the linked path: .rvt to copy}, "views": [plan view UniqueId]}}}
-Writes <folder>/<alias>.envelope.json: the answer, the time and Revit's memory before and after.
+ "jobs": {alias: {"source": .rvt, "links": {part of the link's name: .rvt to copy}, "reads": {name: [plan view UniqueId]}}}}
+The model opens detached with every workset closed, so no link loads by itself; the named ones are then loaded from
+their copies. Writes <folder>/<name>.envelope.json per read: the answer, the time and Revit's memory.
 """
 import json, shutil, sys, time; sys.path.insert(0, "tools")
 from pathlib import Path
 
-import acceptance
 from drive import Drive
 
 MEMORY = "var p = System.Diagnostics.Process.GetCurrentProcess(); Result(new { now = p.WorkingSet64 >> 20, peak = p.PeakWorkingSet64 >> 20 });"
+CLOSE = "app.Application.Documents.Cast<Document>().First(d => Path.GetFileName(d.PathName) == Arg<string>(\"name\") || d.Title.StartsWith(Path.GetFileNameWithoutExtension(Arg<string>(\"name\")))).Close(false); Result(true);"
 
 with Drive("rooms-envelope") as d:
     plan = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     folder = Path(plan["folder"])
     folder.mkdir(parents=True, exist_ok=True)
     d.setup("--year", plan["year"], "--model", f"{plan['standIn']}=stand-in.rvt")
-    stand_in, session = d.document("stand-in.rvt"), f"acc-{d.run}"
+    stand_in = d.document("stand-in.rvt")
     for alias in sys.argv[2:]:
         job, copies = plan["jobs"][alias], []
 
-        def quiet(source: str, name: str, links: dict) -> Path:
+        def quiet(source: str, name: str) -> str:
             copies.append(folder / name)
             shutil.copyfile(source, copies[-1])
-            d.script(f"quiet {name}", Path("tools/load-geometry/quiet-copy.cs"), stand_in, input={"copy": str(copies[-1]), "links": links})
-            return copies[-1]
+            found = d.script(f"quiet {name}", Path("tools/load-geometry/quiet-copy.cs"), stand_in, input={"copy": str(copies[-1]), "links": {}})
+            d.check(f"the links of {name} are known", found["workshared"] or found["references"], found)
+            return str(copies[-1])
 
-        links = {part: str(quiet(source, f"{alias}-link{i}.rvt", {})) for i, (part, source) in enumerate(job["links"].items())}
-        model = quiet(job["source"], f"{alias}.rvt", links)
-        d.sdk(f"open {alias}", "doc", "open", str(model), "--id", session, "--year", plan["year"], "--links", "allow", "--upgrade",
-              *acceptance.detach(str(model)), "--window", "headless", limit=1200)
-        doc = d.document(model.name)
-        before, started = d.script("memory before", MEMORY, doc), time.monotonic()
-        answer = d.read(f"envelope {alias}", "rooms.envelope", {"views": job["views"]}, doc=doc, limit=1200)
-        seconds = round(time.monotonic() - started, 1)
-        again = time.monotonic()
-        d.read(f"envelope {alias} again", "rooms.envelope", {"views": job["views"]}, doc=doc, limit=1200)
-        (folder / f"{alias}.envelope.json").write_text(json.dumps({
-            "seconds": seconds, "secondsAgain": round(time.monotonic() - again, 1), "memoryBeforeMb": before,
-            "memoryAfterMb": d.script("memory after", MEMORY, doc), "answer": answer}, indent=1), encoding="utf-8")
-        d.sdk(f"close {alias}", "doc", "close", "--id", session, "--doc", doc["openId"], "--unsaved", "discard")
+        links = {part: quiet(source, f"{alias}-link{i}.rvt") for i, (part, source) in enumerate(job.get("links", {}).items())}
+        model = quiet(job["source"], f"{alias}.rvt")
+        before = d.script("memory before", MEMORY, stand_in)
+        opened = d.script(f"open {alias}", Path("tools/load-geometry/open-copy.cs"), stand_in, input={"copy": model, "links": links}, limit=1500)
+        d.check("the named links loaded", len(opened["loaded"]) >= len(links) and all(row["result"] == "LinkLoaded" for row in opened["loaded"]), opened)
+        doc = d.document(f"{alias}.rvt")
+        after_open = d.script("memory after open", MEMORY, stand_in)
+        for name, views in job["reads"].items():
+            seconds, answer = [], None
+            for turn in ("first", "again"):
+                started = time.monotonic()
+                answer = d.read(f"envelope {name} {turn}", "rooms.envelope", {"views": views}, doc=doc, limit=1200)
+                seconds.append(round(time.monotonic() - started, 1))
+            (folder / f"{name}.envelope.json").write_text(json.dumps({
+                "seconds": seconds, "memoryBeforeMb": before, "memoryAfterOpenMb": after_open,
+                "memoryAfterMb": d.script(f"memory after {name}", MEMORY, stand_in), "opened": opened, "answer": answer}, indent=1), encoding="utf-8")
+        d.script(f"close {alias}", CLOSE, stand_in, input={"name": f"{alias}.rvt"})
         for copy in copies:
             copy.unlink()
