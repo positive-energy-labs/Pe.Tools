@@ -4,11 +4,13 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { sharedCache } from "../../../scripts/shared-cache.ts";
 
@@ -114,6 +116,9 @@ if (import.meta.main) {
   const projection = projectionDigest();
   if (stamp?.projection !== projection || !outputs.every((file) => existsSync(file)))
     run("project the catalog into TypeScript", process.execPath, [GENERATOR, "--catalog", CATALOG]);
+  const generated = dirname(outputs[0]!);
+  for (const file of readdirSync(generated).map((name) => join(generated, name)))
+    if (!outputs.includes(file)) rmSync(file, { recursive: true });
   if (stamp?.source !== source || stamp.projection !== projection)
     writeFileSync(STAMP, `${JSON.stringify({ source, projection })}\n`);
   console.log("ops-catalog: native operation projections are current");
