@@ -39,6 +39,9 @@
     "products/ducts/domain": {
       "entry": ["src/tests/*.typecheck.ts"]
     },
+    "products/loads/domain": {
+      "entry": ["scripts/*.ts"]
+    },
     "packages/browser": {
       "entry": ["tests/fixtures/*.ts"]
     },
