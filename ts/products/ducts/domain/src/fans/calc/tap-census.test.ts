@@ -1,12 +1,11 @@
-import { expect, it } from "vite-plus/test";
+import { expect } from "vite-plus/test";
 import raw from "../../fixtures/manual-d-20261102.json" with { type: "json" };
 import live from "./fixtures/muas-local-20261102.json" with { type: "json" };
-import tables from "../../fixtures/manual-d-tables.json" with { type: "json" };
 import { toCapture } from "../../capture.ts";
+import { itWithPrivateTables as it, privateGrids } from "../../private-tables.fixture.ts";
 import { buildCalc, type CalcSnapshot } from "./build.ts";
 import { inputsFor, withFamilyFlipped, withPeersRead } from "../../inputs.fixture.ts";
 import { suggestRoster } from "../../roster.ts";
-import { toGrids } from "../../loss-grid.ts";
 import { accessoryWrites } from "./accessory-writes.ts";
 it.each([raw, live])(
   "tap census retains the controlling path instead of the last visited path",
@@ -18,7 +17,7 @@ it.each([raw, live])(
       snapshot,
       fan: { unitId: 14577391, portIndex: 2 },
       roster: [...r.fans, ...r.suggestions],
-      grids: toGrids({ tables }),
+      grids: privateGrids,
       inputs: inputsFor(snapshot, {
         endCfm: { 14577391: 900 },
         drops: { 14577394: 0.0132, 14577396: 0.18, 14088043: 0.026 },
