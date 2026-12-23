@@ -1,5 +1,7 @@
 # Reads and rewrites MSI databases through Windows Installer's own automation interface.
 function Invoke-Com($Object, [Reflection.BindingFlags]$Kind, [string]$Name, [object[]]$Arguments) {
+  # COM refuses the wrapper PowerShell puts around values that came through a pipeline.
+  if ($Arguments) { $Arguments = [object[]]@(foreach ($value in $Arguments) { if ($null -eq $value) { $null } else { $value.PSObject.BaseObject } }) }
   return , $Object.GetType().InvokeMember($Name, $Kind, $null, $Object, $Arguments)
 }
 function Open-MsiDatabase([string]$Path, [int]$Mode) {
@@ -16,12 +18,13 @@ function Read-MsiRows($Database, [string]$Sql, [int]$Columns) {
 }
 function Write-MsiRow($Database, [string]$Sql, [string]$Stream) {
   $view = Invoke-Com $Database InvokeMethod OpenView @($Sql)
-  $record = $null
+  $arguments = $null
   if ($Stream) {
     $record = Invoke-Com (New-Object -ComObject WindowsInstaller.Installer) InvokeMethod CreateRecord @(1)
     $null = Invoke-Com $record InvokeMethod SetStream @(1, $Stream)
+    $arguments = @($record)
   }
-  $null = Invoke-Com $view InvokeMethod Execute @($record)
+  $null = Invoke-Com $view InvokeMethod Execute $arguments
   $null = Invoke-Com $view InvokeMethod Close $null
 }
 function Close-Msi {
