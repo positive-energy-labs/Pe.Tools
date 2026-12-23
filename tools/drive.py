@@ -260,18 +260,27 @@ class Drive:
         state, session = acceptance.load(self.run), f"acc-{self.run}"
         if state.get("hostOnly"):
             return
+        # Close first: a restart reopens every model by itself, without the options the drive opened it with.
+        for number, doc in enumerate(self.sdk("list models", "doc", "list", "--id", session)["documents"], 1):
+            self.sdk(f"close model {number}", "doc", "close", "--id", session, "--doc", doc["openId"], "--unsaved", "discard")
         # A static field added by hot reload keeps its empty value, and the SDK still reports success (2026-12-23).
-        statics = "\n".join(line for line in acceptance.git("diff", "-U0", state["commit"], "--", "*.cs").splitlines()
+        edits = acceptance.git("diff", "-U0", state["commit"], "--", "*.cs")
+        statics = "\n".join(line for line in edits.splitlines()
                             if re.match(r"\+.*\bstatic\b[^(]*=(?!>)", line))
         seen = self.root / "statics.txt"
+        loaded = self.root / "loaded.diff"
         restart = statics != (seen.read_text(encoding="utf-8") if seen.exists() else "")
+        edited = edits != (loaded.read_text(encoding="utf-8") if loaded.exists() else "")
         with self.step("restart Revit for a static field" if restart else "hot reload") as row:
             answer = self.path("hot-reload", "")
             sdk = ["python", "tools/acceptance.py", "sdk", self.run, answer.name, "session", "hr", "--id", session]
             receipt = answer.with_name(answer.name + ".json")
             self.execute(row, [*sdk, *(["--restart"] if restart else [])], 600)
             try:
-                self.envelope(row, receipt, "pe-revit session hr")
+                answered = self.envelope(row, receipt, "pe-revit session hr")
+                # The SDK called a checkout moved to another commit "identical source" and Revit kept the old code (2026-12-23).
+                if edited and not restart and answered.get("phase") == "no-change":
+                    raise Failed("the SDK saw no change, but the C# differs from what this Revit loaded")
             except Failed as refused:
                 receipt.replace(answer.with_name(answer.name + "-refused.json"))
                 print(f"  cannot hot reload, so restarting Revit: {str(refused)[:300]}", flush=True)
@@ -279,8 +288,7 @@ class Drive:
                 self.execute(row, [*sdk, "--restart"], 600)
                 self.envelope(row, receipt, "pe-revit session hr --restart")
             seen.write_text(statics, encoding="utf-8")
-        for number, doc in enumerate(self.sdk("list models", "doc", "list", "--id", session)["documents"], 1):
-            self.sdk(f"close model {number}", "doc", "close", "--id", session, "--doc", doc["openId"], "--unsaved", "discard")
+            loaded.write_text(edits, encoding="utf-8")
         for number, model in enumerate(state["modelCopies"], 1):
             shutil.copyfile(model["source"], model["copy"])
             self.sdk(f"open model {number}", "doc", "open", model["copy"], "--id", session, "--year", state["devYear"],

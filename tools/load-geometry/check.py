@@ -52,7 +52,7 @@ def direction(azimuth):
 
 
 def glass(answer):
-    return [o for o in answer["openings"] if o["kind"] in GLASS and o["beyond"] == "outdoors"]
+    return [o for o in answer["openings"] if o["kind"] in GLASS and o["beyond"] == "outdoors" and not any("same place" in p for p in o["unresolved"])]
 
 
 def summary(answer):
@@ -109,8 +109,31 @@ def table(title, person_side, model_side):
     print(f"  all person {sum(person_side.values()):7.0f}  model {sum(model_side.values()):7.0f}")
 
 
+def turned(typed, steps):
+    """The person's rooms with every direction moved clockwise by steps of 45 degrees."""
+    move = lambda way: NAMES[(NAMES.index(way) + steps) % 8] if way in NAMES else way
+    return {k: [{**r, "walls": [(move(way), feet) for way, feet in r["walls"]], "glass": [(move(way), *rest) for way, *rest in r["glass"]]} for r in rooms]
+            for k, rooms in typed.items()}
+
+
 def compare(answer, path):
+    """Count both as typed and, when the person rounded the whole house to a neighbouring compass point, after undoing that."""
     data, typed = answer["envelope"], person(path)
+    mine = collections.Counter()
+    for o in glass(data): mine[direction(o["azimuthDegrees"])] += o["areaSqft"]
+    def shared(steps):
+        theirs = collections.Counter()
+        for rooms in turned(typed, steps).values():
+            for r in rooms:
+                for way, sqft, *_ in r["glass"]: theirs[way] += sqft
+        return sum(min(mine[way], theirs[way]) for way in NAMES)
+    best = max((0, 1, -1), key=shared)
+    for steps in dict.fromkeys((0, best)):
+        print(f"person's directions moved by {steps * 45} degrees")
+        count(data, turned(typed, steps))
+
+
+def count(data, typed):
     tables = {"glass sqft": (collections.Counter(), collections.Counter()), "outside wall feet": (collections.Counter(), collections.Counter())}
     for rooms in typed.values():
         for r in rooms:
@@ -178,7 +201,7 @@ def draw(answer, folder, alias):
             ax.text(x + n[0] * 5, y + n[1] * 5, f"{direction(o['azimuthDegrees'])} {o['widthFt']:.1f}x{o['heightFt']:.1f}\nover {o['overhangDepthFt'] or 0:.1f}", fontsize=5, color=colour, ha="center", va="center")
         if data["frames"]:
             a = -math.radians(max(data["frames"], key=lambda f: f["wallFeet"])["planUpAzimuthDegrees"])
-            ax.annotate("N", (max(xs) + 4 + 8 * math.sin(a), max(ys) + 8 * math.cos(a)), (max(xs) + 4, max(ys)), arrowprops=dict(arrowstyle="<-"), annotation_clip=False)
+            ax.annotate("N", (max(xs) + 4, max(ys)), (max(xs) + 4 + 8 * math.sin(a), max(ys) + 8 * math.cos(a)), arrowprops=dict(arrowstyle="<-"), annotation_clip=False)
         ax.set(title=f"{alias} {v['name']} ({v['regionSource']}): red outdoors, orange enclosed, grey region, magenta unresolved. Labels: ceiling low/average/high, share above", aspect="equal")
         fig.savefig(folder / f"{alias}-{re.sub(r'[^A-Za-z0-9]+', '-', v['name'])}.png", dpi=110, bbox_inches="tight"); plt.close(fig)
 

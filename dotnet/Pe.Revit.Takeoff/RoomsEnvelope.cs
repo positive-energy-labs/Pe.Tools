@@ -26,6 +26,7 @@ public static class RoomsEnvelope
     private sealed record Piece(int Index, int Source, Element Element, BuiltInCategory Category, Aabb Box, Triangle3[] Triangles)
     {
         public List<double[]> Points { get; } = Triangles.SelectMany(t => new[] { t.A, t.B, t.C }).Select(p => new[] { p.X, p.Y, p.Z }).ToList();
+        public IReadOnlyList<Element> Parts { get; init; } = [Element];
     }
 
     private sealed record Region(string Id, ViewPlan View, double FloorZ, string Name, double Sqft, List<List<double[]>> Loops)
@@ -72,8 +73,13 @@ public static class RoomsEnvelope
         var drawn = new FilteredElementCollector(doc, view.Id).OfClass(typeof(FilledRegion)).Cast<FilledRegion>()
             .Select(fr => (Region: fr, Row: stored.Value?[fr.UniqueId], Loops: TakeoffAtlas.Boundaries(fr))).Where(r => r.Loops.Count > 0).ToList();
         Region Of(string id, string name, List<List<double[]>> loops) => new(id, view, floorZ, name, new ZoneScope { Loops = loops }.ExactGeometry().Area, loops);
-        (EnvelopeView, List<Region>) Answer(EnvelopeRegionSource source, List<Region> regions) =>
-            (new(view.UniqueId, view.Name, floorZ, source, problems), regions);
+        (EnvelopeView, List<Region>) Answer(EnvelopeRegionSource source, List<Region> regions)
+        {
+            var middles = regions.Select(r => (Region: r, Point: new ZoneScope { Loops = r.Loops }.ExactGeometry().InteriorPoint.Coordinate)).ToList();
+            problems.AddRange(from outer in regions from inner in middles where inner.Region != outer && outer.Contains(inner.Point.X, inner.Point.Y)
+                              select $"'{outer.Name}' ({outer.Id}) covers '{inner.Region.Name}' ({inner.Region.Id}), so faces and openings there may be on the wrong one.");
+            return (new(view.UniqueId, view.Name, floorZ, source, problems), regions);
+        }
 
         var rooms = drawn.Where(r => r.Row?.Role == TakeoffRecords.RoleRoomRegion)
             .Select(r => Of(r.Region.UniqueId, r.Row!.Fields.Name ?? "", r.Loops)).ToList();
@@ -113,6 +119,7 @@ public static class RoomsEnvelope
         private readonly Aabb _extent;
         private readonly int _skipped;
         private readonly List<Hole> _holes;
+        private readonly Dictionary<Region, double> _usualCeiling = [];
 
         internal Reader(World world, List<Region> regions)
         {
@@ -139,6 +146,7 @@ public static class RoomsEnvelope
         internal RoomsEnvelopeData Read(IReadOnlyList<EnvelopeView> views, System.Diagnostics.Stopwatch clock)
         {
             var read = this._regions.Select(this.ReadRegion).ToList();
+            foreach (var (region, i) in this._regions.Select((region, i) => (region, i))) this._usualCeiling[region] = read[i].Ceiling?.AverageFt ?? 10;
             this._plans.Clear();
             var (between, elsewhere) = (0, 0);
             var openings = new List<EnvelopeOpening>();
@@ -233,8 +241,13 @@ public static class RoomsEnvelope
         {
             var holes = new List<Hole>();
             var panels = new List<(Piece Piece, double[] Normal, Piece? Wall, string From, FlatShape Shape)>();
-            foreach (var piece in this._pieces.Where(p => Holes.Contains(p.Category) && p.Triangles.Length > 0 && p.Element is not FamilyInstance { SuperComponent: not null }))
+            foreach (var family in this._pieces.Where(p => Holes.Contains(p.Category) && p.Triangles.Length > 0).GroupBy(p => (p.Source, Outermost(p.Element).Id)))
             {
+                var parts = family.ToList();
+                var root = Outermost(parts[0].Element);
+                var piece = parts.Count == 1 && parts[0].Element.Id == root.Id ? parts[0]
+                    : new Piece(parts[0].Index, parts[0].Source, root, root.Category?.BuiltInCategory ?? parts[0].Category, parts.Select(p => p.Box).Aggregate((a, b) => a.Union(b)),
+                        parts.SelectMany(p => p.Triangles).ToArray()) { Parts = parts.Select(p => p.Element).ToList() };
                 var (plane, area) = Envelope.FacingUp(piece.Triangles);
                 var panel = piece.Category == BuiltInCategory.OST_CurtainWallPanels;
                 if (panel && this.GlassSqft(piece) is null && !Glass.IsMatch(NameOf(piece))) continue;
@@ -266,9 +279,9 @@ public static class RoomsEnvelope
                 var normal = parts[0].Normal;
                 var panes = Envelope.Flatten(parts.SelectMany(p => p.Piece.Points).ToList(), normal);
                 var around = parts.Select(p => p.Piece.Box).Aggregate((a, b) => a.Union(b)).Expand(FrameFt);
-                var reach = Box(panes with { U0 = panes.U0 - FrameFt, U1 = panes.U1 + FrameFt, Z0 = panes.Z0 - FrameFt, Z1 = panes.Z1 + FrameFt });
+                var (wide, high) = (Box(panes with { U0 = panes.U0 - FrameFt, U1 = panes.U1 + FrameFt }), Box(panes with { Z0 = panes.Z0 - FrameFt, Z1 = panes.Z1 + FrameFt }));
                 var frame = mullions.Where(m => m.Source == parts[0].Piece.Source && m.Box.Overlaps(around)).Select(m => Envelope.Flatten(m.Points, normal))
-                    .Where(m => Math.Abs(m.N - panes.N) < 1).Select(m => Box(m).Intersection(reach)).Where(m => m.Area > 0);
+                    .Where(m => Math.Abs(m.N - panes.N) < 1).Select(m => Box(m).Intersection(m.HeightFt > m.WidthFt ? wide : high)).Where(m => m.Area > 0);
                 var outline = CascadedPolygonUnion.Union(parts.Select(p => Box(Envelope.Flatten(p.Piece.Points, normal))).Concat(frame).ToList()).Buffer(0.3, 1).Buffer(-0.3, 1);
                 var whole = outline.EnvelopeInternal;
                 var shape = panes with { U0 = whole.MinX, U1 = whole.MaxX, Z0 = whole.MinY, Z1 = whole.MaxY };
@@ -281,6 +294,7 @@ public static class RoomsEnvelope
             }
             return holes;
 
+            static Element Outermost(Element element) => element is FamilyInstance { SuperComponent: { } outer } && outer.Category is { } c && Holes.Contains(c.BuiltInCategory) ? Outermost(outer) : element;
             static Geometry Box(FlatShape s) => new GeometryFactory().ToGeometry(new NetTopologySuite.Geometries.Envelope(s.U0, s.U1, s.Z0, s.Z1));
         }
 
@@ -354,14 +368,20 @@ public static class RoomsEnvelope
             if (skylight)
             {
                 beyond = Beyond.Outdoors;
-                inward = Along(0).Select(p => this.RegionUnder(p, hole.Shape.Z0 - 0.5)).ToList();
+                inward = Along(0).Select(p => this.RegionUnder(p.First(), hole.Shape.Z0 - 0.5)).ToList();
             }
             else
             {
-                List<Region?> Side(int sign) => Along(sign).Select(p => this.RegionUnder(p, hole.MidZ)).ToList();
-                var (front, back) = (Side(1), Side(-1));
-                var (inFront, behind) = (front.Any(r => r is not null), back.Any(r => r is not null));
-                if (inFront && behind) { between++; return null; }
+                List<List<Region?>> Side(int sign) => Along(sign).Select(path => path.Select(p => this.RegionUnder(p, hole.MidZ)).ToList()).ToList();
+                var (deepFront, deepBack) = (Side(1), Side(-1));
+                var (hitsFront, hitsBack) = (deepFront.Sum(p => p.Count(r => r is not null)), deepBack.Sum(p => p.Count(r => r is not null)));
+                var sameRoom = deepFront.SelectMany(p => p).OfType<Region>().Intersect(deepBack.SelectMany(p => p).OfType<Region>()).Any();
+                List<Region?> Nearest(List<List<Region?>> side, int hits, int across) =>
+                    side.Select(p => sameRoom && hits * 2 <= across ? null : p.FirstOrDefault(r => r is not null)).ToList();
+                var (front, back) = (Nearest(deepFront, hitsFront, hitsBack), Nearest(deepBack, hitsBack, hitsFront));
+                var (seenFront, seenBack) = (front.Count(r => r is not null), back.Count(r => r is not null));
+                if (Math.Min(seenFront, seenBack) > 1 || (seenFront > 0 && seenFront == seenBack)) { between++; return null; }
+                var (inFront, behind) = (seenFront > seenBack, seenBack > seenFront);
                 var middle = hole.At(0, 0);
                 var sides = this.PlanAt(CutOf(hole.MidZ)).Sides(middle[0], middle[1], n[0], n[1], hole.HalfDepth, inFront, behind);
                 var flip = inFront || (!behind && sides.Back == PlanSide.Outdoors);
@@ -392,6 +412,7 @@ public static class RoomsEnvelope
             var kind = hole.First.Category == BuiltInCategory.OST_Doors ? DoorKind(hole, glassSqft) : skylight ? OpeningKind.Skylight : OpeningKind.Window;
             if (kind == OpeningKind.Unresolved) problems.Add("The door's glass could not be read from its materials or name.");
             if (kind == OpeningKind.Window && hole.SizeFrom == "shape" && glassSqft is null) problems.Add("No glass or stated size was found, so the size is the family's whole outline.");
+            if (this._holes.FirstOrDefault(other => other != hole && SamePlace(other, hole) && this.Counts(other, hole)) is { } twin) problems.Add($"It covers the same place as opening {twin.First.Element.UniqueId}. Count only that one.");
             var floorZ = regions.OrderByDescending(r => r.Share).Select(r => (double?)r.Region.FloorZ).FirstOrDefault();
             var centre = hole.At(0, 0);
             return new(hole.First.Element.UniqueId, hole.First.Source, hole.First.Element.Id.Value(), kind, this.UseType(hole.First),
@@ -408,21 +429,33 @@ public static class RoomsEnvelope
                 .Select(t => sign == 0 ? new[] { hole.At(t, 0) }.AsEnumerable() : Enumerable.Range(0, 7).Select(k => hole.At(t, sign * (hole.HalfDepth + 0.4 + (k * 0.5)))));
         }
 
+        private bool Counts(Hole hole, Hole over)
+        {
+            (bool NoGlass, double Sqft, int Index) Rank(Hole h) => (this.GlassSqft(h.First) is null, h.Area, h.First.Index);
+            return Rank(hole).CompareTo(Rank(over)) < 0;
+        }
+
+        private static bool SamePlace(Hole a, Hole b)
+        {
+            if (a.First.Source != b.First.Source || !a.First.Box.Expand(2).Overlaps(b.First.Box) || Math.Abs((a.Normal[0] * b.Normal[0]) + (a.Normal[1] * b.Normal[1])) < 0.99) return false;
+            var middle = b.At(0, 0);
+            var from = a.At(0, 0);
+            var (along, off) = (((middle[1] - from[1]) * a.Normal[0]) - ((middle[0] - from[0]) * a.Normal[1]), ((middle[0] - from[0]) * a.Normal[0]) + ((middle[1] - from[1]) * a.Normal[1]));
+            var wide = Math.Min(a.Width, b.Width) - Math.Max(0, Math.Abs(along) - (Math.Abs(a.Width - b.Width) / 2));
+            var high = Math.Min(a.Shape.Z1, b.Shape.Z1) - Math.Max(a.Shape.Z0, b.Shape.Z0);
+            return Math.Abs(off) < 2 && wide > 0 && high > 0 && wide * high > 0.5 * Math.Min(a.Width * a.Shape.HeightFt, b.Width * b.Shape.HeightFt);
+        }
+
         private bool NearRegion(Hole hole)
         {
             var at = hole.At(0, 0);
             return this._regions.Any(r => at[0] > r.Box.MinX - 15 && at[0] < r.Box.MaxX + 15 && at[1] > r.Box.MinY - 15 && at[1] < r.Box.MaxY + 15);
         }
 
-        private Region? RegionUnder(IEnumerable<double[]> path, double z)
-        {
-            foreach (var p in path)
-                foreach (var region in this._regions.Where(r => r.FloorZ <= z).OrderByDescending(r => r.FloorZ))
-                    if (region.Contains(p[0], p[1])
-                        && !this._cover.Column(p[0], p[1], z, -1, z - region.FloorZ, i => Slabs.Contains(this._pieces[i].Category) || Grounds.Contains(this._pieces[i].Category)).Any(h => h.Z > region.FloorZ + 2))
-                        return region;
-            return null;
-        }
+        private Region? RegionUnder(double[] p, double z) =>
+            this._regions.Where(r => r.FloorZ <= z).OrderByDescending(r => r.FloorZ).FirstOrDefault(r => r.Contains(p[0], p[1])
+                && !this._cover.Column(p[0], p[1], z, -1, z - r.FloorZ, i => Slabs.Contains(this._pieces[i].Category) || Grounds.Contains(this._pieces[i].Category)).Any(h => h.Z > r.FloorZ + 2)
+                && (z < r.FloorZ + this._usualCeiling[r] || this._cover.Column(p[0], p[1], z, 1, ReachFt, i => Overhead.Contains(this._pieces[i].Category)).Count > 0));
 
         private static string? FaceFor(EnvelopeRegion region, double[] n, double[] centre) =>
             region.Faces.Select(f => (Face: f, Along: Direction(f))).Where(f => f.Face.LengthFt > 0.3)
@@ -446,8 +479,8 @@ public static class RoomsEnvelope
 
         private double? GlassSqft(Piece piece)
         {
-            var area = piece.Element.GetMaterialIds(false).Select(piece.Element.Document.GetElement).OfType<Material>()
-                .Where(m => m.Transparency >= GlassTransparency || Glass.IsMatch(m.Name)).Sum(m => piece.Element.GetMaterialArea(m.Id, false));
+            var area = piece.Parts.Sum(part => part.GetMaterialIds(false).Select(part.Document.GetElement).OfType<Material>()
+                .Where(m => m.Transparency >= GlassTransparency || Glass.IsMatch(m.Name)).Sum(m => part.GetMaterialArea(m.Id, false)));
             return area > 0 ? area / 2 : null;
         }
 
