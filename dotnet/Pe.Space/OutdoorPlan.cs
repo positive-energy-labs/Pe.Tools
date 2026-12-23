@@ -7,6 +7,7 @@ public sealed class OutdoorPlan {
     private const double MinSpaceSqft = 8;
     private const double MinSpaceHalfWidthFt = 0.9;
     private const double SkyReachFt = 30;
+    private const int OpenSkySqft = 3;
     private static readonly double[] Gaps = [6, 9, 3, 0];
 
     private readonly double _x0, _y0;
@@ -127,8 +128,8 @@ public sealed class OutdoorPlan {
             for (var k = 0; k < members.Count; k++)
                 foreach (var near in this.Neighbours(members[k])) if (!seen[near]) { seen[near] = true; members.Add(near); }
             if (members.Count * CellFt * CellFt < MinSpaceSqft || members.Max(cell => this._clear[cell]) < MinSpaceHalfWidthFt) continue;
-            var side = members.Any(this.OnEdge) || members.Count(cell => cell % this._w % 4 == 0 && cell / this._w % 4 == 0
-                && this._openSky(this._x0 + ((cell % this._w) * CellFt), this._y0 + ((cell / this._w) * CellFt))) >= MinSpaceSqft ? PlanSide.Unproven : PlanSide.Enclosed;
+            var side = members.Any(this.OnEdge) || members.Where(cell => cell % this._w % 4 == 0 && cell / this._w % 4 == 0)
+                .Where(cell => this._openSky(this._x0 + ((cell % this._w) * CellFt), this._y0 + ((cell / this._w) * CellFt))).Skip(OpenSkySqft - 1).Any() ? PlanSide.Unproven : PlanSide.Enclosed;
             foreach (var cell in members) result[cell] = side;
         }
         return result;

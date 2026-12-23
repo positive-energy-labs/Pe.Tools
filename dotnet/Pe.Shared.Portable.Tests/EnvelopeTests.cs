@@ -85,6 +85,10 @@ public sealed class EnvelopeTests {
         Assert.That(EastOf([.. Bedroom, .. Shell(10, 0, 15, 20)], In(0, 0, 15, 10)), Is.EqualTo(Beyond.Unresolved));
 
     [Test]
+    public void A_deck_that_leaves_a_small_light_well_open_does_not_close_the_space() =>
+        Assert.That(EastOf([.. Bedroom, .. Shell(10, 0, 15, 10)], (x, y) => In(0, 0, 15, 10)(x, y) && !In(12.4, 7, 14.5, 9.5)(x, y)), Is.EqualTo(Beyond.Unresolved));
+
+    [Test]
     public void A_court_reached_only_sideways_is_not_called_enclosed() =>
         Assert.That(EastOf([.. Bedroom, Box(15, 0, 15.5, 30), Box(10, 0, 15.5, 0.5), Box(0, 29.5, 15.5, 30), Box(0, 10, 0.5, 30)], In(0, 0, 16, 10)), Is.EqualTo(Beyond.Unresolved));
 

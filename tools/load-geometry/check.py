@@ -43,6 +43,18 @@ def scheduled(answer, path):
         near = o and abs(o["widthFt"] - w) <= 1 / 3 and abs(o["heightFt"] - h) <= 1 / 3
         close += bool(near)
         print(f"  {mark:4} {way} {w:6.2f}x{h:5.2f}", f"model {o['widthFt']:6.2f}x{o['heightFt']:5.2f} {o['areaSqft']:6.0f} sf of {sqft:.0f}, over {o['overhangDepthFt'] or 0:.1f}, regions {len(o['regions'])}, {o['kind']}{'' if near else '  SIZE'}" if o else "NOT FOUND")
+    missed = collections.Counter()
+    for i, (mark, way, w, h, _) in enumerate(units):
+        if i in used: continue
+        fits = [o for o in data["openings"] if o["id"] not in used.values() and abs(o["widthFt"] - w) + abs(o["heightFt"] - h) <= 0.35 * (w + h)
+                and (o["kind"] != "window" if mark[0].isdigit() else o["kind"] in GLASS)]
+        for o in fits: o["way"] = "?" if o["azimuthDegrees"] is None else "NESW"[round((o["azimuthDegrees"] - up[o["source"]]) % 360 / 90) % 4]
+        fits = [o for o in fits if o["way"] in (way, "?")] or [o for o in fits if o["beyond"] == "outdoors"]
+        best = min(fits, key=lambda o: abs(o["widthFt"] - w) + abs(o["heightFt"] - h), default=None)
+        answer = "absent" if best is None else best["beyond"] if best["beyond"] != "outdoors" else "wrong side or paired elsewhere"
+        missed[answer] += 1
+        print(f"  missed {mark}: {answer}", "" if best is None else f"{best['way']} {best['widthFt']:.2f}x{best['heightFt']:.2f} at {[round(c) for c in best['centre']]} {best['unresolved']}")
+    print("missed, by what the read said:", dict(missed))
     print(f"schedule: {len(units)} units, found {len(used)} on the right side, {close} within 4 inches both ways")
     for o in left:
         if o["id"] not in used.values(): print(f"  extra {facing.get(o['id'])} {o['widthFt']:.2f}x{o['heightFt']:.2f} at {[round(c) for c in o['centre']]} {o['kind']} {o['sizeFrom']} regions {len(o['regions'])} {o['unresolved']}")
