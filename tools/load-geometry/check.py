@@ -74,7 +74,7 @@ def summary(answer):
             for c in r[side]: share[c["beyond"]] += c["share"] * r["sqft"]
         print(side, {k: round(v) for k, v in share.items()}, "of", round(sum(r["sqft"] for r in regions)))
     print("no ceiling", sum(r["ceiling"] is None for r in regions), "types", len(data["types"]), "layered", sum(bool(t["layers"]) for t in data["types"]), "rated", sum(bool(t["ratings"]) for t in data["types"]))
-    print("coverage", data["coverage"])
+    print("coverage", {k: len(v) if k.startswith("openings") else v for k, v in data["coverage"].items()})
 
 
 def at(values, i, missing=0):

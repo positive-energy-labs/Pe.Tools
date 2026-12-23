@@ -88,5 +88,7 @@ public sealed record EnvelopeLayer(string Function, double ThicknessInches, stri
 public sealed record EnvelopeRating(string Kind, double Value, string From);
 
 public sealed record EnvelopeCoverage(
-    IReadOnlyList<string> UnreadLinks, int UnreadElements, int SkippedDemolishedOrOptional, int OpeningsBetweenRegions, int OpeningsElsewhere,
+    IReadOnlyList<string> UnreadLinks, int UnreadElements, int SkippedDemolishedOrOptional,
+    [property: Description("Left out of the openings because a region lies on both sides.")] IReadOnlyList<string> OpeningsBetweenRegions,
+    [property: Description("Left out because no region is near and outdoors is not on the other side.")] IReadOnlyList<string> OpeningsElsewhere,
     double WidthFt, double DepthFt, int Elements, int Triangles, double Ms);

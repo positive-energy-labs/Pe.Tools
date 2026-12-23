@@ -10,7 +10,7 @@ namespace Pe.Revit.Takeoff;
 
 public static class RoomsEnvelope
 {
-    private const double LookUpFromFt = 5, LookDownFromFt = 1, ReachFt = 60, CutFt = 4, GlassTransparency = 30, SmallestRegionSqft = 10, FrameFt = 0.4;
+    private const double LookUpFromFt = 5, LookDownFromFt = 1, ReachFt = 60, CutFt = 4, GlassTransparency = 30, SmallestRegionSqft = 10, FrameFt = 0.4, SkyReachFt = 30;
     private static readonly BuiltInCategory? Toposolid = Enum.TryParse<BuiltInCategory>("OST_Toposolid", out var found) ? found : null;
     private static readonly HashSet<BuiltInCategory> Walls = [BuiltInCategory.OST_Walls];
     private static readonly HashSet<BuiltInCategory> Holes = [BuiltInCategory.OST_Windows, BuiltInCategory.OST_Doors, BuiltInCategory.OST_CurtainWallPanels];
@@ -58,7 +58,7 @@ public static class RoomsEnvelope
             ? throw new InvalidOperationException($"View '{view.Name}' has no level.") : ReadRegions(doc, view)).ToList();
         var regions = views.SelectMany(v => v.Regions).ToList();
         if (regions.Count == 0)
-            return new([], views.Select(v => v.View).ToList(), [], [], [], new([], 0, 0, 0, 0, 0, 0, 0, 0, clock.Elapsed.TotalMilliseconds));
+            return new([], views.Select(v => v.View).ToList(), [], [], [], new([], 0, 0, [], [], 0, 0, 0, 0, clock.Elapsed.TotalMilliseconds));
         var world = SpaceWorld.PrepareBuilding(doc, regions.Select(r => r.Box).Aggregate((a, b) => a.Union(b)),
             [.. Walls, .. Holes, BuiltInCategory.OST_CurtainWallMullions, .. Underfoot]);
         return new Reader(world, regions).Read(views.Select(v => v.View).ToList(), clock);
@@ -148,12 +148,12 @@ public static class RoomsEnvelope
             var read = this._regions.Select(this.ReadRegion).ToList();
             foreach (var (region, i) in this._regions.Select((region, i) => (region, i))) this._usualCeiling[region] = read[i].Ceiling?.AverageFt ?? 10;
             this._plans.Clear();
-            var (between, elsewhere) = (0, 0);
+            var (between, elsewhere) = (new List<string>(), new List<string>());
             var openings = new List<EnvelopeOpening>();
             foreach (var height in this._holes.GroupBy(h => CutOf(h.MidZ)))
             {
                 foreach (var hole in height)
-                    if (this.ReadHole(hole, read, ref between, ref elsewhere) is { } opening) openings.Add(opening);
+                    if (this.ReadHole(hole, read, between, elsewhere) is { } opening) openings.Add(opening);
                 this._plans.Clear();
             }
             return new(this._frames, views, read, openings, this._types.Select(pair => TypeOf(pair.Key, pair.Value.Source, pair.Value.Type)).ToList(),
@@ -168,7 +168,7 @@ public static class RoomsEnvelope
             var others = this._regions.Where(r => r != region && r.View.Id == region.View.Id).ToList();
             int? Other(double x, double y) => others.FindIndex(r => r.Contains(x, y)) is var i and >= 0 ? i : null;
             var runs = region.Loops.SelectMany(loop => Envelope.Faces(loop, region.Contains, Other, plan))
-                .Select(run => run.Beyond == Beyond.Enclosed && this.OpenAbove((run.A[0] + run.B[0]) / 2, (run.A[1] + run.B[1]) / 2, [run.NormalX, run.NormalY], 0.5, region.FloorZ + CutFt)
+                .Select(run => run.Beyond == Beyond.Enclosed && this.ReachesSky((run.A[0] + run.B[0]) / 2, (run.A[1] + run.B[1]) / 2, [run.NormalX, run.NormalY], 0.5, region.FloorZ + CutFt)
                     ? run with { Beyond = Beyond.Outdoors } : run).ToList();
             var sources = runs.SelectMany(r => r.OwnerFt).GroupBy(o => this._pieces[o.Key].Source).OrderByDescending(g => g.Sum(o => o.Value)).ToList();
             var frame = this._frames.FirstOrDefault(f => sources.Count > 0 && f.Source == sources[0].Key);
@@ -226,9 +226,20 @@ public static class RoomsEnvelope
             return (outside && gap >= 6 ? Beyond.Outdoors : outside ? Beyond.Unresolved : Beyond.Enclosed, null, surface, gap, types);
         }
 
-        private bool OpenAbove(double x, double y, double[] n, double from, double z) =>
-            Enumerable.Range(1, 5).Count(k => this._cover.Column(x + (n[0] * (from + (k * 0.5))), y + (n[1] * (from + (k * 0.5))), z, 1, ReachFt,
-                i => Overhead.Contains(this._pieces[i].Category)).Count == 0) >= 3;
+        private bool ReachesSky(double x, double y, double[] n, double from, double z)
+        {
+            var plan = this.PlanAt(CutOf(z));
+            var (open, inAir) = (0, false);
+            for (var r = from + 0.5; r <= SkyReachFt && open < 3; r += 0.5)
+            {
+                var (px, py) = (x + (n[0] * r), y + (n[1] * r));
+                var air = plan.At(px, py, 0) != PlanSide.Solid;
+                if (inAir && !air) return false;
+                inAir |= air;
+                open = air && this._cover.Column(px, py, z, 1, ReachFt, i => Overhead.Contains(this._pieces[i].Category)).Count == 0 ? open + 1 : 0;
+            }
+            return open >= 3;
+        }
 
         private double? GroundBeside(FaceRun run, double floorZ)
         {
@@ -266,6 +277,11 @@ public static class RoomsEnvelope
                 var (normal, wall, directionFrom) = this.Facing(piece);
                 var outline = Envelope.Flatten(piece.Points, normal);
                 if (panel) { panels.Add((piece, normal, wall, directionFrom, outline)); continue; }
+                if (directionFrom == "wall-beside" && outline.WidthFt < outline.DepthFt)
+                {
+                    (normal, wall, directionFrom) = (Envelope.ThinDirection(piece.Points), null, "own-shape");
+                    outline = Envelope.Flatten(piece.Points, normal);
+                }
                 var (typeWidth, typeHeight, sizeFrom) = SizeOf(piece, outline.WidthFt, outline.HeightFt);
                 var (wide, high) = (typeWidth ?? outline.WidthFt, typeHeight ?? outline.HeightFt);
                 if (wall is not null) outline = outline with { N = this.MidPlane(wall, outline, normal) };
@@ -358,7 +374,7 @@ public static class RoomsEnvelope
             for (var i = 0; i + 1 < points.Count; i++) yield return [points[i].X, points[i].Y, points[i + 1].X, points[i + 1].Y];
         }
 
-        private EnvelopeOpening? ReadHole(Hole hole, IReadOnlyList<EnvelopeRegion> read, ref int between, ref int elsewhere)
+        private EnvelopeOpening? ReadHole(Hole hole, IReadOnlyList<EnvelopeRegion> read, List<string> between, List<string> elsewhere)
         {
             var problems = new List<string>();
             var skylight = hole.Tilt <= 60;
@@ -380,7 +396,7 @@ public static class RoomsEnvelope
                     side.Select(p => sameRoom && hits * 2 <= across ? null : p.FirstOrDefault(r => r is not null)).ToList();
                 var (front, back) = (Nearest(deepFront, hitsFront, hitsBack), Nearest(deepBack, hitsBack, hitsFront));
                 var (seenFront, seenBack) = (front.Count(r => r is not null), back.Count(r => r is not null));
-                if (Math.Min(seenFront, seenBack) > 1 || (seenFront > 0 && seenFront == seenBack)) { between++; return null; }
+                if (Math.Min(seenFront, seenBack) > 1 || (seenFront > 0 && seenFront == seenBack)) { between.Add(hole.First.Element.UniqueId); return null; }
                 var (inFront, behind) = (seenFront > seenBack, seenBack > seenFront);
                 var middle = hole.At(0, 0);
                 var sides = this.PlanAt(CutOf(hole.MidZ)).Sides(middle[0], middle[1], n[0], n[1], hole.HalfDepth, inFront, behind);
@@ -388,7 +404,7 @@ public static class RoomsEnvelope
                 var outer = flip ? sides.Back : sides.Front;
                 inward = flip ? front : back;
                 if (flip) n = [-n[0], -n[1]];
-                if (outer == PlanSide.Enclosed && this.OpenAbove(middle[0], middle[1], n, hole.HalfDepth, hole.MidZ)) outer = PlanSide.Outdoors;
+                if (outer == PlanSide.Enclosed && this.ReachesSky(middle[0], middle[1], n, hole.HalfDepth, hole.MidZ)) outer = PlanSide.Outdoors;
                 beyond = outer switch { PlanSide.Outdoors => Beyond.Outdoors, PlanSide.Enclosed => Beyond.Enclosed, _ => Beyond.Unresolved };
                 if (beyond == Beyond.Unresolved) problems.Add("The other side could not be read from the walls.");
             }
@@ -396,7 +412,7 @@ public static class RoomsEnvelope
             if (regions.Count == 0)
             {
                 var floors = this._regions.Select(r => r.FloorZ).Distinct().Where(z => z <= hole.MidZ).ToList();
-                if (beyond != Beyond.Outdoors || floors.Count == 0 || hole.MidZ > floors.Max() + 14 || !this.NearRegion(hole)) { elsewhere++; return null; }
+                if (beyond != Beyond.Outdoors || floors.Count == 0 || hole.MidZ > floors.Max() + 14 || !this.NearRegion(hole)) { elsewhere.Add(hole.First.Element.UniqueId); return null; }
                 problems.Add("No region was found inside this opening.");
             }
             var frame = this._frames.FirstOrDefault(f => f.Source == hole.First.Source);
