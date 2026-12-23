@@ -1,0 +1,29 @@
+{
+  "name": "@pe/loads-domain",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./air": "./src/air.ts",
+    "./assemble": "./src/assemble.ts",
+    "./check-house": "./src/check-house.ts",
+    "./infiltration": "./src/infiltration.ts",
+    "./interpolate": "./src/interpolate.ts",
+    "./rate-house": "./src/rate-house.ts",
+    "./surface-areas": "./src/surface-areas.ts",
+    "./tables": "./src/tables.ts"
+  },
+  "scripts": {
+    "check": "vp exec tsc --noEmit",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@pe/loads-contract": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.2",
+    "effect": "catalog:",
+    "typescript": "^6.0.3",
+    "vite-plus": "catalog:"
+  }
+}

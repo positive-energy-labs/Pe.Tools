@@ -23,7 +23,6 @@
     "./faces": "./src/faces.ts",
     "./fan-assignment": "./src/fan-assignment.ts",
     "./fixtures/catalogs/price-lbp/catalog.json": "./src/fixtures/catalogs/price-lbp/catalog.json",
-    "./fixtures/converging-tables.json": "./src/fixtures/converging-tables.json",
     "./geometry": "./src/geometry.ts",
     "./heal": "./src/heal.ts",
     "./input-layers": "./src/input-layers.ts",

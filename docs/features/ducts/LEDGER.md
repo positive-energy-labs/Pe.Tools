@@ -3,6 +3,7 @@
 Shared base for [Fans](../fans/LEDGER.md) and [Duct systems](../duct-systems/LEDGER.md), with no route. Historical engineering findings and their retained evidence remain here; current product decisions and crusade acceptance work live in those product ledgers. Git at 6648a9bf retains the retired planning map.
 
 ## Decided
+- 2026-12-23, owner: no ASHRAE coefficient table in this public repo. Duct tests use made-up tables with the same shape ([TypeScript](../../../ts/products/ducts/domain/src/tables.fixture.ts), [C#](../../../dotnet/Pe.Shared.Portable.Tests/RevitData/Fixtures/MadeUpDuctTables)). The fan replays and two hand-computed totals need the published values, read them from `.private`, and skip without them. The product reads the tables Revit installs. Older commits still hold the published values.
 
 - 2026-11-17, root ruling on P4-docs-guard: product-names.baseline.json freezes 25 generic files and 383 mentions as an enforcing, shrink-only baseline. New files and increased counts fail; reduced counts require lowering the baseline. The [Owed name cleanup](#owed) tracks it to zero; P4-fix-seams must shrink admission.ts and slots/sheet.ts when it lands. This supersedes the zero-offender landing gate, not the target of zero leaks.
 

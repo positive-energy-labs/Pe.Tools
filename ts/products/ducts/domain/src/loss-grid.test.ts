@@ -1,9 +1,8 @@
 import { expect, it } from "vite-plus/test";
 
-import tables from "./fixtures/converging-tables.json" with { type: "json" };
 import { GridError, lookupBranchLoss, lookupGrid, toGrids } from "./loss-grid.ts";
+import { grids } from "./tables.fixture.ts";
 
-const grids = toGrids({ tables });
 const er51 = grids["ER5-1"]!.Cb!;
 
 it("a three-axis wire narrows to slices, a null row where the table prints none", () => {
@@ -21,14 +20,17 @@ it("a three-axis wire narrows to slices, a null row where the table prints none"
 
 it("trilinear: on a node, between slices, and refusing a ragged slice outside its rows", () => {
   expect(lookupGrid(er51, 0.5, 0.5, 1)).toEqual({
-    value: 0.45,
+    value: expect.closeTo(0.81, 12),
     notes: [],
     inputs: "Qb/Qc=0.5, Ab/Ac=0.5, As/Ac=1",
     at: { x: 0.5, y: 0.5, z: 1 },
   });
-  expect(lookupGrid(er51, 0.5, 0.5, 0.875).value).toBeCloseTo(0.375, 12);
+  expect(lookupGrid(er51, 0.5, 0.5, 0.875).value).toBeCloseTo((0.81 + 0.77) / 2, 12);
+  const corners = [0.5, 0.6].flatMap((x) =>
+    [0.5, 1].flatMap((y) => [0.75, 1].map((z) => lookupGrid(er51, x, y, z).value)),
+  );
   expect(lookupGrid(er51, 0.55, 0.75, 0.875).value).toBeCloseTo(
-    (0.3 + 0.42 + 0 + 0.44 + 0.45 + 0.49 + 0.52 + 0.58) / 8,
+    corners.reduce((sum, value) => sum + value, 0) / 8,
     12,
   );
   expect(() => lookupGrid(er51, 0.5, 0.25, 0.625)).toThrow(/Ab\/Ac .*outside/);
@@ -55,9 +57,12 @@ it("a three-axis grid needs all three inputs; a two-axis grid refuses a third", 
   expect(() => lookupGrid(er51, 0.5, 0.5)).toThrow("needs As/Ac");
   expect(() => lookupGrid(er51, 0.5, null, 1)).toThrow("needs Ab/Ac");
   const er55 = grids["ER5-5"]!.Cb1!;
-  expect(lookupGrid(er55, 1, 1)).toMatchObject({ value: 2, at: { x: 1, y: 1 } });
+  expect(lookupGrid(er55, 1, 1)).toMatchObject({ value: 0.45, at: { x: 1, y: 1 } });
   expect(() => lookupGrid(er55, 1, 1, 1)).toThrow("takes Qb1/Qc and Ab1/Ac only");
-  expect(lookupGrid(grids["ER5-2"]!.Cb!, 0.4)).toMatchObject({ value: 0.65, at: { x: 0.4 } });
+  expect(lookupGrid(grids["ER5-2"]!.Cb!, 0.4)).toMatchObject({
+    value: expect.closeTo(0.7875, 12),
+    at: { x: 0.4 },
+  });
 });
 
 it("low branch flow interpolates fixed-basis loss, preserves nodes and labels off-domain estimates", () => {
@@ -67,14 +72,14 @@ it("low branch flow interpolates fixed-basis loss, preserves nodes and labels of
     yLabel: "Ab/Ac",
     x: [0.01, 0.1],
     y: [1],
-    grid: [[10069, 99.6]],
+    grid: [[9000, 80]],
   };
   const before = structuredClone(g);
   for (const x of g.x)
     expect(lookupBranchLoss(g, x, 1).value).toBeCloseTo(lookupGrid(g, x, 1).value, 8);
   const x = 0.05,
     t = (x - 0.01) / 0.09;
-  expect(lookupBranchLoss(g, x, 1).value * x * x).toBeCloseTo(1.0069 * (1 - t) + 0.996 * t, 10);
+  expect(lookupBranchLoss(g, x, 1).value * x * x).toBeCloseTo(0.9 * (1 - t) + 0.8 * t, 10);
   expect(() => lookupBranchLoss(g, 0.005, 1)).toThrow(/outside/);
   expect(g).toEqual(before);
 });
