@@ -61,9 +61,9 @@ public class Ribbon {
 
         foreach (var command in commands.Take(maxRows)) {
             shortcutMetadata.TryGetValue(command.Id, out var info);
-            var path = info is { Paths.Count: > 0 }
+            var path = command.MenuPath ?? (info is { Paths.Count: > 0 }
                 ? string.Join("; ", info.Paths)
-                : $"{command.Tab} > {command.Panel.Split('_').Last()}";
+                : $"{command.Tab} > {command.Panel.Split('_').Last()}");
             var title = string.IsNullOrWhiteSpace(command.Text) ? info?.CommandName ?? command.Name : command.Text;
             if (string.IsNullOrWhiteSpace(title)) title = command.Id;
             var icon = iconBudget > 0 ? EncodeIcon(command.Image) : null;
@@ -96,7 +96,7 @@ public class Ribbon {
         } : null;
 
     private static IEnumerable<DiscoveredCommand> GetAllCommands(bool includeDisabled, bool includeImages = true) {
-        var commandList = new List<DiscoveredCommand>();
+        var commandList = GetFileMenuCommands(includeImages).ToList();
 
         foreach (var panel in GetAllPanels(includeDisabled)) {
             var items = panel.Source?.Items;
@@ -111,6 +111,24 @@ public class Ribbon {
             .GroupBy(c => c.Id)
             .Select(g => g.FirstOrDefault(command => command.Enabled) ?? g.First())
             .ToList();
+    }
+
+    private static IEnumerable<DiscoveredCommand> GetFileMenuCommands(bool includeImages) {
+        var menu = ComponentManager.ApplicationMenu;
+        return menu is null ? [] : Walk([.. menu.MenuContent?.Items ?? [], menu.OptionsButton], []);
+
+        IEnumerable<DiscoveredCommand> Walk(IEnumerable<RibbonItem?> items, string[] parents) =>
+            items.OfType<RibbonItem>().Where(item => item.IsVisible).SelectMany(item => Walk(
+                item is RibbonMenuItem submenu ? submenu.Items : [], [.. parents, item.Text ?? ""]).Prepend(
+                new DiscoveredCommand {
+                    Id = item.Id ?? "",
+                    Name = item.Name ?? "",
+                    Text = parents.Length == 0 ? item.Text ?? "" : $"{parents[0]}: {item.Text}",
+                    MenuPath = string.Join(" > ", ["File", .. parents]),
+                    ItemType = item.GetType().Name,
+                    Enabled = true,
+                    Image = includeImages ? ReadImage(item) : null
+                }));
     }
 
     private static void ProcessRibbonItem(RibbonItem item,
@@ -219,6 +237,7 @@ public class DiscoveredCommand {
     public object? ToolTipResolver { get; set; }
     public string Tab { get; set; } = string.Empty;
     public string Panel { get; set; } = string.Empty;
+    internal string? MenuPath { get; set; }
 
     public string ItemType { get; set; } = string.Empty;
 }
