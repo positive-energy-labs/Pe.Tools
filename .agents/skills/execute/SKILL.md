@@ -13,6 +13,7 @@ Pe.Tools has custom Revit, host, browser, and memory-admission tooling. Always v
 - Use an explicit working directory. Check checkout/commit before stateful runs, and verify which binary/host lane a CLI resolved.
 - Prefer repo commands, then the tool's own `guide` or `--help`. Check `AGENTS.md` Tooling Footguns for PowerShell and Git Bash traps.
 - Native claims (Revit, tray, installed host) run through `tools/acceptance.py` (setup, probe, census, teardown; dev setup is backend-only by default, add `--web` for browser proof). Read its docstring and record SDK calls under the run's `ev/`.
+- Write a one-off live drive as a committed Python file that imports `tools/drive.py` (its docstring shows the shape). It owns setup, time limits, Host calls, document waits, C# scripts, evidence, the verdict and teardown, and stops at the first failed step, so never write those again.
 - Verify the target binary/SHA before diagnosing, and batch any human-only live steps into one pre-verified checklist (using script files, not clipboard, in child sessions)—never drip-feed clicks across turns.
 - One agent owns a native failure from diagnosis through fix to native re-check (unless running under `crusade` charters).
 
@@ -84,7 +85,7 @@ HTTP responses, source reads, screenshots, logs, and hot-reload verdicts are evi
 - Browser proof uses `pea browser` (`pea browser guide` is the manual). Synthetic `element.click()`, store calls, or direct endpoints never stand in for real UI interaction.
 - T3 preview tools are only for showing the user a page (they stall when hidden); drive automated lanes with headless `pea browser`. Computer Use is banned on this machine.
 - Inside Windows Sandbox, use `python tools/release-sandbox/sandbox.py` (never bare `wsb start --config` expecting `<LogonCommand>`, and never ask the user to manually click UI in Sandbox when `sandbox.py drive-ui` or `pea browser` over `wsb exec -r ExistingLogin` can drive it hands-free). `sandbox.py` verifies and installs the pinned VC++ runtime, enforces zero host console popups (`CREATE_NO_WINDOW`), and guarantees clean `wsb stop` + zero `WindowsSandboxRemoteSession.exe` stragglers.
-- Repeatable journeys live under `ts/tests/e2e/` (`f1-fans.ts` is the pattern), run from `ts` via `node --import jiti/register tests/e2e/<journey>.ts --seed <n>` (or `--walk <n>`). Inspect console, network, and visible state.
+- Repeatable journeys live beside their product (`ts/products/ducts/web/journeys/f1-fans.ts` is the pattern) or under `ts/tests/e2e/`, run from `ts` via `node --import jiti/register products/ducts/web/journeys/f1-fans.ts --seed <n>` (or `--walk <n>`). Inspect console, network, and visible state.
 
 ## Worktrees
 

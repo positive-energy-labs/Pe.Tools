@@ -149,6 +149,23 @@ def pick_models(args: list[str], default: Path) -> list[list[str]]:
     sys.exit(f"No --model given and no default model at {default}; pass --model PATH[=NAME]")
 
 
+def model_year(path: Path) -> str | None:
+    """The Revit year in a model's header, or None when the file does not say."""
+    with path.open("rb") as file:
+        head = file.read(1 << 20)
+    found = [re.search(r"Format: (20\d\d)", head[skip:].decode("utf-16-le", "ignore")) for skip in (0, 1)]
+    return next((match[1] for match in found if match), None)
+
+
+def refuse_model_year(models: list[list[str]], year: str) -> None:
+    for path in (Path(model[0]) for model in models):
+        saved = model_year(path) if path.is_file() else None
+        # The default fixture is the one older model that setup upgrades itself.
+        if saved and saved != year and (saved > year or path.name != DEFAULT_MODEL.name):
+            sys.exit(f"{path} was saved in Revit {saved}, and this setup starts Revit {year}. "
+                     f"Pass a {year} model, or the year it was saved in.")
+
+
 def owner_files(roots: list[str]) -> dict:
     def read(path):
         # Fresh stat preserves post-enumeration edits and per-file failures.
@@ -606,14 +623,14 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def http(state: dict, who: str, method: str, path: str, body: bytes | None = None, *,
-         svc=None, timeout: float = 300) -> dict:
+         svc=None, timeout: float = 300, headers: dict | None = None) -> dict:
     if not path.startswith("/"):
         sys.exit("Host call path must begin with /")
     svc = svc or service(state)
     if not svc:
         return {"status": None, "body": "no service file for this run lane"}
     refuse_owner(state, svc["pid"], svc["port"])
-    headers = {"content-type": "application/json", "accept": "application/json"}
+    headers = {"content-type": "application/json", "accept": "application/json", **(headers or {})}
     if who == "cli":
         headers["x-pe-context"] = Path(svc["file"]).with_suffix(".context").read_text().strip()
     elif who.startswith("ctx:"):
@@ -690,6 +707,8 @@ def setup(run: str, args: list[str]) -> None:
         sys.exit("--t3-dir must contain apps/server/dist/bin.mjs")
     if host_only and (installed or "--model" in args):
         sys.exit("--host-only requires dev and takes no models")
+    if not host_only and not (run_dir(run) / "run.json").exists():  # a resumed setup copied its models already
+        refuse_model_year(pick_models(args, main_checkout() / DEFAULT_MODEL), "2025" if installed else year)
     owner = None if host_only else owner_home()
     if installed and web:
         sys.exit("--web is a checkout frontend option; installed serves its packaged frontend")
