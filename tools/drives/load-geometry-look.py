@@ -3,7 +3,7 @@
     python tools/drives/load-geometry-look.py <jobs.json> [alias...]
 
 jobs.json holds real paths, so keep it outside the repo:
-{"standIn": a small .rvt, "folder": where the copies go, "year": "2026", "jobs": {alias: {"source": .rvt, "links": {part of the linked path: copy}}}}
+{"standIn": a small .rvt, "folder": where the copies go, "year": "2026", "jobs": {alias: {"source": .rvt, "look": false to only list its links}}}
 """
 import json, shutil, sys; sys.path.insert(0, "tools")
 from pathlib import Path
@@ -22,6 +22,10 @@ with Drive("load-geometry-look") as d:
         quiet = d.script(f"quiet {alias}", Path("tools/load-geometry/quiet-copy.cs"), doc, input={"copy": str(copy), "links": {}})
         for row in quiet["references"]:
             row["exists"] = Path(row["was"]).exists()
-        look = d.script(f"look {alias}", Path("tools/load-geometry/look.cs"), doc, input={"copy": str(copy)}, limit=600)
+            row["bytes"] = Path(row["was"]).stat().st_size if row["exists"] else None
+        look = None
+        if plan["jobs"][alias].get("look", True):
+            d.check(f"the links of {alias} are known", quiet["workshared"] or quiet["references"], quiet)
+            look = d.script(f"look {alias}", Path("tools/load-geometry/look.cs"), doc, input={"copy": str(copy)}, limit=600)
         (folder / f"{alias}.look.json").write_text(json.dumps({"quiet": quiet, "look": look}, indent=1), encoding="utf-8")
         copy.unlink()
