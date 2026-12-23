@@ -305,7 +305,7 @@ class CustodyTests(unittest.TestCase):
                     ])
                     result = {"sessions": [owned]}
                 else:
-                    self.assertEqual(argv[5:], ["session", "stop", "--id", "clean", "--unsaved", "discard",
+                    self.assertEqual(argv[5:], ["session", "stop", "--id", "clean", "--unsaved", "discard", "--force",
                                                 "--expect-session", descriptor, "--json"])
                     result = {"id": "clean", "phase": "stopped"}
                 return subprocess.CompletedProcess(argv, 0, json.dumps({"exitCode": 0, "result": result}).encode(), b"")
@@ -445,7 +445,7 @@ class SeatLaunchTests(unittest.TestCase):
         def stop_or_list(_run, label, args):
             self.assertTrue(self.record.exists(), "Teardown must keep the seat while verifying the stop")
             if args[1] == "stop":
-                self.assertEqual(args, ["session", "stop", "--id", "Mine", "--unsaved", "discard",
+                self.assertEqual(args, ["session", "stop", "--id", "Mine", "--unsaved", "discard", "--force",
                                         "--expect-session", self.session["receipt"]["receiptPath"]])
                 return {"exitCode": 0, "result": {"phase": "stopped", "id": "mine"}}
             self.assertEqual(args, ["session", "list", "--all"])

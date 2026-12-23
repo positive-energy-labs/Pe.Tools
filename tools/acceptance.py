@@ -1058,7 +1058,9 @@ def teardown_owned(run: str) -> None:
             targets = []
         for session, descriptor in targets:
             stopped = sdk(run, f"teardown-stop-{session}", ["session", "stop", "--id", session, "--unsaved",
-                                                          "keep" if state.get("lane") == "installed" else "discard",
+                                                          *(["keep"] if state.get("lane") == "installed"
+                                                            # On model copies, a Revit that will not close is ended.
+                                                            else ["discard", "--force"]),
                                                           "--expect-session", descriptor])
             result = stopped.get("result") or {}
             if (sdk_ok(stopped) and result.get("phase") == "stopped"
