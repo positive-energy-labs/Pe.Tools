@@ -1,6 +1,6 @@
 """Native acceptance harness: dev or installed runtime, one controlled Revit on model copies.
 
-    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--detach] [--model ALIAS|PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--model ALIAS|PATH[=NAME]]... [--wait-admission MINUTES]
     python tools/acceptance.py models                                   the models this machine has, by alias
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
@@ -10,7 +10,8 @@
 
 Evidence lives under <checkout>/.artifacts/accept/<run>/ (run.json is the custody record).
 The isolated dev product home lives under the system temp directory, outside the checkout.
-Without --model, setup copies the catalog's default for the chosen Revit year, or refuses. It never upgrades a model.
+Without --model, setup copies the catalog's default for the chosen Revit year, or refuses. It never upgrades a model,
+and opens a copy of a shared model detached so that it cannot reach the real project.
 The catalog is .private/fixtures/models/catalog.json (or under PE_PRIVATE_FIXTURES); it says what each model is good for.
 Dev copies the product home. Installed uses the actual MSI and product home; its writes are censused.
 Dev defaults to 2026. For native 2025 fixtures pass --year 2025 --all-addins since private startup is unproven there.
@@ -34,7 +35,7 @@ in the isolated home supply PIDs and ports. A browser started outside that home 
 recorded in run.json under "browser" with its pid and optional port.
 """
 
-import hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import hashlib, json, mmap, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
@@ -183,12 +184,23 @@ def list_models() -> None:
     print(catalog.get("missing") and f"No catalog at {catalog['missing']}" or "Contents, links and traps: catalog.md beside the catalog.")
 
 
+def model_header(path: Path, field: str) -> str:
+    """One line of the facts Revit writes into every model file, or "" when the file has none."""
+    # Real project files keep them megabytes in, so search the file, not its start.
+    with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        at = data.find(f"{field}: ".encode("utf-16-le"))
+        return data[at:at + 200].decode("utf-16-le", "ignore").removeprefix(f"{field}: ") if at >= 0 else ""
+
+
 def model_year(path: Path) -> str | None:
-    """The Revit year in a model's header, or None when the file does not say."""
-    with path.open("rb") as file:
-        head = file.read(1 << 20)
-    found = [re.search(r"Format: (20\d\d)", head[skip:].decode("utf-16-le", "ignore")) for skip in (0, 1)]
-    return next((match[1] for match in found if match), None)
+    found = re.match(r"20\d\d", model_header(path, "Format"))
+    return found[0] if found else None
+
+
+def detach(path: str) -> list[str]:
+    """Open a shared model apart from its central: a copy still knows the real project, and Revit signs in to reach it."""
+    shared = model_header(Path(path), "Worksharing")
+    return ["--detach"] if shared and not shared.startswith("Not enabled") else []
 
 
 def refuse_model_year(models: list[list[str]], year: str) -> None:
@@ -653,7 +665,7 @@ def setup_installed(run: str, state: dict, args: list[str]) -> None:
         sys.exit("SDK start identity differs from installed root; inspect receipt before further work")
     for i, doc in enumerate(state["docs"]):
         opened = sdk(run, f"doc-open-{i}", ["doc", "open", doc, "--id", session, "--links", "allow",
-                                           *(["--detach"] if state.get("detach") else []),
+                                           *detach(doc),
                                            *(["--window", "headless"] if window else [])])
         if not sdk_ok(opened):
             sys.exit(f"Opening model copy {i} failed; inspect its receipt before continuing")
@@ -836,7 +848,7 @@ def setup(run: str, args: list[str]) -> None:
     state = {
         "run": run, "checkout": str(CHECKOUT), "home": str(home), "docs": docs,
         "lane": "installed" if installed else "dev", "installation": installation,
-        "productHomeIsolated": not installed, "detach": "--detach" in args, "modelCopies": model_copies,
+        "productHomeIsolated": not installed, "modelCopies": model_copies,
         "ownerRoots": roots, "ownerBefore": str(before), "sessions": [], "host": None,
         "web": web, "hostOnly": host_only,
         "commit": git("rev-parse", "HEAD"), "revitBefore": [p["ProcessId"] for p in owner_processes if is_revit(p)],
@@ -977,7 +989,7 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
 def open_dev_model(run, label, state, doc, session, extra=()):
     year = state.get("devYear", DEV_REVIT_YEAR)
     argv = ["doc", "open", doc, "--id", session, "--year", year, "--links", "allow",
-            *(["--detach"] if state.get("detach") else []), *extra]
+            *detach(doc), *extra]
     return sdk(run, label, argv)
 
 

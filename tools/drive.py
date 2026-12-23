@@ -227,7 +227,7 @@ class Drive:
         for number, model in enumerate(state["modelCopies"], 1):
             shutil.copyfile(model["source"], model["copy"])
             self.sdk(f"open model {number}", "doc", "open", model["copy"], "--id", session, "--year", state["devYear"],
-                     "--links", "allow", *(["--detach"] if state["detach"] else []), "--window", "headless")
+                     "--links", "allow", *acceptance.detach(model["copy"]), "--window", "headless")
 
     def teardown(self) -> None:
         with self.step("teardown") as row:

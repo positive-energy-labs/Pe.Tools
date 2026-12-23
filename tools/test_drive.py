@@ -43,7 +43,8 @@ class ModelYearTest(unittest.TestCase):
     def test_a_model_from_another_year_is_refused(self):
         with tempfile.TemporaryDirectory() as folder:
             model = Path(folder) / "m.rvt"
-            model.write_bytes(b"\0" * 9001 + "Format: 2026\r\n".encode("utf-16-le"))
+            model.write_bytes(b"\0" * 3_000_001 + "Worksharing: Central\r\nFormat: 2026\r\n".encode("utf-16-le"))
+            self.assertEqual(acceptance.detach(model), ["--detach"])
             acceptance.refuse_model_year([(model, "m.rvt")], "2026")
             with self.assertRaisesRegex(SystemExit, "saved in Revit 2026, and this setup starts Revit 2025"):
                 acceptance.refuse_model_year([(model, "m.rvt")], "2025")
