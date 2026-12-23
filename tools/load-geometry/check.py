@@ -27,12 +27,13 @@ def filled(answer):
 
 
 def scheduled(answer, path):
-    """Pair each unit on the architect's schedule with the closest opening on the same facade, each used once."""
+    """Pair each unit on the architect's schedule with the closest opening on the same facade, each used once. A mark that starts with a digit is a door, glass or not."""
     data = answer["envelope"]
     up = {f["source"]: f["planUpAzimuthDegrees"] for f in data["frames"]}
-    units, left, pairs = json.load(open(path))["units"], glass(data), []
+    units, left = json.load(open(path))["units"], glass(data, (*GLASS, "opaque-door", "unresolved"))
     facing = {o["id"]: "NESW"[round((o["azimuthDegrees"] - up[o["source"]]) % 360 / 90) % 4] for o in left if o["azimuthDegrees"] is not None}
-    costs = sorted((abs(o["widthFt"] - w) + abs(o["heightFt"] - h), i, o["id"]) for i, (_, way, w, h, _) in enumerate(units) for o in left if facing.get(o["id"]) == way)
+    costs = sorted((abs(o["widthFt"] - w) + abs(o["heightFt"] - h), i, o["id"]) for i, (mark, way, w, h, _) in enumerate(units) for o in left
+                   if facing.get(o["id"]) == way and (o["kind"] != "window" if mark[0].isdigit() else o["kind"] in GLASS))
     used, by = {}, {o["id"]: o for o in left}
     for cost, i, o in costs:
         if i not in used and o not in used.values() and cost <= 0.35 * (units[i][2] + units[i][3]): used[i] = o
@@ -51,8 +52,8 @@ def direction(azimuth):
     return "?" if azimuth is None else NAMES[int((azimuth + 22.5) // 45) % 8]
 
 
-def glass(answer):
-    return [o for o in answer["openings"] if o["kind"] in GLASS and o["beyond"] == "outdoors" and not any("same place" in p for p in o["unresolved"])]
+def glass(answer, kinds=GLASS):
+    return [o for o in answer["openings"] if o["kind"] in kinds and o["beyond"] == "outdoors" and not any("same place" in p for p in o["unresolved"])]
 
 
 def summary(answer):
