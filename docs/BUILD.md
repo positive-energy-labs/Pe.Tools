@@ -365,48 +365,15 @@ Package outputs:
 - Desktop bundle: `.artifacts/out/revit-bundles/Pe.App.bundle.zip`
 - Installer: `.artifacts/out/installers/*.msi`
 
-**Every candidate build proves its own installer.** The `prove` job in `.github/workflows/installer-candidate.yml` runs `tools/release-sandbox/ProveInCi.ps1` on a throwaway Windows Server machine without Revit. Its evidence is the `installer-proof-<sha>` artifact. It fails on any visible console window the candidate opens, including those started by `msiexec`.
+**Every candidate build proves its own installer.** The `prove` job in `.github/workflows/installer-candidate.yml` runs `tools/release-sandbox/Lifecycle.ps1` on a throwaway Windows Server machine without Revit, in about 6 minutes on 2 cores. It covers a clean install, the installed tools, updates, rollback, uninstall, and upgrades from 0.7.42 and 0.7.47. Its evidence is the `installer-proof-<sha>` artifact. It fails on any visible console window the candidate opens, including those started by `msiexec`. It does not cover the live GitHub download of an update. To prove an earlier candidate without packing again, dispatch the workflow with `artifact_run_id` set to the run that packed it.
 
-**Testing the rest of the installer:** Use the unified host runner `python tools/release-sandbox/sandbox.py` (`start`, `exec`, `run --mode clean-install|direct-upgrade|auto-update`, `drive-ui`, `stop`, `status`). SDK `--msi-authoring` only proves the MSI builds and passes ICE.
+**The same lifecycle on a client Windows:** `python tools/release-sandbox/sandbox.py run --candidate <dir> --releases <dir> --run-dir <dir>` runs `Lifecycle.ps1` inside Windows Sandbox. The other verbs are `start`, `exec`, `stop` and `status`. SDK `--msi-authoring` only proves the MSI builds and passes ICE.
 
-`sandbox.py` boots Windows Sandbox via `wsb start --raw`, turns off Smart App Control inside the disposable guest (it holds every MSI operation for about 120 s; `run --mode clean-install` leaves it on, since customers' machines may have it on), verifies and installs the pinned VC++ x64 runtime as `System`, connects `WDAGUtilityAccount` with a 90 s fail-fast heartbeat (spawning all host helpers with `CREATE_NO_WINDOW` so no PowerShell/Terminal windows pop up), and drives guest scripts over `wsb exec` rather than relying on `<LogonCommand>`. On teardown, `sandbox.py stop` shuts down the guest cleanly and verifies zero running Sandboxes and zero orphaned `WindowsSandboxRemoteSession.exe` processes.
+`sandbox.py` boots Windows Sandbox via `wsb start --raw`, installs the pinned VC++ x64 runtime unless `--skip-vc-redist` is given, connects `WDAGUtilityAccount` with a 90 s fail-fast heartbeat (spawning all host helpers with `CREATE_NO_WINDOW` so no PowerShell or Terminal windows pop up), and drives guest scripts over `wsb exec` rather than relying on `<LogonCommand>`. `start` and `run` turn Smart App Control off inside the disposable guest, never on the host, because it adds about 120 s to every MSI operation; `--smart-app-control` leaves it on, and a release needs one `run` with it. `sandbox.py stop` shuts down the guest and verifies that no Sandbox or `WindowsSandboxRemoteSession.exe` process remains.
 
-For interactive UI and Pea verification inside Sandbox, run `sandbox.py drive-ui --id <id> --out <subdir>` (or invoke installed `pea.exe browser` over `wsb exec -r ExistingLogin`). `@pe/browser` launches in-box `msedge.exe` headlessly over direct CDP, through the running Host's browser relay when there is one. Installed launches go through `Pe.Host.exe --breakaway`, so the browser outlives the `pea.exe` or Host process that started it.
+For UI and Pea checks inside Sandbox, invoke the installed `pea.exe browser` over `wsb exec -r ExistingLogin`. `@pe/browser` launches in-box `msedge.exe` headlessly over direct CDP, through the running Host's browser relay when there is one. Installed launches go through `Pe.Host.exe --breakaway`, so the browser outlives the `pea.exe` or Host process that started it.
 
-Repo-owned Sandbox preparation is `tools/release-sandbox/Prepare.ps1 -Spec <json> -RunDirectory <new-directory>` (invoked automatically by `sandbox.py run`).
-It stages explicit hashed files and creates `acceptance.wsb`; it never launches Sandbox or executes an installer.
-Preparation always adds the Microsoft VC++ x64 14.51.36247 installer from `%USERPROFILE%\WindowsSandbox\InstallerTests\Input\VcRuntime\vc_redist.x64.exe`.
-`VcRuntime.ps1` pins its SHA-256, and preparation refuses a missing or changed cache before staging. There is no VC++ flag or caller-supplied spec row.
-Every guest installs that pinned runtime before the previous MSI (skipped in `Guest.ps1` when `preamble.json` already proves the pinned SHA-256 installed cleanly); this is Sandbox setup, not a product MSI prerequisite.
-The spec contains `previousVersion`, `candidateVersion`, `expectedSdkVersion`, and `files` rows with `role`, `name`, `path`, and `sha256`.
-Require `previousMsi`, `candidateMsi`, `previousReceipt`, `candidateReceipt`, and `sdkPackage` roles.
-Each original SDK installer receipt binds `releaseVersion`, `productKind: Msi`, `sourceRevision` (full SHA), and `sha256` of the final MSI.
-The input mapping is read-only. The evidence mapping is the only writable host mapping.
-Run `powershell -NoProfile -ExecutionPolicy Bypass -File tools/release-sandbox/Check.ps1` for preparation checks.
-Before installation, the guest extracts the MSI payloads into isolated directories with `msiexec /a`.
-It checks the manifest's smoke paths and compares the installed product and Revit add-ins against
-the extracted files by path and SHA-256. Missing, changed and extra files all fail the comparison.
-For automatic updates, the previous installed host must admit the expected candidate from its GitHub
-feed. The guest verifies the plan, SDK terminal receipt and responsive successor's identity and tray child.
-Direct MSI installation alone cannot prove that handoff.
-The calibrated native console observer retains create/show events and refuses dropped events or visible product consoles.
-Tray child presence does not prove the tray icon or app-window interaction; those remain separate UI proof.
-An unpublished candidate cannot pass the GitHub-only predecessor check. Publishing and Sandbox launch are separate authorized steps.
-No Revit or Autodesk login is permitted in this Sandbox lane.
-
-The SDK’s `PeCreateBundle` target stages the Pe.App years once for the desktop bundle and the MSI.
-`tools/stage_payload.py` packs the Host plugin and Pea CLI as JavaScript bundles and publishes their .NET Framework launchers. `Pe.Host.exe` uses the Windows GUI subsystem. It starts the shared Node without a console and sends the desktop bootstrap envelope over stdin. The Desktop and Start Menu shortcut passes `--show-tray` to show Tray. On a cold start that same launcher owns the service until shutdown because manual updaters check its PID. Subsequent shortcuts relay the request and exit. `pea.exe` forwards arguments, standard streams, and exit status to `bin/pea/main.mjs`.
-
-The T3 payload needs a T3 runtime archive with `dist/`, `node_modules/`, and `resource-monitor/` at its root. Pin the default HTTPS URL and SHA-256 on the `t3` payload in `product.payloads.json`. Use `T3CODE_PE_ARCHIVE` and `T3CODE_PE_ARCHIVE_SHA256` together for an explicit override. For a local build, set `T3CODE_PE_DIR` to the Windows x64 fork checkout after `vp run --filter t3 build` and `vp run build:resource-monitor`. Staging verifies the archive digest, extracts a disposable copy to check the runtime files, and ships the archive intact.
-
-The Windows Space runner uses the machine's .NET Framework 4.8. The Space payload command publishes
-Release with `-f net48` so Space needs no private runtime. The MSI installs the x64 executable,
-binding redirects, dependencies and Pe XML documentation together in `bin/space`. Cross-publishing
-verifies the file layout. Replay a scene with the installed executable on Windows to verify execution.
-
-The installer requires the full desktop matrix in `Directory.Build.props` and
-`product.payloads.json`. The SDK clears the shared Revit staging root once before
-parallel year builds. Narrowing the desktop bundle belongs to the standalone target.
+`powershell -NoProfile -ExecutionPolicy Bypass -File tools/release-sandbox/Check.ps1` checks, without installing anything, that the lifecycle's judgments can fail. No Revit or Autodesk login is permitted in the Sandbox.
 
 ### Signing and release
 
