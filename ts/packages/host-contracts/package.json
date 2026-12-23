@@ -139,12 +139,13 @@
     "prepublishOnly": "vp run build",
     "codegen:sdk-wire": "node scripts/sdk-wire.ts",
     "codegen:export": "python ../../../tools/workstation.py with-sdk-source -- dotnet run --disable-build-servers --project ../../../dotnet/Pe.Dev.Catalog -c Debug.R25 -- --out .cache/ops-catalog.json",
+    "codegen:export:release": "dotnet run --disable-build-servers --project ../../../dotnet/Pe.Dev.Catalog -c Release.R2025 -p:IsRepackable=false -- --out .cache/ops-catalog.json",
     "codegen": "node scripts/sdk-wire.ts && node scripts/ops-catalog-hash.ts && node scripts/route-links-cs.ts",
     "codegen:check": "node scripts/sdk-wire.ts --check && node scripts/route-links-cs.ts --check",
     "codegen:verify-live": "node --import jiti/register scripts/verify-live.ts"
   },
   "dependencies": {
-    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.253.tgz",
+    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.254.tgz",
     "effect": "catalog:",
     "json-schema-to-typescript": "catalog:",
     "zod": "4.3.6"
