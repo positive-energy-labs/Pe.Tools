@@ -61,6 +61,8 @@ public sealed record WorldSource(int Index, string Name, Document Document, long
 
 public sealed record WorldElement(int Source, Element Element, string Category, Aabb Box, ArraySegment<Tri> Triangles);
 
+public sealed record WorldFound(int Source, Element Element, Aabb? Box, AcquisitionOutcome? Outcome);
+
 public sealed class World {
     private readonly List<Partition> _partitions = [];
     private IReadOnlyList<SourceObservation> _observations = [];
@@ -96,6 +98,8 @@ public sealed class World {
     public int UnreadElements => this._partitions.Sum(p => p.Outcomes.Count(o => o.Outcome is AcquisitionOutcome.Failed or AcquisitionOutcome.Partial));
     public IEnumerable<WorldElement> Elements() => this._partitions.SelectMany(p => p.Prims.Select((row, i) => new WorldElement(p.Source,
         p.Doc.GetElement(row.ElementId.ToElementId()), row.Category, row.Box, new(p.Tris, p.Starts[i], p.Starts[i + 1] - p.Starts[i]))));
+
+    public IEnumerable<WorldFound> Found(IReadOnlyCollection<BuiltInCategory> categories) => this._partitions.SelectMany(p => p.Found(categories, this.Scope!.Value));
 
     internal void InitializeSources(Document host) {
         var primary = new Partition(0, host, SourceKind.Host, null, Transform.Identity, PeDocumentIdentity.Observe(host).Revision);
@@ -193,7 +197,7 @@ public sealed class World {
         this.Acquisition = new GeometryLedger.Read(plans);
         foreach (var plan in plans) {
             var partition = plan.Source;
-            partition.Build(this.CurrentEpoch, partition.Load(plan).Kept, this.Curves);
+            partition.Build(this.CurrentEpoch, partition.Load(plan).Kept, this.Curves, partsOfEmpty: only is not null);
         }
         this.BuiltUtc = DateTime.UtcNow;
         if (only is null && asked.Rules.CoversBox(scope)) {

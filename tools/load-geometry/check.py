@@ -86,7 +86,12 @@ def summary(answer):
             for c in r[side]: share[c["beyond"]] += c["share"] * r["sqft"]
         print(side, {k: round(v) for k, v in share.items()}, "of", round(sum(r["sqft"] for r in regions)))
     print("no ceiling", sum(r["ceiling"] is None for r in regions), "types", len(data["types"]), "layered", sum(bool(t["layers"]) for t in data["types"]), "rated", sum(bool(t["ratings"]) for t in data["types"]))
-    print("coverage", {k: len(v) if k.startswith("openings") else v for k, v in data["coverage"].items()})
+    coverage = data["coverage"]
+    print("coverage", {k: len(v) if k.startswith("openings") else v for k, v in coverage.items() if k != "panelsWithoutGlass"})
+    places = {"in openings": sum(len(o["elements"]) for o in openings), "between regions": len(coverage["openingsBetweenRegions"]), "elsewhere": len(coverage["openingsElsewhere"]),
+              "not read": len(coverage["openingsNotRead"]), "panels without glass": sum(p["count"] for p in coverage["panelsWithoutGlass"])}
+    print("opening elements", coverage["openingElements"], places, "adds up" if sum(places.values()) == coverage["openingElements"] else "DOES NOT ADD UP")
+    print("not read", *[f"{n} {what}" for what, n in collections.Counter(f"{e['type']}: {e['reason']}" for e in coverage["openingsNotRead"]).most_common()], sep="\n  ")
 
 
 def at(values, i, missing=0):

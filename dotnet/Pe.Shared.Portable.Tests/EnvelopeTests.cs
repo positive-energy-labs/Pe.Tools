@@ -193,6 +193,19 @@ public sealed class EnvelopeTests {
     }
 
     [Test]
+    public void Every_collected_element_must_be_in_exactly_one_list() {
+        string[] collected = ["door", "window", "panel"];
+        string Refusal(params (string, IEnumerable<string>)[] places) => Assert.Throws<InvalidOperationException>(() => Envelope.EachInOnePlace(collected, places))!.Message;
+        Assert.Multiple(() => {
+            Assert.That(Envelope.EachInOnePlace(collected, [("openings", ["door", "window"]), ("not read", ["panel"])]), Is.EqualTo(3));
+            Assert.That(Refusal(("openings", ["door", "window"])), Does.Contain("panel is in no list"));
+            Assert.That(Refusal(("openings", collected), ("not read", ["door"])), Does.Contain("door is in openings and not read"));
+            Assert.That(Refusal(("openings", ["door", "door", "window", "panel"])), Does.Contain("door is in openings and openings"));
+            Assert.That(Refusal(("openings", [.. collected, "stair"])), Does.Contain("stair is in openings but was never collected"));
+        });
+    }
+
+    [Test]
     public void Roof_glass_faces_the_way_it_falls() {
         Vec3 a = new(0, 0, 10), b = new(4, 0, 10), c = new(4, 3, 14), d = new(0, 3, 14);
         var (normal, area) = Envelope.FacingUp([new(a, b, c), new(a, c, d), new(c, b, a), new(d, c, a)]);

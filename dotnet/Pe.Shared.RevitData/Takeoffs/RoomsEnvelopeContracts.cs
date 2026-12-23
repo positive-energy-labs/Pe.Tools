@@ -75,7 +75,8 @@ public sealed record EnvelopeOpening(
     [property: Description("What the direction was read from: host-wall, wall-beside, own-shape or glass-plane.")] string DirectionFrom,
     double? OverhangDepthFt, double? OverhangAboveFt,
     [property: Description("One face of glass measured from materials. Null when no glass material was found.")] double? GlassSqft,
-    double[] Centre, IReadOnlyList<string> Unresolved);
+    double[] Centre, IReadOnlyList<string> Unresolved,
+    [property: Description("UniqueIds of every door, window and curtain panel element this opening was made from.")] IReadOnlyList<string> Elements);
 
 public sealed record EnvelopeOpeningRegion(string Region, double Share, string? Face);
 
@@ -87,8 +88,17 @@ public sealed record EnvelopeLayer(string Function, double ThicknessInches, stri
 
 public sealed record EnvelopeRating(string Kind, double Value, string From);
 
+public sealed record EnvelopeElement(int Source, string Id, long ElementId, string Type);
+
+public sealed record EnvelopeUnread(int Source, string Id, long ElementId, string Type, string Reason);
+
+public sealed record EnvelopePanels(string Type, int Count);
+
 public sealed record EnvelopeCoverage(
     IReadOnlyList<string> UnreadLinks, int UnreadElements, int SkippedDemolishedOrOptional,
-    [property: Description("Left out of the openings because a region lies on both sides.")] IReadOnlyList<string> OpeningsBetweenRegions,
-    [property: Description("Left out because no region is near and outdoors is not on the other side.")] IReadOnlyList<string> OpeningsElsewhere,
+    [property: Description("Every door, window and curtain panel element found around the building. Each is in exactly one of: an opening's Elements, OpeningsBetweenRegions, OpeningsElsewhere, OpeningsNotRead or PanelsWithoutGlass.")] int OpeningElements,
+    [property: Description("Left out of the openings because a region lies on both sides.")] IReadOnlyList<EnvelopeElement> OpeningsBetweenRegions,
+    [property: Description("Left out because no region is near and outdoors is not on the other side.")] IReadOnlyList<EnvelopeElement> OpeningsElsewhere,
+    [property: Description("Left out because the model gives no shape to read, or the element is demolished or in an option that is not used. Check these by hand: a real outside door can be here.")] IReadOnlyList<EnvelopeUnread> OpeningsNotRead,
+    [property: Description("Curtain panels with no glass, read as wall.")] IReadOnlyList<EnvelopePanels> PanelsWithoutGlass,
     double WidthFt, double DepthFt, int Elements, int Triangles, double Ms);

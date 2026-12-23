@@ -164,6 +164,15 @@ public static class Envelope {
         return ([best.X / best.Length, best.Y / best.Length, best.Z / best.Length], best.Length / 4);
     }
 
+    public static int EachInOnePlace(IReadOnlyCollection<string> collected, IReadOnlyList<(string Place, IEnumerable<string> Elements)> places) {
+        var found = places.SelectMany(p => p.Elements.Select(element => (Element: element, p.Place))).ToLookup(e => e.Element, e => e.Place);
+        var expected = new HashSet<string>(collected);
+        var wrong = expected.Where(e => found[e].Count() != 1).Select(e => $"{e} is in {(found[e].Any() ? string.Join(" and ", found[e]) : "no list")}")
+            .Concat(found.Where(e => !expected.Contains(e.Key)).Select(e => $"{e.Key} is in {string.Join(" and ", e)} but was never collected")).ToList();
+        return wrong.Count == 0 ? expected.Count : throw new InvalidOperationException(
+            $"The openings do not add up: {wrong.Count} of {expected.Count} elements are misplaced. {string.Join("; ", wrong.Take(5))}.");
+    }
+
     public static IReadOnlyList<IReadOnlyList<int>> Units(IReadOnlyList<(string Key, double[] Normal, FlatShape Shape)> panels) =>
         Touching(panels, Enumerable.Range(0, panels.Count).ToList(), i => panels[i].Key).SelectMany(unit => {
             var shapes = unit.Select(i => panels[i].Shape).ToList();

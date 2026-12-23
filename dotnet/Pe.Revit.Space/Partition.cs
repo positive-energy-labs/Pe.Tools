@@ -79,7 +79,7 @@ internal sealed class Partition {
     public Bvh Bvh { get; private set; }
     public int Skipped { get; private set; }
 
-    public void Build(long epoch, IEnumerable<Element>? elements = null, bool includeCurves = true) {
+    public void Build(long epoch, IEnumerable<Element>? elements = null, bool includeCurves = true, bool partsOfEmpty = false) {
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
@@ -89,11 +89,30 @@ internal sealed class Partition {
         this.SessionEntries.Clear();
         this.Captured.Clear();
         var symbols = new Ingest.SymbolMeshes();
-        foreach (var element in elements ?? new FilteredElementCollector(this.Doc).WhereElementIsNotElementType()) {
-            if (!Ingest.Allowed(element)) { this.Skipped++; continue; }
-            if (this.ReadElement(element, sink, rows, includeCurves, symbols) == 0) this.Skipped++;
+        var parts = new List<Element>();
+        void Read(Element element) {
+            if (!Ingest.Allowed(element)) { this.Skipped++; return; }
+            if (this.ReadElement(element, sink, rows, includeCurves, symbols) > 0) return;
+            this.Skipped++;
+            if (partsOfEmpty && element is FamilyInstance family) parts.AddRange(family.GetSubComponentIds().Select(this.Doc.GetElement));
         }
+        foreach (var element in elements ?? new FilteredElementCollector(this.Doc).WhereElementIsNotElementType()) Read(element);
+        for (var i = 0; i < parts.Count; i++)
+            if (this._inside.Add(parts[i].Id)) Read(parts[i]);
         this.Adopt(sink.ToArray(), rows.ToArray());
+    }
+
+    private HashSet<ElementId> _inside = [];
+
+    internal IEnumerable<WorldFound> Found(IReadOnlyCollection<BuiltInCategory> categories, Aabb scope) {
+        using var collector = new FilteredElementCollector(this.Doc).WhereElementIsNotElementType().WherePasses(new ElementMulticategoryFilter(categories.ToList()));
+        var outcomes = this.Outcomes.ToDictionary(o => o.SubjectUniqueId, o => o.Outcome);
+        foreach (var element in collector) {
+            var box = this.SceneBounds(element);
+            if (!this._inside.Contains(element.Id) && (box is not null
+                || ((element as FamilyInstance)?.Host is { } host && this.SceneBounds(host) is { } around && !around.Overlaps(scope)))) continue;
+            yield return new(this.Source, element, box, outcomes.TryGetValue(element.UniqueId, out var outcome) ? outcome : null);
+        }
     }
 
     internal void AdoptReused(Tri[] tris, PrimRow[] prims, IReadOnlyList<Acquisition> outcomes, IReadOnlyList<CapturedElement> captured, bool buildIndex = true) {
@@ -277,6 +296,7 @@ internal sealed class Partition {
             if (only is not null) collector.WherePasses(new ElementMulticategoryFilter(only.ToList()));
             inside = [.. collector.WherePasses(extent).WherePasses(near).ToElementIds()];
         }
+        this._inside = inside;
         var queried = clock.Elapsed.TotalMilliseconds;
         if (boxes.Count > 1) near.Dispose();
         foreach (var box in boxes) box.Dispose();
