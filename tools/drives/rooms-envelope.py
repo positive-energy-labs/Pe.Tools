@@ -6,7 +6,8 @@ jobs.json holds real paths, so keep it outside the repo:
 {"standIn": a small .rvt, "folder": where the copies go, "year": "2026",
  "jobs": {alias: {"source": .rvt, "links": {part of the link's name: .rvt to copy}, "reads": {name: [plan view UniqueId]}}}}
 The model opens detached with every workset closed, so no link loads by itself. Each copy named in "links" is then
-placed, in memory, where the link of that name sits. Writes <folder>/<name>.envelope.json per read: the answer, the time and Revit's memory.
+placed, in memory, where the link of that name sits. A job may carry "rooms": {plan view UniqueId: {name: [[x, y]]}}, typed from the architect's plan,
+for a model that has no usable rooms: they are drawn as filled regions, in memory. Writes <folder>/<name>.envelope.json per read: the answer, the time and Revit's memory.
 """
 import json, shutil, sys, time; sys.path.insert(0, "tools")
 from pathlib import Path
@@ -14,7 +15,7 @@ from pathlib import Path
 from drive import Drive
 
 MEMORY = "var p = System.Diagnostics.Process.GetCurrentProcess(); Result(new { now = p.WorkingSet64 >> 20, peak = p.PeakWorkingSet64 >> 20 });"
-CLOSE = "app.Application.Documents.Cast<Document>().First(d => Path.GetFileName(d.PathName) == Arg<string>(\"name\") || d.Title.StartsWith(Path.GetFileNameWithoutExtension(Arg<string>(\"name\")))).Close(false); Result(true);"
+CLOSE = "app.Application.Documents.Cast<Document>().First(d => !d.IsLinked && (Path.GetFileName(d.PathName) == Arg<string>(\"name\") || d.Title.StartsWith(Path.GetFileNameWithoutExtension(Arg<string>(\"name\"))))).Close(false); Result(true);"
 
 with Drive("rooms-envelope") as d:
     plan = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
@@ -38,6 +39,8 @@ with Drive("rooms-envelope") as d:
         opened = d.script(f"open {alias}", Path("tools/load-geometry/open-copy.cs"), stand_in, input={"copy": model, "links": links}, limit=1500)
         d.check("the named links loaded", len(opened["placed"]) >= len(links) and all(row["document"] and row["off"] < 1e-6 for row in opened["placed"]), opened)
         doc = d.document(f"{alias}.rvt")
+        if "rooms" in job:
+            d.script(f"draw rooms {alias}", Path("tools/load-geometry/draw-rooms.cs"), stand_in, input={"copy": model, "rooms": job["rooms"]})
         after_open = d.script("memory after open", MEMORY, stand_in)
         for name, views in job["reads"].items():
             seconds, answer = [], None
