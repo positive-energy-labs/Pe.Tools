@@ -15,6 +15,8 @@ from pathlib import Path
 WAIT_MS = 30_000
 PREFIX = "Local\\Pe.Revit.Seat.TestSerial."
 children = {}
+# A remote job ends everything it started. Only a kept run may outlive it, or a killed job would hold the seat.
+OUTLIVE_JOB = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
 
 
 @cache
@@ -175,7 +177,7 @@ def transition(run_root):
         yield
 
 
-def reserve(run_root, run):
+def reserve(run_root, run, keep=False):
     name, record = desktop_target()
     folder = seat_folder(run_root)
     folder.mkdir(parents=True, exist_ok=True)
@@ -195,7 +197,7 @@ def reserve(run_root, run):
     child = subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), str(folder), name, str(record), run, str(WAIT_MS)],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
+        creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP | (OUTLIVE_JOB if keep else 0),
     )
     acquired = False
     try:

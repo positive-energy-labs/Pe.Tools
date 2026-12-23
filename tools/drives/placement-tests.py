@@ -7,7 +7,7 @@ RUNS = [("2025", "PlacementDraftProofTests"), ("2025", "PlacementClearanceProofT
 
 with Drive("placement-tests") as d:
     for year in ("2025", "2026"):
-        d.command(f"startup files {year}", *PE_REVIT, "bootstrap", "verify", "--year", year)
+        d.command(f"startup files {year}", *PE_REVIT, "bootstrap", "install", "--year", year)
     d.command("sessions before", *PE_REVIT, "session", "list", "--json")
     for year, name in RUNS:
         d.test(f"{name} {year}", f"*{name}*", year, limit=1200)

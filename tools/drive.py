@@ -198,7 +198,8 @@ class Drive:
     def setup(self, *args, limit: float = 1800) -> None:
         if self.kept and (self.root / "run.json").is_file():
             return self.reload()
-        self.command("setup", "python", "tools/acceptance.py", "setup", self.run, *args, limit=limit)
+        self.command("setup", "python", "tools/acceptance.py", "setup", self.run, *args,
+                     *(["--keep"] if self.kept else []), limit=limit)
 
     def reload(self) -> None:
         """Bring a kept Revit to this checkout's C# with clean model copies."""
