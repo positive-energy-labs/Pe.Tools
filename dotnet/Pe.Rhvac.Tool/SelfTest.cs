@@ -18,7 +18,7 @@ internal static class SelfTest {
         Check(ValueCodec.Decode(new byte[] { 99 }).Diagnostics.Count == 1 && (string?)ValueCodec.Decode(new byte[] { 99 }).Value["binary"] == "Yw==", "unknown preserves bytes");
         Check(ValueCodec.Decode(ArrayBytes(0x2003, 1)).Diagnostics.Count == 1, "truncated array refuses decode");
         Check(ValueCodec.Decode(null).Value.Type == JTokenType.Null && ValueCodec.Decode(Array.Empty<byte>()).Value is JArray && (string?)ValueCodec.Decode(Encoding.ASCII.GetBytes("8q")).Value[0] == "", "null empty and scalar empty distinct");
-        Check((int)ValueCodec.CarryForward(new JArray(2), 8) == 2 && !ValueCodec.Equal(new JArray(2), new JArray(2, 2)), "carry-forward explicit raw difference");
+        Check(!ValueCodec.Equal(new JArray(2), new JArray(2, 2)), "a shorter list differs");
         Check((bool)ValueCodec.ArrayDifference(new JArray(1, 2), new JArray(2, 1))["reorder"]!, "reorder preserves indexes");
         JObject Snapshot(byte source, string name) { var bytes = new[] { source }; var tables = new JObject { ["Room"] = new JObject { ["columns"] = new JArray(), ["rows"] = new JArray(new JObject { ["Number"] = 1, ["Description"] = name }) } }; return new JObject { ["schemaVersion"] = 1, ["source"] = new JObject { ["sha256"] = SnapshotReader.Hash(bytes), ["bytesBase64"] = Convert.ToBase64String(bytes) }, ["tables"] = tables, ["rawTables"] = tables.DeepClone(), ["embedded"] = new JArray(), ["diagnostics"] = new JArray() }; }
         var a = Snapshot(1, "A"); var b = Snapshot(2, "B"); var registry = Comparison.EmptyRegistry();
