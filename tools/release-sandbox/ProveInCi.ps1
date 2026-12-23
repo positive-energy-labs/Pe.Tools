@@ -115,11 +115,18 @@ $null = Phase 'exact candidate bytes' {
   Need ("$hash  $(Split-Path $candidate -Leaf)" -in $listed) "Candidate $hash is not in SHA256SUMS"
   $hash
 }
-$null = Phase 'observer control' {
+$null = Phase 'watcher sees a console' {
   [PeConsoleObserver]::StartEvents()
-  [PeConsoleObserver]::PulseControl()
-  Start-Sleep -Milliseconds 500
-  $null = [PeConsoleObserver]::DrainEvents()
+  # Judge the recorded event: with no keyboard attached the console can close before anyone looks for it.
+  $console = Start-Process cmd.exe -ArgumentList '/c pause' -PassThru
+  $seen = @()
+  $deadline = [datetime]::UtcNow.AddSeconds(15)
+  while (!$seen.Count -and [datetime]::UtcNow -lt $deadline) {
+    Start-Sleep -Milliseconds 100
+    $seen = @([PeConsoleObserver]::DrainEvents() | Where-Object { $_.Window.Displayed -and $console.Id -in $_.Ancestry.Pid })
+  }
+  Stop-Process -Id $console.Id -ErrorAction SilentlyContinue
+  Need ($seen.Count -gt 0) 'The watcher missed a visible console, so its silence proves nothing'
 }
 $image = "$env:RUNNER_TEMP\image"
 $null = Phase 'extract expected files' {
