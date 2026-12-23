@@ -53,7 +53,6 @@ Keep "$sdk/sessions/dialog-observations/d1.json" 'sdk/sessions/dialog-observatio
 Keep "$sdk/sessions/old-row/failure.json" 'sdk/sessions/old-row/failure.json' '{"code":"session.failed"}'
 Keep "$sdk/registry/dev-2/launch.json" 'sdk/registry/dev-2/launch.json' '{"outcome":"timeout"}'
 Keep 'local/Temp/MSI1a2b.LOG' 'installer/temp/MSI1a2b.LOG' 'Product: Pe.Tools -- Installation failed.' 'Product: Pe.Tools -- Installation failed.' ([Text.Encoding]::Unicode)
-Keep 'roaming/Autodesk/Revit/Addins/2026/Pe.Tools.addin' 'revit/2026/addins/Pe.Tools.addin' '<RevitAddIns />'
 Plant 'local/Autodesk/Revit/Autodesk Revit 2026/Journals/journal.0123.txt' @"
 ' Release: 2026.1
 ' 1.250! 1:<FormOrAbandon::openFromModelPath private-project.rvt
@@ -72,7 +71,6 @@ Plant "$product/tray-webview/EBWebView/Default/Cookies" 'excluded'
 Plant "$sdk/rider-bridge.token" 'excluded'
 Plant "$sdk/registry/dev-2/docs.json" 'excluded'
 Plant 'local/Temp/MSI9f.LOG' 'another product, excluded'
-Plant 'roaming/Autodesk/Revit/Addins/2026/Other.addin' 'excluded'
 Plant "$product/logs/host.log.2.txt" 'expired'
 [IO.File]::SetLastWriteTimeUtc((Join-Path $Root "$product/logs/host.log.2.txt"), [DateTime]::UtcNow.AddDays(-8))
 Plant 'outside/msi.log' 'excluded'

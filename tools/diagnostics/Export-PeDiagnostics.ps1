@@ -6,7 +6,7 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File Export-PeDiagnostics.ps1
   -Destination defaults to the firm's Diagnostics folder in the Pod, otherwise Desktop.
   Review before sharing. Simple token masking can miss private data in logs.
-  -FixtureRoot reads <root>/local and <root>/roaming and skips the Windows event logs.
+  -FixtureRoot reads <root>/local and skips the Windows event logs.
 #>
 [CmdletBinding()]
 param(
@@ -18,12 +18,9 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $local = $env:LOCALAPPDATA
-$roaming = $env:APPDATA
 if ($FixtureRoot) {
   if (!$Destination) { throw 'Supply an explicit destination for a fixture export.' }
-  $fixture = (Resolve-Path -LiteralPath $FixtureRoot).Path
-  $local = Join-Path $fixture 'local'
-  $roaming = Join-Path $fixture 'roaming'
+  $local = Join-Path (Resolve-Path -LiteralPath $FixtureRoot).Path 'local'
 }
 if (!$Destination) {
   if ($PSScriptRoot -match '[\\/]Pods[\\/]pe-diagnostics[\\/]tools$') {
@@ -38,9 +35,9 @@ $product = 'Positive Energy/Pe.Tools'
 $notes = [Collections.Generic.List[string]]::new()
 $entries = [Collections.Generic.List[string]]::new()
 
-# Resolve only fixed directories below a profile root. Never follow junctions or file links.
-function Get-Source([string]$relative, [string]$base = $local) {
-  $path = $base
+# Resolve only fixed directories below local app data. Never follow junctions or file links.
+function Get-Source([string]$relative) {
+  $path = $local
   try {
     $item = $null
     foreach ($part in $relative.Split('/')) {
@@ -144,8 +141,8 @@ function Get-JournalSummary($item, [string]$text, [long]$size, [bool]$sampled) {
 }
 
 function Export-Files([string]$directory, [string]$folder, [string]$pattern, [int]$Depth = 0, [int]$Newest = 100,
-  [string]$Match, [string]$Base = $local, [switch]$Always, [switch]$Journals) {
-  $source = Get-Source $directory $Base
+  [string]$Match, [switch]$Always, [switch]$Journals) {
+  $source = Get-Source $directory
   if (!$source -or !$source.PSIsContainer) { return }
   $files = Find-Files $source.FullName $pattern $Depth |
     Where-Object { $Always -or $_.LastWriteTimeUtc -ge $since } |
@@ -248,7 +245,6 @@ try {
     }
     foreach ($year in 2023..2026) {
       Export-Files "Autodesk/Revit/Autodesk Revit $year/Journals" "revit/$year" '^journal\.\d{4,8}\.txt$' -Newest 3 -Journals
-      Export-Files "Autodesk/Revit/Addins/$year" "revit/$year/addins" '^(!!)?Pe[\w.-]*\.addin$' -Base $roaming -Always
     }
     if (!$FixtureRoot) { Export-Events }
     $summary = @(
