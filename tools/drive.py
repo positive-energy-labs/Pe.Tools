@@ -304,6 +304,7 @@ class Drive:
         """Wait until the Host lists an open document, by file name, title or key; by default the first model of setup.
         Returns the Host's row (key, fence, openId, path, title) and `target`. Ask again after a restart."""
         wanted = Path(name or acceptance.load(self.run)["docs"][0]).name.lower()
+        names = {wanted, f"{Path(wanted).stem}_detached"}  # Revit's title for a copy opened apart from its central
         listed: list[dict] = []
 
         def find():
@@ -311,8 +312,8 @@ class Drive:
             if answer["status"] != 200:
                 raise Failed(f"HTTP {answer['status']} from bridge.sessions.list", output=text_of(answer["body"]))
             listed[:] = [doc for session in answer["body"]["sessions"] for doc in session["openDocuments"]]
-            return next((doc for doc in listed if wanted in (
-                doc["title"].lower(), doc["key"].lower(), Path(doc["path"] or "").name.lower())), None)
+            return next((doc for doc in listed if names & {
+                doc["title"].lower(), doc["key"].lower(), Path(doc["path"] or "").name.lower()}), None)
 
         with self.step(f"document {wanted}") as row:
             found = self.poll(find, limit, lambda: {"wanted": wanted, "listed": [doc["title"] for doc in listed]})

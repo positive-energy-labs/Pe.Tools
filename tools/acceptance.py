@@ -186,6 +186,8 @@ def list_models() -> None:
 
 def model_header(path: Path, field: str) -> str:
     """One line of the facts Revit writes into every model file, or "" when the file has none."""
+    if not path.is_file():
+        return ""
     # Real project files keep them megabytes in, so search the file, not its start.
     with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
         at = data.find(f"{field}: ".encode("utf-16-le"))
@@ -205,7 +207,7 @@ def detach(path: str) -> list[str]:
 
 def refuse_model_year(models: list[list[str]], year: str) -> None:
     for path in (Path(model[0]) for model in models):
-        saved = model_year(path) if path.is_file() else None
+        saved = model_year(path)
         if saved and saved != year:
             sys.exit(f"{path} was saved in Revit {saved}, and this setup starts Revit {year}. "
                      f"Pass a {year} model, or the year it was saved in.")
