@@ -723,8 +723,6 @@ internal sealed class TrayWindow : Form {
             if (ShouldDismiss(Pinned, ContainsFocus, OwnsForeground())) Hide();
         };
         DpiChanged += (_, e) => { e.Cancel = true; BeginInvoke(() => Rehome(Screen.FromRectangle(e.SuggestedRectangle).WorkingArea, DeviceDpi)); };
-        Resize += (_, _) => UpdateLimits();
-        LocationChanged += (_, _) => UpdateLimits();
     }
 
     internal bool Pinned { get; private set; }
@@ -770,14 +768,15 @@ internal sealed class TrayWindow : Form {
         Rehome(work, DeviceDpi);
     }
     public void Rehome() => Rehome(Screen.FromRectangle(Bounds).WorkingArea, DeviceDpi);
-    private void Rehome(Rectangle work, int dpi) { UpdateLimits(work, dpi); Bounds = HomeBoundsFor(work, dpi); _positioned = true; }
-    private void UpdateLimits() => UpdateLimits(Screen.FromRectangle(Bounds).WorkingArea, DeviceDpi);
-    private void UpdateLimits(Rectangle work, int dpi) {
-        MinimumSize = Size.Empty;
-        MaximumSize = MaximumFor(work.Size, dpi);
-        MinimumSize = new Size(Math.Min((int)Math.Round(360 * dpi / 96d), MaximumSize.Width),
-            Math.Min((int)Math.Round(360 * dpi / 96d), MaximumSize.Height));
+    private void Rehome(Rectangle work, int dpi) { Bounds = HomeBoundsFor(work, dpi); _positioned = true; }
+    // FOOTGUN: .NET 8's Form.MinimumSize also calls SetWindowPos without SWP_NOACTIVATE. Limits go through WM_GETMINMAXINFO instead.
+    private void WriteLimits(IntPtr info) {
+        var most = MaximumFor(Screen.FromRectangle(Bounds).WorkingArea.Size, DeviceDpi);
+        var least = MinimumFor(most, DeviceDpi);
+        Marshal.Copy(new[] { least.Width, least.Height, most.Width, most.Height }, 0, info + 24, 4);
     }
+    internal static Size MinimumFor(Size most, int dpi) => new(
+        Math.Min((int)Math.Round(360 * dpi / 96d), most.Width), Math.Min((int)Math.Round(360 * dpi / 96d), most.Height));
     internal static Size MaximumFor(Size work, int dpi) => new(
         Math.Min(work.Width, Math.Max((int)Math.Round(560 * dpi / 96d), work.Width / 2)),
         Math.Min(work.Height, Math.Max((int)Math.Round(560 * dpi / 96d), work.Height / 2)));
@@ -807,6 +806,7 @@ internal sealed class TrayWindow : Form {
             }
         }
         base.WndProc(ref message);
+        if (message.Msg == 0x24) WriteLimits(message.LParam);
     }
     protected override void Dispose(bool disposing) { if (disposing) _dismiss.Dispose(); base.Dispose(disposing); }
     [StructLayout(LayoutKind.Sequential)] private struct NativeMargins { public int Left, Right, Top, Bottom; }
