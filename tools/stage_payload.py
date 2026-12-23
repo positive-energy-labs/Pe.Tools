@@ -48,8 +48,11 @@ def stage(name):
     payload, = (p for p in product["payloads"] if p["type"] == "VersionedApp" and p["name"] == name)
     output = Path(payload["source"])
     signing_args = ["payload", name]
-    prepared = os.getenv("GITHUB_ACTIONS") == "true"
-    publish = ["dotnet", "publish", *(["--no-restore"] if prepared else [])]
+    artifacts = Path(os.getenv("PeArtifactsRoot") or ".artifacts").resolve()
+    if name != "runtime":
+        artifacts = artifacts / "payload" / name
+    os.environ["PeArtifactsRoot"] = f"{artifacts}{os.sep}"
+    publish = ["dotnet", "publish"]
     if name in ("host", "pea"):
         if not Path("ts/node_modules/.bin").is_dir():
             raise SystemExit("Install the TypeScript workspace once with mise run setup before building.")
@@ -103,18 +106,8 @@ def stage(name):
         raise SystemExit(f"No staging policy for {name}.")
 
     if name != "t3":
-        # CI compiles once before SDK dispatch. Local checkouts can start cold, so give
-        # concurrent builds isolated outputs. Runtime builds the final callback's copy.
-        artifacts = Path(os.getenv("PeArtifactsRoot") or ".artifacts")
-        signer = artifacts / "build/Build/Release/Build.dll"
-        if not prepared:
-            options = []
-            if name != "runtime":
-                root = artifacts / "signing" / name
-                options = ["--artifacts-path", root, "-p:PeIsolatedBuild=false"]
-                signer = root / "bin/Build/release/Build.dll"
-            run("dotnet", "build", "build/Build.csproj", "-c", "Release", *options)
-        subprocess.run(["dotnet", signer, *signing_args], check=True)
+        run("dotnet", "build", "build/Build.csproj", "-c", "Release")
+        subprocess.run(["dotnet", artifacts / "build/Build/Release/Build.dll", *signing_args], check=True)
     prefix = f"app/bin/{name}/"
     for path in product["release"]["smokePaths"]:
         if path.startswith(prefix) and not (output / path.removeprefix(prefix)).is_file():

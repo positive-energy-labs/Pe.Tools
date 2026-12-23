@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { sharedCache } from "../../../scripts/shared-cache.ts";
 
@@ -92,6 +93,9 @@ function run(label: string, command: string, args: string[]) {
 }
 
 if (import.meta.main) {
+  mkdirSync(resolve(PACKAGE, ".cache"), { recursive: true });
+  const lock = new DatabaseSync(resolve(PACKAGE, ".cache/ops-catalog.lock"));
+  lock.exec("PRAGMA busy_timeout = 1800000; BEGIN EXCLUSIVE");
   const stamp = existsSync(STAMP)
     ? stampSchema.safeParse(JSON.parse(readFileSync(STAMP, "utf8"))).data
     : undefined;
@@ -101,10 +105,12 @@ if (import.meta.main) {
     const shared = join(SHARED, `${source}.json`);
     if (!force && existsSync(shared)) {
       console.log("ops-catalog: reuse the catalog another checkout exported from the same C#");
-      mkdirSync(resolve(PACKAGE, ".cache"), { recursive: true });
       copyFileSync(shared, CATALOG);
     } else {
-      run("export the C# op catalog", "pnpm", ["run", "codegen:export"]);
+      const script = process.argv.includes("--release")
+        ? "codegen:export:release"
+        : "codegen:export";
+      run("export the C# op catalog", "pnpm", ["run", script]);
       if (sourceDigest() === source) {
         mkdirSync(SHARED, { recursive: true });
         const partial = `${shared}.${process.pid}`;

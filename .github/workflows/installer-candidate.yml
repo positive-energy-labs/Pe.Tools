@@ -69,7 +69,7 @@ jobs:
           wix --version
           $wix >> $env:GITHUB_PATH
 
-      - name: Restore SDK and release matrix from the private feed
+      - name: Restore the SDK tool from the private feed
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: |
@@ -78,37 +78,25 @@ jobs:
           # Stage the committed source in the host payload.
           git update-index --assume-unchanged nuget.config
           dotnet tool restore
-          dotnet restore build/Build.csproj -p:Configuration=Release
-          dotnet restore dotnet/Pe.Host.Launcher/Pe.Host.Launcher.csproj -p:Configuration=Release -r win-x64
-          dotnet restore dotnet/Pe.Host.Launcher/Pea.Launcher.csproj -p:Configuration=Release -r win-x64
-          dotnet restore dotnet/Pe.Host.Tray/Pe.Host.Tray.csproj -p:Configuration=Release -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true
-          $years = (Select-Xml -Path Directory.Build.props -XPath '/Project/PropertyGroup/PeRevitYears').Node.InnerText
-          foreach ($year in $years.Split(';')) {
-            # PeCreateBundle uses full years, which have separate obj directories from IDE configurations.
-            dotnet restore dotnet/Pe.App/Pe.App.csproj "-p:Configuration=Release.R$year" -p:PeIsolatedBuild=true -p:PublishAddin=true
-          }
-          # The op catalog exporter builds Pe.App for Revit 2025 in Debug, outside the release matrix.
-          dotnet restore dotnet/Pe.Dev.Catalog/Pe.Dev.Catalog.csproj -p:Configuration=Debug.R25
-          # Restore the complete Release graph. The runner publishes net48 but its dependencies target netstandard2.0.
-          dotnet restore dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj -p:Configuration=Release
 
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
 
       # The payload builds run this too; its own step names the failure. Subsequent checks reuse its output.
       - name: Build the native op catalog
-        run: node ts/packages/host-contracts/scripts/ops-catalog-hash.ts
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: node ts/packages/host-contracts/scripts/ops-catalog-hash.ts --release
 
       - name: Pack the release artifacts
         env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
           # Default T3 archive URL + SHA-256 live in git (product.payloads.json payloads[name=t3]).
           # Repository variables override that pin only when explicitly set.
           T3CODE_PE_ARCHIVE: ${{ vars.T3CODE_PE_ARCHIVE }}
           T3CODE_PE_ARCHIVE_SHA256: ${{ vars.T3CODE_PE_ARCHIVE_SHA256 }}
         run: |
           $env:Path = "$(Join-Path $PWD 'ts/node_modules/.bin');$env:Path"
-          dotnet build build/Build.csproj -c Release --no-restore
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet tool run pe-revit -- release --build --skip-github --skip-nuget
 
       - name: Check package identities and collect original receipts
