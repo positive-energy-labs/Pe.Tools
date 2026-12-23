@@ -26,6 +26,6 @@ with Drive("load-geometry-look") as d:
         look = None
         if plan["jobs"][alias].get("look", True):
             d.check(f"the links of {alias} are known", quiet["workshared"] or quiet["references"], quiet)
-            look = d.script(f"look {alias}", Path("tools/load-geometry/look.cs"), doc, input={"copy": str(copy)}, limit=600)
+            look = d.script(f"look {alias}", Path("tools/load-geometry/look.cs"), doc, input={"copy": str(copy)}, limit=1500)
         (folder / f"{alias}.look.json").write_text(json.dumps({"quiet": quiet, "look": look}, indent=1), encoding="utf-8")
         copy.unlink()
