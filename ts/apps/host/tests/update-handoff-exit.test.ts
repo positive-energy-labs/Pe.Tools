@@ -197,7 +197,7 @@ async function runDetachedHandoffScenario(options: {
 
     const killTimer = setTimeout(() => {
       host.kill();
-    }, 20_000);
+    }, 60_000);
     let exitCode: number | null = null;
     let signal: NodeJS.Signals | null = null;
     try {
@@ -245,7 +245,7 @@ test("detached update handoff releases inherited stub pipes so the host exits cl
   expect(result.drainMs).toBeLessThan(2_000);
   expect(result.stubResult).toContain("host-exited:");
   expect(result.stubResult).toContain("done");
-}, 30_000);
+}, 90_000);
 
 test("detached update handoff releases inherited stub pipes when target.detached is true", async () => {
   const result = await runDetachedHandoffScenario({
@@ -259,7 +259,7 @@ test("detached update handoff releases inherited stub pipes when target.detached
   expect(result.drainMs).toBeLessThan(2_000);
   expect(result.stubResult).toContain("host-exited:");
   expect(result.stubResult).toContain("done");
-}, 30_000);
+}, 90_000);
 
 test("rejected detached update still releases inherited pipes so the host exits cleanly", async () => {
   const result = await runDetachedHandoffScenario({
@@ -273,4 +273,4 @@ test("rejected detached update still releases inherited pipes so the host exits 
   expect(result.drainMs).toBeLessThan(2_000);
   expect(result.stubResult).toContain("host-exited:");
   expect(result.stubResult).toContain("done");
-}, 30_000);
+}, 90_000);

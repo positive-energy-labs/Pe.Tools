@@ -3,10 +3,11 @@ import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import tsrs from "tsrs/package.json" with { type: "json" };
+import { runStages, type Stage } from "./stages.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const fast = process.argv.includes("--fast");
-if (process.argv.includes("--fmt")) {
+
+function formatChanged() {
   const checkout = resolve(root, "..");
   const git = (...args: string[]) => {
     const out = spawnSync("git", ["-C", checkout, ...args], { encoding: "utf8" });
@@ -29,85 +30,88 @@ if (process.argv.includes("--fmt")) {
     });
     process.exitCode = done.status ?? 1;
   } else console.log("gate --fmt: no changed files under ts");
-  process.exit();
 }
-type Step = [name: string, cwd: string, command: [string, ...string[]], env?: NodeJS.ProcessEnv];
-const steps: Step[] = [
-  [
-    "native catalog",
-    resolve(root, "packages/host-contracts"),
-    [process.execPath, "scripts/ops-catalog-hash.ts"],
-  ],
-  ["command table", root, [process.execPath, "scripts/refresh-command-table.ts", "--check"]],
-  ["format", root, ["vp", "fmt", "--check"]],
-  [
-    "lint",
-    root,
-    fast ? ["vp", "lint"] : ["vp", "lint", "--type-aware"],
-    fast ? { PE_GATE_FAST: "1" } : undefined,
-  ],
-  ["knip", root, ["vp", "exec", "knip", "--no-progress"], { PE_KNIP: "1" }],
-];
-if (!fast) steps.push(...fullChecks());
 
-function fullChecks(): Step[] {
+export const catalogStage = "native catalog";
+export function gateStages(fast: boolean): Stage[] {
+  const guards: Stage = {
+    name: "repo guards",
+    cwd: resolve(root, "tests/repo-guards"),
+    command: ["vp", "test", "run"],
+    cpus: 4,
+  };
+  const stages: Stage[] = [
+    {
+      name: "lint",
+      cwd: root,
+      command: fast ? ["vp", "lint"] : ["vp", "lint", "--type-aware"],
+      env: fast ? { PE_GATE_FAST: "1" } : undefined,
+      cpus: 4,
+    },
+    {
+      name: catalogStage,
+      cwd: resolve(root, "packages/host-contracts"),
+      command: [process.execPath, "scripts/ops-catalog-hash.ts"],
+    },
+    {
+      name: "command table",
+      cwd: root,
+      command: [process.execPath, "scripts/refresh-command-table.ts", "--check"],
+    },
+    { name: "format", cwd: root, command: ["vp", "fmt", "--check"] },
+    {
+      name: "knip",
+      cwd: root,
+      command: ["vp", "exec", "knip", "--no-progress"],
+      env: { PE_KNIP: "1" },
+    },
+  ];
+  return (fast ? stages : [guards, ...stages, ...fullChecks()]).map((stage) =>
+    stage.name === catalogStage ? stage : { ...stage, after: [catalogStage] },
+  );
+}
+
+function fullChecks(): Stage[] {
   const compiler = fileURLToPath(new URL(tsrs.bin.tsrs, import.meta.resolve("tsrs/package.json")));
-  const checks: Step[] = [];
-  for (const folder of ["apps", "packages", "tests"])
-    for (const name of readdirSync(resolve(root, folder)).sort()) {
-      const cwd = resolve(root, folder, name);
-      if (existsSync(resolve(cwd, "tsconfig.json")))
-        checks.push([
-          `types ${folder}/${name}`,
-          cwd,
-          [process.execPath, compiler, "--noEmit", "--singleThreaded"],
-        ]);
-    }
-  checks.push(
-    ["neutral bundle", root, [process.execPath, "scripts/check-neutral-bundle.ts"]],
-    [
-      "do-sqlite compat",
-      resolve(root, "packages/host-core"),
-      [process.execPath, compiler, "--noEmit", "--singleThreaded", "-p", "tsconfig.do-compat.json"],
-    ],
-    [
-      "route links C#",
-      resolve(root, "packages/host-contracts"),
-      [process.execPath, "scripts/route-links-cs.ts", "--check"],
-    ],
-    [
-      "Page projection",
-      resolve(root, "apps/host"),
-      [process.execPath, "scripts/snowdon-tour-page.mjs", "--check"],
-    ],
-    ["repo guards", resolve(root, "tests/repo-guards"), ["vp", "test", "run"]],
+  const typeCheck = [process.execPath, compiler, "--noEmit", "--singleThreaded"] as const;
+  const types = ["apps", "packages", "tests"].flatMap((folder) =>
+    readdirSync(resolve(root, folder))
+      .sort()
+      .map((name) => ({ name: `types ${folder}/${name}`, cwd: resolve(root, folder, name) }))
+      .filter(({ cwd }) => existsSync(resolve(cwd, "tsconfig.json")))
+      .map((stage): Stage => ({ ...stage, command: [...typeCheck] })),
   );
-  return checks;
+  return [
+    ...types,
+    {
+      name: "neutral bundle",
+      cwd: root,
+      command: [process.execPath, "scripts/check-neutral-bundle.ts"],
+    },
+    {
+      name: "do-sqlite compat",
+      cwd: resolve(root, "packages/host-core"),
+      command: [...typeCheck, "-p", "tsconfig.do-compat.json"],
+    },
+    {
+      name: "route links C#",
+      cwd: resolve(root, "packages/host-contracts"),
+      command: [process.execPath, "scripts/route-links-cs.ts", "--check"],
+    },
+    {
+      name: "Page projection",
+      cwd: resolve(root, "apps/host"),
+      command: [process.execPath, "scripts/snowdon-tour-page.mjs", "--check"],
+    },
+  ];
 }
-const failures: string[] = [];
-for (const [index, [name, cwd, [bin, ...args], env]] of steps.entries()) {
-  if (process.env.CI && failures.length) {
-    console.log(
-      `== gate: CI stops at the first red; not run: ${steps
-        .slice(index)
-        .map(([skipped]) => skipped)
-        .join(", ")}`,
-    );
-    break;
+
+if (import.meta.main) {
+  if (process.argv.includes("--fmt")) formatChanged();
+  else {
+    const results = await runStages("gate", gateStages(process.argv.includes("--fast")));
+    const red = results.filter(({ green }) => !green).map(({ name }) => name);
+    console.log(red.length ? `Gate RED: ${red.join(", ")}` : "Gate GREEN");
+    process.exitCode = red.length ? 1 : 0;
   }
-  const started = Date.now();
-  console.log(`\n== gate: ${name} (${[bin, ...args].join(" ")})`);
-  const result = spawnSync(bin, args, {
-    cwd,
-    stdio: "inherit",
-    shell: process.platform === "win32" && bin !== process.execPath,
-    env: env && { ...process.env, ...env },
-  });
-  if (result.error) console.error(result.error);
-  if (result.status !== 0) failures.push(name);
-  console.log(
-    `== gate: ${name} ${result.status === 0 ? "GREEN" : "RED"} in ${((Date.now() - started) / 1000).toFixed(1)}s`,
-  );
 }
-console.log(failures.length ? `Gate RED: ${failures.join(", ")}` : "Gate GREEN");
-process.exitCode = failures.length ? 1 : 0;

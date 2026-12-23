@@ -1,13 +1,24 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
+import { sharedCache } from "../../../scripts/shared-cache.ts";
 
 const PACKAGE = resolve(import.meta.dirname, "..");
 const ROOT = resolve(PACKAGE, "../../..");
 const CATALOG = resolve(PACKAGE, ".cache/ops-catalog.json");
 const STAMP = resolve(PACKAGE, ".cache/ops-catalog.stamp.json");
+const SHARED = sharedCache("ops-catalog");
 const GENERATOR = resolve(import.meta.dirname, "host-typegen.ts");
 const outputs = ["host-ops", "host-catalog", "native-homes", "native-commands"].map((name) =>
   resolve(PACKAGE, `generated/${name}.generated.ts`),
@@ -19,14 +30,24 @@ export function hashedSources(): string[] {
     ...new Set(
       execFileSync(
         "git",
-        ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "dotnet"],
+        [
+          "ls-files",
+          "-z",
+          "--cached",
+          "--others",
+          "--exclude-standard",
+          "--",
+          "dotnet",
+          "Directory.Build.props",
+          "global.json",
+        ],
         { cwd: ROOT },
       )
         .toString("utf8")
         .split("\0")
         .filter(
           (f) =>
-            f.endsWith(".cs") &&
+            /\.(?:cs|csproj|props|json)$/.test(f) &&
             !f.endsWith(".generated.cs") &&
             !/\.Tests\//.test(f) &&
             existsSync(resolve(ROOT, f)),
@@ -75,11 +96,29 @@ if (import.meta.main) {
     ? stampSchema.safeParse(JSON.parse(readFileSync(STAMP, "utf8"))).data
     : undefined;
   const source = sourceDigest();
-  if (process.argv.includes("--force") || !existsSync(CATALOG) || stamp?.source !== source)
-    run("export the C# op catalog", "pnpm", ["run", "codegen:export"]);
+  const force = process.argv.includes("--force");
+  if (force || !existsSync(CATALOG) || stamp?.source !== source) {
+    const shared = join(SHARED, `${source}.json`);
+    if (!force && existsSync(shared)) {
+      console.log("ops-catalog: reuse the catalog another checkout exported from the same C#");
+      mkdirSync(resolve(PACKAGE, ".cache"), { recursive: true });
+      copyFileSync(shared, CATALOG);
+    } else {
+      run("export the C# op catalog", "pnpm", ["run", "codegen:export"]);
+      if (sourceDigest() === source) {
+        mkdirSync(SHARED, { recursive: true });
+        const partial = `${shared}.${process.pid}`;
+        copyFileSync(CATALOG, partial);
+        renameSync(partial, shared);
+      }
+    }
+  }
   const projection = projectionDigest();
   if (stamp?.projection !== projection || !outputs.every((file) => existsSync(file)))
     run("project the catalog into TypeScript", process.execPath, [GENERATOR, "--catalog", CATALOG]);
+  const generated = dirname(outputs[0]!);
+  for (const file of readdirSync(generated).map((name) => join(generated, name)))
+    if (!outputs.includes(file)) rmSync(file, { recursive: true });
   if (stamp?.source !== source || stamp.projection !== projection)
     writeFileSync(STAMP, `${JSON.stringify({ source, projection })}\n`);
   console.log("ops-catalog: native operation projections are current");

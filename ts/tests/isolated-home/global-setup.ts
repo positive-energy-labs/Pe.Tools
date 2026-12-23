@@ -1,11 +1,40 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+const memory = "/dev/shm";
+const memoryFloor = 4 * 2 ** 30;
+
+function memoryTemp(): string | undefined {
+  if (process.platform !== "linux" || process.env.PE_TEST_TMPDIR === "disk") return;
+  try {
+    const { bavail, bsize } = statfsSync(memory);
+    if (bavail * bsize < memoryFloor) return;
+    for (const name of readdirSync(memory)) {
+      const owner = /^pe-test-(\d+)-/.exec(name)?.[1];
+      if (owner && !running(Number(owner)))
+        rmSync(join(memory, name), { recursive: true, force: true });
+    }
+    return memory;
+  } catch {
+    return;
+  }
+}
+
+function running(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
+  }
+}
 
 export default function isolateProductHome() {
   const temp = realpathSync.native(tmpdir());
   if (process.platform === "win32") process.env.TEMP = temp;
-  const root = mkdtempSync(join(temp, "pe-test-home-"));
+  const root = mkdtempSync(join(memoryTemp() ?? temp, `pe-test-${process.pid}-`));
+  if (process.platform !== "win32") process.env.TMPDIR = root;
   process.env.PE_TEST_HOME_ROOT = root;
   process.env.PE_TOOLS_PRODUCT_HOME = join(root, "product");
   delete process.env.PE_TOOLS_SHARED_ROOT;
