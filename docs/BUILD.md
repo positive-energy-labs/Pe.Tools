@@ -365,7 +365,9 @@ Package outputs:
 - Desktop bundle: `.artifacts/out/revit-bundles/Pe.App.bundle.zip`
 - Installer: `.artifacts/out/installers/*.msi`
 
-**Testing the installer:** Use the unified host runner `python tools/release-sandbox/sandbox.py` (`start`, `exec`, `run --mode clean-install|direct-upgrade|auto-update`, `drive-ui`, `stop`, `status`). SDK `--msi-authoring` only proves the MSI builds and passes ICE.
+**Every candidate build proves its own installer.** The `prove` job in `.github/workflows/installer-candidate.yml` runs `tools/release-sandbox/ProveInCi.ps1` on a throwaway Windows Server machine without Revit. Its evidence is the `installer-proof-<sha>` artifact. It fails on any visible console window the candidate opens, including those started by `msiexec`.
+
+**Testing the rest of the installer:** Use the unified host runner `python tools/release-sandbox/sandbox.py` (`start`, `exec`, `run --mode clean-install|direct-upgrade|auto-update`, `drive-ui`, `stop`, `status`). SDK `--msi-authoring` only proves the MSI builds and passes ICE.
 
 `sandbox.py` boots Windows Sandbox via `wsb start --raw`, verifies and installs the pinned VC++ x64 runtime as `System`, connects `WDAGUtilityAccount` with a 90 s fail-fast heartbeat (spawning all host helpers with `CREATE_NO_WINDOW` so no PowerShell/Terminal windows pop up), and drives guest scripts over `wsb exec` rather than relying on `<LogonCommand>`. On teardown, `sandbox.py stop` shuts down the guest cleanly and verifies zero running Sandboxes and zero orphaned `WindowsSandboxRemoteSession.exe` processes.
 

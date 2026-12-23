@@ -146,3 +146,43 @@ jobs:
           compression-level: 0
           retention-days: 7
           if-no-files-found: error
+
+  prove:
+    needs: pack
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            product.payloads.json
+            tools/release-sandbox
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-windows-installer-${{ github.sha }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Install, upgrade, use, uninstall and reinstall
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $candidate = [version](Get-Content -Raw product.payloads.json | ConvertFrom-Json).version
+          $previous = gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --limit 50 --json tagName |
+            ConvertFrom-Json | Where-Object tagName -match '^v\d+\.\d+\.\d+$' | ForEach-Object { [version]$_.tagName.Substring(1) } |
+            Where-Object { $_ -lt $candidate } | Sort-Object -Descending | Select-Object -First 1
+          gh release download "v$previous" --repo $env:GITHUB_REPOSITORY --pattern '*.msi' --dir "$env:RUNNER_TEMP/previous"
+          ./tools/release-sandbox/ProveInCi.ps1 -PreviousDirectory "$env:RUNNER_TEMP/previous" -PreviousVersion $previous `
+            -CandidateDirectory "$env:RUNNER_TEMP/candidate" -CandidateVersion $candidate -Output "$env:RUNNER_TEMP/evidence"
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-proof-${{ github.sha }}
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
