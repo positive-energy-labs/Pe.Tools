@@ -1,5 +1,6 @@
-param([Parameter(Mandatory)][string]$Root, [string]$Exporter = (Join-Path $PSScriptRoot 'Export-PeDiagnostics.ps1'))
+param([Parameter(Mandatory)][string]$Root, [string]$Exporter)
 $ErrorActionPreference = 'Stop'
+if (!$Exporter) { $Exporter = Join-Path $PSScriptRoot 'Export-PeDiagnostics.ps1' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root)
 if (Test-Path -LiteralPath $Root) { throw 'Supply a new directory for the synthetic fixture.' }
