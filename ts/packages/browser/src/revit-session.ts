@@ -94,7 +94,7 @@ export async function revitSessionEndpoint(
       const browser = byPid.get(owner);
       if (
         browser?.Name.toLowerCase() !== "msedgewebview2.exe" ||
-        !browser.CommandLine?.includes(`pe-tools-webview-${port}`)
+        !browser.CommandLine?.includes(`pe-tools-debug-${port}`)
       )
         continue;
       const seen = new Set([owner]);

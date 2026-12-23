@@ -9,7 +9,7 @@ const processes = [
     ProcessId: 300,
     ParentProcessId: 200,
     Name: "MSEdgeWebView2.EXE",
-    CommandLine: '--user-data-dir="C:\\Temp\\pe-tools-webview-9227\\EBWebView"',
+    CommandLine: '--user-data-dir="C:\\WebView2\\pe-tools-debug-9227\\EBWebView"',
   },
   {
     ProcessId: 400,

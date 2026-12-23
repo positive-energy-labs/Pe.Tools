@@ -34,9 +34,8 @@ internal sealed class ToolbarWebViews : IDisposable {
         var cache = ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("toolbar");
         var debugging = Regex.Match(System.Environment.GetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") ?? "",
             @"--remote-debugging-port=(\d+)");
-        var profile = debugging.Success
-            ? Path.Combine(Path.GetTempPath(), $"pe-tools-webview-{debugging.Groups[1].Value}")
-            : Path.Combine(cache, "WebView2", application.ControlledApplication.VersionNumber);
+        var profile = Path.Combine(cache, "WebView2", debugging.Success
+            ? $"pe-tools-debug-{debugging.Groups[1].Value}" : application.ControlledApplication.VersionNumber);
         this.Environment = new(profile);
         this.Focus = new();
         this.Pane = new(this);
