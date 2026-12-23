@@ -6,6 +6,8 @@ design-system ledger, not restated here.
 
 ## Decided
 
+- 2026-12-23, a hidden tray window never takes the keyboard. .NET 8's `Form.TopMost` and `Form.MinimumSize` both reposition the window without `SWP_NOACTIVATE`, so the tray sets neither. PROVEN on a cloud Windows desktop with Notepad in front: released 0.7.47 took the foreground in 14 of 14 starts and 0.7.52 in 0 of 14, with a notice shown on top and the same size limits (run `51237396049`).
+- 2026-12-23, SDK 0.1.0-beta.252 runs the installer's PowerShell steps through WiX's quiet launcher. PROVEN[run `51234612147`]: 0.7.52 installs, upgrades, uninstalls and reinstalls with no visible console window. An upgrade also runs the old version's uninstall, so the first upgrade from an older build can still flash one.
 - 2026-12-22, the SDK owns release packaging and writes the sole installer receipt after signing (when enabled) and verifying the final MSI digest and revision. [Pe.Tools signing policy](../../BUILD.md#signing-and-release) requires RFC 3161 timestamps for production and refuses development certificates for distribution.
 - 2026-12-22, when Revit has Pe.Tools loaded, block the update before making changes and ask the user to close Revit. Keep the MSI refusal. The updater never closes or reopens Revit or restores documents automatically.
 - 2026-12-22, shipped 0.7.43–0.7.47 updaters still require one MSI honoring `msiexec /i <msi> /qn /norestart MSIFASTINSTALL=6 PE_SUPPRESS_START=1`, `bin/host/Pe.Host.exe --show-tray`, the PID in `state/service/host.json`, authenticated `GET /host/status` and `shims/pe-revit.exe` with implicit installed-product selection and unchanged output for `session start`, `session list` and `doc open`.
