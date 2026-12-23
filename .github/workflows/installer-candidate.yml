@@ -35,10 +35,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v5
         with:
-          # 8 runs Pe.Dev.Catalog, the C# op catalog exporter the TypeScript builds start from.
-          dotnet-version: |
-            10.0.404
-            8.0.x
+          dotnet-version: 10.0.404
 
       - uses: actions/setup-python@v6
         with:

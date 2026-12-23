@@ -4,7 +4,8 @@
   "tools": {
     "pe.revit.cli": {
       "version": "0.1.0-beta.254",
-      "commands": ["pe-revit"]
+      "commands": ["pe-revit"],
+      "rollForward": true
     }
   }
 }
