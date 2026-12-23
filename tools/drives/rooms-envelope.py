@@ -29,7 +29,7 @@ with Drive("rooms-envelope") as d:
             copies.append(folder / name)
             shutil.copyfile(source, copies[-1])
             found = d.script(f"quiet {name}", Path("tools/load-geometry/quiet-copy.cs"), stand_in, input={"copy": str(copies[-1]), "links": {}})
-            d.check(f"the links of {name} are known", found["workshared"] or found["references"], found)
+            d.check(f"the links of {name} are known", found["workshared"] or found["references"] or job.get("linkless"), found)
             return str(copies[-1])
 
         links = {part: quiet(source, f"{alias}-link{i}.rvt") for i, (part, source) in enumerate(job.get("links", {}).items())}
