@@ -23,7 +23,7 @@ with Drive("standalone-model") as d:
     d.setup("--year", year, *(["--all-addins"] if year == "2025" else []), "--model", f"{alias}=A.rvt")
     doc = d.document()
     before = d.script("count before", COUNT, doc)
-    d.sdk("save", "doc", "save", "--id", f"acc-{d.run}", "--out", target, "--worksets", "strip")
+    d.sdk("save", "doc", "save", "--id", f"acc-{d.run}", "--doc", doc["openId"], "--out", target, "--worksets", "strip")
     d.check("the copy is not shared", not acceptance.detach(target), acceptance.model_header(target, "Worksharing"))
     after = d.script("count after", COUNT, d.document(target.name))
     d.check("same contents", after == {**before, "shared": False}, [before, after])
