@@ -1,8 +1,8 @@
-import { expect, it } from "vite-plus/test";
+import { expect } from "vite-plus/test";
 import raw from "../../fixtures/manual-d-20261102.json" with { type: "json" };
-import tables from "../../fixtures/manual-d-tables.json" with { type: "json" };
 import { mintWriteRequest } from "./write-request.ts";
 import { toCapture } from "../../capture.ts";
+import { itWithPrivateTables as it, privateGrids } from "../../private-tables.fixture.ts";
 import { withHealth } from "../../health.fixture.ts";
 import { buildCalc, type CalcSnapshot } from "./build.ts";
 import {
@@ -13,14 +13,14 @@ import {
 } from "../../inputs.fixture.ts";
 import { suggestRoster } from "../../roster.ts";
 import { friction, roundSection } from "../../loss-physics.ts";
-import { lookupGrid, toGrids } from "../../loss-grid.ts";
+import { lookupGrid } from "../../loss-grid.ts";
 const acquired = raw as unknown as CalcSnapshot;
 const snapshot = toCapture(
   withHealth(withPeersRead(withAssumedVacantUnresolved(withFamilyFlipped(acquired, 14577391)))),
 );
 const r = suggestRoster(acquired),
   roster = [...r.fans, ...r.suggestions];
-const grids = toGrids({ tables });
+const grids = privateGrids;
 function replayInput(id: number, typed = false) {
   return {
     snapshot,

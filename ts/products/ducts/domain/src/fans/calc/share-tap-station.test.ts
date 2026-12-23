@@ -1,13 +1,12 @@
-import { expect, it } from "vite-plus/test";
+import { expect } from "vite-plus/test";
 import raw from "../../fixtures/manual-d-20261102.json" with { type: "json" };
-import tables from "../../fixtures/manual-d-tables.json" with { type: "json" };
 import { inputsFor, withFamilyFlipped } from "../../inputs.fixture.ts";
 import { suggestRoster } from "../../roster.ts";
-import { toGrids } from "../../loss-grid.ts";
 import { friction, sectionOf } from "../../loss-physics.ts";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { VOCABULARY } from "../../calc/scoped-snapshot.ts";
 import { toCapture } from "../../capture.ts";
+import { itWithPrivateTables as it, privateGrids } from "../../private-tables.fixture.ts";
 import { buildCalc } from "./build.ts";
 
 const loadSnapshot = () =>
@@ -40,7 +39,7 @@ function replay(unitId: number, mirrored = false, supply = false) {
     fan: { unitId, portIndex: supply ? 4 : 2 },
     roster: [...r.fans, ...r.suggestions],
     inputs: inputsFor(snapshot, {}),
-    grids: toGrids({ tables }),
+    grids: privateGrids,
   });
   const leg = Object.values(sheet.legs).find(
     (l) => l.elementId === duct.id && l.testVisiblePieceReceipt,
@@ -112,7 +111,7 @@ it("P-106: a sibling-only tap charges straight Cs and names the passed tap on th
     fan: { unitId: 12806600, portIndex: 2 },
     roster: [...roster.fans, ...roster.suggestions],
     inputs: inputsFor(snapshot, { endCfm }),
-    grids: toGrids({ tables }),
+    grids: privateGrids,
   });
   const leg = Object.values(sheet.legs).find(
     (l) => l.elementId === 14085956 && l.lossSource.kind === "friction",
@@ -140,7 +139,7 @@ it.each([false, true])("P-107: typed branch drop replaces Cs only when refused=%
       row.cfm.value == null ? [] : [[id, row.cfm.value / 10]],
     ),
   );
-  const grids = refused ? {} : toGrids({ tables });
+  const grids = refused ? {} : privateGrids;
   const input = {
     snapshot,
     fan: { unitId: 12806600, portIndex: 2 },
