@@ -389,7 +389,9 @@ def record_launch(run: str, args: list[str], journal: dict, envelope: dict, exit
         journal["owned"].append({"id": name, "pid": key[0], "processStartUtc": key[1],
                                  "receiptPath": descriptor})
         journal.pop("pending")
-    elif answered and exit_code == 0 and (family == "test" or key in before):
+    elif answered and (exit_code == 0 and (family == "test" or key in before)
+                       # A refused hot reload launched nothing: the SDK names the Revit that was already there.
+                       or result.get("phase") == "restart-required" and key in before):
         journal.pop("pending")
     seat.publish(launch_record(run), journal)
 
@@ -1149,7 +1151,8 @@ def teardown_receipt(run: str, state: dict, sessions_stopped: list[str],
     ports = browser_ports | {host.get("port"), web_port}
     active = processes()
     live_pids = {p["ProcessId"] for p in active}
-    residue_rows = [p for p in active if str(checkout).lower() in (p.get("CommandLine") or "").lower()]
+    residue_rows = [p for p in active if str(checkout).lower() in (p.get("CommandLine") or "").lower()
+                    and "acceptance_seat.py" not in p["CommandLine"]]  # released right after this receipt
     if residue_rows:
         for row in residue_rows:
             log(run, f"teardown residue pid={row['ProcessId']} name={row.get('Name')} cmd={row.get('CommandLine')}")

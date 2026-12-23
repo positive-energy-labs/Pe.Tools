@@ -211,11 +211,16 @@ class Drive:
                                    ":!ts/tests", ":!ts/products/**/journeys/**")
             if stale:
                 raise Failed("these changed since setup, so tear down and set up again", output=stale)
-        with self.step("hot reload") as row:
+        # A static field added by hot reload keeps its empty value, and the SDK still reports success (2026-12-23).
+        statics = "\n".join(line for line in acceptance.git("diff", "-U0", state["commit"], "--", "*.cs").splitlines()
+                            if re.match(r"\+.*\bstatic\b[^(]*=(?!>)", line))
+        seen = self.root / "statics.txt"
+        restart = statics != (seen.read_text(encoding="utf-8") if seen.exists() else "")
+        with self.step("restart Revit for a static field" if restart else "hot reload") as row:
             answer = self.path("hot-reload", "")
             sdk = ["python", "tools/acceptance.py", "sdk", self.run, answer.name, "session", "hr", "--id", session]
             receipt = answer.with_name(answer.name + ".json")
-            self.execute(row, sdk, 600)
+            self.execute(row, [*sdk, *(["--restart"] if restart else [])], 600)
             try:
                 self.envelope(row, receipt, "pe-revit session hr")
             except Failed as refused:
@@ -224,6 +229,7 @@ class Drive:
                 row["name"] = "restart Revit"
                 self.execute(row, [*sdk, "--restart"], 600)
                 self.envelope(row, receipt, "pe-revit session hr --restart")
+            seen.write_text(statics, encoding="utf-8")
         for number, doc in enumerate(self.sdk("list models", "doc", "list", "--id", session)["documents"], 1):
             self.sdk(f"close model {number}", "doc", "close", "--id", session, "--doc", doc["openId"], "--unsaved", "discard")
         for number, model in enumerate(state["modelCopies"], 1):

@@ -7,8 +7,6 @@ RUNS = [("2025", "PlacementDraftProofTests"), ("2025", "PlacementClearanceProofT
 
 with Drive("placement-tests") as d:
     runs = [(year, name) for year, name in RUNS if year in (sys.argv[1:] or [year])]
-    for year in sorted({year for year, _ in runs}):
-        d.command(f"startup files {year}", *PE_REVIT, "bootstrap", "verify", "--year", year)
     d.command("sessions before", *PE_REVIT, "session", "list", "--json")
     for year, name in runs:
         d.test(f"{name} {year}", f"*{name}*", year, limit=1200)
