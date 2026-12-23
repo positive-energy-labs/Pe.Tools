@@ -6,7 +6,8 @@ jobs.json holds real paths, so keep it outside the repo:
 {"standIn": a small .rvt, "folder": where the copies go, "year": "2026",
  "jobs": {alias: {"source": .rvt, "links": {part of the link's name: .rvt to copy}, "reads": {name: [plan view UniqueId]}}}}
 The model opens detached with every workset closed, so no link loads by itself. Each copy named in "links" is then
-placed, in memory, where the link of that name sits. A job may carry "rooms": {plan view UniqueId: {name: [[x, y]]}}, typed from the architect's plan,
+placed, in memory, where the link of that name sits. A workshared model with no "links" is the building itself, so its
+own worksets are opened again, except those holding a cloud link. A job may carry "rooms": {plan view UniqueId: {name: [[x, y]]}}, typed from the architect's plan,
 for a model that has no usable rooms: they are drawn as filled regions, in memory. Writes <folder>/<name>.envelope.json per read: the answer, the time and Revit's memory.
 """
 import json, shutil, sys, time; sys.path.insert(0, "tools")

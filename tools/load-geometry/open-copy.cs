@@ -6,6 +6,18 @@ var shared = BasicFileInfo.Extract(file).IsWorkshared;
 var options = new OpenOptions { DetachFromCentralOption = shared ? DetachFromCentralOption.DetachAndPreserveWorksets : DetachFromCentralOption.DoNotDetach };
 if (shared) options.SetOpenWorksetsConfiguration(new WorksetConfiguration(WorksetConfigurationOption.CloseAllWorksets));
 var d = app.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(file), options);
+if (shared && links.Count == 0) {
+    var types = new FilteredElementCollector(d).OfClass(typeof(RevitLinkType)).ToList();
+    var live = types.Where(t => !ExternalFileUtils.IsExternalFileReference(d, t.Id)).Select(t => t.Id).ToHashSet();
+    var shut = new FilteredElementCollector(d).OfClass(typeof(RevitLinkInstance)).Where(i => live.Contains(i.GetTypeId())).Concat(types.Where(t => live.Contains(t.Id))).Select(e => e.WorksetId).ToHashSet();
+    var own = new FilteredWorksetCollector(d).OfKind(WorksetKind.UserWorkset).Where(w => !shut.Contains(w.Id)).Select(w => w.Id).ToList();
+    d.Close(false);
+    var worksets = new WorksetConfiguration(WorksetConfigurationOption.CloseAllWorksets);
+    worksets.Open(own);
+    options.SetOpenWorksetsConfiguration(worksets);
+    d = app.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(file), options);
+    if (app.Application.Documents.Cast<Document>().FirstOrDefault(o => o.IsLinked) is { } linked) throw new InvalidOperationException($"A link loaded: {linked.PathName}");
+}
 var placed = new List<object>();
 var were = new FilteredElementCollector(d).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
 ElementId home = ElementId.InvalidElementId;
