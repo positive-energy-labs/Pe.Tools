@@ -43,6 +43,10 @@ def summary(answer):
     print("coverage", data["coverage"])
 
 
+def at(values, i, missing=0):
+    return values[i] if i < len(values) else missing
+
+
 def person(path):
     rooms = {}
     for r in json.load(open(path))["Room"]:
@@ -52,10 +56,10 @@ def person(path):
             if length: walls.append((NAMES[r["WallDirection"][i]] if i < len(r["WallDirection"]) else "?", length * times))
         for i, (w, h) in enumerate(zip(r["GlassWidth"], r["GlassHeight"])):
             if not w * h: continue
-            wall = r["GlassReference"][i] - 1
-            sky = str(r["GlassSkyLight"][i]) != "False"
+            wall = at(r["GlassReference"], i) - 1
+            sky = str(at(r["GlassSkyLight"], i, "False")) != "False"
             way = "sky" if sky else NAMES[r["WallDirection"][wall]] if 0 <= wall < len(r["WallDirection"]) else "?"
-            panes.append((way, w * h * max(1, r["GlassOccurrences"][i]) * times, w, h, r["GlassOverhangProjection"][i]))
+            panes.append((way, w * h * max(1, at(r["GlassOccurrences"], i, 1)) * times, w, h, at(r["GlassOverhangProjection"], i)))
         rooms.setdefault(key(r["Description"]), []).append(dict(name=r["Description"], sqft=r["Length"] * r["Width"], height=r["Height"], walls=walls, glass=panes))
     return rooms
 
