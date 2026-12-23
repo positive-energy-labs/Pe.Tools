@@ -193,6 +193,46 @@ public sealed class EnvelopeTests {
     }
 
     [Test]
+    public void A_window_wall_and_the_door_cut_out_of_it_both_count() {
+        Claim[] claims = [new(true, 84, [1]), new(true, 24, [])];
+        Assert.That(Envelope.Repeats(claims, (_, _) => true), Is.Empty);
+    }
+
+    [Test]
+    public void A_unit_with_nothing_left_round_its_door_repeats_the_door() {
+        Claim[] claims = [new(true, 0, [1]), new(false, 24, [])];
+        Assert.That(Envelope.Repeats(claims, (_, _) => true), Is.EquivalentTo(new Dictionary<int, int> { [0] = 1 }));
+    }
+
+    [Test]
+    public void A_repeat_names_an_opening_that_is_itself_kept() {
+        Claim[] claims = [new(true, 10, []), new(true, 20, []), new(true, 30, []), new(true, 40, [])];
+        Assert.That(Envelope.Repeats(claims, (i, j) => Math.Abs(i - j) == 1), Is.EquivalentTo(new Dictionary<int, int> { [1] = 0, [3] = 2 }));
+    }
+
+    [Test]
+    public void The_room_below_is_the_one_whose_floor_comes_next() {
+        CoverLayer Layer(double from, double to) => new(from, to, [0]);
+        CoverLayer slab = new(10, 9, [0]);
+        Assert.Multiple(() => {
+            Assert.That(Envelope.StandsOver([slab, Layer(0, -1)], 0, 6), Is.True);
+            Assert.That(Envelope.StandsOver([slab, Layer(7.2, 7.1), Layer(0, -1)], 0, 6), Is.True, "a dropped ceiling is not a floor");
+            Assert.That(Envelope.StandsOver([slab, Layer(0, -1), Layer(-10, -11)], -10, 6), Is.False, "a garage lies between");
+            Assert.That(Envelope.StandsOver([slab], 0, 6), Is.True, "the lower floor is not modelled");
+        });
+    }
+
+    [Test]
+    public void An_opaque_panel_in_the_plan_closes_the_gap_in_a_wall() {
+        OutdoorPlan Plan(params double[][] rings) => new(-10, -10, 30, 30, [(0, rings)], (_, _) => false);
+        double[][] walls = [Box(0, 0, 20, 0.5), Box(0, 0, 0.5, 20), Box(19.5, 0, 20, 20), Box(0, 19.5, 6, 20), Box(14, 19.5, 20, 20)];
+        Assert.Multiple(() => {
+            Assert.That(Plan(walls).At(10, 10), Is.EqualTo(PlanSide.Outdoors));
+            Assert.That(Plan([.. walls, Box(6, 19.7, 14, 19.8)]).At(10, 10), Is.EqualTo(PlanSide.Enclosed));
+        });
+    }
+
+    [Test]
     public void Every_collected_element_must_be_in_exactly_one_list() {
         string[] collected = ["door", "window", "panel"];
         string Refusal(params (string, IEnumerable<string>)[] places) => Assert.Throws<InvalidOperationException>(() => Envelope.EachInOnePlace(collected, places))!.Message;

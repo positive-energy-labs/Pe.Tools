@@ -13,6 +13,8 @@ public sealed record FlatShape(double U0, double U1, double Z0, double Z1, doubl
     public double HeightFt => this.Z1 - this.Z0;
 }
 
+public sealed record Claim(bool HasGlass, double AreaSqft, IReadOnlyCollection<int> DoorsCutOut);
+
 public static class Envelope {
     private const double SampleFt = 0.5;
     private const double ReachFt = 5;
@@ -90,6 +92,12 @@ public static class Envelope {
         return layers;
     }
 
+    public static bool StandsOver(IReadOnlyList<CoverLayer> down, double lowerFloorZ, double storeyFt) {
+        for (var i = 1; i < down.Count; i++)
+            if (down[i - 1].ToZ - down[i].FromZ >= storeyFt) return Math.Abs(down[i].FromZ - lowerFloorZ) < 4;
+        return true;
+    }
+
     public static (double DepthFt, double AboveFt)? Overhang(Func<double, double?> coverAbove, double faceFt) {
         const double limit = 30, step = 0.25;
         double? above = null;
@@ -162,6 +170,16 @@ public static class Envelope {
         if (sums.Count == 0) return ([0, 0, 1], 0);
         var best = sums.Values.OrderByDescending(v => v.Length).First();
         return ([best.X / best.Length, best.Y / best.Length, best.Z / best.Length], best.Length / 4);
+    }
+
+    public static IReadOnlyDictionary<int, int> Repeats(IReadOnlyList<Claim> claims, Func<int, int, bool> samePlace) {
+        bool Surrounds(int unit, int door) => claims[unit].AreaSqft > 0 && claims[unit].DoorsCutOut.Contains(door);
+        var kept = new List<int>();
+        var repeats = new Dictionary<int, int>();
+        foreach (var i in Enumerable.Range(0, claims.Count).OrderBy(i => claims[i].AreaSqft == 0).ThenBy(i => !claims[i].HasGlass).ThenBy(i => claims[i].AreaSqft))
+            if (kept.FindIndex(k => samePlace(k, i) && !Surrounds(k, i) && !Surrounds(i, k)) is var at and >= 0) repeats[i] = kept[at];
+            else kept.Add(i);
+        return repeats;
     }
 
     public static int EachInOnePlace(IReadOnlyCollection<string> collected, IReadOnlyList<(string Place, IEnumerable<string> Elements)> places) {

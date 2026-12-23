@@ -65,7 +65,7 @@ def direction(azimuth):
 
 
 def glass(answer, kinds=GLASS):
-    return [o for o in answer["openings"] if o["kind"] in kinds and o["beyond"] == "outdoors" and not any("same place" in p for p in o["unresolved"])]
+    return [o for o in answer["openings"] if o["kind"] in kinds and o["beyond"] == "outdoors"]
 
 
 def summary(answer):
@@ -88,9 +88,10 @@ def summary(answer):
     print("no ceiling", sum(r["ceiling"] is None for r in regions), "types", len(data["types"]), "layered", sum(bool(t["layers"]) for t in data["types"]), "rated", sum(bool(t["ratings"]) for t in data["types"]))
     coverage = data["coverage"]
     print("coverage", {k: len(v) if k.startswith("openings") else v for k, v in coverage.items() if k != "panelsWithoutGlass"})
-    places = {"in openings": sum(len(o["elements"]) for o in openings), "between regions": len(coverage["openingsBetweenRegions"]), "elsewhere": len(coverage["openingsElsewhere"]),
+    places = {"in openings": sum(len(o["elements"]) for o in openings), "repeated": len(coverage["openingsRepeated"]), "between regions": len(coverage["openingsBetweenRegions"]), "elsewhere": len(coverage["openingsElsewhere"]),
               "not read": len(coverage["openingsNotRead"]), "panels without glass": sum(p["count"] for p in coverage["panelsWithoutGlass"])}
     print("opening elements", coverage["openingElements"], places, "adds up" if sum(places.values()) == coverage["openingElements"] else "DOES NOT ADD UP")
+    print("elsewhere", *[f"{n} {why}" for why, n in collections.Counter(e["reason"] for e in coverage["openingsElsewhere"]).most_common()], sep="\n  ")
     print("not read", *[f"{n} {what}" for what, n in collections.Counter(f"{e['type']}: {e['reason']}" for e in coverage["openingsNotRead"]).most_common()], sep="\n  ")
 
 
