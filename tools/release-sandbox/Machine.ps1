@@ -136,7 +136,7 @@ function Read-Tree([string]$Directory, [string]$Prefix = '') {
   $base = (Get-Item -LiteralPath $Directory).FullName.TrimEnd('\') + '\'
   foreach ($file in Get-ChildItem -LiteralPath $base -Recurse -File -Force) {
     $path = $file.FullName.Substring($base.Length).Replace('\', '/')
-    if (!$Prefix -and $path -match '^(state|logs|cache|scratch|tray-webview)/|^tray-cache-version-installed\.json$') { continue }
+    if (!$Prefix -and $path -match '^(state|logs|cache|scratch|tray-webview)/|^tray-(cache-version|resume)-installed\.json$') { continue }
     $files[$Prefix + $path] = (Get-FileHash -LiteralPath $file.FullName).Hash
   }
   return $files
@@ -167,7 +167,7 @@ function Get-Footprint {
 }
 function Select-Leftover([string[]]$Before, [string[]]$After) {
   # Support needs the state, logs and update records after an uninstall. The tray's WebView profile is the user's.
-  $kept = @($root, (Split-Path $root), $sdk) + @('state', 'logs', 'cache', 'tray-webview', 'tray-cache-version-installed.json' | ForEach-Object { "$root\$_" })
+  $kept = @($root, (Split-Path $root), $sdk) + @('state', 'logs', 'cache', 'tray-webview', 'tray-cache-version-installed.json', 'tray-resume-installed.json' | ForEach-Object { "$root\$_" })
   @($After | Where-Object { $_ -and $_ -notin $Before -and $_ -notin $kept })
 }
 function Read-Profile {
@@ -179,6 +179,7 @@ function Read-Profile {
 }
 function Add-UserFiles {
   foreach ($folder in 'state', 'logs', 'cache') {
+    $null = New-Item -ItemType Directory -Force "$root\$folder"
     $path = "$root\$folder\proof-$([guid]::NewGuid().ToString('N')).txt"
     [guid]::NewGuid().ToString() | Set-Content -LiteralPath $path
     @{ path = $path; hash = (Get-FileHash -LiteralPath $path).Hash }
@@ -236,19 +237,23 @@ function Confirm-ShowTray($Claim) {
   return $command
 }
 
-# The support ZIP a user sends must hold this update's record and, if an installer ran, its log.
+# The support ZIP a user sends must hold this update's record and, if an installer ran, its log. It must never hold a token.
 function Confirm-SupportZip([string]$Name, [string]$Record, [string]$Log, [scriptblock]$Judge) {
   $folder = (New-Item -ItemType Directory -Force "$out/support/$Name").FullName
   $run = Invoke-Tool "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\..\diagnostics\Export-PeDiagnostics.ps1", '-Destination', $folder)
   Need ($run.exitCode -eq 0) "The export exited $($run.exitCode): $($run.stderr)"
   Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $null = $secrets.Add((Read-Json "$root\state\service\host.json").token)
   $archive = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem $folder -Filter *.zip).FullName)
   try {
     $entries = @($archive.Entries | Where-Object Length -gt 0)
     Save-Json @($entries.FullName) "$folder/entries.json"
+    $read = { param($entry) $reader = [IO.StreamReader]::new($entry.Open()); try { $reader.ReadToEnd() } finally { $reader.Dispose() } }
+    $leaks = @($entries | Where-Object { $text = & $read $_; @($secrets | Where-Object { $text.Contains($_) }).Count })
+    if ($leaks.Count) { $archive.Dispose(); Get-ChildItem $folder -Exclude entries.json | Remove-Item -Force; throw "Removed a support ZIP that held a service token in: $($leaks.FullName -join ', ')" }
     $found = @($entries | Where-Object FullName -Match $Record)
     Need ($found.Count -gt 0) "No update record matches $Record among $($entries.Count) entries"
-    $texts = @($found | ForEach-Object { $reader = [IO.StreamReader]::new($_.Open()); try { $reader.ReadToEnd() } finally { $reader.Dispose() } })
+    $texts = @($found | ForEach-Object { & $read $_ })
     Need (& $Judge $texts) 'The update record in the ZIP does not tell what happened'
     $logs = @($entries | Where-Object FullName -Match $Log)
     return @{ records = @($found.FullName); logs = @($logs.FullName) }

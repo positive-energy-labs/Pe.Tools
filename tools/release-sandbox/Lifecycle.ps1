@@ -27,6 +27,9 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $null = New-Item 'HKCU:\Console\%%Startup' -Force
 foreach ($name in 'DelegationConsole', 'DelegationTerminal') { Set-ItemProperty -LiteralPath 'HKCU:\Console\%%Startup' -Name $name -Value '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}' }
 
+# .NET Framework otherwise writes a byte order mark ahead of whatever a tool is sent on stdin.
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+
 $receipt = Read-Json (Get-ChildItem $CandidateDirectory -Recurse -Filter '*.installer.json').FullName
 $version = $receipt.releaseVersion
 $oldVersions = '0.7.42', '0.7.47'
@@ -89,6 +92,17 @@ Phase 'later releases built' @('expected files') {
   @{ version = $later; port = $now.port }
 }
 
+$dotnet = "$env:ProgramFiles\dotnet"
+Phase '.NET probe built' @() {
+  if (!(Test-Path "$dotnet\sdk")) { return 'this machine has no .NET SDK' }
+  $null = New-Item -ItemType Directory "$work\probe"
+  [IO.File]::WriteAllText("$work\probe\probe.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net$(BundledNETCoreAppTargetFrameworkVersion)</TargetFramework></PropertyGroup></Project>')
+  [IO.File]::WriteAllText("$work\probe\probe.cs", 'System.Console.Write("started");')
+  $build = Invoke-Tool "$dotnet\dotnet.exe" @('build', "$work\probe\probe.csproj", '-o', "$work\probe\out", '-nodeReuse:false', '-p:UseSharedCompilation=false', '-p:NuGetAudit=false')
+  Need ($build.exitCode -eq 0) "The probe did not build: $($build.stdout)"
+  $now.probe = "$work\probe\out\probe.exe"
+  Need ((Invoke-Tool $now.probe @()).stdout -eq 'started') 'The probe does not start even with .NET'
+}
 Phase 'clean install' @('expected files') {
   $now.footprint = Get-Footprint
   $before = Read-Profile
@@ -114,15 +128,19 @@ Phase 'PATH, autostart and shortcuts' @('clean install') {
   $found
 }
 Phase 'installed tools' @('installer started the host') {
+  # A shell the user opens now has the new PATH. This one started before the install.
+  $env:Path = "$env:Path;$([Environment]::GetEnvironmentVariable('Path', 'User'))"
   $run = Invoke-Tool "$root\shims\pe-revit.exe" @('version')
   Need ($run.exitCode -eq 0 -and $run.stdout -match '\d+\.\d+\.\d+') "pe-revit version exited $($run.exitCode): $($run.stdout) $($run.stderr)"
   $doctor = Invoke-Sdk 'doctor'
-  Need ($doctor.exitCode -eq 0 -and @($doctor.result.checks).Count) "doctor: $($doctor | ConvertTo-Json -Depth 6 -Compress)"
+  # No Revit is installed here. SDK beta.252 also calls the installer's own start record a corrupt service file.
+  $wrong = @($doctor.result.checks | Where-Object { !$_.ok -and !$_.advisory -and $_.id -ne 'revit-installs' -and $_.detail -notlike 'host.install-start: corrupt; host: running *' })
+  Need (@($doctor.result.checks).Count -gt 5 -and !$wrong.Count) "doctor: $($wrong | ConvertTo-Json -Depth 6 -Compress)"
   $check = Invoke-Sdk 'update', 'check'
   Need ($check.exitCode -eq 0 -and $check.result.current -eq $version -and !@($check.result.blockers).Count) "update check: $($check | ConvertTo-Json -Depth 6 -Compress)"
   $pea = Invoke-Tool "$root\shims\pea.exe" @('host', 'status', '--json')
   Need ($pea.exitCode -eq 0 -and @(($pea.stdout | ConvertFrom-Json).sessions).Count -eq 0) "pea host status exited $($pea.exitCode): $($pea.stdout) $($pea.stderr)"
-  @{ sdk = $run.stdout.Trim(); doctor = @($doctor.result.checks | ForEach-Object { "$($_.id)=$($_.ok)" }); latest = $check.result.latest }
+  @{ sdk = $run.stdout.Trim(); doctor = @($doctor.result.checks | ForEach-Object { "$($_.id)=$($_.ok) $($_.detail)" }); latest = $check.result.latest }
 }
 Phase 'installed Space runner answers' @('clean install') {
   $fence = @{ incarnationId = 'proof'; openId = 'proof'; keyEpoch = 0 }
@@ -165,7 +183,7 @@ Phase 'installed MCP finds no Revit' @('installer started the host') {
   } finally { $null = Invoke-WebRequest "http://127.0.0.1:$($now.claim.port)/pe/mcp" -Method Delete -UseBasicParsing -Headers $headers -TimeoutSec 10 }
 }
 Phase 'browser shows the product' @('installer started the host') {
-  function Pea { $run = Invoke-Tool "$root\shims\pea.exe" (@('browser') + $args); Need ($run.exitCode -eq 0) "pea browser $args exited $($run.exitCode): $($run.stderr)"; $run.stdout | ConvertFrom-Json }
+  function Pea { $run = Invoke-Tool "$root\shims\pea.exe" (@('browser') + $args); Need ($run.exitCode -eq 0) "pea browser $args exited $($run.exitCode): $($run.stderr)"; $answer = $run.stdout | ConvertFrom-Json; $answer }
   $session = Pea launch --headless --viewport 1440x900
   try {
     $page = @(Pea targets $session.id | Where-Object type -eq 'page')[0]
@@ -222,21 +240,11 @@ Phase 'tray never takes the keyboard' @('installer started the host') {
   $now.claim = Wait-Host $version $now.claim.instanceId
   "$($starts.Count) starts, foreground never moved"
 }
-Phase 'tools start without .NET' @('clean install') {
-  $dotnet = "$env:ProgramFiles\dotnet"; $hidden = "$env:ProgramFiles\dotnet-hidden"
+Phase 'tools start without .NET' @('clean install', '.NET probe built') {
+  $hidden = "$env:ProgramFiles\dotnet-hidden"
   $keys = 'HKLM:\SOFTWARE\dotnet', 'HKLM:\SOFTWARE\WOW6432Node\dotnet'
-  $probe = $null
-  if (Test-Path "$dotnet\sdk") {
-    $null = New-Item -ItemType Directory "$work\probe"
-    [IO.File]::WriteAllText("$work\probe\probe.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net$(BundledNETCoreAppTargetFrameworkVersion)</TargetFramework></PropertyGroup></Project>')
-    [IO.File]::WriteAllText("$work\probe\probe.cs", 'System.Console.Write("started");')
-    $build = Invoke-Tool "$dotnet\dotnet.exe" @('build', "$work\probe\probe.csproj", '-o', "$work\probe\out", '-nodeReuse:false', '-p:UseSharedCompilation=false', '-p:NuGetAudit=false')
-    Need ($build.exitCode -eq 0) "The probe did not build: $($build.stdout)"
-    $probe = "$work\probe\out\probe.exe"
-    Need ((Invoke-Tool $probe @()).stdout -eq 'started') 'The probe does not start even with .NET'
-  }
   $saved = @{}; Get-ChildItem Env:DOTNET* | ForEach-Object { $saved[$_.Name] = $_.Value; Remove-Item "Env:$($_.Name)" }
-  $worker = $null
+  $worker = $null; $probe = $now.probe
   try {
     if (Test-Path $dotnet) { Rename-Item $dotnet $hidden }
     foreach ($key in $keys) { if (Test-Path $key) { Rename-Item $key 'dotnet-hidden' } }

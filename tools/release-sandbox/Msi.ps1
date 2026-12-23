@@ -36,8 +36,9 @@ function Read-InstallerCommands([string]$Msi) {
   $database = Open-MsiDatabase $Msi 0
   $properties = @{}
   Read-MsiRows $database 'SELECT `Property`,`Value` FROM `Property`' 2 | ForEach-Object { $properties[$_[0]] = $_[1] }
-  $commands = @(Read-MsiRows $database 'SELECT `Action`,`Target` FROM `CustomAction`' 2 | Where-Object { $_[1] -match '-EncodedCommand \[(\w+)\]' } | ForEach-Object {
-      $arguments = $_[1].Substring($_[1].IndexOf(' -')).Replace("[$($Matches[1])]", $properties[$Matches[1]])
+  $commands = @(Read-MsiRows $database 'SELECT `Action`,`Target` FROM `CustomAction`' 2 | Where-Object { $_[1] -match '-EncodedCommand ' } | ForEach-Object {
+      $arguments = $_[1].Substring($_[1].IndexOf(' -'))
+      foreach ($name in [regex]::Matches($arguments, '\[(\w+)\]')) { $arguments = $arguments.Replace($name.Value, $properties[$name.Groups[1].Value]) }
       $arguments.Trim().Trim('"')
     })
   $database = $null; Close-Msi
