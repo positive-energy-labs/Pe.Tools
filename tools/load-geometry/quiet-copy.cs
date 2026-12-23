@@ -10,7 +10,8 @@ if (TransmissionData.ReadTransmissionData(path) is { } sent) {
         var reference = sent.GetLastSavedReferenceData(id);
         var was = ModelPathUtils.ConvertModelPathToUserVisiblePath(reference.GetPath());
         var copy = allowed.Properties().FirstOrDefault(p => was.Contains(p.Name, StringComparison.OrdinalIgnoreCase))?.Value.ToString();
-        if (copy is null) sent.SetDesiredReferenceData(id, reference.GetPath(), reference.PathType, false);
+        var nowhere = Path.Combine(Path.GetDirectoryName(file)!, "switched-off" + Path.GetExtension(was));
+        if (copy is null) sent.SetDesiredReferenceData(id, ModelPathUtils.ConvertUserVisiblePathToModelPath(nowhere), PathType.Absolute, false);
         else sent.SetDesiredReferenceData(id, ModelPathUtils.ConvertUserVisiblePathToModelPath(copy), PathType.Absolute, true);
         rows.Add(new { id = id.Value, kind = reference.ExternalFileReferenceType.ToString(), was, status = reference.GetLinkedFileStatus().ToString(), now = copy });
     }
