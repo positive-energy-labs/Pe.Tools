@@ -10,6 +10,7 @@
     "./infiltration": "./src/infiltration.ts",
     "./interpolate": "./src/interpolate.ts",
     "./rate-house": "./src/rate-house.ts",
+    "./surface-areas": "./src/surface-areas.ts",
     "./tables": "./src/tables.ts"
   },
   "scripts": {
