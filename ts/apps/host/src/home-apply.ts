@@ -114,10 +114,11 @@ export interface HomeFileEdit {
   readonly file: HomeFileAt;
   readonly bytes: Uint8Array | string | null;
   readonly expectedSha256: string | null;
+  readonly admissionId?: string;
 }
 
 const toHomeEdit = (
-  { file, bytes, expectedSha256 }: HomeFileEdit,
+  { file, bytes, expectedSha256, admissionId }: HomeFileEdit,
   content: ContentStore["Service"],
   listed?: ReadonlyArray<import("@pe/host-core").HomeRef>,
 ) =>
@@ -127,6 +128,7 @@ const toHomeEdit = (
       at,
       bytes: typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes,
       expect: { priorSha256: expectedSha256 as Sha256 | null },
+      admissionId,
     }),
   );
 
@@ -136,8 +138,13 @@ export const applyHome = async (
   bytes: Uint8Array | string | null,
   expectedSha256: string | null,
   identity: RequestIdentityValue,
+  admissionId?: string,
 ): Promise<HomeOutcome<HomeWrite>> => {
-  const res = await applyHomeEdits(services, [{ file, bytes, expectedSha256 }], identity);
+  const res = await applyHomeEdits(
+    services,
+    [{ file, bytes, expectedSha256, admissionId }],
+    identity,
+  );
   return res.ok ? { ok: true, value: res.value[0]! } : res;
 };
 

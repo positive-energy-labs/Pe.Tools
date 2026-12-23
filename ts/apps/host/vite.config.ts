@@ -15,12 +15,17 @@ const testDefaults = {
   setupFiles: ["../../tests/isolated-home/setup.ts"],
 };
 
+const installed = process.env.PE_STAGE_HOST_PAYLOAD === "1";
 const bundle: PackUserConfig = {
   format: "esm",
   platform: "node",
   shims: true,
   outputOptions: { codeSplitting: false },
-  deps: { alwaysBundle: [/./], neverBundle: [/^node:/], onlyBundle: false },
+  deps: {
+    alwaysBundle: [/./],
+    neverBundle: installed ? [/^node:/, "@llamaindex/liteparse"] : [/^node:/],
+    onlyBundle: false,
+  },
   loader: { ".wasm": "base64", ".scm": "text" },
 };
 
@@ -29,15 +34,14 @@ const pack: PackUserConfig[] = [
     ...bundle,
     entry: { "pe-plugin": "src/plugin.ts" },
     outDir: "dist",
-    clean: process.env.PE_STAGE_HOST_PAYLOAD === "1" ? ["dist", "dist-installed"] : ["dist"],
+    clean: installed ? ["dist", "dist-installed"] : ["dist"],
     define: receiptBuildDefines("release"),
-    plugins:
-      process.env.PE_STAGE_HOST_PAYLOAD === "1"
-        ? [
-            browserGuardianPlugin(join(import.meta.dirname, "dist-installed")),
-            liteParseNativePlugin(join(import.meta.dirname, "dist-installed")),
-          ]
-        : [],
+    plugins: installed
+      ? [
+          browserGuardianPlugin(join(import.meta.dirname, "dist-installed")),
+          liteParseNativePlugin(join(import.meta.dirname, "dist-installed")),
+        ]
+      : [],
   },
   {
     ...bundle,

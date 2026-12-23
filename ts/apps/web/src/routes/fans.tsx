@@ -62,16 +62,7 @@ function FansRoute() {
 }
 
 function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): WorkView {
-  const {
-    page,
-    patch,
-    selected,
-    select,
-    search,
-    document: documentKey,
-    target,
-    fixture,
-  } = hvac.place;
+  const { page, patch, selected, select, search, document: documentKey, target } = hvac.place;
   const fanSubject = useMemo(
     () => openSet(page.fan, (fan) => patch({ fan }), { max: FAN_DETAIL_LIMIT }),
     [page.fan, patch],
@@ -87,13 +78,11 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
     [fanSubject.value],
   );
 
-  const rosterRead = useRead<FansCalcData>(rosterReadOf, target || fixture ? rosterArgs : null, {
+  const rosterRead = useRead<FansCalcData>(rosterReadOf, target ? rosterArgs : null, {
     target,
-    fixture,
   });
-  const calc = useRead<FansCalcData>(calcRead, target || fixture ? calcArgs : null, {
+  const calc = useRead<FansCalcData>(calcRead, target ? calcArgs : null, {
     target,
-    fixture,
   });
 
   const writeVerb = {

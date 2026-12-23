@@ -1,5 +1,4 @@
 import {
-  callerRunRefSchema,
   documentKeySchema,
   SHELL_TIMELINE_LIMIT,
   SHELL_TIMELINE_READ,
@@ -17,8 +16,8 @@ import {
 import { z } from "zod";
 import {
   CheckpointHistory,
-  listSpacePins,
   RequestIdentity,
+  listSpacePins,
   type HistoryPoint,
 } from "@pe/host-core";
 import { DesignAlternatives, type AlternativeSummary } from "@pe/host-core/history";
@@ -29,16 +28,10 @@ import type { HostFactEntry } from "../host-facts.ts";
 import { captureGapReason, type CaptureState, type SyncOccurrence } from "../sync-store.ts";
 
 import { feedDep } from "@pe/host-contracts/agent/feed";
-import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session";
 import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
-import { DateTime, Effect, Option } from "effect";
+import { Effect, Option } from "effect";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
-import { keepsLocalHistory } from "./history-routes.ts";
 import { readPromise } from "./read-promise.ts";
-
-import { receiptHold } from "../runs.ts";
-
-type RunRef = z.infer<typeof callerRunRefSchema>;
 
 export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
   defineRead({
@@ -51,11 +44,10 @@ export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
         feedDep.receipts(document),
         feedDep.document(document),
       ]);
-      if (!runtime.shellTimeline) return projectShellTimeline(document, [], [], []);
+      if (!runtime.shellTimeline) return projectShellTimeline(document, [], []);
       const { caller } = yield* RequestIdentity;
-      const access = { localHistory: keepsLocalHistory(caller) };
       const { view, documents } = yield* readPromise(() =>
-        runtime.shellTimeline!({ document }, access),
+        runtime.shellTimeline!({ document }, caller.kind !== "anonymous"),
       );
       yield* recordFeedDeps(documents.map((key) => feedDep.document(key)));
       return view;
@@ -68,15 +60,9 @@ const savedDocument = z.object({
   document: z.object({ key: documentKeySchema }),
 });
 
-function receiptMatchesDocument(
-  action: ActionReceipt,
-  document: DocumentKey,
-  { heldRefusal, resultHeld }: ReturnType<typeof receiptHold>,
-) {
+function receiptMatchesDocument(action: ActionReceipt, document: DocumentKey) {
   return (
     (action.target.kind === "document" && action.target.key === document) ||
-    heldRefusal?.identity.documentKey === document ||
-    resultHeld?.heldDetails?.documents.some(({ documentKey }) => documentKey === document) ||
     (action.target.kind === "sdk-session" &&
       action.key === "instances.save" &&
       action.steps.some(
@@ -95,31 +81,13 @@ export function shellTimelineLogFact(
 ): boolean {
   if (event.kind === "receipt" && event.receipt.body.kind === "action") {
     if (!document) return true;
-    const action = event.receipt.body.value;
-    return !!receiptMatchesDocument(action, document, receiptHold(action));
+    return receiptMatchesDocument(event.receipt.body.value, document);
   }
   return (
     event.kind === "document-lifecycle" &&
     (!document || event.document === document || event.next === document)
   );
 }
-
-type PeaSession = {
-  view: {
-    ref: RunRef["thread"];
-    title: string;
-    runs: readonly {
-      ref: RunRef;
-      phase: RunPhase;
-      startedAt?: DateTime.Utc;
-      endedAt?: DateTime.Utc;
-      reason?: string;
-    }[];
-  };
-  stale?: boolean;
-};
-
-const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
 
 export interface TimelineSync {
   readonly occurrence: SyncOccurrence;
@@ -209,14 +177,19 @@ export const timelineDesign = Effect.fn("Shell.timelineDesign")(function* (
     for (const gap of view.value.gaps)
       unreadable(gap.subject, `Work ${gap.subject} is ${gap.reason}`);
     const outcomes = yield* rehearsals.ofRevision({ id, revision });
-    const standing = outcomes.standing;
-    if (standing)
+    const incident = outcomes.runs.find((run) => run.state === "incident");
+    for (const standing of [
+      outcomes.standing,
+      incident && incident.seq > (outcomes.standing?.seq ?? 0) ? incident : null,
+    ]) {
+      if (!standing) continue;
       evidence.push({
         kind: "rehearsal",
         subject: standing.run,
         state: standing.state,
         text: `Rehearsal ${standing.run} ${standing.state}${standing.reason ? `: ${standing.reason}` : ""}`,
       });
+    }
     const pinIds = view.value.evidence.filter((e) => e.kind === "space-pin").map((e) => e.id);
     return { pins: pinIds, evidence };
   });
@@ -333,7 +306,6 @@ export function projectShellTimeline(
   document: DocumentKey,
   writes: readonly WorkWriteAck[],
   entries: readonly HostFactEntry[],
-  sessions: readonly PeaSession[] = [],
   syncs: readonly TimelineSync[] = [],
   design: TimelineDesign = NO_DESIGN,
 ): ShellTimeline {
@@ -360,13 +332,8 @@ export function projectShellTimeline(
     });
     if (sync.capture === "retained") previous = occurrence;
   }
-  const receiptRuns = new Set<string>();
   for (const ack of writes) {
-    if (
-      ack.kind === "publish" ||
-      ack.key.binding !== "document" ||
-      ack.eventScope?.document !== document
-    )
+    if (ack.kind === "publish" || ack.key.binding !== "document" || ack.key.target !== document)
       continue;
     const path = ack.patches[0]?.path.join(".");
     const restore = ack.kind === "restore";
@@ -376,7 +343,7 @@ export function projectShellTimeline(
       scope,
       source: {
         owner: "work",
-        id: workKey({ ...ack.key, target: document }),
+        id: workKey(ack.key),
         revision: ack.revision,
       },
       at: ack.at,
@@ -389,34 +356,23 @@ export function projectShellTimeline(
   const runPhases = new Map<string, ShellTimelineEvent["kind"]>();
   for (const entry of entries) {
     const { event } = entry;
-    if (event.kind === "receipt" && event.receipt.body.kind === "document-read") {
-      const { target, run } = event.receipt.body;
-      if (target.key === document) receiptRuns.add(runKey(run));
-    } else if (event.kind === "receipt" && event.receipt.body.kind === "action") {
+    if (event.kind === "receipt" && event.receipt.body.kind === "action") {
       const { receipt } = event;
       const action = event.receipt.body.value;
-      const hold = receiptHold(action);
-      if (!receiptMatchesDocument(action, document, hold)) continue;
-      const { heldRefusal, resultHeld } = hold;
-      if (action.caller.kind === "pea" && action.caller.run)
-        receiptRuns.add(runKey(action.caller.run));
+      if (!receiptMatchesDocument(action, document)) continue;
       const previous = runPhases.get(action.id);
       const kind =
-        heldRefusal || resultHeld
-          ? "run-held"
-          : action.state === "running"
-            ? previous === "run-held" || previous === "run-incomplete" || previous === "run-resumed"
-              ? "run-resumed"
-              : "run-start"
-            : action.state === "succeeded"
-              ? "run-succeeded"
-              : action.state === "cancelled"
-                ? "run-cancelled"
-                : action.state === "incomplete"
-                  ? "run-incomplete"
-                  : action.state === "unknown"
-                    ? "run-unknown"
-                    : "run-failed";
+        action.state === "running"
+          ? "run-start"
+          : action.state === "succeeded"
+            ? "run-succeeded"
+            : action.state === "cancelled"
+              ? "run-cancelled"
+              : action.state === "incomplete"
+                ? "run-incomplete"
+                : action.state === "unknown"
+                  ? "run-unknown"
+                  : "run-failed";
       if (kind === previous) continue;
       runPhases.set(action.id, kind);
       events.push({
@@ -427,7 +383,7 @@ export function projectShellTimeline(
         at: Date.parse(receipt.at),
         actor: shellTimelineActor(action.caller),
         label: action.key,
-        detail: heldRefusal?.message ?? resultHeld?.held ?? action.outcome?.reason ?? null,
+        detail: action.outcome?.reason ?? null,
         target: { kind: "run", id: action.id },
       });
     } else if (event.kind === "document-lifecycle" && event.document === document) {
@@ -449,25 +405,5 @@ export function projectShellTimeline(
       });
     }
   }
-  for (const { view, stale } of sessions) {
-    for (const [index, run] of view.runs.entries()) {
-      if (!run.startedAt || !receiptRuns.has(runKey(run.ref))) continue;
-      events.push({
-        kind: "pea-run",
-        lane: "pea",
-        scope,
-        source: { owner: "thread", id: view.ref, revision: index },
-        at: DateTime.toEpochMillis(run.startedAt),
-        endedAt: run.endedAt ? DateTime.toEpochMillis(run.endedAt) : null,
-        run: run.ref,
-        phase: stale && isActiveRun(run.phase) ? "unknown" : run.phase,
-        actor: { kind: "pea", thread: view.ref, run: run.ref },
-        label: view.title,
-        detail: run.reason ?? null,
-        target: { kind: "thread", thread: view.ref },
-      });
-    }
-  }
-
   return { events: events.sort((left, right) => left.at - right.at).slice(-SHELL_TIMELINE_LIMIT) };
 }

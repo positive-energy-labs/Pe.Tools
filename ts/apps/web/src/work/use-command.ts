@@ -128,7 +128,6 @@ export interface CommandRef {
 }
 export type CommandOutcome =
   | { readonly kind: "done"; readonly id: string; readonly result: unknown }
-  | { readonly kind: "held"; readonly id: string; readonly notice: string }
   | { readonly kind: "failed"; readonly id: string; readonly error: string }
   | { readonly kind: "detached"; readonly id: string };
 export interface CommandReview {
@@ -151,8 +150,6 @@ export type SubmitCommand = (
 function outcomeOf(row: ActionReceipt | DetachedAction | DirectAnswer, id: string): CommandOutcome {
   if (row.state === "answered") return { kind: "done", id, result: row.result };
   if (row.state === "detached") return { kind: "detached", id: row.id };
-  if (row.refusal?.kind === "held")
-    return { kind: "held", id: row.id, notice: row.refusal.message };
   if (row.state === "succeeded") return { kind: "done", id: row.id, result: row.result };
   return { kind: "failed", id: row.id, error: "error" in row ? row.error : `Command ${row.state}` };
 }

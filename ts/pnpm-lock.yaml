@@ -128,7 +128,7 @@ overrides:
   vite: npm:@voidzero-dev/vite-plus-core@0.2.1
   '@smithy/core': 3.33.3
 
-packageExtensionsChecksum: sha256-M/BYuIgXwwjCxZ+53UVi8V5Bw/WEEknP8Vn1mH/8Hfk=
+packageExtensionsChecksum: sha256-ur4mMZx5Oj/FFcyuHRbC7/N6DAw4RLJRsD9/Mrw44io=
 
 pnpmfileChecksum: sha256-Zoc2+SEGr+iLgf/9o1g+yll12VIOuO/PxJvGThHaYJM=
 
@@ -240,8 +240,8 @@ importers:
         version: 4.3.6
     devDependencies:
       '@pe/revit-client':
-        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.249.tgz
-        version: file:../sdk/pe-revit-client-0.1.0-beta.249.tgz
+        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.251.tgz
+        version: file:../sdk/pe-revit-client-0.1.0-beta.251.tgz
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.2
@@ -438,8 +438,8 @@ importers:
   packages/host-contracts:
     dependencies:
       '@pe/revit-client':
-        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.249.tgz
-        version: file:../sdk/pe-revit-client-0.1.0-beta.249.tgz
+        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.251.tgz
+        version: file:../sdk/pe-revit-client-0.1.0-beta.251.tgz
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -717,9 +717,6 @@ importers:
       '@pe/ui':
         specifier: workspace:*
         version: link:../ui
-      '@tanstack/react-router':
-        specifier: 1.170.31
-        version: 1.170.31(@types/react@19.2.17)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -2220,9 +2217,9 @@ packages:
     resolution: {integrity: sha512-titLmukUt/h8ho7Svlf0xSBjoy2ccZKrXjpXpZCj+v6V4CJccC2KyP45BLSCMx8YIpifMyiDyUptM4+5sruKbQ==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
-  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.249.tgz':
-    resolution: {integrity: sha512-xkDXIuXObrT5Sk0Ux8ZsDGbUSLnxvLgfhsxZ45SLQGTlmQ/nvUoG2wjFQ5UcPoeFp18YnimO0IdA44dtkz+5Tw==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.249.tgz}
-    version: 0.1.0-beta.249
+  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.251.tgz':
+    resolution: {integrity: sha512-E+qvdgGSaMxTORL52veholOZjJDdbpzM5WXxx1OSWbbx7t5oytDT/PGOldUPQ2HXVv7ww8lHMX59V5RyQ1QH0A==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.251.tgz}
+    version: 0.1.0-beta.251
 
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
@@ -5635,7 +5632,7 @@ snapshots:
 
   '@oxlint/plugins@1.68.0': {}
 
-  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.249.tgz': {}
+  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.251.tgz': {}
 
   '@polka/url@1.0.0-next.29': {}
 
@@ -6437,6 +6434,7 @@ snapshots:
     dependencies:
       '@oxc-project/runtime': 0.136.0
       '@oxc-project/types': 0.136.0
+      '@typescript/native-preview': 7.0.0-dev.20260509.2
       lightningcss: 1.32.0
       postcss: 8.5.15
       vite-plus: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)

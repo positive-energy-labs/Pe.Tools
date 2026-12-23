@@ -29,19 +29,15 @@ internal static class OpRunner {
             error = exception;
         }
 
-        var touched = Touch(op.Definition.Effect, scope?.Facts() ?? ScopeFacts.None, window?.Changes ?? [], window?.Overlapped ?? false);
+        if (window?.RecoveryUncertain == true) scope?.MarkRollbackFailed();
+        var touched = Touch(op.Definition.Effect, scope?.Facts() ?? ScopeFacts.None, window?.Changes ?? [],
+            window?.Overlapped ?? false, window?.Unconfirmed ?? false);
         string? evidence = null;
         try {
             if (response is IEvidenced<IObserved> evidenced)
                 evidence = JsonConvert.SerializeObject(evidenced.Evidence, SdkOperations.Json);
         } catch (Exception exception) {
             error ??= exception;
-        }
-        if (touched is Touched.Unauthorized unauthorized) {
-            var message = $"'{op.Key}' is a {op.Definition.Effect} and committed {string.Join(", ", unauthorized.Transactions.Select(name => $"'{name}'"))} "
-                          + $"(added {unauthorized.Added}, modified {unauthorized.Modified}, deleted {unauthorized.Deleted}). The change was not rolled back.";
-            return new OpRun(null, touched, evidence, BridgeOperationExceptions.Unexpected("UnauthorizedCommit",
-                new InvalidOperationException(message, error), "Undo the change in Revit, and report the operation: it wrote outside its scope."));
         }
         return new OpRun(response, touched, evidence, error);
     }
@@ -55,32 +51,27 @@ internal static class OpRunner {
         _ => null
     };
 
-    internal static Touched Touch(OpEffect effect, ScopeFacts scope, IReadOnlyList<ObservedChange> changes, bool overlapped) {
+    internal static Touched Touch(OpEffect effect, ScopeFacts scope, IReadOnlyList<ObservedChange> changes, bool overlapped, bool unconfirmed = false) {
         var left = scope.Restores.Where(restore => !restore.Held).ToList();
         if (left.Count != 0)
             return new Touched.RestoreFailed(left.Select(restore => new ViewLeft(View(restore),
                 restore.What.Codes().Select(code => (ViewLeftover)Enum.Parse(typeof(ViewLeftover), code, true)).ToList())).ToList());
 
+        if (unconfirmed && !scope.Undiscarded) return new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect);
         var stray = changes.Where(change => (!change.Contained || scope.Undiscarded)
             && !(change.Transactions.Count != 0 && change.Transactions.All(scope.Own.Contains))).ToList();
-        var names = stray.SelectMany(change => change.Transactions).Distinct(StringComparer.Ordinal).ToList();
-        int added = stray.Sum(change => change.Added), modified = stray.Sum(change => change.Modified), deleted = stray.Sum(change => change.Deleted);
+        if (stray.Count != 0)
+            return overlapped ? new Touched.Unknown(TouchedUnknownReason.Overlapped)
+                : new Touched.Wrote(stray.SelectMany(change => change.Transactions).Distinct(StringComparer.Ordinal).ToList(),
+                    stray.Sum(change => change.Added), stray.Sum(change => change.Modified), stray.Sum(change => change.Deleted));
+        if (scope.Undiscarded) return new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect);
         switch (effect) {
-            case OpEffect.SessionWrite or OpEffect.ModelWrite when stray.Count != 0:
-                return new Touched.Wrote(names, added, modified, deleted);
             case OpEffect.ModelWrite when changes.Any(change => change.RolledBack):
                 return new Touched.RolledBack();
             case OpEffect.SessionWrite when scope.Restores.Count != 0:
                 return new Touched.Restored(scope.Restores.Select(View).Distinct().ToList());
-            case OpEffect.Read or OpEffect.TransactRead or OpEffect.Navigate or OpEffect.Handoff
-                when stray.Count != 0 && overlapped:
-                return new Touched.Unknown(TouchedUnknownReason.Overlapped);
-            case OpEffect.Read or OpEffect.TransactRead or OpEffect.Navigate or OpEffect.Handoff when stray.Count != 0:
-                return new Touched.Unauthorized(names, added, modified, deleted);
             case OpEffect.Handoff when scope.Used:
                 return new Touched.Unknown(TouchedUnknownReason.PostedCommand);
-            case OpEffect.TransactRead when scope.Undiscarded:
-                return new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect);
             case OpEffect.TransactRead when scope.Used || changes.Any(change => change.Contained):
                 return new Touched.RolledBack();
             default:

@@ -9,6 +9,7 @@ import { shellRefusalCodes } from "./shell-state.ts";
 
 const uuid = z.uuid();
 export const receiptLabelSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/);
+export const receiptProcessSchema = z.union([uuid, z.string().regex(/^session-[a-f0-9]{16}$/)]);
 const count = z.number().int().nonnegative();
 const milliseconds = z.number().finite().nonnegative();
 export const receiptComponentSchema = z.enum(["host", "web", "revit", "pea", "tray", "installer"]);
@@ -39,7 +40,6 @@ const receiptFaultCodeSchema = z.enum([
   "navigation",
   "claim.refused",
 ]);
-export type ReceiptFaultCode = z.infer<typeof receiptFaultCodeSchema>;
 export const receiptReasonCodeSchema = z.enum([
   ...refusalCodes,
   ...identityRefusalCodes,
@@ -99,7 +99,7 @@ const receiptCountersSchema = z.strictObject({
   tsOnly: z.boolean().optional(),
   revitVersion: receiptLabelSchema.optional(),
   openDocumentCount: count.optional(),
-  revitProcessSessionId: uuid.optional(),
+  revitProcessSessionId: receiptProcessSchema.optional(),
   hostVersion: receiptLabelSchema.optional(),
   commandCode: receiptLabelSchema.optional(),
   palette: receiptLabelSchema.optional(),
@@ -115,40 +115,6 @@ const receiptCountersSchema = z.strictObject({
     .optional(),
   candidateVersion: receiptLabelSchema.optional(),
   fromVersion: receiptLabelSchema.optional(),
-  downloadMs: milliseconds.optional(),
-  handoffWaitMs: milliseconds.optional(),
-  installMs: milliseconds.optional(),
-  packageVerificationMs: milliseconds.optional(),
-  fileRemovalMs: milliseconds.optional(),
-  fileCopyMs: milliseconds.optional(),
-  hostStartMs: milliseconds.optional(),
-  trayReadyMs: milliseconds.optional(),
-  packageDigestMs: milliseconds.optional(),
-  firstRunUnpackMs: milliseconds.optional(),
-  revitBridgeWaitMs: milliseconds.optional(),
-  documentReopenMs: milliseconds.optional(),
-  lastRevitAddinReadyMs: milliseconds.optional(),
-  downloadToHandoffMs: milliseconds.optional(),
-  handoffToInstallMs: milliseconds.optional(),
-  installWallMs: milliseconds.optional(),
-  installResultToDoneMs: milliseconds.optional(),
-  installValidateMs: milliseconds.optional(),
-  processComponentsMs: milliseconds.optional(),
-  handoffToHostReadyMs: milliseconds.optional(),
-  journalSpanMs: milliseconds.optional(),
-  standbyMs: milliseconds.optional(),
-  outsideStandbyMs: milliseconds.optional(),
-  updateDiagnostic: z.enum(["failed", "refused", "warning", "slow"]).optional(),
-  updateOverBudget: z.boolean().optional(),
-  failedHostStartMs: milliseconds.optional(),
-  failedInstallMs: milliseconds.optional(),
-  filesCopied: count.optional(),
-  filesRemoved: count.optional(),
-  installFinalizeMs: milliseconds.optional(),
-  costFinalizeMs: milliseconds.optional(),
-  writeRegistryMs: milliseconds.optional(),
-  removeRegistryMs: milliseconds.optional(),
-  revitStartBeforeInstallResult: z.literal(true).optional(),
   bootToListenMs: milliseconds.optional(),
   claimMs: milliseconds.optional(),
   claimAttempts: z.number().int().positive().optional(),
@@ -156,11 +122,6 @@ const receiptCountersSchema = z.strictObject({
   failedLeg: receiptLabelSchema.optional(),
   exitCode: z.number().int().optional(),
   producer: receiptComponentSchema.optional(),
-  foreignAddinCount: count.optional(),
-  foreignAddinYears: z
-    .array(z.string().regex(/^\d{4}$/))
-    .max(16)
-    .optional(),
 });
 export const safeMcpMetadataSchema = z.strictObject({
   sessionId: uuid.optional(),

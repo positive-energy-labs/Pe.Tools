@@ -1,17 +1,18 @@
 import { z } from "zod";
+import { nativeRequestSchema, nativeResponseSchema } from "./native-schemas.ts";
 import {
   buildReceiptSchema,
   placementBuildInputSchema,
   type BuildReceipt,
 } from "./build-receipt.ts";
 import { Schema } from "effect";
+import type { OpenFence } from "./sdk-contract.ts";
+import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import {
-  hostAnswerNatives,
-  hostAnswerRows,
-  type RehearsalAnswer,
-} from "../generated/host-answers.generated.ts";
-export { hostAnswerFreeText } from "../generated/host-answers.generated.ts";
-import { type HostOps, type RevitDetailSpaceScene } from "../generated/host-ops.generated.ts";
+  hostOpSafety,
+  type HostOps,
+  type RevitDetailSpaceScene,
+} from "../generated/host-ops.generated.ts";
 import {
   bridgeDocumentSnapshotSchema,
   hostRuntimeAssemblyDataSchema,
@@ -69,7 +70,7 @@ const spaceBasisSchema = Schema.Struct({
   revision: Schema.Number,
 });
 
-const spaceQuestionKindSchema = Schema.Literals([
+const nonSceneKinds = Schema.Literals([
   "route",
   "clearance",
   "containment",
@@ -78,18 +79,19 @@ const spaceQuestionKindSchema = Schema.Literals([
   "slice",
   "probe",
   "sweep",
-  "scene",
 ]);
+const uuid = Schema.String.check(Schema.isUUID());
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const alternativeSelector = Schema.Struct({
-  id: Schema.String.check(Schema.isUUID()),
-  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  id: uuid,
+  revision: count,
 });
 const proposalExclusions = Schema.optional(Schema.Array(Schema.String));
 const spaceQueryRequestSchema = Schema.Struct({
   alternative: Schema.optional(
     Schema.Struct({
       ...alternativeSelector.fields,
-      rehearsal: Schema.optional(Schema.String.check(Schema.isUUID())),
+      rehearsal: Schema.optional(uuid),
     }),
   ),
   documentKey: Schema.optional(Schema.String),
@@ -98,7 +100,7 @@ const spaceQueryRequestSchema = Schema.Struct({
   basis: Schema.optional(spaceBasisSchema),
   intent: Schema.optional(Schema.Literals(["saved", "analysis"])),
   question: Schema.Struct({
-    kind: spaceQuestionKindSchema,
+    kind: Schema.Literals([...nonSceneKinds.literals, "scene"]),
     proposalExclusions,
     route: Schema.optional(Schema.Unknown),
     clearance: Schema.optional(Schema.Unknown),
@@ -193,22 +195,11 @@ const spaceQueryResultSchema = Schema.Union([
   }),
   Schema.Struct({
     ...spaceQueryCommon,
-    kind: Schema.Literals([
-      "route",
-      "clearance",
-      "containment",
-      "corridor",
-      "census",
-      "slice",
-      "probe",
-      "sweep",
-    ]),
+    kind: nonSceneKinds,
     answer: Schema.Unknown,
   }),
 ]);
 
-const uuid = Schema.String.check(Schema.isUUID());
-const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const workKeyShape = Schema.Union([
   Schema.Struct({
     binding: Schema.Literal("document"),
@@ -290,7 +281,7 @@ const compareViewSchema = Schema.Struct({
       state: rehearsalStateSchema,
       claimed: rehearsalStateSchema,
       reason: Schema.NullOr(Schema.String),
-      method: Schema.NullOr(Schema.Literals(["in-place", "detached-worker"])),
+      method: Schema.NullOr(Schema.Literal("in-place")),
       recipeSha256: Schema.String,
       systems: Schema.Array(Schema.Unknown),
       restorationConfirmed: Schema.Boolean,
@@ -415,29 +406,19 @@ export {
   HOST_RPC_SDK_SESSION_HEADER,
 } from "./contracts/session-contracts.ts";
 
-const hostSessionScopeSchema = Schema.Struct({
-  session: Schema.optional(
-    Schema.Union([
-      Schema.Struct({ id: Schema.String }),
-      Schema.Struct({ pid: Schema.Number }),
-      Schema.Struct({
-        session: Schema.String,
-        processIncarnation: Schema.Struct({ pid: Schema.Number, startedAt: Schema.Number }),
-      }),
-    ]),
-  ),
-  bridgeSessionId: Schema.optional(Schema.String),
-  documentKey: Schema.optional(Schema.NonEmptyString),
-  documentFence: Schema.optional(
-    Schema.Struct({
-      incarnationId: Schema.NonEmptyString,
-      openId: Schema.NonEmptyString,
-      keyEpoch: Schema.Int,
-    }),
-  ),
-});
-
-export type HostSessionScope = Schema.Schema.Type<typeof hostSessionScopeSchema>;
+export type HostSessionScope = {
+  readonly session?:
+    | { readonly id: string }
+    | { readonly pid: number }
+    | {
+        readonly session: string;
+        readonly processIncarnation: { readonly pid: number; readonly startedAt: number };
+      }
+    | undefined;
+  readonly bridgeSessionId?: string | undefined;
+  readonly documentKey?: string | undefined;
+  readonly documentFence?: Readonly<OpenFence> | undefined;
+};
 
 export const HostLogTarget = {
   Host: "Host",
@@ -473,28 +454,25 @@ const hostShellOpenDataSchema = Schema.Struct({
   path: Schema.String,
 });
 
-const pointerTargetSchema = Schema.Union([
-  Schema.String,
-  Schema.Record(Schema.String, Schema.String),
-]);
+const pointerFields = {
+  route: Schema.String,
+  target: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)]),
+  label: Schema.String,
+};
 const pointerSchema = Schema.Struct({
   id: Schema.String,
-  route: Schema.String,
-  target: pointerTargetSchema,
-  label: Schema.String,
+  ...pointerFields,
   at: Schema.String,
-});
-const pointersPointRequestSchema = Schema.Struct({
-  thread: Schema.optional(Schema.String),
-  route: Schema.String,
-  target: pointerTargetSchema,
-  label: Schema.String,
 });
 const pointersThreadRequestSchema = Schema.Struct({
   thread: Schema.optional(Schema.String),
 });
+const pointersPointRequestSchema = Schema.Struct({
+  ...pointersThreadRequestSchema.fields,
+  ...pointerFields,
+});
 const pointersDismissRequestSchema = Schema.Struct({
-  thread: Schema.optional(Schema.String),
+  ...pointersThreadRequestSchema.fields,
   id: Schema.String,
 });
 const pointersDataSchema = Schema.Struct({
@@ -518,9 +496,6 @@ const podEntrypointSchema = Schema.Struct({
   icon: Schema.optional(Schema.String),
   name: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
-  mode: Schema.optional(
-    Schema.NullOr(Schema.Literals(["ReadOnly", "WriteTransaction", "NoTransaction"])),
-  ),
 });
 
 const podContributionSchema = Schema.Struct({
@@ -533,7 +508,7 @@ const podContributionSchema = Schema.Struct({
   icon: Schema.optional(Schema.String),
 });
 
-const podHomeSchema = Schema.Struct({
+const contentHomeSchema = Schema.Struct({
   tier: Schema.Literals(["user", "project", "firm"]),
   path: Schema.String,
 });
@@ -545,7 +520,7 @@ export const podListResponseSchema = Schema.Struct({
       name: Schema.String,
       version: Schema.String,
       folder: Schema.String,
-      home: Schema.optional(podHomeSchema),
+      home: Schema.optional(contentHomeSchema),
       entrypoints: Schema.Array(podEntrypointSchema),
       contributions: Schema.Array(podContributionSchema),
       members: Schema.Array(
@@ -571,6 +546,10 @@ const podListIdentityResponseSchema = Schema.Struct({
   identity: Schema.Struct({ id: Schema.String, folder: Schema.String }),
 });
 
+const podBundleSchema = Schema.Struct({
+  files: Schema.Array(Schema.Struct({ path: Schema.String, bytesBase64: Schema.String })),
+});
+
 const podCaptureRequestSchema = Schema.Struct({ pod: Schema.String });
 const podCaptureResponseSchema = Schema.Struct({
   id: Schema.String,
@@ -578,12 +557,8 @@ const podCaptureResponseSchema = Schema.Struct({
   directory: Schema.String,
   entrypoints: Schema.Array(podEntrypointSchema),
   contributions: Schema.Array(podContributionSchema),
-  sourceBundle: Schema.Struct({
-    files: Schema.Array(Schema.Struct({ path: Schema.String, bytesBase64: Schema.String })),
-  }),
-  memberBundle: Schema.Struct({
-    files: Schema.Array(Schema.Struct({ path: Schema.String, bytesBase64: Schema.String })),
-  }),
+  sourceBundle: podBundleSchema,
+  memberBundle: podBundleSchema,
 });
 
 const podPromoteRequestSchema = Schema.Struct({
@@ -603,6 +578,7 @@ const podRunsRequestSchema = Schema.Struct({
   path: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
+const podMemberOriginSchema = Schema.Literals(["SavedMember", "SuppliedDraft"]);
 const podRunOutcomeSchema = Schema.Literals(["Succeeded", "Failed", "Cancelled"]);
 
 const podReceiptFields = {
@@ -622,7 +598,7 @@ const podReceiptSchema = Schema.Union([
   }),
   Schema.Struct({
     ...podReceiptFields,
-    origin: Schema.NullOr(Schema.Literals(["SavedMember", "SuppliedDraft"])),
+    origin: Schema.NullOr(podMemberOriginSchema),
     memberPath: Schema.NullOr(Schema.String),
     memberSha256: Schema.NullOr(Schema.String),
   }),
@@ -654,28 +630,24 @@ const podMemberReadResponseSchema = Schema.Struct({
   content: Schema.String,
   sha256: Schema.String,
   bytesBase64: Schema.String,
-  home: Schema.optional(podHomeSchema),
+  home: Schema.optional(contentHomeSchema),
   modifiedAt: Schema.optional(Schema.String),
 });
 
 const podMemberWriteRequestSchema = Schema.Struct({
-  pod: Schema.String,
-  path: Schema.String,
+  ...podMemberSchema.fields,
   content: Schema.String,
 });
 export type PodMemberWriteRequest = Schema.Schema.Type<typeof podMemberWriteRequestSchema>;
 
 const podMemberSaveRequestSchema = Schema.Struct({
-  pod: Schema.String,
-  path: Schema.String,
-  content: Schema.String,
+  ...podMemberWriteRequestSchema.fields,
   expectedSha256: Schema.String,
 });
 export type PodMemberSaveRequest = Schema.Schema.Type<typeof podMemberSaveRequestSchema>;
 
 const podMemberWrittenSchema = Schema.Struct({
-  pod: Schema.String,
-  path: Schema.String,
+  ...podMemberSchema.fields,
   sha256: Schema.String,
 });
 export type PodMemberWritten = Schema.Schema.Type<typeof podMemberWrittenSchema>;
@@ -687,6 +659,11 @@ const podMemberComposeRequestSchema = Schema.Struct({
   schemaJson: Schema.optional(Schema.String),
 });
 
+const composedMemberFields = {
+  path: Schema.String,
+  sha256: Schema.String,
+  bytesBase64: Schema.String,
+};
 export const podMemberComposeResponseSchema = Schema.Struct({
   sha256: Schema.String,
   schemaUrl: Schema.NullOr(Schema.String),
@@ -694,20 +671,11 @@ export const podMemberComposeResponseSchema = Schema.Struct({
   composed: Schema.NullOr(Schema.String),
   source: Schema.Struct({
     id: Schema.NullOr(Schema.String),
-    path: Schema.String,
-    sha256: Schema.String,
-    bytesBase64: Schema.String,
-    origin: Schema.Literals(["SavedMember", "SuppliedDraft"]),
+    ...composedMemberFields,
+    origin: podMemberOriginSchema,
   }),
   diagnostics: Schema.Array(memberIssueSchema),
-  dependencies: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      path: Schema.String,
-      sha256: Schema.String,
-      bytesBase64: Schema.String,
-    }),
-  ),
+  dependencies: Schema.Array(Schema.Struct({ id: Schema.String, ...composedMemberFields })),
   schemaValidation: Schema.Literals(["passed", "failed", "not-run", "no-schema", "unavailable"]),
   semanticValidation: Schema.Literals(["passed", "failed", "not-run", "unavailable"]),
 });
@@ -768,8 +736,7 @@ export const hostProbeDataSchema = Schema.Struct({
   homes: Schema.optional(
     Schema.Array(
       Schema.Struct({
-        tier: Schema.Literals(["user", "project", "firm"]),
-        path: Schema.String,
+        ...contentHomeSchema.fields,
         found: Schema.Literals(["documents", "override", "config", "pointer", "default"]),
       }),
     ),
@@ -894,7 +861,6 @@ export type HostLocalCatalogEntry<K extends string = TsOnlyOperationKey> = Omit<
 > & {
   readonly key: K;
   readonly origin: "host-local";
-  readonly principal?: readonly ("human" | "pea" | "page")[];
 };
 
 type BuiltinOperation = Omit<
@@ -922,6 +888,12 @@ type BuiltinOperation = Omit<
     | { request: Schema.Top; requestTypeName: string }
   );
 
+const { key: _nativeKey, ...rehearsal } = hostOpCatalog.find(
+  (op) => op.key === "rehearsal.native-run",
+)!;
+const rehearsalSchema = JSON.parse(rehearsal.responseSchemaJson);
+rehearsalSchema.properties.region = { type: "null" };
+
 export const builtinLocalSchemas = {
   "placement.build.apply": {
     request: Schema.declare(
@@ -940,7 +912,6 @@ export const builtinLocalSchemas = {
     needs: "project-document",
     effect: "ModelWrite",
     costTier: "Mutation",
-    principal: ["human", "pea"],
     displayName: "Build placement",
     description:
       "Solve a duct draft with intentJson, convert it on the live level, or Keep a manual conversion. Manual conversion stays replaceable until Keep. Automatic conversion keeps on success. Pin expectedGeneration and expectedTerminalIds to recheck the draft. Optionally name an alternative revision and confirmed rehearsalRunId to compare the real build. Returns a separate build receipt. Synchronization is a separate action.",
@@ -950,7 +921,6 @@ export const builtinLocalSchemas = {
     request: pointersPointRequestSchema,
     response: pointersDataSchema,
     effect: "SessionWrite",
-    principal: ["pea", "page"],
     displayName: "Point At",
     description:
       "Highlight a subject or route place for the person in this thread, without changing their selection, URL or camera. target is a SubjectRef code, or the route's attention field text (route:<r>.view fields). It remains until pointers.dismiss; a durable note is a separate findings.say.",
@@ -961,7 +931,6 @@ export const builtinLocalSchemas = {
   "pointers.list": {
     request: pointersThreadRequestSchema,
     response: pointersDataSchema,
-    principal: ["human", "pea", "page"],
     displayName: "Pointers",
     description: "List what this thread is pointing at, newest last.",
     requestTypeName: "PointersThreadRequest",
@@ -972,7 +941,6 @@ export const builtinLocalSchemas = {
     request: pointersDismissRequestSchema,
     response: pointersDataSchema,
     effect: "SessionWrite",
-    principal: ["human", "pea", "page"],
     displayName: "Dismiss Pointer",
     description: "Remove one pointer from this thread's list by id.",
     requestTypeName: "PointersDismissRequest",
@@ -983,7 +951,6 @@ export const builtinLocalSchemas = {
     request: hostShellOpenRequestSchema,
     response: hostShellOpenDataSchema,
     effect: "SessionWrite",
-    principal: ["human", "pea", "page"],
     displayName: "Open Path",
     description:
       "Open an existing absolute file or directory path with the operating system default handler. No Revit session is needed.",
@@ -1131,7 +1098,6 @@ export const builtinLocalSchemas = {
     request: apsTokenRequestSchema,
     response: apsPersistedTokenStatusSchema,
     effect: "SessionWrite",
-    principal: ["human", "page"],
     displayName: "APS Auth Login",
     description: "Begin an Autodesk Platform Services auth flow and persist the resulting token.",
     visibility: "EscalationVisible",
@@ -1145,7 +1111,6 @@ export const builtinLocalSchemas = {
     requestTypeName: "NoRequest",
     response: apsLogoutResultSchema,
     effect: "SessionWrite",
-    principal: ["human", "page"],
     displayName: "APS Auth Logout",
     description: "Clear the persisted Autodesk Platform Services token.",
     visibility: "EscalationVisible",
@@ -1203,7 +1168,7 @@ export const builtinLocalSchemas = {
     response: spaceQueryResultSchema,
     displayName: "Ask a Dated Space Question",
     description:
-      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select an unbuilt design with alternative { id, revision } alone or with its documentKey. This computes a proposed answer from the base point and that revision’s space-proposals Work, never acquiring or saving it. Add alternative.rehearsal (a run id from rehearsal.run) to read instead the region Revit captured inside that confirmed rehearsal of the same alternative revision, labelled origin rehearsed with the run; every element the rehearsal created is named trial:<run>:<uniqueId> or trial:<run>:#<elementId> (never a real id; real writes refuse it), a scene of a rehearsal is refused (rehearsal.scene-unavailable: ask for sections), another alternative or revision, or a run that is not confirmed, is refused by name, and a question outside the captured region is an outside-reach gap. Omit basis and History headers. To exclude proposed geometry such as a pipe from its own clearance sweep, supply edit IDs in question.proposalExclusions (except for route and scene). Only explicit intent analysis can name a later observation of the same model state. For observed reality select by observationId (one exact capture), observationIds (the exact set from picture provenance, without an alternative), or basis (exact opening and revision), inside the input. A documentKey alone asks live. Multiple copies require an exact session or opening, otherwise the result is an ambiguous-opening gap. A selected opening that no longer matches returns stale-opening. With one matching opening the host binds its exact opening and revision, consults every unsuperseded capture of the newest model state at that basis together (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap acquires the requested bounds or placed focus through bounded revit.detail.space-scene slices (Expensive). Conflicting chunk digests prompt one fresh live read superseding the conflicting captures; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observations and rules it used; intent saved returns only that recorded answer or refuses; only intent analysis may name a later observation, and only one of the point's own model state (the same sources at the same revisions), and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, point-without-basis, other-document, other-basis, outside-point, incompatible-evidence, superseded-observation, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, proposal-unresolved, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
+      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select an unbuilt design with alternative { id, revision } alone or with its documentKey. This computes a proposed answer from the base point and that revision’s space-proposals Work, never acquiring or saving it. Add alternative.rehearsal (a run id from rehearsal.run) to read instead the region Revit captured inside that confirmed rehearsal of the same alternative revision, labelled origin rehearsed with the run; created element IDs describe only that run and are not current model evidence, a scene of a rehearsal is refused (rehearsal.scene-unavailable: ask for sections), another alternative or revision, or a run that is not confirmed, is refused by name, and a question outside the captured region is an outside-reach gap. Omit basis and History headers. To exclude proposed geometry such as a pipe from its own clearance sweep, supply edit IDs in question.proposalExclusions (except for route and scene). Only explicit intent analysis can name a later observation of the same model state. For observed reality select by observationId (one exact capture), observationIds (the exact set from picture provenance, without an alternative), or basis (exact opening and revision), inside the input. A documentKey alone asks live. Multiple copies require an exact session or opening, otherwise the result is an ambiguous-opening gap. A selected opening that no longer matches returns stale-opening. With one matching opening the host binds its exact opening and revision, consults every unsuperseded capture of the newest model state at that basis together (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap acquires the requested bounds or placed focus through bounded revit.detail.space-scene slices (Expensive). Conflicting chunk digests prompt one fresh live read superseding the conflicting captures; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observations and rules it used; intent saved returns only that recorded answer or refuses; only intent analysis may name a later observation, and only one of the point's own model state (the same sources at the same revisions), and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, point-without-basis, other-document, other-basis, outside-point, incompatible-evidence, superseded-observation, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, proposal-unresolved, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
 
     costTier: "Expensive",
     requestTypeName: "SpaceQueryRequest",
@@ -1259,24 +1224,33 @@ export const builtinLocalSchemas = {
     response: decisionCompareResultSchema,
     displayName: "Compare Two Design Sides",
     description:
-      "Compare two sides of one document by actual values: each side is exactly one selection, a History point { kind: point, pointId }, an alternative { kind: alternative, alternativeId, revision? (latest when omitted) } or today { kind: live, document? }. Each side returns its actual Work documents (key, revision, sha256, doc), its kept crossing pins with the host-derived verdict, clearance and obstructions plus any unreadable evidence (a point holds only pins committed before its seal), an alternative's kept schedule readings (verified, missing or corrupt) and rehearsals (state, reason, systems, method, restoration), and, when question (a space.query question) is given, that question answered offline on the side: a point over its own sealed evidence, an alternative over its base point plus its space-proposals (origin proposed; Revit's rehearsal is rehearsalStanding), live over the uniquely matching open copy or a dated last capture when closed. Multiple copies without a unique target give an ambiguous-opening gap (never acquiring; its basisId names exactly the captures that answered). diff.workChanges lists added, removed and changed paths per Work with both values; diff.measurementChanges compares pin verdicts, rehearsal standing and the spatial answer of any kind (status, gap and the whole answer without timings). A side never reads another side's state; a point, alternative or live side of another document refuses selection.document-mismatch (409) before anything is read. Never acquires geometry or changes the model: a live side makes one lightweight space-status read of the open copy's sources (its links, placements and revisions) to decide which captures stand for it now, and gaps when Revit cannot report them.",
+      "Compare two sides of one document by actual values: each side is exactly one selection, a History point { kind: point, pointId }, an alternative { kind: alternative, alternativeId, revision? (latest when omitted) } or today { kind: live, document? }. Each side returns its actual Work documents (key, revision, sha256, doc), its kept crossing pins with the host-derived verdict, clearance and obstructions plus any unreadable evidence (a point holds only pins committed before its seal), an alternative's kept schedule readings (verified, missing or corrupt) and rehearsals (state, reason, systems, restoration), and, when question (a space.query question) is given, that question answered offline on the side: a point over its own sealed evidence, an alternative over its base point plus its space-proposals (origin proposed; Revit's rehearsal is rehearsalStanding), live over the uniquely matching open copy or a dated last capture when closed. Multiple copies without a unique target give an ambiguous-opening gap (never acquiring; its basisId names exactly the captures that answered). diff.workChanges lists added, removed and changed paths per Work with both values; diff.measurementChanges compares pin verdicts, rehearsal standing and the spatial answer of any kind (status, gap and the whole answer without timings). A side never reads another side's state; a point, alternative or live side of another document refuses selection.document-mismatch (409) before anything is read. Never acquires geometry or changes the model: a live side makes one lightweight space-status read of the open copy's sources (its links, placements and revisions) to decide which captures stand for it now, and gaps when Revit cannot report them.",
     costTier: "Bounded",
     requestTypeName: "DecisionCompareRequest",
     responseTypeName: "DecisionCompareResult",
     searchTerms: ["compare", "decision", "alternative", "history", "point", "live", "options"],
   },
-  "rehearsal.run": (({ key: _key, ...row }) => ({
-    ...row,
+  "rehearsal.run": {
+    ...rehearsal,
+    internal: false,
     request: Schema.declare(
-      (u: unknown): u is HostOps[(typeof hostAnswerNatives)["rehearsal.run"]]["request"] =>
-        typeof u === "object" && u !== null && !Array.isArray(u),
+      (u: unknown): u is HostOps["rehearsal.native-run"]["request"] =>
+        nativeRequestSchema("rehearsal.native-run").safeParse(u).success,
     ),
     response: Schema.declare(
-      (u: unknown): u is RehearsalAnswer =>
-        typeof u === "object" && u !== null && "run" in u && "createdUniqueIds" in u,
+      (u: unknown): u is HostOps["rehearsal.native-run"]["response"] & { region: null } =>
+        typeof u === "object" &&
+        u !== null &&
+        "region" in u &&
+        u.region === null &&
+        nativeResponseSchema("rehearsal.native-run").safeParse(u).success,
     ),
-    principal: ["human", "pea"] as const,
-  }))(hostAnswerRows["rehearsal.run"]),
+    effect: hostOpSafety["rehearsal.native-run"].effect,
+    needs: "project-document",
+    requestTypeName: "RehearsalRunRequest",
+    responseTypeName: "RehearsalOutcome",
+    responseSchemaJson: JSON.stringify(rehearsalSchema),
+  },
   "logs.tail": {
     request: hostLogsRequestSchema,
     response: hostLogsDataSchema,
@@ -1288,15 +1262,6 @@ export const builtinLocalSchemas = {
     searchTerms: ["logs", "tail", "host log", "revit log", "diagnostics"],
   },
 } satisfies Readonly<Record<string, BuiltinOperation>>;
-
-export type HostOwnedNativeKey = (typeof hostAnswerNatives)[keyof typeof hostAnswerNatives];
-const hostOwnedNatives: ReadonlySet<string> = new Set(Object.values(hostAnswerNatives));
-export const isHostOwnedNative = (key: string): key is HostOwnedNativeKey =>
-  hostOwnedNatives.has(key);
-export const hostOwnedNativeMessage = (key: HostOwnedNativeKey) =>
-  `'${key}' is the native implementation of ${
-    Object.entries(hostAnswerNatives).find(([, native]) => native === key)![0]
-  }; call that operation instead.`;
 
 export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = (
   Object.keys(builtinLocalSchemas) as TsOnlyOperationKey[]
@@ -1354,9 +1319,7 @@ export type OpRequestOf<K extends AnyOperationKey> = K extends TsOnlyOperationKe
     ? HostOps[K]["request"]
     : never;
 
-const hostProblemDetailsSchema = Schema.Record(Schema.String, Schema.Unknown);
-
-type HostProblemDetails = Schema.Schema.Type<typeof hostProblemDetailsSchema>;
+type HostProblemDetails = Readonly<Record<string, unknown>>;
 
 export class HostCallError extends Error {
   readonly status: number;

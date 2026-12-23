@@ -24,7 +24,7 @@ const refused = (message: string, problem = "domain.refused", status = 409) =>
   new Refused({ problem, status, message });
 
 export const operationRows = (native: ReturnType<typeof boundOperations>["operations"]) => [
-  ...native.filter((op) => !isTsOnlyOperationKey(op.key)),
+  ...native.filter((op) => !op.internal && !isTsOnlyOperationKey(op.key)),
   ...tsOnlyOperationCatalog,
 ];
 

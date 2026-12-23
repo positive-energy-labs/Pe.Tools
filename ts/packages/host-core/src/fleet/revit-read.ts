@@ -3,16 +3,10 @@ import {
   sameOpenFence,
   documentKeySchema,
   type ExecutionTarget,
-  type NativeArgs,
   type NativeReadOutput,
   type NativeValue,
 } from "@pe/host-contracts/agent";
-import {
-  hostOwnedNativeMessage,
-  isHostOwnedNative,
-  type HostOwnedNativeKey,
-  type HostSessionScope,
-} from "@pe/host-contracts/operation-types";
+import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import { Effect, Layer } from "effect";
@@ -94,8 +88,8 @@ export function resolveRoster(
   return { session, sessionId: session.sessionId, document };
 }
 
-function scopeOf(target: ExecutionTarget): HostSessionScope {
-  switch (target.kind) {
+export function executionTargetScope(target?: ExecutionTarget): HostSessionScope {
+  switch (target?.kind) {
     case "document":
       return {
         documentKey: target.key,
@@ -107,6 +101,7 @@ function scopeOf(target: ExecutionTarget): HostSessionScope {
     case "sdk-session":
       return { session: target.selection };
     case "host":
+    case undefined:
       return {};
   }
 }
@@ -187,26 +182,6 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
       key: K,
       args: RevitReadArgs<K>,
     ): Effect.fn.Return<NativeValue<K>, Refused, FeedDeps | RequestIdentity> {
-      if (isHostOwnedNative(key))
-        return yield* new Refused({
-          problem: "native.host-owned",
-          message: hostOwnedNativeMessage(key),
-          status: 404,
-        });
-      return yield* read(key, args);
-    });
-
-    const owned = Effect.fn("RevitRead.owned")(function* <K extends HostOwnedNativeKey>(
-      key: K,
-      args: NativeArgs<K> & { readonly via: string },
-    ): Effect.fn.Return<NativeValue<K>, Refused, FeedDeps | RequestIdentity> {
-      return yield* read(key, args);
-    });
-
-    const read = Effect.fnUntraced(function* <K extends CatalogReadKey | HostOwnedNativeKey>(
-      key: K,
-      args: NativeArgs<K> & { readonly via: string | null },
-    ): Effect.fn.Return<NativeValue<K>, Refused, FeedDeps | RequestIdentity> {
       const deps = yield* FeedDeps;
       const identity = yield* RequestIdentity;
 
@@ -227,7 +202,7 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
 
       const { body, version } = yield* dispatchRead(
         fleet,
-        scopeOf(args.target),
+        executionTargetScope(args.target),
         key,
         args.request,
         args.via,
@@ -236,6 +211,6 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
       return { body: body as NativeReadOutput<K>, version: args.version ?? version };
     });
 
-    return RevitRead.of({ native, owned, documents });
+    return RevitRead.of({ native, documents });
   }),
 );

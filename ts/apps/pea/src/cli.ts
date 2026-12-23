@@ -1,6 +1,11 @@
-import { cli, define } from "gunshi";
-import { renderUsage } from "gunshi/renderer";
-import { PeaCliCommands, PE_AGENT_SHELL_VARIABLE, startPeaMcp } from "@pe/mcps";
+import { cli, define, plugin } from "gunshi";
+import { renderHeader, renderUsage } from "gunshi/renderer";
+import {
+  PeaCliCommands,
+  PE_AGENT_SHELL_VARIABLE,
+  assertKnownCliOptions,
+  startPeaMcp,
+} from "@pe/mcps";
 import {
   adoptTerminalContext,
   discoverHostBaseUrl,
@@ -23,7 +28,18 @@ export async function runPeaMain(args = process.argv.slice(2)): Promise<void> {
     description: "Pea product/operator CLI.",
     subCommands: createPeaCliSubCommands(),
     fallbackToEntry: true,
-    ...(args.includes("--json") || args[0] === "mcp" ? { renderHeader: null } : {}),
+    plugins: [
+      plugin({
+        id: "pea:json",
+        setup: (ctx) =>
+          ctx.addGlobalOption("json", {
+            type: "boolean",
+            description: "Omit the CLI header for JSON output.",
+          }),
+      }),
+    ],
+    onBeforeCommand: assertKnownCliOptions,
+    renderHeader: async (ctx) => (ctx.values.json || ctx.name === "mcp" ? "" : renderHeader(ctx)),
   });
 }
 

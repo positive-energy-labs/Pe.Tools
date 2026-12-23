@@ -167,7 +167,7 @@ async function busy(label, fn) {
     const act = armed;
     armed = undefined;
     $("experiment").textContent = "Annotate ducts with velocity (copy only)";
-    await read("experiment", KEYS.experiment, act); // pod.json declares its mode, NoTransaction, for every door
+    await read("experiment", KEYS.experiment, act);
   });
   $("save-note").onclick = async () => {
     const text = $("note").value.trim();

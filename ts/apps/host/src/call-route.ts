@@ -6,7 +6,6 @@ import {
   actionStatusSchema,
   blobUploadSchema,
   documentKeySchema,
-  nativePrincipals,
   workKeySchema,
   type ActionAdmission,
   type ActionReceipt,
@@ -17,6 +16,7 @@ import {
 import type { HomesServices } from "./home-apply.ts";
 import { receiptsForWork } from "./host-facts.ts";
 import { refusalJson } from "./http-problems.ts";
+import { MachineOwner } from "./machine.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
 import { NodeFileSystem } from "@effect/platform-node";
@@ -26,8 +26,6 @@ import {
   HOST_RPC_ORIGIN_HEADER,
 } from "@pe/host-contracts/contracts";
 import {
-  hostOwnedNativeMessage,
-  isHostOwnedNative,
   type HostSessionScope,
   type TsOnlyOperationKey,
   type TsOnlyOperationSchemas,
@@ -46,8 +44,9 @@ import {
   RevitRead,
   RhvacRunner,
   RunRegistry,
+  resolveRoster,
+  executionTargetScope,
   WorkRead,
-  defineCommand,
   documentFreshnessVersion,
   resolveOpenDocument,
   writer,
@@ -63,12 +62,12 @@ import {
   requireLive,
 } from "@pe/host-core/selection";
 import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
-import { localHistory } from "./reads/history-routes.ts";
 import { syncImpact } from "./sync-impact.ts";
 import { compareSyncOccurrences } from "./sync-store.ts";
-import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
+import { productTry } from "@pe/host-internal/product-command";
+import { checkDocumentKind } from "./gateway-catalog.ts";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { commandTool } from "@pe/product-catalog/actions";
 import {
@@ -76,7 +75,7 @@ import {
   isTsOnlyOperationKey,
   tsOnlyOperationSchemas,
 } from "@pe/product-catalog/operations";
-import { Context, Effect, FiberSet, Layer, Option, Schema } from "effect";
+import { Context, Effect, FiberSet, Layer, Schema } from "effect";
 import { HttpRouter, HttpServerResponse as Response, type HttpServerRequest } from "effect/http";
 import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
@@ -96,7 +95,6 @@ import {
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { notifyCaptureChanged } from "./feed.ts";
 import { projectReader } from "./fleet-helpers.ts";
-import { admitAnonymousCall, consentedRead, requireEligibleCaller } from "./gateway-catalog.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {
   getBridgeSessionSummary,
@@ -165,8 +163,7 @@ const nativeTarget = (
   named: ExecutionTarget | undefined,
   roster: FleetRoster,
 ): Effect.Effect<ExecutionTarget, Refused> => {
-  if (named) return Effect.succeed(named);
-  if (needs !== "nothing" && needs !== "session")
+  if (named?.kind !== "document" && needs !== "nothing" && needs !== "session")
     return Effect.fail(
       refuse(
         "read.target",
@@ -174,17 +171,15 @@ const nativeTarget = (
         "A matching exact open document lifetime is required; no active-document fallback",
       ),
     );
-  const [only, ...more] = roster.sessions;
-  if (!only) return Effect.fail(refuse("no-revit-session", 503, "No Revit session is connected."));
-  if (more.length)
-    return Effect.fail(
-      refuse(
-        "session-ambiguous",
-        409,
-        `More than one Revit session is connected; name one in '${HOST_RPC_BRIDGE_SESSION_HEADER}'.`,
-      ),
-    );
-  return Effect.succeed({ kind: "session", session: only.sessionId });
+  if (named && named.kind !== "document") return Effect.succeed(named);
+  const match = resolveRoster(roster, executionTargetScope(named), named ? "native" : "command");
+  if (match instanceof Refused) return Effect.fail(match);
+  const { document, sessionId: session } = match;
+  if (!document) return Effect.succeed({ kind: "session", session });
+  return productTry("target.mismatch", () => {
+    checkDocumentKind(needs, document);
+    return { kind: "document" as const, ...document.act, session };
+  });
 };
 
 export function resolvedTargetHeaders(target: ExecutionTarget): Record<string, string> {
@@ -219,11 +214,6 @@ const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>
   ).pipe(Effect.mapError((error) => invalid(key, error.message)))) as TsOnlyRequest<K>;
 });
 
-const LOCAL_HISTORY_BODY_KEYS: ReadonlySet<string> = new Set([
-  "decision.compare",
-  "document.sync.impact",
-] satisfies ReadonlyArray<keyof typeof localReadEntries>);
-
 type LocalCall = {
   readonly request: unknown;
   readonly point?: string | undefined;
@@ -249,7 +239,7 @@ const rosterStatus = Effect.gen(function* () {
 
 const sessionRows = Effect.gen(function* () {
   const fleet = yield* RevitFleet;
-  return yield* listBridgeSessions(fleet.roster);
+  return yield* listBridgeSessions(fleet.roster, yield* MachineOwner);
 });
 
 type LocalReadKey = {
@@ -275,12 +265,9 @@ const pointReadEntries = {
         ? Effect.fail(
             refuse("read.invalid", 400, "An alternative cannot be combined with a History point."),
           )
-        : answerSpace(
-            input,
-            call.point ?? null,
-            !call.held && call.identity.caller.kind !== "page",
-            call.scope,
-          ).pipe(Effect.provideService(RequestIdentity, call.identity)),
+        : answerSpace(input, call.point ?? null, !call.held, call.scope).pipe(
+            Effect.provideService(RequestIdentity, call.identity),
+          ),
     ),
 };
 
@@ -308,7 +295,7 @@ const localReadEntries = {
         Object.keys(scope).length === 0 && roster.sessions.length <= 1
           ? roster.sessions[0]?.sessionId
           : (yield* resolveSessionInRoster(roster, scope)).sessionId;
-      return yield* getBridgeSessionSummary(roster, sessionId);
+      return yield* getBridgeSessionSummary(roster, sessionId, yield* MachineOwner);
     }),
   "toolbar.ribbon.read": ({ request, scope }: LocalCall) =>
     Effect.gen(function* () {
@@ -439,63 +426,6 @@ const nativeRead = (
     return { value: yield* ingestSpaceStaging(answer.body as unknown), target };
   });
 
-const readOnlyScript = (
-  identity: RequestIdentityValue,
-  key: string,
-  request: unknown,
-  target: ExecutionTarget | undefined,
-) =>
-  Effect.gen(function* () {
-    if (target?.kind !== "document")
-      return yield* refuse(
-        "script.target",
-        409,
-        "A script runs on one exact open document: name it in the document key header.",
-      );
-    const journal = yield* ActionJournal;
-    const by = yield* writer(identity);
-    const body = isRecord(request) ? request : {};
-    const cmd = defineCommand(
-      { key },
-      {
-        bind: (input: Record<string, unknown>) =>
-          Effect.gen(function* () {
-            const sessionId = target.session || (yield* resolveOpenDocument(target)).sessionId;
-            return {
-              prepared: { sessionId, input },
-              claims: [],
-              consumes: [],
-              footprint: [],
-              target: { ...target, session: sessionId },
-            };
-          }),
-        run: (p, step) =>
-          step
-            .native({
-              key,
-              sessionId: p.sessionId,
-              body: p.input,
-              target: "fence" in target ? { key: target.key, fence: target.fence } : null,
-            })
-            .pipe(
-              Effect.map((s) =>
-                s.outcome.kind === "succeeded" ? { result: s.outcome.result ?? null } : {},
-              ),
-            ),
-      },
-    );
-    const settled = yield* journal
-      .execute(cmd, body, by, { id: identity.requestId, target, wait: true })
-      .pipe(Effect.provide(FeedDepsNoopLayer));
-    if (settled.state !== "succeeded")
-      return yield* refuse(
-        "script.failed",
-        409,
-        `Script action '${settled.id}' ended ${settled.state}${"error" in settled && settled.error ? `: ${settled.error}` : ""}.`,
-      );
-    return { value: "result" in settled ? settled.result : null, target };
-  });
-
 const originClass = (caller: Caller) =>
   caller.kind === "human"
     ? "human"
@@ -517,14 +447,12 @@ type ReadCallInput = {
   readonly identity: RequestIdentityValue;
 };
 
-const refuseMutationOnCall = (caller: Caller, key: string) =>
-  caller.kind === "page"
-    ? refuse("grant.context-cannot-hold", 403, `Pages cannot invoke '${key}' through /call.`)
-    : refuse(
-        "operation.mutation",
-        409,
-        "Submit the original exact admission to /actions; raw mutation dispatch is retired",
-      );
+const refuseMutationOnCall = () =>
+  refuse(
+    "operation.mutation",
+    409,
+    "Submit the original exact admission to /actions; raw mutation dispatch is retired",
+  );
 
 const runReadOperation = (
   aps: ReturnType<typeof makeAutodeskSignIn>,
@@ -544,7 +472,6 @@ const runReadOperation = (
     const { caller } = identity;
     if (key.startsWith("pod.") && !isAnyOperationKey(key))
       return yield* refuse("permission.undeclared", 403, `Pod query has no admitted route: ${key}`);
-    yield* Effect.try({ try: () => admitAnonymousCall(caller, key), catch: (error) => error });
     if (caller.kind === "page" && pageMayNotRun(key))
       return yield* refuse(
         "grant.context-cannot-hold",
@@ -553,7 +480,7 @@ const runReadOperation = (
       );
     if (Object.hasOwn(productLocal, key)) {
       const localOp = productLocal[key]!;
-      if (localOp.effect === "SessionWrite") return yield* refuseMutationOnCall(caller, key);
+      if (localOp.effect === "SessionWrite") return yield* refuseMutationOnCall();
       const rhvacRunner = yield* RhvacRunner;
       const value = yield* localOp
         .run(request, offer)
@@ -574,7 +501,7 @@ const runReadOperation = (
       return { value, target };
     }
     if (isTsOnlyOperationKey(key)) {
-      if (!hasLocalReadEntry(key)) return yield* refuseMutationOnCall(caller, key);
+      if (!hasLocalReadEntry(key)) return yield* refuseMutationOnCall();
       return {
         value:
           (yield* localReadEntries[key]({
@@ -603,11 +530,12 @@ const runReadOperation = (
         404,
         `No generated native operation contract for ${key}`,
       );
-    yield* Effect.try({
-      try: () =>
-        requireEligibleCaller({ key, principal: nativePrincipals(native.actor) }, caller, "/call"),
-      catch: (error) => error,
-    });
+    if (native.internal && native.effect === "TransactRead")
+      return yield* refuse(
+        "read.contract",
+        404,
+        `'${key}' is internal. Invoke its derived command.`,
+      );
     const reads = native.effect === "Read" || native.effect === "TransactRead";
     if (reads && emitter) {
       if (named?.kind !== "document")
@@ -634,14 +562,11 @@ const runReadOperation = (
       ? yield* nativeRead(key, native.needs, request, named).pipe(
           Effect.provideService(RequestIdentity, identity),
         )
-      : entry.script &&
-          consentedRead(caller, key, request, named?.kind === "document" ? named : undefined)
-        ? yield* readOnlyScript(identity, key, request, named)
-        : yield* refuse(
-            "operation.mutation",
-            409,
-            "Submit the original exact admission to /actions; raw mutation dispatch is retired",
-          );
+      : yield* refuse(
+          "operation.mutation",
+          409,
+          "Submit the original exact admission to /actions; raw mutation dispatch is retired",
+        );
     return { value: result.value ?? null, target: result.target };
   });
 
@@ -690,15 +615,11 @@ const actionsRead = Effect.fn("Actions.read")(function* (req: HttpServerRequest.
 const actionCancel = Effect.fn("Actions.cancel")(function* (
   req: HttpServerRequest.HttpServerRequest,
 ) {
-  yield* requireLive(req.headers);
   const identity = yield* RequestIdentity;
   const body = yield* req.json;
   if (!isRecord(body) || typeof body.id !== "string")
     return yield* invalid("action.cancel", "An original action ID is required");
   const journal = yield* ActionJournal;
-  const [visible] = yield* journal.read({ id: body.id });
-  if (!visible)
-    return yield* refuse("action.unknown", 404, `Action '${body.id}' has no admitted receipt`);
   const { receipt, signalled } = yield* journal.cancel(body.id, yield* writer(identity));
   return Response.jsonUnsafe(receipt, { status: signalled ? 202 : 200 });
 });
@@ -706,8 +627,6 @@ const actionCancel = Effect.fn("Actions.cancel")(function* (
 const blobUpload = Effect.fn("Blobs.put")(function* (req: HttpServerRequest.HttpServerRequest) {
   yield* requireLive(req.headers);
   const identity = yield* RequestIdentity;
-  if (identity.caller.kind !== "human" && identity.caller.kind !== "pea")
-    return yield* refuse("upload.caller", 403, "Upload requires a human or Pea caller");
   yield* writer(identity);
   const body = yield* req.json;
   const input = yield* Effect.try({
@@ -752,6 +671,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     return yield* Effect.die(
       Error("Host forwarding is disabled: execution requires this runtime's own host and Revit."),
     );
+  const machine = yield* MachineOwner;
   const aps = makeAutodeskSignIn();
   yield* Effect.addFinalizer(() => Effect.sync(aps.close));
   const config = yield* DesktopHostConfig;
@@ -764,7 +684,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     Effect.map(Context.pick(HomesService, ContentStore, AuthorityDb, RunRegistry)),
   );
   const pictures = yield* PictureCaptureStore;
-  const homeFiles = yield* HomeFiles;
   const captureReads = yield* FiberSet.make();
   const runCallback = yield* FiberSet.runtimePromise(captureReads)();
   const kept = new CaptureKinds({
@@ -773,7 +692,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     roster: fleet.roster,
     run: runCallback,
   });
-  const offer: Offer = { cache, files: homeFiles, captures: { kept } };
+  const offer: Offer = { cache, captures: { kept } };
   composition.readRuntime.productFile = (name, args, opening) =>
     Effect.gen(function* () {
       const file = productFiles[name];
@@ -784,7 +703,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
           message: `Unknown product file ${name}`,
         });
       const roster = yield* fleet.roster;
-      const sessions = yield* listBridgeSessions(Effect.succeed(roster));
+      const sessions = yield* listBridgeSessions(Effect.succeed(roster), machine);
       const read = Effect.tryPromise({
         try: () =>
           file.run(args, {
@@ -876,20 +795,11 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     localCtx,
   ) =>
     Effect.gen(function* () {
-      const caller = localCtx?.caller ?? ({ kind: "anonymous" } as const);
-      const identity: RequestIdentityValue = Option.getOrElse(
-        yield* Effect.serviceOption(RequestIdentity),
-        () => ({
-          requestId: "action-local",
-          caller,
-          readOnly: caller.kind !== "human" && caller.kind !== "pea",
-        }),
-      );
+      const identity = yield* RequestIdentity;
       if (Object.hasOwn(settingsLocal, localKey)) {
         return yield* Effect.tryPromise({
           try: () =>
             settingsLocal[localKey as keyof typeof settingsLocal](localInput, localScope, {
-              caller: identity.caller,
               identity,
               expectedPath: localCtx?.settingPath,
             }),
@@ -921,6 +831,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     offer,
     {
       config,
+      machine,
       workspace: composition.workspace,
       pictures,
       families: composition.families,
@@ -1091,18 +1002,15 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     const held = historyHeaders(req.headers);
     const identity = yield* RequestIdentity;
     yield* Effect.annotateCurrentSpan({
-      origin: req.headers[HOST_RPC_ORIGIN_HEADER]?.trim() || "unknown",
+      origin:
+        identity.caller.kind === "page"
+          ? identity.caller.page
+          : req.headers[HOST_RPC_ORIGIN_HEADER]?.trim() || "unknown",
       originClass: originClass(identity.caller),
     });
     const { key, request } = yield* callBody(req);
-    if (isHostOwnedNative(key))
-      return yield* refuse("native.host-owned", 404, hostOwnedNativeMessage(key));
     if (held.point !== null && !Object.hasOwn(pointReadEntries, key))
       return yield* historyReadOnly();
-    if (held.point !== null || LOCAL_HISTORY_BODY_KEYS.has(key))
-      yield* localHistory(identity.caller).pipe(
-        Effect.mapError((e) => refuse(e.problem, e.status, e.message)),
-      );
     const point = held.point ?? undefined;
     const tsOnly = isTsOnlyOperationKey(key);
     const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};

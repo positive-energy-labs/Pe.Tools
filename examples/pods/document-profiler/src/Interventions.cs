@@ -31,7 +31,7 @@ public static class Interventions
             !SamePath(d.PathName, ProfilerSettings.ExpectedCopyPath) || SamePath(d.PathName, ProfilerSettings.OriginalPath))
             throw new ArgumentException("Active document must match ExpectedCopyPath and differ from the explicit OriginalPath.");
         if (d.IsReadOnly || d.IsModifiable || d.IsFamilyDocument)
-            throw new ArgumentException("Requires a writable project copy outside a transaction; request NoTransaction.");
+            throw new ArgumentException("Requires a writable project copy with no open transaction.");
     }
 
     public static bool SamePath(string a, string b) => !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b) &&

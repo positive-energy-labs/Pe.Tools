@@ -1,4 +1,4 @@
-/* The Timeline tape (shell-timeline.tsx): three lanes in the band's Timeline track; it scrolls from
+/* The Timeline tape (shell-timeline.tsx): Work and Machine lanes in the band's Timeline track; it scrolls from
    its right, where now is. */
 [data-timeline="shell"] {
   --timeline-row: 15px;

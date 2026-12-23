@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { receiptTargetSchema } from "./action-receipts.ts";
 import { callerSchema } from "./caller.ts";
-import { retainedBasisSchema } from "./receipt-evidence.ts";
 
 export const NOTICE_GROUPS = ["waits", "working", "interrupted", "failed", "unread"] as const;
 const noticeGroupSchema = z.enum(NOTICE_GROUPS);
@@ -28,7 +27,6 @@ export const registerRowSchema = noticeRowSchema.extend({
   threadId: z.string().min(1).nullable(),
   delivery: z.enum(["ask", "terminal", "quiet"]),
   author: callerSchema.nullable(),
-  basis: retainedBasisSchema.nullable(),
   target: receiptTargetSchema.nullable(),
 });
 export type RegisterRow = z.infer<typeof registerRowSchema>;

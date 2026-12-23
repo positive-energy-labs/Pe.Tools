@@ -48,7 +48,6 @@ export const feedEventSchema = z.discriminatedUnion("kind", [
     id: z.string(),
     key: z.string(),
     state: z.enum(["running", "succeeded", "failed", "unknown", "incomplete", "cancelled"]),
-    held: z.string().nullable(),
     dep: feedDepSchema,
   }),
   z.strictObject({

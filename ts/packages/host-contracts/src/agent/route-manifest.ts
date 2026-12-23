@@ -45,7 +45,7 @@ const APP_TASKS = [
   "Ask / automate",
   "Explore / maintain",
 ] as const;
-export type AppTask = (typeof APP_TASKS)[number] | "Inspect changes";
+type AppTask = (typeof APP_TASKS)[number] | "Inspect changes";
 
 type RouteKind = "static" | "read" | "work";
 type RouteMount = "full" | "compact" | false;
@@ -122,7 +122,6 @@ export const routeDeclarations = {
       prompt: field(text(), { share: false }),
       selected,
     },
-    module: "chat",
     path: "/pea",
     title: "Pea",
     placePolicy: "none",
@@ -204,7 +203,6 @@ export const routeDeclarations = {
   "design-system": {
     fields: { selected },
     agent: declaredFields,
-    module: "design-system",
     path: "/design-system",
     title: "Design System",
     manifest: {
@@ -246,7 +244,6 @@ export const routeDeclarations = {
       selected,
     },
     agent: declaredFields,
-    module: "../../../products/ducts/web/routes/duct-loss",
     path: "/duct-loss",
     title: "Duct Loss",
     manifest: {
@@ -301,7 +298,6 @@ export const routeDeclarations = {
       selected,
     },
     agent: { policy: "Choose system through system, using the module's local identities." },
-    module: "../../../products/duct-systems/web",
     path: "/duct-systems",
     title: "Ducts",
     manifest: {
@@ -353,7 +349,6 @@ export const routeDeclarations = {
   families: {
     fields: { readId: set(blank), focus: set(blank), selected },
     agent: declaredFields,
-    module: "families",
     path: "/families",
     title: "Families",
     manifest: {
@@ -390,7 +385,6 @@ export const routeDeclarations = {
       selected,
     },
     agent: { policy: "Choose fan through fan, using the module's local identities." },
-    module: "../../../products/fans/web",
     path: "/fans",
     title: "Fans",
     manifest: {
@@ -430,7 +424,6 @@ export const routeDeclarations = {
   home: {
     fields: { selected },
     agent: declaredFields,
-    module: "home",
     path: "/",
     title: "Home",
     placePolicy: "none",
@@ -490,7 +483,6 @@ export const routeDeclarations = {
       ),
       selected,
     },
-    module: "machine/routes/controls",
     path: "/machine-controls",
     title: "Machine",
     manifest: {
@@ -515,7 +507,6 @@ export const routeDeclarations = {
   },
   ops: {
     fields: { actionId: field(blank, {}), op: field(subject(1), {}), selected },
-    module: "ops",
     path: "/ops",
     title: "Ops",
     manifest: {
@@ -546,7 +537,6 @@ export const routeDeclarations = {
       selected,
     },
     agent: { policy: "Choose Page through page, using the module's local identities." },
-    module: "page",
     path: "/page",
     title: "Page",
     placePolicy: { subject: "page" },
@@ -578,7 +568,6 @@ export const routeDeclarations = {
       selected,
     },
     agent: { policy: "Choose member through member, using the module's local identities." },
-    module: "pods",
     path: "/pods",
     title: "Pods",
     placePolicy: { subject: "member" },
@@ -622,7 +611,6 @@ export const routeDeclarations = {
       selected,
     },
     agent: { policy: "Choose room through room, using the module's local identities." },
-    module: "../../../products/rooms/web/routes/rooms",
     path: "/rooms",
     title: "Rooms",
     manifest: {
@@ -672,7 +660,6 @@ export const routeDeclarations = {
       selected,
     },
     agent: declaredFields,
-    module: "settings",
     path: "/settings",
     title: "Settings",
     placePolicy: "singleton",
@@ -717,7 +704,6 @@ export const routeDeclarations = {
       selected,
     },
     agent: declaredFields,
-    module: "../../../products/rooms/web/routes/takeoffs",
     path: "/takeoffs",
     title: "View adoption",
     manifest: {
@@ -744,7 +730,6 @@ export const routeDeclarations = {
   },
   versions: {
     fields: { selected },
-    module: "versions",
     path: "/versions",
     title: "Versions",
     manifest: {

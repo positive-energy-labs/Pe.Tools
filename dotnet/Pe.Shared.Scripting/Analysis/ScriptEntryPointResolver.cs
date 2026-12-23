@@ -22,23 +22,17 @@ public sealed class ScriptEntryPointResolver(
             .ToList();
     }
 
-    public IReadOnlyList<string> ResolveContainerTypeNames(string sourceContent) {
-        var root = CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot();
-        return ResolveContainerDeclarations(root).Select(GetFullTypeName).ToList();
-    }
+    public bool IsStatementBody(string sourceContent) =>
+        IsStatementBody(CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot());
 
-    public bool ContainsTypeDeclaration(string sourceContent) {
-        var root = CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot();
-        return root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().Any();
-    }
-
-    public bool IsStatementBody(string sourceContent) => !this.ContainsTypeDeclaration(sourceContent);
+    private static bool IsStatementBody(CompilationUnitSyntax root) =>
+        root.Members.Count > 0 && root.Members.All(member => member is GlobalStatementSyntax);
 
     public string WrapStatementBody(string sourceContent) {
-        if (!this.IsStatementBody(sourceContent))
+        var root = CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot();
+        if (!IsStatementBody(root))
             return sourceContent;
 
-        var root = CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot();
         var leadingUsings = root.Usings.Count == 0
             ? string.Empty
             : string.Join(Environment.NewLine, root.Usings.Select(item => item.ToFullString().TrimEnd())) +
@@ -69,20 +63,10 @@ public sealed class ScriptEntryPointResolver(
             type.Type.ToString().EndsWith($".{this._baseContainerTypeName}", StringComparison.Ordinal)) == true;
 
     private static string GetFullTypeName(ClassDeclarationSyntax declaration) {
-        var names = new Stack<string>();
-        names.Push(declaration.Identifier.ValueText);
-
-        for (SyntaxNode? node = declaration.Parent; node != null; node = node.Parent) {
-            switch (node) {
-            case BaseNamespaceDeclarationSyntax namespaceDeclaration:
-                names.Push(namespaceDeclaration.Name.ToString());
-                break;
-            case ClassDeclarationSyntax containingClass:
-                names.Push(containingClass.Identifier.ValueText);
-                break;
-            }
-        }
-
-        return string.Join(".", names);
+        var ancestors = declaration.Ancestors().Reverse().ToList();
+        var namespaces = ancestors.OfType<BaseNamespaceDeclarationSyntax>().Select(node => node.Name.ToString());
+        var classes = ancestors.OfType<TypeDeclarationSyntax>().Select(node => node.Identifier.ValueText);
+        var nested = string.Join("+", classes.Append(declaration.Identifier.ValueText));
+        return string.Join(".", namespaces.Append(nested));
     }
 }

@@ -58,13 +58,13 @@ function SettingsRoute() {
 }
 
 function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void): WorkView {
-  const { page, patch, search, target, fixture } = s.place;
+  const { page, patch, search, target } = s.place;
   const host = useSurfaceHost();
   const cmd = useCommand();
   const section =
     page.section === "none" ? null : SETTINGS_SECTIONS.find((x) => x === page.section);
 
-  const core = useRead<SettingsData>(loaded, {}, { target, fixture });
+  const core = useRead<SettingsData>(loaded, {}, { target });
   const displayed = useDisplayedRead(core);
   const data = core.data?.machine as Machine | undefined;
   const reading: Reading<Machine> =
@@ -128,7 +128,6 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
             <main aria-label="settings" className="mx-auto w-full max-w-192">
               <SettingsBody
                 reading={reading}
-                fixture={false}
                 shell={host.surface}
                 group={section ?? null}
                 session={page.session || undefined}

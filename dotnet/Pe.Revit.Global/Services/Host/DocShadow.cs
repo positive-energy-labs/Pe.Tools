@@ -3,6 +3,7 @@ using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.DocumentData.ProjectBrowser;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Loader.Documents;
+using Pe.Revit.Operations;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 using Serilog;
@@ -25,6 +26,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
 
     public static DocShadow For(RevitDocument document) {
         var basis = PeDocumentIdentity.Observe(document);
+        if (OperationMonitor.PreviewOf(basis.Fence.OpenId) != null) return new DocShadow { _basis = basis };
         var shadow = Shadows.GetOrAdd(Opening(basis.Fence), _ => new DocShadow());
         if (shadow._basis != null && shadow._basis != basis) shadow.Clear("missed observation");
         shadow._basis = basis;
@@ -43,11 +45,17 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
             return;
         }
         if (change.Complete && shadow._basis == change.After) return;
-        if (!change.Complete || shadow._basis != change.Before) shadow.Clear("incomplete observation");
+        if (change.Kind == DocumentChangeKind.Edit && OperationMonitor.PreviewOf(tracked.OpenId) is { } preview) {
+            if (shadow._basis == change.After) return;
+            if (shadow._basis != change.Before) shadow.Clear("missed observation");
+            preview.OnPreviewFailure(tracked, shadow.InvalidatePreview);
+        } else if (!change.Complete || shadow._basis != change.Before) shadow.Clear("incomplete observation");
         else if (!sandbox && change.Kind == DocumentChangeKind.Edit)
             shadow.Apply(change, id => FamiliesRelevance.ClassifyElement(tracked.Resolve(), id));
         shadow._basis = change.After;
     }
+
+    private void InvalidatePreview(TrackedDocument _) => this.Clear("unconfirmed preview rollback");
 
     public static void Evict(OpenFence fence) {
         if (Shadows.TryRemove(Opening(fence), out var shadow)) shadow.Clear("opening retired");

@@ -1,3 +1,4 @@
+import { authorLabel, type Author } from "@pe/host-contracts/agent/author";
 import { readIndex, type ReadIndex } from "../read-index.ts";
 import { criteriaLayer, criteriaValues, type DuctsInputs } from "@pe/ducts-contract/duct-inputs";
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
@@ -734,20 +735,26 @@ function checks(input: TriageInput): InboxItem[] {
   const name = (id: number) => subjectName("unnamed element", input.nameOf?.(id));
   const items: InboxItem[] = [];
   const awaiting = (
-    cells: Record<string, { edit?: { value?: unknown; by?: string } | null }> | undefined,
-  ) => Object.entries(cells ?? {}).filter(([, cell]) => cell.edit?.by === "pea");
+    cells: Record<string, { edit?: { value?: unknown; by?: Author } | null }> | undefined,
+  ) => Object.entries(cells ?? {}).filter(([, cell]) => cell.edit?.by && cell.edit.by !== "human");
   const segments = doc as unknown as Record<
     string,
-    Record<string, { edit?: { value?: unknown; by?: string } | null }> | undefined
+    Record<string, { edit?: { value?: unknown; by?: Author } | null }> | undefined
   > | null;
-  const suggestion = (segment: string, key: string, title: string, value: unknown, ids: number[]) =>
+  const suggestion = (
+    segment: string,
+    key: string,
+    title: string,
+    edit: { value?: unknown; by?: Author },
+    ids: number[],
+  ) =>
     items.push({
       key: `${segment}:${key}`,
       group: "check",
       kind: "suggestion",
       title,
-      status: `Pea staged ${valueWord(segment, value)}`,
-      tone: "pea",
+      status: `${authorLabel[edit.by!]} staged ${valueWord(segment, edit.value)}`,
+      tone: edit.by === "pea" ? "pea" : undefined,
       ids,
       note: null,
       verbs: [
@@ -776,7 +783,7 @@ function checks(input: TriageInput): InboxItem[] {
     for (const [key, cell] of awaiting(segments?.[segment])) {
       const id = Number(key);
       if (scope && !scope.members.has(id)) continue;
-      suggestion(segment, key, `${word} · ${name(id)}`, cell.edit!.value, [id]);
+      suggestion(segment, key, `${word} · ${name(id)}`, cell.edit!, [id]);
     }
   for (const [key, cell] of awaiting(segments?.rules)) {
     const rule = ruleByKey(key);
@@ -784,17 +791,17 @@ function checks(input: TriageInput): InboxItem[] {
       "rules",
       key,
       rule ? `Rule · ${rule.family} : ${rule.type}` : `Rule · ${key}`,
-      cell.edit!.value,
+      cell.edit!,
       [],
     );
   }
   for (const [key, cell] of awaiting(segments?.catalogs))
-    suggestion("catalogs", key, `Catalog link · ${key}`, cell.edit!.value, []);
+    suggestion("catalogs", key, `Catalog link · ${key}`, cell.edit!, []);
   const shown = new Set(findings.map((f) => f.id));
   for (const [key, cell] of awaiting(segments?.assumptions)) {
     if (!shown.has(key)) continue;
     const f = findings.find((x) => x.id === key)!;
-    suggestion("assumptions", key, `Ruling · ${f.note.slice(0, 60)}`, cell.edit!.value, [
+    suggestion("assumptions", key, `Ruling · ${f.note.slice(0, 60)}`, cell.edit!, [
       ...f.elementIds,
     ]);
   }

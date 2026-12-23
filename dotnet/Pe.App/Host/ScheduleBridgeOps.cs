@@ -30,7 +30,7 @@ internal static class ScheduleBridgeOps {
         return new ScheduleSpecCaptureData(schedule.Name, CaptureSpec(schedule));
     }
 
-    [Op("schedule.cells.apply", OpSubject.Elements, OpTouches.Metadata, Internal = true, Does = "Write reviewed schedule cells by their exact reviewed bindings (target element id, parameter id, storage, read-only, hasValue, raw value) in one transaction. Stale, missing, blocked, or conflicting evidence refuses per cell; results keep the request cell index and each cell's own target index. CurrentBinding targets carry native element label, UniqueId, parameter name, instance/type scope and formatted before value for write review.", Title = "Apply Schedule Cells", Finds = ["schedule", "cells", "apply", "binding", "reviewed", "write"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
+    [Op("schedule.cells.apply", OpSubject.Elements, OpTouches.Metadata, Internal = true, Does = "Write reviewed schedule cells by their exact reviewed bindings (target element id, parameter id, storage, read-only, hasValue, raw value) in one transaction. Stale, missing, blocked, or conflicting evidence refuses per cell; results keep the request cell index and each cell's own target index. CurrentBinding targets carry native element label, UniqueId, parameter name, instance/type scope and formatted before value for write review.", Title = "Apply Schedule Cells", Finds = ["schedule", "cells", "apply", "binding", "reviewed", "write"], Cost = OpCost.Mutation)]
     private static ScheduleCellApplyData ApplyCells(ScheduleCellApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         var target = document.Value;
@@ -41,7 +41,7 @@ internal static class ScheduleBridgeOps {
         catch (ArgumentException exception) { throw BridgeOperationExceptions.BadRequest(exception.Message); }
     }
 
-    [Op("schedule.apply", OpSubject.Document, OpTouches.Metadata, Internal = true, Does = "Create new schedules from saved specs and write a run receipt per member into its source pod. A batch runs in one Revit turn with a separate transaction per member.", Title = "Apply Schedule", Finds = ["schedule", "apply", "spec", "create", "receipt"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
+    [Op("schedule.apply", OpSubject.Document, OpTouches.Metadata, Internal = true, Does = "Create new schedules from saved specs and write a run receipt per member into its source pod. A batch runs in one Revit turn with a separate transaction per member.", Title = "Apply Schedule", Finds = ["schedule", "apply", "spec", "create", "receipt"], Cost = OpCost.Mutation)]
     private static ScheduleSpecApplyData Apply(ScheduleSpecApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         if (request.Items is { } items) {

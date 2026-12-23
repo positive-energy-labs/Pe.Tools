@@ -67,7 +67,6 @@
     "./tables.fixture": "./src/tables.fixture.ts",
     "./fixtures/manual-d-20261102.json": "./src/fixtures/manual-d-20261102.json",
     "./fixtures/manual-d-tables.json": "./src/fixtures/manual-d-tables.json",
-    "./published-calcs.fixture": "./src/published-calcs.fixture.ts",
     "./duct-systems/action-targets": "./src/duct-systems/action-targets.ts",
     "./duct-systems/equivalent-length": "./src/duct-systems/equivalent-length.ts",
     "./duct-systems/fan-headroom": "./src/duct-systems/fan-headroom.ts",

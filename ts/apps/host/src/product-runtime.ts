@@ -21,19 +21,25 @@ function merged<T>(
 export function bindProducts(
   hosts: readonly ReturnType<typeof implement<ProductDeclaration, HostOffers>>[],
 ) {
-  const productHomeReaders = Object.freeze(
-    merged(
-      "home reader",
-      hosts.map(({ homeReaders }) => homeReaders),
-    ),
+  const owners = new Map<string, string>();
+  const homes = hosts.flatMap(({ product }) =>
+    Object.values(product.homes)
+      .filter((home) => home.read === "product")
+      .map((home) => ({ home, id: product.id })),
   );
+  for (const { home, id } of homes) {
+    if (home.owner !== id) continue;
+    if (owners.has(home.key)) throw Error(`Duplicate product home ${home.key}`);
+    owners.set(home.key, id);
+  }
+  for (const { home } of homes)
+    if (owners.get(home.key) !== home.owner) throw Error(`No owner for product home ${home.key}`);
   const kinds = merged(
     "capture kind",
     hosts.map(({ product }) => product.captures),
   );
   return {
     productReads: hosts.flatMap(({ reads }) => reads),
-    productHomeReaders,
     productHttp: hosts.flatMap(({ http }) => http),
     productLocal: merged(
       "local operation",

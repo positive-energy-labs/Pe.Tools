@@ -4,5 +4,3 @@ import { peClient } from "./pe-client";
 export type Feedback = z.input<(typeof peRoutes)["feedback.submit"]["body"]>;
 export type FeedbackReceipt = z.output<(typeof peRoutes)["feedback.submit"]["output"]>;
 export const sendFeedback = (body: Feedback) => peClient.call("feedback.submit", { body });
-export const deliverFeedback = (id: string) =>
-  peClient.call("feedback.deliver", { params: { id } });

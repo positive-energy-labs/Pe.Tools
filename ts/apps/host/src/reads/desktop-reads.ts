@@ -32,6 +32,7 @@ import {
   type ReadR,
   type RegisteredRead,
 } from "@pe/host-core/reads";
+import { routeGraphReads } from "../catalog/routes.ts";
 import { commandTool } from "@pe/product-catalog/actions";
 import { latestTakeoff } from "@pe/rooms-host";
 import type { RouteWorkspace } from "@pe/runtime";
@@ -47,16 +48,16 @@ import { contentHomesFound } from "../content-roots.ts";
 import { makeFamiliesHeavyStore } from "../heavy-read-stores.ts";
 import { operationRows } from "../ops-catalog.ts";
 import type { openHostCatalog } from "../host-catalog.ts";
+import type { MachineOwner } from "../machine.ts";
 import { getHostStatus, listBridgeSessions } from "../local-ops.ts";
-import { readThreadWork, type NavigationSources } from "../navigation.ts";
+import { readThreadWork } from "../navigation.ts";
 import type { openShellState } from "../places.ts";
 import { productReads } from "../product-executors.generated.ts";
 import { readSchedule } from "../schedule-actions.ts";
-import type { DocumentRow } from "../session-inventory.ts";
 import type { openThreadPointers } from "../thread-pointers.ts";
 import { shellActivityRead, type activityReader } from "./shell-activity.ts";
 import { shellTimelineRead } from "./shell-timeline.ts";
-import { workTimelineRead } from "./work-timeline.ts";
+import { workTimelineRead, type hostTimeline } from "./work-timeline.ts";
 
 type ResourceRequest = z.output<typeof readingRequestSchema>;
 export type Resource = (request: ResourceRequest) => Effect.Effect<unknown, Refused, ReadR>;
@@ -66,12 +67,11 @@ export interface DesktopReadRuntime {
   resourceTimeoutMs?: number;
   productFile?: typeof ProductFileRead.Service;
   workspace?: RouteWorkspace;
-  journal?: ActionJournal["Service"];
+  timeline?: ReturnType<typeof hostTimeline>;
   fleet?: RevitFleet["Service"];
-  openDocuments?: () => Promise<readonly DocumentRow[]>;
   shellTimeline?: (
     args: unknown,
-    access: { readonly localHistory: boolean },
+    identified: boolean,
   ) => Promise<{ readonly view: ShellTimeline; readonly documents: ReadonlyArray<DocumentKey> }>;
 }
 const workDeps = (work: WorkKey): FeedDep[] => [
@@ -119,11 +119,12 @@ function resourceDeps(request: z.output<typeof readingRequestSchema>): readonly 
 }
 
 type ResourceSources = {
+  machine: MachineOwner["Service"];
   fleet: RevitFleet["Service"];
   journal: ActionJournal["Service"];
   shell: ReturnType<typeof openShellState>;
   workspace: RouteWorkspace;
-  navigation: NavigationSources;
+  openDocuments: () => Promise<unknown>;
   catalog: Effect.Success<ReturnType<typeof openHostCatalog>>["catalog"];
   pointers: Pick<ReturnType<typeof openThreadPointers>, "snapshot">;
 };
@@ -170,7 +171,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
     case "ops-catalog":
       return { operations: operationRows(hostOpCatalog) };
     case "inventory":
-      return yield* listBridgeSessions(fleet.roster);
+      return yield* listBridgeSessions(fleet.roster, source.machine);
     case "work": {
       const { kind: _kind, admission: _admission, ...work } = request;
       return yield* readPromise(() => workspace.read(work, work.route));
@@ -181,7 +182,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
           ?.acks ?? []
       );
     case "thread-work":
-      return yield* readPromise(() => readThreadWork(workspace, source.navigation));
+      return yield* readPromise(() => readThreadWork(workspace, source.openDocuments));
     case "thread-pointers":
       return source.pointers.snapshot(request.thread);
     case "receipts": {
@@ -310,6 +311,7 @@ export function makeDesktopReadDefinitions(
     );
   return [
     ...productReads,
+    ...routeGraphReads,
     designLayers,
     latestTakeoff,
     resource,

@@ -18,4 +18,11 @@ public sealed class OpCallGateGeometryTests {
     [Test]
     public void A_document_geometry_transact_read_is_admitted() =>
         Assert.DoesNotThrow(() => OpCallGate.Require(Definition(OpEffect.TransactRead), null));
+
+    [Test]
+    public void Internal_rehearsal_requires_the_host_operation() {
+        var definition = Definition(OpEffect.TransactRead) with { Key = "rehearsal.native-run", Internal = true };
+        Assert.Throws<BridgeOperationException>(() => OpCallGate.Require(definition, null));
+        Assert.DoesNotThrow(() => OpCallGate.Require(definition, "rehearsal.run"));
+    }
 }

@@ -1,5 +1,6 @@
 using Newtonsoft.Json;
 using Pe.Revit.Global.Services.Host;
+using Pe.Revit.Operations;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Serialization;
 using System.IO;
@@ -42,7 +43,19 @@ public sealed class ElementDigestDiffProofTests {
                 transaction.Commit();
             }
             var moved = Sync(local1);
+            OperationMonitor.Attach(app);
+            using (var watch = OperationMonitor.Watch(idsOf: local1)) {
+                watch.Preview(() => {
+                    using var transaction = new Transaction(local1, "Preview moving the wall");
+                    transaction.Start();
+                    ElementTransformUtils.MoveElement(local1, wall.Id, new XYZ(0, 7, 0));
+                    return transaction.Commit();
+                });
+                Assert.That(watch.Changes.Any(c => c.RolledBack && c.Ids!.Modified.Contains(wall.Id.Value())), Is.True);
+                Assert.That(watch.RecoveryUncertain, Is.False);
+            }
             var same = Sync(local1);
+            Assert.That(Occurrence(same).Gaps.Select(g => g.Reason), Does.Not.Contain("incomplete-edit"));
             SyncDigestStore.CollectFault = _ => throw new IOException("Simulated failed capture");
             Guid failed;
             try { failed = Sync(local1); } finally { SyncDigestStore.CollectFault = null; }

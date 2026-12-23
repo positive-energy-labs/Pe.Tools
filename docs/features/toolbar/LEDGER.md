@@ -42,7 +42,7 @@ The Revit-side surfaces for Pe items: the web strip (WebView2 in a ribbon panel)
 
 - Per-item shortcuts (W2-D/J5) remain owner-held for SDK release and adoption. Round 4 proved persistence through Revit's `KeyboardShortcuts.xml` with `SaveShortcuts`. Verify on the production path that two keys run their own items after restart and preserve unrelated bindings.
 - Drive the Do palette and shared catalog in Revit (J4), including Page and tool opens from the strip into the pane.
-- Rerun Project Home (J3) live. The act writes only the model pointer, under the exact document fence; no marker file is written ([ADR 0064](../../adr/0064-the-pointer-alone-binds-a-project-home.md)). On a central, teammates see the pointer after a synchronize, which stays held for the person.
+- Rerun Project Home (J3) live. The act writes only the model pointer, under the exact document fence; no marker file is written ([ADR 0064](../../adr/0064-the-pointer-alone-binds-a-project-home.md)). On a central, teammates see the pointer after a separate synchronization.
 - Drive the starter quick command with live Revit (J7).
 - Toolbar preview (J8). The preview must faithfully show the configured Page without executing it. In a 68px browser comparison, the scriptless sandbox showed the starter input but omitted the command matches that appeared in the normal frame. The normal frame retained the Page's action permissions, so the preview was withdrawn.
 - SDK: land `context.Ribbon.Declare` from `spike/ribbon-reconcile`, then Pe.App's native shortcut buttons consume it.

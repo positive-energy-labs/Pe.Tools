@@ -11,7 +11,7 @@ import {
   type WorkWriteAck,
 } from "@pe/host-contracts/agent/route-state";
 import type { SheetSlotData } from "@pe/host-contracts/agent/slots";
-import type { Writer } from "@pe/host-core/identity";
+import { workAuthor, type Writer } from "@pe/host-core/identity";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import type {
   WorkWrite as CoreWorkWrite,
@@ -22,146 +22,80 @@ import type {
 import { Effect } from "effect";
 import { z } from "zod";
 
-import {
-  projectWorks,
-  sameStep,
-  timelineJournal,
-  type TimelinePart,
-  type TimelineWork,
-} from "./work-timeline.ts";
+import type { TimelinePart } from "@pe/host-core/journal";
 
-interface RouteEnvelope<D> {
-  version: 1;
-  schemaVersion?: number;
-  revision: number;
-  doc: D;
+function refuse(
+  kind: Agent.RouteWriteKind,
+  error: string,
+  hint: string,
+  code?: Agent.RouteRefusalCode,
+): Agent.RouteRefusal {
+  return { ok: false, kind, error, hint, ...(code ? { code } : {}) };
 }
 
-type RouteLanded<D> = {
-  ok: true;
-  envelope: RouteEnvelope<D>;
-  changed: boolean;
-};
+const sameStep = (a: Agent.StepRef, b: Agent.StepRef): boolean =>
+  "step" in a ? "step" in b && a.step === b.step : "homeWrite" in b && a.homeWrite === b.homeWrite;
+
+type DocumentState = { revision: number; doc: unknown };
 
 const FORBIDDEN_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 
-function applyPatches<S extends z.ZodType>(
-  spec: RouteStateSpec<S>,
-  envelope: RouteEnvelope<unknown>,
+const observed = new Set(["basis", "reading", "snapshot", "takenAt", "readback", "consent"]);
+const seedEdit = Agent.deletableRung(z.unknown())
+  .extend(Agent.CALLER_META)
+  .loose()
+  .refine(Agent.oneWrite, Agent.ONE_WRITE);
+
+function checkInput(
+  path: RouteStatePatch["path"],
+  value: unknown,
+  mode: "apply" | "publish" | "seed",
+): void {
+  const key = path.at(-1);
+  if (key === "invalid") throw Error("Caller edits cannot supply invalid markers");
+  if (
+    mode !== "publish" &&
+    key === "by" &&
+    (path.at(-2) === "edit" || (path.length === 3 && path[0] === "excluded"))
+  )
+    throw Error("Caller edits cannot supply by");
+  if (mode === "seed" && key === "edit" && value != null) seedEdit.parse(value);
+  if (Array.isArray(value) || isRecord(value))
+    for (const [part, child] of Object.entries(value)) checkInput([...path, part], child, mode);
+}
+
+function applyPatches(
+  spec: RouteStateSpec<z.ZodType>,
+  prior: DocumentState,
   by: Agent.WorkAuthor,
   patches: readonly RouteStatePatch[],
-  expectedRevision: number,
-  trusted = false,
-  restore = false,
-): RouteLanded<z.infer<S>> | Agent.RouteRefusal {
-  const stale = checkRevision(envelope, expectedRevision);
-  if (stale) return stale;
-  if (
-    !restore &&
-    patches.some((patch) => patch.path.at(-1) === "invalid" || suppliedInvalid(patch.value))
-  )
-    return Agent.refuse(
-      "refused",
-      "Caller edits cannot supply invalid markers",
-      "Replace the cell with a valid edit.",
-    );
-  const observed = new Set(["basis", "reading", "snapshot", "takenAt", "readback", "consent"]);
-  if (!trusted && patches.some((patch) => observed.has(String(patch.path[0]))))
-    return Agent.refuse(
-      "refused",
-      "Host observations cannot be changed by an edit",
-      "Use the route's read or capture command.",
-    );
-
-  if (
-    !trusted &&
-    !restore &&
-    patches.some(
-      (patch) =>
-        (patch.path.at(-1) === "by" && patch.path.at(-2) === "edit") ||
-        (patch.path.at(-1) === "edit" &&
-          isRecord(patch.value) &&
-          Object.hasOwn(patch.value, "by")) ||
-        suppliedStamp(patch.value),
-    )
-  )
-    return Agent.refuse(
-      "refused",
-      "Caller edits cannot supply by",
-      "The host stamps the accepted edit's author.",
-    );
-
-  let draft = structuredClone(envelope.doc) as Record<string, unknown>;
-  try {
-    for (const patch of patches) {
-      if (restore && patch.path.length === 0) draft = structuredClone(patch.value) as typeof draft;
-      else applyPatch(draft, structuredClone(patch));
-    }
-  } catch (error) {
-    return Agent.refuse("error", message(error), "patch paths must address plain document keys.");
-  }
-  const invalidEdit = restore ? null : spec.validateEdit?.(draft, envelope.doc, by);
-  if (invalidEdit)
-    return Agent.refuse("refused", invalidEdit, "Correct the staged edit and try again.");
-  const stamped = restore ? draft : stampChanges(draft, envelope.doc, by, expectedRevision);
-  const checked = commitDoc(spec, envelope, stamped);
-  if (!checked.ok || restore || !spec.reconcileEdit) return checked;
-  return commitDoc(
-    spec,
-    envelope,
-    spec.reconcileEdit(checked.envelope.doc, patches) ?? checked.envelope.doc,
-  );
-}
-
-const suppliedStamp = (value: unknown): boolean =>
-  Array.isArray(value)
-    ? value.some(suppliedStamp)
-    : isRecord(value) &&
-      Object.entries(value).some(
-        ([key, child]) =>
-          (key === "edit" && isRecord(child) && Object.hasOwn(child, "by")) || suppliedStamp(child),
+  trusted: boolean,
+): { ok: true; doc: unknown } | Agent.RouteRefusal {
+  const draft = structuredClone(prior.doc) as Record<string, unknown>;
+  for (const patch of patches) {
+    if (!trusted && observed.has(String(patch.path[0])))
+      return refuse(
+        "refused",
+        "Host observations cannot be changed by an edit",
+        "Use the route's read or capture command.",
       );
-
-const suppliedInvalid = (value: unknown): boolean =>
-  Array.isArray(value)
-    ? value.some(suppliedInvalid)
-    : isRecord(value) &&
-      (Object.hasOwn(value, "invalid") || Object.values(value).some(suppliedInvalid));
-
-function checkRevision(
-  envelope: Pick<RouteEnvelope<unknown>, "revision">,
-  expectedRevision: number,
-): Agent.RouteRefusal | null {
-  return expectedRevision === envelope.revision
-    ? null
-    : {
-        ...Agent.refuse(
-          "refused",
-          `the document moved to r${envelope.revision}`,
-          "re-read before patching.",
-          "stale_revision",
-        ),
-        revision: envelope.revision,
-      };
-}
-
-function commitDoc<S extends z.ZodType>(
-  spec: RouteStateSpec<S>,
-  envelope: RouteEnvelope<unknown>,
-  next: unknown,
-): RouteLanded<z.infer<S>> | Agent.RouteRefusal {
-  const writeSchema = spec.schema instanceof z.ZodObject ? spec.schema.strict() : spec.schema;
-  const checked = writeSchema.safeParse(next);
+    try {
+      checkInput(patch.path, patch.value, trusted ? "publish" : "apply");
+    } catch (error) {
+      return refuse("refused", message(error), "Submit the value without host stamps.");
+    }
+    try {
+      applyPatch(draft, structuredClone(patch));
+    } catch (error) {
+      return refuse("error", message(error), "patch paths must address plain document keys.");
+    }
+  }
+  const problem = spec.validateEdit?.(draft, prior.doc, by);
+  if (problem) return refuse("refused", problem, "Correct the staged edit and try again.");
+  const checked = strictSchema(spec).safeParse(stampChanges(draft, prior.doc, by, prior.revision));
   if (!checked.success)
-    return Agent.refuse("error", "the patched document is invalid", formatZodError(checked.error));
-  const parsed = spec.schema.safeParse(next);
-  if (!parsed.success)
-    return Agent.refuse("error", "the patched document is invalid", formatZodError(parsed.error));
-  return {
-    ok: true,
-    envelope: { ...envelope, revision: envelope.revision + 1, doc: parsed.data },
-    changed: true,
-  };
+    return refuse("error", "the patched document is invalid", formatZodError(checked.error));
+  return { ok: true, doc: spec.reconcileEdit?.(checked.data, patches) ?? checked.data };
 }
 
 function applyPatch(root: Record<string, unknown>, patch: RouteStatePatch): void {
@@ -172,7 +106,7 @@ function applyPatch(root: Record<string, unknown>, patch: RouteStatePatch): void
   for (let index = 0; index < patch.path.length - 1; index++) {
     const segment = String(patch.path[index]);
     const next = node[segment];
-    if (next == null) node[segment] = {};
+    if (!Object.hasOwn(node, segment)) node[segment] = {};
     else if (!isRecord(next))
       throw new Error(`patch path ${formatPath(patch.path)} is not an object`);
     node = node[segment] as Record<string, unknown>;
@@ -250,71 +184,29 @@ function stampChanges(
   );
 }
 
-function draftEditSchema<V extends z.ZodType, E extends z.ZodRawShape = {}>(
-  value: V,
-  options?: { deletable?: boolean; extend?: E },
-): ReturnType<typeof callerEdit<V, E>>;
-function draftEditSchema(
-  value: z.ZodType,
-  { deletable = false, extend = {} }: { deletable?: boolean; extend?: z.ZodRawShape } = {},
-) {
-  return callerEdit(value, { deletable, extend });
-}
-const callerEdit = <V extends z.ZodType, E extends z.ZodRawShape>(
-  value: V,
-  { deletable, extend }: { deletable: boolean; extend: E },
-) =>
-  deletable
-    ? Agent.deletableRung(value)
-        .extend(Agent.CALLER_META)
-        .extend(extend)
-        .strict()
-        .refine(Agent.oneWrite, Agent.ONE_WRITE)
-    : Agent.valueRung(value)
-        .extend(Agent.CALLER_META)
-        .extend(extend)
-        .strict()
-        .refine(Agent.oneWrite, Agent.ONE_WRITE);
-
 const HISTORY_META_MAX_BYTES = 4096;
 
 export type WorkWrite = z.infer<typeof workWriteSchema>;
 
-const workAuthorOf = (
-  actor: Agent.ShellTimelineActor,
-): import("@pe/host-contracts/agent").WorkAuthor => (actor.kind === "pea" ? "pea" : "human");
-
-const stepOf = (edit: WorkEdit) =>
-  `${workAuthorOf(edit.record.actor)}:${edit.record.press ?? `r${edit.revision}`}`;
-
-function workEditAck(key: WorkKey, edit: WorkEdit, history: readonly WorkEdit[]): WorkWriteAck {
+function workEditAck(key: WorkKey, edit: WorkEdit): WorkWriteAck {
   const { record } = edit;
-  let restored: WorkEdit | undefined = edit;
-  while (restored?.record.kind === "restore") {
-    const target: number | undefined = restored.record.restores;
-    restored = history.find((other) => other.revision === target);
-  }
   const patch = (path: RouteStatePatch["path"], value: unknown): RouteStatePatch =>
     value === undefined ? { path: [...path] } : { path: [...path], value: structuredClone(value) };
   return {
     key,
     kind: record.kind === "retire" ? "publish" : record.kind,
-    by: workAuthorOf(record.actor),
-    actor: record.actor,
-    eventScope: key.binding === "document" ? { document: key.target } : null,
+    by: edit.author ? (workAuthor(record.actor)?.by ?? "unknown") : "unknown",
+    author: edit.author,
+    actor: edit.author ? record.actor : null,
     press: record.kind === "apply" ? (record.press ?? null) : null,
     ...(record.kind === "apply" && record.label !== undefined && { label: record.label }),
     ...(record.kind === "apply" && record.meta !== undefined && { meta: record.meta }),
-    ...(record.kind === "apply" && { step: stepOf(edit) }),
     ...(record.kind === "restore" && { restoreOf: record.restores }),
-    ...(record.kind === "restore" &&
-      restored?.record.kind === "apply" && { step: stepOf(restored) }),
-    ...(record.receipt !== undefined && { receiptId: record.receipt }),
+    receiptId: record.receipt ?? record.consumedBy,
     base: edit.base,
     revision: edit.revision,
     patches: record.changes.map(({ path, after }) => patch(path, after)),
     inverse: record.changes.map(({ path, before }) => patch(path, before)),
-    undoable: record.kind === "apply",
     at: record.at,
   };
 }
@@ -366,11 +258,6 @@ export type RouteWorkspaceEvent = {
   revision: number;
 };
 
-type WorkListener = (
-  result: { value: Awaited<ReturnType<RouteWorkspace["read"]>> } | { error: string },
-) => void;
-
-export type TimelineReceipts = () => Promise<readonly Agent.ActionStatus[]>;
 export type RouteWorkspaceOptions = {
   registrations: readonly RouteWorkspaceRegistration[];
   workRead: WorkRead["Service"];
@@ -379,7 +266,6 @@ export type RouteWorkspaceOptions = {
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
 };
 
-const ENVELOPE_VERSION = 1;
 const OPEN_REGISTER = { targetKey: "open-work", route: "register" };
 
 export class SaveAsOccupied extends Error {
@@ -391,19 +277,11 @@ export class SaveAsOccupied extends Error {
   }
 }
 
-const actorOf = (writer: Writer): Agent.ShellTimelineActor =>
-  Agent.shellTimelineActor(
-    writer.caller.kind === "page" && writer.caller.initiator
-      ? writer.caller.initiator
-      : writer.caller,
-  );
-
 export class RouteWorkspace {
   readonly #registry = new Map<string, RouteWorkspaceRegistration>();
   #tail = Promise.resolve();
   #lineageBlocked = false;
   readonly #heldLineage = new Map<string, SaveAsOccupied>();
-  readonly #observations = new Map<string, (listener: WorkListener) => () => void>();
   readonly #listeners = new Set<(event: RouteWorkspaceEvent) => void>();
   private readonly options: RouteWorkspaceOptions;
   constructor(options: RouteWorkspaceOptions) {
@@ -435,7 +313,8 @@ export class RouteWorkspace {
     toJsonSchema(registration.spec.schema);
     this.#registry.set(route, registration);
     const unregister = this.options.workRoutes.register(route, {
-      check: (doc) => storedProblem(registration.spec, doc),
+      check: (doc) => decodeStored(registration.spec, doc).problem,
+      defaults: () => registration.spec.schema.safeParse({}).data,
       schemaVersion: stamp,
     });
     return () => {
@@ -449,10 +328,6 @@ export class RouteWorkspace {
     return [...new Set([...this.#registry.keys(), ...also])].filter(
       (route) => !Agent.isFileWorkRoute(route),
     );
-  }
-
-  admittedRoutes(): import("@pe/host-contracts/agent").AdmittedView[] {
-    return [];
   }
 
   spec(workRoute: string): RouteStateSpec<z.ZodType> | undefined {
@@ -493,7 +368,7 @@ export class RouteWorkspace {
           return [];
         }
         const spec = this.#registry.get(record.route)?.spec;
-        const doc = spec && record.current ? decodeStored(spec, record.doc) : undefined;
+        const doc = spec && record.current ? decodeStored(spec, record.doc).doc : undefined;
         return [
           {
             id: Agent.workKey(scope),
@@ -525,54 +400,27 @@ export class RouteWorkspace {
   }
 
   view(scope: WorkKey, route: string) {
-    return this.#read(scope, route, true, true);
+    return this.#read(scope, route, true);
   }
 
-  async #read(scope: WorkKey, route: string, orEmpty: boolean, withHistory = false) {
+  async #read(scope: WorkKey, route: string, view: boolean) {
     const registration = this.#registry.get(route);
     if (!registration) return null;
     const { spec } = registration;
     return this.#serialized(async () => {
-      const envelope = await this.#load(scope, spec, orEmpty);
+      const envelope = await this.#load(scope, spec, view);
       if (!envelope) return null;
       return {
-        ...(withHistory && { history: await this.#history(scope, envelope.revision) }),
+        ...(view && { history: await this.#history(scope, envelope.revision) }),
         route,
         title: spec.title,
         description: spec.description,
         doc: structuredClone(envelope.doc),
         revision: envelope.revision,
         handle: Agent.workHandle(scope, envelope.revision),
-        schemaVersion: envelope.schemaVersion ?? null,
+        schemaVersion: spec.schemaVersion ?? 1,
         schema: toJsonSchema(spec.schema),
       };
-    });
-  }
-
-  write(
-    scope: WorkKey,
-    route: string,
-    writer: Writer,
-    input: WorkWrite,
-    receipts?: TimelineReceipts,
-  ) {
-    const actor = actorOf(writer);
-    if (actor.kind !== "human" && actor.kind !== "pea")
-      return Promise.resolve(
-        Agent.refuse(
-          "refused",
-          "Shared Work edits need a person or Pea",
-          "Edit through a person or Pea.",
-        ),
-      );
-    if (actor.kind === "human" && input.kind === "apply" && !input.press)
-      return Promise.resolve(
-        Agent.refuse("refused", "a human edit needs a press", "Mint a press before dispatch."),
-      );
-    return this.#apply(scope, route, writer, input.patches, input.expectedRevision, {
-      ...input,
-      trusted: false,
-      receipts,
     });
   }
 
@@ -584,29 +432,34 @@ export class RouteWorkspace {
     expectedRevision: number,
     receiptId?: string,
   ) {
-    return this.#apply(scope, route, writer, patches, expectedRevision, {
-      kind: "apply",
-      press: null,
-      trusted: true,
+    return this.#apply(
+      scope,
+      route,
+      writer,
+      { kind: "apply", patches, expectedRevision, press: null },
+      true,
       receiptId,
-    });
+    );
   }
-
+  write(scope: WorkKey, route: string, writer: Writer, input: WorkWrite) {
+    return this.#apply(scope, route, writer, input, false);
+  }
   async #apply(
     scope: WorkKey,
     route: string,
     writer: Writer,
-    patches: RouteStatePatch[],
-    expectedRevision: number,
-    context: Pick<WorkWrite, "press" | "kind" | "restoreOf" | "label" | "meta"> & {
-      trusted: boolean;
-      receiptId?: string;
-      receipts?: TimelineReceipts;
-    },
+    input: WorkWrite,
+    trusted: boolean,
+    receiptId?: string,
   ): Promise<Agent.RouteStateWriteResult> {
-    const by = workAuthorOf(actorOf(writer));
+    const { patches, expectedRevision, press, kind, restoreOf, label } = input;
+    const author = workAuthor(writer.caller);
+    if (!author) return refuse("refused", "Work needs an identified writer", "Check the session.");
+    const { by } = author;
+    if (!trusted && by === "human" && kind === "apply" && !press)
+      return refuse("refused", "a human edit needs a press", "Mint a press before dispatch.");
     if (scope.route !== route)
-      return Agent.refuse(
+      return refuse(
         "refused",
         "Work identity does not match the route",
         "Use the Work key for this route.",
@@ -614,7 +467,7 @@ export class RouteWorkspace {
     const registration = this.#registry.get(route);
     if (!registration) return unknownRoute(route);
 
-    let meta = context.meta;
+    let meta = input.meta;
     if (meta !== undefined) {
       const invalid = (
         code: Agent.HistoryMetaRefusalCode,
@@ -635,111 +488,93 @@ export class RouteWorkspace {
     return this.#serialized(async () => {
       const envelope = await this.#load(scope, registration.spec);
       if (!envelope)
-        return Agent.refuse(
+        return refuse(
           "refused",
           "Work has no initial value",
           "Provide Work matching the current schema before editing.",
         );
-      let write: ReturnType<CoreWorkWrite["Service"]["put"]>;
-      if (context.kind === "restore") {
-        const { acks } = await this.#history(scope, envelope.revision);
-        const recorded = acks.findLast((ack) => ack.revision === context.restoreOf);
-        if (
-          !recorded ||
-          Agent.canonicalRouteInput(recorded.inverse) !== Agent.canonicalRouteInput(patches) ||
-          envelope.revision !== expectedRevision
-        )
-          return Agent.refuse(
-            "refused",
-            "this inverse is unknown or its paths changed",
-            "Re-read Work and clear conflicting history.",
-          );
-        const refusal = await this.#restorable(
+      if (kind === "restore") {
+        if (!restoreOf) return refuse("refused", "This inverse is unknown", "Re-read Work.");
+        return this.#commit(
           scope,
-          by,
-          context.restoreOf,
-          envelope,
-          acks,
-          context.receipts,
-        );
-        if (refusal) return refusal;
-        write = this.options.workWrite.undo(scope, writer, {
-          restoreOf: recorded.revision,
-          expectedRevision,
-        });
-      } else {
-        const applied = applyPatches(
-          registration.spec,
-          envelope,
-          by,
-          patches,
-          expectedRevision,
-          context.trusted,
-        );
-        const landed =
-          (applied.ok &&
-            (await registration.admit?.(applied.envelope.doc, patches, {
-              scope,
-              by,
-              prior: envelope.doc,
-            }))) ||
-          applied;
-        if (!landed.ok) return landed;
-        write = this.options.workWrite.put(
-          scope,
-          {
-            doc: landed.envelope.doc,
+          this.options.workWrite.undo(scope, writer, {
+            restoreOf,
             expectedRevision,
-            kind: context.trusted ? "publish" : "apply",
-            ...(!context.trusted && { press: context.press }),
-            ...(context.label !== undefined && { label: context.label }),
-            ...(meta !== undefined && { meta }),
-            ...(context.receiptId !== undefined && { receipt: context.receiptId }),
-          },
-          writer,
+            inverse: patches,
+          }),
         );
       }
-      const outcome = await this.options.run(Effect.result(write));
-      if (outcome._tag === "Failure")
-        return Agent.refuse(
-          "refused",
-          outcome.failure.message,
-          "Re-read Work before retrying.",
-          outcome.failure.problem === "work.stale" ? "stale_revision" : undefined,
-        );
-      const written = outcome.success;
-      const { acks } = await this.#history(scope, written.revision);
-      this.#announce(scope, written.revision);
-      return {
-        ok: true,
-        revision: written.revision,
-        handle: Agent.workHandle(scope, written.revision),
-        doc: structuredClone(written.doc),
-        write: ackAt(acks, written.revision),
-      };
+      if (expectedRevision !== envelope.revision)
+        return {
+          ...refuse(
+            "refused",
+            `the document moved to r${envelope.revision}`,
+            "re-read before patching.",
+            "stale_revision",
+          ),
+          revision: envelope.revision,
+        };
+      const applied = applyPatches(registration.spec, envelope, by, patches, trusted);
+      if (!applied.ok) return applied;
+      const refusal = await registration.admit?.(applied.doc, patches, {
+        scope,
+        by,
+        prior: envelope.doc,
+      });
+      if (refusal) return refusal;
+      return this.#commit(
+        scope,
+        this.options.workWrite.put(
+          scope,
+          {
+            doc: applied.doc,
+            expectedRevision,
+            kind: trusted ? "publish" : "apply",
+            ...(!trusted && { press }),
+            label,
+            meta,
+            receipt: receiptId,
+          },
+          writer,
+        ),
+      );
     });
+  }
+
+  async #commit(
+    scope: WorkKey,
+    write: ReturnType<CoreWorkWrite["Service"]["put"]>,
+    seed = false,
+  ): Promise<Agent.RouteStateWriteResult> {
+    const outcome = await this.options.run(Effect.result(write));
+    if (outcome._tag === "Failure") {
+      const stale = outcome.failure.problem === "work.stale";
+      if (seed && stale) return refuse("refused", "Work already exists", "Open the existing Work.");
+      return refuse(
+        "refused",
+        outcome.failure.message,
+        "Re-read Work before retrying.",
+        stale ? "stale_revision" : undefined,
+      );
+    }
+    const { revision, doc } = outcome.success;
+    const { acks } = await this.#history(scope, revision);
+    this.#announce(scope, revision);
+    return {
+      ok: true,
+      revision,
+      doc,
+      handle: Agent.workHandle(scope, revision),
+      write: ackAt(acks, revision),
+    };
   }
 
   async #history(scope: WorkKey, revision: number) {
     const edits = await this.options.run(
       this.options.workRead.history(scope).pipe(Effect.provide(FeedDepsNoopLayer)),
     );
-    const acks = edits.map((edit) => workEditAck(scope, edit, edits));
+    const acks = edits.map((edit) => workEditAck(scope, edit));
     return { from: acks[0]?.revision ?? revision + 1, acks };
-  }
-
-  async #timelineWorks(works: readonly WorkKey[]): Promise<TimelineWork[]> {
-    const read: TimelineWork[] = [];
-    for (const key of works) {
-      const view = await this.#read(key, key.route, true, true);
-      if (view)
-        read.push({
-          key,
-          snapshot: { revision: view.revision, doc: view.doc },
-          acks: view.history?.acks ?? [],
-        });
-    }
-    return read;
   }
 
   async documentWorkHistory(document: import("@pe/host-contracts/agent").DocumentKey) {
@@ -754,119 +589,71 @@ export class RouteWorkspace {
     });
   }
 
-  async #restorable(
-    scope: WorkKey,
-    by: Agent.WorkAuthor,
-    restoreOf: number | undefined,
-    envelope: { revision: number; doc: unknown },
-    acks: readonly WorkWriteAck[],
-    receipts: TimelineReceipts | undefined,
-  ): Promise<Agent.RouteStateWriteResult | null> {
-    if (!receipts)
-      return Agent.refuse(
-        "refused",
-        "A restore needs the host's receipts",
-        "Undo through the Timeline step door.",
-      );
-    const part = projectWorks(
-      [
-        {
-          key: scope,
-          snapshot: { revision: envelope.revision, doc: envelope.doc },
-          acks,
-        },
-      ],
-      await receipts(),
-      by,
-    );
-    const candidate = [part.undo, part.redo].find(
-      (next) => next && "work" in next.ref && next.ref.revision === restoreOf,
-    );
-    if (!candidate)
-      return Agent.refuse(
-        "refused",
-        `Restoring r${restoreOf} is not ${by === "pea" ? "Pea's" : "the person's"} own next Timeline step on this Work`,
-        "Re-read the Timeline.",
-      );
-    return candidate.refusal
-      ? Agent.refuse("refused", candidate.refusal, "Re-read the Timeline.")
-      : null;
+  timeline(works: readonly WorkKey[], author: string | null, home?: () => Promise<TimelinePart>) {
+    return this.#serialized(async (): Promise<Agent.WorkTimeline> => {
+      const { rows, undo, redo } = await this.#select(works, author, home);
+      return {
+        rows,
+        undo: undo && !undo.refusal ? undo.ref : null,
+        redo: redo && !redo.refusal ? redo.ref : null,
+        refusal: { undo: undo?.refusal ?? null, redo: redo?.refusal ?? null },
+      };
+    });
   }
 
-  async timeline(
+  async #select(
     works: readonly WorkKey[],
-    by: Agent.WorkAuthor,
-    receipts: readonly Agent.ActionStatus[],
-  ): Promise<TimelinePart> {
-    return projectWorks(await this.#timelineWorks(works), receipts, by);
+    author: string | null,
+    home?: () => Promise<TimelinePart>,
+  ) {
+    const members = works.filter((key) => this.#registry.has(key.route));
+    return this.options.run(this.options.workRead.timeline(members, author, await home?.()));
   }
 
-  async step(
+  step(
     works: readonly WorkKey[],
     writer: Writer,
     direction: "undo" | "redo",
     expected: Agent.StepRef,
-    receipts: TimelineReceipts,
-  ): Promise<Agent.RouteStateWriteResult> {
-    const by = workAuthorOf(actorOf(writer));
-    const read = await this.#timelineWorks(works);
-    const sampled = await receipts();
-    const journals = read.map((work) => timelineJournal(work, sampled));
-    const candidate = projectWorks(read, sampled, by, journals)[direction];
-    if (!candidate)
-      return Agent.refuse("refused", `Nothing to ${direction}`, "Re-read the Timeline.");
-    if (!sameStep(candidate.ref, expected))
-      return Agent.refuse(
-        "refused",
-        `The Timeline changed: ${direction} would now take "${candidate.ref.label}"`,
-        "Re-read the Timeline.",
-        "stale_revision",
-      );
-    if (candidate.refusal)
-      return Agent.refuse("refused", candidate.refusal, "Re-read the Timeline.");
-    const index = read.findIndex(
-      (work) =>
-        "work" in candidate.ref && Agent.workKey(work.key) === Agent.workKey(candidate.ref.work),
-    );
-    const scope = read[index]!.key;
-    let accepted: Agent.RouteStateWriteResult | undefined;
-    const result = await journals[index]![direction](
-      async (write) => {
-        accepted = await this.write(scope, scope.route, writer, write, receipts);
-        return accepted;
-      },
-      undefined,
-      by,
-    );
-    return result.ok && accepted
-      ? accepted
-      : Agent.refuse(
+    home?: () => Promise<TimelinePart>,
+    undoHome?: (ref: Agent.StepRef) => Promise<unknown>,
+  ) {
+    return this.#serialized(async () => {
+      const next = (await this.#select(works, workAuthor(writer.caller)?.key ?? null, home))[
+        direction
+      ];
+      if (!next || !sameStep(next.ref, expected))
+        return refuse(
           "refused",
-          result.ok ? "Nothing restored" : result.message,
+          "The Timeline changed. Nothing was restored.",
           "Re-read the Timeline.",
+          "stale_revision",
         );
+      if (next.refusal) return refuse("refused", next.refusal, "Re-read the Timeline.");
+      if ("homeWrite" in next.ref && undoHome) return undoHome(next.ref);
+      if (!next.plan) throw Error("Missing Work step");
+      let revision = next.plan.head;
+      let result: Agent.RouteStateWriteResult | undefined;
+      const key = next.plan.key;
+      for (const restoreOf of next.plan.revisions) {
+        result = await this.#commit(
+          key,
+          this.options.workWrite.undo(key, writer, { restoreOf, expectedRevision: revision }),
+        );
+        if (!result.ok) return result;
+        revision = result.revision;
+      }
+      return result;
+    });
   }
 
-  validateSeed(scope: WorkKey, seed: unknown): unknown {
+  validateSeed(scope: WorkKey, seed: unknown, writer: Writer): unknown {
+    const author = workAuthor(writer.caller);
+    if (!author) throw Error("Work needs an identified writer");
     const registration = this.#registry.get(scope.route);
     if (!registration) throw Error(`Unknown Work route ${scope.route}`);
-    const edit = draftEditSchema(z.unknown(), { deletable: true }).loose();
-    const validate = (node: unknown): void => {
-      if (Array.isArray(node)) return node.forEach(validate);
-      if (!node || typeof node !== "object") return;
-      if (Object.hasOwn(node, "invalid")) throw Error("Caller seeds cannot supply invalid markers");
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "edit") {
-          if (value && typeof value === "object" && Object.hasOwn(value, "by"))
-            z.never().parse(Reflect.get(value, "by"));
-          if (value != null) edit.parse(value);
-        }
-        validate(value);
-      }
-    };
-    validate(seed);
-    registration.spec.schema.parse(stampChanges(seed, undefined, "human", 0));
-    return seed;
+    checkInput([], seed, "seed");
+    return registration.spec.schema.parse(stampChanges(seed, undefined, author.by, 0));
   }
 
   async start(
@@ -875,92 +662,23 @@ export class RouteWorkspace {
     writer: Writer,
     receiptId?: string,
   ): Promise<Agent.RouteStateWriteResult> {
-    const by = workAuthorOf(actorOf(writer));
-    const input = this.validateSeed(scope, seed);
-    const registration = this.#registry.get(scope.route);
-    if (!registration) throw Error(`Unknown Work route ${scope.route}`);
-    const doc = registration.spec.schema.parse(stampChanges(input, undefined, by, 0));
-    return this.#serialized(async () => {
-      const write = this.options.workWrite.put(
+    const doc = this.validateSeed(scope, seed, writer);
+    return this.#serialized(() =>
+      this.#commit(
         scope,
-        {
-          doc,
-          expectedRevision: 0,
-          kind: "publish",
-          ...(receiptId !== undefined && { receipt: receiptId }),
-        },
-        writer,
-      );
-      const outcome = await this.options.run(Effect.result(write));
-      if (outcome._tag === "Failure")
-        return outcome.failure.problem === "work.stale"
-          ? Agent.refuse("refused", "Work already exists", "Open the existing Work.")
-          : Agent.refuse("refused", outcome.failure.message, "Re-read Work before retrying.");
-      const written = outcome.success;
-      const { acks } = await this.#history(scope, written.revision);
-      this.#announce(scope, written.revision);
-      return {
-        ok: true,
-        revision: written.revision,
-        handle: Agent.workHandle(scope, written.revision),
-        doc: structuredClone(written.doc),
-        write: ackAt(acks, written.revision),
-      };
-    });
-  }
-
-  observe(
-    scope: WorkKey,
-    route: string,
-    listener: WorkListener,
-    orEmpty = false,
-    withHistory = false,
-  ): () => void {
-    const target = Agent.workKey(scope);
-    const key = JSON.stringify([target, route, orEmpty, withHistory]);
-    const existing = this.#observations.get(key);
-    if (existing) return existing(listener);
-
-    const listeners = new Set<WorkListener>();
-    let pending = false;
-    let dirty = false;
-    const refresh = () => {
-      dirty = true;
-      if (pending) return;
-      pending = true;
-      queueMicrotask(async () => {
-        try {
-          while (dirty && listeners.size) {
-            dirty = false;
-            const result = await this.#read(scope, route, orEmpty, withHistory).then(
-              (value) => ({ value }),
-              (error: unknown) => ({
-                error: error instanceof Error ? error.message : String(error),
-              }),
-            );
-            if (!dirty) for (const accept of listeners) accept(result);
-          }
-        } finally {
-          pending = false;
-        }
-      });
-    };
-    const stop = this.subscribe((event) => {
-      if (event.route === route && Agent.workKey(event.scope) === target) refresh();
-    });
-    const attach = (receive: WorkListener) => {
-      const accept: WorkListener = (value) => receive(value);
-      listeners.add(accept);
-      refresh();
-      return () => {
-        if (listeners.delete(accept) && !listeners.size) {
-          this.#observations.delete(key);
-          stop();
-        }
-      };
-    };
-    this.#observations.set(key, attach);
-    return attach(listener);
+        this.options.workWrite.put(
+          scope,
+          {
+            doc,
+            expectedRevision: 0,
+            kind: "publish",
+            receipt: receiptId,
+          },
+          writer,
+        ),
+        true,
+      ),
+    );
   }
 
   subscribe(listener: (event: RouteWorkspaceEvent) => void): () => void {
@@ -972,28 +690,18 @@ export class RouteWorkspace {
     return this.#serialized(async () => this.#announce(scope, revision));
   }
 
-  #load(
-    scope: WorkKey,
-    spec: RouteStateSpec<z.ZodType>,
-    create?: boolean,
-  ): Promise<RouteEnvelope<unknown> | null>;
   async #load(
     scope: WorkKey,
     spec: RouteStateSpec<z.ZodType>,
     create = true,
-  ): Promise<RouteEnvelope<unknown> | null> {
+  ): Promise<DocumentState | null> {
     await this.ready;
     const stored = await this.options.run(
       this.options.workRead.get(scope).pipe(Effect.provide(FeedDepsNoopLayer)),
     );
-    const doc = stored.revision > 0 ? decodeStored(spec, stored.doc) : undefined;
-    if (doc === undefined) return create ? emptyEnvelope(spec, stored.revision) : null;
-    return {
-      version: ENVELOPE_VERSION,
-      schemaVersion: spec.schemaVersion ?? 1,
-      revision: stored.revision,
-      doc,
-    };
+    const doc = stored.revision > 0 ? decodeStored(spec, stored.doc).doc : undefined;
+    const value = doc === undefined && create ? spec.schema.safeParse({}).data : doc;
+    return value === undefined ? null : { revision: stored.revision, doc: value };
   }
 
   applyDocumentLineage(moves: readonly LineageWorkMove[], publish: () => void): Promise<void> {
@@ -1098,33 +806,17 @@ function ackAt(acks: readonly WorkWriteAck[], revision: number): WorkWriteAck {
   return ack;
 }
 
-function emptyEnvelope(
-  spec: RouteStateSpec<z.ZodType>,
-  revision = 0,
-): RouteEnvelope<unknown> | null {
-  const empty = spec.schema.safeParse({});
-  if (!empty.success) return null;
-  return {
-    version: ENVELOPE_VERSION,
-    schemaVersion: spec.schemaVersion ?? 1,
-    revision,
-    doc: empty.data,
-  };
-}
+const strictSchema = (spec: RouteStateSpec<z.ZodType>) =>
+  spec.schema instanceof z.ZodObject ? spec.schema.strict() : spec.schema;
 
-function storedProblem(spec: RouteStateSpec<z.ZodType>, doc: unknown): string | null {
-  const schema = spec.schema instanceof z.ZodObject ? spec.schema.strict() : spec.schema;
-  const parsed = schema.safeParse(doc);
-  if (!parsed.success) return z.prettifyError(parsed.error);
-  return stagedRows(spec.route, doc).some((row) => row.by == null)
-    ? "Staged Work has no caller stamp"
-    : null;
-}
-
-function decodeStored(spec: RouteStateSpec<z.ZodType>, doc: unknown): unknown {
-  if (storedProblem(spec, doc)) return undefined;
-  const schema = spec.schema instanceof z.ZodObject ? spec.schema.strict() : spec.schema;
-  return schema.parse(doc);
+function decodeStored(spec: RouteStateSpec<z.ZodType>, doc: unknown) {
+  const parsed = strictSchema(spec).safeParse(doc);
+  const problem = !parsed.success
+    ? z.prettifyError(parsed.error)
+    : stagedRows(spec.route, doc).some((row) => row.by == null)
+      ? "Staged Work has no caller stamp"
+      : null;
+  return { problem, doc: problem ? undefined : parsed.data };
 }
 
 function stagedRows(route: string, raw: unknown) {

@@ -73,7 +73,6 @@ export function usePictureScene(
   scope: PictureScope,
   refreshing: boolean,
   cuts: SceneMeshes["cuts"] = NO_CUTS,
-  fixture?: SceneMeshes | null,
 ) {
   const { document, revision, request } = live;
   const elements = useElementIndex();
@@ -84,10 +83,10 @@ export function usePictureScene(
   const design = useDesign();
   const ask = useMemo(
     () =>
-      document && request && !fixture
+      document && request
         ? sceneQuestion(document, revision, request, elements, point, design)
         : null,
-    [document, revision, request, fixture, elements, point, design],
+    [document, revision, request, elements, point, design],
   );
   const now = useSceneSource(ask);
   const last = useRef<Kept | null>(null);
@@ -102,13 +101,10 @@ export function usePictureScene(
   const shown = now.meshes ? now : (last.current?.read ?? now);
   const focus = base.current?.read.meshes ?? null;
   const meshes = useMemo(
-    () => fixture ?? (shown.meshes && clipMeshes(shown.meshes, cuts)),
-    [fixture, shown.meshes, cuts],
+    () => shown.meshes && clipMeshes(shown.meshes, cuts),
+    [shown.meshes, cuts],
   );
-  const focusMeshes = useMemo(
-    () => fixture ?? (focus && clipMeshes(focus, cuts)),
-    [fixture, focus, cuts],
-  );
+  const focusMeshes = useMemo(() => focus && clipMeshes(focus, cuts), [focus, cuts]);
   const pending = now.pending || refreshing;
   const held = !now.meshes && last.current?.scope.focus !== scope.focus ? last.current : null;
   const metadata: Psc1Metadata | null = shown.metadata;
@@ -126,7 +122,7 @@ export function usePictureScene(
       capturing: now.pending,
       error: focus ? null : now.error,
       contextError: focus ? now.error : null,
-      focusReady: !!(fixture ?? focus),
+      focusReady: !!focus,
       omittedElements: metadata?.omittedElements ?? 0,
       unavailableElements: metadata?.unavailableElements.length ?? 0,
       completeness: metadata?.completeness ?? null,

@@ -52,7 +52,7 @@ public class Ribbon {
 
     internal static RibbonCommandListData ListCommands(UIApplication uiApp, int maxRows) {
         var commands = GetAllCommands(includeDisabled: true)
-            .Where(command => Commands.TryGetBuiltinRibbonCommand(command.Id, out var held) && !held)
+            .Where(command => Commands.IsBuiltinRibbonCommand(command.Id))
             .ToArray();
         var shortcuts = ShortcutsService.Instance;
         var shortcutMetadata = shortcuts.GetAllShortcuts();
@@ -81,11 +81,8 @@ public class Ribbon {
     }
 
     internal static Result<RevitCommandId> ResolvePostableCommand(UIApplication uiApp, string id) {
-        if (string.IsNullOrWhiteSpace(id) || !Commands.TryGetBuiltinRibbonCommand(id, out var held))
+        if (string.IsNullOrWhiteSpace(id) || !Commands.IsBuiltinRibbonCommand(id))
             return new InvalidOperationException("Only supported built-in ribbon commands can be posted.");
-        if (held)
-            return new InvalidOperationException("This command is held for the person to run in Revit.");
-
         return ((CommandRef)id).GetPostableCommandId(uiApp);
     }
 

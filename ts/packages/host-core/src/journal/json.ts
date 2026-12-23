@@ -14,12 +14,13 @@ export const canonicalJson = (value: unknown): string =>
       : inner,
   ) ?? "null";
 
-export const sameJson = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
+export const sameJson = (a: unknown, b: unknown) =>
+  a === undefined || b === undefined ? a === b : canonicalJson(a) === canonicalJson(b);
 
 export const valueAt = (root: unknown, path: WorkPath): unknown =>
   path.reduce<unknown>(
     (node, segment) =>
-      Array.isArray(node) || isRecord(node)
+      (Array.isArray(node) || isRecord(node)) && Object.hasOwn(node, segment)
         ? (node as Record<string | number, unknown>)[segment]
         : undefined,
     root,
@@ -37,7 +38,13 @@ export function setAt(root: unknown, path: WorkPath, value: unknown): unknown {
         : {};
   const next = setAt((base as Record<string | number, unknown>)[head], rest, value);
   if (next === undefined && !Array.isArray(base)) delete (base as Record<string, unknown>)[head];
-  else (base as Record<string | number, unknown>)[head] = next;
+  else
+    Object.defineProperty(base, head, {
+      value: next,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
   return base;
 }
 
@@ -50,7 +57,7 @@ export function changedPaths(a: unknown, b: unknown, at: WorkPath = []): WorkPat
 }
 
 export const overlaps = (a: WorkPath, b: WorkPath) =>
-  a.slice(0, Math.min(a.length, b.length)).every((segment, i) => segment === b[i]);
+  a.slice(0, Math.min(a.length, b.length)).every((segment, i) => String(segment) === String(b[i]));
 
 export const workAddress = (key: WorkKey): string =>
   key.binding === "document"

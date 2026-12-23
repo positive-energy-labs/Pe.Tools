@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { AppSurface, Machine, Reading } from "@pe/host-contracts/agent";
 import { OutcomeLine } from "@pe/ui/write";
-import { useDiagnostics, type DiagnosticsState } from "#/host/diagnostics";
+import { useDiagnostics } from "#/host/diagnostics";
 import { attention } from "@pe/host-contracts/agent";
 import { autoOpen, disconnected, hhmm, machineOf, revitState, type GroupKey } from "./model";
 import { RevitGroup } from "./revit";
@@ -14,7 +14,6 @@ import { OsNoticeSettings } from "./os-notices";
 import { StartupSettings } from "./startup";
 import { UpdateGroup } from "./update";
 import { updateSaid } from "./update-state";
-import { SEED_REFUSAL } from "./use-machine";
 
 type Group = {
   key: GroupKey;
@@ -24,29 +23,21 @@ type Group = {
   body: ReactNode;
 };
 
-function DiagnosticsLine({ state }: { state: DiagnosticsState }) {
-  if (state.delivery === "idle")
-    return <OutcomeLine kind="advisory" text="This window has detected no problems." />;
-  if (state.delivery === "delivered" && !state.pending && !state.dropped && !state.refused)
-    return <OutcomeLine kind="ok" text="All problem reports were sent." />;
-  if (state.delivery === "sending")
-    return <OutcomeLine kind="busy" text="This window is sending a problem report." />;
-  return (
+function Diagnostics() {
+  const recent = useDiagnostics();
+  return recent.length ? (
     <OutcomeLine
       kind="error"
-      text="Some problem reports weren’t delivered."
-      detail={JSON.stringify(state, null, 2)}
+      text="Recent problems in this window"
+      detail={JSON.stringify(recent, null, 2)}
     />
+  ) : (
+    <OutcomeLine kind="advisory" text="This window has detected no problems." />
   );
-}
-
-function Diagnostics() {
-  return <DiagnosticsLine state={useDiagnostics()} />;
 }
 
 export function SettingsBody({
   reading,
-  fixture,
   shell,
   group,
   session,
@@ -54,7 +45,6 @@ export function SettingsBody({
   appearance = true,
 }: {
   reading: Reading<Machine>;
-  fixture: boolean;
   shell: AppSurface;
   group?: GroupKey | null;
   session?: string;
@@ -64,11 +54,7 @@ export function SettingsBody({
   const machine = machineOf(reading);
   const gap = reading.state !== "ready";
   const waits = machine ? attention(machine) : [];
-  const refusal = fixture
-    ? SEED_REFUSAL
-    : gap
-      ? "Settings are out of date. This action is unavailable."
-      : null;
+  const refusal = gap ? "Settings are out of date. This action is unavailable." : null;
   const unread = (key: GroupKey, label: string): Group => ({
     key,
     label,
@@ -103,7 +89,7 @@ export function SettingsBody({
           label: "Update",
           state: updateSaid(machine).text,
           tone: updateSaid(machine).tone,
-          body: <UpdateGroup reading={reading} fixture={fixture} />,
+          body: <UpdateGroup reading={reading} />,
         },
         {
           key: "host",
@@ -113,10 +99,10 @@ export function SettingsBody({
             : "Unknown version",
           body: (
             <div className="flex flex-col gap-3">
-              <HostGroup machine={machine} surface={shell} fixture={fixture} stale={gap} />
+              <HostGroup machine={machine} surface={shell} stale={gap} />
               <HomesSettings refusal={refusal} />
               <ApertureCard refusal={refusal} />
-              <StartupSettings machine={machine} fixture={fixture} />
+              <StartupSettings machine={machine} />
             </div>
           ),
         },

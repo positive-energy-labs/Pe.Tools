@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import { pairingIdSchema } from "@pe/host-contracts/agent";
 import {
   PrincipalVerifier,
   type PersonRole,
@@ -145,10 +146,14 @@ export function desktopPrincipalVerifierLayer(
         }).pipe(Effect.orElseSucceed(() => ({ kind: "rejected" }) as const));
 
         if (auth.kind === "absent") return { kind: "absent" };
-        if (auth.kind === "rejected") return { kind: "rejected" };
+        if (auth.kind !== "authenticated") return { kind: "rejected" };
+        const dpop = auth.sessionKind === "dpop-access-token";
+        const device = dpop ? pairingIdSchema.safeParse(auth.pairingId).data : undefined;
+        if (dpop && !device && auth.role === "owner") return { kind: "rejected" };
         return {
           kind: "person",
           role: auth.role,
+          ...(device ? { device } : {}),
           ...(auth.sessionKind ? { login: `${auth.role}:${auth.sessionKind}` } : {}),
         };
       });

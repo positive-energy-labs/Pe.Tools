@@ -3,7 +3,6 @@ import {
   feedDep,
   sdkReadingSchema,
   shellTimelineArgsSchema,
-  type AdmittedRoutes,
   type FeedDep,
 } from "@pe/host-contracts/agent";
 import { outwardSendsKind } from "@pe/host-contracts/node/outward-sends";
@@ -31,7 +30,6 @@ import {
   ContentStore,
   FactClock,
   HeavyReadCache,
-  HomeRead,
   HomesService,
   ReadDoor,
   RequestIdentity,
@@ -41,7 +39,6 @@ import {
   SpaceObservations,
   SpaceRunner,
   SpaceStagingInbox,
-  WorkRead,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 
@@ -62,15 +59,14 @@ import { Context, Effect, FiberSet, Layer, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 import { unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
-import { alignBootstrap } from "./bootstrap.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { publishFeedSources } from "./feed.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { importShippedPods } from "./installed-pods.ts";
-import { MachineOwner, hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
-import { readWorkCensus, type NavigationSources } from "./navigation.ts";
+import { MachineOwner, machineSources } from "./machine.ts";
+import { readWorkCensus } from "./navigation.ts";
 import { resolvePodActScript } from "./operation-script.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import {
@@ -88,7 +84,7 @@ import {
   shellTimelineLogFact,
   timelineDesign,
 } from "./reads/shell-timeline.ts";
-import { registerTimelineSource } from "./reads/work-timeline.ts";
+import { hostTimeline } from "./reads/work-timeline.ts";
 import { ReceiptExport } from "./receipt-export.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
@@ -117,6 +113,34 @@ function readOutwardSends(machine: StateRoot): OutwardSend[] {
   return read.kind === "ok" ? read.values : [];
 }
 
+export const desktopMachineLayer = (peaActive?: () => boolean) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const config = yield* DesktopHostConfig;
+      const telemetry = yield* ReceiptExport;
+      const sources = machineSources(
+        yield* RevitFleet,
+        yield* UpdateReader,
+        config,
+        (yield* HostLifecycle).handle,
+      );
+      return MachineOwner.layer(sources, {
+        yearsState: config.stateTree().directory("host", config.serviceName),
+        fault: (fault) =>
+          telemetry.track(
+            telemetry.record({
+              kind: "diagnostic",
+              code: fault.kind === "deadline" ? "reading.timeout" : "reading.failed",
+              readingKind: "machine",
+              readingLeg: fault.leg,
+              elapsedMs: fault.elapsedMs,
+            }),
+          ),
+        automaticUpdates: config.lane === "installed" && peaActive ? { peaActive } : undefined,
+      });
+    }),
+  );
+
 const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   facts: HostFacts,
   readRecents: Effect.Effect<unknown, unknown>,
@@ -124,7 +148,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime: DesktopReadRuntime,
   callOwners: CallRouteOwners,
   readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
-  peaActive: (() => boolean) | undefined,
 ) {
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
@@ -135,10 +158,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const readDoor = yield* ReadDoor;
   const history = yield* CheckpointHistory;
   const selections = yield* DesignSelectionResolver;
-  const homeRead = yield* HomeRead;
-  const workRead = yield* WorkRead;
   const runs = yield* RunRegistry;
-  const update = yield* UpdateReader;
   const telemetry = yield* ReceiptExport;
   const homesServices = yield* Effect.context<HomesServices>().pipe(
     Effect.map(Context.pick(HomesService, ContentStore, AuthorityDb, RunRegistry)),
@@ -160,12 +180,10 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     runPort,
     Context.make(AuthorityDb, yield* AuthorityDb).pipe(Context.add(BlobStore, yield* BlobStore)),
   );
-  const fleetListeners = new Set<() => void>();
   const probedProjectHomes = new Set<string>();
   yield* Effect.forkScoped(
     Stream.runForEach(fleet.events, (event) =>
       Effect.sync(() => {
-        fleetListeners.forEach((listener) => listener());
         if (event.type === "roster") {
           importSyncs();
           for (const doc of event.roster.documents) {
@@ -227,7 +245,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     },
   });
   bindPodIndex(content.lifecycle);
-  const admittedRoutes: AdmittedRoutes = () => hostWork.workspace.admittedRoutes();
   const pointers = openThreadPointers(
     hostState(),
     (id) =>
@@ -239,22 +256,15 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       id !== "prototype",
   );
   hostWork.pointers.bind(pointers);
-  const navigationSources = {
-    contexts: () => [],
-    subscribe: (notify) => {
-      fleetListeners.add(notify);
-      return () => void fleetListeners.delete(notify);
-    },
-    documents: async () =>
-      (await runRouteEffect(fleet.roster)).documents.map((document) => ({
-        key: document.act.key,
-        session: document.sessionId,
-        fence: document.act.fence,
-        address: document.address ?? null,
-        projectHome: document.projectHome ?? null,
-      })),
-  } satisfies NavigationSources;
-  const shell = openShellState(hostState(), admittedRoutes, true);
+  const openDocuments = async () =>
+    (await runRouteEffect(fleet.roster)).documents.map((document) => ({
+      key: document.act.key,
+      session: document.sessionId,
+      fence: document.act.fence,
+      address: document.address ?? null,
+      projectHome: document.projectHome ?? null,
+    }));
+  const shell = openShellState(hostState());
   const inventoryInput: { current?: object; committed?: object } = {};
   type Census = {
     inputs: { Inventory: ShellBasis };
@@ -377,7 +387,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
           if (event.kind === "receipt") receipt(event.receipt);
         }),
         routes.workspace.subscribe(readWorks),
-        hostMachineFace.observe(() => {}),
         shell.subscribe(({ frames }) => {
           if (frames.some(({ domain }) => domain === "Inventory")) readWorks();
         }),
@@ -417,32 +426,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
         changed();
     },
   };
-  const machineSpec = {
-    sources: machineSources(journal, fleet, update, config, (yield* HostLifecycle).handle),
-    options: {
-      yearsState: hostState().directory("host", config.serviceName),
-      shellPublication: () => {
-        const inputs = censusInputs();
-        const roster = inventoryInput.committed;
-        return (value) => {
-          if (!shell.matches(inputs) || roster !== inventoryInput.current) return;
-          pendingMachine = { inputs: { Inventory: inputs.Inventory }, roster, value };
-          changed();
-        };
-      },
-      fault: (fault) =>
-        telemetry.track(
-          telemetry.record({
-            kind: "diagnostic",
-            code: fault.kind === "deadline" ? "reading.timeout" : "reading.failed",
-            readingKind: "machine",
-            readingLeg: fault.leg,
-            elapsedMs: fault.elapsedMs,
-          }),
-        ),
-      automaticUpdates: config.lane === "installed" && peaActive ? { peaActive } : undefined,
-    } satisfies MachineOptions,
-  };
+  const machine = yield* MachineOwner;
   const { catalog, scopedPointer, scopedPages } = yield* openHostCatalog({
     readRecents,
     fleet,
@@ -464,20 +448,15 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     | BlobStore
     | SpaceObservations
   >();
+  const timeline = hostTimeline(
+    hostWork.workspace,
+    openDocuments,
+    createHomeWriteTimelineSource(homesServices),
+  );
   const routes = createPeRoutes({
     shell,
-    journal,
+    timeline,
     runRouteEffect,
-    alignBootstrap: (raw, by, identity) =>
-      runRouteEffect(
-        alignBootstrap(raw, by, journal).pipe(
-          Effect.provide(FeedDepsNoopLayer),
-          Effect.provideService(HomeRead, homeRead),
-          Effect.provideService(RevitRead, revitRead),
-          Effect.provideService(WorkRead, workRead),
-          Effect.provideService(RequestIdentity, identity),
-        ),
-      ),
     workspace: hostWork.workspace,
     runSpace: (work) => runPort(Effect.provideContext(work, space)),
     seq: () => facts.last,
@@ -487,7 +466,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
           Effect.provideService(RequestIdentity, identity),
         ),
       ),
-    turnElementNames: (request) =>
+    turnElementNames: (request, identity) =>
       runRouteEffect(
         readJournalTurnElementNames(request, (operation, req, target) =>
           revitRead
@@ -499,23 +478,14 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
             .pipe(
               Effect.map((value) => ({ value, target: { ranOn: target } })),
               Effect.provide(FeedDepsNoopLayer),
-              Effect.provideService(RequestIdentity, {
-                requestId: randomUUID(),
-                caller: { kind: "human", via: "local" },
-                readOnly: true,
-              }),
             ),
         ).pipe(
           Effect.provideService(ActionJournal, journal),
           Effect.provideService(AuthorityDb, authorityDb),
-          Effect.provideService(RequestIdentity, {
-            requestId: randomUUID(),
-            caller: { kind: "human", via: "local" },
-            readOnly: true,
-          }),
+          Effect.provideService(RequestIdentity, identity),
         ),
       ),
-    navigation: navigationSources,
+    openDocuments,
     capabilityCatalog: catalog,
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
     revitCommandIcon: catalog.revitCommandIcon,
@@ -550,15 +520,15 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       journal,
       shell,
       workspace: routes.workspace,
-      navigation: navigationSources,
+      openDocuments,
       catalog,
+      machine,
       pointers,
     });
   readRuntime.workspace = routes.workspace;
-  readRuntime.journal = journal;
+  readRuntime.timeline = timeline;
   readRuntime.fleet = fleet;
-  readRuntime.openDocuments = navigationSources.documents;
-  readRuntime.shellTimeline = async (rawArgs, access) => {
+  readRuntime.shellTimeline = async (rawArgs, identified) => {
     const { document } = shellTimelineArgsSchema.parse(rawArgs);
     const { entries } = facts.read(0, (entry) => shellTimelineLogFact(entry));
     const keys = new Set([document]);
@@ -576,11 +546,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       [...keys].map((key) => routes.workspace.documentWorkHistory(key)),
     );
     const syncs = await runPort(timelineSyncs([...keys]).pipe(Effect.provideContext(designs)));
-    const design = access.localHistory
+    const design = identified
       ? await runPort(timelineDesign([...keys]).pipe(Effect.provideContext(designs)))
       : undefined;
     return {
-      view: projectShellTimeline(document, workHistory.flat(), entries, [], syncs, design),
+      view: projectShellTimeline(document, workHistory.flat(), entries, syncs, design),
       documents: [...keys],
     };
   };
@@ -594,14 +564,10 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     if (domains.has("Inventory")) canonical(feedDep.inventory);
     canonical(feedDep.shell);
   });
-  const stopHomeWriteTimeline = registerTimelineSource(
-    createHomeWriteTimelineSource(homesServices),
-  );
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       stopFeedSources();
       stopShellFeed();
-      stopHomeWriteTimeline();
     }),
   );
   const plugins = {
@@ -612,51 +578,32 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     },
     fetch: createPluginsHandler(content, () => contributionPublication),
   };
-  return {
-    routes,
-    selections,
-    machineSpec,
-    register,
-    plugins,
+  const releaseRegister = register.start();
+  yield* Effect.addFinalizer(() => Effect.sync(releaseRegister));
+  yield* machine.start(() => {
+    const inputs = censusInputs();
+    const roster = inventoryInput.committed;
+    return (value) => {
+      if (!shell.matches(inputs) || roster !== inventoryInput.current) return;
+      pendingMachine = { inputs: { Inventory: inputs.Inventory }, roster, value };
+      changed();
+    };
+  });
+  yield* bindShellInventory(
+    fleet,
     shell,
     inventoryInput,
-  };
+    (moves, commit) => routes.workspace.applyDocumentLineage(moves, commit),
+    machine,
+  );
+  yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
+  return { routes, selections, plugins };
 });
 
-export const peRoutesLayer = (
-  facts: HostFacts,
-  readRecents: Effect.Effect<unknown, unknown>,
-  hostWork: HostWork,
-  readRuntime: DesktopReadRuntime,
-  callOwners: CallRouteOwners,
-  readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
-  peaActive?: () => boolean,
-) =>
+export const peRoutesLayer = (...args: Parameters<typeof makeHostPeRoutes>) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
-      const fleet = yield* RevitFleet;
-      const { routes, selections, machineSpec, register, plugins, shell, inventoryInput } =
-        yield* makeHostPeRoutes(
-          facts,
-          readRecents,
-          hostWork,
-          readRuntime,
-          callOwners,
-          readInstances,
-          peaActive,
-        );
-      const machineContext = yield* Layer.build(
-        MachineOwner.layer(machineSpec.sources, machineSpec.options),
-      );
-      const machine = Context.get(machineContext, MachineOwner);
-      const releaseRegister = register.start();
-      yield* Effect.addFinalizer(() => Effect.sync(releaseRegister));
-      yield* bindShellInventory(fleet, shell, inventoryInput, (moves, commit) =>
-        routes.workspace.applyDocumentLineage(moves, commit),
-      );
-      const stopShellMachine = machine.observe(() => {});
-      yield* Effect.addFinalizer(() => Effect.sync(stopShellMachine));
-      yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
+      const { routes, selections, plugins } = yield* makeHostPeRoutes(...args);
       const handlers = {
         pe: routes.handle,
         plugins: plugins.fetch,

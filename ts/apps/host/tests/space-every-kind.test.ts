@@ -3,11 +3,10 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { reveal } from "@pe/host-contracts/credential-read";
 import { sha256Hex } from "@pe/host-core";
 import { findOpenSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { eq } from "drizzle-orm";
-import { mintContext, mintPageLoad, PAGE_LOAD_HEADER } from "../src/page-identity.ts";
+import { mintContext } from "../src/page-identity.ts";
 import { bootSpaceHost } from "./space-host.ts";
 import { RUNNER_BINARY, type Aabb } from "./space-fixtures.ts";
 import {
@@ -277,23 +276,16 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
           human,
         );
         expect([200, 202], published.text).toContain(published.status);
-        const podLoad = mintPageLoad("page:@pages/every-kind-pod", DOC, Date.now(), null, false);
         const viaPod = async (input: unknown) => {
-          const res = await fetch(
-            `${offline.baseUrl}/pages/every-kind-pod/call?target=${encodeURIComponent(DOC)}`,
-            {
-              method: "POST",
-              headers: {
-                origin: "null",
-                "content-type": "application/json",
-                [PAGE_LOAD_HEADER]: reveal(podLoad),
-              },
-              body: JSON.stringify({ key: "space.query", request: input }),
-            },
+          const res = await offline.http(
+            "/call",
+            { key: "space.query", request: input },
+            human,
+            { document: DOC },
+            { "x-pe-page": "every-kind-pod" },
           );
-          const text = await res.text();
-          expect(res.status, text).toBe(200);
-          return JSON.parse(text) as Record<string, any>;
+          expect(res.status, res.text).toBe(200);
+          return res.json as Record<string, any>;
         };
 
         const doors: Record<string, unknown> = {};

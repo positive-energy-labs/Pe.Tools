@@ -18,7 +18,6 @@ import {
 } from "@pe/host-internal/target-homes";
 import { isAbsolute, relative, resolve } from "node:path";
 import { z } from "zod";
-import { refreshDiagnosticFirmHome } from "./diagnostics/diagnostics-homes.ts";
 import { patchState } from "./run-files.ts";
 
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
@@ -351,6 +350,5 @@ export async function writeHomesConfig(
   const file = homesConfigKind.in(config.stateTree());
   patchState(file, next);
   await reresolveContentRoots();
-  refreshDiagnosticFirmHome(config);
   return homesStatus();
 }

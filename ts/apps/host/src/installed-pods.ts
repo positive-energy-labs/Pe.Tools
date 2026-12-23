@@ -33,7 +33,6 @@ import {
   type PackageListing,
 } from "./pod-index.ts";
 import { productPodsRootPath } from "./product-paths.ts";
-import { recordStartup } from "./update-startup.ts";
 
 export type ShippedPodOptions = {
   readonly signal?: AbortSignal;
@@ -109,31 +108,7 @@ export const importShippedPods = (options: ShippedPodOptions = {}): Promise<Ship
     options.podsRoot !== undefined
   )
     return run(owned);
-  if (firstRun) return firstRun;
-  if (config.lane !== "installed") return (firstRun = run(owned));
-  return (firstRun = (async () => {
-    const started = performance.now();
-    let status = "failed",
-      detail: string | null = "The shipped examples did not finish importing.";
-    try {
-      const report = await run(owned);
-      if (!report.outcomes.some((r) => r.outcome === "refused")) {
-        const unpacked = report.outcomes.some(
-          (r) => r.outcome === "imported" || r.outcome === "updated",
-        );
-        status = unpacked ? "measured" : "skipped";
-        detail = unpacked ? "Shipped example import." : "No shipped examples needed unpacking.";
-      }
-      return report;
-    } finally {
-      recordStartup("unpack", {
-        observedAtUtc: new Date().toISOString(),
-        status,
-        durationMs: status === "skipped" ? null : Math.round(performance.now() - started),
-        detail,
-      });
-    }
-  })());
+  return (firstRun ??= run(owned));
 };
 
 export async function pruneEmptyDirs(root: string, files: readonly string[]): Promise<void> {

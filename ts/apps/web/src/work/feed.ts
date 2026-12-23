@@ -5,8 +5,7 @@ import {
   type FeedFact,
 } from "@pe/host-contracts/agent";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
-import { browserHasDocument, browserHasWindow } from "@pe/web-kernel/shell/browser-address";
-import { currentFixture, fixtureName } from "@pe/web-kernel/shell/fixture-name";
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 
 export interface FeedSubscriber {
   readonly fact?: (fact: FeedFact) => void;
@@ -16,11 +15,6 @@ export interface FeedSubscriber {
 type FeedSource = Pick<EventSource, "addEventListener" | "close"> & {
   onerror: ((event: Event) => unknown) | null;
 };
-
-interface FeedAddress {
-  readonly location: { readonly search: string };
-  subscribe(listener: () => void): () => void;
-}
 
 const retryDelayMs = (attempt: number) => {
   const full = Math.min(30_000, 1000 * 2 ** (attempt - 1));
@@ -40,8 +34,6 @@ export class FeedClient {
   private settle?: () => void;
   private settled?: Promise<void>;
   private unwatch?: () => void;
-  private address?: FeedAddress;
-  private unbindAddress?: () => void;
 
   constructor(
     private readonly connect: (after: number | null) => FeedSource = (after) =>
@@ -54,7 +46,7 @@ export class FeedClient {
   }
 
   ready(): Promise<void> {
-    if (this.cursor !== null || this.blind || this.fixtureActive()) return Promise.resolve();
+    if (this.cursor !== null || this.blind) return Promise.resolve();
     return (this.settled ??= new Promise((resolve) => (this.settle = resolve)));
   }
 
@@ -71,40 +63,8 @@ export class FeedClient {
     };
   }
 
-  syncLocation() {
-    if (!this.subscribers.size) return;
-    if (this.fixtureActive()) {
-      this.release();
-      this.unseen();
-      return;
-    }
-    this.open();
-  }
-
-  bindAddress(history: FeedAddress): () => void {
-    this.unbindAddress?.();
-    this.address = history;
-    const stop = history.subscribe(() => this.syncLocation());
-    const unbind = () => {
-      stop();
-      if (this.address === history) this.address = undefined;
-      if (this.unbindAddress === unbind) this.unbindAddress = undefined;
-    };
-    this.unbindAddress = unbind;
-    return unbind;
-  }
-
-  private fixtureActive(): boolean {
-    if (this.address)
-      return (
-        fixtureName(Object.fromEntries(new URLSearchParams(this.address.location.search))) !== null
-      );
-    return currentFixture() !== null;
-  }
-
   private open() {
     if (this.source || this.retry || !this.subscribers.size) return;
-    if (this.fixtureActive()) return this.unseen();
     if (browserHasDocument() && document.visibilityState === "hidden") return this.unseen();
     const source = (this.source = this.connect(this.cursor));
     const cursorOf = (event: Event) => feedCursorSchema.parse(JSON.parse(eventData(event))).seq;
@@ -157,15 +117,8 @@ export class FeedClient {
       this.release();
       this.unseen();
     };
-    const onLocation = () => this.syncLocation();
     document.addEventListener("visibilitychange", onVisibility);
-    const hasWindowEvents = browserHasWindow() && typeof window.addEventListener === "function";
-    if (hasWindowEvents) window.addEventListener("popstate", onLocation);
-    this.unwatch = () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      if (hasWindowEvents && typeof window.removeEventListener === "function")
-        window.removeEventListener("popstate", onLocation);
-    };
+    this.unwatch = () => document.removeEventListener("visibilitychange", onVisibility);
   }
 }
 

@@ -38,6 +38,14 @@ internal static class ScriptFileTemplates {
 
         """;
 
+    private const string ScriptExecution = """
+        Read `doc` directly, including on read-only documents. Scripts run synchronously inside Revit and own their transactions.
+        - Use `Transact("Rename", () => view.Name = name);` for one edit. Group edits into one undo entry with `TransactGroup("Update", () => { Transact("Rename", rename); Transact("Tag", tag); });` where `rename` and `tag` are actions. An exception escaping the group rolls its work back. Earlier commits outside it can survive failure, Stop or timeout.
+        - Stop and timeout are cooperative. Call `ThrowIfCancelled()` in loops and pass `ct` to cancellable APIs. Close every native transaction you open.
+        - Runs are real by default. Preview with `pe.script(key, { expectedDocument, rollback: true })` or add `--rollback` to `pea script execute`. Only the target document's transaction group rolls back. Writes to other documents and files can persist.
+        - Inspect `changes.summary`, `changes.kept`, `changes.otherDocuments`, `failures` and diagnostics even on failure. Missing or null retention is unknown. Read back before claiming a change or retrying.
+        """;
+
     public static string CreateAgentGuide() =>
         $$"""
         # Pe.Tools
@@ -51,12 +59,12 @@ internal static class ScriptFileTemplates {
         A pod is one folder under `{{ProductPathNames.PodsDirectoryName}}/<folder>/` holding `{{ProductPathNames.PodManifestFileName}}`, and any of:
 
         - C# scripts, `.cs` or `.csx`, at any path. `{{ScriptingWorkspaceLayout.SourceDirectoryName}}/` is the usual home; a script may also sit beside the Page that runs it. One that `{{ProductPathNames.PodManifestFileName}}` declares as an entrypoint runs by the key `script:@<id>/<path>`.
-        - `pages/<page>/index.html` - a Page: plain HTML that loads `/pages/pe.js`, written as a file.
+        - `pages/<page>/index.html` - plain HTML that loads `/pages/pe.js`. The Page runs on the app origin. Read its document key from `pe.doc` and capture the opening with `await pe.documentAct()` before preparing a model edit.
         - `skills/<name>/SKILL.md` - the guidance an agent gets about this pod.
         - `{{ProductPathNames.SettingsDirectoryName}}/` - JSON members and fragments.
         - `{{ProductPathNames.AssetsDirectoryName}}/` - files a member or a script reads.
 
-        Every file in a pod is a **member**, addressed everywhere as `{ pod: <id>, path: <relative path> }`. Nothing made at run time is one: run output, a Page's event log and its binding are machine state, as the section on output says. The `build-pod` skill under `.agents/skills/` is the full account of entrypoints, script input and Pages.
+        Every file in a pod is a **member**, addressed everywhere as `{ pod: <id>, path: <relative path> }`. Nothing made at run time is one: run output and a Page's event log are machine state. The `build-pod` skill under `.agents/skills/` is the full account of entrypoints, script input and Pages.
 
         ## Identity
 
@@ -85,15 +93,17 @@ internal static class ScriptFileTemplates {
 
         ## Entrypoints
 
-        The connected host's catalog lists declared entrypoints. A Page runs one with `pe.script(key, { mode })`: `safe` discards document changes and `full` uses the declared mode (WriteTransaction when undeclared). A declared ReadOnly entrypoint discards changes in both modes.
+        Declare scripts offline in `{{ProductPathNames.PodManifestFileName}}` with `sourcePath` and optional `name` and `description`. For execution, use `pe_find` to identify the document and run the script key with `pe_do`, even for a census.
 
-        The entrypoint `name` and `description` label it for the practitioner who runs it; write both. An entrypoint with no `name` shows its raw id, and a pod whose `{{ProductPathNames.PodManifestFileName}}` fails validation contributes no entrypoints at all.
+        {{ScriptExecution}}
+
+        The entrypoint `name` and `description` label it for the practitioner who runs it; write both. An entrypoint with no `name` shows its source path, and a pod whose `{{ProductPathNames.PodManifestFileName}}` fails validation contributes no entrypoints at all.
 
         ## Output and receipts
 
-        Every apply and every entrypoint run writes one run folder in machine state, `state/Runs/<pod id>/<runId>/`, keyed on the id of the pod it acted from: `receipt.json` - pod id, member path, member sha256, op id, plan hash, outcome, output references - with the run's own files beside it. Capture writes its evidence there too, so the captured member holds only what an engine can apply.
+        Find run output in `state/Runs/<pod id>/<runId>/`. The run owns `input.json` and `receipt.json`. Check the receipt for attribution, outcome and output references. An interrupted run may lack a receipt.
 
-        A run writes nothing into the pod. A pod can sit in a home that other people share, and output is never published.
+        Keep output outside the Pod. Write reports with `Artifacts` so sharing a Pod shares only authored files.
 
         `state/Runs/{{ProductPathNames.PodlessRunsDirectoryName}}/` holds the runs of scripts that came from no pod, one folder per run. `state/Runs/{{RevitScriptingStorageLocations.InlineTraceDirectoryName}}/` holds the source of each inline snippet that ran.
 
@@ -105,8 +115,8 @@ internal static class ScriptFileTemplates {
         | capture, edit, and apply one family | the `/family` route |
         | the same across loaded families | the `/families` route |
         | capture and apply a schedule, push cell values | the `/schedules` route |
-        | run an entrypoint from a terminal or a non-Pea agent | `pea script execute --source-path src/YourScript.cs` |
-        | run an entrypoint from a Page | `pe.script(key, { mode })` |
+        | run an entrypoint from a terminal or a non-Pea agent | `pea script execute --workspace <folder> --source-path src/YourScript.cs --document-key <key>` |
+        | run an entrypoint from a Page | `pe.script(key, { expectedDocument })` |
         | follow a workflow Pea already knows | `.agents/skills/` beside this file |
 
         `/pods` runs no entrypoint. It browses and edits members, runs and captures schedules, and hands a Family Foundry member to the `/families` route.
@@ -132,7 +142,7 @@ internal static class ScriptFileTemplates {
 
         Outside every home it rewrites two machine files:
 
-        - `{{ProductPathing.MachinePropsImport}}` - this machine's Revit and Pe assembly paths and build settings. Every pod's `{{ScriptingWorkspaceLayout.ProjectFileName}}` imports it, so `dotnet build` in a pod validates its scripts offline, with no host and no Revit.
+        - `{{ProductPathing.MachinePropsImport}}` - this machine's Revit and Pe assembly paths and build settings. Every pod's `{{ScriptingWorkspaceLayout.ProjectFileName}}` imports it, so `dotnet build` checks `src/**/*.cs` classes offline. Run statement bodies and scripts elsewhere in the Pod through their keys to verify them.
         - this file. Edits here do not survive.
 
         `{{ScriptingWorkspaceLayout.ProjectFileName}}` is yours: it holds the one import and the references you add. Delete it and nothing refuses the pod; the next bootstrap seeds it again.
@@ -142,67 +152,28 @@ internal static class ScriptFileTemplates {
         $$"""
         # Pe Revit Scripting
 
-        This pod was generated by Pe.Tools for Revit script authoring.
+        Author scripts offline in `{{ScriptingWorkspaceLayout.SourceDirectoryName}}/`. Declare each runnable file in `{{ProductPathNames.PodManifestFileName}}` under `entrypoints`, for example `{ "sourcePath": "src/Audit.cs", "name": "Audit", "description": "List missing sizes" }`.
+        Run `script:@<id>/src/Audit.cs` with `pe_do` and the document key, or call `await pe.script("src/Audit.cs", { expectedDocument })` from this Pod's Page. Capture `expectedDocument` with `await pe.documentAct()` before preparing inputs.
 
-        Supported execution:
+        {{ScriptExecution}}
 
-        - pod entrypoint scripts under `{{ScriptingWorkspaceLayout.SourceDirectoryName}}/`, declared in `{{ProductPathNames.PodManifestFileName}}`
-        - inline snippets, traced in machine state, never in a pod
-        - synchronous execution through the Pe.Tools Revit bridge
-
-        Authoring contract:
-
-        - Put durable scripts under `{{ScriptingWorkspaceLayout.SourceDirectoryName}}/` as normal C# files and declare each runnable one in `{{ProductPathNames.PodManifestFileName}}` under `entrypoints`.
-        - Every declared entrypoint is in the host catalog with a safe run (changes discarded) and a full run (uses the declared mode, or WriteTransaction if undeclared). Its `name` and `description` are its label and subtitle.
-        - Run an entrypoint with `pea script execute --source-path src/MyScript.cs`, or from a Page with `pe.script(key, { mode })`.
-        - Each entrypoint source file must contain exactly one non-abstract `PeScriptContainer`; helper `src/**/*.cs` files compile alongside but are not runnable.
-        - Inline snippets may be Execute-body statements with optional leading `using` directives, or a full `PeScriptContainer` class.
-        - Inside `Execute()`, use `doc`, `uidoc`, `app`, `selection`, `revitVersion`, `ct`, `Artifacts`, `Result(...)`, `WriteLine(...)`, and `Notify(...)` (progress messages pushed to the caller mid-run).
-        - `ReadOnly` (the default) runs inside a rollback guard: document changes are discarded and reported as a warning. Use `WriteTransaction` for one host-owned transaction, or `NoTransaction` when the script or called library must own transaction boundaries. `NoTransaction` runs as one unit: a script that returns keeps what it committed, and a script that throws, times out or is cancelled is rolled back whole, so catch your own errors and return a report to keep partial work.
-        - Scripts are trusted in-process C# inside Revit, not an OS/process security sandbox. `ReadOnly` controls document transaction behavior only.
-        - Long-running scripts should check `ct` (or call `ThrowIfCancelled()`) inside loops so cancellation and the execution timeout can interrupt them.
-        - Use `Result(...)` once per run to return structured JSON to the caller; `WriteLine(...)` for short human-readable output; `Artifacts.WriteJson/WriteCsv/WriteText(...)` for durable files.
-        - Add local DLL refs and `PackageReference` items in `{{ScriptingWorkspaceLayout.ProjectFileName}}`. It imports this machine's Revit and Pe references, so `dotnet build` here checks your scripts offline.
-        - Use host/agent tools outside the script to discover operation shapes; scripts should do direct bounded Revit API work.
-
-        Non-goals for this pod:
-
-        - arbitrary local file execution outside the pod
-        - compiled DLL/package payload execution
-        - async scripting sessions
+        See `{{ProductPathNames.AgentInstructionsFileName}}` for the C# API and offline build.
         """;
 
     public static string CreatePodAgents() =>
         $$"""
         # Pod
 
-        ## Scope
+        The Pe.Tools agent guide covers homes, composition and output. In this Pod, `{{ProductPathNames.PodManifestFileName}}` declares the id and entrypoints, `{{ProductPathNames.SettingsDirectoryName}}/` holds JSON members and `{{ProductPathNames.AssetsDirectoryName}}/` holds resources.
 
-        Agent guidance local to this one pod. What a pod is, identity, `$schema`, composition, entrypoints as buttons, where output and receipts land, and which files bootstrap owns are all in the Pe.Tools agent guide, the `{{ProductPathNames.AgentInstructionsFileName}}` in the agent's working directory. Read that first.
+        ## Authoring a script
 
-        ## Entry points
+        - Use one concrete `PeScriptContainer` with `public override void Execute()` per entrypoint, or supply its body as statements. Other `.cs` declarations compile alongside. A `.csx` runs only when selected. Inline probes have no Pod.
+        - Use `doc` for the target. `uidoc` and `selection` reflect it only when active. Use `app` and `revitVersion` for session facts.
+        - Read arguments with `Arg<T>("name")` or `Arg<T>("name", fallback)` and files with `PodFile("assets/Tag.rfa")`. Return JSON once with `Result(value)`. Use `WriteLine` for text, `Notify` for progress and `Artifacts.WriteJson/WriteCsv/WriteText` for files.
+        - Add DLL and package references to `{{ScriptingWorkspaceLayout.ProjectFileName}}`. With machine references bootstrapped, `dotnet build` checks `src/**/*.cs` classes offline. Refresh bootstrap after changing Revit versions.
 
-        - `{{ProductPathNames.PodManifestFileName}}` - this pod's `id`, `name`, `version`, and `entrypoints`.
-        - `{{ScriptingWorkspaceLayout.SourceDirectoryName}}/` - scripts. Declare a runnable one in `{{ProductPathNames.PodManifestFileName}}` before expecting a button.
-        - `{{ProductPathNames.SettingsDirectoryName}}/` - JSON members; each one's `$schema` says what it is for.
-        - `{{ProductPathNames.AssetsDirectoryName}}/` - files members and scripts read.
-        - `{{ScriptingWorkspaceLayout.ProjectFileName}}` - your DLL and package references; editing support only.
-
-        ## Authoring a script here
-
-        - Exactly one non-abstract `PeScriptContainer` per entrypoint file. Other `{{ScriptingWorkspaceLayout.SourceDirectoryName}}/**/*.cs` files compile alongside and are not runnable.
-        - Inside `Execute()`: `doc`, `uidoc`, `app`, `selection`, `revitVersion`, `ct`, `Artifacts`, `Result(...)`, `WriteLine(...)`, `Notify(...)`.
-        - `Result(...)` once per run for structured JSON, `WriteLine(...)` for short diagnostics, `Artifacts` for durable files.
-        - `ReadOnly` (the default) runs inside a rollback guard: document changes are discarded and reported as a warning. `WriteTransaction` opens one host-owned transaction. `NoTransaction` leaves transaction boundaries to the script or the library it calls. `NoTransaction` runs as one unit: a script that returns keeps what it committed, and a script that throws, times out or is cancelled is rolled back whole, so catch your own errors and return a report to keep partial work.
-        - Check `ct` (or call `ThrowIfCancelled()`) inside loops; a script that never checks cannot be interrupted by the timeout or by cancel.
-        - Scripts are trusted in-process C# inside Revit, not an OS sandbox. `ReadOnly` is a document guarantee, not machine isolation.
-        - Add references in `{{ScriptingWorkspaceLayout.ProjectFileName}}`, and re-run bootstrap after a Revit version change or a missing machine reference.
-        - Use host and agent tools outside the script to discover operation shapes; keep the script itself on direct, bounded Revit API work.
-
-        ## Notes
-
-        - Inline snippets are traceable probes, not the durable authoring surface here.
-        - Runtime behaviour depends on the Revit-side assemblies actually loaded in the session.
+        {{ScriptExecution}}
         """;
 
     public static string CreatePodManifest(string workspaceKey) =>

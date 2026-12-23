@@ -1,6 +1,5 @@
-import { dirname, isAbsolute, join, relative } from "node:path";
 import { NodeServices } from "@effect/platform-node";
-import type { DocumentActTarget } from "@pe/host-contracts/agent";
+import type { AttemptOutcome } from "@pe/host-core";
 import { productIdentity } from "@pe/host-contracts/contracts";
 import {
   parsePeRevitEnvelope,
@@ -9,8 +8,6 @@ import {
   type PeRevitLaunch,
 } from "@pe/host-contracts/node/pe-revit-cli";
 import {
-  decodeVerbEnvelope,
-  GENERATED_FROM,
   opCancelArgv,
   type Diagnostic,
   type OpReceiptResponseResult,
@@ -26,62 +23,13 @@ export type SdkCliLaunchConfig = Pick<DesktopHostConfigValue, "lane" | "sourceRo
 
 export const SDK_REQUEST_ID = "<request-id>";
 
-export interface SdkStepInput {
-  readonly expectSession?: string;
-  readonly argv: readonly string[];
-  readonly document?: DocumentActTarget;
-}
-
-export interface SdkEnvelopeShape<T = unknown> {
+interface SdkEnvelopeShape<T = unknown> {
   readonly exitCode: number;
   readonly diagnostics: ReadonlyArray<{ readonly code: string; readonly detail: string }>;
   readonly result: T;
 }
 
 export type SdkOpRead = OpReceiptResponseResult | OpReceiptResult | OpStateResult;
-
-interface SdkWorkerWedged {
-  readonly kind: "wedged";
-  readonly message: string;
-}
-
-export type SdkClassifiedEnvelope =
-  | { readonly kind: "ok"; readonly value: unknown }
-  | SdkWorkerWedged
-  | {
-      readonly kind: "terminal-error";
-      readonly outcome: "failed" | "cancelled";
-      readonly status: number;
-      readonly message: string;
-      readonly payload: unknown;
-    }
-  | {
-      readonly kind: "refused";
-      readonly status: number;
-      readonly message: string;
-      readonly payload: unknown;
-    }
-  | {
-      readonly kind: "unknown";
-      readonly status: number;
-      readonly message: string;
-      readonly payload: unknown;
-      readonly dispatched: boolean;
-    };
-
-export type SdkClassifiedOpState =
-  | { readonly kind: "succeeded"; readonly result: unknown }
-  | {
-      readonly kind: "failed";
-      readonly status: number;
-      readonly message: string;
-      readonly payload?: unknown;
-    }
-  | { readonly kind: "refused"; readonly message: string }
-  | { readonly kind: "cancelled" }
-  | SdkWorkerWedged
-  | { readonly kind: "gone"; readonly message: string }
-  | { readonly kind: "unknown"; readonly dispatched: boolean; readonly message: string };
 
 const NOT_DISPATCHED = new Set([
   "op.stale-expectation",
@@ -131,11 +79,6 @@ export const runPeRevitCliWithConfig = Effect.fn("DesktopSdkCli.runRaw")(functio
   const request = yield* Effect.tryPromise({
     try: async () => {
       if (config.revitState.kind === "machine") return { kind: "sdk" as const, args };
-      if (args[0] === "bootstrap") {
-        throw Error(
-          "Align Revit add-ins from the machine host. This home's census is scoped to its own sessions.",
-        );
-      }
       return homeSdkRequest(config.revitState.recentsFile, args);
     },
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
@@ -163,11 +106,6 @@ export const sdkEnvelope = <T, R = unknown>(
     const request = yield* Effect.tryPromise({
       try: async () => {
         if (config.revitState.kind === "machine") return { kind: "sdk" as const, args };
-        if (args[0] === "bootstrap") {
-          throw Error(
-            "Align Revit add-ins from the machine host. This home's census is scoped to its own sessions.",
-          );
-        }
         return homeSdkRequest(config.revitState.recentsFile, args);
       },
       catch: (error) => (error instanceof Error ? error : new Error(String(error))),
@@ -191,256 +129,80 @@ export const sdkEnvelope = <T, R = unknown>(
     });
   });
 
-export function bootstrapEvidence(args: readonly string[], value: unknown) {
-  const [, verb] = args;
-  const year = args[args.indexOf("--year") + 1];
-  const root = args.includes("--root") ? args[args.indexOf("--root") + 1] : undefined;
-  if (
-    args[0] !== "bootstrap" ||
-    !/^20\d{2}$/.test(year) ||
-    args.indexOf("--year") !== args.lastIndexOf("--year") ||
-    args.indexOf("--root") !== args.lastIndexOf("--root") ||
-    (args.includes("--root") && (!root || !isAbsolute(root))) ||
-    (verb !== "verify" && verb !== "install")
-  )
-    return null;
-
-  let envelope;
-  try {
-    envelope = decodeVerbEnvelope(`bootstrap ${verb}`, value);
-  } catch {
-    return null;
-  }
-  const { binary, result, diagnostics, exitCode, effect } = envelope;
-  if ("state" in result) return { kind: "rejected" as const, state: result.state };
-  if (diagnostics.length || binary.informationalVersion?.split("+")[0] !== GENERATED_FROM)
-    return null;
-
-  const base = "checks" in result ? result.repoRoot : result.addinsBase;
-  if (!isAbsolute(base) || (root !== undefined && relative(join(root, "addins"), base)))
-    return null;
-  const directory = join(base, year);
-  const years = "checks" in result ? result.revitYears : result.years;
-  if (years.length !== 1 || years[0] !== Number(year)) return null;
-
-  if ("checks" in result) {
-    const [check] = result.checks;
-    if (
-      verb !== "verify" ||
-      effect ||
-      result.partial.length ||
-      result.checks.length !== 1 ||
-      check.id !== "bootstrap" ||
-      check.year !== Number(year) ||
-      check.advisory
-    )
-      return null;
-    if (exitCode === 0 && check.ok) return { kind: "ok" as const, directory, binary };
-    if (exitCode === 3 && !check.ok && check.fix?.startsWith("pe-revit bootstrap install "))
-      return { kind: "repairable" as const, directory, binary };
-    return null;
-  }
-
-  const [action] = result.actions;
-  const noChange = effect?.state === "not-sent" && action?.status === "already-current";
-  if (
-    result.verb !== verb ||
-    exitCode !== 0 ||
-    !result.ok ||
-    effect?.name !== `bootstrap.${verb}` ||
-    (effect.state !== "effect-observed" && !noChange) ||
-    result.actions.length !== 1 ||
-    action.year !== Number(year) ||
-    !isAbsolute(action.dest) ||
-    relative(directory, dirname(action.dest)) ||
-    action.op !== "copy" ||
-    !["installed", "already-current"].includes(action.status)
-  )
-    return null;
-  return { kind: "ok" as const, directory, binary };
-}
-
-export function classifySdkEnvelope(
-  input: SdkStepInput,
+export function classifyRevitCliReply(
+  rawArgv: readonly string[],
   args: readonly string[],
   requestId: string,
   envelope: SdkEnvelopeShape,
-  keepEnvelope = false,
-): SdkClassifiedEnvelope {
+  options?: { readonly expectSession?: string; readonly keepEnvelope?: boolean },
+): AttemptOutcome {
   const result = (
     envelope.result && typeof envelope.result === "object" ? envelope.result : null
   ) as {
     state?: string;
     requestId?: string | null;
     legs?: readonly unknown[];
-    verb?: string;
   } | null;
   const state = result?.state;
-  const expectsRequestId = input.argv.includes(SDK_REQUEST_ID);
+  const expectsRequestId = rawArgv.includes(SDK_REQUEST_ID);
   const reportedId =
     typeof result?.requestId === "string" && result.requestId.length > 0 ? result.requestId : null;
-  const isBootstrap = args[0] === "bootstrap";
   const isSessionList = args[0] === "session" && args[1] === "list";
 
   const identityMatches = expectsRequestId
     ? reportedId === requestId
-    : (isBootstrap || isSessionList) &&
-      (reportedId === null || reportedId === requestId) &&
-      (!isBootstrap || !result?.verb || result.verb === args[1]);
+    : isSessionList && (reportedId === null || reportedId === requestId);
 
   const sdkSaid =
     envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
     `pe-revit ${state ?? "answered no state"}`;
   const said =
-    input.expectSession === "absent" &&
+    options?.expectSession === "absent" &&
     envelope.diagnostics.some((d) => d.code === "op.stale-expectation")
       ? `Revit${args.includes("--year") ? ` ${args[args.indexOf("--year") + 1]}` : ""} already has a session, so nothing was started. Use that session or stop it first. (${sdkSaid})`
       : sdkSaid;
 
-  if (isBootstrap) {
-    if (!identityMatches) {
-      return {
-        kind: "unknown",
-        status: 504,
-        message: "Bootstrap SDK reply did not match the invoked verb",
-        payload: envelope,
-        dispatched: true,
-      };
-    }
-    const evidence = bootstrapEvidence(args, envelope);
-    if (evidence?.kind === "rejected" && ["refused", "bad-invocation"].includes(evidence.state))
-      return { kind: "refused", status: 409, message: said, payload: envelope };
-    if (evidence?.kind !== "ok") {
-      return {
-        kind: "terminal-error",
-        outcome: "failed",
-        status: 502,
-        message: "Bootstrap operation failed; inspect the SDK envelope.",
-        payload: envelope,
-      };
-    }
-    return { kind: "ok", value: envelope };
-  }
-
   if (envelope.diagnostics.some((d) => d.code === "op.queue-unresponsive"))
-    return { kind: "wedged", message: said };
-
-  if (envelope.diagnostics.some((d) => d.code === "doc.missing-links")) {
-    if (!identityMatches) {
-      return {
-        kind: "unknown",
-        status: 504,
-        message: said,
-        payload: envelope,
-        dispatched: true,
-      };
-    }
-    return {
-      kind: "terminal-error",
-      outcome: "failed",
-      status: 409,
-      message: said,
-      payload: envelope,
-    };
-  }
-
-  if (!state && (envelope.exitCode === 2 || envelope.exitCode === 3)) {
-    if (expectsRequestId && reportedId !== null && reportedId !== requestId) {
-      return { kind: "unknown", status: 504, message: said, payload: result, dispatched: false };
-    }
-    return { kind: "refused", status: 409, message: said, payload: result };
-  }
+    return { kind: "unknown", dispatched: false, message: said };
+  if (envelope.diagnostics.some((d) => d.code === "doc.missing-links"))
+    return identityMatches
+      ? { kind: "failed", status: 409, message: said, payload: envelope }
+      : { kind: "unknown", dispatched: true, message: said };
 
   const hasLegs = Boolean(result?.legs?.length);
   const preDispatchRefusal =
-    (state === "refused" || state === "bad-invocation") &&
-    !hasLegs &&
-    (args[0] === "doc" || envelope.diagnostics.some((d) => NOT_DISPATCHED.has(d.code)));
+    (!state && (envelope.exitCode === 2 || envelope.exitCode === 3)) ||
+    ((state === "refused" || state === "bad-invocation") &&
+      !hasLegs &&
+      (args[0] === "doc" || envelope.diagnostics.some((d) => NOT_DISPATCHED.has(d.code))));
+  if (preDispatchRefusal)
+    return expectsRequestId && reportedId !== null && reportedId !== requestId
+      ? { kind: "unknown", dispatched: false, message: said }
+      : { kind: "refused", message: said };
 
-  if (preDispatchRefusal) {
-    if (expectsRequestId && reportedId !== null && reportedId !== requestId) {
-      return {
-        kind: "unknown",
-        status: 504,
-        message: said,
-        payload: result,
-        dispatched: false,
-      };
-    }
-    return {
-      kind: "refused",
-      status: 409,
-      message: said,
-      payload: args[1] === "dialogs" ? envelope : result,
-    };
-  }
-
-  const isTerminalState =
-    state === "ok" ||
-    state === "failed" ||
-    state === "cancelled" ||
-    (state === "refused" && hasLegs);
-
-  if (!identityMatches) {
+  if (!identityMatches)
     return {
       kind: "unknown",
-      status: 504,
       message: said,
-      payload: result,
-      dispatched: isTerminalState || hasLegs,
+      dispatched: hasLegs || state === "ok" || state === "failed" || state === "cancelled",
     };
-  }
-
-  if (state === "ok") {
+  if (state === "ok")
+    return { kind: "succeeded", result: options?.keepEnvelope ? envelope : envelope.result };
+  if (state === "cancelled") return { kind: "cancelled" };
+  if (state === "failed" || (state === "refused" && hasLegs))
     return {
-      kind: "ok",
-      value: keepEnvelope ? envelope : envelope.result,
-    };
-  }
-
-  if (state === "failed") {
-    return {
-      kind: "terminal-error",
-      outcome: "failed",
-      status: 502,
+      kind: "failed",
+      status: state === "failed" ? 502 : 409,
       message: said,
       payload: result,
     };
-  }
-
-  if (state === "cancelled") {
-    return {
-      kind: "terminal-error",
-      outcome: "cancelled",
-      status: 499,
-      message: said,
-      payload: result,
-    };
-  }
-
-  if (state === "refused" && hasLegs) {
-    return {
-      kind: "terminal-error",
-      outcome: "failed",
-      status: 409,
-      message: said,
-      payload: result,
-    };
-  }
-
-  return {
-    kind: "unknown",
-    status: 504,
-    message: said,
-    payload: result,
-    dispatched: hasLegs,
-  };
+  return { kind: "unknown", dispatched: hasLegs, message: said };
 }
 
-export function classifySdkOpState(
+export function classifyRevitCliOpState(
   requestId: string,
   envelope: SdkEnvelopeShape<SdkOpRead>,
-): SdkClassifiedOpState {
+): AttemptOutcome {
   const result = envelope.result;
   if (!result || result.requestId !== requestId) {
     return {
@@ -472,14 +234,16 @@ export function classifySdkOpState(
       };
     }
     return {
-      kind: "gone",
+      kind: "failed",
+      status: 410,
       message: "The Revit running it is gone; what it did in that Revit ended with it.",
     };
   }
 
   if (result.state === "abandoned" && !isSupervisor)
     return {
-      kind: "wedged",
+      kind: "unknown",
+      dispatched: true,
       message: "The op was abandoned while still running; its Revit cannot take another.",
     };
 

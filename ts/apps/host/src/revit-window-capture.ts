@@ -20,7 +20,7 @@ import { Context, Effect, Layer, Option, Schema } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { PictureCaptureStore, PictureStoreFull } from "./captures-route.ts";
+import { PictureCaptureStore } from "./captures-route.ts";
 import { requireHostMount } from "./command-registry.ts";
 import {
   DesktopHostConfig,
@@ -277,26 +277,30 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
 
   const captures = yield* PictureCaptureStore;
   return yield* Effect.tryPromise({
-    try: () =>
-      captures.keep(bytes, {
-        origin,
-        document: {},
-        view: {},
-        focus: null,
-        registration: null,
-        marks: [],
-        window: {
-          ...frame,
-          sdkSession: { session, processIncarnation: { pid: process.pid, startedAt } },
+    try: (signal) =>
+      captures.keep(
+        bytes,
+        {
+          origin,
+          document: {},
+          view: {},
+          focus: null,
+          registration: null,
+          marks: [],
+          window: {
+            ...frame,
+            sdkSession: { session, processIncarnation: { pid: process.pid, startedAt } },
+          },
         },
-      }),
+        signal,
+      ),
     catch: (error) =>
       new WindowCaptureProblem({
-        status: error instanceof PictureStoreFull ? 409 : 500,
-        problem: error instanceof PictureStoreFull ? "capture.store-full" : "capture.keep-failed",
+        status: 500,
+        problem: "capture.keep-failed",
         message:
-          error instanceof PictureStoreFull
-            ? error.message
+          error instanceof Error && "code" in error && error.code === "ENOSPC"
+            ? "The host ran out of disk space while saving the capture."
             : "The host could not keep the capture.",
       }),
   });

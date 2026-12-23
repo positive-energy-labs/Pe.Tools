@@ -20,15 +20,6 @@ export function canonicalRouteInput(input: unknown): string {
   return serialized;
 }
 
-export function refuse(
-  kind: RouteWriteKind,
-  error: string,
-  hint: string,
-  code?: RouteRefusalCode,
-): RouteRefusal {
-  return { ok: false, kind, error, hint, ...(code ? { code } : {}) };
-}
-
 function sortJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortJson);
   if (!isRecord(value)) return value;

@@ -463,7 +463,7 @@ def nunit(args: list[str]) -> int:
 
 # ── ex1: Arm 1B on the Chadds model ───────────────────────────────────────────────────────────────────
 
-# The stage script (NoTransaction: it owns its transaction boundaries). Reads never swallow: a throw is kept as
+# The stage script owns its transaction boundaries. Reads never swallow: a throw is kept as
 # {"exception": "Type: message"}. The cap mirrors DuctHealer.Cap (private there), as the NUnit harness does.
 EX1_SCRIPT = r'''
 using System;
@@ -623,7 +623,7 @@ def script_body(root: Path, name: str, script: str) -> Path:
     path = root / "scripts" / f"{name}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     (root / "scripts" / f"{name}.cs").write_text(script, encoding="utf8")
-    path.write_text(json.dumps({"scriptContent": script, "permissionMode": "NoTransaction"}), encoding="utf8")
+    path.write_text(json.dumps({"scriptContent": script}), encoding="utf8")
     return path
 
 

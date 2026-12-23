@@ -183,8 +183,7 @@ const domainData = (domain: Domain): DomainData => {
 };
 
 const stateCellSourceSchema = z.enum([
-  "human",
-  "pea",
+  ...authorSchema.options,
   "unknown",
   "none",
   "model",

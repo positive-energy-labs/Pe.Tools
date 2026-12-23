@@ -67,7 +67,7 @@ import {
   type WorkWrite,
 } from "./services.ts";
 
-export { resolveRoster, dispatchRead } from "./fleet/revit-read.ts";
+export { resolveRoster, dispatchRead, executionTargetScope } from "./fleet/revit-read.ts";
 
 export type CorePorts =
   | AuthorityDb

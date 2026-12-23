@@ -51,7 +51,7 @@ public static class PodRuns {
         return (run, WriteInputIn(run, input, files));
     }
 
-    public static JObject WithReviewBasis(object metadata, string? planActionId) {
+    private static JObject WithReviewBasis(object metadata, string? planActionId) {
         var input = metadata as JObject ?? JObject.FromObject(metadata, Serializer);
         if (planActionId is null) {
             input["unavailableEvidence"] = new JArray("reviewed Work revision");
@@ -62,7 +62,7 @@ public static class PodRuns {
         return input;
     }
 
-    public static List<PodRunInputFile> ComposedInput(PodComposedSource source, string effectiveInput) {
+    private static List<PodRunInputFile> ComposedInput(PodComposedSource source, string effectiveInput) {
         var root = source.Root;
         if (root.Origin == PodRunOrigin.SavedMember && root.Id is null)
             throw new InvalidDataException("A saved composition root requires its pod id.");
@@ -88,7 +88,7 @@ public static class PodRuns {
 
     private static string RunId() => $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
 
-    public static List<string> WriteInputIn(string runFolder, object metadata, IReadOnlyList<PodRunInputFile> files) {
+    private static List<string> WriteInputIn(string runFolder, object metadata, IReadOnlyList<PodRunInputFile> files) {
         var written = new List<string>();
         try {
             foreach (var name in files.Select(file => file.File).Append("input.json")) {
@@ -120,9 +120,6 @@ public static class PodRuns {
             return (null, $"The native outcome stands, but its run output was not saved: {exception.Message}");
         }
     }
-
-    public static string WriteReceipt(string? podId, PodReceipt receipt, IEnumerable<(string name, byte[] bytes)> outputs) =>
-        WriteReceiptIn(NewRunFolder(podId), receipt, outputs);
 
     public static string WriteReceiptIn(string runFolder, PodReceipt receipt, IEnumerable<(string name, byte[] bytes)> outputs) {
         _ = Directory.CreateDirectory(runFolder);

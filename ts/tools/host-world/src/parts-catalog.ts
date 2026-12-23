@@ -56,30 +56,13 @@ export const PART_GUIDES: Record<string, PartGuide> = {
     title: "Refused Chute",
     role: "Where blocked ops land",
     engineerSummary:
-      "Operations refused for a stale fence, a closed document, or a content conflict rest here, along with proposals the engineer rejected.",
+      "Operations refused for a stale fence, a closed document or a content conflict land here.",
     safetyNet:
       "A refused op never reached Revit, so nothing was written to the wrong file. Your staged Work is still in Pe.Host to retry.",
     mechanics:
       "DispatchHead compares the op's OpenFence with the document's live fence; a mismatch sets refused_stale, a closed target sets refused_closed.",
     anchors: [
       { label: "HostWorld.tla · DispatchHead", path: "ts/tools/host-world/models/HostWorld.tla" },
-    ],
-  },
-  "human-hold": {
-    id: "human-hold",
-    title: "Human Hold",
-    role: "Project act review",
-    engineerSummary:
-      "Review proposals to synchronize a project or bring detached edits back to the main model.",
-    safetyNet: "Approval sends the proposal to the Revit queue. Dispatch checks its target again.",
-    mechanics: "ApproveHeldAct queues the held operation. RejectHeldAct retires it.",
-    anchors: [
-      {
-        label: "ADR 0038",
-        path: "docs/adr/0038-consent-is-a-notice-three-guards-on-project-documents.md",
-      },
-      { label: "ADR 0052", path: "docs/adr/0052-no-guard-on-sending-outward.md" },
-      { label: "HostWorld.tla · ApproveHeldAct", path: "ts/tools/host-world/models/HostWorld.tla" },
     ],
   },
   "consumers-rail": {
@@ -111,7 +94,7 @@ export const PART_GUIDES: Record<string, PartGuide> = {
     title: "Durable Action Journal",
     role: "Crash-safe command ledger",
     engineerSummary:
-      "Records every approved change before it enters Revit and compares it against the SDK receipt afterward. Even a rare host restart will never apply your edit twice.",
+      "Records each requested change before it enters Revit and compares it against the SDK receipt afterward. Even a rare host restart will never apply your edit twice.",
     safetyNet:
       "Your draft edits stay editable while Revit runs, and clear only when Revit proves the write landed.",
     mechanics:
@@ -141,11 +124,11 @@ export const PART_GUIDES: Record<string, PartGuide> = {
     title: "MEP Engineer (You)",
     role: "Human operator",
     engineerSummary:
-      "You stage edits in Work, review Pea's proposals, and decide when changes commit to your main project model.",
+      "You and Pea can stage Work, apply edits and separately request synchronization with Central.",
     safetyNet:
-      "Synchronizing or discarding project state stays under human control; Work remains editable and undoable at all times.",
+      "Stop can cancel queued operations. Check the receipt for changes already dispatched to Revit.",
     mechanics:
-      "Human and Pea share editable Work and semantic commands, with explicit human custody over destructive project acts.",
+      "Dispatch verifies the document opening. A completed write retires only the Work version it used.",
     anchors: [{ label: "AGENTS.md · Product Posture", path: "AGENTS.md" }],
   },
   "actor-pea1": {
@@ -153,9 +136,9 @@ export const PART_GUIDES: Record<string, PartGuide> = {
     title: "Pea #1 (Model Operator)",
     role: "Autonomous Revit agent",
     engineerSummary:
-      "Reads your model, runs off-Revit calculations, and spins up a detached sandbox copy in a second Revit to do heavy lifts safely.",
+      "In this scenario Pea opens a detached copy in a second Revit for a separate experiment.",
     safetyNet:
-      "Pea's detached edits happen in R2025 Sandbox and cannot touch your main model until you review and bring them in.",
+      "Edits aimed at the copy stay there. Bringing them back would require a separate command that checks for conflicts.",
     mechanics:
       "Detach mints an independent draft DocumentKey and OpenFence; Save As re-keys atomically; main document stays isolated.",
     anchors: [
@@ -210,7 +193,7 @@ export const PART_GUIDES: Record<string, PartGuide> = {
     engineerSummary:
       "A separate Revit process where Pea opens detached copies or a second local of the central model to run heavy changes out of your way.",
     safetyNet:
-      "Even if Sandbox crashes or hangs during a risky script, your Main Revit stays completely untouched.",
+      "The copy has its own document key and queue. Check which local you target before synchronizing.",
     mechanics:
       "Two locals of one central get distinct DocumentKeys (file path, never shared central path), preventing cross-local collisions.",
     anchors: [
@@ -296,8 +279,7 @@ export const sourceKindLabel = {
 };
 export const isMisrouted = (op: HostWorldOp) =>
   op.appliedDoc !== "none" && op.appliedDoc !== op.doc;
-export const isRefused = (stage: string) =>
-  stage.startsWith("refused_") || stage === "rejected_by_human";
+export const isRefused = (stage: string) => stage.startsWith("refused_");
 
 export const PHASE_WORDS: Record<string, string> = {
   ready: "Ready",
@@ -317,7 +299,6 @@ interface EventCtx {
   detail: string;
   fenceOk: boolean | null;
   kind: string | null;
-  held: boolean;
   refused: boolean;
 }
 
@@ -372,39 +353,16 @@ export function describeEvent(e: EventCtx): { tone: Tone; text: string } {
         text: `${who} queued a preview for ${doc}. Revit rolls back the preview after it runs.`,
       };
     case "EnqueueSync":
-      return e.held
-        ? {
-            tone: "caution",
-            text: `Synchronizing ${doc} with Central is waiting for your approval.`,
-          }
-        : {
-            tone: "alarm",
-            text: `Synchronization of ${doc} entered the queue without human approval.`,
-          };
+      return { tone: "host", text: `${who} queued synchronization of ${doc} with Central.` };
     case "ApplyBackToMain":
       if (e.refused)
         return {
           tone: "caution",
           text: `The bring-back was refused because ${doc}'s content digest differs from the detach baseline.`,
         };
-      return e.held
-        ? {
-            tone: "caution",
-            text: `Bringing detached edits back to ${doc} is waiting for your approval.`,
-          }
-        : {
-            tone: "alarm",
-            text: `Detached edits for ${doc} entered the queue without human approval.`,
-          };
-    case "ApproveHeldAct":
       return {
         tone: "host",
-        text: `You approved the ${humanize(e.kind ?? "operation")} for ${doc}. It is now in the Revit queue.`,
-      };
-    case "RejectHeldAct":
-      return {
-        tone: "caution",
-        text: `You rejected the ${humanize(e.kind ?? "operation")} for ${doc}. The model is unchanged.`,
+        text: `${who} queued detached edits for ${doc}. Dispatch will recheck the original content digest.`,
       };
     case "RefuseConflict":
       return {
@@ -526,18 +484,11 @@ export function describeEvent(e: EventCtx): { tone: Tone; text: string } {
   }
 }
 
-export type ActionGroup = "Flow" | "Human review" | "Lifecycle" | "Revit faults" | "Recovery";
-export const ACTION_GROUPS: ActionGroup[] = [
-  "Flow",
-  "Human review",
-  "Lifecycle",
-  "Revit faults",
-  "Recovery",
-];
+export type ActionGroup = "Flow" | "Lifecycle" | "Revit faults" | "Recovery";
+export const ACTION_GROUPS: ActionGroup[] = ["Flow", "Lifecycle", "Revit faults", "Recovery"];
 export function groupForAction(name: string): ActionGroup {
   if (/Crash|Modal|Hang/.test(name) && !/Dismiss/.test(name)) return "Revit faults";
   if (/Dismiss|Reset|Recover|Cancel/.test(name)) return "Recovery";
-  if (/HeldAct|EnqueueSync|ApplyBackToMain|RefuseConflict/.test(name)) return "Human review";
   if (/SaveAs|CloseAndReopen|Detach|SwitchActiveTab|StageWork/.test(name)) return "Lifecycle";
   return "Flow";
 }

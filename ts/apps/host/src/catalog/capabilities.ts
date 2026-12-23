@@ -78,14 +78,10 @@ export function createCapabilityCatalogSource(options: {
   pageScope?: (scope: HostSessionScope) => Promise<PageBinding | undefined>;
   pages?: (scope: HostSessionScope, pointer: string) => Promise<ListedRows>;
   revitCommands?: (scope: HostSessionScope) => Promise<RevitCommandListing>;
-  admittedRoutes?: CapabilitySources["admittedRoutes"];
 }): CapabilityCatalogSource {
   const routes = options.registrations.map((registration) => registration.spec);
   const entries = new Map<string, Entry>();
   const recents = recentsSource(options.readRecents);
-  const routeRevision = (admitted = options.admittedRoutes?.() ?? []) =>
-    JSON.stringify(admitted.map(({ work: _work, ...view }) => view));
-
   let trimScheduled = false;
   function scheduleTrim() {
     if (trimScheduled) return;
@@ -291,8 +287,6 @@ export function createCapabilityCatalogSource(options: {
     const checkingStatus = unknown("Checking this Page again.");
     const availabilityKnown =
       native !== undefined && !native.bridgeCatalogError && !pending(entry.parts.native);
-    const admitted = options.admittedRoutes?.() ?? [];
-    const routeKey = routeRevision(admitted);
     let projection = entry.projection;
     if (
       !projection ||
@@ -300,8 +294,7 @@ export function createCapabilityCatalogSource(options: {
       projection.content !== content ||
       projection.pages !== pageRows ||
       projection.checkingPages !== checkingPages ||
-      projection.availabilityKnown !== availabilityKnown ||
-      projection.routes !== routeKey
+      projection.availabilityKnown !== availabilityKnown
     ) {
       projection = entry.projection = {
         native,
@@ -309,7 +302,6 @@ export function createCapabilityCatalogSource(options: {
         pages: pageRows,
         checkingPages,
         availabilityKnown,
-        routes: routeKey,
         rows: buildCapabilities(
           {
             ...content,
@@ -319,7 +311,6 @@ export function createCapabilityCatalogSource(options: {
             ops: availabilityKnown ? (native.operations ?? []) : [],
             availabilityKnown,
             routes,
-            admittedRoutes: () => admitted,
           },
           scriptSourceRevision,
         ),
@@ -370,9 +361,7 @@ export function createCapabilityCatalogSource(options: {
   function currentRows(entry: Entry, pointer: string | null | undefined) {
     if (pointer && entry.parts.pages.sample?.value?.pointer !== pointer && options.pages)
       void refresh(entry, entry.parts.pages, reads.pages);
-    const view = scopedRows(entry, pointer, ribbonRows(entry));
-    entry.routeRevision = entry.projection?.routes;
-    return view;
+    return scopedRows(entry, pointer, ribbonRows(entry));
   }
 
   async function changed(event: CatalogChange) {
@@ -471,16 +460,8 @@ export function createCapabilityCatalogSource(options: {
       const entry = entryFor(scope);
       const token = {};
       entry.readers.set(token, listener);
-      if (entry.readers.size === 1) {
-        entry.routeRevision ??= routeRevision();
-        void commands(entry, false, false);
-      }
+      if (entry.readers.size === 1) void commands(entry, false, false);
       entry.timer ??= setInterval(() => {
-        const revision = routeRevision();
-        if (entry.routeRevision !== revision) {
-          entry.routeRevision = revision;
-          notify(entry);
-        }
         if (hasCatalogTarget(scope)) {
           const { native, pages } = entry.parts;
           if (native.sample?.value.bridgeCatalogError && due(native))

@@ -1,7 +1,7 @@
+import type { TimelinePart } from "./journal/work-timeline.ts";
 import type { z } from "zod";
 import type { Safety } from "@pe/host-contracts/agent";
 import type { CatalogReadKey, ReadHandle } from "@pe/host-contracts/agent/handle";
-import type { HostOwnedNativeKey } from "@pe/host-contracts/operation-types";
 import type {
   ActionReceipt,
   adoptedSchema,
@@ -34,6 +34,7 @@ import type {
   BlobRef,
   ContentAddress,
   ContentEntry,
+  ContentFolder,
   Expect,
   HomeRef,
   RequestIdentity,
@@ -124,15 +125,10 @@ export class RevitRead extends Context.Service<
       key: K,
       args: RevitReadArgs<K>,
     ) => Effect.Effect<NativeValue<K>, Refused, FeedDeps | RequestIdentity>;
-    readonly owned: <K extends HostOwnedNativeKey>(
-      key: K,
-      args: NativeArgs<K> & { readonly via: string },
-    ) => Effect.Effect<NativeValue<K>, Refused, FeedDeps | RequestIdentity>;
     readonly documents: Effect.Effect<ReadonlyArray<FleetDocument>, never, FeedDeps>;
   }
 >()("pe/RevitRead") {}
 
-export type HeldActionKind = "synchronize" | "discard";
 export type WriteEvidence =
   | { readonly kind: "op-attempt"; readonly stepId: string }
   | { readonly kind: "home-write"; readonly seq: number; readonly sha256: Sha256 | null };
@@ -144,11 +140,6 @@ export interface RetirementCellSpec {
   readonly valueHash: Sha256;
   readonly stepId?: string;
 }
-export type ConfirmationToken = RetirementCellSpec;
-export type ConfirmedToken = {
-  readonly token: ConfirmationToken;
-  readonly evidence: WriteEvidence;
-};
 export interface BindContext {
   readonly by: Writer;
   readonly requestId: string;
@@ -162,13 +153,13 @@ export interface BindContext {
   }) => Effect.Effect<ReadonlyArray<ActionReceipt>>;
 }
 export interface Bound<P> {
+  readonly retirementCells?: readonly RetirementCellSpec[];
   readonly prepared: P;
   readonly claims: ReadonlyArray<Claim>;
   readonly consumes: ReadonlyArray<Consumed>;
   readonly footprint: Footprint;
   readonly target?: ExecutionTarget;
   readonly previewRef?: string;
-  readonly held?: { readonly kind: HeldActionKind; readonly message: string } | null;
 }
 export interface StepRunner {
   readonly native: (step: {
@@ -185,9 +176,12 @@ export interface StepRunner {
     readonly input: unknown;
     readonly requestId?: string;
   }) => Effect.Effect<StepDispatched, Refused>;
-  readonly confirm: (entries: ReadonlyArray<ConfirmedToken>) => Effect.Effect<void, Refused>;
+  readonly retire: (
+    cells: readonly RetirementCellSpec[],
+    evidence: WriteEvidence,
+  ) => Effect.Effect<void, Refused>;
 }
-export interface StepRecovery {
+export interface StepRecovery extends Pick<StepRunner, "retire"> {
   readonly opState: (sessionId: string, requestId: string) => Effect.Effect<Dispatched, Refused>;
   readonly contributedOpState: (
     kind: string,
@@ -196,7 +190,6 @@ export interface StepRecovery {
 }
 export interface CommandRunResult {
   readonly result?: unknown;
-  readonly confirmedTokens?: ReadonlyArray<ConfirmedToken>;
 }
 export interface Command<I, P = unknown> {
   readonly key: string;
@@ -238,14 +231,10 @@ export class ActionJournal extends Context.Service<
       options?: {
         readonly resent?: boolean;
         readonly sentAt?: string;
-        readonly matchesLegacy?: (stored: ActionReceipt) => boolean;
       },
     ) => Effect.Effect<ActionReceipt | null, Refused>;
     readonly wait: (id: string) => Effect.Effect<ActionReceipt, Refused>;
-    readonly read: (query: {
-      readonly id?: string;
-      readonly document?: DocumentKey;
-    }) => Effect.Effect<ReadonlyArray<ActionReceipt>, never, RequestIdentity>;
+    readonly read: BindContext["readReceipts"];
     readonly cancel: (
       id: string,
       by: Writer,
@@ -263,7 +252,10 @@ export class RunRegistry extends Context.Service<
       stopRequested: boolean,
     ) => Effect.Effect<void>;
     readonly apply: (event: RunLifecycle) => Effect.Effect<void>;
-    readonly assertRunAdmission: (caller: Caller) => Effect.Effect<void, Refused>;
+    readonly assertRunAdmission: (
+      caller: Caller,
+      admissionId?: string,
+    ) => Effect.Effect<void, Refused>;
   }
 >()("pe/RunRegistry") {}
 
@@ -405,6 +397,11 @@ export class WorkRead extends Context.Service<
       key: WorkKey,
     ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused, FeedDeps>;
     readonly history: (key: WorkKey) => Effect.Effect<ReadonlyArray<WorkEdit>, Refused, FeedDeps>;
+    readonly timeline: (
+      keys: readonly WorkKey[],
+      author: string | null,
+      home?: TimelinePart,
+    ) => Effect.Effect<TimelinePart, Refused>;
     readonly list: Effect.Effect<WorkCensus, Refused>;
     readonly landedMoves: Effect.Effect<ReadonlyArray<string>, Refused>;
   }
@@ -465,7 +462,11 @@ export class WorkWrite extends Context.Service<
     readonly undo: (
       key: WorkKey,
       by: Writer,
-      options?: { readonly expectedRevision?: number; readonly restoreOf?: number },
+      options?: {
+        readonly expectedRevision?: number;
+        readonly restoreOf?: number;
+        readonly inverse?: readonly RouteStatePatch[];
+      },
     ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused>;
     readonly move: (input: {
       readonly lineages: ReadonlyArray<string>;
@@ -480,9 +481,14 @@ export class WorkRoutes extends Context.Service<
   {
     readonly check: (route: string, doc: unknown) => Refused | null;
     readonly schemaVersion: (route: string) => number;
+    readonly defaults: (route: string) => unknown;
     readonly register: (
       route: string,
-      rules: { readonly check: (doc: unknown) => string | null; readonly schemaVersion: number },
+      rules: {
+        readonly check: (doc: unknown) => string | null;
+        readonly schemaVersion: number;
+        readonly defaults?: () => unknown;
+      },
     ) => () => void;
   }
 >()("pe/WorkRoutes") {}
@@ -499,6 +505,9 @@ export class HomeRead extends Context.Service<
     readonly file: (
       at: ContentAddress,
     ) => Effect.Effect<Option.Option<BlobRef & { readonly bytes: Uint8Array }>, Refused, FeedDeps>;
+    readonly folders: (
+      under: ContentAddress,
+    ) => Effect.Effect<readonly ContentFolder<Refused, FeedDeps>[], Refused, FeedDeps>;
     readonly list: (
       under: ContentAddress,
     ) => Effect.Effect<ReadonlyArray<ContentEntry>, Refused, FeedDeps>;
@@ -578,6 +587,7 @@ export interface HomeEdit {
   readonly at: ContentAddress;
   readonly bytes: Uint8Array | null;
   readonly expect: Expect;
+  readonly admissionId?: string;
 }
 export class HomesService extends Context.Service<
   HomesService,

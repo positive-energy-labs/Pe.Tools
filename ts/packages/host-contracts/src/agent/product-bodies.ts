@@ -66,12 +66,15 @@ export type HostBodies<
   Deps = never,
   Run = never,
   Emit extends { call: unknown; answer: unknown; needs: unknown } = never,
-  Reader = never,
 > = {
-  readonly homes?: ProductRead<P, Reader>;
-  readonly readings: {
-    readonly [K in keyof P["readings"]]: Definition & ReadingBody<P, K>;
-  };
+  readonly readings: Exclude<
+    OwnRead<P>,
+    P["readings"][keyof P["readings"]]["sources"][number]
+  > extends never
+    ? {
+        readonly [K in keyof P["readings"]]: Definition & ReadingBody<P, K>;
+      }
+    : never;
   readonly commands: {
     readonly [K in keyof P["commands"] as P["commands"][K] extends {
       readonly writeBoundary: { readonly phase: "preview"; readonly synthesized: true };
@@ -112,14 +115,9 @@ type Kept<P extends ProductDeclaration, K extends keyof P["readings"]> = Omit<
   z.output<P["captures"][P["readings"][K]["emits"] & keyof P["captures"]]>,
   "id"
 >;
-export type OwnRead<P extends ProductDeclaration> = {
+type OwnRead<P extends ProductDeclaration> = {
   [K in keyof P["homes"]]: P["homes"][K] extends { read: "product"; owner: P["id"] } ? K : never;
 }[keyof P["homes"]];
-type ProductRead<P extends ProductDeclaration, Reader> = string extends keyof P["homes"]
-  ? Readonly<Record<string, Reader>>
-  : { readonly [K in OwnRead<P>]: Reader } & {
-      readonly [K in Exclude<keyof P["homes"], OwnRead<P>>]?: never;
-    };
 export type FileBody<Deps, Answer = unknown> = (
   args: unknown,
   host: {

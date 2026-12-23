@@ -1,10 +1,6 @@
-const sources = new Set<() => Iterable<string>>();
 const construction = Symbol("registered credential");
 export const minimumKnownCredentialLength = 8;
 const slots = new Map<string, Secret>();
-const credentials = new Map<string, Set<Secret>>();
-const rotated = new Set<string>();
-
 class Secret {
   readonly #slot: string;
   readonly #value: string;
@@ -18,15 +14,15 @@ class Secret {
   static register(slot: string, value: string): Secret {
     const previous = slots.get(slot);
     if (previous && previous.#value === value) return previous;
-    if (previous && previous.#value.length >= minimumKnownCredentialLength)
-      rotated.add(previous.#value);
-    releaseCredential(slot);
     const secret = new Secret(slot, value, construction);
-    const handles = credentials.get(value) ?? new Set<Secret>();
-    handles.add(secret);
-    credentials.set(value, handles);
     slots.set(slot, secret);
     return secret;
+  }
+
+  static find(this: void, value: string | null | undefined, match?: (secret: Secret) => boolean) {
+    if (typeof value !== "string") return;
+    for (const secret of slots.values())
+      if (secret.#value === value && (!match || match(secret))) return secret;
   }
 
   static unwrap(value: unknown): string {
@@ -43,15 +39,10 @@ class Secret {
 
 export type { Secret };
 
-function readCredential(slot: string, read: () => string): Secret;
-function readCredential(slot: string, read: () => null): null;
-function readCredential(slot: string, read: () => undefined): undefined;
-function readCredential(slot: string, read: () => string | null): Secret | null;
-function readCredential(slot: string, read: () => string | undefined): Secret | undefined;
-function readCredential(
+function readCredential<T extends string | null | undefined>(
   slot: string,
-  read: () => string | null | undefined,
-): Secret | null | undefined;
+  read: () => T,
+): T extends string ? Secret : T;
 function readCredential(slot: string, read: () => string | null | undefined) {
   const value = read();
   if (typeof value === "string") return Secret.register(slot, value);
@@ -59,43 +50,25 @@ function readCredential(slot: string, read: () => string | null | undefined) {
   return value;
 }
 
-const findCredential = (value: string | null | undefined) =>
-  typeof value === "string" ? credentials.get(value)?.values().next().value : undefined;
-
 function releaseCredential(slot: string, expected?: Secret): void {
-  const secret = slots.get(slot);
-  if (!secret || (expected && secret !== expected)) return;
-  const value = Secret.unwrap(secret);
-  slots.delete(slot);
-  const handles = credentials.get(value);
-  if (handles && handles.delete(secret) && !handles.size) credentials.delete(value);
+  if (!expected || slots.get(slot) === expected) slots.delete(slot);
 }
 
 export const reveal = (value: Secret): string => Secret.unwrap(value);
 
-function registerDiagnosticSecrets(source: () => Iterable<string>) {
-  sources.add(source);
-  return () => {
-    sources.delete(source);
-  };
-}
-
-const currentDiagnosticSecrets = () =>
-  new Set([
-    ...rotated,
-    ...Array.from(credentials.keys()).filter(
-      (value) => value.length >= minimumKnownCredentialLength,
-    ),
-    ...Array.from(sources).flatMap((source) => [...source()]),
-  ]);
-
 export const credentialRegistry = {
   read: readCredential,
-  find: findCredential,
+  find: Secret.find,
   release: releaseCredential,
 };
 
 export const diagnosticSecrets = {
-  current: currentDiagnosticSecrets,
-  register: registerDiagnosticSecrets,
+  current() {
+    const known = new Set<string>();
+    for (const secret of slots.values()) {
+      const value = Secret.unwrap(secret);
+      if (value.length >= minimumKnownCredentialLength) known.add(value);
+    }
+    return known;
+  },
 };

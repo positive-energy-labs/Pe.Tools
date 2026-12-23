@@ -1,25 +1,19 @@
 import {
   HOST_CONTEXT_HEADER,
   HOST_CONTEXT_VARIABLE,
-  hostProcessIdentity,
   PE_MCP_PATH,
 } from "@pe/host-contracts/contracts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import {
-  type ServiceHostHandle,
-  serviceCredentials,
-} from "@pe/host-contracts/node/service-credentials";
-import { NodeHttpServer } from "@effect/platform-node";
-import {
+  actionReceiptSchema,
+  bindWork,
+  capabilityCatalogSchema,
   ADMISSION_RESEND_HEADER,
-  canonicalRouteInput,
-  documentKeySchema,
   type CapabilityActOutcome,
-  type DocumentKey,
 } from "@pe/host-contracts/agent";
+import { execFile as execFileCb } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
-import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -29,368 +23,33 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import {
-  createServer,
-  request as nodeHttpRequest,
-  type IncomingMessage,
-  type ServerResponse,
-} from "node:http";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
 
 import { reveal } from "@pe/host-contracts/credential-read";
-
-import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
-import {
-  ActionJournal,
-  AuthorityDb,
-  RevitFleet,
-  RevitTransport,
-  RunRegistry,
-  sha256Hex,
-  type RevitSessionRef,
-  type WireRequest,
-} from "@pe/host-core";
-import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import { workAuthor, type WireRequest } from "@pe/host-core";
 import { PeaCliCommands, peDo, processToolHost, ScriptingTools } from "@pe/mcps";
-import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
-import { HttpRouter } from "effect/http";
+import { Deferred, Effect } from "effect";
 import { describe, expect, test } from "vite-plus/test";
 import { cliDo } from "../../../packages/mcps/src/shared/scripting.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
-import { makePeAppLayer } from "../src/app.ts";
-import { actCapability, type CapabilityActPorts } from "../src/capability-act.ts";
-import { desktopHostLayer } from "../src/compose.ts";
-import {
-  desktopPeDbPath,
-  resolveDesktopHostConfig,
-  toDesktopCapabilities,
-  type DesktopHostConfigValue,
-} from "../src/desktop-config.ts";
 import type { T3McpSession } from "../src/local/plugin-types.ts";
-import {
-  mintContext,
-  mintPageLoad,
-  PAGE_LOAD_HEADER,
-  retireContext,
-} from "../src/page-identity.ts";
-import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
 import { settle } from "./effect-test.ts";
-
-const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-b1-caller-ownership");
-const SESSION_ID = "revit-b1-session";
-const SDK_SESSION_ID = "sdk-b1-session";
-const encoder = new TextEncoder();
-
-type TestWireReply = { readonly status: number; readonly body: Uint8Array };
-type ExchangeFn = (
-  sessionId: string,
-  request: WireRequest,
-) => Effect.Effect<TestWireReply> | TestWireReply;
-
-const jsonReply = (payload: unknown, status = 200): TestWireReply => ({
-  status,
-  body: encoder.encode(JSON.stringify(payload)),
-});
-
-function rawHttp(
-  url: string,
-  options: {
-    readonly method?: string;
-    readonly headers?: Record<string, string>;
-    readonly body?: string;
-  } = {},
-): Promise<{
-  readonly status: number;
-  readonly headers: Record<string, string>;
-  readonly text: string;
-}> {
-  return new Promise((resolve, reject) => {
-    const parsed = new URL(url);
-    const req = nodeHttpRequest(
-      {
-        hostname: parsed.hostname,
-        port: parsed.port,
-        path: `${parsed.pathname}${parsed.search}`,
-        method: options.method ?? "GET",
-        headers: options.headers,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => {
-          const headers: Record<string, string> = {};
-          for (const [k, v] of Object.entries(res.headers)) {
-            if (typeof v === "string") headers[k.toLowerCase()] = v;
-            else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
-          }
-          resolve({
-            status: res.statusCode ?? 0,
-            headers,
-            text: Buffer.concat(chunks).toString("utf8"),
-          });
-        });
-      },
-    );
-    req.on("error", reject);
-    if (options.body !== undefined) req.write(options.body);
-    req.end();
-  });
-}
-
-const makeSessionRef = (): RevitSessionRef => ({
-  sessionId: SESSION_ID,
-  process: { id: process.pid, startUtcUnixMs: 1_700_000_000_000, instanceId: "inst-b1" },
-  year: 2026,
-  sdkSessionId: SDK_SESSION_ID,
-  buildStamp: "b1-test",
-  selector: { lane: "dev", serviceName: "b1-test", sourceRoot: null, installedRoot: null },
-});
-
-async function bootHost(options: {
-  readonly exchange: ExchangeFn;
-  readonly mcpSessions?: ReadonlyMap<string, T3McpSession>;
-  readonly setupHomes?: (homes: {
-    userHome: string;
-    stateDir: string;
-    isolatedRoot: string;
-  }) => void;
-  readonly onRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
-  readonly projectHome?: string | null;
-  readonly revitState?: (homes: {
-    isolatedRoot: string;
-    stateDir: string;
-  }) => DesktopHostConfigValue["revitState"];
-}) {
-  const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-b1-host-do-"));
-  const stateDir = join(isolatedRoot, "state");
-  const userHome = join(isolatedRoot, "user-home");
-  const firmHome = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools");
-  mkdirSync(stateDir, { recursive: true });
-  mkdirSync(userHome, { recursive: true });
-  mkdirSync(firmHome, { recursive: true });
-  options.setupHomes?.({ userHome, stateDir, isolatedRoot });
-
-  const prevProductHome = process.env.PE_TOOLS_PRODUCT_HOME;
-  const prevSharedRoot = process.env.PE_TOOLS_SHARED_ROOT;
-  const prevRuntimeRoot = process.env.PE_HOST_RUNTIME_ROOT;
-  process.env.PE_TOOLS_PRODUCT_HOME = userHome;
-  process.env.PE_TOOLS_SHARED_ROOT = firmHome;
-  process.env.PE_HOST_RUNTIME_ROOT = stateDir;
-
-  const baseOwnership = resolveDesktopHostConfig();
-  const hostOwnership: DesktopHostConfigValue = {
-    ...baseOwnership,
-    rootPath: stateDir,
-    stateTree: () => stateTree(stateDir),
-    ...(options.revitState ? { revitState: options.revitState({ isolatedRoot, stateDir }) } : {}),
-  };
-  const scope = Scope.makeUnsafe();
-  const server = createServer();
-  let port = 0;
-  const handle = Deferred.makeUnsafe<ServiceHostHandle>();
-  const readRuntime: DesktopReadRuntime = {};
-  const dbPath = desktopPeDbPath(hostOwnership);
-  const sseQueue = await settle(Queue.unbounded<string>());
-
-  let sseSeq = 0;
-  let currentFence = { incarnationId: "inc-b1", openId: "open-b1-1", keyEpoch: 1 };
-  const makeDocFrame = (fence = currentFence, changeRevision = 1, event?: string, empty = false) =>
-    JSON.stringify({
-      ...(event ? { event } : {}),
-      incarnationId: fence.incarnationId,
-      seq: sseSeq,
-      documents: empty
-        ? []
-        : [
-            {
-              openId: fence.openId,
-              key: DOC_KEY,
-              source: DOC_KEY,
-              fence,
-              title: "Hospital.rvt",
-              path: "/models/Hospital.rvt",
-              isActive: true,
-              isFamilyDocument: false,
-              changeRevision,
-              projectHome: options.projectHome ?? null,
-            },
-          ],
-    });
-  await settle(Queue.offer(sseQueue, makeDocFrame()));
-
-  const rosterQueue = await settle(
-    Queue.unbounded<{
-      readonly sessions: ReadonlyArray<RevitSessionRef>;
-      readonly complete: true;
-    }>(),
-  );
-  await settle(Queue.offer(rosterQueue, { sessions: [makeSessionRef()], complete: true }));
-  const transportLayer = Layer.succeed(
-    RevitTransport,
-    RevitTransport.of({
-      roster: Stream.fromQueue(rosterQueue),
-      events: () => Stream.fromQueue(sseQueue),
-      exchange: (sessionId, request) => {
-        const res = options.exchange(sessionId, request);
-        return Effect.isEffect(res) ? res : Effect.succeed(res);
-      },
-    }),
-  );
-
-  const coreLayer = desktopHostLayer(hostOwnership, {
-    readRuntime,
-    ports: {
-      authorityDb: { path: dbPath },
-      cacheDb: { path: join(stateDir, "cache.db") },
-      blobs: { rootDir: join(stateDir, "blobs") },
-      revitTransportLayer: transportLayer,
-      principalVerifier: {
-        port: () => port,
-        resolveMcpSession: options.mcpSessions
-          ? async (bearer: string) => options.mcpSessions!.get(bearer)
-          : undefined,
-      },
-    },
-  });
-
-  const { routes, services } = makePeAppLayer(
-    {
-      config: hostOwnership,
-      coreLayer,
-      readRuntime,
-      capabilities: { ...toDesktopCapabilities(hostOwnership), revit: true },
-      lifecycle: { handle },
-      webRoot: null,
-    },
-    () => port,
-  );
-
-  const fullServices = services.pipe(
-    Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
-  );
-  const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
-  const serviceLayer = Layer.succeedContext(serviceContext);
-  const httpEffect = await settle(
-    HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(Scope.provide(scope)),
-  );
-  const handler = await settle(
-    NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
-  );
-  server.on("request", (req, res) => {
-    if (options.onRequest?.(req, res)) return;
-    handler(req, res);
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const addr = server.address();
-  port = addr && typeof addr !== "string" ? addr.port : 0;
-
-  const claimed = await serviceCredentials.claimServiceHost(productRoot(baseOwnership), {
-    name: hostOwnership.serviceName,
-    port,
-    version: "0.0.0-test",
-    lane: hostOwnership.lane,
-    sourceRoot: hostOwnership.sourceRoot ?? undefined,
-    executablePath: process.execPath,
-    shutdown: hostProcessIdentity.shutdownPath,
-    health: hostProcessIdentity.healthPath,
-    policy: { evicts: [] },
-  });
-  if (!claimed.claimed) throw new Error("Failed to claim isolated test service host");
-  Deferred.doneUnsafe(handle, Effect.succeed(claimed.handle));
-
-  const fleet = Context.get(serviceContext, RevitFleet);
-  const deadline = Date.now() + 5_000;
-  while (Date.now() < deadline) {
-    const roster = await settle(fleet.roster);
-    if (roster.sessions.length > 0 && roster.documents.some((d) => d.act.key === DOC_KEY)) break;
-    await new Promise((r) => setTimeout(r, 20));
-  }
-
-  const reopenDocument = async (nextOpenId: string, nextEpoch: number) => {
-    sseSeq += 1;
-    currentFence = { incarnationId: "inc-b1", openId: nextOpenId, keyEpoch: nextEpoch };
-    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, 1, "snapshot")));
-    const waitUntil = Date.now() + 5_000;
-    while (Date.now() < waitUntil) {
-      const roster = await settle(fleet.roster);
-      if (
-        roster.documents.length === 1 &&
-        roster.documents[0]?.act.key === DOC_KEY &&
-        roster.documents[0]?.act.fence.openId === nextOpenId
-      )
-        return currentFence;
-      await new Promise((r) => setTimeout(r, 15));
-    }
-    throw new Error(`Timed out waiting for reopened fence ${nextOpenId}`);
-  };
-
-  const closeDocuments = async () => {
-    sseSeq += 1;
-    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, 1, "snapshot", true)));
-    const waitUntil = Date.now() + 5_000;
-    while (Date.now() < waitUntil) {
-      const roster = await settle(fleet.roster);
-      if (roster.documents.length === 0) return;
-      await new Promise((r) => setTimeout(r, 15));
-    }
-    throw new Error("Timed out waiting for documents to close");
-  };
-
-  const setSessions = async (sessions: ReadonlyArray<RevitSessionRef>) => {
-    await settle(Queue.offer(rosterQueue, { sessions, complete: true }));
-    const wantIds = sessions
-      .map((s) => s.sessionId)
-      .sort()
-      .join(",");
-    const waitUntil = Date.now() + 5_000;
-    while (Date.now() < waitUntil) {
-      const roster = await settle(fleet.roster);
-      if (
-        roster.sessions
-          .map((s) => s.sessionId)
-          .sort()
-          .join(",") === wantIds
-      )
-        return;
-      await new Promise((r) => setTimeout(r, 15));
-    }
-    throw new Error(`Timed out waiting for sessions [${wantIds}]`);
-  };
-
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    serviceName: hostOwnership.serviceName,
-    isolatedRoot,
-    stateDir,
-    userHome,
-    dbPath,
-    fleet,
-    journal: Context.get(serviceContext, ActionJournal),
-    runs: Context.get(serviceContext, RunRegistry),
-    authorityDb: Context.get(serviceContext, AuthorityDb),
-    currentFence: () => currentFence,
-    reopenDocument,
-    closeDocuments,
-    setSessions,
-    close: async () => {
-      await claimed.handle.release();
-      server.closeAllConnections();
-      await new Promise<void>((r) => server.close(() => r()));
-      await settle(Scope.close(scope, { _tag: "Success", value: undefined } as never));
-      if (prevProductHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
-      else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
-      if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
-      else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
-      if (prevRuntimeRoot === undefined) delete process.env.PE_HOST_RUNTIME_ROOT;
-      else process.env.PE_HOST_RUNTIME_ROOT = prevRuntimeRoot;
-      closeSharedPeDb(dbPath);
-    },
-  };
-}
-
+import {
+  bootHost,
+  DOC_KEY,
+  SESSION_ID,
+  SDK_SESSION_ID,
+  makeSessionRef,
+  rawHttp,
+  jsonReply,
+  type TestWireReply,
+} from "./action-host.ts";
 async function openMcpSession(
   baseUrl: string,
   headers: Record<string, string>,
@@ -482,7 +141,7 @@ function defaultScriptExchange(
         requestId,
         key: opKey,
         verdict: "ok",
-        touched: { kind: "wrote", created: [], modified: [42], deleted: [] },
+        touched: { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 },
         result: {
           status: "Succeeded",
           output: `ran:${requestId}`,
@@ -505,10 +164,26 @@ function defaultScriptExchange(
   };
 }
 
-describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () => {
-  test("Trap 1: admitted mutation runs purely in-process with zero loopback HTTP, zero /ops enrichment, and zero content.read/build calls", async () => {
+describe("Host action ownership", () => {
+  test("CLI and MCP actions resolve in-process, stamp the Pea turn and refuse read-only clients", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
-    const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
+    const owner = {
+      thread: "thr-d005",
+      turn: "turn-d005-1",
+      stopRequested: false,
+      ancestors: [],
+      initiatingRole: "owner",
+    } as const;
+    const host = await bootHost({
+      exchange: defaultScriptExchange(dispatched),
+      mcpSessions: new Map<string, T3McpSession>([
+        ["pea-owner-bearer", owner],
+        [
+          "pea-client-bearer",
+          { ...owner, thread: "client", turn: "client-turn", initiatingRole: "client" },
+        ],
+      ]),
+    });
     const loopbackFetches: string[] = [];
     const requests = channel("undici:request:create");
     const observe = (msg: unknown) => {
@@ -537,7 +212,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           target: { kind: "document", key: DOC_KEY },
           input: {
             scriptContent: 'WriteLine("no-enrichment");',
-            permissionMode: "WriteTransaction",
           },
         }),
       });
@@ -553,11 +227,71 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
       expect(existsSync(projectedSkillsDir)).toBe(false);
 
-      const capRes = await rawHttp(`${host.baseUrl}/pe/capabilities`, {
-        headers: { [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+      const recent = {
+        title: "Hospital",
+        path: join(host.isolatedRoot, "Hospital.rvt"),
+        year: 2026,
+        isCloud: false,
+        projectGuid: null,
+        modelGuid: null,
+        region: null,
+        savedYear: 2026,
+        rank: 1,
+      };
+      mkdirSync(join(host.userHome, "Revit"), { recursive: true });
+      writeFileSync(join(host.userHome, "Revit", "recents.json"), JSON.stringify([recent]));
+      const response = await rawHttp(
+        `${host.baseUrl}/pe/capabilities?${new URLSearchParams({ session: SESSION_ID, target: DOC_KEY })}`,
+        {
+          headers: { [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+        },
+      );
+      expect(response.status).toBe(200);
+      const catalog = capabilityCatalogSchema.parse(JSON.parse(response.text));
+      expect.soft(loopbackFetches).toEqual([]);
+      expect(catalog).toMatchObject({
+        bridgeSessionId: SESSION_ID,
+        sources: { catalog: { state: "ready" }, recents: { state: "ready" } },
+        recents: [recent],
       });
-      expect(capRes.status).toBe(200);
+
       expect(existsSync(projectedSkillsDir)).toBe(true);
+      const invoke = async (bearer: string, client: string) => {
+        const session = await openMcpSession(
+          host.baseUrl,
+          { authorization: "Bearer " + bearer },
+          client,
+        );
+        return session.callTool("pe_do", {
+          key: "op:scripting.execute",
+          documentKey: DOC_KEY,
+          input: { scriptContent: "return 42;" },
+        });
+      };
+      const accepted = await invoke("pea-owner-bearer", "t3-pea");
+      expect(accepted.parsed, accepted.text).toMatchObject({ ok: true });
+      const denied = await invoke("pea-client-bearer", "t3-client");
+      expect(denied.isError || denied.parsed.ok === false, denied.text).toBe(true);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
+      expect(loopbackFetches).toEqual([]);
+
+      const db = new DatabaseSync(host.dbPath, { readOnly: true });
+      try {
+        const rows = db
+          .prepare(
+            "SELECT state, run_ref, receipt_json FROM command WHERE key = ? AND run_ref IS NOT NULL",
+          )
+          .all("scripting.execute");
+        expect(rows).toMatchObject([{ state: "succeeded", run_ref: "thr-d005:turn-d005-1" }]);
+        const receipt = actionReceiptSchema.parse(JSON.parse(String(rows[0]!.receipt_json)));
+        expect(receipt.caller).toMatchObject({
+          kind: "pea",
+          thread: owner.thread,
+          run: { thread: owner.thread, turn: owner.turn },
+        });
+      } finally {
+        db.close();
+      }
     } finally {
       requests.unsubscribe(observe);
       retireContext(cliCtx);
@@ -565,7 +299,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     }
   });
 
-  test("Trap 3: a Page cannot obtain the Autodesk token at any door, runs other ops, and page.call refuses mutations", async () => {
+  test("Trap 3: a Page cannot obtain the Autodesk token at any door, runs other ops, and /call refuses mutations", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
     const humanCtx = mintContext({ kind: "human", via: "local" });
@@ -593,91 +327,206 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const pubReceipt = await settle(host.journal.wait(pubId));
       expect(pubReceipt.state).toBe("succeeded");
 
-      const pageLoadToken = mintPageLoad(
-        "page:@pages/door-witness",
-        DOC_KEY,
-        Date.now(),
-        null,
-        false,
-      );
       const pageHeaders = {
-        origin: "null",
         "content-type": "application/json",
-        [PAGE_LOAD_HEADER]: reveal(pageLoadToken),
+        "x-pe-page": "door-witness",
+        [HOST_CONTEXT_HEADER]: reveal(humanCtx),
       };
-
-      const tokenKey = "op:aps.auth.token";
-      const pageActRes = await rawHttp(
-        `${host.baseUrl}/pages/door-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
+      const post = (path: string, body: unknown, headers: Record<string, string> = pageHeaders) =>
+        rawHttp(host.baseUrl + path, {
           method: "POST",
-          headers: pageHeaders,
-          body: JSON.stringify({ key: tokenKey, input: {} }),
-        },
-      );
-      expect(pageActRes.status, `${tokenKey} via /pages/act`).toBe(200);
-      expect(JSON.parse(pageActRes.text), pageActRes.text).toMatchObject({
+          headers,
+          body: JSON.stringify(body),
+        });
+      const token = await post("/pe/do", { key: "op:aps.auth.token" });
+      expect(JSON.parse(token.text)).toMatchObject({
         kind: "refused",
         code: "grant.context-cannot-hold",
       });
-      const directDoRes = await rawHttp(`${host.baseUrl}/pe/do`, {
-        method: "POST",
-        headers: pageHeaders,
-        body: JSON.stringify({ key: tokenKey, target: { kind: "host" }, input: {} }),
-      });
-      expect(directDoRes.status, `${tokenKey} via /pe/do`).toBe(403);
-      const directAct = await actCapability(
-        { key: tokenKey, target: { kind: "host" }, input: {} },
-        {
-          requestId: randomUUID(),
-          caller: { kind: "page", page: "page:@pages/door-witness" },
-          readOnly: false,
-        },
-        {} as CapabilityActPorts,
+      expect((await post("/call", { key: "aps.auth.token" })).status).toBe(403);
+      expect((await post("/call", { key: "aps.auth.status", request: 42 })).status).toBe(400);
+      for (const slug of ["", "bad/slug", "door-witness, other", "a--b--c"]) {
+        const bad = await post(
+          "/call",
+          { key: "host.status" },
+          { ...pageHeaders, "x-pe-page": slug },
+        );
+        expect(bad.status, bad.text).toBe(400);
+      }
+      const anon = await post("/call", { key: "host.status" }, { "x-pe-page": "door-witness" });
+      expect(anon.status, anon.text).toBe(401);
+      const opaque = await post(
+        "/call",
+        { key: "host.status" },
+        { origin: "null", "x-pe-page": "door-witness" },
       );
-      expect(directAct.kind, `${tokenKey} via actCapability`).toBe("refused");
-      if (directAct.kind === "refused")
-        expect(directAct.code, `${tokenKey} via actCapability`).toBe("grant.context-cannot-hold");
-
+      expect(opaque.status).toBe(403);
       for (const [opKey, input] of [
         ["op:pointers.list", { thread: "t" }],
         ["op:settings.tiers.read", { owner: "toolbar" }],
       ] as const) {
-        const res = await rawHttp(
-          `${host.baseUrl}/pages/door-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
-          { method: "POST", headers: pageHeaders, body: JSON.stringify({ key: opKey, input }) },
-        );
+        const res = await rawHttp(`${host.baseUrl}/pe/do`, {
+          method: "POST",
+          headers: pageHeaders,
+          body: JSON.stringify({ key: opKey, input }),
+        });
         expect(res.status, `${opKey}: ${res.text}`).toBe(200);
         expect((JSON.parse(res.text) as CapabilityActOutcome).kind, opKey).toBe("executed");
       }
 
-      const statusActRes = await rawHttp(
-        `${host.baseUrl}/pages/door-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: pageHeaders,
-          body: JSON.stringify({ key: "op:host.status", input: {} }),
-        },
-      );
+      const statusActRes = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: pageHeaders,
+        body: JSON.stringify({ key: "op:host.status", input: {} }),
+      });
       expect(statusActRes.status, statusActRes.text).toBe(200);
       const statusOutcome = JSON.parse(statusActRes.text) as CapabilityActOutcome;
       expect(statusOutcome.kind).toBe("executed");
 
-      const callMutRes = await rawHttp(
-        `${host.baseUrl}/pages/door-witness/call?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: pageHeaders,
-          body: JSON.stringify({
-            key: "scripting.execute",
-            request: { scriptContent: 'WriteLine("nope");', permissionMode: "WriteTransaction" },
-            expectedDocument: { key: DOC_KEY, fence: host.currentFence() },
-          }),
-        },
-      );
-      expect(callMutRes.status, callMutRes.text).toBe(403);
-      expect(callMutRes.text).toContain("grant.context-cannot-hold");
+      const callMutRes = await rawHttp(`${host.baseUrl}/call`, {
+        method: "POST",
+        headers: pageHeaders,
+        body: JSON.stringify({
+          key: "scripting.execute",
+          request: { scriptContent: 'WriteLine("nope");' },
+        }),
+      });
+      expect(callMutRes.status, callMutRes.text).toBe(409);
+      expect(callMutRes.text).toContain("operation.mutation");
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+    } finally {
+      retireContext(humanCtx);
+      await host.close();
+    }
+  });
+
+  test("revit:<id> posts one ribbon command for a person, a Page and Pea, and the raw leaf stays refused on both doors", async () => {
+    const leaf = "revit.apply.command.execute";
+    const posted: Array<{ commandId: unknown; target: unknown }> = [];
+    const fallback = defaultScriptExchange([]);
+    const host = await bootHost({
+      mcpSessions: new Map<string, T3McpSession>([
+        [
+          "pea-ribbon-bearer",
+          {
+            thread: "thr-ribbon",
+            turn: "turn-ribbon",
+            stopRequested: false,
+            ancestors: [],
+            initiatingRole: "owner",
+          },
+        ],
+      ]),
+      exchange: (sessionId, request) => {
+        const wire = request.body ? JSON.parse(request.body) : {};
+        if (wire.key !== leaf) return fallback(sessionId, request);
+        const { requestId, key, via, body, target } = wire;
+        if (!via?.trim())
+          return jsonReply(
+            {
+              requestId,
+              key,
+              verdict: "failed",
+              code: "BadRequest",
+              detail: `'${key}' is internal; invoke its derived command.`,
+            },
+            400,
+          );
+        posted.push({ commandId: body.commandId, target });
+        const commandId = body.commandId === "ID_MISMATCH" ? "ID_OTHER" : body.commandId;
+        return jsonReply({ requestId, key, verdict: "ok", ranOn: target, result: { commandId } });
+      },
+    });
+    const humanCtx = mintContext({ kind: "human", via: "local" });
+    try {
+      const human = {
+        "content-type": "application/json",
+        [HOST_CONTEXT_HEADER]: reveal(humanCtx),
+      };
+      const page = { ...human, "x-pe-page": "ribbon-buttons" };
+      const target = {
+        kind: "document",
+        key: DOC_KEY,
+        session: SESSION_ID,
+        fence: host.currentFence(),
+      };
+      const post = async (path: string, headers: Record<string, string>, body: object) => {
+        const res = await rawHttp(host.baseUrl + path, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        });
+        return { status: res.status, body: JSON.parse(res.text) };
+      };
+      const published = await post("/actions", human, {
+        id: randomUUID(),
+        key: "page.publish",
+        target: { kind: "host" },
+        input: {
+          kind: "page",
+          slug: "ribbon-buttons",
+          title: "Ribbon buttons",
+          html: "<!doctype html><html><body>ok</body></html>",
+        },
+      });
+      await settle(host.journal.wait(published.body.id));
+
+      const { callTool } = await openMcpSession(
+        host.baseUrl,
+        { authorization: "Bearer pea-ribbon-bearer" },
+        "t3-pea",
+      );
+      for (const caller of ["human", "page", "pea"] as const) {
+        posted.length = 0;
+        const commandId = `ID_FILE_SAVE_${caller.toUpperCase()}`;
+        const key = `revit:${commandId}`;
+        if (caller === "pea") {
+          const said = await callTool("pe_do", { key, documentKey: DOC_KEY });
+          expect(said.parsed, said.text).toMatchObject({ ok: true });
+        } else {
+          const said = await post("/pe/do", caller === "page" ? page : human, { key, target });
+          expect(said, caller).toEqual({ status: 200, body: { kind: "posted", commandId } });
+        }
+        expect(posted, caller).toEqual([
+          { commandId, target: { key: DOC_KEY, fence: host.currentFence() } },
+        ]);
+        const [receipt] = await settle(host.journal.read({ document: DOC_KEY }));
+        expect(receipt, caller).toMatchObject({
+          key: leaf,
+          state: "succeeded",
+          caller: { kind: caller },
+          input: { commandId },
+          result: { commandId },
+        });
+      }
+
+      const mismatch = await post("/pe/do", human, { key: "revit:ID_MISMATCH", target });
+      expect(mismatch.body).toMatchObject({ kind: "refused", code: "capability.post-unconfirmed" });
+
+      posted.length = 0;
+      const input = { commandId: "ID_FILE_SAVE" };
+      const claims = { owner: "capabilities.act", route: "capabilities.act" };
+      for (const headers of [human, page]) {
+        expect((await post("/pe/do", headers, { key: `op:${leaf}`, target, input })).body).toEqual({
+          kind: "refused",
+          refused: true,
+          code: "capability.not-actionable",
+          reason: expect.stringContaining(leaf),
+        });
+        const raw = { id: randomUUID(), key: leaf, target, input };
+        const direct = await post("/actions", headers, raw);
+        expect(direct.status).toBe(409);
+        expect(JSON.stringify(direct.body)).toContain(`does not declare Internal leaf '${leaf}'`);
+        const claimed = await post(
+          "/actions",
+          { ...headers, "x-pe-route": "capabilities.act" },
+          { ...raw, ...claims },
+        );
+        expect(claimed.status).toBeGreaterThanOrEqual(400);
+      }
+      const peaRaw = await callTool("pe_do", { key: `op:${leaf}`, documentKey: DOC_KEY, input });
+      expect(peaRaw.isError || peaRaw.parsed.ok === false, peaRaw.text).toBe(true);
+      expect(posted).toEqual([]);
     } finally {
       retireContext(humanCtx);
       await host.close();
@@ -693,7 +542,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const doRes = await mcp.callTool("pe_do", {
         key: "op:scripting.execute",
         documentKey: DOC_KEY,
-        input: { scriptContent: 'WriteLine("p107");', permissionMode: "WriteTransaction" },
+        input: { scriptContent: 'WriteLine("p107");' },
       });
       expect(doRes.isError).toBe(true);
       expect(doRes.text).toMatch(/read-only|auth\.read-only|403/i);
@@ -715,13 +564,358 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     }
   });
 
+  test("Pages and a person keep separate undo histories after SQLite reopens", async () => {
+    const start = (isolatedRoot?: string) =>
+      bootHost({ isolatedRoot, exchange: defaultScriptExchange([]) });
+    let host = await start();
+    const context = mintContext({ kind: "human", via: "cli" });
+    const route = (suffix = "") => `/pe/route-state/takeoffs${suffix}?target=${DOC_KEY}`;
+    const call = async (slug: string, path: string, body?: unknown) => {
+      const result = await rawHttp(host.baseUrl + path, {
+        headers: {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: reveal(context),
+          ...(slug && { "x-pe-page": slug }),
+        },
+        ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }),
+      });
+      expect(result.status, result.text).toBe(200);
+      return JSON.parse(result.text);
+    };
+    try {
+      for (const [expectedRevision, slug] of ["first", "kit--second", ""].entries())
+        await call(slug, route("/apply"), {
+          expectedRevision,
+          press: randomUUID(),
+          patches: [
+            { path: ["edits", slug || "person", "edit"], value: { value: slug || "person" } },
+          ],
+        });
+      await host.close();
+      host = await start(host.isolatedRoot);
+      const db = new DatabaseSync(host.dbPath, { readOnly: true });
+      try {
+        expect(
+          db
+            .prepare("SELECT by FROM work_edit ORDER BY ord")
+            .all()
+            .map((row) => row.by),
+        ).toEqual([
+          workAuthor({ kind: "page", page: "page:@pages/first" })!.key,
+          workAuthor({ kind: "page", page: "page:@kit/pages/second" })!.key,
+          workAuthor({ kind: "human", via: "cli" })!.key,
+        ]);
+      } finally {
+        db.close();
+      }
+      const restored = await call("first", route());
+      expect(restored.doc.edits.first.edit.value).toBe("first");
+      const works = [restored.handle.key];
+      const timeline = await call("first", "/pe/reads/value", {
+        read: "work.timeline",
+        args: { works },
+      });
+      await call("first", route("/history"), {
+        direction: "undo",
+        works,
+        expected: timeline.value.undo,
+      });
+      const { doc } = await call("first", route());
+      expect(doc.edits.first?.edit).toBeUndefined();
+      expect(doc.edits["kit--second"].edit.value).toBe("kit--second");
+      expect(doc.edits.person.edit.value).toBe("person");
+    } finally {
+      retireContext(context);
+      await host.close();
+    }
+  });
+
+  test("a Page and its paired device say and rule on a finding with separate undo steps", async () => {
+    const host = await bootHost({
+      exchange: defaultScriptExchange([]),
+      authenticateRequest: async () => ({
+        kind: "authenticated",
+        role: "owner",
+        sessionKind: "dpop-access-token",
+        pairingId: "a".repeat(64),
+      }),
+    });
+    const call = async (author: "page" | "device", path: string, body?: unknown) => {
+      const response = await rawHttp(host.baseUrl + path, {
+        headers: {
+          "content-type": "application/json",
+          ...(author === "page" && { "x-pe-page": "review" }),
+        },
+        ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }),
+      });
+      expect([200, 202], response.text).toContain(response.status);
+      return JSON.parse(response.text);
+    };
+    const target = { kind: "document", key: DOC_KEY, fence: host.currentFence() };
+    const act = async (author: "page" | "device", key: string, input: unknown) => {
+      const id = randomUUID();
+      await call(author, "/actions", { id, key, target, input });
+      return settle(host.journal.wait(id));
+    };
+    const read = () => call("device", `/pe/route-state/findings?target=${DOC_KEY}`);
+    const works = [bindWork("fans", DOC_KEY)];
+    const undoStep = async (author: "page" | "device") =>
+      (await call(author, "/pe/reads/value", { read: "work.timeline", args: { works } })).value
+        .undo;
+    try {
+      const claim = { subject: "UniqueId:elem-42", kind: "claim", text: "Check diffuser CFM" };
+      expect(await act("page", "findings.say", claim)).toMatchObject({ state: "succeeded" });
+      const { handle, doc } = await read();
+      const [id] = Object.keys(doc.findings);
+      expect(
+        await act("device", "findings.rule", { id, value: "yes", work: handle }),
+      ).toMatchObject({ state: "succeeded" });
+      expect(await act("page", "findings.retract", { id, work: handle })).toMatchObject({
+        state: "failed",
+        error: expect.stringContaining("moved to r2"),
+      });
+      expect(Object.values((await read()).doc.findings)).toMatchObject([
+        { id, said: { by: "page" }, verdict: { by: "device", value: "yes" } },
+      ]);
+      for (const author of ["device", "page"] as const) {
+        const expected = await undoStep(author);
+        expect(expected).not.toBeNull();
+        await call(author, `/pe/route-state/fans/history?target=${DOC_KEY}`, {
+          works,
+          direction: "undo",
+          expected,
+        });
+        expect(await undoStep(author)).toBeNull();
+        expect((await read()).doc.findings).toEqual(author === "device" ? doc.findings : {});
+      }
+    } finally {
+      await host.close();
+    }
+  });
+
+  test("paired owners discover Work, read its graph and undo and redo their own edits across HTTP, MCP and SQLite reopen", async () => {
+    const target = { documentKey: DOC_KEY, session: SESSION_ID };
+    const devices = { first: "a".repeat(64), second: "b".repeat(64) };
+    const start = (isolatedRoot?: string) =>
+      bootHost({
+        isolatedRoot,
+        exchange: defaultScriptExchange([]),
+        authenticateRequest: async (req) => {
+          const profile = req.headers["x-test-auth"];
+          const sessionKind = "dpop-access-token";
+          if (profile === "first" || profile === "second")
+            return {
+              kind: "authenticated",
+              role: "owner",
+              sessionKind,
+              pairingId: devices[profile],
+            };
+          if (profile === "guest" || profile === "client")
+            return { kind: "authenticated", role: profile, sessionKind, pairingId: "c".repeat(64) };
+          return { kind: "absent" };
+        },
+      });
+    let host = await start();
+    const headers = (profile: string) => ({
+      "x-test-auth": profile,
+      "content-type": "application/json",
+    });
+    const route = (suffix = "") => `/pe/route-state/takeoffs${suffix}?target=${DOC_KEY}`;
+    const direct = (profile: string, path: string, body?: unknown) =>
+      rawHttp(host.baseUrl + path, {
+        headers: headers(profile),
+        ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }),
+      });
+    const patches = (room: string) => [{ path: ["edits", room, "edit"], value: { value: room } }];
+    const read = async () => {
+      const result = await direct("second", route());
+      expect(result.status, result.text).toBe(200);
+      return JSON.parse(result.text);
+    };
+    const edit = (room: string, expectedRevision: number) => ({
+      patches: patches(room),
+      expectedRevision,
+      press: randomUUID(),
+    });
+    const viaMcp = (
+      owner: Awaited<ReturnType<typeof openMcpSession>>,
+      room: string,
+      expectedRevision: number,
+    ) =>
+      owner.callTool("pe_do", {
+        key: "route:takeoffs.edit",
+        ...target,
+        expectedRevision,
+        input: { patches: patches(room) },
+      });
+    const workRows = (route: string) =>
+      expect.arrayContaining(
+        ["", ".edit", ".history"].map((suffix) =>
+          expect.objectContaining({ key: "route:" + route + suffix }),
+        ),
+      );
+    try {
+      expect((await direct("guest", route())).status).toBe(403);
+      expect((await direct("client", route())).status).toBe(200);
+      expect((await direct("client", route("/apply"), edit("one", 0))).status).toBe(403);
+      const unpaired = await openMcpSession(host.baseUrl, {});
+      const denied = await viaMcp(unpaired, "one", 0);
+      expect(denied.parsed, denied.text).toMatchObject({
+        ok: false,
+        result: { isError: true, refusal: { code: "auth.read-only" } },
+      });
+      expect((await read()).revision).toBe(0);
+      const first = await openMcpSession(host.baseUrl, headers("first"));
+      const second = await openMcpSession(host.baseUrl, headers("second"));
+      for (const owner of [first, second]) {
+        const found = await owner.callTool("pe_find", { query: "settings", kind: "route-doc" });
+        expect(found.parsed.matches, found.text).toEqual(workRows("settings"));
+      }
+      const catalog = await direct(
+        "first",
+        `/pe/capabilities?target=${DOC_KEY}&session=${SESSION_ID}`,
+      );
+      expect(catalog.status).toBe(200);
+      expect(JSON.parse(catalog.text).capabilities).toEqual(workRows("takeoffs"));
+      const applied = await direct("first", route("/apply"), edit("one", 0));
+      expect(applied.status, applied.text).toBe(200);
+      expect(await read()).toMatchObject({
+        revision: 1,
+        doc: { edits: { one: { edit: { by: "device", value: "one" } } } },
+      });
+      const view = await second.callTool("pe_read", { key: "route:takeoffs", ...target });
+      expect(view.parsed, view.text).toMatchObject({
+        ok: true,
+        result: {
+          revision: 1,
+          doc: { edits: { one: { edit: { value: "one" } } } },
+          graph: {
+            key: "takeoffs",
+            fields: { views: { schema: { type: "array", items: { type: "string" } } } },
+            verbs: { "takeoffs.adopt": { key: "op:takeoffs.adopt", input: { type: "object" } } },
+          },
+        },
+      });
+      const workInput = [
+        "result",
+        "graph",
+        "verbs",
+        "takeoffs.adopt",
+        "input",
+        "properties",
+        "work",
+      ];
+      expect(view.parsed).toHaveProperty([...workInput, "required"], ["key", "revision"]);
+      expect(view.parsed).toHaveProperty(
+        [...workInput, "properties", "key", "properties", "route", "const"],
+        "takeoffs",
+      );
+      const written = await viaMcp(second, "two", 1);
+      expect(written.parsed, written.text).toMatchObject({ ok: true });
+      const third = await viaMcp(first, "three", 2);
+      expect(third.parsed, third.text).toMatchObject({ ok: true });
+    } finally {
+      await host.close();
+    }
+    const db = new DatabaseSync(host.dbPath, { readOnly: true });
+    try {
+      const by = db
+        .prepare("SELECT by FROM work_edit ORDER BY ord")
+        .all()
+        .map((row) => row.by);
+      expect(new Set(by).size).toBe(2);
+      expect(by).toEqual(
+        [devices.first, devices.second, devices.first].map(
+          (device) => workAuthor({ kind: "human", via: "tailnet", device })!.key,
+        ),
+      );
+    } finally {
+      db.close();
+    }
+    host = await start(host.isolatedRoot);
+    try {
+      const restored = await read();
+      expect(restored).toMatchObject({
+        revision: 3,
+        doc: {
+          edits: {
+            one: { edit: { by: "device", value: "one" } },
+            two: { edit: { by: "device", value: "two" } },
+            three: { edit: { by: "device", value: "three" } },
+          },
+        },
+      });
+      const works = [restored.handle.key];
+      const first = await openMcpSession(host.baseUrl, headers("first"));
+      const second = await openMcpSession(host.baseUrl, headers("second"));
+      const reopened = await first.callTool("pe_read", { key: "route:takeoffs", ...target });
+      expect(reopened.parsed, reopened.text).toMatchObject({
+        ok: true,
+        result: { revision: 3, doc: restored.doc, graph: { key: "takeoffs" } },
+      });
+      const history = async (
+        owner: typeof first,
+        direction: "undo" | "redo",
+        expectedRevision: number,
+      ) => {
+        const response = await owner.callTool("pe_do", {
+          key: "route:takeoffs.history",
+          ...target,
+          expectedRevision,
+          input: { direction },
+        });
+        expect(response.parsed, response.text).toMatchObject({ ok: true });
+        const current = await read();
+        expect(current.revision).toBe(expectedRevision + 1);
+        return current.doc.edits;
+      };
+      const undone = await history(second, "undo", 3);
+      expect(undone.two?.edit).toBeUndefined();
+      expect(undone.one.edit.value).toBe("one");
+      expect(undone.three.edit.value).toBe("three");
+      const next = await history(first, "undo", 4);
+      expect(next.three?.edit).toBeUndefined();
+      expect(next.one.edit.value).toBe("one");
+      const redone = await history(second, "redo", 5);
+      expect(redone.two.edit.value).toBe("two");
+      expect(redone.three?.edit).toBeUndefined();
+      expect(await history(first, "redo", 6)).toEqual(restored.doc.edits);
+
+      const step = async (profile: string) => {
+        const timeline = await direct(profile, "/pe/reads/value", {
+          read: "work.timeline",
+          args: { works },
+        });
+        expect(timeline.status, timeline.text).toBe(200);
+        const undo = await direct(profile, route("/history"), {
+          direction: "undo",
+          works,
+          expected: JSON.parse(timeline.text).value.undo,
+        });
+        expect(undo.status, undo.text).toBe(200);
+        return read();
+      };
+      const after = await step("second");
+      expect(after.revision).toBe(8);
+      expect(after.doc.edits).toEqual(undone);
+      const beforeFirst = await step("first");
+      expect(beforeFirst.revision).toBe(9);
+      expect(beforeFirst.doc.edits).toEqual(next);
+      const final = await step("first");
+      expect(final.revision).toBe(10);
+      expect(final.doc.edits.one?.edit).toBeUndefined();
+    } finally {
+      await host.close();
+    }
+  });
+
   test("Trap 5: Pea Stop preserves runRef across Host Do for BOTH op:scripting.execute AND named script:@<pod>/...", async () => {
     let holdGate: Deferred.Deferred<void> | null = null;
     let inFlightSeen: Deferred.Deferred<string> | null = null;
     const cancelledRequestIds: string[] = [];
     const scriptDispatches: string[] = [];
 
-    const mcpSessions = new Map<string, T3McpSession>([
+    const mcpSessions = new Map([
       [
         "pea-stop-turn-1",
         {
@@ -729,7 +923,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           turn: "turn-stop-1",
           stopRequested: false,
           ancestors: [],
-          initiatingRole: "owner",
+          initiatingRole: "owner" as const,
         },
       ],
       [
@@ -739,7 +933,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           turn: "turn-stop-2",
           stopRequested: false,
           ancestors: [],
-          initiatingRole: "owner",
+          initiatingRole: "owner" as const,
         },
       ],
     ]);
@@ -754,9 +948,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           JSON.stringify({
             id: "stop-pod",
             title: "Stop Pod",
-            entrypoints: [
-              { sourcePath: "src/Mutate.cs", name: "Mutate", mode: "WriteTransaction" },
-            ],
+            entrypoints: [{ sourcePath: "src/Mutate.cs", name: "Mutate" }],
           }),
         );
         writeFileSync(join(podDir, "src", "Mutate.cs"), 'WriteLine("named-pod-script");\n');
@@ -766,7 +958,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           const match = /\/op\/([^/]+)\/cancel$/.exec(request.path);
           if (match?.[1]) cancelledRequestIds.push(match[1]);
           if (holdGate) Deferred.doneUnsafe(holdGate, Effect.void);
-          return jsonReply({ cancelled: true });
+          return jsonReply({ requestId: match?.[1], verdict: "cancelled" });
         }
         const body = request.body ? JSON.parse(request.body) : {};
         const opKey = String(body.key ?? body.operationKey ?? "");
@@ -812,61 +1004,32 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     });
 
     try {
-      await settle(host.runs.open({ thread: "thr-stop-op", turn: "turn-stop-1" }, [], false));
-      const mcpA = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-stop-turn-1" });
-      holdGate = Deferred.makeUnsafe<void>();
-      inFlightSeen = Deferred.makeUnsafe<string>();
-      const inFlightA = mcpA.callTool("pe_do", {
-        key: "op:scripting.execute",
-        documentKey: DOC_KEY,
-        input: { scriptContent: 'WriteLine("in-flight-op");', permissionMode: "WriteTransaction" },
-      });
-      const reqIdA = await settle(Deferred.await(inFlightSeen));
-      await settle(
-        host.runs.apply({ type: "stop-requested", thread: "thr-stop-op", turn: "turn-stop-1" }),
-      );
-      const settledA = await inFlightA;
-      expect(cancelledRequestIds).toContain(reqIdA);
-      expect(settledA.parsed.ok).toBe(false);
-
-      holdGate = null;
-      inFlightSeen = null;
-      const beforeAfterStopA = scriptDispatches.length;
-      const nextA = await mcpA.callTool("pe_do", {
-        key: "op:scripting.execute",
-        documentKey: DOC_KEY,
-        input: { scriptContent: 'WriteLine("after-stop-op");', permissionMode: "WriteTransaction" },
-      });
-      expect(nextA.isError || nextA.parsed.ok === false).toBe(true);
-      expect(scriptDispatches.length).toBe(beforeAfterStopA);
-
-      await settle(host.runs.open({ thread: "thr-stop-script", turn: "turn-stop-2" }, [], false));
-      const mcpB = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-stop-turn-2" });
-      holdGate = Deferred.makeUnsafe<void>();
-      inFlightSeen = Deferred.makeUnsafe<string>();
-      const inFlightB = mcpB.callTool("pe_do", {
-        key: "script:@stop-pod/src/Mutate.cs",
-        documentKey: DOC_KEY,
-        mode: "full",
-      });
-      const reqIdB = await settle(Deferred.await(inFlightSeen));
-      await settle(
-        host.runs.apply({ type: "stop-requested", thread: "thr-stop-script", turn: "turn-stop-2" }),
-      );
-      const settledB = await inFlightB;
-      expect(cancelledRequestIds).toContain(reqIdB);
-      expect(settledB.parsed.ok).toBe(false);
-
-      holdGate = null;
-      inFlightSeen = null;
-      const beforeAfterStopB = scriptDispatches.length;
-      const nextB = await mcpB.callTool("pe_do", {
-        key: "script:@stop-pod/src/Mutate.cs",
-        documentKey: DOC_KEY,
-        mode: "full",
-      });
-      expect(nextB.isError || nextB.parsed.ok === false).toBe(true);
-      expect(scriptDispatches.length).toBe(beforeAfterStopB);
+      for (const [bearer, { thread, turn }] of mcpSessions) {
+        const run = { thread, turn };
+        await settle(host.runs.open(run, [], false));
+        const mcp = await openMcpSession(host.baseUrl, { authorization: `Bearer ${bearer}` });
+        const action =
+          thread === "thr-stop-op"
+            ? {
+                key: "op:scripting.execute",
+                documentKey: DOC_KEY,
+                input: { scriptContent: 'WriteLine("in-flight-op");' },
+              }
+            : { key: "script:@stop-pod/src/Mutate.cs", documentKey: DOC_KEY };
+        holdGate = Deferred.makeUnsafe<void>();
+        inFlightSeen = Deferred.makeUnsafe<string>();
+        const pending = mcp.callTool("pe_do", action);
+        const requestId = await settle(Deferred.await(inFlightSeen));
+        await settle(host.runs.apply({ type: "stop-requested", ...run }));
+        expect((await pending).parsed.ok).toBe(false);
+        expect(cancelledRequestIds).toContain(requestId);
+        holdGate = null;
+        inFlightSeen = null;
+        const before = scriptDispatches.length;
+        const next = await mcp.callTool("pe_do", action);
+        expect(next.isError || next.parsed.ok === false).toBe(true);
+        expect(scriptDispatches).toHaveLength(before);
+      }
     } finally {
       await host.close();
     }
@@ -897,7 +1060,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
             actionId: callActionId,
             request: JSON.stringify({
               scriptContent: 'WriteLine("cli-call-retry");',
-              permissionMode: "WriteTransaction",
             }),
           },
         } as never);
@@ -928,7 +1090,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
             actionId: callActionId,
             request: JSON.stringify({
               scriptContent: 'WriteLine("cli-call-retry");',
-              permissionMode: "WriteTransaction",
             }),
           },
         } as never);
@@ -958,7 +1119,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         actionId: scriptActionId,
       }).execute({
         scriptContent: 'WriteLine("cli-script-retry");',
-        permissionMode: "WriteTransaction",
       });
       const dispatchesAfterScript1 = dispatched.filter((d) => d.key === "scripting.execute").length;
       expect(dispatchesAfterScript1).toBe(2);
@@ -972,7 +1132,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         actionId: scriptActionId,
       }).execute({
         scriptContent: 'WriteLine("cli-script-retry");',
-        permissionMode: "WriteTransaction",
       });
       expect(recoveredScriptResult).toEqual(firstScriptResult);
       expect(dispatched.filter((d) => d.key === "scripting.execute").length).toBe(
@@ -992,7 +1151,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           id: resendId,
           key: "op:scripting.execute",
           target: { kind: "document", key: DOC_KEY },
-          input: { scriptContent: 'WriteLine("resend-once");', permissionMode: "WriteTransaction" },
+          input: { scriptContent: 'WriteLine("resend-once");' },
         }),
       });
       expect(resend1.status, resend1.text).toBe(200);
@@ -1010,7 +1169,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           id: resendId,
           key: "op:scripting.execute",
           target: { kind: "document", key: DOC_KEY },
-          input: { scriptContent: 'WriteLine("resend-once");', permissionMode: "WriteTransaction" },
+          input: { scriptContent: 'WriteLine("resend-once");' },
         }),
       });
       expect(resend2.status, resend2.text).toBe(200);
@@ -1029,7 +1188,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           target: { kind: "document", key: DOC_KEY },
           input: {
             scriptContent: 'WriteLine("future-resend");',
-            permissionMode: "WriteTransaction",
           },
         }),
       });
@@ -1054,7 +1212,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           target: { kind: "document", key: DOC_KEY },
           input: {
             scriptContent: 'WriteLine("cli-call-retry");',
-            permissionMode: "WriteTransaction",
           },
         }),
       });
@@ -1062,7 +1219,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const foreignOutcome = JSON.parse(foreignRes.text) as CapabilityActOutcome;
       expect(foreignOutcome.kind).toBe("refused");
       if (foreignOutcome.kind === "refused") {
-        expect(foreignOutcome.code).toBe("context.foreign-caller");
+        expect(foreignOutcome.code).toBe("action.id-reused");
       }
     } finally {
       if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
@@ -1073,11 +1230,13 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     }
   });
 
-  test("Trap 7 & B1-06: no active-document fallback, SDK session selector resolves, and real production instances.save + instances.close refuse action.held before SQLite row allocation or SDK/native dispatch", async () => {
+  test("Pea lifecycle actions use the selected process and refuse missing openings before dispatch", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const processStartUtc = new Date(1_700_000_000_000).toISOString();
     const peaBearer = "b1-06-pea-held-token";
     let sdkMutationLog = "";
+    let docListLog = "";
+    let receiptPath = "";
     const host = await bootHost({
       exchange: defaultScriptExchange(dispatched),
       mcpSessions: new Map<string, T3McpSession>([
@@ -1088,7 +1247,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
             turn: "turn-b1-06-held",
             stopRequested: false,
             ancestors: [],
-            initiatingRole: "owner",
+            initiatingRole: "owner" as const,
           },
         ],
       ]),
@@ -1097,14 +1256,20 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         mkdirSync(fakeBin, { recursive: true });
         sdkMutationLog = join(isolatedRoot, "sdk-mutations.log");
         writeFileSync(sdkMutationLog, "");
+        docListLog = join(isolatedRoot, "sdk-doc-list.log");
+        writeFileSync(docListLog, "");
+        receiptPath = join(isolatedRoot, "receipt.json");
         const fakeDotnet = join(fakeBin, "dotnet");
         writeFileSync(
           fakeDotnet,
           `#!${process.execPath}
 const fs = require("node:fs");
-const args = process.argv.slice(2).join(" ");
+const argv = process.argv.slice(2);
+const args = argv.join(" ");
 const pid = ${process.pid};
 const startUtc = ${JSON.stringify(processStartUtc)};
+const reqIdx = argv.indexOf("--request-id");
+const requestId = reqIdx >= 0 ? argv[reqIdx + 1] : null;
 const env = (result) => ({
   binary: { assembly: null, hostExecutable: null, informationalVersion: "0.1.0-beta.242", origin: "checkout", sha256: null },
   command: { commandManifest: null, commandRoot: process.cwd(), commandRule: "checkout", cwd: process.cwd() },
@@ -1135,6 +1300,7 @@ const docInfo = {
   changeRevision: 1,
   fence: { incarnationId: "inc-b1", openId: "open-b1-1", keyEpoch: 1 },
   hosts: null,
+  holdings: {elements: [], worksets: []},
   isActive: true,
   isCloud: false,
   isDetached: false,
@@ -1156,9 +1322,10 @@ const docInfo = {
   window: null
 };
 if (args.includes("doc list")) {
+  fs.appendFileSync(${JSON.stringify(docListLog)}, JSON.stringify(argv) + "\\n");
   process.stdout.write(JSON.stringify(env({
     state: "ok",
-    documents: [docInfo]
+    documents: fs.existsSync(${JSON.stringify(join(isolatedRoot, "closed"))}) ? [] : [docInfo]
   })));
   process.exit(0);
 }
@@ -1195,7 +1362,7 @@ if (args.includes("session list")) {
         generationId: "gen-1",
         generationRoot: process.cwd(),
         overridePath: null,
-        receiptPath: ${JSON.stringify(join(isolatedRoot, "receipt.json"))}
+        receiptPath: ${JSON.stringify(receiptPath)}
       }
     }],
     processReadErrors: [],
@@ -1203,7 +1370,17 @@ if (args.includes("session list")) {
   })));
   process.exit(0);
 }
-fs.appendFileSync(${JSON.stringify(sdkMutationLog)}, args + "\\n");
+if (
+  args.includes("doc save") ||
+  args.includes("doc close") ||
+  args.includes("session stop") ||
+  args.includes("session reset") ||
+  args.includes("session hr")
+) {
+  fs.appendFileSync(${JSON.stringify(sdkMutationLog)}, JSON.stringify(argv) + "\\n");
+  process.stdout.write(JSON.stringify(env({ state: "ok", requestId })));
+  process.exit(0);
+}
 process.exit(1);
 `,
         );
@@ -1232,7 +1409,7 @@ process.exit(1);
         },
         body: JSON.stringify({
           key: "op:scripting.execute",
-          input: { scriptContent: 'WriteLine("no-target");', permissionMode: "WriteTransaction" },
+          input: { scriptContent: 'WriteLine("no-target");' },
         }),
       });
       expect(missingTargetRes.status).toBe(200);
@@ -1262,6 +1439,20 @@ process.exit(1);
         attempts: (dbRead.prepare("SELECT COUNT(*) AS n FROM op_attempt").get() as { n: number }).n,
       });
       const beforeCounts = countRows();
+      writeFileSync(docListLog, "");
+      const readSdkCalls = () =>
+        readFileSync(sdkMutationLog, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as string[]);
+      const readSelectionDocListCalls = () =>
+        readFileSync(docListLog, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as string[])
+          .filter((argv) => argv.includes("--id") && argv.includes(SDK_SESSION_ID)).length;
       try {
         const mcp = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearer}` });
         const sessionPayload = {
@@ -1270,36 +1461,100 @@ process.exit(1);
         };
         const docPayload = { key: DOC_KEY, fence: host.currentFence() };
 
-        const cases = [
+        for (const bad of [
+          { label: "instances.restart missing unsaved", input: { session: sessionPayload } },
           {
-            label: "instances.save central (synchronize)",
-            key: "op:instances.save",
-            input: { session: sessionPayload, document: docPayload, to: { kind: "central" } },
+            label: "instances.restart invalid unsaved",
+            input: { session: sessionPayload, unsaved: "drop" },
           },
-          {
-            label: "instances.save self (overwrite/discard)",
-            key: "op:instances.save",
-            input: { session: sessionPayload, document: docPayload, to: { kind: "self" } },
-          },
-          {
-            label: "instances.close unsaved discard",
-            key: "op:instances.close",
-            input: { session: sessionPayload, document: docPayload, unsaved: "discard" },
-          },
-        ] as const;
-
-        for (const c of cases) {
-          const res = await mcp.callTool("pe_do", {
-            key: c.key,
-            documentKey: DOC_KEY,
-            input: c.input,
+        ]) {
+          const badRes = await mcp.callTool("pe_do", {
+            key: "op:instances.restart",
+            target: { id: SDK_SESSION_ID },
+            input: bad.input,
           });
-          expect(res.isError, `${c.label}: ${res.text}`).toBe(true);
-          const refusal = (res.parsed as { refusal?: { code?: string; reason?: string } }).refusal;
-          expect(refusal?.code, `${c.label}: ${res.text}`).toBe("action.held");
+          expect(badRes.isError, `${bad.label}: ${badRes.text}`).toBe(true);
         }
         expect(countRows()).toEqual(beforeCounts);
-        expect(readFileSync(sdkMutationLog, "utf8")).toBe("");
+        expect(readSdkCalls()).toHaveLength(0);
+        expect(readSelectionDocListCalls()).toBe(0);
+
+        const document = { session: sessionPayload, document: docPayload };
+        const cases = [
+          {
+            verb: "save",
+            input: { ...document, to: { kind: "central", comment: "pea sync" } },
+            args: ["--central", "--comment", "pea sync"],
+          },
+          { verb: "save", input: { ...document, to: { kind: "self" } }, args: [] },
+          { verb: "close", input: { ...document, unsaved: "discard" }, args: [] },
+          {
+            verb: "stop",
+            input: { session: sessionPayload, unsaved: "discard", force: false },
+            args: [],
+          },
+          {
+            verb: "reset",
+            input: { session: sessionPayload, unsaved: "discard", restart: false },
+            args: [],
+          },
+          ...["keep", "discard"].map((unsaved) => ({
+            verb: "restart",
+            input: { session: sessionPayload, unsaved },
+            args: ["--restart"],
+          })),
+        ];
+        let documentReads = 0;
+        for (const [idx, { verb, input, args }] of cases.entries()) {
+          const forDocument = "document" in input;
+          const res = await mcp.callTool("pe_do", {
+            key: "op:instances." + verb,
+            input,
+            ...(forDocument ? { documentKey: DOC_KEY } : { target: sessionPayload.selection }),
+          });
+          expect(res.isError, res.text).toBe(false);
+          expect(res.parsed.refusal, res.text).toBeUndefined();
+          const calls = readSdkCalls();
+          expect(calls, verb).toHaveLength(idx + 1);
+          const argv = calls[idx]!;
+          expect(argv, verb).toEqual(
+            expect.arrayContaining([
+              forDocument ? "doc" : "session",
+              verb === "restart" ? "hr" : verb,
+              "--id",
+              SDK_SESSION_ID,
+              "--expect-session",
+              receiptPath,
+              ...args,
+            ]),
+          );
+          if (forDocument) {
+            documentReads++;
+            expect(argv).toEqual(expect.arrayContaining(["--doc", docPayload.fence.openId]));
+          }
+          if ("unsaved" in input) {
+            expect(argv.filter((token) => token === "--unsaved")).toHaveLength(1);
+            expect(argv[argv.indexOf("--unsaved") + 1]).toBe(input.unsaved);
+          }
+          if ("to" in input && input.to.kind === "self") {
+            expect(argv).not.toContain("--central");
+            expect(argv).not.toContain("--out");
+          }
+          expect(readSelectionDocListCalls(), verb).toBe(documentReads);
+        }
+        const afterCounts = countRows();
+        expect(afterCounts.cmds).toBe(beforeCounts.cmds + cases.length);
+        expect(afterCounts.attempts).toBe(beforeCounts.attempts + cases.length);
+
+        writeFileSync(join(host.isolatedRoot, "closed"), "");
+        const missing = await mcp.callTool("pe_do", {
+          key: "op:instances.close",
+          documentKey: DOC_KEY,
+          input: { ...document, unsaved: "discard" },
+        });
+        expect(missing.text).toMatch(/not open in the original process/);
+        expect(readSdkCalls()).toHaveLength(cases.length);
+
         expect(dispatched.filter((d) => d.key !== "project.home.get")).toHaveLength(0);
       } finally {
         dbRead.close();
@@ -1386,7 +1641,6 @@ process.exit(1);
             values: {
               host: host.baseUrl,
               key: "script:@b1-01-named-pod/src/Fix.cs",
-              mode: "full",
               actionId: namedId,
               documentKey: DOC_KEY,
             },
@@ -1402,7 +1656,6 @@ process.exit(1);
         .map((f) => JSON.parse(readFileSync(join(outboxDir, f), "utf8")) as Record<string, unknown>)
         .find((r) => r.actionId === namedId);
       expect(savedNamed).toBeTruthy();
-      expect((savedNamed?.request as { mode?: string; key?: string })?.mode).toBe("full");
       expect((savedNamed?.request as { key?: string })?.key).toBe(
         "script:@b1-01-named-pod/src/Fix.cs",
       );
@@ -1422,7 +1675,6 @@ process.exit(1);
             values: {
               host: host.baseUrl,
               key: "script:@b1-01-named-pod/src/Fix.cs",
-              mode: "full",
               actionId: namedId,
               documentKey: DOC_KEY,
             },
@@ -1453,7 +1705,6 @@ process.exit(1);
               documentKey: DOC_KEY,
               workspace: "default",
               scriptContent: 'WriteLine("lost-ack-legacy-script");',
-              permissionMode: "WriteTransaction",
               json: false,
               stdin: false,
             },
@@ -1485,7 +1736,6 @@ process.exit(1);
               documentKey: DOC_KEY,
               workspace: "default",
               scriptContent: 'WriteLine("lost-ack-legacy-script");',
-              permissionMode: "WriteTransaction",
               json: true,
               stdin: false,
             },
@@ -1519,7 +1769,7 @@ process.exit(1);
     }
   });
 
-  test("B1-02 (Falsifiers b & c): SDK-selected session replays after session disconnect/replace (conflicting selector refuses action.id-reused); invisible foreign caller refuses action.id-reused without leak; visible CLI human reusing Pea ID refuses context.foreign-caller", async () => {
+  test("B1-02: Do replays the original session after disconnect and refuses a different selector or author", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const peaBearerA = "b1-02-pea-thread-a";
     const peaBearerB = "b1-02-pea-thread-b";
@@ -1548,7 +1798,7 @@ process.exit(1);
             turn: "t1",
             stopRequested: false,
             ancestors: [],
-            initiatingRole: "owner",
+            initiatingRole: "owner" as const,
           },
         ],
         [
@@ -1558,7 +1808,7 @@ process.exit(1);
             turn: "t1",
             stopRequested: false,
             ancestors: [],
-            initiatingRole: "owner",
+            initiatingRole: "owner" as const,
           },
         ],
       ]),
@@ -1640,7 +1890,6 @@ process.exit(1);
         actionId: foreignActionId,
         key: "script:@b1-02-foreign-pod/src/Run.cs",
         documentKey: DOC_KEY,
-        mode: "full",
       });
       expect(runA.isError, runA.text).toBe(false);
 
@@ -1648,11 +1897,24 @@ process.exit(1);
       rmSync(scriptPath);
 
       const mcpB = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearerB}` });
+      const shared = await mcpB.callTool("pe_do", {
+        key: "op:action.read",
+        input: { id: foreignActionId },
+      });
+      expect(shared.isError, shared.text).toBe(false);
+      expect(shared.parsed).toMatchObject({
+        result: { action: { id: foreignActionId, state: "succeeded" } },
+      });
+      const full = await rawHttp(`${host.baseUrl}/actions?id=${foreignActionId}`, {
+        headers: { [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+      });
+      expect(JSON.parse(full.text)).toMatchObject([
+        { id: foreignActionId, caller: { kind: "pea", thread: "thr-b1-02-a" } },
+      ]);
       const retryB = await mcpB.callTool("pe_do", {
         actionId: foreignActionId,
         key: "script:@b1-02-foreign-pod/src/Run.cs",
         documentKey: DOC_KEY,
-        mode: "full",
       });
       expect(retryB.isError, retryB.text).toBe(true);
       const refusalB = (retryB.parsed as { refusal?: { code?: string } }).refusal;
@@ -1665,21 +1927,19 @@ process.exit(1);
           id: foreignActionId,
           key: "script:@b1-02-foreign-pod/src/Run.cs",
           target: { kind: "document", key: DOC_KEY },
-          mode: "full",
         }),
       });
       expect(humanDirect.status).toBe(200);
       const humanDirectOutcome = JSON.parse(humanDirect.text) as CapabilityActOutcome;
       expect(humanDirectOutcome.kind).toBe("refused");
       if (humanDirectOutcome.kind === "refused")
-        expect(humanDirectOutcome.code).toBe("context.foreign-caller");
+        expect(humanDirectOutcome.code).toBe("action.id-reused");
 
       console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
       await new PeaCliCommands({ hostBaseUrl: host.baseUrl }).hostCommand().subCommands.call.run({
         values: {
           host: host.baseUrl,
           key: "script:@b1-02-foreign-pod/src/Run.cs",
-          mode: "full",
           actionId: foreignActionId,
           documentKey: DOC_KEY,
         },
@@ -1690,14 +1950,12 @@ process.exit(1);
       console.log = origLog;
       const humanCliOutcome = JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome;
       expect(humanCliOutcome.kind, logs.at(-1)).toBe("refused");
-      if (humanCliOutcome.kind === "refused")
-        expect(humanCliOutcome.code).toBe("context.foreign-caller");
+      if (humanCliOutcome.kind === "refused") expect(humanCliOutcome.code).toBe("action.id-reused");
 
       const retryA = await mcpA.callTool("pe_do", {
         actionId: foreignActionId,
         key: "script:@b1-02-foreign-pod/src/Run.cs",
         documentKey: DOC_KEY,
-        mode: "full",
       });
       expect(retryA.isError, retryA.text).toBe(false);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
@@ -1710,7 +1968,7 @@ process.exit(1);
     }
   });
 
-  test("B1-03: exact shared Page library allowlist rejects scratch Page 'ui' bypass and POST /pages/pe.js while allowing opaque-origin GETs of /pages/pe.js and /pages/ui/pe-ui.js", async () => {
+  test("B1-03: exact shared Page library allowlist rejects scratch Page 'ui' bypass and POST /pages/pe.js while allowing same-origin GETs of /pages/pe.js and /pages/ui/pe-ui.js", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const host = await bootHost({
       exchange: defaultScriptExchange(dispatched),
@@ -1746,14 +2004,14 @@ process.exit(1);
 
       const getPeJs = await rawHttp(`${host.baseUrl}/pages/pe.js`, {
         method: "GET",
-        headers: { "sec-fetch-site": "cross-site" },
+        headers: { "sec-fetch-site": "same-origin" },
       });
       expect(getPeJs.status, getPeJs.text).toBe(200);
       expect(getPeJs.headers["content-type"]).toContain("javascript");
 
       const getPeUiJs = await rawHttp(`${host.baseUrl}/pages/ui/pe-ui.js`, {
         method: "GET",
-        headers: { "sec-fetch-site": "cross-site" },
+        headers: { "sec-fetch-site": "same-origin" },
       });
       expect(getPeUiJs.status, getPeUiJs.text).toBe(200);
       expect(getPeUiJs.headers["content-type"]).toContain("javascript");
@@ -1765,6 +2023,10 @@ process.exit(1);
   test("B1-04: Page act separates inherited read scope from mutation write fences (doc-bound pod.list inherits projectHome, documentless native session read uses sole session, direct doc query needs no fence while mutation requires exact fence)", async () => {
     const dispatched: Array<{ sessionId: string; key: string; body: unknown }> = [];
     const host = await bootHost({
+      authenticateRequest: async (req) =>
+        req.headers["x-test-auth"] === "client"
+          ? { kind: "authenticated", role: "client", sessionKind: "paired" }
+          : { kind: "absent" },
       projectHome: "Projects/Hospital",
       setupHomes: ({ isolatedRoot }) => {
         const projPodDir = join(
@@ -1817,20 +2079,17 @@ process.exit(1);
       });
       expect(pubRes.status, pubRes.text).toBe(201);
 
-      const docLoad = reveal(mintPageLoad(`page:@pages/${slug}`, DOC_KEY, Date.now(), null, false));
       const docPageHeaders = {
-        origin: "null",
         "content-type": "application/json",
-        [PAGE_LOAD_HEADER]: docLoad,
+        "x-pe-page": slug,
+        [HOST_CONTEXT_HEADER]: reveal(cliCtx),
       };
-      const podListRes = await rawHttp(
-        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: docPageHeaders,
-          body: JSON.stringify({ key: "op:pod.list", input: {} }),
-        },
-      );
+      const documentTarget = { kind: "document", key: DOC_KEY };
+      const podListRes = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: docPageHeaders,
+        body: JSON.stringify({ target: documentTarget, key: "op:pod.list", input: {} }),
+      });
       expect(podListRes.status, podListRes.text).toBe(200);
       const podListOutcome = JSON.parse(podListRes.text) as CapabilityActOutcome;
       expect(podListOutcome.kind, podListRes.text).toBe("executed");
@@ -1842,63 +2101,52 @@ process.exit(1);
         ).toBe(true);
       }
 
-      const docQueryRes = await rawHttp(
-        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: docPageHeaders,
-          body: JSON.stringify({ key: "op:revit.context.summary", input: {} }),
-        },
-      );
+      const docQueryRes = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: docPageHeaders,
+        body: JSON.stringify({
+          target: documentTarget,
+          key: "op:revit.context.summary",
+          input: {},
+        }),
+      });
       expect(docQueryRes.status, docQueryRes.text).toBe(200);
       expect((JSON.parse(docQueryRes.text) as CapabilityActOutcome).kind).toBe("executed");
 
-      const missingFenceMut = await rawHttp(
-        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: docPageHeaders,
-          body: JSON.stringify({
-            key: "op:scripting.execute",
-            input: { scriptContent: 'WriteLine("no-fence");', permissionMode: "WriteTransaction" },
-          }),
-        },
-      );
-      expect(missingFenceMut.status, missingFenceMut.text).toBe(403);
+      const missingFenceMut = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: docPageHeaders,
+        body: JSON.stringify({
+          key: "op:scripting.execute",
+          target: documentTarget,
+          input: { scriptContent: 'WriteLine("no-fence");' },
+        }),
+      });
+      expect(missingFenceMut.status, missingFenceMut.text).toBe(200);
       expect(missingFenceMut.text).toContain("stale-fence");
 
-      const staleFenceMut = await rawHttp(
-        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: docPageHeaders,
-          body: JSON.stringify({
-            key: "op:scripting.execute",
-            expectedDocument: {
-              key: DOC_KEY,
-              fence: { incarnationId: "inc-b1", openId: "stale-open-999", keyEpoch: 99 },
-            },
-            input: {
-              scriptContent: 'WriteLine("stale-fence");',
-              permissionMode: "WriteTransaction",
-            },
-          }),
-        },
-      );
-      expect(staleFenceMut.status, staleFenceMut.text).toBe(403);
+      const staleFenceMut = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: docPageHeaders,
+        body: JSON.stringify({
+          key: "op:scripting.execute",
+          target: {
+            kind: "document",
+            key: DOC_KEY,
+            fence: { incarnationId: "inc-b1", openId: "stale-open-999", keyEpoch: 99 },
+          },
+          input: {
+            scriptContent: 'WriteLine("stale-fence");',
+          },
+        }),
+      });
+      expect(staleFenceMut.status, staleFenceMut.text).toBe(200);
       expect(staleFenceMut.text).toContain("stale-fence");
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
 
-      const doclessLoad = reveal(
-        mintPageLoad(`page:@pages/${slug}`, null, Date.now(), null, false),
-      );
-      const sessionReadRes = await rawHttp(`${host.baseUrl}/pages/${slug}/act`, {
+      const sessionReadRes = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
-        headers: {
-          origin: "null",
-          "content-type": "application/json",
-          [PAGE_LOAD_HEADER]: doclessLoad,
-        },
+        headers: docPageHeaders,
         body: JSON.stringify({ key: "op:ducts.tables", input: {} }),
       });
       expect(sessionReadRes.status, sessionReadRes.text).toBe(200);
@@ -1913,39 +2161,29 @@ process.exit(1);
         makeSessionRef(),
         { ...makeSessionRef(), sessionId: sessionB, sdkSessionId: "sdk-b1-session-b" },
       ]);
-      const stripLoad = reveal(
-        mintPageLoad(
-          `page:@pages/${slug}`,
-          null,
-          Date.now(),
-          { id: "view-b1-04-strip", surface: "revit-strip", session: sessionB },
-          true,
-        ),
-      );
-      const stripReadRes = await rawHttp(`${host.baseUrl}/pages/${slug}/act`, {
-        method: "POST",
-        headers: {
-          origin: "null",
-          "content-type": "application/json",
-          [PAGE_LOAD_HEADER]: stripLoad,
-        },
-        body: JSON.stringify({ key: "op:ducts.tables", input: {} }),
-      });
+      const strip = (key: string) =>
+        rawHttp(`${host.baseUrl}/pe/do`, {
+          method: "POST",
+          headers: {
+            "x-pe-page": slug,
+            "x-test-auth": "client",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            key,
+            surface: "revit-strip",
+            target: { kind: "session", session: sessionB },
+            input: {},
+          }),
+        });
+      const stripReadRes = await strip("op:ducts.tables");
       expect(stripReadRes.status, stripReadRes.text).toBe(200);
       expect((JSON.parse(stripReadRes.text) as CapabilityActOutcome).kind).toBe("executed");
       expect(dispatched.some((d) => d.key === "ducts.tables" && d.sessionId === sessionB)).toBe(
         true,
       );
 
-      const stripMutRes = await rawHttp(`${host.baseUrl}/pages/${slug}/act`, {
-        method: "POST",
-        headers: {
-          origin: "null",
-          "content-type": "application/json",
-          [PAGE_LOAD_HEADER]: stripLoad,
-        },
-        body: JSON.stringify({ key: "op:revit.apply.parameters-service-cache.refresh", input: {} }),
-      });
+      const stripMutRes = await strip("op:revit.apply.parameters-service-cache.refresh");
       expect(stripMutRes.status, stripMutRes.text).toBe(200);
       const stripMutOutcome = JSON.parse(stripMutRes.text) as CapabilityActOutcome;
       expect(stripMutOutcome.kind, stripMutRes.text).toBe("refused");
@@ -2007,7 +2245,6 @@ process.exit(1);
               documentKey: DOC_KEY,
               workspace: "default",
               file: tmpScriptFile,
-              permissionMode: "WriteTransaction",
               json: false,
               stdin: false,
             },
@@ -2030,7 +2267,6 @@ process.exit(1);
             documentKey: DOC_KEY,
             workspace: "default",
             file: tmpScriptFile,
-            permissionMode: "WriteTransaction",
             json: false,
             stdin: false,
           },
@@ -2059,7 +2295,6 @@ process.exit(1);
             documentKey: DOC_KEY,
             workspace: "default",
             file: tmpScriptFile,
-            permissionMode: "WriteTransaction",
             json: true,
             stdin: false,
           },
@@ -2086,7 +2321,6 @@ process.exit(1);
           documentKey: DOC_KEY,
           request: JSON.stringify({
             scriptContent: 'WriteLine("legacy-call-ok");',
-            permissionMode: "WriteTransaction",
           }),
         },
         explicit: {},
@@ -2123,7 +2357,7 @@ process.exit(1);
           id: randomUUID(),
           key: "op:scripting.execute",
           target: { kind: "document", key: DOC_KEY, fence: oldFence },
-          input: { scriptContent: 'WriteLine("stale");', permissionMode: "WriteTransaction" },
+          input: { scriptContent: 'WriteLine("stale");' },
         }),
       });
       expect(staleFresh.status, staleFresh.text).toBe(200);
@@ -2297,7 +2531,6 @@ process.exit(1);
           documentKey: DOC_KEY,
           input: {
             scriptContent: 'WriteLine("b1-07-standalone");',
-            permissionMode: "WriteTransaction",
           },
           timeoutSeconds: 5,
         } as never,
@@ -2330,7 +2563,6 @@ process.exit(1);
           documentKey: DOC_KEY,
           input: {
             scriptContent: 'WriteLine("b1-07-standalone");',
-            permissionMode: "WriteTransaction",
           },
           timeoutSeconds: 5,
         } as never,
@@ -2348,206 +2580,69 @@ process.exit(1);
     }
   });
 
-  test("B1-08: legacy pre-B1 rows recover when binding added session or omitted target, and named-script legacy rows reject changed/omitted input or mismatched mode", async () => {
+  test("B1-08: raw admission survives SQLite reopen and remains readable by ID, but cannot replay as Do", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
-    const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
+    const exchange = defaultScriptExchange(dispatched);
+    const first = await bootHost({ exchange });
     const cliCtx = mintContext({ kind: "human", via: "cli" });
-    const insertLegacy = (
-      id: string,
-      key: string,
-      target: Record<string, unknown>,
-      input: Record<string, unknown>,
-      intentSha: string,
-      result: unknown,
-    ) => {
-      const now = new Date().toISOString();
-      const receipt = {
-        id,
-        key,
-        caller: { kind: "human", via: "cli" },
-        target,
-        input,
-        startedAt: now,
-        basis: null,
-        effects: [],
-        state: "succeeded",
-        settledAt: now,
-        result,
-        steps: [],
-      };
-      const nowMs = Date.now();
-      const db = new DatabaseSync(host.dbPath);
-      try {
-        db.prepare(
-          "INSERT INTO command (id, receipt_id, revision, key, intent_sha, run_ref, state, dispatched_ms, receipt_json, first_seq, created_ms, updated_ms) VALUES (?, ?, 1, ?, ?, NULL, 'succeeded', ?, ?, 1, ?, ?)",
-        ).run(id, `rcpt-${id}`, key, intentSha, nowMs, JSON.stringify(receipt), nowMs, nowMs);
-      } finally {
-        db.close();
-      }
+    const headers = { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) };
+    const id = randomUUID();
+    const input = { scriptContent: 'WriteLine("raw-admission");' };
+    const admission = {
+      id,
+      key: "scripting.execute",
+      target: { kind: "document", key: DOC_KEY, fence: first.currentFence() },
+      input,
     };
-    const postDo = (body: Record<string, unknown>) =>
-      rawHttp(`${host.baseUrl}/pe/do`, {
-        method: "POST",
-        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
-        body: JSON.stringify(body),
-      }).then((r) => JSON.parse(r.text) as CapabilityActOutcome);
-
     try {
-      const fence = host.currentFence();
-      const addedSessId = randomUUID();
-      const addedSessInput = {
-        scriptContent: 'WriteLine("legacy-added-sess");',
-        permissionMode: "WriteTransaction",
-      };
-      insertLegacy(
-        addedSessId,
-        "scripting.execute",
-        { kind: "document", key: DOC_KEY, fence, session: SESSION_ID },
-        addedSessInput,
-        sha256Hex(
-          canonicalRouteInput({
-            key: "scripting.execute",
-            target: { kind: "document", key: DOC_KEY, fence },
-            input: addedSessInput,
+      try {
+        const admitted = await rawHttp(`${first.baseUrl}/actions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(admission),
+        });
+        expect(admitted.status, admitted.text).toBe(202);
+        expect((await settle(first.journal.wait(id))).state).toBe("succeeded");
+      } finally {
+        await first.close();
+      }
+      const second = await bootHost({ exchange, isolatedRoot: first.isolatedRoot });
+      try {
+        const read = await rawHttp(`${second.baseUrl}/actions?id=${id}`, { headers });
+        const [row] = JSON.parse(read.text);
+        expect(row).toMatchObject({
+          id,
+          state: "succeeded",
+          caller: { kind: "human", via: "cli" },
+          input,
+        });
+        const exact = await rawHttp(`${second.baseUrl}/actions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(admission),
+        });
+        expect(exact.status, exact.text).toBe(200);
+        expect(JSON.parse(exact.text)).toEqual(row);
+        const incompatible = await rawHttp(`${second.baseUrl}/pe/do`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id,
+            key: "op:scripting.execute",
+            target: { kind: "document", key: DOC_KEY },
+            input,
           }),
-        ),
-        { status: "Succeeded", executionId: "leg-sess", revitVersion: "2026", output: "ok-sess" },
-      );
-      const sessReplay = await postDo({
-        id: addedSessId,
-        key: "op:scripting.execute",
-        target: { kind: "document", key: DOC_KEY },
-        input: addedSessInput,
-      });
-      expect(sessReplay.kind).toBe("executed");
-
-      const omittedTargetId = randomUUID();
-      const omittedInput = { workspaceKey: "default" };
-      insertLegacy(
-        omittedTargetId,
-        "scripting.workspace.bootstrap",
-        { kind: "host" },
-        omittedInput,
-        sha256Hex(
-          canonicalRouteInput({ key: "scripting.workspace.bootstrap", input: omittedInput }),
-        ),
-        { workspaceKey: "default" },
-      );
-      const omittedReplay = await postDo({
-        id: omittedTargetId,
-        key: "op:scripting.workspace.bootstrap",
-        input: omittedInput,
-      });
-      expect(omittedReplay.kind).toBe("executed");
-
-      const namedFullId = randomUUID();
-      const sealedBundle = {
-        files: [
-          {
-            path: "pod.json",
-            bytesBase64: Buffer.from(
-              JSON.stringify({
-                id: "leg-pod",
-                name: "Leg",
-                version: "1.0.0",
-                entrypoints: [{ sourcePath: "src/Run.cs" }],
-              }),
-            ).toString("base64"),
-          },
-          {
-            path: "src/Run.cs",
-            bytesBase64: Buffer.from('WriteLine("legacy-named");').toString("base64"),
-          },
-        ],
-      };
-      const namedStoredInput = {
-        sourcePath: "src/Run.cs",
-        sourceBundle: sealedBundle,
-        permissionMode: "WriteTransaction",
-        input: { foo: 1 },
-      };
-      insertLegacy(
-        namedFullId,
-        "scripting.execute",
-        { kind: "document", key: DOC_KEY, fence, session: SESSION_ID },
-        namedStoredInput,
-        sha256Hex(
-          canonicalRouteInput({
-            key: "scripting.execute",
-            target: { kind: "document", key: DOC_KEY, fence },
-            input: namedStoredInput,
-          }),
-        ),
-        { status: "Succeeded", executionId: "leg-named", revitVersion: "2026", output: "ok-named" },
-      );
-      const okNamed = await postDo({
-        id: namedFullId,
-        key: "script:@leg-pod/src/Run.cs",
-        mode: "full",
-        target: { kind: "document", key: DOC_KEY },
-        input: { input: { foo: 1 } },
-      });
-      expect(okNamed.kind).toBe("executed");
-      const badInput = await postDo({
-        id: namedFullId,
-        key: "script:@leg-pod/src/Run.cs",
-        mode: "full",
-        target: { kind: "document", key: DOC_KEY },
-        input: { input: { foo: 2 } },
-      });
-      expect(badInput.kind).toBe("refused");
-      if (badInput.kind === "refused") expect(badInput.code).toBe("action.id-reused");
-      const missingInput = await postDo({
-        id: namedFullId,
-        key: "script:@leg-pod/src/Run.cs",
-        mode: "full",
-        target: { kind: "document", key: DOC_KEY },
-        input: {},
-      });
-      expect(missingInput.kind).toBe("refused");
-      if (missingInput.kind === "refused") expect(missingInput.code).toBe("action.id-reused");
-      const badModeSafe = await postDo({
-        id: namedFullId,
-        key: "script:@leg-pod/src/Run.cs",
-        mode: "safe",
-        target: { kind: "document", key: DOC_KEY },
-        input: { input: { foo: 1 } },
-      });
-      expect(badModeSafe.kind).toBe("refused");
-      if (badModeSafe.kind === "refused") expect(badModeSafe.code).toBe("action.id-reused");
-      const namedSafeId = randomUUID();
-      const safeStoredInput = {
-        sourcePath: "src/Run.cs",
-        sourceBundle: sealedBundle,
-        permissionMode: "ReadOnly",
-      };
-      insertLegacy(
-        namedSafeId,
-        "scripting.execute",
-        { kind: "document", key: DOC_KEY, fence, session: SESSION_ID },
-        safeStoredInput,
-        sha256Hex(
-          canonicalRouteInput({
-            key: "scripting.execute",
-            target: { kind: "document", key: DOC_KEY, fence },
-            input: safeStoredInput,
-          }),
-        ),
-        { status: "Succeeded", executionId: "leg-safe", revitVersion: "2026", output: "ok-safe" },
-      );
-      const badModeFull = await postDo({
-        id: namedSafeId,
-        key: "script:@leg-pod/src/Run.cs",
-        mode: "full",
-        target: { kind: "document", key: DOC_KEY },
-        input: {},
-      });
-      expect(badModeFull.kind).toBe("refused");
-      if (badModeFull.kind === "refused") expect(badModeFull.code).toBe("action.id-reused");
-      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+        });
+        expect(JSON.parse(incompatible.text)).toMatchObject({
+          kind: "refused",
+          code: "action.id-reused",
+        });
+        expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
+      } finally {
+        await second.close();
+      }
     } finally {
       retireContext(cliCtx);
-      await host.close();
     }
   });
 
@@ -2625,7 +2720,7 @@ process.exit(1);
               requestId,
               key: opKey,
               verdict: "ok",
-              touched: { kind: "wrote", created: [], modified: [42], deleted: [] },
+              touched: { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 },
               result: {
                 status: "Succeeded",
                 executionId: "b1-09-done",
@@ -2651,7 +2746,7 @@ process.exit(1);
           id: runningId,
           key: "op:scripting.execute",
           target: { kind: "document", key: DOC_KEY },
-          input: { scriptContent: 'WriteLine("slow");', permissionMode: "WriteTransaction" },
+          input: { scriptContent: 'WriteLine("slow");' },
         }),
       });
       await runningStarted;
@@ -2701,4 +2796,269 @@ process.exit(1);
       await host.close();
     }
   });
+
+  test("W1-SCRIPT-INTENT: real gunshi CLI parser and MCP refuse unsupported preview/mode flags and inputs with 0 dispatches while normal and rollback previews succeed", async () => {
+    const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
+    const peaBearer = "pea-w1-script-intent";
+    const mcpSessions = new Map([
+      [
+        peaBearer,
+        {
+          thread: "thr-w1-intent",
+          turn: "turn-w1-intent",
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "owner" as const,
+        },
+      ],
+    ]);
+    const host = await bootHost({
+      mcpSessions,
+      setupHomes: ({ userHome }) => {
+        const podDir = join(userHome, "Pods", "intent-pod");
+        mkdirSync(join(podDir, "src"), { recursive: true });
+        writeFileSync(
+          join(podDir, "pod.json"),
+          JSON.stringify({
+            id: "intent-pod",
+            title: "Intent Pod",
+            entrypoints: [{ sourcePath: "src/Run.cs", name: "Run" }],
+          }),
+        );
+        writeFileSync(join(podDir, "src", "Run.cs"), 'WriteLine("intent-pod-ok");\n');
+      },
+      exchange: defaultScriptExchange(dispatched),
+    });
+    const cliCtx = mintContext({ kind: "human", via: "cli" });
+    const prevHostCtx = process.env[HOST_CONTEXT_VARIABLE];
+    const prevRuntimeRoot = process.env.PE_HOST_RUNTIME_ROOT;
+    const isolatedOutbox = makeIsolatedTempDir(join(tmpdir(), "pe-w1-intent-outbox-"));
+    process.env[HOST_CONTEXT_VARIABLE] = reveal(cliCtx);
+    process.env.PE_HOST_RUNTIME_ROOT = isolatedOutbox;
+    const outboxDir = join(stateTree(isolatedOutbox).state, host.serviceName, "do-outbox");
+    const countOutbox = () => (existsSync(outboxDir) ? readdirSync(outboxDir).length : 0);
+    const tsRoot = resolve(import.meta.dirname, "../../..");
+    const jitiCliPath = join(tsRoot, "node_modules", "jiti", "lib", "jiti-cli.mjs");
+    const peaMainPath = join(tsRoot, "apps", "pea", "src", "main.ts");
+    const execFileAsync = promisify(execFileCb);
+    const runRealPeaCli = async (argv: string[]) => {
+      try {
+        const { stdout, stderr } = await execFileAsync(
+          process.execPath,
+          [jitiCliPath, peaMainPath, ...argv],
+          { env: process.env, timeout: 20_000 },
+        );
+        return { code: 0, stdout, stderr };
+      } catch (err) {
+        const e = err as { code?: number; stdout?: string; stderr?: string };
+        return {
+          code: typeof e.code === "number" ? e.code : 1,
+          stdout: e.stdout ?? "",
+          stderr: e.stderr ?? "",
+        };
+      }
+    };
+    try {
+      const callArgs = [
+        "host",
+        "call",
+        "--host",
+        host.baseUrl,
+        "--key",
+        "op:scripting.execute",
+        "--document-key",
+        DOC_KEY,
+        "--request",
+        JSON.stringify({ scriptContent: 'WriteLine("cli-call-ok");' }),
+      ];
+      const badCases: Array<[string[], RegExp]> = [
+        [[...callArgs, "--json=false"], /Boolean option '--json' does not accept an inline value/],
+        [[...callArgs, "--json", "--typo"], /Unknown option '--typo' for 'host call'/],
+        [[...callArgs, "--mode=safe"], /Unknown option '--mode'/],
+        [
+          [
+            "host",
+            "call",
+            "--host",
+            host.baseUrl,
+            "--key",
+            "script:@intent-pod/src/Run.cs",
+            "--document-key",
+            DOC_KEY,
+            "--request",
+            JSON.stringify({ mode: "safe" }),
+          ],
+          /unrecognized_keys[\s\S]*"mode"/,
+        ],
+      ];
+      for (const [argv, pattern] of badCases) {
+        const res = await runRealPeaCli(argv);
+        expect(res.code, `expected non-zero for ${argv.join(" ")}: ${res.stderr}`).not.toBe(0);
+        expect(res.stderr, `stderr for ${argv.join(" ")}`).toMatch(pattern);
+      }
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+      expect(countOutbox()).toBe(0);
+      const previewCli = await runRealPeaCli([
+        "script",
+        "execute",
+        "--host",
+        host.baseUrl,
+        "--document-key",
+        DOC_KEY,
+        "--script-content",
+        'WriteLine("cli-preview");',
+        "--rollback",
+        "--json",
+      ]);
+      expect(previewCli.code, previewCli.stderr).toBe(0);
+      expect(JSON.parse(previewCli.stdout.trim())).toMatchObject({ status: "Succeeded" });
+      const scriptCallsAfterPreview = dispatched.filter((d) => d.key === "scripting.execute");
+      expect(scriptCallsAfterPreview).toHaveLength(1);
+      expect((scriptCallsAfterPreview[0]!.body as Record<string, unknown>).rollback).toBe(true);
+
+      const callCli = await runRealPeaCli([...callArgs, "--json"]);
+      expect(callCli.code, callCli.stderr).toBe(0);
+      expect(JSON.parse(callCli.stdout)).toMatchObject({ kind: "executed" });
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
+
+      await settle(host.runs.open({ thread: "thr-w1-intent", turn: "turn-w1-intent" }, [], false));
+      const mcp = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearer}` });
+      const readScript = await mcp.callTool("pe_read", {
+        key: "script:@intent-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+      });
+      expect(readScript.isError || readScript.parsed.ok === false).toBe(true);
+
+      const badMcpInput = await mcp.callTool("pe_do", {
+        key: "script:@intent-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+        input: { mode: "safe" },
+      });
+      expect(badMcpInput.isError || badMcpInput.parsed.ok === false).toBe(true);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
+
+      const okMcpPreview = await mcp.callTool("pe_do", {
+        key: "script:@intent-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+        input: { rollback: true },
+      });
+      expect(okMcpPreview.isError, okMcpPreview.text).toBe(false);
+      const scriptCallsAfterMcp = dispatched.filter((d) => d.key === "scripting.execute");
+      expect(scriptCallsAfterMcp).toHaveLength(3);
+      expect((scriptCallsAfterMcp[2]!.body as Record<string, unknown>).rollback).toBe(true);
+
+      const countDbCommands = () => {
+        const db = new DatabaseSync(host.dbPath, { readOnly: true });
+        try {
+          return (db.prepare("SELECT COUNT(*) AS n FROM command").get() as { n: number }).n;
+        } finally {
+          db.close();
+        }
+      };
+      const postRawDo = (body: Record<string, unknown>) =>
+        rawHttp(`${host.baseUrl}/pe/do`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [HOST_CONTEXT_HEADER]: reveal(cliCtx),
+          },
+          body: JSON.stringify(body),
+        });
+      const dispatchesBeforeRaw = dispatched.filter((d) => d.key === "scripting.execute").length;
+      const cmdsBeforeRaw = countDbCommands();
+      for (const badInput of [
+        { mode: "safe" },
+        { permissionMode: "ReadOnly" },
+        { rollback: "false" },
+      ]) {
+        const res = await postRawDo({
+          id: randomUUID(),
+          key: "script:@intent-pod/src/Run.cs",
+          target: { kind: "document", key: DOC_KEY },
+          input: badInput,
+        });
+        expect(res.status, `named script ${JSON.stringify(badInput)} -> ${res.text}`).toBe(400);
+      }
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw,
+      );
+      expect(countDbCommands()).toBe(cmdsBeforeRaw);
+
+      for (const badOpInput of [
+        { scriptContent: 'WriteLine("no");', permissionMode: "ReadOnly" },
+        { scriptContent: 'WriteLine("no");', mode: "safe" },
+      ]) {
+        const res = await postRawDo({
+          id: randomUUID(),
+          key: "op:scripting.execute",
+          target: { kind: "document", key: DOC_KEY },
+          input: badOpInput,
+        });
+        expect(res.status, res.text).toBe(200);
+        const outcome = JSON.parse(res.text) as CapabilityActOutcome;
+        expect(outcome.kind, res.text).toBe("refused");
+        if (outcome.kind === "refused") expect(outcome.code).toBe("native.input");
+      }
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw,
+      );
+
+      const nestedId = randomUUID();
+      const nestedPayload = {
+        id: nestedId,
+        key: "script:@intent-pod/src/Run.cs",
+        target: { kind: "document", key: DOC_KEY },
+        input: {
+          input: { mode: "safe", permissionMode: "ReadOnly" },
+          rollback: true,
+          timeoutSeconds: 30,
+        },
+      };
+      const nestedRes = await postRawDo(nestedPayload);
+      expect(nestedRes.status, nestedRes.text).toBe(200);
+      expect((JSON.parse(nestedRes.text) as CapabilityActOutcome).kind).toBe("executed");
+      const callsAfterNested = dispatched.filter((d) => d.key === "scripting.execute");
+      expect(callsAfterNested).toHaveLength(dispatchesBeforeRaw + 1);
+      expect(callsAfterNested.at(-1)!.body).toMatchObject({
+        input: { mode: "safe", permissionMode: "ReadOnly" },
+        rollback: true,
+        timeoutSeconds: 30,
+      });
+
+      writeFileSync(
+        join(host.userHome, "Pods", "intent-pod", "src", "Run.cs"),
+        'WriteLine("changed-on-disk");\n',
+      );
+      const replayRes = await postRawDo(nestedPayload);
+      expect(replayRes.status, replayRes.text).toBe(200);
+      expect((JSON.parse(replayRes.text) as CapabilityActOutcome).kind).toBe("executed");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw + 1,
+      );
+
+      const reusedDiffRes = await postRawDo({
+        ...nestedPayload,
+        input: {
+          input: { mode: "different" },
+          rollback: true,
+          timeoutSeconds: 30,
+        },
+      });
+      expect(reusedDiffRes.status, reusedDiffRes.text).toBe(200);
+      const reusedOutcome = JSON.parse(reusedDiffRes.text) as CapabilityActOutcome;
+      expect(reusedOutcome.kind).toBe("refused");
+      if (reusedOutcome.kind === "refused") expect(reusedOutcome.code).toBe("action.id-reused");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw + 1,
+      );
+    } finally {
+      if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
+      else process.env[HOST_CONTEXT_VARIABLE] = prevHostCtx;
+      if (prevRuntimeRoot === undefined) delete process.env.PE_HOST_RUNTIME_ROOT;
+      else process.env.PE_HOST_RUNTIME_ROOT = prevRuntimeRoot;
+      retireContext(cliCtx);
+      rmSync(isolatedOutbox, { recursive: true, force: true });
+      await host.close();
+    }
+  }, 60_000);
 });

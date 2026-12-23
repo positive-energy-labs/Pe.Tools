@@ -363,8 +363,10 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
       expect(await kindsFor(human)).toEqual(
         expect.arrayContaining(["history-point", "alternative-fork", "document-sync"]),
       );
+      const remote = mintContext({ kind: "human", via: "tailnet" });
       const anonymous = mintContext({ kind: "anonymous" });
       try {
+        expect(await kindsFor(remote)).toEqual(await kindsFor(human));
         const kinds = await kindsFor(anonymous);
         expect(kinds.filter((kind) => design.includes(kind))).toEqual([]);
         expect(kinds).toContain("document-sync");
@@ -373,9 +375,10 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
           ["document.sync.impact", { document: DOC, before: syncs[0], after: syncs[1] }],
         ] as const) {
           const res = await offline.http("/call", { key, request }, anonymous);
-          expect([res.status, res.json.error?.code], res.text).toEqual([403, "history.local-only"]);
+          expect([res.status, res.json.error?.code], res.text).toEqual([401, "context.missing"]);
         }
       } finally {
+        retireContext(remote);
         retireContext(anonymous);
       }
     } finally {

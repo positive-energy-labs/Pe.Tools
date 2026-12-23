@@ -1,5 +1,6 @@
 import { NodeHttpServer, NodeWS } from "@effect/platform-node";
-import { appRouteByPath, ROUTE_DIRECTORY } from "@pe/host-contracts/agent";
+import { appRouteByPath } from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
@@ -32,7 +33,6 @@ import {
   toDesktopCapabilities,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
-import { installedForeignAddins } from "./foreign-addins.ts";
 import { acquireHostServiceClaim, HostLifecycle, startCheckoutFrontend } from "./host-lifecycle.ts";
 import { startInstalledTray } from "./installed-tray.ts";
 import {
@@ -211,9 +211,9 @@ const PE_HTTP_PREFIXES = [
 
 const ROOT_STATIC_ASSET = /^\/(?!apple-touch-icon)[^/]+\.(?:ico|svg|png|webmanifest|txt)$/i;
 
-const PE_UI_ROUTE_PREFIXES = ROUTE_DIRECTORY.map((route) => route.path).filter(
-  (path) => path.length > 1,
-);
+const PE_UI_ROUTE_PREFIXES = routeManifest
+  .map((route) => route.path)
+  .filter((path) => path.length > 1);
 
 export function claimsPeHttpPath(rawUrl: string | undefined): boolean {
   const pathname = normalizePePath(rawUrl);
@@ -397,7 +397,7 @@ export default async function registerPePlugin(
     const hasWebRoot = Boolean(webRoot && existsSync(webRoot));
     const updates =
       config.lane === "installed"
-        ? yield* hostUpdateLifecycle(config, telemetry, () => boundPort || null, requestShutdown)
+        ? yield* hostUpdateLifecycle(telemetry, () => boundPort || null, requestShutdown)
         : undefined;
     const runTray = yield* FiberSet.makeRuntimePromise();
     const activity = updates ? new ActivityHistory(sharedPeDb(peDbPath)) : undefined;
@@ -605,7 +605,6 @@ export default async function registerPePlugin(
             counters: {
               ...claim,
               postUpdate: runtime.postUpdate,
-              ...(config.lane === "installed" ? installedForeignAddins(config) : {}),
             },
           })
           .pipe(

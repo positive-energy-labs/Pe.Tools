@@ -7,7 +7,6 @@ using Pe.Revit.Rehearsal;
 using Pe.Revit.Tasks;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Rehearsal;
-using Pe.Shared.RevitData.Space;
 using Serilog;
 
 namespace Pe.Revit.Global.Lib.Mep;
@@ -37,13 +36,8 @@ public static class DuctHealer {
     ) {
         if (DuctWritePreflight.Refusal(doc, request) is { } guard) return RefusedPreviewResult(request, guard) with { PreviewOnly = preview };
         if (preview) {
-            var execution = Rehearse(doc, request, new RehearsalRunSpec(
-                Name: "ducts.heal.preview",
-                RecipeKind: RehearsalRecipeKind.DuctHeal,
-                RecipeSha256: ComputeRecipeSha(request),
-                TrackElementIds: TargetElementIds(request),
-                Scope: scope,
-                CancellationToken: cancellationToken));
+            var execution = Rehearse(doc, request, new("ducts.heal.preview", ComputeRecipeSha(request),
+                Scope: (TransactRead?)scope, CancellationToken: cancellationToken));
             if (execution.Outcome.State == RehearsalState.Cancelled)
                 throw new OperationCanceledException(execution.Outcome.Reason, cancellationToken);
             if (execution.Outcome.State == RehearsalState.Incident)
@@ -53,46 +47,23 @@ public static class DuctHealer {
             return execution.Value!;
         }
 
+        return RunGroups(doc, request, false, cancellationToken);
+    }
+
+    private static DuctHealResult RunGroups(Document doc, DuctHealRequest request, bool preview, CancellationToken token) {
         var groups = new List<DuctHealGroupOutcome>();
-        foreach (var g in request.Groups) {
-            cancellationToken.ThrowIfCancellationRequested();
-            groups.Add(Group(doc, g, false, cancellationToken));
+        foreach (var group in request.Groups) {
+            token.ThrowIfCancellationRequested();
+            groups.Add(Group(doc, group, preview, token));
         }
-        return BuildResult(preview: false, groups);
+        return BuildResult(preview, groups);
     }
 
     internal static RehearsalExecution<DuctHealResult> Rehearse(
-        Document doc,
-        DuctHealRequest request,
-        RehearsalRunSpec? spec = null,
-        Func<RehearsalStepContext, DuctHealResult, SpaceStagingReceipt?>? captureRegion = null,
-        IReadOnlyList<long>? extraSystemIds = null
-    ) {
-        var effectiveSpec = (spec ?? new RehearsalRunSpec(
-            Name: "ducts.heal.preview",
-            RecipeKind: RehearsalRecipeKind.DuctHeal,
-            RecipeSha256: ComputeRecipeSha(request))) with {
-            RecipeKind = RehearsalRecipeKind.DuctHeal,
-            TrackElementIds = spec?.TrackElementIds ?? TargetElementIds(request)
-        };
-        return RehearsalRunner.RunInPlace(
-            doc,
-            effectiveSpec,
-            executeSteps: ctx => {
-                var groups = new List<DuctHealGroupOutcome>();
-                foreach (var g in request.Groups) {
-                    ctx.ThrowIfCancellationRequested();
-                    groups.Add(Group(doc, g, preview: true, ctx.CancellationToken));
-                }
-                return BuildResult(preview: true, groups);
-            },
-            readAfterCommit: (ctx, result) => {
-                ctx.ThrowIfCancellationRequested();
-                var systems = CollectSystems(doc, ctx, result, extraSystemIds);
-                var region = captureRegion?.Invoke(ctx, result);
-                return new RehearsalReadings<DuctHealResult>(result, systems, region);
-            });
-    }
+        Document doc, DuctHealRequest request, RehearsalRunSpec? spec = null
+    ) => RehearsalRunner.RunInPlace(doc, spec ?? new("ducts.heal.preview", ComputeRecipeSha(request)),
+        ctx => RunGroups(doc, request, true, ctx.CancellationToken),
+        (ctx, result) => CollectSystems(ctx, result));
 
     internal static string ComputeRecipeSha(DuctHealRequest request) =>
         RehearsalIdentityRules.ComputeRecipeSha256(new RehearsalRunRequest(RehearsalRecipeKind.DuctHeal, DuctHeal: request));
@@ -124,12 +95,10 @@ public static class DuctHealer {
         return BuildResult(preview: true, groups);
     }
 
-    private static IReadOnlyList<DuctSystem> CollectSystems(
-        Document doc,
-        RehearsalStepContext ctx,
-        DuctHealResult result,
-        IReadOnlyList<long>? extraSystemIds
+    internal static IReadOnlyList<DuctSystem> CollectSystems(
+        RehearsalStepContext ctx, DuctHealResult? result = null, DuctSystem? assigned = null
     ) {
+        var doc = ctx.Document;
         var byId = new Dictionary<long, DuctSystem>();
         void Add(MechanicalSystem? m) {
             if (m is not null && !byId.ContainsKey(m.Id.Value()))
@@ -144,18 +113,17 @@ public static class DuctHealer {
                 if (Partner(connector) is { } peer) Add(SystemOf(peer));
             }
         }
-        foreach (var sys in result.Groups.SelectMany(g => g.SystemsAfter))
+        if (assigned is not null) byId[assigned.Id] = assigned;
+        foreach (var sys in result?.Groups.SelectMany(g => g.SystemsAfter) ?? [])
             byId[sys.Id] = sys;
-        foreach (var sys in result.Groups.SelectMany(g => g.SystemsBefore)) {
+        foreach (var sys in result?.Groups.SelectMany(g => g.SystemsBefore) ?? []) {
             if (!byId.ContainsKey(sys.Id))
                 Add(doc.GetElement(sys.Id.ToElementId()) as MechanicalSystem);
         }
         foreach (var id in ctx.CollectTouchedElementIds())
             AddElement(doc.GetElement(id.ToElementId()));
-        if (extraSystemIds is not null) {
-            foreach (var id in extraSystemIds)
-                Add(doc.GetElement(id.ToElementId()) as MechanicalSystem);
-        }
+        foreach (var id in ctx.SystemIds)
+            Add(doc.GetElement(id.ToElementId()) as MechanicalSystem);
         return byId.Values.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id).ToList();
     }
 

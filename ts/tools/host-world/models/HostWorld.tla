@@ -2,7 +2,7 @@
 \* Coarse interactive world model of Pe.Host wrapping hostile Revit processes.
 \* Grounded in:
 \*   - Pe.Tools ADR 0060 (DocumentKey vs OpenFence, Save As atomic re-key, Detach isolation)
-\*   - Pe.Tools ADR 0038 + ADR 0052 (sync / overwrite / discard of a project doc is held for the person)
+\*   - Pe.Tools ADR 0077 (explicit synchronization, shared commands and cancellation before dispatch)
 \*   - Pe.Tools WorkCommit.tla (durable action journal, SDK receipt, conditional Work retirement)
 \*   - Pe.Revit.Sdk ADR 0003 & ADR 0009 (single-threaded Revit queue, modals, hangs, crashes, reset)
 \*   - Pe.Revit.Sdk docs/models/DocumentContent.tla (the trunk's nouns, Revit 2026.5 laws; LANES.md R-2):
@@ -24,10 +24,9 @@ CONSTANTS Drift, MaxOps, MaxInc, MaxCut  \* MaxCut: depth budget read only by Ch
 
 Revits == {"r1", "r2", "r3"}
 Actors == {"user", "pea1", "pea2"}
-Peas == {"pea1", "pea2"}
 Docs == {"d_main", "d_link", "d_loc2", "d_detach", "d_saveas", "d_fam"}
 ManifestDocs == {"d_main", "d_link", "d_loc2", "d_fam"}  \* reopened by an SDK reset
-SyncableDocs == {"d_main", "d_loc2"}                     \* project docs only (ADR 0038 rule 3)
+SyncableDocs == {"d_main", "d_loc2"}                     \* workshared locals in this scenario
 PrimaryTab == [r \in Revits |-> CASE r = "r1" -> "d_main" [] r = "r2" -> "d_loc2" [] r = "r3" -> "d_fam"]
 OffJobs == {"duct_calc", "fan_curve", "pod_lint"}
 Consumers == {"ducts", "fans", "pod"}
@@ -35,7 +34,7 @@ NONE == "none"
 NO_OP == 0
 
 \* Single source of truth for LIVE TODAY vs TARGET VISION (house Law 8).
-\* Sync hold is built (ts/apps/host/src/guards.ts, ScriptSaveHold.cs); bring-back and branch discard are not.
+\* Bringing detached edits back and discarding a branch are hypothetical.
 VisionActions == {"ApplyBackToMain", "DiscardDetachedBranch"}
 VisionKinds == {"apply_back"}
 Maturity(action, kind) == IF action \in VisionActions \/ kind \in VisionKinds THEN "vision" ELSE "live"
@@ -77,7 +76,7 @@ EmptyOp ==
     [seq |-> 0, active |-> FALSE, actor |-> NONE, kind |-> NONE, doc |-> NONE, revit |-> NONE,
      fInc |-> 0, fOpenId |-> 0, fEpoch |-> 0, stage |-> "empty", landed |-> 0,
      validAtApply |-> TRUE, leakedMain |-> FALSE, appliedDoc |-> NONE,
-     consumedVersion |-> 0, baseDigest |-> 0, approved |-> FALSE]
+     consumedVersion |-> 0, baseDigest |-> 0]
 
 EmptyWork == [staged |-> FALSE, version |-> 0, committedVersion |-> 0, owner |-> NONE]
 
@@ -123,10 +122,10 @@ Init ==
 HostUp == hostPhase = "up"
 AdvanceSlot(s) == IF s = MaxOps THEN 1 ELSE s + 1
 SlotFree(i) == ops[i].stage \in {"empty", "committed", "previewed", "refused_stale", "refused_closed",
-                                 "refused_conflict", "rejected_by_human", "cancelled", "abandoned"}
+                                 "refused_conflict", "refused_base", "cancelled", "abandoned"}
 
-\* Write scope per actor; reads and sync proposals are not scoped by this.
-InScope(actor, d) ==
+\* Scenario assignments keep the state space finite. They are task targets, not caller permissions.
+WorkTarget(actor, d) ==
     CASE actor = "pea1" -> d \in {"d_detach", "d_loc2"}
       [] actor = "pea2" -> d = "d_fam"
       [] actor = "user" -> d \in {"d_main", "d_saveas"}
@@ -200,7 +199,7 @@ StageWork(actor, d) ==
     /\ HostUp
     /\ docs[d].open
     /\ ~work[d].staged
-    /\ InScope(actor, d)
+    /\ WorkTarget(actor, d)
     /\ work' = [work EXCEPT ![d] = [@ EXCEPT !.staged = TRUE, !.version = @ + 1, !.owner = actor]]
     /\ actors' = MarkActor(actor)
     /\ cutRev' = cutRev + 1
@@ -223,14 +222,14 @@ EditWorkWhileBusy(d) ==
     /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitQueue, revitRunning, activeDoc,
                    docs, nextOpenId, offThread, consumers, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
-\* One constructor for every op. stage: "queued" (enters revitQueue), "held_for_human", "refused_conflict".
+\* An operation queues directly unless its detached base already conflicts at intake.
 Propose(actor, kind, d, stage, consumed, baseDigest, leaked, action, detail) ==
     LET s == nextOpSlot
         r == docs[d].revit
     IN /\ SlotFree(s)
        /\ stage = "queued" => (Len(revitQueue[r]) < 3 /\ revitPhase[r] # "crashed")
        /\ ops' = [ops EXCEPT ![s] =
-             [EmptyOp EXCEPT !.seq = nextOpSeq, !.active = (stage # "refused_conflict"),
+             [EmptyOp EXCEPT !.seq = nextOpSeq, !.active = (stage = "queued"),
                              !.actor = actor, !.kind = kind, !.doc = d, !.revit = r,
                              !.fInc = docs[d].inc, !.fOpenId = docs[d].openId, !.fEpoch = docs[d].epoch,
                              !.stage = stage, !.leakedMain = leaked,
@@ -256,11 +255,11 @@ EnqueueWrite(actor, d) ==
     /\ HostUp
     /\ docs[d].open
     /\ work[d].staged
-    /\ InScope(actor, d)
+    /\ WorkTarget(actor, d)
     /\ LET targetD == IF Drift = "leak_sandbox_to_main" /\ actor = "pea1" /\ d = "d_detach"
                       THEN "d_main" ELSE d
        IN Propose(actor, "write", targetD, "queued", work[d].version, 0,
-                  actor = "pea1" /\ targetD = "d_main",
+                  d = "d_detach" /\ targetD = "d_main",
                   "EnqueueWrite", "Work write admitted to journal & queued")
     /\ ProposeUnchanged
 
@@ -269,60 +268,31 @@ EnqueuePreview(actor, d) ==
     /\ HostUp
     /\ docs[d].open
     /\ work[d].staged
-    /\ InScope(actor, d)
+    /\ WorkTarget(actor, d)
     /\ Propose(actor, "preview", d, "queued", work[d].version, 0, FALSE,
                "EnqueuePreview", "Preview queued: runs then rolls back")
     /\ ProposeUnchanged
 
 EnqueueSync(actor, d) ==
     /\ HostUp
-    /\ actor \in Peas
     /\ d \in SyncableDocs
     /\ docs[d].open
-    /\ Propose(actor, "sync", d, IF Drift = "auto_sync" THEN "queued" ELSE "held_for_human", 0, 0, FALSE,
-               "EnqueueSync", "Pea asked to Synchronize with Central: held for the person")
+    /\ Propose(actor, "sync", d, "queued", 0, 0, FALSE,
+               "EnqueueSync", "Explicit synchronization with Central queued")
     /\ ProposeUnchanged
 
-\* Bring a detached branch's edits back to d_main: held for review, or refused if main moved on.
+\* Check the branch base here and again at dispatch.
 ApplyBackToMain ==
     /\ HostUp
     /\ docs["d_detach"].open
     /\ docs["d_main"].open
     /\ docs["d_detach"].digest # docs["d_detach"].baseDigest
     /\ LET base == docs["d_detach"].baseDigest
-           stage == CASE docs["d_main"].digest # base    -> "refused_conflict"
-                      [] Drift = "unreviewed_merge"       -> "queued"
-                      [] OTHER                            -> "held_for_human"
+           stage == IF docs["d_main"].digest # base THEN "refused_base" ELSE "queued"
        IN Propose("pea1", "apply_back", "d_main", stage, 0, base, FALSE, "ApplyBackToMain",
-                  IF stage = "refused_conflict" THEN "Bring-back refused: d_main advanced past branch base"
-                  ELSE "Pea proposed bringing detached edits back to d_main")
+                  IF stage = "refused_base" THEN "Bring-back refused: d_main advanced past branch base"
+                  ELSE "Detached edits queued for d_main")
     /\ ProposeUnchanged
-
-ApproveHeldAct(s) ==
-    /\ HostUp
-    /\ ops[s].stage = "held_for_human"
-    /\ LET r == ops[s].revit
-       IN /\ Len(revitQueue[r]) < 3
-          /\ revitPhase[r] # "crashed"
-          /\ ops' = [ops EXCEPT ![s].stage = "queued", ![s].approved = TRUE]
-          /\ revitQueue' = [revitQueue EXCEPT ![r] = Append(@, s)]
-          /\ lastEvent' = Ev("ApproveHeldAct", "user", r, ops[s].doc, s, ops[s].kind,
-                             "Person approved the held act; it queues under its original fence")
-    /\ actors' = MarkActor("user")
-    /\ cutRev' = cutRev + 1
-    /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitRunning, activeDoc, docs, nextOpenId, work,
-                   offThread, consumers, sources, nextOpSlot, nextOpSeq, receipts>>
-
-RejectHeldAct(s) ==
-    /\ HostUp
-    /\ ops[s].stage = "held_for_human"
-    /\ ops' = [ops EXCEPT ![s].stage = "rejected_by_human", ![s].active = FALSE]
-    /\ actors' = MarkActor("user")
-    /\ cutRev' = cutRev + 1
-    /\ lastEvent' = Ev("RejectHeldAct", "user", ops[s].revit, ops[s].doc, s, ops[s].kind,
-                       "Person rejected the held act")
-    /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitQueue, revitRunning, activeDoc, docs, nextOpenId,
-                   work, offThread, consumers, sources, nextOpSlot, nextOpSeq, receipts>>
 
 ------------------------------------------------------------------------
 (* 3. Fence Gate & Single-Threaded Revit Execution *)
@@ -403,15 +373,13 @@ CompleteInRevit(r) ==
     /\ UNCHANGED <<hostPhase, actors, revitInc, revitQueue, activeDoc, nextOpenId, offThread, consumers,
                    nextOpSlot, nextOpSeq>>
 
-CancelQueuedOp(r) ==
+CancelQueuedOp(r, idx) ==
     /\ HostUp
-    /\ Len(revitQueue[r]) > 0
-    /\ revitPhase[r] \in {"modal", "hung", "busy"}
-    /\ LET s == revitQueue[r][Len(revitQueue[r])]
-       IN /\ revitQueue' = [revitQueue EXCEPT ![r] = RemoveFromSeq(@, Len(@))]
+    /\ LET s == revitQueue[r][idx]
+       IN /\ revitQueue' = [revitQueue EXCEPT ![r] = RemoveFromSeq(@, idx)]
           /\ ops' = [ops EXCEPT ![s].stage = "cancelled", ![s].active = FALSE]
           /\ lastEvent' = Ev("CancelQueuedOp", ops[s].actor, r, ops[s].doc, s, ops[s].kind,
-                             "Bounded ladder evicted queued op before dispatch")
+                             "Cancelled before dispatch")
     /\ cutRev' = cutRev + 1
     /\ UNCHANGED <<hostPhase, actors, revitPhase, revitInc, revitRunning, activeDoc, docs, nextOpenId,
                    work, offThread, consumers, sources, nextOpSlot, nextOpSeq, receipts>>
@@ -623,13 +591,11 @@ Next ==
     \/ \E a \in Actors, d \in Docs : EnqueueRead(a, d)
     \/ \E a \in Actors, d \in Docs : EnqueueWrite(a, d)
     \/ \E a \in Actors, d \in Docs : EnqueuePreview(a, d)
-    \/ \E a \in Peas, d \in SyncableDocs : EnqueueSync(a, d)
+    \/ \E a \in Actors, d \in SyncableDocs : EnqueueSync(a, d)
     \/ ApplyBackToMain
-    \/ \E s \in 1..MaxOps : ApproveHeldAct(s)
-    \/ \E s \in 1..MaxOps : RejectHeldAct(s)
     \/ \E r \in Revits : DispatchHead(r)
     \/ \E r \in Revits : CompleteInRevit(r)
-    \/ \E r \in Revits : CancelQueuedOp(r)
+    \/ \E r \in Revits : \E idx \in 1..Len(revitQueue[r]) : CancelQueuedOp(r, idx)
     \/ \E r \in Revits, d \in Docs : SwitchActiveTab(r, d)
     \/ DetachCopyForPea
     \/ DiscardDetachedBranch
@@ -650,9 +616,7 @@ Spec == Init /\ [][Next]_vars
 \* (a bound over a variable the VIEW drops keeps whichever representative a worker reached first).
 \* nextOpSeq is fixed by the ops' seq fields while slots never recycle (2 ops, MaxOps = 2).
 \* Mutants run under this same bound, so a kill is a counterexample in the world the correct model passes.
-\* ponytail: MaxCut = 5 is depth 4 (8 s); 6 is 1.8M states / 44 s. TLC checks invariants on successors one
-\* step past the bound, so UnreviewedMerge (ApplyBackToMain first at cutRev 7) runs at MaxCut = 6.
-\* Deeper correct paths (an approved bring-back landing) are reached only by -simulate or a narrowed probe.
+\* A complete detached bring-back takes more steps than this bound. Check it with a focused trace.
 CheckConstraint ==
     /\ cutRev <= MaxCut
     /\ nextOpSeq <= 3
@@ -673,7 +637,7 @@ NeverTargetsWrongDoc ==
 SingleThreadedRevit ==
     \A r \in Revits : (revitRunning[r] = NO_OP) \/ (revitPhase[r] \in {"busy", "modal", "hung"})
 
-MainDocProtectedFromPea ==
+DetachedWriteStaysOnCopy ==
     ~docs["d_main"].sandboxDirty
 
 NoDoubleWriteAfterCrash ==
@@ -690,15 +654,6 @@ FencedTargetIgnoresActiveTab ==
 
 ActiveTabConsistent ==
     \A r \in Revits : activeDoc[r] = NONE \/ (docs[activeDoc[r]].open /\ docs[activeDoc[r]].revit = r)
-
-\* Rank 3 / Rank 6: a held kind reaches Revit only after the person approved it.
-ReviewedBeforeRevit(kind) ==
-    \A i \in 1..MaxOps : (ops[i].kind = kind /\ ops[i].stage \in {"queued", "in_revit", "committed"})
-                            => ops[i].approved
-
-HumanMustApproveDestructive == ReviewedBeforeRevit("sync")
-
-NoUnreviewedMerge == ReviewedBeforeRevit("apply_back")
 
 \* Rank 4: Work that is no longer staged equals the version that landed; a newer edit is never clobbered.
 NoClobberNewerWork ==

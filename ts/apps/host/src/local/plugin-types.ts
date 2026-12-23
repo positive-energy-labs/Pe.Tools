@@ -7,6 +7,7 @@ export type T3PluginAuthResult =
       readonly kind: "authenticated";
       readonly role: PersonRole;
       readonly sessionKind?: string;
+      readonly pairingId?: string;
     };
 
 export interface T3RunRef {

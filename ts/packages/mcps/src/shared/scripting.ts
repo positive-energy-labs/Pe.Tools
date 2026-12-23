@@ -6,6 +6,8 @@ import {
   capabilityActOutcomeSchema,
   capabilityActRequestSchema,
   documentKeySchema,
+  doCapabilityKindOf,
+  scriptActInputSchema,
   type CapabilityActOutcome,
   type CapabilityActRequest,
   type ExecutionTarget,
@@ -24,14 +26,15 @@ import {
   type CliDoOutboxRecord,
 } from "@pe/runtime/context";
 
-export const scriptExecuteInputSchema = z.object({
+export const scriptExecuteInputSchema = z.strictObject({
   scriptContent: z.string().optional(),
   sourcePath: z.string().optional(),
   workspaceKey: z.string().optional(),
   sourceName: z.string().optional(),
-  permissionMode: z.enum(["ReadOnly", "WriteTransaction", "NoTransaction"]).optional(),
+  rollback: z.boolean().optional(),
   timeoutSeconds: z.number().int().min(1).max(3600).optional(),
 });
+
 export const scriptBootstrapInputSchema = z.object({ workspaceKey: z.string().optional() });
 const opCancelInputSchema = z.object({ requestId: z.string() });
 
@@ -83,12 +86,13 @@ export function assertPendingDoMatch(
   pending: CliDoOutboxRecord["request"],
   want: {
     key: string;
-    mode?: "safe" | "full";
     target?: ExecutionTarget;
     input?: unknown;
     hasInput?: boolean;
   },
 ): CliDoOutboxRecord["request"] {
+  if (want.hasInput && want.input !== undefined && doCapabilityKindOf(want.key) === "script")
+    scriptActInputSchema.parse(want.input);
   const sameTarget =
     !want.target ||
     (pending.target !== undefined &&
@@ -99,12 +103,7 @@ export function assertPendingDoMatch(
   const sameInput =
     !want.hasInput ||
     canonicalRouteInput(want.input ?? {}) === canonicalRouteInput(pending.input ?? {});
-  if (
-    pending.key !== want.key ||
-    (want.mode !== undefined && pending.mode !== want.mode) ||
-    !sameTarget ||
-    !sameInput
-  )
+  if (pending.key !== want.key || !sameTarget || !sameInput)
     throw Error(`Action '${actionId}' has an unacknowledged immutable request`);
   return pending;
 }
@@ -118,7 +117,10 @@ const prepareDoWire = ({ id, ...rest }: HostDoWireBody) => ({
   id,
   request: capabilityActRequestSchema.parse({
     ...rest,
-    ...(rest.input && { input: JSON.parse(JSON.stringify(rest.input)) }),
+    ...(rest.input &&
+      doCapabilityKindOf(rest.key) !== "script" && {
+        input: JSON.parse(JSON.stringify(rest.input)),
+      }),
     ...(id && isUuid(id) && { id }),
   }),
 });
@@ -337,15 +339,6 @@ export async function resolveCliScriptContent(values: {
   if ([explicit, file, stdin].filter(Boolean).length > 1)
     throw Error("Provide only one of --script-content, --file, or --stdin.");
   return explicit ?? (file ? readFile(file, "utf-8") : stdin ? readCliStdin() : undefined);
-}
-
-export function parseCliPermissionMode(
-  value: unknown,
-): "ReadOnly" | "WriteTransaction" | "NoTransaction" | undefined {
-  const t = firstNonBlank(value);
-  if (!t) return undefined;
-  if (t === "ReadOnly" || t === "WriteTransaction" || t === "NoTransaction") return t;
-  throw Error("Unknown permission mode. Expected ReadOnly, WriteTransaction, or NoTransaction.");
 }
 
 export async function readCliStdin(): Promise<string> {

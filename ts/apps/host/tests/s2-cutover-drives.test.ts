@@ -1,9 +1,10 @@
 import {
   actionReceiptSchema,
   bindWork,
+  capabilityCatalogSchema,
+  machineAttachments,
   documentKeySchema,
   feedDep,
-  type Caller,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
 import { homes } from "@pe/host-internal/target-homes";
@@ -54,19 +55,11 @@ import {
   toDesktopCapabilities,
 } from "../src/desktop-config.ts";
 import { fleetCurrentDocument } from "../src/fleet-helpers.ts";
-import { guardDiscard, guards, guardSave } from "../src/guards.ts";
 import { makeFamiliesHeavyStore } from "../src/heavy-read-stores.ts";
 import { HostFacts } from "../src/host-facts.ts";
 import { listBridgeSessions } from "../src/local-ops.ts";
 import type { T3PluginAuthResult } from "../src/local/plugin-types.ts";
-import {
-  mintContext,
-  mintPageDoor,
-  mintPageLoad,
-  OPAQUE_ORIGIN,
-  PAGE_LOAD_HEADER,
-  retireContext,
-} from "../src/page-identity.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
 import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
 import { settle } from "./effect-test.ts";
@@ -367,7 +360,33 @@ async function bootCutoverHost(options: {
 }
 
 describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witnesses", () => {
-  test("Drive 1 (P-062 + H1/H4/H5): Page door isolation, owner-only /host/update, page writes, service token scoping, and read-only client isolation", async () => {
+  test("Machine discovery stays with its host while another host starts and stops", async () => {
+    const sessions = async (host: Awaited<ReturnType<typeof bootCutoverHost>>) => {
+      const response = await fetch(host.baseUrl + "/pe/capabilities", {
+        headers: { [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName },
+      });
+      const catalog = capabilityCatalogSchema.parse(await response.json());
+      return machineAttachments(catalog.machine)
+        .map((row) => row.session)
+        .sort();
+    };
+    const first = await bootCutoverHost({ revit: true });
+    try {
+      await expect.poll(() => sessions(first)).toEqual([SESSION_ID]);
+      const second = await bootCutoverHost({ revit: "duplicate" });
+      try {
+        await expect.poll(() => sessions(second)).toEqual([SESSION_ID, "second-session"]);
+        expect(await sessions(first)).toEqual([SESSION_ID]);
+      } finally {
+        await second.close();
+      }
+      expect(await sessions(first)).toEqual([SESSION_ID]);
+    } finally {
+      await first.close();
+    }
+  }, 30_000);
+
+  test("Drive 1 (P-062 + H1/H4/H5): Page attribution, owner-only /host/update, page writes, service token scoping, and read-only client isolation", async () => {
     let authMode: "owner" | "client" | "absent" = "owner";
     let routeRegCalls = 0;
     const booted = await bootCutoverHost({
@@ -376,6 +395,9 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         const forced = req.headers["x-test-auth"];
         const mode = typeof forced === "string" ? forced : authMode;
         if (mode === "absent") return { kind: "absent" };
+        if (mode === "revoked") return { kind: "rejected" };
+        if (mode === "guest")
+          return { kind: "authenticated", role: "guest", sessionKind: "paired" };
         if (mode === "client")
           return { kind: "authenticated", role: "client", sessionKind: "paired" };
         return { kind: "authenticated", role: "owner", sessionKind: "desktop" };
@@ -402,24 +424,83 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       mkdirSync(pagesDir, { recursive: true });
       writeFileSync(join(pagesDir, "index.html"), "<!doctype html><h1>sec-test</h1>");
 
-      const ownerPageLoad = mintPageLoad("page:@pages/sec-test", null, undefined, undefined, false);
       const pageHeaders = {
-        origin: OPAQUE_ORIGIN,
-        [PAGE_LOAD_HEADER]: reveal(ownerPageLoad),
+        "x-pe-page": "sec-test",
         "content-type": "application/json",
+        "x-test-auth": "owner",
+        [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
       };
+      const refusedHeaders: Record<string, string>[] = [
+        { "x-test-auth": "guest" },
+        { "x-test-auth": "revoked" },
+        { [HOST_RUNTIME_SERVICE_HEADER]: "another-checkout" },
+        { origin: "https://another-site.example" },
+      ];
+      for (const extra of refusedHeaders) {
+        const denied = await fetch(booted.baseUrl + "/call", {
+          method: "POST",
+          headers: { ...pageHeaders, ...extra },
+          body: JSON.stringify({ key: "host.status" }),
+        });
+        expect(denied.status, await denied.text()).toBe(403);
+      }
+      const strip = new URL(
+        "/pages/sec-test/?surface=revit-strip&session=strip-session",
+        booted.baseUrl,
+      );
+      const nav = {
+        accept: "text/html",
+        "sec-fetch-dest": "document",
+        "sec-fetch-site": "none",
+        "x-test-auth": "absent",
+      };
+      const bare = await fetch(strip, { headers: { "x-test-auth": "absent" } });
+      expect(bare.status).toBe(403);
+      const first = await fetch(strip, { headers: nav, redirect: "manual" });
+      expect(first.status).toBe(200);
+      const cookie = first.headers.get("set-cookie")?.split(";")[0];
+      expect(cookie).toMatch(/^pe-browser-/);
+      const stale = cookie!.split("=")[0] + "=stale";
+      const stripRead = (cookie: string) =>
+        fetch(booted.baseUrl + "/call", {
+          method: "POST",
+          headers: { ...pageHeaders, "x-test-auth": "absent", origin: booted.baseUrl, cookie },
+          body: JSON.stringify({ key: "host.status" }),
+        });
+      expect((await stripRead(cookie!)).status).toBe(200);
+      expect((await stripRead(stale)).status).toBe(403);
+      const fresh = await fetch(strip, { headers: { ...nav, cookie: stale }, redirect: "manual" });
+      const refreshed = fresh.headers.get("set-cookie")?.split(";")[0];
+      expect(refreshed).toMatch(/^pe-browser-/);
+      expect((await stripRead(refreshed!)).status).toBe(200);
+      for (const path of [
+        "/pages/sec-test/?target=one&target=two",
+        "/pages/sec-test/?session=a&session=b",
+        "/pe/capabilities?session=a&session=b",
+      ]) {
+        const response = await fetch(booted.baseUrl + path, { headers: pageHeaders });
+        expect(response.status, path).toBe(400);
+      }
+      for (const path of ["/pages/sec-test/events", "/pages/sec-test/text"]) {
+        const response = await fetch(booted.baseUrl + path, {
+          method: path.endsWith("text") ? "PUT" : "POST",
+          headers: { ...pageHeaders, "x-pe-history-point": "held" },
+          body: JSON.stringify({ seq: 0, text: "held" }),
+        });
+        expect(response.status, path).toBe(409);
+      }
       for (const forbiddenKey of [
         "host.shell.open",
         "settings.tiers.write",
         "pod.member.write",
         "aps.auth.token",
       ]) {
-        const res = await fetch(`${booted.baseUrl}/pages/sec-test/call`, {
+        const res = await fetch(`${booted.baseUrl}/call`, {
           method: "POST",
           headers: pageHeaders,
           body: JSON.stringify({ key: forbiddenKey, request: {} }),
         });
-        expect(res.status, `Page /call must refuse ${forbiddenKey}`).toBe(403);
+        expect([403, 409], `Page /call must refuse ${forbiddenKey}`).toContain(res.status);
       }
 
       const ownerHeaders = {
@@ -441,6 +522,18 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
         "x-test-auth": "client",
       };
+      const clientRead = await fetch(`${booted.baseUrl}/call`, {
+        method: "POST",
+        headers: clientHeaders,
+        body: JSON.stringify({ key: "pod.list" }),
+      });
+      expect(clientRead.status, await clientRead.text()).toBe(200);
+      const crossSite = await fetch(`${booted.baseUrl}/actions`, {
+        method: "POST",
+        headers: { ...ownerHeaders, "sec-fetch-site": "cross-site" },
+        body: "{}",
+      });
+      expect(crossSite.headers.get("x-pe-refusal")).toBe("identity.origin");
       const roAction = await fetch(`${booted.baseUrl}/actions`, {
         method: "POST",
         headers: clientHeaders,
@@ -459,16 +552,11 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect(roAction.status).toBe(403);
 
-      const clientPageLoad = mintPageLoad("page:@pages/sec-test", null, undefined, undefined, true);
-      const clientPageAct = await fetch(`${booted.baseUrl}/pages/sec-test/act`, {
+      const clientPageAct = await fetch(`${booted.baseUrl}/pe/do`, {
         method: "POST",
-        headers: {
-          origin: OPAQUE_ORIGIN,
-          [PAGE_LOAD_HEADER]: reveal(clientPageLoad),
-          "content-type": "application/json",
-        },
+        headers: { ...clientHeaders, "x-pe-page": "sec-test" },
         body: JSON.stringify({
-          key: "settings.tiers.write",
+          key: "op:settings.tiers.write",
           input: {
             owner: "toolbar",
             tier: "user",
@@ -506,11 +594,11 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           headers: { ...iframeHeaders, cookie: ownerCookie! },
         });
         expect(page.status, method).toBe(200);
-        expect(page.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
+        expect(page.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
         expect(page.headers.get("content-security-policy")).not.toContain("allow-same-origin");
         expect(page.headers.get("set-cookie")).toBeNull();
         if (method === "GET")
-          expect(await page.text()).toMatch(/name="pe-page-load" content="[^"]+"/);
+          expect(await page.text()).toContain('name="pe-page" content="page:@pages/sec-test"');
         else expect(await page.text()).toBe("");
         for (const headers of [
           iframeHeaders,
@@ -1109,6 +1197,13 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         }
         expect(listedPointers.length).toBeGreaterThanOrEqual(1);
         const pointerId = listedPointers[0]!.id;
+        const other = await fetch(`${booted.baseUrl}/call`, {
+          method: "POST",
+          headers: peaHeaders,
+          body: JSON.stringify({ key: "pointers.list", request: { thread: "another-thread" } }),
+        });
+        expect(other.status).toBe(200);
+        expect(await other.json()).toMatchObject({ threadId: "another-thread", pointers: [] });
 
         const dismissRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
           method: "POST",
@@ -1130,25 +1225,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
     }
   });
 
-  test("Mutant & Parity Witnesses (H3, H6, H7, P-068, P-072): guards, ?at= local-only, HeavyReadCache doc isolation, document-kind fence, real session facts, and acyclic home-apply", async () => {
-    const humanCaller: Caller = { kind: "human", via: "local" };
-    const peaCaller: Caller = { kind: "pea", context: "ctx", thread: "t1" };
-    const pageCaller: Caller = { kind: "page", page: "page:@pages/demo" };
-    expect(guards(humanCaller)).toBe(false);
-    expect(guards(peaCaller)).toBe(true);
-    expect(guards(pageCaller)).toBe(true);
-    const projectDoc = {
-      key: DOC_KEY,
-      title: "Hospital.rvt",
-      isFamily: false,
-      stamp: { isModified: true },
-    };
-    expect(() => guardSave(peaCaller, "central", projectDoc)).toThrow();
-    expect(() => guardSave(peaCaller, "self", projectDoc)).toThrow();
-    expect(() => guardDiscard(peaCaller, [projectDoc], "close")).toThrow();
-    expect(() => guardSave(humanCaller, "central", projectDoc)).not.toThrow();
-    expect(() => guardDiscard(humanCaller, [projectDoc], "close")).not.toThrow();
-
+  test("Mutant & Parity Witnesses (H6, H7, P-068, P-072): ?at= remote restore, HeavyReadCache doc isolation, document-kind fence, real session facts, and acyclic home-apply", async () => {
     const sessionRef = makeSessionRef();
     const roster: FleetRoster = {
       sessions: [sessionRef],
@@ -1228,7 +1305,8 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         },
         body: JSON.stringify({ read: "host.resource", args: { kind: "shell" } }),
       });
-      expect(remoteHistoryRes.status).toBe(403);
+      expect(remoteHistoryRes.status).toBe(409);
+      expect(await remoteHistoryRes.text()).toContain("history.unavailable");
 
       const localCliToken = mintContext({ kind: "human", via: "cli" });
       const localCliHeaders = {
@@ -1280,8 +1358,21 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         `${booted.baseUrl}/pe/route-state/takeoffs?target=${encodeURIComponent(DOC_KEY)}`,
         { headers: tailnetRestoreHeaders },
       );
-      expect(tailnetGetRes.status).toBe(403);
-      expect(await tailnetGetRes.text()).toMatch(/history\.local-only/);
+      expect(tailnetGetRes.status).toBe(200);
+      expect(await tailnetGetRes.json()).toMatchObject({ revision: 2 });
+
+      const readPoint = async () => {
+        const headers = new Headers(tailnetRestoreHeaders);
+        headers.delete("x-pe-history-restore");
+        const response = await fetch(tailnetGetRes.url, { headers });
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+      const beforeRestore = await readPoint();
+      expect(beforeRestore).toMatchObject({
+        revision: 1,
+        doc: { edits: { "room-1:name": { edit: { value: "h3-v1", base: 0 } } } },
+      });
 
       const tailnetApplyRes = await fetch(
         `${booted.baseUrl}/pe/route-state/takeoffs/apply?target=${encodeURIComponent(DOC_KEY)}`,
@@ -1295,8 +1386,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           }),
         },
       );
-      expect(tailnetApplyRes.status).toBe(403);
-      expect(await tailnetApplyRes.text()).toMatch(/history\.local-only/);
+      expect(tailnetApplyRes.status, await tailnetApplyRes.text()).toBe(200);
 
       const readbackRes = await fetch(
         `${booted.baseUrl}/pe/route-state/takeoffs?target=${encodeURIComponent(DOC_KEY)}`,
@@ -1307,8 +1397,9 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         revision: number;
         doc?: { edits?: Record<string, { edit?: { value?: unknown } }> };
       };
-      expect(readback.revision).toBe(2);
-      expect(readback.doc?.edits?.["room-1:name"]?.edit?.value).toBe("h3-v2");
+      expect(readback.revision).toBe(3);
+      expect(readback.doc?.edits?.["room-1:name"]?.edit?.value).toBe("h3-v1");
+      expect(await readPoint()).toEqual(beforeRestore);
 
       const cache = Context.get(booted.serviceContext, HeavyReadCache);
       const store = makeFamiliesHeavyStore(cache);
@@ -1343,7 +1434,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
     }
   });
 
-  test("Round 3 Witnesses (P-073, P-074 F1c/F2c, P-079): receipts identity isolation, synchronous FactClock retry on HostFacts & Work, and Pea Page initiator Stop enforcement", async () => {
+  test("Round 3 Witnesses (P-073, P-074 F1c/F2c, P-079): shared receipt attribution, synchronous FactClock retry on HostFacts & Work, and Pea Page initiator Stop enforcement", async () => {
     const firmDir = makeIsolatedTempDir(join(tmpdir(), "pe-s2-firm-"));
     const prevFirm = process.env.PE_TOOLS_SHARED_ROOT;
     process.env.PE_TOOLS_SHARED_ROOT = firmDir;
@@ -1416,7 +1507,16 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const clientReceipts = (await clientReceiptsRes.json()) as {
         value: Array<{ id: string }>;
       };
-      expect(clientReceipts.value).toEqual([]);
+      expect(clientReceipts.value).toContainEqual(
+        expect.objectContaining({ id: ownerActionId, caller: { kind: "human", via: "cli" } }),
+      );
+      const cancel = await fetch(`${booted.baseUrl}/actions/cancel`, {
+        method: "POST",
+        headers: tailnetClientHeaders,
+        body: JSON.stringify({ id: ownerActionId }),
+      });
+      expect(cancel.status).toBe(403);
+      await cancel.body?.cancel();
 
       for (let i = 0; i < 60; i++) {
         const probe = await fetch(`${booted.baseUrl}/pe/reads/value`, {
@@ -1658,16 +1758,17 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         run: peaRun,
         root: peaRun,
       });
-      const stoppedPeaPageAct = await fetch(`${booted.baseUrl}/pages/p079-page/act`, {
+      const stoppedPeaPageAct = await fetch(`${booted.baseUrl}/pe/do`, {
         method: "POST",
         headers: {
+          "x-pe-page": "p079-page",
           "content-type": "application/json",
           [HOST_CONTEXT_HEADER]: reveal(peaToken),
           [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
         },
         body: JSON.stringify({
           key: "op:duct.size",
-          expectedDocument: { key: DOC_KEY, fence: DOC_FENCE },
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE },
           input: { n: 1 },
         }),
         signal: AbortSignal.timeout(4000),
@@ -1684,16 +1785,17 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         context: "t3:t-p079:no-run",
         thread: peaRun.thread,
       });
-      const noRunPeaPageAct = await fetch(`${booted.baseUrl}/pages/p079-page/act`, {
+      const noRunPeaPageAct = await fetch(`${booted.baseUrl}/pe/do`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
+          "x-pe-page": "p079-page",
           [HOST_CONTEXT_HEADER]: reveal(noRunPeaToken),
           [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
         },
         body: JSON.stringify({
           key: "op:duct.size",
-          expectedDocument: { key: DOC_KEY, fence: DOC_FENCE },
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE },
           input: { n: 1 },
         }),
       });
@@ -1712,11 +1814,12 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         run: pi2Run,
         root: pi2Run,
       };
-      const pi2PageDoor = mintPageDoor("page:@pages/p079-page", pi2PeaCaller);
+      const pi2Context = mintContext(pi2PeaCaller);
       try {
         const pi2Headers = {
           "content-type": "application/json",
-          [HOST_CONTEXT_HEADER]: reveal(pi2PageDoor.token),
+          [HOST_CONTEXT_HEADER]: reveal(pi2Context),
+          "x-pe-page": "p079-page",
           [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
         };
         const pi2WorkKey = bindWork("families", DOC_KEY);
@@ -1766,7 +1869,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         ).toBe(409);
         expect(afterStopText.toLowerCase()).toMatch(/stop|run\.stopped/);
       } finally {
-        pi2PageDoor.retire();
+        retireContext(pi2Context);
       }
     } finally {
       retireContext(cliToken);

@@ -1,19 +1,17 @@
 import { z } from "zod";
 import { authorSchema } from "./author.ts";
-import { callerSchema } from "./caller.ts";
 import { workKeySchema } from "./route-state.ts";
 
 const stepRefSchema = z.union([
   z.strictObject({
-    work: workKeySchema,
-    revision: z.number().int().nonnegative(),
+    step: z.string().regex(/^[0-9a-f]{64}$/),
     label: z.string(),
   }),
   z.strictObject({ homeWrite: z.number().int().positive(), label: z.string() }),
 ]);
 export type StepRef = z.infer<typeof stepRefSchema>;
 
-const by = authorSchema;
+const by = authorSchema.or(z.literal("unknown"));
 
 export const homeWriteRowSchema = z.strictObject({
   kind: z.literal("home-write"),
@@ -23,13 +21,13 @@ export const homeWriteRowSchema = z.strictObject({
   relPath: z.string(),
   sha256: z.string().nullable(),
   priorSha256: z.string().nullable(),
-  by: callerSchema,
+  by,
   at: z.string(),
   owner: z.string(),
   undoneBySeq: z.number().int().positive().nullable(),
 });
 
-export const timelineRowSchema = z.union([
+const timelineRowSchema = z.union([
   z.strictObject({
     kind: z.enum(["edit", "restore"]),
     work: workKeySchema,
@@ -89,5 +87,7 @@ export const workStepRequestSchema = z.strictObject({
   document: workTimelineArgsSchema.shape.document,
   expected: stepRefSchema,
 });
+
+export type WorkStepRequest = z.infer<typeof workStepRequestSchema>;
 
 export const WORK_TIMELINE_READ = "work.timeline";

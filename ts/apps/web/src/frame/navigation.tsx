@@ -11,7 +11,6 @@ import {
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
 import {
-  applyPlaceIntent,
   documentKeySchema,
   focusSelectionSchema,
   jsonValue,
@@ -42,8 +41,6 @@ import {
 } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { compareBasis } from "@pe/runtime/basis";
-import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
-import { subjectState } from "@pe/web-kernel/shell/subject";
 import { peClient } from "#/host/pe-client";
 import { useShellCut } from "#/navigation/notice-feed";
 import {
@@ -66,14 +63,6 @@ export type Landing =
       message?: string;
     };
 
-export interface ClosedWorkNotice {
-  readonly documentId: string;
-  readonly document: string | null;
-  readonly intent: string;
-  readonly unfinished: number;
-  readonly reason: string | null;
-}
-
 type Source = NavigationReceipt["source"];
 type Destination = OpenPlaceAct["destination"];
 interface Opener {
@@ -83,16 +72,9 @@ interface Opener {
   readonly thread?: string;
 }
 
-const manifestByPath = new Map<string, (typeof routeManifest)[number]>(
-  routeManifest.map((entry) => [entry.path, entry]),
-);
-const manifestByKey = new Map<string, (typeof routeManifest)[number]>(
-  routeManifest.map((entry) => [entry.key, entry]),
-);
-
 function placePath(route: string): string | null {
   const builtin = routeOf(route);
-  return builtin ? routeAddress(builtin).path : (manifestByKey.get(route)?.path ?? null);
+  return builtin ? routeAddress(builtin).path : null;
 }
 
 export function linkOf(row: Place): string | null {
@@ -200,7 +182,6 @@ export interface ShellNavigationValue {
   readonly canDuplicate: boolean;
   readonly failure: string | null;
   readonly peaOpens: number;
-  readonly closedWork: ClosedWorkNotice | null;
   readonly document: {
     readonly key: DocumentKey | null;
     readonly title: string | null;
@@ -222,18 +203,6 @@ export interface ShellNavigationValue {
   readonly write: (visit: Visit, query: URLSearchParams) => void;
   readonly duplicate: (visit: Visit) => Promise<Landing>;
   readonly showPlace: (visit: Visit, id: string, source?: "pea") => Promise<void>;
-  readonly work: (
-    visit: Visit,
-    thread: string,
-    route: string,
-    resumed?: {
-      readonly url?: string | null;
-      readonly document?: string | null;
-      readonly reason?: string | null;
-    },
-    closed?: Omit<ClosedWorkNotice, "reason">,
-  ) => Promise<void>;
-  readonly workLink: () => string | undefined;
 }
 
 const ShellNavigationContext = createContext<ShellNavigationValue | null>(null);
@@ -272,16 +241,13 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const documents = useDocuments();
   const [failure, setFailure] = useState<string | null>(null);
   const [peaOpens, setPeaOpens] = useState(0);
-  const [closedWork, setClosedWork] = useState<ClosedWorkNotice | null>(null);
   const [echo, setEcho] = useState<Readonly<Record<string, Echo>>>({});
   const [unanswered, setUnanswered] = useState<readonly Unanswered[]>([]);
   const patches = useRef(0);
-  const [local, setLocal] = useState<readonly Place[]>([]);
 
-  const manifestEntry = manifestByPath.get(location.pathname);
-  const route = manifestEntry ? (routeOf(manifestEntry.key) ?? null) : null;
+  const manifestEntry = routeManifest.find((entry) => entry.path === location.pathname);
+  const route = manifestEntry?.key ?? null;
   const search = useMemo(() => new URLSearchParams(location.searchStr), [location.searchStr]);
-  const fixture = fixtureName(Object.fromEntries(search));
   const placeParam = search.get("place");
   const historyPoint = search.get("at");
 
@@ -296,7 +262,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const reached = frame?.basis;
   const tabs = useMemo<readonly Place[]>(() => {
     const answered = () => {
-      if (fixture !== null) return local;
       const held = Object.values(echo).filter(
         (entry) => !reached || compareBasis(reached, entry.basis) < 0,
       );
@@ -307,7 +272,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       return [...rows, ...added.map((entry) => entry.place)];
     };
     return unanswered.length ? answered().map((row) => withChanges(row, unanswered)) : answered();
-  }, [fixture, local, echo, stream, reached, unanswered]);
+  }, [echo, stream, reached, unanswered]);
   const rows = useRef(tabs);
   rows.current = tabs;
   const shown =
@@ -323,33 +288,16 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       saveAsJournal.safeParse(inventory.value).data?.saveAs.length ?? seenSaveAs.current;
 
   const acts = useMemo(() => {
-    const zero = { incarnation: 0, epoch: 0, rev: 0 };
     return placeActs({
       rows: () => rows.current,
       seenSaveAs: () => seenSaveAs.current,
       ticket: async () => {
-        if (fixture !== null) return { hostStart: crypto.randomUUID(), ticket: 1 };
         const { hostStart, ticket } = await peClient.call("places.get", {});
         return { hostStart, ticket };
       },
-      send: async (act) => {
-        if (fixture === null) return peClient.call("places.put", { body: act });
-        const named =
-          act.kind === "retarget-place"
-            ? act.document
-            : act.kind === "open-place" && "document" in act.destination
-              ? act.destination.document
-              : null;
-        const applied = applyPlaceIntent(rows.current, act, [], named ? [named] : []);
-        if (applied.kind === "refused") return applied;
-        rows.current = applied.places;
-        setLocal(applied.places);
-        return applied.kind === "place-saved"
-          ? { kind: "place-saved", place: applied.place, bases: zero }
-          : { kind: "place-closed", bases: zero };
-      },
+      send: (act) => peClient.call("places.put", { body: act }),
     });
-  }, [fixture]);
+  }, []);
 
   const settled = useCallback(async (acting: Promise<Acted>): Promise<Acted> => {
     const acted = await acting.catch(
@@ -398,7 +346,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   );
 
   const followed = useRef<string | undefined>(undefined);
-  const reading = fixture === null && stream === null;
+  const reading = stream === null;
   useEffect(() => {
     if (
       !route ||
@@ -442,7 +390,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
           reason: "refused",
           message: `Unknown route: ${nextRoute}`,
         });
-      setClosedWork(null);
       if (source === "pea") setPeaOpens((n) => n + 1);
       return land(visit, acts.open(nextRoute, opener), { thread: opener?.thread });
     },
@@ -546,25 +493,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     void select(want.visit, match);
   }, [tabs, select]);
 
-  const work = useCallback<ShellNavigationValue["work"]>(
-    async (visit, thread, nextRoute, resumed, closed) => {
-      if (!visit.current()) return;
-      setClosedWork(closed ? { ...closed, reason: resumed?.reason ?? null } : null);
-      const url = resumed?.url ? new URL(resumed.url, "http://app.invalid") : null;
-      const resumedRoute = url && manifestByPath.get(url.pathname)?.key;
-      const query = new URLSearchParams(url?.search);
-      if (resumed?.document) query.set("target", resumed.document);
-      await land(visit, acts.follow(resumedRoute ?? nextRoute, query), { thread });
-    },
-    [acts, land],
-  );
-
-  const workLink = useCallback(() => {
-    if (!shown) return undefined;
-    const fields = Object.fromEntries(placeSearch(shown));
-    return subjectState(shown.route, fields).link ?? linkOf(shown) ?? undefined;
-  }, [shown]);
-
   const opening = documents.opening(shown?.document ?? null);
   const value = useMemo<ShellNavigationValue>(
     () => ({
@@ -574,7 +502,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       canDuplicate: !!shown && placePolicy(shown.route) !== "singleton",
       failure,
       peaOpens,
-      closedWork,
       document: {
         key: shown?.document ?? null,
         title: documents.titleOf(shown?.document ?? null),
@@ -591,8 +518,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       write,
       duplicate,
       showPlace,
-      work,
-      workLink,
     }),
     [
       route,
@@ -600,7 +525,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       shown,
       failure,
       peaOpens,
-      closedWork,
       documents,
       opening,
       open,
@@ -611,8 +535,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       write,
       duplicate,
       showPlace,
-      work,
-      workLink,
     ],
   );
 
@@ -626,9 +548,8 @@ type Held<T> = T extends object ? { readonly [K in keyof T]: Held<T[K]> } : T;
 export function usePlace<R extends RouteKey>(route: R) {
   const nav = useShellNavigation();
   const router = useRouter();
-  const { fixture, at, queryTarget } = useRouterState({
+  const { at, queryTarget } = useRouterState({
     select: ({ location: { search } }) => ({
-      fixture: fixtureName(search),
       at: typeof search.at === "string" ? search.at : null,
       queryTarget: typeof search.target === "string" ? search.target : null,
     }),
@@ -687,7 +608,6 @@ export function usePlace<R extends RouteKey>(route: R) {
     [send],
   );
   return {
-    fixture,
     page,
     patch,
     selected,

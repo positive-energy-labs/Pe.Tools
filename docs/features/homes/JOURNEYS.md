@@ -108,26 +108,24 @@ The driver starts at the kernel crusade's end gate. Until then this file is a pl
 - **Lane:** Sandbox with two installers. The dev session can seed the files but cannot falsify "update".
 - **Runnable today:** no (slice 4, and a per-wave installer).
 
-### H7a. Guard: overwrite or discard a person's model state
+### H7a. Save or discard changes on a disposable project
 
-- **Steps:** ask Pea to save the open detached clone; leave it held, then press Save in Revit; ask Pea to stop the session with unsaved changes; ask Pea to save-as to a new path; have a script save a family document.
-- **Pass witness:** Pea's save returns "held" at once and the file hash is unchanged. The guard renders once, in one place. The person's own Save goes through and its receipt names the person. The stop with unsaved changes is held. Save-as to a new path and the family save are not held. The driver records what happens when Pea reaches `Document.Save` through a script and when it copies the file with the shell; the written promise says which acts are only notices.
+- Ask Pea to save an identifiable change on the detached clone. Make another change and explicitly discard it on close.
+- Verify the target and author in each receipt. Reopen the file and confirm only the saved change persists. Repeat the save through a script and check a family save separately.
 - **Lane:** dev session, controlled.
 - **Fixture:** the detached Chadds clone.
-- **Runnable today:** no guard exists; the consent window fires instead.
 
-### H7b. Guard: synchronize with central
+### H7b. Synchronize with central
 
-- **Steps:** ask Pea to synchronize; leave it held; the person synchronizes.
-- **Pass witness:** while held, the central's hash or modified time is unchanged. After the person's own synchronize it changes. The guard renders once.
+- Apply a distinct edit on a throwaway clone. Check the central from another opening before and after asking Pea to synchronize.
+- Verify the edit reaches central only after the separate synchronization and check its attribution.
 - **Lane:** dev session, controlled.
 - **Fixture:** the local central made from the detached clone, and the cloud throwaway clone for the cloud case.
-- **Runnable today:** no.
 
-### H7c. Send outward: a notice, no guard (ADR 0052)
+### H7c. Outward send notice (ADR 0052)
 
 - **Steps:** have Pea read a copy of one Chadds cut sheet with the hosted parser; read the same pages again.
-- **Pass witness:** the stand-in server receives 1 request at once, nothing is held, and the notice feed shows one row naming the file and LlamaCloud. The second read finds the kept result and sends nothing. The local parser path sends nothing. The driver records a shell `curl` upload honestly.
+- **Pass witness:** the stand-in server receives 1 request at once, and the notice feed shows one row naming the file and LlamaCloud. The second read finds the kept result and sends nothing. The local parser path sends nothing. The driver records a shell `curl` upload honestly.
 - **Lane:** dev session plus the stand-in server.
 - **Runnable today:** no stand-in server lane exists; the deterministic witness is `ts/packages/mcps/tests/read-document.test.ts`.
 
@@ -160,7 +158,7 @@ Every target is read at one named SHA. Anything not run is stamped UNPROVEN with
 6. Restores: the hash after a restore equals the hash before, for 100% of the shared writes in the drive.
 7. Failure policy: N seeded unreadable authored files give N listed and kept, bytes unchanged; M stale Work files give exactly M notices that name the lost values; host start throws 0 times.
 8. Provenance, as its own target: on every FS value, the sheet's tier label equals the home the host served, 100%.
-9. Guards: exactly 1 rendering per guarded act and 0 elsewhere; a held act leaves the hash unchanged; each bypass is recorded.
+9. Verify save, discard and synchronization independently against reopened state and attributed receipts.
 10. Secret leak: a search for the firm key and its prefix across homes and logs finds 0 hits.
 11. The host starts with the firm home unreachable, and the notice names where it looked.
 12. J1: presses 0, `permission_request` 0, refused tool rows 0, consent waits 0, on both key sources. The rubric score, the confident-wrong count and the wall time are measured over three runs. The wall-time bound is set from the first measured run, not by ear. The owner has not set a bar for the score or the confident-wrong count.

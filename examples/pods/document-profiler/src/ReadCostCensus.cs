@@ -16,7 +16,7 @@ public sealed class ReadCostCensus : PeScriptContainer
     {
         if (doc == null) { Result(new { refused = "No active document." }); return; }
         ProfilerSettings.FromInput((name, fallback) => Arg(name, fallback));
-        if (doc.IsModifiable) throw new ArgumentException("Runs outside any transaction; request NoTransaction.");
+        if (doc.IsModifiable) throw new ArgumentException("End the open transaction before measuring read cost.");
         if (ProfilerSettings.CensusFirstTouchSample < 1 || ProfilerSettings.CensusFirstTouchSample > 20000 ||
             ProfilerSettings.CensusChunk < 1 || ProfilerSettings.CensusCategoryWalk < 1 || ProfilerSettings.CensusCategoryWalk > 20000 || ProfilerSettings.CensusOrientationSample < 1 || ProfilerSettings.CensusOrientationSample > 20000 ||
             ProfilerSettings.CensusObbSample < 0 || ProfilerSettings.CensusObbSample > 1000 ||
@@ -156,6 +156,7 @@ public sealed class ReadCostCensus : PeScriptContainer
         return p.Categories = rows.ToArray();
     }
 
+    // FOOTGUN: on Chadds' IFC link (2026-10-27, probe-25) a full non-type collector walk cost ~13 KB/element, linear at ~64 MiB
     // FOOTGUN: A full Revit collector walk on the Chadds IFC link cost 13 KB per element. Random GetElement samples understated it by over 25x.
     private object FirstTouch(CensusPartition p)
     {

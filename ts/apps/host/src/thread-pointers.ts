@@ -33,8 +33,8 @@ export function threadPointerPort() {
 }
 
 export function pointerThread(caller: Caller, named: string | undefined): string {
+  if (named !== undefined) return named;
   if (caller.kind === "pea") return caller.thread;
-  if ((caller.kind === "human" || caller.kind === "page") && named) return named;
   throw Error("Pointers belong to a thread: name it, or call from Pea's thread.");
 }
 

@@ -25,9 +25,7 @@ export const rehearsalOutcome = (
   ...bound,
   createdUniqueIds: [...bound.createdUniqueIds],
   createdElementIds: [...(bound.createdElementIds ?? [])],
-  method: "in-place",
   state: "confirmed",
-  route: { kind: "in-place", method: "in-place", reason: "none" },
   restoration: {
     opened: true,
     revisionBefore: 3,
@@ -41,7 +39,7 @@ export const rehearsalOutcome = (
       "document-not-modifiable",
       "added-absent",
       "deleted-present",
-      "modified-element-geometry",
+      "document-dirty-state",
     ],
   },
   systems: [EX1_SYSTEM],

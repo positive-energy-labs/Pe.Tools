@@ -3,10 +3,10 @@ import { useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
 import type { ShellRuns } from "@pe/host-contracts/agent";
 import { PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
-import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
+import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { Empty } from "@pe/ui/write";
 import { useScheme } from "@pe/ui/ground";
-import { readShellCut, subscribeShellCut, useEnvironmentAccess } from "#/host/environment-state";
+import { readShellCut, subscribeShellCut } from "#/host/environment-state";
 import { currentRegister } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
 import { browserAddress, useAddressVisit } from "#/route/url";
@@ -48,7 +48,6 @@ function parseThreadAddress(raw: string): { environmentId: string | null; thread
 }
 
 export function T3Embed() {
-  const { remote } = useEnvironmentAccess();
   const frame = useRef<HTMLIFrameElement>(null);
   const ready = useRef(false);
   const [environment, setEnvironment] = useState<string | null | undefined>(undefined);
@@ -68,7 +67,6 @@ export function T3Embed() {
     if (ready.current) frame.current?.contentWindow?.postMessage(message, browserAddress().origin);
   };
   useEffect(() => {
-    if (!remote) return;
     const controller = new AbortController();
     const { signal } = controller;
     let retry: number | undefined;
@@ -88,7 +86,7 @@ export function T3Embed() {
       controller.abort();
       window.clearTimeout(retry);
     };
-  }, [remote]);
+  }, []);
   const sendThread = useEffectEvent((rawThread: string) => {
     const { environmentId, threadId } = parseThreadAddress(rawThread);
     const target = environmentId ?? environment;
@@ -101,7 +99,7 @@ export function T3Embed() {
     following.current.open = open;
     void navigation?.showPlace(visit(), open.place, "pea");
   });
-  useEffect(() => (remote ? subscribeShellCut(() => follow()) : undefined), [remote]);
+  useEffect(() => subscribeShellCut(() => follow()), []);
   const receive = useEffectEvent((event: MessageEvent) => {
     if (event.origin !== browserAddress().origin) return;
     if (event.source !== frame.current?.contentWindow) return;
@@ -120,26 +118,43 @@ export function T3Embed() {
     else line.chord(message.shift ? "find" : "subject");
   });
   useEffect(() => {
-    if (!remote) return;
     window.addEventListener("message", receive);
     return () => {
       window.removeEventListener("message", receive);
       ready.current = false;
     };
-  }, [remote]);
+  }, []);
   useEffect(() => {
     if (thread) sendThread(thread);
   }, [thread]);
   useEffect(() => post({ type: "pe:theme", mode: scheme }), [scheme]);
 
-  if (!remote)
-    return (
-      <div className="grid flex-1 place-content-center p-gutter">
-        <Empty story="scope" exit="open Tools without ?fixture to talk to Pea">
-          No conversation in this example
-        </Empty>
-      </div>
-    );
+  useEffect(() => {
+    const pane = frame.current;
+    if (!pane) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const release = () => controller.abort();
+    const loaded = () => {
+      pane.contentDocument?.addEventListener("pointerdown", release, { capture: true, signal });
+    };
+    const entered = () => {
+      if (document.activeElement === pane) release();
+    };
+    const leaving = ({ target, relatedTarget }: FocusEvent) => {
+      if (relatedTarget || !(target instanceof HTMLElement) || !target.closest(":popover-open"))
+        return;
+      queueMicrotask(() => {
+        if (document.activeElement === pane && target.closest(":popover-open"))
+          target.focus({ preventScroll: true });
+      });
+    };
+    pane.addEventListener("load", loaded, { signal });
+    window.addEventListener("blur", entered, { signal });
+    document.addEventListener("focusout", leaving, { signal });
+    return release;
+  }, [environment]);
+
   if (environment === undefined)
     return (
       <div role="status" className="grid flex-1 place-content-center">
@@ -150,7 +165,7 @@ export function T3Embed() {
     <div data-t3-embed="" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <iframe
         ref={frame}
-        src={runtimeFrameUrl(PE_SIGN_IN_PATH)}
+        src={runtimeStreamUrl(PE_SIGN_IN_PATH)}
         name="pe-conversation"
         title="Pea"
         className="min-h-0 w-full flex-1 border-0"

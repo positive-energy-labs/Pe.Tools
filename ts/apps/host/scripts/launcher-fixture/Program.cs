@@ -20,8 +20,7 @@ internal static class LauncherFixture {
         }
         if (args.Length == 1 && args[0] == "--probe-launcher-flags") {
             Console.WriteLine(JsonSerializer.Serialize(new {
-                hostJobFlags = Pe.Launcher.Launcher.JobLimitFlags(true),
-                peaJobFlags = Pe.Launcher.Launcher.JobLimitFlags(false),
+                noBreakawayJobFlags = Pe.Launcher.Launcher.JobLimitFlags(false),
                 breakawayCreationFlags = Pe.Launcher.Launcher.BreakawayCreationFlags,
                 breakawayCommandLine = Pe.Launcher.Launcher.BuildCommandLine(
                     @"C:\Program Files\pe-revit.exe",
@@ -52,7 +51,7 @@ namespace Pe.Launcher {
     internal sealed class ChildLifetime : IDisposable {
         internal ChildLifetime(bool allowBreakaway = false) {
             if (Environment.GetEnvironmentVariable("PE_FIXTURE_JOB_LOG") is { Length: > 0 } log)
-                File.AppendAllText(log, $"{Path.GetFileName(Environment.ProcessPath)}:{allowBreakaway}\n");
+                File.AppendAllText(log, $"{Path.GetFileName(Environment.ProcessPath)}:{Launcher.JobLimitFlags(allowBreakaway)}\n");
         }
         internal void Bind(Process node) {
             if (Environment.GetEnvironmentVariable("PE_FIXTURE_JOB_LOG") is { Length: > 0 } log)

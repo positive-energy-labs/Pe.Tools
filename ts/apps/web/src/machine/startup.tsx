@@ -9,20 +9,14 @@ type InstallPrompt = Event & {
   userChoice?: Promise<InstallChoice>;
 };
 type InstallStatus = "waiting" | "accepted" | "dismissed" | "installed" | "failed" | null;
-export function StartupSettings({
-  machine,
-  fixture,
-}: {
-  machine: Machine | null;
-  fixture: boolean;
-}) {
+export function StartupSettings({ machine }: { machine: Machine | null }) {
   const host = useSurfaceHost();
   const [edge, setEdge] = useState(false);
   useEffect(() => setEdge(/\bEdg\//.test(navigator.userAgent)), []);
   const [prompt, setPrompt] = useState<InstallPrompt | null>(null);
   const [status, setStatus] = useState<InstallStatus>(null);
   useEffect(() => {
-    if (fixture || host.native || host.surface === "tray") return;
+    if (host.native || host.surface === "tray") return;
     const capture = (event: Event) => {
       event.preventDefault();
       if (!edge) return;
@@ -40,7 +34,7 @@ export function StartupSettings({
       window.removeEventListener("beforeinstallprompt", capture);
       window.removeEventListener("appinstalled", installed);
     };
-  }, [edge, fixture, host.native, host.surface]);
+  }, [edge, host.native, host.surface]);
   const install = async () => {
     if (!prompt) return;
     const offered = prompt;
@@ -73,7 +67,7 @@ export function StartupSettings({
           open Settings › Host in that window.
         </p>
       )}
-      {!fixture && !host.native && host.surface !== "tray" && (
+      {!host.native && host.surface !== "tray" && (
         <>
           <p className="text-ink-2">
             {!edge
@@ -108,7 +102,7 @@ export function StartupSettings({
           )}
         </>
       )}
-      {prompt && !fixture && !host.native && host.surface === "web" && status !== "installed" && (
+      {prompt && !host.native && host.surface === "web" && status !== "installed" && (
         <Button label="Install in Edge" onPress={() => void install()} />
       )}
     </div>

@@ -30,7 +30,7 @@ export function ductsLink(
   destination: DuctsDestination = { kind: "route" },
 ) {
   const params = new URLSearchParams();
-  for (const key of ["target", "fixture", "thread"])
+  for (const key of ["target", "thread"])
     if (typeof search[key] === "string") params.set(key, search[key]);
   const fan =
     ids && "uniqueId" in ids ? { uniqueId: ids.uniqueId, portIndex: ids.portIndex } : null;

@@ -51,6 +51,5 @@ export function pointHref(point: HistoryPoint, instance: string) {
   url.searchParams.set("at", point.id);
   url.searchParams.set("target", point.document);
   url.searchParams.set("atInstance", instance);
-  url.searchParams.delete("fixture");
   return `${url.pathname}${url.search}`;
 }

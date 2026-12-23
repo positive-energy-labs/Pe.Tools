@@ -1,9 +1,4 @@
-import {
-  openFenceSchema,
-  sameOpenFence,
-  type DocumentKey,
-  type OpenFence,
-} from "@pe/host-contracts/agent";
+import { sameOpenFence, type DocumentKey, type OpenFence } from "@pe/host-contracts/agent";
 import { Effect } from "effect";
 import { z } from "zod";
 import { SpaceStagingInbox } from "../contributions.ts";
@@ -13,17 +8,13 @@ import { Refused } from "../services.ts";
 import { publishStagedCapture, stagingReceiptSchema } from "../space/staging.ts";
 import type { WorkInputRef } from "../selection/schema.ts";
 import {
-  decodeRehearsalOutcome,
+  nativeOutcome,
   rehearsalSha256Schema,
-  savedFileIdentitySchema,
   standingOf,
   type RehearsalAlternative,
-  type RehearsalBindingMismatch,
-  type RehearsalOutcome,
-  type SavedFileIdentity,
+  type RehearsedPlacement,
 } from "./outcome.ts";
-import { RehearsalOutcomes, type RehearsedPlacement } from "./store.ts";
-import { spelledOutcome } from "./trial.ts";
+import { RehearsalOutcomes } from "./store.ts";
 
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
@@ -47,254 +38,69 @@ export const revisionInputs = Effect.fn("Rehearsal.revisionInputs")(function* (
   const materialized = new Set(view.docs.map((d) => workAddress(d.key)));
   return view.work
     .filter((w) => materialized.has(workAddress(w.key)))
-    .map(
-      (w): WorkInputRef => ({
-        key: w.key,
-        sha256: w.sha256,
-        sizeBytes: w.sizeBytes,
-        revision: view.revision,
-      }),
-    );
+    .map((w) => ({ ...w, revision: view.revision }));
 });
-
-export type RehearsalExecution =
-  | {
-      readonly kind: "session";
-      readonly openingFence: OpenFence;
-    }
-  | {
-      readonly kind: "worker";
-      readonly savedFile: SavedFileIdentity;
-    };
 
 export interface AdmittedRehearsal {
   readonly run: string;
   readonly document: DocumentKey;
+  readonly openingFence: OpenFence;
   readonly alternative: RehearsalAlternative;
   readonly recipeSha256: string | null;
   readonly placement?: RehearsedPlacement | null;
-  readonly execution: RehearsalExecution;
-  readonly inputs?: ReadonlyArray<WorkInputRef>;
+  readonly inputs?: readonly WorkInputRef[];
 }
-
-export const bindingMismatches = (
-  admitted: AdmittedRehearsal,
-  outcome: RehearsalOutcome,
-): ReadonlyArray<RehearsalBindingMismatch> => {
-  const seen = new Set<RehearsalBindingMismatch["field"]>();
-  const mismatches: RehearsalBindingMismatch[] = [];
-  const add = (mismatch: RehearsalBindingMismatch) => {
-    if (seen.has(mismatch.field)) return;
-    seen.add(mismatch.field);
-    mismatches.push(mismatch);
-  };
-
-  if (outcome.run !== admitted.run) {
-    add({ field: "run", expected: admitted.run, actual: outcome.run });
-  }
-  if (!outcome.alternative) {
-    add({ field: "alternative", expected: admitted.alternative.id, actual: null });
-    add({ field: "revision", expected: admitted.alternative.revision, actual: null });
-  } else {
-    if (outcome.alternative.id !== admitted.alternative.id) {
-      add({
-        field: "alternative",
-        expected: admitted.alternative.id,
-        actual: outcome.alternative.id,
-      });
-    }
-    if (outcome.alternative.revision !== admitted.alternative.revision) {
-      add({
-        field: "revision",
-        expected: admitted.alternative.revision,
-        actual: outcome.alternative.revision,
-      });
-    }
-  }
-  if (admitted.execution.kind === "session") {
-    if (outcome.documentKey !== admitted.document) {
-      add({ field: "document", expected: admitted.document, actual: outcome.documentKey });
-    }
-    if (!sameOpenFence(outcome.openingFence, admitted.execution.openingFence)) {
-      add({
-        field: "opening",
-        expected: admitted.execution.openingFence,
-        actual: outcome.openingFence,
-      });
-    }
-  }
-  const normalizedExpectedRecipe = admitted.recipeSha256?.toLowerCase() ?? null;
-  const replyRecipeValid = rehearsalSha256Schema.safeParse(outcome.recipeSha256).success;
-  if (
-    !replyRecipeValid ||
-    (normalizedExpectedRecipe !== null &&
-      outcome.recipeSha256.toLowerCase() !== normalizedExpectedRecipe)
-  ) {
-    add({
-      field: "recipe",
-      expected: normalizedExpectedRecipe ?? "<64-hex sha256>",
-      actual: outcome.recipeSha256,
-    });
-  }
-  if (outcome.epoch != null) {
-    if (outcome.epoch.run !== admitted.run) {
-      add({ field: "run", expected: admitted.run, actual: outcome.epoch.run });
-    }
-    if (admitted.execution.kind === "session") {
-      if (outcome.epoch.documentKey !== admitted.document) {
-        add({ field: "document", expected: admitted.document, actual: outcome.epoch.documentKey });
-      }
-      if (!sameOpenFence(outcome.epoch.openingFence, admitted.execution.openingFence)) {
-        add({
-          field: "opening",
-          expected: admitted.execution.openingFence,
-          actual: outcome.epoch.openingFence,
-        });
-      }
-    }
-  }
-  return mismatches;
-};
-
-const validateAdmitted = (admitted: AdmittedRehearsal): Refused | null => {
-  if (!z.uuid().safeParse(admitted.run).success)
-    return refused(
-      "rehearsal.invalid",
-      400,
-      `Admitted rehearsal run '${admitted.run}' is not a UUID.`,
-    );
-  if (
-    admitted.recipeSha256 !== null &&
-    !rehearsalSha256Schema.safeParse(admitted.recipeSha256.toLowerCase()).success
-  )
-    return refused(
-      "rehearsal.invalid",
-      400,
-      `Admitted rehearsal recipeSha256 '${admitted.recipeSha256}' is not a valid SHA-256 digest.`,
-    );
-  if (admitted.execution.kind === "session") {
-    const parsedFence = openFenceSchema.safeParse(admitted.execution.openingFence);
-    if (!parsedFence.success)
-      return refused(
-        "rehearsal.invalid",
-        400,
-        `Admitted openingFence: ${parsedFence.error.message}`,
-      );
-  } else {
-    const parsedFile = savedFileIdentitySchema.safeParse(admitted.execution.savedFile);
-    if (!parsedFile.success)
-      return refused("rehearsal.invalid", 400, `Admitted savedFile: ${parsedFile.error.message}`);
-  }
-  return null;
-};
 
 export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
   admitted: AdmittedRehearsal,
   raw: unknown,
 ) {
-  const decoded = decodeRehearsalOutcome(raw);
+  const decoded = nativeOutcome.safeParse(raw);
   if (!decoded.success)
-    return yield* refused(
-      "native.rehearsal",
-      502,
-      `Rehearsal outcome: ${z.prettifyError(decoded.error)}`,
-    );
+    return yield* refused("native.rehearsal", 502, z.prettifyError(decoded.error));
   const outcome = decoded.data;
-  const badAdmitted = validateAdmitted(admitted);
-  if (badAdmitted !== null) {
-    yield* discardRegion(outcome.region);
-    return yield* badAdmitted;
-  }
-
+  const { run, document, alternative, openingFence, recipeSha256 } = admitted;
+  const mismatch = [
+    outcome.run !== run && "run",
+    outcome.alternative?.id !== alternative.id && "alternative",
+    outcome.alternative?.revision !== alternative.revision && "revision",
+    outcome.documentKey !== document && "document",
+    !sameOpenFence(outcome.openingFence, openingFence) && "opening",
+    (!rehearsalSha256Schema.safeParse(outcome.recipeSha256).success ||
+      (recipeSha256 !== null && outcome.recipeSha256 !== recipeSha256)) &&
+      "recipe",
+  ].filter(Boolean);
   const store = yield* RehearsalOutcomes;
-  const inputs =
-    admitted.inputs ??
-    (yield* revisionInputs(admitted.document, admitted.alternative).pipe(
-      Effect.tapError(() => discardRegion(outcome.region)),
-    ));
-
-  const mismatches = bindingMismatches(admitted, outcome);
-  if (mismatches.length > 0) {
-    yield* discardRegion(outcome.region);
-    const { answer } = spelledOutcome(outcome);
-    const fields = mismatches.map((m) => m.field).join(", ");
-    const reason = `Rehearsal reply contradicted admitted binding (${fields}) for run ${admitted.run}; quarantined as incident without recording or pinning.`;
-    yield* store.recordIncident({
-      run: admitted.run,
-      document: admitted.document,
-      alternative: admitted.alternative,
-      ranIn: admitted.execution.kind,
-      openingFence: admitted.execution.kind === "session" ? admitted.execution.openingFence : null,
-      savedFile: admitted.execution.kind === "worker" ? admitted.execution.savedFile : null,
-      expectedRecipeSha256: admitted.recipeSha256?.toLowerCase() ?? null,
+  const { region } = outcome;
+  const row = yield* Effect.gen(function* () {
+    if (mismatch.length)
+      return yield* refused(
+        "rehearsal.binding-mismatch",
+        409,
+        `Rehearsal ${run} returned a different ${mismatch.join(", ")}.`,
+      );
+    const inputs = admitted.inputs ?? (yield* revisionInputs(document, alternative));
+    return yield* store.record({
+      ...outcome,
+      ...standingOf(outcome),
+      claimed: outcome.state,
+      document,
+      alternative,
       inputs: [...inputs],
-      reported: {
-        run: answer.run,
-        alternative: answer.alternative ?? null,
-        documentKey: answer.documentKey,
-        openingFence: answer.openingFence,
-        recipeSha256: answer.recipeSha256,
-        state: answer.state,
-        method: answer.method ?? null,
-        restorationConfirmed: answer.restoration.confirmed,
-        reason: answer.reason ?? null,
-      },
-      mismatches: [...mismatches],
-      reason,
+      placement: admitted.placement ?? null,
+      region: null,
     });
-    return yield* refused("rehearsal.binding-mismatch", 409, reason);
-  }
+  }).pipe(Effect.tapError(() => discardRegion(region)));
 
-  const { answer, created } = spelledOutcome(outcome);
-  const { state, reason } = standingOf(answer);
-  const ranIn = admitted.execution.kind;
-  const savedFile = admitted.execution.kind === "worker" ? admitted.execution.savedFile : null;
-  const { run, mismatch } = yield* store
-    .record(
-      {
-        run: admitted.run,
-        document: admitted.document,
-        alternative: admitted.alternative,
-        recipeSha256: answer.recipeSha256,
-        inputs: [...inputs],
-        method:
-          answer.method == null ? null : ranIn === "worker" ? "detached-worker" : answer.method,
-        savedFile,
-        state,
-        claimed: answer.state,
-        reason,
-        documentKey: answer.documentKey,
-        openingFence: answer.openingFence,
-        route: answer.route,
-        restoration: answer.restoration,
-        systems: answer.systems,
-        createdUniqueIds: answer.createdUniqueIds,
-        createdElementIds: answer.createdElementIds,
-        epoch: answer.epoch,
-        ductHeal: answer.ductHeal,
-        ductAssignFan: answer.ductAssignFan,
-        placementReport: answer.placementReport,
-        placementDraft: answer.placementDraft,
-      },
-      created,
-      admitted.placement,
-    )
-    .pipe(Effect.tapError(() => discardRegion(outcome.region)));
-  const sameDocument = outcome.documentKey === admitted.document;
-  if (run.state !== "confirmed" || !sameDocument || outcome.region == null) {
-    yield* discardRegion(outcome.region);
-    if (mismatch === null) return run;
-    return yield* refused(
-      mismatch.problem,
-      mismatch.status,
-      `${mismatch.message} Run ${run.run} is kept as ${run.state}.`,
-    );
+  if (!region || row.state !== "confirmed") {
+    yield* discardRegion(region);
+    return row;
   }
-  const observationId = yield* publishStagedCapture(outcome.region, {
+  const id = yield* publishStagedCapture(region, {
     kind: "rehearsal",
-    run: run.run,
-    recipeSha256: run.recipeSha256,
-    inputs: [...inputs],
+    run,
+    recipeSha256: row.recipeSha256,
+    inputs: row.inputs,
   });
-  return observationId === null ? run : yield* store.attachRegion(run.run, observationId);
+  return id === null ? row : yield* store.attachRegion(run, id);
 });

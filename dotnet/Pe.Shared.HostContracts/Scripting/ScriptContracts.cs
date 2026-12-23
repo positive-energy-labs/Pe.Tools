@@ -9,10 +9,7 @@ public record ScriptWorkspaceBootstrapRequest(
     string WorkspaceKey = "default"
 );
 
-[Description(
-    "What bootstrap seeded. `ProductAgentsPath` is the agent's guide in the agent's working directory and\n" +
-    "`MachinePropsPath` the per-machine props file the pod's project imports; both are machine state, outside\n" +
-    "every home. The workspace paths are the pod's own folder, in whichever home holds it.\n            ")]
+[Description("Bootstrap output. ProductAgentsPath and MachinePropsPath are machine state outside every home. The workspace paths belong to the Pod in its content home.")]
 public record ScriptWorkspaceBootstrapData(
     string WorkspaceKey,
     string ProductHomePath,
@@ -29,20 +26,20 @@ public record ScriptWorkspaceBootstrapData(
     List<string> GeneratedFiles
 );
 
-[Description(
-    "`WorkspaceKey` is the host's pod selector when no `SourceBundle` is supplied. Native execution never\n" +
-    "resolves it to a path: the captured manifest's id names the pod, and the host says which folder holds it.\n            ")]
+[Description("WorkspaceKey selects a Pod when SourceBundle is absent. Native execution uses the captured manifest ID and the directory supplied by the host. Scripts own their transactions.")]
 public record ExecuteRevitScriptRequest(
     string? ScriptContent = null,
     string? SourcePath = null,
     string WorkspaceKey = "default",
     string? SourceName = null,
-    ScriptPermissionMode? PermissionMode = null,
     int TimeoutSeconds = 600,
     ScriptPodSourceBundle? SourceBundle = null,
-    ScriptCaller Caller = ScriptCaller.Agent,
     JObject? Input = null,
-    ScriptHoldOrigin? HoldOrigin = null
+    [property: Description("Answer Revit dialogs during unattended execution.")]
+    bool SuppressDialogs = true,
+    [property: Description("Preview changes in a rollback group on the writable target document only. Changes to other documents and files can persist.")]
+    bool Rollback = false,
+    string? PodDirectory = null
 );
 
 public record ScriptPodSourceFile(string Path, string BytesBase64);
@@ -68,72 +65,55 @@ public record ExecuteRevitScriptData(
     List<ScriptArtifactData>? Artifacts = null,
     object? Data = null,
     PodReceipt? Attribution = null,
-    string? Held = null,
     ScriptChanges? Changes = null,
-    List<ScriptFailure>? Failures = null,
-    ScriptHoldDetails? HeldDetails = null
+    [property: Description("Failures Revit raised during execution and their outcomes. Null when the script never started.")]
+    List<ScriptFailure>? Failures = null
 );
 
-public sealed record ScriptHoldOrigin(
-    string ThreadId,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] string? RunId);
-
-public sealed record ScriptHeldDocument(
-    string Act,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] string? DocumentKey);
-
-public sealed record ScriptHoldDetails(
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] ScriptHoldOrigin? Origin,
-    List<ScriptHeldDocument> Documents);
-
-[Description("Element ids of one kind of change. `Ids` holds at most 2,000; `Total` counts them all.")]
+[Description("Element ids of one kind of change. `Ids` holds at most 2,000 and `Total` counts them all.")]
 public record ScriptChangedIds(List<long> Ids, int Total);
 
-[Description(
-    "What a script run changed in the document it ran on, as Revit reported each commit. An element added and\n" +
-    "then modified is added; one added and then deleted is in no list. `Kept` is false for a ReadOnly run, and for a\n" +
-    "WriteTransaction or NoTransaction run that did not finish (it threw, timed out or was cancelled) and was\n" +
-    "rolled back: the lists are then what it would have changed or had committed, and none of that is in the\n" +
-    "document. `Transactions` names each commit in order. `Summary` says the same in one sentence for that\n" +
-    "document alone, says so when Revit rolled back what the run tried to commit, and says when a failed run\n" +
-    "Revit could not roll back left its changes in the document.\n" +
-    "`Undo` names the single entry Ctrl+Z in Revit undoes; when it is null on a run that kept changes,\n" +
-    "`Ungrouped` says why the run's transactions are separate undo entries. `Overlapped` is true when another\n" +
-    "call ran at the same time: the lists may then include that call's changes. A script changes only the\n" +
-    "document it runs on: what it commits in another document that was already open is rolled back, and\n`Summary` says so.\n            ")]
+[Description("Net element changes observed in the target document. Kept is false after confirmed rollback and null when retention is uncertain. Commits can survive failure or cancellation. OtherDocuments reports changes in other documents separately.")]
 public record ScriptChanges(
     ScriptChangedIds Added,
     ScriptChangedIds Modified,
     ScriptChangedIds Deleted,
     List<string> Transactions,
-    bool Kept,
+    bool? Kept,
     string Summary,
     string? Undo = null,
     string? Ungrouped = null,
-    bool Overlapped = false
+    bool Overlapped = false,
+    string? DocumentKey = null,
+    List<ScriptDocumentChange>? OtherDocuments = null,
+    string? OpenId = null
 );
+
+[Description("Observed transactions and element counts in another document. A null Kept means the final state is uncertain.")]
+public record ScriptDocumentChange(string? DocumentKey, string? OpenId, string Title, List<string> Transactions,
+    int Added, int Modified, int Deleted, bool? Kept);
 
 [Description("What became of a failure Revit raised during a script run.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum ScriptFailureOutcome {
     RolledBack,
     Dismissed,
-    Committed
+    Committed,
+    Unknown
 }
 
-[Description(
-    "One failure in Revit's words. `DefinitionId` is Revit's failure definition GUID; `Severity` is Warning, Error or DocumentCorruption.\n" +
-    "A commit the run made in another open document, which was rolled back, is one row in the host's words with an empty `DefinitionId`.\n            ")]
+[Description("One failure in Revit's words. DefinitionId is the Revit failure definition GUID. Severity is Warning, Error or DocumentCorruption.")]
 public record ScriptFailure(
     string Message,
     string Severity,
     string DefinitionId,
     List<long> ElementIds,
     string Transaction,
-    ScriptFailureOutcome Outcome
+    ScriptFailureOutcome Outcome,
+    string? DocumentKey = null
 );
 
-[Description("What a run's source was: a saved member's bytes, a supplied draft, or operation input with no member.")]
+[Description("Source of a run. A saved member, a supplied draft or operation input without a member.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum PodRunOrigin {
     SavedMember,
@@ -141,7 +121,7 @@ public enum PodRunOrigin {
     Operation
 }
 
-[Description("A run's settled outcome. Cancelled is its own answer, never a rollback claim.")]
+[Description("A run's settled outcome. Cancellation does not establish rollback.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum PodRunOutcome {
     Succeeded,
@@ -149,11 +129,7 @@ public enum PodRunOutcome {
     Cancelled
 }
 
-[Description(
-    "One run's receipt: its source origin, outcome, and outputs. `PodId` is null when an unfiled draft stores the run\n" +
-    "in operation output.\n" +
-    "`MemberSha256` names saved bytes, so only a SavedMember run carries it; a\n" +
-    "supplied draft keeps the path it drafts and its own bytes and hash stay in `input.json`; operation input\nnames no member.\n            ")]
+[Description("The run's source, outcome and outputs. Only a saved member carries MemberSha256. A supplied draft records its own bytes and hash in input.json. Operation input names no member.")]
 public sealed record PodReceipt {
     private PodReceipt(string? podId, string? memberPath, string? memberSha256, PodRunOrigin origin,
         string operation, string? planHash, PodRunOutcome outcome, List<string> outputs, string? reason) {
@@ -212,23 +188,8 @@ public enum ScriptExecutionStatus {
     CompilationFailed,
     RuntimeFailed,
     Rejected,
-    PolicyRejected,
     Cancelled,
     TimedOut
-}
-
-[Description("Who started a script run. Only a Person's run may save or synchronize a project document.")]
-[JsonConverter(typeof(StringEnumConverter))]
-public enum ScriptCaller {
-    Agent,
-    Person
-}
-
-[JsonConverter(typeof(StringEnumConverter))]
-public enum ScriptPermissionMode {
-    ReadOnly,
-    WriteTransaction,
-    NoTransaction
 }
 
 [JsonConverter(typeof(StringEnumConverter))]

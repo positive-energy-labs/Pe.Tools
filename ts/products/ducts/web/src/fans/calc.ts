@@ -72,7 +72,7 @@ export const fansCalc = {
             }
           : {},
         Object.fromEntries(
-          ["target", "fixture", "thread"].flatMap((key) =>
+          ["target", "thread"].flatMap((key) =>
             typeof search[key] === "string" ? [[key, search[key]]] : [],
           ),
         ),

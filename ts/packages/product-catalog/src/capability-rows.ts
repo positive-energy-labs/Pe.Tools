@@ -1,8 +1,6 @@
 import {
-  capabilityPrincipals,
   capabilitySchema,
   defaultCapabilityIcon,
-  type AdmittedView,
   type Capability,
   type CapabilityIcon,
   type RouteStateSpec,
@@ -18,11 +16,7 @@ import { linkedCatalog } from "./product-catalog.generated.ts";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "./product-operations.generated.ts";
 import type { SkillSnapshot } from "./skill-snapshot.ts";
 
-export type AdmittedListing = Omit<AdmittedView, "place">;
-
-type OpsCatalogEntry = HostOperationDefinition & {
-  principal?: readonly import("@pe/host-contracts/agent").Principal[];
-};
+type OpsCatalogEntry = HostOperationDefinition & {};
 
 export interface CapabilitySources {
   ops: readonly Pick<OpsCatalogEntry, "key">[];
@@ -32,7 +26,6 @@ export interface CapabilitySources {
   skills: readonly SkillSnapshot[];
   pages?: readonly Capability[];
   scriptIcons?: ReadonlyMap<string, CapabilityIcon>;
-  admittedRoutes?: () => readonly AdmittedListing[];
 }
 
 export type ScriptRevision = (members: PackageProjection["members"]) => string;
@@ -74,7 +67,6 @@ export function buildCapabilities(
           needs: capabilitySchema.shape.needs.parse(row.needs),
           effect: row.effect === "command" ? "command" : "query",
           mutates: row.effect === "command",
-          principal: row.principal ? [...row.principal] : capabilityPrincipals(false),
           finds: row.finds ? [...row.finds] : undefined,
           source: "catalog",
           rank: 2,

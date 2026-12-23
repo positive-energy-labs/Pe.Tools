@@ -1,15 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  ArrowDownLeft,
   ArrowRightLeft,
   RefreshCw,
   ArrowUpRight,
   Check,
-  Circle,
   CircleDashed,
   CircleHelp,
-  CircleStop,
-  Clock,
   Crosshair,
   Diamond,
   FilePlus,
@@ -18,11 +14,8 @@ import {
   GitMerge,
   History,
   Minus,
-  Pause,
   Pencil,
-  Play,
   RotateCcw,
-  TriangleAlert,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -37,8 +30,6 @@ import {
   type ShellTimelineEvent,
   type ShellTimelineTarget,
 } from "@pe/host-contracts/agent";
-import { isActiveRun } from "@pe/host-contracts/agent/pea-session";
-import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { Hint } from "@pe/ui/overlay";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { explicitPeClient } from "#/host/pe-client";
@@ -54,7 +45,7 @@ const timelineOffset = (age: number, width: number) =>
   (width * Math.log1p(Math.max(0, age) / 10_000)) / Math.log1p(86_400_000 / 10_000);
 
 function timelinePositions(events: readonly ShellTimelineEvent[], now: number, width = 360) {
-  const right = { work: -timelineHitWidth, pea: -timelineHitWidth, machine: -timelineHitWidth };
+  const right = { work: -timelineHitWidth, machine: -timelineHitWidth };
   const offsets = new Array<number>(events.length);
   for (const [reverseIndex, event] of [...events].reverse().entries()) {
     right[event.lane] = Math.max(
@@ -68,8 +59,6 @@ function timelinePositions(events: readonly ShellTimelineEvent[], now: number, w
 
 function timelineDestination(target: ShellTimelineTarget, document: DocumentKey, pathname: string) {
   switch (target.kind) {
-    case "thread":
-      return routeAddress("chat").link({}, { thread: target.thread, target: document });
     case "run":
       return routeAddress("ops").link({ actionId: target.id }, { target: document });
     case "document":
@@ -87,13 +76,7 @@ function timelineDestination(target: ShellTimelineTarget, document: DocumentKey,
         target.work.binding === "document"
           ? { target: target.work.target, work: undefined }
           : { target: undefined, work: workKey(target.work) };
-      if (route) return routeAddress(route).link(undefined, carry);
-      const path = routeManifest.find((entry) => entry.key === target.work.route)?.path;
-      if (!path) return null;
-      const search = new URLSearchParams();
-      if (carry.target) search.set("target", carry.target);
-      if (carry.work) search.set("work", carry.work);
-      return search.size ? `${path}?${search}` : path;
+      return route ? routeAddress(route).link(undefined, carry) : null;
     }
   }
 }
@@ -107,8 +90,6 @@ const glyphs = {
   "work-edit": [Pencil, "Work edited"],
   "work-restore": [RotateCcw, "Work restored"],
   "run-start": [ArrowUpRight, "Run started"],
-  "run-held": [Pause, "Run held"],
-  "run-resumed": [ArrowDownLeft, "Run resumed"],
   "run-succeeded": [Check, "Run succeeded"],
   "run-failed": [X, "Run failed"],
   "run-cancelled": [Minus, "Run cancelled"],
@@ -122,25 +103,7 @@ const glyphs = {
   "alternative-fork": [GitBranch, "Alternative forked"],
   "alternative-adopted": [GitMerge, "Work adopted"],
   "crossing-pin": [Crosshair, "Crossing pinned"],
-} satisfies Record<Exclude<ShellTimelineEvent["kind"], "pea-run">, readonly [LucideIcon, string]>;
-type PeaRun = Extract<ShellTimelineEvent, { kind: "pea-run" }>;
-const peaGlyphs = {
-  queued: [Clock, "Pea queued"],
-  starting: [Play, "Pea starting"],
-  running: [Play, "Pea running"],
-  waiting: [Clock, "Pea waiting"],
-  completed: [Circle, "Pea finished"],
-  interrupted: [Pause, "Pea interrupted"],
-  failed: [TriangleAlert, "Pea failed"],
-  cancelled: [CircleStop, "Pea cancelled"],
-  rolled_back: [RotateCcw, "Pea rewound"],
-  unknown: [CircleHelp, "Pea status unknown"],
-} satisfies Record<PeaRun["phase"], readonly [LucideIcon, string]>;
-function runLength({ at, endedAt, phase }: PeaRun) {
-  if (endedAt === null) return isActiveRun(phase) ? "still open" : "end unknown";
-  const seconds = Math.max(0, Math.round((endedAt - at) / 1000));
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
+} satisfies Record<ShellTimelineEvent["kind"], readonly [LucideIcon, string]>;
 
 function actorLabel(actor: ShellTimelineEvent["actor"]) {
   switch (actor?.kind) {
@@ -180,7 +143,7 @@ function Mark({
   crowded: boolean;
   previousSync: string | null;
 }) {
-  const [Glyph, kind] = event.kind === "pea-run" ? peaGlyphs[event.phase] : glyphs[event.kind];
+  const [Glyph, kind] = glyphs[event.kind];
   const target = event.target;
   const pathname = browserAddress().pathname;
   const destination = target && timelineDestination(target, event.scope.document, pathname);
@@ -191,7 +154,6 @@ function Mark({
     target?.kind === "work" ? `r${target.revision}` : null,
     actorLabel(event.actor),
     activityTime(event.at),
-    event.kind === "pea-run" ? runLength(event) : null,
     event.detail,
     crowded ? "Spaced for access" : null,
   ]
@@ -204,7 +166,6 @@ function Mark({
       style={{ right: offset }}
       data-event={event.kind}
       data-source={event.source.id}
-      data-phase={event.kind === "pea-run" ? event.phase : undefined}
       data-crowded={crowded || undefined}
       data-target={target?.kind}
     >
@@ -232,7 +193,6 @@ function Mark({
 
 const lanes = [
   ["work", "Work"],
-  ["pea", "Pea"],
   ["machine", "Machine"],
 ] as const;
 const ticks = [

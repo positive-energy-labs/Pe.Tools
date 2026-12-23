@@ -1,6 +1,5 @@
 import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import {
-  canonicalRouteInput,
   packageIdSchema,
   SETTING_TIERS,
   type Consumed,
@@ -39,17 +38,9 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { contentHomes, refreshProjectContent } from "./content-roots.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { commandLeafRefusal, fleetResolveSession, fleetRosterRow } from "./fleet-helpers.ts";
+import { fleetResolveSession, fleetRosterRow } from "./fleet-helpers.ts";
 import { stepCheck } from "./gateway-action-contract.ts";
-import {
-  admitScript,
-  consentedRead,
-  gatewayTarget,
-  operationDefinition,
-  readsOnly,
-  requireEligibleCaller,
-} from "./gateway-catalog.ts";
-import { scriptCallerEvidence } from "./guards.ts";
+import { admitScript, checkDocumentKind, operationDefinition } from "./gateway-catalog.ts";
 import { applyHomeEdits, withHomesServices, type HomesServices } from "./home-apply.ts";
 import { podFolderConflict, pruneEmptyDirs } from "./installed-pods.ts";
 import { validateNativeInput } from "./native-input.ts";
@@ -82,14 +73,13 @@ const attemptHostLayer = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layer
 type GatewayLocalContext = {
   receiptId: string;
   settingPath?: string;
-  caller: import("@pe/host-contracts/agent").Caller;
 };
 export type GatewayLocal = (
   key: string,
   input: unknown,
   scope?: HostSessionScope,
   context?: GatewayLocalContext,
-) => Effect.Effect<unknown, unknown, AttemptHost>;
+) => Effect.Effect<unknown, unknown, AttemptHost | RequestIdentity>;
 
 type PromotedPage = {
   readonly id: string;
@@ -125,6 +115,7 @@ type PreparedGateway =
         readonly sourceBundle: {
           readonly files: ReadonlyArray<{ readonly path: string; readonly bytesBase64: string }>;
         };
+        readonly podDirectory?: string;
       };
     };
 
@@ -191,9 +182,6 @@ export function gatewayExecutor(
     {
       bind: (rawInput, ctx) =>
         Effect.gen(function* () {
-          const internalRefusal = commandLeafRefusal(key, undefined);
-          if (internalRefusal)
-            return yield* productRefusal(internalRefusal, "capability.not-actionable");
           if (
             Object.values(commands).some(
               (cmd) =>
@@ -208,14 +196,8 @@ export function gatewayExecutor(
           const actual = ctx.target ?? ({ kind: "host" } as const);
           if (actual.kind === "sdk-session")
             return yield* productRefusal("Native operations require an exact attachment");
-          if (readsOnly(key, input) && actual.kind === "document" && !("fence" in actual))
-            return yield* productRefusal(
-              "The document target lacks an exact key and fence",
-              "missing",
-            );
 
           const target = actual.kind === "document" ? actual : undefined;
-          const readTarget = consentedRead(ctx.by.caller, key, input, target) ? target : undefined;
           const session =
             actual.kind === "host" || isTsOnlyOperationKey(key)
               ? undefined
@@ -231,10 +213,7 @@ export function gatewayExecutor(
                 );
           const roster = yield* fleet.roster;
           const metadata = yield* productIO("gateway.catalog", () =>
-            operationDefinition(key, options?.revitRead, session?.sessionId),
-          );
-          yield* productTry("caller.ineligible", () =>
-            requireEligibleCaller(metadata, ctx.by.caller, "/actions"),
+            operationDefinition(key, ctx.by, options?.revitRead, session?.sessionId),
           );
           if (
             (metadata.effect === "Read" || metadata.effect === "TransactRead") &&
@@ -242,19 +221,24 @@ export function gatewayExecutor(
           )
             return yield* productRefusal("Only catalogued commands enter action admission");
 
-          const expected = yield* productTry("target.mismatch", () =>
-            target &&
-            (key === "settings.tiers.write" ||
-              (key !== projectHomeOperation && "fence" in target && metadata.needs !== "nothing"))
-              ? { kind: "document" as const, key: target.key }
-              : gatewayTarget(key, metadata.needs, roster, session?.sessionId, target?.key),
-          );
-          if (expected.kind === "document" && actual.kind === "document") {
-            if (expected.key !== actual.key)
-              return yield* productRefusal("Target does not match operation needs");
-          } else if (canonicalRouteInput(expected) !== canonicalRouteInput(actual)) {
+          const documentScoped = metadata.needs !== "nothing";
+          const expected = isTsOnlyOperationKey(key)
+            ? "host"
+            : documentScoped
+              ? "document"
+              : "session";
+          if (
+            actual.kind !== expected &&
+            !(
+              target &&
+              (key === "settings.tiers.write" ||
+                (key !== projectHomeOperation && "fence" in target && documentScoped))
+            )
+          )
             return yield* productRefusal("Target does not match operation needs");
-          }
+          const document = session?.fleetDocument;
+          if (document)
+            yield* productTry("target.mismatch", () => checkDocumentKind(metadata.needs, document));
           yield* productTry("input.invalid", () => validateInput(input, metadata));
 
           const consumes: Consumed[] = [];
@@ -312,12 +296,19 @@ export function gatewayExecutor(
               if (!target) return yield* productRefusal("Scripts require an exact document target");
               footprint.push(
                 ...(yield* productTry("script.admit", () =>
-                  admitScript(ctx.by.caller, target, "/actions", !!readTarget),
+                  admitScript(ctx.by.caller, target, "/actions"),
                 )),
               );
               if (script) {
                 yield* productTry("input.invalid", () =>
-                  validateInput({ ...input, sourceBundle: script!.sourceBundle }, metadata),
+                  validateInput(
+                    {
+                      ...input,
+                      sourceBundle: script!.sourceBundle,
+                      ...(script!.podDirectory ? { podDirectory: script!.podDirectory } : {}),
+                    },
+                    metadata,
+                  ),
                 );
               }
             } else {
@@ -501,7 +492,6 @@ export function gatewayExecutor(
             const result = yield* local(key, prepared.input, scope, {
               receiptId: prepared.admissionId,
               settingPath: prepared.settingPath,
-              caller: prepared.by.caller,
             }).pipe(
               Effect.provide(attemptHostLayer),
               Effect.provideService(RequestIdentity, prepared.by),
@@ -517,12 +507,18 @@ export function gatewayExecutor(
           )
             return yield* productRefusal("Original script has no sealed source bundle");
           const capturedInput = prepared.script
-            ? { ...prepared.input, sourceBundle: prepared.script.sourceBundle }
+            ? {
+                ...prepared.input,
+                sourceBundle: prepared.script.sourceBundle,
+                ...(prepared.script.podDirectory
+                  ? { podDirectory: prepared.script.podDirectory }
+                  : {}),
+              }
             : prepared.input;
           const body: Record<string, unknown> = prepared.projectFolder
             ? { path: prepared.projectFolder.pointer }
             : key === "scripting.execute"
-              ? { ...capturedInput, ...scriptCallerEvidence(prepared.by.caller) }
+              ? { ...capturedInput, suppressDialogs: prepared.by.caller.kind !== "human" }
               : capturedInput;
 
           let value: unknown;

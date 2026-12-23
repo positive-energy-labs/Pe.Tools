@@ -132,7 +132,6 @@ export function pageCapabilityRows(descriptors: readonly PageDescriptor[]): Capa
         needs: "nothing",
         effect: "query",
         mutates: false,
-        principal: ["human", "pea", "page", "external-mcp"],
         input: {},
         source: page.pod ? "pod.json" : "pages",
         rank: 1,

@@ -1,4 +1,3 @@
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.Bcl.Compat;
 using Pe.Shared.HostContracts.Transport;
@@ -13,33 +12,6 @@ using System.Security.Cryptography;
 using System.Text;
 
 namespace Pe.Revit.Scripting.Pods;
-
-public sealed record PodMember(string Path, string Sha256, string? Schema);
-
-public abstract record PodPreparation(
-    string Folder,
-    IReadOnlyList<PodMember> Members,
-    IReadOnlyList<ScriptDiagnostic> Diagnostics
-);
-
-public sealed record PreparedPod(
-    string Folder,
-    PodManifest Manifest,
-    IReadOnlyList<PodMember> Members,
-    IReadOnlyList<ScriptDiagnostic> Diagnostics
-) : PodPreparation(Folder, Members, Diagnostics) {
-    public IReadOnlyList<PodContribution> Contributions { get; init; } = [];
-}
-
-public sealed record RefusedPod(
-    string Folder,
-    IReadOnlyList<PodMember> Members,
-    IReadOnlyList<ScriptDiagnostic> Diagnostics
-) : PodPreparation(Folder, Members, Diagnostics) {
-    public string Reason => string.Join("; ", this.Diagnostics
-        .Where(diagnostic => diagnostic.Severity == ScriptDiagnosticSeverity.Error)
-        .Select(diagnostic => $"{diagnostic.Source}: {diagnostic.Message}"));
-}
 
 public sealed record PodMemberComposition(
     string? Composed,
@@ -61,13 +33,10 @@ public sealed record PodCapturedSource(
     PodRunOrigin Origin
 );
 
-public sealed record PodContribution(string Key, string Kind, string MemberPath);
-public sealed record PodCapture(string Id, string Folder, string Directory, IReadOnlyList<PodContribution> Contributions, ScriptPodSourceBundle MemberBundle, ScriptPodSourceBundle SourceBundle);
+public sealed record PodCapture(string Id, string Folder, string Directory, ScriptPodSourceBundle MemberBundle);
 public sealed record PodCaptureResult(PodCapture? Capture, string? Code, string? Reason);
 
 public sealed class ScriptPodPreparationService(Func<string, object, JObject>? admission = null) {
-    public const string Stage = "pod";
-
     private JObject ReadAdmission(string key, object request) {
         try {
             return admission is null
@@ -89,59 +58,6 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
         } catch (Exception exception) {
             return new(null, "package.unavailable", exception.Message);
         }
-    }
-
-    public IReadOnlyList<PodPreparation> List() {
-        JObject listing;
-        try { listing = this.ReadAdmission("pod.list", new { }); }
-        catch (Exception exception) {
-            Serilog.Log.Warning(exception, "package.unavailable: host admission could not list Pods");
-            return [new RefusedPod(Pe.Shared.Product.ProductPathNames.PodsDirectoryName, [], [ScriptDiagnosticFactory.Error("package.unavailable", exception.Message)])];
-        }
-        var pods = new List<PodPreparation>();
-        foreach (var row in listing["pods"] ?? new JArray()) {
-            var id = row.Value<string>("id") ?? throw new InvalidDataException("Host package lacks identity.");
-            var result = this.Capture(id);
-            if (result.Capture is not { } capture) {
-                pods.Add(new RefusedPod(row.Value<string>("folder") ?? id, [], [ScriptDiagnosticFactory.Error(result.Code!, result.Reason!)]));
-                continue;
-            }
-            var prepared = Prepare(capture.Directory, capture.MemberBundle);
-            pods.Add(prepared is PreparedPod pod ? pod with { Contributions = capture.Contributions } : prepared);
-        }
-        return pods;
-    }
-
-    public static PodPreparation Prepare(string folder, ScriptPodSourceBundle bundle) =>
-        Prepare(folder, ScriptPodSourceNormalizer.DecodeFiles(bundle), []);
-
-    private static PodPreparation Prepare(string folder, IReadOnlyDictionary<string, byte[]> files, List<ScriptDiagnostic> diagnostics) {
-        var members = files.OrderBy(pair => pair.Key, StringComparer.Ordinal)
-            .Select(pair => new PodMember(pair.Key, Sha256(pair.Value), ReadSchema(pair.Key, pair.Value)))
-            .ToList();
-        if (!files.TryGetValue("pod.json", out var manifestBytes)) {
-            diagnostics.Add(ScriptDiagnosticFactory.Error(Stage, "Pod has no pod.json.", "pod.json"));
-            return new RefusedPod(folder, members, diagnostics);
-        }
-        var manifest = PodManifestValidator.ValidateUtf8(manifestBytes);
-        diagnostics.AddRange(manifest.Diagnostics);
-        if (manifest.Manifest is null)
-            return new RefusedPod(folder, members, diagnostics);
-
-        foreach (var entrypoint in manifest.Manifest.Entrypoints) {
-            if (!files.TryGetValue(entrypoint.SourcePath, out var source)) {
-                diagnostics.Add(ScriptDiagnosticFactory.Error(Stage, $"Entrypoint '{entrypoint.SourcePath}' has no source file.", entrypoint.SourcePath));
-                continue;
-            }
-            var resolver = new Pe.Shared.Scripting.Analysis.ScriptEntryPointResolver("PeScriptContainer");
-            var text = Encoding.UTF8.GetString(source);
-            var types = resolver.ResolveContainerTypeNames(text);
-            if (types.Count != 1 && !resolver.IsStatementBody(text))
-                diagnostics.Add(ScriptDiagnosticFactory.Error(Stage, $"Entrypoint '{entrypoint.SourcePath}' must be Execute-body statements or declare exactly one non-abstract PeScriptContainer; found {types.Count}.", entrypoint.SourcePath));
-        }
-        return diagnostics.Any(diagnostic => diagnostic.Severity == ScriptDiagnosticSeverity.Error)
-            ? new RefusedPod(folder, members, diagnostics)
-            : new PreparedPod(folder, manifest.Manifest, members, diagnostics);
     }
 
     public string ResolveFolder(string podId) {
@@ -278,17 +194,4 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
                 throw new InvalidDataException($"PodFile cannot follow a link: {relativePath}");
         return File.Exists(path) ? path : throw new FileNotFoundException($"This Pod has no file '{relativePath}'.", path);
     }
-
-    private static string? ReadSchema(string path, byte[] bytes) {
-        if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-            return null;
-        try {
-            return JToken.Parse(Encoding.UTF8.GetString(bytes)) is JObject obj && obj["$schema"] is JValue { Type: JTokenType.String } schema
-                ? schema.Value<string>()
-                : null;
-        } catch (JsonException) {
-            return null;
-        }
-    }
-
 }

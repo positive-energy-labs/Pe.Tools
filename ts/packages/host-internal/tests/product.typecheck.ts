@@ -3,7 +3,6 @@ import { Effect } from "effect";
 import { z } from "zod";
 import type { ReadHandle } from "@pe/host-contracts/agent/handle";
 import { cell, homeFile, product, productRead } from "@pe/host-contracts/agent/product";
-import type { HomeReader } from "../src/home-files.ts";
 import { implement, type CommandBody } from "../src/product.ts";
 
 declare const roster: ReadHandle<"tiny.roster", { name: string }, number>;
@@ -57,12 +56,19 @@ implement(withSheet, {
 // @ts-expect-error selecting a product sheet requires both platform command bodies
 implement(withSheet, { readings, commands: { ...commands, "sheet.plan": executor } });
 
-declare const reader: HomeReader;
-const owner = product({ id: "owner", homes: { units: productRead(homeFile("Units")) }, ...parts });
-implement(owner, { homes: { units: reader }, readings, commands });
-// @ts-expect-error the owner hands over no reader
+const homes = { units: productRead(homeFile("Units")) };
+const owner = product({
+  id: "owner",
+  homes,
+  ...parts,
+  readings: { ...parts.readings, roster: { handle: roster, sources: ["units"] } },
+});
 implement(owner, { readings, commands });
+// @ts-expect-error a declaration with no reading of its own home
+implement(product({ id: "orphan", homes, ...parts }), { readings, commands });
+// @ts-expect-error the reader must implement its declared handle
+implement(owner, { readings: { ...readings, roster: readings.calc }, commands });
 const user = product({ id: "user", homes: owner.homes, ...parts });
 implement(user, { readings, commands });
-// @ts-expect-error a second reader for a home another product owns
-implement(user, { homes: { units: reader }, readings, commands });
+// @ts-expect-error no separate home registration, even for an imported home
+implement(user, { homes: { units: readings.roster }, readings, commands });

@@ -6,7 +6,6 @@
   "exports": {
     ".": "./src/index.ts",
     "./action-runtime": "./src/action-runtime.ts",
-    "./duct-catalogs": "./src/duct-catalogs.ts",
     "./ducts-inputs": "./src/ducts-inputs.ts",
     "./product": "./src/product.ts",
     "./product/duct-systems": "./src/duct-systems/product.ts",

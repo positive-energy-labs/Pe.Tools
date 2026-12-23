@@ -3,6 +3,7 @@ import type { z } from "zod";
 import {
   settingsCandidate,
   workKey,
+  authorLabel,
   type Author,
   type settingsRouteState,
   type RouteStatePatch,
@@ -120,7 +121,7 @@ export function FileEditor(p: {
         <>
           {stage.authors.map((by) => (
             <Chip key={by} tone={by === "pea" ? "pea" : undefined} hint={stage.staged.join(", ")}>
-              {by === "pea" ? "Pea staged" : "you staged"}
+              {authorLabel[by]} staged
             </Chip>
           ))}
           {draft !== null && <Chip dashed>typing</Chip>}

@@ -10,7 +10,7 @@ import {
   hostProcessIdentity,
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
-import { credentialRegistry } from "@pe/host-contracts/credential-read";
+import { pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
 import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 
@@ -19,6 +19,7 @@ import {
   CacheDb,
   CheckpointHistory,
   identify,
+  writer,
   makeSharedInProcDoor,
   PrincipalVerifier,
   Refused,
@@ -35,13 +36,13 @@ import {
 } from "@pe/host-core";
 import { cacheKv } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { firmRootPath, HomeFiles } from "@pe/host-internal/home-files";
 import { createRouteRegistrations } from "./catalog/routes.ts";
 import { RouteWorkspace, type PeaRuntimeCapabilities } from "@pe/runtime";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
 import { and, eq } from "drizzle-orm";
 import { Deferred, Effect, FiberSet, Layer, Option, Stream } from "effect";
 import {
+  Headers,
   HttpEffect,
   HttpRouter,
   HttpServerRequest,
@@ -58,10 +59,11 @@ import { makeCallRoute } from "./call-route.ts";
 import { capturesRoute } from "./captures-route.ts";
 import { requireHostMount } from "./command-registry.ts";
 import type { DesktopHostServices } from "./compose.ts";
-import { contentHomes, contentHomesFound, observeContentRoots } from "./content-roots.ts";
+import { contentHomesFound } from "./content-roots.ts";
 import { demoRoutes } from "./demo-owner.ts";
 import { DesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { doorPermissionMiddleware } from "./door-permission.ts";
+import { normalizePePath } from "./pe-path.ts";
+import { historyHeaders } from "@pe/host-core/selection";
 import { feedRoute, openHostFacts } from "./feed.ts";
 import { fleetResolveSession, fleetRosterRow, readFleet } from "./fleet-helpers.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
@@ -71,35 +73,22 @@ import {
   HostLifecycle,
   resolveHostVersion,
 } from "./host-lifecycle.ts";
-import { identityRefusal } from "./http-problems.ts";
+import { identityRefusal, refusalJson } from "./http-problems.ts";
 import { getHostStatus } from "./local-ops.ts";
 import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
 import { isDirectLoopback } from "./local/plugin-types.ts";
-import { currentMachine } from "./machine.ts";
+import { MachineOwner } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import type { ActivityHistory } from "./activity.ts";
 import { activityReader } from "./reads/shell-activity.ts";
 import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
-import {
-  contextCallerOf,
-  isAppPageFrame,
-  loadOffItsPage,
-  OPAQUE_ORIGIN,
-  opaqueAdmitted,
-  PAGE_LOAD_HEADER,
-  PAGE_LOAD_QUERY,
-  pageCors,
-  pageLoadOf,
-  pagePreflight,
-} from "./page-identity.ts";
+import { contextCallerOf } from "./page-identity.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
-import { nativeViews } from "./page-native-view.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
-import { peRoutesLayer } from "./pe-services.ts";
-import { productHomeReaders } from "./product-executors.generated.ts";
+import { desktopMachineLayer, peRoutesLayer } from "./pe-services.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
@@ -130,8 +119,13 @@ const STATIC_PUBLIC_PATH =
 const PAGE_LIBRARY_PATHS = new Set(
   Object.keys(PAGE_LIBRARY_SOURCES).map((file) => `/pages/${file}`),
 );
+const PAGE_ASSET =
+  /^\/pages\/[^/]+\/(?:[^/]+\/)*[^/]+\.(?:m?js|css|json|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|otf|wasm|txt|csv)$/i;
 const isStaticPublicRead = (documentRead: boolean, pathname: string) =>
-  documentRead && (STATIC_PUBLIC_PATH.test(pathname) || PAGE_LIBRARY_PATHS.has(pathname));
+  documentRead &&
+  (STATIC_PUBLIC_PATH.test(pathname) ||
+    PAGE_LIBRARY_PATHS.has(pathname) ||
+    PAGE_ASSET.test(pathname));
 
 const readCookieValue = (cookieHeader: string | undefined, name: string): string | undefined => {
   if (!cookieHeader) return undefined;
@@ -143,11 +137,69 @@ const readCookieValue = (cookieHeader: string | undefined, name: string): string
   return undefined;
 };
 
+const serviceControl = (path: string | undefined) =>
+  path === hostProcessIdentity.shutdownPath || path === "/admin/window";
+
+const transportAdmission = HttpRouter.middleware(
+  (handler) =>
+    Effect.gen(function* () {
+      const req = yield* HttpServerRequest.HttpServerRequest;
+      const identity = yield* RequestIdentity;
+      const { caller } = identity;
+      const path = normalizePePath(req.url);
+      if (!path) return identityRefusal("route.invalid", "Invalid request path.", 400);
+      const post = req.method === "POST";
+      if (caller.kind === "service" || serviceControl(path)) {
+        if (caller.kind !== "service" || !post || !serviceControl(path))
+          return identityRefusal(
+            "grant.context-cannot-hold",
+            "This control requires the host service credential.",
+            403,
+          );
+        return yield* handler;
+      }
+      if (post && (path === "/api/revit/receipts" || path === "/captures/revit-window"))
+        return yield* handler;
+      const reading =
+        req.method === "GET" ||
+        req.method === "HEAD" ||
+        req.method === "OPTIONS" ||
+        (post &&
+          [
+            "/pe/reads/value",
+            "/pe/targets/resolve",
+            "/pe/turn-element-names",
+            "/family/readings",
+            "/schedules/readings",
+          ].includes(path));
+      if (
+        caller.kind === "anonymous" &&
+        (!reading ||
+          historyHeaders(req.headers).point ||
+          /^\/pe\/(?:history|alternatives|builds|targets)(?:\/|$)/.test(path))
+      )
+        return identityRefusal("context.missing", "This request requires a caller context.", 401);
+      if (
+        post &&
+        (path === "/host/update" || path === "/host/update/automatic") &&
+        caller.kind !== "human"
+      )
+        return identityRefusal("human.only", "Updating this host requires its owner.", 403);
+      if (reading || (post && (path === "/call" || path === "/pe/do"))) return yield* handler;
+      const admission = yield* Effect.result(writer(identity));
+      if (admission._tag === "Failure")
+        return Response.jsonUnsafe(...refusalJson("permission", admission.failure));
+      return yield* handler;
+    }),
+  { global: true },
+);
+
 export const coreRequestIdentityMiddleware = (
   port: () => number,
   config: DesktopHostConfigValue,
   frontendOrigin: Effect.Effect<string | undefined>,
   webBuild?: string,
+  peaActive?: () => boolean,
 ) => {
   const browserCookieName = `pe-browser-${config.serviceName}`;
   const mintedBrowserTokens = new Set<string>();
@@ -163,7 +215,7 @@ export const coreRequestIdentityMiddleware = (
         const raw = rawNodeRequest(req);
         const boundPort = port();
         const peerAddress = Option.getOrUndefined(req.remoteAddress) ?? raw?.socket?.remoteAddress;
-        const flatHeaders = req.headers;
+        let flatHeaders = req.headers;
         const directLoopback = isDirectLoopback(flatHeaders, peerAddress, boundPort);
         const via = directLoopback ? "local" : "tailnet";
         const url = new URL(req.originalUrl, `http://127.0.0.1:${boundPort || 80}`);
@@ -175,9 +227,44 @@ export const coreRequestIdentityMiddleware = (
         const pageDocument = documentRead && /^\/pages\/[^/]+\/(?:.*\.html)?$/i.test(pathname);
         const navigation = (req.method === "GET" || pageDocument) && isNavigation(req);
 
-        if (directLoopback && req.method === "OPTIONS" && origin === OPAQUE_ORIGIN) {
-          return Response.empty({ status: 204, headers: pagePreflight });
+        const expectedService = flatHeaders[HOST_RUNTIME_SERVICE_HEADER];
+        const queryService = url.searchParams.get(HOST_RUNTIME_SERVICE_QUERY);
+        for (const service of [
+          expectedService,
+          ...url.searchParams.getAll(HOST_RUNTIME_SERVICE_QUERY),
+        ])
+          if (service !== undefined && service !== config.serviceName)
+            return identityRefusal(
+              "runtime.owner-mismatch",
+              `This host serves '${config.serviceName}', not '${service}'.`,
+              403,
+            );
+
+        const path = req.url.split("?", 1)[0];
+        const serviceAdmin =
+          directLoopback && !browser && req.method === "POST" && serviceControl(path);
+        const health =
+          directLoopback &&
+          !browser &&
+          req.method === "GET" &&
+          path === hostProcessIdentity.healthPath;
+        if (flatHeaders["x-pe-service-token"] !== undefined && !serviceAdmin) {
+          if (!health)
+            return identityRefusal(
+              "grant.context-cannot-hold",
+              "Service credentials require a local service control.",
+              403,
+            );
+          flatHeaders = Headers.remove(flatHeaders, "x-pe-service-token");
         }
+        const next =
+          flatHeaders === req.headers
+            ? handler
+            : Effect.provideService(
+                handler,
+                HttpServerRequest.HttpServerRequest,
+                req.modify({ headers: flatHeaders }),
+              );
 
         const hasBearer = /^Bearer\s+\S+/i.test(flatHeaders.authorization ?? "");
         if (hasBearer) {
@@ -226,6 +313,15 @@ export const coreRequestIdentityMiddleware = (
           return identityRefusal("identity.host", "Guest Share has no Pe access.", 403);
         }
 
+        if (health && peaActive?.())
+          yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+            Effect.succeed(
+              response.status === 200
+                ? Response.setHeader(response, "x-pe-active-run", "1")
+                : response,
+            ),
+          );
+
         if (!directLoopback && verified.kind === "absent") {
           return identityRefusal("identity.required", "Authentication required.", 401);
         }
@@ -250,24 +346,8 @@ export const coreRequestIdentityMiddleware = (
           );
         }
 
-        const isServiceAdminPath = pathname === "/admin/shutdown" || pathname === "/admin/window";
-        const presentedServiceToken = flatHeaders["x-pe-service-token"];
-        const healthProbe = req.method === "GET" && pathname === hostProcessIdentity.healthPath;
-        if (
-          presentedServiceToken !== undefined &&
-          (!directLoopback || browser || (!isServiceAdminPath && !healthProbe))
-        ) {
-          return identityRefusal(
-            "grant.context-cannot-hold",
-            "Service tokens are limited to local service controls and health checks.",
-            403,
-          );
-        }
-        if (
-          directLoopback &&
-          !browser &&
-          (isServiceAdminPath || (healthProbe && presentedServiceToken !== undefined))
-        ) {
+        if (serviceAdmin) {
+          const presentedServiceToken = flatHeaders["x-pe-service-token"];
           const polled = yield* Deferred.poll(lifecycle.handle);
           const claimed =
             polled._tag === "Some"
@@ -281,6 +361,7 @@ export const coreRequestIdentityMiddleware = (
             serviceCredentials.authorizeShutdownFor(claimed)(flatHeaders, undefined);
           const preClaimShutdown =
             pathname === "/admin/shutdown" &&
+            presentedServiceToken === undefined &&
             claimed === undefined &&
             (verified.kind === "absent" ||
               (verified.kind === "person" && verified.role === "owner"));
@@ -288,17 +369,55 @@ export const coreRequestIdentityMiddleware = (
             const serviceId: RequestIdentityValue = {
               requestId: randomUUID(),
               caller: { kind: "service", service: config.serviceName },
-              readOnly: healthProbe,
+              readOnly: false,
             };
-            return yield* Effect.provideService(handler, RequestIdentity, serviceId);
+            return yield* Effect.provideService(next, RequestIdentity, serviceId);
           }
           if (presentedServiceToken !== undefined)
             return identityRefusal("identity.host", "Service credential rejected.", 403);
         }
 
+        const serve = (identity: RequestIdentityValue) => {
+          const slug = flatHeaders["x-pe-page"];
+          if (slug === undefined) return Effect.provideService(next, RequestIdentity, identity);
+          const { caller } = identity;
+          const page = pageKeyOf(slug);
+          if (
+            !page ||
+            pageSlugOf(page) !== slug ||
+            (caller.kind === "page" && caller.page !== page)
+          )
+            return Effect.succeed(
+              identityRefusal("identity.page", "Expected one canonical Page slug.", 400),
+            );
+          if (
+            caller.kind === "anonymous" ||
+            caller.kind === "service" ||
+            (caller.kind === "external-mcp" && !caller.device && !identity.readOnly)
+          )
+            return Effect.succeed(
+              identityRefusal(
+                "context.missing",
+                "Page attribution requires an admitted caller.",
+                401,
+              ),
+            );
+          return Effect.provideService(next, RequestIdentity, {
+            ...identity,
+            caller:
+              caller.kind === "page"
+                ? caller
+                : { kind: "page", page, ...(caller.kind === "pea" && { initiator: caller }) },
+          });
+        };
         const presentedContext = flatHeaders[HOST_CONTEXT_HEADER];
         if (presentedContext !== undefined) {
-          if (browser || !directLoopback) {
+          if (
+            browser ||
+            !directLoopback ||
+            verified.kind === "agent" ||
+            (verified.kind === "person" && (verified.role !== "owner" || verified.device))
+          ) {
             return identityRefusal(
               "context.unknown",
               "A browser or remote request cannot present a caller context.",
@@ -318,70 +437,17 @@ export const coreRequestIdentityMiddleware = (
             caller: ctxCaller,
             readOnly: false,
           };
-          return yield* Effect.provideService(handler, RequestIdentity, ctxId);
-        }
-
-        if (directLoopback && origin === OPAQUE_ORIGIN) {
-          const loadToken =
-            credentialRegistry.find(flatHeaders[PAGE_LOAD_HEADER]) ??
-            credentialRegistry.find(url.searchParams.get(PAGE_LOAD_QUERY) ?? undefined);
-          const load = pageLoadOf(loadToken);
-          if (load) {
-            const pageCaller = {
-              kind: "page" as const,
-              page: load.page,
-              load: {
-                document: load.target,
-                expiresAt: load.issuedAt + load.lifetimeMs,
-                ...(load.view && { view: load.view }),
-              },
-            };
-            const offPage = loadOffItsPage(pageCaller, pathname);
-            if (offPage) {
-              return Response.setHeaders(
-                identityRefusal("page.use-page-door", offPage, 403),
-                pageCors,
-              );
-            }
-            const pageId: RequestIdentityValue = {
-              requestId: randomUUID(),
-              caller: pageCaller,
-              readOnly: load.readOnly,
-            };
-            const response = yield* Effect.provideService(handler, RequestIdentity, pageId);
-            return Response.setHeaders(response, pageCors);
-          }
-          if (!opaqueAdmitted(flatHeaders, req.originalUrl, req.method)) {
-            return identityRefusal("identity.origin", "Unadmitted opaque origin.", 403);
-          }
-          const anonPageId: RequestIdentityValue = {
-            requestId: randomUUID(),
-            caller: { kind: "anonymous" },
-            readOnly: true,
-          };
-          const response = yield* Effect.provideService(handler, RequestIdentity, anonPageId);
-          return Response.setHeaders(response, pageCors);
-        }
-
-        const expectedService = flatHeaders[HOST_RUNTIME_SERVICE_HEADER];
-        const queryService = url.searchParams.get(HOST_RUNTIME_SERVICE_QUERY);
-        if (expectedService !== undefined && expectedService !== config.serviceName) {
-          return identityRefusal(
-            "runtime.owner-mismatch",
-            `This host serves '${config.serviceName}', not '${expectedService}'.`,
-            403,
-          );
-        }
-        if (queryService !== null && queryService !== config.serviceName) {
-          return identityRefusal(
-            "runtime.owner-mismatch",
-            `This host serves '${config.serviceName}', not '${queryService}'.`,
-            403,
-          );
+          return yield* serve(ctxId);
         }
 
         if (directLoopback && browser) {
           const allowedFrontend = yield* frontendOrigin;
+          if (!documentRead && flatHeaders["sec-fetch-site"] === "cross-site")
+            return identityRefusal(
+              "identity.origin",
+              "Cross-site requests cannot change this host.",
+              403,
+            );
           const expectedHostOrigin = `http://127.0.0.1:${boundPort}`;
           if (origin !== undefined && origin !== expectedHostOrigin && origin !== allowedFrontend) {
             return identityRefusal(
@@ -420,7 +486,7 @@ export const coreRequestIdentityMiddleware = (
           navigation &&
           ["same-origin", "none", undefined].includes(flatHeaders["sec-fetch-site"]);
         const maybeSetBrowserCookie = (res: Response.HttpServerResponse) => {
-          if (!isPea && !isClientReadOnly && ownNavigation && !pathname.startsWith("/pages")) {
+          if (!isPea && !isClientReadOnly && ownNavigation) {
             const existing = readCookieValue(flatHeaders.cookie, browserCookieName);
             const token =
               existing && mintedBrowserTokens.has(existing)
@@ -436,18 +502,19 @@ export const coreRequestIdentityMiddleware = (
           return res;
         };
 
-        const cookieRequest = pageDocument
-          ? isAppPageFrame(flatHeaders["sec-fetch-site"], destination)
-          : !(
-              documentRead &&
-              (isNavigation(req) || destination === "document" || destination === "iframe")
-            );
+        const pageFrame = pageDocument && destination === "iframe";
+        const cookieRequest =
+          (pageFrame && flatHeaders["sec-fetch-site"] === "same-origin") ||
+          !(
+            documentRead &&
+            (isNavigation(req) || destination === "document" || destination === "iframe")
+          );
         const cookieToken = readCookieValue(flatHeaders.cookie, browserCookieName);
         if (
           directLoopback &&
           browser &&
           cookieRequest &&
-          !isStaticPublicRead(documentRead, pathname) &&
+          (!isStaticPublicRead(documentRead, pathname) || flatHeaders["x-pe-page"] !== undefined) &&
           !isPea &&
           !isClientReadOnly &&
           req.method !== "OPTIONS"
@@ -464,13 +531,17 @@ export const coreRequestIdentityMiddleware = (
               403,
             );
           }
-          if (cookieToken !== undefined && mintedBrowserTokens.has(cookieToken)) {
+          if (
+            cookieToken !== undefined &&
+            mintedBrowserTokens.has(cookieToken) &&
+            !(verified.kind === "person" && verified.device)
+          ) {
             const browserHuman: RequestIdentityValue = {
               requestId: randomUUID(),
               caller: { kind: "human", via: "local" },
               readOnly: false,
             };
-            return yield* Effect.provideService(handler, RequestIdentity, browserHuman);
+            return yield* serve(browserHuman);
           }
         }
 
@@ -482,9 +553,13 @@ export const coreRequestIdentityMiddleware = (
             identified.failure.status,
           );
         }
-        return maybeSetBrowserCookie(
-          yield* Effect.provideService(handler, RequestIdentity, identified.success),
-        );
+        if (
+          pageDocument &&
+          identified.success.caller.kind === "anonymous" &&
+          !(ownNavigation && destination === "document")
+        )
+          return identityRefusal("context.missing", "Open this Page in the current app.", 403);
+        return maybeSetBrowserCookie(yield* serve(identified.success));
       }),
     { global: true },
   );
@@ -665,7 +740,6 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           )
       : () => emptyNotFound;
   const revit = options.capabilities.revit;
-  const views = nativeViews();
   const baseUrl = () => `http://127.0.0.1:${port()}`;
 
   const readRuntime: DesktopReadRuntime = options.readRuntime ?? {};
@@ -674,6 +748,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     options.config,
     frontendOrigin,
     options.config.lane === "installed" ? servedWebStamp?.build : undefined,
+    options.peaActive,
   );
 
   let liveInProc: InProcDoor | undefined;
@@ -694,7 +769,8 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
 
   const AppRoutes = Layer.unwrap(
     Effect.gen(function* () {
-      const facts = yield* openHostFacts((yield* ReceiptExport).actionCursor);
+      const facts = yield* openHostFacts();
+      facts.subscribe((yield* ReceiptExport).onFact);
       readRuntime.shellActivity = activityReader(yield* AuthorityDb, facts, options.activity);
       const observations = new RevitObservations(facts, options.activity);
       if (revit) yield* observeDocuments(observations);
@@ -723,7 +799,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         pointers,
         families: revit ? yield* FamiliesReader : undefined,
       });
-      const sdkReadings = yield* makeSdkReadings(currentMachine);
+      const sdkReadings = yield* makeSdkReadings((yield* MachineOwner).current);
       const instancesRead = revit
         ? sdkReadings
         : () =>
@@ -763,16 +839,15 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           readRuntime,
           callOwners,
           instancesRead,
-          options.peaActive,
         ),
         demoRoutes(),
-        pagesRoute(undefined, undefined, frontendOrigin, views, inProcProxy),
+        pagesRoute(undefined, undefined, inProcProxy),
         webUrl
           ? HttpRouter.add(...requireHostMount("GET", "/*", "Reading").address, (req) =>
               isNavigation(req) ? spa(req) : emptyNotFound,
             )
           : staticSpaLayer(options.webRoot),
-        doorPermissionMiddleware,
+        transportAdmission,
         peApiErrorsLayer,
       );
       const { door: inProc, httpApp } = yield* makeSharedInProcDoor(innerRoutes);
@@ -788,22 +863,17 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const routes = Layer.mergeAll(AppRoutes, peApiErrorsLayer).pipe(Layer.provide(identity));
 
   const core = options.coreLayer;
-  const homeFilesLayer = HomeFiles.layer({
-    firm: firmRootPath,
-    homes: contentHomes,
-    observeHomes: observeContentRoots,
-    readers: productHomeReaders,
-  });
   const baseServices = Layer.mergeAll(
     core,
     NodeHttpClient.layerUndici,
     Layer.succeed(HostLifecycle, options.lifecycle),
     UpdateLive,
-    homeFilesLayer,
     ReceiptsLive.pipe(Layer.provide(core)),
     NodeServices.layer,
   );
-  const services = familiesReaderLayer.pipe(Layer.provideMerge(baseServices));
+  const services = Layer.merge(familiesReaderLayer, desktopMachineLayer(options.peaActive)).pipe(
+    Layer.provideMerge(baseServices),
+  );
   return { routes, services, inProc: inProcProxy };
 }
 

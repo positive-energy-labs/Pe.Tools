@@ -18,14 +18,8 @@ const CATALOG = resolve(PACKAGE, ".cache/ops-catalog.json");
 const STAMP = resolve(PACKAGE, ".cache/ops-catalog.stamp.json");
 const SHARED = sharedCache("ops-catalog");
 const GENERATOR = resolve(import.meta.dirname, "host-typegen.ts");
-const GENERATOR_INPUTS = [
-  GENERATOR,
-  resolve(import.meta.dirname, "host-answers.ts"),
-  resolve(import.meta.dirname, "answer-positions.ts"),
-  resolve(PACKAGE, "src/agent/trial-identity.ts"),
-];
-const outputs = ["host-ops", "host-catalog", "native-homes", "native-commands", "host-answers"].map(
-  (name) => resolve(PACKAGE, `generated/${name}.generated.ts`),
+const outputs = ["host-ops", "host-catalog", "native-homes", "native-commands"].map((name) =>
+  resolve(PACKAGE, `generated/${name}.generated.ts`),
 );
 const stampSchema = z.object({ source: z.string(), projection: z.string() });
 
@@ -76,7 +70,7 @@ function sourceDigest(): string {
 
 function projectionDigest(): string {
   const hash = createHash("sha256");
-  for (const file of [CATALOG, ...GENERATOR_INPUTS])
+  for (const file of [CATALOG, GENERATOR])
     hash.update(readFileSync(file, "utf8").replaceAll("\r\n", "\n"));
   return hash.digest("hex");
 }

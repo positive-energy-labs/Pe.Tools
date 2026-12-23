@@ -1,11 +1,9 @@
-using Autodesk.Revit.DB.Mechanical;
 using Pe.Revit.Global.Lib.Mep;
 using Pe.Revit.Operations;
 using Pe.Revit.Placement;
 using Pe.Revit.Rehearsal;
 using Pe.Revit.Space;
 using Pe.Shared.HostContracts.Operations;
-using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Placement;
 using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.RevitData.Space;
@@ -13,14 +11,13 @@ using Pe.Shared.RevitData.Space;
 namespace Pe.App.Host;
 
 internal static class RehearsalBridgeOps {
-    [Op("rehearsal.native-run", OpSubject.Document, OpTouches.Geometry,
-        Does = "Run a typed rehearsal recipe (duct-heal, duct-assign-fan, or placement-commit) through the single native rehearsal owner (Stage B: TransactionGroup + inner Commit + RollBack) when the portable legality gate admits it, collect named mechanical system readings and an optional evidence-only Space capture inside the group, roll back, and return restoration proof. Workshared documents (file-central or cloud), multi-option exploration and arbitrary scripts are refused before any transaction opens. Never commits.",
+    [Op("rehearsal.native-run", OpSubject.Document, OpTouches.Geometry, Internal = true,
+        Does = "Rehearse one alternative revision (duct-heal, duct-assign-fan or placement-commit) in a writable non-workshared document. Read systems and optional Space evidence before rollback. Select a saved alternative by id and revision. Created IDs describe only this run. Read a confirmed capture through space.query with alternative.rehearsal set to the run id.",
         Title = "Run Rehearsal",
         Finds = ["rehearsal", "preview", "trial", "rollback", "alternative", "ducts", "placement"],
-        Actor = OpActor.Any,
         Cost = OpCost.Expensive,
         Thread = OpThread.Revit,
-        Example = """{ "kind": "duct-heal", "ductHeal": { "groups": [] } }""")]
+        Example = """{ "kind": "duct-heal", "alternative": { "id": "de85c76b-fe5a-45ba-a8d2-51f974c4a845", "revision": 0 }, "ductHeal": { "groups": [] } }""")]
     private static RehearsalOutcome Run(
         RehearsalRunRequest request,
         ProjectDocument document,
@@ -31,77 +28,39 @@ internal static class RehearsalBridgeOps {
     internal static RehearsalOutcome Execute(
         Document doc,
         RehearsalRunRequest request,
-        OperationScope? scope = null,
+        TransactRead? scope = null,
         CancellationToken cancellationToken = default
     ) {
         if (request is null)
             throw BridgeOperationExceptions.BadRequest("rehearsal.native-run requires a request body.");
 
-        if (!RehearsalIdentityRules.VerifyOrComputeRecipeSha256(request, out var recipeSha, out var mismatch)) {
+        var (recipeSha, mismatch) = RehearsalIdentityRules.Verify(request);
+        if (mismatch != null) {
             throw BridgeOperationExceptions.BadRequest(
-                mismatch!,
+                mismatch,
                 [BridgeOperationExceptions.Issue(
                     "$.recipeSha256",
                     RehearsalIdentityRules.RecipeShaMismatchCode,
-                    mismatch!,
+                    mismatch,
                     "Omit recipeSha256 or pass the canonical SHA-256 of the recipe payload.")]);
         }
 
-        if (request.Kind == RehearsalRecipeKind.Script) {
-            var scriptSpec = new RehearsalRunSpec(
-                Name: "rehearsal.run:script",
-                RecipeKind: RehearsalRecipeKind.Script,
-                RecipeSha256: recipeSha,
-                RunId: request.Run,
-                Alternative: request.Alternative,
-                OptionCount: request.OptionCount,
-                Scope: scope,
-                CancellationToken: cancellationToken);
-            return RehearsalRunner.RunInPlace<object?>(doc, scriptSpec, static _ => null).Outcome;
-        }
+        var spec = new RehearsalRunSpec($"Pe Rehearsal ({request.Kind})", recipeSha,
+            request.Run, request.Alternative, request.OptionCount, scope, cancellationToken, request.SystemIds,
+            request.RegionCapture is { } region ? ctx => CaptureRegionInsideGroup(ctx, region) : null);
 
         switch (request.Kind) {
             case RehearsalRecipeKind.DuctHeal: {
                 if (request.DuctHeal is null)
                     throw BridgeOperationExceptions.BadRequest("duct-heal rehearsal requires the ductHeal payload.");
-                var spec = new RehearsalRunSpec(
-                    Name: "rehearsal.run:duct-heal",
-                    RecipeKind: RehearsalRecipeKind.DuctHeal,
-                    RecipeSha256: recipeSha,
-                    RunId: request.Run,
-                    Alternative: request.Alternative,
-                    OptionCount: request.OptionCount,
-                    TrackElementIds: DuctHealer.TargetElementIds(request.DuctHeal),
-                    Scope: scope,
-                    CancellationToken: cancellationToken);
-                var exec = DuctHealer.Rehearse(
-                    doc,
-                    request.DuctHeal,
-                    spec,
-                    captureRegion: request.RegionCapture is null ? null : (ctx, _) => CaptureRegionInsideGroup(doc, ctx, request.RegionCapture),
-                    extraSystemIds: request.SystemIds);
+                var exec = DuctHealer.Rehearse(doc, request.DuctHeal, spec);
                 return exec.Outcome with { DuctHeal = exec.Value };
             }
 
             case RehearsalRecipeKind.DuctAssignFan: {
                 if (request.DuctAssignFan is null)
                     throw BridgeOperationExceptions.BadRequest("duct-assign-fan rehearsal requires the ductAssignFan payload.");
-                var spec = new RehearsalRunSpec(
-                    Name: "rehearsal.run:duct-assign-fan",
-                    RecipeKind: RehearsalRecipeKind.DuctAssignFan,
-                    RecipeSha256: recipeSha,
-                    RunId: request.Run,
-                    Alternative: request.Alternative,
-                    OptionCount: request.OptionCount,
-                    TrackElementIds: [request.DuctAssignFan.SystemId, request.DuctAssignFan.UnitId],
-                    Scope: scope,
-                    CancellationToken: cancellationToken);
-                var exec = DuctFanAssigner.Rehearse(
-                    doc,
-                    request.DuctAssignFan,
-                    spec,
-                    captureRegion: request.RegionCapture is null ? null : (ctx, _) => CaptureRegionInsideGroup(doc, ctx, request.RegionCapture),
-                    extraSystemIds: request.SystemIds);
+                var exec = DuctFanAssigner.Rehearse(doc, request.DuctAssignFan, spec);
                 return exec.Outcome with { DuctAssignFan = exec.Value };
             }
 
@@ -114,41 +73,15 @@ internal static class RehearsalBridgeOps {
                 var rehearsedDraft = placement.IntentJson is null && placement.ConvertDraft
                     ? DuctPlacer.CurrentDraft(doc)
                     : null;
-                var spec = new RehearsalRunSpec(
-                    Name: "rehearsal.run:placement-commit",
-                    RecipeKind: RehearsalRecipeKind.PlacementCommit,
-                    RecipeSha256: recipeSha,
-                    RunId: request.Run,
-                    Alternative: request.Alternative,
-                    OptionCount: request.OptionCount,
-                    TrackElementIds: [doc.ProjectInformation.Id.Value()],
-                    Scope: scope,
-                    CancellationToken: cancellationToken);
-                var exec = RehearsalRunner.RunInPlace(
-                    doc,
-                    spec,
-                    executeSteps: ctx => {
-                        ctx.ThrowIfCancellationRequested();
-                        var placer = new DuctPlacer(doc, placement.Level);
-                        var parts = new List<string>();
-                        if (placement.IntentJson is { } intentJson) {
-                            parts.Add(ctx.CommitStep("Pe Rehearsal Placement Solve", () => placer.Solve(intentJson)));
-                            ctx.ThrowIfCancellationRequested();
-                        }
-                        if (placement.ConvertDraft) {
-                            parts.Add(ctx.CommitStep("Pe Rehearsal Placement Commit", placer.Commit));
-                            ctx.ThrowIfCancellationRequested();
-                        }
-                        return string.Join(Environment.NewLine, parts);
-                    },
-                    readAfterCommit: (ctx, report) => {
-                        ctx.ThrowIfCancellationRequested();
-                        var systems = CollectTouchedSystems(doc, ctx, request.SystemIds);
-                        var region = request.RegionCapture is null
-                            ? null
-                            : CaptureRegionInsideGroup(doc, ctx, request.RegionCapture);
-                        return new RehearsalReadings<string>(report, systems, region);
-                    });
+                var exec = RehearsalRunner.RunInPlace(doc, spec, ctx => {
+                    var placer = new DuctPlacer(doc, placement.Level);
+                    var parts = new List<string>();
+                    if (placement.IntentJson is { } intentJson)
+                        parts.Add(ctx.CommitStep("Pe Rehearsal Placement Solve", () => placer.Solve(intentJson)));
+                    if (placement.ConvertDraft)
+                        parts.Add(ctx.CommitStep("Pe Rehearsal Placement Commit", placer.Commit));
+                    return string.Join(Environment.NewLine, parts);
+                }, (ctx, _) => DuctHealer.CollectSystems(ctx));
                 return exec.Outcome with { PlacementReport = exec.Value, PlacementDraft = rehearsedDraft };
             }
 
@@ -157,42 +90,7 @@ internal static class RehearsalBridgeOps {
         }
     }
 
-    private static IReadOnlyList<DuctSystem> CollectTouchedSystems(
-        Document doc,
-        RehearsalStepContext ctx,
-        IReadOnlyList<long>? extraSystemIds
-    ) {
-        var byId = new Dictionary<long, DuctSystem>();
-        foreach (var id in ctx.CollectTouchedElementIds()) {
-            var element = doc.GetElement(id.ToElementId());
-            if (element is MechanicalSystem ms) {
-                byId[ms.Id.Value()] = DuctSnapshots.RevitSystem(ms);
-                continue;
-            }
-            if (element is null) continue;
-            if (element is MEPCurve curve && curve.MEPSystem is MechanicalSystem curveSys && !byId.ContainsKey(curveSys.Id.Value()))
-                byId[curveSys.Id.Value()] = DuctSnapshots.RevitSystem(curveSys);
-            foreach (var connector in DuctSnapshots.HvacConnectors(element)) {
-                if (connector.MEPSystem is MechanicalSystem sys && !byId.ContainsKey(sys.Id.Value()))
-                    byId[sys.Id.Value()] = DuctSnapshots.RevitSystem(sys);
-            }
-        }
-        if (extraSystemIds is not null) {
-            foreach (var id in extraSystemIds) {
-                if (byId.ContainsKey(id)) continue;
-                if (doc.GetElement(id.ToElementId()) is MechanicalSystem ms)
-                    byId[id] = DuctSnapshots.RevitSystem(ms);
-            }
-        }
-        return byId.Values.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id).ToList();
-    }
-
-    private static SpaceStagingReceipt? CaptureRegionInsideGroup(
-        Document doc,
-        RehearsalStepContext ctx,
-        SceneRequest requested
-    ) {
-        ctx.ThrowIfCancellationRequested();
+    private static SpaceStagingReceipt? CaptureRegionInsideGroup(RehearsalStepContext ctx, SceneRequest requested) {
         var effective = requested;
         if (effective.Region is null
             && effective.Bounds is null
@@ -205,8 +103,7 @@ internal static class RehearsalBridgeOps {
         }
 
         using var staging = SpaceStaging.Begin();
-        var captured = Scene.Capture(doc, effective, ctx.CancellationToken, staging);
-        ctx.ThrowIfCancellationRequested();
+        var captured = Scene.Capture(ctx.Document, effective, ctx.CancellationToken, staging);
         return captured.Artifact.Evidence.Staging;
     }
 }

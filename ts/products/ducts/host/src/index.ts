@@ -6,19 +6,14 @@ import { fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
 import {
   bindWork,
   documentKeySchema,
+  feedDep,
   type DocumentKey,
   type SettingTierRead,
 } from "@pe/host-contracts/agent";
 import { HomeRead, RevitRead, WorkRead, type SettingTier } from "@pe/host-core";
-import { defineRead } from "@pe/host-core/reads";
-import { Effect, Option } from "effect";
-import {
-  catalogReading,
-  readDuctCatalogsFromContentStore,
-  readDuctCatalogsFromHomes,
-  resolveCatalogSourceRelPath,
-  type CatalogReading,
-} from "./catalog-reader.ts";
+import { defineRead, recordFeedDep } from "@pe/host-core/reads";
+import { Effect } from "effect";
+import { readDuctCatalogs, type CatalogReading } from "./catalog-reader.ts";
 import {
   acquireSnapshotInputs,
   editPatches,
@@ -35,13 +30,9 @@ export { rosterInputsFor } from "./ducts-inputs.ts";
 export { acquireDuctWalk, snapshotProvenance, walkOwnerKey };
 export {
   acquireSnapshotInputs,
-  catalogReading,
   editPatches,
   FIRM_SEED,
   firmLayer,
-  readDuctCatalogsFromContentStore,
-  readDuctCatalogsFromHomes,
-  resolveCatalogSourceRelPath,
   snapshotInputs,
   terminalFlowSlot,
   workLayer,
@@ -49,7 +40,7 @@ export {
   type FirmReading,
 };
 
-export function toSettingTierReads(tiers: ReadonlyArray<SettingTier>): SettingTierRead[] {
+function toSettingTierReads(tiers: ReadonlyArray<SettingTier>): SettingTierRead[] {
   return tiers.map((tier) => ({
     tier: tier.home.tier,
     home: tier.home.homeId,
@@ -60,6 +51,35 @@ export function toSettingTierReads(tiers: ReadonlyArray<SettingTier>): SettingTi
     ...(tier.problem ? { error: tier.problem } : {}),
   }));
 }
+
+const ductHomes = Effect.fn("Ducts.homes")(function* (target: DocumentKey | null) {
+  if (target) yield* recordFeedDep(feedDep.inventory);
+  const homes = yield* HomeRead;
+  const tiers = yield* homes.tiers("ducts", target);
+  return { tiers, catalogs: readDuctCatalogs(homes, tiers) };
+});
+
+export const ductLayers = Effect.fn("Ducts.layers")(function* (target: DocumentKey) {
+  const { tiers, catalogs } = yield* ductHomes(target);
+  const settings = toSettingTierReads(tiers);
+  const firmTier = tiers.find((t) => t.home.tier === "firm");
+  const parsedFirm = firmTier?.value ? ductsFirmSchema.safeParse(firmTier.value) : null;
+  const firm: FirmReading = !firmTier
+    ? { refused: "no-shared-root" }
+    : parsedFirm?.success
+      ? { firm: parsedFirm.data, path: firmTier.at.relPath, present: true }
+      : {
+          firm: {},
+          path: firmTier.at.relPath,
+          present: false,
+          ...(firmTier.problem
+            ? { error: firmTier.problem }
+            : parsedFirm && !parsedFirm.success
+              ? { error: parsedFirm.error.message }
+              : {}),
+        };
+  return { settings, firm, catalogs };
+});
 
 export const ductsCoreReads = {
   ductLoss: defineRead(product.readings.ductLoss.handle, ({ target: _target, ...args }) =>
@@ -86,18 +106,7 @@ export const ductsCoreReads = {
   ),
 
   catalogs: defineRead(product.readings.catalogs.handle, ({ target }) =>
-    Effect.gen(function* () {
-      const homes = yield* HomeRead;
-      const tiers = yield* homes.tiers("ducts", target);
-      const refs = [...new Map(tiers.map((t) => [t.home.homeId, t.home])).values()];
-      if (target) {
-        const project = yield* homes.projectHome(target);
-        if (Option.isSome(project) && !refs.some((r) => r.homeId === project.value.homeId)) {
-          refs.push(project.value);
-        }
-      }
-      return yield* readDuctCatalogsFromHomes(refs);
-    }),
+    Effect.flatMap(ductHomes(target), ({ catalogs }) => catalogs),
   ),
 } as const;
 export const designLayers = defineRead({
@@ -106,27 +115,9 @@ export const designLayers = defineRead({
   run: (target: DocumentKey) =>
     Effect.gen(function* () {
       const work = yield* WorkRead;
-      const homes = yield* HomeRead;
       const ductsWork = yield* work.get(bindWork("duct-systems", target));
       const fansWork = yield* work.get(bindWork("fans", target));
-      const rawTiers = yield* homes.tiers("ducts", target);
-      const settings = toSettingTierReads(rawTiers);
-      const firmTier = rawTiers.find((t) => t.home.tier === "firm");
-      const parsedFirm = firmTier?.value ? ductsFirmSchema.safeParse(firmTier.value) : null;
-      const firm: FirmReading = !firmTier
-        ? { refused: "no-shared-root" }
-        : parsedFirm?.success
-          ? { firm: parsedFirm.data, path: firmTier.at.relPath, present: true }
-          : {
-              firm: {},
-              path: firmTier.at.relPath,
-              present: false,
-              ...(firmTier.problem
-                ? { error: firmTier.problem }
-                : parsedFirm && !parsedFirm.success
-                  ? { error: parsedFirm.error.message }
-                  : {}),
-            };
+      const { settings, firm } = yield* ductLayers(target);
       return {
         ducts: ductsDocumentSchema.parse(ductsWork.doc ?? {}),
         fans: fansDocumentSchema.parse(fansWork.doc ?? {}),

@@ -14,8 +14,8 @@ Lane: a controlled `pe-revit session` dev session on the detached Chadds clone, 
 |---|---|
 | F1 | A T3 Codex thread runs a Pea Revit read on the open model. The host receipt's `RunRef` carries the T3 thread and run id, and the receipt joins to that T3 run. It fails if the receipt is unattributed or bound to another thread. |
 | F2 | A Pea Revit write (a semantic action or a Work edit) from a T3 thread lands in Revit with Work authorship on the T3 run, and Revit undo reverses it. |
-| F3 | The wrong-document refusal holds under T3 binding: a call aimed at a model the thread does not target is refused. |
-| F4 | A guard, save over a project model: the call returns "held" before Codex's tool timeout; the notice appears in Pe's feed with a thread link; the person's own Save goes through and the receipt records it as the person's (F4a); a send that no setting pre-allows parks, and on confirm Pe runs it and posts the result into the thread (F4b). Reject leaves the model unsaved. |
+| F3 | A document call can select a target outside the thread default. A write prepared against the original opening fails after close and reopen. |
+| F4 | Ask Pea to save a change on the disposable project. Verify it by reopening and check that Pea and person saves are attributed separately. An outward send leaves one notice. |
 | F5 | Pe Stop during a running Revit operation: the T3 run is interrupted, later Pea calls are refused `run.closed`, no Revit transaction is left open, and the host does not stall. |
 | F6 | A delegated Codex child does a Revit read. Its receipt carries root = the parent run, and the parent shows the subagent row. |
 | F7 | A firm-key Claude instance in the installed-shape config, with no hand-written `.mcp.json`, sees the Pea tools and completes F1. |

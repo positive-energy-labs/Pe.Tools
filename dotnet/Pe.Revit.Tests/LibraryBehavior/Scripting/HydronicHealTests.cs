@@ -1,11 +1,8 @@
 using Newtonsoft.Json.Linq;
-using Pe.Revit.Scripting.Bootstrap;
 using Pe.Revit.Scripting.Context;
 using Pe.Revit.Scripting.Execution;
-using Pe.Revit.Scripting.References;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Product;
-using Pe.Shared.Scripting.Execution;
 using Autodesk.Revit.DB.Plumbing;
 
 namespace Pe.Revit.Tests;
@@ -36,12 +33,7 @@ public sealed class HydronicHealTests {
             File.WriteAllText(Path.Combine(root, "pod.json"), manifest.ToString());
             ScriptPodSourceBundle Captured() => new(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
                 .Select(path => new ScriptPodSourceFile(Path.GetRelativePath(root, path).Replace('\\', '/'), Convert.ToBase64String(File.ReadAllBytes(path)))).ToList());
-            var pods = new Pe.Revit.Scripting.Pods.ScriptPodPreparationService((key, _) => key == "pod.capture"
-                ? JObject.FromObject(new { id, folder = id, directory = root, contributions = Array.Empty<object>(), memberBundle = Captured(), sourceBundle = Captured() })
-                : throw new InvalidOperationException(key));
-            var reader = new CsProjReader();
-            var service = new RevitScriptExecutionService(new ScriptProjectGenerator(reader), new ScriptReferenceResolver(reader),
-                new ScriptAssemblyLoadService(), new ScriptCompilationService(ScriptFileTemplates.DefaultUsings), () => ui, pods: pods);
+            var service = RevitScriptExecutionService.CreateDefault(() => ui);
             document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
             Pipe[] pipes;
             using (var tx = new Transaction(document, "Seed two pipes")) {
@@ -65,7 +57,7 @@ public sealed class HydronicHealTests {
             var before = Snapshot();
             var edits = pipes.Select((pipe, i) => new { uniqueId = pipe.UniqueId, expected = reading[i], diameter = i == 0 ? 32.0 : 50.0 }).ToArray();
             var result = service.Execute(document, new ExecuteRevitScriptRequest(SourcePath: "pages/sizing/Heal.cs", WorkspaceKey: id,
-                SourceBundle: Captured(), Input: JObject.FromObject(new { edits })), id);
+                SourceBundle: Captured(), PodDirectory: root, Input: JObject.FromObject(new { edits })), id);
             var words = string.Join("; ", result.Diagnostics.Select(d => d.Message));
             if (stale >= 0) {
                 Assert.Multiple(() => {

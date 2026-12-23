@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { contentHomes } from "./content-roots.ts";
-import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
+import { redactDiagnosticText } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { applyHome, withHomesServices, type HomesServices } from "./home-apply.ts";
 
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
@@ -26,7 +26,27 @@ export const pageRefusalCodes = {
   changed: "page.changed",
   claimed: "page.claimed",
 } as const;
-export const pageSeenCodes = ["page.refused", "page.other-document", "page.use-page-door"] as const;
+export const pageSeenCodes = ["page.refused"] as const;
+
+type PageDiagnostic = {
+  stage: "published" | "opened" | "loaded" | "refused";
+  page: string;
+  surface?: "web" | "pwa" | "tray" | "revit-strip" | "revit-pane";
+  code?: (typeof pageSeenCodes)[number] | "other";
+};
+
+export function logPage({ stage, page, surface, code }: PageDiagnostic) {
+  return Effect.logInfo(
+    "Pea " +
+      JSON.stringify({
+        event: "page",
+        stage,
+        page: redactDiagnosticText(page).slice(0, 300),
+        surface,
+        code,
+      }),
+  );
+}
 
 export const escapeHtml = (text: string) =>
   text.replace(
@@ -34,13 +54,11 @@ export const escapeHtml = (text: string) =>
     (value) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[value]!,
   );
 
-export function withPageKey(html: string, page: string, load?: string, surface?: string) {
+export function withPageKey(html: string, page: string) {
   const icon = /<link\b[^>]*\brel=["'][^"']*\bicon\b/i.test(html)
     ? ""
     : '<link rel="icon" href="data:,">';
-  const loadMeta = load ? `<meta name="pe-page-load" content="${escapeHtml(load)}">` : "";
-  const view = surface ? `<meta name="pe-native-view" data-surface="${escapeHtml(surface)}">` : "";
-  const meta = `<meta name="pe-page" content="${escapeHtml(page)}">${loadMeta}${view}${icon}`;
+  const meta = `<meta name="pe-page" content="${escapeHtml(page)}">${icon}`;
   const head = /<head(?:\s[^>]*)?>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
   if (!head) return `${meta}${html}`;
   const end = head.index + head[0].length;
@@ -126,7 +144,7 @@ async function commitPagePublication(
   prepared: Awaited<ReturnType<typeof preparePagePublication>>,
   expectedVersion: string | null,
   caller: Caller,
-  requestId: string,
+  admissionId: string,
   options?: {
     readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
     readonly homesServices?: Context.Context<HomesServices>;
@@ -145,7 +163,7 @@ async function commitPagePublication(
     : undefined;
   const tier = matched?.tier ?? "user";
   const tree = options?.config ? options.config.stateTree() : stateTree(homeRoot);
-  const identity: RequestIdentityValue = { requestId, caller, readOnly: false };
+  const identity: RequestIdentityValue = { requestId: admissionId, caller, readOnly: false };
   const outcome = await withHomesServices(options?.homesServices, tree, homeRoot, (services) =>
     applyHome(
       services,
@@ -153,6 +171,7 @@ async function commitPagePublication(
       input.html,
       expectedVersion,
       identity,
+      admissionId,
     ),
   );
   if (!outcome.ok) {
@@ -212,7 +231,7 @@ export const pagePublicationExecutor = (
               version,
               publication,
               caller: ctx.by.caller,
-              requestId: ctx.admissionId,
+              admissionId: ctx.admissionId,
             },
             claims: [],
             consumes: [
@@ -232,13 +251,11 @@ export const pagePublicationExecutor = (
             frozen.publication,
             frozen.version,
             frozen.caller,
-            frozen.requestId,
+            frozen.admissionId,
             options,
           ),
         ).pipe(
-          Effect.tap((page) =>
-            engineDiagnostics.event("page", { stage: "published", page: page.key }),
-          ),
+          Effect.tap((page) => logPage({ stage: "published", page: page.key })),
           Effect.map((result) => ({ result })),
         ),
     },

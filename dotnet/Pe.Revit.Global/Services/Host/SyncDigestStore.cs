@@ -1,6 +1,7 @@
 using Autodesk.Revit.DB.Events;
 using Pe.Revit.DocumentData.Versions;
 using Pe.Revit.Loader.Documents;
+using Pe.Revit.Operations;
 using Pe.Shared.Product;
 using Pe.Shared.RevitData;
 using Pe.Shared.StorageRuntime;
@@ -19,9 +20,13 @@ public static class SyncDigestStore {
 
     public static void Observe(TrackedDocument tracked, DocumentChange change, bool sandbox) {
         try {
-            if (change.Kind == DocumentChangeKind.Edit && !sandbox && !change.Complete)
-                Ledger(tracked).Note(l => l.Incomplete(change.Before.Revision, change.After.Revision));
-            else if (change.Kind == DocumentChangeKind.Synchronized) Synchronized(tracked, change);
+            if (change.Kind == DocumentChangeKind.Edit && !sandbox && !change.Complete) {
+                var before = change.Before.Revision;
+                var after = change.After.Revision;
+                void RecordGap(TrackedDocument source) => Ledger(source).Note(l => l.Incomplete(before, after));
+                if (OperationMonitor.PreviewOf(tracked.OpenId) is { } preview) preview.OnPreviewFailure(tracked, RecordGap);
+                else RecordGap(tracked);
+            } else if (change.Kind == DocumentChangeKind.Synchronized) Synchronized(tracked, change);
         } catch (Exception error) {
             Log.Warning(error, "Sync occurrence could not be recorded for {Opening}", tracked.OpenId);
         }

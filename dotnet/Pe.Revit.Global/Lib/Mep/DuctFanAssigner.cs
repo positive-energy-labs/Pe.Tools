@@ -5,7 +5,6 @@ using Pe.Revit.Rehearsal;
 using Pe.Revit.Tasks;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Rehearsal;
-using Pe.Shared.RevitData.Space;
 using Serilog;
 
 namespace Pe.Revit.Global.Lib.Mep;
@@ -22,13 +21,8 @@ public static class DuctFanAssigner {
     ) {
         if (DuctWritePreflight.Refusal(doc, request) is { } guard) return RefusedResult(doc, request, preview, guard);
         if (preview) {
-            var execution = Rehearse(doc, request, new RehearsalRunSpec(
-                Name: "ducts.assign-fan.preview",
-                RecipeKind: RehearsalRecipeKind.DuctAssignFan,
-                RecipeSha256: ComputeRecipeSha(request),
-                TrackElementIds: [request.SystemId, request.UnitId],
-                Scope: scope,
-                CancellationToken: cancellationToken));
+            var execution = Rehearse(doc, request, new("ducts.assign-fan.preview", ComputeRecipeSha(request),
+                Scope: (TransactRead?)scope, CancellationToken: cancellationToken));
             if (execution.Outcome.State == RehearsalState.Cancelled)
                 throw new OperationCanceledException(execution.Outcome.Reason, cancellationToken);
             if (execution.Outcome.State == RehearsalState.Incident)
@@ -43,33 +37,9 @@ public static class DuctFanAssigner {
     }
 
     internal static RehearsalExecution<DuctAssignFanResult> Rehearse(
-        Document doc,
-        DuctAssignFanRequest request,
-        RehearsalRunSpec? spec = null,
-        Func<RehearsalStepContext, DuctAssignFanResult, SpaceStagingReceipt?>? captureRegion = null,
-        IReadOnlyList<long>? extraSystemIds = null
-    ) {
-        var effectiveSpec = (spec ?? new RehearsalRunSpec(
-            Name: "ducts.assign-fan.preview",
-            RecipeKind: RehearsalRecipeKind.DuctAssignFan,
-            RecipeSha256: ComputeRecipeSha(request))) with {
-            RecipeKind = RehearsalRecipeKind.DuctAssignFan,
-            TrackElementIds = spec?.TrackElementIds ?? [request.SystemId, request.UnitId]
-        };
-        return RehearsalRunner.RunInPlace(
-            doc,
-            effectiveSpec,
-            executeSteps: ctx => {
-                ctx.ThrowIfCancellationRequested();
-                return AssignCore(doc, request, preview: true);
-            },
-            readAfterCommit: (ctx, result) => {
-                ctx.ThrowIfCancellationRequested();
-                var systems = CollectSystems(doc, result, extraSystemIds);
-                var region = captureRegion?.Invoke(ctx, result);
-                return new RehearsalReadings<DuctAssignFanResult>(result, systems, region);
-            });
-    }
+        Document doc, DuctAssignFanRequest request, RehearsalRunSpec spec
+    ) => RehearsalRunner.RunInPlace(doc, spec, _ => AssignCore(doc, request, preview: true),
+        (ctx, result) => DuctHealer.CollectSystems(ctx, assigned: result.After ?? result.Before));
 
     internal static DuctAssignFanResult RefusedResult(Document doc, DuctAssignFanRequest request, bool preview, string reason) {
         var system = doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem;
@@ -79,24 +49,6 @@ public static class DuctFanAssigner {
 
     internal static string ComputeRecipeSha(DuctAssignFanRequest request) =>
         RehearsalIdentityRules.ComputeRecipeSha256(new RehearsalRunRequest(RehearsalRecipeKind.DuctAssignFan, DuctAssignFan: request));
-
-    private static IReadOnlyList<DuctSystem> CollectSystems(
-        Document doc,
-        DuctAssignFanResult result,
-        IReadOnlyList<long>? extraSystemIds
-    ) {
-        var byId = new Dictionary<long, DuctSystem>();
-        if (result.After is { } after) byId[after.Id] = after;
-        else if (result.Before is { } before) byId[before.Id] = before;
-        if (extraSystemIds is not null) {
-            foreach (var id in extraSystemIds) {
-                if (byId.ContainsKey(id)) continue;
-                if (doc.GetElement(id.ToElementId()) is MechanicalSystem m)
-                    byId[id] = DuctSnapshots.RevitSystem(m);
-            }
-        }
-        return byId.Values.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id).ToList();
-    }
 
     private static DuctAssignFanResult AssignCore(Document doc, DuctAssignFanRequest request, bool preview) {
         var system = doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem;

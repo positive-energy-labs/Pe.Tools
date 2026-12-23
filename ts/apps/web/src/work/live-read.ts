@@ -8,7 +8,6 @@ interface LiveReadOptions<TState> {
   readonly isStale: (state: TState, fact: FeedFact) => boolean;
   readonly project: (state: TState, loading: boolean) => TState;
   readonly isAuthoritative?: (state: TState) => boolean;
-  readonly waitReady?: () => Promise<void>;
 }
 
 export const staleBySeq = (
@@ -30,7 +29,6 @@ export function createLiveRead<TState>({
   isStale,
   project,
   isAuthoritative,
-  waitReady,
 }: LiveReadOptions<TState>) {
   let state = initial;
   let published = initial;
@@ -61,7 +59,7 @@ export function createLiveRead<TState>({
     if (stopped || isHeld()) return;
     const ctrl = (inflight = new AbortController());
     try {
-      await (waitReady ? waitReady() : source.ready());
+      await source.ready();
       if (stopped || ctrl.signal.aborted || isHeld()) return;
       const snap = { epoch: dirtyEpoch, factId: nextFactId, startedSeq: source.seq ?? 0 };
       const next = await fetch(ctrl.signal, snap.startedSeq, state);

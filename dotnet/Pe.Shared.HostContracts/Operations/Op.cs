@@ -27,12 +27,6 @@ public enum OpTier {
     Expert
 }
 
-[JsonConverter(typeof(StringEnumConverter))]
-public enum OpActor {
-    Any,
-    Human
-}
-
 public enum OpThread {
     Any,
     Revit
@@ -55,8 +49,6 @@ public sealed class OpAttribute(string key, OpSubject subject, OpTouches touches
     public bool IsPublic { get; init; } = true;
     public OpThread Thread { get; init; } = OpThread.Any;
     public Type? ArtifactMetadata { get; init; }
-    internal OpActor? DeclaredActor { get; set; }
-    public OpActor Actor { get => this.DeclaredActor ?? OpActor.Any; init => this.DeclaredActor = value; }
 }
 
 public sealed class Op {
@@ -229,8 +221,7 @@ public static class OpRegistry {
             Example = Named(nameof(OpAttribute.Example)) as string,
             IsPublic = Named(nameof(OpAttribute.IsPublic)) as bool? ?? true,
             Thread = (OpThread)EnumValue(nameof(OpAttribute.Thread), (int)OpThread.Any),
-            ArtifactMetadata = Named(nameof(OpAttribute.ArtifactMetadata)) as Type,
-            DeclaredActor = Named(nameof(OpAttribute.Actor)) is { } actor ? (OpActor)Convert.ToInt32(actor) : null
+            ArtifactMetadata = Named(nameof(OpAttribute.ArtifactMetadata)) as Type
         };
     }
 
@@ -303,8 +294,6 @@ public static class OpRegistry {
     ) {
         var writes = effect is OpEffect.SessionWrite or OpEffect.ModelWrite;
         var mutates = writes || effect is OpEffect.Navigate or OpEffect.Handoff;
-        if (mutates && attribute.DeclaredActor is null)
-            throw new InvalidOperationException($"[Op({attribute.Key})] must declare Actor for mutation.");
         if (!writes && attribute.Writes is { Length: > 0 })
             throw new InvalidOperationException($"[Op({attribute.Key})] names Writes but takes no SessionWrite or ModelWrite scope.");
         var metadata = HostOperationAgentMetadata.Create(
@@ -330,7 +319,6 @@ public static class OpRegistry {
             attribute.Title,
             metadata,
             needs,
-            attribute.Actor,
             attribute.ArtifactMetadata,
             attribute.Cardinality,
             attribute.Internal
@@ -417,7 +405,6 @@ public sealed record HostOpsCatalogEntry(
     IReadOnlyList<string> CallGuidance,
     string RequestSchemaJson,
     string ResponseSchemaJson,
-    string Actor,
     bool UsesTransactions,
     string? ArtifactSchemaJson = null,
     string Subject = "None", string Touches = "Metadata", string Effect = "Read",
@@ -445,7 +432,6 @@ public sealed record HostOpsCatalogEntry(
             metadata.CallGuidance,
             BridgeOpSchemaGenerator.GetRequestSchemaJson(definition.RequestType),
             BridgeOpSchemaGenerator.GetResponseSchemaJson(definition.ResponseType),
-            definition.Actor.ToString().ToLowerInvariant(),
             definition.UsesTransactions,
             definition.ArtifactMetadataType is { } artifact ? BridgeOpSchemaGenerator.GetResponseSchemaJson(artifact) : null,
             definition.Subject.ToString(), definition.Touches.ToString(), definition.Effect.ToString(),
@@ -455,16 +441,14 @@ public sealed record HostOpsCatalogEntry(
     }
 }
 
-[Description(
-    "The live answer of `host.ops.catalog`: the keys this session binds and the host contract it\n" +
-    "speaks. The host takes every row's metadata from its generated catalog.\n            ")]
+[Description("The live answer of `host.ops.catalog` lists the keys this session binds and its host contract version. The host reads operation metadata from its generated catalog.")]
 public sealed record HostOpsCatalogData(
     int HostContractVersion,
     IReadOnlyList<string> Keys
 ) {
     public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, object>> ReadConstants() {
         var result =
-        new[] { typeof(Scripting.ScriptPodSourceBounds), typeof(Scripting.ScriptPodMemberBounds), typeof(Pe.Shared.RevitData.ParameterValueApplyBounds) }.OrderBy(type => type.Name, StringComparer.Ordinal).ToDictionary(
+        new[] { typeof(Scripting.ScriptPodMemberBounds), typeof(Pe.Shared.RevitData.ParameterValueApplyBounds) }.OrderBy(type => type.Name, StringComparer.Ordinal).ToDictionary(
             type => CamelCase(type.Name),
             type => (IReadOnlyDictionary<string, object>)type
                 .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)

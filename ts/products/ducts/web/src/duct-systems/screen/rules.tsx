@@ -48,7 +48,7 @@ export function DropCell({
       <Cell
         label={label}
         value={authored ? authored.inWg : held}
-        staged={cell.edit ? (cell.edit.by === "pea" ? "pea" : "human") : undefined}
+        staged={cell.edit?.by}
         unit="in-wg"
         placeholder="—"
         locked={`Fan inputs are unavailable${authored && held != null ? ` · Revit holds ${held}` : ""}`}

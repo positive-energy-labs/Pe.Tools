@@ -1,3 +1,4 @@
+import { authorSchema, type Author } from "@pe/host-contracts/agent";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import type { DuctsApply, DuctsAssignFan, DuctsHeal } from "@pe/host-contracts/generated";
 import { fanApplyRows } from "@pe/ducts-domain/staged";
@@ -143,10 +144,10 @@ export function presentHeal(result: unknown, scope: ReviewEvidence) {
   return { sentence, rows, cells: lines.map((line) => line.cell) };
 }
 
-function intentAuthor(scope: ReviewEvidence): "pea" | "human" | null {
+function intentAuthor(scope: ReviewEvidence): Author | null {
   const by = (scope.work as { writeIntent?: { edit?: { by?: string } } } | null | undefined)
     ?.writeIntent?.edit?.by;
-  return by === "pea" || by === "human" ? by : null;
+  return authorSchema.safeParse(by).data ?? null;
 }
 
 const METHODS: Record<string, string> = {
@@ -333,7 +334,7 @@ export function presentLosses(result: unknown, scope: ReviewEvidence) {
 }
 
 const FAN_SEGMENT = new Map<string, string>(fanApplyRows.map(({ kind, cell }) => [kind, cell]));
-function fanAuthor(scope: ReviewEvidence, kind: string, id: number): "pea" | "human" | null {
+function fanAuthor(scope: ReviewEvidence, kind: string, id: number): Author | null {
   const segment = FAN_SEGMENT.get(kind);
   const work = scope.readings.fansWork?.value as
     | Readonly<Record<string, Readonly<Record<string, { edit?: { by?: string } }>> | undefined>>
@@ -341,7 +342,7 @@ function fanAuthor(scope: ReviewEvidence, kind: string, id: number): "pea" | "hu
     | undefined;
   const key = fanSubject(scope, id);
   const by = segment && key ? work?.[segment]?.[key]?.edit?.by : undefined;
-  return by === "pea" || by === "human" ? by : null;
+  return authorSchema.safeParse(by).data ?? null;
 }
 
 function fanSubject(scope: ReviewEvidence, id: number) {

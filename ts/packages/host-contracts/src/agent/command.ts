@@ -3,7 +3,6 @@ import { blobRefSchema } from "./blob-ref.ts";
 import type { PeRouteId } from "./command-catalog.ts";
 import { packageDiagnosticSchema } from "./contribution.ts";
 import { documentActTargetSchema, documentMarkSchema } from "./document-key.ts";
-import { heldSchema } from "./guards.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import type { ActionReadingKey } from "./reading.ts";
 import type { GraphJsonValue } from "./route-graph.ts";
@@ -54,11 +53,6 @@ const directorySnapshotSchema = z.strictObject({
   members: z.array(memberHash),
   diagnostics: z.array(packageDiagnosticSchema),
 });
-export const sdkInstallationSchema = z.strictObject({
-  year: z.string(),
-  directory: z.string(),
-  image: z.strictObject({ assembly: z.string(), sha256: sha, version: z.string() }),
-});
 export const consumedSchema = z.discriminatedUnion("kind", [
   observed(
     "work",
@@ -98,8 +92,6 @@ export const consumedSchema = z.discriminatedUnion("kind", [
     {},
     z.array(z.strictObject({ id: z.string(), members: z.array(memberHash) })),
   ),
-  observed("sdk-installation", { year: z.string() }, sdkInstallationSchema),
-  observed("sdk-idle", {}, z.literal(true)),
 ]);
 export type Consumed = z.infer<typeof consumedSchema>;
 export const claimSchema = z.discriminatedUnion("kind", [
@@ -116,7 +108,6 @@ export const commandRefusalSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("run"), code: z.string(), message: z.string() }),
   z.strictObject({ kind: z.literal("trust"), code: z.string(), message: z.string() }),
   z.strictObject({ kind: z.literal("domain"), code: z.string(), message: z.string() }),
-  heldSchema,
 ]);
 type ActionNeed = import("./capability.ts").CapabilityNeeds;
 
@@ -124,7 +115,6 @@ export interface Command<I = unknown, R = unknown> {
   says: string;
   dirties: readonly ActionReadingKey[];
   needs: ActionNeed;
-  principal?: readonly import("./principal.ts").Principal[];
   effect: "query" | "command";
   catalogEffect?: Exclude<import("./catalog.ts").CatalogAxes["effect"], "Unset">;
   via?: { readonly route: PeRouteId };

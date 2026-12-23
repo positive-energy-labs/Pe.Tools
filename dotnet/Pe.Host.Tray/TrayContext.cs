@@ -146,36 +146,49 @@ internal sealed class TrayContext : ApplicationContext {
 
     private void PostNativeMessage<T>(T message) {
         if (_closing || !_ready) return;
-        try { _web.CoreWebView2.PostWebMessageAsJson(NativeAdapterContract.SerializeNative(message)); }
+        try { _web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message)); }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
     }
 
     private void PostNoticeMessage<T>(T message) {
         if (_closing || _noticeWeb.CoreWebView2 is null) return;
-        try { _noticeWeb.CoreWebView2.PostWebMessageAsJson(NativeAdapterContract.SerializeNative(message)); }
+        try { _noticeWeb.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message)); }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
     }
 
-    private bool TryNoticeMessage(JsonElement payload) {
-        if (!NativeAdapterContract.Accepts("renderer", payload)) return false;
-        var type = payload.GetProperty("type");
-        switch (type.GetString()) {
-            case "notice-card":
-                var css = (int)payload.GetProperty("height").GetDouble();
-                _noticeWindow.PositionCard(css);
-                _noticeWindow.Show();
-                return true;
-            case "notice-hide":
-                HideCard();
-                return true;
-            case "notice-panel":
-                HideCard();
-                var route = payload.TryGetProperty("url", out var destination) ? destination.GetString() : null;
-                if (route is null || TrayLaunch.IsCanonicalRoute(route)) RequestShow(route);
-                return true;
-            default:
-                return false;
-        }
+    private void ReceiveMessage(CoreWebView2WebMessageReceivedEventArgs e, bool notice) {
+        if (!IsOriginalService() || (notice ? e.Source != NoticeUrl : !IsViewUrl(e.Source))) return;
+        try {
+            using var message = JsonDocument.Parse(e.TryGetWebMessageAsString());
+            switch (RendererMessage.Parse(message.RootElement, notice)) {
+                case RendererMessage.Ready:
+                    _rendererReady = true;
+                    if (_hasPage) RecordFirstRenderer("ready");
+                    PostPanelState();
+                    break;
+                case RendererMessage.Pin(var pinned):
+                    _window.SetPinned(pinned);
+                    break;
+                case RendererMessage.Hide(var only) when !only || !_window.TopMost:
+                    _window.Hide();
+                    break;
+                case RendererMessage.Open(var url) when TryGetWindowUrl(url, _service.ViewOrigin, out var destination):
+                    if (notice) HideCard();
+                    OpenWindow(destination);
+                    break;
+                case RendererMessage.Card(var height):
+                    _noticeWindow.PositionCard(height);
+                    _noticeWindow.Show();
+                    break;
+                case RendererMessage.Dismiss:
+                    HideCard();
+                    break;
+                case RendererMessage.Expand(var route) when route is null || TrayLaunch.IsCanonicalRoute(route):
+                    HideCard();
+                    RequestShow(route);
+                    break;
+            }
+        } catch (Exception error) when (error is JsonException or InvalidOperationException or COMException or ArgumentException) { }
     }
 
     private async Task WatchDisposalAsync() {
@@ -271,30 +284,7 @@ internal sealed class TrayContext : ApplicationContext {
                 }
                 else OpenExternalUrl(e.Uri, true);
             };
-            core.WebMessageReceived += (_, e) => {
-                if (!IsOriginalService() || !IsViewUrl(e.Source)) return;
-                try {
-                    using var message = JsonDocument.Parse(e.TryGetWebMessageAsString());
-                    var payload = message.RootElement;
-                    if (!NativeAdapterContract.Accepts("renderer", payload)) return;
-                    if (payload.ValueKind == JsonValueKind.Object
-                        && payload.TryGetProperty("type", out var readyType) && readyType.ValueKind == JsonValueKind.String
-                        && readyType.GetString() == "chrome-ready") {
-                        _rendererReady = true;
-                        if (_hasPage) RecordFirstRenderer("ready");
-                        PostPanelState(); return;
-                    }
-                    if (payload.ValueKind == JsonValueKind.Object
-                        && payload.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
-                        && type.GetString() == "open-window"
-                        && payload.TryGetProperty("url", out var url) && url.ValueKind == JsonValueKind.String
-                        && TryGetWindowUrl(url.GetString()!, _service.ViewOrigin, out var destination)) {
-                        OpenWindow(destination);
-                    }
-                    else if (payload.GetProperty("type").GetString() == "panel-pin") _window.SetPinned(payload.GetProperty("pinned").GetBoolean());
-                    else if (payload.GetProperty("type").GetString() == "panel-hide" && (!payload.GetProperty("unpinnedOnly").GetBoolean() || !_window.TopMost)) _window.Hide();
-                } catch (Exception error) when (error is JsonException or InvalidOperationException or COMException) { }
-            };
+            core.WebMessageReceived += (_, e) => ReceiveMessage(e, notice: false);
             core.NavigationCompleted += async (_, e) => {
                 _navigating = false;
                 if (!e.IsSuccess && e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled
@@ -450,20 +440,7 @@ internal sealed class TrayContext : ApplicationContext {
             e.Handled = true;
             if (IsOriginalService() && e.IsUserInitiated) OpenExternalUrl(e.Uri, true);
         };
-        core.WebMessageReceived += (_, e) => {
-            if (!IsOriginalService() || e.Source != NoticeUrl) return;
-            try {
-                using var message = JsonDocument.Parse(e.TryGetWebMessageAsString());
-                var payload = message.RootElement;
-                if (!NativeAdapterContract.Accepts("renderer", payload)) return;
-                if (TryNoticeMessage(payload)) return;
-                if (payload.GetProperty("type").GetString() == "open-window"
-                    && TryGetWindowUrl(payload.GetProperty("url").GetString()!, _service.ViewOrigin, out var destination)) {
-                    HideCard();
-                    OpenWindow(destination);
-                }
-            } catch (Exception error) when (error is JsonException or InvalidOperationException or COMException) { }
-        };
+        core.WebMessageReceived += (_, e) => ReceiveMessage(e, notice: true);
         core.NavigationCompleted += (_, e) => { _noticeNavigating = false; _noticeHasPage = e.IsSuccess; };
     }
 
@@ -549,7 +526,6 @@ internal sealed class TrayContext : ApplicationContext {
             if (IsOriginalService()) {
                 var service = _service;
                 using var request = new HttpRequestMessage(HttpMethod.Get, _service.Origin + _service.Health);
-                request.Headers.Add(TokenHeader, _service.Token);
                 using var response = await _http.SendAsync(request, _stop.Token);
                 _connected = response.IsSuccessStatusCode && IsOriginalService() && service == _service;
             }
@@ -684,11 +660,9 @@ internal sealed class TrayContext : ApplicationContext {
     private async Task QuitHostAsync() {
         if (!IsOriginalService()) return;
         try {
-            using var threads = new HttpRequestMessage(HttpMethod.Get, _service.Origin + "/pe/threads");
-            threads.Headers.Add(TokenHeader, _service.Token);
-            using var listed = await _http.SendAsync(threads, _stop.Token);
-            var turns = listed.IsSuccessStatusCode ? TrayQuit.ActiveTurns(await listed.Content.ReadAsStringAsync(_stop.Token)) : 0;
-            if (turns > 0 && MessageBox.Show(_window, TrayQuit.Question(turns), "Quit Pe.Tools host",
+            using var health = await _http.GetAsync(_service.Origin + _service.Health, _stop.Token);
+            if (health.Headers.Contains("x-pe-active-run") && MessageBox.Show(_window,
+                    "Pea is working. Quitting the host stops active turns. Quit anyway?", "Quit Pe.Tools host",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             _quitRequested = true;
             using var request = new HttpRequestMessage(HttpMethod.Post, _service.Origin + "/admin/shutdown");

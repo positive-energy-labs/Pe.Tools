@@ -6,24 +6,26 @@ namespace Pe.Revit.Tests;
 [TestFixture]
 public class RibbonCommandProviderTests {
     [Test]
-    public void Held_commands_are_refused_by_native_id(UIApplication uiApplication) {
-        PostableCommand[] held = [
+    public void Project_commands_follow_Revit_availability(UIApplication uiApplication) {
+        PostableCommand[] commands = [
             PostableCommand.SynchronizeNow, PostableCommand.SynchronizeAndModifySettings, PostableCommand.Close,
             PostableCommand.ExitRevit, PostableCommand.SaveAsProject, PostableCommand.RestoreBackup
         ];
-        foreach (var command in held) {
+        foreach (var command in commands) {
             var id = RevitCommandId.LookupPostableCommandId(command).Name;
             var (resolved, error) = Ribbon.ResolvePostableCommand(uiApplication, id);
-            Assert.That(resolved, Is.Null, command.ToString());
-            Assert.That(error?.Message, Does.Contain("held"), command.ToString());
+            Assert.That(Commands.IsBuiltinRibbonCommand(id), Is.True);
+            if (Commands.CanPost(uiApplication, RevitCommandId.LookupPostableCommandId(command)))
+                Assert.That(resolved?.Name, Is.EqualTo(id), command.ToString());
+            else
+                Assert.That(error?.Message, Does.Contain("currently unavailable"), command.ToString());
         }
     }
 
     [Test]
     public void Recognizes_Autodesk_Wall_and_refuses_add_in_or_unknown_ids(UIApplication uiApplication) {
         var wall = RevitCommandId.LookupPostableCommandId(PostableCommand.Wall).Name;
-        Assert.That(Commands.TryGetBuiltinRibbonCommand(wall, out var held), Is.True);
-        Assert.That(held, Is.False);
+        Assert.That(Commands.IsBuiltinRibbonCommand(wall), Is.True);
         var (addIn, addInError) = Ribbon.ResolvePostableCommand(uiApplication, "CustomCtrl_%CustomCtrl_%Pe%Toolbar command");
         var (unknown, unknownError) = Ribbon.ResolvePostableCommand(uiApplication, "ID_UNKNOWN_PE_FIXTURE");
         Assert.That(addIn, Is.Null);

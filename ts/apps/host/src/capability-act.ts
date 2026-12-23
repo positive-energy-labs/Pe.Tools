@@ -4,7 +4,6 @@ import {
   actionReceiptSchema,
   canonicalRouteInput,
   capabilityActOutcomeSchema,
-  capabilityPrincipals,
   doCapabilityKindOf,
   documentActTargetSchema,
   documentKeySchema,
@@ -22,7 +21,6 @@ import {
   sdkReadingSchema,
   workHandleSchema,
   workKeySchema,
-  type ActionControlKey,
   type ActionReceipt,
   type Caller,
   type Capability,
@@ -37,19 +35,15 @@ import { Effect, Option } from "effect";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { SdkReading } from "./pe-services.ts";
-import type { ScriptMode } from "./pod-index.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
 
 import { isReadEffect } from "@pe/host-contracts/contracts";
-import {
-  hostOwnedNativeMessage,
-  isHostOwnedNative,
-  type HostSessionScope,
-} from "@pe/host-contracts/operation-types";
+import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   Refused,
-  RequestIdentity,
   RunRegistry,
+  resolveRoster,
+  executionTargetScope,
   sha256Hex,
   writer,
   type ActionJournal,
@@ -60,13 +54,12 @@ import {
 import { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration";
 import { commands, commandTarget, type SemanticActionKey } from "@pe/product-catalog/actions";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
-import { retainedScriptIntent } from "@pe/product-catalog/client/script-intent";
 import { productAdmissionPreflights } from "@pe/product-catalog/guides";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { CallRouteOwners } from "./call-route.ts";
 import { PackageDiscoveryExceeded } from "./pod-index.ts";
-import { resolveSessionInRoster } from "./session-inventory.ts";
+import { checkDocumentKind } from "./gateway-catalog.ts";
 
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
@@ -96,10 +89,6 @@ const doRequestIntentSha = (request: CapabilityActRequest): Sha256 =>
     canonicalRouteInput({
       do: 1,
       key: request.key,
-      mode:
-        doCapabilityKindOf(request.key) === "script"
-          ? (request.mode ?? "safe")
-          : (request.mode ?? null),
       target: canonicalDoTarget(request.target),
       input: request.input ?? {},
     }),
@@ -140,19 +129,6 @@ export function resolveOperationIntent(key: string) {
   };
 }
 
-const capabilityScope = (t: CapabilityActRequest["target"]): HostSessionScope =>
-  t?.kind === "document"
-    ? {
-        documentKey: t.key,
-        bridgeSessionId: t.session,
-        documentFence: "fence" in t ? t.fence : undefined,
-      }
-    : t?.kind === "session"
-      ? { bridgeSessionId: t.session }
-      : t?.kind === "sdk-session"
-        ? { session: t.selection }
-        : {};
-
 function executionOutcome(key: string, raw: unknown): CapabilityActOutcome {
   if (raw && typeof raw === "object" && "state" in raw && raw.state === "detached") {
     const id = "id" in raw && typeof raw.id === "string" ? raw.id : undefined;
@@ -186,51 +162,6 @@ function executionOutcome(key: string, raw: unknown): CapabilityActOutcome {
       );
 }
 
-const matchesLegacyRow = (
-  stored: ActionReceipt,
-  request: CapabilityActRequest,
-  kind: string,
-  operation: string,
-  wantInput: Record<string, unknown>,
-  scriptInput: Record<string, unknown>,
-): boolean => {
-  const { key, target, mode, input = {} } = request;
-  const b = stored.target.kind === "unavailable-original" ? stored.target.original : stored.target;
-  const okT =
-    !target || target.kind === "host"
-      ? b.kind === "host"
-      : target.kind === "document"
-        ? b.kind === "document" &&
-          b.key === target.key &&
-          (!target.session || b.session === target.session)
-        : canonicalRouteInput(target) === canonicalRouteInput(b);
-  if (!okT) return false;
-  if (kind === "revit")
-    return stored.key === "revit.apply.command.execute" && stored.input.commandId === key.slice(6);
-  if (kind === "script") {
-    try {
-      const r = retainedScriptIntent(
-        key,
-        { ...scriptInput, ...(mode === "full" ? {} : { permissionMode: "ReadOnly" }) },
-        stored.input,
-      );
-      return (
-        Boolean(r) &&
-        stored.key === r!.key &&
-        canonicalRouteInput(stored.input) === canonicalRouteInput(r!.input) &&
-        !(mode === "full" && stored.input.permissionMode === "ReadOnly") &&
-        (!("input" in stored.input) || input.input !== undefined) &&
-        (!("timeoutSeconds" in stored.input) || input.timeoutSeconds !== undefined)
-      );
-    } catch {
-      return false;
-    }
-  }
-  return (
-    stored.key === operation && canonicalRouteInput(stored.input) === canonicalRouteInput(wantInput)
-  );
-};
-
 type CapabilityActOptions = {
   readonly actionId?: string;
   readonly sentAt?: string;
@@ -239,7 +170,7 @@ type CapabilityActOptions = {
   readonly onNotDispatched?: () => void;
 };
 const AMBIGUOUS_REFUSALS = new Set(
-  "capability.pending capability.post-unconfirmed journal.discarded journal.future-send journal.storage host.inproc-unavailable action.id-reused context.foreign-caller capability.failed".split(
+  "capability.pending capability.post-unconfirmed journal.discarded journal.future-send journal.storage host.inproc-unavailable action.id-reused capability.failed".split(
     " ",
   ),
 );
@@ -257,7 +188,7 @@ export type CapabilityActPorts = {
     key: string,
     scope: HostSessionScope,
     page?: string,
-  ) => Promise<{ mode?: ScriptMode; sourceBundle: unknown } | { problem: string } | undefined>;
+  ) => Promise<{ sourceBundle: unknown; podDirectory: string } | { problem: string } | undefined>;
   readonly tool: (route: string) => { address: string } | undefined;
   readonly open: (
     destination: {
@@ -290,15 +221,13 @@ export async function actCapability(
   const { caller } = identity;
   const { key, target, input = {} } = request;
   const kind = doCapabilityKindOf(key);
-  const scope = capabilityScope(target);
+  const scope = executionTargetScope(target);
   const refuseUnsent = (code: string, reason: string, actionId?: string) => {
     if (!AMBIGUOUS_REFUSALS.has(code)) options?.onNotDispatched?.();
     return actRefusal(code, reason, actionId);
   };
   if (!kind) return refuseUnsent("capability.not-actionable", `'${key}' is not a Do key.`);
   let operation = key.slice(3);
-  if (kind === "op" && isHostOwnedNative(operation))
-    return refuseUnsent("native.host-owned", hostOwnedNativeMessage(operation));
   if (
     kind === "op" &&
     !Object.hasOwn(commands, operation) &&
@@ -307,11 +236,6 @@ export async function actCapability(
     return refuseUnsent(
       "capability.not-actionable",
       `Command '(none)' does not declare Internal leaf '${operation}'`,
-    );
-  if (kind === "revit" && !capabilityPrincipals(true).some((p) => p === caller.kind))
-    return refuseUnsent(
-      "capability.unavailable",
-      `Revit command '${key}' is unavailable to this caller.`,
     );
   if (kind === "op" && caller.kind === "page" && pageMayNotRun(operation))
     return refuseUnsent(
@@ -336,12 +260,11 @@ export async function actCapability(
       await run(asWriter(identity, runs));
       if (!request.opening)
         return refuseUnsent("capability.open-failed", "Open the tool again with the current host.");
-      const document =
-        caller.kind === "page" && caller.load
-          ? caller.load.document
-          : target?.kind === "document"
-            ? documentKeySchema.parse(target.key)
-            : null;
+      const document = target?.kind === "document" ? documentKeySchema.parse(target.key) : null;
+      if (caller.kind === "page" && document) {
+        const match = resolveRoster(await run(fleet.roster), scope, "native");
+        if (match instanceof Refused) throw match;
+      }
       if (kind === "page") {
         const page = pageSlugOf(key);
         const rows = page
@@ -375,18 +298,16 @@ export async function actCapability(
     }
 
     if (kind === "op" && Object.hasOwn(actionControls, operation)) {
-      const ck = operation as ActionControlKey;
+      const ck = operation as keyof typeof actionControls;
       const { id } = actionControls[ck].input.parse(input);
       const receipt = await run(
         Effect.gen(function* () {
-          const [v] = yield* journal
-            .read({ id })
-            .pipe(Effect.provideService(RequestIdentity, identity));
-          if (!v)
-            return yield* refuse("action.unknown", 404, `Action '${id}' has no admitted receipt`);
-          return ck === "action.read"
-            ? v
-            : (yield* journal.cancel(id, yield* asWriter(identity, runs))).receipt;
+          if (ck === "action.cancel")
+            return (yield* journal.cancel(id, yield* asWriter(identity, runs))).receipt;
+          const [row] = yield* journal.read({ id });
+          return (
+            row ?? (yield* refuse("action.unknown", 404, `Action '${id}' has no admitted receipt`))
+          );
         }),
       );
       return executionOutcome(key, receipt);
@@ -399,6 +320,7 @@ export async function actCapability(
     const scriptInput = {
       ...(input.input !== undefined && { input: input.input }),
       ...(input.timeoutSeconds !== undefined && { timeoutSeconds: input.timeoutSeconds }),
+      ...(input.rollback !== undefined && { rollback: input.rollback }),
     };
     const explicitActionId = options?.actionId ?? request.id;
     const intentSha = doRequestIntentSha(request);
@@ -407,13 +329,9 @@ export async function actCapability(
       kind === "script" || kind === "revit" || !preIntent || preIntent.door === "command";
 
     if (explicitActionId && (isCommandLike || options?.sentAt !== undefined)) {
-      const parsedCmd = cmd?.input.safeParse(input);
-      const wantInput = (parsedCmd?.success ? parsedCmd.data : input) as Record<string, unknown>;
       const row = await run(
         journal.recover(explicitActionId, intentSha, caller, {
           ...(options?.sentAt !== undefined && { resent: true, sentAt: options.sentAt }),
-          matchesLegacy: (stored) =>
-            matchesLegacyRow(stored, request, kind, operation, wantInput, scriptInput),
         }),
       );
       if (row) return executionOutcome(key, await settle(row));
@@ -444,7 +362,7 @@ export async function actCapability(
       payload = {
         sourcePath: ref.path,
         sourceBundle: source.sourceBundle,
-        permissionMode: request.mode === "full" ? (source.mode ?? "WriteTransaction") : "ReadOnly",
+        podDirectory: source.podDirectory,
         ...scriptInput,
       };
     }
@@ -475,27 +393,26 @@ export async function actCapability(
           409,
           "Target choose: missing. Pass documentKey from pe_find.",
         );
-      if ("fence" in target && target.fence) {
+      if (caller.kind === "page" && intent.mutates && !scope.documentFence)
+        return refuseUnsent("stale-fence", "Read the document opening before acting.");
+      if (caller.kind !== "page" && "fence" in target && target.fence) {
         resolvedDoc = {
           ...documentActTargetSchema.parse({ key: target.key, fence: target.fence }),
           ...(target.session && { session: target.session }),
         };
       } else {
-        const matches = (await run(fleet.roster)).documents.filter(
-          (d) => d.act.key === target.key && (!target.session || d.sessionId === target.session),
-        );
-        if (matches.length !== 1)
+        const resolved = resolveRoster(await run(fleet.roster), scope, "native");
+        if (resolved instanceof Refused || !resolved.document) {
+          if (caller.kind === "page" && resolved instanceof Refused) throw resolved;
+          const ambiguous = resolved instanceof Refused && resolved.problem === "ambiguous";
           throw refuse(
-            matches.length > 1 ? "target.ambiguous" : "target.closed",
+            ambiguous ? "target.ambiguous" : "target.closed",
             409,
-            `Document key '${target.key}' is ${matches.length > 1 ? "ambiguous" : "closed"}.`,
+            `Document key '${target.key}' is ${ambiguous ? "ambiguous" : "closed"}.`,
           );
-        const doc = matches[0]!;
-        if (
-          (intent.needs === "project-document" && doc.isFamilyDocument === true) ||
-          (intent.needs === "family-document" && doc.isFamilyDocument === false)
-        )
-          throw refuse("target.wrong-document-kind", 409, "Target choose: wrong-document-kind");
+        }
+        const doc = resolved.document;
+        checkDocumentKind(intent.needs, doc);
         resolvedDoc = { key: doc.act.key, fence: doc.act.fence, session: doc.sessionId };
       }
     }
@@ -549,12 +466,12 @@ export async function actCapability(
 
     const resolveSession = async (): Promise<ExecutionTarget> => {
       if (target?.kind === "session") return target;
-      if (target?.kind === "sdk-session") {
-        const m = await run(
-          Effect.flatMap(fleet.roster, (r) =>
-            resolveSessionInRoster(r, { session: target.selection }),
-          ),
-        );
+      if (
+        target?.kind === "sdk-session" ||
+        (caller.kind === "page" && target?.kind === "document")
+      ) {
+        const m = resolveRoster(await run(fleet.roster), scope);
+        if (m instanceof Refused) throw m;
         return { kind: "session", session: m.sessionId };
       }
       throw refuse("session-required", 409, `'${operation}' requires an exact Revit session`);
@@ -563,7 +480,9 @@ export async function actCapability(
       ? !docTarget &&
         cmd.needs === "session" &&
         !("target" in cmd && cmd.target) &&
-        (target?.kind === "session" || target?.kind === "sdk-session")
+        (target?.kind === "session" ||
+          target?.kind === "sdk-session" ||
+          (caller.kind === "page" && target?.kind === "document"))
         ? await resolveSession()
         : commandTarget(
             operation,
@@ -592,6 +511,7 @@ export async function actCapability(
         {
           wait: false,
           intentSha,
+          ...(kind === "revit" && { route: "capabilities.act" }),
           ...(options?.sentAt !== undefined && { resent: true, sentAt: options.sentAt }),
         },
       ),

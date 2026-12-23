@@ -5,7 +5,6 @@ import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { ductElements } from "../../identity.ts";
 import { useContext, useMemo, type ReactNode, type RefObject } from "react";
 
-import { VisibleRouteResource } from "@pe/web-kernel/shell/activity";
 import { damageLayers } from "@pe/web-kernel/scene/damage";
 import {
   layersOn,
@@ -122,11 +121,7 @@ export function DuctsPicture(props: DuctsPictureProps & DuctsPictureExtra) {
       <ReadingAbsent reading={read} />
     );
   }
-  return (
-    <VisibleRouteResource>
-      <Content {...props} snapshot={snapshot} />
-    </VisibleRouteResource>
-  );
+  return <Content {...props} snapshot={snapshot} />;
 }
 
 function Content({

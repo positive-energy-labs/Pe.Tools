@@ -1,12 +1,12 @@
 import * as Agent from "@pe/host-contracts/agent";
-import { reveal } from "@pe/host-contracts/credential-read";
-import type { Refusal } from "@pe/host-internal/refused";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
+import { historyHeaders, historyReadOnly } from "@pe/host-core/selection";
 import { resolveOperationIntent } from "./capability-act.ts";
-import { isTsOnlyOperationKey } from "@pe/product-catalog/operations";
-import { HISTORY_POINT_HEADER } from "@pe/host-core/selection";
-import { operationDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
+import { linkedCatalog } from "@pe/product-catalog/catalog";
+import { requireHostMount, requirePeMount } from "./command-registry.ts";
+import { servedWebStamp } from "./build-stamp.ts";
 import { stateScope } from "./desktop-config.ts";
-import { pageSeenCodes } from "./page-publication.ts";
+import { logPage, pageSeenCodes } from "./page-publication.ts";
 
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { targetHomes } from "@pe/host-internal/target-homes";
@@ -17,16 +17,12 @@ import {
   ContentHomeUnavailable,
   contentRootsReady,
 } from "./content-roots.ts";
-import { HOST_RPC_DOCUMENT_FENCE_HEADER, readSessionScope } from "./session-inventory.ts";
+import { readSessionScope } from "./session-inventory.ts";
 import {
-  HOST_CONTEXT_HEADER,
-  HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_KEY_HEADER,
-  HOST_RPC_ORIGIN_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
 } from "@pe/host-contracts/contracts";
-import { Effect, FiberSet, Option, Stream } from "effect";
+import { Effect, FiberSet, Option } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import { randomUUID } from "node:crypto";
 import { readFileSync, watch } from "node:fs";
@@ -44,7 +40,6 @@ import {
   type InProcDoor,
   type RequestIdentityValue,
 } from "@pe/host-core";
-import { Refused } from "@pe/host-internal/refused";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { z } from "zod";
 import {
@@ -52,19 +47,8 @@ import {
   resolveDesktopHostConfig,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
-import { pairedDevice } from "./gateway-catalog.ts";
-import { refusalHeaders } from "./http-problems.ts";
 import { lucideSvg } from "./lucide-svg.ts";
 import { PAGE_MEDIA } from "./page-artifacts.ts";
-import {
-  isAppPageFrame,
-  mintPageDoor,
-  mintPageLoad,
-  OPAQUE_ORIGIN,
-  PAGE_LOAD_HEADER,
-  PAGE_LOAD_QUERY,
-  type PageLoad,
-} from "./page-identity.ts";
 import {
   pageDescriptors,
   productPagesRoots,
@@ -72,7 +56,6 @@ import {
   type PagesRoots,
 } from "./page-libraries.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
-import { nativeViews, type NativeViews } from "./page-native-view.ts";
 import { escapeHtml, withPageKey } from "./page-publication.ts";
 import { appendKvLog, readKvJson, readKvLog, stateScopeKey, writeKvJson } from "./pe-db-kv.ts";
 import {
@@ -86,137 +69,6 @@ import {
   type PackageMember,
   type PodsRoots,
 } from "./pod-index.ts";
-
-import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
-
-import { documentRequestSchema, type ExecutionTarget } from "@pe/host-contracts/agent/target";
-
-const callTargetSchema = z.discriminatedUnion("needs", [
-  z.strictObject({ needs: z.literal("nothing") }),
-  z.strictObject({
-    needs: z.literal("session"),
-    target: Agent.sdkSessionSelectionSchema.optional(),
-  }),
-  z.strictObject({
-    needs: Agent.capabilityNeedsSchema.exclude(["nothing", "session"]),
-    target: documentRequestSchema.optional(),
-  }),
-]);
-type CallTarget = z.infer<typeof callTargetSchema>;
-
-const inventoryDocument = z.strictObject({
-  openId: z.string().min(1),
-  address: Agent.addressSchema.nullable(),
-  kind: z.enum(["project", "family"]),
-  key: Agent.documentKeySchema.nullable(),
-  fence: Agent.openFenceSchema.nullable(),
-});
-
-const targetInventorySchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("checking") }),
-  z.strictObject({ kind: z.literal("failed"), message: z.string() }),
-  z.strictObject({
-    kind: z.literal("ready"),
-    sessions: z.record(
-      z.string().min(1),
-      z.discriminatedUnion("kind", [
-        z.strictObject({ kind: z.literal("checking") }),
-        z.strictObject({ kind: z.literal("failed"), message: z.string() }),
-        z.strictObject({
-          kind: z.literal("ready"),
-          values: z.array(inventoryDocument),
-        }),
-      ]),
-    ),
-  }),
-]);
-type TargetInventory = z.infer<typeof targetInventorySchema>;
-
-export type TargetResolution =
-  | {
-      kind: "resolved";
-      target: ExecutionTarget;
-    }
-  | { kind: "checking" }
-  | { kind: "failed"; message: string }
-  | {
-      kind: "choose";
-      reason:
-        | "missing"
-        | "several-targets"
-        | "session-gone"
-        | "document-closed"
-        | "wrong-document-kind"
-        | "ambiguous";
-    };
-
-function resolveCallTarget(
-  call: Exclude<CallTarget, { needs: "session" }>,
-  inventory: TargetInventory,
-): TargetResolution {
-  if (call.needs === "nothing") return { kind: "resolved", target: { kind: "host" } };
-  const request = call.target;
-  if (!request) return { kind: "choose", reason: "missing" };
-  const result = resolveInventoryDocument(request.key, inventory, request.session);
-  if (result.kind !== "resolved" || result.target.kind !== "document") return result;
-  const document = locateInventoryDocument(request.key, inventory, request.session)?.doc;
-  if (
-    (call.needs === "family-document" && document?.kind !== "family") ||
-    (call.needs === "project-document" && document?.kind !== "project")
-  )
-    return { kind: "choose", reason: "wrong-document-kind" };
-  return result;
-}
-
-const inventoryMatches = (key: Agent.DocumentKey, inventory: TargetInventory, named?: string) =>
-  inventory.kind !== "ready"
-    ? []
-    : Object.entries(inventory.sessions).flatMap(([session, observation]) =>
-        (named === undefined || session === named) && observation.kind === "ready"
-          ? observation.values.filter((doc) => doc.key === key).map((doc) => ({ session, doc }))
-          : [],
-      );
-
-function locateInventoryDocument(
-  key: Agent.DocumentKey,
-  inventory: TargetInventory,
-  session?: string,
-) {
-  const matches = inventoryMatches(key, inventory, session);
-  return matches.length === 1 ? matches[0]! : null;
-}
-
-function resolveInventoryDocument(
-  key: Agent.DocumentKey,
-  inventory: TargetInventory,
-  session?: string,
-): TargetResolution {
-  if (inventory.kind !== "ready") return inventory;
-  const matches = inventoryMatches(key, inventory, session);
-  if (matches.length > 1) return { kind: "choose", reason: "ambiguous" };
-  const observed =
-    session === undefined
-      ? Object.values(inventory.sessions)
-      : [inventory.sessions[session]].filter((row) => row !== undefined);
-  const unread = observed.find(
-    (observation): observation is Exclude<typeof observation, { kind: "ready" }> =>
-      observation.kind !== "ready",
-  );
-  if (unread) return unread;
-  const match = matches[0];
-  if (match && !match.doc.fence) return { kind: "checking" };
-  return match?.doc.fence
-    ? {
-        kind: "resolved",
-        target: {
-          kind: "document",
-          key,
-          fence: match.doc.fence,
-          ...(session === undefined ? {} : { session }),
-        },
-      }
-    : { kind: "choose", reason: "document-closed" };
-}
 
 type PageLibraryConfig = Pick<
   DesktopHostConfigValue,
@@ -255,10 +107,7 @@ const pageGlyphs = () => {
       return [kind, "glyph" in icon ? icon.glyph : ""];
     }),
   );
-  const names = new Set([
-    ...Object.values(fallback),
-    ...Agent.ROUTE_DIRECTORY.map((route) => route.iconKey),
-  ]);
+  const names = new Set([...Object.values(fallback), ...routeManifest.map((route) => route.icon)]);
   return JSON.stringify({
     fallback,
     assets: Object.fromEntries([...names].map((name) => [name, lucideSvg(name, 16)])),
@@ -276,7 +125,13 @@ const servedPe = (config: PageLibraryConfig = resolveDesktopHostConfig()) => {
         header: HOST_RUNTIME_SERVICE_HEADER,
         query: HOST_RUNTIME_SERVICE_QUERY,
         service: config.serviceName,
-        load: { header: PAGE_LOAD_HEADER, query: PAGE_LOAD_QUERY },
+        build: config.lane === "installed" ? servedWebStamp?.build : undefined,
+        operations: Object.fromEntries(
+          [...linkedCatalog().entries.keys()].flatMap((key) => {
+            const intent = resolveOperationIntent(key);
+            return intent ? [[key, intent.needs]] : [];
+          }),
+        ),
       }),
     );
   const unfilled = rendered.match(/"__PE_[A-Z_]+_SLOT__"/);
@@ -295,22 +150,6 @@ export const pageLibrary = (path: string, config?: PageLibraryConfig): string | 
   }
   const file = path.slice("/pages/".length);
   return Object.hasOwn(PAGE_LIBRARY_SOURCES, file) ? asset(file, config) : null;
-};
-
-const documentsNamedIn = (args: unknown): string[] => {
-  if (Array.isArray(args)) return args.flatMap(documentsNamedIn);
-  if (typeof args !== "object" || args === null) return [];
-  const record = args as Record<string, unknown>;
-  return [
-    ...(record.kind === "document" && typeof record.key === "string" ? [record.key] : []),
-    ...Object.entries(record).flatMap(([field, value]) =>
-      typeof value !== "string"
-        ? documentsNamedIn(value)
-        : ["target", "document", "doc"].includes(field)
-          ? [value]
-          : [],
-    ),
-  ];
 };
 
 const SEGMENT = /^[a-z0-9_-][a-z0-9_.-]*$/i;
@@ -337,44 +176,14 @@ export type PageRow = {
 type Listener = (row: PageEventRow) => void;
 type Signal = (event: "file", data: unknown) => void;
 
-type LiveDocument = {
-  openId: string;
-  key?: string | null;
-  fence?: Agent.OpenFence | null;
-  title: string;
-  address?: string | null;
-  isFamilyDocument: boolean;
-  isActive: boolean;
-};
-const CATALOGUE = peRoutes["capabilities.find"].path;
-const capabilityActPath = httpRoutes["capabilities.act"].path;
-const placesPath = httpRoutes["places.get"].path;
-const readsValuePath = peRoutes["reads.value"].path;
-type PageForward =
-  | "/call"
-  | typeof readsValuePath
-  | typeof capabilityActPath
-  | typeof placesPath
-  | `${typeof CATALOGUE}?${string}`
-  | `/actions?${string}`;
 type PageCatalogScope = { documentKey?: Agent.DocumentKey; bridgeSessionId?: string };
 type CatalogObserver = (notify: () => void, scope: PageCatalogScope) => () => void;
 let pageCatalog: CatalogObserver | undefined;
 export const bindPageCatalog = (observe: CatalogObserver) => {
   pageCatalog = observe;
 };
-type LiveSession = { session: string; documents: readonly LiveDocument[] | null };
-export type PageLive = {
-  sessions(): Promise<readonly LiveSession[]>;
+type PageLive = {
   writeDiagnostic?(entry: Effect.Effect<void>): Promise<void>;
-  subscribeInventory?(notify: () => void): () => void;
-  forward(
-    path: PageForward,
-    headers: Record<string, string>,
-    body?: unknown,
-    identity?: RequestIdentityValue,
-  ): Promise<Response>;
-  subscribeCatalog?(scope: PageCatalogScope, notify: () => void): () => void;
 };
 export interface PagePublisher {
   readonly publish: (
@@ -382,121 +191,6 @@ export interface PagePublisher {
     identity: RequestIdentityValue,
   ) => Promise<Agent.ActionReceipt>;
 }
-const noLive: PageLive = {
-  sessions: async () => [],
-  forward: async () => problem(503, "this host has no Revit composition"),
-};
-
-const sameAct = (
-  held: Agent.DocumentActTarget | undefined,
-  current: Agent.DocumentActTarget | null,
-) =>
-  !!held && !!current && held.key === current.key && Agent.sameOpenFence(held.fence, current.fence);
-const lifetimeOf = (resolution: TargetResolution): Agent.DocumentActTarget | null =>
-  resolution.kind === "resolved" &&
-  resolution.target.kind === "document" &&
-  "fence" in resolution.target
-    ? { key: resolution.target.key, fence: resolution.target.fence }
-    : null;
-
-const callBodySchema = peRoutes["page.call"].body;
-const actBodySchema = peRoutes["page.act"].body;
-
-const inventoryOf = (sessions: readonly LiveSession[]): TargetInventory => ({
-  kind: "ready",
-  sessions: Object.fromEntries(
-    sessions.map(({ session, documents }) => [
-      session,
-      documents === null
-        ? { kind: "checking" as const }
-        : {
-            kind: "ready" as const,
-            values: documents.map((doc) => ({
-              openId: doc.openId,
-              address: Agent.addressSchema.safeParse(doc.address).data ?? null,
-              key: Agent.documentKeySchema.safeParse(doc.key).data ?? null,
-              fence: doc.fence ?? null,
-              kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
-            })),
-          },
-    ]),
-  ),
-});
-
-function resolvePageTarget(
-  key: Agent.DocumentKey | undefined,
-  sessions: readonly LiveSession[],
-  act?: Agent.DocumentActTarget,
-): TargetResolution {
-  if (key === undefined) return { kind: "resolved", target: { kind: "host" } };
-  const inventory = inventoryOf(
-    act
-      ? sessions.map((session) => ({
-          ...session,
-          documents:
-            session.documents?.filter(
-              (doc) =>
-                doc.key !== act.key || (!!doc.fence && Agent.sameOpenFence(doc.fence, act.fence)),
-            ) ?? null,
-        }))
-      : sessions,
-  );
-  const resolved = resolveCallTarget(
-    { needs: "document", target: { kind: "document", key } },
-    inventory,
-  );
-  const match =
-    resolved.kind === "resolved" && resolved.target.kind === "document"
-      ? locateInventoryDocument(key, inventory)
-      : undefined;
-  return match && resolved.kind === "resolved" && resolved.target.kind === "document"
-    ? { ...resolved, target: { ...resolved.target, session: match.session } }
-    : resolved;
-}
-
-const fromAppOrigin = (request: Request) =>
-  isAppPageFrame(request.headers.get("sec-fetch-site"), request.headers.get("sec-fetch-dest"));
-
-function fromRevitView(
-  caller: Agent.Caller,
-  request: Request,
-  views: ReturnType<typeof nativeViews>,
-) {
-  if (
-    request.method !== "GET" ||
-    (caller.kind !== "human" && caller.kind !== "anonymous") ||
-    request.headers.get("origin") === OPAQUE_ORIGIN
-  )
-    return null;
-  const path = new URL(request.url).pathname;
-  if (!/^\/pages\/[^/]+\/$/.test(path)) return null;
-  const view = views.read(request);
-  const destination = request.headers.get("sec-fetch-dest");
-  if (
-    !view ||
-    (view.surface === "revit-strip"
-      ? destination !== "document"
-      : caller.kind !== "human" || destination !== "iframe" || !fromAppOrigin(request))
-  )
-    return null;
-  const { id, surface, session } = view;
-  return { id, surface, session };
-}
-
-const fromPersonsSurface = (caller: Agent.Caller, request: Request, view: PageLoad["view"]) =>
-  (caller.kind === "human" && fromAppOrigin(request)) || view?.surface === "revit-strip";
-
-const onNoDocument = (row: unknown) =>
-  !(
-    typeof row === "object" &&
-    row !== null &&
-    "target" in row &&
-    typeof row.target === "object" &&
-    row.target !== null &&
-    "kind" in row.target &&
-    row.target.kind === "document"
-  );
-
 const originOf = (caller: Agent.Caller) =>
   caller.kind === "page" ? "page" : caller.kind === "human" ? "person" : "agent";
 
@@ -649,11 +343,6 @@ export class PageState {
   }
 }
 
-const PAGE_ISOLATION = {
-  "content-security-policy":
-    "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-ancestors 'self'",
-} as const;
-
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const problem = (status: number, message: string) => json({ error: message, message }, status);
 
@@ -674,27 +363,30 @@ const pageFileBytes = (bytes: BodyInit | null, extension: string) =>
       "content-type": PAGE_MEDIA[extension] ?? "application/octet-stream",
       "cache-control": "no-cache",
       "x-content-type-options": "nosniff",
-      ...PAGE_ISOLATION,
+      "content-security-policy": "frame-ancestors 'self'",
     },
   });
 
-const refused = (refusal: Refusal) =>
-  Response.json(
-    { error: refusal.reason, message: refusal.reason, refusal, notDispatched: true },
-    { status: 403, headers: refusalHeaders(refusal.code) },
-  );
-const unresolved = (door: string, resolution: Exclude<TargetResolution, { kind: "resolved" }>) => {
-  const why =
-    resolution.kind === "choose"
-      ? `choose: ${resolution.reason}`
-      : resolution.kind === "failed"
-        ? `failed: ${resolution.message}`
-        : "checking";
-  const message = `Refused at ${door}: the Page's document is not one open document (${why}).`;
-  return json({ error: message, message, resolution, notDispatched: true }, 409);
-};
+function pageScope(request: Request) {
+  const params = new URL(request.url).searchParams;
+  const headers = readSessionScope(Object.fromEntries(request.headers));
+  const target = params.get("target");
+  const session = params.get("session");
+  if (
+    params.getAll("session").length > 1 ||
+    params.getAll("target").length > 1 ||
+    (target !== null && headers.documentKey && target !== headers.documentKey) ||
+    (session !== null &&
+      (!session.trim() || (headers.bridgeSessionId && session !== headers.bridgeSessionId)))
+  )
+    throw Error("Expected one document key and session");
+  return {
+    ...headers,
+    documentKey: Agent.documentKeySchema.optional().parse(target ?? headers.documentKey),
+    bridgeSessionId: session ?? headers.bridgeSessionId,
+  };
+}
 
-const bareOp = (key: string) => key.replace(/^op:/, "");
 type DiscoveryWait = { done(): void; readonly expired: boolean };
 
 const pageStates = new Map<string, PageState>();
@@ -702,11 +394,10 @@ const pageStates = new Map<string, PageState>();
 export function createPagesHandler(
   root: PagesRoots,
   pods?: PodsRoots,
-  live: PageLive = noLive,
+  live: PageLive = {},
   publisher?: PagePublisher,
   storedInput?: StateDirectory,
   projectPointer?: string | null,
-  views = nativeViews(),
   config?: DesktopHostConfigValue,
 ) {
   const stored: StateDirectory =
@@ -715,12 +406,6 @@ export function createPagesHandler(
       const state = (config ?? resolveDesktopHostConfig()).stateTree();
       return stateScope(state, state.pages);
     })();
-  const sessionsFor = async (caller: Agent.Caller) => {
-    const session = caller.kind === "page" ? caller.load?.view?.session : undefined;
-    const sessions = await live.sessions();
-    return session ? sessions.filter((entry) => entry.session === session) : sessions;
-  };
-
   const pagePackages = async (
     id?: string,
     requestWait?: DiscoveryWait,
@@ -819,8 +504,9 @@ export function createPagesHandler(
 &lt;script src="/pages/pe.js"&gt;&lt;/script&gt;
 &lt;script&gt;
   const k = await pe.state({ reduce, base: {}, render, describe });
-  await pe.do("revit.context.show-elements", { elementIds: [1234] });   // pe.find, pe.read, pe.do: Pea's doors
-  await pe.script("./checks/census.csx");                      // C# beside the page; pe.picture, pe.diff, pe.reading
+  const opening = await pe.documentAct();
+  await pe.do("revit.context.show-elements", { elementIds: [1234] }, opening);   // pe.find, pe.read, pe.do: Pea's doors
+  await pe.script("./checks/census.csx", { expectedDocument: opening });                      // C# beside the page; pe.picture, pe.diff, pe.reading
 &lt;/script&gt;</pre>
 <p>Agents reach the same log at <code>GET /pages/&lt;slug&gt;/state</code> (<code>events</code>, <code>text</code>, <code>textSeq</code> and <code>agent</code>) and <code>POST /pages/&lt;slug&gt;/events</code>. See the Pages skill for the full <a href="/pages/pe.js">pe.js</a> reference.</p>
 </body></html>`,
@@ -833,12 +519,8 @@ export function createPagesHandler(
     dir: string,
     page: string,
     segments: string[],
-    target: Agent.DocumentKey | null,
-    caller: Agent.Caller,
     request: Request,
-    view: PageLoad["view"],
     kept?: { prefix: string; members: readonly PackageMember[] },
-    readOnly = true,
   ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
@@ -851,22 +533,8 @@ export function createPagesHandler(
       if (!raw) return missing();
       const extension = extname(path).toLowerCase();
       if (extension !== ".html") return pageFileBytes(raw, extension);
-      const mints = fromPersonsSurface(caller, request, view);
-      if (!mints && caller.kind !== "human" && caller.kind !== "page")
-        return refused({
-          code: "context.missing",
-          door: `/pages/${slug}/`,
-          reason: `A Page document is served into the person's app; open /page?page=${slug} there.`,
-        });
-      if (request.method === "HEAD") return pageFileBytes(null, extension);
-      const load = mints ? mintPageLoad(page, target, undefined, view, readOnly) : undefined;
       return pageFileBytes(
-        withPageKey(
-          raw.toString("utf8"),
-          page,
-          load === undefined ? undefined : reveal(load),
-          mints ? view?.surface : undefined,
-        ),
+        request.method === "HEAD" ? null : withPageKey(raw.toString("utf8"), page),
         extension,
       );
     } catch (error) {
@@ -888,7 +556,6 @@ export function createPagesHandler(
     request: Request,
     state: PageState,
     after: number,
-    endsAt?: number,
     catalog?: (notify: () => void) => () => void,
   ) {
     const encoder = new TextEncoder();
@@ -918,13 +585,10 @@ export function createPagesHandler(
           () => controller.enqueue(encoder.encode("event: ping\ndata: {}\n\n")),
           HEARTBEAT_MS,
         );
-        const ended =
-          endsAt === undefined ? undefined : setTimeout(() => stop(), endsAt - Date.now());
         stop = () => {
           last = Infinity;
           request.signal.removeEventListener("abort", stop);
           clearInterval(beat);
-          clearTimeout(ended);
           unfollow();
           unhear();
           uncatalog();
@@ -953,406 +617,13 @@ export function createPagesHandler(
     });
   }
 
-  async function cross(
-    signal: AbortSignal,
-    page: string,
-    path: PageForward,
-    headers: Record<string, string>,
-    body?: unknown,
-    identity?: RequestIdentityValue,
-  ) {
-    signal.throwIfAborted();
-    const initiator = identity?.caller.kind === "pea" ? identity.caller : undefined;
-    const minted = mintPageDoor(page, initiator);
-    signal.addEventListener("abort", minted.retire, { once: true });
-    const forwardIdentity: RequestIdentityValue = {
-      requestId: identity?.requestId ?? randomUUID(),
-      caller: minted.caller,
-      readOnly: identity?.readOnly ?? true,
-    };
-    try {
-      return await live.forward(
-        path,
-        { ...headers, [HOST_CONTEXT_HEADER]: reveal(minted.token), [HOST_RPC_ORIGIN_HEADER]: page },
-        body,
-        forwardIdentity,
-      );
-    } finally {
-      signal.removeEventListener("abort", minted.retire);
-      minted.retire();
-    }
-  }
-
-  async function catalogScope(
-    documentKey: Agent.DocumentKey | null,
-    caller: Agent.Caller,
-  ): Promise<PageCatalogScope> {
-    if (caller.kind === "page" && caller.load?.view)
-      return {
-        documentKey: documentKey ?? undefined,
-        bridgeSessionId: caller.load.view.session,
-      };
-    if (!documentKey) return {};
-    const resolution = resolvePageTarget(documentKey, await sessionsFor(caller));
-    const target = resolution.kind === "resolved" ? resolution.target : undefined;
-    return {
-      documentKey,
-      bridgeSessionId: target?.kind === "document" ? target.session : undefined,
-    };
-  }
-
-  function followCatalog(
-    document: Agent.DocumentKey | null,
-    scope: PageCatalogScope,
-    caller: Agent.Caller,
-    notify: () => void,
-  ) {
-    let unsubscribe = live.subscribeCatalog?.(scope, notify);
-    let revision = 0;
-    const stopInventory = document
-      ? live.subscribeInventory?.(() => {
-          const requested = ++revision;
-          void catalogScope(document, caller)
-            .then((next) => {
-              if (requested !== revision || next.bridgeSessionId === scope.bridgeSessionId) return;
-              unsubscribe?.();
-              scope = next;
-              unsubscribe = live.subscribeCatalog?.(scope, notify);
-              notify();
-            })
-            .catch((error) => console.error("Could not resolve the Page catalog scope", error));
-        })
-      : undefined;
-    return () => {
-      revision++;
-      stopInventory?.();
-      unsubscribe?.();
-    };
-  }
-
-  async function lookup(
-    verb: "find" | "actions",
-    slug: string,
-    page: string,
-    url: URL,
-    caller: Agent.Caller,
-    signal: AbortSignal,
-    identity: RequestIdentityValue,
-  ) {
-    const at = `/pages/${slug}/${verb}`;
-    const host = verb === "find" ? CATALOGUE : "/actions";
-    if (caller.kind !== "page" || !caller.load)
-      return refused({
-        code: caller.kind === "anonymous" ? "context.missing" : "grant.context-cannot-hold",
-        door: at,
-        reason: `Refused at ${at}: only this Page reads through it; anyone else reads ${host}.`,
-      });
-    const query = new URLSearchParams(url.searchParams);
-    query.delete(PAGE_LOAD_QUERY);
-    query.delete(HOST_RUNTIME_SERVICE_QUERY);
-    const document = caller.load.document;
-    if (verb === "find") {
-      query.delete("target");
-      query.delete("session");
-      query.delete("sdk");
-      const scope = await catalogScope(document, caller);
-      if (scope.documentKey) query.set("target", scope.documentKey);
-      if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
-      const openingIn = async () => {
-        if (!document) return null;
-        const resolution = resolvePageTarget(document, await sessionsFor(caller));
-        const session =
-          resolution.kind === "resolved" && resolution.target.kind === "document"
-            ? resolution.target.session
-            : undefined;
-        return session && session === scope.bridgeSessionId ? lifetimeOf(resolution) : null;
-      };
-      const before = await openingIn();
-      const response = await cross(signal, page, `${host}?${query}`, {}, undefined, identity);
-      const opening = before && response.ok ? await openingIn() : null;
-      if (!opening || !sameAct(before ?? undefined, opening)) return response;
-      const headers = new Headers(response.headers);
-      headers.set("x-pe-resolved-document-key", encodeURIComponent(opening.key));
-      headers.set("x-pe-resolved-fence", encodeURIComponent(JSON.stringify(opening.fence)));
-      return new Response(response.body, { status: response.status, headers });
-    }
-    const outcomes = new URLSearchParams(
-      ["id", "wait"].flatMap((name) => {
-        const value = url.searchParams.get(name);
-        return value === null ? [] : [[name, value]];
-      }),
-    );
-    const response = await cross(
-      signal,
-      page,
-      `${host}?${outcomes}`,
-      document ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(document) } : {},
-      undefined,
-      identity,
-    );
-    if (document || !response.ok) return response;
-    const rows: unknown = await response.json();
-    return Response.json(Array.isArray(rows) ? rows.filter(onNoDocument) : rows);
-  }
-
-  const stalePageAct = (door: string) =>
-    refused({
-      code: "stale-fence",
-      door,
-      reason: "The document opening changed. Read it again before acting.",
-    });
-
-  function documentOf(
-    caller: Agent.Caller,
-    named: string | null,
-    at: string,
-  ): { key: Agent.DocumentKey | undefined } | Response {
-    if (caller.kind === "page") {
-      if (!caller.load)
-        return refused({
-          code: "grant.context-cannot-hold",
-          door: at,
-          reason: `Refused at ${at}: a Page reaches its doors only from a document the host served.`,
-        });
-      const loaded = caller.load.document ?? undefined;
-      if (named !== null && named !== loaded)
-        return refused({
-          code: "page.other-document",
-          door: at,
-          reason: `This Page was opened on ${loaded ?? "no document"}. Open it on ${named} to work there.`,
-        });
-      return { key: loaded };
-    }
-    if (named === null) return { key: undefined };
-    const parsed = Agent.documentKeySchema.safeParse(named);
-    return parsed.success ? { key: parsed.data } : problem(400, "target is a document key");
-  }
-
-  async function door(
-    verb: "call" | "act",
-    slug: string,
-    page: string,
-    request: Request,
-    caller: Agent.Caller,
-    identity: RequestIdentityValue,
-  ) {
-    const at = `/pages/${slug}/${verb}`;
-    const named = new URL(request.url).searchParams.get("target");
-    if (
-      caller.kind === "anonymous" ||
-      caller.kind === "service" ||
-      (caller.kind === "external-mcp" && !pairedDevice(caller))
-    )
-      return refused(
-        caller.kind === "anonymous"
-          ? { code: "context.missing", door: at, reason: `Refused at ${at}: no caller context.` }
-          : {
-              code: "grant.context-cannot-hold",
-              door: at,
-              reason: `Refused at ${at}: a ${caller.kind} caller cannot act as a Page.`,
-            },
-      );
-    const raw: unknown = await request.json().catch((error) => {
-      console.error("pages-route: asynchronous operation failed", error);
-      return undefined;
-    });
-    try {
-      const bindDoc = (expected: Agent.DocumentActTarget | undefined) => {
-        const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
-        if (chosen instanceof Response) return chosen;
-        if (expected && chosen.key !== expected.key)
-          return problem(400, "expectedDocument names another document than target");
-        return chosen.key;
-      };
-      const viewSession =
-        caller.kind === "page"
-          ? caller.load?.view?.session
-          : readSessionScope(Object.fromEntries(request.headers)).bridgeSessionId;
-      if (verb === "call") {
-        const body = callBodySchema.safeParse(raw);
-        if (!body.success)
-          return problem(400, "a page call is { key, request?, expectedDocument? }");
-        const bare = bareOp(body.data.key);
-        const readOnlyIdentity: RequestIdentityValue = {
-          requestId: identity?.requestId ?? randomUUID(),
-          caller,
-          readOnly: true,
-        };
-        const decl = operationDeclaration(bare);
-        const intent = resolveOperationIntent(bare);
-        if (!decl && !intent) {
-          const args = body.data.request ?? {};
-          if (body.data.expectedDocument)
-            return problem(400, `'${bare}' selects its evidence in its request`);
-          const refusal = [null, ...documentsNamedIn(args)]
-            .map((named) => documentOf(caller, named, at))
-            .find((doc): doc is Response => doc instanceof Response);
-          if (refusal) return refusal;
-          const point = request.headers.get(HISTORY_POINT_HEADER);
-          const answer = await cross(
-            request.signal,
-            page,
-            readsValuePath,
-            point ? { [HISTORY_POINT_HEADER]: point } : {},
-            { read: bare, args },
-            readOnlyIdentity,
-          );
-          return answer.ok ? Response.json((await answer.json()).value ?? null) : answer;
-        }
-        const axes = Agent.commandCatalogAxes[bare as keyof typeof Agent.commandCatalogAxes];
-        const hostRead =
-          isTsOnlyOperationKey(bare) && intent?.door === "call" && intent.needs === "nothing";
-        const nativeRead =
-          !!decl && !!axes && (axes.effect === "Read" || axes.effect === "TransactRead");
-        if (!hostRead && !nativeRead) {
-          return refused({
-            code: "grant.context-cannot-hold",
-            door: at,
-            reason: `Refused at ${at}: Page /call allows only declared Read operations, not '${bare}'.`,
-          });
-        }
-        const expected = body.data.expectedDocument;
-        const key = bindDoc(expected);
-        if (key instanceof Response) return key;
-        if (hostRead && expected)
-          return problem(
-            400,
-            `'${bare}' selects its evidence in its request, not by expectedDocument`,
-          );
-        if (!hostRead) {
-          const resolution = resolvePageTarget(key, await sessionsFor(caller));
-          if (resolution.kind !== "resolved") return unresolved(at, resolution);
-          if (expected && !sameAct(expected, lifetimeOf(resolution))) return stalePageAct(at);
-        }
-        const response = await cross(
-          request.signal,
-          page,
-          "/call",
-          {
-            ...(key && { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) }),
-            ...(!key && viewSession && { [HOST_RPC_BRIDGE_SESSION_HEADER]: viewSession }),
-            ...(expected && {
-              [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(expected.fence)),
-            }),
-            ...(request.headers.has(HISTORY_POINT_HEADER) && {
-              [HISTORY_POINT_HEADER]: request.headers.get(HISTORY_POINT_HEADER)!,
-            }),
-          },
-          {
-            key: bare,
-            ...(body.data.request === undefined ? {} : { request: body.data.request }),
-          },
-          readOnlyIdentity,
-        );
-        if (expected && response.ok) {
-          const answeredKey = response.headers.get("x-pe-resolved-document-key");
-          const fence = response.headers.get("x-pe-resolved-fence");
-          const answered =
-            answeredKey && fence
-              ? Agent.documentActTargetSchema.safeParse({
-                  key: decodeURIComponent(answeredKey),
-                  fence: JSON.parse(decodeURIComponent(fence)),
-                }).data
-              : undefined;
-          if (!sameAct(answered, expected)) return stalePageAct(at);
-        }
-        return response;
-      }
-      const body = actBodySchema.safeParse(raw);
-      if (!body.success)
-        return problem(400, "a page act is { key, input?, mode?, id?, expectedDocument? }");
-      const { input, mode, id, opening, expectedDocument: expected } = body.data;
-      const surface = caller.kind === "page" ? (caller.load?.view?.surface ?? "web") : "web";
-      const key = bindDoc(expected);
-      if (key instanceof Response) return key;
-      const doKey = body.data.key.includes(":") ? body.data.key : `op:${body.data.key}`;
-      const kind = Agent.doCapabilityKindOf(doKey);
-      if (!kind) return problem(400, "Expected a canonical Do key");
-      const opKey = kind === "op" ? doKey.slice(3) : undefined;
-      const intent = opKey ? resolveOperationIntent(opKey) : undefined;
-      const isRead = intent !== undefined && !intent.mutates && intent.door !== "cancel";
-      const opens = kind === "tool" || kind === "page";
-      const sendAct = (target: unknown, readOnly = false) => {
-        const sent = Agent.capabilityActRequestSchema.safeParse({
-          key: doKey,
-          input,
-          surface,
-          ...(target !== undefined ? { target } : {}),
-          mode,
-          id,
-          opening,
-        });
-        if (!sent.success) return problem(400, "Invalid Do request");
-        const actId = readOnly && identity ? { ...identity, readOnly: true } : identity;
-        return cross(request.signal, page, capabilityActPath, {}, sent.data, actId);
-      };
-      const sessionTarget = viewSession
-        ? { kind: "session" as const, session: viewSession }
-        : undefined;
-      if (key === null) {
-        if (expected) return stalePageAct(at);
-        if (isRead)
-          return await sendAct(intent.needs === "nothing" ? { kind: "host" } : sessionTarget, true);
-        if (opens)
-          return opening
-            ? await sendAct(sessionTarget ?? { kind: "host" })
-            : problem(400, "Open the tool again from the current Page.");
-        if (intent?.needs === "nothing") return await sendAct({ kind: "host" });
-        if (intent?.needs === "session" && sessionTarget) return await sendAct(sessionTarget);
-      } else if (opKey && !expected && !isRead && intent?.needs === "nothing")
-        return await sendAct({ kind: "host" });
-      const sessions = await sessionsFor(caller);
-      const exact = resolvePageTarget(key, sessions, expected);
-      const resolution = exact.kind === "resolved" ? exact : resolvePageTarget(key, sessions);
-      if (isRead && !expected) {
-        if (intent.needs === "nothing")
-          return await sendAct(
-            resolution.kind === "resolved" ? resolution.target : { kind: "document", key: key! },
-            true,
-          );
-        if (intent.needs === "session")
-          return await sendAct(
-            resolution.kind === "resolved" && resolution.target.kind === "document"
-              ? { kind: "session", session: resolution.target.session }
-              : sessionTarget,
-            true,
-          );
-        return resolution.kind !== "resolved"
-          ? unresolved(at, resolution)
-          : await sendAct(resolution.target, true);
-      }
-      if (resolution.kind !== "resolved") return unresolved(at, resolution);
-      if (opens && !opening) return problem(400, "Open the tool again from the current Page.");
-      if (opens && !expected) return await sendAct(resolution.target);
-      if (
-        (resolution.target.kind === "document" || expected) &&
-        !sameAct(expected, lifetimeOf(resolution))
-      )
-        return stalePageAct(at);
-      return await sendAct(
-        expected
-          ? { ...resolution.target, kind: "document" as const, ...expected }
-          : resolution.target,
-        isRead,
-      );
-    } catch (error) {
-      if (error instanceof Refused) return refused(error.refusal);
-      throw error;
-    }
-  }
-
   return (
     request: Request,
     requestWait?: DiscoveryWait,
-    view?: PageLoad["view"],
     identity?: RequestIdentityValue,
+    scope?: ReturnType<typeof pageScope>,
   ) =>
-    handle(
-      request,
-      requestWait,
-      view ?? fromRevitView(identity?.caller ?? { kind: "anonymous" }, request, views),
-      identity,
-    ).catch((error: unknown) => {
+    handle(request, requestWait, identity, scope).catch((error: unknown) => {
       if (!(error instanceof PackageDiscoveryExceeded)) throw error;
       if (
         request.method === "GET" &&
@@ -1371,13 +642,19 @@ export function createPagesHandler(
   function pagePlace(slug: string, url: URL, target: Agent.DocumentKey | null) {
     const query = Object.fromEntries(url.searchParams);
     const { target: _target, ...pageQuery } = query;
-    const address = Agent.routeAddress("page");
+    const carry: Agent.Carry = {};
+    for (const key of Agent.carryKeys) {
+      const value =
+        key === "target" ? Agent.documentKeyCodec.safeParse(query[key]).data : query[key]?.trim();
+      if (value) carry[key] = value;
+    }
+    if (target) carry.target = target;
     return new Response(null, {
       status: 302,
       headers: {
-        location: address.link(
+        location: Agent.routeAddress("page").link(
           { page: Agent.oneName(slug), query: pageQuery },
-          { ...address.read(query).carry, ...(target ? { target } : {}) },
+          carry,
         ),
       },
     });
@@ -1386,8 +663,8 @@ export function createPagesHandler(
   async function handle(
     request: Request,
     requestWait: DiscoveryWait | undefined,
-    view: PageLoad["view"],
     requestIdentity?: RequestIdentityValue,
+    scope?: ReturnType<typeof pageScope>,
   ): Promise<Response> {
     const caller = requestIdentity?.caller ?? ({ kind: "anonymous" } as const);
     const effectiveIdentity: RequestIdentityValue = requestIdentity ?? {
@@ -1407,16 +684,23 @@ export function createPagesHandler(
       const { code, ...report } = seen.data;
       const known = pageSeenCodes.find((seenCode) => seenCode === code);
       await live.writeDiagnostic?.(
-        engineDiagnostics.event("page", {
+        logPage({
           ...report,
           ...(code !== undefined && { code: known ?? "other" }),
         }),
       );
       return json({ accepted: true });
     }
+    if (
+      request.method !== "GET" &&
+      request.method !== "HEAD" &&
+      historyHeaders(request.headers).point
+    ) {
+      const refusal = historyReadOnly();
+      return problem(refusal.status, refusal.message);
+    }
     if (url.pathname === peRoutes["page.publish"].path && request.method === "POST") {
-      if (caller.kind !== "human" && caller.kind !== "pea")
-        return problem(403, "Page publication requires a human or Pea caller");
+      if (effectiveIdentity.readOnly) return problem(403, "Page publication requires a writer");
       const input = peRoutes["page.publish"].body.safeParse(await request.json());
       if (!input.success) return problem(400, input.error.message);
       try {
@@ -1456,21 +740,14 @@ export function createPagesHandler(
     if (!where) return problem(404, `no page ${slug}: no admitted package contributes it`);
     if (rest.length === 0 && !url.pathname.endsWith("/"))
       return Response.redirect(`${url.origin}${url.pathname}/${url.search}`, 308);
-    if (caller.kind === "page" && caller.page !== where.key)
-      return refused({
-        code: "page.use-page-door",
-        door: url.pathname,
-        reason: `This request belongs to ${caller.page}, not ${where.key}.`,
-      });
+    try {
+      scope ??= pageScope(request);
+    } catch {
+      return problem(400, "Expected one document key and session");
+    }
     const state = stateOf(where);
     const verb = rest.length === 1 ? rest[0] : undefined;
     if (verb === "state" && request.method === "GET") {
-      if (url.searchParams.get("opening") === "1") {
-        const response = await live.forward(placesPath, {}, undefined, effectiveIdentity);
-        if (!response.ok) return problem(503, "The host can't prepare an open right now.");
-        const { hostStart, ticket } = Agent.placesReadingSchema.parse(await response.json());
-        return Response.json({ hostStart, ticket }, { headers: { "cache-control": "no-store" } });
-      }
       let agent = {};
       let agentError;
       try {
@@ -1531,47 +808,35 @@ export function createPagesHandler(
             `undeclared agent event type; declared types: ${declared.join(", ") || "(none)"}`,
           );
       }
-      const stamped = documentOf(caller, url.searchParams.get("target"), url.pathname);
-      if (stamped instanceof Response) return stamped;
-      return json(await state.append(event, originOf(caller), stamped.key ?? null), 201);
+      return json(await state.append(event, originOf(caller), scope.documentKey ?? null), 201);
     }
-    if ((verb === "call" || verb === "act") && request.method === "POST")
-      return door(verb, slug, where.key, request, caller, effectiveIdentity);
-    if ((verb === "find" || verb === "actions") && request.method === "GET")
-      return lookup(verb, slug, where.key, url, caller, request.signal, effectiveIdentity);
     if (verb === "events" && request.method === "GET") {
       const after = Number(
         url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0,
       );
-      const load = caller.kind === "page" ? caller.load : undefined;
-      const scope =
-        load && live.subscribeCatalog ? await catalogScope(load.document, caller) : undefined;
       return sse(
         request,
         state,
         Number.isFinite(after) ? after : 0,
-        load?.expiresAt,
-        load && scope ? (notify) => followCatalog(load.document, scope, caller, notify) : undefined,
+        (notify) => pageCatalog?.(notify, scope) ?? (() => {}),
       );
     }
     const html = rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html";
     if (request.method !== "GET" && !(request.method === "HEAD" && html))
       return problem(405, `${request.method} has no meaning on a page file`);
-    const fileTarget =
-      Agent.documentKeySchema.safeParse(url.searchParams.get("target")).data ?? null;
-    if (html && !view && request.headers.get("sec-fetch-dest") === "document")
-      return pagePlace(slug, url, fileTarget);
+    if (
+      html &&
+      request.headers.get("sec-fetch-dest") === "document" &&
+      !(url.searchParams.get("surface") === "revit-strip" && scope.bridgeSessionId)
+    )
+      return pagePlace(slug, url, scope.documentKey ?? null);
     return file(
       slug,
       where.dir,
       where.key,
       rest.length ? rest : ["index.html"],
-      fileTarget,
-      caller,
       request,
-      view,
       where.kept,
-      effectiveIdentity.readOnly,
     );
   }
 }
@@ -1579,8 +844,6 @@ export function createPagesHandler(
 export const pagesRoute = (
   root: (pointer?: string | null) => PagesRoots = productPagesRoots,
   pods: (pointer?: string | null) => PodsRoots = productPodsRoots,
-  frontendOrigin: Effect.Effect<string | undefined> = Effect.succeed(undefined),
-  views: NativeViews = nativeViews(),
   inProc?: InProcDoor,
 ) =>
   HttpRouter.use((router) =>
@@ -1592,84 +855,7 @@ export const pagesRoute = (
       const journal = yield* ActionJournal;
       const diagnostics = yield* FiberSet.make();
       const writeDiagnostic = yield* FiberSet.runtimePromise(diagnostics)();
-      const inventoryListeners = new Set<() => void>();
-      if (fleet) {
-        let lastInventorySignature = "";
-        yield* Effect.forkScoped(
-          Stream.runForEach(fleet.events, (event) =>
-            Effect.sync(() => {
-              if (event.type === "session-ended") {
-                views.retireSession(event.sessionId);
-                for (const notify of inventoryListeners) notify();
-                return;
-              }
-              if (event.type === "roster") {
-                const signature = JSON.stringify([
-                  event.roster.sessions.map((s) => s.sessionId).sort(),
-                  event.roster.documents
-                    .map((d) => `${d.sessionId}\0${d.act.key}\0${d.act.fence.openId}`)
-                    .sort(),
-                ]);
-                if (signature !== lastInventorySignature) {
-                  lastInventorySignature = signature;
-                  for (const notify of inventoryListeners) notify();
-                }
-              }
-            }),
-          ).pipe(Effect.ignore),
-        );
-      }
-      const live: PageLive = {
-        writeDiagnostic,
-        subscribeCatalog: (scope, notify) => pageCatalog?.(notify, scope) ?? (() => {}),
-        subscribeInventory:
-          fleet &&
-          ((notify) => {
-            inventoryListeners.add(notify);
-            return () => {
-              inventoryListeners.delete(notify);
-            };
-          }),
-        sessions: async () => {
-          if (!fleet) return [];
-          // effect-edge: island, phase 5
-          const roster = await Effect.runPromise(fleet.roster);
-          return roster.sessions.map((session) => ({
-            session: session.sessionId,
-            documents: roster.documents
-              .filter((doc) => doc.sessionId === session.sessionId)
-              .map(
-                (doc): LiveDocument => ({
-                  openId: doc.act.fence.openId,
-                  key: doc.act.key,
-                  fence: doc.act.fence,
-                  title: doc.title,
-                  address: doc.address ?? null,
-                  isFamilyDocument: doc.isFamilyDocument ?? false,
-                  isActive: doc.isActive,
-                }),
-              ),
-          }));
-        },
-        forward: (path, headers, body, identity) => {
-          if (!inProc) return Promise.resolve(problem(503, "this host has no in-process Pe door"));
-          const forwardIdentity: RequestIdentityValue = identity ?? {
-            requestId: randomUUID(),
-            caller: { kind: "anonymous" },
-            readOnly: true,
-          };
-          return inProc.fetch(forwardIdentity)(
-            path,
-            body === undefined
-              ? { headers }
-              : {
-                  method: "POST",
-                  headers: { "content-type": "application/json", ...headers },
-                  body: JSON.stringify(body),
-                },
-          );
-        },
-      };
+      const live = { writeDiagnostic };
       const publisher: PagePublisher | undefined = inProc
         ? {
             publish: async (input, identity) => {
@@ -1697,43 +883,6 @@ export const pagesRoute = (
       yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
       const state = config.stateTree();
       const stored = stateScope(state, state.pages);
-      const nativeHandler = Effect.gen(function* () {
-        const identity = yield* RequestIdentity;
-        return yield* HttpEffect.fromWebHandler(async (request) => {
-          const caller = identity.caller;
-          if (request.method === "GET") {
-            const view = views.read(request);
-            return view
-              ? Response.json(
-                  { registrationId: view.id, surface: view.surface, session: view.session },
-                  { headers: { "cache-control": "no-store" } },
-                )
-              : problem(404, "This request does not name a Revit view.");
-          }
-          if (caller.kind !== "human" || caller.via !== "cli")
-            return problem(403, "A Revit view must be registered by the local operator.");
-          if (request.method === "DELETE") {
-            views.retire(request);
-            return json({ ok: true });
-          }
-          const body = peRoutes["page.native-view.register"].body.safeParse(
-            await request.json().catch(() => undefined),
-          );
-          if (!body.success) return problem(400, body.error.message);
-          if (!(await live.sessions()).some((session) => session.session === body.data.session))
-            return problem(409, "This Revit session is not connected to the Host.");
-          // effect-edge: island, phase 5
-          const frontend = await Effect.runPromise(frontendOrigin);
-          const hostOrigin = new URL(request.url).origin;
-          return Response.json(
-            {
-              credential: views.register(body.data),
-              origins: [hostOrigin, ...(frontend ? [frontend] : [])],
-            },
-            { headers: { "cache-control": "no-store" } },
-          );
-        });
-      });
       const handler = Effect.gen(function* () {
         const identity = yield* RequestIdentity;
         return yield* HttpEffect.fromWebHandler(async (request) => {
@@ -1757,23 +906,12 @@ export const pagesRoute = (
             }, packageDiscoveryTimeoutMs);
           });
           const resolvePage = async () => {
-            const headerScope = readSessionScope(Object.fromEntries(request.headers));
-            const caller = identity.caller;
-            const view = fromRevitView(caller, request, views);
-            const url = new URL(request.url);
-            const named =
-              caller.kind === "page"
-                ? caller.load?.document
-                : view || caller.kind === "human"
-                  ? Agent.documentKeySchema.safeParse(url.searchParams.get("target")).data
-                  : undefined;
-            const scope = {
-              ...headerScope,
-              documentKey: headerScope.documentKey ?? named ?? undefined,
-              bridgeSessionId:
-                (caller.kind === "page" ? caller.load?.view?.session : view?.session) ??
-                headerScope.bridgeSessionId,
-            };
+            let scope;
+            try {
+              scope = pageScope(request);
+            } catch {
+              return problem(400, "Expected one document key and session");
+            }
             // effect-edge: island, phase 5
             const { pointer } = fleet ? await Effect.runPromise(targetHomes(fleet, scope)) : {};
             if (root === productPagesRoots || pods === productPodsRoots) {
@@ -1796,10 +934,9 @@ export const pagesRoute = (
               publisher,
               stored,
               pointer,
-              views,
               config,
             );
-            const answer = (input: Request) => pageHandler(input, discoveryWait, view, identity);
+            const answer = (input: Request) => pageHandler(input, discoveryWait, identity, scope);
             return matchPeRoute(request.method, new URL(request.url).pathname)
               ? servePeRoute(request, answer)
               : answer(request);
@@ -1816,11 +953,7 @@ export const pagesRoute = (
       for (const route of Object.values(httpRoutes)) {
         if (route.owner !== "pages") continue;
         const declared = requirePeMount(route.method, route.path);
-        yield* router.add(
-          declared.method,
-          declared.path,
-          declared.path === peRoutes["page.native-view.read"].path ? nativeHandler : handler,
-        );
+        yield* router.add(declared.method, declared.path, handler);
       }
     }),
   );

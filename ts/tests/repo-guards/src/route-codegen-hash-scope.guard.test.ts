@@ -9,7 +9,8 @@ import {
   renderRoutesCs,
   ROUTES_CS,
 } from "../../../packages/host-contracts/scripts/route-links-cs.ts";
-import { routeAddress, routeAt, routeKeys, routeViewRoutes } from "@pe/host-contracts/agent";
+import { routeAt } from "../../../apps/web/src/navigation/model.ts";
+import { routeAddress, routeKeys, routeViewRoutes } from "@pe/host-contracts/agent";
 import { appRouteByKey, appRouteByPath } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 
@@ -17,10 +18,12 @@ const repo = resolve(import.meta.dirname, "../../../..");
 
 test("the checked launch and web addresses agree with the declared route identities", () => {
   expect(readFileSync(ROUTES_CS, "utf8").replaceAll("\r\n", "\n")).toBe(renderRoutesCs());
+  expect(new Set(routeKeys.map((key) => routeAddress(key).path)).size).toBe(routeKeys.length);
   for (const key of routeKeys) expect(routeAt(routeAddress(key).path)).toBe(key);
   for (const row of routeManifest) {
     expect(appRouteByKey(row.key)?.path).toBe(routeAddress(row.key).path);
     expect(appRouteByPath(row.path)?.key).toBe(row.key);
+    for (const satellite of row.satellites) expect(routeAt(satellite.to)).toBeNull();
   }
   expect(routeAt("/pea")).toBe("chat");
   expect(appRouteByKey("pea")).toBeUndefined();

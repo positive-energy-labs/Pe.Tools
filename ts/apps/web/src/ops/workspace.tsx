@@ -1,14 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Code, seedText, stringify } from "@pe/ui/editor";
 import { ArtifactFrame } from "@pe/ui/pane";
 import { Button, Chip, Empty, OutcomeLine } from "@pe/ui/write";
-import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
 import { documentKeySchema, type ExecutionTarget } from "@pe/host-contracts/agent";
+import { nameOf, subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import { z } from "zod";
+import type { usePlace } from "#/frame/navigation";
+import { useRouteSubject } from "#/route/route-subject";
 import { submitCommand, useCommand } from "#/work/use-command";
 import { OpForm, requestOf } from "./form";
 import { isMutation, type HostOperationCatalogEntry } from "./manifest";
-import { outputRenderers } from "./renderers";
 
 const readValue = z.object({
   op: z.string(),
@@ -20,25 +21,40 @@ const readValue = z.object({
 type Value = z.infer<typeof readValue>;
 export function Operation({
   catalog,
-  op,
+  place,
   target,
   refusal,
   onRan,
 }: {
   catalog: { operations?: readonly HostOperationCatalogEntry[]; bridgeCatalogError?: string };
-  op: string;
+  place: ReturnType<typeof usePlace<"ops">>;
   target: ExecutionTarget;
   refusal: string | null;
   onRan: () => void;
 }) {
+  const { page, patch, search } = place;
+  const { operations, bridgeCatalogError } = catalog;
+  const op = nameOf(page.op);
+  useRouteSubject("ops", new URLSearchParams(search).toString(), {
+    field: "op",
+    noun: "operation",
+    options: useMemo(
+      () =>
+        operations?.map((entry) => ({
+          id: subjectCode({ keyKind: "name", key: [entry.key] }),
+          label: entry.displayName ?? entry.key,
+        })) ?? [],
+      [operations],
+    ),
+    chosen: page.op.kind === "ids" ? (page.op.ids[0] ?? null) : null,
+    choose: (id) => patch({ op: { kind: "ids", ids: [id] } }),
+  });
   const [text, setText] = useState("{}"),
     [value, setValue] = useState<Value | null>(null),
     [failure, setFailure] = useState<string | null>(null);
   const read = useCommand(submitCommand);
-  const selected = (catalog.operations ?? []).find((entry) => entry.key === op);
-  const note = catalog.bridgeCatalogError;
+  const selected = operations?.find((entry) => entry.key === op);
 
-  const Output = value ? outputRenderers[value.op] : undefined;
   useEffect(() => {
     if (selected)
       setText(
@@ -51,7 +67,7 @@ export function Operation({
   }, [selected?.key]);
   return (
     <div className="mx-auto flex w-full max-w-256 flex-col gap-4">
-      {note ? <p role="status">{note}</p> : null}
+      {bridgeCatalogError && <p role="status">{bridgeCatalogError}</p>}
       {selected ? (
         <section className="flex flex-col gap-4">
           <header>
@@ -112,9 +128,7 @@ export function Operation({
                       throw Error(
                         outcome.kind === "failed"
                           ? outcome.error
-                          : outcome.kind === "held"
-                            ? outcome.notice
-                            : "This tab stopped waiting for the read",
+                          : "This tab stopped waiting for the read",
                       );
                     setValue(readValue.parse(outcome.result));
                     setFailure(null);
@@ -134,19 +148,7 @@ export function Operation({
               <h2 className="text-title">
                 Result <span className="font-mono text-ink-2">{value.elapsedMs}ms</span>
               </h2>
-              {Output ? (
-                <NativeObservationScope
-                  value={{
-                    scope: {
-                      document: value.document,
-                      source: "native",
-                    },
-                  }}
-                >
-                  <Output data={value.value} opKey={value.op} request={value.request} />
-                </NativeObservationScope>
-              ) : null}
-              <details open={!Output}>
+              <details open>
                 <summary className="cursor-pointer">raw response</summary>
                 <ArtifactFrame>
                   <Code code={stringify(value.value)} lang="json" title="response" />

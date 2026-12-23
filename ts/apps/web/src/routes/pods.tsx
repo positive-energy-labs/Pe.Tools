@@ -46,7 +46,7 @@ function PodsRoute() {
 
 function usePodsScreen(s: Surface): WorkView {
   const { work, readOnly } = s;
-  const { page, patch, target, fixture } = s.place;
+  const { page, patch, target } = s.place;
   const subject = useMemo(
     () => openSet(page.member, (member) => patch({ member }), { multiple: false }).door,
     [page.member, patch],
@@ -54,7 +54,7 @@ function usePodsScreen(s: Surface): WorkView {
   const member = useMemo(() => memberOf(page.member), [page.member]);
   const { runs, view } = page;
   const args = { pod: member?.pod ?? "", path: member?.path ?? "", runs };
-  const options = { target, fixture };
+  const options = { target };
   const catalog = useRead<z.output<typeof podsRosterValue>>(inventory, {}, options);
   const author = useRead<z.output<typeof podsValue>>(loaded, args, options);
   const displayed = useDisplayedRead(author);

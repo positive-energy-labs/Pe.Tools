@@ -30,15 +30,19 @@ import { isAnyOperationKey } from "@pe/product-catalog/operations";
 import { Context, Effect, Scope, Stream, type FileSystem } from "effect";
 import type { HttpRouter } from "effect/http";
 import { resolve as absolutePath } from "node:path";
-import { bootstrapExecutor } from "./bootstrap.ts";
 import { catalogWorkExecutors } from "./catalog-work-actions.ts";
 import type { RouteWorkspace } from "@pe/runtime";
-import { operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
-import { fleetCurrentDocument, fleetLifetime } from "./fleet-helpers.ts";
+import {
+  commandLeafRefusal,
+  fleetCurrentDocument,
+  fleetLifetime,
+  type LeafRoute,
+} from "./fleet-helpers.ts";
 import type { PictureCaptureStore } from "./captures-route.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
+import { MachineOwner } from "./machine.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import { pagePublicationExecutor } from "./page-publication.ts";
@@ -70,8 +74,6 @@ const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>>
   "actions.admit": "Command",
   "blobs.put": "File",
   "operation.call": "Command",
-  "page.call": "Command",
-  "page.act": "Command",
   "page.publish": "Command",
 };
 
@@ -181,6 +183,7 @@ export const operationDeclaration = (key: string) => linkedCatalog().entries.get
 
 type CommandDependencies = PodDependencies &
   Pick<HostOffers, "rhvac"> & { nativeRead: RevitRead["Service"] } & InstancesActionDependencies & {
+    machine: MachineOwner["Service"];
     families?: FamiliesReader["Service"];
     pictures: PictureCaptureStore["Service"];
     workspace: RouteWorkspace;
@@ -207,7 +210,7 @@ function toRefused(error: unknown): Refused {
 }
 
 export interface CommandRuntime {
-  readonly resolve: (key: string, input: unknown) => CoreCommand<any, any>;
+  readonly resolve: (key: string, input: unknown, route?: LeafRoute) => CoreCommand<any, any>;
   readonly execute: (
     admission: ActionAdmission,
     by: Writer,
@@ -217,6 +220,7 @@ export interface CommandRuntime {
       readonly sentAt?: string;
       readonly intentSha?: Sha256;
       readonly previewRef?: string;
+      readonly route?: LeafRoute;
     },
   ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
   readonly reconcile: (sessionId?: string) => Effect.Effect<void>;
@@ -261,7 +265,6 @@ export function bindCommandRuntime(
       readWork: (work) => deps.workspace.read(work, work.route),
     }),
     "placement.build.apply": deps.placementBuild,
-    "machine.bootstrap": bootstrapExecutor(deps.config),
     "work.start": workStartExecutor(deps.workspace, deps.config),
     "page.publish": pagePublicationExecutor(productPagesRoots, origin, pageLibrary, {
       config: deps.config,
@@ -291,11 +294,6 @@ export function bindCommandRuntime(
           Effect.gen(function* () {
             if (ctx.target?.kind !== "host")
               return yield* productRefusal(`'${key}' requires the host target`, "target.invalid");
-            yield* Effect.tryPromise({
-              try: async () =>
-                requireEligibleCaller(await operationDefinition(key), ctx.by.caller, "/actions"),
-              catch: toRefused,
-            });
             const { input, paths } = yield* op.prepare(raw);
             return {
               prepared: input,
@@ -317,7 +315,7 @@ export function bindCommandRuntime(
     if (!Object.hasOwn(native, key)) throw Error(`Semantic command '${key}' has no implementation`);
 
   const gatewayCache = new Map<string, CoreCommand<any, any>>();
-  const resolve: CommandRuntime["resolve"] = (key, input) => {
+  const resolve: CommandRuntime["resolve"] = (key, input, route) => {
     if (key === "sheet.plan" || key === "sheet.apply") {
       const work = workHandleSchema.safeParse(
         input && typeof input === "object" ? Reflect.get(input, "work") : undefined,
@@ -333,13 +331,15 @@ export function bindCommandRuntime(
         message: `Undeclared host command '${key}'`,
         status: 404,
       });
+    const refusal = commandLeafRefusal(key, route);
+    if (refusal) throw productRefusal(refusal, "capability.not-actionable");
     const cached = gatewayCache.get(key);
     if (cached) return cached;
     const cmd = gatewayExecutor(key, fleet, local, deps.pictures, {
       config: deps.config,
       homesServices: deps.homesServices,
     });
-    if (!linkedCatalog().entries.get(key)?.internal) gatewayCache.set(key, cmd);
+    gatewayCache.set(key, cmd);
     return cmd;
   };
   const reconcile = (sessionId?: string) =>
@@ -351,9 +351,10 @@ export function bindCommandRuntime(
         ),
       );
   const execute: CommandRuntime["execute"] = (admission, by, options) => {
-    const journalOptions = { id: admission.id, target: admission.target, ...options };
+    const { route, ...replay } = options ?? {};
+    const journalOptions = { id: admission.id, target: admission.target, ...replay };
     return Effect.try({
-      try: () => resolve(admission.key, admission.input),
+      try: () => resolve(admission.key, admission.input, route),
       catch: (error) =>
         error instanceof Refused
           ? error
@@ -362,7 +363,10 @@ export function bindCommandRuntime(
               message: error instanceof Error ? error.message : String(error),
               status: 404,
             }),
-    }).pipe(Effect.flatMap((cmd) => journal.execute(cmd, admission.input, by, journalOptions)));
+    }).pipe(
+      Effect.flatMap((cmd) => journal.execute(cmd, admission.input, by, journalOptions)),
+      Effect.provideService(MachineOwner, deps.machine),
+    );
   };
   const subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     yield* Effect.forkScoped(reconcile());

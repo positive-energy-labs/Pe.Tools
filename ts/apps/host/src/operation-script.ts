@@ -1,10 +1,5 @@
 import { parseContributionKey, type DocumentActTarget } from "@pe/host-contracts/agent";
-import {
-  scriptPodMemberBounds,
-  scriptPodSourceBounds,
-  type ScriptingExecute,
-} from "@pe/host-contracts/generated";
-import { isCompilerInput, isCompilerSource } from "./script-revision.ts";
+import { scriptPodMemberBounds, type ScriptingExecute } from "@pe/host-contracts/generated";
 import { Refused, sha256Hex, type StepRunner } from "@pe/host-core";
 import { stepResult } from "@pe/host-internal/product-command";
 import { Effect } from "effect";
@@ -20,9 +15,16 @@ import {
   requirePackageEnabled,
 } from "./pod-index.ts";
 import { podModelSchema, wrongPodModel } from "./pod-model.ts";
+import { isCompilerInput } from "./script-revision.ts";
 
 const scriptRefused = (message: string, problem = "script.refused", status = 409) =>
   new Refused({ problem, message, status });
+
+const toDiscoveryRefusal = (error: unknown): never => {
+  if (error instanceof PackageDiscoveryExceeded)
+    throw new Refused({ problem: error.code, message: error.message, status: 503 });
+  throw error;
+};
 
 export async function resolvePodActScript(key: string, page?: string, pointer?: string | null) {
   const ref = parseContributionKey(key);
@@ -52,7 +54,7 @@ export async function resolvePodActScript(key: string, page?: string, pointer?: 
   }
   await requirePackageEnabled(pod.id, podsRoots, await projectPodIds(pointer));
   const { sourceBundle } = await capturePackage(pod);
-  return { sourceBundle, mode: script.mode };
+  return { sourceBundle, podDirectory: pod.directory };
 }
 
 const sourceBundleSchema = z.object({
@@ -72,28 +74,17 @@ const readJsonBase64 = (base64: string) =>
 export function runPodScript(
   step: StepRunner,
   target: { readonly act: DocumentActTarget; readonly sessionId: string },
-  input: Record<string, unknown>,
+  sealedInput: Record<string, unknown>,
   requestId?: string,
   probeRequestId?: string,
 ): Effect.Effect<unknown, Refused> {
   return Effect.gen(function* () {
-    const captured =
-      input.sourcePath != null
-        ? yield* Effect.tryPromise({
-            try: () => freezeScript(input),
-            catch: (error) =>
-              error instanceof PackageDiscoveryExceeded
-                ? new Refused({ problem: error.code, message: error.message, status: 503 })
-                : error instanceof Refused
-                  ? error
-                  : scriptRefused(error instanceof Error ? error.message : String(error)),
-          })
-        : undefined;
-    const sealedInput = captured ? { ...input, sourceBundle: captured.sourceBundle } : input;
+    if (sealedInput.sourcePath != null && sealedInput.sourceBundle == null)
+      return yield* scriptRefused("Original script has no sealed source bundle");
     const model = yield* Effect.try({
       try: () => {
         const bundle = sourceBundleSchema.nullish().parse(sealedInput.sourceBundle);
-        const manifest = bundle?.files.find((file) => file.path === "pod.json");
+        const manifest = bundle?.files.find((file) => file.path.toLowerCase() === "pod.json");
         if (!manifest) return undefined;
         const raw = readJsonBase64(manifest.bytesBase64);
         return raw.for === undefined ? undefined : podModelSchema.parse(raw.for);
@@ -137,51 +128,43 @@ export function runPodScript(
 }
 
 export function requireScriptSuccess(value: unknown): void {
-  const status = value && typeof value === "object" && "status" in value ? value.status : undefined;
-  if (status === "Succeeded") return;
-  const diagnostics: unknown[] =
-    value && typeof value === "object" && "diagnostics" in value && Array.isArray(value.diagnostics)
-      ? value.diagnostics
-      : [];
+  const rec = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+  if (rec?.status === "Succeeded") return;
+  const diagnostics = Array.isArray(rec?.diagnostics) ? rec.diagnostics : [];
   const first = diagnostics.find(
     (entry): entry is { message: string } =>
       !!entry &&
       typeof entry === "object" &&
-      "severity" in entry &&
-      entry.severity === "Error" &&
-      "message" in entry &&
-      typeof entry.message === "string",
+      (entry as { severity?: unknown }).severity === "Error" &&
+      typeof (entry as { message?: unknown }).message === "string",
   );
   const cause = first?.message.split(/\r?\n/, 1)[0]?.trim().slice(0, 300);
   throw new Refused({
-    problem: status === "Cancelled" ? "script.cancelled" : "script.failed",
-    message: `Script execution ${typeof status === "string" ? status : "returned no valid status"}${cause ? `: ${cause}` : ""}`,
-    status: status === "Cancelled" ? 499 : 422,
+    problem: rec?.status === "Cancelled" ? "script.cancelled" : "script.failed",
+    message: `Script execution ${typeof rec?.status === "string" ? rec.status : "returned no valid status"}${cause ? `: ${cause}` : ""}`,
+    status: rec?.status === "Cancelled" ? 499 : 422,
   });
 }
-
-const scriptRunInputs = <F extends { path: string }>(
-  files: readonly F[],
-  sourcePath: unknown,
-): F[] => {
-  const entrypoint = String(sourcePath).replaceAll("\\", "/").trim().toLowerCase();
-  return files.filter(
-    (file) => !/\.csx$/i.test(file.path) || file.path.toLowerCase() === entrypoint,
-  );
-};
 
 export const scriptMemberFacts = (
   pod: string,
   files: readonly { path: string; bytesBase64: string }[],
   sourcePath: unknown,
-) =>
-  scriptRunInputs(files, sourcePath).map((file) => ({
-    kind: "member" as const,
-    probe: { pod, path: file.path },
-    expected: sha256Hex(Buffer.from(file.bytesBase64, "base64")),
-  }));
+) => {
+  const entrypoint = String(sourcePath).replaceAll("\\", "/").trim().toLowerCase();
+  return files
+    .filter((file) => !/\.csx$/i.test(file.path) || file.path.toLowerCase() === entrypoint)
+    .map((file) => ({
+      kind: "member" as const,
+      probe: { pod, path: file.path },
+      expected: sha256Hex(Buffer.from(file.bytesBase64, "base64")),
+    }));
+};
 
-type FrozenScript = { sourceBundle: ScriptingExecute.Req.ScriptPodSourceBundle };
+type FrozenScript = {
+  sourceBundle: ScriptingExecute.Req.ScriptPodSourceBundle;
+  podDirectory?: string;
+};
 
 export async function freezeScript(
   input: Record<string, unknown>,
@@ -191,79 +174,43 @@ export async function freezeScript(
     if (input.workspaceKey != null && typeof input.workspaceKey !== "string")
       throw Error("Invalid Pod workspace identity");
     const workspace = (input.workspaceKey as string | undefined) || "default";
-    const toDiscovery = (error: unknown): never => {
-      throw error instanceof PackageDiscoveryExceeded
-        ? new Refused({ problem: error.code, message: error.message, status: 503 })
-        : error;
-    };
-    const listing = await listPackages().catch(toDiscovery);
+    const listing = await listPackages().catch(toDiscoveryRefusal);
     const pod = listing.packages.find((p) => p.folder === workspace);
     if (!pod) throw Error(`No admitted Pod in workspace '${workspace}'.`);
-    return freezeScript({
-      ...input,
-      sourceBundle: (await capturePackage(pod).catch(toDiscovery)).sourceBundle,
-    });
+    const { sourceBundle } = await capturePackage(pod).catch(toDiscoveryRefusal);
+    await requirePackageEnabled(pod.id).catch(toDiscoveryRefusal);
+    return { sourceBundle, podDirectory: pod.directory };
   }
-  const sourceBundle = structuredClone(
-    input.sourceBundle,
-  ) as ScriptingExecute.Req.ScriptPodSourceBundle;
-  const manifest = sourceBundle.files?.find((file) => file.path === "pod.json");
-  if (manifest) {
-    let id: unknown;
-    try {
-      id = readJsonBase64(manifest.bytesBase64).id;
-    } catch {}
-    if (typeof id === "string") await requirePackageEnabled(id);
-  }
-  const B = scriptPodMemberBounds,
-    S = scriptPodSourceBounds;
-  if (!Array.isArray(sourceBundle.files) || sourceBundle.files.length > B.maxFileCount)
-    throw Error("Invalid Pod source bundle file count");
-  const paths = new Set<string>(),
-    dirs = new Map<string, string>([["", ""]]),
-    srcDirs = new Set<string>(["", "src"]);
-  let total = 0,
-    srcTotal = 0,
-    srcCount = 0;
-  for (const file of sourceBundle.files) {
-    if (!file || typeof file.path !== "string" || !isPackageMember(file.path))
-      throw Error("Invalid captured Pod member");
+  const bundle = sourceBundleSchema.parse(input.sourceBundle);
+  const { maxFileCount, maxFileBytes, maxTotalBytes } = scriptPodMemberBounds;
+  if (bundle.files.length > maxFileCount) throw Error("Invalid Pod source bundle file count");
+  const maxBase64 = Math.ceil(maxFileBytes / 3) * 4;
+  const seen = new Set<string>();
+  const files: ScriptingExecute.Req.ScriptPodSourceFile[] = [];
+  let total = 0;
+  for (const file of bundle.files) {
+    if (!isPackageMember(file.path)) throw Error("Invalid captured Pod member");
     const folded = file.path.toLowerCase();
-    if (paths.has(folded)) throw Error(`Duplicate Pod path: ${file.path}`);
-    paths.add(folded);
+    if (seen.has(folded)) throw Error(`Duplicate Pod path: ${file.path}`);
+    seen.add(folded);
+    const bytes = Buffer.byteLength(file.bytesBase64, "base64");
     if (
-      typeof file.bytesBase64 !== "string" ||
-      file.bytesBase64.length > Math.ceil(B.maxFileBytes / 3) * 4
+      file.bytesBase64.length > maxBase64 ||
+      bytes > maxFileBytes ||
+      (total += bytes) > maxTotalBytes
     )
-      throw Error("Captured Pod file exceeds bounds");
-    const bytes = Buffer.from(file.bytesBase64, "base64");
-    if (bytes.toString("base64") !== file.bytesBase64)
-      throw Error("Captured Pod file is not canonical base64");
-    if (bytes.length > B.maxFileBytes || (total += bytes.length) > B.maxTotalBytes)
-      throw Error("Captured Pod exceeds byte bounds");
-    if (
-      isCompilerSource(file.path) &&
-      (++srcCount > S.maxFileCount ||
-        bytes.length > S.maxFileBytes ||
-        (srcTotal += bytes.length) > S.maxTotalBytes)
-    )
-      throw Error("Captured Pod source exceeds byte bounds or file count");
-    const parts = file.path.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      const dir = parts.slice(0, i).join("/");
-      const prev = dirs.get(dir.toLowerCase());
-      if (prev && prev !== dir) throw Error("Case-colliding Pod directory");
-      dirs.set(dir.toLowerCase(), dir);
-      if (isCompilerSource(file.path)) srcDirs.add(dir);
+      throw Error("Captured Pod exceeds bounds");
+    if (folded === "pod.json") {
+      let id: unknown;
+      try {
+        id = readJsonBase64(file.bytesBase64).id;
+      } catch {}
+      if (typeof id === "string") await requirePackageEnabled(id).catch(toDiscoveryRefusal);
     }
+    if (isCompilerInput(file.path)) files.push({ path: file.path, bytesBase64: file.bytesBase64 });
   }
-  if (
-    srcDirs.size > S.maxDirectoryCount ||
-    dirs.size > B.maxDirectoryCount ||
-    [...dirs.keys()].some((p) => paths.has(p))
-  )
-    throw Error("Invalid captured Pod directories");
   return {
-    sourceBundle: { files: sourceBundle.files.filter((file) => isCompilerInput(file.path)) },
+    sourceBundle: { files },
+    ...(typeof input.podDirectory === "string" ? { podDirectory: input.podDirectory } : {}),
   };
 }

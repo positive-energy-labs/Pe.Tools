@@ -10,7 +10,7 @@ import { emptyListSearch, type ListSearch } from "@pe/host-contracts/agent/list-
 import { Palette, useCollection, type Node } from "@pe/ui/list";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { previousOf, useResourceReading } from "#/host/environment-state";
-import { findOp, findPage, runOp, type FindOp, type FindTarget } from "./run-op";
+import { findOp, findPage, findRevitCommand, runOp, type FindOp, type FindTarget } from "./run-op";
 
 const FACETS = ["Commands", "Views", "Families", "Elements"] as const;
 const groups = [
@@ -408,7 +408,7 @@ function commandRow(row: Capability): FindRow {
     aside: shortcut,
     words: "command",
     refusal: row.availability?.state === "unavailable" ? (row.availability.reason ?? null) : null,
-    op: findOp("revit.apply.command.execute", { commandId }),
+    op: findRevitCommand(commandId),
   };
 }
 

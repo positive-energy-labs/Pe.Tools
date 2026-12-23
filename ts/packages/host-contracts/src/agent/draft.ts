@@ -10,14 +10,14 @@ export const routeStatePatchSchema = z.strictObject({
 });
 export type RouteStatePatch = z.infer<typeof routeStatePatchSchema>;
 
-export const valueRung = <V extends z.ZodType>(value: V) =>
+const valueRung = <V extends z.ZodType>(value: V) =>
   z.object({ value, delete: z.never().optional() });
 export const deletableRung = <V extends z.ZodType>(value: V) =>
   z.object({ value: value.optional(), delete: z.literal(true).optional() });
 export const oneWrite = (rung: { value?: unknown; delete?: true }) =>
   (rung.delete === true) !== Object.hasOwn(rung, "value");
 export const ONE_WRITE = { error: "a rung sets a value or deletes the property: exactly one" };
-export { authorSchema, type Author } from "./author.ts";
+export { authorLabel, authorSchema, type Author } from "./author.ts";
 export const CALLER_META = {
   ref: z
     .string()

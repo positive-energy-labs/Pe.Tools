@@ -35,7 +35,6 @@ import {
 } from "../src/desktop-config.ts";
 import { homeWriteLog, undoHome } from "../src/home-apply.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
-import { nativeViews } from "../src/page-native-view.ts";
 import { pagePublicationExecutor, preparePagePublication } from "../src/page-publication.ts";
 import { createPagesHandler, pageLibrary } from "../src/pages-route.ts";
 import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
@@ -215,7 +214,7 @@ test("relocating a canonical slug rebinds the folder watcher cleanly without dro
   }
 });
 
-test("retired export route is gone, publish validates without Edge capture, and revit-strip CSP/load tokens stay intact", async () => {
+test("retired export route is gone, publish validates without Edge capture, and revit-strip receives a plain Page", async () => {
   const root = await makeTempRoot("pe-pages-contracts-");
   const pagesRoot = join(root, "Pages");
   const stored = stateFixture(join(root, "state", "Pages"));
@@ -255,15 +254,23 @@ test("retired export route is gone, publish validates without Edge capture, and 
   const peJs = pageLibrary("/pages/pe.js");
   expect(peJs).toBeTruthy();
   expect(peJs).not.toContain("pe.work =");
+  for (const retired of [
+    "x-pe-page-load",
+    "/pe/native-view",
+    "/pages/:slug/call",
+    "/pages/:slug/act",
+    "/pages/:slug/actions",
+    "/pages/:slug/find",
+  ])
+    expect(peJs).not.toContain(retired);
   expect(peJs).not.toContain("pe.pane-probe");
   expect(peJs).not.toContain("pe.pane-presented");
   expect(peJs).toContain("pe.focus-return");
   expect(peJs).toContain("pe.strip-extent");
 
-  const views = nativeViews();
   const handler = asCaller(
     human,
-    createPagesHandler([pagesRoot], undefined, undefined, undefined, stored, null, views),
+    createPagesHandler([pagesRoot], undefined, undefined, undefined, stored),
   );
   const exportRes = await handler(
     new Request("http://127.0.0.1:5180/pages/strip-page/export", {
@@ -274,22 +281,28 @@ test("retired export route is gone, publish validates without Edge capture, and 
   );
   expect(exportRes.status).toBe(405);
 
-  const credential = views.register({ surface: "revit-strip", session: "revit-session-1" });
   const docRes = await handler(
-    new Request("http://127.0.0.1:5180/pages/strip-page/", {
-      headers: {
-        "sec-fetch-dest": "document",
-        "x-pe-native-view": credential,
+    new Request(
+      "http://127.0.0.1:5180/pages/strip-page/?surface=revit-strip&session=revit-session-1",
+      {
+        headers: {
+          "sec-fetch-dest": "document",
+        },
       },
-    }),
+    ),
   );
   expect(docRes.status).toBe(200);
-  expect(docRes.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
+  expect(docRes.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
   const html = await docRes.text();
   expect(html).toContain('<meta name="pe-page" content="page:@pages/strip-page">');
-  expect(html).toContain('<meta name="pe-page-load" content="');
-  expect(html).toContain('<meta name="pe-native-view" data-surface="revit-strip">');
-  expect(html).not.toContain("data-load=");
+  expect(html).not.toContain("pe-page-load");
+  const visit = await handler(
+    new Request("http://127.0.0.1:5180/pages/strip-page/?target=doc-a", {
+      headers: { "sec-fetch-dest": "document" },
+    }),
+  );
+  expect(visit.status).toBe(302);
+  expect(visit.headers.get("location")).toContain("target=doc-a");
 });
 
 test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never leaks project pe-agent declarations", async () => {

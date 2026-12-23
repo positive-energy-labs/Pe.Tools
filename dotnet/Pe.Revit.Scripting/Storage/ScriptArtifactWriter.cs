@@ -20,12 +20,15 @@ public sealed class ScriptArtifactWriter {
 
     public IReadOnlyList<ScriptArtifactData> Artifacts => this._artifacts;
 
-    public IReadOnlyList<string> Inputs { get; private set; } = [];
-
     private string RunRoot => this._resolvedRunRoot ??= PodRuns.NewRunFolder(this._podId);
 
-    internal void WriteInput(object metadata, IReadOnlyList<PodRunInputFile> files) =>
-        this.Inputs = PodRuns.WriteInputIn(this.RunRoot, metadata, files);
+    internal void WriteSource(PodReceipt receipt, string executionId, string? name) {
+        var source = receipt.MemberPath is { } path
+            ? (object)new { kind = "pod-bundle", pod = receipt.PodId, path, sha256 = receipt.MemberSha256 }
+            : new { kind = "operation", name };
+        var json = JsonConvert.SerializeObject(new { operation = "scripting.execute", executionId, source });
+        StoredFile.WriteAtomic(Path.Combine(this.RunRoot, "input.json"), System.Text.Encoding.UTF8.GetBytes(json));
+    }
 
     internal ScriptArtifactData WriteReceipt(PodReceipt receipt) {
         var path = PodRuns.WriteReceiptIn(this.RunRoot, receipt, []);
@@ -82,10 +85,10 @@ public sealed class ScriptArtifactWriter {
         var normalized = SettingsPathing.NormalizeRelativePath(relativePath, nameof(relativePath));
         if (string.IsNullOrWhiteSpace(normalized))
             throw new ArgumentException("Artifact relative path is required.", nameof(relativePath));
-        if (string.Equals(Path.GetFileName(normalized), "receipt.json", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("receipt.json is the run's own file; name the artifact something else.", nameof(relativePath));
-        if (this.Inputs.Any(input => string.Equals(input, normalized, StringComparison.OrdinalIgnoreCase)))
-            throw new ArgumentException($"{normalized} is the run's consumed input; name the artifact something else.", nameof(relativePath));
+        var name = Path.GetFileName(normalized);
+        if (string.Equals(name, "receipt.json", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "input.json", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"{name} belongs to the run. Name the artifact something else.", nameof(relativePath));
 
         var root = Path.GetFullPath(this.RunRoot);
         var fullPath = Path.GetFullPath(Path.Combine(root, normalized.Replace('/', Path.DirectorySeparatorChar)));

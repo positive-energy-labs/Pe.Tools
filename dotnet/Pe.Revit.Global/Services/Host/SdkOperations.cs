@@ -24,7 +24,7 @@ public static class SdkOperations {
         Converters = [new StringEnumConverter()]
     };
 
-    public static IDisposable Bind(PeOperationCatalog catalog, RevitTaskQueue queue) {
+    public static void Bind(PeOperationCatalog catalog, RevitTaskQueue queue) {
         var modules = HostRuntime.RequireModuleRegistry();
         OperationMonitor.Attach(RevitUiSession.CurrentUIApplication.Application);
         _ = OpRegistry.RegisterFromLoadedPeAssemblies();
@@ -32,24 +32,17 @@ public static class SdkOperations {
             () => RevitUiSession.CurrentUIApplication,
             message => Log.Information("Revit scripting notification: {Message}", message)
         );
-        try {
-            _ = OpRegistry.Bind(new RequestService(queue, modules, new ThrottleGate()), new RevitDataRequestService(), scripting);
-            var operations = OpRegistry.All.Where(op => op.Key != "op.cancel").ToArray();
-            foreach (var op in operations)
-                catalog.BindAsyncWithEvidence(op.Key, (uiApp, requestId, body, target, via, lateSettle, ct) =>
-                    ProductOpDispatcher.RunSdkAsync(op, uiApp, requestId, body, target, via, lateSettle, ct, queue, scripting));
-            Log.Information("SDK op catalog bound {Count} product operations.", operations.Length);
-            return scripting;
-        } catch {
-            scripting.Dispose();
-            throw;
-        }
+        _ = OpRegistry.Bind(new RequestService(queue, modules, new ThrottleGate()), new RevitDataRequestService(), scripting);
+        var operations = OpRegistry.All.Where(op => op.Key != "op.cancel").ToArray();
+        foreach (var op in operations)
+            catalog.BindAsyncWithEvidence(op.Key, (uiApp, requestId, body, target, via, lateSettle, ct) =>
+                ProductOpDispatcher.RunSdkAsync(op, uiApp, requestId, body, target, via, lateSettle, ct, queue));
+        Log.Information("SDK op catalog bound {Count} product operations.", operations.Length);
     }
 
     [Op("op.cancel", OpSubject.None, OpTouches.Metadata,
         Does = "Signal cooperative cancellation to one in-flight bridge request, named by the requestId it was sent under. The operation stops at its next checkpoint and answers with a cancelled outcome; work already committed inside Revit is not undone, and an operation that never checks its token cannot be interrupted.",
         Title = "Cancel Bridge Request",
-        Actor = OpActor.Any,
         Finds = ["cancel", "stop", "abort", "request", "timeout"],
         Tier = OpTier.Expert)]
     private static Task<OpCancelData> CancelAsync(OpCancelRequest request, SessionWrite scope, CancellationToken cancellationToken) =>

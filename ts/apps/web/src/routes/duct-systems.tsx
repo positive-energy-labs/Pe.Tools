@@ -67,16 +67,7 @@ function DuctSystemsRoute() {
 function useDuctSystemsScreen(
   hvac: WorkSurface<"duct-systems", typeof ductSystemsWork.schema>,
 ): WorkView {
-  const {
-    page,
-    patch,
-    selected,
-    select,
-    search,
-    document: documentKey,
-    target,
-    fixture,
-  } = hvac.place;
+  const { page, patch, selected, select, search, document: documentKey, target } = hvac.place;
   const systemSubject = useMemo(
     () => openSet(page.system, (system) => patch({ system }), { max: DUCTS_DETAIL_LIMIT }),
     [page.system, patch],
@@ -94,17 +85,14 @@ function useDuctSystemsScreen(
     [systemSubject.value, fanScope],
   );
 
-  const roster = useRead<DuctsRosterData>(rosterReadDef, target || fixture ? {} : null, {
+  const roster = useRead<DuctsRosterData>(rosterReadDef, target ? {} : null, {
     target,
-    fixture,
   });
-  const network = useRead<DuctsNetworkData>(networkRead, target || fixture ? scopeArgs : null, {
+  const network = useRead<DuctsNetworkData>(networkRead, target ? scopeArgs : null, {
     target,
-    fixture,
   });
-  const pricing = useRead<DuctsPricingData>(pricingRead, target || fixture ? scopeArgs : null, {
+  const pricing = useRead<DuctsPricingData>(pricingRead, target ? scopeArgs : null, {
     target,
-    fixture,
   });
   const displayed = useDisplayedRead(pricing);
 

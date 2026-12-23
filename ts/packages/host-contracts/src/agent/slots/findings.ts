@@ -20,7 +20,7 @@ export const FINDINGS_DOORS = {
   retract: "findings.retract",
 } as const;
 
-export const stampSchema = z.strictObject({ by: authorSchema, at: z.iso.datetime() });
+const stampSchema = z.strictObject({ by: authorSchema, at: z.iso.datetime() });
 
 const base = {
   id: z.string().min(1),

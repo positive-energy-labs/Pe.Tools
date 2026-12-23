@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>Pe.App</Name>
+    <Assembly>Pe.App\Pe.App.dll</Assembly>
+    <AddInId>43B12CEC-8FCF-4E33-AF86-904DCF056087</AddInId>
+    <FullClassName>Pe.Revit.Generated.Application</FullClassName>
+    <VendorId>Development</VendorId>
+    <VendorDescription>Positive Energy</VendorDescription>
+    <AllowLoadingIntoExistingSession>No</AllowLoadingIntoExistingSession>
+  </AddIn>
+  <ManifestSettings>
+    <UseRevitContext>False</UseRevitContext>
+    <ContextName>Pe.Tools</ContextName>
+  </ManifestSettings>
+</RevitAddIns>

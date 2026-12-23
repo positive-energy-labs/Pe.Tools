@@ -1,8 +1,7 @@
-import { Suspense, useContext, type ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { Loading, Pane } from "@pe/ui/pane";
 import { OutcomeDetails } from "@pe/ui/write";
-import { RouteVisibility } from "@pe/web-kernel/shell/activity";
 import { RouteBand } from "#/navigation/route-controls";
 
 const plainRoutes = {
@@ -59,7 +58,6 @@ export function PlainRoute<K extends PlainRouteKey>({
 }) {
   const bodies: Readonly<Record<string, PaneContent>> = panes;
   const kinds: Readonly<Record<string, "scroll" | "fill">> = plainRoutes[route];
-  const visible = useContext(RouteVisibility);
   const entry = routeManifest.find((item) => item.key === route);
   const name = entry?.title ?? route;
   const words: Readonly<Record<string, { title: string; purpose: string }>> = entry?.panes ?? {};
@@ -73,7 +71,7 @@ export function PlainRoute<K extends PlainRouteKey>({
         id={id}
         title={words[id]?.title ?? id}
         help={words[id]?.purpose}
-        busy={visible && bodies[id]?.busy}
+        busy={bodies[id]?.busy}
         scroll={fill ? "clip" : "auto"}
         body={fill ? "flush" : "inset"}
       >

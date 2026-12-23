@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { SessionObservation } from "./sdk-contract.ts";
 
 export const pagePublicationSchema = z.strictObject({
   kind: z.literal("page"),
@@ -48,36 +47,7 @@ export const threadPresenceSchema = z.strictObject({
   visible: z.boolean(),
   focused: z.boolean(),
 });
-export const bootstrapAlignmentSchema = z.strictObject({
-  id: z.string().min(1).max(200),
-  year: z.string().regex(/^20\d{2}$/),
-  confirmedVersion: z.string().min(1),
-});
 
-export const sessionMayBeLive = (row: SessionObservation) =>
-  row.case !== "gone-receipt" &&
-  row.case !== "stopped-receipt" &&
-  (row.case !== "failed-receipt" || row.failure.source === "journal");
-
-export function bootstrapBlockers(rows: readonly SessionObservation[]): string[] {
-  return rows.flatMap((row) => {
-    if (!sessionMayBeLive(row)) return [];
-    if (row.case === "unrecognised") return ["Revit process state could not be verified"];
-    const process =
-      "process" in row
-        ? row.process
-        : row.case === "failed-receipt" && row.failure.source === "journal"
-          ? row.failure.process
-          : row.case === "controlled-pending" && row.attempt.attempt === "launched"
-            ? row.attempt.process
-            : null;
-    return [
-      `Revit ${row.year} ${"id" in row ? row.id : "started from its icon"}${process ? ` pid ${process.pid}` : " (starting)"}`,
-    ];
-  });
-}
-type Principal = "read" | "caller" | "human" | "human-or-pea";
-export type PeRoutePermission = Principal | "admin" | "grant" | "operation";
 type Owner = "history" | "pe" | "pages" | "gateway" | "plugins";
 
 export function route<const P extends string, B extends z.ZodType, O extends z.ZodType>(
@@ -85,9 +55,7 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
   path: P,
   body: B,
   output: O,
-  principal: Principal,
   owner: Owner,
-  permission: PeRoutePermission,
   format: "json" | "stream" | "asset" = "json",
   encoding: "json" | "text" = "json",
 ) {
@@ -106,8 +74,6 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
     body,
     output,
     error: peErrorSchema,
-    principal,
-    permission,
     owner,
     format,
     encoding,

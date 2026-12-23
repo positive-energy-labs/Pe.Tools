@@ -1,5 +1,4 @@
 import { routeStatePatchSchema, type RouteStatePatch } from "./draft.ts";
-import type { RouteWriteKind } from "./route-doc.ts";
 import type { Author } from "./author.ts";
 import type { GraphJsonValue as JsonValue } from "./route-graph.ts";
 import { z } from "zod";
@@ -171,23 +170,19 @@ export const workWriteSchema = z.object({
 export type WorkWriteAck = {
   key: WorkKey;
   kind: "apply" | "restore" | "publish";
-  by: import("./route-doc.ts").WorkAuthor;
-  actor: ShellTimelineActor;
-  eventScope: { document: DocumentKey } | null;
+  by: Author | "unknown";
+  author: string | null;
+  actor: ShellTimelineActor | null;
   press: string | null;
-  step?: string;
   label?: string;
   meta?: JsonValue;
-  detail?: "unavailable";
   restoreOf?: number;
   receiptId?: string;
   base: number;
   revision: number;
   patches: RouteStatePatch[];
   inverse: RouteStatePatch[];
-  undoable: boolean;
   at: number;
-  replay?: true;
 };
 
 export const workEditRecordSchema = z.object({
@@ -197,6 +192,7 @@ export const workEditRecordSchema = z.object({
   changes: z.array(
     z.object({
       path: z.array(z.union([z.string(), z.number()])),
+      created: z.number().int().positive().optional(),
       before: z.unknown().optional(),
       after: z.unknown().optional(),
     }),
@@ -205,12 +201,14 @@ export const workEditRecordSchema = z.object({
   label: z.string().trim().min(1).optional(),
   meta: historyMetaSchema.optional(),
   receipt: z.string().min(1).optional(),
+  continues: z.literal(true).optional(),
   restores: z.number().int().positive().optional(),
   undone: z.literal(true).optional(),
   consumedBy: z.string().min(1).optional(),
 });
 export type WorkEditRecord = z.infer<typeof workEditRecordSchema>;
 export interface WorkEdit {
+  readonly author: string | null;
   readonly revision: number;
   readonly base: number;
   readonly record: WorkEditRecord;
@@ -227,14 +225,7 @@ export type RouteStateWriteResult =
       result?: unknown;
       write: WorkWriteAck;
     }
-  | {
-      ok: false;
-      kind: RouteWriteKind;
-      error: string;
-      hint: string;
-      code?: import("./route-doc.ts").RouteRefusalCode;
-      revision?: number;
-    }
+  | import("./route-doc.ts").RouteRefusal
   | {
       ok: false;
       kind: "refused";

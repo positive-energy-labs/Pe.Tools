@@ -22,19 +22,15 @@ import { Clock, Effect } from "effect";
 
 export type DocumentSelection = DocumentKey | (DocumentActTarget & { session?: string });
 
-export function commandLeafRefusal(
-  operationKey: string,
-  command: string | undefined,
-): string | null {
-  const leaf = linkedCatalog().entries.get(operationKey);
-  if (!leaf?.internal) return null;
-  const owner =
-    command &&
-    linkedCatalog().entries.get(command.startsWith("route:") ? command : `command:${command}`);
-  return owner &&
-    owner.uses.some((use) => (typeof use === "string" ? use : use.key) === operationKey)
+export type LeafRoute = "capabilities.act";
+
+export function commandLeafRefusal(operationKey: string, route?: LeafRoute): string | null {
+  const { entries } = linkedCatalog();
+  if (!entries.get(operationKey)?.internal) return null;
+  const owner = route && entries.get(`route:${route}`);
+  return owner?.uses.some((use) => (typeof use === "string" ? use : use.key) === operationKey)
     ? null
-    : `Command '${command ?? "(none)"}' does not declare Internal leaf '${operationKey}'`;
+    : `Command '${route ?? "(none)"}' does not declare Internal leaf '${operationKey}'`;
 }
 
 export function fleetRosterRow(

@@ -1,7 +1,16 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { documentKeySchema, feedDep, type DocumentBasisRef } from "@pe/host-contracts/agent";
+import {
+  actionReceiptSchema,
+  actionStatusSchema,
+  normalizePersistedReceipt,
+  documentKeySchema,
+  feedDep,
+  touchedSchema,
+  type ActionReceipt,
+  type DocumentBasisRef,
+} from "@pe/host-contracts/agent";
 import {
   ActionJournal,
   AuthorityDb,
@@ -26,7 +35,7 @@ import {
 } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { createCasStore } from "@pe/host-internal/cas";
-import { closeSharedPeDb, openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { closeSharedPeDb, openPeDb, sharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { eq } from "drizzle-orm";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
@@ -36,18 +45,19 @@ import { desktopBlobStoreLayer } from "../src/local/blob-store.ts";
 import { desktopCacheDbLayer } from "../src/local/cache-db.ts";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { feedResponse } from "../src/feed.ts";
-import { HostFacts } from "../src/host-facts.ts";
-import { actionDrainer } from "../src/receipt-export.ts";
-import { effectTest } from "./effect-test.ts";
+import { HostFacts, persistedReceiptSchema } from "../src/host-facts.ts";
+import { actionSubscriber } from "../src/receipt-export.ts";
+import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
+import { buildRuns } from "../src/runs.ts";
+import { bootHost, DOC_KEY, DOC_FENCE, SESSION_ID, jsonReply } from "./action-host.ts";
+import { effectTest, settle } from "./effect-test.ts";
 
-test("the tail delivers startup commits in order, protects export, bounds replay and closes streams after final flush", async () => {
+test("the tail delivers startup commits in order, bounds replay and closes streams after final flush", async () => {
   const root = mkdtempSync(join(tmpdir(), "pe-facts-"));
   const db = openPeDb(join(root, "pe.db"));
-  let cursor = 0;
   const facts = new HostFacts(() => db, Date.now, undefined, {
     page: 2,
     retainFacts: 3,
-    receiptCursor: () => cursor,
   });
   const read = (key: string) => ({ kind: "reading", key, dep: feedDep.shell }) as const;
   const connect = (after: number) =>
@@ -72,8 +82,7 @@ test("the tail delivers startup commits in order, protects export, bounds replay
     );
     await facts.flush();
     expect(seen).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(facts.floor).toBe(1);
-    cursor = 6;
+    expect(facts.floor).toBe(4);
     await facts.appendAll([read("seven"), read("eight")]);
     await facts.flush();
     expect(facts.floor).toBe(6);
@@ -97,50 +106,59 @@ test("the tail delivers startup commits in order, protects export, bounds replay
   }
 });
 
-effectTest(
-  "export drains only terminal recognized actions admitted after boot, with the journal's durable join",
-  () =>
-    Effect.gen(function* () {
-      const ctx = yield* Layer.build(
-        hostCoreLayer().pipe(Layer.provideMerge(createInMemoryTestLayer().layer)),
+effectTest("export follows only new recognized settlements on the journal feed", () =>
+  Effect.gen(function* () {
+    const root = mkdtempSync(join(tmpdir(), "pe-actions-"));
+    const path = join(root, "pe.db");
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        closeSharedPeDb(path);
+        rmSync(root, { recursive: true, force: true });
+      }),
+    );
+    const ctx = yield* Layer.build(
+      hostCoreLayer().pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(createInMemoryTestLayer().layer, desktopAuthorityDbLayer(path)),
+        ),
+      ),
+    );
+    const db = Context.get(ctx, AuthorityDb);
+    const journal = Context.get(ctx, ActionJournal);
+    const human = {
+      requestId: crypto.randomUUID(),
+      caller: { kind: "human", via: "cli" },
+      readOnly: false,
+    } as const;
+    const run = (id: string, key = "host.ops.catalog") =>
+      Effect.gen(function* () {
+        const command: Command<null, null> = {
+          key,
+          bind: () =>
+            Effect.succeed({
+              target: { kind: "host" },
+              claims: [],
+              consumes: [],
+              footprint: [],
+              prepared: null,
+            }),
+          run: () => Effect.succeed({ result: true }),
+        };
+        const receipt = yield* journal.execute(command, null, yield* writer(human), {
+          id,
+          wait: true,
+        });
+        expect(receipt.state).toBe("succeeded");
+      }).pipe(
+        Effect.provide(ctx),
+        Effect.provideService(RequestIdentity, human),
+        Effect.provide(FeedDepsNoopLayer),
       );
-      const db = Context.get(ctx, AuthorityDb);
-      const journal = Context.get(ctx, ActionJournal);
-      const human = {
-        requestId: crypto.randomUUID(),
-        caller: { kind: "human", via: "cli" },
-        readOnly: false,
-      } as const;
-      const run = (id: string, key = "host.ops.catalog") =>
-        Effect.gen(function* () {
-          const command: Command<null, null> = {
-            key,
-            bind: () =>
-              Effect.succeed({
-                target: { kind: "host" },
-                claims: [],
-                consumes: [],
-                footprint: [],
-                prepared: null,
-              }),
-            run: () => Effect.succeed({ result: true }),
-          };
-          const receipt = yield* journal.execute(command, null, yield* writer(human), {
-            id,
-            wait: true,
-          });
-          expect(receipt.state).toBe("succeeded");
-        }).pipe(
-          Effect.provide(ctx),
-          Effect.provideService(RequestIdentity, human),
-          Effect.provide(FeedDepsNoopLayer),
-        );
-      yield* run("before");
-      const boot = yield* db.read((tx) => tx.select().from(peDbSchema.command).get()!.firstSeq);
-      const events: Record<string, unknown>[] = [];
-      const drainer = actionDrainer(
-        db,
-        boot,
+    yield* run("before");
+    const facts = new HostFacts(() => sharedPeDb(path), Date.now);
+    const events: Record<string, unknown>[] = [];
+    facts.subscribe(
+      actionSubscriber(
         {
           installId: crypto.randomUUID(),
           processSessionId: crypto.randomUUID(),
@@ -151,25 +169,23 @@ effectTest(
           commit: "a".repeat(40),
         },
         (event) => events.push(event.properties),
-      );
-      yield* run("unknown", "test.unknown");
-      yield* run("after");
-      yield* drainer.drainActions();
-      yield* drainer.drainActions();
-      const kv = yield* db.read((tx) => tx.select().from(peDbSchema.kv).all());
-      const opaque = (kind: string) =>
-        kv.find((row) => row.ns === "opaque" && row.key === JSON.stringify([kind, "after"]))?.value;
-      expect(opaque("action")).toBeTruthy();
-      expect(opaque("action-request")).toBeTruthy();
-      expect(events).toHaveLength(1);
-      expect(events[0]).toMatchObject({
-        op: "host.ops.catalog",
-        outcome: "succeeded",
-        action_id: opaque("action"),
-        request_id: opaque("action-request"),
-      });
-      expect(drainer.actionCursor()).toBeGreaterThan(boot);
-    }),
+      ),
+    );
+    yield* run("unknown", "test.unknown");
+    const id = crypto.randomUUID();
+    yield* run(id);
+    yield* Effect.promise(() => facts.flush());
+    yield* Effect.promise(() => facts.close());
+    const kv = yield* db.read((tx) => tx.select().from(peDbSchema.kv).all());
+    expect(kv.some((row) => row.ns === "opaque")).toBe(false);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      op: "host.ops.catalog",
+      outcome: "succeeded",
+      action_id: id,
+      request_id: id,
+    });
+  }),
 );
 
 const hostKey = documentKeySchema.parse("doc:space-host");
@@ -647,5 +663,421 @@ effectTest(
         }),
       );
       rmSync(root, { recursive: true, force: true });
+    }),
+);
+
+const oldWrite = {
+  kind: "unauthorized",
+  transactions: ["Stray Edit"],
+  added: 2,
+  modified: 1,
+  deleted: 0,
+};
+const wrote = touchedSchema.parse({ ...oldWrite, kind: "wrote" });
+const startedAt = "2026-12-21T14:55:00.000Z";
+const failure = { state: "failed", error: "The read committed Stray Edit.", status: 500 } as const;
+
+test("live SDK and bridge responses reject the retired write tag", async () => {
+  const host = await bootHost({
+    exchange: (_, request) => {
+      const { key, requestId } = JSON.parse(request.body!);
+      return jsonReply(
+        {
+          transport: key,
+          requestId,
+          key,
+          verdict: "failed",
+          code: "UnauthorizedCommit",
+          detail: failure.error,
+          ranOn: { key: DOC_KEY, fence: DOC_FENCE },
+          ...(key === "sdk" && {
+            opReceipt: {
+              requestId,
+              key,
+              pid: process.pid,
+              processStartUtc: startedAt,
+              verdict: "failed",
+            },
+          }),
+          touched: oldWrite,
+        },
+        500,
+      );
+    },
+  });
+  try {
+    for (const key of ["sdk", "bridge"]) {
+      const { outcome } = await settle(
+        host.fleet.dispatch({
+          requestId: crypto.randomUUID(),
+          intentSha: sha256Hex(key),
+          sessionId: SESSION_ID,
+          key,
+          body: {},
+          target: { key: DOC_KEY, fence: DOC_FENCE },
+          via: null,
+        }),
+      );
+      expect(outcome.kind).toBe("failed");
+      if (outcome.kind === "failed") {
+        expect(outcome.touched).toBeUndefined();
+        if (key === "bridge") expect(outcome.bridgeReply).toBe("invalid-touched");
+      }
+    }
+  } finally {
+    await host.close();
+  }
+});
+
+effectTest(
+  "reopened actions preserve old writes and script results without rewriting history or granting a basis",
+  () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "pe-reopen-"));
+      const path = join(root, "pe.db");
+      const human = {
+        requestId: crypto.randomUUID(),
+        caller: { kind: "human", via: "local" },
+        readOnly: false,
+      } as const;
+      const target = {
+        kind: "document",
+        key: hostKey,
+        fence: opening,
+        session: SESSION_ID,
+      } as const;
+      const command: Command<null, null> = {
+        key: "test.read",
+        bind: () =>
+          Effect.succeed({ target, prepared: null, claims: [], footprint: [], consumes: [] }),
+        run: () => Effect.succeed({ result: { sized: true } }),
+      };
+      const id = crypto.randomUUID();
+      const intentSha = sha256Hex(id);
+      const started = {
+        id,
+        key: command.key,
+        caller: human.caller,
+        target,
+        input: {},
+        startedAt,
+        basis: null,
+        effects: [],
+        consumes: [],
+        prepared: { state: "unprepared" },
+        recovery: [],
+        retirements: "none",
+        state: "running",
+        steps: [],
+      };
+      const preflight = {
+        id: "preflight",
+        key: "test.preflight",
+        kind: "native",
+        transport: "bridge",
+        input: {},
+        state: "succeeded",
+        result: { ok: true },
+        touched: { kind: "none" },
+        bridgeReply: "touched",
+      };
+      const sdk = {
+        ...started,
+        ...failure,
+        steps: [
+          preflight,
+          {
+            id: "sdk",
+            kind: "native",
+            key: command.key,
+            input: {},
+            transport: "sdk",
+            ...failure,
+            touched: oldWrite,
+            opReceipt: {
+              requestId: "sdk",
+              key: command.key,
+              pid: 4242,
+              processStartUtc: startedAt,
+              verdict: "failed",
+            },
+          },
+        ],
+      };
+      const bridgeStep = {
+        id: "bridge",
+        key: "test.bridge",
+        kind: "native",
+        transport: "bridge",
+        input: {},
+        bridgeReply: "touched",
+        ...failure,
+        touched: oldWrite,
+      };
+      const bridge = {
+        ...started,
+        id: crypto.randomUUID(),
+        key: bridgeStep.key,
+        ...failure,
+        caller: { kind: "pea", context: "ctx", thread: "thread" },
+        steps: [bridgeStep],
+      };
+      const success = {
+        ...started,
+        id: crypto.randomUUID(),
+        state: "succeeded" as const,
+        result: { healed: 2 },
+        steps: [{ ...preflight, id: "normal", touched: wrote }],
+      };
+      const script = {
+        ...started,
+        id: crypto.randomUUID(),
+        key: "scripting.execute",
+        state: "succeeded" as const,
+        result: {
+          status: "Succeeded",
+          held: "Saving this project is the person's to do.",
+          heldDetails: {
+            origin: { threadId: "thread", runId: "turn" },
+            documents: [{ act: "synchronize", documentKey: hostKey }],
+          },
+        },
+      };
+      const liveId = crypto.randomUUID();
+      const { hostFact, command: commands } = peDbSchema;
+      const stored = () => {
+        const db = openPeDb(path);
+        try {
+          return {
+            commands: db.db
+              .select({ id: commands.id, json: commands.receiptJson })
+              .from(commands)
+              .all(),
+            facts: db.db
+              .select({ seq: hostFact.seq, json: hostFact.payloadJson })
+              .from(hostFact)
+              .all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const execute = (actionId: string) =>
+        Effect.gen(function* () {
+          const journal = yield* ActionJournal;
+          return yield* journal.execute(command, null, yield* writer(human), {
+            id: actionId,
+            intentSha,
+            wait: true,
+          });
+        });
+      const journalLifetime = <A, E, R>(body: Effect.Effect<A, E, R>) =>
+        body.pipe(
+          Effect.provide(
+            hostCoreLayer().pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(createInMemoryTestLayer().layer, desktopAuthorityDbLayer(path)),
+              ),
+            ),
+          ),
+          Effect.provideService(RequestIdentity, human),
+          Effect.provide(FeedDepsNoopLayer),
+          Effect.ensuring(Effect.sync(() => closeSharedPeDb(path))),
+        );
+      try {
+        yield* journalLifetime(
+          Effect.gen(function* () {
+            const db = yield* AuthorityDb;
+            yield* db.tx("prior receipts", (tx) => {
+              let createdMs = Date.parse(startedAt);
+              for (const row of [sdk, bridge, success, script]) {
+                const versions = row === sdk ? [started, row] : [row];
+                const seqs = versions.map(
+                  (receipt) =>
+                    tx
+                      .insert(hostFact)
+                      .values({
+                        kind: "receipt",
+                        createdMs: createdMs++,
+                        payloadJson: JSON.stringify({
+                          id: row.id,
+                          deps: [feedDep.receipts(hostKey)],
+                          receipt,
+                        }),
+                      })
+                      .returning({ seq: hostFact.seq })
+                      .get().seq,
+                );
+                tx.insert(commands)
+                  .values({
+                    id: row.id,
+                    receiptId: row.id,
+                    key: row.key,
+                    intentSha,
+                    revision: versions.length,
+                    firstSeq: seqs[0]!,
+                    state: row.state,
+                    receiptJson: JSON.stringify(row),
+                    createdMs,
+                    updatedMs: createdMs,
+                    dispatchedMs: createdMs,
+                  })
+                  .run();
+              }
+            });
+            expect((yield* execute(liveId)).state).toBe("succeeded");
+          }),
+        );
+        const disk = stored();
+        expect(JSON.parse(disk.commands.find((c) => c.id === liveId)!.json)).not.toHaveProperty(
+          "basis",
+        );
+        yield* journalLifetime(
+          Effect.gen(function* () {
+            const journal = yield* ActionJournal;
+            const rows = actionReceiptSchema
+              .array()
+              .parse(yield* journal.read({ document: hostKey }));
+            expect(actionStatusSchema.array().parse(rows)).toHaveLength(5);
+            const find = (key: string) => rows.find((r) => r.id === key);
+            expect(find(id)).toMatchObject({
+              ...failure,
+              steps: [{ touched: { kind: "none" } }, { touched: wrote }],
+            });
+            expect(find(bridge.id)).toMatchObject({ ...failure, steps: [{ touched: wrote }] });
+            expect(find(success.id)).toMatchObject({
+              basis: null,
+              result: success.result,
+              steps: [{ touched: wrote }],
+            });
+            expect(find(script.id)).toMatchObject({ result: script.result });
+            expect(find(liveId)).toMatchObject({
+              state: "succeeded" as const,
+              result: { sized: true },
+            });
+            expect(find(liveId)).not.toHaveProperty("basis");
+            expect(actionReceiptSchema.array().parse(yield* journal.read({ id }))).toEqual([
+              find(id),
+            ]);
+            expect(actionReceiptSchema.parse(yield* execute(id))).toEqual(find(id));
+          }),
+        );
+        const db = openPeDb(path);
+        const facts = new HostFacts(() => db, Date.now);
+        yield* Effect.promise(async () => {
+          try {
+            const { gap, entries } = facts.read(0);
+            expect(gap).toBe(false);
+            const latest = new Map<string, { revision: number; action: ActionReceipt }>();
+            for (const { event } of entries) {
+              if (event.kind !== "receipt" || event.receipt.body.kind !== "action") continue;
+              const action = event.receipt.body.value;
+              latest.set(action.id, { revision: event.receipt.revision, action });
+            }
+            expect(latest.get(script.id)?.action).toMatchObject({ result: script.result });
+            const stream = feedResponse(facts, new Request("http://pe/feed?after=0"));
+            await facts.close();
+            const text = await stream.text();
+            for (const key of [id, bridge.id, success.id, script.id, liveId])
+              expect(text).toContain(key);
+            expect(text).not.toContain('"unauthorized"');
+            const events = projectShellTimeline(hostKey, [], entries).events;
+            expect(events.map((e) => [e.source.id, e.kind])).toEqual(
+              expect.arrayContaining([
+                [id, "run-start"],
+                [id, "run-failed"],
+                [bridge.id, "run-failed"],
+                [success.id, "run-succeeded"],
+                [script.id, "run-succeeded"],
+                [liveId, "run-succeeded"],
+              ]),
+            );
+            const restore = actionReceiptSchema.parse({
+              ...bridge,
+              id: crypto.randomUUID(),
+              steps: [
+                {
+                  ...bridgeStep,
+                  id: "restore",
+                  touched: {
+                    kind: "restoreFailed",
+                    views: [
+                      { view: { documentKey: hostKey, uniqueId: "v1", id: 1 }, left: ["crop"] },
+                    ],
+                  },
+                },
+              ],
+            });
+            const cards = buildRuns(
+              {
+                receipts: [...latest.values(), { revision: 1, action: restore }],
+                works: [],
+                machine: null,
+              },
+              Date.now(),
+            );
+            for (const key of ["native:sdk", "native:bridge"])
+              expect(cards.find((c) => c.key === key)).toMatchObject({
+                group: "failed",
+                verb: "wrote",
+                detail: JSON.stringify(wrote),
+              });
+            expect(cards.find((c) => c.key === "action:" + id)).toMatchObject({
+              group: "failed",
+              verb: "failed",
+            });
+            expect(
+              cards.some((c) => c.key === "native:normal" || c.key === "action:" + success.id),
+            ).toBe(false);
+            expect(cards.every((c) => !("basis" in c))).toBe(true);
+            expect(cards.some((c) => c.verb === "restoreFailed")).toBe(true);
+          } finally {
+            await facts.close();
+            db.close();
+          }
+        });
+        expect(stored()).toEqual(disk);
+        const grant = { thread: "thread", lifetime: { key: hostKey, fence: opening } };
+        for (const basis of [
+          { kind: "grant", ...grant, headRevision: 1 },
+          { kind: "full-access", ...grant },
+          { kind: "human" },
+        ])
+          expect(actionReceiptSchema.safeParse({ ...success, basis }).success).toBe(false);
+        expect(
+          actionReceiptSchema.safeParse({
+            ...success,
+            refusal: {
+              kind: "held",
+              act: "synchronize",
+              message: "Held",
+              identity: { documentKey: hostKey, origin: null },
+            },
+          }).success,
+        ).toBe(false);
+        expect(actionReceiptSchema.safeParse(sdk).success).toBe(false);
+        for (const touched of [
+          oldWrite,
+          { ...oldWrite, extra: true },
+          { ...oldWrite, added: -1 },
+        ]) {
+          const value = { ...bridge, steps: [{ ...bridgeStep, touched }] };
+          const envelope = {
+            schema: 1,
+            id: bridge.id,
+            revision: 1,
+            at: startedAt,
+            stamp: null,
+            join: { requestId: bridge.id },
+            body: { kind: "action", value },
+          };
+          expect(persistedReceiptSchema.safeParse(envelope).success).toBe(false);
+          expect(actionReceiptSchema.safeParse(normalizePersistedReceipt(value)).success).toBe(
+            touched === oldWrite,
+          );
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     }),
 );

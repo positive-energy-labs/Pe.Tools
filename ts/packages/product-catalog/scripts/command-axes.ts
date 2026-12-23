@@ -60,18 +60,22 @@ export function generateCommandTable(
     if (!declaredEffect) throw Error(`${key}: declare catalogEffect or native dependencies`);
     const effect = effects.find((effect) => effect === declaredEffect);
     if (!effect) throw Error(`${key}: invalid native effect ${declaredEffect}`);
+    const localSessionWrite =
+      action.catalogEffect === "SessionWrite" &&
+      leaves.every((op) => op.internal && op.effect === "Read");
     const axes: CatalogAxes = {
       subject: leaves.find((op) => op.subject !== "None")?.subject ?? "None",
       touches: leaves.length ? [...new Set(leaves.flatMap((op) => op.touches))] : ["Metadata"],
       effect,
-      cost: leaves.length
-        ? max(
-            leaves.map((op) => op.cost),
-            costs,
-          )
-        : effect === "Read"
-          ? "Bounded"
-          : "Mutation",
+      cost:
+        leaves.length && !localSessionWrite
+          ? max(
+              leaves.map((op) => op.cost),
+              costs,
+            )
+          : effect === "Read"
+            ? "Bounded"
+            : "Mutation",
       cardinality: "One",
       ...(effect === "TransactRead" ? { rollsBack: true } : {}),
     };
