@@ -2,9 +2,10 @@
 
     uv run --with pymupdf==2.3 tools/loads/manual_j_tables.py build     read the PDF, write the files
     uv run --with pymupdf==2.3 tools/loads/manual_j_tables.py check     prove the files against the PDF and physics
+    uv run --with pymupdf==2.3 tools/loads/manual_j_tables.py engine    write the one file the engine reads
 
 Options: --book <folder> holding book/ and tables/ (default: .private/loads/manual-j in the main checkout) and, for
-`check`, --files <folder> to test another copy of the files. Both commands take a few seconds.
+`check` and `engine`, --files <folder> to use another copy of the files. Each command takes a few seconds.
 
 The source is `book/Normative Part 4 Tables.pdf`. Its tables are drawn with ruled lines, so a word belongs to the
 cell whose lines surround it. A value takes its column from the headings above it and its row from the label beside
@@ -27,6 +28,12 @@ A printed `~` is null. A value array matches its axis list by position.
   physics      the rules in `physics` hold, except at the places in SUSPECT
   second copy  every table the national lab's program also carries has the same values
                (hvac_sizing.rb in ~/.cache/pe-loads, fetched by lab.py)
+
+`engine` checks the files against the lab's copy, then keeps what the engine looks up, in the shape of
+ts/products/loads/domain/src/tables.ts. Every printed cooling difference is one base value plus a shift for the design
+conditions, so `engine` stops if a row breaks that rule by more than a rounding digit, and writes only the base. The
+hourly sun, shade-line and temperature tables (Appendix 11) are missing from the book we have, so they come from the
+lab's program. The result goes to .private/fixtures/loads/tables.json, where the engine's tests look for it.
 """
 
 import argparse, ast, json, math, re, subprocess, sys
@@ -1686,16 +1693,161 @@ def check(folder, target):
     sys.exit(1 if any(results.values()) else 0)
 
 
+FACINGS = {'north': ('N', 4), 'northeast': ('NE/NW', 5), 'east': ('E/W', 6), 'southeast': ('SE/SW', 7), 'south': ('S', 0),
+           'southwest': ('SE/SW', 1), 'west': ('E/W', 2), 'northwest': ('NE/NW', 3)}
+CHARTED_HOURS = 12
+RANGES = {'L': 'low', 'M': 'medium', 'H': 'high'}
+RANGE_SHIFT = {'L': 4, 'M': 0, 'H': -5}
+STAGES = {'0.06 / 0.06': 'extremely-sealed', '0.09 / 0.15': 'notably-sealed', '0.12 / 0.24': 'sealed',
+          '0.24 / 0.47': 'partially-sealed', '0.35 / 0.70': 'not-sealed'}
+SHADES = ('blinds', 'rollerShade', 'drapes')
+SHADE_KINDS = (('dark', 'medium', 'light'), ('dark', 'translucent', 'white'), ('high', 'average', 'low'))
+
+
+def base_difference(where, values):
+    columns = [(10, 'L'), (10, 'M'), (15, 'L'), (15, 'M'), (15, 'H'), (20, 'L'), (20, 'M'), (20, 'H'), (25, 'M'), (25, 'H'),
+               (30, 'H'), (35, 'H')]
+    base = values[columns.index((20, 'M'))]
+    for (difference, day), printed in zip(columns, values):
+        if abs(printed - (base + difference - 20 + RANGE_SHIFT[day])) > 0.11:
+            fail(f'{where}: the cooling difference at {difference} {day} is not the base value plus a shift')
+    return base
+
+
+def engine_glass(three, lab):
+    def named(table, *names):
+        return next(r['values'] for r in table['rows'] if r['exposure'] in names)
+
+    def facing(short, row):
+        averages = named(three['3D-3'], short)
+        slm = [r['values'] for r in three['3E-1']['rows'] if r['exposure'] in COMPASS.get(short.split('/')[-1], ())]
+        return {
+            'peakSun': named(three['3D-2'], short, 'North' if short == 'N' else 'South'),
+            'averageLoad': {'bare': averages[0], 'shaded': averages[1]},
+            'hourlyLoad': {'bare': lab['clf_hr_nois'][row][:CHARTED_HOURS], 'shaded': lab['clf_hr_is'][row][:CHARTED_HOURS]},
+            'averageShadeLine': slm[0] if slm else [0] * len(three['3E-1']['latitudeN']),
+            'hourlyShadeLine': [[latitude[hour // 3] for hour in range(CHARTED_HOURS)] for latitude in lab['slm_hr'][row]]}
+
+    flat_average = named(three['3D-3'], 'Horizontal')
+    shades = []
+    for row in three['3D-4']['rows']:
+        if None in row['values']:
+            continue
+        cells = iter(row['values'])
+        shades.append({'panes': int(row['glazing'][0]), 'solarHeatGainCoefficient': row['shgc'],
+                       **{name: {kind: next(cells) for kind in kinds} for name, kinds in zip(SHADES, SHADE_KINDS)}})
+    return {
+        'sunLatitudes': three['3D-2']['latitudeN'], 'averageShadeLineLatitudes': three['3E-1']['latitudeN'],
+        'hourlyShadeLineLatitudes': lab['slm_hr_lats'],
+        'facings': {name: facing(short, row) for name, (short, row) in FACINGS.items()},
+        'horizontal': {'peakSun': named(three['3D-2'], 'Horizontal'),
+                       'averageLoad': {'bare': flat_average[0], 'shaded': flat_average[1]},
+                       'hourlyLoad': {'bare': lab['clf_hr_nois_horiz'][:CHARTED_HOURS],
+                                      'shaded': lab['clf_hr_is_horiz'][:CHARTED_HOURS]}},
+        'hourlyTemperatureShift': {RANGES[d]: hours[:CHARTED_HOURS] for d, hours in zip('LMH', lab['hta'])},
+        'shades': shades}
+
+
+def engine_opaque(four, walls):
+    def decks(number):
+        found = {}
+        for letter, name in (('A', 'dark'), ('B', 'light'), ('C', 'white')):
+            rows = sorted((float(r['number'].split('-')[1]), base_difference(r['number'], r['cltd']))
+                          for r in four[number]['records'] if re.fullmatch(rf'{number}{letter}-\d+', r['number']))
+            found[name] = {'at': [r for r, _ in rows], 'values': [v for _, v in rows]}
+        return found
+
+    def only(number, prefix=''):
+        found = {base_difference(r['number'], r['cltd']) for r in four[number]['records'] if r['number'].startswith(prefix)}
+        return found.pop() if len(found) == 1 else fail(f'{number}{prefix}: more than one cooling difference')
+
+    def slab(prefix):
+        rows = [r for r in four['21']['records'] if r['number'].startswith(prefix)]
+        return {'at': [r['shortestSideFt'] for r in rows], 'values': [r['u'] for r in rows]}
+
+    soils = {'h': 'heavyWet', 'm': 'mixed', 'l': 'lightDry'}
+    edges = {r['number']: r['f'] for r in four['22']['records']}
+    steps = [0, 5, 10, 15]
+    grouped = {(r['group'], r['surface']): base_difference(r['group'], r['values']) for r in walls['rows']}
+    return {
+        'doorDifference': only('11'), 'openFloorDifference': only('20'),
+        'wallDifference': {g: {'sunlit': grouped[g, 'Wall'], 'garage': grouped[g, 'Partition']} for g in 'ABCDEFGHIJK'},
+        'atticDifference': [only('16', f'16{letter}') for letter in 'ABCDEF'],
+        'deckOnBeamsDifference': decks('17'), 'deckOnJoistsDifference': decks('18'),
+        'basementSlabUValue': {'bare': slab('21A'), 'insulated': slab('21B')},
+        'slabEdgeFactor': {name: {word: {'at': steps, 'values': [edges[f'22A-p{soil}'] if r == 0 else edges[f'22{letter}-{r}p{soil}']
+                                                                for r in steps]} for soil, word in soils.items()}
+                           for name, letter in (('vertical', 'B'), ('under', 'C'), ('both', 'D'))}}
+
+
+def engine_air(changes, leakage):
+    keys = ['oneStory', 'oneStory', 'twoStory', 'twoStory', 'fewExposures', 'fewExposures']
+    default = {k: {} for k in keys}
+    for key, part in zip(keys, changes['tables']):
+        default[key][part['season']] = {r['tightness'].lower(): r['values'] for r in part['rows']}
+    return {
+        'floorAreaUpTo': [900, 1500, 2000, 3000], 'airChanges': default,
+        'fireplaceCfm': {r['tightness'].lower(): r['fireplaceCfm'] for r in changes['tables'][0]['rows']},
+        'leakageArea': {name: {'stack': part['cs'], 'wind': [w['cw'] for w in part['wind']]}
+                        for name, part in zip(('threeOrFourExposures', 'oneOrTwoExposures'), leakage['tables'])}}
+
+
+def engine_ducts(seven):
+    def factor(v, part, rows):
+        leak = v[f'{part}Leakage']
+        return {'base': {'rows': v[part][rows], 'columns': v[part]['floorArea'], 'values': v[part]['values']},
+                'insulation': {'at': [float(r[1:]) for r in v[f'{part}Insulation']['insulation']],
+                               'values': v[f'{part}Insulation']['values']},
+                'leakage': {STAGES[s]: row for s, row in zip(leak['leakage'], leak['values'])}}
+
+    def areas(v):
+        if 'defaultArea' not in v:
+            return None
+        usual, share = v['defaultArea'], v['surfaceFactors']
+        return {'floorAreas': usual['floorArea'], 'supply': usual['supply'], 'return': usual['return'],
+                'supplyShare': dict(zip((STAGES[s] for s in share['leakage']), share['supply'])),
+                'returnShare': dict(zip((STAGES[s] for s in share['leakage']), share['return']))}
+
+    return {v['id']: {'heating': factor(v, 'heatLoss', 'outdoorF'), 'sensible': factor(v, 'sensible', 'outdoorF'),
+                      'latent': {'base': {'rows': v['latent']['grains'], 'columns': v['latent']['floorArea'],
+                                          'values': v['latent']['values']},
+                                 'leakage': {STAGES[s]: x for s, x in zip(v['latentLeakage']['leakage'],
+                                                                          v['latentLeakage']['values'])}},
+                      'areas': areas(v)} for v in seven['variants']}
+
+
+def engine(folder, target):
+    files = {n: json.loads((folder / f'{n}.json').read_text()) for n in TABLES}
+    for problem in compare(files):
+        fail(problem)
+    lab = lab_tables((Path.home() / LAB).read_text())
+    rooms = {s['space']: {'winterAddF': s['winterAddF'], 'summerAddF': dict(zip(RANGES.values(), s['summerAddF']))}
+             for s in files['4c-4e']['spaces']}
+    attic = files['4c-4e']['encapsulatedAttic']
+    body = {
+        'glass': engine_glass(files['3'], lab), 'opaque': engine_opaque(files['4a']['constructions'], files['4b']),
+        'spaces': {'garage': rooms['Garage 1'], 'garageUnderRooms': rooms['Garage 2'], 'sunroomClear': rooms['Sunroom 1'],
+                   'sunroomSelective': rooms['Sunroom 2'],
+                   'encapsulatedAttic': {season: {'at': attic[season]['outdoorF'], 'values': attic[season]['atticF']}
+                                         for season in ('winter', 'summer')}},
+        'air': engine_air(files['5a-5b'], files['5d-5e']), 'ducts': engine_ducts(files['7'])}
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(dumps(body))
+    print(f'wrote {target}')
+
+
 def main():
     common = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, text=True,
                             cwd=Path(__file__).parent).stdout.strip()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('command', choices=['build', 'check'])
+    parser.add_argument('command', choices=['build', 'check', 'engine'])
     parser.add_argument('--book', type=Path, default=Path(common).parent / '.private/loads/manual-j')
     parser.add_argument('--files', type=Path)
     options = parser.parse_args()
     if options.command == 'build':
         build(options.book)
+    elif options.command == 'engine':
+        engine(options.files or options.book / 'tables', options.book.parents[1] / 'fixtures/loads/tables.json')
     else:
         check(options.book, options.files or options.book / 'tables')
 

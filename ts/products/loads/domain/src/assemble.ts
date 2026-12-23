@@ -3,18 +3,18 @@ import type { Load, LoadLine, LoadReport, SpaceLoad, TraceStep } from "@pe/loads
 
 import { altitudeFactor, latentAirBtuh, sensibleAirBtuh } from "./air.ts";
 import { pressureAdjustedCfm } from "./infiltration.ts";
-import { areaForOpenings, wallSplitAtGrade, windExposedArea } from "./surface-areas.ts";
-
-export interface Rate {
-  readonly heating: number;
-  readonly cooling: number;
-  readonly trace: readonly TraceStep[];
-}
+import { type GlassRate, type Rate, step } from "./rate.ts";
+import {
+  areaForOpenings,
+  losesHeatAtEdge,
+  wallSplitAtGrade,
+  windExposedArea,
+} from "./surface-areas.ts";
 
 export interface Factors {
   readonly surfaces: ReadonlyMap<string, Rate>;
   readonly buriedWalls: ReadonlyMap<string, Rate>;
-  readonly openings: ReadonlyMap<string, Rate & { readonly hourlyCooling: readonly number[] }>;
+  readonly openings: ReadonlyMap<string, GlassRate>;
   readonly infiltration: { readonly heatingCfm: number; readonly coolingCfm: number };
   readonly ducts: ReadonlyMap<
     string,
@@ -37,8 +37,7 @@ const SURFACE_COMPONENT: Record<HouseSurface["kind"], Component> = {
   "roof-ceiling": "ceilings",
   "partition-floor": "floors",
   "floor-over-open-air": "floors",
-  "slab-on-grade": "floors",
-  "basement-slab": "floors",
+  slab: "floors",
 };
 const OPENING_COMPONENT = { window: "windows", skylight: "skylights", door: "doors" } as const;
 
@@ -62,14 +61,6 @@ const line = (
   load: Partial<Load>,
   trace: readonly TraceStep[] = [],
 ): LoadLine => ({ component, subjectId, ...NO_LOAD, ...load, trace });
-
-const step = (
-  quantity: string,
-  value: number,
-  unit: string,
-  basis: TraceStep["basis"],
-  reference: string,
-): TraceStep => ({ quantity, value, unit, basis, reference });
 
 export function assemble(house: House, factors: Factors): LoadReport {
   const { heating, cooling, elevationFeet } = house.conditions;
@@ -139,14 +130,14 @@ export function assemble(house: House, factors: Factors): LoadReport {
       .flatMap((surface) => {
         const { id, kind } = surface;
         const cut = sum((openingsBySurface.get(id) ?? []).map((o) => o.areaSquareFeet));
-        const perimeter = kind === "slab-on-grade";
-        const size = perimeter ? surface.exposedPerimeterFeet : areaForOpenings(surface) - cut;
+        const atEdge = losesHeatAtEdge(surface);
+        const size = atEdge ? surface.exposedPerimeterFeet : areaForOpenings(surface) - cut;
         const lines = [];
         if (size > 0) {
           const rate = required(factors.surfaces, id, "surface rate");
           const partition = kind === "below-grade-wall" && surface.aboveGradeBufferSpaceId !== null;
           const component = partition ? "partition-walls" : SURFACE_COMPONENT[kind];
-          lines.push(rated(component, id, size, perimeter ? "ft" : "ft2", rate));
+          lines.push(rated(component, id, size, atEdge ? "ft" : "ft2", rate));
         }
         const buried = kind === "below-grade-wall" ? wallSplitAtGrade(surface).belowGrade : 0;
         if (buried > 0) {

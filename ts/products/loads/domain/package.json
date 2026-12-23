@@ -8,7 +8,9 @@
     "./assemble": "./src/assemble.ts",
     "./check-house": "./src/check-house.ts",
     "./infiltration": "./src/infiltration.ts",
-    "./interpolate": "./src/interpolate.ts"
+    "./interpolate": "./src/interpolate.ts",
+    "./rate-house": "./src/rate-house.ts",
+    "./tables": "./src/tables.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit",

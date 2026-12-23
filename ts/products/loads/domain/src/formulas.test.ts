@@ -7,7 +7,7 @@ import {
   leakageAreaSquareInches,
   pressureAdjustedCfm,
 } from "./infiltration.ts";
-import { OutsideTable, interpolate, interpolateGrid } from "./interpolate.ts";
+import { interpolate, interpolateGrid, interpolateWithin } from "./interpolate.ts";
 
 it("reproduces the worked example in ACCA Technical Reference Note 2016-1", () => {
   const cfm50 = cfmFromAirChanges(3, 14_336 + 10_560);
@@ -36,7 +36,7 @@ it("raises infiltration under exhaust, lowers it under supply, and never goes be
   expect(pressureAdjustedCfm(100, 0, 150)).toBe(0);
 });
 
-it("interpolates between printed values and refuses to leave the table", () => {
+it("interpolates between printed values, and past them only when asked to", () => {
   expect(interpolate([10, 20, 40], [1, 2, 6], 30)).toBe(4);
   expect(interpolate([10, 20, 40], [1, 2, 6], 10)).toBe(1);
   expect(interpolate([10, 20, 40], [1, 2, 6], 40)).toBe(6);
@@ -45,6 +45,8 @@ it("interpolates between printed values and refuses to leave the table", () => {
     [100, 110],
   ];
   expect(interpolateGrid([0, 1], [0, 1], grid, 0.5, 0.5)).toBe(55);
-  expect(() => interpolate([10, 20], [1, 2], 9)).toThrow(OutsideTable);
-  expect(() => interpolate([10, 20], [1, 2], 21)).toThrow(OutsideTable);
+  expect(interpolate([10, 20, 40], [1, 2, 6], 0)).toBe(0);
+  expect(interpolate([10, 20, 40], [1, 2, 6], 50)).toBe(8);
+  expect(interpolateWithin([10, 20, 40], [1, 2, 6], 0)).toBe(1);
+  expect(interpolateWithin([10, 20, 40], [1, 2, 6], 50)).toBe(6);
 });

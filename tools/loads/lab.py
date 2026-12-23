@@ -118,8 +118,14 @@ module Watch
         { id: s.id, zone: s.zone.id, glassProcedure: s.fenestration_load_procedure,
           exposedWallRatio: s.additional_properties.wall_area_ratio }.merge(loads(v, ROOM_LACKS))
       end,
-      surfaces: surfaces }
+      surfaces: surfaces, aboveGradeVolume: bldg.above_grade_conditioned_volume,
+      walls: (bldg.walls + bldg.rim_joists + bldg.foundation_walls).select(&:is_thermal_boundary).map do |w|
+        { id: w.id, massGroup: MASS_GROUPS.fetch(HVACSizing.get_ashrae_wall_group(w)),
+          absorptance: w.is_a?(HPXML::FoundationWall) ? nil : w.solar_absorptance }
+      end }
   end
+
+  MASS_GROUPS = %w[G F-G F E-F E D-E D C-D C B-C B].zip('A'..'K').to_h
 end
 HVACSizing.singleton_class.prepend(Watch)
 DetailedOutputValues.prepend(Module.new do
@@ -207,6 +213,11 @@ def is_sealed(name):
     return name.startswith(SEALED)
 
 
+def results_folder():
+    main_checkout = git('-C', str(Path(__file__).parent), 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    return Path(main_checkout).parent / '.private' / 'loads' / 'lab'
+
+
 def result_path(out, name):
     return out / ('sealed' if is_sealed(name) else '') / f'{name}.json'
 
@@ -272,7 +283,7 @@ def normalize(name, source, raw):
         'rooms.airflow': 'not calculated',
         'surfaces.glassByHour': 'hourly glass load is kept per room, not per window or skylight',
         'aedLimit': 'the hourly average and the limit line are local to one function; only the excursion comes out',
-        'tableFactors': 'U-values, wall groups, glass factors and duct table factors are used but not reported',
+        'tableFactors': 'U-values, glass factors and duct table factors are used but not reported',
     }
     if not raw['zones']:
         not_reported['zones'] = not_reported['rooms'] = 'this house file declares none; the engine reports the block only'
@@ -288,6 +299,7 @@ def normalize(name, source, raw):
         'zones': raw['zones'],
         'rooms': raw['rooms'],
         'surfaces': raw['surfaces'],
+        'construction': {'walls': {w.pop('id'): w for w in raw['walls']}, 'aboveGradeVolume': raw['aboveGradeVolume']},
         'notReported': not_reported,
         'warnings': raw['warnings'],
     }
@@ -353,11 +365,10 @@ def check(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(required=True)
-    main_checkout = Path(git('-C', str(Path(__file__).parent), 'rev-parse', '--path-format=absolute', '--git-common-dir')).parent
     for name, action in (('run', run), ('check', check)):
         command = commands.add_parser(name)
         command.set_defaults(action=action)
-        command.add_argument('--out', type=lambda p: Path(p).resolve(), default=main_checkout / '.private' / 'loads' / 'lab')
+        command.add_argument('--out', type=lambda p: Path(p).resolve(), default=results_folder())
         if name == 'run':
             command.add_argument('houses', nargs='+')
             command.add_argument('--jobs', type=int, default=min(8, os.cpu_count()))

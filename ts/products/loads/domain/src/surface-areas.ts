@@ -2,11 +2,16 @@ import type { House, HouseSurface } from "@pe/loads-contract/house";
 
 const SHALLOWEST_BURIAL_FEET = 2;
 
+type Slab = Extract<HouseSurface, { kind: "slab" }>;
+
+export const isBuried = (surface: { readonly depthBelowGradeFeet: number }) =>
+  surface.depthBelowGradeFeet >= SHALLOWEST_BURIAL_FEET;
+
+export const losesHeatAtEdge = (surface: HouseSurface): surface is Slab =>
+  surface.kind === "slab" && !isBuried(surface);
+
 export function wallSplitAtGrade(wall: Extract<HouseSurface, { kind: "below-grade-wall" }>) {
-  const buried =
-    wall.depthBelowGradeFeet < SHALLOWEST_BURIAL_FEET
-      ? 0
-      : Math.min(wall.depthBelowGradeFeet, wall.heightFeet);
+  const buried = isBuried(wall) ? Math.min(wall.depthBelowGradeFeet, wall.heightFeet) : 0;
   return {
     aboveGrade: wall.lengthFeet * (wall.heightFeet - buried),
     belowGrade: wall.lengthFeet * buried,

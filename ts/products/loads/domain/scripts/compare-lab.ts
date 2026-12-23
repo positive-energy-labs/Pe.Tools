@@ -7,6 +7,8 @@ import { Schema } from "effect";
 
 import { type Factors, assemble } from "../src/assemble.ts";
 import { checkHouse } from "../src/check-house.ts";
+import { rateHouse } from "../src/rate-house.ts";
+import { tablesSchema } from "../src/tables.ts";
 
 const Loads = Schema.Record(Schema.String, Schema.NullOr(Schema.Finite));
 const Space = Schema.Struct({
@@ -60,9 +62,15 @@ const PARTS = [
 
 const total = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0);
 
-const [houses, labFolder] = process.argv.slice(2);
-if (!houses || !labFolder) throw new Error("usage: compare-lab.ts <houses folder> <lab folder>");
-const toleranceBtuh = 0.01;
+const [houses, labFolder, tablesFile] = process.argv.slice(2);
+if (!houses || !labFolder)
+  throw new Error(
+    "usage: compare-lab.ts <houses folder> <lab folder> [tables file, to use our rates]",
+  );
+const tables = tablesFile
+  ? Schema.decodeUnknownSync(tablesSchema)(JSON.parse(readFileSync(tablesFile, "utf8")))
+  : null;
+const allowed = (theirs: number) => (tables ? Math.max(50, 0.05 * Math.abs(theirs)) : 0.01);
 let compared = 0;
 let failed = 0;
 
@@ -76,8 +84,9 @@ for (const file of readdirSync(houses).sort()) {
   const buried = new Map(lab.surfaces.filter(isBuried).map((row) => [row.id, row]));
   const surfaces = new Map(house.surfaces.map((surface) => [surface.id, surface]));
   const labRooms = new Map(lab.rooms.map((room) => [room.id, room]));
+  const labId = (id: string) => id.split("@")[0]!;
   const rate = (id: string, from = rates) => {
-    const row = from.get(id);
+    const row = from.get(labId(id));
     return { heating: row?.heatingHtm ?? 0, cooling: row?.coolingHtm ?? 0, trace: [] };
   };
   const roomOf = (surfaceId: string) => surfaces.get(surfaceId)!.roomId;
@@ -93,7 +102,7 @@ for (const file of readdirSync(houses).sort()) {
   const systemOnly = ["total", "ducts", "ventilation", "piping", "blowerHeat"];
   const { heating, coolingSensible, coolingLatent } = lab.block;
   const ductSensible = coolingSensible["ducts"]! / subtotal(coolingSensible, systemOnly);
-  const factors: Factors = {
+  const labFactors: Factors = {
     surfaces: new Map(house.surfaces.map(({ id }) => [id, rate(id)])),
     buriedWalls: new Map([...buried.keys()].map((id) => [id, rate(id, buried)])),
     openings: new Map(
@@ -123,14 +132,15 @@ for (const file of readdirSync(houses).sort()) {
     ...unit,
     exhaustCfm: unit.supply.kind === "return-duct" ? unit.supply.cfm : 0,
   }));
-  const report = assemble({ ...house, ventilation: alreadyAdjusted }, factors);
+  const factors = tables ? rateHouse(house, tables) : labFactors;
+  const report = assemble(tables ? house : { ...house, ventilation: alreadyAdjusted }, factors);
 
   const beforeDucts = (space: SpaceLoad) =>
     space.subtotal.sensibleBtuh +
     total(space.lines.filter((l) => l.component === "glass-excursion").map((l) => l.sensibleBtuh));
   const sensibleDuctsByLabRule = (space: SpaceLoad) => {
     const system = report.systems[0]!;
-    const whole = ductSensible * beforeDucts(system);
+    const whole = factors.ducts.get("system")!.sensible * beforeDucts(system);
     return space === system
       ? whole
       : (whole * beforeDucts(space)) / total(report.rooms.map(beforeDucts));
@@ -152,7 +162,7 @@ for (const file of readdirSync(houses).sort()) {
           : total(ours.lines.filter((l) => components.includes(l.component)).map((l) => l[field]));
         if (mine === 0 && total(known) === 0) continue;
         compared++;
-        if (Math.abs(mine - total(known)) > toleranceBtuh)
+        if (Math.abs(mine - total(known)) > allowed(total(known)))
           differences.push(
             `  ${name} ${part} ${group}: ours ${mine.toFixed(1)}, lab ${total(known).toFixed(1)}`,
           );
@@ -166,7 +176,7 @@ for (const file of readdirSync(houses).sort()) {
   }
   failed += differences.length;
   const unrated = [...house.surfaces, ...house.openings].filter(
-    ({ id }) => !rates.has(id) && !buried.has(id),
+    ({ id }) => !rates.has(labId(id)) && !buried.has(labId(id)),
   );
   console.log(`${basename(file, ".json")}: ${differences.length} differences`);
   for (const problem of problems) console.log(`  problem ${JSON.stringify(problem)}`);
@@ -174,5 +184,5 @@ for (const file of readdirSync(houses).sort()) {
   for (const difference of differences) console.log(difference);
 }
 console.log(
-  `${compared} non-zero loads compared, ${failed} differ by more than ${toleranceBtuh} Btu/h`,
+  `${compared} non-zero loads compared, ${failed} differ by more than ${tables ? "5% and 50" : "0.01"} Btu/h`,
 );

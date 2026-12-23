@@ -5,13 +5,16 @@
 
 Writes {"house": ..., "substitutions": [...]}. A substitution names an input Manual J needs that the HPXML file
 does not carry, and the value put in its place. Anything the file holds and the format cannot say stops the run.
+
+Manual J picks a wall's mass group, colour and buried U-value from its construction, which HPXML describes in its own
+words. The lab's program reads those words, so run `lab.py run` on the house first: this file takes them from its result.
 """
 
 import json, math, sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from lab import EXAMPLES, fail, is_sealed
+from lab import EXAMPLES, fail, is_sealed, results_folder
 
 DIRECTIONS = {d: i * 45 for i, d in enumerate(
     ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'])}
@@ -30,6 +33,10 @@ class House:
             element.tag = element.tag.rsplit('}', 1)[-1]
         self.substitutions = []
         self.buffers = {}
+        result = results_folder() / f'{path.stem}.json'
+        if not result.exists():
+            fail(f'{result} is missing: run lab.py on this house first')
+        self.lab = json.loads(result.read_text())
 
     def all(self, tag):
         return list(self.root.iter(tag))
@@ -67,7 +74,33 @@ def azimuth(house, element):
         return degrees % 360
     if text(element, 'Orientation') in DIRECTIONS:
         return float(DIRECTIONS[text(element, 'Orientation')])
-    return house.substitute(identity(element), 'azimuthDegrees', 0.0)
+    seen = next((r['orientation'] for r in house.lab['surfaces'] if r['id'] == identity(element)), None)
+    return house.substitute(identity(element), 'azimuthDegrees', float(DIRECTIONS.get(seen, 0)))
+
+
+def wall_kind(house, wall):
+    known = house.lab['construction']['walls'][identity(wall)]
+    absorbs = known['absorptance']
+    color = 'medium' if absorbs is None else 'light' if absorbs <= 0.5 else 'medium' if absorbs <= 0.75 else 'dark'
+    return {'massGroup': known['massGroup'], 'color': color}
+
+
+def grade_u_values(house, wall):
+    rows = {r['kind']: r['heatingHtm'] for r in house.lab['surfaces'] if r['id'] == identity(wall)}
+    difference = house.lab['design']['heatingTemperatureDifference']
+    buried = rows['below_grade_walls'] / difference if 'below_grade_walls' in rows else u_value(wall)
+    outside = text(wall, 'ExteriorAdjacentTo') == 'ground' and 'above_grade_walls' in rows
+    return {'aboveGradeUValue': rows['above_grade_walls'] / difference if outside else u_value(wall) if
+            wall.find('Insulation/AssemblyEffectiveRValue') is not None else buried, 'belowGradeUValue': buried}
+
+
+def shortest_side(house, location):
+    sides = {}
+    for wall in house.all('FoundationWall'):
+        if text(wall, 'InteriorAdjacentTo') == location:
+            side = azimuth(house, wall)
+            sides[side] = sides.get(side, 0) + number(wall, 'Length', number(wall, 'Area') / number(wall, 'Height'))
+    return min(sides.values()) if sides else None
 
 
 def roof(house, location):
@@ -87,7 +120,7 @@ def buffer_space(house, location):
         walls = [w for w in house.all('FoundationWall') if text(w, 'InteriorAdjacentTo') == location]
         known = number(walls[0], 'Insulation/AssemblyEffectiveRValue')
         space = {'kind': 'crawlspace', 'vented': location.endswith(' - vented'),
-                 'wallInsulationRValue': house.substitute(location, 'wallInsulationRValue', 0.0 if not known or known < 4 else known)}
+                 'wallUValue': 1 / known if known else house.substitute(location, 'wallUValue', 0.6)}
     elif location == 'garage':
         space = {'kind': 'garage', 'doorOpen': house.substitute(location, 'doorOpen', 'minutes-a-day'),
                  'underConditionedSpace': house.substitute(location, 'underConditionedSpace', False)}
@@ -113,11 +146,10 @@ def surfaces(house, room_of, radiant):
             continue
         base = {'areaSquareFeet': number(wall, 'Area'), 'uValue': u_value(wall)}
         if beyond == 'outside':
-            row(wall, kind='exterior-wall', **base, azimuthDegrees=azimuth(house, wall),
-                massGroup=house.substitute(identity(wall), 'massGroup', 'B'), color=text(wall, 'Color', 'dark'))
+            row(wall, kind='exterior-wall', **base, azimuthDegrees=azimuth(house, wall), **wall_kind(house, wall))
         else:
             row(wall, kind='partition-wall', **base, bufferSpaceId=buffer_space(house, beyond),
-                massGroup=house.substitute(identity(wall), 'massGroup', 'B'))
+                massGroup=wall_kind(house, wall)['massGroup'])
     for wall in house.all('FoundationWall'):
         if text(wall, 'InteriorAdjacentTo') not in INSIDE:
             continue
@@ -127,13 +159,11 @@ def surfaces(house, room_of, radiant):
             row(wall, kind='below-grade-wall', azimuthDegrees=azimuth(house, wall), lengthFeet=area / height,
                 heightFeet=height, depthBelowGradeFeet=depth,
                 aboveGradeBufferSpaceId=None if beyond == 'ground' else buffer_space(house, beyond),
-                aboveGradeUValue=u_value(wall), belowGradeUValue=u_value(wall),
-                massGroup=house.substitute(identity(wall), 'massGroup', 'H'),
-                color=house.substitute(identity(wall), 'color', 'medium'))
+                **grade_u_values(house, wall), **wall_kind(house, wall))
         else:
             row(wall, kind='partition-wall', areaSquareFeet=area, uValue=u_value(wall),
                 bufferSpaceId=buffer_space(house, beyond),
-                massGroup=house.substitute(identity(wall), 'massGroup', 'H'))
+                massGroup=wall_kind(house, wall)['massGroup'])
     for covering in house.all('Roof'):
         if text(covering, 'InteriorAdjacentTo') in INSIDE:
             row(covering, kind='roof-ceiling', areaSquareFeet=number(covering, 'Area'), uValue=u_value(covering),
@@ -157,11 +187,10 @@ def surfaces(house, room_of, radiant):
         area, edge = number(slab, 'Area'), 'PerimeterInsulation/Layer/'
         below = 'UnderSlabInsulation/Layer/'
         spans = text(slab, below + 'InsulationSpansEntireSlab') == 'true'
-        width = house.substitute(identity(slab), 'shortestWidthFeet', area ** 0.5)
+        width = shortest_side(house, location) or house.substitute(identity(slab), 'shortestWidthFeet', area ** 0.5)
         depth = max([number(w, 'DepthBelowGrade') for w in house.all('FoundationWall')
                      if text(w, 'InteriorAdjacentTo') == location] or [0.0])
-        row(slab, kind='basement-slab' if location == 'basement - conditioned' else 'slab-on-grade',
-            areaSquareFeet=area, exposedPerimeterFeet=number(slab, 'ExposedPerimeter'),
+        row(slab, kind='slab', areaSquareFeet=area, exposedPerimeterFeet=number(slab, 'ExposedPerimeter'),
             depthBelowGradeFeet=number(slab, 'DepthBelowGrade', depth), shortestWidthFeet=width,
             edgeInsulation={'rValue': number(slab, edge + 'NominalRValue', 0.0),
                             'depthFeet': number(slab, edge + 'InsulationDepth', 0.0)},
@@ -250,20 +279,57 @@ def ventilation(house, system):
 
 
 def ducts(house):
-    table = house.one('DefaultTableDuctLoad')
-    if table is None:
-        if house.one('AirDistribution') is not None:
-            house.substitute('ducts', 'ducts', 'none: the file describes ducts for a method Manual J does not use')
-        return []
-    supply, back = number(table, 'SupplySurfaceArea'), number(table, 'ReturnSurfaceArea')
-    leakage, lookup = LEAKAGE[text(table, 'LeakageLevel')], number(table, 'LookupFloorArea')
-    extent = {'kind': 'share', 'share': number(table, 'DSF', 1.0)} if supply is None else {
-        'kind': 'areas', 'supplySquareFeet': supply, 'returnSquareFeet': back}
-    if leakage in ('notably-sealed', 'extremely-sealed'):
-        house.substitute('ducts', 'leakageTested', True)
-    return [{'table': text(table, 'TableNumber'), 'lookupFloorAreaSquareFeet': {'heating': lookup, 'cooling': lookup},
-             'insulationRValue': number(table, 'InsulationRValue'), 'leakage': leakage, 'leakageTested': True,
-             'extent': extent}]
+    tables = house.all('DefaultTableDuctLoad')
+    if not tables and house.one('AirDistribution') is not None:
+        house.substitute('ducts', 'ducts', 'none: the file describes ducts for a method Manual J does not use')
+    ducted = {identity(d) for d in house.all('HVACDistribution') if d.find('DistributionSystemType/AirDistribution') is not None}
+
+    def runs_through(tag):
+        links = [e.find('DistributionSystem') for e in house.all(tag)]
+        return any(link is not None and link.get('idref') in ducted for link in links)
+
+    pump = runs_through('HeatPump')
+    heats, cools = pump or runs_through('HeatingSystem'), pump or runs_through('CoolingSystem')
+    rows = []
+    for table in tables:
+        supply, back = number(table, 'SupplySurfaceArea'), number(table, 'ReturnSurfaceArea')
+        leakage, lookup = LEAKAGE[text(table, 'LeakageLevel')], number(table, 'LookupFloorArea')
+        extent = {'kind': 'share', 'share': number(table, 'DSF', 1.0)} if supply is None else {
+            'kind': 'areas', 'supplySquareFeet': supply, 'returnSquareFeet': back}
+        if leakage in ('notably-sealed', 'extremely-sealed'):
+            house.substitute('ducts', 'leakageTested', True)
+        rows.append({'table': text(table, 'TableNumber'), 'serves': 'both' if heats and cools else 'heating' if heats else 'cooling',
+                     'lookupFloorAreaSquareFeet': {'heating': lookup, 'cooling': lookup},
+                     'insulationRValue': number(table, 'InsulationRValue'), 'leakage': leakage, 'leakageTested': True,
+                     'extent': extent})
+    return rows
+
+
+def split_by_direction(house, rows, opened):
+    """A wall the file gives no direction holds windows that face several. Give each direction its own part of the wall."""
+    facing = {identity(w): azimuth(house, w) for w in house.all('Window')}
+    walls = {identity(w): w for w in house.all('Wall')}
+    parts = []
+    for wall in rows:
+        hung = [o for o in opened if o['surfaceId'] == wall['id'] and o['id'] in facing]
+        sides = sorted({facing[o['id']] for o in hung})
+        element = walls.get(wall['id'])
+        directed = element is not None and (element.find('Azimuth') is not None or element.find('Orientation') is not None)
+        if directed or not sides or wall['kind'] != 'exterior-wall':
+            if directed and wall['kind'] == 'exterior-wall' and any(abs(s - wall['azimuthDegrees']) > 1 for s in sides):
+                fail(f"{wall['id']} faces {wall['azimuthDegrees']:g} but its windows face {sides}")
+            parts.append(wall)
+            continue
+        others = [o for o in opened if o['surfaceId'] == wall['id'] and o not in hung]
+        spare = (wall['areaSquareFeet'] - sum(o['areaSquareFeet'] for o in hung + others)) / len(sides)
+        for side in sides:
+            part = f"{wall['id']}@{side:g}"
+            own = [o for o in hung if facing[o['id']] == side] + (others if side == sides[0] else [])
+            for opening in own:
+                opening['surfaceId'] = part
+            parts.append({**wall, 'id': part, 'azimuthDegrees': side,
+                          'areaSquareFeet': spare + sum(o['areaSquareFeet'] for o in own)})
+    return parts
 
 
 def infiltration(house):
@@ -272,19 +338,16 @@ def infiltration(house):
     description = text(measured, 'LeakinessDescription')
     if area is None and description is None:
         fail('no leakage area or tightness')
-    site = house.one('Site')
-    shielding = number(house.one('HVACSizingControl'), 'ManualJInputs/InfiltrationShieldingClass')
-    if shielding is None:
-        shielding = 4 + {'well-shielded': 1, 'exposed': -1}.get(text(site, 'ShieldingofHome'), 0) \
-                      + {'urban': 1, 'rural': -1}.get(text(site, 'SiteType'), 0)
-        house.substitute('infiltration', 'shieldingClass', shielding)
+    shielding = house.lab['design']['inputs']['infiltrationShieldingClass']
     stories = int(number(house.one('BuildingConstruction'), 'NumberofConditionedFloorsAboveGrade', 1.0))
     return {'storiesAboveGrade': stories,
-            'exposures': 'one-or-two' if 'apartment' in (
-                text(house.one('BuildingConstruction'), 'ResidentialFacilityType') or '') else 'three-or-four',
+            'exposures': 'three-or-four' if text(
+                house.one('BuildingConstruction'), 'ResidentialFacilityType') == 'single-family detached' else 'one-or-two',
             'shieldingClass': int(shielding), 'winterWindMph': 15.0, 'summerWindMph': 7.5,
             'leakage': {'kind': 'leakage-area', 'at4PascalsSquareInches': area} if area else
-            {'kind': 'tightness', 'tightness': TIGHTNESS[description], 'fireplaces': []}}
+            {'kind': 'tightness', 'tightness': TIGHTNESS[description], 'fireplaces': [
+                {'tightness': house.substitute('infiltration', 'fireplace tightness', 'average')}
+                for part in house.all('FuelLoad') if text(part, 'FuelLoadType') == 'fireplace']}}
 
 
 def rewrite(path):
@@ -292,8 +355,7 @@ def rewrite(path):
     design, site = house.one('HVACSizingControl').find('ManualJInputs'), house.one('Site')
     spaces, system = house.all('Space'), 'system'
     conditioned = number(house.one('BuildingConstruction'), 'ConditionedFloorArea')
-    volume = number(house.one('BuildingConstruction'), 'ConditionedBuildingVolume',
-                    conditioned * number(house.one('BuildingConstruction'), 'AverageCeilingHeight', 8.0))
+    volume = house.lab['construction']['aboveGradeVolume']
     named = [(identity(s), number(s, 'FloorArea'), s) for s in spaces] or [('house', conditioned, None)]
     if not spaces:
         house.substitute('house', 'rooms', 'one room for the whole house: the file declares none')
@@ -333,6 +395,8 @@ def rewrite(path):
     if radiant:
         house.substitute('floors', 'radiantHeated', 'every floor: the file marks the system, not the floors')
     rows = surfaces(house, room_of, radiant)
+    opened = openings(house, {row['id'] for row in rows})
+    rows = split_by_direction(house, rows, opened)
     moisture = text(site, 'Soil/MoistureType')
     sand = text(site, 'Soil/SoilType') == 'sand'
     return {'house': {
@@ -352,7 +416,7 @@ def rewrite(path):
                      'pipeLossBtuh': number(house.one('HydronicDistribution'), 'extension/ManualJInputs/HotWaterPipingBtuh', 0.0),
                      'humidificationBtuh': 0.0, 'moistureMigrationBtuh': 0.0}],
         'zones': [{'id': 'zone', 'name': 'zone', 'systemId': system}],
-        'rooms': rooms, 'surfaces': rows, 'openings': openings(house, {row['id'] for row in rows}),
+        'rooms': rooms, 'surfaces': rows, 'openings': opened,
         'bufferSpaces': list(house.buffers.values()), 'infiltration': infiltration(house),
         'ventilation': ventilation(house, system)}, 'substitutions': house.substitutions}
 

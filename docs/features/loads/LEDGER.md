@@ -1,13 +1,13 @@
 # loads ledger
 
-A residential load engine that follows ANSI/ACCA 2 Manual J, 8th edition, Version 2.50, closely enough for ACCA to approve it. It does not calculate loads from a house alone yet: the step that reads the tables is not built.
+A residential load engine that follows ANSI/ACCA 2 Manual J, 8th edition, Version 2.50, closely enough for ACCA to approve it. Given a house and a copy of the tables, it calculates every load on Form J1. The tables are not in this repo.
 
 ## Decided
 
 - 2026-12-23, owner: the engine is TypeScript. C# Pods do not need to call it in-process.
 - 2026-12-23, owner: ACCA's printed tables stay out of this public repo. The engine takes rates as an argument, so nothing in `ts/products/loads` holds a table.
 - 2026-12-23, owner: build our own engine and keep it replaceable. Everything else meets it through [house.ts](../../../ts/products/loads/contract/src/house.ts) and [report.ts](../../../ts/products/loads/contract/src/report.ts).
-- 2026-12-23: two steps. The first turns tables into a rate for each surface and window. The second, [assemble.ts](../../../ts/products/loads/domain/src/assemble.ts), multiplies and adds in Form J1 order. Only the first needs the tables.
+- 2026-12-23: two steps. The first turns tables into a rate for each surface and window. The second, [assemble.ts](../../../ts/products/loads/domain/src/assemble.ts), multiplies and adds in Form J1 order. Only the first, [rate-house.ts](../../../ts/products/loads/domain/src/rate-house.ts), needs the tables, in the shape of [tables.ts](../../../ts/products/loads/domain/src/tables.ts).
 - 2026-12-23: the engine never fills in a missing input. Defaults belong to the caller, because Manual J requires the report to show each one that was changed.
 - 2026-12-23: follow the book where better physics disagrees, since approval compares line by line.
 - 2026-12-23, from the book: the glass excursion goes on line 20, after duct gain (§11-4, and the Smith house). The national lab's engine adds it before. The limit is 1.3 times the mean of the hourly curve, which is what Smith's printed answer uses; the text of §11 reads differently. Ask ACCA.
@@ -16,6 +16,12 @@ A residential load engine that follows ANSI/ACCA 2 Manual J, 8th edition, Versio
 - 2026-12-23, from the book: rooms carry no latent duct load (§6-10). Only the system does.
 - 2026-12-23, from the book: a negative latent total is printed as it is, and counts as zero only for choosing equipment (N-6).
 - 2026-12-23, from the book: heat recovery uses the maker's published sensible effectiveness, separately for heating and cooling, and latent effectiveness for an ERV (N-6). The lab derives its own, which is why two example houses differ.
+- 2026-12-23, found by checking all 246 rows: the cooling difference for a wall or ceiling is one base value (a 20 °F design difference and a medium daily range) plus the change in design difference, plus 4 for a low daily range or less 5 for a high one. One number per construction replaces a table, and `manual_j_tables.py engine` stops if a row ever breaks the rule.
+- 2026-12-23, found by checking Table 19: the temperature under a floor over a closed crawlspace or basement is a heat balance between the floor and the space's walls, so the engine calculates it. A few printed cells look like misprints and differ.
+- 2026-12-23, from the book: a room's peak sun needs the hour-by-hour outdoor temperature as well as the hour-by-hour sun. Without the temperature the whole-house excursion comes out as zero.
+- 2026-12-23, from the book: latitude is interpolated. The printed houses read the nearest column, so the test on Smith sets the latitude to that column.
+- 2026-12-23: a slab is one kind of surface. Its depth decides whether it loses heat by its edge or its area.
+- 2026-12-23, inferred, ask ACCA: slab insulation shallower or narrower than the smallest printed size gets no credit; duct insulation over the largest printed R counts as that R; a basement slab wider than the table uses its last column; an attic fan gets no credit under a tile roof.
 - 2026-12-23: a target ACH50 is not an input. The book bans raw blower-door air changes, and the conversion is in an appendix we do not have.
 - 2026-12-23: OpenStudio-HPXML is a program to compare against, never a source to port. It fits curves where Manual J has tables.
 - 2026-12-23: the table files keep each value as printed, even where a rule shows a misprint, because approval compares against the book. [manual_j_tables.py](../../../tools/loads/manual_j_tables.py) builds and checks them, and each file lists its doubtful places under `suspect`.
@@ -26,11 +32,19 @@ A residential load engine that follows ANSI/ACCA 2 Manual J, 8th edition, Versio
 - 2026-12-23, ASHRAE 140 as the proof: it tests hourly simulation, not Manual J.
 - 2026-12-23, one rate for a whole basement wall: the part above grade is a sunlit wall, the part below is soil, and the part above can face a garage. The lab comparison was wrong by up to 800 Btu/h until the format split them.
 
+- 2026-12-23, comparing our rates with the lab's before checking the lab's inputs: 1,355 of 4,377 values differed, nearly all because the converter guessed inputs the lab had not written out, such as wall group and colour. [hpxml_house.py](../../../tools/loads/hpxml_house.py) now takes them from the lab.
+
+## Checked
+
+- 2026-12-23, three printed houses (Smith, Vatilo, Victor): each load we could compare is within 5% or 50 Btu/h of the book, and totals are within 1%. Smith's worst line is peak sun for the whole house, 8% low; its rec room matches exactly. Smith's ventilation and humidification are not independent, because their inputs were worked back from the printed answer. Vatilo's and Victor's window cooling is not compared, because Table 3A is missing from our copy.
+- 2026-12-23, 34 lab houses with our own rates: 68 of 4,113 values differ by more than 5% and 50 Btu/h. All come from five places where we follow the book and the lab does not: basement-slab U, partition walls to a crawlspace, the inside-shade row, heat recovery, and balanced ventilation.
+- No printed or lab house covers sun screens, bay or garden windows, domes, sunrooms, encapsulated attics, most exposed-beam roofs, ducts in risers, light-coloured walls or unbalanced fans. Made-up tables check the arithmetic for some of these, not the reading of the book.
+
 ## Owed
 
-- Everything that reads a table: glass, walls, ceilings, floors, below-grade, simplified infiltration, ducts.
 - The pressure adjustment is checked by hand and against the lab only where it gives zero. No example house has a non-zero unbalanced case.
 - Not in the format yet: glass block, light reflected from the ground, an October check for south glass, plants and the kitchen-and-laundry scenarios as their own lines, and which defaults were changed.
 - Ask ACCA: the area of a dome skylight, the line for outdoor air supplied straight to rooms, and line 20 for zoned rooms.
-- Run the comparison on Walker, Cobb and Bell once, after the table step is finished.
+- Run the comparison on Walker, Cobb and Bell once, after the outside review.
+- At least five real jobs against RHVAC, 5% a line and 3% on totals.
 - A Revit read that fills the house format, replacing `buildRhvacInsert` and its fixed U-values.

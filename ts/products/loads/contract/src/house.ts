@@ -27,6 +27,7 @@ const Conditions = Schema.Struct({
 
 const DuctGroup = Schema.Struct({
   table: Schema.NonEmptyString,
+  serves: Schema.Literals(["heating", "cooling", "both"]),
   lookupFloorAreaSquareFeet: Schema.Struct({ heating: Positive, cooling: Positive }),
   insulationRValue: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(2)),
   leakage: Schema.Literals([
@@ -100,7 +101,7 @@ const BufferSpace = Schema.Union([
     id: Id,
     kind: Schema.Literals(["crawlspace", "basement"]),
     vented: Schema.Boolean,
-    wallInsulationRValue: NonNegative,
+    wallUValue: Positive,
   }),
   Schema.Struct({
     id: Id,
@@ -174,7 +175,7 @@ const Surface = Schema.Union([
   }),
   Schema.Struct({
     ...surface,
-    kind: Schema.Literals(["slab-on-grade", "basement-slab"]),
+    kind: Schema.Literal("slab"),
     areaSquareFeet: Positive,
     exposedPerimeterFeet: NonNegative,
     depthBelowGradeFeet: NonNegative,
