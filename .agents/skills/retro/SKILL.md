@@ -1,6 +1,6 @@
 ---
 name: retro
-description: Measure past threads, runs, or session history, surface systemic signals, and route fixes to the lowest durable level. Trigger on "retro", "retrospective", "after-action", "mine this thread", "mine session history", "catch me up on", "how did the run go", "how did the crusade go", "what did that session cost", "why was that thread so expensive", "what went wrong in those threads", "session census", or "find systemic signals". Not for repo code search.
+description: Measure past threads, runs, or session history, surface systemic signals, and route fixes to the lowest durable level. Trigger on "retro", "retrospective", "after-action", "mine this thread", "mine session history", "how did the run go", "how did the crusade go", "what did that session cost", "why was that thread so expensive", "what went wrong in those threads", "session census", or "find systemic signals". Not for repo code search, and not for picking one thread back up; that is `catch-up`.
 argument-hint: "Which threads, run, or time window—and what felt off?"
 scope: repo
 ---
