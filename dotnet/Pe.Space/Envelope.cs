@@ -94,7 +94,7 @@ public static class Envelope {
 
     public static bool StandsOver(IReadOnlyList<CoverLayer> down, double lowerFloorZ, double storeyFt) {
         for (var i = 1; i < down.Count; i++)
-            if (down[i - 1].ToZ - down[i].FromZ >= storeyFt) return Math.Abs(down[i].FromZ - lowerFloorZ) < 4;
+            if (down[i - 1].ToZ - down[i].FromZ >= storeyFt) return down[i].FromZ < lowerFloorZ + 4;
         return true;
     }
 

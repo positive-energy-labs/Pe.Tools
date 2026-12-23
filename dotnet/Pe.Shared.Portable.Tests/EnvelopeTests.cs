@@ -219,6 +219,7 @@ public sealed class EnvelopeTests {
             Assert.That(Envelope.StandsOver([slab, Layer(7.2, 7.1), Layer(0, -1)], 0, 6), Is.True, "a dropped ceiling is not a floor");
             Assert.That(Envelope.StandsOver([slab, Layer(0, -1), Layer(-10, -11)], -10, 6), Is.False, "a garage lies between");
             Assert.That(Envelope.StandsOver([slab], 0, 6), Is.True, "the lower floor is not modelled");
+            Assert.That(Envelope.StandsOver([slab, Layer(-6, -7)], 0, 6), Is.True, "the lower room has a pit");
         });
     }
 

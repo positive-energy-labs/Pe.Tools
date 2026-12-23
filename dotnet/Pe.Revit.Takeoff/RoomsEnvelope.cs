@@ -390,7 +390,7 @@ public static class RoomsEnvelope
         private OutdoorPlan PlanAt(double z, bool slabs = false)
         {
             if (this._plans.TryGetValue((z, slabs), out var known)) return known;
-            var walls = this._pieces.Where(p => Walls.Contains(p.Category) || (slabs && Shell.Contains(p.Category))).Concat(this._plain).Where(p => p.Box.MinZ <= z && p.Box.MaxZ >= z).ToList();
+            var walls = this._pieces.Where(p => Walls.Contains(p.Category) || (slabs && Shell.Contains(p.Category))).Concat(this._plain.Where(p => slabs || p.Element is not FamilyInstance { Host: RoofBase })).Where(p => p.Box.MinZ <= z && p.Box.MaxZ >= z).ToList();
             var cuts = walls.Select(w => (w.Index, Rings: HorizontalSlice.Pieces(w.Triangles, 0, w.Triangles.Length, w.Box, z, z + 0.05) ?? Enumerable.Empty<double[]>()));
             var plugs = this._holes.Where(h => h.Tilt > 60 && h.Shape.Z0 - 0.5 <= z && h.Shape.Z1 + 0.5 >= z).Select(h => (h.First.Index,
                 Rings: new[] { -h.HalfDepth, 0, h.HalfDepth }.Select(out_ => h.At(-0.5, out_).Concat(h.At(0.5, out_)).ToArray())));

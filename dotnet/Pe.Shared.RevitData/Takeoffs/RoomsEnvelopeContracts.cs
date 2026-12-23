@@ -115,5 +115,5 @@ public sealed record EnvelopeCoverage(
     [property: Description("Left out of the openings because a region lies on both sides.")] IReadOnlyList<EnvelopeElement> OpeningsBetweenRegions,
     [property: Description("Left out because no region is inside it and it is far from every region, too high or low for one, or not proven to face outdoors. Each names which. A real outside door can be here when its room has no region or it opens onto a covered porch.")] IReadOnlyList<EnvelopeLeftOut> OpeningsElsewhere,
     [property: Description("Left out because the model gives no shape to read, or the element is demolished or in an option that is not used. Check these by hand: a real outside door can be here.")] IReadOnlyList<EnvelopeLeftOut> OpeningsNotRead,
-    [property: Description("Curtain panels with a shape but no glass, by type. They stand as wall when faces and openings are read.")] IReadOnlyList<EnvelopePanels> PanelsWithoutGlass,
+    [property: Description("Curtain panels with a shape but no glass, by type. They stand as wall when faces and openings are read, or as roof when a roof holds them.")] IReadOnlyList<EnvelopePanels> PanelsWithoutGlass,
     double WidthFt, double DepthFt, int Elements, int Triangles, double Ms);
