@@ -86,6 +86,13 @@ public static class Verbs {
     }
 
 
+    public static (IReadOnlyList<RoomProposal> Rooms, IReadOnlyList<string> Dropped) ArchitectRooms(Document document, ViewPlan view) {
+        const double anywhere = 1e6;
+        var levelZ = view.GenLevel.ProjectElevation;
+        var stamp = SpaceVerbs.Slice(document, levelZ, levelZ + 0.1, xyClip: new Aabb(0, 0, 0, 0.1, 0.1, 0)).Evidence;
+        return Proposals(document, view.GenLevel, PhaseId(view, BuiltInParameter.VIEW_PHASE), stamp, new(-anywhere, -anywhere, 0, anywhere, anywhere, 0));
+    }
+
     private static (double[][] Loops, View View, Level Level, Aabb Clip) Scope(Document document, PartitionRequest request) {
         double[][] loops;
         View view;
