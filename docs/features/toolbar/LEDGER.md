@@ -5,6 +5,7 @@ The Revit-side surfaces for Pe items: the web strip (WebView2 in a ribbon panel)
 ## Decided
 
 - 2026-12-23, Find lists Revit's File menu (Save, Save As, Export, Print and the rest) before the ribbon commands. It used to read only ribbon tabs, so typing "Save" offered Save Selection. Undo and Redo sit only on the Quick Access Toolbar and are not listed.
+- 2026-12-23, PROVEN[controlled Revit 2026 on `windows-desk`, `1c8de4932`, `.artifacts/closeout-20261222/fans/live/ribbon4.json`]: typing Save and Enter in Find saves the real file from the browser, tray, pane and the Find window inside Revit, and Esc returns the keyboard to the drawing. Find opens a view and an element, and lists Save As, Export, Print and Options. When another document is in front it offers no commands, the direct Save is refused and neither file changes; Save returns when the document does. The Host used to keep the old commands for up to 15 seconds because it compared which documents were open, not which was active.
 - 2026-12-08 (one-surface-20261208), retired `Pe.Revit.Ui`, all five WPF palettes, and the Schedule and Family Foundry WPF windows to zero lines. `Pe.Revit.WebView` ships One Find as a pre-warmed WebView2 overlay on Revit 2025/2026. Revit 2023/2024 use the browser on `net48` with zero WebView2.
 - 2026-12-08 (one-surface-20261208), the owner kept the roughly 900-line ribbon WebView strips and ratified the One Find latency targets of <50 ms median warm show, <5 ms C# admission, and <15 ms including WebView2 IPC.
 - 2026-12-08 (one-surface-20261208), the owner chose `QQ` as the default One Find shortcut, seeded safely once per Revit year. Click-outside `LostFocus` dismisses the overlay without stealing focus. `Esc` returns focus to `AfxFrameOrView`.
@@ -36,7 +37,6 @@ The Revit-side surfaces for Pe items: the web strip (WebView2 in a ribbon panel)
 
 ## Owed
 
-- 2026-12-23, on `windows-desk` in real Revit: Save from the browser, tray and pane, opening a view, the refusal when another document is active, and Save typed in the Find window inside Revit. Only a simulated Revit has run the File menu rows so far.
 - `O-FIND-UX` — Improve the awkward Elements facet toggle and restore the preview pane and right-click context menu lost in the cutover.
 - `F-QQ-1` — Prove the `KeyboardShortcuts.xml` write on a live unbound profile. Preservation on an already-bound profile was proven across 192 bindings.
 - `F-QQ-4` — Make `ShortcutsService.SetShortcuts` and add, remove, and clear share the atomic XML writer. They currently rely on in-memory-only `applyShortcutChanges`.
