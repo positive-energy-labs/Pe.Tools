@@ -1,4 +1,4 @@
-"""drive.py against real processes: it stops at the first failure, says why, and exits 1. No Host or Revit."""
+"""drive.py against real processes: it stops at the first failure, says why, and exits 1. No Revit; one real Host."""
 import json, re, shutil, subprocess, sys, tempfile, unittest, uuid
 from pathlib import Path
 
@@ -37,6 +37,35 @@ class DriveTest(unittest.TestCase):
         done, verdict = self.drive("d.check('good', True)", "{'key': 1}['documentKey']")
         self.assertEqual((done.returncode, verdict["failure"]), (1, "after step 1 (good): KeyError: 'documentKey'"))
         self.assertEqual(self.drive("pass")[1]["failure"], "no step ran")
+
+
+@unittest.skipUnless(sys.platform == "win32", "acceptance setup needs Windows")
+class LeftOpenTest(unittest.TestCase):
+    def test_a_failure_leaves_the_run_open_and_the_same_drive_picks_it_up(self):
+        name = f"selftest-{uuid.uuid4().hex[:8]}"
+
+        def drive(*lines, drive=name):
+            done = subprocess.run([sys.executable, "-c", HEAD + "\n".join("    " + line for line in ("d.setup('--host-only')", *lines)), drive],
+                                  cwd=acceptance.CHECKOUT, capture_output=True, text=True, encoding="utf-8", timeout=600)
+            run = re.findall(rf"(?:PASS|FAIL) ({drive}-\S+):", done.stdout)[-1]
+            self.addCleanup(shutil.rmtree, acceptance.run_dir(run), ignore_errors=True)
+            self.addCleanup(subprocess.run, [sys.executable, "tools/acceptance.py", "teardown", run], cwd=acceptance.CHECKOUT, capture_output=True)
+            return run, done, acceptance.pid_alive(acceptance.load(run)["host"]["pid"])
+
+        first, done, alive = drive("d.check('bad', False)")
+        self.assertEqual((done.returncode, alive), (1, True), done.stdout + done.stderr)
+        self.assertIn(f"LEFT OPEN {first}", done.stdout)
+        again, done, alive = drive("{}['typo']")
+        self.assertEqual((again, done.returncode, alive), (first, 1, True), done.stdout + done.stderr)
+        fixed, done, alive = drive("d.check('good', True)")
+        self.assertEqual((fixed, done.returncode, alive), (first, 0, False), done.stdout + done.stderr)
+        self.assertIn("reused an open Revit", done.stdout)
+
+        abandoned, done, alive = drive("d.check('bad', False)")
+        self.assertTrue(alive and abandoned != first, done.stdout)
+        _, done, _ = drive("d.check('good', True)", drive=f"other-{name}")
+        self.assertIn(f"teardown {abandoned}", done.stdout)
+        self.assertFalse(acceptance.pid_alive(acceptance.load(abandoned)["host"]["pid"]))
 
 
 class ModelYearTest(unittest.TestCase):

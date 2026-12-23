@@ -15,7 +15,6 @@ itself.
 
 - `AppCore.cs` - add-in startup/shutdown, event subscriptions, `HostRuntime.Initialize`, optional bridge auto-connect, logger setup.
 - `ButtonRegistry.cs` - single source of truth for ribbon buttons and top-level command visibility.
-- `Commands/FamilyFoundry/` - Family Foundry, migrator, and schedule-manager command entrypoints.
 - `Commands/PeTools/` - Revit-side host bridge/connect UX and browser launch into the external Pe Tools frontend.
 
 ## Shared Language

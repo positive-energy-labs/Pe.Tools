@@ -145,7 +145,7 @@ const allowlist = {
     schema: [],
     messages: {
       forbidden:
-        "Comment outside the AGENTS.md allowlist. Check directive, length, date and link target.",
+        "Comments are banned. Allowed, on one line of at most 160 characters: a tool directive; a // link to HTTPS, an ADR or an existing repo file; // FOOTGUN: a platform trap and its effect; // TODO: or // SHIM: with a YYYY-MM-DD date or an ADR.",
     },
   },
   create(context) {

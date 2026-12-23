@@ -42,3 +42,21 @@ The architectural rule is one authority for each fact and lifetime. Authored int
 ## Why this approach?
 
 Pe.Tools is built around a different bet: an agent and a human should share typed, inspectable work all the way from a one-off request to a reusable tool. C# scripting is one part of that path, alongside document operations, collaborative drafts, and portable standards. The aim is to keep the useful code and source as the work grows, with permissions, targeting, and outcomes enforced by the runtime.
+
+## Set up a blank Linux machine
+
+Worked on Ubuntu 24.04. Windows needs only mise and `mise run setup`.
+
+```bash
+sudo apt-get update && sudo apt-get install -y libatomic1 gh xvfb
+gh auth login -s read:packages && gh auth setup-git       # read:packages reaches the private SDK feed
+gh repo clone positive-energy-labs/Pe.Tools && cd Pe.Tools
+
+wf=.github/workflows/main-check.yml                       # the one place mise's version is pinned
+v=$(sed -n 's/^ *version=\(v[0-9.]*\)$/\1/p' $wf); h=$(sed -n 's/^ *hash=\([0-9a-f]\{64\}\)$/\1/p' $wf)
+a=mise-$v-linux-x64.tar.xz; d=$(mktemp -d)
+curl -fsSL https://github.com/jdx/mise/releases/download/$v/$a -o $d/$a && echo "$h  $d/$a" | sha256sum -c
+tar -xJf $d/$a -C $d && install -D -m755 "$(find $d -type f -name mise)" ~/.local/bin/mise
+echo 'eval "$(~/.local/bin/mise activate bash)"' >> ~/.bashrc && eval "$(~/.local/bin/mise activate bash)"
+mise trust && mise run setup
+```

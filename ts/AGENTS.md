@@ -1,19 +1,3 @@
-<!--VITE PLUS START-->
-
-# Using Vite+, the Unified Toolchain for the Web
-
-This project is using Vite+, a unified toolchain built on top of Vite, Rolldown, Vitest, tsdown, Oxlint, Oxfmt, and Vite Task. Vite+ wraps runtime management, package management, and frontend tooling in a single global CLI called `vp`. Vite+ is distinct from Vite, and it invokes Vite through `vp dev` and `vp build`. Run `vp help` to print a list of commands and `vp <command> --help` for information about a specific command.
-
-Docs are local at `node_modules/vite-plus/docs` or online at https://viteplus.dev/guide/.
-
-## Review Checklist
-
-- [ ] Run `vp install` after pulling remote changes and before getting started.
-- [ ] Use `pnpm verify` at substantial checkpoints: before a worktree merge or release, after accumulated messy changes, or after a few major waves. Iteration and checkpoint commits use claim-specific checks under `execute` and `prove`; CI still runs the comprehensive command.
-- [ ] If setup, runtime, or package-manager behavior looks wrong, run `mise run doctor` from the repo root and include its output when asking for help. mise, not Vite+, owns Node here.
-
-<!--VITE PLUS END-->
-
 # Pe.Tools TypeScript Workspace Decision
 
 ## Decision
@@ -129,9 +113,3 @@ Avoid spreading generated import paths into unrelated runtime policy. Generated 
 The browser chat renders the host's T3 session readings and submits acts through the agent session doors (ADR 0040).
 
 Pea Cloud, WorkOS, and sponsored model access remain product goals, but they must be lazy capabilities. Host startup, thread browsing, subscription or endpoint-provider model access, and Revit/operator dev loops should not require cloud login; use explicit local-only/no-cloud-auth controls when cloud auth would add friction.
-
-## Pea TUI dev loop
-
-`pea beta-tui` must prioritize a usable prompt loop over OpenTUI polish. On the current Windows + zellij path, OpenTUI rendering can prevent zellij-injected stdin from reaching the app even when plain raw stdin panes work. Until that backend issue is resolved, keep `pea beta-tui` defaulting to the line workbench and treat OpenTUI as an opt-in/fallback-rendering experiment.
-
-When proving the beta TUI, use the Pea black-box product lane through the actual PATH command, not a lower-level source runner: launch with `zellij run --cwd <repo> --name pea-beta-tui -- pea beta-tui`, drive input with `zellij action write-chars -p <pane>` plus `zellij action send-keys -p <pane> Enter`, and verify with `zellij action dump-screen -p <pane>`. The minimum proof is startup showing threads, a prompt returning `[done: end_turn]`, `/refresh` updating thread state, and `/load <n|id>` changing the active thread header.

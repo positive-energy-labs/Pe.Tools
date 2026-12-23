@@ -15,12 +15,13 @@
 
 Every step takes a name first and a time limit in seconds (`limit`). Drive prints PASS or FAIL per step and
 stops at the first FAIL with what it did, why it failed, the end of the output and the evidence path.
-Leaving the block always tears down the run it set up, writes ev/verdict.json and exits 1 unless all passed.
+Leaving the block writes ev/verdict.json and exits 1 unless all passed. A pass tears down the run it set up.
 Evidence is .artifacts/accept/<run>/ev, one numbered file per step. Do not catch a step's failure.
 To prove a refusal, say what it must mention: d.act(..., refused="unsaved") or d.http(..., status=409).
-While fixing a bug, add `--keep NAME` to any drive: the first pass sets up and leaves Revit open, each later pass
-hot reloads your C# (or restarts Revit when it must), reopens a clean model copy and runs the same steps.
-Finish with `python tools/acceptance.py teardown NAME`, then run the drive once without --keep before landing.
+A failure after setup leaves Revit open. Fix it and run the same command again: that hot reloads your C# (or restarts
+Revit when it must), reopens a clean model copy and runs the steps from the top. When the setup arguments or the Host
+changed, it tears down and sets up again by itself. Starting any other drive closes what a failed one left open.
+A pass on a reused Revit says so: run the drive once more before landing. `--keep` leaves Revit open after a pass too.
 Commit the drive and send its path to the desk: Windows refuses a command line that carries the script's text.
 A command over its limit is stopped; programs it started can go on until the job ends, since the SDK owns Revit.
 """
@@ -64,20 +65,41 @@ def read_json(path: Path):
 class Drive:
     def __init__(self, name: str):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        self.kept = None
-        if "--keep" in sys.argv:
-            at = sys.argv.index("--keep")
-            self.kept = sys.argv[at + 1]
-            del sys.argv[at:at + 2]
-        self.run = self.kept or f"{name}-{time.strftime('%m%d-%H%M%S')}"
-        self.root = acceptance.run_dir(self.run)
-        self.evidence = self.root / "ev"
+        self.name = name
+        self.keep_open = "--keep" in sys.argv
+        if self.keep_open:
+            sys.argv.remove("--keep")
         self.steps: list[dict] = []
         self.last = None
 
+    def use(self, run: str) -> None:
+        self.run, self.root = run, acceptance.run_dir(run)
+        self.evidence = self.root / "ev"
+        self.evidence.mkdir(parents=True, exist_ok=True)
+
+    def left_open(self) -> list[str]:
+        """Runs in this checkout that were set up and never torn down, and whose drive has ended. Newest last."""
+        records = [f for f in (acceptance.CHECKOUT / ".artifacts/accept").glob("*/ev/open.json")
+                   if (f.parents[1] / "run.json").is_file() and not (f.parent / "teardown.json").is_file()
+                   and not acceptance.pid_alive(read_json(f)["driver"])]
+        return [f.parents[1].name for f in sorted(records, key=lambda f: f.stat().st_mtime)]
+
+    def opened(self) -> dict:
+        record = self.evidence / "open.json"
+        return read_json(record) if record.is_file() else {}
+
+    def record(self, args: list[str], ready: bool) -> None:
+        (self.evidence / "open.json").write_text(json.dumps(
+            {"drive": self.name, "args": args, "ready": ready, "driver": acceptance.os.getpid()}), encoding="utf-8")
+
     def __enter__(self):
-        self.evidence.mkdir(parents=True, exist_ok=bool(self.kept))
-        self.tag = f"{time.strftime('%H%M%S')}-" if self.kept else ""
+        mine = [run for run in self.left_open() if read_json(acceptance.run_dir(run) / "ev/open.json")["drive"] == self.name]
+        self.reused = bool(mine)
+        self.tag = f"{time.strftime('%H%M%S')}-" if mine else ""
+        self.use(mine[-1] if mine else f"{self.name}-{time.strftime('%m%d-%H%M%S')}")
+        if mine:
+            before = self.opened()
+            self.record(before["args"], before["ready"])  # this process drives it now, so no other drive may close it
         self.commit = acceptance.git("rev-parse", "HEAD")
         self.edited = acceptance.git("status", "--porcelain").splitlines()
         print(f"DRIVE {self.run} at {self.commit[:9]}{' with local edits' if self.edited else ''}", flush=True)
@@ -89,19 +111,23 @@ class Drive:
             failure = "no step ran"
         elif error is not None:
             failure = str(error) if isinstance(error, Failed) else self.between_steps(error, trace)
-        if self.kept:
-            print(f"KEPT {self.run}: Revit stays open. Finish with: python tools/acceptance.py teardown {self.run}", flush=True)
+        left = self.opened().get("ready") and (failure or self.keep_open)
+        if left:
+            print(f"LEFT OPEN {self.run}: fix it and run the same command again. To stop here instead: "
+                  f"python tools/acceptance.py teardown {self.run}", flush=True)
         elif (self.root / "run.json").is_file():
             try:
                 self.teardown()
-            except Failed as left:
-                failure = f"{failure}; then teardown: {left}" if failure else f"teardown: {left}"
+            except Failed as stuck:
+                failure = f"{failure}; then teardown: {stuck}" if failure else f"teardown: {stuck}"
         verdict = "FAIL" if failure else "PASS"
-        self.keep("verdict", {"verdict": verdict, "failure": failure, "run": self.run, "commit": self.commit,
+        self.keep("verdict", {"verdict": verdict, "failure": failure, "run": self.run, "commit": self.commit, "reused": self.reused,
                               "edited": self.edited, "steps": self.steps}, numbered=False)
         seconds = sum(step["seconds"] for step in self.steps)
         print(f"{verdict} {self.run}: {len(self.steps)} steps, {seconds:.0f} s, {self.evidence}"
-              + (f"\n  {failure}" if failure else ""), flush=True)
+              + (f"\n  {failure}" if failure else "")
+              + ("\n  This pass reused an open Revit. Run it once more before landing." if self.reused and not failure and not left
+                 else ""), flush=True)
         if failure:
             sys.exit(1)
 
@@ -182,8 +208,8 @@ class Drive:
         said = lambda: "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (out, err))
         with out.open("wb") as stdout, err.open("wb") as stderr:
             try:
-                # A remote job ends everything it started, and a kept run needs its Host, seat and reloader next time.
-                outlive = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0) if self.kept else 0
+                # A remote job ends everything it started, and a run left open needs its Host, seat and reloader next time.
+                outlive = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0) if "tools/acceptance.py" in argv else 0
                 code = subprocess.run([program, *argv[1:]], creationflags=outlive, cwd=cwd or acceptance.CHECKOUT, env=variables, timeout=limit,
                                       stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr).returncode
             except subprocess.TimeoutExpired:
@@ -198,19 +224,42 @@ class Drive:
         return acceptance.env(state) if state["home"] else dict(acceptance.os.environ)
 
     def setup(self, *args, limit: float = 1800) -> None:
-        if self.kept and (self.root / "run.json").is_file():
-            return self.reload()
+        args = [str(arg) for arg in args]
+        if self.reused:
+            why = self.unusable(args)
+            if not why:
+                return self.reload()
+            print(f"  setting up again, because {why}", flush=True)
+            self.teardown()
+            self.reused, self.tag = False, ""
+            self.use(f"{self.name}-{time.strftime('%m%d-%H%M%S')}")
+        for run in self.left_open():
+            self.teardown(run)
+        self.record(args, ready=False)
         self.command("setup", "python", "tools/acceptance.py", "setup", self.run, *args, limit=limit)
+        self.record(args, ready=True)
+
+    def unusable(self, args: list[str]) -> str | None:
+        before = self.opened()
+        if not before["ready"]:
+            return "the last setup did not finish"
+        if before["args"] != args:
+            return "the setup arguments changed"
+        state = acceptance.load(self.run)
+        if not acceptance.pid_alive(state["host"]["pid"]):
+            return "its Host has ended"
+        if not state.get("hostOnly") and not any(map(acceptance.pid_alive, state.get("revitPids", []))):
+            return "its Revit has ended"
+        # Neither a reload nor a Revit restart updates the Host or its operation catalog.
+        changed = acceptance.git("diff", "--name-only", state["commit"], "--", "ts", "dotnet/Pe.Shared.HostContracts",
+                                 ":!ts/tests", ":!ts/products/**/journeys/**").splitlines()
+        return f"the Host's code changed ({changed[0]})" if changed else None
 
     def reload(self) -> None:
-        """Bring a kept Revit to this checkout's C# with clean model copies."""
+        """Bring an open Revit to this checkout's C# with clean model copies."""
         state, session = acceptance.load(self.run), f"acc-{self.run}"
-        with self.step("the running Host is still current"):
-            # Neither a reload nor a Revit restart updates the Host or its operation catalog.
-            stale = acceptance.git("diff", "--name-only", state["commit"], "--", "ts", "dotnet/Pe.Shared.HostContracts",
-                                   ":!ts/tests", ":!ts/products/**/journeys/**")
-            if stale:
-                raise Failed("these changed since setup, so tear down and set up again", output=stale)
+        if state.get("hostOnly"):
+            return
         # A static field added by hot reload keeps its empty value, and the SDK still reports success (2026-12-23).
         statics = "\n".join(line for line in acceptance.git("diff", "-U0", state["commit"], "--", "*.cs").splitlines()
                             if re.match(r"\+.*\bstatic\b[^(]*=(?!>)", line))
@@ -237,10 +286,10 @@ class Drive:
             self.sdk(f"open model {number}", "doc", "open", model["copy"], "--id", session, "--year", state["devYear"],
                      "--links", "allow", *acceptance.detach(model["copy"]), "--window", "headless")
 
-    def teardown(self) -> None:
-        with self.step("teardown") as row:
-            self.execute(row, ["python", "tools/acceptance.py", "teardown", self.run], 900)
-            receipt = read_json(self.evidence / "teardown.json")
+    def teardown(self, run: str | None = None) -> None:
+        with self.step(f"teardown {run}" if run else "teardown") as row:
+            self.execute(row, ["python", "tools/acceptance.py", "teardown", run or self.run], 900)
+            receipt = read_json(acceptance.run_dir(run or self.run) / "ev/teardown.json")
             left = {k: receipt[k] for k in ("hostAlive", "livePids", "newRevit") if receipt[k]}
             if left or not receipt["sourceModelsUnchanged"]:
                 raise Failed(f"left behind {left}; source models unchanged: {receipt['sourceModelsUnchanged']}")
@@ -363,3 +412,7 @@ class Drive:
             "rollback": rollback, **({} if input is None else {"input": input})}, doc, limit=limit + 30)
         self.last = receipt["result"].get("data")
         return self.last
+
+
+if __name__ == "__main__":
+    print(__doc__)
