@@ -1,6 +1,6 @@
 """Picture of one duct system, then again after its IFC link moves 1 ft in the session copy.
 
-    python tools/drives/link-move.py <chadds.rvt>
+    python tools/drives/link-move.py <model.rvt>
 """
 import shutil, sys; sys.path.insert(0, "tools")
 from pathlib import Path

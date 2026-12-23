@@ -1,6 +1,7 @@
 """Native acceptance harness: dev or installed runtime, one controlled Revit on model copies.
 
-    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--detach] [--model ALIAS|PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py models                                   the models this machine has, by alias
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
     python tools/acceptance.py census <run> [label]
@@ -9,7 +10,8 @@
 
 Evidence lives under <checkout>/.artifacts/accept/<run>/ (run.json is the custody record).
 The isolated dev product home lives under the system temp directory, outside the checkout.
-Without --model, setup copies the Chadds model from the main checkout's .artifacts/revit/detached, or refuses.
+Without --model, setup copies the catalog's default for the chosen Revit year, or refuses. It never upgrades a model.
+The catalog is .private/fixtures/models/catalog.json (or under PE_PRIVATE_FIXTURES); it says what each model is good for.
 Dev copies the product home. Installed uses the actual MSI and product home; its writes are censused.
 Dev defaults to 2026. For native 2025 fixtures pass --year 2025 --all-addins since private startup is unproven there.
 --configuration selects a checkout build configuration (e.g. Release.R25); non-Debug implies snapshot.
@@ -45,8 +47,8 @@ from workstation import WORKSPACE_INSTALL, run_command
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-# Local fixture in the main checkout's ignored artifacts; never searched for. Without it, --model is required.
-DEFAULT_MODEL = Path(".artifacts/revit/detached/MEP_YoramLePairArchitects_ChaddsFord_R25_standalone_20261019.rvt")
+# Real models, by alias: names and paths stay out of this public repo. See .private/README.md.
+MODEL_CATALOG = Path("models/catalog.json")
 DEV_REVIT_YEAR = "2026"
 COPIED = ["Pods", "Pages", ".agents", ".claude", ".codex", ".pea", "settings", "preferences.json", "AGENTS.md"]
 LOCAL = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Positive Energy" / "Pe.Tools"
@@ -140,13 +142,45 @@ def main_checkout() -> Path:
     return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).parent
 
 
-def pick_models(args: list[str], default: Path) -> list[list[str]]:
+def model_catalog() -> dict:
+    root = os.environ.get("PE_PRIVATE_FIXTURES") or main_checkout() / ".private" / "fixtures"
+    file = Path(root) / MODEL_CATALOG
+    return json.loads(file.read_text(encoding="utf8")) if file.is_file() else {"defaults": {}, "models": [], "missing": str(file)}
+
+
+def local_models(catalog: dict) -> dict[str, dict]:
+    return {m["key"]: m for m in catalog["models"] if (m["path"]["value"] or "") and Path(m["path"]["value"]).is_file()}
+
+
+def pick_models(args: list[str], year: str) -> list[list[str]]:
     given = [m.split("=", 1) for m in value_list(args, "--model")]
-    if given:
+    if given and all(m[0].lower().endswith(".rvt") for m in given):
         return given
-    if default.is_file():
-        return [[str(default), "A.rvt"]]
-    sys.exit(f"No --model given and no default model at {default}; pass --model PATH[=NAME]")
+    catalog = model_catalog()
+    if not given:
+        default = catalog["defaults"].get(year)
+        if not default:
+            sys.exit(f"No --model given and no default Revit {year} model in {catalog.get('missing') or 'the model catalog'}; "
+                     "pass --model ALIAS or --model PATH")
+        given = [[default, "A.rvt"]]
+    local = local_models(catalog)
+    for model in given:
+        if model[0].lower().endswith(".rvt"):
+            continue
+        if model[0] not in local:
+            sys.exit(f"No model {model[0]} on this machine. It has: {', '.join(sorted(local)) or 'none'}")
+        # A real file name would reach logs and evidence, so the copy is named by its alias.
+        model[:] = [local[model[0]]["path"]["value"], model[1] if len(model) > 1 else f"{model[0]}.rvt"]
+    return given
+
+
+def list_models() -> None:
+    catalog = model_catalog()
+    for key, m in sorted(local_models(catalog).items()):
+        opened = m["openSeconds"]["value"]
+        default = "  default" if key in catalog["defaults"].values() else ""
+        print(f"{key}  Revit {m['revitYear']['value']}  opens in {opened['median'] if opened else '?'} s{default}")
+    print(catalog.get("missing") and f"No catalog at {catalog['missing']}" or "Contents, links and traps: catalog.md beside the catalog.")
 
 
 def model_year(path: Path) -> str | None:
@@ -160,8 +194,7 @@ def model_year(path: Path) -> str | None:
 def refuse_model_year(models: list[list[str]], year: str) -> None:
     for path in (Path(model[0]) for model in models):
         saved = model_year(path) if path.is_file() else None
-        # The default fixture is the one older model that setup upgrades itself.
-        if saved and saved != year and (saved > year or path.name != DEFAULT_MODEL.name):
+        if saved and saved != year:
             sys.exit(f"{path} was saved in Revit {saved}, and this setup starts Revit {year}. "
                      f"Pass a {year} model, or the year it was saved in.")
 
@@ -708,7 +741,7 @@ def setup(run: str, args: list[str]) -> None:
     if host_only and (installed or "--model" in args):
         sys.exit("--host-only requires dev and takes no models")
     if not host_only and not (run_dir(run) / "run.json").exists():  # a resumed setup copied its models already
-        refuse_model_year(pick_models(args, main_checkout() / DEFAULT_MODEL), "2025" if installed else year)
+        refuse_model_year(pick_models(args, "2025" if installed else year), "2025" if installed else year)
     owner = None if host_only else owner_home()
     if installed and web:
         sys.exit("--web is a checkout frontend option; installed serves its packaged frontend")
@@ -753,7 +786,7 @@ def setup(run: str, args: list[str]) -> None:
         if run_command("pnpm", "--filter", "@pe/web", "build", cwd=CHECKOUT / "ts",
                        env=os.environ | {"PE_WEB_CHECKOUT_HOST": "1"}):
             sys.exit("Pe web build failed; setup did not acquire resources.")
-    models = [] if host_only else pick_models(args, main_checkout() / DEFAULT_MODEL)
+    models = [] if host_only else pick_models(args, "2025" if installed else year)
     existing_listeners = listeners()
     listener_pids = {row["pid"] for row in existing_listeners}
     owner_processes = [{"ProcessId": p["ProcessId"], "Name": p["Name"]} for p in processes()
@@ -934,14 +967,7 @@ def open_dev_model(run, label, state, doc, session, extra=()):
     year = state.get("devYear", DEV_REVIT_YEAR)
     argv = ["doc", "open", doc, "--id", session, "--year", year, "--links", "allow",
             *(["--detach"] if state.get("detach") else []), *extra]
-    opened = sdk(run, label, argv)
-    # The default Revit 2025 fixture is a disposable copy. It can already be upgraded after a restart.
-    if (year == "2026" and opened.get("exitCode") == 3
-            and any(d.get("code") == "doc.revit-year-mismatch" for d in opened.get("diagnostics", []))
-            and any(model["copy"] == doc and Path(model["source"]).name == DEFAULT_MODEL.name
-                    for model in state.get("modelCopies", []))):
-        opened = sdk(run, f"{label}-upgrade", [*argv, "--upgrade"])
-    return opened
+    return sdk(run, label, argv)
 
 
 def census(run: str, label: str = "census") -> None:
@@ -1174,6 +1200,9 @@ def value_list(args: list[str], flag: str) -> list[str]:
 def main(argv: list[str]) -> None:
     if any(arg in ("-h", "--help") for arg in argv[:2]):
         print(__doc__)
+        return
+    if argv == ["models"]:
+        list_models()
         return
     if len(argv) < 2:
         sys.exit(__doc__)

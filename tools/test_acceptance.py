@@ -44,15 +44,30 @@ def test_pod_build_skip(tmp: Path) -> None:
 
 
 def test_pick_models(tmp: Path) -> None:
-    fixture = tmp / "fixture.rvt"
-    assert a.pick_models(["--model", "x.rvt=B.rvt"], fixture) == [["x.rvt", "B.rvt"]]  # flag wins, no disk look
+    def refused(args: list[str], year: str, *said: str) -> None:
+        try:
+            a.pick_models(args, year)
+        except SystemExit as e:
+            assert all(text in str(e) for text in said) and "\n" not in str(e), e
+        else:
+            raise AssertionError("expected refusal")
+
+    os.environ["PE_PRIVATE_FIXTURES"] = str(tmp)
     try:
-        a.pick_models([], fixture)
-        raise AssertionError("expected refusal")
-    except SystemExit as e:
-        assert "--model" in str(e) and str(fixture) in str(e) and "\n" not in str(e), e
-    touch(fixture)
-    assert a.pick_models([], fixture) == [[str(fixture), "A.rvt"]]
+        assert a.pick_models(["--model", "x.rvt=B.rvt"], "2026") == [["x.rvt", "B.rvt"]]  # a path needs no catalog
+        refused([], "2026", "--model", "catalog.json")
+        real = tmp / "Client Name.rvt"
+        touch(real)
+        rows = [{"key": "project-x-26", "path": {"value": str(real)}}, {"key": "project-y-26", "path": {"value": "Z:/gone.rvt"}},
+                {"key": "project-z-26", "path": {"value": None}}]
+        (tmp / a.MODEL_CATALOG).parent.mkdir(parents=True)
+        (tmp / a.MODEL_CATALOG).write_text(json.dumps({"defaults": {"2026": "project-x-26"}, "models": rows}))
+        assert a.pick_models([], "2026") == [[str(real), "A.rvt"]]
+        assert a.pick_models(["--model", "project-x-26", "--model", "x.rvt"], "2026") == [[str(real), "project-x-26.rvt"], ["x.rvt"]]
+        refused([], "2025", "Revit 2025")
+        refused(["--model", "project-y-26"], "2026", "project-y-26", "It has: project-x-26")
+    finally:
+        del os.environ["PE_PRIVATE_FIXTURES"]
 
 
 def test_copy_hashed(tmp: Path) -> None:
