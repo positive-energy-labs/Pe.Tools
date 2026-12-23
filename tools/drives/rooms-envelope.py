@@ -3,7 +3,7 @@
     python tools/drives/rooms-envelope.py <jobs.json> <alias>...
 
 jobs.json holds real paths, so keep it outside the repo:
-{"standIn": a small .rvt, "folder": where the copies go, "year": "2025",
+{"standIn": a small .rvt, "folder": where the copies go, "year": "2026",
  "jobs": {alias: {"source": .rvt, "links": {part of the linked path: .rvt to copy}, "views": [plan view UniqueId]}}}
 Writes <folder>/<alias>.envelope.json: the answer, the time and Revit's memory before and after.
 """
@@ -19,7 +19,7 @@ with Drive("rooms-envelope") as d:
     plan = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     folder = Path(plan["folder"])
     folder.mkdir(parents=True, exist_ok=True)
-    d.setup("--year", plan["year"], *(["--all-addins"] if plan["year"] == "2025" else []), "--model", f"{plan['standIn']}=stand-in.rvt")
+    d.setup("--year", plan["year"], "--model", f"{plan['standIn']}=stand-in.rvt")
     stand_in, session = d.document("stand-in.rvt"), f"acc-{d.run}"
     for alias in sys.argv[2:]:
         job, copies = plan["jobs"][alias], []
@@ -32,7 +32,7 @@ with Drive("rooms-envelope") as d:
 
         links = {part: str(quiet(source, f"{alias}-link{i}.rvt", {})) for i, (part, source) in enumerate(job["links"].items())}
         model = quiet(job["source"], f"{alias}.rvt", links)
-        d.sdk(f"open {alias}", "doc", "open", str(model), "--id", session, "--year", plan["year"], "--links", "allow",
+        d.sdk(f"open {alias}", "doc", "open", str(model), "--id", session, "--year", plan["year"], "--links", "allow", "--upgrade",
               *acceptance.detach(str(model)), "--window", "headless", limit=1200)
         doc = d.document(model.name)
         before, started = d.script("memory before", MEMORY, doc), time.monotonic()
