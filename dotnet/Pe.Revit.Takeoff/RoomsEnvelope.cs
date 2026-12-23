@@ -281,7 +281,7 @@ public static class RoomsEnvelope
                 var parts = family.ToList();
                 var root = Outermost(parts[0].Element)!;
                 var piece = new Piece(this._pieces.Count, parts[0].Source, root, root.Category.BuiltInCategory, parts.Select(p => p.Box).Aggregate((a, b) => a.Union(b)),
-                    parts.SelectMany(p => p.Triangles).ToArray()) { Parts = parts.Select(p => p.Element).Concat(members[family.Key]).DistinctBy(e => e.Id).ToList() };
+                    parts.SelectMany(p => p.Triangles).ToArray()) { Parts = parts.Select(p => p.Element).Concat(members[family.Key]).GroupBy(e => e.Id).Select(g => g.First()).ToList() };
                 this._pieces.Add(piece);
                 var (plane, area) = Envelope.FacingUp(piece.Triangles);
                 var panel = piece.Category == BuiltInCategory.OST_CurtainWallPanels;
