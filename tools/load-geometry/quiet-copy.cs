@@ -10,9 +10,9 @@ if (TransmissionData.ReadTransmissionData(path) is { } sent) {
         var reference = sent.GetLastSavedReferenceData(id);
         var was = ModelPathUtils.ConvertModelPathToUserVisiblePath(reference.GetPath());
         var copy = allowed.Properties().FirstOrDefault(p => was.Contains(p.Name, StringComparison.OrdinalIgnoreCase))?.Value.ToString();
-        var nowhere = Path.Combine(Path.GetDirectoryName(file)!, "switched-off" + Path.GetExtension(was));
-        if (copy is null) sent.SetDesiredReferenceData(id, ModelPathUtils.ConvertUserVisiblePathToModelPath(nowhere), PathType.Absolute, false);
-        else sent.SetDesiredReferenceData(id, ModelPathUtils.ConvertUserVisiblePathToModelPath(copy), PathType.Absolute, true);
+        var to = copy ?? Path.Combine(Path.GetDirectoryName(file)!, "switched-off" + Path.GetExtension(was));
+        try { sent.SetDesiredReferenceData(id, ModelPathUtils.ConvertUserVisiblePathToModelPath(to), PathType.Absolute, copy is not null); }
+        catch (Exception ex) { throw new InvalidOperationException($"{reference.ExternalFileReferenceType} {reference.PathType} '{was}' status {reference.GetLinkedFileStatus()}: {ex.Message}"); }
         rows.Add(new { id = id.Value, kind = reference.ExternalFileReferenceType.ToString(), was, status = reference.GetLinkedFileStatus().ToString(), now = copy });
     }
     sent.IsTransmitted = true;
