@@ -65,7 +65,7 @@ const Glass = Schema.Struct({
   ),
 });
 
-const Wall = Schema.Struct({ sunlit: Schema.Finite, garage: Schema.Finite });
+const Wall = Schema.Struct({ sunlit: Schema.Finite, shaded: Schema.Finite });
 const Deck = Schema.Struct({ dark: Curve, light: Curve, white: Curve });
 const Soil = Schema.Struct({ heavyWet: Curve, mixed: Curve, lightDry: Curve });
 

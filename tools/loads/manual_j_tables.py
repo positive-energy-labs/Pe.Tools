@@ -1771,7 +1771,7 @@ def engine_opaque(four, walls):
     grouped = {(r['group'], r['surface']): base_difference(r['group'], r['values']) for r in walls['rows']}
     return {
         'doorDifference': only('11'), 'openFloorDifference': only('20'),
-        'wallDifference': {g: {'sunlit': grouped[g, 'Wall'], 'garage': grouped[g, 'Partition']} for g in 'ABCDEFGHIJK'},
+        'wallDifference': {g: {'sunlit': grouped[g, 'Wall'], 'shaded': grouped[g, 'Partition']} for g in 'ABCDEFGHIJK'},
         'atticDifference': [only('16', f'16{letter}') for letter in 'ABCDEF'],
         'deckOnBeamsDifference': decks('17'), 'deckOnJoistsDifference': decks('18'),
         'basementSlabUValue': {'bare': slab('21A'), 'insulated': slab('21B')},

@@ -24,7 +24,7 @@ const facing = (peak: number, shadeLine: number) => ({
     [0, shadeLine],
   ],
 });
-const wall = { sunlit: 30, garage: 20 };
+const wall = { sunlit: 30, shaded: 20 };
 const flat = { at: [0, 40], values: [40, 20] };
 const deck = { dark: flat, light: flat, white: flat };
 const soil = { at: [0, 10], values: [1, 0.5] };
@@ -50,6 +50,18 @@ const factor = {
   base: grid,
   insulation: { at: [2, 8], values: [2, 1] },
   leakage: everyLeakage([1, 1]),
+};
+
+const latent = {
+  base: {
+    ...grid,
+    rows: [10, 50],
+    values: [
+      [100, 300],
+      [500, 1500],
+    ],
+  },
+  leakage: everyLeakage(2),
 };
 
 export const tables: Tables = {
@@ -119,20 +131,11 @@ export const tables: Tables = {
     leakageArea: { threeOrFourExposures: leakageArea, oneOrTwoExposures: leakageArea },
   },
   ducts: {
+    riser: { heating: factor, sensible: factor, latent, areas: null },
     made: {
       heating: factor,
       sensible: factor,
-      latent: {
-        base: {
-          ...grid,
-          rows: [10, 50],
-          values: [
-            [100, 300],
-            [500, 1500],
-          ],
-        },
-        leakage: everyLeakage(2),
-      },
+      latent,
       areas: {
         floorAreas: [1000, 3000],
         supply: [200, 600],

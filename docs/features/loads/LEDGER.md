@@ -22,29 +22,32 @@ A residential load engine that follows ANSI/ACCA 2 Manual J, 8th edition, Versio
 - 2026-12-23, from the book: latitude is interpolated. The printed houses read the nearest column, so the test on Smith sets the latitude to that column.
 - 2026-12-23: a slab is one kind of surface. Its depth decides whether it loses heat by its edge or its area.
 - 2026-12-23, inferred, ask ACCA: slab insulation shallower or narrower than the smallest printed size gets no credit; duct insulation over the largest printed R counts as that R; a basement slab wider than the table uses its last column; an attic fan gets no credit under a tile roof.
+- 2026-12-23, after an outside review: a French door is an ordinary window here. Its Table 2A or rated U-value and SHGC already count the wide frame, so the book's 0.70 factor belongs only to the abridged method.
+- 2026-12-23, after an outside review: the caller says when a unit cools one room (`unit-for-one-room`), which sizes it by that room's peak hour (§11-22). The engine cannot tell this from a house entered as one block.
+- 2026-12-23: infiltration from Table 5A and 5B is read in the printed steps. §3-1 names floor area as something to interpolate, but the book's own houses and the national lab read the steps, and Vatilo would move by 18%. Ask ACCA.
+- 2026-12-23, from the book: duct tables use their 1,000 sq ft column for anything smaller (§23-7), and go past their last column for anything larger.
+- 2026-12-23, from the book: a deck's cooling difference uses the row at or below its insulation (§5-3g). A 3-inch cement-fiber deck uses the same values as R-5.
+- 2026-12-23, inferred, ask ACCA: a fireplace adds the same heating airflow to a leakage-area estimate as to Table 5A.
+- 2026-12-23, inferred: a basement window larger than the wall above grade sits in a window well, so the rest of its area comes out of the buried wall.
 - 2026-12-23: a target ACH50 is not an input. The book bans raw blower-door air changes, and the conversion is in an appendix we do not have.
 - 2026-12-23: OpenStudio-HPXML is a program to compare against, never a source to port. It fits curves where Manual J has tables.
 - 2026-12-23: the table files keep each value as printed, even where a rule shows a misprint, because approval compares against the book. [manual_j_tables.py](../../../tools/loads/manual_j_tables.py) builds and checks them, and each file lists its doubtful places under `suspect`.
 - 2026-12-23: Walker, Cobb and Bell are held back as a final exam. Never print or commit their expected loads.
+- 2026-12-23, checked against three printed houses (Smith, Vatilo, Victor): each load we could compare is within 5% or 50 Btu/h of the book, and totals are within 1%. Smith's worst line is peak sun for the whole house, 8% low; its rec room matches exactly. Smith's ventilation and humidification are not independent, because their inputs were worked back from the printed answer. Vatilo's and Victor's window cooling is not compared, because Table 3A is missing from our copy.
+- 2026-12-23, checked against 34 lab houses with our own rates: 68 of 4,113 values differ by more than 5% and 50 Btu/h. All come from five places where we follow the book and the lab does not: basement-slab U, partition walls to a crawlspace, the inside-shade row, heat recovery, and balanced ventilation.
+- No printed or lab house covers sun screens, bay or garden windows, domes, sunrooms, encapsulated attics, most exposed-beam roofs, ducts in risers, light-coloured walls or unbalanced fans. An outside reviewer compared our handling of these with the book on 2026-12-23, and made-up tables check the arithmetic for some.
 
 ## Tried & rejected
 
 - 2026-12-23, ASHRAE 140 as the proof: it tests hourly simulation, not Manual J.
 - 2026-12-23, one rate for a whole basement wall: the part above grade is a sunlit wall, the part below is soil, and the part above can face a garage. The lab comparison was wrong by up to 800 Btu/h until the format split them.
-
 - 2026-12-23, comparing our rates with the lab's before checking the lab's inputs: 1,355 of 4,377 values differed, nearly all because the converter guessed inputs the lab had not written out, such as wall group and colour. [hpxml_house.py](../../../tools/loads/hpxml_house.py) now takes them from the lab.
-
-## Checked
-
-- 2026-12-23, three printed houses (Smith, Vatilo, Victor): each load we could compare is within 5% or 50 Btu/h of the book, and totals are within 1%. Smith's worst line is peak sun for the whole house, 8% low; its rec room matches exactly. Smith's ventilation and humidification are not independent, because their inputs were worked back from the printed answer. Vatilo's and Victor's window cooling is not compared, because Table 3A is missing from our copy.
-- 2026-12-23, 34 lab houses with our own rates: 68 of 4,113 values differ by more than 5% and 50 Btu/h. All come from five places where we follow the book and the lab does not: basement-slab U, partition walls to a crawlspace, the inside-shade row, heat recovery, and balanced ventilation.
-- No printed or lab house covers sun screens, bay or garden windows, domes, sunrooms, encapsulated attics, most exposed-beam roofs, ducts in risers, light-coloured walls or unbalanced fans. Made-up tables check the arithmetic for some of these, not the reading of the book.
 
 ## Owed
 
 - The pressure adjustment is checked by hand and against the lab only where it gives zero. No example house has a non-zero unbalanced case.
-- Not in the format yet: glass block, light reflected from the ground, an October check for south glass, plants and the kitchen-and-laundry scenarios as their own lines, and which defaults were changed.
+- Not in the format yet: glass block, blinds sealed between panes, the 1.15 factor for slab insulation that soaks up water, light reflected from the ground, an October check for south glass, plants and the kitchen-and-laundry scenarios as their own lines, and which defaults were changed.
 - Ask ACCA: the area of a dome skylight, the line for outdoor air supplied straight to rooms, and line 20 for zoned rooms.
-- Run the comparison on Walker, Cobb and Bell once, after the outside review.
+- Run the comparison on Walker, Cobb and Bell once.
 - At least five real jobs against RHVAC, 5% a line and 3% on totals.
 - A Revit read that fills the house format, replacing `buildRhvacInsert` and its fixed U-values.

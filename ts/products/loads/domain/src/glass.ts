@@ -27,7 +27,6 @@ const STYLE_FACTOR = {
   standard: { heating: 1, cooling: 1 },
   bay: { heating: 1.15, cooling: 1.15 },
   garden: { heating: 2.75, cooling: 2 },
-  "french-door": { heating: 1, cooling: 0.7 },
 } as const;
 const INSECT_SCREEN_CUT = { inside: 0.1, outside: 0.2 } as const;
 
@@ -100,9 +99,8 @@ export function glassRates({ conditions }: House, { glass }: Tables) {
     const solar = (own.solarHeatGainCoefficient / TABLE_GLASS_SHGC) * shade;
     const shadedShare = (moment: Moment) => {
       if (overhang === null) return 0;
-      const top = overhang.aboveGlassTopFeet;
-      const drop = shadeLine(facing, moment) * overhang.depthFeet - top;
-      return Math.min(1, Math.max(0, drop / (overhang.aboveGlassBottomFeet - top)));
+      const drop = shadeLine(facing, moment) * overhang.depthFeet - overhang.aboveGlassFeet;
+      return Math.min(1, Math.max(0, drop / overhang.glassHeightFeet));
     };
     const coolingAt = (moment: Moment) => {
       const toward = (direction: Facing) =>
@@ -138,7 +136,8 @@ export function glassRates({ conditions }: House, { glass }: Tables) {
     const tilt = (own.tiltDegrees * Math.PI) / 180;
     const side = (part: Skylight["curb"]) =>
       part === null ? 0 : (part.uValue * part.areaSquareFeet) / own.areaSquareFeet;
-    const uValue = own.uValue * (own.domed ? DOME_SURFACE : 1) + side(own.curb) + side(own.shaft);
+    const glazing = own.uValue * (own.uValueCovers === "dome-material" ? DOME_SURFACE : 1);
+    const uValue = glazing + side(own.curb) + side(own.shaft);
     const shaded = own.internalShade !== null;
     const coolingAt = (moment: Moment) =>
       ((Math.cos(tilt) * sun(glass.horizontal, moment, shaded) +

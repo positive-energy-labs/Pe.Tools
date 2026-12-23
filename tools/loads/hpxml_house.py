@@ -106,24 +106,22 @@ def shortest_side(house, location):
 def roof(house, location):
     found = next((r for r in house.all('Roof') if text(r, 'InteriorAdjacentTo') == location), None)
     return {'material': ROOFS[text(found, 'RoofType', 'asphalt or fiberglass shingles')],
-            'color': text(found, 'RoofColor', 'dark'),
-            'radiantBarrier': text(found, 'RadiantBarrier') == 'true'}
+            'color': text(found, 'RoofColor', 'dark')}
 
 
 def buffer_space(house, location):
     if location in house.buffers:
         return location
     if location.startswith('attic'):
-        covering = roof(house, location)
-        space = {'kind': 'attic', 'venting': location.split(' - ')[1], 'roof': covering}
+        barrier = any(text(r, 'RadiantBarrier') == 'true' for r in house.all('Roof') if text(r, 'InteriorAdjacentTo') == location)
+        space = {'kind': 'attic', 'venting': location.split(' - ')[1], 'roof': roof(house, location), 'radiantBarrier': barrier}
     elif location.startswith('crawlspace'):
         walls = [w for w in house.all('FoundationWall') if text(w, 'InteriorAdjacentTo') == location]
         known = number(walls[0], 'Insulation/AssemblyEffectiveRValue')
         space = {'kind': 'crawlspace', 'vented': location.endswith(' - vented'),
                  'wallUValue': 1 / known if known else house.substitute(location, 'wallUValue', 0.6)}
     elif location == 'garage':
-        space = {'kind': 'garage', 'doorOpen': house.substitute(location, 'doorOpen', 'minutes-a-day'),
-                 'underConditionedSpace': house.substitute(location, 'underConditionedSpace', False)}
+        space = {'kind': 'garage', 'doorOpen': house.substitute(location, 'doorOpen', 'minutes-a-day')}
     elif location in ('other housing unit', 'other multifamily buffer space'):
         like = location == 'other housing unit'
         space = {'kind': 'known-temperature', 'winterF': 70.0 if like else house.substitute(location, 'winterF', 50.0),
@@ -132,6 +130,10 @@ def buffer_space(house, location):
         fail(f'no buffer space for {location}')
     house.buffers[location] = {'id': location, **space}
     return location
+
+
+def board(extent, r_value, feet):
+    return {'rValue': r_value, extent: feet} if r_value and feet else None
 
 
 def surfaces(house, room_of, radiant):
@@ -174,12 +176,13 @@ def surfaces(house, room_of, radiant):
             continue
         beyond = text(floor, 'ExteriorAdjacentTo')
         base = {'areaSquareFeet': number(floor, 'Area'), 'uValue': u_value(floor)}
+        heats = {'uValueWhileFloorHeats': u_value(floor) if radiant else None}
         if beyond == 'outside':
-            row(floor, kind='floor-over-open-air', **base, radiantHeated=radiant)
+            row(floor, kind='floor-over-open-air', **base, **heats)
             continue
         ceiling = beyond.startswith('attic') or text(floor, 'FloorOrCeiling') == 'ceiling'
         row(floor, kind='partition-ceiling' if ceiling else 'partition-floor', **base,
-            bufferSpaceId=buffer_space(house, beyond), **({} if ceiling else {'radiantHeated': radiant}))
+            bufferSpaceId=buffer_space(house, beyond), **({} if ceiling else heats))
     for slab in house.all('Slab'):
         location = text(slab, 'InteriorAdjacentTo')
         if location not in INSIDE:
@@ -187,15 +190,14 @@ def surfaces(house, room_of, radiant):
         area, edge = number(slab, 'Area'), 'PerimeterInsulation/Layer/'
         below = 'UnderSlabInsulation/Layer/'
         spans = text(slab, below + 'InsulationSpansEntireSlab') == 'true'
-        width = shortest_side(house, location) or house.substitute(identity(slab), 'shortestWidthFeet', area ** 0.5)
+        width = shortest_side(house, location) or house.substitute(identity(slab), 'wholeFloorShortestWidthFeet', area ** 0.5)
         depth = max([number(w, 'DepthBelowGrade') for w in house.all('FoundationWall')
                      if text(w, 'InteriorAdjacentTo') == location] or [0.0])
         row(slab, kind='slab', areaSquareFeet=area, exposedPerimeterFeet=number(slab, 'ExposedPerimeter'),
-            depthBelowGradeFeet=number(slab, 'DepthBelowGrade', depth), shortestWidthFeet=width,
-            edgeInsulation={'rValue': number(slab, edge + 'NominalRValue', 0.0),
-                            'depthFeet': number(slab, edge + 'InsulationDepth', 0.0)},
-            underInsulation={'rValue': number(slab, below + 'NominalRValue', 0.0),
-                             'widthFeet': width if spans else number(slab, below + 'InsulationWidth', 0.0)},
+            depthBelowGradeFeet=number(slab, 'DepthBelowGrade', depth), wholeFloorShortestWidthFeet=width,
+            edgeInsulation=board('depthFeet', number(slab, edge + 'NominalRValue'), number(slab, edge + 'InsulationDepth')),
+            underInsulation=board('widthFeet', number(slab, below + 'NominalRValue'),
+                                  width if spans else number(slab, below + 'InsulationWidth')),
             radiantHeated=radiant)
     return rows
 
@@ -209,6 +211,8 @@ def shade(element):
         slats = '45-degrees' if text(element, 'InteriorShading/BlindsSummerClosedOrOpen') == 'half open' else 'closed'
         return {'type': 'blinds', 'color': color, 'slats': slats}
     coverage = number(element, 'InteriorShading/SummerFractionCovered', 1.0)
+    if coverage == 0:
+        return None
     if name == 'curtains':
         return {'type': 'drapes', 'openness': {'dark': 'high', 'medium': 'average', 'light': 'low'}[color], 'coverage': coverage}
     return {'type': 'roller-shade', 'coverage': coverage,
@@ -233,8 +237,8 @@ def openings(house, kept):
             'panes': panes or house.substitute(identity(window), 'panes', 2),
             'style': 'standard', 'ratedAsUnit': True, 'screen': screen,
             'overhang': None if depth == 0 else {
-                'depthFeet': depth, 'aboveGlassTopFeet': number(overhang, 'DistanceToTopOfWindow'),
-                'aboveGlassBottomFeet': number(overhang, 'DistanceToBottomOfWindow')}})
+                'depthFeet': depth, 'aboveGlassFeet': number(overhang, 'DistanceToTopOfWindow'),
+                'glassHeightFeet': number(overhang, 'DistanceToBottomOfWindow') - number(overhang, 'DistanceToTopOfWindow')}})
     for skylight in house.all('Skylight'):
         def part(name):
             area = number(skylight, f'extension/{name}/Area', 0.0)
@@ -251,7 +255,7 @@ def openings(house, kept):
             or house.substitute(identity(skylight), 'panes', 2),
             'azimuthDegrees': azimuth(house, skylight),
             'tiltDegrees': math.degrees(math.atan(number(covering, 'Pitch', 0.0) / 12)),
-            'domed': text(skylight, 'GlassType') == 'dome', 'curb': part('Curb'), 'shaft': part('Shaft')})
+            'uValueCovers': 'dome-material' if text(skylight, 'GlassType') == 'dome' else 'panel', 'curb': part('Curb'), 'shaft': part('Shaft')})
     for door in house.all('Door'):
         rows.append({'id': identity(door), 'kind': 'door', 'surfaceId': door.find('AttachedToWall').get('idref'),
                      'areaSquareFeet': number(door, 'Area'), 'uValue': 1 / number(door, 'RValue')})
@@ -338,16 +342,15 @@ def infiltration(house):
     description = text(measured, 'LeakinessDescription')
     if area is None and description is None:
         fail('no leakage area or tightness')
-    shielding = house.lab['design']['inputs']['infiltrationShieldingClass']
-    stories = int(number(house.one('BuildingConstruction'), 'NumberofConditionedFloorsAboveGrade', 1.0))
-    return {'storiesAboveGrade': stories,
-            'exposures': 'three-or-four' if text(
-                house.one('BuildingConstruction'), 'ResidentialFacilityType') == 'single-family detached' else 'one-or-two',
-            'shieldingClass': int(shielding), 'winterWindMph': 15.0, 'summerWindMph': 7.5,
-            'leakage': {'kind': 'leakage-area', 'at4PascalsSquareInches': area} if area else
-            {'kind': 'tightness', 'tightness': TIGHTNESS[description], 'fireplaces': [
-                {'tightness': house.substitute('infiltration', 'fireplace tightness', 'average')}
-                for part in house.all('FuelLoad') if text(part, 'FuelLoadType') == 'fireplace']}}
+    wind = {'shieldingClass': int(house.lab['design']['inputs']['infiltrationShieldingClass']),
+            'winterWindMph': 15.0, 'summerWindMph': 7.5}
+    fireplaces = [{'tightness': house.substitute('infiltration', 'fireplace tightness', 'average')}
+                  for part in house.all('FuelLoad') if text(part, 'FuelLoadType') == 'fireplace']
+    building = house.one('BuildingConstruction')
+    return {'storiesAboveGrade': int(number(building, 'NumberofConditionedFloorsAboveGrade', 1.0)),
+            'exposures': 'three-or-four' if text(building, 'ResidentialFacilityType') == 'single-family detached' else 'one-or-two',
+            'leakage': {'kind': 'leakage-area', 'at4PascalsSquareInches': area, **wind, 'fireplaces': fireplaces} if area else
+            {'kind': 'tightness', 'tightness': TIGHTNESS[description], 'fireplaces': fireplaces}}
 
 
 def rewrite(path):
@@ -379,7 +382,7 @@ def rewrite(path):
         return math.floor(part * step + 0.5) / step if spaces else part
 
     rooms = [{'id': name, 'name': name, 'zoneId': 'zone', 'heated': True, 'cooled': True, 'floorAreaSquareFeet': area,
-              'volumeAboveGradeCubicFeet': volume * area / conditioned, 'volumeBelowGradeCubicFeet': 0.0,
+              'volumeAboveGradeCubicFeet': volume * area / conditioned,
               'occupants': by_room(n, 'NumberofOccupants', 'NumberofOccupants'),
               'applianceSensibleBtuh': by_room(n, 'InternalLoadsSensible', 'InternalLoadsSensible'),
               'applianceLatentBtuh': by_room(n, 'InternalLoadsLatent', 'InternalLoadsLatent')}

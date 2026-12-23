@@ -48,12 +48,7 @@ it("raises the rooms of a zoned system to their peak hour on line 20, after duct
 
 it("counts a garage wall as exposed unless its door stays shut", () => {
   const share = (doorOpen: "hours-a-day" | "minutes-a-day") => {
-    const garage = {
-      id: "garage",
-      kind: "garage",
-      doorOpen,
-      underConditionedSpace: false,
-    } as const;
+    const garage = { id: "garage", kind: "garage", doorOpen } as const;
     const wall = {
       id: "garage-wall",
       roomId: "east",
@@ -131,6 +126,42 @@ it("splits a basement wall at grade, and treats one buried under 2 ft as fully e
   };
   expect(walls(6)).toEqual([["above-grade-walls", 100], ["below-grade-walls", 180], 40 / 340]);
   expect(walls(1.5)).toEqual([["above-grade-walls", 400], 100 / 400]);
+});
+
+it("sizes a unit that cools one room by that room's peak hour", () => {
+  const [east, west] = house.rooms;
+  const rooms = [east!, { ...west!, cooled: false }];
+  const unit = { ...house.systems[0]!, coolingControl: "unit-for-one-room" as const };
+  const report = assemble({ ...house, rooms, systems: [unit] }, factors);
+  const excursion = (lines: (typeof report.rooms)[number]["lines"]) =>
+    lines.find((line) => line.component === "glass-excursion")!.sensibleBtuh;
+  expect(report.systems[0]!.glass.procedure).toBe("peak");
+  expect(excursion(report.systems[0]!.lines)).toBe(600);
+  expect(excursion(report.rooms[0]!.lines)).toBe(600);
+});
+
+it("cuts a basement window in a well out of the buried wall once it is larger than the wall above grade", () => {
+  const wall = {
+    id: "east-wall",
+    roomId: "east",
+    kind: "below-grade-wall",
+    azimuthDegrees: 90,
+    lengthFeet: 10,
+    heightFeet: 8,
+    depthBelowGradeFeet: 7,
+    aboveGradeBufferSpaceId: null,
+    aboveGradeUValue: 0.1,
+    belowGradeUValue: 0.05,
+    massGroup: "H",
+    color: "medium",
+  } as const;
+  const basement = { ...house, surfaces: [wall, house.surfaces[1]!] };
+  expect(checkHouse(basement)).toEqual([]);
+  const buriedWalls = new Map([["east-wall", { heating: 3, cooling: 0, trace: [] }]]);
+  const lines = assemble(basement, { ...factors, buriedWalls }).rooms[0]!.lines;
+  expect(
+    lines.filter((line) => line.component.endsWith("grade-walls")).map((line) => line.heatingBtuh),
+  ).toEqual([(70 - 10) * 3]);
 });
 
 it("refuses to calculate with a missing rate", () => {

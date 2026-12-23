@@ -7,7 +7,6 @@ const room = {
   heated: true,
   cooled: true,
   volumeAboveGradeCubicFeet: 1000,
-  volumeBelowGradeCubicFeet: 0,
   applianceSensibleBtuh: 0,
   applianceLatentBtuh: 0,
 };
@@ -61,10 +60,14 @@ export const house: House = {
   infiltration: {
     storiesAboveGrade: 1,
     exposures: "three-or-four",
-    shieldingClass: 4,
-    winterWindMph: 15,
-    summerWindMph: 7.5,
-    leakage: { kind: "leakage-area", at4PascalsSquareInches: 50 },
+    leakage: {
+      kind: "leakage-area",
+      at4PascalsSquareInches: 50,
+      shieldingClass: 4,
+      winterWindMph: 15,
+      summerWindMph: 7.5,
+      fireplaces: [],
+    },
   },
   ventilation: [
     {

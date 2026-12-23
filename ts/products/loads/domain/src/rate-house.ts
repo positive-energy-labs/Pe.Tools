@@ -29,8 +29,14 @@ function averageTightnessCfm(tightness: readonly Tightness[], cfm: Tables["air"]
 
 function infiltrationRates(house: House, { air }: Tables): Factors["infiltration"] {
   const { conditions, infiltration } = house;
-  const { leakage, storiesAboveGrade, exposures, shieldingClass } = infiltration;
+  const { leakage, storiesAboveGrade, exposures } = infiltration;
   const { heating, cooling, elevationFeet } = conditions;
+  const fireplaces = "fireplaces" in leakage ? leakage.fireplaces.map((f) => f.tightness) : [];
+  const chimneys =
+    fireplaces.length === 0
+      ? 0
+      : averageTightnessCfm(fireplaces, air.fireplaceCfm) +
+        MORE_FIREPLACES_CFM[Math.min(3, fireplaces.length)]!;
 
   if (leakage.kind === "tightness") {
     const story = storiesAboveGrade === 1 ? "oneStory" : "twoStory";
@@ -42,12 +48,6 @@ function infiltrationRates(house: House, { air }: Tables): Factors["infiltration
       const changes = table[season][leakage.tightness].at(column)!;
       return cfmFromAirChanges(changes, sum(rooms.map((room) => room.volumeAboveGradeCubicFeet)));
     };
-    const fireplaces = leakage.fireplaces.map(({ tightness }) => tightness);
-    const chimneys =
-      fireplaces.length === 0
-        ? 0
-        : averageTightnessCfm(fireplaces, air.fireplaceCfm) +
-          MORE_FIREPLACES_CFM[Math.min(3, fireplaces.length)]!;
     return {
       heatingCfm: cfm("heating", "heated") + chimneys,
       coolingCfm: cfm("cooling", "cooled"),
@@ -65,6 +65,7 @@ function infiltrationRates(house: House, { air }: Tables): Factors["infiltration
         });
   const table =
     air.leakageArea[exposures === "one-or-two" ? "oneOrTwoExposures" : "threeOrFourExposures"];
+  const { shieldingClass, winterWindMph, summerWindMph } = leakage;
   const windByStory = table.wind[shieldingClass - 1]!.map((value) => {
     if (value === null) throw new Error(`Table 5E has no shielding class ${shieldingClass}`);
     return value;
@@ -74,17 +75,14 @@ function infiltrationRates(house: House, { air }: Tables): Factors["infiltration
     wind: interpolate(TABLE_STORIES, windByStory, storiesAboveGrade),
   };
   return {
-    heatingCfm: infiltrationCfm(
-      area,
-      coefficients,
-      heating.indoorF - heating.outdoorF,
-      infiltration.winterWindMph,
-    ),
+    heatingCfm:
+      infiltrationCfm(area, coefficients, heating.indoorF - heating.outdoorF, winterWindMph) +
+      chimneys,
     coolingCfm: infiltrationCfm(
       area,
       coefficients,
       cooling.outdoorF - cooling.indoorF,
-      infiltration.summerWindMph,
+      summerWindMph,
     ),
   };
 }
@@ -94,11 +92,19 @@ function ductAreaShares(
   areas: DuctTable["areas"],
   floorArea: number,
 ) {
+  if (extent.kind === "risers") {
+    if (areas !== null) throw new Error(`Table ${table} is not for risers`);
+    const size = extent.count * extent.stories;
+    return { supplyAndReturn: size, return: size };
+  }
+  if (areas === null) throw new Error(`Table ${table} is for risers: give a count and stories`);
   if (extent.kind === "share") return { supplyAndReturn: extent.share, return: extent.share };
-  if (extent.kind === "risers") return { supplyAndReturn: extent.count, return: extent.count };
-  if (areas === null) throw new Error(`Table ${table} is for risers: give a count, not areas`);
-  const supply = extent.supplySquareFeet / interpolate(areas.floorAreas, areas.supply, floorArea);
-  const back = extent.returnSquareFeet / interpolate(areas.floorAreas, areas.return, floorArea);
+  const ofDefault = (own: number, usual: readonly number[]) => {
+    const area = interpolate(areas.floorAreas, usual, floorArea);
+    return area === 0 ? 0 : own / area;
+  };
+  const supply = ofDefault(extent.supplySquareFeet, areas.supply);
+  const back = ofDefault(extent.returnSquareFeet, areas.return);
   return {
     supplyAndReturn: areas.supplyShare[leakage] * supply + areas.returnShare[leakage] * back,
     return: back,
@@ -110,7 +116,9 @@ function ductRates({ conditions }: House, { ducts }: Tables, system: HouseSystem
     const table = ducts[group.table];
     if (!table)
       throw new Error(`No duct table ${group.table}. There are: ${Object.keys(ducts).join(", ")}`);
-    const { heating: heatedArea, cooling: cooledArea } = group.lookupFloorAreaSquareFeet;
+    const smallest = table.heating.base.columns[0]!;
+    const heatedArea = Math.max(smallest, group.lookupFloorAreaSquareFeet.heating);
+    const cooledArea = Math.max(smallest, group.lookupFloorAreaSquareFeet.cooling);
     const factor = (part: "heating" | "sensible", outdoorF: number, floorArea: number) => {
       const { base, insulation, leakage } = table[part];
       const { rows, columns, values } = base;

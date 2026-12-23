@@ -4,12 +4,7 @@ import type { Load, LoadLine, LoadReport, SpaceLoad, TraceStep } from "@pe/loads
 import { altitudeFactor, latentAirBtuh, sensibleAirBtuh } from "./air.ts";
 import { pressureAdjustedCfm } from "./infiltration.ts";
 import { type GlassRate, type Rate, step } from "./rate.ts";
-import {
-  areaForOpenings,
-  losesHeatAtEdge,
-  wallSplitAtGrade,
-  windExposedArea,
-} from "./surface-areas.ts";
+import { losesHeatAtEdge, netAreas, windExposedArea } from "./surface-areas.ts";
 
 export interface Factors {
   readonly surfaces: ReadonlyMap<string, Rate>;
@@ -131,7 +126,8 @@ export function assemble(house: House, factors: Factors): LoadReport {
         const { id, kind } = surface;
         const cut = sum((openingsBySurface.get(id) ?? []).map((o) => o.areaSquareFeet));
         const atEdge = losesHeatAtEdge(surface);
-        const size = atEdge ? surface.exposedPerimeterFeet : areaForOpenings(surface) - cut;
+        const { inAir, buried } = netAreas(surface, cut);
+        const size = atEdge ? surface.exposedPerimeterFeet : inAir;
         const lines = [];
         if (size > 0) {
           const rate = required(factors.surfaces, id, "surface rate");
@@ -139,7 +135,6 @@ export function assemble(house: House, factors: Factors): LoadReport {
           const component = partition ? "partition-walls" : SURFACE_COMPONENT[kind];
           lines.push(rated(component, id, size, atEdge ? "ft" : "ft2", rate));
         }
-        const buried = kind === "below-grade-wall" ? wallSplitAtGrade(surface).belowGrade : 0;
         if (buried > 0) {
           const rate = required(factors.buriedWalls, id, "buried wall rate");
           lines.push(rated("below-grade-walls", id, buried, "ft2", rate));
@@ -276,7 +271,7 @@ export function assemble(house: House, factors: Factors): LoadReport {
   const systemOf = (zoneId: string) =>
     required(systems, required(zones, zoneId, "zone").systemId, "system");
   const procedureOf = (system: HouseSystem) =>
-    system.coolingControl === "zoned" ? "peak" : "average";
+    system.coolingControl === "single-zone" ? "average" : "peak";
 
   return {
     rooms: house.rooms.map((room) => {
@@ -289,7 +284,8 @@ export function assemble(house: House, factors: Factors): LoadReport {
       return space(zone.id, rooms, system, procedureOf(system));
     }),
     systems: house.systems.map((system) => {
-      const load = space(system.id, systemRooms(system), system, "average", {
+      const procedure = system.coolingControl === "unit-for-one-room" ? "peak" : "average";
+      const load = space(system.id, systemRooms(system), system, procedure, {
         ductLatentBtuh: required(factors.ducts, system.id, "duct factor").latentBtuh,
         lines: [
           ...house.ventilation.flatMap((unit) =>

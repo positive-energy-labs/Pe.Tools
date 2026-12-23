@@ -1,6 +1,6 @@
 import type { House, HouseSurface } from "@pe/loads-contract/house";
 
-import { interpolate, interpolateWithin } from "./interpolate.ts";
+import { interpolate, interpolateWithin, stepAt } from "./interpolate.ts";
 import { type Rate, step } from "./rate.ts";
 import { isBuried } from "./surface-areas.ts";
 import type { Tables } from "./tables.ts";
@@ -8,10 +8,11 @@ import type { Tables } from "./tables.ts";
 type Buffer = House["bufferSpaces"][number];
 type Roof = Extract<HouseSurface, { kind: "roof-ceiling" }>["roof"];
 type MassGroup = keyof Tables["opaque"]["wallDifference"];
+type FramedFloor = Extract<HouseSurface, { kind: "partition-floor" | "floor-over-open-air" }>;
 type Side =
   | { readonly kind: "wall"; readonly massGroup: MassGroup }
   | { readonly kind: "ceiling" | "door" | "glass" }
-  | { readonly kind: "floor"; readonly uValue: number; readonly radiantHeated: boolean };
+  | { readonly kind: "floor"; readonly surface: FramedFloor };
 interface Difference {
   readonly heating: number;
   readonly cooling: number;
@@ -22,6 +23,7 @@ const TABLE_COOLING_DIFFERENCE_F = 20;
 const DAILY_RANGE_SHIFT_F = { low: 4, medium: 0, high: -5 } as const;
 const MEDIUM_WALL = 0.83;
 const WALL_COLOR = { light: 0.65 / MEDIUM_WALL, medium: 1, dark: 1 / MEDIUM_WALL } as const;
+const SEASONS = ["heating", "cooling"] as const;
 const RADIANT_FLOOR_F = 25;
 const FLOOR_TO_CRAWL_WALL_AREA = 4;
 const LEAKY_CRAWL_U = 0.11;
@@ -37,11 +39,14 @@ function roofLevel({ material, color }: Roof) {
   return color === "white" && (material === "metal" || material === "membrane") ? 5 : 2;
 }
 
-function atticLevel({ venting, roof }: Extract<Buffer, { kind: "attic" }>) {
+const uValueIn = (season: (typeof SEASONS)[number], floor: FramedFloor) =>
+  season === "heating" ? (floor.uValueWhileFloorHeats ?? floor.uValue) : floor.uValue;
+
+function atticLevel({ venting, roof, radiantBarrier }: Extract<Buffer, { kind: "attic" }>) {
   const level = venting === "unvented" ? 0 : roofLevel(roof);
   const fanCounts =
     venting === "fan-or-extra-vents" && roof.material !== "tile-slate-or-concrete" && level < 5;
-  return Math.min(5, level + (roof.radiantBarrier || fanCounts ? 1 : 0));
+  return Math.min(5, level + (radiantBarrier || fanCounts ? 1 : 0));
 }
 
 const DECK_FINISH = ["dark", "dark", "light", "light", "white", "white"] as const;
@@ -73,14 +78,18 @@ export function opaqueRates(house: House, tables: Tables) {
     const wall = space.wallUValue + (leaky ? LEAKY_CRAWL_U : 0);
     return wall / (wall + FLOOR_TO_CRAWL_WALL_AREA * floorUValue);
   };
-  const floorOver = (spaceId: string) => {
-    const floors = house.surfaces.flatMap((surface) =>
+  const floorsOver = (spaceId: string) =>
+    house.surfaces.flatMap((surface) =>
       surface.kind === "partition-floor" && surface.bufferSpaceId === spaceId ? [surface] : [],
     );
+  const averageOver = (spaceId: string, season: (typeof SEASONS)[number]) => {
+    const floors = floorsOver(spaceId);
     if (floors.length === 0)
       throw new Error(`No floor over ${spaceId}, so its temperature is unknown`);
     const area = floors.reduce((sum, floor) => sum + floor.areaSquareFeet, 0);
-    return floors.reduce((sum, floor) => sum + floor.areaSquareFeet * floor.uValue, 0) / area;
+    return (
+      floors.reduce((sum, floor) => sum + floor.areaSquareFeet * uValueIn(season, floor), 0) / area
+    );
   };
 
   const across = (spaceId: string, side: Side): Difference => {
@@ -103,7 +112,7 @@ export function opaqueRates(house: House, tables: Tables) {
         if (space.doorOpen === "hours-a-day") {
           if (side.kind === "wall")
             return outside(
-              opaque.wallDifference[side.massGroup].garage,
+              opaque.wallDifference[side.massGroup].shaded,
               `Table 4B, ${side.massGroup}`,
             );
           if (side.kind === "door") return outside(opaque.doorDifference, "Table 4A, 11");
@@ -111,7 +120,7 @@ export function opaqueRates(house: House, tables: Tables) {
             return airAt(heating.outdoorF, cooling.outdoorF, "Worksheet A");
           return outside(opaque.openFloorDifference, "Table 4A, 20");
         }
-        const add = space.underConditionedSpace ? spaces.garageUnderRooms : spaces.garage;
+        const add = floorsOver(spaceId).length > 0 ? spaces.garageUnderRooms : spaces.garage;
         return airAt(
           heating.outdoorF + add.winterAddF,
           cooling.outdoorF + add.summerAddF[cooling.dailyRange],
@@ -130,42 +139,66 @@ export function opaqueRates(house: House, tables: Tables) {
         return airAt(space.winterF, space.summerF, "Section 18-5");
       case "crawlspace":
       case "basement": {
-        const share = crawlShare(space, side.kind === "floor" ? side.uValue : floorOver(spaceId));
-        const radiant = side.kind === "floor" && side.radiantHeated ? RADIANT_FLOOR_F : 0;
+        const floorHeats = side.kind === "floor" && side.surface.uValueWhileFloorHeats !== null;
+        const radiant = floorHeats ? RADIANT_FLOOR_F : 0;
+        const [winter, summer] = SEASONS.map((season) =>
+          crawlShare(
+            space,
+            side.kind === "floor" ? uValueIn(season, side.surface) : averageOver(spaceId, season),
+          ),
+        );
         return {
-          heating: share * (heatingDifference + radiant) - radiant,
-          cooling: share * coolingDifference,
+          heating: winter! * (heatingDifference + radiant) - radiant,
+          cooling: summer! * coolingDifference,
           reference: "Table 4A, 19",
         };
       }
     }
   };
 
-  const conducted = (uValue: number, difference: Difference, radiantHeated = false): Rate => {
-    const heatingF = difference.heating + (radiantHeated ? RADIANT_FLOOR_F : 0);
+  const conducted = (uValue: number, difference: Difference): Rate => ({
+    heating: uValue * difference.heating,
+    cooling: uValue * difference.cooling,
+    trace: [
+      step("U-value", uValue, "Btu/h ft2 F", "input", "Table 4A"),
+      step("heating difference", difference.heating, "F", "table", difference.reference),
+      step("cooling difference", difference.cooling, "F", "table", difference.reference),
+    ],
+  });
+  const framedFloor = (own: FramedFloor, difference: Difference): Rate => {
+    if (own.uValueWhileFloorHeats === null) return conducted(own.uValue, difference);
+    const heatingF = difference.heating + RADIANT_FLOOR_F;
     return {
-      heating: uValue * heatingF,
-      cooling: uValue * difference.cooling,
+      heating: own.uValueWhileFloorHeats * heatingF,
+      cooling: own.uValue * difference.cooling,
       trace: [
-        step("U-value", uValue, "Btu/h ft2 F", "input", "Table 4A"),
+        step("U-value, heating", own.uValueWhileFloorHeats, "Btu/h ft2 F", "input", "Table 4A"),
+        step("U-value, cooling", own.uValue, "Btu/h ft2 F", "input", "Table 4A"),
         step("heating difference", heatingF, "F", "table", difference.reference),
         step("cooling difference", difference.cooling, "F", "table", difference.reference),
       ],
     };
   };
-  const sunlitWall = (massGroup: MassGroup, color: keyof typeof WALL_COLOR) =>
-    outside(
-      opaque.wallDifference[massGroup].sunlit * WALL_COLOR[color],
+  const exposedWall = (
+    massGroup: MassGroup,
+    color: Extract<HouseSurface, { kind: "exterior-wall" }>["color"],
+  ) => {
+    const { sunlit, shaded } = opaque.wallDifference[massGroup];
+    return outside(
+      color === "always-shaded" ? shaded : sunlit * WALL_COLOR[color],
       `Table 4B, ${massGroup}, ${color}`,
     );
+  };
 
   const slab = (own: Extract<HouseSurface, { kind: "slab" }>): Rate => {
     const slabHeatingF = heatingDifference + (own.radiantHeated ? RADIANT_FLOOR_F : 0);
     const { edgeInsulation: edge, underInsulation: under } = own;
     if (isBuried(own)) {
       const curve =
-        opaque.basementSlabUValue[under.rValue >= INSULATED_BASEMENT_SLAB_R ? "insulated" : "bare"];
-      const widest = Math.min(own.shortestWidthFeet, curve.at.at(-1)!);
+        opaque.basementSlabUValue[
+          (under?.rValue ?? 0) >= INSULATED_BASEMENT_SLAB_R ? "insulated" : "bare"
+        ];
+      const widest = Math.min(own.wholeFloorShortestWidthFeet, curve.at.at(-1)!);
       const uValue = interpolate(curve.at, curve.values, widest);
       return {
         heating: uValue * slabHeatingF,
@@ -186,12 +219,12 @@ export function opaqueRates(house: House, tables: Tables) {
       const curve = opaque.slabEdgeFactor[place][ground];
       return interpolateWithin(curve.at, curve.values, rValue);
     };
-    const hasEdge = edge.rValue > 0 && edge.depthFeet >= EDGE_INSULATION_FEET;
-    const hasUnder = under.rValue > 0 && under.widthFeet >= UNDER_INSULATION_FEET;
+    const down = edge !== null && edge.depthFeet >= EDGE_INSULATION_FEET ? edge.rValue : 0;
+    const inward = under !== null && under.widthFeet >= UNDER_INSULATION_FEET ? under.rValue : 0;
     const edgeFactor = Math.min(
-      factor("vertical", hasEdge ? edge.rValue : 0),
-      factor("under", hasUnder ? under.rValue : 0),
-      factor("both", hasUnder && edge.rValue > 0 ? Math.min(edge.rValue, under.rValue) : 0),
+      factor("vertical", down),
+      factor("under", inward),
+      factor("both", Math.min(edge?.rValue ?? 0, inward)),
     );
     return {
       heating: edgeFactor * slabHeatingF,
@@ -206,12 +239,12 @@ export function opaqueRates(house: House, tables: Tables) {
   const surface = (own: HouseSurface): Rate => {
     switch (own.kind) {
       case "exterior-wall":
-        return conducted(own.uValue, sunlitWall(own.massGroup, own.color));
+        return conducted(own.uValue, exposedWall(own.massGroup, own.color));
       case "below-grade-wall":
         return conducted(
           own.aboveGradeUValue,
           own.aboveGradeBufferSpaceId === null
-            ? sunlitWall(own.massGroup, own.color)
+            ? exposedWall(own.massGroup, own.color)
             : across(own.aboveGradeBufferSpaceId, { kind: "wall", massGroup: own.massGroup }),
         );
       case "partition-wall":
@@ -222,27 +255,15 @@ export function opaqueRates(house: House, tables: Tables) {
       case "partition-ceiling":
         return conducted(own.uValue, across(own.bufferSpaceId, { kind: "ceiling" }));
       case "partition-floor":
-        return conducted(
-          own.uValue,
-          across(own.bufferSpaceId, {
-            kind: "floor",
-            uValue: own.uValue,
-            radiantHeated: own.radiantHeated,
-          }),
-          own.radiantHeated,
-        );
+        return framedFloor(own, across(own.bufferSpaceId, { kind: "floor", surface: own }));
       case "floor-over-open-air":
-        return conducted(
-          own.uValue,
-          outside(opaque.openFloorDifference, "Table 4A, 20"),
-          own.radiantHeated,
-        );
+        return framedFloor(own, outside(opaque.openFloorDifference, "Table 4A, 20"));
       case "roof-ceiling": {
         const finish = DECK_FINISH[roofLevel(own.roof)]!;
         const deck = own.construction === "deck-on-beams" ? "17" : "18";
         const curve =
           opaque[deck === "17" ? "deckOnBeamsDifference" : "deckOnJoistsDifference"][finish];
-        const base = interpolateWithin(curve.at, curve.values, own.insulationRValue);
+        const base = stepAt(curve.at, curve.values, own.insulationRValue);
         return conducted(own.uValue, outside(base, `Table 4A, ${deck}, ${finish}`));
       }
       case "slab":

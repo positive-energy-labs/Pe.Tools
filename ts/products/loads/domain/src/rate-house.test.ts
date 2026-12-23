@@ -35,7 +35,7 @@ it("rates plain glass from sun and temperature, hour by hour", () => {
 });
 
 it("applies window style, then screen, then overhang", () => {
-  const overhang = { depthFeet: 3, aboveGlassTopFeet: 1, aboveGlassBottomFeet: 5 };
+  const overhang = { depthFeet: 3, aboveGlassFeet: 1, glassHeightFeet: 4 };
   const screen = { kind: "insect", side: "outside", coverage: 1 } as const;
   const both = windowRate({ style: "bay", ratedAsUnit: false, screen, overhang });
   const own = (EAST_SUN + GLASS) * 1.15 * 0.8;
@@ -63,6 +63,7 @@ it("shifts wall temperature by colour, design conditions and daily range, never 
   const wall = house.surfaces[0] as Extract<Surface, { kind: "exterior-wall" }>;
   expect(surfaceRate(wall).cooling).toBeCloseTo(0.1 * 30, 9);
   expect(surfaceRate({ ...wall, color: "dark" }).cooling).toBeCloseTo((0.1 * 30) / 0.83, 9);
+  expect(surfaceRate({ ...wall, color: "always-shaded" }).cooling).toBeCloseTo(0.1 * 20, 9);
   const cool = (outdoorF: number, dailyRange: "low" | "high") => {
     const cooling = { ...house.conditions.cooling, outdoorF, dailyRange };
     const conditions = { ...house.conditions, cooling };
@@ -82,25 +83,30 @@ it("cools an attic one step for a radiant barrier or a fan, where the book gives
     uValue: 1,
     bufferSpaceId: "attic",
   };
-  const under = (venting: Attic["venting"], roof: Partial<Attic["roof"]> = {}) =>
+  const under = (
+    venting: Attic["venting"],
+    roof: Partial<Attic["roof"]> = {},
+    radiantBarrier = false,
+  ) =>
     surfaceRate(ceiling, [
       {
         id: "attic",
         kind: "attic",
         venting,
-        roof: { material: "asphalt-shingle", color: "dark", radiantBarrier: false, ...roof },
+        roof: { material: "asphalt-shingle", color: "dark", ...roof },
+        radiantBarrier,
       },
     ]).cooling;
   const tile = "tile-slate-or-concrete";
   expect(under("unvented", { color: "white" })).toBe(70);
-  expect(under("unvented", { radiantBarrier: true })).toBe(60);
+  expect(under("unvented", {}, true)).toBe(60);
   expect(under("vented")).toBe(60);
   expect(under("fan-or-extra-vents")).toBe(50);
   expect(under("vented", { color: "white" })).toBe(50);
   expect(under("vented", { material: "metal", color: "white" })).toBe(20);
   expect(under("vented", { material: tile })).toBe(40);
   expect(under("fan-or-extra-vents", { material: tile })).toBe(40);
-  expect(under("vented", { material: tile, radiantBarrier: true })).toBe(30);
+  expect(under("vented", { material: tile }, true)).toBe(30);
 });
 
 it("finds the temperature under a floor from the crawlspace walls", () => {
@@ -111,7 +117,7 @@ it("finds the temperature under a floor from the crawlspace walls", () => {
     areaSquareFeet: 100,
     uValue: 0.05,
     bufferSpaceId: "crawl",
-    radiantHeated: false,
+    uValueWhileFloorHeats: null,
   };
   const crawl = { id: "crawl", kind: "crawlspace", wallUValue: 0.2 } as const;
   const sealed = surfaceRate(floor, [{ ...crawl, vented: false }]);
@@ -119,8 +125,11 @@ it("finds the temperature under a floor from the crawlspace walls", () => {
   expect(sealed.cooling).toBeCloseTo(0.05 * 0.5 * COOLING_F, 9);
   const vented = surfaceRate(floor, [{ ...crawl, vented: true }]);
   expect(vented.heating).toBeCloseTo((0.05 * HEATING_F * 0.31) / 0.51, 9);
-  const radiant = surfaceRate({ ...floor, radiantHeated: true }, [{ ...crawl, vented: false }]);
-  expect(radiant.heating).toBeCloseTo(0.05 * 0.5 * (HEATING_F + 25), 9);
+  const radiant = surfaceRate({ ...floor, uValueWhileFloorHeats: 0.1 }, [
+    { ...crawl, vented: false },
+  ]);
+  expect(radiant.heating).toBeCloseTo((0.1 * (HEATING_F + 25) * 0.2) / 0.6, 9);
+  expect(radiant.cooling).toBeCloseTo(sealed.cooling, 9);
 });
 
 it("rates a slab by its edge until it is two feet down, then by its area", () => {
@@ -131,9 +140,9 @@ it("rates a slab by its edge until it is two feet down, then by its area", () =>
     areaSquareFeet: 900,
     exposedPerimeterFeet: 60,
     depthBelowGradeFeet: 0,
-    shortestWidthFeet: 30,
+    wholeFloorShortestWidthFeet: 30,
     edgeInsulation: { rValue: 5, depthFeet: 3 },
-    underInsulation: { rValue: 0, widthFeet: 0 },
+    underInsulation: null,
     radiantHeated: false,
   };
   expect(surfaceRate(slab).heating).toBeCloseTo(0.75 * HEATING_F, 9);
@@ -141,7 +150,7 @@ it("rates a slab by its edge until it is two feet down, then by its area", () =>
   expect(surfaceRate(shallow).heating).toBe(HEATING_F);
   const buried = { ...slab, depthBelowGradeFeet: 2 };
   expect(surfaceRate(buried).heating).toBeCloseTo(0.03 * HEATING_F, 9);
-  expect(surfaceRate({ ...buried, shortestWidthFeet: 90 }).heating).toBeCloseTo(1, 9);
+  expect(surfaceRate({ ...buried, wholeFloorShortestWidthFeet: 90 }).heating).toBeCloseTo(1, 9);
 });
 
 it("reads infiltration by tightness, with chimneys counted only for heating", () => {
@@ -156,6 +165,51 @@ it("reads infiltration by tightness, with chimneys counted only for heating", ()
   ).infiltration;
   expect(rated.heatingCfm).toBeCloseTo((0.6 * 2000) / 60 + 10 + 7, 9);
   expect(rated.coolingCfm).toBeCloseTo((0.3 * 2000) / 60, 9);
+});
+
+it("adds the fireplace to a house rated by leakage area, for heating only", () => {
+  const { leakage } = house.infiltration;
+  if (leakage.kind !== "leakage-area") throw new Error("the fixture is rated by leakage area");
+  const rated = (...fireplaces: (typeof leakage)["fireplaces"]) =>
+    rateHouse(
+      { ...house, infiltration: { ...house.infiltration, leakage: { ...leakage, fireplaces } } },
+      tables,
+    ).infiltration;
+  const [without, withOne] = [rated(), rated({ tightness: "average" })];
+  expect(withOne.heatingCfm).toBeCloseTo(without.heatingCfm + 20, 9);
+  expect(withOne.coolingCfm).toBe(without.coolingCfm);
+});
+
+it("reads an exposed deck's insulation in the book's steps", () => {
+  const deck: Surface = {
+    id: "deck",
+    kind: "roof-ceiling",
+    roomId: "east",
+    areaSquareFeet: 100,
+    uValue: 1,
+    construction: "deck-on-beams",
+    insulationRValue: 39,
+    roof: { material: "metal", color: "dark" },
+  };
+  expect(surfaceRate(deck).cooling).toBe(40);
+  expect(surfaceRate({ ...deck, insulationRValue: 45 }).cooling).toBe(20);
+});
+
+it("adds a dome's extra surface only when the U-value is the dome material's", () => {
+  const skylight = {
+    ...eastWindow,
+    kind: "skylight",
+    azimuthDegrees: 0,
+    tiltDegrees: 0,
+    curb: null,
+    shaft: null,
+  } as const;
+  const rate = (uValueCovers: "panel" | "dome-material") =>
+    rateHouse({ ...house, openings: [{ ...skylight, uValueCovers }] }, tables).openings.get(
+      eastWindow.id,
+    )!.heating;
+  expect(rate("panel")).toBe(25);
+  expect(rate("dome-material")).toBe(31.25);
 });
 
 it("adds up duct groups, each with its own size, insulation and season", () => {
@@ -181,8 +235,15 @@ it("adds up duct groups, each with its own size, insulation and season", () => {
   expect(areas.sensible).toBeCloseTo(0.2 * 1.5 * (0.7 * 0.5 + 0.3 * 0.25), 9);
   expect(areas.latentBtuh).toBeCloseTo(600 * 2 * 0.25, 9);
 
+  const wing = { ...group, extent, lookupFloorAreaSquareFeet: { heating: 300, cooling: 300 } };
+  expect(rate(wing).heating).toBeCloseTo(0.1 * 1.5 * (0.7 * 1 + 0.3 * 0.5), 9);
+
+  const risers = { kind: "risers", count: 4, stories: 2 } as const;
+  expect(rate({ ...group, table: "riser", extent: risers }).heating).toBeCloseTo(0.2 * 1.5 * 8, 9);
+  expect(() => rate({ ...group, extent: risers })).toThrow("not for risers");
+
   const pair = rate(group, { ...group, serves: "cooling" });
   expect(pair.heating).toBeCloseTo(share.heating, 9);
   expect(pair.sensible).toBeCloseTo(2 * share.sensible, 9);
-  expect(() => rate({ ...group, table: "7Z" })).toThrow("There are: made");
+  expect(() => rate({ ...group, table: "7Z" })).toThrow("There are: riser, made");
 });

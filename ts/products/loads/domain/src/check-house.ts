@@ -1,6 +1,6 @@
 import type { House } from "@pe/loads-contract/house";
 
-import { areaForOpenings, windExposedArea } from "./surface-areas.ts";
+import { wholeArea, windExposedArea } from "./surface-areas.ts";
 
 export interface HouseProblem {
   readonly code:
@@ -11,6 +11,8 @@ export interface HouseProblem {
     | "zone-without-rooms"
     | "system-without-zones"
     | "no-exposed-wall"
+    | "no-floor-over-crawlspace-or-basement"
+    | "no-wind-data-for-shielding-class"
     | "low-duct-leakage-not-tested";
   readonly id: string;
   readonly reference?: string;
@@ -66,7 +68,7 @@ export function checkHouse(house: House): HouseProblem[] {
     if ("aboveGradeBufferSpaceId" in surface && surface.aboveGradeBufferSpaceId !== null)
       refer(surface.id, surface.aboveGradeBufferSpaceId, buffers);
     const cut = (openings.get(surface.id) ?? []).reduce((sum, o) => sum + o.areaSquareFeet, 0);
-    if (cut > areaForOpenings(surface))
+    if (cut > wholeArea(surface))
       problems.push({ code: "openings-larger-than-surface", id: surface.id });
   }
   for (const opening of house.openings) {
@@ -81,6 +83,21 @@ export function checkHouse(house: House): HouseProblem[] {
     else if (!allowed.has(host.kind))
       problems.push({ code: "opening-host-not-a-wall-or-roof", id: opening.id });
   }
+  for (const { id, kind } of house.bufferSpaces) {
+    const beside = house.surfaces.filter((s) => "bufferSpaceId" in s && s.bufferSpaceId === id);
+    const above = house.surfaces.some(
+      (s) => s.kind === "below-grade-wall" && s.aboveGradeBufferSpaceId === id,
+    );
+    if (
+      (kind === "crawlspace" || kind === "basement") &&
+      (beside.length > 0 || above) &&
+      !beside.some((surface) => surface.kind === "partition-floor")
+    )
+      problems.push({ code: "no-floor-over-crawlspace-or-basement", id });
+  }
+  const { exposures, leakage } = house.infiltration;
+  if (exposures === "one-or-two" && "shieldingClass" in leakage && leakage.shieldingClass === 1)
+    problems.push({ code: "no-wind-data-for-shielding-class", id: "house" });
   if (!house.surfaces.some((surface) => windExposedArea(surface, house.bufferSpaces) > 0))
     problems.push({ code: "no-exposed-wall", id: "house" });
   return problems;

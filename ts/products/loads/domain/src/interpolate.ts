@@ -21,3 +21,11 @@ export const interpolateGrid = (
     values.map((line) => interpolate(columns, line, column)),
     row,
   );
+
+export const stepAt = (axis: readonly number[], values: readonly number[], at: number) =>
+  values[
+    Math.max(
+      0,
+      axis.findLastIndex((value) => value <= at),
+    )
+  ]!;
