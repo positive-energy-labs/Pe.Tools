@@ -18,16 +18,18 @@ function Wait-Until([int]$Seconds, [string]$What, [scriptblock]$Test) {
 
 # Later phases still run after a failure. A phase whose needs did not pass reports "not run", never a pass.
 function Phase([string]$Name, [string[]]$Needs, [scriptblock]$Body, [switch]$ExpectWindow) {
+  $seen = $windows.Count
   $watch = [Diagnostics.Stopwatch]::StartNew()
   $row = [ordered]@{ name = $Name; status = 'not run'; seconds = 0; detail = $null }
   $missing = @($Needs | Where-Object { $_ -and $_ -notin @($phases | Where-Object status -eq 'passed').name })
   if ($missing.Count) { $row.detail = "Needs: $($missing -join ', ')" }
   else {
     try { $row.detail = & $Body; $row.status = 'passed' } catch { $row.status = 'failed'; $row.detail = "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" }
-    $opened = @(Read-ShownWindows $Name | Where-Object owner -ne 'old')
-    if ($opened.Count -and !$ExpectWindow) {
+    $null = Read-ShownWindows $Name
+    $opened = @($windows | Select-Object -Skip $seen | Where-Object owner -ne 'old')
+    if ([bool]$opened.Count -ne [bool]$ExpectWindow) {
       $row.status = 'failed'
-      $row.detail = @{ result = $row.detail; consoleWindows = @($opened.title) }
+      $row.detail = @{ result = $row.detail; consoleWindows = @($opened | ForEach-Object title) }
     }
   }
   $row.seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
