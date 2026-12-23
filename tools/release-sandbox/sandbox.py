@@ -4,9 +4,11 @@ Checks and installs the pinned VC++ runtime before interactive logon, drives
 guest scripts over wsb exec, enforces a 90s login heartbeat and checks for
 remaining Sandbox sessions on teardown. Host children use CREATE_NO_WINDOW.
 
-Smart App Control holds every MSI operation for about 120 s in the guest. It is
-turned off inside the disposable guest, never on the host, except for
-`run --mode clean-install`, which keeps it on as customers' machines may have it.
+Smart App Control adds about 120 s to every MSI operation in the guest (2026-12-23:
+start 260 s against 20 s, install 135 s against 12 s). It is turned off inside the
+disposable guest, never on the host, except for `run --mode clean-install`, which
+keeps it as customers' machines may have it. Sandbox ships it in evaluation mode, so
+that pass shows its delay and never shows whether it would block an unsigned MSI.
 
 Usage:
     python tools/release-sandbox/sandbox.py status
