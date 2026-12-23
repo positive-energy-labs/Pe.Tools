@@ -54,7 +54,7 @@ Phase 'candidate identity' @() {
   $webView = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
   @{
     version = $version; sourceRevision = $receipt.sourceRevision; msiSha256 = $hash
-    os = (Get-CimInstance Win32_OperatingSystem).Caption; build = [Environment]::OSVersion.Version.ToString(); cores = [Environment]::ProcessorCount
+    os = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').ProductName; build = [Environment]::OSVersion.Version.ToString(); cores = [Environment]::ProcessorCount
     smartAppControl = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState
     webView2 = (Get-ItemProperty $webView -ErrorAction SilentlyContinue).pv
     vcRuntime = (Get-Item "$env:WINDIR\System32\vcruntime140.dll" -ErrorAction SilentlyContinue).VersionInfo.FileVersion

@@ -70,7 +70,7 @@ public static class PeWindows {
     } finally { Marshal.FreeHGlobal(buffer); }
   }
 
-  static ProcessEvidence ProcessAt(uint pid) {
+  public static ProcessEvidence ProcessAt(uint pid) {
     var result = new ProcessEvidence { Pid=pid };
     try { using (var process = Process.GetProcessById((int)pid)) result.StartUtc = process.StartTime.ToUniversalTime().ToString("o"); }
     catch (Exception e) { result.Error = e.GetType().Name; }

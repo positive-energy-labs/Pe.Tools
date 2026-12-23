@@ -239,7 +239,7 @@ function Save-Update([string]$Name, [string]$Directory, [string]$RequestId) {
   Copy-Item "$Directory\$RequestId*" -Destination $target.FullName -Recurse
 }
 function Confirm-ShowTray($Claim) {
-  $command = (Get-CimInstance Win32_Process -Filter "ProcessId=$($Claim.pid)").CommandLine
+  $command = [PeWindows]::ProcessAt($Claim.pid).CommandLine
   Need ($command -match 'Pe\.Host\.exe"? +--show-tray *$') "The updater started the host as: $command"
   return $command
 }
