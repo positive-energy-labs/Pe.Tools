@@ -24,11 +24,7 @@ const EDGE_FILES = {
     "apps/host/scripts/j5-seed.ts",
   ],
   "als-crossing": ["apps/host/src/request-identity.ts", "packages/mcps/src/server.ts"],
-  "cli-main": [
-    "apps/host/scripts/history-bench.ts",
-    "packages/browser/src/keeper.ts",
-    "packages/mcps/src/stdio.ts",
-  ],
+  "cli-main": ["apps/host/scripts/history-bench.ts", "packages/mcps/src/stdio.ts"],
   "test-runner": [
     "apps/host/tests/effect-test.ts",
     "apps/host/tests/settle.ts",

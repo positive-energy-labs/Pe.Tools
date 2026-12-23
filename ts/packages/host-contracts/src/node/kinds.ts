@@ -5,7 +5,6 @@ export {
   createStateCache,
   read,
   readState,
-  readStateAsync,
   sha256Hex,
   StateRejected,
   StateUnavailable,

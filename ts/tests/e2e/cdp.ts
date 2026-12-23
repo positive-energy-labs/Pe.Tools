@@ -12,10 +12,7 @@ import { composerTurn } from "./composer-turn.ts";
 
 export type Page = Awaited<ReturnType<typeof connect>>;
 
-export async function connect(
-  port = Number(process.env.CDP_PORT),
-  targetId = process.env.CDP_TARGET,
-) {
+async function connect(port = Number(process.env.CDP_PORT), targetId = process.env.CDP_TARGET) {
   if (!port)
     throw new Error("PRECONDITION: CDP_PORT (an explicitly owned or consented browser) is unset");
   const target = (await getTargets(port)).find(
@@ -251,10 +248,7 @@ const matrixRows = (column: string) => `(() => {
 
 const EDITOR = 'input:not([disabled]):not([aria-hidden="true"]),textarea:not([disabled])';
 
-export const PLAN = /^(re-)?plan\s*\d*$/;
-export const SITUATION = 'section[aria-label="Situation"]';
-
-export const CTRL = 2;
+const CTRL = 2;
 
 const cellOf = (row: string[], column: string) => `(() => {
   const th = [...document.querySelectorAll("thead th")].find((th) => th.getClientRects().length && th.innerText.trim().split(/\\s*\\n/)[0].toLowerCase() === ${JSON.stringify(column.toLowerCase())});

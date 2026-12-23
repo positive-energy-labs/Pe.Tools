@@ -5,7 +5,9 @@ import { productIdentity } from "@pe/host-contracts/contracts";
 import { peRevitLaunch, run } from "@pe/host-contracts/node/pe-revit-cli";
 import { decodeVerbEnvelope, sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
 import { resolveLaneAndRoot } from "@pe/runtime/runtime-owner";
+import { isLoopbackUrl } from "./discover.ts";
 import { BrowserError } from "./errors.ts";
+import { getBrowserEndpoint } from "./protocol.ts";
 
 const listenerSnapshotSchema = z.object({
   listeners: z.array(z.number()),
@@ -113,4 +115,28 @@ export async function revitSessionEndpoint(
       { cause, outcome: "not-sent" },
     );
   }
+}
+
+export async function resolveRevitBrowserEndpoint(
+  id: string,
+  list?: (id: string) => Promise<readonly unknown[]>,
+  snapshot?: (port: number) => Promise<ListenerSnapshot>,
+): Promise<string> {
+  const httpEndpoint = await revitSessionEndpoint(id, list, snapshot);
+  const wsEndpoint = await getBrowserEndpoint(httpEndpoint);
+  const expected = new URL(httpEndpoint);
+  const actual = new URL(wsEndpoint);
+  if (
+    !isLoopbackUrl(wsEndpoint) ||
+    actual.protocol !== "ws:" ||
+    actual.port !== expected.port ||
+    !actual.pathname.startsWith("/devtools/")
+  ) {
+    throw new BrowserError(
+      "RevitSessionUnavailable",
+      `Revit WebView2 CDP endpoint '${wsEndpoint}' escaped verified authority '${expected.host}'.`,
+      { endpoint: wsEndpoint, outcome: "not-sent" },
+    );
+  }
+  return wsEndpoint;
 }

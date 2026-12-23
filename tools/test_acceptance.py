@@ -270,8 +270,8 @@ class CustodyTests(unittest.TestCase):
             for custody, pid in (("owned", 23), ("attached", 10)):
                 browser = home / ".local-state" / "state" / "browser" / custody / "session.json"
                 browser.parent.mkdir(parents=True)
-                browser.write_text(json.dumps({"info": {"custody": custody, "pid": pid},
-                                               "controlPort": 5680 if custody == "owned" else 9999}))
+                browser.write_text(json.dumps({"custody": custody, "pid": pid,
+                                               "port": 5680 if custody == "owned" else 9999}))
             sockets = [{"pid": 21, "port": 5000}, {"pid": 23, "port": 5001},
                        {"pid": 24, "port": 3456}, {"pid": 25, "port": 4567},
                        {"pid": 26, "port": 5680}, {"pid": 10, "port": 9999}]

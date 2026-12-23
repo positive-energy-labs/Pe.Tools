@@ -1,30 +1,24 @@
-export { connectCdp, connectCdpEffect, sendCdpEffect, subscribeCdpEffect } from "./cdp.ts";
-export type {
-  CdpClient,
-  CdpEvent,
-  CdpTarget,
-  CommandOptions,
-  ConnectOptions,
-  PipeEndpoint,
-} from "./cdp.ts";
-export { getTargets, getBrowserEndpoint, getProtocol, formatProtocolHelp } from "./protocol.ts";
-export { BrowserError } from "./errors.ts";
-export { prepareWindowsProcessGuardian } from "./native-guardian.ts";
+export { connectCdp } from "./cdp.ts";
+export type { CdpClient, CdpEvent, CdpTarget, CommandOptions, ConnectOptions } from "./cdp.ts";
+export {
+  activeEndpoint,
+  browserHome,
+  DAILY_BROWSER_KINDS,
+  dailyUserDataDirs,
+  defaultChromeProfile,
+  defaultDownloadDir,
+  defaultPersistentProfile,
+  discoverDailyDebugEndpoint,
+  findBrowserExecutable,
+  isDailyBrowserKind,
+  isDailyUserDataDir,
+} from "./discover.ts";
+export type { DailyBrowserKind } from "./discover.ts";
+export { captureDownload } from "./download.ts";
+export type { DownloadOptions, DownloadResult } from "./download.ts";
+export { BrowserError, errnoCode } from "./errors.ts";
 export type { BrowserErrorContext, BrowserOutcome } from "./errors.ts";
-export { openBrowser, attachBrowser, connectBrowser, listBrowsers } from "./browser.ts";
-export type {
-  OpenBrowserOptions,
-  AttachBrowserOptions,
-  BrowserSession,
-  BrowserPage,
-  BrowserObservation,
-  ObserveOptions,
-  ObservationRecord,
-  ObservationEnd,
-  SessionInfo,
-  Viewport,
-} from "./browser.ts";
-export { gestures, describeTarget } from "./gestures.ts";
+export { describeTarget, gestures } from "./gestures.ts";
 export type {
   BlockedReason,
   GestureOptions,
@@ -34,3 +28,28 @@ export type {
   GestureTarget,
   Gestures,
 } from "./gestures.ts";
+export { formatProtocolHelp, getBrowserEndpoint, getProtocol, getTargets } from "./protocol.ts";
+export { resolveRevitBrowserEndpoint, revitSessionEndpoint } from "./revit-session.ts";
+export {
+  assertValidSessionId,
+  attachBrowser,
+  connectBrowser,
+  isInternalUiTarget,
+  listBrowsers,
+  openBrowser,
+} from "./session.ts";
+export type {
+  ActiveTabInfo,
+  AttachBrowserOptions,
+  BrowserObservation,
+  BrowserPage,
+  BrowserSession,
+  ObservationEnd,
+  ObservationRecord,
+  ObserveOptions,
+  OpenBrowserOptions,
+  SessionInfo,
+  Viewport,
+} from "./session.ts";
+export { snapshotPage } from "./snapshot.ts";
+export type { SnapshotOptions, SnapshotRef, SnapshotResult } from "./snapshot.ts";

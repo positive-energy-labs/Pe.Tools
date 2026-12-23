@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "ignore": ["**/vendor/**"],
-  "ignoreBinaries": ["reg.exe", "openssl", "unshare"],
+  "ignoreBinaries": ["reg.exe", "openssl", "unshare", "mkfifo"],
   "ignoreDependencies": ["@typescript/native-preview", "bumpp", "@opentui/solid"],
   "workspaces": {
     ".": {
@@ -40,7 +40,7 @@
       "entry": ["src/tests/*.typecheck.ts"]
     },
     "packages/browser": {
-      "entry": ["src/keeper.ts", "tests/fixtures/*.ts"]
+      "entry": ["tests/fixtures/*.ts"]
     },
     "products/ducts/web": {
       "entry": ["journeys/*.ts", "src/**/tests/*.typecheck.ts"]

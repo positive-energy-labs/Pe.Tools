@@ -21,8 +21,6 @@
       "app/bin/host/Pe.Host.exe",
       "app/bin/host/pe-plugin.mjs",
       "app/bin/host/tray/Pe.Host.Tray.exe",
-      "app/bin/host/Pe.Browser.Guardian.exe",
-      "app/bin/host/Pe.Browser.Guardian.exe.config",
       "app/bin/host/liteparse.mjs",
       "app/bin/host/liteparse.win32-x64-msvc.node",
       "app/bin/host/pdfium.dll",

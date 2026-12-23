@@ -1,5 +1,3 @@
-import { Effect } from "effect";
-import type { Scope } from "effect";
 import type { ProtocolMapping } from "devtools-protocol/types/protocol-mapping.js";
 import { observedNodeWebSocket, type WebSocketFrame } from "@pe/runtime/node-websocket";
 import { BrowserError } from "./errors.ts";
@@ -25,12 +23,8 @@ export interface CdpTarget {
   webSocketDebuggerUrl?: string;
 }
 
-export interface PipeEndpoint {
-  readable: NodeJS.ReadableStream;
-  writable: NodeJS.WritableStream;
-}
-
 export interface ConnectOptions {
+  headers?: Record<string, string>;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -64,7 +58,7 @@ function deadline(value = DEFAULT_TIMEOUT): number {
   return value;
 }
 
-function object(value: unknown): value is Record<string, unknown> {
+function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -76,30 +70,25 @@ interface Pending {
   cleanup: () => void;
 }
 
-interface Transport {
-  write: (payload: string) => void;
-  close: () => void;
-}
-
-async function acquireClient(
-  endpoint: string | PipeEndpoint,
-  options: ConnectOptions = {},
-): Promise<CdpClient> {
+export function connectCdp(endpoint: string, options: ConnectOptions = {}): Promise<CdpClient> {
   const timeoutMs = deadline(options.timeoutMs);
-  const endpointName = typeof endpoint === "string" ? endpoint : "pipe";
-  const context = { endpoint: endpointName };
+  const context = { endpoint };
   if (options.signal?.aborted) {
-    throw new BrowserError("Aborted", "CDP connection cancelled before opening", {
-      ...context,
-      outcome: "not-sent",
-      cause: options.signal.reason,
-    });
+    return Promise.reject(
+      new BrowserError("Aborted", "CDP connection cancelled before opening", {
+        ...context,
+        outcome: "not-sent",
+        cause: options.signal.reason,
+      }),
+    );
   }
-  let transport: Transport | undefined;
+
   let closed: BrowserError | undefined;
   let ready = false;
-  const disconnected = new AbortController();
   let nextId = 0;
+  let socketClose: (() => void) | undefined;
+  let socketWrite: ((payload: string) => void) | undefined;
+  const disconnected = new AbortController();
   const pending = new Map<number, Pending>();
   const listeners = new Set<(event: CdpEvent) => void>();
   const detached = new Set<string>();
@@ -118,10 +107,12 @@ async function acquireClient(
     if (error) call.reject(error);
     else call.resolve(value);
   };
+
   const cleanupAcquisition = () => {
     clearTimeout(connectionTimer);
     options.signal?.removeEventListener("abort", abortConnection);
   };
+
   const shutdown = (error: BrowserError) => {
     if (closed) return;
     closed = error;
@@ -142,8 +133,9 @@ async function acquireClient(
       );
     }
     if (!ready) rejectConnection(error);
-    transport?.close();
+    socketClose?.();
   };
+
   const failedTransport = (cause: unknown) =>
     shutdown(
       new BrowserError(
@@ -157,7 +149,7 @@ async function acquireClient(
     if (closed) return;
     try {
       const message: unknown = JSON.parse(text);
-      if (!object(message)) throw new Error("Expected a CDP object");
+      if (!isObject(message)) throw new Error("Expected a CDP object");
       if ("id" in message) {
         if (!Number.isSafeInteger(message.id)) throw new Error("Invalid CDP response id");
         const id = message.id as number;
@@ -167,7 +159,7 @@ async function acquireClient(
           throw new Error("CDP response session does not match request");
         if ("error" in message) {
           if (
-            !object(message.error) ||
+            !isObject(message.error) ||
             typeof message.error.message !== "string" ||
             typeof message.error.code !== "number"
           ) {
@@ -185,13 +177,16 @@ async function acquireClient(
               data: message.error.data,
             }),
           );
-        } else if ("result" in message) finish(id, undefined, message.result);
-        else throw new Error("CDP response has neither result nor error");
+        } else if ("result" in message) {
+          finish(id, undefined, message.result);
+        } else {
+          throw new Error("CDP response has neither result nor error");
+        }
         return;
       }
       if (
         typeof message.method !== "string" ||
-        (message.params !== undefined && !object(message.params)) ||
+        (message.params !== undefined && !isObject(message.params)) ||
         (message.sessionId !== undefined && typeof message.sessionId !== "string")
       ) {
         throw new Error("Malformed CDP event");
@@ -208,7 +203,7 @@ async function acquireClient(
         const sessionId = event.params.sessionId;
         detached.add(sessionId);
         for (const [id, call] of pending) {
-          if (call.sessionId === sessionId)
+          if (call.sessionId === sessionId) {
             finish(
               id,
               new BrowserError("Disconnected", "CDP target session detached", {
@@ -219,17 +214,17 @@ async function acquireClient(
                 outcome: "unknown",
               }),
             );
+          }
         }
       }
-      const subscribers = Array.from(listeners);
-      for (const listener of subscribers) {
+      for (const listener of Array.from(listeners)) {
         if (!listeners.has(listener)) continue;
         try {
           void Promise.resolve(listener(event)).catch((error) => {
-            console.error("cdp: asynchronous operation failed", error);
+            console.error("cdp: listener rejected", error);
           });
         } catch (error) {
-          console.warn("ts/packages/browser/src/cdp.ts: fallback after failure", error);
+          console.warn("cdp: listener threw", error);
         }
       }
     } catch (cause) {
@@ -263,7 +258,7 @@ async function acquireClient(
     if (
       typeof method !== "string" ||
       !method.trim() ||
-      !object(params) ||
+      !isObject(params) ||
       (command.sessionId !== undefined &&
         (typeof command.sessionId !== "string" || !command.sessionId))
     ) {
@@ -335,12 +330,13 @@ async function acquireClient(
       });
       command.signal?.addEventListener("abort", cancel, { once: true });
       try {
-        transport!.write(payload);
+        socketWrite?.(payload);
       } catch (cause) {
         failedTransport(cause);
       }
     });
   };
+
   const client: CdpClient = {
     disconnected: disconnected.signal,
     async send<M extends keyof ProtocolMapping.Commands>(
@@ -370,6 +366,7 @@ async function acquireClient(
         new BrowserError("Closed", "CDP client closed", { ...context, outcome: "not-sent" }),
       ),
   };
+
   const opened = () => {
     if (closed) return;
     ready = true;
@@ -395,181 +392,53 @@ async function acquireClient(
     timeoutMs,
   );
   options.signal?.addEventListener("abort", abortConnection, { once: true });
+
   try {
-    if (typeof endpoint === "string") {
-      const url = new URL(endpoint);
-      if (!["ws:", "wss:"].includes(url.protocol) || url.username || url.password) {
-        throw new Error("Expected a ws:// or wss:// CDP URL without credentials");
-      }
-      const CdpSocket = url.pathname.startsWith("/devtools/page/")
-        ? PageCdpSocket
-        : BrowserCdpSocket;
-      const socket = new CdpSocket(url, {
-        handshakeTimeout: timeoutMs,
-        maxPayload: MAX_FRAME,
-        perMessageDeflate: false,
-      });
-      const onMessage = (data: WebSocketFrame, binary: boolean) => {
-        if (binary)
-          return shutdown(
-            new BrowserError("InvalidResponse", "CDP WebSocket frame must be text", {
-              ...context,
-              outcome: "unknown",
-            }),
-          );
-        const bytes = Buffer.isBuffer(data)
-          ? data
-          : data instanceof ArrayBuffer
-            ? Buffer.from(data)
-            : Buffer.concat(data);
-        receive(bytes.toString("utf8"));
-      };
-      socket.once("open", opened);
-      socket.on("message", onMessage);
-      socket.on("error", failedTransport);
-      socket.once("close", failedTransport);
-      transport = {
-        write: (payload) =>
-          socket.send(payload, (error) => {
-            if (error) failedTransport(error);
-          }),
-        close: () => {
-          socket.removeListener("open", opened);
-          socket.removeListener("message", onMessage);
-          socket.removeListener("close", failedTransport);
-          socket.once("close", () => socket.removeListener("error", failedTransport));
-          socket.terminate();
-        },
-      };
-    } else {
-      let buffer = Buffer.alloc(0);
-      const onData = (chunk: Buffer | string) => {
-        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        let start = 0;
-        for (let end = bytes.indexOf(0); end >= 0; end = bytes.indexOf(0, start)) {
-          const frame = Buffer.concat([buffer, bytes.subarray(start, end)]);
-          if (frame.length > MAX_FRAME)
-            return failedTransport(new Error("CDP pipe frame exceeds size limit"));
-          buffer = Buffer.alloc(0);
-          if (frame.length) receive(frame.toString("utf8"));
-          if (closed) return;
-          start = end + 1;
-        }
-        buffer = Buffer.concat([buffer, bytes.subarray(start)]);
-        if (buffer.length > MAX_FRAME)
-          failedTransport(new Error("CDP pipe frame exceeds size limit"));
-      };
-      const { readable, writable } = endpoint;
-      transport = {
-        write: (payload) => {
-          if (!writable.writable) throw new Error("CDP pipe is not writable");
-          writable.write(`${payload}\0`, (error?: Error | null) => {
-            if (error) failedTransport(error);
-          });
-        },
-        close: () => {
-          readable.removeListener("data", onData);
-          readable.removeListener("end", failedTransport);
-          readable.removeListener("close", failedTransport);
-          writable.removeListener("close", failedTransport);
-          writable.end();
-          if ("destroy" in readable && typeof readable.destroy === "function") readable.destroy();
-          if ("destroy" in writable && typeof writable.destroy === "function") writable.destroy();
-          buffer = Buffer.alloc(0);
-          for (const stream of [readable, writable]) {
-            stream.once("close", () => stream.removeListener("error", failedTransport));
-          }
-        },
-      };
-      readable.on("data", onData);
-      readable.once("end", failedTransport);
-      readable.once("close", failedTransport);
-      readable.on("error", failedTransport);
-      writable.once("close", failedTransport);
-      writable.on("error", failedTransport);
-      if (!readable.readable || !writable.writable)
-        failedTransport(new Error("CDP pipe is already closed"));
-      else opened();
+    const url = new URL(endpoint);
+    if (!["ws:", "wss:"].includes(url.protocol) || url.username || url.password) {
+      throw new Error("Expected a ws:// or wss:// CDP URL without credentials");
     }
+    const CdpSocket = url.pathname.startsWith("/devtools/page/") ? PageCdpSocket : BrowserCdpSocket;
+    const socket = new CdpSocket(url, {
+      headers: options.headers,
+      handshakeTimeout: timeoutMs,
+      maxPayload: MAX_FRAME,
+      perMessageDeflate: false,
+    });
+    const onMessage = (data: WebSocketFrame, binary: boolean) => {
+      if (binary) {
+        shutdown(
+          new BrowserError("InvalidResponse", "CDP WebSocket frame must be text", {
+            ...context,
+            outcome: "unknown",
+          }),
+        );
+        return;
+      }
+      const bytes = Buffer.isBuffer(data)
+        ? data
+        : data instanceof ArrayBuffer
+          ? Buffer.from(data)
+          : Buffer.concat(data);
+      receive(bytes.toString("utf8"));
+    };
+    socket.once("open", opened);
+    socket.on("message", onMessage);
+    socket.on("error", failedTransport);
+    socket.once("close", failedTransport);
+    socketWrite = (payload) =>
+      socket.send(payload, (error) => {
+        if (error) failedTransport(error);
+      });
+    socketClose = () => {
+      socket.removeListener("open", opened);
+      socket.removeListener("message", onMessage);
+      socket.removeListener("close", failedTransport);
+      socket.once("close", () => socket.removeListener("error", failedTransport));
+      socket.terminate();
+    };
   } catch (cause) {
     failedTransport(cause);
   }
   return connected;
-}
-
-export function connectCdp(
-  endpoint: string | PipeEndpoint,
-  options?: ConnectOptions,
-): Promise<CdpClient> {
-  return acquireClient(endpoint, options);
-}
-
-function typedError(cause: unknown): BrowserError {
-  return cause instanceof BrowserError
-    ? cause
-    : new BrowserError("ConnectionFailed", "CDP operation failed", { cause });
-}
-
-export function connectCdpEffect(
-  endpoint: string | PipeEndpoint,
-  options: ConnectOptions = {},
-): Effect.Effect<CdpClient, BrowserError, Scope.Scope> {
-  return Effect.gen(function* () {
-    let acquired: CdpClient | undefined;
-    const lifetime = yield* Effect.acquireRelease(
-      Effect.sync(() => new AbortController()),
-      (controller) =>
-        Effect.promise(async () => {
-          controller.abort();
-          await acquired?.close();
-        }),
-    );
-    return yield* Effect.tryPromise({
-      try: (signal) =>
-        acquireClient(endpoint, {
-          ...options,
-          signal: AbortSignal.any([
-            signal,
-            lifetime.signal,
-            ...(options.signal ? [options.signal] : []),
-          ]),
-        }).then((client) => {
-          acquired = client;
-          if (lifetime.signal.aborted || signal.aborted) {
-            void client.close();
-            throw new BrowserError("Aborted", "CDP acquisition interrupted", {
-              outcome: "not-sent",
-            });
-          }
-          return client;
-        }),
-      catch: typedError,
-    });
-  });
-}
-
-export function sendCdpEffect(
-  client: CdpClient,
-  method: string,
-  params?: Record<string, unknown>,
-  options: CommandOptions = {},
-): Effect.Effect<unknown, BrowserError> {
-  return Effect.tryPromise({
-    try: (signal) =>
-      client.sendRaw(method, params, {
-        ...options,
-        signal: options.signal ? AbortSignal.any([signal, options.signal]) : signal,
-      }),
-    catch: typedError,
-  });
-}
-
-export function subscribeCdpEffect(
-  client: CdpClient,
-  listener: (event: CdpEvent) => void,
-): Effect.Effect<() => void, BrowserError, Scope.Scope> {
-  return Effect.acquireRelease(
-    Effect.try({ try: () => client.subscribe(listener), catch: typedError }),
-    (unsubscribe) => Effect.sync(unsubscribe),
-  );
 }
