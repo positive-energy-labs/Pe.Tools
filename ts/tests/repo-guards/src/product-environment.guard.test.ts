@@ -8,6 +8,7 @@ const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const testScripts = new Set([
   "tools/release-sandbox/Check.ps1",
   "tools/release-sandbox/CheckAutomatic.ps1",
+  "tools/release-sandbox/ProveInCi.ps1",
   "ts/apps/host/scripts/time-cold-start.ts",
 ]);
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
