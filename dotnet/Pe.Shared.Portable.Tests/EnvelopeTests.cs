@@ -15,7 +15,7 @@ public sealed class EnvelopeTests {
         return new(-20, -20, 60, 50, new (int, IEnumerable<double[]>)[] {
             (0, south), (1, [Box(39.5, 0, 40, 30)]), (2, [Box(0, 29.5, 40, 30)]), (3, [Box(0, 0, 0.5, 30)]),
             (4, [Box(20, 0, 20.5, 30)]), (5, extra)
-        });
+        }, (x, y) => !In(0, 0, 40, 30)(x, y));
     }
 
     [Test]
@@ -29,16 +29,17 @@ public sealed class EnvelopeTests {
         });
     }
 
-    [TestCase(4, 6, PlanSide.Enclosed)]
+    [TestCase(0, 6, PlanSide.Enclosed)]
+    [TestCase(4, 6, PlanSide.Unproven)]
     [TestCase(4, 3, PlanSide.Outdoors)]
     [TestCase(8, 6, PlanSide.Outdoors)]
-    [TestCase(8, 9, PlanSide.Enclosed)]
+    [TestCase(8, 9, PlanSide.Unproven)]
     public void A_gap_leaks_only_when_it_is_wider_than_the_one_closed(double opening, double closed, PlanSide inside) =>
         Assert.That(House(opening).At(5, 15, closed), Is.EqualTo(inside));
 
     [Test]
     public void An_opening_beside_a_wide_missing_wall_still_finds_its_outdoor_side() =>
-        Assert.That(House(8).Sides(0.25, 15, 1, 0, 0.25), Is.EqualTo((PlanSide.Enclosed, PlanSide.Outdoors)));
+        Assert.That(House(8).Sides(0.25, 15, 1, 0, 0.25), Is.EqualTo((PlanSide.Unproven, PlanSide.Outdoors)));
 
     [Test]
     public void A_known_room_counts_as_inside_even_when_the_walls_leak_everywhere() =>
@@ -62,6 +63,49 @@ public sealed class EnvelopeTests {
             Assert.That(faces.Single(f => f.NormalY < -0.9).OwnerFt.Keys, Is.EqualTo(new[] { 0 }));
             Assert.That(faces.Sum(f => f.LengthFt), Is.EqualTo(97).Within(1e-6));
         });
+    }
+
+    private static Beyond EastOf(double[][] walls, Func<double, double, bool> covered) {
+        var plan = new OutdoorPlan(-20, -20, 60, 60, new (int, IEnumerable<double[]>)[] { (0, walls) }, (x, y) => !covered(x, y));
+        var face = Envelope.Faces(Room(0.5, 0.5, 10, 9.5), In(0.5, 0.5, 10, 9.5), (_, _) => null, plan).Where(f => f.NormalX > 0.9).MaxBy(f => f.LengthFt)!;
+        return face.Beyond;
+    }
+
+    private static double[][] Shell(double x0, double y0, double x1, double y1) =>
+        [Box(x0, y0, x1, y0 + 0.5), Box(x1 - 0.5, y0, x1, y1), Box(x0, y1 - 0.5, x1, y1), Box(x0, y0, x0 + 0.5, y1)];
+
+    private static readonly double[][] Bedroom = Shell(0, 0, 10.5, 10);
+
+    [Test]
+    public void A_sunken_areaway_under_open_sky_is_outdoors_though_walls_ring_it() =>
+        Assert.That(EastOf([.. Bedroom, .. Shell(10, 0, 15, 10)], In(0, 0, 10.5, 10)), Is.EqualTo(Beyond.Outdoors));
+
+    [Test]
+    public void A_sunken_areaway_with_sky_only_round_the_corner_is_not_called_enclosed() =>
+        Assert.That(EastOf([.. Bedroom, .. Shell(10, 0, 15, 20)], In(0, 0, 15, 10)), Is.EqualTo(Beyond.Unresolved));
+
+    [Test]
+    public void A_court_reached_only_sideways_is_not_called_enclosed() =>
+        Assert.That(EastOf([.. Bedroom, Box(15, 0, 15.5, 30), Box(10, 0, 15.5, 0.5), Box(0, 29.5, 15.5, 30), Box(0, 10, 0.5, 30)], In(0, 0, 16, 10)), Is.EqualTo(Beyond.Unresolved));
+
+    [Test]
+    public void A_covered_terrace_between_two_rooms_is_not_called_enclosed() =>
+        Assert.That(EastOf([.. Bedroom, .. Shell(15.5, 0, 26, 10), Box(10, 0, 16, 0.5)], In(0, 0, 26, 10)), Is.EqualTo(Beyond.Unresolved));
+
+    [Test]
+    public void A_garage_with_its_door_shut_is_enclosed() =>
+        Assert.That(EastOf([.. Bedroom, .. Shell(10, 0, 32, 22)], In(0, 0, 32, 22)), Is.EqualTo(Beyond.Enclosed));
+
+    [Test]
+    public void A_garage_with_no_door_modelled_is_not_called_enclosed() =>
+        Assert.That(EastOf([.. Bedroom, Box(10, 0, 32, 0.5), Box(10, 21.5, 32, 22)], In(0, 0, 32, 22)), Is.Not.EqualTo(Beyond.Enclosed));
+
+    [TestCase(true, PlanSide.Enclosed)]
+    [TestCase(false, PlanSide.Outdoors)]
+    public void An_attic_is_enclosed_where_its_roof_and_gables_close_and_a_covered_balcony_is_not(bool roofComesDown, PlanSide expected) {
+        double[][] gables = [Box(0, 0, 0.5, 20), Box(39.5, 0, 40, 20)], slopes = [Box(0, 4, 40, 4.4), Box(0, 15.6, 40, 16)];
+        var plan = new OutdoorPlan(-20, -20, 60, 40, new (int, IEnumerable<double[]>)[] { (0, gables), (1, roofComesDown ? slopes : [slopes[0]]) }, (x, y) => !In(0, 0, 40, 20)(x, y));
+        Assert.That(plan.At(20, 10), Is.EqualTo(expected));
     }
 
     [Test]

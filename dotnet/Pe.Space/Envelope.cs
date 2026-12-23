@@ -54,17 +54,18 @@ public static class Envelope {
     private static (Beyond Beyond, int? Region, int? Owner) LookOut(double x, double y, double nx, double ny,
         Func<double, double, int?> otherRegion, OutdoorPlan plan) {
         var crossed = new List<int>();
-        double? enclosedAt = null;
+        double? spaceAt = null;
+        var proven = false;
         int? Wall() => crossed.Count == 0 ? null : crossed.GroupBy(o => o).OrderByDescending(g => g.Count()).First().Key;
-        for (var r = 0.0; r <= ReachFt && (enclosedAt is null || r <= enclosedAt + RegionBehindEnclosedFt); r += OutdoorPlan.CellFt) {
+        for (var r = 0.0; r <= ReachFt && (spaceAt is null || r <= spaceAt + RegionBehindEnclosedFt); r += OutdoorPlan.CellFt) {
             var (px, py) = (x + (nx * r), y + (ny * r));
             if (r > 0 && otherRegion(px, py) is { } region) return (Beyond.Region, region, Wall());
             var side = plan.At(px, py);
             if (side == PlanSide.Outdoors && r > 0) return (Beyond.Outdoors, null, Wall());
-            if (side == PlanSide.Solid && enclosedAt is null && plan.OwnerAt(px, py) is { } owner) crossed.Add(owner);
-            if (side == PlanSide.Enclosed && crossed.Count > 0) enclosedAt ??= r;
+            if (side == PlanSide.Solid && spaceAt is null && plan.OwnerAt(px, py) is { } owner) crossed.Add(owner);
+            if (side is PlanSide.Enclosed or PlanSide.Unproven && crossed.Count > 0 && spaceAt is null) (spaceAt, proven) = (r, side == PlanSide.Enclosed);
         }
-        return (enclosedAt is null ? Beyond.Unresolved : Beyond.Enclosed, null, Wall());
+        return (proven ? Beyond.Enclosed : spaceAt is not null && plan.ReachesSky(x, y, nx, ny, 0.5) ? Beyond.Outdoors : Beyond.Unresolved, null, Wall());
     }
 
     public static IReadOnlyList<(double Z, int Prim)> Column<T>(this Bvh<T> tree, double x, double y, double z, int sign, double reachFt,

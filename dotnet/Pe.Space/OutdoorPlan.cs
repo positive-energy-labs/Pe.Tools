@@ -1,11 +1,12 @@
 namespace Pe.Space;
 
-public enum PlanSide { Solid, Outdoors, Enclosed }
+public enum PlanSide { Solid, Outdoors, Enclosed, Unproven }
 
 public sealed class OutdoorPlan {
     public const double CellFt = 0.25;
     private const double MinSpaceSqft = 8;
     private const double MinSpaceHalfWidthFt = 0.9;
+    private const double SkyReachFt = 30;
     private static readonly double[] Gaps = [6, 9, 3, 0];
 
     private readonly double _x0, _y0;
@@ -13,11 +14,13 @@ public sealed class OutdoorPlan {
     private readonly bool[] _solid;
     private readonly int[] _owner;
     private readonly float[] _clear;
-    private readonly bool[] _isSpace;
+    private readonly PlanSide[] _space;
+    private readonly Func<double, double, bool> _openSky;
     private readonly Dictionary<double, bool[]> _outdoors = [];
 
-    public OutdoorPlan(double minX, double minY, double maxX, double maxY, IEnumerable<(int Owner, IEnumerable<double[]> Rings)> walls) {
-        (this._x0, this._y0) = (minX, minY);
+    public OutdoorPlan(double minX, double minY, double maxX, double maxY, IEnumerable<(int Owner, IEnumerable<double[]> Rings)> walls,
+        Func<double, double, bool> openSky) {
+        (this._x0, this._y0, this._openSky) = (minX, minY, openSky);
         this._w = (int)((maxX - minX) / CellFt) + 1;
         this._h = (int)((maxY - minY) / CellFt) + 1;
         var drawn = new int[this._w * this._h];
@@ -28,14 +31,13 @@ public sealed class OutdoorPlan {
         this._owner = this.Thicken(drawn);
         this._solid = Array.ConvertAll(this._owner, o => o != 0);
         this._clear = this.DistanceTo(this._solid);
-        this._isSpace = this.Spaces();
+        this._space = this.Spaces();
     }
 
     public PlanSide At(double x, double y, double gapFt = 6) {
         if (this.Cell(x, y) is not { } cell) return PlanSide.Outdoors;
         if (this._solid[cell]) return PlanSide.Solid;
-        if (this.Outdoors(gapFt)[cell]) return PlanSide.Outdoors;
-        return this._isSpace[cell] ? PlanSide.Enclosed : PlanSide.Solid;
+        return this.Outdoors(gapFt)[cell] ? PlanSide.Outdoors : this._space[cell];
     }
 
     public int? OwnerAt(double x, double y) =>
@@ -50,6 +52,18 @@ public sealed class OutdoorPlan {
             if (sides.Front != PlanSide.Solid && sides.Back != PlanSide.Solid && sides is not (PlanSide.Outdoors, PlanSide.Outdoors)) break;
         }
         return sides;
+    }
+
+    public bool ReachesSky(double x, double y, double nx, double ny, double fromFt) {
+        var (open, inAir) = (0, false);
+        for (var r = fromFt + 0.5; r <= SkyReachFt && open < 3; r += 0.5) {
+            var (px, py) = (x + (nx * r), y + (ny * r));
+            var air = this.At(px, py, 0) != PlanSide.Solid;
+            if (inAir && !air) return false;
+            inAir |= air;
+            open = air && this._openSky(px, py) ? open + 1 : 0;
+        }
+        return open >= 3;
     }
 
     private PlanSide Look(double x, double y, double nx, double ny, double halfDepthFt, double gapFt) =>
@@ -85,6 +99,8 @@ public sealed class OutdoorPlan {
         if (cell < (this._w * this._h) - this._w) yield return cell + this._w;
     }
 
+    private bool OnEdge(int cell) => cell % this._w == 0 || cell % this._w == this._w - 1 || cell < this._w || cell >= this._solid.Length - this._w;
+
     private bool[] Outdoors(double gapFt) {
         if (this._outdoors.TryGetValue(gapFt, out var known)) return known;
         bool Open(int cell) => !this._solid[cell] && this._clear[cell] >= gapFt / 2;
@@ -101,8 +117,8 @@ public sealed class OutdoorPlan {
         return this._outdoors[gapFt] = reached;
     }
 
-    private bool[] Spaces() {
-        var result = new bool[this._solid.Length];
+    private PlanSide[] Spaces() {
+        var result = new PlanSide[this._solid.Length];
         var seen = (bool[])this._solid.Clone();
         for (var start = 0; start < seen.Length; start++) {
             if (seen[start]) continue;
@@ -111,7 +127,9 @@ public sealed class OutdoorPlan {
             for (var k = 0; k < members.Count; k++)
                 foreach (var near in this.Neighbours(members[k])) if (!seen[near]) { seen[near] = true; members.Add(near); }
             if (members.Count * CellFt * CellFt < MinSpaceSqft || members.Max(cell => this._clear[cell]) < MinSpaceHalfWidthFt) continue;
-            foreach (var cell in members) result[cell] = true;
+            var side = members.Any(this.OnEdge) || members.Count(cell => cell % this._w % 4 == 0 && cell / this._w % 4 == 0
+                && this._openSky(this._x0 + ((cell % this._w) * CellFt), this._y0 + ((cell / this._w) * CellFt))) >= MinSpaceSqft ? PlanSide.Unproven : PlanSide.Enclosed;
+            foreach (var cell in members) result[cell] = side;
         }
         return result;
     }
