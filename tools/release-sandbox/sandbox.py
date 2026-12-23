@@ -4,6 +4,10 @@ Checks and installs the pinned VC++ runtime before interactive logon, drives
 guest scripts over wsb exec, enforces a 90s login heartbeat and checks for
 remaining Sandbox sessions on teardown. Host children use CREATE_NO_WINDOW.
 
+Smart App Control holds every MSI operation for about 120 s in the guest. It is
+turned off inside the disposable guest, never on the host, except for
+`run --mode clean-install`, which keeps it on as customers' machines may have it.
+
 Usage:
     python tools/release-sandbox/sandbox.py status
     python tools/release-sandbox/sandbox.py start --run-dir <dir> [--map HOST=GUEST[:ro|:rw]]...
@@ -249,6 +253,7 @@ def start_sandbox(
     visible: bool = False,
     replace: bool = False,
     login_timeout: int = 90,
+    smart_app_control: bool = False,
 ) -> dict:
     run_dir = run_dir.resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -302,9 +307,18 @@ def start_sandbox(
         # 1. Prepare the guest before interactive logon.
         t_pre = time.monotonic()
         repair_flag = "$true" if repair_webview2 else "$false"
+        keep_trust_check = "$true" if smart_app_control else "$false"
         preamble_ps = f"""
 $ErrorActionPreference = 'Stop'
 $sw = [Diagnostics.Stopwatch]::StartNew()
+$ci = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy'
+$sacBefore = (Get-ItemProperty $ci -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState
+if (-not {keep_trust_check}) {{
+    Set-ItemProperty -Path $ci -Name 'VerifiedAndReputablePolicyState' -Value 0 -Type DWord
+    $ciOut = (' ' | C:\\Windows\\System32\\CiTool.exe -r 2>&1) -join "`n"
+    if ($LASTEXITCODE -ne 0) {{ throw "CiTool refresh failed with exit ${{LASTEXITCODE}}: $ciOut" }}
+}}
+$sacAfter = (Get-ItemProperty $ci -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState
 $wvRepaired = $false
 $wvBefore = $null
 $wvAfter = $null
@@ -340,6 +354,8 @@ if ($vcPath -and (Test-Path -LiteralPath $vcPath)) {{
 }}
 $sw.Stop()
 [ordered]@{{
+    smartAppControlBefore = $sacBefore
+    smartAppControlAfter = $sacAfter
     vcRuntimeSha256 = $vcSha
     vcExit = $vcExit
     vcMs = $vcMs
@@ -586,6 +602,7 @@ def run_gate(
         repair_webview2=repair_webview2,
         visible=visible,
         replace=replace,
+        smart_app_control=(mode == "clean-install"),
     )
     sandbox_id = session["id"]
     try:
@@ -643,6 +660,7 @@ def main(argv: list[str]) -> int:
     p_start.add_argument("--visible", action="store_true")
     p_start.add_argument("--replace", action="store_true")
     p_start.add_argument("--login-timeout", type=int, default=90)
+    p_start.add_argument("--smart-app-control", action="store_true", help="Leave the guest's Smart App Control on")
 
     p_exec = sub.add_parser("exec", help="Execute a command or PowerShell script inside a running Sandbox")
     p_exec.add_argument("--id", required=True)
@@ -691,6 +709,7 @@ def main(argv: list[str]) -> int:
             visible=args.visible,
             replace=args.replace,
             login_timeout=args.login_timeout,
+            smart_app_control=args.smart_app_control,
         )
         print(json.dumps(out, indent=2))
         return 0
