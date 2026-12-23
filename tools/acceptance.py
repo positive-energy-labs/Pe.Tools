@@ -1,6 +1,6 @@
 """Native acceptance harness: dev or installed runtime, one controlled Revit on model copies.
 
-    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--keep] [--model ALIAS|PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--model ALIAS|PATH[=NAME]]... [--wait-admission MINUTES]
     python tools/acceptance.py models                                   the models this machine has, by alias
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
@@ -16,7 +16,6 @@ The catalog is .private/fixtures/models/catalog.json (or under PE_PRIVATE_FIXTUR
 Dev copies the product home. Installed uses the actual MSI and product home; its writes are censused.
 Dev defaults to 2026. For native 2025 fixtures pass --year 2025 --all-addins since private startup is unproven there.
 --configuration selects a checkout build configuration (e.g. Release.R25); non-Debug implies snapshot.
---keep lets the host and Revit outlive the remote job that ran setup, until teardown.
 --host-only starts a dev host with an empty isolated home and no pre-launched Revit or models.
 --web uses the pinned T3 runtime and Pe plugin on one listener, with private T3 state.
 --t3-dir overrides the pin with a built p3 checkout for co-development.
@@ -351,7 +350,7 @@ def launch_custody(run: str, name: str, args: list[str]):
         if journal.get("pending"):
             sys.exit("An acceptance launch is unresolved. Verify its outcome through teardown before launching again.")
         if requires_seat(args):
-            seat.reserve(root, run, load(run).get("keep", False))
+            seat.reserve(root, run)
         journal["pending"] = {
             "answer": name,
             "requestId": next(iter(value_list(args, "--request-id")), None),
@@ -856,7 +855,7 @@ def setup(run: str, args: list[str]) -> None:
         "lane": "installed" if installed else "dev", "installation": installation,
         "productHomeIsolated": not installed, "modelCopies": model_copies,
         "ownerRoots": roots, "ownerBefore": str(before), "sessions": [], "host": None,
-        "web": web, "hostOnly": host_only, "keep": "--keep" in args,
+        "web": web, "hostOnly": host_only,
         "commit": git("rev-parse", "HEAD"), "revitBefore": [p["ProcessId"] for p in owner_processes if is_revit(p)],
         "processesBefore": owner_processes, "listenersBefore": existing_listeners,
     }
@@ -895,8 +894,7 @@ def setup(run: str, args: list[str]) -> None:
             # CREATE_NO_WINDOW, never DETACHED_PROCESS: a detached vp has no console, so every console
             # child it starts gets a new visible window that steals the user's focus. A hidden console
             # is inherited by the whole tree, and Popen takes no job, so the host still outlives us.
-            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-            | (seat.OUTLIVE_JOB if state["keep"] else 0),
+            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
         )
     adopt_host(run, state, process.pid, lambda: process.poll() is None)
     if not host_only:

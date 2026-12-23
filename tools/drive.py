@@ -182,7 +182,9 @@ class Drive:
         said = lambda: "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (out, err))
         with out.open("wb") as stdout, err.open("wb") as stderr:
             try:
-                code = subprocess.run([program, *argv[1:]], cwd=cwd or acceptance.CHECKOUT, env=variables, timeout=limit,
+                # A remote job ends everything it started, and a kept run needs its Host, seat and reloader next time.
+                outlive = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0) if self.kept else 0
+                code = subprocess.run([program, *argv[1:]], creationflags=outlive, cwd=cwd or acceptance.CHECKOUT, env=variables, timeout=limit,
                                       stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr).returncode
             except subprocess.TimeoutExpired:
                 raise Failed(f"stopped at its limit of {limit:.0f} s", did, said()) from None
@@ -198,8 +200,7 @@ class Drive:
     def setup(self, *args, limit: float = 1800) -> None:
         if self.kept and (self.root / "run.json").is_file():
             return self.reload()
-        self.command("setup", "python", "tools/acceptance.py", "setup", self.run, *args,
-                     *(["--keep"] if self.kept else []), limit=limit)
+        self.command("setup", "python", "tools/acceptance.py", "setup", self.run, *args, limit=limit)
 
     def reload(self) -> None:
         """Bring a kept Revit to this checkout's C# with clean model copies."""
