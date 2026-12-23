@@ -42,7 +42,7 @@ function Read-InstallerCommands([string]$Msi) {
       $arguments.Trim().Trim('"')
     })
   $database = $null; Close-Msi
-  return , $commands
+  return $commands
 }
 
 # Turns the candidate into a later release without packing again. The host reports the version in the installed

@@ -37,7 +37,7 @@ $parts = [version]($version -replace '-.*')
 $later = "$($parts.Major).$($parts.Minor).$($parts.Build + 1)"
 $candidate = (Get-ChildItem $CandidateDirectory -Recurse -Filter '*.msi').FullName
 $old = @{}; foreach ($name in $oldVersions) { $old[$name] = (Get-ChildItem "$ReleaseDirectory\v$name" -Filter '*.msi').FullName }
-$installerCommands = @{ candidate = Read-InstallerCommands $candidate; old = @($oldVersions | ForEach-Object { Read-InstallerCommands $old[$_] }) }
+$installerCommands = @{ candidate = @(Read-InstallerCommands $candidate); old = @($oldVersions | ForEach-Object { Read-InstallerCommands $old[$_] }) }
 $image = "$work\image"
 $served = (New-Item -ItemType Directory -Force "$work\served").FullName
 $next = "$served\Pe.Tools-$later.msi"

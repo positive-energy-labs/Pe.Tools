@@ -7,10 +7,6 @@ on:
         description: "Prove the candidate an earlier run packed, by run ID, and skip packing"
         type: string
         default: ""
-      runner:
-        description: "Machine for the prove job"
-        type: choice
-        options: [blacksmith-2vcpu-windows-2025, blacksmith-4vcpu-windows-2025]
   push:
     branches: ["candidate/installer/**"]
 
@@ -164,7 +160,7 @@ jobs:
   prove:
     needs: pack
     if: ${{ !cancelled() && (needs.pack.result == 'success' || (needs.pack.result == 'skipped' && inputs.artifact_run_id)) }}
-    runs-on: ${{ inputs.runner || 'blacksmith-2vcpu-windows-2025' }}
+    runs-on: blacksmith-2vcpu-windows-2025
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
