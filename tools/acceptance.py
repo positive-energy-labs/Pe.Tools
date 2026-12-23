@@ -143,9 +143,12 @@ def main_checkout() -> Path:
     return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).parent
 
 
+def catalog_file() -> Path:
+    return Path(os.environ.get("PE_PRIVATE_FIXTURES") or main_checkout() / ".private" / "fixtures") / MODEL_CATALOG
+
+
 def model_catalog() -> dict:
-    root = os.environ.get("PE_PRIVATE_FIXTURES") or main_checkout() / ".private" / "fixtures"
-    file = Path(root) / MODEL_CATALOG
+    file = catalog_file()
     return json.loads(file.read_text(encoding="utf8")) if file.is_file() else {"defaults": {}, "models": [], "missing": str(file)}
 
 
