@@ -24,7 +24,7 @@ const loadsOf = (space: SpaceLoad, name: string) => {
   return add(space.lines.filter((line) => line.component === name));
 };
 
-itWithManualJ.each(["smith", "vatilo", "victor"])(
+itWithManualJ.each(["smith", "vatilo", "victor", "walker", "cobb", "bell"])(
   "reproduces the printed loads of the %s house within 5% or 50 Btu/h",
   (name) => {
     const tables = Schema.decodeUnknownSync(tablesSchema)(readPrivate("tables.json"));
