@@ -256,7 +256,12 @@ internal sealed class Partition {
         return placed;
     }
 
-    internal ReachPlan Plan(IReadOnlyList<XYZ[]> reach, XYZ[] bound) {
+    internal IReadOnlyList<Aabb> Boxes(BuiltInCategory category) {
+        using var collector = new FilteredElementCollector(this.Doc).OfCategory(category).WhereElementIsNotElementType();
+        return collector.Select(this.SceneBounds).OfType<Aabb>().ToList();
+    }
+
+    internal ReachPlan Plan(IReadOnlyList<XYZ[]> reach, XYZ[] bound, IReadOnlyCollection<BuiltInCategory>? only = null) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         if (reach.Count == 0) return ReachPlan.Empty(this);
         using var inverse = this.Transform.Inverse;
@@ -268,8 +273,10 @@ internal sealed class Partition {
         using var extent = Intersecting(local.Aggregate(Union));
         var near = boxes.Count == 1 ? boxes[0] : new LogicalOrFilter(boxes);
         HashSet<ElementId> inside;
-        using (var collector = new FilteredElementCollector(this.Doc).WhereElementIsNotElementType().WherePasses(extent).WherePasses(near))
-            inside = [.. collector.ToElementIds()];
+        using (var collector = new FilteredElementCollector(this.Doc).WhereElementIsNotElementType()) {
+            if (only is not null) collector.WherePasses(new ElementMulticategoryFilter(only.ToList()));
+            inside = [.. collector.WherePasses(extent).WherePasses(near).ToElementIds()];
+        }
         var queried = clock.Elapsed.TotalMilliseconds;
         if (boxes.Count > 1) near.Dispose();
         foreach (var box in boxes) box.Dispose();

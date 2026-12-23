@@ -30,12 +30,36 @@ public static class SpaceWorld {
         return world;
     }
 
+    public static World PrepareBuilding(Document document, Aabb around, IReadOnlyCollection<BuiltInCategory> categories) {
+        const double nearFt = 10, farthestFt = 400, belowFt = 20, aboveFt = 60;
+        var walls = SceneSources(document).Partitions.SelectMany(p => p.Boxes(BuiltInCategory.OST_Walls)).ToList();
+        var limit = around.Expand(farthestFt);
+        var building = around;
+        for (var grew = true; grew;) {
+            grew = false;
+            foreach (var wall in walls.ToList()) {
+                if (!HorizontalSlice.OverlapsXy(building.Expand(nearFt), wall)) continue;
+                building = building.Union(wall);
+                grew = walls.Remove(wall);
+            }
+        }
+        var scope = new Aabb(Math.Max(building.MinX, limit.MinX) - nearFt, Math.Max(building.MinY, limit.MinY) - nearFt, building.MinZ - belowFt,
+            Math.Min(building.MaxX, limit.MaxX) + nearFt, Math.Min(building.MaxY, limit.MaxY) + nearFt, building.MaxZ + aboveFt);
+        var world = new World(PeDocumentIdentity.KeyOf(document).Value, scope, curves: false);
+        world.BuildWithin(document, [scope.Corners()], categories);
+        return world;
+    }
+
     internal static World SceneSources(Document document) {
         var world = new World(PeDocumentIdentity.KeyOf(document).Value);
         world.InitializeSources(document);
         return world;
     }
 }
+
+public sealed record WorldSource(int Index, string Name, Document Document, long? LinkInstanceId, Transform Transform);
+
+public sealed record WorldElement(int Source, Element Element, string Category, Aabb Box, ArraySegment<Tri> Triangles);
 
 public sealed class World {
     private readonly List<Partition> _partitions = [];
@@ -65,6 +89,13 @@ public sealed class World {
     internal Document HostDocument => this._partitions[0].Doc;
     private readonly List<DiscoveredUnreadLink> _unread = [];
     internal IReadOnlyList<DiscoveredUnreadLink> Unread => this._unread;
+
+    private bool _chosenCategories;
+    public IReadOnlyList<WorldSource> Sources => this._partitions.Select(p => new WorldSource(p.Source, p.Doc.Title, p.Doc, p.LinkInstanceId, p.Transform)).ToList();
+    public IReadOnlyList<string> UnreadLinks => this._unread.Select(link => link.Name).ToList();
+    public int UnreadElements => this._partitions.Sum(p => p.Outcomes.Count(o => o.Outcome is AcquisitionOutcome.Failed or AcquisitionOutcome.Partial));
+    public IEnumerable<WorldElement> Elements() => this._partitions.SelectMany(p => p.Prims.Select((row, i) => new WorldElement(p.Source,
+        p.Doc.GetElement(row.ElementId.ToElementId()), row.Category, row.Box, new(p.Tris, p.Starts[i], p.Starts[i + 1] - p.Starts[i]))));
 
     internal void InitializeSources(Document host) {
         var primary = new Partition(0, host, SourceKind.Host, null, Transform.Identity, PeDocumentIdentity.Observe(host).Revision);
@@ -142,21 +173,22 @@ public sealed class World {
         }
     }
 
-    internal void BuildWithin(Document host, IReadOnlyList<XYZ[]> reach) {
+    internal void BuildWithin(Document host, IReadOnlyList<XYZ[]> reach, IReadOnlyCollection<BuiltInCategory>? only = null) {
         this.InitializeSources(host);
+        this._chosenCategories = only is not null;
         this.AcquisitionRequested = true;
         this.Reach = reach.Select(box => (IReadOnlyList<double>)box.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()).ToArray();
         var scope = this.Scope!.Value;
         var asked = this.AskedRegion(scope, this.Curves);
         RegionRebase? rebase = null;
-        if (!host.IsModifiable && SpaceAcquisitionStore.TryReuseRegion(this, asked, reach, this.Curves, out rebase)) {
+        if (only is null && !host.IsModifiable && SpaceAcquisitionStore.TryReuseRegion(this, asked, reach, this.Curves, out rebase)) {
             this.Reused = true;
             this.Rebase = rebase;
             this.Acquisition = new GeometryLedger.Read(this._partitions.Select(ReachPlan.Empty).ToList());
             return;
         }
         this.Rebase = rebase;
-        var plans = this._partitions.Select(partition => partition.Plan(reach, scope.Corners())).ToList();
+        var plans = this._partitions.Select(partition => partition.Plan(reach, scope.Corners(), only)).ToList();
         if (this.Curves) plans = plans.Select(plan => plan.Source.WithImports(plan, scope)).ToList();
         this.Acquisition = new GeometryLedger.Read(plans);
         foreach (var plan in plans) {
@@ -164,7 +196,7 @@ public sealed class World {
             partition.Build(this.CurrentEpoch, partition.Load(plan).Kept, this.Curves);
         }
         this.BuiltUtc = DateTime.UtcNow;
-        if (asked.Rules.CoversBox(scope)) {
+        if (only is null && asked.Rules.CoversBox(scope)) {
             var recorded = asked with { Omissions = this.OmissionsFor(this._partitions) };
             this.SearchedRegion = recorded;
             if (!host.IsModifiable) {
@@ -203,6 +235,8 @@ public sealed class World {
     }
 
     internal void Require(Aabb question, Filter? filter = null) {
+        if (this._chosenCategories)
+            throw new InvalidOperationException("This Space world holds only chosen categories, so it cannot answer a general question.");
         if (this.Scope is { } scope && !scope.Contains(question))
             throw new ArgumentException($"The question {question} lies outside the scope {scope} this Space world was read for.");
         if (!this.Curves && filter?.Kinds?.Contains(PrimKind.Curve2D) == true)
