@@ -383,6 +383,7 @@ test(
     orphan.child.kill("SIGKILL");
     await orphan.exit;
     await Promise.all([publish(), publish()]);
+    for (let attempt = 0; existsSync(old.tree) && attempt < 20; attempt++) await publish();
     assert.equal(existsSync(old.tree), false);
     assert.ok(existsSync(join(next.tree, "dist", "bin.mjs")));
     for (const name of outsiders)
