@@ -426,7 +426,8 @@ Phase '0.7.47 updates itself to the candidate' @('0.7.47 installed', 'later rele
   @{ msi = $line; host = Format-Claim $claim; launchedAs = Confirm-ShowTray $claim; legs = @($legs | ForEach-Object { "$($_.name)=$($_.status)" }) }
 }
 Phase 'support ZIP after the 0.7.47 update' @('0.7.47 updates itself to the candidate') {
-  $zip = Confirm-SupportZip '0.7.47-to-candidate' "^sdk/sessions/receipts/_update/$($now.legacy)\..*\.json" "^sdk/sessions/receipts/_update/$($now.legacy)\..*\.msi\.log(\.tail)?$" { param($texts) @($texts | Where-Object { $_ -match $now.legacy }).Count }
+  $files = "^sdk/sessions/receipts/_update/$($now.legacy)\..*"
+  $zip = Confirm-SupportZip '0.7.47-to-candidate' "$files\.legs/\d+\.json(\.tail)?`$" "$files\.msi\.log(\.tail)?`$" { param($texts) @($texts | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.name -eq 'install' -and $_.status -eq 'ok' }).Count }
   Need ($zip.logs.Count -eq 1) 'The ZIP lacks the installer log'
   $zip
 }

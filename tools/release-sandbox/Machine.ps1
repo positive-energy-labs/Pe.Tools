@@ -162,12 +162,15 @@ function Get-Footprint {
   $names = foreach ($folder in $local, $roaming, "$local\Programs", "$roaming\Autodesk", $root, $addins, [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('DesktopDirectory')) {
     Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue | ForEach-Object FullName
   }
-  $names += foreach ($key in 'HKCU:\Software', 'HKCU:\Software\Positive Energy', 'HKCU:\Software\Classes') { Get-ChildItem -LiteralPath $key -ErrorAction SilentlyContinue | ForEach-Object Name }
+  $names += foreach ($key in 'HKCU:\Software', 'HKCU:\Software\Positive Energy') { Get-ChildItem -LiteralPath $key -ErrorAction SilentlyContinue | ForEach-Object Name }
+  # Windows registers its Store apps here at any moment, so only a class that names this product counts.
+  $names += Get-ChildItem 'HKCU:\Software\Classes' -ErrorAction SilentlyContinue |
+    Where-Object { "$($_.PSChildName) $((Get-ItemProperty -LiteralPath "$($_.PSPath)\shell\open\command" -ErrorAction SilentlyContinue).'(default)')" -match '\bpe\.|\bpea\b|Positive Energy' } | ForEach-Object Name
   return $names
 }
 function Select-Leftover([string[]]$Before, [string[]]$After) {
-  # Support needs the state, logs and update records after an uninstall. The tray's WebView profile is the user's.
-  $kept = @($root, (Split-Path $root), $sdk) + @('state', 'logs', 'cache', 'tray-webview', 'tray-cache-version-installed.json', 'tray-resume-installed.json' | ForEach-Object { "$root\$_" })
+  # Windows makes Publishers for its Store apps. Support needs the state, logs and update records after an uninstall. The tray's WebView profile is the user's.
+  $kept = @($root, (Split-Path $root), $sdk, "$local\Publishers") + @('state', 'logs', 'cache', 'tray-webview', 'tray-cache-version-installed.json', 'tray-resume-installed.json' | ForEach-Object { "$root\$_" })
   @($After | Where-Object { $_ -and $_ -notin $Before -and $_ -notin $kept })
 }
 function Read-Profile {

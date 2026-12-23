@@ -44,7 +44,7 @@ $absent = @($needed | Where-Object { $_ -notin $required })
 Need ($manifest.years.Count -and !$absent.Count) "Not required: $($absent -join ', ')"
 Refused 'An unknown payload type' { Get-RequiredFiles ([pscustomobject]@{ payloads = @([pscustomobject]@{ type = 'New'; name = 'x' }) }) } 'Unknown payload type New'
 
-$root = $install; $sdk = 'C:\Users\u\AppData\Local\Pe.Revit.Sdk'
+$local = 'C:\Users\u\AppData\Local'; $root = $install; $sdk = 'C:\Users\u\AppData\Local\Pe.Revit.Sdk'
 Need (!(Select-Leftover @('C:\old') @('C:\old', $root, $sdk, "$root\state", "$root\logs")).Count) 'User data counted as a leftover'
 $left = Select-Leftover @('C:\old') @('C:\old', "$root\bin", "$root\state-old", 'HKEY_CURRENT_USER\Software\Pe.New')
 Need ($left.Count -eq 3) "Three leftovers gave: $($left -join ', ')"
