@@ -85,6 +85,17 @@ const stages: Stage[] = [
   ...tested
     .filter((name) => !["@pe/host", "@pe/browser", "@pe/host-core"].includes(name))
     .map((name): Stage => ({ name: `test ${name}`, cwd: TS, command: testCommand(name), cpus: 2 })),
+  {
+    name: "node --test @pe/host scripts",
+    cwd: resolve(TS, "apps/host"),
+    command: [
+      process.execPath,
+      "--test",
+      "scripts/installed-launchers.test.mjs",
+      "scripts/stage-t3-runtime.test.mjs",
+    ],
+    after: ["test @pe/host"],
+  },
   { name: "SDK wire projection", cwd: TS, command: ["pnpm", "codegen:check"] },
   {
     name: "r24",
@@ -115,7 +126,7 @@ const results = await runStages(
   stages.map((stage) => ({
     ...stage,
     env: { PE_VERIFY: "1", ...stage.env },
-    after: stage.name === catalogStage ? [] : [catalogStage],
+    after: stage.name === catalogStage ? [] : [catalogStage, ...(stage.after ?? [])],
   })),
 );
 if (results.some(({ name, green }) => name === modelStage && green)) {
