@@ -259,6 +259,6 @@ function Confirm-SupportZip([string]$Name, [string]$Record, [string]$Log, [scrip
     $texts = @($found | ForEach-Object { & $read $_ })
     Need (& $Judge $texts) 'The update record in the ZIP does not tell what happened'
     $logs = @($entries | Where-Object FullName -Match $Log)
-    return @{ records = @($found.FullName); logs = @($logs.FullName) }
+    return @{ records = @($found.FullName); logs = @($logs | ForEach-Object FullName) }
   } finally { $archive.Dispose() }
 }
