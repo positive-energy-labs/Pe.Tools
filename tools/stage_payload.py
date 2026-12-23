@@ -62,6 +62,12 @@ def stage(name):
         run(*publish, f"dotnet/Pe.Host.Launcher/{launcher}.csproj", "-c", "Release", "-r", "win-x64", "-o", published)
         shutil.copyfile(published / payload["entry"], output / payload["entry"])
         if name == "host":
+            tray = output / "tray"
+            if tray.exists():
+                shutil.rmtree(tray)
+            run(*publish, "dotnet/Pe.Host.Tray/Pe.Host.Tray.csproj", "-c", "Release", "-r", "win-x64", "-o", tray)
+            if not (tray / "Pe.Host.Tray.exe").is_file():
+                raise SystemExit(f"The tray publish did not produce Pe.Host.Tray.exe in {tray}.")
             if (output / "src").exists() or any(output.rglob("*.map")):
                 raise SystemExit("Loose source and source maps must stay out of the host payload.")
             examples = Path(".artifacts/usage-index/examples.json")

@@ -1,5 +1,6 @@
 using Newtonsoft.Json;
 using Pe.Shared.Product;
+using Pe.Shared.StorageRuntime;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -8,13 +9,7 @@ namespace Pe.Aps.Auth;
 internal sealed class PersistedApsTokenStore {
     private const string MutexName = @"Global\Pe.Tools.AutodeskSignIns";
     private static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(25);
-    private readonly string _filePath;
-
-    public PersistedApsTokenStore(string? filePathOverride = null) {
-        this._filePath = filePathOverride is null
-            ? ProductRuntimeLayout.Current.State.ApsTokenStorePath
-            : Path.GetFullPath(filePathOverride);
-    }
+    private readonly string _filePath = ProductRuntimeLayout.Current.State.ApsTokenStorePath;
 
     public PersistedTokenRecord? Load(string key) => WithLock(() => Load(this.ReadFile(), key));
 
@@ -44,7 +39,7 @@ internal sealed class PersistedApsTokenStore {
         try {
             return Convert.ToBase64String(ProtectedData.Protect(plaintext, null, DataProtectionScope.CurrentUser));
         } finally {
-            CryptographicOperations.ZeroMemory(plaintext);
+            Array.Clear(plaintext, 0, plaintext.Length);
         }
     }
 
@@ -58,7 +53,7 @@ internal sealed class PersistedApsTokenStore {
                 var token = JsonConvert.DeserializeObject<PersistedTokenRecord>(Encoding.UTF8.GetString(plaintext));
                 return string.IsNullOrWhiteSpace(token?.AccessToken) ? null : token;
             } finally {
-                CryptographicOperations.ZeroMemory(plaintext);
+                Array.Clear(plaintext, 0, plaintext.Length);
             }
         } catch (Exception error) when (error is FormatException or CryptographicException or JsonException) {
             return null;
@@ -97,19 +92,8 @@ internal sealed class PersistedApsTokenStore {
         return file;
     }
 
-    private void WriteFile(PersistedTokenFile file) {
-        Directory.CreateDirectory(Path.GetDirectoryName(this._filePath)!);
-        var temporary = this._filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
-                stream.Write(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(file, Formatting.Indented)));
-                stream.Flush(flushToDisk: true);
-            }
-            File.Move(temporary, this._filePath, overwrite: true);
-        } finally {
-            File.Delete(temporary);
-        }
-    }
+    private void WriteFile(PersistedTokenFile file) => StoredFile.WriteAtomic(this._filePath,
+        Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(file, Formatting.Indented)), overwrite: true);
 
     private sealed class PersistedTokenFile {
         [JsonProperty("entries", Required = Required.Always)]

@@ -17,7 +17,7 @@ internal static class TrayCacheStamp {
             var stamp = JsonSerializer.Deserialize<Stamp>(
                 File.ReadAllText(path),
                 new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            return string.IsNullOrWhiteSpace(stamp?.Version) ? null : stamp.Version;
+            return string.IsNullOrWhiteSpace(stamp?.Version) ? null : stamp!.Version;
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) {
             return null;
         }

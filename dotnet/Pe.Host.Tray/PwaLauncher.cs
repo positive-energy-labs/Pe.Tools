@@ -22,7 +22,7 @@ internal static class PwaLauncher {
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(2) };
         using var response = await http.GetAsync(origin + "/manifest.json", stop);
         response.EnsureSuccessStatusCode();
-        using var manifest = JsonDocument.Parse(await response.Content.ReadAsStringAsync(stop));
+        using var manifest = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var identity = ManifestIdentity(origin, manifest.RootElement);
         if (identity is null) throw new InvalidDataException("Frontend manifest identity is unavailable");
         var privateRoot = PrivateProfileRoot;
@@ -46,7 +46,8 @@ internal static class PwaLauncher {
         .Select(root => Path.Combine(root, "Microsoft", "Edge", "Application", "msedge.exe")).FirstOrDefault(File.Exists);
 
     internal static string AppId(Uri manifestId) {
-        var bytes = SHA256.HashData(SHA256.HashData(Encoding.UTF8.GetBytes(manifestId.AbsoluteUri)));
+        using var sha = SHA256.Create();
+        var bytes = sha.ComputeHash(sha.ComputeHash(Encoding.UTF8.GetBytes(manifestId.AbsoluteUri)));
         return string.Concat(bytes.Take(16).SelectMany(value => new[] { (char)('a' + (value >> 4)), (char)('a' + (value & 15)) }));
     }
 
@@ -75,15 +76,15 @@ internal static class PwaLauncher {
         const string script = "@(Get-AppxPackage | ForEach-Object { $p = Get-AppxPackageManifest -Package $_; foreach ($e in $p.Package.Applications.Application.Extensions.Extension.AppExtension) { if ($e.Name -ne 'com.ms.webapp.internals.4') { continue }; $d = $e.Description; $a = [regex]::Match($d, '--app-id=([a-p]{32})'); $b = [regex]::Match($d, '--ip-edge-aumid=([^; ]+)'); $c = [regex]::Match($d, 'profile-directory[?]([^;]+)'); $u = [regex]::Match($d, 'start-url[?]([^;]+)'); if ($a.Success -and $b.Success -and $c.Success -and $u.Success) { [pscustomobject]@{AppId=$a.Groups[1].Value; Profile=$c.Groups[1].Value; StartUrl=$u.Groups[1].Value; EdgeIdentity=$b.Groups[1].Value} } } }) | ConvertTo-Json -Compress";
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
             "WindowsPowerShell", "v1.0", "powershell.exe")) {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            Arguments = JoinArguments("-NoProfile", "-NonInteractive",
+                "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)))
         };
-        start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-NonInteractive");
-        start.ArgumentList.Add("-EncodedCommand"); start.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
         using var process = Process.Start(start) ?? throw new IOException("PWA registration discovery did not start");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         timeout.CancelAfter(TimeSpan.FromSeconds(8));
-        var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
-        var errors = process.StandardError.ReadToEndAsync(timeout.Token);
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEndAsync();
         try {
             await process.WaitForExitAsync(timeout.Token);
             var json = await output; await errors;
@@ -139,38 +140,35 @@ internal static class PwaLauncher {
         return null;
     }
 
-    internal static ProcessStartInfo Install(string edge, string origin, string installProfileRoot) {
-        var start = new ProcessStartInfo(edge) { UseShellExecute = false };
-        start.ArgumentList.Add("--user-data-dir=" + installProfileRoot);
-        start.ArgumentList.Add("--profile-directory=Default");
-        start.ArgumentList.Add(origin + "/settings?section=host");
-        return start;
-    }
+    internal static ProcessStartInfo Install(string edge, string origin, string installProfileRoot) =>
+        new(edge) {
+            UseShellExecute = false,
+            Arguments = JoinArguments("--user-data-dir=" + installProfileRoot, "--profile-directory=Default",
+                origin + "/settings?section=host")
+        };
 
     internal static ProcessStartInfo Launch(string edge, string origin, string destination, InstalledPwa? installed,
         string installProfileRoot) {
         if (!TrayContext.TryGetWindowUrl(destination, origin, out var canonical)) throw new ArgumentException("Invalid PWA destination");
-        var start = new ProcessStartInfo(edge) { UseShellExecute = false };
-        start.ArgumentList.Add("--user-data-dir=" + (installed?.UserDataRoot ?? installProfileRoot));
-        start.ArgumentList.Add("--profile-directory=" + (installed?.Profile ?? "Default"));
-        if (installed is not null) {
-            start.ArgumentList.Add("--app-id=" + installed.AppId);
-            start.ArgumentList.Add("--app-launch-url-for-shortcuts-menu-item=" + canonical);
-        } else start.ArgumentList.Add("--app=" + canonical);
-        return start;
+        string[] target = installed is null ? ["--app=" + canonical]
+            : ["--app-id=" + installed.AppId, "--app-launch-url-for-shortcuts-menu-item=" + canonical];
+        return new(edge) {
+            UseShellExecute = false,
+            Arguments = JoinArguments(["--user-data-dir=" + (installed?.UserDataRoot ?? installProfileRoot),
+                "--profile-directory=" + (installed?.Profile ?? "Default"), .. target])
+        };
     }
 
     internal const uint CreateBreakawayFromJob = 0x01000000;
 
-    internal static string BuildCommandLine(ProcessStartInfo start) =>
-        string.Join(" ", new[] { start.FileName }.Concat(start.ArgumentList).Select(QuoteArg));
+    private static string JoinArguments(params string[] arguments) => string.Join(" ", arguments.Select(QuoteArg));
 
     private static string QuoteArg(string argument) => '"' + Regex.Replace(argument, "(\\\\*)(\"|\\z)", match =>
         new string('\\', 2 * match.Groups[1].Length) + (match.Groups[2].Length == 0 ? "" : "\\\"")) + '"';
 
     // FOOTGUN: Closing the Windows job kills its children, including Edge windows launched without breakaway.
     internal static void StartBreakaway(ProcessStartInfo start) {
-        var commandLine = new StringBuilder(BuildCommandLine(start));
+        var commandLine = new StringBuilder(QuoteArg(start.FileName) + " " + start.Arguments);
         var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
         if (CreateProcessW(null, commandLine, IntPtr.Zero, IntPtr.Zero, false, CreateBreakawayFromJob,
             IntPtr.Zero, null, ref startup, out var process)) {
