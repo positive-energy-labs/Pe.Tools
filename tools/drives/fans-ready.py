@@ -18,8 +18,8 @@ with Drive("fans-ready") as d:
     ports = roster.get("fans") or roster.get("ports") or roster.get("rows")
     d.check("the model has fans", ports, roster if not ports else len(ports))
     ready, blocked = [], Counter()
-    for port in ports:
-        calc = value(f"fan {len(ready) + sum(blocked.values()) + 1}", "fans.calc-detail", mode="fan",
+    for number, port in enumerate(ports, 1):
+        calc = value(f"fan {number}", "fans.calc-detail", mode="fan",
                      unitId=port["unitId"], portIndex=port["portIndex"])
         reasons = {b["kind"] for b in calc.get("blockers") or []}
         blocked.update(reasons)
