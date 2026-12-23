@@ -84,7 +84,7 @@ internal sealed class TrayContext : ApplicationContext {
         };
         _window.TaskbarRestarted += (_, _) => { _icon.Visible = false; _icon.Visible = true; };
         _window.SetPinned(TrayPin.Load(PinPath));
-        _window.PinChanged += (_, _) => { TrayPin.Save(PinPath, _window.TopMost); PostPanelState(); };
+        _window.PinChanged += (_, _) => { TrayPin.Save(PinPath, _window.Pinned); PostPanelState(); };
         _health.Tick += async (_, _) => await CheckHealthAsync();
         _health.Start();
         if (_launch.ShowOnStart || resumed is not null) RequestShow(null);
@@ -169,7 +169,7 @@ internal sealed class TrayContext : ApplicationContext {
                 case RendererMessage.Pin(var pinned):
                     _window.SetPinned(pinned);
                     break;
-                case RendererMessage.Hide(var only) when !only || !_window.TopMost:
+                case RendererMessage.Hide(var only) when !only || !_window.Pinned:
                     _window.Hide();
                     break;
                 case RendererMessage.Open(var url) when TryGetWindowUrl(url, _service.ViewOrigin, out var destination):
@@ -471,7 +471,7 @@ internal sealed class TrayContext : ApplicationContext {
         });
     }
 
-    private void PostPanelState() => PostNativeMessage(new { type = "panel-state", pinned = _window.TopMost });
+    private void PostPanelState() => PostNativeMessage(new { type = "panel-state", pinned = _window.Pinned });
 
     private void RelayNavigation(string value) {
         _pendingPath = null; _navigating = false; _hasPage = true;
@@ -582,7 +582,7 @@ internal sealed class TrayContext : ApplicationContext {
                 runtime = _web.CoreWebView2.Environment.BrowserVersionString, frontend = _service.ViewOrigin,
                 backend = _service.Origin, instanceId = _service.InstanceId, connected = _connected,
                 windowVisible = _window.Visible, profile = _launch.ProfileKey, geometry = JsonSerializer.Deserialize<JsonElement>(geometry!),
-                pinned = _window.TopMost,
+                pinned = _window.Pinned,
                 when = DateTime.UtcNow
             }));
             if (_window.Visible) {
@@ -720,14 +720,19 @@ internal sealed class TrayWindow : Form {
         _dismiss.Tick += (_, _) => {
             if (Control.MouseButtons != MouseButtons.None) return;
             _dismiss.Stop();
-            if (ShouldDismiss(TopMost, ContainsFocus, OwnsForeground())) Hide();
+            if (ShouldDismiss(Pinned, ContainsFocus, OwnsForeground())) Hide();
         };
         DpiChanged += (_, e) => { e.Cancel = true; BeginInvoke(() => Rehome(Screen.FromRectangle(e.SuggestedRectangle).WorkingArea, DeviceDpi)); };
-        Resize += (_, _) => UpdateLimits();
-        LocationChanged += (_, _) => UpdateLimits();
     }
 
-    internal void SetPinned(bool pinned) { TopMost = pinned; PinChanged?.Invoke(this, EventArgs.Empty); }
+    internal bool Pinned { get; private set; }
+
+    // FOOTGUN: Form.TopMost calls SetWindowPos without SWP_NOACTIVATE, so setting it on a hidden window steals keyboard focus.
+    internal void SetPinned(bool pinned) {
+        Pinned = pinned;
+        SetWindowPos(Handle, pinned ? -1 : -2, 0, 0, 0, 0, 0x13);
+        PinChanged?.Invoke(this, EventArgs.Empty);
+    }
     internal static bool ShouldDismiss(bool pinned, bool focused, bool ownedDialog) => !pinned && !focused && !ownedDialog;
 
     private bool OwnsForeground() {
@@ -763,14 +768,15 @@ internal sealed class TrayWindow : Form {
         Rehome(work, DeviceDpi);
     }
     public void Rehome() => Rehome(Screen.FromRectangle(Bounds).WorkingArea, DeviceDpi);
-    private void Rehome(Rectangle work, int dpi) { UpdateLimits(work, dpi); Bounds = HomeBoundsFor(work, dpi); _positioned = true; }
-    private void UpdateLimits() => UpdateLimits(Screen.FromRectangle(Bounds).WorkingArea, DeviceDpi);
-    private void UpdateLimits(Rectangle work, int dpi) {
-        MinimumSize = Size.Empty;
-        MaximumSize = MaximumFor(work.Size, dpi);
-        MinimumSize = new Size(Math.Min((int)Math.Round(360 * dpi / 96d), MaximumSize.Width),
-            Math.Min((int)Math.Round(360 * dpi / 96d), MaximumSize.Height));
+    private void Rehome(Rectangle work, int dpi) { Bounds = HomeBoundsFor(work, dpi); _positioned = true; }
+    // FOOTGUN: .NET 8's Form.MinimumSize also calls SetWindowPos without SWP_NOACTIVATE. Limits go through WM_GETMINMAXINFO instead.
+    private void WriteLimits(IntPtr info) {
+        var most = MaximumFor(Screen.FromRectangle(Bounds).WorkingArea.Size, DeviceDpi);
+        var least = MinimumFor(most, DeviceDpi);
+        Marshal.Copy(new[] { least.Width, least.Height, most.Width, most.Height }, 0, info + 24, 4);
     }
+    internal static Size MinimumFor(Size most, int dpi) => new(
+        Math.Min((int)Math.Round(360 * dpi / 96d), most.Width), Math.Min((int)Math.Round(360 * dpi / 96d), most.Height));
     internal static Size MaximumFor(Size work, int dpi) => new(
         Math.Min(work.Width, Math.Max((int)Math.Round(560 * dpi / 96d), work.Width / 2)),
         Math.Min(work.Height, Math.Max((int)Math.Round(560 * dpi / 96d), work.Height / 2)));
@@ -800,6 +806,7 @@ internal sealed class TrayWindow : Form {
             }
         }
         base.WndProc(ref message);
+        if (message.Msg == 0x24) WriteLimits(message.LParam);
     }
     protected override void Dispose(bool disposing) { if (disposing) _dismiss.Dispose(); base.Dispose(disposing); }
     [StructLayout(LayoutKind.Sequential)] private struct NativeMargins { public int Left, Right, Top, Bottom; }

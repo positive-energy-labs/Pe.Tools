@@ -1,7 +1,6 @@
 import { createServer } from "node:net";
-import { expect, test, vi } from "vite-plus/test";
-import { attachBrowser } from "../src/browser.ts";
-import { revitSessionEndpoint } from "../src/revit-session.ts";
+import { expect, test } from "vite-plus/test";
+import { attachBrowser, revitSessionEndpoint } from "../src/index.ts";
 
 const id = "test-session";
 const row = { id, case: "controlled-active", devtoolsPort: 9227, process: { pid: 100 } };
@@ -13,11 +12,22 @@ const processes = [
 const snapshot = { listeners: [300], processes };
 
 test("requires a controlled-active match and finds Revit among the listener's ancestors", async () => {
-  const list = vi.fn(async () => [{ ...row, id: "different" }, row]);
-  const probe = vi.fn(async () => snapshot);
-  await expect(revitSessionEndpoint(id, list, probe)).resolves.toBe("http://127.0.0.1:9227");
-  expect(list).toHaveBeenCalledExactlyOnceWith(id);
-  expect(probe).toHaveBeenCalledExactlyOnceWith(9227);
+  const seenIds: string[] = [];
+  const seenPorts: number[] = [];
+  const endpoint = await revitSessionEndpoint(
+    id,
+    async (requested) => {
+      seenIds.push(requested);
+      return [{ ...row, id: "different" }, row];
+    },
+    async (port) => {
+      seenPorts.push(port);
+      return snapshot;
+    },
+  );
+  expect(endpoint).toBe("http://127.0.0.1:9227");
+  expect(seenIds).toEqual([id]);
+  expect(seenPorts).toEqual([9227]);
 });
 
 test.each([
@@ -29,13 +39,22 @@ test.each([
   { rows: [{ ...row, devtoolsPort: 65536 }], message: /debugging port/ },
   { rows: [{ ...row, process: { pid: 0 } }], message: /Revit PID/ },
 ])("refuses session data before probing listeners ($rows)", async ({ rows, message }) => {
-  const probe = vi.fn(async () => snapshot);
-  await expect(revitSessionEndpoint(id, async () => rows, probe)).rejects.toMatchObject({
+  let probed = false;
+  await expect(
+    revitSessionEndpoint(
+      id,
+      async () => rows,
+      async () => {
+        probed = true;
+        return snapshot;
+      },
+    ),
+  ).rejects.toMatchObject({
     code: "RevitSessionUnavailable",
     outcome: "not-sent",
     message: expect.stringMatching(message),
   });
-  expect(probe).not.toHaveBeenCalled();
+  expect(probed).toBe(false);
 });
 
 test.each([
@@ -70,8 +89,10 @@ test.each([
 });
 
 test("refuses combined Revit session and explicit endpoint before invoking the SDK", async () => {
-  await expect(attachBrowser({ revitSession: id, endpoint: 9227 })).rejects.toMatchObject({
-    code: "InvalidOptions",
+  await expect(
+    attachBrowser({ revitSession: id, endpoint: 9227, direct: true }),
+  ).rejects.toMatchObject({
+    code: "InvalidArgument",
     outcome: "not-sent",
   });
 });

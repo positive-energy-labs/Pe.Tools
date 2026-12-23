@@ -1048,6 +1048,7 @@ def teardown_owned(run: str) -> None:
             custody_clear = launches_are_clear(run, journal)
             if not custody_clear:
                 sys.exit("The SDK could not confirm all acceptance Revit sessions stopped. The seat and home are preserved.")
+        browser_pids, browser_ports = browser_targets(state)
         svc = service(state)
         # A Host that already died (its driver dropped mid-run) leaves its service file behind; there is nothing to shut
         # down, and posting to its closed port used to crash teardown after a clean receipt (DRV-3).
@@ -1065,9 +1066,11 @@ def teardown_owned(run: str) -> None:
         if custody_clear:
             try:
                 try:
-                    browser_pids, browser_ports = browser_targets(state)
-                    # Owned browser guardians/keepers and --web Vite children close asynchronously
-                    # after browser.close() / host shutdown; wait up to 30 s (matching host
+                    post_pids, post_ports = browser_targets(state)
+                    browser_pids |= post_pids
+                    browser_ports |= post_ports
+                    # Owned browsers and --web Vite children close asynchronously after
+                    # browser.close() / host shutdown; wait up to 30 s (matching host
                     # shutdown) so fast runs do not race teardown_receipt while genuinely leaked
                     # processes still fail past the bound.
                     checkout_key = str(Path(state.get("checkout", CHECKOUT))).lower()
@@ -1097,14 +1100,11 @@ def browser_targets(state: dict) -> tuple[set[int], set[int]]:
     pids, ports = {browser.get("pid")}, {browser.get("port")}
     if state.get("lane") != "installed":
         folder = Path(state["home"]) / ".local-state" / "state" / "browser"
-        for file in folder.glob("*/*.json"):
-            if file.name not in ("session.json", "terminal.json"):
-                continue
+        for file in folder.glob("*/session.json"):
             receipt = json.loads(file.read_bytes())
-            info = receipt["info"]
-            if info["custody"] == "owned":
-                pids.update(info.get(key) for key in ("pid", "guardianPid", "keeperPid"))
-                ports.update((receipt.get("controlPort"), urlsplit(info.get("endpoint") or "").port))
+            if receipt.get("custody") == "owned":
+                pids.add(receipt.get("pid"))
+                ports.update((receipt.get("port"), urlsplit(receipt.get("endpoint") or "").port))
     return pids - {None}, ports - {None, 0}
 
 

@@ -24,6 +24,7 @@ import {
 } from "./aperture-gateway.ts";
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { ActivityHistory } from "./activity.ts";
+import { createBrowserRelay } from "./browser-relay.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer } from "./compose.ts";
 import { captureInstalledConsole } from "./console-log.ts";
@@ -33,7 +34,12 @@ import {
   toDesktopCapabilities,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
-import { acquireHostServiceClaim, HostLifecycle, startCheckoutFrontend } from "./host-lifecycle.ts";
+import {
+  acquireHostServiceClaim,
+  claimedServiceAuthority,
+  HostLifecycle,
+  startCheckoutFrontend,
+} from "./host-lifecycle.ts";
 import { startInstalledTray } from "./installed-tray.ts";
 import {
   isDirectLoopback,
@@ -231,7 +237,8 @@ export function claimsPeHttpPath(rawUrl: string | undefined): boolean {
 }
 
 export function claimsPeWsPath(rawUrl: string | undefined): boolean {
-  return normalizePePath(rawUrl) === "/pe/bridge";
+  const pathname = normalizePePath(rawUrl);
+  return pathname === "/pe/bridge" || Boolean(pathname?.startsWith("/pe/browser/ws/"));
 }
 
 const flatHeaders = (req: IncomingMessage) =>
@@ -518,6 +525,12 @@ export default async function registerPePlugin(
     throw error;
   }
 
+  const browserRelay = createBrowserRelay(
+    (headers) =>
+      // effect-edge: process-main
+      Effect.runSync(claimedServiceAuthority(runtime.lifecycle))?.(headers) ?? false,
+  );
+
   host.registerHttpHandler((req, res) => {
     if (!claimsPeHttpPath(req.url)) return false;
     if (closed) {
@@ -550,6 +563,10 @@ export default async function registerPePlugin(
       res.end();
       return true;
     }
+    if (pathname === "/pe/browser" || pathname?.startsWith("/pe/browser/")) {
+      browserRelay.handleHttp(req, res, port);
+      return true;
+    }
     if (pathname === PE_SIGN_IN_PATH) {
       signInDoor(host, req, res, activePort(req)).catch(() => {
         if (!res.headersSent) res.writeHead(500, { "cache-control": "no-store" });
@@ -572,6 +589,10 @@ export default async function registerPePlugin(
     if (!boundPort && req.socket.localPort) {
       const detected = req.socket.localPort;
       activePort = () => boundPort || detected;
+    }
+    if (normalizePePath(req.url)?.startsWith("/pe/browser/ws/")) {
+      browserRelay.handleUpgrade(req, socket, head, activePort(req));
+      return true;
     }
     runtime.upgradeHandler(req, socket, head);
     return true;
@@ -640,6 +661,7 @@ export default async function registerPePlugin(
 
   host.onShutdown(async () => {
     unbindAperture();
+    await browserRelay.closeAll().catch(() => undefined);
     await shutdownPlugin({ awaitClaim: true });
   });
 }

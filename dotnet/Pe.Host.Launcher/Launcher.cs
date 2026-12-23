@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -54,7 +55,7 @@ internal static class Launcher {
         return child.ExitCode;
     }
 
-    internal static int RunBreakaway(string executable, string[] arguments) {
+    internal static int RunBreakaway(string executable, string[] arguments, string pidFile = null) {
         var commandLine = new StringBuilder(BuildCommandLine(executable, arguments));
         const int StartfUseStdHandles = 0x00000100;
         var startup = new StartupInfo {
@@ -69,6 +70,7 @@ internal static class Launcher {
             throw new Win32Exception();
         try {
             CloseHandle(process.Thread);
+            if (pidFile != null) File.WriteAllText(pidFile, process.ProcessId.ToString(CultureInfo.InvariantCulture));
             if (WaitForSingleObject(process.Process, 0xFFFFFFFF) != 0) throw new Win32Exception();
             if (!GetExitCodeProcess(process.Process, out var exitCode)) throw new Win32Exception();
             return unchecked((int)exitCode);

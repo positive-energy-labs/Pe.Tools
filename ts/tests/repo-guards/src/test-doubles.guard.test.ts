@@ -1,21 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vite-plus/test";
 
 const repo = resolve(import.meta.dirname, "../../../..");
 
-const FROZEN = new Set([
-  "ts/apps/pea/tests/browser-worker.test.ts",
-  "ts/apps/pea/tests/browser.test.ts",
-  "ts/packages/browser/tests/cli.test.ts",
-  "ts/packages/browser/tests/launch-fallback.test.ts",
-  "ts/packages/browser/tests/native-guardian.test.ts",
-  "ts/packages/browser/tests/revit-session.test.ts",
-  "ts/packages/browser/tests/worker.test.ts",
-  "ts/products/ducts/domain/src/calc/joins.test.ts",
-]);
+const FROZEN = new Set(["ts/products/ducts/domain/src/calc/joins.test.ts"]);
 
 const DOUBLE = /^(mock|doMock|unmock|spyOn|fn|stubGlobal|stubEnv|mocked|hoisted|importMock)$/;
 const SNAPSHOT = /^(toMatchSnapshot|toMatchInlineSnapshot|toMatchFileSnapshot)$/;
@@ -69,7 +60,11 @@ function doubles(file: string): string[] {
 }
 
 const testFiles = tracked("ts/*.ts", "ts/*.tsx", "ts/*.mts").filter(
-  (file) => isTest(file) && !file.endsWith(".d.ts") && !file.includes("/node_modules/"),
+  (file) =>
+    isTest(file) &&
+    !file.endsWith(".d.ts") &&
+    !file.includes("/node_modules/") &&
+    existsSync(resolve(repo, file)),
 );
 
 test("no new test file replaces what it proves with a double, DOM, or snapshot", () => {

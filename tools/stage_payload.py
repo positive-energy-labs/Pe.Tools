@@ -70,8 +70,7 @@ def stage(name):
             else:
                 print("No usage index. The installed Host ships without API examples.", file=sys.stderr)
         else:
-            for native in ("liteparse.mjs", "liteparse.win32-x64-msvc.node", "pdfium.dll",
-                           "Pe.Browser.Guardian.exe", "Pe.Browser.Guardian.exe.config"):
+            for native in ("liteparse.mjs", "liteparse.win32-x64-msvc.node", "pdfium.dll"):
                 if (output / native).exists():
                     raise SystemExit(f"Only the host may stage {native}.")
     elif name in ("space", "runtime", "t3"):

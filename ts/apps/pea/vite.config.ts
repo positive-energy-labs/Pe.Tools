@@ -31,11 +31,6 @@ export default defineConfig({
       clean: ["dist-installed"],
       define: { __PE_SOURCE_COMMIT__: receiptBuildDefines("release").__PE_SOURCE_COMMIT__ },
     },
-    {
-      ...bundle,
-      entry: { "worker-entry": "../../packages/browser/src/worker-entry.ts" },
-      clean: false,
-    },
   ],
   lint: {
     options: {

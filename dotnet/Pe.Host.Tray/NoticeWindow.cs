@@ -10,7 +10,6 @@ internal sealed class NoticeWindow : Form {
     public NoticeWindow() {
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
-        TopMost = true;
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
         Text = "Pe.Tools notice";
@@ -25,7 +24,7 @@ internal sealed class NoticeWindow : Form {
         get {
             var parameters = base.CreateParams;
             parameters.Style |= 0x40000;
-            parameters.ExStyle |= 0x80;
+            parameters.ExStyle |= 0x88;
             return parameters;
         }
     }

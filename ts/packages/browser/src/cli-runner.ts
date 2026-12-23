@@ -1,21 +1,45 @@
 import { readFile } from "node:fs/promises";
+import { defaultDownloadDir, isDailyBrowserKind, type DailyBrowserKind } from "./discover.ts";
+import { BrowserError } from "./errors.ts";
+import { gestures, type GestureResult, type GestureTarget } from "./gestures.ts";
+import { renderBrowserGuide } from "./guide.ts";
+import { formatProtocolHelp, getProtocol } from "./protocol.ts";
 import {
   attachBrowser,
   connectBrowser,
   listBrowsers,
   openBrowser,
   type BrowserSession,
-} from "./browser.ts";
-import { formatProtocolHelp } from "./protocol.ts";
-import { renderBrowserGuide } from "./guide.ts";
-import { gestures, type GestureResult, type GestureTarget } from "./gestures.ts";
+} from "./session.ts";
 
 const output = (value: unknown) => process.stdout.write(JSON.stringify(value ?? null) + "\n");
+
+const HELP = {
+  commands: [
+    "guide (plain Markdown; other commands emit JSON)",
+    "launch|open [--visible|--headless] [--persistent] [--profile DIR] [--profile-directory NAME] [--viewport WxH] [--executable PATH] [--id NAME] [--direct] [-- CHROME_FLAG...]",
+    "attach (--auto-connect [--browser-kind chrome|edge|helium|vivaldi] [--profile DIR] | --endpoint URL|PORT | --revit-session ID) [--id NAME] [--direct]",
+    "list|status [SESSION]",
+    "targets SESSION",
+    "active SESSION",
+    "focus SESSION --target TARGET",
+    "stop|close SESSION",
+    "help SESSION [Domain[.method]] [--schema]",
+    "events SESSION --target TARGET --method Domain[.event]... [--duration-ms N]",
+    "SESSION snapshot --target TARGET|--url URL [--from LINE]",
+    "SESSION click|type|press|shot --target TARGET [--ref @e1 | --name TEXT [--role R] [--within CSS] | --selector CSS] [--text T] [--key K] [--out FILE] (exit 2 when blocked or mismatch)",
+    "SESSION download --target TARGET [--dir DIR] [--timeout-ms N] [--click-ref @e1 | --click-name TEXT | --click-selector CSS | --url URL]",
+    "SESSION Domain.method --target TARGET|--browser [--params-file FILE|--params-stdin]",
+  ],
+  options: ["--home DIR", "--timeout-ms N"],
+};
+
 export async function runBrowserCli(
   argv: readonly string[] = process.argv.slice(2),
   command: "pe-browser" | "pea browser" = "pe-browser",
 ): Promise<void> {
   const args = [...argv];
+
   function option(name: string): string | undefined {
     const index = args.indexOf(name);
     if (index < 0) return;
@@ -24,187 +48,353 @@ export async function runBrowserCli(
     args.splice(index, 2);
     return value;
   }
+
+  function optionsAll(name: string): string[] {
+    const values: string[] = [];
+    for (let index = args.indexOf(name); index >= 0; index = args.indexOf(name)) {
+      const value = args[index + 1];
+      if (!value || value.startsWith("--")) throw new Error(`${name} requires a value`);
+      args.splice(index, 2);
+      values.push(value);
+    }
+    return values;
+  }
+
   function flag(name: string): boolean {
     const index = args.indexOf(name);
     if (index < 0) return false;
     args.splice(index, 1);
     return true;
   }
+
   async function stdin(): Promise<string> {
     let text = "";
     for await (const chunk of process.stdin) text += String(chunk);
     return text;
   }
+
+  async function parseParams(): Promise<Record<string, unknown>> {
+    const paramsFile = option("--params-file");
+    const paramsStdin = flag("--params-stdin");
+    if (paramsFile && paramsStdin) throw new Error("Choose --params-file or --params-stdin");
+    if (!paramsFile && !paramsStdin) return {};
+    const raw = paramsFile ? await readFile(paramsFile, "utf8") : await stdin();
+    const cleaned = raw.replace(/^\uFEFF/, "").trim();
+    const parsed = cleaned ? (JSON.parse(cleaned) as unknown) : {};
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      throw new Error("Parameters must be a JSON object");
+    return parsed as Record<string, unknown>;
+  }
+
+  function parseTarget(): GestureTarget | undefined {
+    const ref = option("--ref");
+    const selector = option("--selector");
+    const name = option("--name");
+    const role = option("--role");
+    const within = option("--within");
+    if (ref) return ref.startsWith("@") ? ref : `@${ref}`;
+    if (selector) return selector;
+    if (name !== undefined) {
+      return { name, ...(role ? { role } : {}), ...(within ? { within } : {}) };
+    }
+    return undefined;
+  }
+
+  async function withSession<T>(
+    id: string,
+    home: string | undefined,
+    timeoutMs: number | undefined,
+    direct: boolean,
+    fn: (session: BrowserSession) => Promise<T>,
+  ): Promise<T> {
+    const session = await connectBrowser(id, { home, timeoutMs, direct });
+    try {
+      return await fn(session);
+    } finally {
+      await session.disconnect().catch(() => undefined);
+    }
+  }
+
   async function main() {
+    const ours = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+    const known: string[] = JSON.stringify(HELP).match(/--[a-z-]+/g) ?? [];
+    const unknown = ours.find((arg) => arg.startsWith("--") && ![...known, "--help"].includes(arg));
+    if (unknown === "--unthrottled")
+      throw new Error("--unthrottled was removed: every launch already runs unthrottled.");
+    if (unknown)
+      throw new Error(
+        `Unknown option ${unknown}. Launch takes Chrome's own flags after a lone --.`,
+      );
+
     const home = option("--home");
-    const clientId = option("--client-id");
     const targetId = option("--target");
     const url = option("--url");
     const browserLevel = flag("--browser");
+    const direct = flag("--direct");
     const timeoutText = option("--timeout-ms");
     const timeoutMs = timeoutText ? Number(timeoutText) : undefined;
     if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0))
       throw new Error("--timeout-ms must be positive");
+
     const verb = args.shift();
     if (verb === "guide") {
       process.stdout.write(renderBrowserGuide(command).trimEnd() + "\n");
       return;
     }
-    if (!verb || verb === "--help" || (verb === "help" && !args.length)) {
-      output({
-        commands: [
-          "guide (plain Markdown; other commands emit JSON)",
-          "launch|open [--visible | --app URL] [--viewport WxH (default 1600x900)] [--profile DIR] [--executable PATH]",
-          "attach --endpoint URL|PORT | --revit-session ID | --auto-connect --profile CHROME_USER_DATA_ROOT",
-          "list|status [SESSION]",
-          "targets SESSION",
-          "stop|close SESSION",
-          "help SESSION [Domain[.method]]",
-          "SESSION Domain.method --target TARGET|--browser [--params-file FILE|--params-stdin]",
-          "events SESSION --target TARGET [--method Domain[.event]]... [--duration-ms N]",
-          "SESSION click|type|press|shot --target TARGET [--name TEXT [--role R] [--within CSS] | --selector CSS] [--text T] [--key K] [--out FILE] (JSON outcome; exit 2 when blocked or mismatch)",
-        ],
-        options: ["--home DIR", "--client-id ID", "--timeout-ms N"],
-        manual:
-          "Chrome consent and sign-in require the user; attach never approves a prompt. Browser raw CDP is privileged.",
-      });
+    if (!verb || verb === "--help" || verb === "-h" || (verb === "help" && !args.length)) {
+      output(HELP);
       return;
     }
+    if (args.includes("--help") || args.includes("-h")) {
+      output(HELP);
+      return;
+    }
+
     if (verb === "launch" || verb === "open") {
       const visible = flag("--visible");
       const headless = flag("--headless");
       if (visible && headless) throw new Error("Choose --visible or --headless");
-      const app = option("--app");
+      const persistent = flag("--persistent");
       const profile = option("--profile");
+      const profileDirectory = option("--profile-directory");
       const executablePath = option("--executable");
+      const id = option("--id");
       const viewportText = option("--viewport");
       const size = viewportText?.match(/^(\d+)x(\d+)$/);
       if (viewportText && !size) throw new Error("--viewport must be WIDTHxHEIGHT, e.g. 1600x900");
-      if (flag("--unthrottled"))
-        throw new Error("--unthrottled is gone: every launch keeps rendering when covered");
       const extra = args[0] === "--" ? args.slice(1) : args;
       const session = await openBrowser({
+        id,
         home,
-        mode: visible ? "visible" : headless ? "headless" : undefined,
-        app,
-        ...(size ? { viewport: { width: Number(size[1]), height: Number(size[2]) } } : {}),
+        mode: visible ? "visible" : headless ? "headless" : "headless",
+        persistent,
         profile,
+        profileDirectory,
         executablePath,
+        ...(size ? { viewport: { width: Number(size[1]), height: Number(size[2]) } } : {}),
         timeoutMs,
         lifetime: "session",
+        direct,
         args: extra,
       });
       output(session.info);
       await session.disconnect();
       return;
     }
+
     if (verb === "attach") {
       const raw = option("--endpoint");
       const revitSession = option("--revit-session");
       const profile = option("--profile");
-      const autoConnect = flag("--auto-connect") || flag("--auto");
+      const rawKind = option("--browser-kind");
+      let browser: DailyBrowserKind | undefined;
+      if (rawKind !== undefined) {
+        if (!isDailyBrowserKind(rawKind)) {
+          throw new Error("--browser-kind must be one of: chrome, edge, helium, vivaldi");
+        }
+        browser = rawKind;
+      }
+      const id = option("--id");
+      const autoConnect = flag("--auto-connect");
       const endpoint = raw && /^\d+$/.test(raw) ? Number(raw) : raw;
       const session = await attachBrowser({
+        id,
         home,
         endpoint,
         revitSession,
+        browser,
         profile,
         autoConnect,
         timeoutMs,
-        clientId,
+        direct,
       });
       output(session.info);
       await session.disconnect();
       return;
     }
+
     if (verb === "list" || (verb === "status" && !args.length)) {
-      output(await listBrowsers({ home }));
+      output(await listBrowsers({ home, direct }));
       return;
     }
-    let session: BrowserSession | undefined;
-    try {
-      const id = ["status", "targets", "stop", "close", "help", "events"].includes(verb)
-        ? args.shift()
-        : verb;
-      if (!id) throw new Error("Session id required");
-      session = await connectBrowser(id, { home, clientId });
-      if (verb === "status") {
-        output(session.info);
-        return;
-      }
-      if (verb === "targets") {
-        output(await session.targets());
-        return;
-      }
-      if (verb === "stop" || verb === "close") {
-        await session.close();
-        output({ id, closed: true });
-        return;
-      }
-      if (verb === "help") {
-        const protocol = await session.protocol();
-        const schema = flag("--schema");
-        const selector = args.shift();
-        output(
-          schema
-            ? protocol
-            : { selector: selector ?? null, help: formatProtocolHelp(protocol, selector) },
-        );
-        return;
-      }
-      if (verb === "events") {
-        if (!targetId) throw new Error("events requires --target TARGET");
-        const methods: string[] = [];
-        for (let method = option("--method"); method !== undefined; method = option("--method"))
-          methods.push(method);
-        const durationMs = Number(option("--duration-ms") ?? 30000);
-        if (args.length) throw new Error(`Unexpected events argument: ${args[0]}`);
-        let interrupt!: () => void;
-        const stopped = new Promise<void>((resolve) => {
-          interrupt = resolve;
+
+    if (verb === "status") {
+      const id = args.shift()!;
+      const sessions = await listBrowsers({ home, direct });
+      const found = sessions.find((s) => s.id === id);
+      if (!found) {
+        throw new BrowserError("SessionNotFound", `No active browser session '${id}'`, {
+          outcome: "not-sent",
         });
-        process.once("SIGINT", interrupt);
-        try {
-          const observation = await session.observe(
-            { targetId, methods, durationMs, timeoutMs },
-            output,
+      }
+      output(found);
+      return;
+    }
+
+    if (verb === "targets") {
+      const id = args.shift();
+      if (!id) throw new Error("targets requires SESSION");
+      await withSession(id, home, timeoutMs, direct, async (session) => {
+        output(await session.targets());
+      });
+      return;
+    }
+
+    if (verb === "active") {
+      const id = args.shift();
+      if (!id) throw new Error("active requires SESSION");
+      await withSession(id, home, timeoutMs, direct, async (session) => {
+        output(await session.activeTab());
+      });
+      return;
+    }
+
+    if (verb === "focus") {
+      const id = args.shift();
+      if (!id) throw new Error("focus requires SESSION");
+      if (!targetId) throw new Error("focus requires --target TARGET");
+      await withSession(id, home, timeoutMs, direct, async (session) => {
+        await session.bringToFront(targetId);
+        output({ focused: true, targetId });
+      });
+      return;
+    }
+
+    if (verb === "stop" || verb === "close") {
+      const id = args.shift();
+      if (!id) throw new Error(`${verb} requires SESSION`);
+      const session = await connectBrowser(id, { home, timeoutMs, direct });
+      await session.close();
+      output(session.info);
+      return;
+    }
+
+    if (verb === "help") {
+      const id = args.shift();
+      if (!id) throw new Error("help requires SESSION");
+      const schemaOnly = flag("--schema");
+      const query = args.shift();
+      await withSession(id, home, timeoutMs, direct, async (session) => {
+        const proto = await getProtocol(session.info.upstreamEndpoint ?? session.info.endpoint, {
+          allowBundled: true,
+          client: session,
+        });
+        output(schemaOnly ? proto : formatProtocolHelp(proto, query));
+      });
+      return;
+    }
+
+    if (verb === "events") {
+      const id = args.shift();
+      if (!id) throw new Error("events requires SESSION");
+      if (!targetId) throw new Error("events requires --target TARGET");
+      const methods = optionsAll("--method");
+      if (!methods.length)
+        throw new Error("events requires --method, e.g. Network or Runtime.exceptionThrown");
+      const durationText = option("--duration-ms");
+      const durationMs = durationText ? Number(durationText) : 30_000;
+      const controller = new AbortController();
+      const onSig = () => controller.abort();
+      process.once("SIGINT", onSig);
+      process.once("SIGTERM", onSig);
+      try {
+        await withSession(id, home, timeoutMs, direct, async (session) => {
+          const obs = await session.observe(
+            { targetId, methods, durationMs, signal: controller.signal },
+            (record) => output(record),
           );
-          await Promise.race([observation.ended, stopped]);
-          await observation.close();
+          await obs.ended;
+        });
+      } finally {
+        process.off("SIGINT", onSig);
+        process.off("SIGTERM", onSig);
+      }
+      return;
+    }
+
+    const sessionId = verb;
+    const action = args.shift();
+    if (!action)
+      throw new Error(`Expected an action or Domain.method after session '${sessionId}'`);
+
+    await withSession(sessionId, home, timeoutMs, direct, async (session) => {
+      if (action === "snapshot") {
+        if (!targetId && !url) throw new Error("snapshot requires --target TARGET or --url URL");
+        const from = Number(option("--from") ?? 0);
+        const page = await session.page(targetId ? { targetId } : { create: false, url });
+        try {
+          output(await page.snapshot({ from }));
         } finally {
-          process.removeListener("SIGINT", interrupt);
+          await page.release();
         }
         return;
       }
-      const method = args.shift();
-      if (method === "click" || method === "type" || method === "press" || method === "shot") {
-        if (!targetId) throw new Error(`${method} requires --target TARGET`);
-        const name = option("--name");
-        const role = option("--role");
-        const within = option("--within");
-        const selector = option("--selector");
-        if (name && selector) throw new Error("Choose --name or --selector");
-        const control: GestureTarget | undefined = name
-          ? { name, ...(role ? { role } : {}), ...(within ? { within } : {}) }
-          : selector;
+
+      if (action === "download") {
+        const dir = option("--dir") ?? defaultDownloadDir(home);
+        const clickRef = option("--click-ref");
+        const clickName = option("--click-name");
+        const clickSelector = option("--click-selector");
+        if (!targetId) throw new Error("download requires --target TARGET");
+        const page = await session.page({ targetId });
+        try {
+          const trigger =
+            clickRef || clickName || clickSelector
+              ? async () => {
+                  const target: GestureTarget = clickRef
+                    ? clickRef.startsWith("@")
+                      ? clickRef
+                      : `@${clickRef}`
+                    : clickSelector
+                      ? clickSelector
+                      : { name: clickName! };
+                  const res = await gestures(page).click(target);
+                  if (res.outcome !== "done") {
+                    throw new BrowserError("GestureBlocked", `Download click ${res.outcome}`, {
+                      outcome: "not-sent",
+                      data: res,
+                    });
+                  }
+                }
+              : url
+                ? async () => {
+                    await page.send("Page.navigate", { url });
+                  }
+                : undefined;
+          const result = await page.download(trigger, {
+            downloadDir: dir,
+            timeoutMs: timeoutMs ?? 60_000,
+          });
+          output(result);
+        } finally {
+          await page.release();
+        }
+        return;
+      }
+
+      if (action === "click" || action === "type" || action === "press" || action === "shot") {
+        if (!targetId) throw new Error(`${action} requires --target TARGET`);
+        const target = parseTarget();
         const text = option("--text");
-        const key = option("--key");
-        const out = option("--out");
+        const keySpec = option("--key");
+        const outFile = option("--out");
         const page = await session.page({ targetId });
         try {
           const g = gestures(page);
           let result: GestureResult;
-          if (method === "shot") {
-            if (!out) throw new Error("shot requires --out FILE");
-            result = await g.shot(out, control);
-          } else if (method === "press") {
-            if (!key) throw new Error("press requires --key K");
-            result = await g.press(key, control ? { target: control } : {});
+          if (action === "click") {
+            if (!target) throw new Error("click requires --ref, --name, or --selector");
+            result = await g.click(target);
+          } else if (action === "type") {
+            if (!target) throw new Error("type requires --ref, --name, or --selector");
+            if (text === undefined) throw new Error("type requires --text");
+            result = await g.type(target, text);
+          } else if (action === "press") {
+            if (!keySpec) throw new Error("press requires --key");
+            result = await g.press(keySpec, target ? { target } : {});
           } else {
-            if (!control) throw new Error(`${method} requires --name TEXT or --selector CSS`);
-            if (method === "click") result = await g.click(control);
-            else if (text === undefined) throw new Error("type requires --text T");
-            else result = await g.type(control, text);
+            if (!outFile) throw new Error("shot requires --out FILE");
+            result = await g.shot(outFile, target);
           }
           output(result);
           if (result.outcome !== "done") process.exitCode = 2;
@@ -213,54 +403,43 @@ export async function runBrowserCli(
         }
         return;
       }
-      if (!method?.includes(".")) throw new Error("Raw call requires Domain.method");
-      const paramsFile = option("--params-file");
-      const paramsStdin = flag("--params-stdin");
-      if (paramsFile && paramsStdin) throw new Error("Choose params-file or params-stdin");
-      const paramsText = paramsFile
-        ? await readFile(paramsFile, "utf8")
-        : paramsStdin
-          ? await stdin()
-          : "{}";
-      const params: unknown = JSON.parse(paramsText.replace(/^\uFEFF/, ""));
-      if (!params || typeof params !== "object" || Array.isArray(params))
-        throw new Error("CDP params must be an object");
+
+      const params = await parseParams();
       if (browserLevel) {
-        if (targetId) throw new Error("Choose --browser or --target");
-        output(await session.sendRaw(method, params as Record<string, unknown>, { timeoutMs }));
+        output(await session.sendRaw(action, params, { timeoutMs }));
         return;
       }
-      if (!targetId && !url)
-        throw new Error(
-          "Raw page calls require explicit --target TARGET or --url URL; browser calls require --browser",
-        );
-      const page = await session.page({ targetId, url });
+      if (!targetId && !url) {
+        throw new Error(`CDP call '${action}' requires --target TARGET, --url URL, or --browser`);
+      }
+      const page = await session.page(targetId ? { targetId, ...(url ? { url } : {}) } : { url });
       try {
-        output(await page.sendRaw(method, params as Record<string, unknown>, { timeoutMs }));
+        output(await page.sendRaw(action, params, { timeoutMs }));
       } finally {
         await page.release();
       }
-    } finally {
-      await session?.disconnect();
-    }
+    });
   }
-  await main().catch((error) => {
-    const e = error as import("./errors.ts").BrowserError;
-    process.stderr.write(
-      JSON.stringify({
-        error: {
-          message: e.message,
-          code: e.code ?? "CliError",
-          method: e.method,
-          requestId: e.requestId,
-          sessionId: e.sessionId,
-          endpoint: e.endpoint,
-          outcome: e.outcome,
-          protocolCode: e.protocolCode,
-          data: e.data,
-        },
-      }) + "\n",
-    );
+
+  try {
+    await main();
+  } catch (error) {
+    const payload =
+      error instanceof BrowserError
+        ? {
+            error: error.code,
+            message: error.message,
+            outcome: error.outcome,
+            method: error.method,
+            requestId: error.requestId,
+            protocolCode: error.protocolCode,
+            data: error.data,
+          }
+        : {
+            error: "Error",
+            message: error instanceof Error ? error.message : String(error),
+          };
+    process.stderr.write(JSON.stringify(payload) + "\n");
     process.exitCode = 1;
-  });
+  }
 }

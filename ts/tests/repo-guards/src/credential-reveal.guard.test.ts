@@ -9,6 +9,7 @@ const allow = new Set([
   "apps/host/src/mcp-route.ts",
   "apps/host/src/page-identity.ts",
   "apps/host/src/receipt-export.ts",
+  "packages/browser/src/relay-client.ts",
   "packages/host-contracts/src/node/shared-keys.ts",
   "packages/host-contracts/src/node/service-credentials.ts",
   "packages/product-catalog/src/node/host-config.ts",

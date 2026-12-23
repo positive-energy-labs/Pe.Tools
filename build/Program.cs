@@ -27,7 +27,6 @@ try {
         yield return Entry(name);
         if (name == "host") {
             var host = Text(apps[name], "source");
-            yield return Path.Combine(host, "Pe.Browser.Guardian.exe");
             yield return Path.Combine(host, "tray", "Pe.Host.Tray.exe");
         }
     }
