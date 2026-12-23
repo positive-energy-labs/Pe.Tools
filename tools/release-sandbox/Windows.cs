@@ -12,6 +12,8 @@ public static class PeWindows {
   delegate void EventCallback(IntPtr hook, uint evt, IntPtr hwnd, int objectId, int childId, uint threadId, uint time);
   [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr lparam);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int size);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
@@ -140,6 +142,7 @@ public static class PeWindows {
   }
 
   static string ProcessName(uint pid) { try { using (var process = Process.GetProcessById((int)pid)) return process.ProcessName; } catch (ArgumentException) { return "exited"; } }
+  public static void BringToFront(IntPtr hwnd) { keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); SetForegroundWindow(hwnd); }
   public static string ForegroundProcess() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid == 0 ? null : ProcessName(pid); }
 
   public static ForegroundEvidence WatchForeground(string title, int settleMilliseconds, int limitMilliseconds) {

@@ -227,8 +227,9 @@ function Measure-Foreground([int]$Starts) {
       $null = Wait-Until 15 'The host stopping' { ![PeWindows]::Find('Pe.Tools', $false).Count }
       if ([PeWindows]::ForegroundProcess() -ne 'notepad') {
         Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
-        $null = Start-Process $notepad -PassThru
-        $null = Wait-Until 15 'Notepad coming to the front' { [PeWindows]::ForegroundProcess() -eq 'notepad' }
+        $front = Start-Process $notepad -PassThru
+        # A program started by a script may not take the foreground by itself, so ask as a user's key press would.
+        $null = Wait-Until 15 'Notepad coming to the front' { $front.Refresh(); [PeWindows]::BringToFront($front.MainWindowHandle); [PeWindows]::ForegroundProcess() -eq 'notepad' }
         Start-Sleep -Milliseconds 500
       }
       Start-Process "$root\bin\host\Pe.Host.exe"
