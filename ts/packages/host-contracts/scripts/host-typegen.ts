@@ -1,3 +1,4 @@
+// FOOTGUN: jiti/register makes Node 26.12+ abort on a CommonJS require cycle, naming no cause. Run this with plain node.
 import { compile } from "json-schema-to-typescript";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";

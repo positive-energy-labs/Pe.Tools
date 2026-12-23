@@ -18,7 +18,7 @@ You are a CLEAN-ROOM implementer in the Pe.Tools repo (C# Revit add-in tooling).
 - Proofs in `dotnet/Pe.Revit.Tests/Proofs/{FILE}ProofTests.cs`; copy the setup of an existing proof in that folder.
 - Fixtures built in code in a new project document from a stock template (`C:\ProgramData\Autodesk\RVT <year>\Templates\English-Imperial\Mechanical-Default.rte` for ducts, `Plumbing-Default.rte` for pipes); create missing types or routing preferences in code. Never open the user's models.
 - Per tool: one test asserting the spec's acceptance checks as measured facts, one for its main refusal. Fittings consume leg length, so assert far ends and connectivity, not the near end the spec draws. Write facts as JSON under `.artifacts/runs/{AREA}-{GROUP}/` in a `finally`.
-- Compile first (`dotnet build` the test project). Then only `dotnet tool run pe-revit -- test --project .\dotnet\Pe.Revit.Tests\Pe.Revit.Tests.csproj --filter "FullyQualifiedName~{FILE}" --timeout-seconds 1800 --json`, in the background. Never `dotnet test`, never touch Revit.exe, never `--attach` to someone's session. A busy or refused session is a boundary: read the message, wait, re-check with `--plan`.
+- Compile first (`dotnet build` the test project). Then only `dotnet tool run pe-revit -- test --project .\dotnet\Pe.Revit.Tests\Pe.Revit.Tests.csproj --match '*{FILE}*' --deadline 30m --json`, in the background. Never `dotnet test`, never touch Revit.exe, never `--attach` to someone's session. A busy or refused session is a boundary: read the message, wait, re-check with `--plan`.
 
 ## Done means
 - Every tool has a passing fresh Revit test or an honest failure/unverified note. Final commit on your branch; stop what you started.

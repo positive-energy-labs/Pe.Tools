@@ -4,7 +4,7 @@ The UI base, built clean-room from behavior specs. It replaced the retired `@pe/
 
 ## Rules
 
-- **Craft & boundary guards, no LOC golf.** `tests/ground.test.ts` and `ts/scripts/oxlint-boundaries.js` enforce single-owner boundaries (no `@pe/kit`, no `@base-ui/*`, no `@radix-ui/*`, no direct `@ui-sdk/*` outside `@pe/ui`, no `createHistory`, hover-never-moves-layout, token hard zeros). Count what the platform, Tailwind v4, or TanStack already does before writing a line.
+- **Craft & boundary guards, no LOC golf.** `ts/tests/repo-guards/src/ui-ground.guard.test.ts` and `ts/scripts/oxlint-boundaries.js` enforce single-owner boundaries (no `@pe/kit`, no `@base-ui/*`, no `@radix-ui/*`, no direct `@ui-sdk/*` outside `@pe/ui`, no `createHistory`, hover-never-moves-layout, token hard zeros). Count what the platform, Tailwind v4, or TanStack already does before writing a line.
 - **Chromium/WebView2 only** (root `AGENTS.md`, Browser policy). Native Popover, CSS anchor positioning, `interestfor`, `commandfor`, `focusgroup`, `<dialog closedby>`, scroll-driven animations. No polyfills, no `@supports not` branches, no portals for overlays (the top layer handles stacking; nested popover rules are native only when rendered inline).
 - **No `@base-ui/react`.** Its overlays are Floating UI + portals, which conflict with the rule above.
 - **One primitive per job** (`docs/design/SURFACE-PHILOSOPHY.md` P1). One keyboard-navigable collection in `list/`; menu, table body, palette and context menu are that collection inside a native popover or dialog.

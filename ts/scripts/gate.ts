@@ -107,7 +107,11 @@ function fullChecks(): Stage[] {
 }
 
 if (import.meta.main) {
-  if (process.argv.includes("--fmt")) formatChanged();
+  if (process.argv.includes("--help"))
+    console.log(
+      "gate.ts [--fast | --fmt]\n--fmt formats changed files. --fast skips the type-aware checks.",
+    );
+  else if (process.argv.includes("--fmt")) formatChanged();
   else {
     const results = await runStages("gate", gateStages(process.argv.includes("--fast")));
     const red = results.filter(({ green }) => !green).map(({ name }) => name);

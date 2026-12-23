@@ -36,7 +36,7 @@ PERSONAL_LEAKS = re.compile(
     r'|\brex\b|\bfleet\b|\bhelium\b|\braycast\b|\$[0-9]+/mo',
     re.I,
 )
-LEAK_SCAN = ('AGENTS.md', 'CLAUDE.md', os.path.join('docs', 'BUILD.md'))
+LEAK_SCAN = ('AGENTS.md', 'CLAUDE.md', os.path.join('docs', 'ARCHITECTURE.md'))
 LEAK_SKIP = ('LEDGER.md', 'check.py')
 
 
