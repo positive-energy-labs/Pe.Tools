@@ -54,7 +54,7 @@ Phase 'candidate identity' @() {
   $webView = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
   @{
     version = $version; sourceRevision = $receipt.sourceRevision; msiSha256 = $hash
-    os = (Get-CimInstance Win32_OperatingSystem).Caption; build = [Environment]::OSVersion.Version.ToString(); cores = [Environment]::ProcessorCount
+    os = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').ProductName; build = [Environment]::OSVersion.Version.ToString(); cores = [Environment]::ProcessorCount
     smartAppControl = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState
     webView2 = (Get-ItemProperty $webView -ErrorAction SilentlyContinue).pv
     vcRuntime = (Get-Item "$env:WINDIR\System32\vcruntime140.dll" -ErrorAction SilentlyContinue).VersionInfo.FileVersion
@@ -215,15 +215,21 @@ Phase 'tray window shown' @('installer started the host') {
 }
 # Starts the host as Windows does at sign-in, with Notepad in front, and records who takes the keyboard.
 function Measure-Foreground([int]$Starts) {
-  $notepad = $null
+  $notepad = "$work\front\notepad.exe"
+  # Windows Sandbox ships no Notepad, so the window in front is our own, under the same process name.
+  if (!(Test-Path $notepad)) {
+    $null = New-Item -ItemType Directory -Force (Split-Path $notepad)
+    Add-Type -OutputAssembly $notepad -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms -TypeDefinition 'public static class Front { [System.STAThread] public static void Main() { System.Windows.Forms.Application.Run(new System.Windows.Forms.Form()); } }'
+  }
   try {
     foreach ($start in 1..$Starts) {
       Get-Process Pe.Host, Pe.Host.Tray -ErrorAction SilentlyContinue | Stop-Process -Force
       $null = Wait-Until 15 'The host stopping' { ![PeWindows]::Find('Pe.Tools', $false).Count }
       if ([PeWindows]::ForegroundProcess() -ne 'notepad') {
         Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
-        $notepad = Start-Process notepad.exe -PassThru
-        $null = Wait-Until 15 'Notepad coming to the front' { [PeWindows]::ForegroundProcess() -eq 'notepad' }
+        $front = Start-Process $notepad -PassThru
+        # A program started by a script may not take the foreground by itself, so ask as a user's key press would.
+        $null = Wait-Until 15 'Notepad coming to the front' { $front.Refresh(); [PeWindows]::BringToFront($front.MainWindowHandle); [PeWindows]::ForegroundProcess() -eq 'notepad' }
         Start-Sleep -Milliseconds 500
       }
       Start-Process "$root\bin\host\Pe.Host.exe"
