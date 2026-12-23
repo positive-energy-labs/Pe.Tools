@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
-import convergingTables from "./fixtures/converging-tables.json" with { type: "json" };
-import { lookupGrid, toGrids } from "./loss-grid.ts";
+import { lookupGrid } from "./loss-grid.ts";
+import { grids as CONVERGING } from "./tables.fixture.ts";
 import { velocityPressure } from "./loss-physics.ts";
 import { LOSS_RULES, type FittingFacts } from "./loss-rules.ts";
 import { connOf, ductOf, factOf, nodeOf, type Node, type Segment } from "./snapshot.fixture.ts";
@@ -199,7 +199,6 @@ it("small 1.5D round elbows use retained CD3-1 at 90 degrees and CD3-3 at 45 deg
   }
 });
 
-const CONVERGING = toGrids({ tables: convergingTables });
 const rectPort = (index: number, widthIn: number, heightIn: number) =>
   connOf(index, null, { shape: "rectangular", widthIn, heightIn });
 const rectTap = (w: number, h: number) =>
@@ -228,12 +227,12 @@ const tapFacts = async (
   });
 
 it.each([
-  ["Cb", 0.01, -0.6313],
-  ["Cb", 0.1, -0.5375],
-  ["Cb", 0.2, -0.3624],
-  ["Cs", 0.01, -0.4503],
-  ["Cs", 0.1, -0.325],
-  ["Cs", 0.2, -0.2],
+  ["Cb", 0.01, -0.004925],
+  ["Cb", 0.1, 0.0025],
+  ["Cb", 0.2, 0.025],
+  ["Cs", 0.01, -0.004925],
+  ["Cs", 0.1, 0.0025],
+  ["Cs", 0.2, 0.025],
 ] as const)(
   "ER5-1 %s at flow fraction %s cancels the inverse-square growth on its own leg",
   (leg, ratio, expected) => {
@@ -260,7 +259,7 @@ it("a rectangular takeoff where air joins prices on ER5-1 at its real Ab/Ac, Cb 
   const abAc = (12 * 8) / (32 * 11);
   const cb = priceLeg({ kind: "fitting", fitting: tap, facts, flows, leg: "Cb" }, CONVERGING);
   const table = lookupGrid(CONVERGING["ER5-1"]!.Cb!, 0.4, abAc, 1).value;
-  expect(table).toBeCloseTo(0.47 + ((abAc - 0.25) / 0.25) * (0.39 - 0.47), 12);
+  expect(table).toBeCloseTo(0.74375 + ((abAc - 0.25) / 0.25) * (0.7875 - 0.74375), 12);
   expect(cb.unpriced).toBeNull();
   expect(cb.source).toMatchObject({
     rule: "tap-converging-rect",

@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
-import type { Grids } from "../loss-grid.ts";
-import { grids as tableGrids } from "../tables.fixture.ts";
+import { itWithPrivateTables, privateGrids } from "../private-tables.fixture.ts";
+import { grids } from "../tables.fixture.ts";
 import {
   connOf,
   ductOf,
@@ -12,12 +12,6 @@ import {
 } from "../snapshot.fixture.ts";
 import { fittingFacts, splitTappedDuct, tapDistance } from "./fitting-facts.ts";
 import { equivalentFeet, priceLeg, type PricedLeg } from "./price-leg.ts";
-
-const grids: Grids = {
-  "CD3-2": tableGrids["CD3-2"]!,
-  "SD5-9": tableGrids["SD5-9"]!,
-  "SR4-3": tableGrids["SR4-3"]!,
-};
 
 type Size = Pick<Conn, "shape" | "size" | "diameterIn" | "widthIn" | "heightIn">;
 const round = (d: number): Size => ({ shape: "round", size: `${d}`, diameterIn: d });
@@ -156,104 +150,113 @@ it.each([0, 1])("signed branch flow changes only after the tap from end %s", (en
   }
 });
 
-it("prices the synthetic network leg by leg to the independently computed totals", () => {
-  const common = [
-    priceLeg({ kind: "duct", segment: duct1, lengthFt: 10, cfm: 300 }, grids),
-    priceLeg(
-      {
-        kind: "fitting",
-        fitting: elbow,
-        facts: fittingFacts({
+itWithPrivateTables(
+  "prices the synthetic network leg by leg to the independently computed totals",
+  () => {
+    const common = [
+      priceLeg({ kind: "duct", segment: duct1, lengthFt: 10, cfm: 300 }, privateGrids),
+      priceLeg(
+        {
+          kind: "fitting",
           fitting: elbow,
-          inlet: elbow.connectors[0],
-          outlet: elbow.connectors[1],
-        }),
-        flows: { through: 300 },
-        leg: "C",
-      },
-      grids,
-    ),
-    priceLeg({ kind: "duct", segment: duct3, lengthFt: 5, cfm: 300 }, grids),
-  ];
-  expect(common.map((l) => l.lossInWg)).toEqual([
-    expect.closeTo(0.0152039, 6),
-    expect.closeTo(0.0110481, 6),
-    expect.closeTo(0.007602, 6),
-  ]);
-  expect(common[1]!.source).toMatchObject({
-    kind: "rule",
-    rule: "elbow-1d-le10",
-    table: "CD3-2",
-    coefficient: expect.closeTo(0.24, 6),
-  });
-  const tapFacts = fittingFacts({
-    fitting: tap,
-    inlet: tap.connectors[0],
-    outlet: undefined,
-    main: duct3,
-  });
-  expect(tapFacts.takeoff).toBe(true);
-  const t6 = [
-    ...common,
-    priceLeg(
-      {
-        kind: "fitting",
-        fitting: tap,
-        facts: tapFacts,
-        flows: { through: 300, branch: 100, upstreamMain: 300, downstreamMain: 200 },
-        leg: "Cs",
-      },
-      grids,
-    ),
-    priceLeg({ kind: "duct", segment: duct3, lengthFt: 7, cfm: 200 }, grids),
-    priceLeg(
-      {
-        kind: "fitting",
-        fitting: transition,
-        facts: fittingFacts({
+          facts: fittingFacts({
+            fitting: elbow,
+            inlet: elbow.connectors[0],
+            outlet: elbow.connectors[1],
+          }),
+          flows: { through: 300 },
+          leg: "C",
+        },
+        privateGrids,
+      ),
+      priceLeg({ kind: "duct", segment: duct3, lengthFt: 5, cfm: 300 }, privateGrids),
+    ];
+    expect(common.map((l) => l.lossInWg)).toEqual([
+      expect.closeTo(0.0152039, 6),
+      expect.closeTo(0.0110481, 6),
+      expect.closeTo(0.007602, 6),
+    ]);
+    expect(common[1]!.source).toMatchObject({
+      kind: "rule",
+      rule: "elbow-1d-le10",
+      table: "CD3-2",
+      coefficient: expect.closeTo(0.24, 6),
+    });
+    const tapFacts = fittingFacts({
+      fitting: tap,
+      inlet: tap.connectors[0],
+      outlet: undefined,
+      main: duct3,
+    });
+    expect(tapFacts.takeoff).toBe(true);
+    const t6 = [
+      ...common,
+      priceLeg(
+        {
+          kind: "fitting",
+          fitting: tap,
+          facts: tapFacts,
+          flows: { through: 300, branch: 100, upstreamMain: 300, downstreamMain: 200 },
+          leg: "Cs",
+        },
+        privateGrids,
+      ),
+      priceLeg({ kind: "duct", segment: duct3, lengthFt: 7, cfm: 200 }, privateGrids),
+      priceLeg(
+        {
+          kind: "fitting",
           fitting: transition,
-          inlet: transition.connectors[0],
-          outlet: transition.connectors[1],
-        }),
-        flows: { through: 200 },
-        leg: "C",
-      },
-      grids,
-    ),
-    priceLeg({ kind: "drop", element: grille, cfm: 200, inWg: 0.05, source: "parameter" }, grids),
-  ];
-  expect(t6.every((l) => l.unpriced == null)).toBe(true);
-  expect(t6[3]!.lossInWg).toBeCloseTo(0.0027961, 6);
-  expect(t6[5]!.source).toMatchObject({ kind: "rule", rule: "trx-grille", table: "SR4-3" });
-  expect(sum(t6)).toBeCloseTo(T6, 7);
-  const t8 = [
-    ...common,
-    priceLeg(
-      {
-        kind: "fitting",
-        fitting: tap,
-        facts: tapFacts,
-        flows: { through: 100, branch: 100, upstreamMain: 300, downstreamMain: 200 },
-        leg: "Cb",
-      },
-      grids,
-    ),
-    priceLeg({ kind: "duct", segment: duct7, lengthFt: 3, cfm: 100 }, grids),
-    priceLeg({ kind: "drop", element: terminal8, cfm: 100, inWg: 0.08, source: "typed" }, grids),
-  ];
-  expect(t8[3]!.source).toMatchObject({
-    kind: "rule",
-    rule: "tap-std",
-    table: "SD5-9",
-    coefficient: expect.closeTo(3.15333, 4),
-  });
-  expect(t8[3]!.lossInWg).toBeCloseTo(0.0509751, 6);
-  expect(sum(t8)).toBeCloseTo(T8, 7);
-  const eq = equivalentFeet(t8);
-  expect(eq[0]).toBe(10);
-  expect(eq[1]).toBeCloseTo(0.0110481 / (0.0152039 / 10 / 1), 1);
-  expect(eq[5]).toBeNull();
-});
+          facts: fittingFacts({
+            fitting: transition,
+            inlet: transition.connectors[0],
+            outlet: transition.connectors[1],
+          }),
+          flows: { through: 200 },
+          leg: "C",
+        },
+        privateGrids,
+      ),
+      priceLeg(
+        { kind: "drop", element: grille, cfm: 200, inWg: 0.05, source: "parameter" },
+        privateGrids,
+      ),
+    ];
+    expect(t6.every((l) => l.unpriced == null)).toBe(true);
+    expect(t6[3]!.lossInWg).toBeCloseTo(0.0027961, 6);
+    expect(t6[5]!.source).toMatchObject({ kind: "rule", rule: "trx-grille", table: "SR4-3" });
+    expect(sum(t6)).toBeCloseTo(T6, 7);
+    const t8 = [
+      ...common,
+      priceLeg(
+        {
+          kind: "fitting",
+          fitting: tap,
+          facts: tapFacts,
+          flows: { through: 100, branch: 100, upstreamMain: 300, downstreamMain: 200 },
+          leg: "Cb",
+        },
+        privateGrids,
+      ),
+      priceLeg({ kind: "duct", segment: duct7, lengthFt: 3, cfm: 100 }, privateGrids),
+      priceLeg(
+        { kind: "drop", element: terminal8, cfm: 100, inWg: 0.08, source: "typed" },
+        privateGrids,
+      ),
+    ];
+    expect(t8[3]!.source).toMatchObject({
+      kind: "rule",
+      rule: "tap-std",
+      table: "SD5-9",
+      coefficient: expect.closeTo(3.15333, 4),
+    });
+    expect(t8[3]!.lossInWg).toBeCloseTo(0.0509751, 6);
+    expect(sum(t8)).toBeCloseTo(T8, 7);
+    const eq = equivalentFeet(t8);
+    expect(eq[0]).toBe(10);
+    expect(eq[1]).toBeCloseTo(0.0110481 / (0.0152039 / 10 / 1), 1);
+    expect(eq[5]).toBeNull();
+  },
+);
 
 it("counts a pressure-gaining fitting as 0 ft and keeps its signed loss", () => {
   const duct: PricedLeg = {
