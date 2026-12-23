@@ -167,6 +167,21 @@ it("reads infiltration by tightness, with chimneys counted only for heating", ()
   expect(rated.coolingCfm).toBeCloseTo((0.3 * 2000) / 60, 9);
 });
 
+it("uses the caller's own air changes in place of the table", () => {
+  const leakage = {
+    kind: "known-air-changes",
+    winterPerHour: 0.24,
+    summerPerHour: 0.12,
+    fireplaces: [],
+  } as const;
+  const rated = rateHouse(
+    { ...house, infiltration: { ...house.infiltration, leakage } },
+    tables,
+  ).infiltration;
+  expect(rated.heatingCfm).toBeCloseTo((0.24 * 2000) / 60, 9);
+  expect(rated.coolingCfm).toBeCloseTo((0.12 * 2000) / 60, 9);
+});
+
 it("adds the fireplace to a house rated by leakage area, for heating only", () => {
   const { leakage } = house.infiltration;
   if (leakage.kind !== "leakage-area") throw new Error("the fixture is rated by leakage area");

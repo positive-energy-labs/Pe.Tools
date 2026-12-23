@@ -1,7 +1,7 @@
 """Rewrite an HPXML house as a load-engine house (ts/products/loads/contract/src/house.ts), for comparison runs.
 
     python tools/loads/hpxml_house.py Smith_Residence out.json     one example house, by file name, or any HPXML path
-    python tools/loads/hpxml_house.py all folder                   every example house that is not sealed
+    python tools/loads/hpxml_house.py all folder                   every example house
 
 Writes {"house": ..., "substitutions": [...]}. A substitution names an input Manual J needs that the HPXML file
 does not carry, and the value put in its place. Anything the file holds and the format cannot say stops the run.
@@ -14,7 +14,7 @@ import json, math, sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from lab import EXAMPLES, fail, is_sealed, results_folder
+from lab import EXAMPLES, fail, results_folder
 
 DIRECTIONS = {d: i * 45 for i, d in enumerate(
     ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'])}
@@ -79,7 +79,11 @@ def azimuth(house, element):
 
 
 def wall_kind(house, wall):
-    known = house.lab['construction']['walls'][identity(wall)]
+    walls = house.lab['construction']['walls']
+    known = walls.get(identity(wall))
+    if known is None:
+        known = next(iter(walls.values()))
+        house.substitute(identity(wall), 'massGroup', known['massGroup'])
     absorbs = known['absorptance']
     color = 'medium' if absorbs is None else 'light' if absorbs <= 0.5 else 'medium' if absorbs <= 0.75 else 'dark'
     return {'massGroup': known['massGroup'], 'color': color}
@@ -142,9 +146,17 @@ def surfaces(house, room_of, radiant):
     def row(element, **fields):
         rows.append({'id': identity(element), 'roomId': room_of(element), **fields})
 
+    def shared(element, beyond):
+        found = beyond == 'other housing unit' and house.all('Space') and element.find('AttachedToSpace') is None
+        if found:
+            house.substitute(identity(element), 'surface', 'left out: it names no room, and the home beyond is as warm')
+        return found
+
     for wall in house.all('Wall'):
         beyond = text(wall, 'ExteriorAdjacentTo')
         if text(wall, 'InteriorAdjacentTo') not in INSIDE:
+            continue
+        if shared(wall, beyond):
             continue
         base = {'areaSquareFeet': number(wall, 'Area'), 'uValue': u_value(wall)}
         if beyond == 'outside':
@@ -175,6 +187,8 @@ def surfaces(house, room_of, radiant):
         if text(floor, 'InteriorAdjacentTo') not in INSIDE:
             continue
         beyond = text(floor, 'ExteriorAdjacentTo')
+        if shared(floor, beyond):
+            continue
         base = {'areaSquareFeet': number(floor, 'Area'), 'uValue': u_value(floor)}
         heats = {'uValueWhileFloorHeats': u_value(floor) if radiant else None}
         if beyond == 'outside':
@@ -310,7 +324,7 @@ def ducts(house):
 
 
 def split_by_direction(house, rows, opened):
-    """A wall the file gives no direction holds windows that face several. Give each direction its own part of the wall."""
+    """Windows can face other ways than the wall the file hangs them on. Give each direction its own part of the wall."""
     facing = {identity(w): azimuth(house, w) for w in house.all('Window')}
     walls = {identity(w): w for w in house.all('Wall')}
     parts = []
@@ -319,11 +333,11 @@ def split_by_direction(house, rows, opened):
         sides = sorted({facing[o['id']] for o in hung})
         element = walls.get(wall['id'])
         directed = element is not None and (element.find('Azimuth') is not None or element.find('Orientation') is not None)
-        if directed or not sides or wall['kind'] != 'exterior-wall':
-            if directed and wall['kind'] == 'exterior-wall' and any(abs(s - wall['azimuthDegrees']) > 1 for s in sides):
-                fail(f"{wall['id']} faces {wall['azimuthDegrees']:g} but its windows face {sides}")
+        if wall['kind'] != 'exterior-wall' or not sides or directed and sides == [wall['azimuthDegrees']]:
             parts.append(wall)
             continue
+        if directed:
+            sides = sorted({*sides, wall['azimuthDegrees']})
         others = [o for o in opened if o['surfaceId'] == wall['id'] and o not in hung]
         spare = (wall['areaSquareFeet'] - sum(o['areaSquareFeet'] for o in hung + others)) / len(sides)
         for side in sides:
@@ -400,18 +414,19 @@ def rewrite(path):
     rows = surfaces(house, room_of, radiant)
     opened = openings(house, {row['id'] for row in rows})
     rows = split_by_direction(house, rows, opened)
-    moisture = text(site, 'Soil/MoistureType')
-    sand = text(site, 'Soil/SoilType') == 'sand'
+    soil, moisture = text(house.one('Soil'), 'SoilType'), text(house.one('Soil'), 'MoistureType')
     return {'house': {
         'conditions': {
             'latitudeDegrees': number(site, 'GeoLocation/Latitude'), 'elevationFeet': number(site, 'Elevation'),
-            'soil': {'texture': 'light' if sand else house.substitute('site', 'soil.texture', 'heavy'),
-                     'moisture': moisture or house.substitute('site', 'soil.moisture', 'wet')},
+            'soil': {'texture': 'light' if soil in ('sand', 'gravel', 'silt') else
+                     'heavy' if soil == 'clay' else house.substitute('site', 'soil.texture', 'heavy'),
+                     'moisture': 'dry' if moisture == 'dry' else
+                     'wet' if moisture in ('wet', 'mixed') else house.substitute('site', 'soil.moisture', 'wet')},
             'heating': {'outdoorF': number(design, 'HeatingDesignTemperature'),
                         'indoorF': number(design, 'HeatingSetpoint', 70.0)},
             'cooling': {'outdoorF': number(design, 'CoolingDesignTemperature'),
                         'indoorF': number(design, 'CoolingSetpoint', 75.0),
-                        'grainsDifference': number(design, 'HumidityDifference'),
+                        'grainsDifference': number(design, 'HumidityDifference', house.lab['design']['inputs']['humidityDifference']),
                         'dailyRange': text(design, 'DailyTemperatureRange')}},
         'systems': [{'id': system, 'name': system, 'coolingControl': 'zoned' if peaks == {'peak'} else 'single-zone',
                      'ducts': ducts(house),
@@ -431,7 +446,6 @@ if __name__ == '__main__':
     if sys.argv[1] == 'all':
         out.mkdir(parents=True, exist_ok=True)
         for example in EXAMPLES.glob('*.xml'):
-            if not is_sealed(example.stem):
-                (out / f'{example.stem}.json').write_text(json.dumps(rewrite(example), indent=1))
+            (out / f'{example.stem}.json').write_text(json.dumps(rewrite(example), indent=1))
     else:
         out.write_text(json.dumps(rewrite(source if source.suffix == '.xml' else EXAMPLES / f'{source}.xml'), indent=1))

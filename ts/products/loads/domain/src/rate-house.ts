@@ -38,14 +38,18 @@ function infiltrationRates(house: House, { air }: Tables): Factors["infiltration
       : averageTightnessCfm(fireplaces, air.fireplaceCfm) +
         MORE_FIREPLACES_CFM[Math.min(3, fireplaces.length)]!;
 
-  if (leakage.kind === "tightness") {
+  if (leakage.kind === "tightness" || leakage.kind === "known-air-changes") {
     const story = storiesAboveGrade === 1 ? "oneStory" : "twoStory";
     const table = air.airChanges[exposures === "one-or-two" ? "fewExposures" : story];
+    const changesPerHour = (season: Season, floorArea: number) => {
+      if (leakage.kind === "known-air-changes")
+        return season === "heating" ? leakage.winterPerHour : leakage.summerPerHour;
+      const column = air.floorAreaUpTo.findIndex((limit) => floorArea <= limit);
+      return table[season][leakage.tightness].at(column)!;
+    };
     const cfm = (season: Season, served: "heated" | "cooled") => {
       const rooms = house.rooms.filter((room) => room[served]);
-      const area = sum(rooms.map((room) => room.floorAreaSquareFeet));
-      const column = air.floorAreaUpTo.findIndex((limit) => area <= limit);
-      const changes = table[season][leakage.tightness].at(column)!;
+      const changes = changesPerHour(season, sum(rooms.map((room) => room.floorAreaSquareFeet)));
       return cfmFromAirChanges(changes, sum(rooms.map((room) => room.volumeAboveGradeCubicFeet)));
     };
     return {

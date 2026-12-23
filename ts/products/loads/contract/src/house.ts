@@ -264,6 +264,12 @@ const Infiltration = Schema.Struct({
   leakage: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("tightness"), tightness: Tightness, fireplaces }),
     Schema.Struct({
+      kind: Schema.Literal("known-air-changes"),
+      winterPerHour: NonNegative,
+      summerPerHour: NonNegative,
+      fireplaces,
+    }),
+    Schema.Struct({
       ...windDriven,
       kind: Schema.Literal("leakage-area"),
       at4PascalsSquareInches: Positive,

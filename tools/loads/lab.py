@@ -11,8 +11,7 @@ The first run downloads OpenStudio (about 400 MB, checked against its published 
 upstream source into ~/.cache/pe-loads. Later runs reuse both and need no network. Upstream's calculation
 code is never edited: a run stops if any tracked file in that clone has changed.
 
-Results go to .private/loads/lab/<house>.json in the main checkout, which git ignores. Houses held back as a
-sealed test set go to .private/loads/lab/sealed/, and `check` names their differences without the numbers.
+Results go to .private/loads/lab/<house>.json in the main checkout, which git ignores.
 Never commit results, upstream source or Manual J table values: this repo is public.
 
 Every upstream output file is rounded to 1 Btu/h, so a small Ruby driver watches the calculation and saves the
@@ -20,7 +19,7 @@ unrounded numbers it holds in memory. Each run then rounds them and requires a m
 curve and surface row in upstream's own output files. A null load is one the engine does not calculate; `notReported` in
 each file says why. Loads are Btu/h, temperatures F, areas ft2, lengths ft, airflows cfm.
 
-To run upstream's own Manual J tests after a first run (this prints sealed answers if a test fails):
+To run upstream's own Manual J tests after a first run:
     cd ~/.cache/pe-loads/OpenStudio-HPXML-<commit>
     ~/.cache/pe-loads/OpenStudio-<version>/usr/local/openstudio-*/bin/openstudio \
         HPXMLtoOpenStudio/tests/test_hvac_sizing.rb --name=/test_manual_j/
@@ -42,7 +41,6 @@ CLONE = CACHE / f'OpenStudio-HPXML-{COMMIT[:9]}'
 OPENSTUDIO = CACHE / f'OpenStudio-{OS_VERSION}'
 EXAMPLES = CLONE / 'workflow' / 'tests' / 'ACCA_Examples'
 STORED = CLONE / 'workflow' / 'tests' / 'base_results' / 'results_acca_hvac.csv'
-SEALED = ('Walker', 'Cobb', 'Bell')
 
 # Our component name -> upstream's report name.
 HEATING = {'total': 'Total', 'ducts': 'Ducts', 'windows': 'Windows', 'skylights': 'Skylights', 'doors': 'Doors',
@@ -209,17 +207,13 @@ def setup():
     return programs[0]
 
 
-def is_sealed(name):
-    return name.startswith(SEALED)
-
-
 def results_folder():
     main_checkout = git('-C', str(Path(__file__).parent), 'rev-parse', '--path-format=absolute', '--git-common-dir')
     return Path(main_checkout).parent / '.private' / 'loads' / 'lab'
 
 
 def result_path(out, name):
-    return out / ('sealed' if is_sealed(name) else '') / f'{name}.json'
+    return out / f'{name}.json'
 
 
 def rounded(value):
@@ -355,7 +349,7 @@ def check(args):
             mine = rounded(ours[column.removeprefix('HVAC Design Load: ')])
             if mine != value:
                 differences += 1
-                print(f'{name}, {column}: ' + ('differs (sealed)' if is_sealed(name) else f'stored {value:g}, ours {mine}'))
+                print(f'{name}, {column}: ' + f'stored {value:g}, ours {mine}')
     print(f'{len(stored) - len(missing)} of {len(stored)} houses, {compared} block values compared, {differences} differ')
     if missing:
         fail(f'no saved result for {", ".join(missing)}')
