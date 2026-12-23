@@ -163,20 +163,28 @@ public static class Envelope {
         return ([best.X / best.Length, best.Y / best.Length, best.Z / best.Length], best.Length / 4);
     }
 
-    public static IReadOnlyList<IReadOnlyList<int>> Units(IReadOnlyList<(string Key, double[] Normal, FlatShape Shape)> panels) {
+    public static IReadOnlyList<IReadOnlyList<int>> Units(IReadOnlyList<(string Key, double[] Normal, FlatShape Shape)> panels) =>
+        Touching(panels, Enumerable.Range(0, panels.Count).ToList(), i => panels[i].Key).SelectMany(unit => {
+            var shapes = unit.Select(i => panels[i].Shape).ToList();
+            var box = (shapes.Max(s => s.U1) - shapes.Min(s => s.U0)) * (shapes.Max(s => s.Z1) - shapes.Min(s => s.Z0));
+            return shapes.Sum(s => s.WidthFt * s.HeightFt) >= 0.8 * box ? [unit]
+                : Touching(panels, unit, i => (Math.Round(panels[i].Shape.Z0 * 2), Math.Round(panels[i].Shape.Z1 * 2)));
+        }).ToList();
+
+    private static List<List<int>> Touching<T>(IReadOnlyList<(string Key, double[] Normal, FlatShape Shape)> panels, List<int> among, Func<int, T> key) {
         const double touchFt = 0.6;
         var group = Enumerable.Range(0, panels.Count).ToArray();
         int Root(int i) => group[i] == i ? i : group[i] = Root(group[i]);
-        for (var i = 0; i < panels.Count; i++)
-            for (var j = 0; j < i; j++) {
+        foreach (var i in among)
+            foreach (var j in among.TakeWhile(j => j != i)) {
                 var (a, b) = (panels[i], panels[j]);
-                if (a.Key != b.Key || Math.Abs((a.Normal[0] * b.Normal[0]) + (a.Normal[1] * b.Normal[1])) < 0.998) continue;
+                if (!Equals(key(i), key(j)) || Math.Abs((a.Normal[0] * b.Normal[0]) + (a.Normal[1] * b.Normal[1])) < 0.998) continue;
                 var sameWay = (a.Normal[0] * b.Normal[0]) + (a.Normal[1] * b.Normal[1]) > 0;
                 var (n, u0, u1) = sameWay ? (b.Shape.N, b.Shape.U0, b.Shape.U1) : (-b.Shape.N, -b.Shape.U1, -b.Shape.U0);
                 if (Math.Abs(a.Shape.N - n) > touchFt || a.Shape.U0 > u1 + touchFt || u0 > a.Shape.U1 + touchFt
                     || a.Shape.Z0 > b.Shape.Z1 + touchFt || b.Shape.Z0 > a.Shape.Z1 + touchFt) continue;
                 group[Root(i)] = Root(j);
             }
-        return Enumerable.Range(0, panels.Count).GroupBy(Root).Select(g => (IReadOnlyList<int>)g.ToList()).ToList();
+        return among.GroupBy(Root).Select(g => g.ToList()).ToList();
     }
 }

@@ -133,6 +133,18 @@ public sealed class EnvelopeTests {
     }
 
     [Test]
+    public void A_high_strip_beside_a_tall_pane_is_its_own_unit_but_a_stacked_grid_is_one() {
+        double[] y = [0, 1];
+        FlatShape Pane(double u0, double u1, double z0, double z1) => new(u0, u1, z0, z1, 10, 0.1, (u1 - u0) * (z1 - z0));
+        var beside = Envelope.Units([("a", y, Pane(0, 10, 9, 11)), ("a", y, Pane(10.2, 20, 9, 11)), ("a", y, Pane(20.2, 23, 0, 11))]);
+        var stacked = Envelope.Units([("a", y, Pane(0, 4, 0, 6)), ("a", y, Pane(4.2, 8, 0, 6)), ("a", y, Pane(0, 8, 6.2, 9))]);
+        Assert.Multiple(() => {
+            Assert.That(beside, Is.EqualTo(new[] { new[] { 0, 1 }, new[] { 2 } }));
+            Assert.That(stacked.Single(), Has.Count.EqualTo(3));
+        });
+    }
+
+    [Test]
     public void Roof_glass_faces_the_way_it_falls() {
         Vec3 a = new(0, 0, 10), b = new(4, 0, 10), c = new(4, 3, 14), d = new(0, 3, 14);
         var (normal, area) = Envelope.FacingUp([new(a, b, c), new(a, c, d), new(c, b, a), new(d, c, a)]);

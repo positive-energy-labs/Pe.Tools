@@ -1,6 +1,6 @@
 """Draw a rooms.envelope answer on plans, and count it against the glass, walls and heights a person typed into RHVAC.
 
-    python tools/load-geometry/check.py <alias.envelope.json> <picture-folder> [alias.inputs.json]
+    python tools/load-geometry/check.py <alias.envelope.json> <picture-folder> [alias.inputs.json] [alias.schedule.json]
 
 The first file is what tools/drives/rooms-envelope.py writes. The person's file is a list of rooms with their walls,
 glass and doors. Needs matplotlib. Rooms are matched by name only, so a room renamed since then counts as not matched.
@@ -12,6 +12,39 @@ NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 GLASS = ("window", "glass-door", "skylight")
 FACE = {"outdoors": "tab:red", "region": "silver", "enclosed": "tab:orange", "ground": "tab:brown", "unresolved": "magenta"}
 OPENING = {"window": "tab:blue", "glass-door": "tab:cyan", "opaque-door": "saddlebrown", "skylight": "gold", "unresolved": "magenta"}
+
+
+def filled(answer):
+    """The wire leaves nulls out; put back the ones this program asks for."""
+    data = answer["envelope"]
+    for r in data["regions"]:
+        r.setdefault("ceiling", None)
+        for f in r["faces"]: f.setdefault("azimuthDegrees", None)
+    for o in data["openings"]:
+        for k in ("azimuthDegrees", "overhangDepthFt", "overhangAboveFt", "sillFt", "glassSqft"): o.setdefault(k, None)
+        for part in o["regions"]: part.setdefault("face", None)
+    return answer
+
+
+def scheduled(answer, path):
+    """Pair each unit on the architect's schedule with the closest opening on the same facade, each used once."""
+    data = answer["envelope"]
+    up = {f["source"]: f["planUpAzimuthDegrees"] for f in data["frames"]}
+    units, left, pairs = json.load(open(path))["units"], glass(data), []
+    facing = {o["id"]: "NESW"[round((o["azimuthDegrees"] - up[o["source"]]) % 360 / 90) % 4] for o in left if o["azimuthDegrees"] is not None}
+    costs = sorted((abs(o["widthFt"] - w) + abs(o["heightFt"] - h), i, o["id"]) for i, (_, way, w, h, _) in enumerate(units) for o in left if facing.get(o["id"]) == way)
+    used, by = {}, {o["id"]: o for o in left}
+    for cost, i, o in costs:
+        if i not in used and o not in used.values() and cost <= 0.35 * (units[i][2] + units[i][3]): used[i] = o
+    close = 0
+    for i, (mark, way, w, h, sqft) in enumerate(units):
+        o = by.get(used.get(i))
+        near = o and abs(o["widthFt"] - w) <= 1 / 3 and abs(o["heightFt"] - h) <= 1 / 3
+        close += bool(near)
+        print(f"  {mark:4} {way} {w:6.2f}x{h:5.2f}", f"model {o['widthFt']:6.2f}x{o['heightFt']:5.2f} {o['areaSqft']:6.0f} sf of {sqft:.0f}, over {o['overhangDepthFt'] or 0:.1f}, regions {len(o['regions'])}, {o['kind']}{'' if near else '  SIZE'}" if o else "NOT FOUND")
+    print(f"schedule: {len(units)} units, found {len(used)} on the right side, {close} within 4 inches both ways")
+    for o in left:
+        if o["id"] not in used.values(): print(f"  extra {facing.get(o['id'])} {o['widthFt']:.2f}x{o['heightFt']:.2f} at {[round(c) for c in o['centre']]} {o['kind']} {o['sizeFrom']} regions {len(o['regions'])} {o['unresolved']}")
 
 
 def direction(azimuth):
@@ -65,7 +98,8 @@ def person(path):
 
 
 def key(name):
-    return re.sub(r"[^a-z0-9]", "", name.lower())
+    """A room's name without punctuation or the architect's room number, which the model writes at both ends."""
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"^\d+[a-z]?\s|\s\d+[a-z]?$", "", name.lower().strip()))
 
 
 def table(title, person_side, model_side):
@@ -153,6 +187,6 @@ if __name__ == "__main__":
     source = Path(sys.argv[1])
     record = json.loads(source.read_text(encoding="utf-8"))
     print({k: v for k, v in record.items() if k != "answer"})
-    summary(record["answer"])
-    if len(sys.argv) > 3: compare(record["answer"], sys.argv[3])
+    summary(filled(record["answer"]))
+    for reference in sys.argv[3:]: (scheduled if "schedule" in reference else compare)(record["answer"], reference)
     draw(record["answer"], Path(sys.argv[2]), source.name.split(".")[0])

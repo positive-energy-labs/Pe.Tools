@@ -69,7 +69,7 @@ public sealed record EnvelopeOpening(
     string Id, int Source, long ElementId, OpeningKind Kind, string Type, string? WallType,
     IReadOnlyList<EnvelopeOpeningRegion> Regions, Beyond Beyond,
     double WidthFt, double HeightFt, double AreaSqft,
-    [property: Description("type: the family's Width and Height. shape: the drawn solid, trim included. unit: the outline of touching glass panels.")] string SizeFrom,
+    [property: Description("type: the family's Width and Height. shape: the drawn solid, trim included. unit: the outline of touching glass panels and their frame.")] string SizeFrom,
     [property: Description("Bottom of the opening above the region's level.")] double? SillFt,
     double? AzimuthDegrees, double? TiltDegrees,
     [property: Description("What the direction was read from: host-wall, wall-beside, own-shape or glass-plane.")] string DirectionFrom,
