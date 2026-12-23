@@ -389,7 +389,7 @@ public static class RoomsEnvelope
             var plugs = this._holes.Where(h => h.Tilt > 60 && h.Shape.Z0 - 0.5 <= z && h.Shape.Z1 + 0.5 >= z).Select(h => (h.First.Index,
                 Rings: new[] { -h.HalfDepth, 0, h.HalfDepth }.Select(out_ => h.At(-0.5, out_).Concat(h.At(0.5, out_)).ToArray())));
             return this._plans[(z, slabs)] = new(this._extent.MinX, this._extent.MinY, this._extent.MaxX, this._extent.MaxY, cuts.Concat(plugs),
-                (x, y) => this._cover.Column(x, y, z, 1, ReachFt, i => Overhead.Contains(this._pieces[i].Category)).Count == 0);
+                (x, y) => !this._cover.FirstHitAlongRay(new Vec3(x, y, z), Vec3.UnitZ, ReachFt, t => Overhead.Contains(this._pieces[t.Prim].Category), out _, out _));
         }
 
         private IEnumerable<double[]> CurtainLine(Piece piece)
@@ -544,7 +544,7 @@ public static class RoomsEnvelope
     private static double CutOf(double z) => (Math.Round(z * 2) / 2) + 0.07;
 
     private static string NameOf(Element element) =>
-        element.Document.GetElement(element.GetTypeId()) is ElementType type ? $"{type.FamilyName} {type.Name}" : element.Name;
+        element.Document.GetElement(element.GetTypeId()) is ElementType type ? $"{type.FamilyName} {type.Name}" : $"{element.Category?.Name} {element.Name}".Trim();
 
     private static (double? Width, double? Height, string From) SizeOf(Piece piece, double shapeWidth, double shapeHeight)
     {
