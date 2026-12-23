@@ -556,7 +556,7 @@ class DevSessionStartupTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "requested add-ins policy"):
                         a.dev_session("fixture", state, ["--all-addins"])
                 sdk.assert_called_once_with("fixture", "session-start-plan", [
-                    "session", "start", "--id", "acc-fixture", "--year", "2026", "--all-addins",
+                    "session", "start", "--id", "acc-fixture", "--year", "2026", "--project", a.ADDIN, "--all-addins",
                     "--background", "--plan",
                 ])
                 self.assertEqual(state["sessions"], [])
@@ -612,7 +612,7 @@ class DevSessionStartupTests(unittest.TestCase):
               patch.object(a, "save"), patch.object(a, "census")):
             a.dev_session("fixture", state, ["--all-addins", "--configuration", "release.r25"])
         expected_start = [
-            "session", "start", "--id", "acc-fixture", "--year", "2025",
+            "session", "start", "--id", "acc-fixture", "--year", "2025", "--project", a.ADDIN,
             "--configuration", "release.r25", "--all-addins", "--background",
         ]
         self.assertEqual(sdk.call_args_list[0].args[2], [*expected_start, "--plan"])

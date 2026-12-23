@@ -38,7 +38,6 @@ import hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time, u
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
-from itertools import batched
 from pathlib import Path
 from urllib.parse import urlsplit
 import acceptance_seat as seat
@@ -49,6 +48,7 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # Real models, by alias: names and paths stay out of this public repo. See .private/README.md.
 MODEL_CATALOG = Path("models/catalog.json")
+ADDIN = "dotnet/Pe.App/Pe.App.csproj"
 DEV_REVIT_YEAR = "2026"
 COPIED = ["Pods", "Pages", ".agents", ".claude", ".codex", ".pea", "settings", "preferences.json", "AGENTS.md"]
 LOCAL = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Positive Energy" / "Pe.Tools"
@@ -200,23 +200,33 @@ def refuse_model_year(models: list[list[str]], year: str) -> None:
 
 
 def owner_files(roots: list[str]) -> dict:
-    def read(path):
-        # Fresh stat preserves post-enumeration edits and per-file failures.
+    def scan(directory: str) -> tuple[list, list]:
+        found, below = [], []
         try:
-            stat = os.stat(path)
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir():
+                            if not entry.is_symlink() and not entry.is_junction():
+                                below.append(entry.path)
+                            continue
+                        # A fresh stat: the directory's own copy of size and time lags for files still open.
+                        stat = os.stat(entry.path)
+                        found.append((entry.path, [stat.st_size, stat.st_mtime_ns]))
+                    except OSError:
+                        continue
         except OSError:
-            return None
-        return path, [stat.st_size, stat.st_mtime_ns]
+            pass
+        return found, below
 
-    files = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for root in roots:
-            for dirpath, _, names in os.walk(root):
-                for batch in batched(names, 64):
-                    for entry in pool.map(read, (os.path.join(dirpath, name) for name in batch)):
-                        if entry is not None:
-                            path, metadata = entry
-                            files[path] = metadata
+    files, level = {}, list(roots)
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        while level:
+            following = []
+            for found, below in pool.map(scan, level):
+                files.update(found)
+                following.extend(below)
+            level = following
     return files
 
 
@@ -925,6 +935,7 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
     configuration = configs[0].strip() if configs else state.get("configuration")
     # Revit 2026 is the SDK's proven year for private startup.
     start = ["session", "start", "--id", session, "--year", state.get("devYear", DEV_REVIT_YEAR),
+             "--project", ADDIN,  # without it the SDK reads every project in the checkout, twice
              *(["--configuration", configuration] if configuration else []),
              *(["--all-addins"] if all_addins else []), *window]
     plan = sdk(run, "session-start-plan", [*start, "--plan"])
@@ -1081,7 +1092,9 @@ def teardown_owned(run: str) -> None:
                         active = processes()
                         live = {p["ProcessId"] for p in active}
                         has_tracked = bool(live & tracked_pids)
-                        has_residue = any(checkout_key in (p.get("CommandLine") or "").lower() for p in active)
+                        # Our own seat keeper runs from this checkout too, and is released only after this wait.
+                        has_residue = any(checkout_key in (p.get("CommandLine") or "").lower() for p in active
+                                          if "acceptance_seat.py" not in (p.get("CommandLine") or ""))
                         if not has_tracked and not has_residue:
                             break
                         time.sleep(0.5)
@@ -1148,11 +1161,16 @@ def clean_home(state: dict) -> None:
             if os.name == "nt" and not target.startswith("\\\\?\\"):
                 # Recording history can exceed MAX_PATH; container is already resolved and guarded.
                 target = "\\\\?\\UNC\\" + target[2:] if target.startswith("\\\\") else "\\\\?\\" + target
-            try:
-                shutil.rmtree(target, onexc=writable)
-            except FileNotFoundError:
-                if container.exists():
-                    raise
+            for attempt in range(5):
+                try:
+                    return shutil.rmtree(target, onexc=writable)
+                except OSError:
+                    # Windows can hold a stopped Revit's journal folder for a few seconds.
+                    if not container.exists():
+                        return
+                    if attempt == 4:
+                        raise
+                    time.sleep(2)
 
 
 def powershell_rows(query: str) -> list[dict]:
