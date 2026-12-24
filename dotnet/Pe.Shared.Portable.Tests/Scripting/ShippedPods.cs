@@ -53,7 +53,8 @@ internal static class ShippedPods {
     });
 
     public static string Diagnostics(IEnumerable<ScriptDiagnostic> diagnostics) =>
-        string.Join("; ", diagnostics.Select(diagnostic => $"{diagnostic.Source}: {diagnostic.Message}"));
+        string.Join("; ", diagnostics.Where(diagnostic => diagnostic.Severity == ScriptDiagnosticSeverity.Error)
+            .Select(diagnostic => $"{diagnostic.Source}: {diagnostic.Message}"));
 
     private static IEnumerable<string> Scripts(string directory) => Directory.EnumerateFiles(directory)
         .Where(ScriptingSourcePath.IsScript)
