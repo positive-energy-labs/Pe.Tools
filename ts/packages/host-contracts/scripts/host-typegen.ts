@@ -147,6 +147,12 @@ for (const op of operations) {
   mapEntries.push(`  "${op.key}": { request: ${ns}.Req.Request; response: ${ns}.Res.Response };`);
 }
 
+for (const name of ["WriteReceipt"]) {
+  const owner = operations.find((op) => JSON.parse(op.responseSchemaJson).definitions?.[name]);
+  if (!owner) throw new Error(`Missing native definition ${name}`);
+  chunks.push(`export type ${name} = ${pascalCase(owner.key)}.Res.${name};`, "");
+}
+
 for (const [name, fields] of Object.entries(constants).sort(([a], [b]) => a.localeCompare(b)))
   chunks.push(
     "/** Contract constants shared with C#; read these instead of re-typing the numbers. */",

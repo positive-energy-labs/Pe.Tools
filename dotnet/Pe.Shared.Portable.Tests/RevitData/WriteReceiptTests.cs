@@ -96,6 +96,7 @@ public sealed class WriteReceiptTests {
             Assert.That((string?)json["touched"]!["record"]!["deleted"]!["elements"]![0]!["uniqueId"], Is.Null);
             Assert.That((int?)json["touched"]!["record"]!["deleted"]!["unknown"], Is.EqualTo(1));
             Assert.That((string?)json["touched"]!["record"]!["failures"]![0]!["fate"], Is.EqualTo("Dismissed"));
+            Assert.That(Enum.GetNames(typeof(WriteFailureFate)), Is.EqualTo(new[] { "Dismissed", "Resolved", "Rejected" }));
             Assert.That((long?)json["touched"]!["record"]!["after"]!["basis"]!["revision"], Is.EqualTo(8));
             Assert.That(JsonConvert.SerializeObject(read.Record), Is.EqualTo(JsonConvert.SerializeObject(record)));
             Assert.That(() => JObject.Parse("""{"kind":"wrote","transactions":["t"],"added":1,"modified":0,"deleted":0}""").ToObject<Touched>(),

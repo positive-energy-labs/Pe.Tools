@@ -12,6 +12,8 @@ import {
 import { workKeySchema } from "./route-state.ts";
 import { footprintSchema } from "./run-registry.ts";
 import { executionTargetSchema } from "./target.ts";
+import type { WriteReceipt } from "../../generated/host-ops.generated.ts";
+import { nativeDefinitionSchema } from "../native-schemas.ts";
 export { nativeProcessSchema, type NativeProcess } from "./native-process.ts";
 
 export {
@@ -238,7 +240,6 @@ export const retainedAttempt = actionAttempt.extend({
   effects: retainedFootprintSchema.default([]),
   consumes: z.array(retainedConsumedSchema).default([]),
   refusal: retainedRefusalSchema.optional(),
-  basis: z.null().optional(),
   target: retainedOriginalTargetSchema,
 });
 const actionReceiptDefinition = receiptStates(
@@ -291,12 +292,7 @@ const viewRefSchema = z.strictObject({
   uniqueId: z.string(),
   id: z.number().int(),
 });
-const changed = {
-  transactions: z.array(z.string()),
-  added: z.number().int().nonnegative(),
-  modified: z.number().int().nonnegative(),
-  deleted: z.number().int().nonnegative(),
-};
+const writeReceiptSchema = z.lazy(() => nativeDefinitionSchema<WriteReceipt>("WriteReceipt"));
 export const touchedSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("none") }),
   z.strictObject({ kind: z.literal("rolledBack") }),
@@ -314,7 +310,7 @@ export const touchedSchema = z.discriminatedUnion("kind", [
       )
       .min(1),
   }),
-  z.strictObject({ kind: z.literal("wrote"), ...changed }),
+  z.strictObject({ kind: z.literal("wrote"), record: writeReceiptSchema }),
   z.strictObject({
     kind: z.literal("unknown"),
     reason: z.enum([
@@ -327,24 +323,37 @@ export const touchedSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type Touched = z.infer<typeof touchedSchema>;
-const legacyUnauthorizedTouchedSchema = z.strictObject({
-  kind: z.literal("unauthorized"),
-  ...changed,
+const count = z.number().int().nonnegative();
+const countsOnlyTouchedSchema = z.strictObject({
+  kind: z.enum(["wrote", "unauthorized"]),
+  transactions: z.array(z.string()),
+  added: count,
+  modified: count,
+  deleted: count,
 });
+const unnamed = (total: number) => ({ elements: [], total, unknown: total });
 export function normalizePersistedReceipt<T>(raw: T): T {
   if (typeof raw !== "object" || raw === null || !("steps" in raw) || !Array.isArray(raw.steps))
     return raw;
-  let normalized = false;
+  const { basis, ...rest } = raw as T & { readonly basis?: unknown };
   const steps = raw.steps.map((step: unknown) => {
     if (typeof step !== "object" || step === null || !("touched" in step)) return step;
-    const legacy = legacyUnauthorizedTouchedSchema.safeParse(
-      (step as { readonly touched: unknown }).touched,
-    );
-    if (!legacy.success) return step;
-    normalized = true;
-    return { ...step, touched: { ...legacy.data, kind: "wrote" as const } };
+    const old = countsOnlyTouchedSchema.safeParse((step as { readonly touched: unknown }).touched);
+    if (!old.success) return step;
+    const record: WriteReceipt = {
+      added: unnamed(old.data.added),
+      modified: unnamed(old.data.modified),
+      deleted: unnamed(old.data.deleted),
+      transactions: old.data.transactions,
+      kept: true,
+      summary: "An earlier build recorded this write as counts only.",
+      gap: true,
+      failures: [],
+      overlapped: false,
+    };
+    return { ...step, touched: { kind: "wrote" as const, record } };
   });
-  return normalized ? ({ ...raw, steps } as T) : raw;
+  return { ...(basis === null ? rest : raw), steps } as T;
 }
 export const observedSchema = z.looseObject({
   documentKey: z.string(),
