@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./calculated-loads": "./src/calculated-loads.ts",
     "./house": "./src/house.ts",
     "./imported-report": "./src/imported-report.ts",
     "./product": "./src/product.ts",
@@ -14,7 +15,8 @@
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",

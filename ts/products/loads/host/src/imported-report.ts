@@ -1,6 +1,7 @@
 import {
   buildingFields,
   capacityFields,
+  IMPORTED_MARK,
   LOADS_REPORT,
   loadsSystemsReading,
   reportRoomFields,
@@ -16,7 +17,7 @@ import type { RhvacFile, RhvacRow } from "@pe/host-internal/rhvac-file";
 const finite = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 
-function stated(row: RhvacRow, fields: ReadingDeclaration["fields"]) {
+export function stated(row: RhvacRow, fields: ReadingDeclaration["fields"]) {
   const values: Record<string, ImportedValues[string]> = {};
   const missing: string[] = [];
   for (const [field, { unit }] of Object.entries(fields)) {
@@ -112,7 +113,7 @@ export const publishedSystems = ({
   building,
 }: ImportedLoadReport): PublishedReading => ({
   sha256: source.sha256,
-  facts: { origin, source, building },
+  facts: { origin, mark: IMPORTED_MARK, source, building },
   rows: new Map(
     systems.map((system) => [
       named(system.identifier),

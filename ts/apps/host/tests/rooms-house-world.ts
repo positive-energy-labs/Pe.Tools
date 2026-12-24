@@ -276,6 +276,7 @@ export async function bootRooms(options: {
     value,
     house,
     act,
+    call: (key: string, request: object) => post("/call", { key, request }),
     pea: () => openMcpSession(host.baseUrl, { authorization: "Bearer pea-bearer" }),
     documentChanged: async (revision: number) => {
       await host.emitDocumentChanged(revision);

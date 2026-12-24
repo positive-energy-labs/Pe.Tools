@@ -159,6 +159,17 @@ test("Chromium: a setting is typed, staged and saved in the user, project and fi
     await expect.poll(() => state("Velocity limit return")).toMatchObject({ staged: null });
     await input.shot(join(shots, "8-paste-undone.png"));
 
+    await pick("loads", "firm");
+    await typeInto("Manual J tables file (full path)", "C:/firm/tables.json");
+    await expect
+      .poll(() => state("Manual J tables file (full path)"))
+      .toMatchObject({ staged: "human" });
+    await save("loads", "firm");
+    await expect
+      .poll(() => saved(homes.firm, "loads.json")?.manualJTables)
+      .toBe("C:/firm/tables.json");
+    await input.shot(join(shots, "9-manual-j-tables-saved.png"));
+
     await pick("pea", "user");
     await expect.poll(() => input.click(cell("Pea in fans"))).toMatchObject({ outcome: "done" });
     await input.press("Enter");
