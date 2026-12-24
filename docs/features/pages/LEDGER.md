@@ -107,7 +107,7 @@ A Page is a folder of HTML that uses the host’s standard operations. Its addre
 - Pages draw picture marks themselves; a kit component would keep them from being dropped.
 - 2026-11-30, review 2: another site can link the person to `/pages/<slug>/?<query it picks>`, which lands on the Page's Place in the person's app with that query. Pod Page code is trusted, so the exposure is the query it accepts. No mitigation yet.
 
-- 2026-11-14: Hydronic sizing Page firm limits and marked pictures. The retired route read `Settings/hydronic.json` through `ctx.files.firm`; no equivalent Page door was established. Local limits name their defaults. Port a marked `pe.picture` with real element correspondence and prove the declared diameter heal on a disposable Revit model.
+- 2026-11-14: Hydronic sizing Page marked pictures. Port a marked `pe.picture` with real element correspondence. The firm limits are setting cells of the Pod since 2026-12-24. The diameter apply still owes its run on a disposable Revit model: `python tools/drives/hydronic.py <alias>`.
 
 - 2026-10-14, wave G cleanup: automatic approval review rejected the command containing removal of the disposable `C:/Users/kaitp/AppData/Local/Temp/pe-route-source-9AP4Oh` source-review fixture (`blocked by policy`, no further reason). It remains. Proof host and Vite were stopped separately; ports 62615 and 62616 are closed.
 - 2026-10-14, wave G round 4: the promoted route's exact-target Revit adapter still needs its own controlled native pass. Browser proof covers manual Work, trust, both palettes and offline export; the portable Page retains the previously proven 448-circuit reading, whose session is now stopped. Do not relabel that retained reading as a new route-native run.

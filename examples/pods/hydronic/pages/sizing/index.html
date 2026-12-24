@@ -284,7 +284,7 @@ function render(sheet) {
       h('p', null, 'Water at 60 °C in commercial steel. Velocity, friction and result are for the chosen diameter, or the model\'s where none is chosen.'),
       h('p', { role: 'status' }, status()),
       [said, publishTrouble, recordTrouble].filter(Boolean).map(text => h('p', { key: text, role: 'alert' }, text)),
-      problems.map(({ path, message }) => h('p', { key: path.join('/'), role: 'alert' }, message)),
+      problems.map(({ path, message }) => h('p', { key: path.join('/'), role: 'alert' }, path.join(' ') + ': ' + message)),
       cells && Object.keys(LIMITS).map(Limit),
       cells && h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 'var(--spacing-gutter)' } },
         reading && h('select', { 'aria-label': 'Piping system', value: reading.system.uniqueId, disabled: busy, onChange: event => { const { value } = event.target; press(() => read(value)); } },

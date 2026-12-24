@@ -8,6 +8,7 @@ import { webClient } from "../../../scripts/web-paths.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { lastPersonState, sawPerson } from "../src/last-person.ts";
+import { podApplyExample } from "@pe/product-catalog/skills";
 import { bootHost, DOC_KEY } from "./action-host.ts";
 import { hydronicWorld, pipeId, PROJECT, SECOND } from "./hydronic-world.ts";
 import { settle } from "./effect-test.ts";
@@ -41,6 +42,9 @@ async function hydronic(options: { pipes: number; members?: number }) {
     `<!doctype html><meta charset="utf-8"><title>Reader</title><script src="/pages/pe.js"></script><p>reader</p>`,
   );
   mkdirSync(join(isolatedRoot, "shared-drive", PROJECT.folder), { recursive: true });
+  const firm = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools", "Settings");
+  mkdirSync(firm, { recursive: true });
+  writeFileSync(join(firm, "hydronic.json"), JSON.stringify({ maxFriction: 500 }));
   const world = hydronicWorld(options);
   const boot = async () => {
     const host = await bootHost({
@@ -204,6 +208,8 @@ test("Chromium: Hydronic keeps limits and diameters, records one, shares its res
       "Too small",
     ]);
 
+    expect(await valueOf(pod.LIMIT(2))).toBe("500");
+    expect(await text()).toContain("From the firm setting");
     await type(pod.LIMIT(1), "2.5");
     await input.press("Enter");
     await expect.poll(text).toContain("From your edit, not yet saved in Settings");
@@ -412,6 +418,51 @@ test("Chromium: typing in Hydronic keeps every key and redraws nothing on a larg
     await expect.poll(text).toContain("The model has changed since");
     await new Promise((done) => setTimeout(done, 1500));
     expect(pod.reads()).toBe(reads);
+  } finally {
+    await pod.close();
+  }
+}, 60_000);
+
+test("Chromium: the documented way to change a model refuses after an edit, applies once and shares nothing until it has read again", async () => {
+  const pod = await hydronic({ pipes: 2 });
+  const { world, inPage, open, scripts } = pod;
+  try {
+    await open();
+    const code = podApplyExample
+      .replace("<pod id>.<name>", SIZING)
+      .replace("src/Apply.cs", "pages/sizing/Heal.cs");
+    await inPage(`{
+      win.said = []; win.sent = 0;
+      Object.assign(win, new win.Function("pe", "says", ${JSON.stringify(
+        `${code}
+        const publish = async () => { if (current) window.sent++; };
+        return { read, apply, publish };`,
+      )})(win.pe, (text) => win.said.push(text)));
+    }`);
+    const request = JSON.stringify({ domain: "piping", systemUniqueId: "system-1" });
+    const edits = JSON.stringify([{ uniqueId: pipeId(0), expected: 25, diameter: 40 }]);
+    expect(await inPage(`win.read(${request})`)).toBe(true);
+    world.models.get(DOC_KEY)!.flow = 1.2;
+    await inPage(`win.apply(${request}, ${edits})`);
+    expect(await inPage("win.said")).toEqual([
+      "Nothing was applied. The model changed. Check the new reading, then apply again.",
+    ]);
+    expect(scripts()).toHaveLength(0);
+    world.failReadsAfterScript = 1;
+    await inPage(`win.apply(${request}, ${edits})`);
+    expect(scripts()).toHaveLength(1);
+    const sent = await inPage("win.sent");
+    await inPage("win.publish()");
+    expect(await inPage("win.sent")).toBe(sent);
+    expect(await inPage(`win.pe.consume("${SIZING}")`)).toMatchObject({ ok: false });
+    expect(await inPage(`win.read(${request})`)).toBe(true);
+    expect(await inPage("win.sent")).toBe(sent + 1);
+    world.refuseScript = "The diameter changed after it was read";
+    await inPage(`win.apply(${request}, ${edits})`);
+    expect(await inPage("win.said.at(-1)")).toMatch(
+      /^Not confirmed: .*The diameter changed after it was read$/,
+    );
+    expect(scripts()).toHaveLength(2);
   } finally {
     await pod.close();
   }
