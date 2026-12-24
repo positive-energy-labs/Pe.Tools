@@ -1,5 +1,4 @@
 import {
-  bindWork,
   decisionBytes,
   decisionKey,
   decisionSubjectSchema,
@@ -12,11 +11,12 @@ import { RequestIdentity, RhvacRunner, sha256Hex } from "@pe/host-core";
 import { RhvacError } from "@pe/host-core/contributions";
 import { Readings, type ConsumedReading } from "@pe/host-core/readings";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { reportChoice } from "@pe/loads-contract/imported-report";
 import type { product } from "@pe/rooms-contract/product";
 import { Effect, Layer } from "effect";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { z } from "zod";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { lastPersonState, sawPerson } from "../src/last-person.ts";
@@ -38,15 +38,24 @@ export const FOLDER = "Projects/clinic";
 export const SET = "a".repeat(32);
 export type House = z.output<typeof product.readings.house.handle.data>;
 
-type Plan = { view: string; level: string; name: string; rooms: string[]; fails?: string };
-const region = (view: string, name: string, index: number) => {
+type Plan = {
+  view: string;
+  level: string;
+  name: string;
+  rooms: string[];
+  zone?: string;
+  fails?: string;
+};
+const idOf = (name: string) => `region-${name.toLowerCase().replaceAll(" ", "-")}`;
+const region = ({ view, zone }: Plan, name: string, index: number) => {
   const [x, y] = [(index % 3) * 16, Math.floor(index / 3) * 12];
   return {
     elementId: index + 1,
-    uniqueId: `region-${name.toLowerCase().replaceAll(" ", "-")}`,
+    uniqueId: idOf(name),
     view,
     level: "",
-    role: "room",
+    role: name === zone ? "zone" : "room",
+    ...(zone && name !== zone && { zone: idOf(zone) }),
     name,
     type: "",
     sqft: 180,
@@ -66,37 +75,45 @@ const region = (view: string, name: string, index: number) => {
 };
 
 const roomsExchange =
-  (plans: readonly Plan[]): ExchangeFn =>
+  (plans: readonly Plan[], asked: { key: string; body: unknown }[], username: string): ExchangeFn =>
   (_session, sent) => {
     const { requestId = randomUUID(), key, body, target } = JSON.parse(sent.body || "{}");
-    const plan = plans.find(({ view }) => view === body?.view);
+    if (key?.startsWith("rooms.")) asked.push({ key, body });
+    const levels = [...new Set(plans.map(({ level }) => level))].map((level, index) => ({
+      name: level,
+      elevation: index * 10,
+      views: plans
+        .filter((row) => row.level === level)
+        .map(({ view, name }) => ({ uniqueId: view, name, type: "FloorPlan" })),
+    }));
     const answers: Record<string, () => unknown> = {
       "project.home.get": () => ({
         state: "bound",
         path: FOLDER,
         set: SET,
         from: null,
-        username: "ana@firm",
+        username,
       }),
-      "rooms.roster": () => ({
-        trackedRegionIds: [],
-        levels: [...new Set(plans.map(({ level }) => level))].map((level, index) => ({
-          name: level,
-          elevation: index * 10,
-          views: plans
-            .filter((row) => row.level === level)
-            .map(({ view, name }) => ({ uniqueId: view, name, type: "FloorPlan" })),
-        })),
-      }),
-      "rooms.snapshot": () => ({
-        levels: [],
-        regions: plan!.rooms.map((name, index) => region(plan!.view, name, index)),
-      }),
+      "rooms.roster": () => ({ trackedRegionIds: [], levels }),
+      "rooms.snapshot": () => {
+        const read = plans.filter(({ view }) => !body?.view || view === body.view);
+        return {
+          levels,
+          regions: read.flatMap((plan) =>
+            [...plan.rooms, ...(plan.zone ? [plan.zone] : [])].map((name, index) =>
+              region(plan, name, index),
+            ),
+          ),
+          unreadable: read.flatMap(({ view, fails }) =>
+            fails ? [{ elementId: 99, parameter: "Boundary", reason: fails, view }] : [],
+          ),
+        };
+      },
     };
     const answer = answers[key];
-    if (!answer || (key === "rooms.snapshot" && plan?.fails))
+    if (!answer)
       return jsonReply(
-        { requestId, key, verdict: "failed", code: "Unavailable", detail: plan?.fails ?? key },
+        { requestId, key, verdict: "failed", code: "Unavailable", detail: key },
         409,
       );
     return jsonReply({
@@ -114,15 +131,30 @@ export const reportRow = (
   Description: string,
   cooling: number,
   heating: number,
+  SystemNumber = 1,
 ) => ({
   Identifier,
+  SystemNumber,
   Number: 100 + Identifier,
   Description,
   CFMSupplyCooling: cooling,
   CFMSupplyHeating: heating,
   CFMSupplyActual: cooling,
 });
-export const reportBytes = (rows: readonly object[]) => JSON.stringify({ rows });
+export const reportSystem = (Identifier: number, Number: number, over: object = {}) => ({
+  Identifier,
+  Number,
+  Description: `AHU-${Number}`,
+  CalculatedHeatingLoad: 24_000,
+  CalculatedCoolingSensibleLoadAverage: 18_000,
+  CalculatedPeakMethodForSystem: false,
+  CapacityCooling: 0,
+  ...over,
+});
+export const reportBytes = (
+  rows: readonly object[],
+  systems: readonly object[] = [reportSystem(31, 1), reportSystem(32, 2)],
+) => JSON.stringify({ Room: { rows }, System: { rows: systems } });
 
 const fileRunner = (refusal: () => string | null = () => null) =>
   Layer.succeed(RhvacRunner, {
@@ -138,7 +170,7 @@ const fileRunner = (refusal: () => string | null = () => null) =>
             : {
                 schemaVersion: 1,
                 source: { sha256 },
-                tables: { Room: JSON.parse(bytes.toString("utf8")) },
+                tables: JSON.parse(bytes.toString("utf8")),
               };
         },
         catch: (error) => new RhvacError({ op, code: "failed", message: (error as Error).message }),
@@ -161,8 +193,10 @@ export async function bootRooms(options: {
   readonly webRoot?: string;
   readonly runner?: Layer.Layer<RhvacRunner>;
 }) {
+  const person = options.person ?? "ana@firm";
+  const asked: { key: string; body: unknown }[] = [];
   const host = await bootHost({
-    exchange: roomsExchange(options.plans),
+    exchange: roomsExchange(options.plans, asked, person),
     rhvacRunner: options.runner ?? fileRunner(options.refusal),
     mcpSessions: new Map([["pea-bearer", PEA]]),
     ...(options.isolatedRoot && { isolatedRoot: options.isolatedRoot }),
@@ -172,7 +206,7 @@ export async function bootRooms(options: {
   mkdirSync(project, { recursive: true });
   sawPerson(
     lastPersonState({ ...resolveDesktopHostConfig(), serviceName: host.serviceName }),
-    options.person ?? "ana@firm",
+    person,
   );
   const caller = { kind: "human", via: "local" } as const;
   const context = mintContext(caller);
@@ -195,21 +229,32 @@ export async function bootRooms(options: {
         .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provideService(RequestIdentity, identity)),
     );
   await bind();
+  const house = async (): Promise<House> => {
+    const answer = await post("/pe/reads/value", {
+      read: "rooms.house",
+      args: { target: DOC_KEY },
+    });
+    if (answer.status !== 200) throw Error(answer.text);
+    return JSON.parse(answer.text).value;
+  };
+  const act = async (key: string, input: object) => {
+    const id = randomUUID();
+    const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
+    const sent = await post("/actions", { id, key, target, input });
+    if (sent.status !== 202 && sent.status !== 200) return { state: "refused", error: sent.text };
+    const receipt = (await settle(host.journal.wait(id))) as { state: string; error?: string };
+    return { state: receipt.state, error: receipt.error ?? "" };
+  };
   return {
     ...host,
     project,
+    asked,
+    house,
+    act,
     pea: () => openMcpSession(host.baseUrl, { authorization: "Bearer pea-bearer" }),
     documentChanged: async (revision: number) => {
       await host.emitDocumentChanged(revision);
       await bind();
-    },
-    house: async (): Promise<House> => {
-      const answer = await post("/pe/reads/value", {
-        read: "rooms.house",
-        args: { target: DOC_KEY },
-      });
-      if (answer.status !== 200) throw Error(answer.text);
-      return JSON.parse(answer.text).value;
     },
     async decisions(): Promise<unknown> {
       const read = Effect.provideService(
@@ -218,14 +263,6 @@ export async function bootRooms(options: {
         identity,
       );
       return settle(read.pipe(Effect.provide(FeedDepsNoopLayer)));
-    },
-    async act(key: string, input: object) {
-      const id = randomUUID();
-      const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
-      const sent = await post("/actions", { id, key, target, input });
-      if (sent.status !== 202 && sent.status !== 200) return { state: "refused", error: sent.text };
-      const receipt = (await settle(host.journal.wait(id))) as { state: string; error?: string };
-      return { state: receipt.state, error: receipt.error ?? "" };
     },
     async coworker(room: House["rooms"][number], value: number) {
       const bytes = decisionBytes({
@@ -252,17 +289,14 @@ export async function bootRooms(options: {
       return sha256;
     },
     async chooseReport(path: string) {
-      const route = `/pe/route-state/rooms`;
-      const at = `?target=${encodeURIComponent(DOC_KEY)}`;
-      const held = JSON.parse((await rawHttp(host.baseUrl + route + at, { headers })).text);
-      const staged = await post(`${route}/apply${at}`, {
-        expectedRevision: held.revision,
-        press: randomUUID(),
-        label: "Choose the load report",
-        patches: [{ path: ["report", "edit"], value: { value: path } }],
+      const source = { fileName: basename(path), sha256: sha256Hex(readFileSync(path)) };
+      const { report } = await house();
+      const said = await act("decisions.record", {
+        decision: reportChoice(source, path),
+        saw: report.saw,
       });
-      if (staged.status !== 200) throw Error(staged.text);
-      return bindWork("rooms", DOC_KEY);
+      if (said.state !== "succeeded") throw Error(said.error);
+      return source.sha256;
     },
     consume: (name: ReadingName): Promise<ConsumedReading> =>
       settle(

@@ -9,16 +9,12 @@ public static class SnapshotReader {
     public const int MaxSourceBytes = 32 * 1024 * 1024;
     public static string Hash(byte[] bytes) { using var hash = SHA256.Create(); return string.Concat(hash.ComputeHash(bytes).Select(x => x.ToString("x2"))); }
     public static JObject Read(string path) {
-        var extension = Path.GetExtension(path).ToLowerInvariant();
-        if (extension != ".rh9" && extension != ".rh10" && extension != ".r10") throw new ArgumentException("Expected .rh9, .rh10 or .r10.");
         var info = new FileInfo(path);
         if (info.Length > MaxSourceBytes) throw new ArgumentException("Source exceeds 32 MiB.");
         return ReadBytes(info.Name, File.ReadAllBytes(info.FullName));
     }
     public static JObject ReadBytes(string fileName, byte[] bytes) {
         if (bytes.Length > MaxSourceBytes) throw new ArgumentException("Source exceeds 32 MiB.");
-        var extension = Path.GetExtension(fileName).ToLowerInvariant();
-        if (extension != ".rh9" && extension != ".rh10" && extension != ".r10") throw new ArgumentException("Expected .rh9, .rh10 or .r10.");
         bytes = (byte[])bytes.Clone();
         var source = new JObject { ["fileName"] = Path.GetFileName(fileName), ["sha256"] = Hash(bytes), ["bytesBase64"] = Convert.ToBase64String(bytes) };
         var temp = Path.Combine(ProductRuntimeLayout.Current.ScratchPath, "pe-rhvac-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(temp);

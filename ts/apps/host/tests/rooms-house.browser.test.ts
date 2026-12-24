@@ -8,11 +8,12 @@ import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { DOC_KEY, rawHttp } from "./action-host.ts";
 import { bootRooms, reportBytes, reportRow } from "./rooms-house-world.ts";
 
-const shots = join(import.meta.dirname, "../../../../.artifacts/rooms-house");
+const shots =
+  process.env.PE_SHOTS ?? join(import.meta.dirname, "../../../../.artifacts/rooms-house");
 const LONG = "Storage and Equipment Room North of the Lobby";
 const id = (n: number) => `name:["${n}"]`;
 
-test("Chromium: the House list matches a room to a load report, accepts its airflow, and says when the report changed or cannot be read", async () => {
+test("Chromium: the House list matches a room to a load report, accepts its airflow, keeps or withdraws it against a revised report, and says when the report cannot be read", async () => {
   const owner = join(webClient, "pe-web-build.json");
   expect(
     existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
@@ -101,7 +102,19 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
     await press("room ↑");
     await press("room ↓");
 
-    await host.chooseReport(path);
+    const choose = async () => {
+      const cell = { role: "textbox", name: "Load report file" };
+      await expect
+        .poll(() => input.click(cell), { timeout: 8_000 })
+        .toMatchObject({ outcome: "done" });
+      await page.evaluate(() => {
+        (document.activeElement as HTMLInputElement).select();
+        return true;
+      });
+      await page.send("Input.insertText", { text: path });
+      await input.press("Enter");
+    };
+    await choose();
     await says("5 in the report not matched: 101 Kitchen");
     await page.evaluate(() => {
       const add = document.querySelector<HTMLSelectElement>(
@@ -208,6 +221,9 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
 
     report(140);
     await open();
+    await says("from clinic.r10");
+    expect(await text()).not.toContain("Needs review");
+    await choose();
     await says("Needs review: 101 Kitchen actual 120 → 140 cfm; 101 Kitchen cooling 120 → 140 cfm");
     await shoot("4-needs-review");
     const desk = () =>
@@ -216,9 +232,22 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
           .map((frame) => frame.contentDocument?.body.innerText.replace(/\s+/g, " "))
           .join(" "),
       );
-    await expect.poll(desk, { timeout: 8_000 }).toContain("Work without a Place rooms");
-    expect(await desk()).not.toContain("not written");
+    await expect.poll(desk, { timeout: 8_000 }).toContain("Hospital.rvt");
+    expect(await desk()).not.toMatch(/Work without a Place|not written/);
     expect((await room("Kitchen")).accepted.map(({ cfm }) => cfm)).toEqual([120]);
+
+    await press("Keep 120 cfm for Kitchen against clinic.r10");
+    await expect.poll(text, { timeout: 8_000 }).not.toContain("Needs review");
+    expect(await room("Kitchen")).toMatchObject({
+      accepted: [{ cfm: 120 }],
+      review: { state: "unchanged" },
+      offer: { CFMSupplyActual: 140 },
+    });
+    await shoot("4-kept-against-the-new-report");
+    await press("Withdraw 120 cfm for Kitchen");
+    await expect.poll(async () => (await room("Kitchen")).accepted, { timeout: 8_000 }).toEqual([]);
+    await expect.poll(text, { timeout: 8_000 }).not.toContain("Withdraw 120");
+    await shoot("4-withdrawn");
 
     await press("Accept actual 140 cfm for Kitchen");
     await says("recorded");
@@ -237,7 +266,8 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
     renameSync(`${host.project}-away`, host.project);
 
     refusal = "Pe.Rhvac.Tool timed out after 120s";
-    await host.documentChanged(3);
+    report(150);
+    await host.chooseReport(path);
     await says("Can't check: Pe.Rhvac.Tool timed out after 120s");
     await says("The load report cannot be read here: Pe.Rhvac.Tool timed out after 120s");
     await shoot("7-cant-check");

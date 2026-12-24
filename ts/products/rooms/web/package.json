@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
+    "@pe/loads-contract": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/ui": "workspace:*",
     "@pe/web-kernel": "workspace:*",

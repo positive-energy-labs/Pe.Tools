@@ -1,4 +1,5 @@
 import { Refused, type HeavyReadCache } from "@pe/host-core";
+import { sha256Hex } from "@pe/host-core";
 import { cacheKey, jsonCacheCodec } from "@pe/host-core/cache";
 import { RhvacError, RhvacRunner, type RhvacRequest } from "@pe/host-core/contributions";
 import { Effect, Option } from "effect";
@@ -12,6 +13,7 @@ const tables = z.object({
   Room: table,
   System: optionalTable,
   Results: optionalTable,
+  OutdoorDesign: optionalTable,
   Project: optionalTable,
   Client: optionalTable,
 });
@@ -40,6 +42,7 @@ export function sealRhvacFile(raw: unknown): RhvacFile {
       Room: readable(file.tables.Room),
       System: readable(file.tables.System),
       Results: readable(file.tables.Results),
+      OutdoorDesign: readable(file.tables.OutdoorDesign),
       Project: readable(file.tables.Project),
       Client: readable(file.tables.Client),
     },
@@ -77,27 +80,34 @@ export const runRhvac = <T>(request: RhvacRequest): Effect.Effect<T, Refused, Rh
   });
 
 const codec = jsonCacheCodec<RhvacFile>((raw) => rhvacFile.parse(raw));
-const extraction = (hash: string) => cacheKey("rhvac-file", "sha256", hash);
+const shape = sha256Hex(JSON.stringify(z.toJSONSchema(rhvacFile)));
+const extraction = (hash: string) => cacheKey("rhvac-file", `shape:${shape}`, hash);
 
-export const readRhvacFile = Effect.fn("Loads.readRhvacFile")(function* (
-  path: string,
+export const readRhvacCopy = Effect.fn("Loads.readRhvacCopy")(function* (
+  hash: string,
+  fileName: string,
+  at: Effect.Effect<string, Refused>,
   cache?: HeavyReadCache["Service"],
 ) {
-  const hash = yield* runRhvac<string>({ op: "hash", input: { path } });
   const held = cache ? yield* cache.get(extraction(hash), codec) : Option.none();
   if (Option.isSome(held)) return held.value.value;
-  const raw = yield* runRhvac<unknown>({ op: "inspect", input: { path } });
+  const raw = yield* runRhvac<unknown>({ op: "inspect", input: { path: yield* at } });
   const file = yield* Effect.try({
     try: () => sealRhvacFile(raw),
     catch: (error) =>
       new Refused({
         problem: "rhvac.unreadable",
         status: 422,
-        message: `${rhvacFileName(path)} does not hold a readable load report: ${String(error)}`,
+        message: `${fileName} does not hold a readable load report: ${String(error)}`,
       }),
   });
   if (cache) yield* cache.put(extraction(file.sha256), codec, file);
   return file;
 });
+
+export const readRhvacFile = (path: string, cache?: HeavyReadCache["Service"]) =>
+  Effect.flatMap(runRhvac<string>({ op: "hash", input: { path } }), (hash) =>
+    readRhvacCopy(hash, rhvacFileName(path), Effect.succeed(path), cache),
+  );
 
 export const rhvacFileName = (path: string) => path.split(/[\\/]/).at(-1)!;

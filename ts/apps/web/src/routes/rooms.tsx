@@ -8,7 +8,8 @@ import { RoomsHouse } from "@pe/rooms-web/house";
 import { RoomsScreen } from "@pe/rooms-web/screen";
 import { Pane, Split } from "@pe/ui/pane";
 import { OutcomeLine } from "@pe/ui/write";
-import { cellProps, workCellAt } from "#/work/cell-handle";
+import { workCellAt } from "#/work/cell-handle";
+import { callHostOp } from "#/host/client";
 import { ReviewedCommandButton, said } from "#/work/command-button";
 import { outcomeOf, submitCommand } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";
@@ -181,7 +182,7 @@ function useRoomsScreen(s: WorkSurface<"rooms", typeof roomsWork.schema>): WorkV
                     onPick={({ view: next, subject: id }) =>
                       void patch({ view: next, room: { kind: "ids", ids: [id] } })
                     }
-                    report={{ ...cellProps(s.cellAt(["report"]), z.string()), staged: undefined }}
+                    readReport={(path) => callHostOp("loads.report", { path })}
                     decide={(key, input) => {
                       const id = crypto.randomUUID();
                       return submitCommand({ id, key, target: target!, input }).then(

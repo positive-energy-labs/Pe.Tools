@@ -32,6 +32,8 @@ import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { workWriteCommands } from "@pe/host-contracts/agent/write-intent";
 import { stateCellSchema } from "@pe/host-contracts/agent/slots";
 import {
+  decisionDraftSchema,
+  decisionKey,
   decisionSubjectSchema,
   citationSchema,
   inputsCheckSchema,
@@ -40,6 +42,7 @@ import {
   type ReadingName,
 } from "@pe/host-contracts/agent";
 import { workCommand } from "@pe/host-contracts/agent/command";
+import { LOADS_REPORT } from "@pe/loads-contract/imported-report";
 
 const target = documentKeySchema;
 const view = z
@@ -107,7 +110,6 @@ const regions = contract("rooms.regions", {
   keyedBy: { regions: { kind: "UniqueId" } },
 });
 export const ROOMS_CFM = "rooms.cfm" satisfies ReadingName;
-export const LOADS_REPORT = "loads.report" satisfies ReadingName;
 export const SUPPLY = {
   CFMSupplyActual: "actual",
   CFMSupplyCooling: "cooling",
@@ -120,15 +122,25 @@ export const reportPart = z.strictObject({
   share: z.number().positive().max(1).optional(),
 });
 const saw = z.array(sha256Schema);
+export const supplyDecision = ({ subject, name }: { subject: string; name: string }) => ({
+  key: decisionKey({
+    product: "rooms",
+    cell: "supply-cfm",
+    subject: decisionSubjectSchema.parse(subject),
+  }),
+  label: `Supply airflow for ${name}`,
+});
 const house = contract("rooms.house", {
   input: z.object({ target }),
   data: z.object({
     unread: z.array(z.object({ reason: z.string(), plans: z.array(z.string()) })),
     undecided: z.string().nullable(),
     report: z.object({
-      path: z.string().nullable(),
+      fileName: z.string().nullable(),
       sha256: sha256Schema.nullable(),
       error: z.string().nullable(),
+      contested: z.boolean(),
+      saw,
       rooms: z.array(z.object({ id: decisionSubjectSchema, label: z.string() })),
     }),
     rooms: z.array(
@@ -137,6 +149,10 @@ const house = contract("rooms.house", {
         name: z.string(),
         level: z.string(),
         view,
+        zone: z.object({ subject: region, name: z.string() }).nullable(),
+        area: z.number(),
+        system: decisionSubjectSchema.nullable(),
+        noSystem: z.string().nullable(),
         outer: ring,
         parts: z.array(reportPart),
         matchSaw: saw,
@@ -155,10 +171,13 @@ const house = contract("rooms.house", {
         contested: z.boolean(),
         cfmSaw: saw,
         review: inputsCheckSchema.nullable(),
+        keep: decisionDraftSchema.options[0]
+          .pick({ basis: true, fingerprints: true, citations: true })
+          .nullable(),
       }),
     ),
   }),
-  uses: ["rooms.roster", "rooms.snapshot"],
+  uses: ["rooms.snapshot"],
 });
 const evidence = contract("rooms.evidence", {
   input: z.object({ target, view: z.string(), runId: z.string().optional() }),
@@ -361,7 +380,6 @@ export const product = define({
       "subject",
       { label: "Role" },
     ),
-    report: cell(text, "route", { label: "Load report file", choice: true }),
     marks: cell(
       value(
         z.object({
@@ -402,7 +420,7 @@ export const product = define({
     reviewFlags: cell(flag("Flagged"), "name", { label: "Review flags" }),
   },
   works: {
-    rooms: [...ROOM_FIELDS, "marks", "report"],
+    rooms: [...ROOM_FIELDS, "marks"],
     takeoffs: ["edits", "adopt", "decisions", "reviewFlags"],
   },
   captures: { takeoff: takeoffCaptureSchema },
@@ -420,7 +438,7 @@ export const product = define({
     house: {
       handle: house,
       sources: ["regions"],
-      says: "rooms.house lists every room on every plan with its load report match, the report's airflow for it, and the CFM the team accepted. The report is the file named in Work at report.",
+      says: "rooms.house lists every room on every plan with its load report match, the report's airflow for it, and the CFM the team accepted. The report is one choice for the whole team, stored in the project folder; loads.report says how to choose it, with report.saw as saw. To withdraw an accepted CFM, use decisions.record: kind withdrawal, key { product: rooms, cell: supply-cfm, subject: the room }, saw its cfmSaw. When review is changed and the team keeps its CFM, record the same value again under that key in cfm, with everything in keep added to the decision.",
     },
     evidence: { handle: evidence, sources: ["traces"], load: { alone: true } },
     planImage: {
@@ -467,6 +485,9 @@ export const product = define({
         decision: {},
         contested: {},
         review: {},
+        zone: {},
+        area: { unit: "ft²" },
+        system: {},
       },
     },
   },

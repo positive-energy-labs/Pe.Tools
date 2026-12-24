@@ -34,6 +34,7 @@ import {
 } from "@pe/host-core/decisions";
 import { projectBindingSchema } from "@pe/host-core/fleet";
 import { desktopProject } from "@pe/host-internal/home-files";
+import type { HostOffer } from "@pe/host-internal/product";
 import { projectHomeAcceptance } from "@pe/host-internal/target-homes";
 import { Effect, Option, Schema, type Context } from "effect";
 import { readFile } from "node:fs/promises";
@@ -42,6 +43,7 @@ import type { z } from "zod";
 import { refreshProjectContent } from "./content-roots.ts";
 import { keepProjectFolder, projectFolders } from "./file-homes.ts";
 import { lastPersonState, recordingPerson } from "./last-person.ts";
+import type { DesktopBlobStore } from "./local/blob-store.ts";
 import { bindProjectFolder } from "./project-home-action.ts";
 
 const refuse = (problem: string, message: string, status = 409) =>
@@ -332,6 +334,16 @@ export const openCitation =
 export const documentDecisions = (services: DecisionServices): DocumentDecisions => ({
   record: (...args) => settle(services)(recordDecisionVerb(...args)),
 });
+
+export const citedFile =
+  (services: DecisionServices, blobs: DesktopBlobStore["Service"]): HostOffer["cited"] =>
+  (key, sha256) =>
+    settle(services)(
+      Effect.gen(function* () {
+        yield* blobs.put(yield* citedDocument(yield* placeOf({}, { key }), sha256));
+        return blobs.pathOf(sha256);
+      }),
+    );
 
 export function decisionsExecutors(
   services: DecisionServices | undefined,
