@@ -1,34 +1,11 @@
 import { z } from "zod";
-import {
-  documentActTargetSchema,
-  documentKeySchema,
-  openFenceSchema,
-} from "@pe/host-contracts/agent";
+import { documentActTargetSchema } from "@pe/host-contracts/agent";
 
-export const cliFence = z
-  .union([
-    openFenceSchema,
-    z
-      .strictObject({ IncarnationId: z.string(), OpenId: z.string(), KeyEpoch: z.number() })
-      .transform(({ IncarnationId, OpenId, KeyEpoch }) => ({
-        incarnationId: IncarnationId,
-        openId: OpenId,
-        keyEpoch: KeyEpoch,
-      }))
-      .pipe(openFenceSchema),
-  ])
-  .nullable();
-
-export const sdkDocumentActSchema = z.object({
-  key: documentKeySchema,
-  fence: cliFence.unwrap(),
-});
-
-const censusRow = z.object(documentActTargetSchema.unwrap().shape).readonly();
+export const sdkDocumentActSchema = z.object(documentActTargetSchema.unwrap().shape);
 
 export function documentCensus(rows: readonly unknown[]) {
   const documents = rows.flatMap((row) => {
-    const result = censusRow.safeParse(row);
+    const result = sdkDocumentActSchema.safeParse(row);
     return result.success ? [result.data] : [];
   });
   const keys = new Set(documents.map((document) => document.key));

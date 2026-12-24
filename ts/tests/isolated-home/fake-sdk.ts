@@ -121,5 +121,14 @@ export const openRevit = (
 });
 
 export const sessionCensus = (sessions: readonly unknown[]) => ({
-  result: { sessions, processReadErrors: [], unreadableReceipts: [] },
+  result: {
+    lifecycle: null,
+    phase: "ok",
+    processReadErrors: [],
+    registryRoot: "/registry",
+    requestId: null,
+    sessions,
+    state: "ok",
+    unreadableReceipts: [],
+  },
 });

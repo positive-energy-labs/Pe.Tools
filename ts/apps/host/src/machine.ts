@@ -1,5 +1,5 @@
 import * as Agent from "@pe/host-contracts/agent";
-import { machineSessionObservationSchema } from "@pe/host-contracts/decoders";
+import { machineSessionObservationSchema, sdkSchema } from "@pe/host-contracts/decoders";
 import { filesystemPath, windowsPath } from "@pe/host-contracts/node/windows-path";
 import { execHostFile } from "@pe/host-internal/host-child";
 import {
@@ -16,7 +16,6 @@ import {
 } from "effect";
 import { readdir } from "node:fs/promises";
 import { z } from "zod";
-import { cliFence } from "./sdk-document-identity.ts";
 import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
@@ -24,6 +23,7 @@ import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
 
 import {
+  decodeVerbEnvelope,
   docListArgv,
   doctorArgv,
   sessionListArgv,
@@ -33,7 +33,6 @@ import {
   type Envelope,
   type ProcessIdentity,
   type SessionObservation as SdkSessionObservation,
-  type SessionListResult,
 } from "@pe/host-contracts/pe-revit-contract";
 
 import type { RevitFleet } from "@pe/host-core";
@@ -687,55 +686,6 @@ const sdk = Effect.fn("machine.sdk")(function* <A>(
 
 const unreadable = (message: string) => new MachineReadFailed({ message });
 
-const stampSpellings = z.union([
-  z
-    .strictObject({ Saves: z.number(), IsModified: z.boolean() })
-    .transform(({ Saves, IsModified }) => ({ saves: Saves, isModified: IsModified })),
-  z.strictObject({ saves: z.number(), isModified: z.boolean() }),
-]);
-const cliStamp = z.unknown().transform((value) => stampSpellings.safeParse(value).data ?? null);
-const cliLineageEvent = z
-  .strictObject({
-    LineageId: z.string(),
-    Seq: z.number(),
-    IncarnationId: z.string(),
-    Kind: z.string(),
-    FromKey: z.string(),
-    ToKey: z.string(),
-    FromFence: cliFence,
-    ToFence: cliFence,
-  })
-  .transform((event) => ({
-    lineageId: event.LineageId,
-    seq: event.Seq,
-    incarnationId: event.IncarnationId,
-    kind: event.Kind,
-    fromKey: event.FromKey,
-    toKey: event.ToKey,
-    fromFence: event.FromFence,
-    toFence: event.ToFence,
-  }))
-  .pipe(Agent.documentLineageEventSchema);
-
-function machineSessionRow(row: SdkSessionObservation): SessionObservation {
-  if (row.case !== "controlled-active" || row.bridge.bridge !== "ready")
-    return machineSessionObservationSchema.parse(row);
-  const { bridge } = row;
-  return machineSessionObservationSchema.parse({
-    ...row,
-    bridge: {
-      ...bridge,
-      documents:
-        bridge.documents?.map((document) => ({
-          ...document,
-          fence: cliFence.parse(document.fence),
-          stamp: cliStamp.parse(document.stamp),
-        })) ?? null,
-      lineage: bridge.lineage?.map((event) => cliLineageEvent.parse(event)) ?? null,
-    },
-  });
-}
-
 export function machineSources(
   fleet: RevitFleet["Service"],
   update: MachineSources["update"],
@@ -777,18 +727,19 @@ export function machineSources(
     }),
     peers: () => attempt(() => readMachinePeers(config.rootPath, config.serviceName)),
     sessions: Effect.fn("machine.sessions")(function* () {
-      const { result } = yield* sdk<SessionListResult>(config, sessionListArgv({ all: true }));
-      if (!Array.isArray(result.sessions))
+      const envelope = yield* sdk<unknown>(config, sessionListArgv({ all: true }));
+      const { result } = yield* parsed(() => decodeVerbEnvelope("session list", envelope));
+      if (!("sessions" in result))
         return yield* unreadable("SDK session census has no sessions array.");
-      if (!Array.isArray(result.processReadErrors))
-        return yield* unreadable("SDK session census has no process read evidence.");
       if (result.processReadErrors.length)
         return yield* unreadable(
           `SDK process census incomplete: ${result.processReadErrors
             .map((error) => `PID ${error.candidatePid}: ${error.detail}`)
             .join("; ")}`,
         );
-      return yield* parsed(() => result.sessions.map(machineSessionRow));
+      return yield* parsed(() =>
+        result.sessions.map((row) => machineSessionObservationSchema.parse(row)),
+      );
     }),
     documents: Effect.fn("machine.documents")(function* (process: ProcessIdentity) {
       const envelope = yield* sdk<DocListResult>(config, docListArgv({ pid: process.pid }));
@@ -803,32 +754,7 @@ export function machineSources(
         z
           .object({
             state: z.literal("ok"),
-            documents: z.array(
-              z.object({
-                sessionId: z.string(),
-                openId: z.string().nullable(),
-                key: Agent.documentKeySchema.nullable(),
-                fence: cliFence,
-                kind: z.string().nullable(),
-                persistence: z.string().nullable(),
-                changeRevision: z.number().nullable(),
-                title: z.string().nullable(),
-                path: z.string().nullable(),
-                stamp: cliStamp,
-                source: Agent.documentKeySchema.nullable(),
-                hosts: z.array(Agent.documentKeySchema).nullable(),
-                isActive: z.boolean(),
-                isFamily: z.boolean(),
-                window: z.string().nullable(),
-                isWorkshared: z.boolean().nullable(),
-                isDetached: z.boolean().nullable(),
-                isCloud: z.boolean().nullable(),
-                centralPath: z.string().nullable(),
-                region: z.string().nullable(),
-                projectGuid: z.string().nullable(),
-                modelGuid: z.string().nullable(),
-              }),
-            ),
+            documents: z.array(sdkSchema("SessionDocument")),
           })
           .parse(envelope.result),
       );
