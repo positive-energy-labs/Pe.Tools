@@ -56,7 +56,7 @@ Tuning has its own currency on top of the gates: `eval/rhvac/score-looks-good.py
 
 ## Proof obligations
 
-Still live-unproven — probe each in a scratch document before building on it. (What is already proven is `FOOTGUN:`-marked at the site it governs: registry blob capacity in `SystemRegistry.cs`, `.r10` PK/COUNTER and runtime column lists in `Rhvac/sync-rhvac.ps1` and `Rhvac/extract-rhvac.ps1`.)
+Still live-unproven — probe each in a scratch document before building on it. (What is already proven is `FOOTGUN:`-marked at the site it governs: registry blob capacity in `SystemRegistry.cs`, `.r10` PK/COUNTER and runtime column lists in `Rhvac/sync-rhvac.ps1`.)
 
 - **FR boundary read-back under user editing** — arcs, splines, self-touching rings drawn by hand must hit STRAIGHT-ONLY enforcement at read time.
 - **Capture cache** — per-zone runs are only cheap if the level-wide raster capture is shared and keyed by document/level/capture-options hash.

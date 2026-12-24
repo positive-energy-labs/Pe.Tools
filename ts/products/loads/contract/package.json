@@ -5,12 +5,15 @@
   "type": "module",
   "exports": {
     "./house": "./src/house.ts",
+    "./imported-report": "./src/imported-report.ts",
+    "./product": "./src/product.ts",
     "./report": "./src/report.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit"
   },
   "dependencies": {
+    "@pe/host-contracts": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

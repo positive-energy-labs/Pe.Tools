@@ -24,6 +24,7 @@
     "@pe/ducts-contract": "workspace:*",
     "@pe/ducts-web": "workspace:*",
     "@pe/host-contracts": "workspace:*",
+    "@pe/loads-contract": "workspace:*",
     "@pe/product-catalog": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/rooms-web": "workspace:*",
@@ -67,6 +68,7 @@
     "generatedProductDependencies": [
       "@pe/ducts-contract",
       "@pe/ducts-web",
+      "@pe/loads-contract",
       "@pe/rooms-contract",
       "@pe/rooms-web"
     ]

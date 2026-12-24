@@ -19,6 +19,7 @@ const NEUTRAL_TARGETS = [
   "products/ducts/host/src/index.ts",
   "products/ducts/host/src/product.ts",
   "products/families/host/src/index.ts",
+  "products/loads/host/src/product.ts",
   "products/ducts/host/src/fans/index.ts",
   "products/ducts/host/src/fans/product.ts",
   "products/rooms/host/src/index.ts",

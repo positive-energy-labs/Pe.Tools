@@ -566,7 +566,9 @@ describe("Gate 3: two-instance portability harness", () => {
         yield* Effect.yieldNow;
         expect(yield* Queue.size(runsB)).toBe(0);
 
-        const rhvacRes = yield* Effect.result(rhvacA.run({ op: "open", input: { path: "a.r10" } }));
+        const rhvacRes = yield* Effect.result(
+          rhvacA.run({ op: "inspect", input: { path: "a.r10" } }),
+        );
         expect(rhvacRes._tag).toBe("Failure");
         if (rhvacRes._tag === "Failure") expect(rhvacRes.failure.code).toBe("unavailable");
       }),

@@ -44,6 +44,7 @@ A residential load engine that follows ANSI/ACCA 2 Manual J, 8th edition, Versio
 - 2026-12-23, found in `project-a`: one hourly shade-line value from the lab is wrong (north-west glass, 40° latitude, last hours of the day: 0.0 where RHVAC and the neighbouring rows give 0.1). `from-lab/corrections.json` in the private tables fixes it, and `manual_j_tables.py engine` stops if the lab's value ever changes. Check it in the printed Table A11-7.
 - 2026-12-23: an `.r10` list drops trailing default values, not repeated ones, so a missing entry is the field's default. Reading it as "same as the last" multiplied windows.
 - No printed or lab house covers bay or garden windows entered as such, domes, sunrooms, encapsulated attics, most exposed-beam roofs, ducts in risers, or light-coloured walls. Walker covers a sun screen and an unbalanced fan. An outside reviewer compared our handling of these with the book on 2026-12-23, and made-up tables check the arithmetic for some.
+- 2026-12-24: an engineer's load report is the reading `loads.report`, a separate type from the engine's `LoadReport`. It is cited by the file's SHA-256 and keeps RHVAC's own field names. RHVAC stores supply airflow and internal loads per room, but heating and cooling loads only per system, so the reading has no Btu/h result per room. An engineer still has to say what `CFMSupplyActual` means.
 
 ## Tried & rejected
 

@@ -6,12 +6,13 @@ import { assertOneHomeOwner, assertUniqueProductKeys } from "./assembly-checks.t
 import { product as product0 } from "@pe/ducts-contract/product/duct-systems";
 import { product as product1 } from "@pe/ducts-contract/product";
 import { product as product2 } from "@pe/ducts-contract/product/fans";
-import { product as product3 } from "@pe/rooms-contract/product";
-const products = [product0, product1, product2, product3] as const;
+import { product as product3 } from "@pe/loads-contract/product";
+import { product as product4 } from "@pe/rooms-contract/product";
+const products = [product0, product1, product2, product3, product4] as const;
 assertOneHomeOwner(products);
 export const timelineReads: Readonly<Record<string, string>> = Object.assign({}, ...products.map(product => product.timelineReads));
 export const resourceReadingSchema = z.union([readingRequestSchema, ...products.flatMap(product => [...product.resourceInputs])]);
-type Declared = z.infer<(typeof product0)["resourceInputs"][number]> | z.infer<(typeof product1)["resourceInputs"][number]> | z.infer<(typeof product2)["resourceInputs"][number]> | z.infer<(typeof product3)["resourceInputs"][number]>;
+type Declared = z.infer<(typeof product0)["resourceInputs"][number]> | z.infer<(typeof product1)["resourceInputs"][number]> | z.infer<(typeof product2)["resourceInputs"][number]> | z.infer<(typeof product3)["resourceInputs"][number]> | z.infer<(typeof product4)["resourceInputs"][number]>;
 declare module "@pe/host-contracts/agent" {
   /** Every retained reading the declarations name, so `ReadingRequest` holds each one. */
   interface ProductReadings { declared: Declared }
