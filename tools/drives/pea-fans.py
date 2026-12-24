@@ -44,7 +44,7 @@ with Drive("pea-fans") as d:
         found = value(f"fan {port['mark']}", "fans.calc-detail", mode="fan", unitId=port["unitId"], portIndex=port["portIndex"])
         paths = (found["paths"].get("supply") or {}).get("paths") or []
         ends = [path["end"]["elementId"] for path in paths if path["end"].get("kind") == "terminal" and path["end"]["elementId"] not in used]
-        if found.get("blockers") or not ends:
+        if found.get("blockers") or not ends or not port["mark"]:  # the prompt names the fan by its Mark
             continue
         end = {"id": ends[0], **terminal(f"terminal {ends[0]}", ends[0])}
         if held(end):
