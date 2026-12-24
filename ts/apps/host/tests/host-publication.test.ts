@@ -50,6 +50,7 @@ import { actionSubscriber } from "../src/receipt-export.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { buildRuns } from "../src/runs.ts";
 import { bootHost, DOC_KEY, DOC_FENCE, SESSION_ID, jsonReply } from "./action-host.ts";
+import { wrote as wroteRecord } from "./write-record.ts";
 import { effectTest, settle } from "./effect-test.ts";
 
 test("the tail delivers startup commits in order, bounds replay and closes streams after final flush", async () => {
@@ -1024,9 +1025,36 @@ effectTest(
                 ],
               }),
             );
+            const warning = {
+              definition: "7d0e6d0a-3c56-4f0e-9d6b-0b1f1f7b2a10",
+              severity: "Warning",
+              message: "Highlighted walls overlap.",
+              elements: [{ id: 5, uniqueId: "u-5" }],
+              fate: "Dismissed" as const,
+              resolution: null,
+            };
+            const warned = actionReceiptSchema.parse(
+              normalizePersistedReceipt({
+                ...success,
+                id: crypto.randomUUID(),
+                steps: success.steps.map((step) => ({
+                  ...step,
+                  id: "warned",
+                  touched: wroteRecord(
+                    ["Move walls"],
+                    { modified: [5] },
+                    { failures: [warning, { ...warning, message: "Second." }] },
+                  ),
+                })),
+              }),
+            );
             const cards = buildRuns(
               {
-                receipts: [...latest.values(), { revision: 1, action: restore }],
+                receipts: [
+                  ...latest.values(),
+                  { revision: 1, action: restore },
+                  { revision: 1, action: warned },
+                ],
                 works: [],
                 machine: null,
               },
@@ -1045,6 +1073,12 @@ effectTest(
             expect(
               cards.some((c) => c.key === "native:normal" || c.key === "action:" + success.id),
             ).toBe(false);
+            expect(cards.find((c) => c.key === "native:warned")).toMatchObject({
+              group: "unread",
+              verb: "warned",
+              says: "Revit raised 2 warnings on this write: Highlighted walls overlap.",
+              detail: expect.stringContaining("Warning, Dismissed: Second."),
+            });
             expect(cards.every((c) => !("basis" in c))).toBe(true);
             expect(cards.some((c) => c.verb === "restoreFailed")).toBe(true);
           } finally {
