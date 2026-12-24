@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { defaultDownloadDir, isDailyBrowserKind, type DailyBrowserKind } from "./discover.ts";
 import { BrowserError } from "./errors.ts";
-import { discoverRelay } from "./relay-client.ts";
 import { gestures, type GestureResult, type GestureTarget } from "./gestures.ts";
 import { renderBrowserGuide } from "./guide.ts";
 import { formatProtocolHelp, getProtocol } from "./protocol.ts";
@@ -196,14 +195,8 @@ export async function runBrowserCli(
         browser = rawKind;
       }
       const id = option("--id");
-      const autoConnect = flag("--auto-connect") || (raw === undefined && !revitSession);
+      const autoConnect = raw === undefined && !revitSession;
       const endpoint = raw && /^\d+$/.test(raw) ? Number(raw) : raw;
-      if (autoConnect && !direct && !home && !discoverRelay())
-        throw new BrowserError(
-          "HostUnavailable",
-          "No Pe.Host is running for this product root, so nothing can hold the connection. Attached directly, the browser asks Allow again on every command. Start Pe.Host, or pass --direct to accept that.",
-          { outcome: "not-sent" },
-        );
       const session = await attachBrowser({
         id,
         home,

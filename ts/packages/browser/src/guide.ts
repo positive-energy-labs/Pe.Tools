@@ -14,7 +14,7 @@ Use \`${command}\` for shell work and \`@pe/browser\` for typed Node/TS scripts.
 
 - **Collaborate in the user's signed-in daily browser** (Chrome, Edge, Helium, or Vivaldi — sees open Gmail/Procore/ACC tabs, cookies, passwords):
   \`\`\`
-  ${command} attach --auto-connect
+  ${command} attach
   \`\`\`
   Pass \`--browser-kind chrome|edge|helium|vivaldi\` if more than one browser has remote debugging enabled. If no \`DevToolsActivePort\` is active, ask the user once to turn on remote debugging (\`chrome://inspect/#remote-debugging\`, \`edge://inspect/#remote-debugging\`, or \`vivaldi://inspect/#remote-debugging\`) and click Allow on the prompt. When \`Pe.Host\` is running, it holds one persistent socket so they only click Allow once per browser launch.
 - **Persistent Pea browser profile** (stays signed in across restarts, never prompts, independent of daily Chrome):

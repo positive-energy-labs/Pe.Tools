@@ -111,14 +111,17 @@ function normalizeEndpointKey(rawUrl: string): string {
   }
 }
 
-function openUpstreamSocket(url: string): Promise<RawWs> {
+function openUpstreamSocket(url: string, pending: Set<RawWs>): Promise<RawWs> {
   return new Promise((resolveWs, rejectWs) => {
     const ws = new BrowserRelaySocket(url, { maxPayload: MAX_CDP_FRAME, perMessageDeflate: false });
+    pending.add(ws);
     const onOpen = () => {
+      pending.delete(ws);
       ws.off("error", onError);
       resolveWs(ws);
     };
     const onError = (cause: unknown) => {
+      pending.delete(ws);
       ws.off("open", onOpen);
       rejectWs(
         new BrowserError("ConnectionFailed", `Failed to connect to browser at ${url}`, {
@@ -184,6 +187,8 @@ export function createBrowserRelay(
   const reservedIds = new Set<string>();
   const upstreams = new Map<string, UpstreamConnection>();
   const inflightUpstreams = new Map<string, Promise<UpstreamConnection>>();
+  const pendingSockets = new Set<RawWs>();
+  let closed = false;
   const wss = new NodeWS.WebSocketServer({
     noServer: true,
     maxPayload: MAX_CDP_FRAME,
@@ -340,7 +345,7 @@ export function createBrowserRelay(
     let pending = inflightUpstreams.get(key);
     if (!pending) {
       const started = (async () => {
-        const upstream = await openUpstreamSocket(upstreamUrl);
+        const upstream = await openUpstreamSocket(upstreamUrl, pendingSockets);
         let version: { product?: string; userAgent?: string };
         try {
           version = await queryVersion(upstream, 10_000);
@@ -358,6 +363,13 @@ export function createBrowserRelay(
           clients: new Set(),
           sessions: new Set(),
         };
+        if (closed) {
+          upstream.terminate();
+          throw new BrowserError("HostUnavailable", "Pe.Host stopped during attach", {
+            endpoint: upstreamUrl,
+            outcome: "not-sent",
+          });
+        }
         upstreams.set(key, conn);
         wireUpstream(conn);
         return conn;
@@ -723,6 +735,8 @@ export function createBrowserRelay(
     },
 
     async closeAll() {
+      closed = true;
+      for (const socket of pendingSockets) socket.terminate();
       const ids = Array.from(entries.keys());
       for (const id of ids) {
         const session = entries.get(id);

@@ -980,7 +980,11 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
 
   const existingReceipt = await readReceipt(homeDir, id);
   if (existingReceipt) {
-    if (await probeEndpointAlive(existingReceipt.endpoint))
+    if (
+      await (existingReceipt.custody === "owned" ? probeEndpointAlive : portListening)(
+        existingReceipt.endpoint,
+      )
+    )
       throw new BrowserError("SessionExists", `Browser session '${id}' is already active.`, {
         outcome: "not-sent",
       });
@@ -1141,9 +1145,14 @@ export async function attachBrowser(options: AttachBrowserOptions = {}): Promise
           persistReceipt: false,
         });
       } catch (error) {
-        if (!isHostUnavailableError(error)) throw error;
+        if (options.autoConnect || !isHostUnavailableError(error)) throw error;
       }
-    }
+    } else if (options.autoConnect)
+      throw new BrowserError(
+        "HostUnavailable",
+        "No Pe.Host is running for this product root, so nothing can hold the connection. Attached directly, the browser asks Allow again on every new connection. Start Pe.Host, or pass direct to accept that.",
+        { outcome: "not-sent" },
+      );
   }
 
   const id = explicitId ?? randomUUID().slice(0, 12);

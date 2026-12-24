@@ -19,6 +19,6 @@ test("pea CLI exposes browser and allows pea browser inside Pea's agent shell", 
     else process.env.PE_AGENT_SHELL = prev;
   }
   const output = chunks.join("");
-  expect(output).toContain("pea browser attach --auto-connect");
+  expect(output).toContain("pea browser attach");
   expect(output).toContain("pea browser launch --visible --persistent");
 });
