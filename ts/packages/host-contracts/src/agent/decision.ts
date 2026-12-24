@@ -8,9 +8,28 @@ import {
   personKeySchema,
 } from "./decision-key.ts";
 import { readingNameSchema, readingValueSchema } from "./reading-handle.ts";
+import { documentKeySchema } from "./document-key.ts";
+import type { ExecutionTarget } from "./target.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 
 export const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
+const described = {
+  label: z.string().min(1).optional(),
+  page: z.number().int().positive().optional(),
+  supports: z.string().min(1).optional(),
+  mediaType: z
+    .string()
+    .regex(/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/)
+    .optional(),
+};
+export const citationSchema = z.strictObject({ sha256: sha256Schema, ...described });
+export type Citation = z.output<typeof citationSchema>;
+const citationSourceSchema = z.union([
+  z.strictObject({ path: z.string().min(1), sha256: sha256Schema.optional(), ...described }),
+  z.strictObject({ text: z.string().min(1), ...described }),
+  citationSchema,
+]);
+export type CitationSource = z.output<typeof citationSourceSchema>;
 const setOf = <S extends z.ZodType<string>>(item: S, min = 0) =>
   z
     .array(item)
@@ -50,7 +69,7 @@ const valueSchema = z.strictObject({
   replaces: setOf(sha256Schema),
   basis: basisSchema.optional(),
   fingerprints: z.record(decisionSubjectSchema, fingerprintSchema).optional(),
-  citation: sha256Schema.optional(),
+  citations: z.array(citationSchema).min(1).optional(),
 });
 const withdrawalSchema = z.strictObject({
   ...common,
@@ -70,7 +89,7 @@ const authored = { proposedBy: true, acceptedBy: true } as const;
 export const decisionsCommands = {
   "decisions.read": {
     catalogEffect: "Read",
-    says: "Read what the team has recorded in a model's decision set, from the shared project folder. Target a document to use its stamped folder and set, or pass folder (the project folder, relative to the shared drive root) and set with Revit closed. For each key (product, cell, ruling, subject, pair) it returns every unreplaced file as open, newest first; contested is true when they give different values; inEffect is the newest, or null when that is a withdrawal. replaces is what to send as saw to decisions.record. heard gives each person's newest recordedAt, which is the only freshness there is: Drive cannot say whether it is still syncing. unusable counts the hash-named files in the folder that are not whole or not a decision yet; above 0, a coworker's decision may still be arriving and this answer is not complete. Pass key to read one. An unreachable folder is refused as decision.folder-unreachable, never answered as empty.",
+    says: "Read what the team has recorded in a model's decision set, from the shared project folder. Target a document to use its stamped folder and set, or pass folder (the project folder, relative to the shared drive root) and set with Revit closed. For each key (product, cell, ruling, subject, pair) it returns every unreplaced file as open, newest first; contested is true when they give different values; inEffect is the newest, or null when that is a withdrawal. replaces is what to send as saw to decisions.record. heard gives each person's newest recordedAt, which is the only freshness there is: Drive cannot say whether it is still syncing. unusable counts the hash-named files in the folder that are not whole or not a decision yet; above 0, a coworker's decision may still be arriving and this answer is not complete. Pass key to read one. Each value lists its citations; open one in a browser at GET /pe/citations/<sha256>?folder=<folder>&set=<set> (or ?document=<document key>), or read it with pea host call --key http:decisions.citation and a request of {params: {sha256}, query}. A cited document that is missing or does not match its hash is refused. An unreachable folder is refused as decision.folder-unreachable, never answered as empty.",
     needs: "nothing",
     takesDocument: true,
     effect: "query",
@@ -79,7 +98,7 @@ export const decisionsCommands = {
   },
   "decisions.record": {
     catalogEffect: "SessionWrite",
-    says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. The reply carries unusable, as decisions.read does. citePath names a document on this computer to store beside the decision under its hash; pass citeSha256, the hash of the document you read, and a file that has changed since is refused with nothing written. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
+    says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. The reply carries unusable, as decisions.read does. A value cites its sources in decision.citations, and each is stored beside the decision under its hash before the decision is written. A source is path (a document on this computer; also pass sha256, the hash of the document you read, and a file that has changed since is refused), text (words or JSON you composed, stored as UTF-8), or sha256 alone (a document a decision here already cites). Each may say label, page (counted from 1), supports (what it backs up) and mediaType. If any source cannot be read or stored, nothing is recorded. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
     needs: "nothing",
     takesDocument: true,
     effect: "command",
@@ -91,13 +110,12 @@ export const decisionsCommands = {
           .omit(authored)
           .extend({
             basis: basisSchema.extend({ covers: z.array(decisionSubjectSchema) }).optional(),
+            citations: z.array(citationSourceSchema).min(1).optional(),
           }),
         withdrawalSchema.omit(stamped).omit(authored),
       ]),
       saw: z.array(sha256Schema),
       proposedBy: actorSchema.optional(),
-      citePath: z.string().min(1).optional(),
-      citeSha256: sha256Schema.optional(),
     }),
     dirties: [],
   },
@@ -121,6 +139,21 @@ export const decisionsCommands = {
     dirties: [],
   },
 } as const satisfies Record<string, Command>;
+export const CITATIONS_PATH = "/pe/citations";
+export const citationPlaceSchema = z.strictObject({
+  ...place,
+  document: documentKeySchema.optional(),
+});
+export interface CitedIn {
+  readonly folder?: string | undefined;
+  readonly set?: string | undefined;
+  readonly target: ExecutionTarget | null;
+}
+export const citationUrl = ({ sha256, page }: Citation, { folder, set, target }: CitedIn) => {
+  const document = target?.kind === "document" ? target.key : "";
+  const at = new URLSearchParams(folder && set ? { folder, set } : { document });
+  return `${CITATIONS_PATH}/${sha256}?${at}${page ? `#page=${page}` : ""}`;
+};
 export const decisionFoldersSchema = z.array(
   z.object({
     folder: z.string(),

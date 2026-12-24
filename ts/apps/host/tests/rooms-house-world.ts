@@ -211,6 +211,14 @@ export async function bootRooms(options: {
       if (answer.status !== 200) throw Error(answer.text);
       return JSON.parse(answer.text).value;
     },
+    async decisions(): Promise<unknown> {
+      const read = Effect.provideService(
+        host.homeRead.decisions(DOC_KEY),
+        RequestIdentity,
+        identity,
+      );
+      return settle(read.pipe(Effect.provide(FeedDepsNoopLayer)));
+    },
     async act(key: string, input: object) {
       const id = randomUUID();
       const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };

@@ -78,6 +78,35 @@ effectTest("Any caller publishes and consumes by name, and whatever cannot be re
       reason: "nothing on this computer publishes pod.flow",
     });
     readings.publish(NAME, declared, () => answer);
+    const [fan, coil] = ["fan-1", "coil-1"].map((key) =>
+      decisionSubject({ keyKind: "UniqueId", key: uniqueIdSchema.parse(key) }),
+    ) as [typeof pump, typeof pump];
+    const grouped = { ...basis, covers: [pump, fan] };
+    const rows = new Map([[pump, row(10)]]);
+    const reading = new Map([[NAME, { ok: true as const, declaration: declared, rows }]]);
+    const member = (label: string, now: boolean) => ({
+      label,
+      field: "covered",
+      recorded: { value: !now },
+      current: { value: now },
+    });
+    expect(checkInputs(grouped, reading, [fan, pump])).toEqual({ state: "unchanged" });
+    expect(checkInputs(grouped, reading)).toEqual({ state: "unchanged" });
+    expect(checkInputs(grouped, reading, [coil, pump, fan])).toEqual({
+      state: "changed",
+      changes: [member(coil, true)],
+    });
+    expect(checkInputs(grouped, reading, [fan])).toEqual({
+      state: "changed",
+      changes: [member("Pump 1", false)],
+    });
+    expect(checkInputs({ ...grouped, inputs: [] }, reading, [fan, pump])).toMatchObject({
+      state: "cant-check",
+    });
+    expect(checkInputs({ ...grouped, inputs: [] }, new Map(), [pump])).toEqual({
+      state: "changed",
+      changes: [member(fan, false)],
+    });
     expect(checkInputs(undefined, new Map())).toMatchObject({ state: "cant-check" });
   }),
 );

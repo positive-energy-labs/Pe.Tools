@@ -560,7 +560,14 @@ function ScopedInbox({
   };
   return (
     <NetworkFrame data={data}>
-      {reading && <Decisions reading={reading} drafts={drafts.map(drafted)} record={record} />}
+      {reading && (
+        <Decisions
+          reading={reading}
+          at={{ target: pane.target }}
+          drafts={drafts.map(drafted)}
+          record={record}
+        />
+      )}
       {inbox && (
         <Inbox
           groups={inbox}

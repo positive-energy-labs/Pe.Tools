@@ -1,8 +1,11 @@
 import { useState } from "react";
 import type { z } from "zod";
 import {
+  citationUrl,
   decisionKeyCode,
   type Author,
+  type Citation,
+  type CitedIn,
   type Decision,
   type decisionsCommands,
   type DecisionKey,
@@ -36,16 +39,31 @@ const valueOf = (decision: Decision) =>
 const again = ({ key, label, why, ...decision }: Decision, said: string) => {
   const common = { key, label, why: said || why };
   if (decision.kind === "withdrawal") return { ...common, kind: decision.kind };
-  const { value, unit, basis, fingerprints, citation } = decision;
-  return { ...common, kind: decision.kind, value, unit, basis, fingerprints, citation };
+  const { value, unit, basis, fingerprints, citations } = decision;
+  return { ...common, kind: decision.kind, value, unit, basis, fingerprints, citations };
 };
+
+export function Citations({ of, at }: { of: readonly Citation[] | undefined; at: CitedIn }) {
+  return of?.map((citation, index) => (
+    <span key={index} className="text-ink-2">
+      from{" "}
+      <a href={citationUrl(citation, at)} target="_blank" rel="noopener" className="underline">
+        {citation.label ?? "a document"}
+        {citation.page && `, page ${citation.page}`}
+      </a>
+      {citation.supports && ` for ${citation.supports}`}
+    </span>
+  ));
+}
 
 function DecisionRow({
   row: { key, label, standing, draft },
+  at,
   refusal,
   record,
 }: {
   row: Row;
+  at: CitedIn;
   refusal: string | null;
   record: (input: RecordInput) => Promise<string | null>;
 }) {
@@ -88,6 +106,7 @@ function DecisionRow({
               {decision.why && ` · ${decision.why}`}
             </span>
           </span>
+          {decision.kind === "value" && <Citations of={decision.citations} at={at} />}
           {standing.contested &&
             act(
               decision.kind === "withdrawal" ? "Keep withdrawn" : `Keep ${valueOf(decision)}`,
@@ -127,10 +146,12 @@ function DecisionRow({
 
 export function Decisions({
   reading: { problem, decisions, heard, unusable },
+  at,
   drafts = [],
   record,
 }: {
   reading: DecisionsReading;
+  at: CitedIn;
   drafts?: readonly DecisionDraftRow[];
   record: (input: RecordInput) => Promise<string | null>;
 }) {
@@ -172,7 +193,13 @@ export function Decisions({
         {[...rows]
           .sort(([, a], [, b]) => a.label.localeCompare(b.label))
           .map(([code, row]) => (
-            <DecisionRow key={code} row={row} refusal={problem?.message ?? null} record={record} />
+            <DecisionRow
+              key={code}
+              row={row}
+              at={at}
+              refusal={problem?.message ?? null}
+              record={record}
+            />
           ))}
       </ul>
       {heard.length > 0 && (

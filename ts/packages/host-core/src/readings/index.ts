@@ -75,10 +75,29 @@ type Basis = Extract<Decision, { kind: "value" }>["basis"];
 export function checkInputs(
   basis: Basis,
   current: ReadonlyMap<ReadingName, ConsumedReading>,
+  covers: Iterable<DecisionSubject> = basis?.covers ?? [],
 ): InputsCheck {
-  if (!basis?.inputs.length)
-    return { state: "cant-check", reason: "it was recorded without the values it was based on" };
-  const changes: Extract<InputsCheck, { state: "changed" }>["changes"] = [];
+  const unbased: InputsCheck = {
+    state: "cant-check",
+    reason: "it was recorded without the values it was based on",
+  };
+  if (!basis) return unbased;
+  const before = new Set(basis.covers);
+  const after = new Set(covers);
+  const labelOf = (subject: DecisionSubject) =>
+    [...current.values()].flatMap((read) => (read.ok && read.rows.get(subject)?.label) || [])[0] ??
+    subject;
+  const changes: Extract<InputsCheck, { state: "changed" }>["changes"] = [
+    ...new Set([...before, ...after]),
+  ]
+    .filter((subject) => before.has(subject) !== after.has(subject))
+    .map((subject) => ({
+      label: labelOf(subject),
+      field: "covered",
+      recorded: { value: before.has(subject) },
+      current: { value: after.has(subject) },
+    }));
+  if (!basis.inputs.length && !changes.length) return unbased;
   const unread: string[] = [];
   for (const { reading, subject, values } of basis.inputs) {
     const now = current.get(reading);

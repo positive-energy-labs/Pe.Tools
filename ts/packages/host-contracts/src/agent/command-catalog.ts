@@ -52,6 +52,7 @@ import {
   targetsStageRequestSchema,
   targetsStageResultSchema,
 } from "./design-alternatives.ts";
+import { citationPlaceSchema, CITATIONS_PATH } from "./decision.ts";
 import { familiesObservationSchema, familiesObservationSummarySchema } from "./families.ts";
 import { parsedDocViewSchema } from "./grounded-doc.ts";
 import { placesReadingSchema } from "./places.ts";
@@ -173,7 +174,7 @@ function door(owner: ReturnType<typeof route>["owner"]) {
       input: query
         ? transport.input.refine(({ query: raw }) => query.safeParse(raw).success, {
             path: ["query"],
-            message: "Invalid catalog filters",
+            message: "Invalid query parameters",
           })
         : transport.input,
     };
@@ -475,6 +476,14 @@ export const httpRoutes = {
     targetsStageRequestSchema,
     targetsStageResultSchema,
     axes("Document", "SessionWrite", "Bounded"),
+  ),
+  "decisions.citation": pe(
+    "GET",
+    `${CITATIONS_PATH}/:sha256`,
+    none,
+    z.unknown(),
+    axes("None", "Read", "Bounded"),
+    { format: "asset", query: citationPlaceSchema },
   ),
   "space.scene-artifact": pe(
     "GET",
