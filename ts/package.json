@@ -27,6 +27,7 @@
     "test:browser:j10": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/j10-timeline-web.ts",
     "test:browser:stop-sync": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/stop-sync-web.ts",
     "test:browser:pod-examples": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/pod-examples.ts",
+    "test:browser:hydronic": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/hydronic.ts",
     "codegen": "pnpm --fail-if-no-match --filter @pe/host-contracts codegen && node packages/product-catalog/scripts/codegen.ts && node scripts/refresh-command-table.ts",
     "codegen:check": "node packages/host-contracts/scripts/ops-catalog-hash.ts && pnpm --fail-if-no-match --filter @pe/host-contracts codegen:check && node packages/product-catalog/scripts/codegen.ts --check && node scripts/refresh-command-table.ts --check",
     "verify": "node scripts/verify.ts",
