@@ -327,6 +327,7 @@ public sealed class SpaceRouteTests {
         var across = Open(drawn, new(12, 1, 2, 18, 11, 8), kind);
         UnknownAt(Body7, across.Solve(check));
         Assert.That(across.Solve(Corridor).Certified.Single().LengthFt, Is.GreaterThan(28), "the search goes around the extent");
+        UnknownAt(Body7, Open(drawn, new(12, 1, 2, 18, 10 - .5 - .167 - 1e-6, 8), kind).Solve(check));
         var blind = Open(drawn, null, kind).Solve(check);
         Unknown(blind);
         Assert.That(blind.Advisory.Single().Reason, Is.EqualTo("Unverified solid for body-7."));
