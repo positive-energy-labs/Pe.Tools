@@ -13,10 +13,9 @@ public class BridgeProjectHomeTests {
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var folder = Directory.CreateDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"pe-stamp-{Guid.NewGuid():N}")).FullName;
         try {
-            _ = OpRegistry.RegisterFromLoadedPeAssemblies();
+            var ops = OpRegistry.Read([typeof(ProjectHomeOps).Assembly]);
             (ProjectHomeGetData? Data, object? Error) Run(string key, JObject request) {
-                Assert.That(OpRegistry.TryGet(key, out var op), Is.True);
-                var run = OpRunner.RunAsync(op!, request.ToString(), new ProjectDocument(document), CancellationToken.None)
+                var run = OpRunner.RunAsync(ops[key], request.ToString(), new ProjectDocument(document), CancellationToken.None)
                     .GetAwaiter().GetResult();
                 return (run.Response as ProjectHomeGetData, run.Error);
             }
