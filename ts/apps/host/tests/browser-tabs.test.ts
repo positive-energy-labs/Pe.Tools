@@ -37,6 +37,10 @@ test("tabs become spans that end on change, on close and when the Host stops", (
     { ...docs, title: "Load calc v2" },
     { ...call, meet: { ...quiet, presenting: true } },
   ]);
+  const live = (asOfMs: number) =>
+    readBrowserTabs(db.db, t0, t0 + 600_000, asOfMs).map(({ through }) => through - t0);
+  expect(live(t0 + 70_000)).toEqual([10_000, 15_000, 10_000, 70_000, 70_000]);
+  expect(live(t0 + 300_000)).toEqual([10_000, 15_000, 10_000, 50_000, 50_000]);
   new BrowserTabs(db).observe(t0 + 60_000, []);
   const all = readBrowserTabs(db.db, t0, t0 + 120_000);
   for (const each of all) row.parse(each);

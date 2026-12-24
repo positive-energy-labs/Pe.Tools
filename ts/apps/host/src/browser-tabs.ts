@@ -161,7 +161,7 @@ export function readBrowserTabs(db: CoreDb, fromMs: number, toMs: number, asOfMs
             source: "browser" as const,
             at,
             id: key,
-            through: Math.max(at, Math.min(through ?? seen, asOfMs)),
+            through: Math.max(at, through ?? (asOfMs - seen <= 60_000 ? asOfMs : seen)),
             end: through === null ? ("unknown" as const) : ("ended" as const),
             tab,
             url,
