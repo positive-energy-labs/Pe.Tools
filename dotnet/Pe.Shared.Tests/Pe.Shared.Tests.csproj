@@ -21,6 +21,7 @@
 
     <ItemGroup>
         <Compile Include="..\..\eng\PrivateFixtures.cs" Link="PrivateFixtures.cs" />
+        <Compile Include="..\Pe.Shared.Portable.Tests\Scripting\ShippedPods.cs" Link="Scripting\ShippedPods.cs" />
     </ItemGroup>
 
     <ItemGroup>
