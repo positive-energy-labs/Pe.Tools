@@ -744,7 +744,10 @@ function strand(
 
 export function makeWorkRoutes(): WorkRoutes["Service"] {
   const rules = new Map<string, Parameters<WorkRoutes["Service"]["register"]>[1]>();
+  let derived: Parameters<WorkRoutes["Service"]["derive"]>[0] = () => undefined;
+  const ruleOf = (route: string) => rules.get(route) ?? derived(route);
   return WorkRoutes.of({
+    derive: (lookup) => void (derived = lookup),
     check: (route, doc, prior) => {
       if (route === SPACE_PROPOSALS_ROUTE)
         return new Refused({
@@ -752,20 +755,22 @@ export function makeWorkRoutes(): WorkRoutes["Service"] {
           status: 409,
           message: "Stage spatial proposals on a design alternative revision.",
         });
-      const rule = rules.get(route);
+      const rule = ruleOf(route);
       if (!rule)
         return new Refused({
           problem: "work.route-unknown",
           status: 409,
           message: `Nothing here declares '${route}' Work. It stays readable, but cannot be changed.`,
         });
+      if (rule.closed)
+        return new Refused({ problem: "work.closed", status: 409, message: rule.closed });
       const problem = introducedProblem(rule.problems, prior, doc);
       return problem
         ? new Refused({ problem: "work.invalid", message: problemText(problem), status: 422 })
         : null;
     },
     read: (route, doc) => {
-      const problems = rules.get(route)?.problems ?? (() => []);
+      const problems = ruleOf(route)?.problems ?? (() => []);
       return {
         doc: usableWork(problems, doc),
         problems: problems(doc).map((problem) => ({
@@ -774,7 +779,7 @@ export function makeWorkRoutes(): WorkRoutes["Service"] {
         })),
       };
     },
-    defaults: (route) => rules.get(route)?.defaults?.() ?? {},
+    defaults: (route) => ruleOf(route)?.defaults?.() ?? {},
     register: (route, entry) => {
       rules.set(route, entry);
       return () => {

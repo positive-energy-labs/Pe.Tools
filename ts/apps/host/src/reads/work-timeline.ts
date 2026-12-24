@@ -82,7 +82,7 @@ const workTimelineDeps = (members: readonly WorkKey[], document?: WorkKey) => {
     ...(document?.binding === "document"
       ? [feedDep.document(document.target), feedDep.receipts(document.target)]
       : []),
-    ...settingOwnerNames.flatMap((owner) =>
+    ...settingOwnerNames().flatMap((owner) =>
       (["user", "firm", "project"] as const).map((tier) => feedDep.settings(tier, owner)),
     ),
   ];

@@ -109,6 +109,8 @@ export function cellEditor(deps: CellEditDeps) {
       if (!held) return `Read ${product} Work first and send the revision you saw`;
       const closed = deps.closed(product);
       if (closed) return closed;
+      if (!deps.workspace.spec(product))
+        return `Nothing here declares '${product}' Work. It stays readable, but cannot be changed.`;
       const sheet = deps.workspace.sheet(product);
       const bound = sheet?.bindings[cell];
       const own = bound ? undefined : productCells(product)?.[cell];

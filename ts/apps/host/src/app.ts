@@ -1,3 +1,4 @@
+import { podProducts } from "./pod-index.ts";
 import { NodeHttpClient, NodeHttpServerRequest, NodeServices } from "@effect/platform-node";
 import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
 import { catalogWorkSpecs } from "./catalog-work-actions.ts";
@@ -781,6 +782,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       ];
       const workspace = new RouteWorkspace({
         registrations,
+        derived: () => podProducts().map(({ product, closed }) => ({ spec: product.work, closed })),
         workRead: yield* WorkRead,
         workWrite: yield* WorkWrite,
         workRoutes: yield* WorkRoutes,

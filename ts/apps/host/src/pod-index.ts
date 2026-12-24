@@ -33,6 +33,8 @@ import { homeIdOf } from "./home-file-kind.ts";
 import { PAGE_MEDIA } from "./page-artifacts.ts";
 import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
 import { podModelSchema, type PodModel } from "./pod-model.ts";
+import { podIdTaken, podProduct, type PodProduct } from "./pod-product.ts";
+import { servePodProducts } from "@pe/product-catalog/contracts";
 import { productPodsRootPath } from "./product-paths.ts";
 
 import { contributionKindSchema, pageNeedsSchema } from "@pe/host-contracts/agent";
@@ -66,6 +68,7 @@ export type PackageContribution = {
 };
 export type AdmittedPackage = {
   rereadFailure?: string;
+  product?: PodProduct;
   for?: PodModel;
   id: string;
   name: string;
@@ -104,7 +107,7 @@ const backgroundHomeTimeoutMs = 45_000;
 const staleInFlightMs = 60_000;
 const POD_ENABLED_NS = "pod-enabled";
 const SKILLS_ID = "product:skills";
-const FATAL = new Set(["PackageMemberInvalid", "DuplicatePodId"]);
+const FATAL = new Set(["PackageMemberInvalid", "DuplicatePodId", "PodIdTaken"]);
 const DEBRIS = new Set(
   ".state output bin obj node_modules .git .vs .idea .cache cache dist .artifacts".split(" "),
 );
@@ -396,10 +399,16 @@ async function readPackageDirectory(
       return [];
     }
   });
+  const name = typeof value.name === "string" ? value.name : value.id;
+  const taken = podIdTaken(value.id);
+  if (taken) diagnostics.push(problem("PodIdTaken", "pod.json", taken));
+  const declared = taken ? { problems: [] } : podProduct(value.id, name, value);
+  for (const text of declared.problems) diagnostics.push(problem("InvalidCell", "pod.json", text));
   return {
     id: value.id,
+    product: declared.product,
     for: value.for === undefined ? undefined : podModelSchema.parse(value.for),
-    name: typeof value.name === "string" ? value.name : value.id,
+    name,
     version: typeof value.version === "string" ? value.version : "",
     folder,
     directory,
@@ -456,7 +465,7 @@ async function walkPodsHome(
       } catch (err) {
         signal.throwIfAborted();
         const prior = priorByDir.get(rootKey(dir));
-        if (prior && isIo(err)) packages.push({ ...prior, rereadFailure: message(err) });
+        if (prior) packages.push({ ...prior, rereadFailure: message(err) });
         else unreadable.push({ folder: entry.name, message: message(err) });
       }
     }),
@@ -634,6 +643,8 @@ const readFlag = (root: StateRoot, key: string) =>
   readKvJson(root, POD_ENABLED_NS, key, z.boolean()) ?? true;
 const writeFlag = (root: StateRoot, key: string, enabled: boolean) =>
   writeKvJson(root, POD_ENABLED_NS, key, enabled, z.boolean());
+const closedBy = (problem: string | undefined) =>
+  problem && `This Pod cannot be read just now (${problem}), so its values cannot be changed.`;
 const fatalError = (pod: AdmittedPackage) => {
   const errs = pod.diagnostics.filter((d) => FATAL.has(d.code));
   return errs.length ? errs.map((d) => d.message).join("; ") : undefined;
@@ -641,6 +652,8 @@ const fatalError = (pod: AdmittedPackage) => {
 
 let serving: PodIndex | undefined;
 export const bindPodIndex = (index: PodIndex | undefined) => void (serving = index);
+export const podProducts = () => serving?.products() ?? [];
+servePodProducts(() => podProducts().map(({ product }) => product));
 export const reconcilePackageChanges = async () => void (await serving?.refresh());
 
 export async function activateImportedPackage(id: string, podsRoot: string) {
@@ -826,7 +839,15 @@ export function createPodIndex(
       await queue.catch(() => {});
       notify();
     },
-    packages: (): AdmittedPackage[] => (listingProblem ? [] : current.packages.filter(isActive)),
+    packages: (): AdmittedPackage[] => current.packages.filter(isActive),
+    products: () =>
+      current.packages
+        .filter(isActive)
+        .flatMap((pod) =>
+          pod.product
+            ? [{ product: pod.product, closed: closedBy(pod.rereadFailure ?? listingProblem) }]
+            : [],
+        ),
     skills: (): SkillSnapshot[] => (flagOf(SKILLS_ID) ? builtinPeaSkillSnapshots() : []),
     close: async () => {
       closed = true;

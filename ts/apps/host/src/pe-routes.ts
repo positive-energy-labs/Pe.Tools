@@ -287,7 +287,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     workspace: work,
     documents: openDocuments,
     admit: homes.admit,
-    closed: (route) => hostAuthoredRefusal(work.spec(route)) ?? null,
+    closed: (route) => hostAuthoredRefusal(work.spec(route)) ?? work.closed(route) ?? null,
   });
 
   const runWorkWrite =

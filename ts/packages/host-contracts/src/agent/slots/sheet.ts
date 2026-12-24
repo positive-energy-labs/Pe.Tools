@@ -125,7 +125,7 @@ const placementSchema = z.discriminatedUnion("at", [
     tiers: z.array(z.enum(SETTING_TIERS)).min(1).readonly(),
   }),
 ]);
-const sheetSlotDataSchema = z.strictObject({
+export const sheetSlotDataSchema = z.strictObject({
   draft: z.literal(true).optional(),
   bindings: z.record(
     z.string(),
@@ -149,7 +149,7 @@ const sheetSlotDataSchema = z.strictObject({
   ),
 });
 export type SheetSlotData = z.output<typeof sheetSlotDataSchema>;
-const domainData = (domain: Domain): DomainData => {
+export const domainData = (domain: Domain): DomainData => {
   switch (domain.kind) {
     case "text":
     case "value":
@@ -179,6 +179,33 @@ const domainData = (domain: Domain): DomainData => {
       };
     default:
       return domain;
+  }
+};
+
+export const domainOfData = (data: DomainData): Domain => {
+  switch (data.kind) {
+    case "number":
+      return data;
+    case "object":
+      return {
+        kind: "object",
+        fields: Object.fromEntries(
+          Object.entries(data.fields).map(([key, value]) => [key, domainOfData(value)]),
+        ),
+      };
+    case "options":
+      throw Error("an options domain needs a compiled product");
+    case "enum": {
+      const values: unknown = data.shape.enum;
+      if (!Array.isArray(values) || !values.length)
+        throw Error("an enum domain lists its values in shape.enum");
+      const [first, ...rest] = values.map((value) => ({ value, label: String(value) }));
+      return { kind: "enum", shape: z.fromJSONSchema(data.shape), choices: [first!, ...rest] };
+    }
+    case "text":
+      return { kind: "text", shape: z.fromJSONSchema(data.shape) as z.ZodType<string | null> };
+    case "value":
+      return { kind: "value", shape: z.fromJSONSchema(data.shape) };
   }
 };
 

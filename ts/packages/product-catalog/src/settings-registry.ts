@@ -65,7 +65,10 @@ type Declared = Parameters<typeof sheetCells>[0] & {
   readonly id: string;
   readonly settingOwners: Readonly<Record<string, SettingOwner>>;
 };
-export function assembleProducts(products: readonly Declared[]) {
+let installed: () => readonly Declared[] = () => [];
+export const servePodProducts = (source: () => readonly Declared[]) => void (installed = source);
+
+function assemble(products: readonly Declared[]) {
   const acting = products
     .filter((product) => Object.keys(product.commands).length || product.sheetWrites)
     .map((product) => standing(product.id));
@@ -76,12 +79,30 @@ export function assembleProducts(products: readonly Declared[]) {
   ];
   assertUniqueProductKeys("settings owner", declared);
   const owners: Readonly<Record<string, SettingOwner>> = Object.assign({}, ...declared);
-  const cells = new Map(products.map((product) => [product.id, sheetCells(product)]));
   return {
+    owners,
+    acting,
+    cells: new Map(products.map((product) => [product.id, sheetCells(product)])),
+  };
+}
+export function assembleProducts(builtIn: readonly Declared[]) {
+  const compiled = assemble(builtIn);
+  let held: { readonly pods: readonly Declared[]; readonly all: typeof compiled } = {
+    pods: [],
+    all: compiled,
+  };
+  const today = () => {
+    const pods = installed();
+    if (pods.length !== held.pods.length || pods.some((pod, i) => pod !== held.pods[i]))
+      held = { pods, all: assemble([...builtIn, ...pods]) };
+    return held.all;
+  };
+  return {
+    builtInSettingOwners: Object.freeze(Object.keys(compiled.owners)),
     settingOwner: (name: string): SettingOwner | undefined =>
-      Object.hasOwn(owners, name) ? owners[name] : undefined,
-    settingOwnerNames: Object.freeze(Object.keys(owners)),
-    productCells: (product: string) => cells.get(product),
-    peaStanding: (product: string) => acting.find((b) => b.home.path[1] === product),
+      Object.hasOwn(today().owners, name) ? today().owners[name] : undefined,
+    settingOwnerNames: (): readonly string[] => Object.keys(today().owners),
+    productCells: (product: string) => today().cells.get(product),
+    peaStanding: (product: string) => today().acting.find((b) => b.home.path[1] === product),
   };
 }

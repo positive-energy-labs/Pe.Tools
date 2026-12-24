@@ -72,14 +72,13 @@ export type NativeRows = {
 export function createCapabilityCatalogSource(options: {
   readOps: (scope: HostSessionScope) => Promise<NativeRows>;
   readRecents: () => Promise<unknown>;
-  registrations: readonly HostWorkRegistration[];
+  routes: () => readonly HostWorkRegistration["spec"][];
   machine: () => Machine;
   content?: () => Promise<CapabilityContent>;
   pageScope?: (scope: HostSessionScope) => Promise<PageBinding | undefined>;
   pages?: (scope: HostSessionScope, pointer: string) => Promise<ListedRows>;
   revitCommands?: (scope: HostSessionScope) => Promise<RevitCommandListing>;
 }): CapabilityCatalogSource {
-  const routes = options.registrations.map((registration) => registration.spec);
   const entries = new Map<string, Entry>();
   const recents = recentsSource(options.readRecents);
   let trimScheduled = false;
@@ -310,7 +309,7 @@ export function createCapabilityCatalogSource(options: {
               : pageRows,
             ops: availabilityKnown ? (native.operations ?? []) : [],
             availabilityKnown,
-            routes,
+            routes: options.routes(),
           },
           scriptSourceRevision,
         ),

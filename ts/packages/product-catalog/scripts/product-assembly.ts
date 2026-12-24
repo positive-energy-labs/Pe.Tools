@@ -187,6 +187,7 @@ export function renderProductAssembly(checkout: string) {
       [productAssemblyPaths.contracts]: source(
         'import { readingRequestSchema } from "@pe/host-contracts/agent";',
         'import { assembleProducts } from "./settings-registry.ts";',
+        'export { servePodProducts } from "./settings-registry.ts";',
         'import { z } from "zod";',
         'import { assertOneHomeOwner, assertUniqueProductKeys } from "./assembly-checks.ts";',
         ...contractImports,
@@ -199,7 +200,7 @@ export function renderProductAssembly(checkout: string) {
         "  /** Every retained reading the declarations name, so `ReadingRequest` holds each one. */",
         "  interface ProductReadings { declared: Declared }",
         "}",
-        "export const { settingOwner, settingOwnerNames, productCells, peaStanding } = assembleProducts(products);",
+        "export const { builtInSettingOwners, settingOwner, settingOwnerNames, productCells, peaStanding } = assembleProducts(products);",
         "const headersByProduct = products.map(product => product.basisHeaders);",
         'assertUniqueProductKeys("basis header", headersByProduct);',
         "export const readingBasisHeaders = (headers: Readonly<Record<string, string | undefined>>) => ({",
