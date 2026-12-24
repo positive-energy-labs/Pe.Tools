@@ -701,6 +701,32 @@ export const routeDeclarations = {
       },
     },
   },
+  sizing: {
+    fields: { unit: opened(512), unitSearch: search, unitSort: nameSort, selected },
+    agent: { policy: "Choose unit through unit, using the module's local identities." },
+    path: "/sizing",
+    title: "Sizing",
+    manifest: {
+      product: "sizing",
+      kind: "work",
+      needs: "project",
+      label: "Equipment sizing",
+      icon: "Gauge",
+      category: "Calculate loads & airflow",
+      blurb: "Choose equipment against the load report and write it to Revit",
+      aliases: ["manual s", "equipment", "capacity", "tonnage"],
+      exposure: "Main",
+      listed: true,
+      runtimeNeed: "Revit for model reads and writes",
+      resume: "document",
+      surfaces: fullWindow,
+      panes: {
+        units: { title: "Units", purpose: "Match report systems to units and see what is short" },
+        unit: { title: "Unit", purpose: "Compare one unit with its loads and record a choice" },
+        write: { title: "Write", purpose: "Compare recorded values with Revit and write them" },
+      },
+    },
+  },
   takeoffs: {
     fields: {
       views: { ...set(z.array(z.string()).default([])), document: true },
