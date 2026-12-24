@@ -14,6 +14,7 @@ import { heavyReadCacheLayer } from "../src/cache/index.ts";
 import { homeReadLayer } from "../src/homes/index.ts";
 import { checkpointHistoryLayer } from "../src/history/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
+import { Readings } from "../src/readings/index.ts";
 import { rehearsalOutcomesLayer } from "../src/rehearsal/index.ts";
 import { designSelectionResolverLayer } from "../src/selection/index.ts";
 import { spaceObservationsLayer } from "../src/space/index.ts";
@@ -123,6 +124,7 @@ function makeTestReadHost(options: {
     historyLayer,
     clock,
     ReadRegistry.from(options.definitions),
+    Readings.layer,
   ).pipe(Layer.provideMerge(mem.layer));
 
   const baseDoorLayer = ReadDoorLive.pipe(Layer.provideMerge(depsLayer));
