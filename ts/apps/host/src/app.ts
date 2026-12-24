@@ -81,6 +81,7 @@ import { MachineOwner } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import type { ActivityHistory } from "./activity.ts";
+import { bluebeamSessionsRoot } from "./bluebeam-sessions.ts";
 import { activityReader } from "./reads/shell-activity.ts";
 import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
@@ -761,7 +762,12 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     Effect.gen(function* () {
       const facts = yield* openHostFacts();
       facts.subscribe((yield* ReceiptExport).onFact);
-      readRuntime.shellActivity = activityReader(yield* AuthorityDb, facts, options.activity);
+      readRuntime.shellActivity = activityReader(
+        yield* AuthorityDb,
+        facts,
+        options.activity,
+        bluebeamSessionsRoot(),
+      );
       const observations = new RevitObservations(facts, options.activity);
       if (revit) yield* observeDocuments(observations);
       const history = yield* CheckpointHistory;

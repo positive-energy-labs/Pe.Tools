@@ -69,6 +69,17 @@ const row = z.discriminatedUnion("source", [
     ]),
   }),
   z.strictObject({
+    source: z.literal("bluebeam"),
+    ...observation,
+    session: z.string().min(1).max(64),
+    text: z.string().max(512),
+    markup: z.string().min(1).max(64).nullable(),
+    document: z
+      .strictObject({ id: z.int().positive(), name: z.string().min(1).max(512).nullable() })
+      .nullable(),
+    page: z.int().positive().nullable(),
+  }),
+  z.strictObject({
     source: z.literal("document"),
     ...fact,
     action: z.enum(["document-opened", "document-moved", "document-closed"]),
@@ -124,7 +135,7 @@ const row = z.discriminatedUnion("source", [
 
 export const shellActivity = {
   key: "shell.activity",
-  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
+  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Bluebeam rows are this person's own Studio session actions as Bluebeam recorded them, on Bluebeam's clock. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
   input: z
     .strictObject({ ...range, after: cursor.optional() })
     .refine(({ fromMs, toMs }) => fromMs < toMs, "fromMs must precede toMs"),
@@ -141,6 +152,7 @@ export const shellActivity = {
       activity: z.enum(["retained-only", "evicted"]),
       hostFacts: z.enum(["retained-only", "gap"]),
       skippedSyncs: z.int().nonnegative(),
+      bluebeam: z.enum(["absent", "read", "unreadable"]),
       foregroundMs: ms,
       excludedMs: ms,
       unknownMs: ms,

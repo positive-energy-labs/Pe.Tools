@@ -5,6 +5,7 @@ import { Clock, Effect } from "effect";
 import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { activityEvicted, readActivity, type ActivityHistory } from "../activity.ts";
+import { readBluebeamSessions } from "../bluebeam-sessions.ts";
 import type { HostFactEntry, HostFacts } from "../host-facts.ts";
 import { datedSyncs } from "../sync-store.ts";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
@@ -125,6 +126,7 @@ function project(
   db: CoreDb,
   facts: HostFacts,
   recorder: Recorder,
+  bluebeamRoot: string | undefined,
   { fromMs, toMs, after }: Args,
   now: number,
 ) {
@@ -167,6 +169,8 @@ function project(
       captureOutcome: capture.outcome,
     });
   }
+  const bluebeam = readBluebeamSessions(bluebeamRoot, fromMs, until);
+  rows.push(...bluebeam.rows);
   const totals = partition(rows, { fromMs, toMs: Math.max(fromMs, asOfMs) });
   rows.sort((a, b) => a.at - b.at);
   const coverage: Page["coverage"] = {
@@ -177,6 +181,7 @@ function project(
     activity: activityEvicted(db) ? "evicted" : "retained-only",
     hostFacts: missingFacts ? "gap" : "retained-only",
     skippedSyncs,
+    bluebeam: bluebeam.state,
   };
   return { rows, coverage, asOfMs };
 }
@@ -228,6 +233,7 @@ export const activityReader = (
   authority: AuthorityDb["Service"],
   facts: HostFacts,
   recorder: Recorder,
+  bluebeamRoot?: string,
 ) =>
   Effect.fn("Activity.read")(function* (args: Args) {
     const now = yield* Clock.currentTimeMillis;
@@ -235,7 +241,7 @@ export const activityReader = (
     return yield* authority
       .read((db) => {
         try {
-          return page(project(db, facts, recorder, args, now), args);
+          return page(project(db, facts, recorder, bluebeamRoot, args, now), args);
         } catch {
           return unavailable();
         }
