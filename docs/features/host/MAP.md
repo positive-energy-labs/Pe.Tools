@@ -352,3 +352,105 @@ Needs first: W0, and two local-only refs made reachable from the workbench (`adr
 - Both hosts on the Windows PC share one Autodesk sign-in, so J1 cannot show two authors without the owner or a coworker.
 - Whether the SDK can discard unsynced changes on open, and cloud download through SDK beta.256 driven live.
 - The "three unit parsers" S5 names and the 1,800 lines S4 replaces were not found by the agent.
+
+## 11. Verified crusade plan (`foundations-20261224`)
+
+Verified on `4aa73c552f` across 9 independent read-only passes (7 lane audits + Fable rework/floor challenge + Opus 3p cross-provider DAG/verification challenge). Baseline `pnpm --dir ts verify` (235 guards, 329 host, 268 host-core, 33 browser), `Pe.Shared.Portable.Tests` (441/441), and Linux R24/R25/R26 `Pe.App` builds are green. Both `t3/editable-settings-grid` (`582c79795a`) and ADR 0078 (`e1897cfda5`) are present locally.
+
+### Ceiling and waves (Pe.Tools production LOC; tests and `tools/` tracked separately; SDK repo ceiling `+300L` in `RULES.md`)
+
+Ceiling: +4800L
+
+Wave: 0 w0/drive w0/base w0/sdk
+Wave-Status: 0 ACTIVE
+Wave: 1 w1/s1-1 w1/s2-1 w1/s2-2 w1/s6-1 w1/s6-4 w1/s4-2
+Wave: 2 w2/s3-1a w2/s5-2 w2/s6-3 w2/o-1
+Wave: 3 w3/s3-1b w3/s5-1 w3/s1-3 w3/s6-2 w3/s4-3
+Wave: 4 w4/s2-3 w4/s5-3 w4/s4-4 w4/s1-4 w4/s1-5
+
+### Uncalibrated estimates (moved production LOC `<lines>L` = added + deleted; sign = net direction)
+
+- Estimate: w0/drive 2h 10L 0
+- Estimate: w0/base 3h 360L +
+- Estimate: w0/sdk 6h 40L 0
+- Estimate: w1/s1-1 4h 200L +
+- Estimate: w1/s2-1 3h 190L +
+- Estimate: w1/s2-2 5h 330L +
+- Estimate: w1/s6-1 7h 370L -
+- Estimate: w1/s6-4 3h 185L +
+- Estimate: w1/s4-2 5h 530L -
+- Estimate: w2/s3-1a 8h 800L +
+- Estimate: w2/s5-2 9h 760L +
+- Estimate: w2/s6-3 7h 370L +
+- Estimate: w2/o-1 5h 250L +
+- Estimate: w3/s3-1b 6h 680L -
+- Estimate: w3/s5-1 8h 640L +
+- Estimate: w3/s1-3 10h 870L +
+- Estimate: w3/s6-2 10h 680L +
+- Estimate: w3/s4-3 8h 500L +
+- Estimate: w4/s2-3 6h 340L +
+- Estimate: w4/s5-3 10h 670L +
+- Estimate: w4/s4-4 7h 350L +
+- Estimate: w4/s1-4 7h 410L +
+- Estimate: w4/s1-5 5h 770L -
+
+### Rework traps removed from Section 10
+
+1. **S2-1 → S3-1:** `w1/s2-1` switches ~8 stored finding-id derivations + `DuctHealth.cs` to `UniqueId` on Linux (shuffled-`elementId` property test, 0 Revit seat); renumbering runs once in J1 on decision files.
+2. **S3-1 + S3-3:** Merged into `w2/s3-1a` (multi-valued fold, contested resolution, withdrawal, last-heard from day one in `cache.db`, create-only `ContentStore`, plus A7 hash-named citation sharing). `w3/s3-1b` moves Ducts verdicts + roles onto it and deletes `stored-rulings.ts`.
+3. **S5-2 + S1-2 before S5-1 & S1-3:** `w2/s5-2` builds the one cell-edit verb (cell id = write target, setting home + project tier + user-tier standing permission R15/R27, deleting `settingOwners` lookups, spec = `settings-file-work.test.ts` from `582c79795a`). `w3/s5-1`, `w3/s1-3` (`pe.cells`), and `w4/s5-3` (J5) all build once on that verb.
+4. **One SDK beta (`0.1.0-beta.257`):** `w0/sdk` ships K2 (helper result + required policy + newly-borrowed `UniqueId`s) and K1 (`DocumentObservation` `UniqueId` index + ABI) together in one release adopted before Session A.
+5. **S6-3 decoupled from S6-2:** `w2/s6-3` puts typed before/after values on `DuctWrite`/`ParameterTarget` directly after `w1/s6-1`, so J2 put-back can be shown to the owner early (Session B).
+6. **S1-3 / S1-4 / S1-5 decoupled:** `w3/s1-3` includes `pe.read` → read door and proves on `snowdon-circuits`, so Hydronic is written once from outside in `w4/s1-4` and `w4/s1-5` runs in parallel with `w4/s1-4`. Control Pod is public `examples/pods/activity`.
+7. **S4-1 narrowed:** Fans & Duct systems already share `resolveInputs`. `w3/s4-3` ships the thin shared reading registry (`publish`/`consume` + input-basis needs-review) for J3/J4; rewriting Ducts' existing internal assembly defers to W5 before Sizing (logged in `OWNER-QUEUE.md`).
+
+### Five-Line Seam Contracts
+
+1. **Decision store (`w0/base`, `w2/s3-1a`, `w3/s3-1b`):**
+   - **Source of Truth:** Write-once SHA-256-named JSON files under `<project-home>/.pe/decisions/<set>/<sha>.json` and citation blobs under `<project-home>/.pe/blobs/<sha>`; local fold lives in disposable `cache.db`, never `pe.db`.
+   - **Identity Key:** Portable `SubjectRef` via `subjectCodec(decisionSetIdSchema)` (no `DocumentKey` in `placement` or `source`) + optional pair subject + ruling kind + cell name + `PersonKey` (`Application.Username`).
+   - **Effect Stamper & Durability:** Create-only `ContentStore` (`priorSha256: null`), never journaled `HomeDoor`; readers verify SHA-256 of bytes before folding; partial/renamed files ignored.
+   - **Wire/Package Boundary:** `ts/packages/host-contracts/src/agent/{decision-key,decision}.ts`; `ts/packages/host-core/src/decisions/`.
+   - **Deleted Owner:** `_PE_DuctLosses` `Verdicts` & `roles` maps, `stored-rulings.ts`, silent last-writer-wins.
+2. **Product record & Work (`w0/base`, `w1/s1-1`, `w3/s1-3`, `w4/s1-5`):**
+   - **Source of Truth:** Compiled built-in declarations + `pod-index` last-good scan (`pod.json`), recomputed on use; stored Work bytes in `pe.db`.
+   - **Identity Key:** `productId` (unique across built-in routes, Work routes, setting owners; collisions refused at admission) + document key.
+   - **Effect Stamper & Durability:** Patch stored Work in place on decode or `schemaVersion` mismatch (never substitute defaults); validate only touched cells on edit/undo; `PersonKey` or `pea` as author (`page` is surface only).
+   - **Wire/Package Boundary:** `product()` record in `host-contracts/src/agent/product.ts`; single Page call `pe.cells`; `pe.read` routed through `reads.value` with resolved-opening headers.
+   - **Deleted Owner:** Frozen catalog route list, `settingOwners` lookups, `pe.state`, `PageState`, `page.{state,append,text}`, `pe_page_append`, per-Page `EventSource`, Pod schema versions.
+3. **Unified cell edit & review (`w0/base`, `w2/s5-2`, `w3/s5-1`, `w4/s5-3`):**
+   - **Source of Truth:** `pe.db` Work rows for drafts; settings files / Revit parameters for committed homes.
+   - **Identity Key:** Cell id = write target (`UniqueId` + parameter, or tier + setting address), never `binding:row`; edits grouped by `gestureId` with separate `proposedBy` and `acceptedBy`.
+   - **Effect Stamper & Durability:** Staging across drafts is atomic (R33 stale-draft check aborts whole paste naming the cell); apply across homes is per-home with individual outcome receipts; Pea stages by default unless user-tier per-product permission allows apply/record.
+   - **Wire/Package Boundary:** `host-contracts/src/agent/{edit-meta,cell-kind}.ts`, single host cell-edit verb used by Web, Pea, and `pe.cells`.
+   - **Deleted Owner:** Per-caller `cellPatches` resolution, `binding:row` cell ids, Pea direct-apply bypass, duplicate C#/TS measured parsers.
+4. **Readings & Airflow (`w0/base`, `w1/s4-2`, `w3/s4-3`, `w4/s4-4`):**
+   - **Source of Truth:** Named reading declarations with fields, units, and tolerances; recorded decisions store exact input values + member set + calc version; needs-review is always recomputed.
+   - **Identity Key:** Reading name (`loads.report`, `rooms.cfm`, `mep.system.members`) + subject `UniqueId`.
+   - **Effect Stamper & Durability:** Missing reading reports "can't check", never clean; `.r10` extracted once via `Pe.Rhvac.Tool inspect` and cited by SHA-256 hash.
+   - **Wire/Package Boundary:** `host-contracts/src/agent/reading-handle.ts`, `host-core/src/readings/`.
+   - **Deleted Owner:** `extract-rhvac.ps1`; `takeoffs.sync` null stays Owed outside W1.
+5. **Revit execution, SDK & write record (`w0/sdk`, `w1/s6-1`, `w1/s6-4`, `w2/s6-3`, `w3/s6-2`, `w2/o-1`):**
+   - **Source of Truth:** SDK `DocumentSandbox` transaction result + `DocumentObservation` `UniqueId` change feed, folded into local `pe.db` receipt store (never shared folder, R23).
+   - **Identity Key:** Request id + element `UniqueId` + parameter target; model state carries both `DocumentBasis` (same opening) and version GUID + save number (across reopen).
+   - **Effect Stamper & Durability:** Non-committed returns reason + failures + newly-borrowed `UniqueId`s; put-back writes only when live value equals receipt's after-value; Stop never implies Sync; dialog dismiss requires seat lease and classifies `NotSent`/`SentEffectUnknown`.
+   - **Wire/Package Boundary:** `Pe.Revit.Sdk` `0.1.0-beta.257` + single C#→TS generated receipt contract (`ScriptChanges` evolved).
+   - **Deleted Owner:** Blanket failure handling (`ScheduleCellApplier`, `ParameterValueApplier`, `ScheduleBridgeOps`, `FamilyProcessingPipeline.Load`), dead `ProcessFamily.Process`/`ProcessAndSaveVariant`, `HomeDoor` script block, counts-only `Touched.Wrote`, `basis: null`, `ModelWrite.Transact`, `"keep work"` on force stop.
+
+### Compressed Revit seat schedule (~14.0h total vs 21h+2h paper)
+
+| Session | When | Contents | Hours |
+|---|---|---|---:|
+| **S0** | Day 1 (after `w0/drive`) | Live answers on `main`: linked `UniqueId` survival on link reload, K1 seed cost + Row 4, undo revision, cloud stop; captures for Linux tests; 2 `.r10` extracts (off-Revit) | 1.5 |
+| **A** | Day 4 (after W1 + `w3/s3-1b`) | S6-1 test batch (rows 1–3), S6-4 (rows 5–6, releases `w2/o-1`), S2-2 (stamp + prompt), J1-main (Host B + renumbering; Mac Drive check async off-seat) | 3.0 |
+| **B** | After W2 + W3 + `w4/s2-3`/`w4/s5-3` | S6-2 test batch (rows 7–8), J1 split & link reload, **J2 Fans put-back (owner watches)**, **J5 Sheet slice**, **W2 Open (O-1)** | 3.5 |
+| **C** | End of W4 | **J3 report-to-Ducts**, **J4 Hydronic + control Pod**, **S1-5** (3 moved Pods in one drive) | 3.0 |
+| **Reserve** | — | Fixes and repeats | 3.0 |
+| **Total** | | | **14.0** |
+
+W3 Design Track (Family Foundry Round 3 + Standards Round 3, one real case each) runs on the Linux workbench once S0 supplies the `.private/` real-project capture.
+
+### Lane-brief disagreements settled in Turn 1
+
+- **S1-1..10:** Person key via BASE `LastPerson` port (`w1/s1-1` consumes, `w1/s2-2` populates in `pe.db` `kv`); Pod scan fix (`pod-index.ts:459-460,:829`) in `w3/s1-3`; Pods-ledger restart & second-model steps added to J4; every `pe.read` through read door pending Session C timing; grid in J4 & generated route list in `w4/s1-5`; R21 one-time cutover then ADR 0078 byte-preservation (incl. `schemaVersion`); ADR 0078 + ledger + sharing line already settled on base ref.
+- **S6-1..7:** Carry both `DocumentBasis` and version GUID + save number; Timeline hand-edits deferred to W4 (R35); helper lives in SDK `DocumentSandbox` (K2); K3 lives in Pe.Tools `OwnerBlobStore`; dead `ProcessFamily.cs:108,:147` deleted; generic changed-element value reader dropped; SDK `NotSent`/`SentEffectUnknown` used in `w1/s6-4`.
