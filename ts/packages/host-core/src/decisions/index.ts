@@ -65,11 +65,14 @@ export const lastRulings = (folder: string, held: boolean) =>
 export const folderUnreachable = (folder: string) =>
   `The project folder ${folder} cannot be reached from this computer right now. Pe cannot say what has been decided there; that is not the same as nothing decided.`;
 
+const osCode = ({ cause }: ContentError) =>
+  cause instanceof Error && "code" in cause ? `, ${String(cause.code)}` : "";
+
 const unreachable = (place: ReadPlace) => (cause: ContentError) =>
   new Refused({
     problem: "decision.folder-unreachable",
     status: 503,
-    message: `The project folder ${place.label} cannot be reached from this computer right now (${cause.code}). Pe cannot say what has been decided there; that is not the same as nothing decided.`,
+    message: `The project folder ${place.label} cannot be reached from this computer right now (${cause.code}${osCode(cause)}). Pe cannot say what has been decided there; that is not the same as nothing decided.`,
   });
 
 const fits = (place: DecisionPlace) =>
@@ -79,7 +82,7 @@ const fits = (place: DecisionPlace) =>
         new Refused({
           problem: "decision.path-too-long",
           status: 409,
-          message: `The project folder ${place.label} sits ${place.rootChars} characters deep. A decision file adds ${STORE_CHARS}, and Windows and Google Drive fail near ${DECISION_PATH_LIMIT}. Nothing was written. Move the project folder to a shorter path.`,
+          message: `The project folder ${place.label} sits ${place.rootChars} characters deep, counted as a Windows path. A decision file adds ${STORE_CHARS}, and Windows and Google Drive fail near ${DECISION_PATH_LIMIT}. Nothing was written. Move the project folder to a shorter path.`,
         }),
       );
 

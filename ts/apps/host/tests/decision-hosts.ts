@@ -32,9 +32,12 @@ export const SET_A = "a".repeat(32);
 export const FOLDER = "Projects/clinic";
 export const human = { kind: "human", via: "local" } as const;
 
-export function shared(onTestFinished: (fn: () => void | Promise<void>) => void) {
+export function shared(
+  onTestFinished: (fn: () => void | Promise<void>) => void,
+  mount: string = "drive",
+) {
   const base = mkdtempSync(join(tmpdir(), "pe-decisions-"));
-  const drive = join(base, "drive");
+  const drive = join(base, mount);
   const env = (name: string, value: string) => {
     mkdirSync(value, { recursive: true });
     const old = process.env[name];

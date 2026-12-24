@@ -65,7 +65,7 @@ function writeOpenFile(file: number, bytes: Uint8Array | string, sync: boolean) 
   }
 }
 
-const NO_HARD_LINK = new Set(["ENOTSUP", "ENOSYS", "EOPNOTSUPP", "EXDEV"]);
+const NO_HARD_LINK = new Set(["ENOTSUP", "ENOSYS", "EOPNOTSUPP", "EXDEV", "EISDIR"]);
 const alreadyExists = (path: string) =>
   Object.assign(new Error(`${path} already exists`), { code: "EEXIST" });
 

@@ -16,6 +16,7 @@ import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { citedDocument } from "@pe/host-core/decisions";
 import { Effect } from "effect";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -28,7 +29,12 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
-import { decisionPlace, openCitationVerb, seedCopiedSet } from "../src/decisions-verbs.ts";
+import {
+  decisionPlace,
+  openCitationVerb,
+  seedCopiedSet,
+  windowsRootChars,
+} from "../src/decisions-verbs.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { lastPersonState, sawPerson } from "../src/last-person.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
@@ -472,6 +478,80 @@ test("Recording again with the same file repairs its damaged copy, and a coworke
   expect(await record([first.sha256])).toMatchObject({ recorded: true });
   expect(readFileSync(blob, "utf8")).toBe(words);
   expect(await ok(await b.run(openCitationVerb(sha256, at))).text()).toBe(words);
+});
+
+const MAC_MOUNT = "Library/CloudStorage/GoogleDrive-a@example.test";
+
+test("A Mac counts a Drive folder as the Windows path a coworker opens, up to the same limit", async ({
+  onTestFinished,
+}) => {
+  const below = (chars: number) => `Shared drives/${"é".repeat(chars - 14)}`;
+  for (const chars of [20, 169, 170])
+    expect(windowsRootChars(`/Users/x/${MAC_MOUNT}/${below(chars)}`)).toBe(
+      windowsRootChars(`G:\\${below(chars).replaceAll("/", "\\")}`),
+    );
+  for (const root of [
+    "G:\\Shared drives\\clinic\\Pe.Tools",
+    "C:\\Library\\CloudStorage\\x\\clinic",
+    "\\\\server\\share\\clinic",
+    "/Users/x/Documents/clinic/Pe.Tools",
+    "/Users/x/Library/CloudStorage/clinic",
+  ])
+    expect(windowsRootChars(root)).toBe(root.length);
+
+  const { drive, host } = shared(onTestFinished, MAC_MOUNT);
+  const a = host("ana");
+  a.saw("ana@firm");
+  const record = (folder: string) => {
+    mkdirSync(join(drive, folder), { recursive: true });
+    return a.record({ folder, set: SET_A, decision: value(ROOM, 420, "report"), saw: [] });
+  };
+  const rootOf = (chars: number) =>
+    `Projects/${"x".repeat(chars - "G:\\Projects\\\\Pe.Tools".length)}`;
+  expect(ok(await record(rootOf(172)))).toMatchObject({ recorded: true });
+  const refused = await record(rootOf(173));
+  expect(refused).toMatchObject({ failure: { problem: "decision.path-too-long", status: 409 } });
+  expect(JSON.stringify(refused)).toContain("sits 173 characters deep, counted as a Windows path");
+  expect(readdirSync(join(drive, rootOf(173)))).toEqual([]);
+});
+
+test("A write the disk refuses is logged once with its OS code; conflicts and failed reads are not logged", async ({
+  onTestFinished,
+}) => {
+  const { drive, store, files, host } = shared(onTestFinished);
+  const a = host("ana");
+  a.saw("ana@firm");
+  const at = { folder: FOLDER, set: SET_A };
+  const said: string[] = [];
+  const warn = console.warn;
+  console.warn = (...parts: unknown[]) => void said.push(parts.join(" "));
+  onTestFinished(() => {
+    console.warn = warn;
+  });
+  const citing = (key: DecisionKey) => ({
+    ...at,
+    decision: { ...value(key, 420, "report"), citations: [{ text: "420 CFM" }] },
+    saw: [],
+  });
+  ok(await a.record(citing(ROOM)));
+  const [blob] = readdirSync(join(store, "blobs"));
+  writeFileSync(join(store, "blobs", blob!), "420");
+  ok(await a.record(citing(JOIN)));
+  renameSync(join(drive, FOLDER), join(drive, "offline"));
+  expect(await a.read()).toMatchObject({ failure: { problem: "decision.folder-unreachable" } });
+  renameSync(join(drive, "offline"), join(drive, FOLDER));
+  expect(said).toEqual([]);
+
+  const held = readdirSync(files(SET_A));
+  const other = keyOf({ product: "rooms", cell: "cfm", subject: subject("room-8") });
+  chmodSync(files(SET_A), 0o500);
+  onTestFinished(() => chmodSync(files(SET_A), 0o700));
+  const refused = await a.record({ ...at, decision: value(other, 1, "report"), saw: [] });
+  expect(refused).toMatchObject({ failure: { problem: "decision.folder-unreachable" } });
+  expect(JSON.stringify(refused)).toContain("(denied, EACCES)");
+  expect(said).toHaveLength(1);
+  expect(said[0]).toMatch(/^Could not write a home file: Error: EACCES: permission denied/);
+  expect(readdirSync(files(SET_A))).toEqual(held);
 });
 
 test("Over HTTP a host records, reads back, refuses an unknown person, and answering copy seeds the new set", async () => {
