@@ -140,7 +140,11 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
         },
       });
       const waiting = unreviewedNote(hvac.work.doc);
-      return { sentence: [waiting, sentence].filter(Boolean).join(" "), rows };
+      const ducts = unreviewedNote(
+        calc.data?.ductSystemsWork,
+        " on the Ducts page; review them there",
+      );
+      return { sentence: [waiting, ducts, sentence].filter(Boolean).join(" "), rows };
     },
   } satisfies ComponentProps<typeof ReviewedCommandButton>;
 
