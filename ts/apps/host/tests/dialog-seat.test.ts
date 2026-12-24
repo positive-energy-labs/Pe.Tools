@@ -1,0 +1,307 @@
+import { ActionJournal, RunRegistry, writer, type RequestIdentityValue } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
+import { Context, Effect, Exit, Layer, Scope, Stream } from "effect";
+import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, test } from "vite-plus/test";
+import {
+  fakeSdk,
+  openRevit,
+  sessionCensus,
+  type SdkReply,
+} from "../../../tests/isolated-home/fake-sdk.ts";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { instancesExecutors } from "../src/instances-actions.ts";
+import { makeRevitLaunchStep } from "../src/local/contributions.ts";
+import { classifyRevitCliOpState } from "../src/local/sdk-cli-step.ts";
+import { MachineOwner, type MachineSources } from "../src/machine.ts";
+import { settle } from "./effect-test.ts";
+
+const revit = { id: "sdk-dialog", pid: 4242, processStartUtc: "2026-12-24T09:00:00.000Z" };
+const HWND = "9001";
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => {
+  for (const undo of cleanup.splice(0).reverse()) await undo();
+});
+
+const window = {
+  childTexts: ["Save changes?"],
+  handle: HWND,
+  identity: {
+    childTextDigest: "digest",
+    childTexts: ["Save changes?"],
+    handle: HWND,
+    lifetime: "life-1",
+    modal: true,
+    observationId: "observed-1",
+    observedAtUtc: "2026-12-24T10:00:00.000Z",
+    ownerTitle: "Autodesk Revit",
+    pid: revit.pid,
+    processStartUtc: revit.processStartUtc,
+    title: "Save changes",
+    windowClass: "#32770",
+  },
+  modal: true,
+  title: "Save changes",
+  windowClass: "#32770",
+};
+const dialogs = (state: string, phase: string, windows: readonly unknown[] = []) => ({
+  detail: null,
+  expectSession: "/receipts/one.json",
+  id: revit.id,
+  lifecycle: null,
+  nativeRequestId: null,
+  phase,
+  pid: revit.pid,
+  processStartUtc: revit.processStartUtc,
+  recentSessionEvent: null,
+  requestId: null,
+  sessionJournal: "/journal",
+  state,
+  target: null,
+  windows,
+});
+const lease = {
+  acquiredUtc: "2026-12-24T10:00:00.000Z",
+  actor: "Pe.Tools",
+  ahkState: "none",
+  expiresUtc: "2026-12-24T10:02:00.000Z",
+  targetPid: revit.pid,
+  targetWindow: Number(HWND),
+};
+const granted: SdkReply = {
+  result: { code: null, detail: null, lease, leaseId: "lease-1", status: "acquired" },
+};
+const refusedDismissal = (code: string, phase: string): SdkReply => ({
+  exitCode: 3,
+  diagnostics: [{ code, detail: `SDK said ${phase}` }],
+  result: dialogs("refused", phase),
+});
+
+async function host(replies: Record<string, SdkReply>) {
+  const dir = mkdtempSync(join(tmpdir(), "pe-dialog-seat-"));
+  const sdk = fakeSdk(dir);
+  sdk.say({
+    replies: {
+      "session list": sessionCensus([openRevit(revit, [])]),
+      "doc list": { result: { state: "ok", documents: [] } },
+      "session dialogs": { result: dialogs("ok", "listed", [window]) },
+      "seat acquire": granted,
+      "seat release": { result: { code: null, detail: null, status: "released" } },
+      ...replies,
+    },
+  });
+  const config = {
+    ...resolveDesktopHostConfig(),
+    revitState: {
+      kind: "isolated" as const,
+      recentsFile: join(dir, "recents.json"),
+      sessionFilesRoot: join(dir, "sdk-files"),
+      sdkEnv: {
+        PE_SESSION_FILES_ROOT: join(dir, "sdk-files"),
+        PE_SESSION_REGISTRY_ROOT: join(dir, "sdk-registry"),
+        PATH: sdk.path,
+      },
+    },
+  };
+  const none = () => Effect.succeed([]);
+  const machine = MachineOwner.layer(
+    {
+      events: Stream.never,
+      host: () => Effect.succeed({} as never),
+      peers: none,
+      sessions: none,
+      documents: () => Effect.succeed({ state: "ok", documents: [] }),
+      holdings: none,
+      attachments: none,
+      years: none,
+      update: {
+        current: () => ({ status: "idle" }) as never,
+        check: () => Effect.succeed({ status: "idle" } as never),
+        subscribe: () => () => {},
+      } as never,
+    } satisfies MachineSources,
+    { periodMs: 600_000 },
+  );
+  const scope = Scope.makeUnsafe();
+  const close = () => settle(Scope.close(scope, Exit.void));
+  cleanup.push(async () => {
+    await close();
+    closeAllSharedPeDbs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const layer = Layer.mergeAll(
+    desktopHostLayer(config, {
+      ports: {
+        authorityDb: { path: join(dir, "pe.db") },
+        cacheDb: { path: join(dir, "cache.db") },
+        blobs: { rootDir: join(dir, "blobs") },
+        contributions: { steps: [makeRevitLaunchStep("pe-revit-cli", config)] },
+      },
+    }),
+    machine,
+  );
+  const ctx = await settle(Layer.build(layer).pipe(Scope.provide(scope)));
+  const journal = Context.get(ctx, ActionJournal);
+  const identity: RequestIdentityValue = {
+    requestId: randomUUID(),
+    caller: { kind: "human", via: "local" },
+    readOnly: false,
+  };
+  const by = await settle(
+    writer(identity).pipe(Effect.provideService(RunRegistry, Context.get(ctx, RunRegistry))),
+  );
+  const commands = instancesExecutors({ config });
+  const session = {
+    selection: { id: revit.id },
+    process: { pid: revit.pid, processStartUtc: revit.processStartUtc, executable: "Revit.exe" },
+  };
+  return {
+    sdk,
+    close,
+    run: (key: string, input: object, options: { id?: string; wait?: boolean } = {}) =>
+      settle(
+        journal
+          .execute(commands[key]!, { session, ...input }, by, options)
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      ),
+    acts: () =>
+      sdk.asked().flatMap((line) => {
+        if (line.startsWith("seat ")) return [line.split(" ").slice(0, 2).join(" ")];
+        return line.includes("--dismiss") ? ["dismiss"] : [];
+      }),
+  };
+}
+const errorOf = (receipt: object) => String("error" in receipt ? receipt.error : "");
+
+describe("dismissing a Revit dialog", () => {
+  test("takes the seat for that window, dismisses the expected dialog and gives the seat back", async () => {
+    const h = await host({
+      "session dialogs --dismiss": { result: dialogs("ok", "window-closed") },
+    });
+    const receipt = await h.run("instances.dialogs", { hwnd: HWND });
+    expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+    expect(h.acts()).toEqual(["seat acquire", "dismiss", "seat release"]);
+    const asked = h.sdk.asked();
+    expect(asked.find((line) => line.startsWith("seat acquire"))).toContain(
+      `--hwnd ${HWND} --pid ${revit.pid} --holder-pid ${process.pid}`,
+    );
+    const dismissed = asked.find((line) => line.includes("--dismiss"));
+    expect(dismissed).toContain("--lease lease-1");
+    expect(dismissed).toContain("--expect-dialog observed-1");
+    expect(asked.find((line) => line.startsWith("seat release"))).toContain("--lease lease-1");
+  });
+
+  test.each([
+    ["session.dialog-lease-needed", "lease-needed"],
+    ["session.dialog-inconclusive", "inconclusive"],
+    ["session.dialog-identity-stale", "identity-stale"],
+  ])("reports %s as not sent and still gives the seat back", async (code, phase) => {
+    const h = await host({ "session dialogs --dismiss": refusedDismissal(code, phase) });
+    const receipt = await h.run("instances.dialogs", { hwnd: HWND });
+    expect(receipt.state).toBe("failed");
+    expect(receipt.steps).toMatchObject([{ state: "failed", notDispatched: true }]);
+    expect(errorOf(receipt)).toContain(code);
+    expect(h.acts()).toEqual(["seat acquire", "dismiss", "seat release"]);
+  });
+
+  test("a dismissal sent with an unknown effect may have run", async () => {
+    const h = await host({
+      "session dialogs --dismiss": {
+        exitCode: 1,
+        diagnostics: [{ code: "session.dialog-dispatch-unknown", detail: "not confirmed" }],
+        result: dialogs("failed", "inconclusive"),
+      },
+      "op result": { exitCode: 1, result: { state: "running", receipt: null, response: null } },
+    });
+    const receipt = await h.run("instances.dialogs", { hwnd: HWND });
+    expect(receipt.state).toBe("unknown");
+    expect(receipt.steps.at(-1)?.state).toBe("unknown");
+    expect(errorOf(receipt)).toContain("may have run");
+    expect(h.acts()).toEqual(["seat acquire", "dismiss", "seat release"]);
+  });
+
+  test("recovery keeps an unknown dismissal unknown", () => {
+    const response = {
+      verdict: "failed",
+      code: "session.dialog-dispatch-unknown",
+      result: { state: "failed" },
+    };
+    expect(
+      classifyRevitCliOpState("r1", {
+        exitCode: 1,
+        diagnostics: [],
+        result: {
+          state: "failed",
+          requestId: "r1",
+          receipt: { requestId: "r1", key: "session.dialogs", verdict: "failed" },
+          response,
+        } as never,
+      }),
+    ).toMatchObject({ kind: "unknown", dispatched: true });
+  });
+
+  test("names whoever holds the seat, sends nothing and takes nothing", async () => {
+    const detail = "the seat is leased to 'driver' until 2026-12-24T10:05:00Z";
+    const h = await host({
+      "seat acquire": {
+        exitCode: 3,
+        diagnostics: [{ code: "seat.lease-held", detail }],
+        result: { code: "seat.lease-held", detail, lease: null, leaseId: null, status: "refused" },
+      },
+    });
+    const receipt = await h.run("instances.dialogs", { hwnd: HWND });
+    expect(receipt.state).toBe("failed");
+    expect(receipt.steps).toEqual([]);
+    expect(errorOf(receipt)).toContain("Nothing was dismissed");
+    expect(errorOf(receipt)).toContain("leased to 'driver' until");
+    expect(h.acts()).toEqual(["seat acquire"]);
+  });
+
+  test("a dialog that is no longer open takes no seat", async () => {
+    const h = await host({});
+    const receipt = await h.run("instances.dialogs", { hwnd: "77" });
+    expect(receipt.state).toBe("failed");
+    expect(receipt.steps).toEqual([]);
+    expect(errorOf(receipt)).toContain("no longer open");
+    expect(h.acts()).toEqual([]);
+  });
+
+  test("closing the host during a dismissal gives the seat back", async () => {
+    const h = await host({
+      "session dialogs --dismiss": { result: dialogs("ok", "window-closed"), waitMs: 60_000 },
+    });
+    await h.run("instances.dialogs", { hwnd: HWND }, { id: randomUUID(), wait: false });
+    await expect.poll(h.acts, { timeout: 15_000 }).toEqual(["seat acquire", "dismiss"]);
+    await h.close();
+    expect(h.acts()).toEqual(["seat acquire", "dismiss", "seat release"]);
+  });
+});
+
+test("stopping with an edited cloud model says Revit is still open and names the model", async () => {
+  const detail =
+    "--unsaved keep cannot save 1 document(s); nothing was stopped: Tower openId o-1: save ended 'refused' [doc.save-needs-local-file]";
+  const h = await host({
+    "session stop": {
+      exitCode: 3,
+      diagnostics: [{ code: "session.unsaved-unsaveable", detail }],
+      result: {
+        id: revit.id,
+        state: "refused",
+        phase: "blocked",
+        legs: [{ name: "save", state: "refused", detail: "Tower" }],
+      },
+    },
+  });
+  const receipt = await h.run("instances.stop", { unsaved: "keep", force: false });
+  expect(receipt.state).toBe("failed");
+  expect(errorOf(receipt)).toContain(
+    "Revit is still open and nothing was lost. Not saved: Tower openId o-1",
+  );
+  expect(h.sdk.asked().find((line) => line.startsWith("session stop"))).toContain("--unsaved keep");
+});

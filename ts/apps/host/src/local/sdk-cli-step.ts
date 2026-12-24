@@ -39,10 +39,20 @@ const NOT_DISPATCHED = new Set([
   "session.dialog-identity-required",
   "session.dialog-identity-stale",
   "session.dialog-receiver-unavailable",
+  "session.dialog-lease-needed",
+  "session.dialog-inconclusive",
   "session.bad-invocation",
   "session.year-mismatch",
   "session.no-sessions-for-year",
 ]);
+
+const DISMISSAL_EFFECT_UNKNOWN = "session.dialog-dispatch-unknown";
+
+const dismissalMayHaveRun = (said?: string): AttemptOutcome => ({
+  kind: "unknown",
+  dispatched: true,
+  message: `The dismissal was sent but its effect is unknown, so it may have run. Look at Revit before trying again.${said ? ` (${said})` : ""}`,
+});
 
 type SupervisorResponse = {
   verdict?: string;
@@ -157,14 +167,18 @@ export function classifyRevitCliReply(
   const sdkSaid =
     envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
     `pe-revit ${state ?? "answered no state"}`;
-  const said =
-    options?.expectSession === "absent" &&
-    envelope.diagnostics.some((d) => d.code === "op.stale-expectation")
+  const unsaveable = envelope.diagnostics.find((d) => d.code === "session.unsaved-unsaveable");
+  const said = unsaveable
+    ? `Revit is still open and nothing was lost. Not saved: ${unsaveable.detail.split("nothing was stopped: ").at(-1)}`
+    : options?.expectSession === "absent" &&
+        envelope.diagnostics.some((d) => d.code === "op.stale-expectation")
       ? `Revit${args.includes("--year") ? ` ${args[args.indexOf("--year") + 1]}` : ""} already has a session, so nothing was started. Use that session or stop it first. (${sdkSaid})`
       : sdkSaid;
 
   if (envelope.diagnostics.some((d) => d.code === "op.queue-unresponsive"))
     return { kind: "unknown", dispatched: false, message: said };
+  if (envelope.diagnostics.some((d) => d.code === DISMISSAL_EFFECT_UNKNOWN))
+    return dismissalMayHaveRun(said);
   if (envelope.diagnostics.some((d) => d.code === "doc.missing-links"))
     return identityMatches
       ? { kind: "failed", status: 409, message: said, payload: envelope }
@@ -267,6 +281,7 @@ export function classifyRevitCliOpState(
         message: "SDK supervisor response disagreed with receipt state.",
       };
     }
+    if (answer.code === DISMISSAL_EFFECT_UNKNOWN) return dismissalMayHaveRun();
   }
 
   if (result.state === "ok" && answered) {

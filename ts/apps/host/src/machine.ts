@@ -576,7 +576,42 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     return latest;
   }
 
-  return { start, roster: sources.attachments, current: readRetainedYears };
+  const withFreshHoldings = Effect.fn("Machine.withFreshHoldings")(function* (
+    key: Agent.DocumentKey,
+  ) {
+    const machine = readRetainedYears();
+    const session = machine.revit.sessions?.find((row) =>
+      row.documents?.some((document) => document.key === key),
+    );
+    const process = session && processOf(session.row);
+    if (!session || !process || session.row.execution?.allowed !== true) return machine;
+    const attemptedAtUtc = yield* nowIso;
+    const fresh = yield* deadline(
+      sources.holdings(process),
+      `holdings:${processKey(process)}`,
+    ).pipe(
+      Effect.map((value) => ({
+        holdings: value,
+        holdingsLeg: { observedAtUtc: attemptedAtUtc, attemptedAtUtc, error: null },
+      })),
+      Effect.catchCause((cause) =>
+        Effect.succeed({
+          holdings: null,
+          holdingsLeg: {
+            ...session.holdingsLeg,
+            attemptedAtUtc,
+            error: legError(Cause.squash(cause)),
+          },
+        }),
+      ),
+    );
+    const sessions = machine.revit.sessions!.map((row) =>
+      row === session ? { ...session, ...fresh } : row,
+    );
+    return { ...machine, revit: { ...machine.revit, sessions } };
+  });
+
+  return { start, roster: sources.attachments, current: readRetainedYears, withFreshHoldings };
 });
 
 export class MachineOwner extends Context.Service<

@@ -1,6 +1,7 @@
 import type { Machine, MachineSession } from "@pe/host-contracts/agent";
 import { Button, OutcomeLine } from "@pe/ui/write";
 import { PidChip, useLifecycle } from "./lifecycle";
+import { SyncDocuments } from "./sync";
 import { useDeskDoor } from "#/frame/desk";
 import {
   custodyOf,
@@ -39,8 +40,9 @@ function SessionHealth({ session, refusal }: { session: MachineSession; refusal:
           Revit shows a dialog. Respond in that Revit window before running another action.
         </p>
       )}
+      {phase === "ready" && <SyncDocuments {...{ session, refusal }} />}
       {execution && <p className="text-ink-2">{execution}</p>}
-      <div className="min-h-row">{strip}</div>
+      <div className="flex min-h-row">{strip}</div>
     </section>
   );
 }

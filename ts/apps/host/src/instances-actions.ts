@@ -19,6 +19,8 @@ import {
   docListArgv,
   docOpenArgv,
   docSaveArgv,
+  seatAcquireArgv,
+  seatReleaseArgv,
   sessionDialogsArgv,
   sessionHrArgv,
   sessionListArgv,
@@ -30,6 +32,8 @@ import {
   type DocListResult,
   type Envelope,
   type Resolved,
+  type SeatAcquireResult,
+  type SeatReleaseResult,
   type SessionDialogsResult,
   type SessionListResult,
   type DocOpResult,
@@ -497,6 +501,43 @@ const controlRun = (
       stepId,
     );
   });
+
+const acquireDialogSeat = Effect.fn("Instances.acquireDialogSeat")(function* (
+  config: SdkCliLaunchConfig,
+  pid: number,
+  hwnd: string,
+) {
+  const { result } = yield* sdkRead<SeatAcquireResult>(
+    config,
+    seatAcquireArgv({
+      actor: "Pe.Tools",
+      hwnd,
+      pid: String(pid),
+      holderPid: String(process.pid),
+      deadline: "15s",
+    }),
+    "2 minutes",
+  );
+  if (result.status === "acquired" && result.leaseId) return result.leaseId;
+  const { lease } = result;
+  const why = lease
+    ? `the seat is leased to '${lease.actor}' until ${lease.expiresUtc}`
+    : (result.detail ?? result.code ?? "the SDK granted no seat lease");
+  return yield* productRefusal(
+    `Nothing was dismissed: ${why}. Answer the dialog in Revit, or try again once the seat is free.`,
+    result.code ?? "seat.lease-refused",
+  );
+});
+
+const releaseDialogSeat = (config: SdkCliLaunchConfig, lease: string) =>
+  sdkRead<SeatReleaseResult>(config, seatReleaseArgv({ lease, deadline: "15s" }), "2 minutes").pipe(
+    Effect.flatMap(({ result }) =>
+      result.status === "released"
+        ? Effect.void
+        : Effect.logWarning(`Seat lease was not released: ${result.detail ?? result.code}`),
+    ),
+    Effect.catch((error) => Effect.logWarning(`Seat lease was not released: ${error.message}`)),
+  );
 
 type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
 type InstancesStart = z.infer<typeof instancesStartSchema>;
@@ -1068,17 +1109,31 @@ export function instancesExecutors(
               return yield* productRefusal(
                 "Dialog read did not return the exact process incarnation",
               );
-            const result = yield* runSdkStep(step, "instances.dialogs", {
-              argv: sessionDialogsArgv({
-                pid: p.target.process.pid,
-                hwnd: p.input.hwnd,
-                dismiss: true,
-                expectDialog: dlg.windows.find((w) => w.handle === p.input.hwnd)?.identity
-                  ?.observationId,
-                expectSession: dlg.expectSession ?? undefined,
-                requestId: REQUEST_ID,
-              }),
-            });
+            const { pid } = p.target.process;
+            const { hwnd } = p.input;
+            const expectDialog = dlg.windows.find((w) => w.handle === hwnd)?.identity
+              ?.observationId;
+            if (!expectDialog)
+              return yield* productRefusal(
+                "Nothing was dismissed: this dialog is no longer open. Read the dialogs again.",
+                "session.dialog-identity-stale",
+              );
+            const result = yield* Effect.acquireUseRelease(
+              acquireDialogSeat(config, pid, hwnd),
+              (lease) =>
+                runSdkStep(step, "instances.dialogs", {
+                  argv: sessionDialogsArgv({
+                    pid,
+                    hwnd,
+                    dismiss: true,
+                    lease,
+                    expectDialog,
+                    expectSession: dlg.expectSession ?? undefined,
+                    requestId: REQUEST_ID,
+                  }),
+                }),
+              (lease) => releaseDialogSeat(config, lease),
+            );
             return { result };
           }),
       },

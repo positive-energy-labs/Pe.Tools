@@ -6,7 +6,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { Hint } from "@pe/ui/overlay";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
-import { Button, Chip, OutcomeLine, type Outcome } from "@pe/ui/write";
+import { Button, Chip, OutcomeLine } from "@pe/ui/write";
 import {
   executionRefusal,
   nameOf,
@@ -15,15 +15,17 @@ import {
   processOf,
   selectionOf,
   selectorWords,
-  unsavedOf,
+  documentName,
+  stakeOf,
 } from "./session";
-import { outcomeOf, useOpenOwner } from "./context";
+import { useOpenOwner, type OpenOutcome } from "./context";
+import { hhmm } from "./model";
 
 export const PidChip = ({ pid }: { pid: number }) => (
   <Chip hint="process id; the SDK addresses a Revit with no session name by it">pid {pid}</Chip>
 );
 
-function Arm(p: {
+export function Arm(p: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;
@@ -67,7 +69,7 @@ function Arm(p: {
           <p>
             <span className="font-strong">{p.commit}</span> {p.target}
           </p>
-          <p className="text-ink-2">{p.says}</p>
+          <div className="grid gap-1 text-ink-2">{p.says}</div>
           <div className="flex flex-wrap justify-end gap-1">
             <PopoverClose data-control="quiet" aria-label="cancel" className="relative">
               cancel
@@ -89,7 +91,42 @@ function Arm(p: {
 
 type Command = "restart" | "stop";
 
-function lifecycleRequest(command: Command, session: MachineSession, unsaved: "keep" | "discard") {
+type Policy = "keep" | "discard" | "force";
+
+function Stakes({ session }: { session: MachineSession }) {
+  const { documents, documentsLeg } = session;
+  if (!documents)
+    return <p>Its open documents are unknown until it answers. Work in them may be lost.</p>;
+  const rows = documents.flatMap((document, index) => {
+    const { unsaved, unsynced } = stakeOf(session, document);
+    const said = [
+      unsaved === null ? "unknown whether saved" : unsaved && "unsaved edits",
+      unsynced === null ? "unknown whether synced" : unsynced && "saved here, not synced",
+    ].filter(Boolean);
+    return said.length
+      ? [
+          <li key={document.openId ?? index}>
+            <span className="font-strong">{documentName(document)}</span>: {said.join("; ")}
+          </li>,
+        ]
+      : [];
+  });
+  return (
+    <>
+      {rows.length ? <ul>{rows}</ul> : <p>Nothing is unsaved or waiting to sync.</p>}
+      <p>Read at {hhmm(documentsLeg.observedAtUtc)} UTC.</p>
+    </>
+  );
+}
+
+const CloudEdited = ({ titles, verb }: { titles: readonly string[]; verb: string }) => (
+  <p>
+    {verb} can’t save an edited cloud model. To keep the edits in {titles.join(", ")}, cancel and
+    sync it under Settings, Revit. Otherwise they are lost.
+  </p>
+);
+
+function lifecycleRequest(command: Command, session: MachineSession, policy: Policy) {
   const refusal = executionRefusal(session.row);
   if (refusal) throw Error(refusal);
   const key = `instances.${command}` as const;
@@ -97,8 +134,8 @@ function lifecycleRequest(command: Command, session: MachineSession, unsaved: "k
   if (!process) throw Error("This Revit has no process yet; wait until it is launched.");
   const input = instancesActions[key].input.parse({
     session: { selection: selectionOf(session.row), process: nativeProcessSchema.parse(process) },
-    unsaved,
-    ...(command === "stop" ? { force: phaseOf(session.row) === "unresponsive" } : {}),
+    unsaved: policy === "keep" ? "keep" : "discard",
+    ...(command === "stop" ? { force: policy === "force" } : {}),
   });
   return { key, input };
 }
@@ -114,20 +151,20 @@ export function useLifecycle({
 }): { verbs: ReactNode; strip: ReactNode } {
   const [stopOpen, setStopOpen] = useState(false);
   const [hrOpen, setHrOpen] = useState(false);
-  const [outcome, setOutcome] = useState<{ kind: Outcome["kind"]; detail: string } | null>(null);
+  const [outcome, setOutcome] = useState<{
+    kind: OpenOutcome["kind"] | "error";
+    detail: string;
+  } | null>(null);
   const row = session.row;
   const phase = phaseOf(row);
   const blocked = refusal ?? executionRefusal(row);
-  const unsaved = unsavedOf(session);
   const owner = useOpenOwner();
   const busy = owner.busy() !== null;
-  const run = async (command: Command, policy: "keep" | "discard") => {
+  const run = async (command: Command, policy: Policy) => {
     try {
       const { input } = lifecycleRequest(command, session, policy);
-      const result = outcomeOf(
-        await owner.control(command, { request: input, refusal: blocked }).run(),
-      );
-      setOutcome({ kind: result.kind === "receipt" ? "ok" : result.kind, detail: result.label });
+      const result = await owner.control(command, { request: input, refusal: blocked }).run();
+      setOutcome({ kind: result.kind, detail: result.label });
     } catch (caught) {
       setOutcome({ kind: "error", detail: String(caught) });
     } finally {
@@ -136,14 +173,13 @@ export function useLifecycle({
     }
   };
   const selector = selectorWords(row);
-  const stopLabel = phase === "unresponsive" ? "force stop" : "stop";
+  const force = phase === "unresponsive";
   const pid = pidOf(row);
-  const said =
-    session.documents === null
-      ? "Its documents are unknown until it answers."
-      : unsaved.length
-        ? `Unsaved: ${unsaved.map((document) => document.title ?? document.path).join(", ")}.`
-        : "Nothing is unsaved.";
+  const stakes = <Stakes session={session} />;
+  const cloudEdited = (session.documents ?? [])
+    .filter((document) => document.isCloud && stakeOf(session, document).unsaved)
+    .map(documentName);
+  const keeps = !cloudEdited.length;
   const target = `Revit ${row.year} ${nameOf(row)}${pid ? ` · pid ${pid}` : ""}`;
   const verbs = (
     <>
@@ -151,36 +187,74 @@ export function useLifecycle({
         <Arm
           open={hrOpen}
           onOpenChange={setHrOpen}
-          {...{ label: "hr", refusal: blocked, busy, target, commit: "restart, save first" }}
-          hint={`pe-revit session hr ${selector} --restart --unsaved keep`}
-          says={`${said} Restart reopens saved documents. Save first saves before restarting and refuses unsaveable documents; discard drops unsaved edits.`}
-          onCommit={() => run("restart", "keep")}
+          {...{ label: "hr", refusal: blocked, busy, target }}
+          hint={`pe-revit session hr ${selector} --restart --unsaved ${keeps ? "keep" : "discard"}`}
+          commit={keeps ? "restart, save first" : "restart, discard edits"}
+          says={
+            <>
+              {stakes}
+              {keeps ? (
+                <p>
+                  Restart reopens saved documents. Save first saves before restarting and refuses
+                  unsaveable documents; discard drops unsaved edits.
+                </p>
+              ) : (
+                <CloudEdited titles={cloudEdited} verb="Restart" />
+              )}
+            </>
+          }
+          onCommit={() => run("restart", keeps ? "keep" : "discard")}
         >
-          <Button
-            label="restart, discard edits"
-            hint={`pe-revit session hr ${selector} --restart --unsaved discard`}
-            {...{ refusal: blocked, busy }}
-            onPress={() => run("restart", "discard")}
-          />
+          {keeps && (
+            <Button
+              label="restart, discard edits"
+              hint={`pe-revit session hr ${selector} --restart --unsaved discard`}
+              {...{ refusal: blocked, busy }}
+              onPress={() => run("restart", "discard")}
+            />
+          )}
         </Arm>
       ) : null}
       <Arm
         open={stopOpen}
         onOpenChange={setStopOpen}
-        {...{ label: stopLabel, refusal: blocked, busy, target }}
+        {...{ label: force ? "force stop" : "stop", refusal: blocked, busy, target }}
         hint={`pe-revit session stop ${selector}`}
-        commit={`${stopLabel}, keep work`}
-        says={`${said} Tools will save changes and sync cloud models before closing Revit.${
-          row.case === "observed-active" ? " Tools takes control of this window to stop it." : ""
-        }`}
-        onCommit={() => run("stop", "keep")}
+        commit={
+          force ? "force stop, discard edits" : keeps ? "save and stop" : "stop, discard edits"
+        }
+        says={
+          <>
+            {stakes}
+            {force ? (
+              <p>
+                Revit is not answering, so nothing can be saved. Force stop ends it and loses
+                unsaved edits.
+              </p>
+            ) : keeps ? (
+              <p>
+                Save and stop saves each edited document to its file, then closes Revit. If one
+                can’t be saved, Revit stays open.
+              </p>
+            ) : (
+              <CloudEdited titles={cloudEdited} verb="Stop" />
+            )}
+            <p>Stop never syncs. Saved edits that are not synced stay on this PC.</p>
+            {row.case === "observed-active" && (
+              <p>Tools takes control of this window to stop it.</p>
+            )}
+          </>
+        }
+        onCommit={() => run("stop", force ? "force" : keeps ? "keep" : "discard")}
       >
-        <Button
-          label="stop, discard edits"
-          hint={`pe-revit session stop ${selector} --unsaved discard`}
-          {...{ refusal: blocked, busy }}
-          onPress={() => run("stop", "discard")}
-        />
+        {!force && keeps && (
+          <Button
+            label="stop, discard edits"
+            hint={`pe-revit session stop ${selector} --unsaved discard`}
+            {...{ refusal: blocked, busy }}
+            onPress={() => run("stop", "discard")}
+          />
+        )}
       </Arm>
     </>
   );
@@ -188,11 +262,13 @@ export function useLifecycle({
     <OutcomeLine
       kind={outcome.kind}
       text={
-        outcome.kind === "refused" || outcome.kind === "error"
-          ? "Tools couldn’t complete the request for this Revit window."
-          : outcome.kind === "ok"
-            ? "The request ended."
-            : "Check the Revit window to confirm the change."
+        outcome.kind === "refused"
+          ? outcome.detail
+          : outcome.kind === "error"
+            ? "Tools couldn’t complete the request for this Revit window."
+            : outcome.kind === "ok"
+              ? "The request ended."
+              : "Check the Revit window to confirm the change."
       }
       detail={outcome.detail}
     />

@@ -57,6 +57,7 @@ import { readSchedule } from "../schedule-actions.ts";
 import type { openThreadPointers } from "../thread-pointers.ts";
 import { shellActivityRead, type activityReader } from "./shell-activity.ts";
 import { shellTimelineRead } from "./shell-timeline.ts";
+import { readHoldings } from "../holdings-reading.ts";
 import { workTimelineRead, type hostTimeline } from "./work-timeline.ts";
 
 type ResourceRequest = z.output<typeof readingRequestSchema>;
@@ -143,6 +144,8 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
       return frame.value;
     }
     case "sdk":
+      if (request.read === "holdings")
+        return readHoldings(yield* source.machine.withFreshHoldings(request.key), request);
       return { sessions: (yield* fleet.roster).sessions };
     case "capabilities":
       return request.changesOnly

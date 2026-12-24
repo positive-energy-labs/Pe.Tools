@@ -1,5 +1,5 @@
 import { unsaved } from "@pe/host-contracts/agent";
-import type { MachineSession } from "@pe/host-contracts/agent";
+import type { DiscoveryMachine, MachineSession } from "@pe/host-contracts/agent";
 import type { ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
 
 type SessionObservation = MachineSession["row"];
@@ -75,5 +75,28 @@ export const keyOf = (session: MachineSession) =>
 
 export const nameOf = (row: SessionObservation) =>
   row.case === "observed-active" ? "started from the Revit icon" : row.id;
+
+export type OpenDocument = NonNullable<MachineSession["documents"]>[number];
+type HoldingsSummary = NonNullable<
+  NonNullable<DiscoveryMachine["revit"]["sessions"]>[number]["holdings"]
+>[number];
+
+export const documentName = (document: OpenDocument) =>
+  document.title ?? document.path ?? "Untitled document";
+
+export const canSync = (document: OpenDocument) =>
+  document.isWorkshared !== false && !document.isFamily && document.isDetached !== true;
+
+export function stakeOf(session: MachineSession, document: OpenDocument) {
+  const summaries = session.holdings as unknown as readonly HoldingsSummary[] | null;
+  const facts = session.holdingsLeg.error
+    ? undefined
+    : summaries?.find((row) => row.key !== null && row.key === document.key)?.holdings;
+  return {
+    unsaved: facts?.unsaved ?? document.stamp?.isModified ?? null,
+    unsynced:
+      canSync(document) && facts?.workshared !== false ? (facts?.savedNotSynced ?? null) : false,
+  };
+}
 
 export const unsavedOf = (session: MachineSession) => (session.documents ?? []).filter(unsaved);
