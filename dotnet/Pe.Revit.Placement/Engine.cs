@@ -6,10 +6,12 @@ namespace Pe.Revit.Placement;
 
 internal static class Engine
 {
+    internal const string PathSource = "path";
+
     public static SolveDto Solve(Document doc, Intent it, Action<string> Say)
     {
         double lvlZ = it.Level.ProjectElevation;
-        double zTrunk = lvlZ + it.TrunkElevFt;
+        double zTrunk = it.Path?[0][2] ?? lvlZ + it.TrunkElevFt;
         Say($"SOLVE '{it.Name}' level={it.Level.Name} sys={it.System.Name} trunk {it.TrunkWFt * 12:F0}x{it.TrunkHFt * 12:F0}in z={zTrunk:F2} ({it.TrunkElevFt:F2} above level); branches {it.BranchDiaFt * 12:F0}in-dia");
 
         var terms = new List<(long id, Connector c, bool occupied)>();
@@ -24,22 +26,24 @@ internal static class Engine
             terms.Add((tid, c, c.IsConnected));
         }
 
-        double[] from = [it.FromX, it.FromY, zTrunk], to = [it.ToX, it.ToY, zTrunk];
+        double[][] ends = it.Path ?? [[it.FromX, it.FromY, zTrunk], [it.ToX, it.ToY, zTrunk]];
+        double[] from = ends[0], to = ends[^1];
         if (Math.Abs(from[0] - to[0]) < 1e-6 && Math.Abs(from[1] - to[1]) < 1e-6)
             throw new PlacementRefusedException("SOLVE FAILED: trunk.from and trunk.to are the same point.");
         double trunkSize = Math.Max(it.TrunkWFt, it.TrunkHFt);
-        var space = new Clearance(doc, new[] { from, to }.Concat(terms.Select(t => Xyz(t.c.Origin))),
+        var space = new Clearance(doc, ends.Concat(terms.Select(t => Xyz(t.c.Origin))),
             Math.Max(trunkSize, it.BranchDiaFt), it.ClearanceFt, it.GridFt, it.KeepOut, it.KeepOutNames);
 
-        var axis = Clearance.Axis(from, to);
-        var trunkRequest = space.Request(Clearance.Free(from, axis), Clearance.Free(to, axis.Select(v => -v).ToArray()),
-            it.TrunkWFt, it.TrunkHFt);
+        var trunkRequest = space.Request(
+            Clearance.Free(from, Clearance.Axis(from, it.Path?[1] ?? to)),
+            Clearance.Free(to, Clearance.Axis(to, it.Path?[^2] ?? from)),
+            it.TrunkWFt, it.TrunkHFt, check: it.Path);
         var trunk = space.Route(trunkRequest, []);
-        var route = trunk.Certified.FirstOrDefault(o => o.Polyline.Length - 2 <= it.MaxBends);
+        var route = trunk.Certified.FirstOrDefault(o => it.Path != null || o.Polyline.Length - 2 <= it.MaxBends);
         if (route == null)
         {
-            var why = Refusal(space, trunk, it.MaxBends);
             var best = trunk.Advisory.FirstOrDefault();
+            var why = it.Path == null ? Refusal(space, trunk, it.MaxBends) : PathRefusal(space, trunk);
             var blocker = best != null ? space.Blocker(best) : null;
             var terminalSubjects = new HashSet<SubjectExclusion>(
                 terms.Select(t => Clearance.SubjectOf(doc, t.c.Owner)));
@@ -50,7 +54,7 @@ internal static class Engine
                     : PlacementFailureKind.UnresolvedCheck;
             Say("TRUNK REFUSED: " + why);
             throw new PlacementRefusedException(
-                "SOLVE FAILED (this solve's unit rolled back; previous draft intact): " + why,
+                it.Path == null ? "SOLVE FAILED (this solve's unit rolled back; previous draft intact): " + why : why,
                 failureKind: failureKind,
                 blocker: blocker);
         }
@@ -58,7 +62,7 @@ internal static class Engine
         {
             SolvedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             IntentName = it.Name,
-            Source = "intent",
+            Source = it.Path == null ? "intent" : PathSource,
             LevelId = it.Level.Id.Value(),
             LevelElev = lvlZ,
             SystemTypeId = it.System.Id.Value(),
@@ -131,6 +135,11 @@ internal static class Engine
             dto.Incomplete = "A requested terminal branch is missing. Resolve the skipped or refused branch and re-solve.";
         return dto;
     }
+
+    private static string PathRefusal(Clearance space, RouteAnswer answer) =>
+        answer.Advisory.FirstOrDefault() is { Verdict: RouteVerdict.Blocked } blocked
+            ? $"This route is blocked by {space.Blocker(blocked) ?? "its own duct"}. Move the leg, avoid the area, or change the size or clearance."
+            : $"Couldn't confirm this route is clear: {(answer.Advisory.FirstOrDefault()?.Reason ?? answer.Refusal ?? "the check gave no result").TrimEnd('.')}.";
 
     private static string Refusal(Clearance space, RouteAnswer answer, int maxBends)
     {
@@ -232,8 +241,39 @@ internal static class Report
         else if (trunk.Points != null && trunk.Points.Count > 0)
             pts = trunk.Points.Select(p => new[] { p[0], p[1], trunk.ZFt }).ToList();
         else return;
+        if (s.Source == Engine.PathSource)
+        {
+            Say(OpenEnd(doc, "path.from", s.FromElementId, pts[0]));
+            Say(OpenEnd(doc, "path.to", s.ToElementId, pts[^1]));
+            return;
+        }
         Check(doc, s, "trunk.from", s.FromElementId, pts[0], Say);
         Check(doc, s, "trunk.to", s.ToElementId, pts[pts.Count - 1], Say);
+    }
+
+    static string OpenEnd(Document doc, string which, long? idv, double[] end)
+    {
+        if (idv is not { } id)
+            return $"Not connected: no element was given for {which}, so its gap was not measured. Join it in Revit.";
+        if (doc.GetElement(id.ToElementId()) is not { } el)
+            return $"Not connected: {which} element {id} is not in the model, so its gap was not measured. Join it in Revit.";
+        var name = $"{el.Category?.Name ?? "element"} {id} '{el.Name}'";
+        var ep = new XYZ(end[0], end[1], end[2]);
+        if (DuctConnectors(el, ep) is not { Count: > 0 } conns)
+            return $"Not connected: {name} has no duct connector, so its gap was not measured. Join it in Revit.";
+        var gap = $"Not connected: the duct stops {conns[0].Origin.DistanceTo(ep) * 12:F1} in from";
+        return el.Category?.Id.Value() == (long)BuiltInCategory.OST_MechanicalEquipment
+            ? $"{gap} the {name} connector. Pe does not connect equipment. Join it in Revit."
+            : $"{gap} {name}. Join it in Revit.";
+    }
+
+    static List<Connector>? DuctConnectors(Element el, XYZ near)
+    {
+        ConnectorManager cm = (el as FamilyInstance)?.MEPModel?.ConnectorManager ?? (el as MEPCurve)?.ConnectorManager;
+        return cm?.Connectors.Cast<Connector>()
+            .Where(c => c.ConnectorType == ConnectorType.End || c.ConnectorType == ConnectorType.Curve)
+            .Where(c => { try { return c.Domain == Domain.DomainHvac; } catch { return false; } })
+            .OrderBy(c => c.Origin.DistanceTo(near)).ToList();
     }
 
     static void Check(Document doc, SolveDto s, string which, long? idv, double[] end, Action<string> Say)
@@ -241,12 +281,8 @@ internal static class Report
         if (idv == null) return;
         var el = doc.GetElement(idv.Value.ToElementId());
         if (el == null) { Say($"ENDPOINT {which} -> #{idv}: element no longer in model"); return; }
-        ConnectorManager cm = (el as FamilyInstance)?.MEPModel?.ConnectorManager ?? (el as MEPCurve)?.ConnectorManager;
         var ep = new XYZ(end[0], end[1], end[2]);
-        var conns = cm?.Connectors.Cast<Connector>()
-            .Where(c => c.ConnectorType == ConnectorType.End || c.ConnectorType == ConnectorType.Curve)
-            .Where(c => { try { return c.Domain == Domain.DomainHvac; } catch { return false; } })
-            .OrderBy(c => c.Origin.DistanceTo(ep)).ToList();
+        var conns = DuctConnectors(el, ep);
         if (conns == null || conns.Count == 0)
         {
             var bb = el.get_BoundingBox(null);
