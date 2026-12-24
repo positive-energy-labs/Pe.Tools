@@ -593,7 +593,8 @@ const actionsAdmit = (runtime: CommandRuntime) =>
     },
     (admitted, req) =>
       Effect.catchTag(admitted, "Refused", (error) =>
-        Effect.succeed(
+        Effect.as(
+          logDoorFailure(error),
           Response.jsonUnsafe(
             ...refusalJson(
               "call",
