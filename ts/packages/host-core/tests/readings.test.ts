@@ -6,7 +6,7 @@ import { Refused } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
 
 const pump = decisionSubject({ keyKind: "UniqueId", key: uniqueIdSchema.parse("pump-1") });
-const NAME = "pod.flow" satisfies ReadingName;
+const NAME: ReadingName = "pod.flow";
 const declared = { fields: { flow: { label: "Flow", unit: "gpm", tolerance: 0.5 } } };
 const row = (value: number, unit = "gpm"): ReadingRow => ({
   label: "Pump 1",

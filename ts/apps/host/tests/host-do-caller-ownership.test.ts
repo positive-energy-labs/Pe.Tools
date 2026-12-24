@@ -1,8 +1,4 @@
-import {
-  HOST_CONTEXT_HEADER,
-  HOST_CONTEXT_VARIABLE,
-  PE_MCP_PATH,
-} from "@pe/host-contracts/contracts";
+import { HOST_CONTEXT_HEADER, HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import {
   actionReceiptSchema,
@@ -56,70 +52,9 @@ import {
   makeSessionRef,
   rawHttp,
   jsonReply,
+  openMcpSession,
   type TestWireReply,
 } from "./action-host.ts";
-async function openMcpSession(
-  baseUrl: string,
-  headers: Record<string, string>,
-  clientName = "test-mcp-client",
-) {
-  const initRes = await rawHttp(`${baseUrl}${PE_MCP_PATH}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      ...headers,
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-03-26",
-        capabilities: {},
-        clientInfo: { name: clientName, version: "1.0.0" },
-      },
-    }),
-  });
-  expect(initRes.status, initRes.text).toBe(200);
-  const sessionId = initRes.headers["mcp-session-id"];
-  expect(sessionId).toBeTruthy();
-
-  let nextId = 2;
-  const callTool = async (name: string, args: Record<string, unknown>) => {
-    const res = await rawHttp(`${baseUrl}${PE_MCP_PATH}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        "mcp-session-id": sessionId!,
-        ...headers,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: nextId++,
-        method: "tools/call",
-        params: { name, arguments: args },
-      }),
-    });
-    expect(res.status, res.text).toBe(200);
-    const rpc = JSON.parse(res.text) as {
-      result?: { isError?: boolean; content?: Array<{ text?: string }> };
-      error?: unknown;
-    };
-    const text = rpc.result?.content?.[0]?.text ?? "";
-    let parsed: Record<string, unknown> = {};
-    try {
-      parsed = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      parsed = { raw: text };
-    }
-    return { isError: Boolean(rpc.result?.isError || parsed.isError), parsed, text };
-  };
-
-  return { sessionId: sessionId!, callTool };
-}
-
 function defaultScriptExchange(
   dispatched: Array<{ key: string; requestId: string; body: unknown }>,
 ) {
@@ -730,6 +665,7 @@ describe("Host action ownership", () => {
         ok: true,
         result: { revision: 2, peaMay: "stage" },
       });
+      expect(sheet.text.length).toBeLessThan(15_000);
       const file = await pea.callTool("pe_read", {
         key: "route:settings",
         file: "firm/Settings/ducts.json",
@@ -1026,20 +962,13 @@ describe("Host action ownership", () => {
           },
         },
       });
-      const workInput = [
-        "result",
-        "graph",
-        "verbs",
-        "takeoffs.adopt",
-        "input",
-        "properties",
-        "work",
-      ];
-      expect(view.parsed).toHaveProperty([...workInput, "required"], ["key", "revision"]);
-      expect(view.parsed).toHaveProperty(
-        [...workInput, "properties", "key", "properties", "route", "const"],
-        "takeoffs",
-      );
+      const adopt = (view.parsed as any).result.graph.verbs["takeoffs.adopt"].input;
+      expect(adopt.required).toContain("work");
+      expect(adopt.properties.work).toEqual({
+        type: "object",
+        description:
+          "The route:takeoffs Work handle { key, revision }. Copy handle from that route's pe_read.",
+      });
       const written = await viaMcp(second, "two", 1);
       expect(written.parsed, written.text).toMatchObject({ ok: true });
       const third = await viaMcp(first, "three", 2);

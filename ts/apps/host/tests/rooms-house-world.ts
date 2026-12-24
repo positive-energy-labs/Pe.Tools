@@ -13,12 +13,14 @@ import { join } from "node:path";
 import type { z } from "zod";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { lastPersonState, sawPerson } from "../src/last-person.ts";
+import type { T3McpSession } from "../src/local/plugin-types.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import {
   bootHost,
   DOC_FENCE,
   DOC_KEY,
   jsonReply,
+  openMcpSession,
   rawHttp,
   SESSION_ID,
   type ExchangeFn,
@@ -136,6 +138,14 @@ const fileRunner = (refusal: () => string | null = () => null) =>
       }),
   });
 
+const PEA: T3McpSession = {
+  thread: "thr-rooms",
+  turn: "turn-rooms",
+  stopRequested: false,
+  ancestors: [],
+  initiatingRole: "owner",
+};
+
 export async function bootRooms(options: {
   readonly plans: readonly Plan[];
   readonly person?: string;
@@ -147,6 +157,7 @@ export async function bootRooms(options: {
   const host = await bootHost({
     exchange: roomsExchange(options.plans),
     rhvacRunner: options.runner ?? fileRunner(options.refusal),
+    mcpSessions: new Map([["pea-bearer", PEA]]),
     ...(options.isolatedRoot && { isolatedRoot: options.isolatedRoot }),
     ...(options.webRoot && { webRoot: options.webRoot }),
   });
@@ -180,6 +191,7 @@ export async function bootRooms(options: {
   return {
     ...host,
     project,
+    pea: () => openMcpSession(host.baseUrl, { authorization: "Bearer pea-bearer" }),
     documentChanged: async (revision: number) => {
       await host.emitDocumentChanged(revision);
       await bind();
