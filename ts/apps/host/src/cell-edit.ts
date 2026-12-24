@@ -71,7 +71,7 @@ const taken = (
     ? { clear: true }
     : "text" in edit
       ? readCellText(domain, edit.text, accepts)
-      : accepts(edit.value)
+      : edit.value === null || accepts(edit.value)
         ? edit
         : { refusal: `${JSON.stringify(edit.value)} is not a value this cell takes` };
 
