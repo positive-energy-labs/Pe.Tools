@@ -15,8 +15,6 @@ import { stateTree } from "@pe/host-contracts/node/service-identity";
 import type { CliDoOutboxRecord, InvocationRecord } from "./invocation-context.browser.ts";
 export type { CliDoOutboxRecord, InvocationRecord } from "./invocation-context.browser.ts";
 
-export const PE_AGENT_SHELL_VARIABLE = "PE_AGENT_SHELL";
-
 const HOST_ORIGIN_SUFFIX = ".pe.invalid";
 type HostOriginHandler = (request: Request) => Promise<Response>;
 const hostOrigins = new Map<string, HostOriginHandler>();

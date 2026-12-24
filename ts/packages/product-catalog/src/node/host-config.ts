@@ -18,7 +18,6 @@ import {
   productRoot,
   runtimeOwnerRejection,
 } from "@pe/host-contracts/node/service-identity";
-import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 import { firstNonBlank } from "../client/cli-values.ts";
 
 import { resolveLaneAndRoot, runtimeRoot } from "@pe/runtime/runtime-owner";
@@ -119,10 +118,6 @@ export function resolveWorkspaceKey(value?: string): string {
 }
 
 export async function adoptTerminalContext() {
-  if (process.env[PE_AGENT_SHELL_VARIABLE] !== undefined) {
-    delete process.env[HOST_CONTEXT_VARIABLE];
-    return;
-  }
   if (process.env[HOST_CONTEXT_VARIABLE]) return;
   try {
     const token = credentialRegistry.read(

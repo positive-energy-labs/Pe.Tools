@@ -239,6 +239,7 @@ restated here.
 - 2026-12-01, stage 3 merged to main (`8cc92b85`) with the owner's go-ahead to merge overnight without seeing it, “Im comfortable with it id say we're good enough”. The picker, Settings and Pea's in-chat message draw one list (`ts/apps/web/src/host/lane-list.tsx`) and name a setup only by its section title; lanes no longer carry a display label. Implementor defaults the owner was told and did not answer: fix buttons sit on the sentence line, not the title line; the closed picker shows the model only; Settings keeps Update and Cancel installation, and drops Remove engine, display name and environment variables; a switched-off section reads “Switched off in Settings.”
 
 - 2026-12-02, credential masking happens when writing logs, exporting diagnostics, sending telemetry, and serializing conversation or Page downloads. Local readings, Page replies, and HTTP errors preserve their original data and protocol.
+- 2026-12-24, the owner said of the `PE_AGENT_SHELL` rule, “i think this is stupid and should not exist”. It is removed: `pea` in an agent thread's shell acts as the person's terminal does. The marker existed so the sidecar could swap the person's token for a run-bound one; the sidecar and that exchange were deleted on 2026-12-09 and nothing set the marker since, so what remained only made a marked shell anonymous. This follows the 2026-11-26 shell binding line above: attribution, not a fence.
 
 ## Tried & rejected
 

@@ -31,7 +31,6 @@ for (const key of [
   "PE_HOST_RUNTIME_ROOT",
   "PE_TEST_HOME_ROOT",
   "PE_CONTEXT",
-  "T3CODE_PE_AGENT_SHELL",
 ])
   delete env[key];
 const hostDir = new URL("../../apps/host/", import.meta.url);

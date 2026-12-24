@@ -41,7 +41,6 @@ for (const key of [
   "PE_TOOLS_FRONTEND_BASE_URL",
   "PE_SERVICE_LEASE_PATH",
   "PE_TEST_HOME_ROOT",
-  "T3CODE_PE_AGENT_SHELL",
 ])
   delete env[key];
 for (const dir of ["state", "home", "firm"]) mkdirSync(join(root, dir), { recursive: true });

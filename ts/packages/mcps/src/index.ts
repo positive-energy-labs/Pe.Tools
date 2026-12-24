@@ -9,7 +9,6 @@ export {
 } from "./pea/index.ts";
 export type { PeaCliCommandOptions } from "./pea/PeaCliCommands.ts";
 export { startPeaMcp } from "./stdio.ts";
-export { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 export {
   ScriptingTools,
   bootstrapScriptWorkspace,
