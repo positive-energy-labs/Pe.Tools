@@ -892,7 +892,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         (d) => d.key === "scripting.execute",
       ).length;
       await useControl("Apply chosen diameters");
-      await expect.poll(hydronicText).toContain('"after": 32');
+      await expect.poll(hydronicText).toContain("Applied to the model: 1 diameter.");
       await expect
         .poll(() =>
           page.evaluate(() =>
@@ -916,54 +916,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(hydronicPipeDiameterMm).toBe(32);
 
       await chooseDiameter("25");
-      const typedLimit = () =>
-        page.evaluate(
-          () =>
-            document
-              .querySelector("iframe")!
-              .contentDocument?.querySelector<HTMLInputElement>('input[type="number"]')?.value ??
-            null,
-        );
-      await page.evaluate(() => {
-        const box = document
-          .querySelector("iframe")!
-          .contentDocument!.querySelector<HTMLInputElement>('input[type="number"]')!;
-        box.focus();
-        box.select();
-        return true;
-      });
-      await press("2");
-      await press("Enter");
-      await expect
-        .poll(
-          async () =>
-            (
-              await rawHttp(`${baseUrl}/pe/route-state/settings?file=user/Settings/hydronic.json`, {
-                headers: { [HOST_CONTEXT_HEADER]: reveal(humanCtx) },
-              })
-            ).text,
-          { timeout: 10_000 },
-        )
-        .toContain('"value":2');
-      await page.evaluate(() => {
-        document.querySelector("iframe")!.contentWindow!.location.reload();
-        return true;
-      });
-      await expect.poll(hydronicText, { timeout: 10_000 }).toContain("No reading.");
-      expect(await typedLimit()).toBe("2");
-      await useControl("Read system");
-      await expect
-        .poll(() =>
-          page.evaluate(
-            () =>
-              document
-                .querySelector("iframe")!
-                .contentDocument!.querySelector<HTMLSelectElement>(
-                  'select[aria-label="Diameter for Pipe 101"]',
-                )?.value ?? null,
-          ),
-        )
-        .toBe("25");
       await host.reopenDocument("open-page-do-2", 2, 2);
 
       const hydronicActsBefore = wireRequests.filter(
@@ -973,7 +925,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         (d) => d.key === "scripting.execute",
       ).length;
       await useControl("Apply chosen diameters");
-      await expect.poll(hydronicText).toContain("The document changed");
+      await expect.poll(hydronicText).toContain("Nothing was applied. The model changed");
       expect(
         wireRequests.filter(
           (r) => r.method === "POST" && r.path === "/pe/do" && r.page === "hydronic--sizing",

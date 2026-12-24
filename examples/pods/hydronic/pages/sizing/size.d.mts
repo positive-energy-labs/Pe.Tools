@@ -7,7 +7,8 @@ export type Pipe = {
     flow: number | null;
     /** Current nominal diameter, mm. */
     diameter: number;
-    length: number;
+    /** Centerline length, m; null when Revit could not read it. */
+    length: number | null;
     /** Upstream pipe, or null at the pump; the head walk assumes a tree. */
     upstream: string | null;
     /** Pipe segment UniqueId; its sizes are this pipe's catalog. */

@@ -132,6 +132,7 @@ export async function bootHost(options: {
   }) => void;
   readonly onRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
   readonly projectHome?: string | null;
+  readonly secondModel?: { readonly key: DocumentKey; readonly title: string };
   readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
   readonly asksProjectHome?: true;
   readonly revitState?: (homes: {
@@ -193,6 +194,22 @@ export async function bootHost(options: {
               changeRevision,
               ...(options.asksProjectHome ? {} : { projectHome: options.projectHome ?? null }),
             },
+            ...(options.secondModel
+              ? [
+                  {
+                    openId: `${fence.openId}-second`,
+                    key: options.secondModel.key,
+                    source: options.secondModel.key,
+                    fence: { ...fence, openId: `${fence.openId}-second` },
+                    title: options.secondModel.title,
+                    path: `/models/${options.secondModel.title}`,
+                    isActive: false,
+                    isFamilyDocument: false,
+                    changeRevision: 1,
+                    projectHome: null,
+                  },
+                ]
+              : []),
           ],
     });
   await settle(Queue.offer(sseQueue, makeDocFrame()));
@@ -284,7 +301,9 @@ export async function bootHost(options: {
   const documents = async () => (await settle(fleet.roster)).documents;
   const waitForOpening = async (changeRevision: number) =>
     expect
-      .poll(documents, { timeout: 5000 })
+      .poll(async () => (await documents()).filter(({ act }) => act.key === DOC_KEY), {
+        timeout: 5000,
+      })
       .toMatchObject([{ act: { key: DOC_KEY, fence: currentFence }, changeRevision }]);
   await waitForOpening(1);
 
