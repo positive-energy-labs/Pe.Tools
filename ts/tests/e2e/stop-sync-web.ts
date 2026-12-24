@@ -133,6 +133,9 @@ const say = (towerHoldings: object | null) =>
         result: { state: "ok", documents: [held("Cloud tower", { unsaved: true })] },
       },
       "session stop": unsaveable,
+      [`session stop ${frozenRevit.id}`]: {
+        result: { id: frozenRevit.id, state: "ok", phase: "stopped", legs: [] },
+      },
     },
   });
 say(
@@ -256,6 +259,19 @@ try {
   assert.match(force, /Icebox: unknown whether synced/);
   assert.match(force, /Frozen annex: unsaved edits/);
   assert.doesNotMatch(force, /keep work|save and stop|sync cloud/);
+  await press(page, { role: "button", name: "force stop, discard edits" });
+  await until("the force stop to end", async () => /The request ended\./.test(await body()));
+  await shot(page, OUT, "8-force-stopped.png");
+  assert(
+    sdk
+      .asked()
+      .some(
+        (line) =>
+          /^session stop .*--force/.test(line) &&
+          line.includes(frozenRevit.id) &&
+          line.includes("--unsaved discard"),
+      ),
+  );
 
   assert.deepEqual(errors, [], "no page errors");
   log("Stop and Sync web PASS");

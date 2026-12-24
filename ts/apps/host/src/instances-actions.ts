@@ -143,6 +143,7 @@ const runSdkStep = <T = unknown>(
     readonly document?: DocumentActTarget;
     readonly process?: { readonly pid: number; readonly processStartUtc: string };
     readonly copy?: CopyEvidence;
+    readonly openDocuments?: string;
   },
   requestId?: string,
 ): Effect.Effect<T, Refused> =>
@@ -301,17 +302,18 @@ export const verifyDesktopDocumentFence = (
     ),
   );
 
+type BindScope = DocumentActTarget | "process-only" | "process-if-silent";
+
 const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
   function* (
     config: SdkCliLaunchConfig,
     ctx: BindContext,
     selection?: SdkSessionSelection,
     expected?: NativeProcess,
-    scope?: DocumentActTarget | "process-only",
+    scope?: BindScope,
     implicitOriginal = false,
   ) {
-    const processOnly = scope === "process-only";
-    const document = processOnly ? undefined : scope;
+    const document = typeof scope === "string" ? undefined : scope;
     const footprint: Footprint = [];
     const consumes: Consumed[] = [];
     if (!selection) return { target: null, footprint, consumes };
@@ -350,7 +352,9 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
       controlled && row.bridge.bridge === "ready" && !row.bridge.unresponsive
         ? row.bridge.documents
         : null;
-    if (!processOnly && (controlled ? !bridge : row.bridge.bridge !== "answering"))
+    const silent = controlled ? !bridge : row.bridge.bridge !== "answering";
+    const processOnly = scope === "process-only" || (scope === "process-if-silent" && silent);
+    if (silent && !processOnly)
       return yield* productRefusal("The selected Revit is not answering with a complete census");
     const target: Target = {
       process,
@@ -435,7 +439,7 @@ const bindControl = <I>(
   ctx: BindContext,
   input: I,
   session: Incarnation,
-  scope?: DocumentActTarget | "process-only",
+  scope?: BindScope,
 ): Effect.Effect<Bound<ControlPrepared<I>>, Refused> =>
   Effect.gen(function* () {
     const { target, footprint, consumes } = yield* observeLifecycle(
@@ -459,6 +463,20 @@ const bindControl = <I>(
       footprint,
     };
   });
+
+const lastOpenDocuments = Effect.fnUntraced(function* ({ pid, processStartUtc }: NativeProcess) {
+  const machine = yield* Effect.serviceOption(MachineOwner);
+  const read = Option.getOrUndefined(machine)
+    ?.current()
+    .revit.sessions?.find(({ row }) => {
+      const process = receiptProcessOf(row);
+      return process?.pid === pid && process.processStartUtc === processStartUtc;
+    });
+  if (!read?.documents || !read.documentsLeg.observedAtUtc)
+    return "The open documents could not be confirmed, and Pe.Tools has no earlier reading of them.";
+  const names = read.documents.map((doc) => doc.title ?? doc.path ?? "Untitled document");
+  return `The open documents could not be confirmed. Last read at ${read.documentsLeg.observedAtUtc}: ${names.join(", ") || "none open"}.`;
+});
 
 const controlledRequest = Effect.fn("Instances.controlledRequest")(function* (
   step: StepRunner,
@@ -493,6 +511,7 @@ const controlRun = (
   stepId: string,
   document?: DocumentActTarget,
   adoptStepId?: string,
+  openDocuments?: string,
 ) =>
   Effect.gen(function* () {
     const session = yield* controlledRequest(step, key, target, adoptStepId);
@@ -503,6 +522,7 @@ const controlRun = (
         expectSession: session.expectSession,
         argv: argv(session),
         ...(document ? { document, process: target.process } : {}),
+        ...(openDocuments ? { openDocuments } : {}),
       },
       stepId,
     );
@@ -952,7 +972,9 @@ export function instancesExecutors(
 
     "instances.stop": defineCommand<
       z.output<(typeof commands)["instances.stop"]["input"]>,
-      | ControlPrepared<z.output<(typeof commands)["instances.stop"]["input"]>>
+      | (ControlPrepared<z.output<(typeof commands)["instances.stop"]["input"]>> & {
+          readonly openDocuments?: string;
+        })
       | { readonly gone: NativeProcess; readonly stepId: string }
     >(
       { key: "instances.stop", input: commands["instances.stop"].input },
@@ -980,7 +1002,17 @@ export function instancesExecutors(
                 footprint: [],
               };
             }
-            return yield* bindControl(config, ctx, input, input.session);
+            const discards = input.force && input.unsaved === "discard";
+            const bound = yield* bindControl(
+              config,
+              ctx,
+              input,
+              input.session,
+              discards ? "process-if-silent" : undefined,
+            );
+            if (bound.consumes.some((item) => item.kind === "census")) return bound;
+            const openDocuments = yield* lastOpenDocuments(bound.prepared.target.process);
+            return { ...bound, prepared: { ...bound.prepared, openDocuments } };
           }),
         run: (p, step) => {
           if ("gone" in p) {
@@ -1010,7 +1042,14 @@ export function instancesExecutors(
             p.stepId,
             undefined,
             p.adoptStepId,
-          ).pipe(Effect.map((result) => ({ result })));
+            p.openDocuments,
+          ).pipe(
+            Effect.map((result) => ({
+              result: p.openDocuments
+                ? { ...(result as object), openDocuments: p.openDocuments }
+                : result,
+            })),
+          );
         },
         recover: (p, recovery) =>
           "gone" in p

@@ -1,3 +1,4 @@
+import type { ControlledActive, DocumentInfo } from "@pe/host-contracts/pe-revit-contract";
 import { ActionJournal, RunRegistry, writer, type RequestIdentityValue } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
@@ -83,7 +84,10 @@ const refusedDismissal = (code: string, phase: string): SdkReply => ({
   result: dialogs("refused", phase),
 });
 
-async function host(replies: Record<string, SdkReply>) {
+async function host(
+  replies: Record<string, SdkReply>,
+  read: readonly ControlledActive[] | null = null,
+) {
   const dir = mkdtempSync(join(tmpdir(), "pe-dialog-seat-"));
   const sdk = fakeSdk(dir);
   sdk.say({
@@ -115,7 +119,7 @@ async function host(replies: Record<string, SdkReply>) {
       events: Stream.never,
       host: () => Effect.succeed({} as never),
       peers: none,
-      sessions: none,
+      sessions: () => Effect.succeed(read ?? []),
       documents: () => Effect.succeed({ state: "ok", documents: [] }),
       holdings: none,
       attachments: none,
@@ -123,7 +127,7 @@ async function host(replies: Record<string, SdkReply>) {
       update: {
         current: () => ({ status: "idle" }) as never,
         check: () => Effect.succeed({ status: "idle" } as never),
-        subscribe: () => () => {},
+        observe: () => () => {},
       } as never,
     } satisfies MachineSources,
     { periodMs: 600_000 },
@@ -147,6 +151,11 @@ async function host(replies: Record<string, SdkReply>) {
     machine,
   );
   const ctx = await settle(Layer.build(layer).pipe(Scope.provide(scope)));
+  if (read) {
+    const owner = Context.get(ctx, MachineOwner);
+    await settle(owner.start(() => () => {}).pipe(Scope.provide(scope)));
+    await expect.poll(() => owner.current().revit.sessions?.length).toBe(read.length);
+  }
   const journal = Context.get(ctx, ActionJournal);
   const identity: RequestIdentityValue = {
     requestId: randomUUID(),
@@ -361,4 +370,129 @@ test("a forced stop whose exit was not confirmed may have run", async () => {
   expect(receipt.state, errorOf(receipt)).toBe("unknown");
   expect(receipt.steps.at(-1)?.state).toBe("unknown");
   expect(errorOf(receipt)).toContain("may have run");
+});
+
+const openTower: DocumentInfo = {
+  centralFreshnessAtObservation: null,
+  centralPath: null,
+  changeRevision: 1,
+  fence: { incarnationId: "inc-1", keyEpoch: 1, openId: "open-Tower" },
+  hosts: null,
+  isActive: true,
+  isCloud: false,
+  isDetached: false,
+  isFamily: false,
+  isWorkshared: false,
+  key: "doc-tower" as DocumentInfo["key"],
+  kind: "project",
+  modelGuid: null,
+  observedAtUtc: "2026-12-24T10:00:00.000Z",
+  openId: "open-Tower",
+  path: "/models/Tower.rvt",
+  persistence: null,
+  projectGuid: null,
+  region: null,
+  source: "doc-tower" as DocumentInfo["source"],
+  stamp: { isModified: true, saves: 1 },
+  supportedActions: null,
+  title: "Tower",
+  window: null,
+};
+const frozenRevit = openRevit(revit, [openTower], { bridge: { unresponsive: true } });
+const silentRevit: ControlledActive = {
+  ...openRevit(revit, []),
+  bridge: { bridge: "unresponsive-endpoint" },
+};
+const stopped: SdkReply = { result: { id: revit.id, state: "ok", phase: "stopped", legs: [] } };
+const forced = { unsaved: "discard", force: true };
+const stops = (h: Awaited<ReturnType<typeof host>>) =>
+  h.sdk.asked().filter((line) => line.startsWith("session stop"));
+
+describe("force stopping a Revit that does not answer", () => {
+  test("ends it and names the documents last read, without claiming to have checked them", async () => {
+    const h = await host(
+      { "session list": sessionCensus([frozenRevit]), "session stop": stopped },
+      [frozenRevit],
+    );
+    const receipt = await h.run("instances.stop", forced);
+    expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+    expect(stops(h)).toHaveLength(1);
+    expect(stops(h)[0]).toContain("--unsaved discard");
+    expect(stops(h)[0]).toContain("--force");
+    const openDocuments =
+      "The open documents could not be confirmed. Last read at 2026-12-24T10:00:00.000Z: Tower.";
+    expect(receipt.steps.at(-1)?.input).toMatchObject({ openDocuments });
+    expect(receipt).toMatchObject({ result: { openDocuments } });
+    expect(receipt.consumes.map((item) => item.kind)).toEqual(["incarnation"]);
+    expect(receipt.effects.some((item) => item.kind === "document")).toBe(false);
+  });
+
+  test("says so when no document reading exists, even if the exit stays unconfirmed", async () => {
+    const h = await host({
+      "session list": sessionCensus([silentRevit]),
+      "session stop": {
+        exitCode: 1,
+        diagnostics: [{ code: "session.kill-unconfirmed", detail: "exit was not confirmed" }],
+        result: { id: revit.id, state: "failed", phase: "failed", legs: [] },
+      },
+      "op result": { exitCode: 1, result: { state: "running", receipt: null, response: null } },
+    });
+    const receipt = await h.run("instances.stop", forced);
+    expect(receipt.state, errorOf(receipt)).toBe("unknown");
+    expect(receipt.steps.at(-1)?.input).toMatchObject({
+      openDocuments:
+        "The open documents could not be confirmed, and Pe.Tools has no earlier reading of them.",
+    });
+  });
+
+  test("refuses another process that took the same id", async () => {
+    const h = await host({ "session list": sessionCensus([frozenRevit]), "session stop": stopped });
+    const process = {
+      pid: revit.pid,
+      processStartUtc: "2026-12-24T08:00:00.000Z",
+      executable: "Revit.exe",
+    };
+    const again = {
+      ...frozenRevit,
+      process: { ...process, processStartUtc: revit.processStartUtc },
+    };
+    h.sdk.say({
+      replies: {
+        "session list --all": sessionCensus([{ ...again, process }]),
+        "session list": sessionCensus([again]),
+        "session stop": stopped,
+      },
+    });
+    const session = { selection: { id: revit.id }, process };
+    await expect(h.run("instances.stop", { ...forced, session })).rejects.toThrow(
+      "matching this selection and process",
+    );
+    expect(stops(h)).toEqual([]);
+  });
+
+  test("keeping work still refuses", async () => {
+    const h = await host({ "session list": sessionCensus([frozenRevit]), "session stop": stopped });
+    await expect(h.run("instances.stop", { unsaved: "keep", force: true })).rejects.toThrow(
+      "not answering with a complete census",
+    );
+    expect(stops(h)).toEqual([]);
+  });
+
+  test("a Revit that answers keeps its document check", async () => {
+    const answering = openRevit(revit, [openTower]);
+    const h = await host({ "session list": sessionCensus([answering]), "session stop": stopped });
+    const receipt = await h.run("instances.stop", forced);
+    expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+    expect(receipt.consumes.find((item) => item.kind === "census")?.expected).toMatchObject([
+      { key: "doc-tower" },
+    ]);
+    expect(receipt.steps.at(-1)?.input).not.toHaveProperty("openDocuments");
+
+    const torn = await host({
+      "session list": sessionCensus([openRevit(revit, [{ ...openTower, fence: null }])]),
+      "session stop": stopped,
+    });
+    await expect(torn.run("instances.stop", forced)).rejects.toThrow();
+    expect(stops(torn)).toEqual([]);
+  });
 });
