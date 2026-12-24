@@ -1,12 +1,12 @@
 import {
   author,
+  podProductSchema,
   product,
-  reading,
   roster,
-  type ReadingAnswer,
   type podsValue,
   type podsRosterValue,
 } from "@pe/host-contracts/agent/reads/pods";
+import { contract } from "@pe/host-contracts/agent/handle";
 import { Readings } from "@pe/host-core/readings";
 import { defineRead, recordFeedDep, type ReadR } from "@pe/host-core/reads";
 import { WorkRead, type Refused } from "@pe/host-core";
@@ -15,10 +15,12 @@ import { z } from "zod";
 import {
   bindFile,
   canonicalRouteInput,
+  documentKeySchema,
   feedDep,
   podMemberFile,
   podMemberSchema,
   podsRouteState,
+  readingNameSchema,
   settingsCandidate,
   type DocumentKey,
   type PodMember,
@@ -26,6 +28,13 @@ import {
 } from "@pe/host-contracts/agent";
 import { podProducts } from "../pod-index.ts";
 
+const answerSchema = podProductSchema.unwrap().shape.publishes.valueType.shape.answer.unwrap();
+const reading = contract("readings.value", {
+  input: z.object({ name: readingNameSchema, document: documentKeySchema }),
+  data: answerSchema,
+  uses: [],
+  subject: "None",
+});
 type Result<A> = Effect.Effect<A, Refused, ReadR>;
 type Value = z.output<typeof podsValue>;
 interface PodReads {
@@ -59,10 +68,11 @@ export const podsReads = (pods: PodReads) => [
       yield* recordFeedDep(feedDep.home("pods"));
       const held = podProducts().find((one) => one.product.id === pod)?.product;
       if (!held) return null;
-      const publishes: NonNullable<z.output<typeof product.data>>["publishes"] = {};
+      const publishes: NonNullable<z.output<typeof podProductSchema>>["publishes"] = {};
       for (const [key, declaration] of Object.entries(held.publishes ?? {})) {
         const name = key as ReadingName;
-        const answer: ReadingAnswer | undefined = document && (yield* answerOf(name, document));
+        const answer: z.output<typeof answerSchema> | undefined =
+          document && (yield* answerOf(name, document));
         publishes[name] = { ...declaration!, ...(answer && { answer }) };
       }
       return {

@@ -11,7 +11,7 @@ import { cellEditor } from "./cell-edit.ts";
 import { readTier } from "@pe/host-internal/settings-files";
 import { peaStanding } from "@pe/product-catalog/contracts";
 import { fileHomes, type FileHomes } from "./file-homes.ts";
-import type { ReadingPublication } from "@pe/host-contracts/agent/reads/pods";
+import type { ReadingPublication } from "./pod-readings.ts";
 import type { SpaceServices, ThreadPresence } from "./pe-services.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
 import type { TurnElementNamesObservation, TurnElementNamesRequest } from "./turn-element-names.ts";

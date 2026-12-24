@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { z } from "zod";
 import { z as schema } from "zod";
 import { authorLabel, type Author, type DocumentKey } from "@pe/host-contracts/agent";
-import type { product } from "@pe/host-contracts/agent/reads/pods";
+import type { podProductSchema } from "@pe/host-contracts/agent/reads/pods";
 import { decode, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
 import { useMention } from "@pe/web-kernel/attention";
 import {
@@ -21,7 +21,7 @@ import { TimelineButtons } from "#/work/situation-band";
 import { useWork } from "#/work/use-work";
 import { useWorkTimeline } from "#/work/use-timeline";
 
-type Product = NonNullable<z.output<typeof product.data>>;
+type Product = NonNullable<z.output<typeof podProductSchema>>;
 type Cell = Product["cells"][string];
 type Drafts = Record<string, { edit?: { value?: unknown; by?: Author } }>;
 interface Row {

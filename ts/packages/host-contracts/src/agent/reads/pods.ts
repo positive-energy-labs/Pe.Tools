@@ -92,13 +92,11 @@ const readingRowsSchema = z.array(
     facts: z.record(z.string(), z.json()).optional(),
   }),
 );
-export type ReadingRows = z.output<typeof readingRowsSchema>;
 export const readingPublicationSchema = z.strictObject({
   name: readingNameSchema,
   document: documentKeySchema,
   rows: readingRowsSchema.nullable(),
 });
-export type ReadingPublication = z.output<typeof readingPublicationSchema>;
 const readingAnswerSchema = z.discriminatedUnion("ok", [
   z.object({
     ok: z.literal(true),
@@ -107,35 +105,29 @@ const readingAnswerSchema = z.discriminatedUnion("ok", [
   }),
   z.object({ ok: z.literal(false), reason: z.string() }),
 ]);
-export type ReadingAnswer = z.output<typeof readingAnswerSchema>;
-export const reading = contract("readings.value", {
-  input: z.object({ name: readingNameSchema, document: documentKeySchema }),
-  data: readingAnswerSchema,
-  uses: [],
-  subject: "None",
-});
+export const podProductSchema = z
+  .object({
+    cells: z.record(
+      z.string(),
+      z.object({
+        per: z.enum(["subject", "route"]),
+        label: z.string(),
+        unit: z.string().optional(),
+        record: z.boolean(),
+        kind: z.enum(["number", "text", "enum", "value", "object", "options"]),
+        choices: z.array(readingValueSchema.shape.value).optional(),
+      }),
+    ),
+    publishes: z.record(
+      readingNameSchema,
+      readingDeclarationSchema.extend({ answer: readingAnswerSchema.optional() }),
+    ),
+    consumes: z.array(readingNameSchema).readonly(),
+  })
+  .nullable();
 export const product = contract("pods.product", {
   input: z.object({ pod: z.string(), document: documentKeySchema.optional() }),
-  data: z
-    .object({
-      cells: z.record(
-        z.string(),
-        z.object({
-          per: z.enum(["subject", "route"]),
-          label: z.string(),
-          unit: z.string().optional(),
-          record: z.boolean(),
-          kind: z.enum(["number", "text", "enum", "value", "object", "options"]),
-          choices: z.array(readingValueSchema.shape.value).optional(),
-        }),
-      ),
-      publishes: z.record(
-        readingNameSchema,
-        readingDeclarationSchema.extend({ answer: readingAnswerSchema.optional() }),
-      ),
-      consumes: z.array(readingNameSchema).readonly(),
-    })
-    .nullable(),
+  data: podProductSchema,
   uses: [],
   subject: "None",
 });

@@ -1,9 +1,13 @@
 import type { DocumentKey, ReadingDeclaration, ReadingName } from "@pe/host-contracts/agent";
-import type { ReadingPublication, ReadingRows } from "@pe/host-contracts/agent/reads/pods";
+import type { readingPublicationSchema } from "@pe/host-contracts/agent/reads/pods";
 import { Refused } from "@pe/host-core";
 import type { Readings } from "@pe/host-core/readings";
 import { Effect } from "effect";
+import type { z } from "zod";
 import { podProducts } from "./pod-index.ts";
+
+export type ReadingPublication = z.output<typeof readingPublicationSchema>;
+type ReadingRows = NonNullable<ReadingPublication["rows"]>;
 
 interface Held {
   readonly declaration: ReadingDeclaration;
