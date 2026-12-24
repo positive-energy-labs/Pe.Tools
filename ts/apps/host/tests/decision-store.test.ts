@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { wrote } from "./write-record.ts";
 import {
   decisionBytes,
@@ -6,6 +7,7 @@ import {
   decisionSubjects,
   decisionSubjectSchema,
   feedDep,
+  LastPerson,
   personKeySchema,
   uniqueIdSchema,
   type DecisionKey,
@@ -16,7 +18,7 @@ import { ContentStore, RequestIdentity, sha256Hex, type ContentAddress } from "@
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { citedDocument, decisionFolder } from "@pe/host-core/decisions";
 import { contentDeps } from "@pe/host-core/homes";
-import { Effect, Stream } from "effect";
+import { Context, Effect, Option, Stream } from "effect";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -331,7 +333,9 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
   expect(existsSync(b.cachePath)).toBe(true);
 
   const stamp = { state: "bound", path: FOLDER, set: SET_B, from: SET_A, username: "ana@firm" };
-  expect(ok(await a.run(seedCopiedSet({ ...stamp, from: null })))).toBeNull();
+  expect(
+    ok(await a.run(seedCopiedSet({ ...revitAnswers.bound, path: FOLDER, set: SET_B }))),
+  ).toBeNull();
   expect(ok(await a.run(seedCopiedSet({ ...stamp, state: "moved-or-copy" })))).toBeNull();
   const wholeFiles = readdirSync(files(SET_A)).filter(
     (name) =>
@@ -563,13 +567,79 @@ test("A write the disk refuses is logged once with its OS code; conflicts and fa
   expect(readdirSync(files(SET_A))).toEqual(held);
 });
 
+for (const [answer, { home, targeted }] of Object.entries({
+  unbound: { home: null, targeted: /does not know which decision set/ },
+  bound: { home: FOLDER, targeted: null },
+  movedOrCopy: { home: FOLDER, targeted: /moved/ },
+} as const))
+  test(`Revit's own ${answer} answer keeps the sign-in and the project folder, so decisions are read and recorded, also after Revit closes`, async () => {
+    const stamp = revitAnswers[answer as "unbound" | "bound" | "movedOrCopy"];
+    const host = await bootHost({
+      asksProjectHome: true,
+      setupHomes: ({ isolatedRoot }) =>
+        mkdirSync(join(isolatedRoot, "shared-drive", FOLDER), { recursive: true }),
+      exchange: (_session, request) => {
+        const { requestId, key, target } = JSON.parse(request.body ?? "{}");
+        const result = key === "project.home.get" ? stamp : {};
+        return jsonReply({ requestId, key, verdict: "ok", result, ranOn: target });
+      },
+    });
+    const context = mintContext({ kind: "human", via: "local" });
+    const headers = { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(context) };
+    const act = async (key: string, target: unknown, input: unknown) => {
+      const id = randomUUID();
+      const body = JSON.stringify({ id, key, target, input });
+      const sent = await rawHttp(`${host.baseUrl}/actions`, { method: "POST", headers, body });
+      expect([200, 202], sent.text).toContain(sent.status);
+      return (await settle(host.journal.wait(id))) as Record<string, unknown>;
+    };
+    const model = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
+    const named = { folder: FOLDER, set: SET_A };
+    try {
+      await expect
+        .poll(async () => (await settle(host.fleet.roster)).documents[0]?.projectHome)
+        .toBe(home);
+      const signedIn = Context.get(host.services, LastPerson).read;
+      await expect.poll(() => settle(signedIn)).toEqual(Option.some(stamp.username));
+      const record = (cfm: number, saw: string[]) =>
+        act(
+          "decisions.record",
+          { kind: "host" },
+          { ...named, decision: value(ROOM, cfm, "Said."), saw },
+        );
+      const first = await record(420, []);
+      expect(first).toMatchObject({ state: "succeeded", result: { recorded: true } });
+      const { sha256 } = first.result as { sha256: string };
+
+      const read = await act("decisions.read", model, {});
+      if (targeted)
+        expect(read).toMatchObject({ state: "failed", error: expect.stringMatching(targeted) });
+      else
+        expect(read.result).toMatchObject({
+          decisions: [{ key: ROOM, inEffect: { decision: { value: 420 } } }],
+          heard: [{ person: stamp.username }],
+        });
+
+      await host.setSessions([]);
+      expect(await record(380, [sha256])).toMatchObject({
+        state: "succeeded",
+        result: { recorded: true },
+      });
+      expect((await act("decisions.read", { kind: "host" }, named)).result).toMatchObject({
+        decisions: [{ key: ROOM, inEffect: { decision: { value: 380 } } }],
+        heard: [{ person: stamp.username }],
+      });
+    } finally {
+      retireContext(context);
+      await host.close();
+    }
+  });
+
 test("Over HTTP a host records, reads back, refuses an unknown person, and answering copy seeds the new set", async () => {
   let stamp: Record<string, unknown> = {
-    state: "moved-or-copy",
+    ...revitAnswers.movedOrCopy,
     path: FOLDER,
     set: SET_A,
-    from: null,
-    username: "ana@firm",
   };
   let seen = (_key: string) => {};
   const host = await bootHost({

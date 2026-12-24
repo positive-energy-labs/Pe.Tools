@@ -21,6 +21,7 @@ import {
   Option,
   PubSub,
   Queue,
+  Result,
   Schema,
   type Scope,
   Stream,
@@ -138,7 +139,7 @@ interface SessionEntry {
 export const projectHomeKey = ({ key, fence }: DocumentActTarget) =>
   JSON.stringify([key, fence.incarnationId, fence.openId, fence.keyEpoch]);
 
-const decodeProjectBinding = Schema.decodeUnknownOption(projectBindingSchema);
+const decodeProjectBinding = Schema.decodeUnknownResult(projectBindingSchema);
 
 const cancelledDispatched: Dispatched = {
   outcome: { kind: "cancelled", notDispatched: true },
@@ -562,7 +563,12 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                 job.attempt.key.startsWith("project.home.")
               ) {
                 const target = job.attempt.target;
-                const binding = Option.getOrUndefined(decodeProjectBinding(settled.outcome.result));
+                const decoded = decodeProjectBinding(settled.outcome.result);
+                if (Result.isFailure(decoded))
+                  yield* Effect.logWarning(
+                    `Revit's answer to ${job.attempt.key} was not used: ${decoded.failure.message}`,
+                  );
+                const binding = Result.getOrUndefined(decoded);
                 if (target && binding && acceptsReportedOpening(target, settled)) {
                   const openId = target.fence.openId;
                   const cacheKey = projectHomeKey(target);

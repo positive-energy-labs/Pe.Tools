@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { request as nodeHttpRequest } from "node:http";
 import { wrote } from "./write-record.ts";
 import {
@@ -483,7 +484,7 @@ describe("Desktop actions and reads", () => {
             requestId,
             key: opKey,
             verdict: "ok",
-            result: { state: "unbound", path: null, set: null, from: null, username: "" },
+            result: revitAnswers.unbound,
           });
         if (opKey === "ducts.tables") {
           tableCalls++;

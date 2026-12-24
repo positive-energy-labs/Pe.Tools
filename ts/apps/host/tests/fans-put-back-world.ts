@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { calc } from "@pe/ducts-contract/product/fans";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -187,10 +188,7 @@ export function fanWorld(set: string | null = null) {
         keys: Object.keys(answers),
       }),
       "project.home.get": () => ({
-        state: set ? "bound" : "unbound",
-        path: set && FOLDER,
-        set,
-        from: null,
+        ...(set ? { ...revitAnswers.bound, path: FOLDER, set } : revitAnswers.unbound),
         username: "",
       }),
       "ducts.snapshot.roster": () => ({ ...walk, segments: [], walk: null }),

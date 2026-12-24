@@ -1,0 +1,30 @@
+{
+  "unbound": {
+    "state": "unbound",
+    "username": "ana@firm"
+  },
+  "rebind": {
+    "state": "rebind",
+    "path": "Projects/clinic",
+    "username": "ana@firm"
+  },
+  "bound": {
+    "state": "bound",
+    "path": "Projects/clinic",
+    "set": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "username": "ana@firm"
+  },
+  "movedOrCopy": {
+    "state": "moved-or-copy",
+    "path": "Projects/clinic",
+    "set": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "username": "ana@firm"
+  },
+  "copied": {
+    "state": "bound",
+    "path": "Projects/clinic",
+    "set": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "from": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "username": "ana@firm"
+  }
+}

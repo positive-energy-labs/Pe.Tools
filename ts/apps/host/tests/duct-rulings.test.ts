@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { ductSystemsCoreReads } from "../../../products/ducts/host/src/duct-systems/index.ts";
 import { fanRoster, networkCalcsBody } from "../../../products/ducts/host/src/fans/index.ts";
 import { designLayers, ductsCoreReads } from "../../../products/ducts/host/src/index.ts";
@@ -48,7 +49,7 @@ const network = {
   ],
 };
 
-const revit = (binding: { state: string; path: string | null; set: string | null }) => ({
+const revit = (binding: object) => ({
   reads: [
     ...Object.values(ductSystemsCoreReads),
     designLayers,
@@ -87,7 +88,7 @@ const revit = (binding: { state: string; path: string | null; set: string | null
           "ducts.snapshot.roster": network,
           "ducts.snapshot.walk": network,
           "ducts.tables": { folder: "/ashrae", tables: {}, missing: [], unsupported: {} },
-          "project.home.get": { ...binding, from: null, username: "drafter" },
+          "project.home.get": binding,
           "revit.context.document-changes": { unchanged: false, verdict: "Unknown" },
         };
         if (!(op in answers)) throw Error(`Unexpected native operation ${op}`);
@@ -105,7 +106,7 @@ const revit = (binding: { state: string; path: string | null; set: string | null
       }),
   }),
 });
-const BOUND = { state: "bound", path: FOLDER, set: SET_A };
+const BOUND = { ...revitAnswers.bound, path: FOLDER, set: SET_A };
 
 type Host = ReturnType<ReturnType<typeof shared>["host"]>;
 const openModel = (host: Host) =>
@@ -294,10 +295,10 @@ test("A draft left behind after recording prices the same, and an unread folder 
   renameSync(join(drive, "Projects"), join(drive, "Offline"));
   expect(await seen(a)).toMatchObject({ problem: "unreachable", ignored: true });
 
-  const none = host("no-folder", revit({ state: "unbound", path: null, set: null }));
+  const none = host("no-folder", revit(revitAnswers.unbound));
   ok(await openModel(none));
   expect((await seen(none)).problem).toBe("no-folder");
-  const moved = host("moved", revit({ ...BOUND, state: "moved-or-copy" }));
+  const moved = host("moved", revit({ ...revitAnswers.movedOrCopy, path: FOLDER, set: SET_A }));
   ok(await openModel(moved));
   expect((await seen(moved)).problem).toBe("unanswered");
 });
