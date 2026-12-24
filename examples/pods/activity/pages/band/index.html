@@ -107,7 +107,7 @@
     if (row.source === "machine") return row.event;
     if (row.source === "action") return `act ${row.state}`;
     if (row.source === "bluebeam") return `${row.by.self ? "you" : row.by.name ?? "someone"}: ${row.text}`;
-    if (row.source === "browser") return `${row.title} ${row.url}`;
+    if (row.source === "browser") return `${row.meet?.presenting ? "presenting in " : ""}${row.title} ${row.url}`;
     if (row.source === "chat") return `${row.by.self ? "you" : row.by.name ?? "someone"} in ${row.conversation.name ?? row.conversation.id}`;
     return row.source;
   };

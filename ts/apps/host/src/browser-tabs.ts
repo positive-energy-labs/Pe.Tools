@@ -13,11 +13,32 @@ const span = z.strictObject({
   tab: z.string().min(1).max(128),
   url: z.string().min(1).max(1024),
   title: z.string().max(512),
+  meet: z
+    .strictObject({
+      presenting: z.boolean(),
+      micMuted: z.boolean().nullable(),
+      cameraMuted: z.boolean().nullable(),
+    })
+    .nullable(),
   at: stamp,
   through: stamp.nullable(),
 });
 type Span = z.infer<typeof span>;
-type Tab = Pick<Span, "tab" | "url" | "title">;
+type Tab = Pick<Span, "tab" | "url" | "title" | "meet">;
+
+function meetState() {
+  const share = document.querySelector('[jsname="hNGZQc"]');
+  if (!share) return null;
+  const muted = (name: string) => {
+    const value = document.querySelector(`[jsname="${name}"]`)?.getAttribute("data-is-muted");
+    return value === "true" ? true : value === "false" ? false : null;
+  };
+  return {
+    presenting: share.getAttribute("aria-haspopup") === "menu",
+    micMuted: muted("hw0c9"),
+    cameraMuted: muted("psRWwc"),
+  };
+}
 const keyOf = (seq: number) => String(seq).padStart(16, "0");
 
 const readSeen = (db: CoreDb) => {
@@ -64,11 +85,16 @@ export class BrowserTabs {
       };
       const present = new Set(tabs.map(({ tab }) => tab));
       for (const tab of this.#open.keys()) if (!present.has(tab)) close(tab);
-      for (const { tab, url, title } of tabs) {
+      for (const { tab, url, title, meet } of tabs) {
         const last = this.#open.get(tab)?.row;
-        if (last?.url === url && last.title === title) continue;
+        if (
+          last?.url === url &&
+          last.title === title &&
+          JSON.stringify(last.meet) === JSON.stringify(meet)
+        )
+          continue;
         close(tab);
-        const row: Span = { tab, url, title, at: now, through: null };
+        const row: Span = { tab, url, title, meet, at: now, through: null };
         const top = tx
           .select({ key: kv.key })
           .from(kv)
@@ -113,7 +139,7 @@ export function readBrowserTabs(db: CoreDb, fromMs: number, toMs: number) {
     .all()
     .flatMap(({ key, value }) => {
       try {
-        const { tab, url, title, at, through } = span.parse(JSON.parse(value));
+        const { tab, url, title, meet, at, through } = span.parse(JSON.parse(value));
         return [
           {
             source: "browser" as const,
@@ -124,6 +150,7 @@ export function readBrowserTabs(db: CoreDb, fromMs: number, toMs: number) {
             tab,
             url,
             title,
+            meet,
           },
         ];
       } catch {
@@ -169,22 +196,33 @@ export function sampleBrowserTabs(tabs: BrowserTabs, everyMs = 5_000) {
         if (tabs.tracking) tabs.observe(Date.now(), []);
         return;
       }
-      const open = await session.targets();
-      tabs.observe(
-        Date.now(),
-        open.flatMap(({ id, type, url, title }) => {
-          if (type !== "page" || !URL.canParse(url)) return [];
-          const { protocol, origin, pathname, hash } = new URL(url);
-          if (protocol !== "https:" && protocol !== "http:") return [];
-          return [
-            {
-              tab: id,
-              url: `${origin}${pathname}${hash}`.slice(0, 1024),
-              title: title.slice(0, 512),
-            },
-          ];
+      const live = session;
+      const open = (await live.targets()).flatMap(({ id, type, url, title }) => {
+        if (type !== "page" || !URL.canParse(url)) return [];
+        const { protocol, origin, pathname, hash } = new URL(url);
+        if (protocol !== "https:" && protocol !== "http:") return [];
+        return [
+          {
+            tab: id,
+            url: `${origin}${pathname}${hash}`.slice(0, 1024),
+            title: title.slice(0, 512),
+          },
+        ];
+      });
+      const seen = await Promise.all(
+        open.map(async (tab) => {
+          if (!meeting.test(tab.url)) return { ...tab, meet: null };
+          const page = await live.page({ targetId: tab.tab });
+          try {
+            return { ...tab, meet: await page.evaluate(meetState) };
+          } catch {
+            return { ...tab, meet: null };
+          } finally {
+            await page.release();
+          }
         }),
       );
+      tabs.observe(Date.now(), seen);
     })()
       .catch(() => {
         session = undefined;

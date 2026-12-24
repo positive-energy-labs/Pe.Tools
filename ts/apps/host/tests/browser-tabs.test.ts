@@ -8,13 +8,15 @@ import { BrowserTabs, readBrowserTabs, shownBrowserTabs } from "../src/browser-t
 
 const t0 = 1_798_083_000_000;
 const row = shellActivity.data.shape.rows.element;
-const docs = { tab: "A", url: "https://docs.example/d/1", title: "Load calc" };
-const meet = {
+const quiet = { presenting: false, micMuted: true, cameraMuted: false };
+const docs = { tab: "A", url: "https://docs.example/d/1", title: "Load calc", meet: null };
+const call = {
   tab: "B",
   url: "https://meet.google.com/abc-defg-hij",
   title: "Meet - Coordination",
+  meet: quiet,
 };
-const news = { tab: "C", url: "https://news.example/", title: "News" };
+const news = { tab: "C", url: "https://news.example/", title: "News", meet: null };
 
 test("tabs become spans that end on change, on close and when the Host stops", ({
   onTestFinished,
@@ -24,28 +26,44 @@ test("tabs become spans that end on change, on close and when the Host stops", (
   onTestFinished(() => closeSharedPeDb(path));
   expect(readBrowserTabs(db.db, t0, t0 + 60_000)).toEqual([]);
   const tabs = new BrowserTabs(db);
-  tabs.observe(t0, [docs, meet, news]);
-  tabs.observe(t0 + 5000, [docs, meet, news]);
-  tabs.observe(t0 + 10_000, [{ ...docs, title: "Load calc v2" }, meet]);
-  tabs.observe(t0 + 15_000, [{ ...docs, title: "Load calc v2" }, meet]);
+  tabs.observe(t0, [docs, call, news]);
+  tabs.observe(t0 + 5000, [docs, call, news]);
+  tabs.observe(t0 + 10_000, [{ ...docs, title: "Load calc v2" }, call]);
+  tabs.observe(t0 + 15_000, [
+    { ...docs, title: "Load calc v2" },
+    { ...call, meet: { ...quiet, presenting: true } },
+  ]);
+  tabs.observe(t0 + 20_000, [
+    { ...docs, title: "Load calc v2" },
+    { ...call, meet: { ...quiet, presenting: true } },
+  ]);
   new BrowserTabs(db).observe(t0 + 60_000, []);
   const all = readBrowserTabs(db.db, t0, t0 + 120_000);
   for (const each of all) row.parse(each);
   expect(
-    all.map(({ tab, title, at, through, end }) => [tab, title, at - t0, through - t0, end]),
+    all.map(({ tab, title, at, through, end, meet }) => [
+      tab,
+      title,
+      at - t0,
+      through - t0,
+      end,
+      meet?.presenting ?? null,
+    ]),
   ).toEqual([
-    ["A", "Load calc", 0, 10_000, "ended"],
-    ["B", "Meet - Coordination", 0, 15_000, "ended"],
-    ["C", "News", 0, 10_000, "ended"],
-    ["A", "Load calc v2", 10_000, 15_000, "ended"],
+    ["A", "Load calc", 0, 10_000, "ended", null],
+    ["B", "Meet - Coordination", 0, 15_000, "ended", false],
+    ["C", "News", 0, 10_000, "ended", null],
+    ["A", "Load calc v2", 10_000, 20_000, "ended", null],
+    ["B", "Meet - Coordination", 15_000, 20_000, "ended", true],
   ]);
-  expect(readBrowserTabs(db.db, t0 + 15_001, t0 + 120_000)).toEqual([]);
+  expect(readBrowserTabs(db.db, t0 + 20_001, t0 + 120_000)).toEqual([]);
   const shown = shownBrowserTabs(all, [
     { at: t0 + 2000, through: t0 + 4000, title: "Load calc - Helium" },
-    { at: t0 + 20_000, through: t0 + 30_000, title: "News - Helium" },
+    { at: t0 + 30_000, through: t0 + 40_000, title: "News - Helium" },
   ]);
-  expect(shown.map(({ tab, title }) => [tab, title])).toEqual([
-    ["A", "Load calc"],
-    ["B", "Meet - Coordination"],
+  expect(shown.map(({ tab, at }) => [tab, at - t0])).toEqual([
+    ["A", 0],
+    ["B", 0],
+    ["B", 15_000],
   ]);
 });
