@@ -16,6 +16,7 @@
     "./cache": "./src/cache/index.ts",
     "./decisions": "./src/decisions/index.ts",
     "./history": "./src/history/index.ts",
+    "./readings": "./src/readings/index.ts",
     "./reads": "./src/reads/index.ts",
     "./homes": "./src/homes/index.ts",
     "./space": "./src/space/index.ts",

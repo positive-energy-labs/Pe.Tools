@@ -58,6 +58,7 @@ import { podsExecutors } from "./pods-actions.ts";
 import {
   familyCommandsFor,
   productExecutors,
+  publishProducts,
   productLocal,
 } from "./product-executors.generated.ts";
 import { readMember, writeMemberWithEvidence } from "./settings.ts";
@@ -183,7 +184,9 @@ export { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration"
 export const operationDeclaration = (key: string) => linkedCatalog().entries.get(key)?.call;
 
 type CommandDependencies = PodDependencies &
-  Pick<HostOffers, "rhvac"> & { nativeRead: RevitRead["Service"] } & InstancesActionDependencies & {
+  Pick<HostOffers, "rhvac" | "readings"> & {
+    nativeRead: RevitRead["Service"];
+  } & InstancesActionDependencies & {
     machine: MachineOwner["Service"];
     families?: FamiliesReader["Service"];
     pictures: PictureCaptureStore["Service"];
@@ -239,7 +242,13 @@ export function bindCommandRuntime(
 ): CommandRuntime {
   const documentMark: HostOffers["documentMark"] = async (act) =>
     documentMarkOf((await fleetCurrentDocument(fleet, act, false)).document);
-  const products = productExecutors({ ...deps, ...offer, documentMark });
+  const offers = {
+    ...deps,
+    ...offer,
+    documentMark,
+  };
+  const products = productExecutors(offers);
+  if (deps.readings) publishProducts(deps.readings, offers);
   const localFile = <A>(effect: Effect.Effect<A, unknown, FileSystem.FileSystem>) =>
     effect.pipe(Effect.provide(NodeFileSystem.layer), Effect.mapError(toRefused));
   const native: Record<string, CoreCommand<any, any>> = {

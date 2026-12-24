@@ -21,6 +21,7 @@ import {
   type Flight,
   type ReadSource,
 } from "../services.ts";
+import { Readings } from "../readings/index.ts";
 import { DesignSelectionResolver } from "../selection/resolver.ts";
 import { sha256Hex } from "../sha256.ts";
 import { FactClock } from "./fact-clock.ts";
@@ -72,6 +73,7 @@ export const ReadDoorLive: Layer.Layer<
   | DesignSelectionResolver
   | FactClock
   | ReadRegistry
+  | Readings
 > = Layer.effect(
   ReadDoor,
   Effect.gen(function* () {
@@ -83,6 +85,7 @@ export const ReadDoorLive: Layer.Layer<
     const selections = yield* DesignSelectionResolver;
     const factClock = yield* FactClock;
     const file = yield* ProductFileRead;
+    const readings = yield* Readings;
     const registry = yield* ReadRegistry;
     const maxRetries = yield* ReadDoorMaxRetries;
 
@@ -132,6 +135,7 @@ export const ReadDoorLive: Layer.Layer<
             ).pipe(
               Effect.provideService(NestedRead, { get: nested }),
               Effect.provideService(ProductFileRead, file),
+              Effect.provideService(Readings, readings),
               Effect.provideService(RevitRead, revitRead),
               Effect.provideService(WorkRead, workRead),
               Effect.provideService(HomeRead, homeRead),

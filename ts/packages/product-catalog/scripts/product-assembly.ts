@@ -217,7 +217,7 @@ export function renderProductAssembly(checkout: string) {
         ...imports("host", "host"),
         'import { bindProducts } from "./product-runtime.ts";',
         'export { familyCommandsFor } from "@pe/families-host";',
-        `export const { productExecutors, productReads, productHttp, productLocal, productFiles, productEmitters } = bindProducts([${hosts.join(", ")}]);`,
+        `export const { productExecutors, productReads, productHttp, productLocal, productFiles, productEmitters, publishProducts } = bindProducts([${hosts.join(", ")}]);`,
       ),
     },
     dependencies: {

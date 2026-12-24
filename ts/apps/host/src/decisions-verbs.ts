@@ -10,6 +10,7 @@ import {
   defineCommand,
   Refused,
   RevitFleet,
+  sha256Hex,
   type BindContext,
   type CacheDb,
   type Command as CoreCommand,
@@ -21,6 +22,7 @@ import {
   seedable,
   seedDecisions,
   type DecisionPlace,
+  type DocumentDecisions,
 } from "@pe/host-core/decisions";
 import { projectBindingSchema } from "@pe/host-core/fleet";
 import { desktopProject } from "@pe/host-internal/home-files";
@@ -98,25 +100,26 @@ export const recordDecisionVerb = Effect.fn("decisions.recordVerb")(function* (
   const byPerson = caller.kind === "human" || caller.kind === "page";
   const proposedBy: Actor = byPerson ? (input.proposedBy ?? person) : { kind: "pea" };
   const accepted = byPerson && proposedBy.kind === "pea" ? { acceptedBy: recordedBy } : {};
-  const { citePath, decision } = input;
+  const { citePath, citeSha256, decision } = input;
   if (citePath !== undefined && decision.kind !== "value")
     return yield* refuse("decision.citation", "Only a value cites a document.", 422);
-  const citation =
-    citePath === undefined
-      ? {}
-      : {
-          citation: yield* citeDocument(
-            place,
-            yield* Effect.tryPromise({
-              try: () => readFile(citePath),
-              catch: (error) =>
-                refuse(
-                  "decision.citation",
-                  `The cited document ${citePath} could not be read on this computer: ${String(error)}`,
-                ),
-            }),
-          ),
-        };
+  let citation = {};
+  if (citePath !== undefined) {
+    const bytes = yield* Effect.tryPromise({
+      try: () => readFile(citePath),
+      catch: (error) =>
+        refuse(
+          "decision.citation",
+          `The cited document ${citePath} could not be read on this computer: ${String(error)}`,
+        ),
+    });
+    if (citeSha256 !== undefined && sha256Hex(bytes) !== citeSha256)
+      return yield* refuse(
+        "decision.citation-changed",
+        `Nothing was recorded. ${citePath} has changed since it was read. Read it again, then record.`,
+      );
+    citation = { citation: yield* citeDocument(place, bytes) };
+  }
   const outcome = yield* recordDecision(
     place,
     { ...decision, ...citation, proposedBy, ...accepted },
@@ -189,6 +192,26 @@ const seedDecisionsVerb = Effect.fn("decisions.seedVerb")(function* (document: T
 
 export type DecisionServices = Context.Context<CacheDb | ContentStore | LastPerson | RevitFleet>;
 
+const settle =
+  (services: DecisionServices | undefined) =>
+  <A, E>(verb: Effect.Effect<A, E, CacheDb | ContentStore | LastPerson | RevitFleet>) => {
+    const provided: Effect.Effect<A, E | Refused> = services
+      ? Effect.provide(verb, services)
+      : Effect.fail(refuse("decision.store", "This host has no decision store.", 503));
+    return provided.pipe(
+      Effect.mapError((error) =>
+        error instanceof Refused
+          ? error
+          : refuse("decision.store", `The decision store failed: ${String(error)}`, 500),
+      ),
+    );
+  };
+
+export const documentDecisions = (services: DecisionServices): DocumentDecisions => ({
+  read: (document) => settle(services)(readDecisionsVerb({}, document)),
+  record: (...args) => settle(services)(recordDecisionVerb(...args)),
+});
+
 export function decisionsExecutors(
   services: DecisionServices | undefined,
 ): Record<string, CoreCommand<any, any>> {
@@ -206,19 +229,7 @@ export function decisionsExecutors(
     });
   const settled = <A, E>(
     verb: Effect.Effect<A, E, CacheDb | ContentStore | LastPerson | RevitFleet>,
-  ) => {
-    const provided: Effect.Effect<A, E | Refused> = services
-      ? Effect.provide(verb, services)
-      : Effect.fail(refuse("decision.store", "This host has no decision store.", 503));
-    return provided.pipe(
-      Effect.map((result) => ({ result })),
-      Effect.mapError((error) =>
-        error instanceof Refused
-          ? error
-          : refuse("decision.store", `The decision store failed: ${String(error)}`, 500),
-      ),
-    );
-  };
+  ) => Effect.map(settle(services)(verb), (result) => ({ result }));
   const { "decisions.read": read, "decisions.record": record } = decisionsCommands;
   return {
     "decisions.read": defineCommand(
