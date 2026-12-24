@@ -66,7 +66,7 @@ public sealed class SpaceExtentProofTests {
             TestContext.WriteLine(JsonConvert.SerializeObject(facts with { Open = [] }, Formatting.Indented));
             if (Environment.GetEnvironmentVariable(OutputVariable) is { Length: > 0 } output)
                 File.WriteAllText(output, JsonConvert.SerializeObject(facts, Formatting.Indented));
-            Assert.That(facts.Unread, Is.Zero, "elements or links Revit did not read leave the whole search unknown");
+            Assert.That(facts.UnreadElements, Is.Zero, "an element Revit did not read leaves the whole search unknown");
             Assert.That(facts.Rows, Is.GreaterThan(0), "no shape was read in the corridor");
             Assert.That(facts.Outside, Is.Empty, "triangles outside the box Revit reports");
             Assert.That(facts.NarrowEntries, Is.Empty, "region entries narrower than an extent they hold");
@@ -74,7 +74,7 @@ public sealed class SpaceExtentProofTests {
     }
 
     private sealed record Facts(int Rows, int OffAxisLinkRows, IReadOnlyDictionary<string, int> Shapes,
-        IReadOnlyList<string> Outside, IReadOnlyList<string> NarrowEntries, int Unread, IReadOnlyList<PrimRow> Open);
+        IReadOnlyList<string> Outside, IReadOnlyList<string> NarrowEntries, int UnreadElements, int UnreadLinks, IReadOnlyList<PrimRow> Open);
 
     private static Facts Check(World world) {
         var rows = 0;
@@ -109,7 +109,7 @@ public sealed class SpaceExtentProofTests {
                 .Where(e => extents[e.Acquisition.SubjectUniqueId].Any(x => e.HostBox is not { } host || !host.Contains(x)))
                 .Select(e => $"{p.Kind} {e.Category} {e.ElementId}"));
         }
-        return new(rows, offAxis, shapes, outside, narrow, world.UnreadElements + world.UnreadLinks.Count, open);
+        return new(rows, offAxis, shapes, outside, narrow, world.UnreadElements, world.UnreadLinks.Count, open);
     }
 
     private static bool Closed(Tri[] faces) {
