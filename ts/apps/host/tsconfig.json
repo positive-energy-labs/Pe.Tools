@@ -1,6 +1,6 @@
 {
   "include": ["**/*.ts"],
-  "exclude": ["node_modules", "dist-installed", "tests/fixtures/pod-sdk"],
+  "exclude": ["node_modules", "dist-installed"],
   "compilerOptions": {
     "target": "ESNext",
     "module": "nodenext",
