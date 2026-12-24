@@ -260,7 +260,7 @@ test("Chromium: Hydronic keeps limits and diameters, records one, shares its res
       recordedBy: "ana@firm",
     });
 
-    await choose(1, "50");
+    await choose(1, "15");
     await press("Undo my last change");
     await expect.poll(() => valueOf(pod.diameterOf(1))).toBe("");
     expect(await valueOf(pod.diameterOf(0))).toBe("40");

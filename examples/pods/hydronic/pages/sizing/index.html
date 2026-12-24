@@ -119,6 +119,7 @@ async function press(work) {
   said = '';
   draw();
   try {
+    await saving;
     await work();
   } catch (error) {
     said = error.message;
@@ -152,7 +153,9 @@ async function keep(cell, value, at) {
 async function pick(uniqueId, value) {
   picked.set(uniqueId, value);
   draw();
-  await keep('chosen', value ? Number(value) : null, uniqueId);
+  const saved = keep('chosen', value ? Number(value) : null, uniqueId);
+  saving = Promise.all([saving, saved]);
+  await saved;
   if (picked.get(uniqueId) === value) picked.delete(uniqueId);
   draw();
 }
@@ -181,8 +184,10 @@ async function saveLimit(name) {
 const editsOf = rows => rows.filter(row => row.chosen !== null && row.chosen !== row.current)
   .map(row => ({ uniqueId: row.uniqueId, expected: row.current, diameter: row.chosen }));
 
-async function apply(edits) {
+async function apply() {
   const before = reading;
+  const edits = editsOf(sizing().rows);
+  if (!edits.length) return;
   const facts = ({ system, pipes, catalogs }) => JSON.stringify([system.uniqueId, pipes, catalogs]);
   if (!(await read(before.system.uniqueId))) {
     said = 'Nothing was applied, because the system could not be read again first.';
@@ -260,7 +265,7 @@ function Sheet({ rows, unresolved, pumpHead }) {
   return h(Fragment, null,
     h('p', null, unresolved.length + ' of ' + rows.length + ' pipes need attention. Pump head: '
       + (pumpHead.pa !== null ? pumpHead.pa.toFixed(0) + ' Pa of pipe friction' : 'unknown until every pipe has a flow and a length, meets the limits and connects back to the source')),
-    h(Button, { label: 'Apply chosen diameters', busy, refusal: applyRefusal(rows), onPress: () => press(() => apply(editsOf(rows))) }),
+    h(Button, { label: 'Apply chosen diameters', busy, refusal: applyRefusal(rows), onPress: () => press(apply) }),
     h('label', null, 'Reason to record ', h('input', { defaultValue: why, onInput: event => { why = event.target.value; } })),
     h('table', null,
       h('thead', null, h('tr', null, ['Pipe', 'In model mm', 'Smallest that fits mm', 'Chosen mm', 'Result at that size', 'Recorded by the team']
