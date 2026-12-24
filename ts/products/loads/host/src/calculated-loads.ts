@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { decisionSubject } from "@pe/host-contracts/agent";
 import {
   CALCULATED_MARK,
@@ -9,8 +8,9 @@ import {
 } from "@pe/loads-contract/calculated-loads";
 import { houseSchema, type House } from "@pe/loads-contract/house";
 import { buildingFields, loadsSystemsReading } from "@pe/loads-contract/imported-report";
-import { Refused, sha256Hex } from "@pe/host-core";
+import { Refused } from "@pe/host-core";
 import type { PublishedReading } from "@pe/host-core/readings";
+import { readSettingsFile } from "@pe/host-internal/home-files";
 import { assemble } from "@pe/loads-domain/assemble";
 import { checkHouse } from "@pe/loads-domain/check-house";
 import { rateHouse } from "@pe/loads-domain/rate-house";
@@ -29,15 +29,10 @@ const readJson = Effect.fn("Loads.readJson")(function* <S extends Schema.Top>(
   said = path,
 ) {
   const about = what === "tables" ? `The Manual J tables file ${said}` : `The house file ${said}`;
-  const bytes = yield* Effect.tryPromise({
-    try: () => readFile(path),
-    catch: (error) =>
-      refusal(what, `${about} cannot be read: ${(error as NodeJS.ErrnoException).code}`),
-  });
-  const json = yield* Effect.try({
-    try: (): unknown => JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, "")),
-    catch: () => refusal(what, `${about} is not JSON`),
-  });
+  const { sha256, json, error } = readSettingsFile(path);
+  if (sha256 === null)
+    return yield* refusal(what, `${about} cannot be read: ${error ?? "no file is there"}`);
+  if (json === undefined) return yield* refusal(what, `${about} is not a JSON object`);
   const value = yield* Schema.decodeUnknownEffect(schema)(json).pipe(
     Effect.mapError(({ issue }) =>
       refusal(
@@ -46,7 +41,7 @@ const readJson = Effect.fn("Loads.readJson")(function* <S extends Schema.Top>(
       ),
     ),
   );
-  return { value, sha256: sha256Hex(bytes) };
+  return { value, sha256 };
 });
 
 export const manualJTables = Effect.fn("Loads.manualJTables")(function* (firm: {

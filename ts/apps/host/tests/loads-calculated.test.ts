@@ -81,7 +81,9 @@ it(
 
     const absent = join(world.isolatedRoot, "absent-tables.json");
     setTables(absent);
-    expect(await refused(path)).toBe(`The Manual J tables file ${absent} cannot be read: ENOENT`);
+    expect(await refused(path)).toBe(
+      `The Manual J tables file ${absent} cannot be read: no file is there`,
+    );
     const wrong = file("wrong-tables.json", {
       ...tables,
       opaque: { ...tables.opaque, doorDifference: "made-up-secret" },
@@ -92,7 +94,7 @@ it(
     );
     const torn = file("torn-tables.json", "{");
     setTables(torn);
-    expect(await refused(path)).toBe(`The Manual J tables file ${torn} is not JSON`);
+    expect(await refused(path)).toBe(`The Manual J tables file ${torn} is not a JSON object`);
   }),
 );
 
