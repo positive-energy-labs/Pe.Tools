@@ -26,6 +26,7 @@ The owner wants coworkers to share these judgments and will not operate a servic
 - Rule 6 of 0037 already allowed authored files and write-once files named by hash. This says a recorded decision and its source document are such files. Work, journals, SQLite, run output and receipts still never enter a shared home.
 - Stored Ducts rulings keyed on numeric ids are dropped, not migrated.
 - Because Drive cannot say whether it is syncing, the product shows when each teammate was last heard from and never claims to be up to date.
+- Two computers that create the folder at once leave Drive holding two of them, renamed differently on each (`Pe (1).Tools`, `Pe 2.Tools`), and Drive never merges them. So a read takes every folder whose name still contains the original as one store and writes nothing; a write goes to the exact name, else the first match by name, and creates a folder only when neither exists.
 - A first read costs about a second a file. A bundle that lets a new machine catch up in one read is owed before any project nears a few hundred decisions, and is not built.
 - UNPROVEN[not run]: a machine offline for an hour then catching up; two Google accounts; a second real Autodesk user; cloud models; whether a linked element's `UniqueId` survives a re-issued link.
 - Owner, on admitting more than decisions and their sources to the shared folder: "I just dont want to grow a bunch of new SoT. I'd rather keep it simple and compromise." Publishing receipts and snapshots was cut for that reason.

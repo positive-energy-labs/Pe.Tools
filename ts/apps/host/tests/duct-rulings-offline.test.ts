@@ -317,8 +317,8 @@ test("Listing decision files while the project folder disappears is refused, nev
     ),
   );
   const names = Effect.flatMap(ContentStore, (content) =>
-    content.names({ tier: "project", homeId, relPath: `.pe/decisions/${SET}` }),
-  );
+    content.stores({ tier: "project", homeId, relPath: `.pe/decisions/${SET}` }),
+  ).pipe(Effect.map(({ folders }) => folders.flatMap((folder) => folder.names)));
   const [here, away] = [join(drive, "Projects"), join(drive, "Away")];
   const read = new Set<string>();
   for (let round = 0; round < 60; round++) {

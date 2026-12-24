@@ -4,11 +4,12 @@ import {
   sharedDriveRootOf,
   stableProjectSegment,
 } from "@pe/host-internal/target-homes";
-import { realpath } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 
 import { contentFirmHome, contentRootsReady } from "./content-roots.ts";
+import { storeFolders } from "./local/content-store.ts";
 
 import { productPath } from "@pe/host-contracts/node/windows-path";
 function portableProjectPath(root: string, project: string): string | null {
@@ -42,5 +43,10 @@ export async function bindProjectFolder(path: string): Promise<ProjectFolder> {
   if (!pointer) throw Error("Choose an existing project folder under the shared drive root.");
   const accepted = await acceptProjectHomeAsync(pointer, firm);
   if (accepted.kind === "refused") throw Error(projectHomeRefusalText(accepted.reason, pointer));
+  const create = async (name: string) => {
+    const { target, folders } = await storeFolders(accepted.root, [".pe", name]);
+    if (!folders.length) await mkdir(target, { recursive: true });
+  };
+  for (const name of ["decisions", "blobs"]) await create(name).catch(() => {});
   return { pointer };
 }

@@ -17,6 +17,7 @@ import {
   type ContentAddress,
   type ContentEntry,
   type ContentFolder,
+  type ContentStores,
   type Expect,
   type HomeRef,
   type HomeTier,
@@ -47,6 +48,7 @@ interface HomeRecord {
   readonly publicId: string | null;
   readonly ref: HomeRef;
   readonly root: string;
+  readonly shownAt?: ContentAddress;
 }
 
 const errnoOf = (error: unknown): string =>
@@ -118,6 +120,32 @@ async function readBytesOrNull(path: string): Promise<Uint8Array | null> {
     if (isMissing(error)) return null;
     throw error;
   }
+}
+
+const nameMatch = (name: string) => {
+  const dot = name.lastIndexOf(".");
+  const parts = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name];
+  return new RegExp(parts.map(RegExp.escape).join(".*"), sep === "\\" ? "i" : "");
+};
+
+export async function storeFolders(root: string, segments: readonly string[]) {
+  let target = dirname(root);
+  let folders = [target];
+  for (const name of [basename(root), ...segments]) {
+    const match = nameMatch(name);
+    const found = await Promise.all(
+      folders.map(async (folder) =>
+        (await readdir(folder, { withFileTypes: true }))
+          .filter((entry) => entry.isDirectory() && match.test(entry.name))
+          .map((entry) => (relative(entry.name, name) ? entry.name : name))
+          .sort((a, b) => Number(b === name) - Number(a === name) || (a < b ? -1 : 1))
+          .map((entry) => join(folder, entry)),
+      ),
+    );
+    target = found[folders.indexOf(target)]?.[0] ?? join(target, name);
+    folders = found.flat();
+  }
+  return { target, folders };
 }
 
 const inside = (base: string, path: string) => {
@@ -422,28 +450,34 @@ export function desktopContentStoreLayer(
         });
       });
 
-      const names = Effect.fn("DesktopContentStore.names")(function* (
+      const stores = Effect.fn("DesktopContentStore.stores")(function* (
         under: ContentAddress,
-      ): Effect.fn.Return<ReadonlyArray<string>, ContentError> {
+      ): Effect.fn.Return<ContentStores, ContentError> {
         const segments = yield* validateRelPath("list", under.relPath, false);
         const home = yield* resolveHome("list", under);
-        const directory = yield* resolveTargetPath("list", home, segments);
+        const own = yield* resolveTargetPath("list", home, segments);
         return yield* Effect.tryPromise({
           try: async () => {
-            await stat(dirname(home.root));
+            const { target, folders } = await storeFolders(home.root, segments);
+            const at = (folder: string): ContentAddress => {
+              if (folder === own) return under;
+              const { tier, label } = home.ref;
+              const homeId = desktopHomeId("store", folder);
+              const ref = { tier, homeId, label, writable: folder === target };
+              registerHome({ root: dirname(folder), publicId: null, shownAt: under, ref });
+              return { tier, homeId, relPath: basename(folder) };
+            };
             try {
-              watchPath(under, join(directory, "*"), true);
+              watchPath(under, join(target, "*"), true);
             } catch (error) {
               if (isMissing(error)) throw error;
             }
-            try {
-              const entries = await readdir(directory, { withFileTypes: true });
-              return entries.flatMap((entry) => (entry.isFile() ? [entry.name] : []));
-            } catch (error) {
-              if (!isMissing(error)) throw error;
-              await stat(dirname(home.root));
-              return [];
-            }
+            const list = async (folder: string) => {
+              const entries = await readdir(folder, { withFileTypes: true });
+              const names = entries.flatMap((entry) => (entry.isFile() ? [entry.name] : []));
+              return { at: at(folder), names };
+            };
+            return { target: at(target), folders: await Promise.all(folders.map(list)) };
           },
           catch: (error) =>
             isMissing(error)
@@ -511,7 +545,7 @@ export function desktopContentStoreLayer(
         });
 
         remember(target, result.sha256);
-        if (!(yield* JournaledHomeWrite)) yield* PubSub.publish(changesPubSub, at);
+        if (!(yield* JournaledHomeWrite)) yield* PubSub.publish(changesPubSub, home.shownAt ?? at);
         return result;
       });
 
@@ -569,7 +603,7 @@ export function desktopContentStoreLayer(
             });
           }),
         list,
-        names,
+        stores,
         write,
         remove,
         changes: Stream.fromPubSub(changesPubSub),
