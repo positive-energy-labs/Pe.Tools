@@ -481,14 +481,18 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         const response = await fetch(booted.baseUrl + path, { headers: pageHeaders });
         expect(response.status, path).toBe(400);
       }
-      for (const path of ["/pages/sec-test/events", "/pages/sec-test/text"]) {
-        const response = await fetch(booted.baseUrl + path, {
-          method: path.endsWith("text") ? "PUT" : "POST",
-          headers: { ...pageHeaders, "x-pe-history-point": "held" },
-          body: JSON.stringify({ seq: 0, text: "held" }),
-        });
-        expect(response.status, path).toBe(409);
-      }
+      const publication = JSON.stringify({
+        kind: "page",
+        slug: "sec-publish",
+        title: "Security",
+        html: "<!doctype html><h1>sec-publish</h1>",
+      });
+      const held = await fetch(`${booted.baseUrl}/pe/pages/publish`, {
+        method: "POST",
+        headers: { ...pageHeaders, "x-pe-history-point": "held" },
+        body: publication,
+      });
+      expect(held.status, await held.text()).toBe(409);
       for (const forbiddenKey of ["host.shell.open", "settings.tiers.write", "pod.member.write"]) {
         const res = await fetch(`${booted.baseUrl}/call`, {
           method: "POST",
@@ -673,39 +677,18 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         expect(peaRes.status, `pea ${path}`).toBe(403);
       }
 
-      for (const [method, path, body] of [
-        ["PUT", "/pages/sec-test/text", JSON.stringify({ seq: 0, text: "hi" })],
-        ["POST", "/pages/sec-test/events", JSON.stringify({ type: "note" })],
+      const anonymous = { "content-type": "application/json", "x-test-auth": "absent" };
+      for (const [who, headers, status] of [
+        ["anonymous", anonymous, 401],
+        ["client", clientHeaders, 403],
       ] as const) {
-        const anon = await fetch(`${booted.baseUrl}${path}`, {
-          method,
-          headers: { "content-type": "application/json", "x-test-auth": "absent" },
-          body,
+        const refused = await fetch(`${booted.baseUrl}/pe/pages/publish`, {
+          method: "POST",
+          headers,
+          body: publication,
         });
-        expect(anon.status, `anon ${method} ${path}`).toBe(401);
-
-        const client = await fetch(`${booted.baseUrl}${path}`, {
-          method,
-          headers: clientHeaders,
-          body,
-        });
-        expect(client.status, `client ${method} ${path}`).toBe(403);
+        expect(refused.status, `${who} ${await refused.text()}`).toBe(status);
       }
-      for (const [method, path, body] of [
-        ["PUT", "/pages/sec-test/text", JSON.stringify({ seq: 0, text: "hi" })],
-      ] as const) {
-        const peaRes = await fetch(`${booted.baseUrl}${path}`, {
-          method,
-          headers: {
-            "content-type": "application/json",
-            [HOST_CONTEXT_HEADER]: reveal(peaToken),
-            "x-test-auth": "absent",
-          },
-          body,
-        });
-        expect(peaRes.status, `pea ${method} ${path}`).toBe(403);
-      }
-
       for (const offPath of ["/call", "/actions", "/host/update"]) {
         const svcRes = await fetch(`${booted.baseUrl}${offPath}`, {
           method: "POST",

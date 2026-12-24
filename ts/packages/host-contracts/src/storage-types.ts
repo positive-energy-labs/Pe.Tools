@@ -11,7 +11,6 @@ export type StateRoot = {
   readonly blobs: StatePath;
   readonly derived: StatePath;
   readonly work: StatePath;
-  readonly pages: StatePath;
   readonly runs: StatePath;
   readonly podlessRuns: StatePath;
   readonly agent: StatePath;

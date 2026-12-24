@@ -6,29 +6,25 @@
 <title>Hydronic sizing</title>
 <link rel="stylesheet" href="/pages/pe.css">
 <script src="/pages/pe.js"></script>
-<script id="pe-agent" type="application/json">{"limits":"maxVelocity in m/s and maxFriction in Pa/m","choose":"uniqueId and diameter in mm"}</script>
 <main id="app">Loading hydronic worksheet…</main>
 <script type="module">
 import { fromRevit, size } from './size.mjs';
 await pe.uiReady;
 const { h, createRoot, Fragment, Button, Input, Code, ArtifactFrame, HintHost } = pe.ui;
 const root = createRoot(document.getElementById('app'));
-let k, message = '', busy = false;
-const render = state => root.render(h(Fragment, null, h(Worksheet, { state }), h(HintHost)));
-const reduce = (state, event) => {
-  if (event.type === 'limits') return { ...state, limits: { maxVelocity: event.maxVelocity, maxFriction: event.maxFriction } };
-  if (event.type === 'choose') return { ...state, chosen: { ...state.chosen, [event.uniqueId]: event.diameter } };
-  if (event.type === 'reading') return { ...state, reading: event.reading, chosen: {} };
-  if (event.type === 'receipt') return { ...state, receipt: event.receipt };
-  return state;
+let cells, reading = null, receipt = null, message = '', busy = false;
+const draw = () => root.render(h(Fragment, null, h(Worksheet), h(HintHost)));
+const limit = name => { const { value, staged } = cells.get(name); return staged?.[0].value ?? value; };
+const save = async changes => {
+  const answer = await cells.edit(changes);
+  if (!answer.ok) throw Error(answer.refused?.map(r => r.reason).join(' ') || answer.error);
 };
 async function act(run) {
-  busy = true; message = ''; render(k.state);
+  busy = true; message = ''; draw();
   try { await run(); } catch (error) { message = error.message; }
-  finally { busy = false; render(k.state); }
+  finally { busy = false; draw(); }
 }
 async function read(systemUniqueId) {
-  const target = await pe.target();
   const expectedDocument = await pe.documentAct();
   const roster = await pe.read('mep.system.members', { domain: 'piping', maxSystems: 1024 }, expectedDocument);
   const system = systemUniqueId || roster.systems[0]?.uniqueId;
@@ -41,37 +37,39 @@ async function read(systemUniqueId) {
     pe.refuse(error.message);
     throw error;
   }
-  await k.fire({ type: 'reading', reading: { target, act: expectedDocument, system, systems: roster.systems.filter(s => s.domain === 'piping'), at: new Date().toISOString(), ...fromRevit(members, segments) } });
+  reading = { act: expectedDocument, system, systems: roster.systems.filter(s => s.domain === 'piping'), at: new Date().toISOString(), ...fromRevit(members, segments) };
 }
-function Worksheet({ state }) {
-  const reading = state.reading;
-  const result = reading ? size(reading.pipes, reading.catalogs, state.limits, state.chosen, reading.rooted) : null;
-  const fire = event => act(() => k.fire(event));
+function Worksheet() {
+  const limits = { maxVelocity: limit('maxVelocity'), maxFriction: limit('maxFriction') };
+  const chosen = Object.fromEntries(cells.elements('chosen').map(c => [c.element, c.value]));
+  const result = reading ? size(reading.pipes, reading.catalogs, limits, chosen, reading.rooted) : null;
+  const picked = result ? result.rows.filter(r => r.chosen) : [];
   // One control per row, a gutter apart, each at its own width.
   return h('article', { style: { display: 'grid', justifyItems: 'start', gap: 'var(--spacing-gutter)' } },
     h('h1', null, 'Hydronic pipe sizing'),
-    h('p', null, 'Water at 60 °C, commercial steel. Limits are local; firm Settings/hydronic.json is not loaded.'),
+    h('p', null, 'Water at 60 °C, commercial steel. A limit typed here is a draft of your own value; save it in Settings.'),
     h(Button, { label: 'Read system', busy, onPress: () => act(() => read(reading?.system)) }),
     reading && h('select', { 'aria-label': 'Piping system', value: reading.system, disabled: busy, onChange: e => act(() => read(e.target.value)) }, reading.systems.map(s => h('option', { key: s.uniqueId, value: s.uniqueId }, s.name))),
-    ...Object.entries(state.limits).map(([key, value]) => h('label', { key }, key === 'maxVelocity' ? 'Max velocity (m/s)' : 'Max friction (Pa/m)', h(Input, { type: 'number', min: 0.01, value, disabled: busy, onChange: e => { const n = Number(e.target.value); if (n > 0 && Number.isFinite(n)) fire({ type: 'limits', ...state.limits, [key]: n }); } }))),
-    h('p', { role: 'status' }, message || (busy ? 'Working…' : reading ? 'Read at ' + reading.at : 'No reading. Open this Page on a project, then read its piping system.')),
+    ...Object.entries(limits).map(([key, value]) => h('label', { key }, key === 'maxVelocity' ? 'Max velocity (m/s)' : 'Max friction (Pa/m)', h(Input, { key: value, type: 'number', step: 'any', defaultValue: value, disabled: busy, onKeyDown: e => { if (e.key === 'Enter') e.target.blur(); }, onBlur: e => { const n = e.target.valueAsNumber; if (n !== value) act(() => save([{ cell: key, value: Number.isNaN(n) ? null : n }])); } }))),
+    h('p', { role: 'status' }, message || cells.problems().map(p => p.message).join(' ') || (busy ? 'Working…' : reading ? 'Read at ' + reading.at : 'No reading. Open this Page on a project, then read its piping system.')),
     result && h(Fragment, null,
       h('p', null, result.unresolved.length + ' unresolved. Pump head: ' + (result.pumpHead.pa === null ? 'Unavailable' : result.pumpHead.pa.toFixed(0) + ' Pa')),
       h('table', null, h('thead', null, h('tr', null, ...['Pipe', 'Flow L/s', 'Current mm', 'Candidate mm', 'Status', 'Chosen mm'].map(t => h('th', { key: t }, t)))),
         h('tbody', null, result.rows.map(row => h('tr', { key: row.uniqueId },
           ...[row.label, row.flow ?? 'Unavailable', row.diameter, row.candidate ?? 'Unavailable', row.status].map((v, i) => h('td', { key: i }, v)),
-          h('td', null, h('select', { 'aria-label': 'Diameter for ' + row.label, disabled: busy, value: state.chosen[row.uniqueId] ?? '', onChange: e => fire({ type: 'choose', uniqueId: row.uniqueId, diameter: e.target.value ? Number(e.target.value) : null }) }, h('option', { value: '' }, 'Keep current'), (reading.catalogs[row.segment] || []).map(s => h('option', { key: s.nominal, value: s.nominal }, s.nominal)))))))),
-      h(Button, { label: 'Apply chosen diameters', busy, refusal: Object.values(state.chosen).some(Boolean) ? null : 'Choose a diameter first', onPress: () => act(async () => {
+          h('td', null, h('select', { 'aria-label': 'Diameter for ' + row.label, disabled: busy, value: row.chosen ?? '', onChange: e => act(() => save([{ cell: 'chosen', at: row.uniqueId, value: e.target.value ? Number(e.target.value) : null }])) }, h('option', { value: '' }, 'Keep current'), (reading.catalogs[row.segment] || []).map(s => h('option', { key: s.nominal, value: s.nominal }, s.nominal)))))))),
+      h(Button, { label: 'Apply chosen diameters', busy, refusal: picked.length ? null : 'Choose a diameter first', onPress: () => act(async () => {
         const current = await pe.documentAct();
         if (!pe.sameDocumentAct(current, reading.act)) throw Error('The document changed. Read again before applying.');
-        const edits = result.rows.filter(r => state.chosen[r.uniqueId]).map(r => ({ uniqueId: r.uniqueId, expected: r.diameter, diameter: state.chosen[r.uniqueId] }));
+        const edits = picked.map(r => ({ uniqueId: r.uniqueId, expected: r.diameter, diameter: r.chosen }));
         const applied = await pe.script('/pages/sizing/Heal.cs', { input: { edits }, expectedDocument: reading.act });
         if (!Array.isArray(applied?.rows)) throw Error('Heal.cs did not return before and after rows.');
-        await k.fire({ type: 'receipt', receipt: { rows: applied.rows } });
+        receipt = applied.rows;
+        await save(edits.map(e => ({ cell: 'chosen', at: e.uniqueId, value: null })));
         await read(reading.system);
       }) })),
-    state.receipt && h(ArtifactFrame, { label: 'Before and after' }, h(Code, { code: JSON.stringify(state.receipt.rows, null, 2), lang: 'json', head: 'copy', copyLabel: 'copy before and after' })));
+    receipt && h(ArtifactFrame, { label: 'Before and after' }, h(Code, { code: JSON.stringify(receipt, null, 2), lang: 'json', head: 'copy', copyLabel: 'copy before and after' })));
 }
-k = await pe.state({ reduce, base: { limits: { maxVelocity: 1.5, maxFriction: 400 }, chosen: {}, reading: null, receipt: null }, render, describe: state => '# Hydronic sizing\n' + JSON.stringify(state, null, 2) });
+cells = await pe.cells(draw).catch(error => { document.getElementById('app').textContent = error.message; throw error; });
 </script>
 </html>

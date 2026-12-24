@@ -9,5 +9,10 @@
       "sourcePath": "pages/sizing/Heal.cs",
       "name": "Apply pipe diameters"
     }
-  ]
+  ],
+  "cells": {
+    "maxVelocity": { "home": "setting", "label": "Max velocity", "default": 1.5, "domain": { "kind": "number", "exclusiveMin": 0, "unit": "m/s" } },
+    "maxFriction": { "home": "setting", "label": "Max friction", "default": 400, "domain": { "kind": "number", "exclusiveMin": 0, "unit": "Pa/m" } },
+    "chosen": { "home": "work", "per": "subject", "label": "Chosen diameter", "domain": { "kind": "number", "exclusiveMin": 0, "unit": "mm" } }
+  }
 }
