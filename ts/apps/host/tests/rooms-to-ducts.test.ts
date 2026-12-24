@@ -35,7 +35,7 @@ test("A room's accepted airflow prices its terminals in Ducts, and a revised loa
     ]);
     expect((await a.offered()).rooms).toEqual([]);
 
-    a.report(140);
+    await a.report(140);
     await expect.poll(async () => (await only()).review).toBe("changed");
     expect(await only()).toMatchObject({
       cfm: 120,

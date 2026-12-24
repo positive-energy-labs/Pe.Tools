@@ -1,31 +1,59 @@
 import { sha256Hex } from "@pe/host-core";
 import { citedDocument, readDecisions } from "@pe/host-core/decisions";
 import { Effect } from "effect";
-import { mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { supplyDecision } from "@pe/rooms-contract/product";
 import { decisionPlace } from "../src/decisions-verbs.ts";
 import { DOC_KEY, SESSION_ID } from "./action-host.ts";
 import { settle } from "./effect-test.ts";
-import { bootRooms, FOLDER, reportBytes, reportRow, SET, type House } from "./rooms-house-world.ts";
+import {
+  bootRooms,
+  FOLDER,
+  reportBytes,
+  reportRow,
+  reportSystem,
+  SET,
+  type House,
+} from "./rooms-house-world.ts";
 
 const PLANS = [
-  { view: "plan-1", level: "Level 1", name: "Level 1", rooms: ["Kitchen", "Hall", "Office"] },
+  {
+    view: "plan-1",
+    level: "Level 1",
+    name: "Level 1",
+    rooms: ["Kitchen", "Hall", "Office"],
+    zone: "Living Zone",
+  },
   { view: "plan-2", level: "Level 2", name: "Level 2", rooms: ["Open Office", "Store"] },
   { view: "plan-3", level: "Roof", name: "Roof", rooms: [], fails: "This plan has no level." },
 ];
 const FIRST = [
   reportRow(1, "Kitchen", 120, 150),
   reportRow(2, "Hall north", 40, 30),
-  reportRow(3, "Hall south", 60, 50),
+  reportRow(3, "Hall south", 60, 50, 2),
   reportRow(4, "Offices", 300, 200),
   reportRow(5, "Plant", 90, 80),
+];
+const REVISED = [
+  reportRow(1, "Kitchen", 140, 150),
+  ...FIRST.slice(1, 2),
+  reportRow(3, "Hall south", 60, 95, 2),
+  ...FIRST.slice(3),
 ];
 const id = (n: number) => `name:["${n}"]`;
 const room = (house: House, name: string) => house.rooms.find((row) => row.name === name)!;
 
-test("Rooms are matched to a load report, take its airflow as a recorded decision, and are flagged when the report changes", async () => {
+test("One native read lists the house, and a report chosen for the project is matched, accepted, revised, kept and withdrawn from two computers", async () => {
   let refusal: string | null = null;
   const a = await bootRooms({ plans: PLANS, refusal: () => refusal });
   const path = join(a.isolatedRoot, "clinic.r10");
@@ -47,6 +75,7 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
   };
   try {
     const bare = await a.house();
+    expect(a.asked).toEqual([{ key: "rooms.snapshot", body: {} }]);
     expect(bare.rooms.map(({ name, level }) => [name, level])).toEqual([
       ["Kitchen", "Level 1"],
       ["Hall", "Level 1"],
@@ -119,15 +148,9 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
       null,
     ]);
 
-    writeFileSync(
-      path,
-      reportBytes([
-        reportRow(1, "Kitchen", 140, 150),
-        ...FIRST.slice(1, 2),
-        reportRow(3, "Hall south", 60, 95),
-        ...FIRST.slice(3),
-      ]),
-    );
+    writeFileSync(path, reportBytes(REVISED));
+    expect(room(await a.house(), "Kitchen").review?.state).toBe("unchanged");
+    await a.chooseReport(path);
     house = await a.house();
     const changed = house.rooms.flatMap(({ name, review }) =>
       review?.state === "changed" ? [[name, review.changes]] : [],
@@ -176,9 +199,21 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
         decision: { value: room(house, "Kitchen").inEffect },
         contested: { value: false },
         review: { value: "changed" },
+        zone: { value: "UniqueId:region-living-zone" },
+        area: { value: 180, unit: "ft²" },
+        system: { value: id(31) },
       },
-      facts: { outline: room(house, "Kitchen").outer },
+      facts: { outline: room(house, "Kitchen").outer, noSystem: null },
     });
+    expect(room(house, "Kitchen").zone?.name).toBe("Living Zone");
+    expect(read.rows.get(room(house, "Hall").subject as never)).toMatchObject({
+      values: { system: { value: null } },
+      facts: { noSystem: "its report rooms are on 2 systems" },
+    });
+    const systems = await a.consume("loads.systems");
+    if (!systems.ok) throw Error(systems.reason);
+    expect(systems).toMatchObject({ sha256: house.report.sha256, facts: { origin: "imported" } });
+    expect([...systems.rows.keys()]).toEqual([id(31), id(32)]);
     expect(read.rows.get(room(house, "Store").subject as never)?.values.supply).toEqual({
       value: null,
       unit: "cfm",
@@ -235,6 +270,9 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
 
     refusal = "Pe.Rhvac.Tool timed out after 120s";
     await a.documentChanged(2);
+    expect((await a.house()).report.error).toBeNull();
+    writeFileSync(path, reportBytes(REVISED, [reportSystem(31, 1)]));
+    await a.chooseReport(path);
     house = await a.house();
     expect(house.report.error).toBe(refusal);
     expect(house.rooms).toHaveLength(5);
@@ -242,6 +280,8 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
       accepted: [{ cfm: 120 }],
       review: { state: "cant-check", reason: refusal },
     });
+    writeFileSync(path, reportBytes(REVISED));
+    await a.chooseReport(path);
   } finally {
     await a.close();
   }
@@ -250,6 +290,17 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
   symlinkSync(join(a.isolatedRoot, "shared-drive"), join(other, "shared-drive"));
   const b = await bootRooms({ plans: PLANS, isolatedRoot: other, person: "ben@firm" });
   try {
+    const shared = sha256Hex(Buffer.from(reportBytes(REVISED)));
+    const blob = join(b.project, "Pe.Tools", ".pe", "blobs", shared);
+    renameSync(blob, join(other, "not-synced-yet"));
+    expect((await b.house()).report).toMatchObject({
+      sha256: null,
+      error: expect.stringContaining("may still be arriving"),
+    });
+    renameSync(join(other, "not-synced-yet"), blob);
+    await expect
+      .poll(async () => (await b.house()).report, { timeout: 5_000 })
+      .toMatchObject({ fileName: "clinic.r10", sha256: shared, error: null });
     const seen = room(await b.house(), "Kitchen");
     expect(seen).toMatchObject({
       accepted: [
@@ -259,7 +310,7 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
           citations: [{ sha256: sha256Hex(Buffer.from(reportBytes(FIRST))), label: "clinic.r10" }],
         },
       ],
-      review: { state: "cant-check", reason: "no load report is chosen on this computer" },
+      review: { state: "changed" },
     });
     const [place, all] = await settle(
       Effect.gen(function* () {
@@ -286,7 +337,45 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
     );
     expect(new TextDecoder().decode(opened)).toBe(reportBytes(FIRST));
 
+    const { basis, fingerprints, citations } = seen.keep!;
+    const keep = {
+      ...supplyDecision(seen),
+      kind: "value",
+      value: 120,
+      unit: "cfm",
+      why: "Measured on site.",
+      basis,
+      fingerprints,
+      citations,
+    };
+    expect(await b.act("decisions.record", { decision: keep, saw: seen.cfmSaw })).toMatchObject({
+      state: "succeeded",
+    });
+    let kept = room(await b.house(), "Kitchen");
+    expect(kept).toMatchObject({
+      accepted: [{ cfm: 120, by: "ben@firm", citations: [{ sha256: shared }] }],
+      review: { state: "unchanged" },
+      keep: null,
+    });
+
     const path = join(other, "clinic.r10");
+    writeFileSync(path, reportBytes([reportRow(1, "Kitchen", 155, 150), ...REVISED.slice(1)]));
+    await b.chooseReport(path);
+    kept = room(await b.house(), "Kitchen");
+    expect(kept.review).toMatchObject({ state: "changed" });
+    expect(
+      await b.act("decisions.record", {
+        decision: { kind: "withdrawal", ...supplyDecision(kept), why: "" },
+        saw: kept.cfmSaw,
+      }),
+    ).toMatchObject({ state: "succeeded" });
+    expect(room(await b.house(), "Kitchen")).toMatchObject({
+      accepted: [],
+      inEffect: null,
+      contested: false,
+      review: null,
+      offer: { CFMSupplyActual: 155 },
+    });
     writeFileSync(path, reportBytes([reportRow(1, "Garage", 120, 150), ...FIRST.slice(1)]));
     await b.chooseReport(path);
     expect(room(await b.house(), "Kitchen").blocked).toBe(

@@ -46,9 +46,11 @@ internal static class SelfTest {
         var otherKind = (JObject)entity.DeepClone(); otherKind["kind"] = "System"; otherKind["assignments"] = new JObject(); registry["entities"] = new JArray(entity.DeepClone(), otherKind); refused = false;
         try { Comparison.Compare(a, b, registry); } catch (ArgumentException) { refused = true; }
         Check(refused, "entity key globally unique across kinds");
-        refused = false;
-        try { SnapshotReader.ReadBytes("notes.r10", Encoding.ASCII.GetBytes("this is not a load report")); } catch (InvalidDataException e) { refused = e.Message == "notes.r10 is not a readable load report."; }
-        Check(refused, "a file that is not a database is refused by name");
+        foreach (var name in new[] { "notes.r10", new string('a', 64) }) {
+            refused = false;
+            try { SnapshotReader.ReadBytes(name, Encoding.ASCII.GetBytes("this is not a load report")); } catch (InvalidDataException e) { refused = e.Message == name + " is not a readable load report."; }
+            Check(refused, "a file that is not a database is refused by its bytes, whatever its name");
+        }
         Console.WriteLine(new JObject { ["selftest"] = "passed", ["assertions"] = passed });
     }
 }

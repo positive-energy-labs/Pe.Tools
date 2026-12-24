@@ -39,11 +39,6 @@ export async function bootRoomsToDucts(
   const model = options.fan ? fanWalk : network;
   const roster = { ...model, nodes: model.nodes.map((node) => ({ ...node, point: null })) };
   const planned: DuctsApply.Req.Request[] = [];
-  const asked: string[] = [];
-  const said = (key: string, answer: (request: any) => unknown) => (request: any) => {
-    asked.push(key);
-    return answer(request);
-  };
   const host = await bootRooms({
     ...options,
     plans: [{ view: "plan-1", level: "Level 1", name: "Level 1", rooms: ["Kitchen", "Hall"] }],
@@ -68,41 +63,17 @@ export async function bootRoomsToDucts(
           storeRevision: 1,
         };
       },
-      "rooms.snapshot": said("rooms.snapshot", () => ({
-        levels: [],
-        regions: ["Kitchen", "Hall"].map((name, index) => ({
-          elementId: index + 1,
-          uniqueId: `region-${name.toLowerCase()}`,
-          view: "plan-1",
-          level: "",
-          role: "room",
-          name,
-          type: "",
-          sqft: 180,
-          outer: [
-            [index * 16, 0],
-            [index * 16 + 15, 0],
-            [index * 16 + 15, 11],
-            [index * 16, 11],
-          ],
-          holes: [],
-          label: [index * 16 + 7, 5],
-          runId: "run-1",
-          touched: false,
-          locked: false,
-          stale: false,
-        })),
-      })),
     },
   });
   const path = join(host.isolatedRoot, "clinic.r10");
-  const report = (cfm: number) =>
+  const report = async (cfm: number) => {
     writeFileSync(path, reportBytes([reportRow(1, "Kitchen", cfm, 90)]));
+    await host.chooseReport(path);
+  };
   const kitchen = async () => (await host.house()).rooms.find(({ name }) => name === "Kitchen")!;
   const pricing = (): Promise<DuctsPricingData> => host.value("ducts.pricing", { system: ["SA"] });
   return {
     ...host,
-    asked,
     planned,
     kitchen,
     report,
@@ -113,8 +84,7 @@ export async function bootRoomsToDucts(
       return [survey.flows[4], survey.flows[6]].map((flow) => [flow!.cfm, flow!.source]);
     },
     async acceptAirflow(cfm: number) {
-      report(cfm);
-      await host.chooseReport(path);
+      await report(cfm);
       const room = await kitchen();
       if (!room.parts.length)
         await host.act("rooms.match", {

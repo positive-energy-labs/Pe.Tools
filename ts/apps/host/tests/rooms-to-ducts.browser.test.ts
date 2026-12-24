@@ -72,7 +72,7 @@ test("Chromium: a room's terminals are found and accepted, its airflow is drawn,
     expect(await text()).not.toContain("terminal flows");
     expect(await text()).not.toContain("Nothing recorded here yet");
 
-    host.report(140);
+    await host.report(140);
     await open();
     await says("Needs review: the load report changed since 120 cfm was accepted.");
     await says("60 cfm");
