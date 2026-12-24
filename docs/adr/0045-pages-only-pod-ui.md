@@ -1,5 +1,7 @@
 # Pages are the only Pod UI
 
+Amended by [ADR 0078](0078-pod-typescript-jobs-and-observed-activity.md): a Pod may also carry TypeScript jobs.
+
 ## Context
 
 The owner ruled on 2026-11-14: "i still lean yes. ... I frankly still do not understand any benefit pod routes give. since they need build and version match, that kills tons of flexibiliity, which is the entire reason I want teirs below real routes. pods+pages seem better in every way to me".
