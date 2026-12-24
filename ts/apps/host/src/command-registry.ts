@@ -64,7 +64,7 @@ import { readMember, writeMemberWithEvidence } from "./settings.ts";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { productRefusal, stepResult } from "@pe/host-internal/product-command";
 import { settingsFileExecutors } from "./settings-file-work.ts";
-import { decisionsExecutors, type DecisionServices } from "./decisions-verbs.ts";
+import { decisionsExecutors, documentDecisions, type DecisionServices } from "./decisions-verbs.ts";
 import { findingsExecutors, type FindingsRuntimeValue } from "./slots/findings.ts";
 import { sheetExecutors } from "./slots/sheet.ts";
 import { workStartExecutor } from "./work-start.ts";
@@ -183,7 +183,9 @@ export { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration"
 export const operationDeclaration = (key: string) => linkedCatalog().entries.get(key)?.call;
 
 type CommandDependencies = PodDependencies &
-  Pick<HostOffers, "rhvac"> & { nativeRead: RevitRead["Service"] } & InstancesActionDependencies & {
+  Pick<HostOffers, "rhvac" | "readings"> & {
+    nativeRead: RevitRead["Service"];
+  } & InstancesActionDependencies & {
     machine: MachineOwner["Service"];
     families?: FamiliesReader["Service"];
     pictures: PictureCaptureStore["Service"];
@@ -239,7 +241,12 @@ export function bindCommandRuntime(
 ): CommandRuntime {
   const documentMark: HostOffers["documentMark"] = async (act) =>
     documentMarkOf((await fleetCurrentDocument(fleet, act, false)).document);
-  const products = productExecutors({ ...deps, ...offer, documentMark });
+  const products = productExecutors({
+    ...deps,
+    ...offer,
+    documentMark,
+    decisions: deps.decisions && documentDecisions(deps.decisions),
+  });
   const localFile = <A>(effect: Effect.Effect<A, unknown, FileSystem.FileSystem>) =>
     effect.pipe(Effect.provide(NodeFileSystem.layer), Effect.mapError(toRefused));
   const native: Record<string, CoreCommand<any, any>> = {

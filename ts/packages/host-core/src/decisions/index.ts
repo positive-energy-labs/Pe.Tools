@@ -5,12 +5,16 @@ import {
   decisionKeyCode,
   readDecision,
   standing,
+  type Caller,
   type DecisionDraft,
   type DecisionFile,
   type DecisionKey,
   type DecisionSetId,
+  type decisionsCommands,
+  type DocumentKey,
   type PersonKey,
 } from "@pe/host-contracts/agent";
+import type { z } from "zod";
 import { cacheDecision } from "../cache/schema.ts";
 import {
   CacheDb,
@@ -27,6 +31,19 @@ export interface DecisionPlace {
   readonly set: DecisionSetId;
   readonly label: string;
   readonly rootChars: number;
+}
+
+type Targeted = { readonly key: DocumentKey; readonly session?: string | undefined };
+type RecordInput = z.output<(typeof decisionsCommands)["decisions.record"]["input"]>;
+export interface DocumentDecisions {
+  readonly read: (
+    document: Targeted,
+  ) => Effect.Effect<Effect.Success<ReturnType<typeof readDecisions>>, Refused>;
+  readonly record: (
+    input: RecordInput,
+    document: Targeted,
+    caller: Caller,
+  ) => Effect.Effect<Effect.Success<ReturnType<typeof recordDecision>>, Refused>;
 }
 
 export const DECISION_PATH_LIMIT = 290;

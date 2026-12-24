@@ -562,6 +562,7 @@ export class NestedRead extends Context.Service<
   }
 >()("pe/NestedRead") {}
 export type ReadR =
+  | import("./readings/index.ts").Readings
   | NestedRead
   | RevitRead
   | WorkRead

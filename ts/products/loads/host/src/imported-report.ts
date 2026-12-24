@@ -4,7 +4,8 @@ import {
   type ImportedLoadReport,
   type ImportedRoomValues,
 } from "@pe/loads-contract/imported-report";
-import type { ReadingDeclaration } from "@pe/host-contracts/agent";
+import { decisionSubject, type ReadingDeclaration } from "@pe/host-contracts/agent";
+import type { PublishedReading } from "@pe/host-core/readings";
 import { Refused } from "@pe/host-core";
 import { Effect } from "effect";
 import type { RhvacFile, RhvacRow } from "@pe/host-internal/rhvac-file";
@@ -50,4 +51,17 @@ export const importedLoadReport = Effect.fn("Loads.importedLoadReport")(function
     source: { fileName, sha256: file.sha256 },
     rooms: [...rooms.values()],
   };
+});
+
+export const publishedReport = ({ source, rooms }: ImportedLoadReport): PublishedReading => ({
+  sha256: source.sha256,
+  rows: new Map(
+    rooms.map(({ identifier, number, name, values }) => [
+      decisionSubject({ keyKind: "name", key: [String(identifier)] }),
+      {
+        label: [number, name].filter((part) => part !== null).join(" ") || `Room ${identifier}`,
+        values,
+      },
+    ]),
+  ),
 });

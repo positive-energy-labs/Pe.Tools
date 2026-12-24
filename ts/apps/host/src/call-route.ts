@@ -56,6 +56,7 @@ import {
   type FleetRoster,
   type RequestIdentityValue,
 } from "@pe/host-core";
+import { Readings } from "@pe/host-core/readings";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { dispatchRehearsal } from "./local/rehearsal-dispatch.ts";
 import {
@@ -92,6 +93,7 @@ import {
   type CommandRuntime,
   type Offer,
 } from "./command-registry.ts";
+import { documentDecisions } from "./decisions-verbs.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { notifyCaptureChanged } from "./feed.ts";
 import { projectReader } from "./fleet-helpers.ts";
@@ -110,6 +112,7 @@ import {
   productFiles,
   productHttp,
   productLocal,
+  publishProducts,
 } from "./product-executors.generated.ts";
 import { readRibbon } from "./ribbon-settings.ts";
 import { readSchedule } from "./schedule-actions.ts";
@@ -824,6 +827,14 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   const decisionServices = yield* Effect.context<
     CacheDb | ContentStore | LastPerson | RevitFleet
   >();
+  const readings = yield* Readings;
+  const rhvac = yield* RhvacRunner;
+  publishProducts(readings, {
+    ...offer,
+    rhvac,
+    readings,
+    decisions: documentDecisions(decisionServices),
+  });
   const commandRuntime = bindCommandRuntime(
     journal,
     fleet,
@@ -837,7 +848,8 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       homesServices,
       nativeRead: revitRead,
       placementBuild: yield* dispatchPlacementBuild,
-      rhvac: yield* RhvacRunner,
+      rhvac,
+      readings,
       findings,
       decisions: decisionServices,
     },

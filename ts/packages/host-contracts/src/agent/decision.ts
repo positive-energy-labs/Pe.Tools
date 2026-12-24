@@ -78,7 +78,7 @@ export const decisionsCommands = {
   },
   "decisions.record": {
     catalogEffect: "SessionWrite",
-    says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. The reply carries unusable, as decisions.read does. citePath names a document on this computer to store beside the decision under its hash. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
+    says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. The reply carries unusable, as decisions.read does. citePath names a document on this computer to store beside the decision under its hash; pass citeSha256, the hash of the document you read, and a file that has changed since is refused with nothing written. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
     needs: "nothing",
     effect: "command",
     input: z.strictObject({
@@ -95,6 +95,7 @@ export const decisionsCommands = {
       saw: z.array(sha256Schema),
       proposedBy: actorSchema.optional(),
       citePath: z.string().min(1).optional(),
+      citeSha256: sha256Schema.optional(),
     }),
     dirties: [],
   },

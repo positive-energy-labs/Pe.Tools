@@ -6,4 +6,4 @@ import { host as host3 } from "@pe/loads-host/product";
 import { host as host4 } from "@pe/rooms-host/product";
 import { bindProducts } from "./product-runtime.ts";
 export { familyCommandsFor } from "@pe/families-host";
-export const { productExecutors, productReads, productHttp, productLocal, productFiles, productEmitters } = bindProducts([host0, host1, host2, host3, host4]);
+export const { productExecutors, productReads, productHttp, productLocal, productFiles, productEmitters, publishProducts } = bindProducts([host0, host1, host2, host3, host4]);

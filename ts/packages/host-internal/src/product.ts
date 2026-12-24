@@ -1,4 +1,4 @@
-import type { Emitting, ExecutionTarget } from "@pe/host-contracts/agent";
+import type { Emitting, ExecutionTarget, ReadingName } from "@pe/host-contracts/agent";
 import type {
   FileBody,
   HostBodies,
@@ -15,6 +15,8 @@ import {
   type RevitRead,
   type RhvacRunner,
 } from "@pe/host-core";
+import type { DocumentDecisions } from "@pe/host-core/decisions";
+import type { ReadingPublisher, Readings } from "@pe/host-core/readings";
 import type { RegisteredRead } from "@pe/host-core/reads";
 import type { CaptureKinds } from "./kept-captures.ts";
 import {
@@ -49,8 +51,10 @@ export type HostOffers = HostOffer & {
   rhvac?: RhvacRunner["Service"];
   readonly documentMark?: ProductDocumentMark;
   cache?: HeavyReadCache["Service"];
+  readonly readings?: Readings["Service"];
+  readonly decisions?: DocumentDecisions;
 };
-type Dependencies = Pick<HostOffers, "cache">;
+type Dependencies = Pick<HostOffers, "cache" | "rhvac">;
 
 export type CommandBody<D = Dependencies> = (deps: D) => CoreCommand<any, any>;
 export type LocalRun = Effect.Effect<unknown, unknown, RhvacRunner>;
@@ -92,6 +96,9 @@ type ProductBodies<P extends ProductDeclaration, D> = Omit<
   "local" | "emits"
 > & {
   readonly commands: { [K in keyof P["commands"]]: CommandBody<D> };
+  readonly publishes?: {
+    readonly [K in keyof NonNullable<P["publishes"]>]: (deps: D) => ReadingPublisher;
+  };
   readonly local?: {
     [K in keyof P["local"]]: P["local"][K] extends { effect: "SessionWrite" }
       ? LocalStep
@@ -124,6 +131,7 @@ type ProductMount<P extends ProductDeclaration, D> = {
       }
   >;
   files: Record<string, FileBody<D>>;
+  publish: (readings: Readings["Service"], deps: D) => void;
   emitters: Record<string, Emitter<D>>;
 };
 export function implement<P extends ProductDeclaration, D = Dependencies>(
@@ -144,6 +152,11 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
     const definition = bodies.readings[name];
     if (definition?.key !== handle.key) throw Error(`Wrong host body for ${handle.key}`);
     return definition;
+  });
+  const publishers = (Object.keys(product.publishes ?? {}) as ReadingName[]).map((name) => {
+    const body = bodies.publishes?.[name];
+    if (!body) throw Error(`No host body for the published reading ${name}`);
+    return [name, body] as const;
   });
   const local: Readonly<
     Record<string, LocalStep | ((input: unknown, deps: D) => LocalRun) | undefined>
@@ -205,6 +218,10 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
       ),
     ),
     files: { ...bodies.files },
+    publish(readings, deps) {
+      for (const [name, body] of publishers)
+        readings.publish(name, product.publishes![name]!, body(deps));
+    },
     emitters: Object.fromEntries(
       Object.entries(product.readings).flatMap(([name, { emits, load }]) => {
         if (emits === undefined) return [];
