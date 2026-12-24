@@ -171,7 +171,7 @@ it("records a choice, keeps it, and names what changed until someone keeps or wi
     recorded: {
       against: { sensible: 20_000 },
       model: "MX-24",
-      citations: first.recorded!.citations.slice(0, 1),
+      citations: [first.recorded!.citations[0], { label: "revised.r10" }],
     },
   });
   await withdraw(["selection", subject], kept.selectionSaw);
