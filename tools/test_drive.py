@@ -112,7 +112,7 @@ class StandInTest(unittest.TestCase):
         self.checkout = Path(folder.name).resolve()
         for name, text in {"tools/acceptance.py": STAND_IN, "ts/a.ts": "1", "dotnet/Pe.Shared.HostContracts/A.cs": "1",
                            "dotnet/Pe.App/A.cs": "1", "dotnet/Pe.Revit.Tests/A.cs": "1", "tools/drives/a.cs": "1",
-                           ".gitignore": ".artifacts\n*.txt\nhost.json\n"}.items():
+                           ".gitignore": ".artifacts\n*.txt\n*.rvt\nhost.json\n"}.items():
             (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
             (self.checkout / name).write_text(text)
         (self.checkout / "source.rvt").write_bytes("Worksharing: Central\r\nFormat: 2026\r\n".encode("utf-16-le"))
@@ -278,6 +278,37 @@ class StandInTest(unittest.TestCase):
             (self.checkout / file).write_text("2")
             done, calls = self.drive("d.check('bad', False)")
             self.assertEqual(any("--restart" in c for c in calls), restarts, file + done.stdout + done.stderr)
+
+    def test_anything_else_the_revit_build_reads_sets_up_again(self):
+        def edit(name, content):
+            path = self.checkout / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+
+        inputs = ("Directory.Build.props", "global.json", ".config/dotnet-tools.json", "dotnet/Pe.App/Pe.App.csproj", "dotnet/Pe.App/puck.rfa")
+        for name in inputs:
+            edit(name, b"\0one")
+        subprocess.run(["git", "add", "."], cwd=self.checkout, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "inputs"], cwd=self.checkout, check=True)
+        shared = {"flags": ("--session", "a")}
+        self.drive("d.check('good', True)", **shared)
+        for name in (*inputs, "dotnet/Pe.App/2026/new.rfa", "dotnet/Pe.App/2026/new.rfa"):
+            with self.subTest(name):
+                edit(name, uuid.uuid4().bytes + b"\0")
+                done, calls = self.drive("d.check('good', True)", **shared)
+                self.assertEqual((done.returncode, [c[0] for c in calls]), (0, ["teardown", "setup"]), done.stdout + done.stderr)
+        for name in ("dotnet/AGENTS.md", "dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj", "docs/a.json"):
+            with self.subTest(name):
+                edit(name, b"two")
+                self.assertNotIn("setup", [c[0] for c in self.drive("d.check('good', True)", **shared)[1]])
+
+    def test_a_pass_on_a_reused_revit_says_so(self):
+        for flags, how in ((("--session", "a"), ", without --session."), (("--keep",), ", after that teardown.")):
+            with self.subTest(flags):
+                self.assertNotIn("reused an open", self.drive("d.check('good', True)", flags=flags)[0].stdout)
+                self.assertIn(f"This pass reused an open Revit. Run it once more before landing{how}",
+                              self.drive("d.check('good', True)", flags=flags)[0].stdout)
+                self.assertNotIn("reused an open", self.drive("d.check('bad', False)", flags=flags)[0].stdout)
 
     def test_a_peer_has_its_own_host_and_ends_with_the_drive(self):
         lines = ("b = d.peer('b', '--host-only')", "d.read('mine', 'x')", "b.read('theirs', 'x')", "d.check('last', {})")

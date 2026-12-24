@@ -34,10 +34,12 @@ is its address, and its steps count in this drive. It has no Revit. It always en
 leaves Revit open, and the next run makes a new one.
 `--session <name>` on the command line shares one Revit between different drives: each leaves it open, pass or fail, and the
 next drive given the same name takes it over with clean copies of its own models. Any other change to the setup arguments,
-such as the year, sets up again. End it with the teardown command it prints. One drive at a time: a second one given the
+such as the year, sets up again, and so does a change to anything Revit is built from that is not C#: a project file, the
+SDK version, an embedded file. End it with the teardown command it prints. One drive at a time: a second one given the
 name of a session in use fails at once and says which drive has it. A drive outside the session that has to set up ends
 every idle run in this checkout, an idle session too, and the session's next drive then starts a new Revit.
-A pass on a reused Revit says so: run the drive once more before landing. `--keep` leaves Revit open after a pass too.
+A pass on a reused Revit says so, in a session too: run the drive once more before landing, on a new Revit.
+`--keep` leaves Revit open after a pass too.
 Commit the drive and send its path to the desk: Windows refuses a command line that carries the script's text.
 A command over its limit is stopped; programs it started can go on until the job ends, since the SDK owns Revit.
 """
@@ -199,8 +201,9 @@ class Drive:
         seconds = sum(step["seconds"] for step in self.steps)
         print(f"{verdict} {self.run}: {len(self.steps)} steps, {seconds:.0f} s, {self.evidence}"
               + (f"\n  {failure}" if failure else "")
-              + ("\n  This pass reused an open Revit. Run it once more before landing." if self.reused and not failure and not left
-                 else ""), flush=True)
+              + ("\n  This pass reused an open Revit. Run it once more before landing"
+                 + (", without --session." if self.session else ", after that teardown." if left else ".")
+                 if self.reused and not failure else ""), flush=True)
         if failure:
             sys.exit(1)
 
@@ -331,9 +334,13 @@ class Drive:
         if not state.get("hostOnly") and not any(map(acceptance.pid_alive, state.get("revitPids", []))):
             return "its Revit has ended"
         started = self.host_started_from()
+        now = self.host_code(started["base"])
         # Revit loaded these contracts too, and new packages cannot replace files the running Host holds.
-        return ("the Host's contracts or packages changed"
-                if self.host_code(started["base"])["contracts"] != started["contracts"] else None)
+        if now["contracts"] != started["contracts"]:
+            return "the Host's contracts or packages changed"
+        # Hot reload reads C# only, and calls any other change no change.
+        return ("a file Revit is built from changed, and it is not C#"
+                if not state.get("hostOnly") and now["build"] != started.get("build") else None)
 
     def settings(self, args: list[str]) -> list[str]:
         """The setup arguments a running Revit cannot change: all but its models."""
@@ -361,13 +368,17 @@ class Drive:
             return state
 
     def host_code(self, base: str) -> dict:
-        """The code a Host is made of, as edits on one commit."""
-        return {"base": base, "contracts": acceptance.git("diff", base, "--", "dotnet/Pe.Shared.HostContracts", "ts/pnpm-lock.yaml"),
+        """The code a Host is made of, and what Revit is built from besides C#, as edits on one commit."""
+        build = ("dotnet", ".config", ":(glob)*", ":!*.cs", ":!*.md", ":!dotnet/*Tests/*")  # (glob)* is the files of the root folder
+        new = acceptance.git("ls-files", "--others", "--exclude-standard", "--", *build).splitlines()
+        return {"base": base, "build": [acceptance.git("diff", base, "--", *build),
+                                        *(f"{name} {acceptance.sha256_file(acceptance.CHECKOUT / name)}" for name in new)],
+                "contracts": acceptance.git("diff", base, "--", "dotnet/Pe.Shared.HostContracts", "ts/pnpm-lock.yaml"),
                 "ts": acceptance.git("diff", base, "--", "ts", ":!ts/pnpm-lock.yaml", ":!ts/tests", ":!ts/products/**/journeys/**")}
 
     def host_started_from(self) -> dict:
         record = self.evidence / "host-code.json"
-        return read_json(record) if record.is_file() else {"base": acceptance.load(self.run)["commit"], "contracts": "", "ts": ""}
+        return read_json(record) if record.is_file() else {"base": acceptance.load(self.run)["commit"], "contracts": "", "build": [""], "ts": ""}
 
     def reload(self, args: list[str]) -> str | None:
         """Bring an open run to this checkout's code with clean model copies, or say why only a new setup can."""
