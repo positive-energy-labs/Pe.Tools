@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { handle } from "@pe/host-contracts/agent/handle";
-import { submitAction } from "@pe/product-catalog/client/actions";
 import { product, roomsWork } from "@pe/rooms-contract/product";
 import { roomsSheetSlot } from "@pe/rooms-contract/slots";
 import { RoomsHouse } from "@pe/rooms-web/house";
@@ -11,7 +10,7 @@ import { Pane, Split } from "@pe/ui/pane";
 import { OutcomeLine } from "@pe/ui/write";
 import { cellProps, workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton, said } from "#/work/command-button";
-import { outcomeOf } from "#/work/use-command";
+import { outcomeOf, submitCommand } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { PlanPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
@@ -184,7 +183,7 @@ function useRoomsScreen(s: WorkSurface<"rooms", typeof roomsWork.schema>): WorkV
                     report={{ ...cellProps(s.cellAt(["report"]), z.string()), staged: undefined }}
                     decide={(key, input) => {
                       const id = crypto.randomUUID();
-                      return submitAction({ id, key, target: target!, input }).then(
+                      return submitCommand({ id, key, target: target!, input }).then(
                         (row) => said(outcomeOf(row, id)),
                         (error: Error) => ({ kind: "error", text: error.message }),
                       );
