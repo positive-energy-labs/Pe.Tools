@@ -64,7 +64,7 @@ export const boot = (
   durable = makeDurableStorage(),
 ) =>
   designSelectionResolverLayer.pipe(
-    Layer.provideMerge(checkpointHistoryLayer.pipe(Layer.provide(workRoutesLayer))),
+    Layer.provideMerge(checkpointHistoryLayer.pipe(Layer.provideMerge(workRoutesLayer))),
     Layer.provideMerge(
       Layer.mergeAll(
         rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer)),

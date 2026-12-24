@@ -8,6 +8,7 @@ import {
   type RouteStateSpec,
   type WorkEdit,
   type WorkKey,
+  type WorkProblem,
   type WorkWriteAck,
 } from "@pe/host-contracts/agent/route-state";
 import type { SheetSlotData } from "@pe/host-contracts/agent/slots";
@@ -16,7 +17,6 @@ import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import type {
   WorkWrite as CoreWorkWrite,
   WorkMove,
-  WorkProblem,
   WorkRead,
   WorkRoutes,
 } from "@pe/host-core/services";
@@ -572,12 +572,14 @@ export class RouteWorkspace {
     }
     const { revision, doc } = outcome.success;
     const spec = this.#registry.get(scope.route)?.spec;
+    const reading = this.options.workRoutes.read(scope.route, doc);
     const { acks } = await this.#history(scope, revision);
     this.#announce(scope, revision);
     return {
       ok: true,
       revision,
-      doc: usable(spec, this.options.workRoutes.read(scope.route, doc).doc),
+      doc: usable(spec, reading.doc),
+      problems: reading.problems,
       handle: Agent.workHandle(scope, revision),
       write: ackAt(acks, revision),
     };

@@ -159,7 +159,15 @@ test("a tightened domain and a bumped schema version keep every stored byte thro
       expect.arrayContaining([["size", "main", "edit", "value"], ["old"]]),
     );
 
-    expect(await h.write(me, "branch", 60)).toMatchObject({ ok: true, revision: 4 });
+    expect(before.problems).toContainEqual(
+      expect.objectContaining({ path: ["size", "main", "edit", "value"], stored: 500 }),
+    );
+
+    expect(await h.write(me, "branch", 60)).toMatchObject({
+      ok: true,
+      revision: 4,
+      problems: before.problems,
+    });
     expect(JSON.parse(storedDoc(dir))).toMatchObject({
       old: { note: "kept" },
       size: { main: { edit: { value: 500 } }, branch: { edit: { value: 60 } } },

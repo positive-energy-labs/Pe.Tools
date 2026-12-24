@@ -9,6 +9,7 @@ import {
   type RouteKey,
   type RouteStatePatch,
   type WorkKey,
+  type WorkProblem,
 } from "@pe/host-contracts/agent";
 import { subjectRefCodeSchema, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
 import {
@@ -160,6 +161,14 @@ function stripWorkStamps(value: unknown, parentKey?: string): unknown {
     out[key] = stripWorkStamps(child, key);
   }
   return out;
+}
+
+function unusedValue({ path, message, stored }: WorkProblem) {
+  const edit = path.indexOf("edit");
+  const cell = edit < 0 ? path : path.slice(0, edit);
+  const value = z.object({ value: z.unknown() }).safeParse(stored).data?.value ?? stored;
+  const held = value === undefined ? "nothing" : JSON.stringify(value);
+  return `${cell.join(" › ") || "This Work"}: stored ${held} is not used. ${message}`;
 }
 
 const noWork = z.record(z.string(), z.unknown());
@@ -412,6 +421,17 @@ function Owner<R extends RouteKey, S extends Doc>({
               timeline={band}
             />
           </RouteBand>
+          {work.problems.length > 0 && (
+            <div data-unused-value className="flex max-h-24 flex-col overflow-auto px-2">
+              {work.problems.map((problem) => (
+                <OutcomeLine
+                  key={JSON.stringify([problem.path, problem.message])}
+                  kind="advisory"
+                  text={unusedValue(problem)}
+                />
+              ))}
+            </div>
+          )}
           <ElementIndexContext value={elements}>
             <AttentionScope doc={doc} selected={selectedAtom} members={members}>
               <NativeObservationScope value={observation}>

@@ -1,6 +1,5 @@
-import type { WorkPath } from "@pe/host-contracts/agent";
+import type { WorkPath, WorkProblem } from "@pe/host-contracts/agent";
 import type { z } from "zod";
-import type { WorkProblem } from "../services.ts";
 import { canonicalJson, changedPaths, overlaps, setAt, valueAt } from "./json.ts";
 
 type ProblemsOf = (doc: unknown) => readonly WorkProblem[];
