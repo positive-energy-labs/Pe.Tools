@@ -54,7 +54,7 @@ public sealed partial class ScriptRunProofTests {
             Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), result.Output);
             Assert.That(result.Output, Does.Contain("commit 1: Committed").And.Contain("commit 2: Committed"));
             Assert.That(Snapshot.Of(document, delete, keep).Facts, Is.EqualTo(before.Facts));
-            Assert.That(result.Changes!.Deleted.Ids, Does.Contain(delete));
+            Assert.That(result.Changes!.Deleted.Elements.Select(element => element.Id), Does.Contain(delete));
             Assert.That(result.Changes.Kept, Is.False);
             Assert.That(ran.Touched, Is.InstanceOf<Touched.RolledBack>());
         } finally { _ = document.Close(false); }
@@ -139,7 +139,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(after.Facts, Is.EqualTo(before.Facts));
                 Assert.That(after.Versions.Keys, Is.EquivalentTo(before.Versions.Keys));
                 if (arm == "family-round-trip")
-                    Assert.That((ran.Touched as Touched.Wrote)?.Transactions, Is.EqualTo(new[] { "Proof touch family" }));
+                    Assert.That((ran.Touched as Touched.Wrote)?.Record.Transactions, Is.EqualTo(new[] { "Proof touch family" }));
                 else
                     Assert.That(ran.Touched, Is.InstanceOf<Touched.RolledBack>());
                 if (arm != "timeout")

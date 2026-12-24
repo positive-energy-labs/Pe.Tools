@@ -30,8 +30,7 @@ internal static class OpRunner {
         }
 
         if (window?.RecoveryUncertain == true) scope?.MarkRollbackFailed();
-        var touched = Touch(op.Definition.Effect, scope?.Facts() ?? ScopeFacts.None, window?.Changes ?? [],
-            window?.Overlapped ?? false, window?.Unconfirmed ?? false);
+        var touched = Touch(op.Definition.Effect, scope?.Facts() ?? ScopeFacts.None, window);
         string? evidence = null;
         try {
             if (response is IEvidenced<IObserved> evidenced)
@@ -51,19 +50,19 @@ internal static class OpRunner {
         _ => null
     };
 
-    internal static Touched Touch(OpEffect effect, ScopeFacts scope, IReadOnlyList<ObservedChange> changes, bool overlapped, bool unconfirmed = false) {
+    internal static Touched Touch(OpEffect effect, ScopeFacts scope, OperationMonitor.Window? window) {
+        var changes = window?.Changes ?? [];
         var left = scope.Restores.Where(restore => !restore.Held).ToList();
         if (left.Count != 0)
             return new Touched.RestoreFailed(left.Select(restore => new ViewLeft(View(restore),
                 restore.What.Codes().Select(code => (ViewLeftover)Enum.Parse(typeof(ViewLeftover), code, true)).ToList())).ToList());
 
-        if (unconfirmed && !scope.Undiscarded) return new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect);
+        if (window?.Unconfirmed == true && !scope.Undiscarded) return new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect);
         var stray = changes.Where(change => (!change.Contained || scope.Undiscarded)
             && !(change.Transactions.Count != 0 && change.Transactions.All(scope.Own.Contains))).ToList();
         if (stray.Count != 0)
-            return overlapped ? new Touched.Unknown(TouchedUnknownReason.Overlapped)
-                : new Touched.Wrote(stray.SelectMany(change => change.Transactions).Distinct(StringComparer.Ordinal).ToList(),
-                    stray.Sum(change => change.Added), stray.Sum(change => change.Modified), stray.Sum(change => change.Deleted));
+            return window!.Overlapped ? new Touched.Unknown(TouchedUnknownReason.Overlapped)
+                : new Touched.Wrote(window.Receipt(stray, true, counts => $"Committed: {counts}."));
         if (scope.Undiscarded) return new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect);
         switch (effect) {
             case OpEffect.ModelWrite when changes.Any(change => change.RolledBack):

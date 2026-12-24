@@ -1,3 +1,5 @@
+using Pe.Revit.Failures;
+using Pe.Revit.Tasks;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Operations;
 using Pe.Revit.Parameters;
@@ -20,7 +22,7 @@ internal static class ProjectHomeOps {
         var held = Held(project.Value);
         if (held is null && Central(project.Value) is null)
             throw BridgeOperationExceptions.Conflict("Save this model once before choosing its project folder. An unsaved or detached model has no location to stamp.");
-        return Stamp(project.Value, scope, "Set Pe.Tools project home", held?.At(request.Path)
+        return Stamp(project.Value, "Set Pe.Tools project home", held?.At(request.Path)
             ?? ProjectStamp.Create(request.Path, ProjectStamp.MintSet(), Central(project.Value)));
     }
 
@@ -28,7 +30,7 @@ internal static class ProjectHomeOps {
         Does = "Answer moved-or-copy for a model open from a different place than the one stamped. 'moved' keeps its decision set and stamps the new location. 'copy' gives it a new decision set that starts from the original's.",
         Title = "Answer Moved Or Copy", Finds = ["project", "moved", "copy", "save as", "decision", "set"], Cost = OpCost.Mutation)]
     private static ProjectHomeGetData Answer(ProjectHomeAnswerRequest request, ProjectDocument project, ModelWrite scope) =>
-        Stamp(project.Value, scope, "Answer Pe.Tools moved or copy", Held(project.Value) is { } held
+        Stamp(project.Value, "Answer Pe.Tools moved or copy", Held(project.Value) is { } held
             ? held.Answer(request.Answer, Central(project.Value))
             : (null, "this model has no decision set yet; choose its project folder first"));
 
@@ -43,16 +45,16 @@ internal static class ProjectHomeOps {
         : document.IsModelInCloud ? $"{ProjectStamp.CloudPrefix}{document.GetCloudModelPath().GetModelGUID():N}"
         : document.GetDocumentPath();
 
-    private static ProjectHomeGetData Stamp(Autodesk.Revit.DB.Document document, ModelWrite scope, string name, (ProjectStamp? Stamp, string? Error) next) {
+    private static ProjectHomeGetData Stamp(Autodesk.Revit.DB.Document document, string name, (ProjectStamp? Stamp, string? Error) next) {
         if (document.IsReadOnly || document.ProjectInformation is null)
             throw BridgeOperationExceptions.Conflict("This project cannot write Project Information.");
         if (next.Stamp is not { } stamp) throw BridgeOperationExceptions.BadRequest(next.Error!);
-        return scope.Transact(name, () => {
-            OwnerBlobStore.WriteWithoutPreview(document, ProjectStamp.Owner, stamp.ToData());
-            var saved = Report(document);
-            if (saved.Path != stamp.Path || saved.Set != stamp.Set)
-                throw new InvalidOperationException("The project stamp did not read back as written.");
-            return saved;
-        });
+        using var transaction = DocumentSandbox.BeginCommit(document, name, DocumentTx.RejectErrors, [document.ProjectInformation.Id]);
+        OwnerBlobStore.WriteWithoutPreview(document, ProjectStamp.Owner, stamp.ToData());
+        var saved = Report(document);
+        if (saved.Path != stamp.Path || saved.Set != stamp.Set)
+            throw new InvalidOperationException("The project stamp did not read back as written.");
+        _ = transaction.CommitOrThrow();
+        return saved;
     }
 }

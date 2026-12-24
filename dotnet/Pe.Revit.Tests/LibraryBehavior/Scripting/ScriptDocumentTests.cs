@@ -47,9 +47,9 @@ public sealed class ScriptDocumentTests {
             Assert.That(target.ProjectInformation.Name, Is.EqualTo(preview ? Original : TargetChanged));
             Assert.That(result.Failures, Is.Empty);
             var changes = result.Changes!;
-            Assert.That(changes.DocumentKey, Is.EqualTo(PeDocumentIdentity.KeyOf(target).Value));
+            Assert.That(changes.After!.Basis.Key, Is.EqualTo(PeDocumentIdentity.KeyOf(target).Value));
             Assert.That(changes.Kept, Is.EqualTo(!preview));
-            Assert.That(changes.Modified.Ids, Does.Contain(target.ProjectInformation.Id.Value));
+            Assert.That(changes.Modified.Elements.Select(element => element.Id), Does.Contain(target.ProjectInformation.Id.Value));
             Assert.That(changes.Transactions, Is.EqualTo(new[] { "Rename target" }));
             var other = changes.OtherDocuments!.Single();
             Assert.That(other.DocumentKey, Is.EqualTo(PeDocumentIdentity.KeyOf(sibling).Value));

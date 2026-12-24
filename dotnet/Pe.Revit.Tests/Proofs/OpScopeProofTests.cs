@@ -87,7 +87,7 @@ public sealed class OpScopeProofTests {
             Assert.Catch(() => scope.Run("Blocked", () => opened = true));
             Assert.That(opened, Is.False);
             Assert.That(scope.Facts().Undiscarded, Is.True);
-            Assert.That(OpRunner.Touch(OpEffect.TransactRead, scope.Facts(), [], false), Is.InstanceOf<Touched.Unknown>());
+            Assert.That(OpRunner.Touch(OpEffect.TransactRead, scope.Facts(), null), Is.InstanceOf<Touched.Unknown>());
             Assert.That(transaction.RollBack(), Is.EqualTo(TransactionStatus.RolledBack));
         } finally { _ = doc.Close(false); }
     }
@@ -109,7 +109,7 @@ public sealed class OpScopeProofTests {
             Assert.That(Levels(), Is.EqualTo(before));
             Assert.That(watch.Changes.Any(change => change.RolledBack && change.Added > 0), Is.True);
             scope.MarkRollbackFailed();
-            Assert.That(OpRunner.Touch(OpEffect.TransactRead, scope.Facts(), watch.Changes, watch.Overlapped),
+            Assert.That(OpRunner.Touch(OpEffect.TransactRead, scope.Facts(), watch),
                 Is.InstanceOf<Touched.Wrote>(), "A later failed restoration check must retain observed commits.");
         } finally { doc.Close(false); }
     }
@@ -125,8 +125,8 @@ public sealed class OpScopeProofTests {
             var committed = JsonConvert.DeserializeObject<Committed>(reply.ResultJson!, SdkOperations.Json)!;
             Assert.That(doc.GetElement(committed.LevelId.ToElementId()), Is.InstanceOf<Level>());
             var write = JsonConvert.DeserializeObject<Touched>(reply.TouchedJson!, SdkOperations.Json) as Touched.Wrote;
-            Assert.That(write?.Added, Is.Positive);
-            Assert.That(write?.Transactions, Does.Contain("Mutant commits a level"));
+            Assert.That(write?.Record.Added.Total, Is.Positive);
+            Assert.That(write?.Record.Transactions, Does.Contain("Mutant commits a level"));
 
             var thrown = Run("test.scope.throw-after-write", new NoRequest(), doc);
             var error = SdkOperationReply.FromRun(thrown);
@@ -155,15 +155,15 @@ public sealed class OpScopeProofTests {
                 Assert.That(mutant.Touched, Is.InstanceOf<Touched.Wrote>());
                 Assert.That(mutant.Error, Is.Null);
                 Assert.That(mutant.Response, Is.InstanceOf<Committed>());
-                Assert.That((mutant.Touched as Touched.Wrote)?.Transactions, Does.Contain("Mutant commits a level"));
-                Assert.That((mutant.Touched as Touched.Wrote)?.Added, Is.GreaterThan(0));
+                Assert.That((mutant.Touched as Touched.Wrote)?.Record.Transactions, Does.Contain("Mutant commits a level"));
+                Assert.That((mutant.Touched as Touched.Wrote)?.Record.Added.Total, Is.GreaterThan(0));
             });
 
             var control = Run("test.scope.control-write", new NoRequest(), doc);
             Assert.Multiple(() => {
                 Assert.That(control.Error, Is.Null);
                 Assert.That(control.Touched, Is.InstanceOf<Touched.Wrote>());
-                Assert.That((control.Touched as Touched.Wrote)?.Transactions, Does.Contain("Mutant commits a level"));
+                Assert.That((control.Touched as Touched.Wrote)?.Record.Transactions, Does.Contain("Mutant commits a level"));
             });
         } finally { doc.Close(false); }
     }
@@ -237,7 +237,7 @@ public sealed class OpScopeProofTests {
             try { image = RevitViewImageExporter.ExportFocused(doc, view, box, 8, 600, scope); }
             finally { app.FailuresProcessing -= Fail; }
 
-            var touched = OpRunner.Touch(OpEffect.SessionWrite, scope.Facts(), window.Changes, window.Overlapped);
+            var touched = OpRunner.Touch(OpEffect.SessionWrite, scope.Facts(), window);
             Console.WriteLine($"[PE_OP_SCOPE] restore-failure forced={forced} restore={JsonConvert.SerializeObject(image.Restore)} touched={JsonConvert.SerializeObject(touched)} changes={JsonConvert.SerializeObject(window.Changes)}");
             Assert.Multiple(() => {
                 Assert.That(forced, Is.GreaterThan(0), "the handler reached 'PE restore crop'");
