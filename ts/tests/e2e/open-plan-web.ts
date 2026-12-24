@@ -142,11 +142,7 @@ await run(async ({ page, errors, origin, shot, body }) => {
   assert.equal(refused, "true", "a cloud row without an identity stays refused");
 
   const input = gestures(page);
-  await visit("/settings");
-  await until("Find", async () => {
-    await input.press("Control+Shift+K");
-    return page.evaluate(() => !!document.querySelector("#pe-find"));
-  });
+  await input.press("Control+Shift+K");
   await until(
     "Find's box",
     async () => (await input.type('input[aria-label^="Find "]', "Riverside")).outcome === "done",
