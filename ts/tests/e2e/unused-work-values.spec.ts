@@ -142,11 +142,15 @@ try {
   log(`live ${JSON.stringify(before)}`);
   assert.equal(before.unused.length, 2);
   for (const [index, id, value] of [
-    [0, seed.fan, '"fast"'],
-    [1, other, '"slow"'],
-  ] as const)
-    for (const part of ["equipmentFlows", id, value, "expected number"])
-      assert.ok(before.unused[index]!.includes(part), `${part} in ${before.unused[index]}`);
+    [0, seed.fan, "fast"],
+    [1, other, "slow"],
+  ] as const) {
+    const said = before.unused[index]!;
+    for (const part of ["Unit airflow", `stored value ${value}`, "not used"])
+      assert.ok(said.includes(part), `${part} in ${said}`);
+    for (const raw of ["equipmentFlows", id, "UniqueId:", "expected number"])
+      assert.ok(!said.includes(raw), `${raw} in ${said}`);
+  }
   await shot(page, OUT, "live-notice.png");
 
   await page.send("Page.navigate", { url: pointUrl });
@@ -167,7 +171,7 @@ try {
   await shot(page, OUT, "point.png");
   assert.ok(!recorded.alerts.some((alert) => alert.includes("expected number")));
   assert.equal(recorded.unused.length, 2);
-  assert.ok(recorded.unused[0]!.includes('"fast"'));
+  assert.ok(recorded.unused[0]!.includes("fast"));
 
   await page.send("Page.navigate", { url: live });
   const showing = (revision: string, count: number) =>

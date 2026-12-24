@@ -119,28 +119,6 @@ export const clearanceOf = (answer: unknown) => clearanceSchema.safeParse(answer
 export const feet = (value: number | null | undefined) =>
   value === null || value === undefined ? "no obstruction" : `${value.toFixed(2)} ft`;
 
-const STAMPS = new Set(["by", "at", "base", "invalid"]);
-export type Leaf = { readonly path: readonly (string | number)[]; readonly value: unknown };
-
-export function workLeaves(doc: unknown, path: readonly (string | number)[] = []): Leaf[] {
-  if (Array.isArray(doc)) {
-    if (!doc.length) return [{ path, value: [] }];
-    return doc.flatMap((item, i) => workLeaves(item, [...path, i]));
-  }
-  if (doc && typeof doc === "object") {
-    const entries = Object.entries(doc).filter(
-      ([key]) => !(path.at(-1) === "edit" && STAMPS.has(key)),
-    );
-    if (!entries.length) return [{ path, value: {} }];
-    return entries.flatMap(([key, value]) => workLeaves(value, [...path, key]));
-  }
-  return [{ path, value: doc }];
-}
-
-export const isUnset = (value: unknown) =>
-  value !== null && typeof value === "object" && !Object.keys(value).length;
-
-export const pathText = (path: readonly (string | number)[]) => path.join(" › ");
 export const valueText = (value: unknown) =>
   value === null || value === undefined
     ? "blank"

@@ -205,7 +205,12 @@ export const stateCellSchema = z.strictObject({
   value: z.unknown(),
   model: z.unknown(),
   pending: z
-    .strictObject({ by: authorSchema, value: z.unknown(), at: z.string().nullable() })
+    .strictObject({
+      by: authorSchema,
+      acceptedBy: authorSchema.optional(),
+      value: z.unknown(),
+      at: z.string().nullable(),
+    })
     .nullable(),
   drift: cellDriftSchema,
   freshness: z.enum(["fresh", "stale", "unverified", "never"]),
@@ -230,6 +235,7 @@ const same = (left: unknown, right: unknown) =>
 const stagedEditSchema = z.object({
   value: z.unknown(),
   by: authorSchema,
+  acceptedBy: authorSchema.optional(),
   at: z.string().nullish(),
 });
 const stagedEdit = (held: unknown) => {
@@ -298,7 +304,7 @@ export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly St
         domain,
         value: edit ? edit.value : (layer?.value ?? fallback ?? null),
         model,
-        pending: edit ? { by: edit.by, value: edit.value, at: edit.at ?? null } : null,
+        pending: edit ? { ...edit, at: edit.at ?? null } : null,
         drift: { modelDrift, stagedDiffersFromModel },
         freshness:
           home.at === "setting"

@@ -112,6 +112,7 @@
     "./agent/tiered-setting": "./src/agent/tiered-setting.ts",
     "./agent/native-output-read": "./src/agent/native-output-read.ts",
     "./agent/setting-owners": "./src/agent/setting-owners.ts",
+    "./agent/cell-kind": "./src/agent/cell-kind.ts",
     "./agent/draft": "./src/agent/draft.ts",
     "./agent/slots/sheet": "./src/agent/slots/sheet.ts",
     "./agent/command-handle": "./src/agent/command-handle.ts",

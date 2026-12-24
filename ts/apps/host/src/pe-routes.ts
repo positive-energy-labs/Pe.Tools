@@ -183,6 +183,7 @@ interface PeRoutesOptions {
 
 interface PeRouteInvocation {
   readonly identity: RequestIdentityValue;
+  readonly recorded?: unknown;
   readonly mintWriter: () => Promise<
     | { readonly ok: true; readonly writer: import("@pe/host-core").Writer }
     | { readonly ok: false; readonly response: Response }
@@ -194,6 +195,7 @@ type PeMatchedRoute = {
   readonly route: DeclaredPeRoute;
   readonly params: Record<string, string>;
   readonly input: ParsedPeInput;
+  readonly recorded?: unknown;
 };
 
 export type PeOwnerRouteHandler = (
@@ -297,6 +299,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
           scope: Agent.WorkKey;
           route: string;
           writer: Writer;
+          recorded: unknown;
         },
         write: T,
       ) => Promise<unknown>,
@@ -309,7 +312,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const scope = await workKey(url, route, "write", homes);
       if (scope instanceof Response) return scope;
       try {
-        return json(await run({ scope, route, writer: minted.writer }, body));
+        return json(
+          await run({ scope, route, writer: minted.writer, recorded: invocation.recorded }, body),
+        );
       } catch (error) {
         return json(
           {
@@ -802,10 +807,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "work.apply": runWorkWrite(({ scope, route, writer }, write) => {
+    "work.apply": runWorkWrite(({ scope, route, writer, recorded }, write) => {
       const hostAuthored = hostAuthoredRefusal(work.spec(route));
       if (hostAuthored) throw Error(hostAuthored);
-      return work.write(scope, route, writer, write);
+      return work.write(scope, route, writer, write, recorded);
     }),
 
     "cells.edit": async ({ body, invocation }) => {
@@ -858,6 +863,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     const identity = Context.get(context, RequestIdentity);
     return dispatch(matched.id, matched.input, request, {
       identity,
+      recorded: matched.recorded,
       mintWriter: async () => {
         const minted = await options.runRouteEffect(
           writer(identity).pipe(Effect.provideContext(context), Effect.result),
@@ -917,6 +923,7 @@ export const addPeHttpRoutes = (
           const context = yield* Effect.context<RequestIdentity | RunRegistry>();
           const rawParams = yield* HttpRouter.params;
           const held = historyHeaders(request.headers);
+          let recorded: unknown;
           if (held.point !== null && !HISTORICAL_PE_ROUTES.has(id)) {
             const restoring = id === "work.apply" && held.restore;
             if (!selections || (id !== "work.get" && !restoring))
@@ -936,6 +943,7 @@ export const addPeHttpRoutes = (
             const saved = yield* selections
               .savedWork(selection, rawParams.route)
               .pipe(Effect.mapError(asInvalidRead));
+            if (restoring) recorded = saved.doc;
             if (id === "work.get" && !held.restore)
               return HttpServerResponse.jsonUnsafe({
                 route: rawParams.route,
@@ -950,7 +958,7 @@ export const addPeHttpRoutes = (
           const failures: DoorFailure[] = [];
           const response = yield* HttpEffect.fromWebHandler((web) =>
             serveDeclaredRoute(id, route, rawParams, web, (req, params, input) =>
-              handle(req, context, { id, route, params, input }).catch((error) => {
+              handle(req, context, { id, route, params, input, recorded }).catch((error) => {
                 if (error instanceof StateUnavailable)
                   return json({ error: "Could not read saved state. Try again shortly." }, 503);
                 if (!isDoorFailure(error)) throw error;
