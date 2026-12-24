@@ -37,7 +37,37 @@ const observation = { at: ms, id: z.string().min(1) };
 const fact = { at: ms, seq: z.int().positive() };
 const receipt = { ...fact, id: z.string().min(1), revision: z.int().positive() };
 
+const observedFrom = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+const observed = {
+  ...observation,
+  id: z.string().min(1).max(256),
+  kind: z.string().min(1).max(64),
+  title: z.string().max(512),
+  data: z.record(z.string().min(1).max(64), z.json()),
+};
+export const activityObserveSchema = z.strictObject({
+  from: observedFrom,
+  rows: z
+    .array(
+      z
+        .strictObject({ ...observed, through: ms.nullable() })
+        .refine(({ at, through }) => through === null || through >= at, "through precedes at")
+        .refine((row) => JSON.stringify(row).length <= 4000, "Row exceeds 4000 characters"),
+    )
+    .max(2000),
+  covered: z.strictObject({ fromMs: ms }).optional(),
+  nextWithinMs: z.int().positive().max(86_400_000).optional(),
+});
+export const activityObservedSchema = z.strictObject({ stored: z.int().nonnegative() });
+
 const row = z.discriminatedUnion("source", [
+  z.strictObject({
+    source: z.literal("observed"),
+    from: observedFrom,
+    ...observed,
+    through: ms,
+    end: z.enum(["ended", "unknown"]),
+  }),
   z.strictObject({
     source: z.literal("tray"),
     ...observation,
@@ -191,6 +221,9 @@ export const shellActivity = {
       chat: z.strictObject({ syncedMs: ms, fromMs: ms }).nullable(),
       calendar: z.strictObject({ syncedMs: ms, fromMs: ms }).nullable(),
       fireflies: z.strictObject({ syncedMs: ms, fromMs: ms }).nullable(),
+      observed: z
+        .array(z.strictObject({ from: observedFrom, syncedMs: ms, fromMs: ms.nullable() }))
+        .max(200),
       foregroundMs: ms,
       excludedMs: ms,
       unknownMs: ms,

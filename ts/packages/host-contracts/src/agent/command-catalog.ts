@@ -58,6 +58,7 @@ import { pluginStatusSchema } from "./plugin.ts";
 import { receiptBodySchema } from "./receipts.ts";
 import { workWriteSchema } from "./route-state.ts";
 import { routeViewOpenSchema, routeViewSetSchema } from "./route-view.ts";
+import { activityObserveSchema, activityObservedSchema } from "./shell-activity.ts";
 import { shellActResultSchema, shellActSchema } from "./shell-state.ts";
 import { spacePinInputSchema, spacePinReadSchema, spacePinSchema } from "./space-pin.ts";
 import { threadWorkSnapshotSchema } from "./thread-work.ts";
@@ -382,6 +383,13 @@ export const httpRoutes = {
         namedReads: true,
       },
     },
+  ),
+  "activity.observe": pe(
+    "POST",
+    "/pe/activity/observed",
+    activityObserveSchema,
+    activityObservedSchema,
+    metadataWrite,
   ),
   "space.pin": pe(
     "POST",

@@ -85,6 +85,7 @@ import {
   timelineDesign,
 } from "./reads/shell-timeline.ts";
 import { hostTimeline } from "./reads/work-timeline.ts";
+import { storeObserved } from "./observed.ts";
 import { ReceiptExport } from "./receipt-export.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
@@ -460,6 +461,10 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     workspace: hostWork.workspace,
     runSpace: (work) => runPort(Effect.provideContext(work, space)),
     seq: () => facts.last,
+    observe: (body) =>
+      runRouteEffect(
+        authorityDb.tx("activity.observe", (tx) => storeObserved(tx, body, Date.now())),
+      ),
     readGraph: (raw, headers, identity) =>
       runRouteEffect(
         serveReadDoorValue(readDoor, history, raw, headers).pipe(

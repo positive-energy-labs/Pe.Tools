@@ -9,6 +9,7 @@ import { readBluebeamSessions } from "../bluebeam-sessions.ts";
 import { readBrowserTabs, shownBrowserTabs } from "../browser-tabs.ts";
 import { readGatewayActivity } from "../gateway-activity.ts";
 import { readGoogleChatRows } from "../google-chat.ts";
+import { readObserved } from "../observed.ts";
 import type { HostFactEntry, HostFacts } from "../host-facts.ts";
 import { datedSyncs } from "../sync-store.ts";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
@@ -188,6 +189,8 @@ function project(
       ),
     ),
   );
+  const observed = readObserved(db, fromMs, until, asOfMs);
+  rows.push(...observed.rows);
   const totals = partition(rows, { fromMs, toMs: Math.max(fromMs, asOfMs) });
   rows.sort((a, b) => a.at - b.at);
   const coverage: Page["coverage"] = {
@@ -201,6 +204,7 @@ function project(
     bluebeam: bluebeam.state,
     chat: chat.coverage,
     ...gateway.coverage,
+    observed: observed.coverage,
   };
   return { rows, coverage, asOfMs };
 }
@@ -217,7 +221,9 @@ function page(
   { fromMs, toMs, after }: Args,
 ): Page | Refused {
   const start = after?.offset ?? 0;
-  const hash = createHash("sha256").update(JSON.stringify([fromMs, toMs, asOfMs, coverage]));
+  const hash = createHash("sha256").update(
+    JSON.stringify([fromMs, toMs, asOfMs, { ...coverage, observed: null }]),
+  );
   const escapedBytes = (json: string) => Buffer.byteLength(JSON.stringify(json)) - 2;
   let remaining = 16_000 - escapedBytes(JSON.stringify(coverage)) - 2;
   let offset = start;

@@ -146,6 +146,7 @@ interface PeRoutesOptions {
   runSpace: <A>(work: Effect.Effect<A, Refused, SpaceServices>) => Promise<A>;
   workspace: RouteWorkspace;
   seq: () => number;
+  observe: (body: z.infer<typeof Agent.activityObserveSchema>) => Promise<number>;
   openDocuments: () => Promise<unknown>;
   turnElementNames: (
     request: TurnElementNamesRequest,
@@ -331,6 +332,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const routeHandlers: RouteHandlers = {
     "reads.value": graphHandler,
 
+    "activity.observe": async ({ body }) => json({ stored: await options.observe(body) }),
     "space.pin": async ({ body }) => json(await options.runSpace(saveSpacePin(body))),
     "space.pin-read": async ({ params }) => json(await options.runSpace(readSpacePin(params.id!))),
     "space.scene-artifact": async ({ params }) => {
