@@ -1067,3 +1067,91 @@ test("a half written member, and a member changed elsewhere, refuse the whole pa
     }
   }
 });
+
+test("a write vouches only for an edit it read, never for the same value drafted again later", async () => {
+  const design = (doc: unknown) => schema.parse(doc).rows.a?.left?.edit;
+  const setting = (doc: unknown) =>
+    settingsRouteState.schema.parse(doc).fields["/standing/fans"]!.edit!;
+  const seen: unknown[] = [];
+  for (const [again, between] of [
+    ["typed", []],
+    ["typed", [500]],
+    ["put back", []],
+    ["put back", [500]],
+  ] as const) {
+    const h = await pasted(["left"], both);
+    try {
+      const first = design((await h.at(key)).doc)!;
+      const second = setting((await h.at(settingsFile)).doc);
+      const receipt = await h.write(key);
+      expect(receipt).toMatchObject({ state: "succeeded" });
+      expect(await h.press("undo", (await h.timeline()).undo!)).toMatchObject({ ok: true });
+      for (const value of between) {
+        await h.put(h.me, [cell("left", value)], `between-${value}`);
+        expect(await h.write(key, `write-${value}`)).toMatchObject({ state: "succeeded" });
+      }
+      const [model, file] = await Promise.all(both.map(h.at));
+      const typed = ({ value }: { value?: unknown }) => ({ value });
+      const [a, b] = again === "typed" ? [typed(first), typed(second)] : [first, second];
+      if (again === "typed")
+        expect(
+          await h.ws.stage(
+            [
+              {
+                key,
+                seen: model!.revision,
+                cells: [{ target: target("design"), patches: [{ path: cellPath, value: a }] }],
+              },
+              {
+                key: settingsFile,
+                seen: file!.revision,
+                cells: [
+                  {
+                    target: target("settings"),
+                    patches: [{ path: ["fields", "/standing/fans", "edit"], value: b }],
+                  },
+                ],
+              },
+            ],
+            h.me,
+            { id: "again", label: "Paste again" },
+          ),
+        ).toMatchObject({ ok: true });
+      else
+        await settle(
+          h.workWrite.putAll(
+            [
+              { key, seen: model!, patches: [{ path: cellPath, value: a }] },
+              {
+                key: settingsFile,
+                seen: file!,
+                patches: [{ path: ["fields", "/standing/fans", "edit"], value: b }],
+              },
+            ].map(({ key: work, seen, patches }) => ({
+              key: work,
+              update: {
+                patches,
+                expectedRevision: seen.revision,
+                press: "again",
+                label: "Paste again",
+              },
+            })),
+            h.me,
+          ),
+        );
+      const { undo } = await h.timeline();
+      expect(await h.press("undo", undo!)).toMatchObject({ ok: true });
+      seen.push([again, between.length, undo!.label, await h.drafted(key)]);
+      expect(await h.drafted(settingsFile)).toBe(false);
+      expect(await settle(Context.get(h.ctx, ActionJournal).wait("write-design"))).toEqual(receipt);
+    } finally {
+      await h.close();
+    }
+  }
+  expect(seen).toEqual([
+    ["typed", 0, "Paste again", false],
+    ["typed", 1, "Paste again", false],
+    ["put back", 0, "Paste again", false],
+    ["put back", 1, "Paste again", false],
+  ]);
+});

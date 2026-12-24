@@ -289,19 +289,21 @@ export function projectWorks(
       const barrier = barriers[0];
       const written =
         direction === "undo" &&
+        !!barrier &&
         !reason &&
         !editedLater &&
         barriers.every((id) => receipts.some((r) => r.id === id && r.state === "succeeded")) &&
-        pending
-          .flatMap((e) => e.record.changes)
-          .every((c) =>
+        pending.every((e) =>
+          e.record.changes.every((c) =>
             consumed.some(
               ({ item, retired }) =>
                 retired.length &&
+                e.revision <= item.probe.handle.revision &&
                 sameJson(valueAt(item.expected, c.path), c.after) &&
                 (c.path.at(-1) !== "edit" || retired.some((path) => overlaps(path, c.path))),
             ),
-          );
+          ),
+        );
       if (direction && !barrier && !reason) {
         let projected = doc;
         for (const member of pending) {
