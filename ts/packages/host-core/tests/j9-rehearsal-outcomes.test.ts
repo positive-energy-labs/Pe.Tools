@@ -1,9 +1,9 @@
 import { bindWork, type WorkKey } from "@pe/host-contracts/agent";
 import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
+import { openCoreLayer } from "./open-work-routes.ts";
 import { expect } from "vite-plus/test";
 import {
   CheckpointHistory,
-  hostCoreLayer,
   RunRegistry,
   sha256Hex,
   WorkRead,
@@ -104,7 +104,7 @@ const boot = (durable: DurableStorage, staging: ReturnType<typeof makeStaging>) 
     const memory = createInMemoryTestLayer({ serviceName: "j9", durable });
     const scope = yield* Scope.make();
     const ctx = yield* Layer.buildWithScope(
-      Layer.mergeAll(hostCoreLayer(), feedSink, SpaceRunner.unavailable, staging.layer).pipe(
+      Layer.mergeAll(openCoreLayer(), feedSink, SpaceRunner.unavailable, staging.layer).pipe(
         Layer.provideMerge(memory.layer),
       ),
       scope,

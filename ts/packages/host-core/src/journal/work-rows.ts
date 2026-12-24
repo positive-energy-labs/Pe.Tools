@@ -23,7 +23,7 @@ import { canonicalJson, overlaps, sameJson, setAt, valueAt, workAddress } from "
 
 const VACANT = "null";
 
-type Routes = Pick<WorkRoutes["Service"], "check" | "schemaVersion" | "defaults">;
+type Routes = Pick<WorkRoutes["Service"], "check" | "defaults">;
 type Change = WorkEditRecord["changes"][number];
 type Row = WorkEdit & { readonly id: number };
 export interface Stored {
@@ -36,11 +36,8 @@ export interface Stored {
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, message, status });
 
-const actingFor = (caller: Caller): Caller =>
-  caller.kind === "page" && caller.initiator ? caller.initiator : caller;
-
 export const authorOf = (caller: Caller): string => {
-  const actor = actingFor(caller);
+  const actor = caller.kind === "page" ? caller.initiator : caller;
   return actor.kind === "pea"
     ? `pea:${actor.thread}`
     : actor.kind === "human"
@@ -49,11 +46,7 @@ export const authorOf = (caller: Caller): string => {
 };
 
 function storedAuthor(stamp: string | null, record: WorkEditRecord) {
-  const actor = record.actor;
-  const author = workAuthor(actor);
-  if (!author) return null;
-  if (actor.kind === "human" && stamp === authorOf(actor)) return author.key;
-  return stamp === author.key ? stamp : null;
+  return stamp === workAuthor(record.actor)?.key ? stamp : null;
 }
 
 const where = (key: WorkKey) =>
@@ -64,18 +57,16 @@ const subjectRow = (db: CoreDb, key: WorkKey) =>
     .select({
       id: subject.id,
       revision: subject.revision,
-      schemaVersion: subject.schemaVersion,
       docJson: subject.docJson,
     })
     .from(subject)
     .where(where(key))
     .get();
 
-export function readWork(db: CoreDb, key: WorkKey, routes: Routes): Stored {
+export function readWork(db: CoreDb, key: WorkKey): Stored {
   const row = subjectRow(db, key);
   const floor = row?.revision ?? 0;
-  if (!row || row.docJson === VACANT || row.schemaVersion !== routes.schemaVersion(key.route))
-    return { id: null, doc: null, revision: 0, floor };
+  if (!row || row.docJson === VACANT) return { id: null, doc: null, revision: 0, floor };
   return { id: row.id, doc: JSON.parse(row.docJson) as unknown, revision: row.revision, floor };
 }
 
@@ -108,14 +99,12 @@ function commit(
   doc: unknown,
   record: WorkEditRecord,
   author: string | null,
-  routes: Routes,
 ): Stored {
   const docJson = JSON.stringify(doc);
   const revision = stored.floor + 1;
   const address = workAddress(key);
   const set = {
     revision,
-    schemaVersion: routes.schemaVersion(key.route),
     sink: address.startsWith("file:") ? ("home-file" as const) : ("work" as const),
     docJson,
     updatedMs: record.at,
@@ -158,6 +147,11 @@ function commit(
     .all();
   return { id, doc: JSON.parse(docJson) as unknown, revision, floor: revision };
 }
+
+const provenance = (caller: Caller): Pick<WorkEditRecord, "actor" | "surface"> => ({
+  actor: shellTimelineActor(caller),
+  ...(caller.kind === "page" && { surface: { kind: "page" as const, id: caller.page } }),
+});
 
 const fence = (stored: Stored, expected: number | undefined) =>
   expected === undefined || expected === stored.revision
@@ -215,7 +209,7 @@ export function putWorks(
   const prepared: { key: WorkKey; stored: Stored; doc: unknown; record: WorkEditRecord | null }[] =
     [];
   for (const { key, update } of puts) {
-    const stored = readWork(db, key, routes);
+    const stored = readWork(db, key);
     const stale = fence(stored, update.expectedRevision);
     if (stale) return stale;
     const prior = stored.id === null ? routes.defaults(key.route) : stored.doc;
@@ -225,7 +219,7 @@ export function putWorks(
         : update.doc;
     if (doc === undefined || doc === null)
       return refuse("work.invalid", "A Work document must be a JSON value other than null", 422);
-    const invalid = routes.check(key.route, doc);
+    const invalid = routes.check(key.route, doc, stored.id === null ? undefined : stored.doc);
     if (invalid) return invalid;
     const changes = changesBetween(prior, doc);
     const unchanged = !changes.length && stored.id !== null;
@@ -237,7 +231,7 @@ export function putWorks(
         ? null
         : {
             kind: update.kind ?? "apply",
-            actor: shellTimelineActor(caller),
+            ...provenance(caller),
             at: now,
             changes,
             ...(update.press !== undefined && { press: update.press }),
@@ -248,7 +242,7 @@ export function putWorks(
     });
   }
   return prepared.map(({ key, stored, doc, record }) =>
-    record ? commit(db, key, stored, doc, record, author.key, routes) : stored,
+    record ? commit(db, key, stored, doc, record, author.key) : stored,
   );
 }
 
@@ -273,7 +267,7 @@ export function restoreWork(
   now: number,
   receipts: readonly ActionReceipt[],
 ): Stored | Refused {
-  const stored = readWork(db, key, routes);
+  const stored = readWork(db, key);
   if (stored.id === null) return refuse("work.none", "There is no Work to undo", 404);
   const stale = fence(stored, options.expectedRevision);
   if (stale) return stale;
@@ -301,7 +295,7 @@ export function restoreWork(
     return refuse("work.undo-moved", "This inverse does not match the recorded change");
   const doc = restored(stored.doc, step);
   if (doc == null) return refuse("work.undo-moved", "Work changed since this step");
-  const invalid = routes.check(key.route, doc);
+  const invalid = routes.check(key.route, doc, stored.doc);
   if (invalid) return invalid;
   rewrite(db, step, { ...step.record, undone: true });
   return commit(
@@ -311,13 +305,12 @@ export function restoreWork(
     doc,
     {
       kind: "restore",
-      actor: shellTimelineActor(caller),
+      ...provenance(caller),
       at: now,
       restores: step.revision,
       changes: changesBetween(stored.doc, doc),
     },
     author.key,
-    routes,
   );
 }
 
@@ -326,10 +319,9 @@ export function retireWork(
   key: WorkKey,
   retirement: WorkRetirement,
   caller: Caller,
-  routes: Routes,
   now: number,
 ): { readonly revision: number; readonly retired: WorkPath[]; readonly fulfilled: WorkPath[] } {
-  const stored = readWork(db, key, routes);
+  const stored = readWork(db, key);
   const fulfilled = retirement.paths.map((path) => [...path]);
   if (stored.id === null) return { revision: 0, retired: [], fulfilled };
   const history = rows(db, stored.id);
@@ -362,13 +354,12 @@ export function retireWork(
     doc,
     {
       kind: "retire",
-      actor: shellTimelineActor(caller),
+      ...provenance(caller),
       at: now,
       receipt: retirement.receiptId,
       changes: retired.map((path) => ({ path, before: valueAt(stored.doc, path) })),
     },
     workAuthor(caller)?.key ?? null,
-    routes,
   );
   return { revision: next.revision, retired, fulfilled };
 }
@@ -376,14 +367,12 @@ export function retireWork(
 export function documentWorks(
   db: CoreDb,
   document: DocumentKey,
-  routes: Routes,
   parse: (address: string) => WorkKey | null,
 ): { readonly key: WorkKey; readonly revision: number; readonly doc: unknown }[] {
   return db
     .select({
       scopeKey: subject.scopeKey,
       revision: subject.revision,
-      schemaVersion: subject.schemaVersion,
       docJson: subject.docJson,
     })
     .from(subject)
@@ -392,9 +381,7 @@ export function documentWorks(
     .all()
     .flatMap((row) => {
       const key = parse(row.scopeKey);
-      return key?.binding === "document" &&
-        key.target === document &&
-        row.schemaVersion === routes.schemaVersion(key.route)
+      return key?.binding === "document" && key.target === document
         ? [{ key, revision: row.revision, doc: JSON.parse(row.docJson) as unknown }]
         : [];
     });
@@ -403,16 +390,12 @@ export function documentWorks(
 const LIST_ROWS = 2000;
 const LIST_BYTES = 32 * 1024 * 1024;
 
-export function listWorks(
-  db: CoreDb,
-  routes: Routes,
-): {
+export function listWorks(db: CoreDb): {
   readonly records: {
     readonly route: string;
     readonly address: string;
     readonly revision: number;
     readonly doc: unknown;
-    readonly current: boolean;
   }[];
   readonly truncated: boolean;
 } {
@@ -421,7 +404,6 @@ export function listWorks(
       kind: subject.kind,
       scopeKey: subject.scopeKey,
       revision: subject.revision,
-      schemaVersion: subject.schemaVersion,
       docJson: subject.docJson,
     })
     .from(subject)
@@ -443,7 +425,6 @@ export function listWorks(
       address: row.scopeKey,
       revision: row.revision,
       doc: JSON.parse(row.docJson) as unknown,
-      current: row.schemaVersion === routes.schemaVersion(row.kind),
     });
   }
   return { records, truncated };
@@ -484,7 +465,6 @@ export function moveWorks(
       .select({
         id: subject.id,
         revision: subject.revision,
-        schemaVersion: subject.schemaVersion,
         sink: subject.sink,
         docJson: subject.docJson,
       })
@@ -528,7 +508,6 @@ export function moveWorks(
         kind: route,
         scopeKey: fromAddress,
         revision: from.revision + 1,
-        schemaVersion: from.schemaVersion,
         sink: from.sink,
         docJson: VACANT,
         updatedMs: now,

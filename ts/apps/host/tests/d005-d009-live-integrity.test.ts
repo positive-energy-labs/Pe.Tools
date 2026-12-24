@@ -1004,13 +1004,10 @@ describe("Desktop actions and reads", () => {
           ["fans", stagedFans.revision],
         ] as const) {
           const row = inspectDb
-            .prepare("SELECT revision, schema_version, doc_json FROM subject WHERE kind = ?")
-            .get(kind) as
-            | { revision: number; schema_version: number; doc_json: string }
-            | undefined;
+            .prepare("SELECT revision, doc_json FROM subject WHERE kind = ?")
+            .get(kind) as { revision: number; doc_json: string } | undefined;
           expect(row).toBeDefined();
           expect(row!.revision).toBe(expectedRev);
-          expect(row!.schema_version).toBeGreaterThanOrEqual(1);
           const stored = JSON.parse(row!.doc_json) as Record<string, unknown>;
           for (const envelopeKey of ["version", "schemaVersion", "revision", "doc"])
             expect(stored).not.toHaveProperty(envelopeKey);
@@ -1496,11 +1493,11 @@ describe("Desktop actions and reads", () => {
       });
       expect(pageEdit).toMatchObject({
         ok: true,
-        doc: { rules: { "elbow-round-smooth": { edit: { by: "page" } } } },
+        doc: { rules: { "elbow-round-smooth": { edit: { by: "pea" } } } },
       });
       const pagePlan = await sheetAction("sheet.plan", (await current()).revision);
       expect((await settle(host.journal.wait(pagePlan))).state).toBe("succeeded");
-      expect((await timeline(pea)).undo).toBeNull();
+      expect((await timeline(pea)).undo).not.toBeNull();
       const offered = await ws.timeline([ductsKey], workAuthor(page.caller)!.key);
       expect(await ws.step([ductsKey], page, "undo", offered.undo!)).toMatchObject({ ok: true });
 

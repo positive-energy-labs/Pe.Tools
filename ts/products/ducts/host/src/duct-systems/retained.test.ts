@@ -13,7 +13,6 @@ import {
   ActionJournal,
   ContentStore,
   HeavyReadCache,
-  hostCoreLayer,
   ReadDoor,
   RequestIdentity,
   RevitFleet,
@@ -33,6 +32,7 @@ import { effectTest } from "../../../../../packages/host-core/tests/effect-test.
 import { createInMemoryTestLayer } from "../../../../../packages/host-core/tests/in-memory-layer.ts";
 import { fence, session } from "../../../../../packages/host-core/tests/journal-harness.ts";
 import { ductsRefresh } from "../action-runtime.ts";
+import { openCoreLayer } from "../../../../../packages/host-core/tests/open-work-routes.ts";
 import { fanRoster, networkCalcsBody } from "../fans/index.ts";
 import { designLayers, ductsCoreReads } from "../index.ts";
 import { walkOwnerKey } from "../walk-owner.ts";
@@ -164,7 +164,7 @@ const boot = Effect.gen(function* () {
       }),
   });
   const ctx = yield* Layer.build(
-    hostCoreLayer({
+    openCoreLayer({
       reads: [
         ...Object.values(ductSystemsCoreReads),
         designLayers,

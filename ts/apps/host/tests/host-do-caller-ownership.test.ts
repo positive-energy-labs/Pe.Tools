@@ -10,6 +10,7 @@ import {
   capabilityCatalogSchema,
   ADMISSION_RESEND_HEADER,
   type CapabilityActOutcome,
+  personKeySchema,
 } from "@pe/host-contracts/agent";
 import { execFile as execFileCb } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -38,6 +39,8 @@ import { describe, expect, test } from "vite-plus/test";
 import { cliDo } from "../../../packages/mcps/src/shared/scripting.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import type { T3McpSession } from "../src/local/plugin-types.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { lastPersonState, sawPerson } from "../src/last-person.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { settle } from "./effect-test.ts";
 import {
@@ -563,7 +566,7 @@ describe("Host action ownership", () => {
     }
   });
 
-  test("Pages and a person keep separate undo histories after SQLite reopens", async () => {
+  test("edits from two Pages and the shell belong to the signed-in person, each with its surface, after SQLite reopens", async () => {
     const start = (isolatedRoot?: string) =>
       bootHost({ isolatedRoot, exchange: defaultScriptExchange([]) });
     let host = await start();
@@ -582,6 +585,7 @@ describe("Host action ownership", () => {
       return JSON.parse(result.text);
     };
     try {
+      sawPerson(lastPersonState(resolveDesktopHostConfig()), "alex");
       for (const [expectedRevision, slug] of ["first", "kit--second", ""].entries())
         await call(slug, route("/apply"), {
           expectedRevision,
@@ -593,17 +597,23 @@ describe("Host action ownership", () => {
       await host.close();
       host = await start(host.isolatedRoot);
       const db = new DatabaseSync(host.dbPath, { readOnly: true });
+      const alex = { kind: "human", via: "cli", person: personKeySchema.parse("alex") } as const;
       try {
         expect(
           db
-            .prepare("SELECT by FROM work_edit ORDER BY ord")
+            .prepare("SELECT by, record_json AS record FROM work_edit ORDER BY ord")
             .all()
-            .map((row) => row.by),
-        ).toEqual([
-          workAuthor({ kind: "page", page: "page:@pages/first" })!.key,
-          workAuthor({ kind: "page", page: "page:@kit/pages/second" })!.key,
-          workAuthor({ kind: "human", via: "cli" })!.key,
-        ]);
+            .map((row) => {
+              const { actor, surface } = JSON.parse(String(row.record));
+              return [row.by, actor, surface?.id];
+            }),
+        ).toEqual(
+          ["page:@pages/first", "page:@kit/pages/second", undefined].map((page) => [
+            workAuthor(alex)!.key,
+            alex,
+            page,
+          ]),
+        );
       } finally {
         db.close();
       }
@@ -620,16 +630,16 @@ describe("Host action ownership", () => {
         expected: timeline.value.undo,
       });
       const { doc } = await call("first", route());
-      expect(doc.edits.first?.edit).toBeUndefined();
+      expect(doc.edits.person?.edit).toBeUndefined();
+      expect(doc.edits.first.edit.value).toBe("first");
       expect(doc.edits["kit--second"].edit.value).toBe("kit--second");
-      expect(doc.edits.person.edit.value).toBe("person");
     } finally {
       retireContext(context);
       await host.close();
     }
   });
 
-  test("a Page and its paired device say and rule on a finding with separate undo steps", async () => {
+  test("a person says and rules on a finding from a Page and the app, and undoes both from either", async () => {
     const host = await bootHost({
       exchange: defaultScriptExchange([]),
       authenticateRequest: async () => ({
@@ -674,7 +684,7 @@ describe("Host action ownership", () => {
         error: expect.stringContaining("moved to r2"),
       });
       expect(Object.values((await read()).doc.findings)).toMatchObject([
-        { id, said: { by: "page" }, verdict: { by: "device", value: "yes" } },
+        { id, said: { by: "human" }, verdict: { by: "human", value: "yes" } },
       ]);
       for (const author of ["device", "page"] as const) {
         const expected = await undoStep(author);
@@ -684,7 +694,6 @@ describe("Host action ownership", () => {
           direction: "undo",
           expected,
         });
-        expect(await undoStep(author)).toBeNull();
         expect((await read()).doc.findings).toEqual(author === "device" ? doc.findings : {});
       }
     } finally {
@@ -780,7 +789,7 @@ describe("Host action ownership", () => {
       expect(applied.status, applied.text).toBe(200);
       expect(await read()).toMatchObject({
         revision: 1,
-        doc: { edits: { one: { edit: { by: "device", value: "one" } } } },
+        doc: { edits: { one: { edit: { by: "human", value: "one" } } } },
       });
       const view = await second.callTool("pe_read", { key: "route:takeoffs", ...target });
       expect(view.parsed, view.text).toMatchObject({
@@ -822,11 +831,16 @@ describe("Host action ownership", () => {
         .prepare("SELECT by FROM work_edit ORDER BY ord")
         .all()
         .map((row) => row.by);
-      expect(new Set(by).size).toBe(2);
+      expect(new Set(by).size).toBe(3);
       expect(by).toEqual(
-        [devices.first, devices.second, devices.first].map(
-          (device) => workAuthor({ kind: "human", via: "tailnet", device })!.key,
-        ),
+        [
+          { kind: "human", via: "tailnet", device: devices.first } as const,
+          ...[devices.second, devices.first].map((device) => ({
+            kind: "external-mcp" as const,
+            label: "client",
+            device,
+          })),
+        ].map((actor) => workAuthor(actor)!.key),
       );
     } finally {
       db.close();
@@ -838,7 +852,7 @@ describe("Host action ownership", () => {
         revision: 3,
         doc: {
           edits: {
-            one: { edit: { by: "device", value: "one" } },
+            one: { edit: { by: "human", value: "one" } },
             two: { edit: { by: "device", value: "two" } },
             three: { edit: { by: "device", value: "three" } },
           },
@@ -894,14 +908,8 @@ describe("Host action ownership", () => {
         expect(undo.status, undo.text).toBe(200);
         return read();
       };
-      const after = await step("second");
-      expect(after.revision).toBe(8);
-      expect(after.doc.edits).toEqual(undone);
-      const beforeFirst = await step("first");
-      expect(beforeFirst.revision).toBe(9);
-      expect(beforeFirst.doc.edits).toEqual(next);
-      const final = await step("first");
-      expect(final.revision).toBe(10);
+      const final = await step("second");
+      expect(final.revision).toBe(8);
       expect(final.doc.edits.one?.edit).toBeUndefined();
     } finally {
       await host.close();

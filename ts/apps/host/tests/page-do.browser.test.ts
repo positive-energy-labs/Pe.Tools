@@ -581,7 +581,11 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         (e) => e.id === "do-mutate",
       );
       expect(firstEvent?.detail.receipt).toMatchObject({
-        caller: { kind: "page", page: "page:@pages/page-do-witness" },
+        caller: {
+          kind: "page",
+          page: "page:@pages/page-do-witness",
+          initiator: { kind: "human", via: "local" },
+        },
         target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
       });
       const firstScriptCalls = dispatchedOps.filter((d) => d.key === "scripting.execute");

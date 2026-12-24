@@ -24,7 +24,6 @@ import { userInfo } from "node:os";
 
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { workAuthor, type Refused, type RequestIdentityValue } from "@pe/host-core";
-import { isHomeUndoAuthor } from "@pe/host-core/homes";
 import type { TimelineSource } from "./reads/work-timeline.ts";
 
 type HomeWriteRow = z.infer<typeof homeWriteRowSchema>;
@@ -135,7 +134,7 @@ export function createHomeWriteTimelineSource(
             ? owners.has(of.owner) && homeIds.has(row.at.homeId)
             : podFiles.has(`${of.pod}/${of.member}`);
         if (!shown) return [];
-        const ownSave = row.undoOfSeq === null && isHomeUndoAuthor(row, by);
+        const ownSave = row.undoOfSeq === null && by !== null && workAuthor(row.by)?.key === by;
         return [{ row, of, ownSave }];
       });
       const saves = log.filter(({ ownSave }) => ownSave);
@@ -167,13 +166,9 @@ export function createHomeWriteTimelineSource(
       if (direction !== "undo" || !("homeWrite" in ref))
         throw Error("Home writes support undo only.");
       const row = (await homeWriteLog(services)).find((write) => write.seq === ref.homeWrite);
+      const author = workAuthor(writer.caller)?.key;
       const of = row && homeWriteOf(row);
-      if (
-        !row ||
-        !of ||
-        row.undoOfSeq !== null ||
-        !isHomeUndoAuthor(row, workAuthor(writer.caller)?.key ?? null)
-      )
+      if (!row || !of || row.undoOfSeq !== null || !author || workAuthor(row.by)?.key !== author)
         throw Error("This home write is no longer available to undo. Re-read the Timeline.");
       const managed = ownerUndoRefusal(of);
       if (managed) throw Error(managed);

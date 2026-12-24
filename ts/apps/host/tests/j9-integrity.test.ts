@@ -173,7 +173,11 @@ test(
     const picture = await host.get(`/pe/space/scenes/${sha(scenePsc1)}/artifact`, human);
     expect(picture.status).toBe(404);
 
-    const page = { kind: "page", page: "page:@test/demo" } as const;
+    const page = {
+      kind: "page",
+      page: "page:@test/demo",
+      initiator: { kind: "human", via: "local" },
+    } as const;
     const rows = rehearsalRows(host);
     const wire = host.wire.keys().length;
     state.next = (req) => rehearsalOutcome(bound(req, RECIPE_B));

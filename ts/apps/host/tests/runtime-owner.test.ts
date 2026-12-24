@@ -6,6 +6,7 @@ import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credenti
 import { serviceHeaders } from "./callers.ts";
 
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import { LastPerson } from "@pe/host-contracts/agent";
 import { hostServiceName } from "@pe/host-contracts/node/service-identity";
 import { expect, test } from "vite-plus/test";
 import { coreRequestIdentityMiddleware, hostStatusRoute } from "../src/app.ts";
@@ -27,6 +28,7 @@ test("real loopback HTTP refuses a foreign checkout before routing", async () =>
     desktopHostLayer(config, { ports: { principalVerifier: { port } } }),
     Layer.succeed(HostLifecycle, { handle, requestShutdown: () => {} }),
     NodeServices.layer,
+    Layer.succeed(LastPerson, { read: Effect.succeedNone }),
   );
   const scope = Scope.makeUnsafe();
   try {

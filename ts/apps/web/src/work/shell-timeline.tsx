@@ -113,8 +113,6 @@ function actorLabel(actor: ShellTimelineEvent["actor"]) {
       return "Pea";
     case "external-mcp":
       return `MCP ? ${actor.label}`;
-    case "page":
-      return "Page";
     case "service":
       return actor.service;
     case "anonymous":

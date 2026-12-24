@@ -159,7 +159,12 @@ const patch = (host: Host, key: WorkKey, path: string[], value: unknown) =>
     );
   });
 const read = (host: Host, key: WorkKey) =>
-  as(host, human)(Context.get(host.ctx, WorkRead).get(key));
+  as(
+    host,
+    human,
+  )(Context.get(host.ctx, WorkRead).get(key)).pipe(
+    Effect.map(({ stored: doc, revision }) => ({ doc, revision })),
+  );
 const history = (host: Host, key: WorkKey) =>
   as(host, human)(Context.get(host.ctx, WorkRead).history(key));
 const move = (host: Host, lineage: string, moves: { from: WorkKey; to: WorkKey; at: number }[]) =>
@@ -229,7 +234,7 @@ describe("Work row integrity through the real journal", () => {
   );
 
   effectTest(
-    "P-113: a schema-stamp change continues the key's revisions, so a held retirement consumes nothing new",
+    "P-113: a changed declaration keeps the stored cells and revisions, so a held retirement consumes nothing new",
     () =>
       Effect.gen(function* () {
         const host = yield* bootHost("aba-stamp");
@@ -245,10 +250,15 @@ describe("Work row integrity through the real journal", () => {
         );
         yield* Deferred.await(held.started);
         Context.get(host.ctx, WorkRoutes).register("families", {
-          schemaVersion: 2,
-          check: () => null,
+          problems: (doc) =>
+            Object.entries((doc as { cells: object }).cells).flatMap(([name, value]) =>
+              value === "OLD-B" ? [{ path: ["cells", name], message: "retired value" }] : [],
+            ),
         });
-        expect(yield* read(host, families(DOC))).toEqual({ doc: null, revision: 0 });
+        expect(yield* read(host, families(DOC))).toEqual({
+          doc: { cells: { a: "OLD-A", b: "OLD-B" } },
+          revision: 2,
+        });
         const fresh = yield* put(host, families(DOC), { cells: { a: "NEW-STAGED" } });
         expect(fresh.revision).toBe(3);
         yield* held.release(succeeded("a", "b"));
@@ -257,6 +267,8 @@ describe("Work row integrity through the real journal", () => {
         expect((yield* read(host, families(DOC))).doc).toEqual({ cells: { a: "NEW-STAGED" } });
         const edits = yield* history(host, families(DOC));
         expect(edits.map((edit) => [edit.revision, edit.base, edit.record.kind])).toEqual([
+          [1, 0, "apply"],
+          [2, 1, "apply"],
           [3, 2, "apply"],
         ]);
         yield* untouchedByRetirement(host, families(DOC));

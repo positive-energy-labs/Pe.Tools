@@ -33,7 +33,8 @@ import {
 } from "../src/services.ts";
 import { revitReadLayer } from "../src/fleet/index.ts";
 import { homeReadLayer } from "../src/homes/index.ts";
-import { journalLayer, workRoutesLayer } from "../src/journal/index.ts";
+import { journalLayer } from "../src/journal/index.ts";
+import { openWorkRoutesLayer } from "./open-work-routes.ts";
 import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
 
 const decoder = new TextDecoder();
@@ -222,7 +223,7 @@ export const bootHost = (
       Layer.provide(
         Layer.succeed(HostContributions, { ...HostContributions.none, steps: options.steps ?? [] }),
       ),
-      Layer.provideMerge(workRoutesLayer),
+      Layer.provideMerge(openWorkRoutesLayer),
       Layer.provide(Layer.succeedContext(ports)),
     );
     const start = Effect.gen(function* () {

@@ -16,8 +16,10 @@ import { AuthorityDb, BlobStore, type CoreDb, type Sync, type Writer } from "../
 import { CheckpointHistory, Refused, WorkRoutes, WorkWrite } from "../services.ts";
 import { makeAlternativeReader } from "./alternative-reader.ts";
 import { proposalsSchema, validateProposals } from "../selection/proposals.ts";
+import { workAuthor } from "../identity.ts";
 import { workAddress } from "../journal/json.ts";
-import { authorOf, readWork } from "../journal/work-rows.ts";
+import { readWork } from "../journal/work-rows.ts";
+import { schemaProblems } from "../journal/work-problems.ts";
 import { workContentBytes } from "../selection/inputs.ts";
 import { readKv } from "../space/observations.ts";
 import type { FactClock } from "../reads/fact-clock.ts";
@@ -115,6 +117,7 @@ const refused = (problem: string, status: number, message: string) =>
 const unavailable = () =>
   refused("alternative.unavailable", 503, "Alternative storage could not be read or written");
 
+const authorKey = ({ caller }: Writer) => workAuthor(caller)?.key ?? caller.kind;
 const sameWork = (a: WorkKey, b: WorkKey) => workAddress(a) === workAddress(b);
 const emptyParameters: { targets: Record<string, unknown> } = { targets: {} };
 
@@ -131,11 +134,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
   yield* Effect.acquireRelease(
     Effect.sync(() =>
       routes.register(PARAMETER_VALUES_ROUTE, {
-        schemaVersion: 1,
-        check: (doc) => {
-          const parsed = parameterValuesDocSchema.safeParse(doc);
-          return parsed.success ? null : z.prettifyError(parsed.error);
-        },
+        problems: (doc) => schemaProblems(parameterValuesDocSchema, doc),
       }),
     ),
     (release) => Effect.sync(release),
@@ -281,7 +280,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       latest: 0,
       base,
     };
-    const rev: Revision = { revision: 0, atMs, author: authorOf(by.caller), work, evidence };
+    const rev: Revision = { revision: 0, atMs, author: authorKey(by), work, evidence };
     const written = yield* authority
       .tx("alternative.fork", (tx) => {
         if (readKv(tx, NS_NAME, `${input.document}\0${input.name}`) !== undefined)
@@ -350,6 +349,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
         409,
         `Alternative '${head.name}' has unreadable Work`,
       );
+    const before = new Map(docs.map(({ key, doc }) => [workAddress(key), doc]));
     const next = new Map(docs.map(({ key, doc }) => [workAddress(key), { key, doc }]));
     for (const { key, doc } of input.work ?? []) {
       if (key.binding !== "document" || key.target !== head.document)
@@ -383,14 +383,14 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       const invalid =
         key.route === SPACE_PROPOSALS_ROUTE
           ? validateProposals(doc, head.document)
-          : routes.check(key.route, doc);
+          : routes.check(key.route, doc, before.get(workAddress(key)));
       if (invalid) return yield* invalid;
       work.push({ key, ...(yield* keep(workContentBytes(doc))) });
     }
     const rev: Revision = {
       revision: head.latest + 1,
       atMs: yield* Clock.currentTimeMillis,
-      author: authorOf(by.caller),
+      author: authorKey(by),
       work,
       evidence: mergeEvidence(latest.evidence, yield* keepReadings(input.readings ?? [])),
     };
@@ -427,7 +427,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       (key, i, all) =>
         key.route !== SPACE_PROPOSALS_ROUTE && all.findIndex((other) => sameWork(other, key)) === i,
     );
-    const live = yield* read((db) => keys.map((key) => ({ key, ...readWork(db, key, routes) })));
+    const live = yield* read((db) => keys.map((key) => ({ key, ...readWork(db, key) })));
     const sides = live.map(({ key, doc, revision }) => ({
       key,
       base: baseDocs.find((d) => sameWork(d.key, key))?.doc,

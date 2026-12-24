@@ -1,7 +1,6 @@
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { Cause, Context, Clock, Effect, Exit, Layer, Option, References } from "effect";
 import {
-  callerSchema,
   SETTING_TIERS,
   type Caller,
   type DocumentKey,
@@ -81,26 +80,6 @@ const fromBlob = (error: BlobError): Refused =>
     : refused("home.blob-unavailable", 503, "The blob store is unavailable.");
 const fromDb = (error: DbError): Refused =>
   refused("home.db", error.code === "busy" ? 503 : 500, `pe.db ${error.label}: ${error.code}.`);
-
-const localSettingsAuthor = workAuthor({ kind: "human", via: "local" })!.key;
-
-export function isHomeUndoAuthor(
-  { by, at, undoOfSeq }: { by: Caller; at: ContentAddress; undoOfSeq: number | null },
-  author: string | null,
-): boolean {
-  if (!author) return false;
-  if (workAuthor(by)?.key === author) return true;
-  return (
-    author === localSettingsAuthor &&
-    undoOfSeq === null &&
-    by.kind === "human" &&
-    by.via === "cli" &&
-    by.login === undefined &&
-    by.device === undefined &&
-    HOME_SETTINGS_FILE.exec(at.relPath)?.[1] === "toolbar" &&
-    callerSchema.safeParse(by).success
-  );
-}
 
 type Row = typeof homeWrite.$inferSelect;
 const addressOf = (row: Row): ContentAddress => ({
@@ -443,8 +422,8 @@ const makeHomesService = Effect.gen(function* () {
         );
       const author = workAuthor(caller)?.key ?? null;
       const at = addressOf(row);
-      const saved = { by: JSON.parse(row.byJson) as Caller, at, undoOfSeq: row.undoOfSeq };
-      if (!isHomeUndoAuthor(saved, author))
+      const savedBy = workAuthor(JSON.parse(row.byJson) as Caller)?.key;
+      if (!author || savedBy !== author)
         return yield* refused("home.not-author", 403, "Only the save's author can undo it.");
       const later = yield* read((d) =>
         d

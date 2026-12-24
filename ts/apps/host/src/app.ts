@@ -9,7 +9,7 @@ import {
   hostProcessIdentity,
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
-import { pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
+import { LastPerson, pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
 import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 
@@ -206,12 +206,13 @@ export const coreRequestIdentityMiddleware = (
   const mintedBrowserTokens = new Set<string>();
   return HttpRouter.middleware<{
     provides: RequestIdentity;
-    requires: PrincipalVerifier | RunRegistry | HostLifecycle;
+    requires: PrincipalVerifier | RunRegistry | HostLifecycle | LastPerson;
   }>()(
     (handler) =>
       Effect.gen(function* () {
         const req = yield* HttpServerRequest.HttpServerRequest;
         const verifier = yield* PrincipalVerifier;
+        const lastPerson = yield* LastPerson;
         const lifecycle = yield* HostLifecycle;
         const raw = rawNodeRequest(req);
         const boundPort = port();
@@ -368,9 +369,18 @@ export const coreRequestIdentityMiddleware = (
             return identityRefusal("identity.host", "Service credential rejected.", 403);
         }
 
-        const serve = (identity: RequestIdentityValue) => {
+        const serve = Effect.fnUntraced(function* (admitted: RequestIdentityValue) {
+          const person =
+            admitted.caller.kind === "human"
+              ? Option.getOrUndefined(yield* lastPerson.read)
+              : undefined;
+          const identity: RequestIdentityValue =
+            admitted.caller.kind === "human" && person
+              ? { ...admitted, caller: { ...admitted.caller, person } }
+              : admitted;
           const slug = flatHeaders["x-pe-page"];
-          if (slug === undefined) return Effect.provideService(next, RequestIdentity, identity);
+          if (slug === undefined)
+            return yield* Effect.provideService(next, RequestIdentity, identity);
           const { caller } = identity;
           const page = pageKeyOf(slug);
           if (
@@ -378,29 +388,22 @@ export const coreRequestIdentityMiddleware = (
             pageSlugOf(page) !== slug ||
             (caller.kind === "page" && caller.page !== page)
           )
-            return Effect.succeed(
-              identityRefusal("identity.page", "Expected one canonical Page slug.", 400),
-            );
+            return identityRefusal("identity.page", "Expected one canonical Page slug.", 400);
           if (
             caller.kind === "anonymous" ||
             caller.kind === "service" ||
             (caller.kind === "external-mcp" && !caller.device && !identity.readOnly)
           )
-            return Effect.succeed(
-              identityRefusal(
-                "context.missing",
-                "Page attribution requires an admitted caller.",
-                401,
-              ),
+            return identityRefusal(
+              "context.missing",
+              "Page attribution requires an admitted caller.",
+              401,
             );
-          return Effect.provideService(next, RequestIdentity, {
+          return yield* Effect.provideService(next, RequestIdentity, {
             ...identity,
-            caller:
-              caller.kind === "page"
-                ? caller
-                : { kind: "page", page, ...(caller.kind === "pea" && { initiator: caller }) },
+            caller: caller.kind === "page" ? caller : { kind: "page", page, initiator: caller },
           });
-        };
+        });
         const presentedContext = flatHeaders[HOST_CONTEXT_HEADER];
         if (presentedContext !== undefined) {
           if (

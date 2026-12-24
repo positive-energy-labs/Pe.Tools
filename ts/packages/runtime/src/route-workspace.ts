@@ -16,13 +16,14 @@ import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import type {
   WorkWrite as CoreWorkWrite,
   WorkMove,
+  WorkProblem,
   WorkRead,
   WorkRoutes,
 } from "@pe/host-core/services";
 import { Effect } from "effect";
 import { z } from "zod";
 
-import type { TimelinePart } from "@pe/host-core/journal";
+import { parsedEdits, schemaProblems, type TimelinePart } from "@pe/host-core/journal";
 
 function refuse(
   kind: Agent.RouteWriteKind,
@@ -36,7 +37,12 @@ function refuse(
 const sameStep = (a: Agent.StepRef, b: Agent.StepRef): boolean =>
   "step" in a ? "step" in b && a.step === b.step : "homeWrite" in b && a.homeWrite === b.homeWrite;
 
-type DocumentState = { revision: number; doc: unknown };
+type DocumentState = {
+  revision: number;
+  stored: unknown;
+  doc: unknown;
+  problems: readonly WorkProblem[];
+};
 
 const FORBIDDEN_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -65,13 +71,13 @@ function checkInput(
 }
 
 function applyPatches(
-  spec: RouteStateSpec<z.ZodType>,
   prior: DocumentState,
   by: Agent.WorkAuthor,
   patches: readonly RouteStatePatch[],
   trusted: boolean,
+  check: (next: unknown) => string | null,
 ): { ok: true; doc: unknown } | Agent.RouteRefusal {
-  const draft = structuredClone(prior.doc) as Record<string, unknown>;
+  const draft = structuredClone(prior.stored) as Record<string, unknown>;
   for (const patch of patches) {
     if (!trusted && observed.has(String(patch.path[0])))
       return refuse(
@@ -90,13 +96,19 @@ function applyPatches(
       return refuse("error", message(error), "patch paths must address plain document keys.");
     }
   }
-  const problem = spec.validateEdit?.(draft, prior.doc, by);
-  if (problem) return refuse("refused", problem, "Correct the staged edit and try again.");
-  const checked = strictSchema(spec).safeParse(stampChanges(draft, prior.doc, by, prior.revision));
-  if (!checked.success)
-    return refuse("error", "the patched document is invalid", formatZodError(checked.error));
-  return { ok: true, doc: spec.reconcileEdit?.(checked.data, patches) ?? checked.data };
+  const doc = stampChanges(draft, prior.stored, by, prior.revision);
+  const problem = check(doc);
+  return problem
+    ? refuse(
+        "error",
+        "the patched document is invalid",
+        problem.includes(".edit") ? problem + CELL_EDIT_HINT : problem,
+      )
+    : { ok: true, doc };
 }
+
+const CELL_EDIT_HINT =
+  ' Cell edits wrap the typed value: patch path ["equipmentFlows","<id>","edit"] with value {"value":1050}. For another cell, read its value schema.';
 
 function applyPatch(root: Record<string, unknown>, patch: RouteStatePatch): void {
   if (patch.path.length === 0) return;
@@ -118,19 +130,6 @@ function applyPatch(root: Record<string, unknown>, patch: RouteStatePatch): void
 
 function formatPath(path: (string | number)[]): string {
   return `[${path.map((segment) => JSON.stringify(segment)).join(", ")}]`;
-}
-
-function formatZodError(error: z.ZodError): string {
-  return (
-    error.issues
-      .map((issue) =>
-        issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message,
-      )
-      .join("; ") +
-    (error.issues.some((issue) => issue.path.includes("edit"))
-      ? ' Cell edits wrap the typed value: patch path ["equipmentFlows","<id>","edit"] with value {"value":1050}. For another cell, read its value schema.'
-      : "")
-  );
 }
 
 function stampChanges(
@@ -198,6 +197,7 @@ function workEditAck(key: WorkKey, edit: WorkEdit): WorkWriteAck {
     by: edit.author ? (workAuthor(record.actor)?.by ?? "unknown") : "unknown",
     author: edit.author,
     actor: edit.author ? record.actor : null,
+    ...(record.surface && { surface: record.surface }),
     press: record.kind === "apply" ? (record.press ?? null) : null,
     ...(record.kind === "apply" && record.label !== undefined && { label: record.label }),
     ...(record.kind === "apply" && record.meta !== undefined && { meta: record.meta }),
@@ -313,9 +313,8 @@ export class RouteWorkspace {
     toJsonSchema(registration.spec.schema);
     this.#registry.set(route, registration);
     const unregister = this.options.workRoutes.register(route, {
-      check: (doc) => decodeStored(registration.spec, doc).problem,
+      problems: (doc) => workProblems(registration.spec, doc),
       defaults: () => registration.spec.schema.safeParse({}).data,
-      schemaVersion: stamp,
     });
     return () => {
       if (this.#registry.get(route) !== registration) return;
@@ -368,21 +367,20 @@ export class RouteWorkspace {
           return [];
         }
         const spec = this.#registry.get(record.route)?.spec;
-        const doc = spec && record.current ? decodeStored(spec, record.doc).doc : undefined;
+        const doc = this.options.workRoutes.read(record.route, record.doc).doc;
         return [
           {
             id: Agent.workKey(scope),
             scope,
             route: record.route,
             title: spec?.title ?? record.route,
-            revision: doc === undefined ? null : record.revision,
+            revision: doc === null ? null : record.revision,
             state: !spec
               ? ("unregistered" as const)
-              : doc === undefined
+              : doc === null
                 ? ("unreadable" as const)
                 : ("ready" as const),
-            unfinished:
-              spec && doc !== undefined ? workCounts(doc, spec.editable ?? []).unfinished : 0,
+            unfinished: spec ? workCounts(doc, spec.editable ?? []).unfinished : 0,
           },
         ];
       });
@@ -404,22 +402,22 @@ export class RouteWorkspace {
   }
 
   async #read(scope: WorkKey, route: string, view: boolean) {
-    const registration = this.#registry.get(route);
-    if (!registration) return null;
-    const { spec } = registration;
+    const spec = this.#registry.get(route)?.spec;
+    if (scope.route !== route) return null;
     return this.#serialized(async () => {
       const envelope = await this.#load(scope, spec, view);
       if (!envelope) return null;
       return {
         ...(view && { history: await this.#history(scope, envelope.revision) }),
         route,
-        title: spec.title,
-        description: spec.description,
+        title: spec?.title ?? route,
+        description: spec?.description ?? "",
         doc: structuredClone(envelope.doc),
+        problems: envelope.problems,
         revision: envelope.revision,
         handle: Agent.workHandle(scope, envelope.revision),
-        schemaVersion: spec.schemaVersion ?? 1,
-        schema: toJsonSchema(spec.schema),
+        schemaVersion: spec?.schemaVersion ?? null,
+        schema: spec ? toJsonSchema(spec.schema) : null,
       };
     });
   }
@@ -514,9 +512,24 @@ export class RouteWorkspace {
           ),
           revision: envelope.revision,
         };
-      const applied = applyPatches(registration.spec, envelope, by, patches, trusted);
+      const applied = applyPatches(
+        envelope,
+        by,
+        patches,
+        trusted,
+        (next) =>
+          this.options.workRoutes.check(
+            route,
+            next,
+            envelope.revision > 0 ? envelope.stored : undefined,
+          )?.message ?? null,
+      );
       if (!applied.ok) return applied;
-      const refusal = await registration.admit?.(applied.doc, patches, {
+      const parsed = usable(
+        registration.spec,
+        this.options.workRoutes.read(route, applied.doc).doc,
+      );
+      const refusal = await registration.admit?.(parsed, patches, {
         scope,
         by,
         prior: envelope.doc,
@@ -527,7 +540,7 @@ export class RouteWorkspace {
         this.options.workWrite.put(
           scope,
           {
-            doc: applied.doc,
+            doc: parsedEdits(envelope.stored, applied.doc, parsed),
             expectedRevision,
             kind: trusted ? "publish" : "apply",
             ...(!trusted && { press }),
@@ -558,12 +571,13 @@ export class RouteWorkspace {
       );
     }
     const { revision, doc } = outcome.success;
+    const spec = this.#registry.get(scope.route)?.spec;
     const { acks } = await this.#history(scope, revision);
     this.#announce(scope, revision);
     return {
       ok: true,
       revision,
-      doc,
+      doc: usable(spec, this.options.workRoutes.read(scope.route, doc).doc),
       handle: Agent.workHandle(scope, revision),
       write: ackAt(acks, revision),
     };
@@ -692,16 +706,16 @@ export class RouteWorkspace {
 
   async #load(
     scope: WorkKey,
-    spec: RouteStateSpec<z.ZodType>,
+    spec: RouteStateSpec<z.ZodType> | undefined,
     create = true,
   ): Promise<DocumentState | null> {
     await this.ready;
-    const stored = await this.options.run(
+    const held = await this.options.run(
       this.options.workRead.get(scope).pipe(Effect.provide(FeedDepsNoopLayer)),
     );
-    const doc = stored.revision > 0 ? decodeStored(spec, stored.doc).doc : undefined;
-    const value = doc === undefined && create ? spec.schema.safeParse({}).data : doc;
-    return value === undefined ? null : { revision: stored.revision, doc: value };
+    if (held.revision > 0) return { ...held, doc: usable(spec, held.doc) };
+    const doc = create ? spec?.schema.safeParse({}).data : undefined;
+    return doc === undefined ? null : { revision: 0, stored: doc, doc, problems: [] };
   }
 
   applyDocumentLineage(moves: readonly LineageWorkMove[], publish: () => void): Promise<void> {
@@ -806,58 +820,23 @@ function ackAt(acks: readonly WorkWriteAck[], revision: number): WorkWriteAck {
   return ack;
 }
 
+const usable = (spec: RouteStateSpec<z.ZodType> | undefined, doc: unknown) =>
+  spec && doc !== null ? spec.schema.parse(doc) : doc;
+
 const strictSchema = (spec: RouteStateSpec<z.ZodType>) =>
   spec.schema instanceof z.ZodObject ? spec.schema.strict() : spec.schema;
 
-function decodeStored(spec: RouteStateSpec<z.ZodType>, doc: unknown) {
-  const parsed = strictSchema(spec).safeParse(doc);
-  const problem = !parsed.success
-    ? z.prettifyError(parsed.error)
-    : stagedRows(spec.route, doc).some((row) => row.by == null)
-      ? "Staged Work has no caller stamp"
-      : null;
-  return { problem, doc: problem ? undefined : parsed.data };
-}
+const workProblems = (spec: RouteStateSpec<z.ZodType>, doc: unknown): WorkProblem[] => [
+  ...schemaProblems(strictSchema(spec), doc),
+  ...unstampedEdits(doc).map((path) => ({ path, message: "Staged Work has no caller stamp" })),
+];
 
-function stagedRows(route: string, raw: unknown) {
-  const record = (value: unknown): value is Record<string, unknown> =>
-    value !== null && typeof value === "object" && !Array.isArray(value);
-  const text = (edit: Record<string, unknown>, key: string) =>
-    [edit[key], record(edit.value) ? edit.value[key] : undefined].find(
-      (v): v is string => typeof v === "string" && v !== "",
-    ) ?? null;
-  const walk = (
-    node: unknown,
-    path: string[],
-  ): {
-    work: string;
-    segment: string;
-    row: string;
-    by: string | null;
-    source: string | null;
-    ref: string | null;
-  }[] => {
-    if (!record(node)) return [];
-    const edit = node.edit;
-    const [segment, ...rest] = path;
-    if (
-      segment !== undefined &&
-      record(edit) &&
-      (Object.hasOwn(edit, "value") || edit.delete === true)
-    )
-      return [
-        {
-          work: route,
-          segment,
-          row: rest.join("/") || segment,
-          by: typeof edit.by === "string" ? edit.by : null,
-          source: text(edit, "source"),
-          ref: text(edit, "ref"),
-        },
-      ];
-    return Object.entries(node).flatMap(([key, value]) => walk(value, [...path, key]));
-  };
-  return walk(raw, []);
+function unstampedEdits(node: unknown, path: Agent.WorkPath = []): Agent.WorkPath[] {
+  if (!isRecord(node)) return [];
+  const { edit } = node;
+  if (path.length && isRecord(edit) && (Object.hasOwn(edit, "value") || edit.delete === true))
+    return typeof edit.by === "string" ? [] : [[...path, "edit"]];
+  return Object.entries(node).flatMap(([key, value]) => unstampedEdits(value, [...path, key]));
 }
 
 function toJsonSchema(schema: z.ZodType): unknown {

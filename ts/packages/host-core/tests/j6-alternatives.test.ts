@@ -7,11 +7,11 @@ import {
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
+import { openCoreLayer } from "./open-work-routes.ts";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
 import {
   CheckpointHistory,
-  hostCoreLayer,
   RevitTransport,
   RunRegistry,
   sha256Hex,
@@ -77,7 +77,7 @@ const boot = (durable: DurableStorage) =>
     const scope = yield* Scope.make();
     const ctx = yield* Layer.buildWithScope(
       Layer.mergeAll(
-        hostCoreLayer({ history: { maxPointsPerDocument: 3 } }),
+        openCoreLayer({ history: { maxPointsPerDocument: 3 } }),
         feedSink,
         SpaceRunner.unavailable,
         SpaceStagingInbox.unavailable,

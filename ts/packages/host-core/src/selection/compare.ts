@@ -22,7 +22,7 @@ import { changedPaths, valueAt, workAddress } from "../journal/json.ts";
 import { documentWorks } from "../journal/work-rows.ts";
 import { AuthorityDb } from "../ports.ts";
 import { RehearsalOutcomes } from "../rehearsal/store.ts";
-import { Refused, RevitFleet, WorkRoutes } from "../services.ts";
+import { Refused, RevitFleet } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
   activeSet,
@@ -288,9 +288,8 @@ const liveSide = Effect.fn("Compare.live")(function* (
   question: Question | undefined,
   scope: HostSessionScope,
 ) {
-  const routes = yield* WorkRoutes;
   const current = yield* (yield* AuthorityDb)
-    .read((db) => documentWorks(db, document, routes, parseWorkKey))
+    .read((db) => documentWorks(db, document, parseWorkKey))
     .pipe(Effect.mapError(unavailable));
   const state = liveModelState(yield* (yield* RevitFleet).roster, document, scope);
   const last = state?.kind === "gap" ? null : yield* lastCaptured(document);

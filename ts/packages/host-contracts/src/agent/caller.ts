@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { pageKeySchema } from "./contribution.ts";
+import { personKeySchema } from "./decision-key.ts";
 import { documentActTargetSchema } from "./document-key.ts";
 
 export const humanViaSchema = z.enum(["local", "tailnet", "lan", "ssh", "cli"]);
@@ -23,24 +24,32 @@ const peaCallerSchema = z.strictObject({
   root: callerRunRefSchema.optional(),
 });
 
+const humanCallerSchema = z.strictObject({
+  kind: z.literal("human"),
+  via: humanViaSchema,
+  login: z.string().optional(),
+  device: z.string().optional(),
+  person: personKeySchema.optional(),
+});
+const externalCallerSchema = z.strictObject({
+  kind: z.literal("external-mcp"),
+  context: z.string(),
+  label: z.string(),
+  device: pairingIdSchema.optional(),
+});
+
 export const callerSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("human"),
-    via: humanViaSchema,
-    login: z.string().optional(),
-    device: z.string().optional(),
-  }),
+  humanCallerSchema,
   peaCallerSchema,
-  z.strictObject({
-    kind: z.literal("external-mcp"),
-    context: z.string(),
-    label: z.string(),
-    device: pairingIdSchema.optional(),
-  }),
+  externalCallerSchema,
   z.strictObject({
     kind: z.literal("page"),
     page: pageKeySchema,
-    initiator: peaCallerSchema.optional(),
+    initiator: z.discriminatedUnion("kind", [
+      humanCallerSchema,
+      peaCallerSchema,
+      externalCallerSchema,
+    ]),
   }),
   z.strictObject({ kind: z.literal("service"), service: z.string() }),
   z.strictObject({ kind: z.literal("anonymous") }),
@@ -89,10 +98,9 @@ export const refusalSchema = z.strictObject({
 });
 
 export const shellTimelineActorSchema = z.discriminatedUnion("kind", [
-  callerSchema.options[0],
-  callerSchema.options[1].omit({ context: true }),
-  callerSchema.options[2].omit({ context: true }),
-  callerSchema.options[3],
+  humanCallerSchema,
+  peaCallerSchema.omit({ context: true }),
+  externalCallerSchema.omit({ context: true }),
   callerSchema.options[4],
   callerSchema.options[5],
 ]);
@@ -107,6 +115,6 @@ export function shellTimelineActor(caller: z.infer<typeof callerSchema>): ShellT
     const { context: _, ...actor } = caller;
     return actor;
   }
-  if (caller.kind === "page") return { kind: "page", page: caller.page };
+  if (caller.kind === "page") return shellTimelineActor(caller.initiator);
   return caller;
 }
