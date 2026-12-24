@@ -67,10 +67,10 @@
 <script type="module">
   const DAY = 864e5, HOUR = 36e5;
   // Lanes in a fixed order: the observers the read can answer, whether or not this day has rows for them.
-  const LANES = ["attention", "tray", "revit", "document", "save", "work", "action", "document-read", "machine", "sync", "bluebeam", "chat", "browser"];
+  const LANES = ["attention", "tray", "revit", "document", "save", "work", "action", "document-read", "machine", "sync", "bluebeam", "chat", "browser", "calendar", "fireflies"];
   const NOTES = {
     attention: "partitions time", tray: "desktop samples", revit: "Revit focus", document: "open, move, close",
-    save: "saves", work: "Work revisions", action: "acts", "document-read": "reads", machine: "app and Revit", sync: "synchronizes", bluebeam: "Studio session actions", chat: "Google Chat messages", browser: "browser tabs shown, Meet calls",
+    save: "saves", work: "Work revisions", action: "acts", "document-read": "reads", machine: "app and Revit", sync: "synchronizes", bluebeam: "Studio session actions", chat: "Google Chat messages", browser: "browser tabs shown, Meet calls", calendar: "calendar events", fireflies: "recorded meetings",
   };
   const $ = (id) => document.getElementById(id);
   const local = (ms) => new Date(ms).toLocaleString("sv-SE");
@@ -108,6 +108,7 @@
     if (row.source === "action") return `act ${row.state}`;
     if (row.source === "bluebeam") return `${row.by.self ? "you" : row.by.name ?? "someone"}: ${row.text}`;
     if (row.source === "browser") return `${row.meet?.presenting ? "presenting in " : ""}${row.title} ${row.url}`;
+    if (row.source === "calendar" || row.source === "fireflies") return `${row.title} (${row.people.length} people)`;
     if (row.source === "chat") return `${row.by.self ? "you" : row.by.name ?? "someone"} in ${row.conversation.name ?? row.conversation.id}`;
     return row.source;
   };
@@ -171,7 +172,7 @@
       `Attention: ${dur(c.foregroundMs)} in a foreground app, ${dur(c.excludedMs)} idle or locked, ` +
       `${dur(c.unknownMs)} unknown, ${dur(c.conflictMs)} in conflict. A foreground app never proves work.`;
     $("coverage").innerHTML = "<tr><th>field</th><th>value</th></tr>" + Object.entries(c)
-      .map(([k, v]) => `<tr><td>${k}</td><td class="mono">${k.endsWith("Ms") && k !== "trayCutoffMs" ? dur(v) : k === "trayCutoffMs" ? local(v) : k === "chat" ? (v ? `copied ${new Date(v.syncedMs).toLocaleString()}, back to ${new Date(v.fromMs).toLocaleString()}` : "never copied") : v}</td></tr>`).join("");
+      .map(([k, v]) => `<tr><td>${k}</td><td class="mono">${k.endsWith("Ms") && k !== "trayCutoffMs" ? dur(v) : k === "trayCutoffMs" ? local(v) : ["chat", "calendar", "fireflies"].includes(k) ? (v ? `copied ${new Date(v.syncedMs).toLocaleString()}, back to ${new Date(v.fromMs).toLocaleString()}` : "never copied") : v}</td></tr>`).join("");
   }
 
   async function load() {

@@ -7,6 +7,7 @@ import type { z } from "zod";
 import { activityEvicted, readActivity, type ActivityHistory } from "../activity.ts";
 import { readBluebeamSessions } from "../bluebeam-sessions.ts";
 import { readBrowserTabs, shownBrowserTabs } from "../browser-tabs.ts";
+import { readGatewayActivity } from "../gateway-activity.ts";
 import { readGoogleChatRows } from "../google-chat.ts";
 import type { HostFactEntry, HostFacts } from "../host-facts.ts";
 import { datedSyncs } from "../sync-store.ts";
@@ -175,6 +176,8 @@ function project(
   rows.push(...bluebeam.rows);
   const chat = readGoogleChatRows(db, fromMs, until);
   rows.push(...chat.rows);
+  const gateway = readGatewayActivity(db, fromMs, until);
+  rows.push(...gateway.rows);
   rows.push(
     ...shownBrowserTabs(
       readBrowserTabs(db, fromMs, until),
@@ -197,6 +200,7 @@ function project(
     skippedSyncs,
     bluebeam: bluebeam.state,
     chat: chat.coverage,
+    ...gateway.coverage,
   };
   return { rows, coverage, asOfMs };
 }

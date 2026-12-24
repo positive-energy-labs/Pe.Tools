@@ -18,6 +18,7 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { readManifestPin, t3ArchiveRevision } from "../scripts/t3-runtime-pin.mjs";
 import {
+  apertureGatewayOrigin,
   bindT3ProviderInstances,
   refreshApertureOnStart,
   type T3ProviderInstances,
@@ -26,6 +27,7 @@ import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { ActivityHistory } from "./activity.ts";
 import { createBrowserRelay } from "./browser-relay.ts";
 import { BrowserTabs, sampleBrowserTabs } from "./browser-tabs.ts";
+import { syncGatewayActivity } from "./gateway-activity.ts";
 import { syncGoogleChat } from "./google-chat.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer } from "./compose.ts";
@@ -674,10 +676,19 @@ export default async function registerPePlugin(
       });
   }, 300_000);
   chatSync.unref();
+  const gatewaySync = setInterval(() => {
+    const gateway = apertureGatewayOrigin();
+    if (!gateway || closed) return;
+    void syncGatewayActivity(sharedPeDb(peDbPath), gateway, Date.now()).catch((error: unknown) => {
+      console.warn(`pe-plugin: calendar and Fireflies sync failed: ${String(error).slice(0, 300)}`);
+    });
+  }, 900_000);
+  gatewaySync.unref();
   const stopTabs = sampleBrowserTabs(new BrowserTabs(sharedPeDb(peDbPath)));
 
   host.onShutdown(async () => {
     clearInterval(chatSync);
+    clearInterval(gatewaySync);
     await stopTabs();
     unbindAperture();
     await browserRelay.closeAll().catch(() => undefined);

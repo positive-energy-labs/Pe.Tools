@@ -287,6 +287,8 @@ function parseOrigin(value: unknown): string | null {
   return parsed.success ? parsed.data.replace(/\/$/, "") : null;
 }
 
+export const apertureGatewayOrigin = () => savedGateway().gateway;
+
 function savedGateway(): {
   gateway: string | null;
   from: "user" | "firm" | null;
