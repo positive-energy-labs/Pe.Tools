@@ -34,13 +34,15 @@ is its address, and its steps count in this drive. It has no Revit. It always en
 leaves Revit open, and the next run makes a new one.
 `--session <name>` on the command line shares one Revit between different drives: each leaves it open, pass or fail, and the
 next drive given the same name takes it over with clean copies of its own models. Any other change to the setup arguments,
-such as the year, sets up again. End it with the teardown command it prints.
+such as the year, sets up again. End it with the teardown command it prints. One drive at a time: a second one given the
+name of a session in use fails at once and says which drive has it. A drive outside the session that has to set up ends
+every idle run in this checkout, an idle session too, and the session's next drive then starts a new Revit.
 A pass on a reused Revit says so: run the drive once more before landing. `--keep` leaves Revit open after a pass too.
 Commit the drive and send its path to the desk: Windows refuses a command line that carries the script's text.
 A command over its limit is stopped; programs it started can go on until the job ends, since the SDK owns Revit.
 """
 
-import copy, json, re, shutil, subprocess, sys, time, traceback, uuid
+import copy, json, os, re, shutil, subprocess, sys, time, traceback, uuid
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -76,6 +78,35 @@ def read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+def hold(session: str, drive: str):
+    """Take a session's lock and return the open file that keeps it, or None when another drive has it. The OS frees it
+    when the file closes or its process ends, however it ends."""
+    path = acceptance.CHECKOUT / ".artifacts/drive-sessions" / f"{session}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    file = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT), "r+", encoding="utf-8")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(file.fileno(), 1 << 20, os.SEEK_SET)  # Windows refuses reads of a locked byte, so lock one past the text
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            os.lseek(file.fileno(), 0, os.SEEK_SET)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        file.close()
+        return None
+    file.truncate(0)
+    file.write(f"drive {drive}, process {os.getpid()}")
+    file.flush()
+    return file
+
+
+def holder(session: str) -> str:
+    time.sleep(0.2)  # a drive that has just taken the lock is still writing its name
+    return (acceptance.CHECKOUT / ".artifacts/drive-sessions" / f"{session}.lock").read_text(encoding="utf-8")
+
+
 class Drive:
     def __init__(self, name: str):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -87,6 +118,7 @@ class Drive:
             at = sys.argv.index("--session")
             _, self.session = sys.argv[at:at + 2]
             del sys.argv[at:at + 2]
+        self.given = name
         self.name, self.verdict = self.session or name, f"verdict-{name}" if self.session else "verdict"
         self.steps: list[dict] = []
         self.peers: list[str] = []
@@ -98,11 +130,23 @@ class Drive:
         self.evidence.mkdir(parents=True, exist_ok=True)
 
     def left_open(self) -> list[str]:
-        """Runs in this checkout that were set up and never torn down, and whose drive has ended. Newest last."""
+        """Runs in this checkout that were set up and never torn down, and whose drive has ended. Newest last.
+        A session's runs are listed whether or not its drive has ended: its lock says that."""
         records = [f for f in (acceptance.CHECKOUT / ".artifacts/accept").glob("*/ev/open.json")
                    if (f.parents[1] / "run.json").is_file() and not (f.parent / "teardown.json").is_file()
-                   and (driver := read_json(f)["driver"]) != acceptance.os.getpid() and not acceptance.pid_alive(driver)]
+                   and (row := read_json(f))["driver"] != os.getpid() and (row.get("session") or not acceptance.pid_alive(row["driver"]))]
         return [f.parents[1].name for f in sorted(records, key=lambda f: f.stat().st_mtime)]
+
+    def end_idle_runs(self) -> None:
+        for run in self.left_open():
+            session = read_json(acceptance.run_dir(run) / "ev/open.json").get("session")
+            if session in (None, self.session):
+                self.teardown(run)
+            elif lock := hold(session, self.given):
+                with lock:
+                    self.teardown(run)
+            else:
+                print(f"  leaving {run} alone: session {session} is in use by {holder(session)}", flush=True)
 
     def opened(self) -> dict:
         record = self.evidence / "open.json"
@@ -111,10 +155,14 @@ class Drive:
     def record(self, args: list[str], ready: bool) -> None:
         (self.root / "ev").mkdir(parents=True, exist_ok=True)
         (self.root / "ev/open.json").write_text(json.dumps(
-            {"drive": self.name, "args": args, "ready": ready, "driver": acceptance.os.getpid()}), encoding="utf-8")
+            {"drive": self.name, "session": self.session, "args": args, "ready": ready, "driver": os.getpid()}), encoding="utf-8")
 
     def __enter__(self):
-        mine = [run for run in self.left_open() if read_json(acceptance.run_dir(run) / "ev/open.json")["drive"] == self.name]
+        if self.session and not (lock := hold(self.session, self.given)):
+            sys.exit(f"FAIL session {self.session} is in use by {holder(self.session)}. Run this command again when that drive has ended.")
+        self.lock = lock if self.session else None
+        mine = [run for run in self.left_open() if (row := read_json(acceptance.run_dir(run) / "ev/open.json"))["drive"] == self.name
+                and row.get("session") == self.session]
         self.reused = bool(mine)
         self.tag = f"{time.strftime('%H%M%S')}-" if mine else ""
         self.use(mine[-1] if mine else f"{self.name}-{time.strftime('%m%d-%H%M%S')}")
@@ -253,7 +301,7 @@ class Drive:
 
     def environment(self) -> dict:
         state = acceptance.load(self.run) if (self.root / "run.json").is_file() else {"lane": "dev", "home": None}
-        return acceptance.env(state) if state["home"] else dict(acceptance.os.environ)
+        return acceptance.env(state) if state["home"] else dict(os.environ)
 
     def setup(self, *args, limit: float = 1800) -> None:
         args = [str(arg) for arg in args]
@@ -265,8 +313,7 @@ class Drive:
             self.teardown()
             self.reused, self.tag = False, ""
             self.use(f"{self.name}-{time.strftime('%m%d-%H%M%S')}")
-        for run in self.left_open():
-            self.teardown(run)
+        self.end_idle_runs()
         self.record(args, ready=False)
         self.keep("host-code", self.host_code(self.commit), numbered=False)
         self.command("setup", "python", "tools/acceptance.py", "setup", self.run, *args, limit=limit)
@@ -433,8 +480,7 @@ Result(new { made = true });
         args = [str(arg) for arg in args]
         if "--host-only" not in args:
             raise Failed(f"peer {name}: a peer is --host-only; one desktop drives one Revit at a time")
-        for run in self.left_open():
-            self.teardown(run)
+        self.end_idle_runs()
         peer = copy.copy(self)
         peer.name = f"{self.name}-peer-{name}"
         peer.run = f"{peer.name}-{time.strftime('%m%d-%H%M%S')}"
