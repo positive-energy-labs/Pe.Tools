@@ -96,9 +96,12 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
         : (tier?.notFound ?? `No ${pick.tier} home was read`));
   const stage = fileStage(s.work.doc, saved);
   const address = s.work.key && workKey(s.work.key);
-  const served = core.data?.settings;
+  const [last, setLast] = useState(core.data);
+  if (core.data && core.data !== last) setLast(core.data);
+  const served = (core.data ?? last)?.settings;
+  const declared = (core.data ?? last)?.declared;
   const owners = useMemo(() => (served ? Object.keys(served) : COMPILED), [served]);
-  const slot = useMemo(() => settingsSheet(core.data?.declared), [core.data?.declared]);
+  const slot = useMemo(() => settingsSheet(declared), [declared]);
   const works = useMemo(
     () =>
       owners

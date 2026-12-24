@@ -29,7 +29,8 @@ function VoltageDrop() {
   const overrides = state.overrides[state.selectedId] || {};
   const result = circuitCalculation(selected || { ...state.inputs }, selected ? overrides : {}, state.target);
   const input = result.input;
-  const set = (key, value) => fire({ type: 'set', key, value });
+  const tell = change => Promise.resolve(change).catch(e => setError(e.message));
+  const set = (key, value) => tell(fire({ type: 'set', key, value }));
   const act = async (label, run) => {
     setBusy(label); setError('');
     try { await run(); } catch (e) { setError(e.message); } finally { setBusy(''); }
@@ -116,7 +117,7 @@ function VoltageDrop() {
   useEffect(() => {
     api.onState?.(state);
   }, [state]);
-  const change = (key, value) => fire(selected ? { type: 'override', id: selected.id, key, value } : { type: 'input', key, value });
+  const change = (key, value) => tell(fire(selected ? { type: 'override', id: selected.id, key, value } : { type: 'input', key, value }));
   const pick = (key, label, options) => h('label', { className: 'field', key }, h('span', { className: 'muted' }, label), h('select', { 'aria-label': label, value: input[key] ?? '', onChange: event => change(key, event.target.value) },
     h('option', { value: '', disabled: true }, 'Unavailable · choose override'), options.map(o => h('option', { key: o.value, value: o.value }, o.label))));
   const field = (key, label) => h('label', { className: 'field', key }, h('span', { className: 'muted' }, label), h(Input, { 'aria-label': label, placeholder: 'Unavailable · enter override', type: 'number', min: 0, step: 'any', value: input[key] ?? '', className: 'mono', onChange: event => change(key, event.target.value) }));
@@ -143,7 +144,7 @@ function VoltageDrop() {
       h('p', { className: 'result-note muted' }, 'Select a panel row to fill the calculator and highlight its connected loads and wires in Revit. Missing values require an override.')),
     picture ? h('figure', { className: 'capture' }, h('img', { src: picture.url, alt: picture.document.title + ' · panel ' + picture.panel + ' circuit ' + picture.number + ' connected loads and wires', style: { maxWidth: '100%' } }), h('figcaption', { className: 'muted' }, picture.document.title + ' · circuit element ' + picture.circuitId + ' · captured ' + when(picture.at) + ' · ', h('a', { href: picture.url, target: '_blank', rel: 'noreferrer' }, picture.viewName + ' / view ' + picture.viewId))) : null,
     h('div', { className: 'workspace' },
-      h('section', { 'aria-label': 'Results' }, h('div', { className: 'section-head' }, h('h2', null, selected ? selected.panel + ' / ' + selected.number : 'Manual example'), selected ? h(Button, { label: 'Clear circuit overrides', onPress: () => fire({ type: 'clear-overrides', id: selected.id }) }, 'Use measured values') : null),
+      h('section', { 'aria-label': 'Results' }, h('div', { className: 'section-head' }, h('h2', null, selected ? selected.panel + ' / ' + selected.number : 'Manual example'), selected ? h(Button, { label: 'Clear circuit overrides', onPress: () => tell(fire({ type: 'clear-overrides', id: selected.id })) }, 'Use measured values') : null),
         result.status === 'unavailable' ? h('p', { className: 'error' }, result.reason) : h('div', { className: 'summary', 'aria-live': 'polite' }, ...[['Voltage drop', result.drop, 'V'], ['Percent drop', result.percent, '%'], ['At the load', result.delivered, 'V']].map(([label, value, unit]) => h('div', { key: label }, h('div', { className: 'muted' }, label), h('div', { className: 'metric', 'data-testid': label }, fmt(value), h('span', { className: 'unit' }, unit))))),
         h('label', { className: 'target' }, 'Design target · %', h(Input, { 'aria-label': 'Design target percent', type: 'number', min: 0.01, step: 'any', value: state.target, onChange: event => set('target', event.target.value) })),
         h('div', { className: 'section-head' }, h('h2', null, 'Conductor comparison')), table({ rows: comparison, columns: [

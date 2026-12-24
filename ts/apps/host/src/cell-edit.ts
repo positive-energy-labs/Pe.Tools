@@ -71,7 +71,9 @@ const taken = (
     ? { clear: true }
     : "text" in edit
       ? readCellText(domain, edit.text, accepts)
-      : edit;
+      : accepts(edit.value)
+        ? edit
+        : { refusal: `${JSON.stringify(edit.value)} is not a value this cell takes` };
 
 export interface CellEditDeps {
   readonly workspace: RouteWorkspace;
