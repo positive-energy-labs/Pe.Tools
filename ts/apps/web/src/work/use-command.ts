@@ -128,7 +128,12 @@ export interface CommandRef {
 }
 export type CommandOutcome =
   | { readonly kind: "done"; readonly id: string; readonly result: unknown }
-  | { readonly kind: "failed"; readonly id: string; readonly error: string }
+  | {
+      readonly kind: "failed";
+      readonly id: string;
+      readonly error: string;
+      readonly mayHaveRun?: true;
+    }
   | { readonly kind: "detached"; readonly id: string };
 export interface CommandReview {
   readonly command: CommandRef;
@@ -151,7 +156,12 @@ function outcomeOf(row: ActionReceipt | DetachedAction | DirectAnswer, id: strin
   if (row.state === "answered") return { kind: "done", id, result: row.result };
   if (row.state === "detached") return { kind: "detached", id: row.id };
   if (row.state === "succeeded") return { kind: "done", id: row.id, result: row.result };
-  return { kind: "failed", id: row.id, error: "error" in row ? row.error : `Command ${row.state}` };
+  return {
+    kind: "failed",
+    id: row.id,
+    error: "error" in row ? row.error : `Command ${row.state}`,
+    ...(row.state === "unknown" ? { mayHaveRun: true } : {}),
+  };
 }
 
 export function useCommand(submit: SubmitCommand = submitAction) {

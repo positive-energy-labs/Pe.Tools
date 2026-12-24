@@ -53,7 +53,7 @@ export const discoveryMachineSchema = z.lazy(() =>
     .readonly(),
 );
 type DiscoveryHoldings = z.infer<typeof discoveryHoldingsSchema>;
-type DiscoveryMachine = z.infer<typeof discoveryMachineSchema>;
+export type DiscoveryMachine = z.infer<typeof discoveryMachineSchema>;
 
 export function discoveryMachine(machine: Machine | DiscoveryMachine): DiscoveryMachine {
   return {

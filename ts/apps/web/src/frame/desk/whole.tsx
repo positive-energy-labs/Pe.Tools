@@ -66,12 +66,7 @@ function Body({
       </div>
       <Scroll className="flex-1">
         <div ref={table} data-desk-whole="">
-          {outcome && (
-            <OutcomeLine
-              kind={outcome.kind === "receipt" ? "ok" : outcome.kind}
-              text={outcome.label}
-            />
-          )}
+          {outcome && <OutcomeLine kind={outcome.kind} text={outcome.label} />}
           {boards}
           <section aria-label="Revit" data-desk-section="">
             <h2>Revit</h2>

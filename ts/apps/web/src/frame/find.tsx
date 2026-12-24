@@ -53,7 +53,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(here);
-      say({ kind: "receipt", label: "Copied this link" });
+      say({ kind: "ok", label: "Copied this link" });
     } catch {
       say({ kind: "refused", label: "Use Ctrl+C to copy the selected link." });
     }
@@ -214,7 +214,6 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
     open: () => (held ? void copy() : destination && opening(() => go(destination, visit()))),
   };
   const addressHint = useHint(here);
-  const outcomeKind = outcome && (outcome.kind === "receipt" ? "ok" : outcome.kind);
   return (
     <Dialog
       open
@@ -229,8 +228,8 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
             <span {...addressHint} className="min-w-0 flex-1 truncate font-mono">
               {here}
             </span>
-            {outcome && outcomeKind ? (
-              <OutcomeLine kind={outcomeKind} text={outcome.label} />
+            {outcome && outcome.kind ? (
+              <OutcomeLine kind={outcome.kind} text={outcome.label} />
             ) : (
               <Button kind="quiet" label="Copy this Place's link" onPress={() => void copy()}>
                 Copy link <kbd>Ctrl+L</kbd>

@@ -8,7 +8,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { useSubjects } from "@pe/web-kernel/shell/subject";
 import { previousOf, useResourceReading } from "#/host/environment-state";
-import { outcomeOf, useOpenOwner } from "#/machine/context";
+import { useOpenOwner, type OpenOutcome } from "#/machine/context";
 import { machineOf } from "#/machine/model";
 import { modelRows, type Recents } from "#/machine/open-model";
 import { executionRefusal, nameOf, pidOf, selectionOf } from "#/machine/session";
@@ -75,7 +75,7 @@ export function recentRevitTargets(
 export function useRevitLaunch() {
   const owner = useOpenOwner();
   const [outcome, say] = useState<{
-    kind: ReturnType<typeof outcomeOf>["kind"] | "busy" | "error";
+    kind: OpenOutcome["kind"] | "busy" | "error";
     label: string;
   } | null>(null);
   const run = (
@@ -87,7 +87,7 @@ export function useRevitLaunch() {
     void owner
       .control(kind, { request, refusal: null })
       .run()
-      .then((result) => say(outcomeOf(result)))
+      .then(say)
       .catch((error: unknown) => say({ kind: "error", label: String(error) }));
   };
   return {

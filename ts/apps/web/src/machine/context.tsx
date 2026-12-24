@@ -1,9 +1,7 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 export interface OpenOutcome {
-  state: string;
-  outcome?: { state: string };
-  receipt?: { key: string };
-  refusal?: { message: string };
+  readonly kind: "ok" | "refused" | "advisory";
+  readonly label: string;
 }
 export interface OpenOwner {
   busy(): string | null;
@@ -27,13 +25,4 @@ export function useOpenOwner() {
   const owner = useContext(OpenOwnerContext);
   if (!owner) throw Error("Open controls need a scope");
   return owner;
-}
-export function outcomeOf(result: OpenOutcome) {
-  if (result.state === "done" && result.receipt)
-    return {
-      kind: "receipt" as const,
-      label: `${result.receipt.key} ${result.outcome?.state ?? result.state}`,
-    };
-  if (result.refusal) return { kind: "refused" as const, label: result.refusal.message };
-  return { kind: "advisory" as const, label: result.outcome?.state ?? result.state };
 }

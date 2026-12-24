@@ -19,7 +19,7 @@ export const observationSchema = z.object({
 });
 
 export { familiesReadProgressSchema } from "./families-progress.ts";
-export { holdingsReadingSchema } from "./holdings-reading.ts";
+export { holdingsReadingSchema, type HoldingsReadingResult } from "./holdings-reading.ts";
 
 export type Reading<T> =
   | { state: "absent" }
