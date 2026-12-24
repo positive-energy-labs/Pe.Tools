@@ -145,8 +145,6 @@ it("Manual D r52 human Work drops close both unpriced legs and permit minting", 
     appliedAt: input.snapshot.document.readAt,
     slots: input.snapshot.slots!,
     peerClaims: new Map(),
-    rulings: {},
-    storeDeletes: {},
   });
   expect(minted.equipment).toEqual([
     { id: 14577391, externalStaticInWg: sheet.claim.requiredEspInWg },

@@ -41,13 +41,7 @@ export function unitRoles(
     const node = nodes.get(id);
     const ruling = node ? edit[elementSubject(node)]?.role : undefined;
     if (ruling) {
-      const stored = node && snapshot.store?.roles?.[node.uniqueId]?.role;
-      out.set(
-        id,
-        stored === ruling
-          ? { role: ruling, why: "ruled", reason: "ruled in the model" }
-          : { role: ruling, why: "edit", reason: "edit, not yet written" },
-      );
+      out.set(id, { role: ruling, why: "ruled", reason: "ruled by a person" });
       continue;
     }
     const base = baseOf.get(id);

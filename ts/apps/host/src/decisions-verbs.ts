@@ -17,6 +17,8 @@ import {
 } from "@pe/host-core";
 import {
   citeDocument,
+  folderUnreachable,
+  MOVED_OR_COPY,
   readDecisions,
   recordDecision,
   seedable,
@@ -30,7 +32,10 @@ import { projectHomeAcceptance } from "@pe/host-internal/target-homes";
 import { Effect, Option, Schema, type Context } from "effect";
 import { readFile } from "node:fs/promises";
 import type { z } from "zod";
-import { recordingPerson } from "./last-person.ts";
+import { refreshProjectContent } from "./content-roots.ts";
+import { keepProjectFolder, projectFolders } from "./file-homes.ts";
+import { lastPersonState, recordingPerson } from "./last-person.ts";
+import { bindProjectFolder } from "./project-home-action.ts";
 
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, status, message });
@@ -41,11 +46,7 @@ export const decisionPlace = Effect.fn("decisions.place")(function* (folder: str
     .locate(folder)
     .pipe(Effect.orElseSucceed(() => Option.none()));
   if (accepted.kind === "refused" || Option.isNone(home))
-    return yield* refuse(
-      "decision.folder-unreachable",
-      `The project folder ${folder} cannot be reached from this computer right now. Pe cannot say what has been decided there; that is not the same as nothing decided.`,
-      503,
-    );
+    return yield* refuse("decision.folder-unreachable", folderUnreachable(folder), 503);
   const { root, label } = desktopProject(accepted);
   return {
     homeId: home.value.homeId,
@@ -77,7 +78,7 @@ const placeOf = Effect.fn("decisions.placeOf")(function* (
     return yield* refuse(
       "decision.set-unknown",
       stamped?.state === "moved-or-copy"
-        ? "This model is open from somewhere other than where it was stamped. Answer moved or copy first; until then Pe does not know which decision set it belongs to."
+        ? MOVED_OR_COPY
         : "Pe does not know which decision set this is. Target a model whose project folder is chosen, or pass folder and set.",
     );
   return yield* decisionPlace(folder, set);
@@ -190,6 +191,26 @@ const seedDecisionsVerb = Effect.fn("decisions.seedVerb")(function* (document: T
   );
 });
 
+const foldersVerb = (
+  { open, forget }: z.output<(typeof decisionsCommands)["decisions.folders"]["input"]>,
+  config: Parameters<typeof lastPersonState>[0] | undefined,
+) =>
+  Effect.tryPromise({
+    try: async () => {
+      if (!config) throw Error("This host keeps no opened project folders.");
+      const state = lastPersonState(config);
+      if (forget) keepProjectFolder(state, forget, false);
+      if (open) {
+        const { pointer } = await bindProjectFolder(open);
+        keepProjectFolder(state, pointer, true);
+        await refreshProjectContent(pointer);
+      }
+      return projectFolders(state);
+    },
+    catch: (error) =>
+      refuse("decision.folder", error instanceof Error ? error.message : String(error), 422),
+  });
+
 export type DecisionServices = Context.Context<CacheDb | ContentStore | LastPerson | RevitFleet>;
 
 const settle =
@@ -214,6 +235,7 @@ export const documentDecisions = (services: DecisionServices): DocumentDecisions
 
 export function decisionsExecutors(
   services: DecisionServices | undefined,
+  config: Parameters<typeof lastPersonState>[0] | undefined,
 ): Record<string, CoreCommand<any, any>> {
   const bind = <I>(input: I, ctx: BindContext) =>
     Effect.succeed({
@@ -239,6 +261,10 @@ export function decisionsExecutors(
     "decisions.record": defineCommand(
       { key: "decisions.record", input: record.input },
       { bind, run: (p) => settled(recordDecisionVerb(p.input, p.document, p.caller)) },
+    ),
+    "decisions.folders": defineCommand(
+      { key: "decisions.folders", input: decisionsCommands["decisions.folders"].input },
+      { bind, run: (p) => settled(foldersVerb(p.input, config)) },
     ),
     "decisions.seed": defineCommand(
       { key: "decisions.seed", input: decisionsCommands["decisions.seed"].input },

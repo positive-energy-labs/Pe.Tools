@@ -27,16 +27,19 @@ const FOLDERS = ["project-folders", "opened", z.array(z.string())] as const;
 export const openedProjectFolders = (state: StateDirectory): OpenModels =>
   (readKvJson(state, ...FOLDERS) ?? []).map((projectHome) => ({ projectHome }));
 
-export function openProjectFolder(state: StateDirectory, pointer: string) {
-  const accepted = projectHomeAcceptance(pointer);
-  if (accepted.kind === "refused")
-    throw Error(`${pointer} is not a project folder on this computer.`);
-  updateKvJson(state, ...FOLDERS, (held = []) =>
-    held.includes(pointer) ? held : [...held, pointer],
-  );
-  const { publicId, root } = desktopProject(accepted);
-  return { pointer, home: `project:${publicId}`, sets: decisionSets(root) };
-}
+export const keepProjectFolder = (state: StateDirectory, pointer: string, keep: boolean) =>
+  updateKvJson(state, ...FOLDERS, (held = []) => [
+    ...held.filter((folder) => folder !== pointer),
+    ...(keep ? [pointer] : []),
+  ]);
+
+export const projectFolders = (state: StateDirectory) =>
+  (readKvJson(state, ...FOLDERS) ?? []).map((folder) => {
+    const accepted = projectHomeAcceptance(folder);
+    if (accepted.kind === "refused") return { folder, home: null, sets: null };
+    const { publicId, root } = desktopProject(accepted);
+    return { folder, home: `project:${publicId}`, sets: decisionSets(root) };
+  });
 
 export function decisionSets(root: string): DecisionSetId[] {
   try {

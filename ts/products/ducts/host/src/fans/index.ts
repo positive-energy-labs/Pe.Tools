@@ -1,6 +1,5 @@
 import * as acquisition from "@pe/ducts-contract/product/fans";
 import { ductsRosterResponseSchema } from "@pe/ducts-contract/fans/calc-read";
-import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import { elementLabeler } from "@pe/ducts-domain/element-label";
 import { toGrids } from "@pe/ducts-domain/loss-grid";
 import { suggestRoster } from "@pe/ducts-domain/roster";
@@ -19,7 +18,7 @@ export const fansFingerprint = (data: unknown) => sha256Hex(canonicalRouteInput(
 export const fanRoster = defineRead(acquisition.fanRoster, ({ target, mark }) =>
   Effect.gen(function* () {
     const saved = yield* readValue(designLayers, target);
-    const design = ductsDesign(saved.ducts, saved.fans);
+    const { design } = saved;
     const { flow, snapshot: acquired } = yield* rosterInputsFor(target, saved);
     const snapshot = {
       ...acquired,

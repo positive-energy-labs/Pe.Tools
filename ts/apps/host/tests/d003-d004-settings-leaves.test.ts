@@ -2467,6 +2467,74 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
   });
 });
 
+test("A model whose project folder could not be read when it opened is asked again at its next change", async () => {
+  const change = Deferred.makeUnsafe<void>();
+  const frame = (changeRevision: number) =>
+    JSON.stringify({
+      event: changeRevision === 1 ? "snapshot" : "DocumentChanged",
+      incarnationId: DOC_FENCE.incarnationId,
+      seq: changeRevision,
+      documents: [
+        {
+          key: DOC_KEY,
+          source: DOC_KEY,
+          openId: DOC_FENCE.openId,
+          fence: DOC_FENCE,
+          title: "Hospital.rvt",
+          path: "/models/Hospital.rvt",
+          isActive: true,
+          isFamilyDocument: false,
+          changeRevision,
+        },
+      ],
+    });
+  let probes = 0;
+  const host = await bootLiveHost({
+    revit: true,
+    inventory: Stream.make(frame(1)).pipe(
+      Stream.concat(Stream.fromEffect(Deferred.await(change).pipe(Effect.as(frame(2))))),
+      Stream.concat(Stream.never),
+    ),
+    exchangeHandler: (_session, req) => {
+      const { key, requestId, target } = JSON.parse(req.body!);
+      const failed = key === "project.home.get" && ++probes === 1;
+      return {
+        status: failed ? 409 : 200,
+        body: new TextEncoder().encode(
+          JSON.stringify(
+            failed
+              ? { key, requestId, verdict: "failed", code: "Unavailable", detail: "busy" }
+              : {
+                  key,
+                  requestId,
+                  verdict: "ok",
+                  ranOn: target,
+                  result: {
+                    state: "bound",
+                    path: "Projects/Hospital",
+                    set: "a".repeat(32),
+                    from: null,
+                    username: "kp",
+                  },
+                },
+          ),
+        ),
+      };
+    },
+  });
+  try {
+    await expect.poll(() => probes).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(probes).toBe(1);
+    Deferred.doneUnsafe(change, Effect.void);
+    const home = async () =>
+      (await settle(Context.get(host.serviceContext, RevitFleet).roster)).documents[0]?.projectHome;
+    await expect.poll(home).toBe("Projects/Hospital");
+  } finally {
+    await host.close();
+  }
+});
+
 test("A project folder opens through /actions with no Revit running and shows its decision sets", async () => {
   const host = await bootLiveHost({ seedProjectHome: true });
   const token = mintContext({ kind: "human", via: "cli" });
@@ -2474,13 +2542,13 @@ test("A project folder opens through /actions with no Revit running and shows it
     const set = "c".repeat(32);
     mkdirSync(join(host.projectPeRoot!, ".pe", "decisions", set), { recursive: true });
     const receipt = await commandClient(host, token).execute(
-      "project.home.set",
-      { path: resolve(host.projectPeRoot!, "..") },
+      "decisions.folders",
+      { open: resolve(host.projectPeRoot!, "..") },
       { kind: "host" },
     );
     expect(receipt).toMatchObject({
       state: "succeeded",
-      result: { pointer: "Projects/Hospital", sets: [set] },
+      result: [{ folder: "Projects/Hospital", sets: [set] }],
     });
   } finally {
     retireContext(token);

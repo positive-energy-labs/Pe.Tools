@@ -35,6 +35,7 @@ import {
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { useDisplayedRead, useRead } from "#/work/use-read";
+import { useRecordDecision } from "#/work/recorded-decisions";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
 import {
@@ -138,6 +139,7 @@ function useDuctSystemsScreen(
 
   const { systemSearch, treeSearch, rulingSearch } = page;
 
+  const record = useRecordDecision(target);
   const pane: DuctsPaneProps = {
     target,
     pricing: pricing.reading,
@@ -148,6 +150,7 @@ function useDuctSystemsScreen(
       at: hvac.cellAt,
       patch: hvac.patchWork,
     },
+    record,
     system: systemSubject.value as Many<SubjectRefCode>,
     fan: fanScope,
     pose: pose.page,

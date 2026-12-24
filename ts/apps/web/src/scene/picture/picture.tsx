@@ -55,7 +55,13 @@ import {
   type Size,
 } from "@pe/web-kernel/scene/projection";
 import { fitSection, sectionVolume, type Section } from "@pe/web-kernel/scene/section";
-import type { Bounds, ContextMode, IssueTarget, SceneMeshes } from "@pe/web-kernel/scene/types";
+import type {
+  Bounds,
+  ContextMode,
+  IssueTarget,
+  SceneInstance,
+  SceneMeshes,
+} from "@pe/web-kernel/scene/types";
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import {
   useCallback,
@@ -73,6 +79,7 @@ import { cutCurtain } from "#/scene/cut-curtain";
 import { DesignBar } from "#/scene/design-switch";
 import { useLiveOrbit } from "#/scene/live-orbit";
 import { useProposedLook } from "#/scene/proposed";
+import { linkedDecision, RecordedDecisions } from "#/work/recorded-decisions";
 import { PictureReadout } from "#/scene/readout";
 import { sceneFocusRequest, type ContextRepresentation } from "#/scene/scene-source";
 import { Scene3D } from "#/scene/scene3d";
@@ -589,6 +596,8 @@ export function Picture<L extends string, F extends string>({
     });
   }, [orbit, meshes]);
   const [said, setSaid] = useState<string | null>(null);
+  const [linked, setLinked] = useState<SceneInstance | null>(null);
+  const linkedKey = useMemo(() => linked && linkedDecision(linked.key), [linked]);
   const [framed, setFramed] = useState<{ project: Project; size: Size } | null>(null);
   const lastFrame = useRef(framed);
   useEffect(() => {
@@ -624,7 +633,10 @@ export function Picture<L extends string, F extends string>({
   }, [meshes]);
   const toKeys = (ids: ReadonlySet<number>) =>
     ids.size ? new Set([...ids].flatMap((id) => keysOf.get(id) ?? [])) : NONE;
-  const selectedMeshKeys = useMemo(() => toKeys(selected), [selected, keysOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selectedMeshKeys = useMemo(
+    () => (linked ? new Set([linked.key]) : toKeys(selected)),
+    [linked, selected, keysOf],
+  ); // eslint-disable-line react-hooks/exhaustive-deps
   const litMeshKeys = useMemo(() => toKeys(lit), [lit, keysOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onScreen = (b: Bounds | null): DOMRect | null => {
@@ -634,13 +646,14 @@ export function Picture<L extends string, F extends string>({
     return b && project && rect ? projectBounds(b, project, rect) : null;
   };
   const pick = (id: number | null) => {
+    setLinked(null);
     setAbsent(null);
     const key = id == null ? null : elements.keyOf(id);
     if (id == null || key) content.onPick?.(key);
     setPage({ selected: key ?? "", issue: "" });
   };
   const clearPick = () => {
-    if (page.selected || page.issue) pick(null);
+    if (page.selected || page.issue || linked) pick(null);
   };
   const pickIssue =
     content.onIssuePick ?? ((target: IssueTarget) => setPage(markPick(target, elements)));
@@ -785,7 +798,11 @@ export function Picture<L extends string, F extends string>({
         const readout = (
           <PictureReadout
             title={
-              pickedKey == null ? undefined : content.name(pickedKey)?.trim() || "unnamed element"
+              linkedKey
+                ? `${linked!.category} in a link`
+                : pickedKey == null
+                  ? undefined
+                  : content.name(pickedKey)?.trim() || "unnamed element"
             }
             pending={read.pending ? "refreshing" : undefined}
             retained={
@@ -795,10 +812,20 @@ export function Picture<L extends string, F extends string>({
                   ? "the last read stays drawn"
                   : undefined
             }
-            summary={pickedKey != null ? undefined : content.readout.summary}
-            onClear={pickedKey == null ? undefined : () => pick(null)}
+            summary={pickedKey != null || linkedKey ? undefined : content.readout.summary}
+            onClear={pickedKey == null && !linkedKey ? undefined : () => pick(null)}
           >
-            {pickedKey != null ? content.readout.facts?.(pickedKey) : content.readout.idle}
+            {linkedKey && pictureDocument ? (
+              <RecordedDecisions
+                key={linked!.key}
+                target={{ kind: "document", key: pictureDocument }}
+                about={{ key: linkedKey, label: `${linked!.category} ${linked!.uniqueId}` }}
+              />
+            ) : pickedKey != null ? (
+              content.readout.facts?.(pickedKey)
+            ) : (
+              content.readout.idle
+            )}
           </PictureReadout>
         );
         const model = (
@@ -864,8 +891,11 @@ export function Picture<L extends string, F extends string>({
               onPick={(hit, event) => {
                 if (event.detail > 1) return;
                 if (!hit) return clearPick();
-                if (hit.instance.revitId === null) return setSaid("linked element, not selectable");
                 setSaid(null);
+                if (hit.instance.revitId === null) {
+                  pick(null);
+                  return setLinked(hit.instance);
+                }
                 pick(hit.instance.revitId);
               }}
             />

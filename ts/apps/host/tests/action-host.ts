@@ -133,6 +133,7 @@ export async function bootHost(options: {
   readonly onRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
   readonly projectHome?: string | null;
   readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
+  readonly asksProjectHome?: true;
   readonly revitState?: (homes: {
     isolatedRoot: string;
     stateDir: string;
@@ -190,7 +191,7 @@ export async function bootHost(options: {
               isActive: true,
               isFamilyDocument: false,
               changeRevision,
-              projectHome: options.projectHome ?? null,
+              ...(options.asksProjectHome ? {} : { projectHome: options.projectHome ?? null }),
             },
           ],
     });

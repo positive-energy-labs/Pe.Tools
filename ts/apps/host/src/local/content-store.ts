@@ -208,7 +208,9 @@ export function desktopContentStoreLayer(
         }),
       );
       const watchSetting = (at: ContentAddress, path: string) => {
-        if (at.tier === "firm" || !HOME_SETTINGS_FILE.test(at.relPath)) return;
+        if (at.tier !== "firm" && HOME_SETTINGS_FILE.test(at.relPath)) watchPath(at, path, false);
+      };
+      const watchPath = (at: ContentAddress, path: string, everyFile: boolean) => {
         if (watchedSettings.has(path)) return;
         let base = dirname(path);
         while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
@@ -221,16 +223,17 @@ export function desktopContentStoreLayer(
         const watcher = watch(base, { persistent: false }, (event, name) => {
           if (watchedSettings.get(path) !== watcher) return;
           const moved = event === "rename" && name === basename(base);
-          if (name !== null && name !== next && !moved) return;
+          const listed = everyFile && base === dirname(path);
+          if (name !== null && name !== next && !moved && !listed) return;
           const own = published.has(path)
             ? published.get(path)
-            : base !== dirname(path)
+            : base !== dirname(path) && !everyFile
               ? null
               : undefined;
           if (base !== dirname(path) || moved || !existsSync(base)) {
             release();
             try {
-              watchSetting(at, path);
+              watchPath(at, path, everyFile);
               if (own !== undefined) remember(path, own);
             } catch {
               PubSub.publishUnsafe(changesPubSub, at);
@@ -425,12 +428,17 @@ export function desktopContentStoreLayer(
         const directory = yield* resolveTargetPath("list", home, segments);
         return yield* Effect.tryPromise({
           try: async () => {
+            await stat(dirname(home.root));
+            try {
+              watchPath(under, join(directory, "*"), true);
+            } catch (error) {
+              if (isMissing(error)) throw error;
+            }
             try {
               const entries = await readdir(directory, { withFileTypes: true });
               return entries.flatMap((entry) => (entry.isFile() ? [entry.name] : []));
             } catch (error) {
               if (!isMissing(error)) throw error;
-              await stat(dirname(home.root));
               return [];
             }
           },

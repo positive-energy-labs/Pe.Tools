@@ -5,7 +5,6 @@ import { isOpposed, isVacant } from "./kernel/inferred-joins.ts";
 import { endOf, pairKey } from "@pe/ducts-contract/finding-key.neutral";
 import { byUniqueId, tolerate, topologyRulingsKey, verdictOf } from "./proximity.ts";
 import { subjectName } from "./words.ts";
-import { withStoredRulings } from "./stored-rulings.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 export const HEAL_DANGLING_IN = 60;
@@ -88,7 +87,7 @@ export function healPlan(
   snapshot: Capture<DuctSnapshot>,
   work: DuctsDesign | null = null,
 ): HealPlan {
-  const key = topologyRulingsKey(withStoredRulings(work, snapshot.store, snapshot));
+  const key = topologyRulingsKey(work);
   const hit = plans.get(snapshot);
   if (hit?.key === key) return hit.plan;
   const plan = build(snapshot, work);
@@ -96,8 +95,7 @@ export function healPlan(
   return plan;
 }
 
-function build(snapshot: Capture<DuctSnapshot>, raw: DuctsDesign | null): HealPlan {
-  const work = withStoredRulings(raw, snapshot.store, snapshot);
+function build(snapshot: Capture<DuctSnapshot>, work: DuctsDesign | null): HealPlan {
   const tolerated = tolerate(snapshot, work);
   const groupOf = new Map(
     [...tolerated.snapshot.nodes, ...tolerated.snapshot.segments].map((e) => [

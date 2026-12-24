@@ -288,7 +288,7 @@ export function bindCommandRuntime(
     sheetExecutors(fleet, deps, documentMark),
     catalogWorkExecutors(fleet, documentMark),
     findingsExecutors(deps.workspace, fleet, deps.config, deps.findings),
-    decisionsExecutors(deps.decisions),
+    decisionsExecutors(deps.decisions, deps.config),
     settingsFileExecutors(fleet, deps),
   ]) {
     for (const [key, cmd] of Object.entries(group)) {

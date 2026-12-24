@@ -51,7 +51,7 @@ const network = defineRead(networkHandle, (args) =>
   Effect.gen(function* () {
     const roster = yield* readValue(rosterRead, { target: args.target });
     const layers = yield* readValue(designLayers, args.target);
-    const design = ductsDesign(layers.ducts, layers.fans);
+    const { design } = layers;
     const staged = stagedDucts(design, design);
     const fan = args.fan;
     const port =
@@ -193,7 +193,7 @@ export const ductSystemsCoreReads = {
         reuse: _reuse,
         ...snapshot
       } = net;
-      const design = ductsDesign(layers.ducts, layers.fans);
+      const { design } = layers;
       const calcs = yield* readValue(fanNetworkCalcs, {
         snapshot,
         tables: tables.body,
@@ -211,7 +211,8 @@ export const ductSystemsCoreReads = {
           systems: roster.rows.map((row) => priced.get(row.key) ?? row),
         },
         fanRows: fans.rows,
-        design,
+        design: ductsDesign(layers.ducts, layers.fans),
+        decisions: layers.decisions,
         network: net,
         ductSystemsWork: layers.ducts,
         fansWork: layers.fans,
