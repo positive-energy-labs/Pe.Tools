@@ -1,4 +1,4 @@
-import { decisionKeyCode, decisionSubjects } from "@pe/host-contracts/agent";
+import { decisionKeyCode, decisionSubjects } from "@pe/host-contracts/agent/decision-key";
 import { pairKey } from "@pe/ducts-contract/finding-key.neutral";
 import { expect, test } from "vite-plus/test";
 import { decidedRuling, rulingDecision } from "./rulings.ts";

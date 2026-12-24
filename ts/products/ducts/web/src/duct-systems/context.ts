@@ -10,6 +10,7 @@ import type {
 } from "@pe/host-contracts/agent";
 import { product } from "@pe/ducts-contract/product/duct-systems";
 import type { FanScope } from "@pe/ducts-contract/fan-scope.neutral";
+import type { RecordInput } from "@pe/web-kernel/decisions";
 import type { WorkPatchError } from "../context.ts";
 
 export const {
@@ -46,6 +47,7 @@ export interface DuctsPaneProps {
   readonly pricing: ReadingState<DuctsPricingData>;
   readonly network: ReadingState<DuctsNetworkData>;
   readonly work: DuctsWorkAccess;
+  readonly record: (input: RecordInput) => Promise<string | null>;
   readonly system: Many<SubjectRefCode>;
   readonly fan: FanScope | null;
   readonly pose: Pick<PicturePage, "layers" | "encoding">;

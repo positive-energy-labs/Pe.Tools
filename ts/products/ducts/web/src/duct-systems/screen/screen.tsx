@@ -12,6 +12,7 @@ import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import {
+  cellPatches,
   subjectCode,
   type DecisionsReading,
   type ListSearch,
@@ -35,7 +36,15 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { groupLabels } from "@pe/ducts-domain/words";
 import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
-import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { z } from "zod";
 import type { DuctsPaneProps, DuctsRosterData } from "../context.ts";
 import { refusalOf } from "../../context.ts";
@@ -61,7 +70,14 @@ import { DUCTS_MULTI } from "../../selection.ts";
 import type { EditMeta } from "../../calc/input-history.neutral.ts";
 import { EMPTY_SNAPSHOT } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { noRunParts, subjectNamer } from "../../subject-text.tsx";
-import { withRecorded } from "@pe/ducts-domain/rulings";
+import {
+  decidedRuling,
+  pendingRulings,
+  rulingDecision,
+  withRecorded,
+  type RulingDraft,
+} from "@pe/ducts-domain/rulings";
+import { Decisions, type RecordInput } from "@pe/web-kernel/decisions";
 import type { systemList } from "@pe/ducts-domain/duct-systems/system-list";
 import type { SystemNote } from "@pe/ducts-domain/duct-systems/system-list-search";
 import { systemReadCoverage } from "@pe/ducts-domain/system-reads";
@@ -508,12 +524,46 @@ function ScopedInbox({
       )
     : null;
   const handles: FanVerbs = { render: commands };
+  const [role, setRole] = useState<RulingDraft | null>(null);
+  const drafts = [...pendingRulings(data.draft, data.decisions), ...(role ? [role] : [])];
+  const elements = ductElements(snapshot);
+  const nameOf = subjectNamer(snapshot);
+  const drafted = ({ segment, key, to }: RulingDraft) => {
+    const decision = rulingDecision(segment, key);
+    const names = [decision.subject, decision.pair].flatMap((code) => {
+      const id = code ? elements.idOf(code) : NaN;
+      return Number.isNaN(id) ? [] : [nameOf(id)];
+    });
+    return {
+      key: decision,
+      label: `${decision.ruling?.replace(/[-.]/g, " ") ?? "role"} at ${names.join(" and ") || "an element outside this read"}`,
+      value: to,
+      by: data.draft?.[segment][key]?.edit?.by,
+    };
+  };
+  const record = async (input: RecordInput) => {
+    const error = await pane.record(input);
+    const at = decidedRuling(input.decision.key);
+    if (!error && at?.segment === "roles") setRole(null);
+    if (error || at?.segment !== "assumptions") return error;
+    const cell = data.draft?.assumptions[at.key];
+    const verdict = cell?.edit?.value?.kind === "verdict" ? cell.edit.value.verdict : null;
+    if (!cell?.edit || (verdict !== null && verdict !== "ignore")) return null;
+    const left = await work.write(cellPatches(["assumptions"], at.key, cell, { kind: "clear" }));
+    return left
+      ? "Recorded for the team, but the draft on this computer could not be cleared."
+      : null;
+  };
   return (
     <NetworkFrame data={data}>
+      {data.decisions && (
+        <Decisions reading={data.decisions} drafts={drafts.map(drafted)} record={record} />
+      )}
       {inbox && (
         <Inbox
           groups={inbox}
           work={inboxWork}
+          onRole={setRole}
           onFocusCell={(cell) => select(cellFocusSubject(snapshot, systems, cell))}
           write={{ control: commands({ kind: "price" }), row: inbox.write }}
           heal={handles}

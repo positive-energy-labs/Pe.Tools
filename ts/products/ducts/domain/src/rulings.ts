@@ -6,11 +6,10 @@ import {
   decisionSubject,
   decisionSubjects,
   decisionSubjectSchema,
-  uniqueIdSchema,
   type DecisionKey,
-  type DecisionsReading,
-  type RecordedStanding,
-} from "@pe/host-contracts/agent";
+} from "@pe/host-contracts/agent/decision-key";
+import type { DecisionsReading, RecordedStanding } from "@pe/host-contracts/agent/decision";
+import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-code";
 import { pairKey, subjectKey } from "@pe/ducts-contract/finding-key.neutral";
 import { elementSubject } from "./work-subject.ts";
 import type { DuctSnapshot } from "./types.ts";

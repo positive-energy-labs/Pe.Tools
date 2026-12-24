@@ -1,0 +1,183 @@
+import { useState } from "react";
+import type { z } from "zod";
+import {
+  decisionKeyCode,
+  type Author,
+  type Decision,
+  type decisionsCommands,
+  type DecisionKey,
+  type DecisionsReading,
+  type RecordedStanding,
+} from "@pe/host-contracts/agent";
+import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
+
+export type RecordInput = z.output<(typeof decisionsCommands)["decisions.record"]["input"]>;
+export interface DecisionDraftRow {
+  readonly key: DecisionKey;
+  readonly label: string;
+  readonly value: string | null;
+  readonly by?: Author;
+}
+type Row = Pick<DecisionDraftRow, "key" | "label"> & {
+  readonly standing?: RecordedStanding;
+  readonly draft?: DecisionDraftRow;
+};
+
+const when = (at: string) => new Date(at).toLocaleString();
+const valueOf = (decision: Decision) =>
+  decision.kind === "withdrawal"
+    ? "withdrawn"
+    : [
+        typeof decision.value === "string" ? decision.value : JSON.stringify(decision.value),
+        decision.unit,
+      ]
+        .filter(Boolean)
+        .join(" ");
+const again = ({ key, label, why, ...decision }: Decision, said: string) => {
+  const common = { key, label, why: said || why };
+  if (decision.kind === "withdrawal") return { ...common, kind: decision.kind };
+  const { value, unit, basis, fingerprints, citation } = decision;
+  return { ...common, kind: decision.kind, value, unit, basis, fingerprints, citation };
+};
+
+function DecisionRow({
+  row: { key, label, standing, draft },
+  refusal,
+  record,
+}: {
+  row: Row;
+  refusal: string | null;
+  record: (input: RecordInput) => Promise<string | null>;
+}) {
+  const [why, setWhy] = useState("");
+  const [state, setState] = useState<{ busy?: true; error?: string | null }>({});
+  const send = async (decision: RecordInput["decision"], by?: Author) => {
+    setState({ busy: true });
+    const error = await record({
+      decision,
+      saw: standing?.replaces ?? [],
+      ...(by === "pea" ? { proposedBy: { kind: "pea" as const } } : {}),
+    });
+    setState({ error });
+    if (!error) setWhy("");
+  };
+  const act = (verb: string, decision: () => RecordInput["decision"], by?: Author) => (
+    <Button
+      label={verb}
+      refusal={refusal}
+      busy={state.busy}
+      onPress={() => void send(decision(), by)}
+    />
+  );
+  const withdraw = () => ({ kind: "withdrawal" as const, key, label, why });
+  return (
+    <li className="flex flex-col gap-1 border-b border-line py-1" data-decision={label}>
+      <p>
+        {label}
+        {standing?.contested && <span data-tone="caution"> · people disagree, newest is used</span>}
+      </p>
+      {standing?.open.map(({ sha256, decision }) => (
+        <div key={sha256} className="flex flex-wrap items-center gap-1">
+          <span>
+            {valueOf(decision)}{" "}
+            <span className="text-ink-2">
+              {decision.recordedBy}
+              {decision.proposedBy.kind === "pea" && " · proposed by Pea"} ·{" "}
+              {when(decision.recordedAt)}
+              {decision.why && ` · ${decision.why}`}
+            </span>
+          </span>
+          {standing.contested &&
+            act(
+              decision.kind === "withdrawal" ? "Keep withdrawn" : `Keep ${valueOf(decision)}`,
+              () => again(decision, why),
+            )}
+        </div>
+      ))}
+      {draft && (
+        <p>
+          <span className="font-strong">{draft.value ?? "withdraw"}</span>{" "}
+          <span className="text-ink-2">not recorded, only on this computer</span>
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-1">
+        <Input
+          aria-label={`Why, for ${label}`}
+          placeholder="Why"
+          value={why}
+          onChange={(event) => setWhy(event.target.value)}
+        />
+        {draft &&
+          (draft.value === null
+            ? act("Record withdrawal", withdraw, draft.by)
+            : act(
+                `Record ${draft.value}`,
+                () => ({ kind: "value", key, label, value: draft.value, why }),
+                draft.by,
+              ))}
+        {!draft && standing?.inEffect && !standing.contested && act("Withdraw", withdraw)}
+      </div>
+      {state.error && <OutcomeLine kind="error" text="Not recorded." detail={state.error} />}
+    </li>
+  );
+}
+
+export function Decisions({
+  reading: { problem, decisions, heard, unusable },
+  drafts = [],
+  record,
+}: {
+  reading: DecisionsReading;
+  drafts?: readonly DecisionDraftRow[];
+  record: (input: RecordInput) => Promise<string | null>;
+}) {
+  const rows = new Map<string, Row>(
+    decisions.flatMap((standing) =>
+      standing.open[0]
+        ? [
+            [
+              decisionKeyCode(standing.key),
+              { key: standing.key, label: standing.open[0].decision.label, standing },
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  for (const draft of drafts) {
+    const code = decisionKeyCode(draft.key);
+    rows.set(code, { ...draft, ...rows.get(code), draft });
+  }
+  return (
+    <section aria-label="Team decisions" className="flex flex-col gap-1">
+      {problem && (
+        <p role="status" data-tone="caution" data-decisions-problem={problem.code}>
+          {problem.message}
+        </p>
+      )}
+      {unusable > 0 && (
+        <p role="status" data-tone="caution">
+          {unusable} {unusable === 1 ? "file" : "files"} cannot be read yet, so a coworker’s
+          decision may still be arriving.
+        </p>
+      )}
+      {!problem && !rows.size && (
+        <Empty story="scope" exit="Record a decision">
+          Nothing recorded here yet
+        </Empty>
+      )}
+      <ul>
+        {[...rows].map(([code, row]) => (
+          <DecisionRow key={code} row={row} refusal={problem?.message ?? null} record={record} />
+        ))}
+      </ul>
+      {heard.length > 0 && (
+        <p className="text-ink-2">
+          Last heard from{" "}
+          {heard
+            .map(({ person, lastRecordedAt }) => `${person} ${when(lastRecordedAt)}`)
+            .join(", ")}
+        </p>
+      )}
+    </section>
+  );
+}
