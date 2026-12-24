@@ -103,23 +103,35 @@ function routeWorkScope(target: DocumentRequest, catalog?: Agent.CapabilityCatal
   };
 }
 
-const PE_FIND_KEYS = [
-  "key",
-  "kind",
-  "title",
-  "description",
-  "needs",
-  "mutates",
-  "input",
-  "package",
-  "projection",
-] as const;
+type InputSchema = {
+  const?: unknown;
+  properties?: Record<string, InputSchema>;
+  anyOf?: InputSchema[];
+  oneOf?: InputSchema[];
+};
+const inputNames = ({ properties = {}, anyOf = [], oneOf = [] }: InputSchema): string[] => [
+  ...new Set([...Object.keys(properties), ...[...anyOf, ...oneOf].flatMap(inputNames)]),
+];
+const compactRow = ({ key, kind, title, description, needs, effect, input }: Agent.Capability) => ({
+  key,
+  kind,
+  title,
+  summary: description.split(/(?<=[.!?])\s/, 1)[0]!.slice(0, 200),
+  needs,
+  effect,
+  inputs: inputNames(input),
+});
 
 export const peFind = createTool({
   id: "pe_find",
   description:
-    "Find a capability. No query returns the map: connected Revit sessions with their active document and custody, counts per kind, top rows per kind, and which sources answered. A query ranks rows across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions; each match's observedAt is when the census last saw it open, or unknown: an old one may be closed now), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). Filter with kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
+    "Find a capability. No query returns the map: connected Revit sessions with their active document and custody, counts per kind, top rows per kind, and which sources answered. A query ranks rows across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions; each match's observedAt is when the census last saw it open, or unknown: an old one may be closed now), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). Filter with kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Matches are short: a one-sentence summary and input field names. Pass key for one row's full description and its input and output schemas before you first call it. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
   inputSchema: z.object({
+    key: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("One exact capability key: answers that row with its full schemas."),
     query: z.string().optional().describe("Keywords describing what you need."),
     kind: Agent.capabilityKindSchema.optional(),
     needs: Agent.capabilityNeedsSchema
@@ -133,7 +145,8 @@ export const peFind = createTool({
   execute: async (input, { host }) => {
     const catalog = await readCatalog(host.baseUrl);
     if ("isError" in catalog) return catalog;
-    const filtered = input.query || input.kind || input.needs || input.mutates !== undefined;
+    const filtered =
+      input.key || input.query || input.kind || input.needs || input.mutates !== undefined;
     if (!filtered)
       return {
         at: catalog.at,
@@ -143,18 +156,22 @@ export const peFind = createTool({
         source: await peSourceTree(),
         diagnostics: catalog.diagnostics,
         map: capabilityMap(catalog.capabilities),
-        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Synchronize stays separate from Apply; Pea may synchronize, save over, or discard project state when directed on the intended target. Files sent outward go at once with a notice. Draft edits and receipts remain immediate. Unknown effects refuse. Scripts own their Revit transactions natively (Transact) and can reach sibling open documents; rollback: true previews only the target document and does not undo changes to sibling documents or external files.",
+        hint: "Query pe_find for rows, then pass one row's key for its schemas. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Synchronize stays separate from Apply; Pea may synchronize, save over, or discard project state when directed on the intended target. Files sent outward go at once with a notice. Draft edits and receipts remain immediate. Unknown effects refuse. Scripts own their Revit transactions natively (Transact) and can reach sibling open documents; rollback: true previews only the target document and does not undo changes to sibling documents or external files.",
       };
     const rows = Agent.findCapabilities(catalog.capabilities, input);
     const documentsObservedAt = catalog.machine.legs.attachments?.observedAtUtc ?? "unknown";
+    if (input.key && !rows.length) return refuse(input.key, unknownCapability(input.key));
     return {
+      matches: rows.map((r) => ({
+        ...(input.key ? r : compactRow(r)),
+        ...(r.kind === "document" && { observedAt: documentsObservedAt }),
+      })),
+      ...(!input.key && {
+        hint: "inputs lists field names only. Call pe_find with its key for a row's full description and its input and output schemas.",
+      }),
       at: catalog.at,
       sources: catalog.sources,
       diagnostics: catalog.diagnostics,
-      matches: rows.map((r) => ({
-        ...Object.fromEntries(PE_FIND_KEYS.map((k) => [k, r[k]])),
-        ...(r.kind === "document" && { observedAt: documentsObservedAt }),
-      })),
     };
   },
 });
@@ -349,7 +366,7 @@ async function executeTool(
       result,
     };
   }
-  if (!row) return refuse(input.key, `Unknown capability '${input.key}'. Find keys with pe_find.`);
+  if (!row) return refuse(input.key, unknownCapability(input.key));
   const caller = host.caller;
   if (row.kind === "page" && JSON.stringify(coerceJsonObject(input.input ?? {})) !== "{}")
     return refuse(row.key, "pe_read of a Page answers its HTML and takes no input.");
@@ -359,11 +376,17 @@ async function executeTool(
     input.target !== undefined &&
     row.kind !== "op" &&
     row.kind !== "script" &&
+    row.key !== VALUE_READ &&
+    !(row.source === "browser Page" && row.key.endsWith(".set")) &&
     !(row.kind === "route-doc" && row.needs === "document")
   )
     return refuse(
       row.key,
-      "Target overrides are supported by op: capabilities and document-owned route Work only.",
+      `${row.key} takes no document: omit documentKey, session and target.${
+        row.source === "browser Page"
+          ? ` It reads the Place on screen, and its answer names that Place's document. To open this tool on a document, pass documentKey to ${row.key.replace(/view$/, "set")}.`
+          : ""
+      }`,
     );
   try {
     requireDocumentKey(row.needs, documentTarget(input.target)?.key);
@@ -415,6 +438,42 @@ type Outcome = {
   bytesBase64?: string;
 };
 
+const VALUE_READ = "route:reads.value";
+const unknownCapability = (key: string) => `Unknown capability '${key}'. Find keys with pe_find.`;
+
+function keyOnlyDocument(
+  key: string,
+  target: RunInput["target"],
+  catalog?: Agent.CapabilityCatalog,
+): Agent.DocumentKey | undefined {
+  const doc = documentTarget(target);
+  if (target && !doc) throw Error(`${key} takes a documentKey, not a session target.`);
+  const elsewhere =
+    doc?.session &&
+    catalog &&
+    Agent.machineAttachments(catalog.machine).find(
+      ({ session, documents }) =>
+        session !== doc.session && documents?.some((open) => open.key === doc.key),
+    );
+  if (elsewhere)
+    throw Error(
+      `${key} finds a document by its key alone, and '${doc.key}' is open in session ${elsewhere.session}. Omit session to use it there.`,
+    );
+  return doc?.key;
+}
+
+function valueReadInput(schema: InputSchema, payload: Record<string, unknown>, target: string) {
+  const read = schema.anyOf?.find((one) => one.properties?.read?.const === payload.read);
+  if (read?.properties?.args && !inputNames(read.properties.args).includes("target"))
+    throw Error(`${String(payload.read)} takes no document: omit documentKey and session.`);
+  const args = { target, ...(payload.args as object | undefined) };
+  if (args.target !== target)
+    throw Error(
+      `documentKey '${target}' and args.target '${args.target}' name different documents. Pass one.`,
+    );
+  return { ...payload, args };
+}
+
 async function dispatch(
   host: PeaToolHost,
   row: Agent.Capability,
@@ -427,7 +486,13 @@ async function dispatch(
     coerced && typeof coerced === "object" ? (coerced as Record<string, unknown>) : {};
   const scopeTarget: ResolvedTarget = { session: null };
   if (linkedCatalog().entries.get(row.key)?.discovery?.key === row.key) {
-    const response = await callCatalogRoute(host.baseUrl, row.key, payload, fetch);
+    const document = row.key === VALUE_READ && keyOnlyDocument(row.key, input.target, catalog);
+    const response = await callCatalogRoute(
+      host.baseUrl,
+      row.key,
+      document ? valueReadInput(row.input, payload, document) : payload,
+      fetch,
+    );
     const result = await response.json();
     if (response.ok && result.artifact?.url)
       result.artifact.url = new URL(result.artifact.url, host.publicBaseUrl).toString();
@@ -512,13 +577,17 @@ async function dispatch(
               ? Agent.routeAddress(builtin).agent.patch.safeParse(rest).data
               : undefined;
           let place = typeof named === "string" ? named : undefined;
+          const document = keyOnlyDocument(row.key, input.target, catalog);
+          if (place !== undefined && document)
+            throw Error(
+              "place names a Place that already has its document: omit documentKey, or omit place to open the tool on documentKey.",
+            );
           let opened: Record<string, unknown> | undefined;
           if (place === undefined) {
-            const doc = documentTarget(input.target);
             const openBody = {
               ...(await readPlaceOpening(host.baseUrl)),
               thread: viewThread,
-              ...(doc && { target: doc.key }),
+              ...(document && { target: document }),
               ...(subject && { subject }),
               ...(facing && { facing }),
             };
