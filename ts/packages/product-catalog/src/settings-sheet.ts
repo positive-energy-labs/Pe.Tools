@@ -1,13 +1,13 @@
 import { settingLayer, type SheetSlot } from "@pe/host-contracts/agent/slots";
 import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
-import { settingOwners } from "./product-contracts.generated.ts";
+import { settingOwner, settingOwnerNames } from "./product-contracts.generated.ts";
 
 type SettingsSlotRead = { settings?: Record<string, readonly SettingTierRead[]> } | null;
 
 export const settingsSheet: SheetSlot = {
   bindings: Object.fromEntries(
-    Object.values(settingOwners).flatMap((owner) =>
-      owner.bindings.map((b) => [
+    settingOwnerNames.flatMap((owner) =>
+      settingOwner(owner)!.bindings.map((b) => [
         b.name,
         {
           ...b,

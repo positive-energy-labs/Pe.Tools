@@ -56,6 +56,7 @@ import { parsedDocViewSchema } from "./grounded-doc.ts";
 import { placesReadingSchema } from "./places.ts";
 import { pluginStatusSchema } from "./plugin.ts";
 import { receiptBodySchema } from "./receipts.ts";
+import { cellEditRequestSchema } from "./cell-edit.ts";
 import { workWriteSchema } from "./route-state.ts";
 import { routeViewOpenSchema, routeViewSetSchema } from "./route-view.ts";
 import { shellActResultSchema, shellActSchema } from "./shell-state.ts";
@@ -359,6 +360,13 @@ export const httpRoutes = {
     "POST",
     "/pe/route-state/:route/apply",
     workWriteSchema,
+    object,
+    axes("Document", "SessionWrite", "Bounded"),
+  ),
+  "cells.edit": pe(
+    "POST",
+    "/pe/cells/edit",
+    cellEditRequestSchema,
     object,
     axes("Document", "SessionWrite", "Bounded"),
   ),

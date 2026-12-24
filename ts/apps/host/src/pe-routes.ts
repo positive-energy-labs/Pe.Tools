@@ -7,6 +7,9 @@ import {
   type DeclaredPeRoute,
   type ParsedPeInput,
 } from "@pe/host-contracts/pe-api";
+import { cellEditor } from "./cell-edit.ts";
+import { readTier } from "@pe/host-internal/settings-files";
+import { peaStanding } from "@pe/product-catalog/contracts";
 import { fileHomes, type FileHomes } from "./file-homes.ts";
 import type { SpaceServices, ThreadPresence } from "./pe-services.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
@@ -279,6 +282,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const openDocuments = async () => z.array(documentRowSchema).parse(await options.openDocuments());
   // TODO: 2026-12-21 Pass the same Pods roots as command admission before supporting custom roots in route options.
   const homes = fileHomes(openDocuments, undefined, options.projectFolders);
+
+  const editCells = cellEditor({
+    workspace: work,
+    documents: openDocuments,
+    admit: homes.admit,
+    closed: (route) => hostAuthoredRefusal(work.spec(route)) ?? null,
+  });
 
   const runWorkWrite =
     <T>(
@@ -773,7 +783,19 @@ export function createPeRoutes(options: PeRoutesOptions) {
       try {
         const seq = options.seq();
         const view = await work.view(scope, route);
-        return view ? json({ ...view, seq }) : json({ error: `unknown route '${route}'` }, 404);
+        const standing = peaStanding(route);
+        const peaMay =
+          standing &&
+          Agent.serveSetting(
+            [readTier("user", "pea", null)],
+            standing.home.tiers,
+            standing.home.path,
+            standing.domain.shape,
+            "stage",
+          ).value;
+        return view
+          ? json({ ...view, seq, ...(peaMay && { peaMay }) })
+          : json({ error: `unknown route '${route}'` }, 404);
       } catch (error) {
         if (isDoorFailure(error)) throw error;
         return json({ error: message(error) }, 403);
@@ -785,6 +807,11 @@ export function createPeRoutes(options: PeRoutesOptions) {
       if (hostAuthored) throw Error(hostAuthored);
       return work.write(scope, route, writer, write);
     }),
+
+    "cells.edit": async ({ body, invocation }) => {
+      const minted = await invocation.mintWriter();
+      return minted.ok ? json(await editCells(body, minted.writer)) : minted.response;
+    },
 
     "work.history": runWorkWrite(({ writer }, write) => options.timeline.step(write, writer)),
   };

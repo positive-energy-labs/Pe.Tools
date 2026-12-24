@@ -1,0 +1,364 @@
+import {
+  bindFile,
+  bindWork,
+  cellTargetId,
+  documentKeySchema,
+  draftCellSchema,
+  settingsRouteState,
+  uniqueIdSchema,
+  type CellEditRequest,
+  type CellTarget,
+  type WorkHandle,
+} from "@pe/host-contracts/agent";
+import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
+import {
+  ActionJournal,
+  hostCoreLayer,
+  RevitFleet,
+  workAuthor,
+  WorkRead,
+  WorkRoutes,
+  WorkWrite,
+  writer,
+} from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
+import { commands } from "@pe/product-catalog/actions";
+import { peaStanding } from "@pe/product-catalog/contracts";
+import { RouteWorkspace } from "@pe/runtime";
+import { Context, Effect, Exit, Layer, Scope } from "effect";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, onTestFinished, test } from "vite-plus/test";
+import { z } from "zod";
+import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { cellEditor, readCellText } from "../src/cell-edit.ts";
+import { createRouteRegistrations } from "../src/catalog/routes.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { desktopContentStoreLayer } from "../src/local/content-store.ts";
+import { hostTimeline } from "../src/reads/work-timeline.ts";
+import { settingsFileExecutors } from "../src/settings-file-work.ts";
+import { settle } from "./effect-test.ts";
+
+const document = documentKeySchema.parse("cell-edit");
+const product = bindWork("plant", document);
+const type = uniqueIdSchema.parse("11111111-2222-3333-4444-555555555555-0000abcd");
+const flow = { kind: "number", unit: "CFM" } as const;
+const plantSheet = {
+  draft: true,
+  bindings: {
+    flows: { home: { at: "parameter", parameter: "Flow" }, domain: flow, per: "subject" },
+    note: { home: { at: "local" }, domain: flow, per: "route" },
+  },
+} as const;
+const plantSchema = z.strictObject({
+  flows: z.record(z.string(), draftCellSchema(z.number().positive())).default({}),
+  note: draftCellSchema(z.number()).default({}),
+});
+const parameter: CellTarget = { at: "parameter", element: type, parameter: "Flow" };
+const friction: CellTarget = {
+  at: "setting",
+  tier: "firm",
+  owner: "ducts",
+  path: ["designFriction"],
+};
+const firmAddress = { home: "firm", path: "Settings/ducts.json" } as const;
+const firmFile = bindFile(firmAddress);
+
+async function open() {
+  const previous = process.env.PE_TOOLS_SHARED_ROOT;
+  const firm = join(
+    mkdtempSync(join(process.env.PE_TOOLS_PRODUCT_HOME!, "..", "firm-")),
+    "Software",
+    "Pe.Tools",
+  );
+  mkdirSync(firm, { recursive: true });
+  process.env.PE_TOOLS_SHARED_ROOT = firm;
+  const scope = Scope.makeUnsafe();
+  onTestFinished(async () => {
+    if (previous === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
+    else process.env.PE_TOOLS_SHARED_ROOT = previous;
+    await settle(Scope.close(scope, Exit.void));
+  });
+  const ctx = await settle(
+    Layer.buildWithScope(
+      hostCoreLayer().pipe(
+        Layer.provideMerge(
+          Layer.merge(
+            createInMemoryTestLayer().layer,
+            desktopContentStoreLayer({ config: resolveDesktopHostConfig() }),
+          ),
+        ),
+      ),
+      scope,
+    ),
+  );
+  const mint = (person?: string) =>
+    settle(
+      writer({
+        caller: { kind: "human", via: "local", ...(person && { person }) } as never,
+        requestId: crypto.randomUUID(),
+        readOnly: false,
+      }).pipe(Effect.provide(ctx)),
+    );
+  const workspace = new RouteWorkspace({
+    registrations: [
+      ...createRouteRegistrations((effect) => settle(effect.pipe(Effect.provide(ctx)))),
+      {
+        spec: {
+          route: "plant",
+          title: "Plant",
+          description: "Plant",
+          scopeKind: "document",
+          schema: plantSchema,
+        },
+        sheet: plantSheet as never,
+      },
+    ],
+    workRead: Context.get(ctx, WorkRead),
+    workWrite: Context.get(ctx, WorkWrite),
+    workRoutes: Context.get(ctx, WorkRoutes),
+    run: (effect) => settle(effect.pipe(Effect.provide(FeedDepsNoopLayer))),
+  });
+  await workspace.ready;
+  const models: { projectHome: string }[] = [];
+  const edit = cellEditor({
+    workspace,
+    documents: async () => models,
+    admit: async () => null,
+    closed: () => null,
+  });
+  const executors = settingsFileExecutors(Context.get(ctx, RevitFleet), {
+    homesServices: ctx,
+    workspace,
+  });
+  const save = async (key: ReturnType<typeof bindFile>) =>
+    settle(
+      Context.get(ctx, ActionJournal)
+        .execute(
+          executors["settings.apply"],
+          commands["settings.apply"].input.parse({
+            work: { key, revision: (await workspace.view(key, "settings"))!.revision },
+          }),
+          by,
+        )
+        .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+    );
+  const by = await mint();
+  const seen = async (): Promise<WorkHandle[]> => [
+    { key: product, revision: (await workspace.view(product, "plant"))?.revision ?? 0 },
+    { key: firmFile, revision: (await workspace.view(firmFile, "settings"))?.revision ?? 0 },
+  ];
+  const request = (edits: CellEditRequest["edits"], handles: WorkHandle[], gestureId = "paste") =>
+    ({
+      product: "plant",
+      edits,
+      seen: handles,
+      meta: { surface: { kind: "route", id: "plant" }, gestureId },
+      label: "Paste 2 cells",
+    }) satisfies CellEditRequest;
+  const plant = async () => plantSchema.parse((await workspace.view(product, "plant"))?.doc ?? {});
+  const settings = async () =>
+    settingsRouteState.schema.parse((await workspace.view(firmFile, "settings"))?.doc ?? {});
+  return { workspace, edit, by, mint, seen, request, plant, settings, save, firm, models };
+}
+
+test("a paste across a parameter and a firm setting stages together and undoes together", async () => {
+  const h = await open();
+  const staged = await h.edit(
+    h.request(
+      [
+        { target: parameter, text: "450" },
+        { target: friction, text: "0.12" },
+      ],
+      await h.seen(),
+    ),
+    h.by,
+  );
+  expect(staged).toMatchObject({ ok: true, gestureId: "paste" });
+  const row = subjectCode({ keyKind: "UniqueId", key: type });
+  expect((await h.plant()).flows[row]?.edit?.value).toBe(450);
+  const file = await h.settings();
+  expect(file.fields["/designFriction"]?.edit?.value).toBe(0.12);
+  expect(file.basis).toMatchObject({ file: firmAddress, rawContent: "{}", sha256: null });
+
+  const timeline = hostTimeline(h.workspace, async () => []);
+  const author = workAuthor(h.by.caller)!.key;
+  const works = timeline.members({ works: [product, firmFile] });
+  const undo = (await timeline.read(works, author)).undo!;
+  expect(undo).toMatchObject({ label: "Paste 2 cells" });
+  const other = await h.mint("someone-else");
+  expect((await timeline.read(works, workAuthor(other.caller)!.key)).undo).toBeNull();
+  await timeline.step({ works: [product, firmFile], direction: "undo", expected: undo }, h.by);
+  expect((await h.plant()).flows[row]?.edit).toBeUndefined();
+  expect((await h.settings()).fields["/designFriction"]?.edit).toBeUndefined();
+  expect((await timeline.read(works, author)).undo).toBeNull();
+});
+
+test("one stale draft stages nothing and names the cell", async () => {
+  const h = await open();
+  const handles = await h.seen();
+  expect(
+    await h.edit(h.request([{ target: friction, value: 0.1 }], handles, "first"), h.by),
+  ).toMatchObject({ ok: true });
+  const refused = await h.edit(
+    h.request(
+      [
+        { target: parameter, value: 450 },
+        { target: friction, value: 0.12 },
+      ],
+      handles,
+    ),
+    h.by,
+  );
+  expect(refused).toMatchObject({ ok: false, code: "stale_revision" });
+  expect(!refused.ok && refused.cells.map(({ target }) => cellTargetId(target))).toEqual([
+    cellTargetId(friction),
+  ]);
+  expect((await h.plant()).flows).toEqual({});
+  expect((await h.settings()).fields["/designFriction"]?.edit?.value).toBe(0.1);
+});
+
+test("a value its declaration refuses stages nothing, at staging", async () => {
+  const h = await open();
+  const refused = await h.edit(
+    h.request(
+      [
+        { target: parameter, value: 450 },
+        { target: friction, value: -1 },
+        { target: { ...friction, tier: "user", owner: "nobody" }, value: 1 },
+      ],
+      await h.seen(),
+    ),
+    h.by,
+  );
+  expect(!refused.ok && refused.cells.map(({ target }) => cellTargetId(target))).toEqual([
+    cellTargetId(friction),
+    cellTargetId({ ...friction, tier: "user", owner: "nobody" }),
+  ]);
+  expect((await h.plant()).flows).toEqual({});
+  const wrong = await h.edit(h.request([{ target: parameter, value: -5 }], await h.seen()), h.by);
+  expect(!wrong.ok && wrong.cells.map(({ target }) => target)).toEqual([parameter]);
+});
+
+test("one type parameter shown in several rows is one cell", async () => {
+  const h = await open();
+  const six = Array.from({ length: 6 }, () => ({ target: parameter, text: "300" }));
+  expect(await h.edit(h.request(six, await h.seen()), h.by)).toMatchObject({ ok: true });
+  expect(Object.keys((await h.plant()).flows)).toEqual([
+    subjectCode({ keyKind: "UniqueId", key: type }),
+  ]);
+  const split = await h.edit(
+    h.request(
+      [
+        { target: parameter, text: "300" },
+        { target: parameter, text: "301" },
+      ],
+      await h.seen(),
+    ),
+    h.by,
+  );
+  expect(!split.ok && split.cells).toEqual([
+    { target: parameter, reason: "One cell was given two different values" },
+  ]);
+});
+
+test("measured text typed, pasted or sent by Pea is read once, and a unit is never guessed", async () => {
+  const h = await open();
+  const local: CellTarget = { at: "cell", product: "plant", cell: "note" };
+  for (const text of ["450", " 450 ", "4.5e2"])
+    expect(readCellText(flow, text, () => true)).toEqual({ value: 450 });
+  expect(readCellText(flow, "450 L/s", () => true)).toEqual({
+    refusal: expect.stringContaining("no Revit read it for this edit; type the number in CFM"),
+  });
+  expect(readCellText(flow, "", () => true)).toEqual({ clear: true });
+  await h.edit(h.request([{ target: local, text: "450" }], await h.seen()), h.by);
+  expect((await h.plant()).note.edit?.value).toBe(450);
+  const unit = await h.edit(h.request([{ target: friction, text: "0.1 in/100ft" }], []), h.by);
+  expect(!unit.ok && unit.cells[0]?.reason).toContain("A value with a unit is read by Revit");
+});
+
+test("a setting in the user, project and firm file is staged the same way, basis and all", async () => {
+  const h = await open();
+  const user = process.env.PE_TOOLS_PRODUCT_HOME!;
+  mkdirSync(join(h.firm, "../..", "a", "Pe.Tools"), { recursive: true });
+  const project = bindFile({
+    home: `project:${projectSettingsHomeId("a")}`,
+    path: "Settings/ducts.json",
+  });
+  const standing = peaStanding("fans")!;
+  const pea: CellTarget = { at: "setting", tier: "user", owner: "pea", path: standing.home.path };
+  const peaFile = bindFile({ home: "user", path: "Settings/pea.json" });
+  const read = () =>
+    standing.domain.shape.safeParse(
+      (readTier("user", "pea", null).json as { standing?: Record<string, unknown> } | undefined)
+        ?.standing?.fans,
+    ).data ?? standing.default;
+  expect(read()).toBe("stage");
+
+  const closed = await h.edit(
+    h.request(
+      [{ target: { ...friction, tier: "project" }, text: "0.11" }],
+      [{ key: project, revision: 0 }],
+    ),
+    h.by,
+  );
+  expect(!closed.ok && closed.cells[0]?.reason).toBe("Open the project's model first");
+  h.models.push({ projectHome: "a" });
+  const staged = await h.edit(
+    h.request(
+      [
+        { target: pea, text: "apply" },
+        { target: { ...friction, tier: "project" }, text: "0.11" },
+        { target: friction, text: "0.12" },
+      ],
+      [{ key: project, revision: 0 }],
+    ),
+    h.by,
+  );
+  expect(staged).toMatchObject({ ok: true });
+  for (const [key, field, value] of [
+    [peaFile, "/standing/fans", "apply"],
+    [project, "/designFriction", 0.11],
+    [firmFile, "/designFriction", 0.12],
+  ] as const) {
+    const doc = settingsRouteState.schema.parse((await h.workspace.view(key, "settings"))?.doc);
+    expect(doc.fields[field]?.edit?.value).toBe(value);
+    expect(doc.basis).toMatchObject({ rawContent: "{}", sha256: null });
+  }
+
+  const refused = await h.edit(
+    h.request(
+      [
+        { target: { ...pea, tier: "firm" }, value: "apply" },
+        { target: { ...friction, tier: "user" }, value: 0.1 },
+        { target: pea, text: "always" },
+      ],
+      [],
+    ),
+    h.by,
+  );
+  expect(!refused.ok && refused.cells.map(({ reason }) => reason)).toEqual([
+    "Pea in fans is not set at the firm tier",
+    "Design friction is not set at the user tier",
+    '"always" is not a value this cell takes',
+  ]);
+
+  expect((await h.save(peaFile)).state).toBe("succeeded");
+  expect((await h.save(firmFile)).state).toBe("succeeded");
+  expect(read()).toBe("apply");
+  expect(JSON.parse(readFileSync(join(user, "Settings", "pea.json"), "utf8"))).toMatchObject({
+    standing: { fans: "apply" },
+  });
+  const file = join(h.firm, "Settings", "ducts.json");
+  expect(JSON.parse(readFileSync(file, "utf8")).designFriction).toBe(0.12);
+
+  const elsewhere = JSON.stringify({ designFriction: 0.2 });
+  writeFileSync(file, elsewhere);
+  expect(
+    await h.edit(h.request([{ target: friction, value: 0.3 }], [], "after"), h.by),
+  ).toMatchObject({ ok: true });
+  expect((await h.settings()).basis?.rawContent).toBe(elsewhere);
+  expect((await h.save(firmFile)).state).toBe("succeeded");
+  expect(JSON.parse(readFileSync(file, "utf8")).designFriction).toBe(0.3);
+});

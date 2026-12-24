@@ -15,13 +15,21 @@ export const cellTargetSchema = z.discriminatedUnion("at", [
     owner: z.string().min(1),
     path: z.array(z.string().min(1)).min(1).readonly(),
   }),
+  z.strictObject({
+    at: z.literal("cell"),
+    product: z.string().min(1),
+    cell: z.string().min(1),
+    subject: z.string().min(1).optional(),
+  }),
 ]);
 export type CellTarget = z.output<typeof cellTargetSchema>;
 export const cellTargetId = (target: CellTarget): string =>
   JSON.stringify(
     target.at === "parameter"
       ? [target.at, target.element, target.parameter]
-      : [target.at, target.tier, target.owner, ...target.path],
+      : target.at === "setting"
+        ? [target.at, target.tier, target.owner, ...target.path]
+        : [target.at, target.product, target.cell, ...(target.subject ? [target.subject] : [])],
   );
 
 export const editMetaSchema = z.strictObject({

@@ -20,7 +20,8 @@ interface TimelineCandidate {
   ref: StepRef;
   at: number;
   refusal: string | null;
-  plan?: { key: WorkKey; head: number; revisions: number[] };
+  gesture?: string;
+  plan?: { key: WorkKey; head: number; revisions: number[] }[];
 }
 export interface TimelinePart {
   rows: readonly Row[];
@@ -146,8 +147,15 @@ export function projectWorks(
   const rows: Row[] = [];
   const result: TimelinePart = { rows, undo: null, redo: null };
   const offer = (direction: "undo" | "redo", candidate: TimelineCandidate | null) => {
-    if (candidate && candidate.at > (result[direction]?.at ?? -Infinity))
-      result[direction] = candidate;
+    const held = result[direction];
+    if (candidate?.gesture && held?.plan && candidate.plan && held.gesture === candidate.gesture)
+      result[direction] = {
+        ...held,
+        ref: { ...held.ref, step: sha256Hex(canonicalJson([held.ref, candidate.ref])) },
+        refusal: held.refusal ?? candidate.refusal,
+        plan: [...held.plan, ...candidate.plan],
+      };
+    else if (candidate && candidate.at > (held?.at ?? -Infinity)) result[direction] = candidate;
   };
   const shown = new Set<string>();
   for (const { key, edits, doc, revision } of works) {
@@ -274,7 +282,8 @@ export function projectWorks(
       offer(direction, {
         at,
         ref: { step: sha256Hex(canonicalJson([key, author, direction, revisions])), label },
-        plan: { key, head: revision, revisions },
+        gesture: members[0]?.record.press ?? undefined,
+        plan: [{ key, head: revision, revisions }],
         refusal: barrier
           ? `Cannot ${direction} "${label}": a write (${barrier}) already consumed it`
           : reason,

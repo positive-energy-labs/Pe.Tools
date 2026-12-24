@@ -1,5 +1,6 @@
 import { assertUniqueProductKeys } from "./assembly-checks.ts";
 import { pageKeySchema, settingOwner } from "@pe/host-contracts/agent";
+import { sheetCells } from "@pe/host-contracts/agent/product";
 import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
 import { apertureGatewaySchema, defaultApertureGateway } from "@pe/host-contracts/aperture";
 import { z } from "zod";
@@ -40,10 +41,47 @@ const platformSettingOwners = {
   },
 } satisfies Record<string, SettingOwner>;
 
-export function assembleSettingOwners(
-  products: readonly { settingOwners: Readonly<Record<string, SettingOwner>> }[],
-): Readonly<Record<string, SettingOwner>> {
-  const owners = [platformSettingOwners, ...products.map((product) => product.settingOwners)];
-  assertUniqueProductKeys("settings owner", owners);
-  return Object.freeze(Object.assign({}, ...owners));
+const standing = (product: string) => ({
+  name: `pea.standing.${product}`,
+  label: `Pea in ${product}`,
+  default: "stage",
+  domain: {
+    kind: "enum" as const,
+    shape: z.enum(["stage", "apply"]),
+    choices: [
+      { value: "stage", label: "Stage for review" },
+      { value: "apply", label: "Apply and record" },
+    ] as const,
+  },
+  home: {
+    at: "setting" as const,
+    owner: "pea",
+    path: ["standing", product],
+    tiers: ["user" as const],
+  },
+});
+
+type Declared = Parameters<typeof sheetCells>[0] & {
+  readonly id: string;
+  readonly settingOwners: Readonly<Record<string, SettingOwner>>;
+};
+export function assembleProducts(products: readonly Declared[]) {
+  const acting = products
+    .filter((product) => Object.keys(product.commands).length || product.sheetWrites)
+    .map((product) => standing(product.id));
+  const declared = [
+    platformSettingOwners,
+    ...products.map((product) => product.settingOwners),
+    { pea: { bindings: acting, ...settingOwner(acting) } },
+  ];
+  assertUniqueProductKeys("settings owner", declared);
+  const owners: Readonly<Record<string, SettingOwner>> = Object.assign({}, ...declared);
+  const cells = new Map(products.map((product) => [product.id, sheetCells(product)]));
+  return {
+    settingOwner: (name: string): SettingOwner | undefined =>
+      Object.hasOwn(owners, name) ? owners[name] : undefined,
+    settingOwnerNames: Object.freeze(Object.keys(owners)),
+    productCells: (product: string) => cells.get(product),
+    peaStanding: (product: string) => acting.find((b) => b.home.path[1] === product),
+  };
 }

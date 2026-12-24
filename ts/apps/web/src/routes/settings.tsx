@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import type { z } from "zod";
 import {
   bindFile,
+  fileAddressSchema,
   settingsRouteState,
   workKey,
   type Machine,
@@ -11,7 +12,7 @@ import {
 import { handle } from "@pe/host-contracts/agent/handle";
 import { hostRead } from "@pe/host-contracts/agent/route";
 import { SETTINGS_SECTIONS } from "#/machine/model";
-import { settingOwners } from "@pe/product-catalog/contracts";
+import { settingOwner, settingOwnerNames } from "@pe/product-catalog/contracts";
 import { Pane, Split } from "@pe/ui/pane";
 import { Button, Switcher } from "@pe/ui/write";
 import { SettingsBody } from "#/machine/body";
@@ -29,12 +30,19 @@ const loaded = hostRead(machine);
 type SettingsData = z.output<typeof loaded.output>["value"];
 type Surface = WorkSurface<"settings", typeof settingsRouteState.schema>;
 
-const OWNERS = Object.keys(settingOwners).filter((owner) => settingOwners[owner]!.bindings.length);
-const TIERS = ["user", "firm"] as const;
-type Pick = { readonly owner: string; readonly tier: (typeof TIERS)[number] };
-const fileOf = ({ owner, tier }: Pick) => ({ home: tier, path: `Settings/${owner}.json` });
-const OWNER_WORKS = Object.keys(settingOwners).map((owner) =>
-  bindFile(fileOf({ owner, tier: "user" })),
+const OWNERS = settingOwnerNames.filter((owner) => settingOwner(owner)!.bindings.length);
+const TIERS = ["user", "project", "firm"] as const;
+type Pick = {
+  readonly owner: string;
+  readonly tier: (typeof TIERS)[number];
+  readonly project: string | null;
+};
+const fileOf = ({ owner, tier, project }: Pick) => {
+  const home = tier === "project" ? project : tier;
+  return fileAddressSchema.safeParse({ home, path: `Settings/${owner}.json` }).data ?? null;
+};
+const OWNER_WORKS = settingOwnerNames.map((owner) =>
+  bindFile({ home: "user", path: `Settings/${owner}.json` }),
 );
 
 export const Route = createFileRoute("/settings")({
@@ -42,7 +50,7 @@ export const Route = createFileRoute("/settings")({
 });
 
 function SettingsRoute() {
-  const [pick, setPick] = useState<Pick>({ owner: OWNERS[0] ?? "", tier: "user" });
+  const [pick, setPick] = useState<Pick>({ owner: OWNERS[0] ?? "", tier: "user", project: null });
   const useScreen = (s: Surface) => useSettingsScreen(s, pick, setPick);
   return (
     <WorkRoute
@@ -50,7 +58,10 @@ function SettingsRoute() {
       work={{
         schema: settingsRouteState.schema,
         restoreLabel: "Restore recorded Settings Work",
-        bind: () => (pick.owner ? { file: fileOf(pick) } : null),
+        bind: () => {
+          const file = pick.owner ? fileOf(pick) : null;
+          return file && { file };
+        },
       }}
       screen={useScreen}
     />
@@ -58,13 +69,13 @@ function SettingsRoute() {
 }
 
 function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void): WorkView {
-  const { page, patch, search, target } = s.place;
+  const { page, patch, search, target, document } = s.place;
   const host = useSurfaceHost();
   const cmd = useCommand();
   const section =
     page.section === "none" ? null : SETTINGS_SECTIONS.find((x) => x === page.section);
 
-  const core = useRead<SettingsData>(loaded, {}, { target });
+  const core = useRead<SettingsData>(loaded, document ? { document } : {}, { target });
   const displayed = useDisplayedRead(core);
   const data = core.data?.machine as Machine | undefined;
   const reading: Reading<Machine> =
@@ -78,8 +89,14 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
   const saved: SavedFile | null = tier?.home
     ? { text: JSON.stringify(tier.json ?? {}, null, 2), sha256: tier.sha256 }
     : null;
+  const project = core.data?.projectHome ?? null;
   const unread =
-    tier?.error ?? (saved ? null : (tier?.notFound ?? `No ${pick.tier} home was read`));
+    tier?.error ??
+    (pick.tier === "project" && !project
+      ? "Open a project's model to change its settings"
+      : saved
+        ? null
+        : (tier?.notFound ?? `No ${pick.tier} home was read`));
   const stage = fileStage(s.work.doc, saved);
   const address = s.work.key && workKey(s.work.key);
   const works = useMemo(() => OWNER_WORKS.filter((key) => workKey(key) !== address), [address]);
@@ -147,10 +164,13 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
             <div className="flex flex-col gap-3">
               <Sheet
                 slot={settingsSheet}
-                work={null}
+                work={s.work}
                 read={core.data}
                 search={search}
-                settingLock="Saved at its home. Change it in the file editor below"
+                readOnly={s.readOnly ?? unread}
+                setting={pick}
+                settingLock={`Pick its owner and a tier it is saved at to change it`}
+                onWorkOutcome={s.onWorkOutcome}
               />
               <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
                 <select
@@ -166,7 +186,7 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
                   label="Setting tier"
                   value={pick.tier}
                   options={TIERS.map((value) => ({ value, label: value }))}
-                  onChange={(next) => setPick({ ...pick, tier: next })}
+                  onChange={(next) => setPick({ ...pick, tier: next, project })}
                 />
               </div>
               <FileEditor

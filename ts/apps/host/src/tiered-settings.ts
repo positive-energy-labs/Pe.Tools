@@ -3,7 +3,7 @@ import { homeWriteRowSchema, type SettingTier } from "@pe/host-contracts/agent";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
 import { desktopProject } from "@pe/host-internal/home-files";
 import { homes, projectHomeAcceptance } from "@pe/host-internal/target-homes";
-import { settingOwners } from "@pe/product-catalog/contracts";
+import { settingOwner, settingOwnerNames } from "@pe/product-catalog/contracts";
 import { Effect, type Context } from "effect";
 import { z } from "zod";
 import { fileHomes } from "./file-homes.ts";
@@ -35,14 +35,13 @@ const settingFile = new RegExp(`^${productPathNames.homeSettingsDirectoryName}/(
 const podFile = new RegExp(`^${productPathNames.podsDirectoryName}/([^/]+)/(.+)$`);
 const homeWriteOf = (row: HomeWriteRecord): HomeWriteOf | null => {
   const setting = settingFile.exec(row.at.relPath)?.[1];
-  if (setting !== undefined && Object.hasOwn(settingOwners, setting))
-    return { kind: "setting", owner: setting };
+  if (setting !== undefined && settingOwner(setting)) return { kind: "setting", owner: setting };
   const pod = podFile.exec(row.at.relPath);
   return pod ? { kind: "pod", pod: pod[1]!, member: pod[2]! } : null;
 };
 const ownerUndoRefusal = (of: HomeWriteOf): string | null => {
   if (of.kind !== "setting") return null;
-  const owner = settingOwners[of.owner];
+  const owner = settingOwner(of.owner);
   if (!owner) return null;
   if (owner.undoRefusal) return owner.undoRefusal;
   if (owner.managedBy)
@@ -89,7 +88,7 @@ const timelineSettingsOwners = (
 ) => {
   const owners = new Set(settingsOwners);
   if (works.some((work) => work.route === "settings"))
-    for (const owner of Object.keys(settingOwners)) owners.add(owner);
+    for (const owner of settingOwnerNames) owners.add(owner);
   return owners;
 };
 const refusedError = (refused: Refused) =>
@@ -264,9 +263,7 @@ function prepareSettingWrite(
 ): PreparedSettingWrite | Extract<SettingWrite, { ok: false }> {
   const changes = "changes" in request ? request.changes : [request];
   if (!changes.length) return { ok: false, status: 422, message: "No settings were supplied." };
-  const owner = Object.hasOwn(settingOwners, request.owner)
-    ? settingOwners[request.owner]
-    : undefined;
+  const owner = settingOwner(request.owner);
   if (owner?.managedBy && context.managedBy !== owner.managedBy)
     return {
       ok: false,

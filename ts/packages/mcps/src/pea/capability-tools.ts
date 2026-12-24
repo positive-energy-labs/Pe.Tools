@@ -685,6 +685,26 @@ async function dispatch(
           );
           return { ok: !("isError" in res), target: scope.target, result: res };
         }
+        const key = file ?? (document && Agent.bindWork(parsed.route, document.key));
+        if (Array.isArray(payload.edits) && key) {
+          const response = await createPeClient(host.baseUrl, fetch).response("cells.edit", {
+            body: Agent.cellEditRequestSchema.parse({
+              product: parsed.route,
+              edits: payload.edits,
+              seen: [
+                { key, revision: input.expectedRevision },
+                ...(Array.isArray(payload.seen) ? payload.seen : []),
+              ],
+              meta: {
+                surface: { kind: "route", id: parsed.route },
+                gestureId: crypto.randomUUID(),
+              },
+              ...(typeof payload.label === "string" && { label: payload.label }),
+            }),
+          });
+          const result = (await response.json()) as Agent.CellEditResult;
+          return { ok: result.ok, target: scope.target, result };
+        }
         const res = await routeFetch(host, parsed.route, scope.query, {
           patches: Array.isArray(payload.patches) ? payload.patches : [],
           expectedRevision: input.expectedRevision,

@@ -347,6 +347,15 @@ export function makeDesktopReadDefinitions(
       compose: (ref) => readPodHome(composeMember(ref)),
       runs: (args) => readPodHome(listRuns(args)),
     }),
-    ...settingsReads(resourceValue),
+    ...settingsReads(resourceValue, (document) =>
+      runtime.fleet
+        ? runtime.fleet.roster.pipe(
+            Effect.map(
+              ({ documents }) =>
+                documents.find((open) => open.act.key === document)?.projectHome ?? null,
+            ),
+          )
+        : Effect.succeed(null),
+    ),
   ];
 }
