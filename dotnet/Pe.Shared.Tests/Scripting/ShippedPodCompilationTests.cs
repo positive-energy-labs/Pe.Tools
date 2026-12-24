@@ -4,7 +4,6 @@ using Pe.Revit.Scripting.Context;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Scripting.Analysis;
 using Pe.Shared.Scripting.Execution;
-using Pe.Shared.Scripting.Pods;
 using System.Reflection;
 using System.Text;
 
@@ -46,7 +45,7 @@ public sealed class ShippedPodCompilationTests {
         ]);
         var sources = ScriptPodSourceNormalizer.Normalize(bundle, path).SourceSet;
         var compiled = new ScriptCompilationService(ScriptFileTemplates.DefaultUsings).Compile(sources, MetadataReferences(), []);
-        Assert.That(compiled.Success, Is.True, Diagnostics(compiled.Diagnostics));
+        Assert.That(compiled.Success, Is.True, ShippedPods.Diagnostics(compiled.Diagnostics));
 
         var assembly = Assembly.Load(compiled.AssemblyBytes!);
         Assert.That(assembly.GetType("Other")?.IsSubclassOf(typeof(PeScriptContainer)), Is.True);
@@ -57,47 +56,9 @@ public sealed class ShippedPodCompilationTests {
         Assert.That(assembly.GetType("Counts.Counter")!.GetField("Value")!.GetValue(null), Is.EqualTo(expected));
     }
 
-    [Test]
-    public void Every_first_boot_shipped_pod_entrypoint_compiles() {
-        var root = FindRepositoryRoot();
-        var examples = Path.Combine(root, "examples", "pods");
-        var references = MetadataReferences();
-        var projectUsings = Array.Empty<string>();
-        var compiler = new ScriptCompilationService(ScriptFileTemplates.DefaultUsings);
-
-        foreach (var folder in Directory.EnumerateDirectories(examples).OrderBy(path => path, StringComparer.Ordinal)) {
-            var bundle = Capture(folder);
-            var manifest = PodManifestValidator.ValidateJson(File.ReadAllText(Path.Combine(folder, "pod.json"))).Manifest
-                ?? throw new AssertionException($"Shipped Pod '{folder}' has an invalid manifest.");
-            foreach (var entrypoint in manifest.Entrypoints) {
-                var normalized = ScriptPodSourceNormalizer.Normalize(bundle, entrypoint.SourcePath);
-                var result = compiler.Compile(normalized.SourceSet, references, projectUsings);
-                Assert.That(new ScriptEntryPointResolver(nameof(PeScriptContainer))
-                    .ResolveEntryPointContainerTypeNames(normalized.SourceSet), Has.Count.EqualTo(1), entrypoint.SourcePath);
-                Assert.That(result.Success, Is.True,
-                    $"Shipped Pod '{manifest.Id}' entrypoint '{entrypoint.SourcePath}' compile failed: {Diagnostics(result.Diagnostics)}");
-            }
-        }
-    }
-
-    private static readonly HashSet<string> Debris = new(StringComparer.OrdinalIgnoreCase) {
-        ".state", "output", "bin", "obj", "node_modules", ".git", ".vs", ".idea", ".cache", "cache", "dist", ".artifacts"
-    };
-
-    private static IEnumerable<string> Scripts(string directory) => Directory.EnumerateFiles(directory)
-        .Where(ScriptingSourcePath.IsScript)
-        .Concat(Directory.EnumerateDirectories(directory)
-            .Where(child => !Debris.Contains(Path.GetFileName(child))).SelectMany(Scripts));
-
-    private static ScriptPodSourceBundle Capture(string folder) => new(
-        new[] { "pod.json", "PeScripts.csproj" }.Select(name => Path.Combine(folder, name)).Where(File.Exists)
-            .Concat(Scripts(folder))
-            .OrderBy(path => path, StringComparer.Ordinal)
-            .Select(path => new ScriptPodSourceFile(
-                Path.GetRelativePath(folder, path).Replace(Path.DirectorySeparatorChar, '/'),
-                Convert.ToBase64String(File.ReadAllBytes(path))
-            )).ToList()
-    );
+    [TestCaseSource(typeof(ShippedPods), nameof(ShippedPods.All))]
+    public void Every_first_boot_shipped_pod_entrypoint_compiles(string pod) =>
+        ShippedPods.AssertCompiles(pod, MetadataReferences());
 
     private static IReadOnlyList<MetadataReference> MetadataReferences() {
         var testDirectory = TestContext.CurrentContext.TestDirectory;
@@ -114,15 +75,4 @@ public sealed class ShippedPodCompilationTests {
             .Select(path => MetadataReference.CreateFromFile(path))
             .ToList();
     }
-
-    private static string FindRepositoryRoot() {
-        var directory = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Pe.Tools.slnx")))
-            directory = directory.Parent;
-        Assert.That(directory, Is.Not.Null, "Could not find the Pe.Tools repository root.");
-        return directory!.FullName;
-    }
-
-    private static string Diagnostics(IEnumerable<ScriptDiagnostic> diagnostics) =>
-        string.Join("; ", diagnostics.Select(diagnostic => $"{diagnostic.Source}: {diagnostic.Message}"));
 }
