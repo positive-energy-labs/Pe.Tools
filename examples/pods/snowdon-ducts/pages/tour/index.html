@@ -7,8 +7,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/pages/pe.css">
 <script src="/pages/pe.js"></script>
-<!-- The events an agent may append. The host reads this from the file, so Pea can leave a note before anyone opens the Page. -->
-<script type="application/json" id="pe-agent">{ "note": "A remark for the next reader of this Page. Fields: text (string)." }</script>
 <style>
   main { max-width: 980px; margin: 0 auto; padding: 16px 20px 48px; }
   table { border-collapse: collapse; width: 100%; }
@@ -53,10 +51,9 @@
     <p><strong>Illustration, not a reading.</strong> A fitting's pressure drop is its loss coefficient C times the velocity pressure of the flow through it: <code>&Delta;p = C &middot; &rho; v&sup2; / 2</code>. Doubling the flow quadruples the drop; changing C changes it in proportion. No fitting in the Snowdon sample exposes a writable C, so the experiment does not touch it: on a copy it writes each duct's computed velocity and size into that duct's Comments and reads them back, so you can see the numbers a drop would be built from.</p>
   </div>
 
-  <h2>Shared notes</h2>
-  <textarea id="note" rows="3" style="width:100%" placeholder="Observations the next reader or agent should see"></textarea>
-  <div class="row"><button id="save-note">Save note</button></div>
-  <ul id="notes"></ul>
+  <h2>Shared note</h2>
+  <textarea id="note" aria-label="Shared note" rows="3" autocomplete="off" style="width:100%" placeholder="Observations the next reader or agent should see. Kept for this model, saved when you leave the box."></textarea>
+  <div class="row"><button id="undo">Undo my last change</button> <span id="note-by" class="note"></span> <span id="kept" class="caution" role="alert"></span></div>
 </main>
 
 <script>
@@ -69,31 +66,10 @@ const KEYS = {
 };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-// The event log is the one state: every copy of this Page and every agent replays it.
-const reduce = (s, e, meta) => {
-  switch (e.type) {
-    case "census": return { ...s, census: e.reading, run: null, picked: null };
-    case "pick": return { ...s, picked: e.id, run: null };
-    case "run": return { ...s, run: e.reading };
-    case "picture": return { ...s, picture: e.picture };
-    case "experiment": return { ...s, experiment: e.reading };
-    case "journal": return { ...s, journal: e.lines };
-    case "note": return { ...s, notes: [...s.notes, { text: e.text, by: meta.origin }] };
-    default: return s;
-  }
-};
-const base = { census: null, picked: null, run: null, picture: null, experiment: null, journal: [], notes: [] };
+const s = { census: null, picked: null, run: null, picture: null, experiment: null, journal: [] };
+const show = (patch) => { Object.assign(s, patch); draw(); };
 
-const describe = (s) => [
-  "# Snowdon ducts tour",
-  s.census ? `Document: ${s.census.rows.document}. ${s.census.rows.systemCount} duct systems read at ${new Date(s.census.at).toISOString()}.` : "No census read yet.",
-  s.picked ? `Selected system id ${s.picked} (valid for this open lifetime only).` : "",
-  s.run ? `Run ${s.run.rows.system?.name ?? "?"}: ${s.run.rows.fittingCount ?? 0} fittings, ${s.run.rows.withLoss ?? 0} with a loss parameter.` : "",
-  s.experiment ? `Experiment: ${JSON.stringify(s.experiment.rows)}` : "",
-  ...s.notes.map((n) => `- note (${n.by}): ${n.text}`),
-].filter(Boolean).join("\n");
-
-function draw(s) {
+function draw() {
   const c = s.census?.rows;
   $("doc").textContent = c ? `Document ${c.document} (Revit ${c.revitVersion}), read ${new Date(s.census.at).toLocaleTimeString()}.` : $("doc").textContent;
   $("systems").innerHTML = c
@@ -110,7 +86,6 @@ function draw(s) {
       `<table><tr><th>Fitting</th><th>Loss</th><th>Connectors (direction : flow)</th></tr>${r.fittings.map((f) =>
         `<tr><td>${esc(f.name)}</td><td>${f.loss == null ? "unavailable" : f.loss}</td><td>${f.connectors.map((q) => `${esc(q.direction)} : ${q.flow ?? "?"}`).join(", ")}</td></tr>`).join("")}</table>`;
   $("picture").innerHTML = s.picture ? `<img class="facsimile" src="${esc(s.picture.url)}" alt="View ${esc(s.picture.viewName)}"><p class="note">${esc(s.picture.viewName)}, exported ${new Date(s.picture.at).toLocaleTimeString()}</p>` : $("picture").innerHTML;
-  $("notes").innerHTML = s.notes.map((n) => `<li>${esc(n.text)}${n.by === "agent" ? " <em>(Pea)</em>" : ""}</li>`).join("");
   $("inspect").disabled = !s.picked;
   const ids = (r?.fittings || []).map((f) => f.id);
   $("show").disabled = !ids.length;
@@ -125,71 +100,93 @@ async function busy(label, fn) {
   catch (e) { $("status").textContent = e.message; } // the compiler's or the host's own words; pe.js also shows a refusal across the top
 }
 
-(async () => {
-  // `journal` is this copy's own poll, so it stays out of the shared log.
-  const k = await pe.state({
-    reduce, base, render: draw, describe,
-    local: ["journal"],
-  });
-  // pe.script answers the script's Result value and throws otherwise. The reading keeps it unchanged as `rows`,
-  // and firing a shared event waits for the host to keep it.
-  const read = async (type, path, act) => {
-    const expectedDocument = act ?? await pe.documentAct();
-    const reading = await pe.reading(path, () => pe.script(path, { expectedDocument }));
-    await k.fire({ type, reading: { ...reading, act: expectedDocument } });
-  };
+// pe.script answers the script's Result value and throws otherwise. The reading keeps it unchanged as `rows`.
+const read = async (path, act) => {
+  const expectedDocument = act ?? await pe.documentAct();
+  const reading = await pe.reading(path, () => pe.script(path, { expectedDocument }));
+  return { ...reading, act: expectedDocument };
+};
 
-  $("census").onclick = () => busy("Reading census", () => read("census", KEYS.census));
-  $("systems").onclick = (ev) => {
-    const row = ev.target.closest("tr[data-id]");
-    if (row) k.fire({ type: "pick", id: Number(row.dataset.id) });
-  };
-  // InspectRun takes the selection's system, or the largest. Select an element of the chosen system in Revit first.
-  $("inspect").onclick = () => busy("Inspecting", () => read("run", KEYS.inspect));
-  const runIds = () => (k.state.run?.rows.fittings || []).map((f) => f.id).slice(0, 20);
-  $("show").onclick = () => busy("Showing", async () => {
-    const act = k.state.run?.act;
-    const elementIds = runIds();
-    const lens = await pe.do("revit.context.lens", { elementIds }, act);
-    await pe.do("revit.context.show-elements", { elementIds, viewId: lens.viewId }, act);
-  });
-  $("capture").onclick = () => busy("Capturing", async () => {
-    await k.fire({ type: "picture", picture: await pe.picture(runIds(), { expectedDocument: k.state.run?.act }) });
-  });
-  let armed;
-  $("experiment").onclick = () => busy("Running experiment", async () => {
-    if (!armed) {
-      // Two presses: the first arms, the second changes the bound document.
-      armed = await pe.documentAct();
-      $("experiment").textContent = "Confirm: write Comments on this copy";
-      return;
-    }
-    const act = armed;
-    armed = undefined;
-    $("experiment").textContent = "Annotate ducts with velocity (copy only)";
-    await read("experiment", KEYS.experiment, act);
-  });
-  $("save-note").onclick = async () => {
-    const text = $("note").value.trim();
-    if (!text) return;
-    await k.fire({ type: "note", text });
-    $("note").value = "";
-  };
+$("census").onclick = () => busy("Reading census", async () => show({ census: await read(KEYS.census), run: null, picked: null }));
+$("systems").onclick = (ev) => {
+  const row = ev.target.closest("tr[data-id]");
+  if (row) show({ picked: Number(row.dataset.id), run: null });
+};
+// InspectRun takes the selection's system, or the largest. Select an element of the chosen system in Revit first.
+$("inspect").onclick = () => busy("Inspecting", async () => show({ run: await read(KEYS.inspect) }));
+const runIds = () => (s.run?.rows.fittings || []).map((f) => f.id).slice(0, 20);
+$("show").onclick = () => busy("Showing", async () => {
+  const act = s.run?.act;
+  const elementIds = runIds();
+  const lens = await pe.do("revit.context.lens", { elementIds }, act);
+  await pe.do("revit.context.show-elements", { elementIds, viewId: lens.viewId }, act);
+});
+$("capture").onclick = () => busy("Capturing", async () => {
+  show({ picture: await pe.picture(runIds(), { expectedDocument: s.run?.act }) });
+});
+let armed;
+$("experiment").onclick = () => busy("Running experiment", async () => {
+  if (!armed) {
+    // Two presses: the first arms, the second changes the bound document.
+    armed = await pe.documentAct();
+    $("experiment").textContent = "Confirm: write Comments on this copy";
+    return;
+  }
+  const act = armed;
+  armed = undefined;
+  $("experiment").textContent = "Annotate ducts with velocity (copy only)";
+  show({ experiment: await read(KEYS.experiment, act) });
+});
 
-  // Journal: new lines since the last poll, from the host's own read.
-  // The first poll takes the newest rows; each later one asks past the last row's line.
-  // One poll at a time: a slow read must finish (and fire) before the next asks, or two ask past the same line.
-  let after, polling = false;
-  setInterval(async () => {
-    if (!pe.doc || polling) return;
-    polling = true;
-    try {
-      const j = await pe.read("revit.context.journal", after === undefined ? { maxLines: 20 } : { afterLine: after, maxLines: 20 });
-      if (j.rows.length) { after = j.rows.at(-1).line; k.fire({ type: "journal", lines: [...k.state.journal, ...j.rows.map((r) => r.text)].slice(-30) }); }
-    } catch (error) { $("journal").textContent = error.message; }
-    finally { polling = false; }
-  }, 10000);
-})();
+// The note is the cell pod.json declares. While someone types, the box keeps their text until it is saved.
+let from = "";
+let saving;
+const say = (text) => { $("kept").textContent = text; };
+const keptNote = (cells) => cells.get("note")?.value ?? "";
+const showNote = (cells) => {
+  if ($("note").value === from) $("note").value = from = keptNote(cells);
+  const note = cells.get("note");
+  $("note-by").textContent = note?.by === "pea" && $("note").value === note.value ? "Written by Pea." : "";
+  if (cells.problems().length) say(cells.problems().map((p) => p.message).join(" "));
+};
+const kept = pe.cells(showNote);
+kept.catch((e) => say(e.message));
+const save = async () => {
+  const value = $("note").value;
+  if (value === from) return;
+  const cells = await kept;
+  if (keptNote(cells) !== from) {
+    from = keptNote(cells);
+    $("note").focus();
+    return say(`This changed to "${from}" while you were typing. Leave the box again to save yours.`);
+  }
+  const answer = await cells.set("note", value || null);
+  if (answer.ok) from = value;
+  showNote(cells);
+  say(answer.ok ? "" : answer.refused?.map((r) => r.reason).join(" ") || answer.error);
+};
+$("note").onblur = () => { saving = save().catch((e) => say(e.message)); };
+$("undo").onclick = async () => {
+  try {
+    await saving;
+    const answer = await (await kept).undo();
+    say(answer.ok ? "" : answer.error);
+  } catch (e) { say(e.message); }
+};
+
+// Journal: new lines since the last poll, from the host's own read.
+// The first poll takes the newest rows; each later one asks past the last row's line.
+// One poll at a time: a slow read must finish before the next asks, or two ask past the same line.
+let after, polling = false;
+setInterval(async () => {
+  if (!pe.doc || polling) return;
+  polling = true;
+  try {
+    const j = await pe.read("revit.context.journal", after === undefined ? { maxLines: 20 } : { afterLine: after, maxLines: 20 });
+    if (j.rows.length) { after = j.rows.at(-1).line; show({ journal: [...s.journal, ...j.rows.map((r) => r.text)].slice(-30) }); }
+  } catch (error) { $("journal").textContent = error.message; }
+  finally { polling = false; }
+}, 10000);
 </script>
 </body>
 </html>

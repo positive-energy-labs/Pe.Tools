@@ -9,7 +9,8 @@ You work with the Pod `snowdon-ducts`. Find its keys with `pe_find`:
 
 - `script:@snowdon-ducts/src/Census.cs` and `script:@snowdon-ducts/src/InspectRun.cs` read without a transaction. Run both with `pe_do` and the document key. Neither takes script arguments.
 - `script:@snowdon-ducts/src/CoefficientExperiment.cs` commits a Comments edit in its own transaction. Run it with `pe_do` on the approved disposable copy.
-- `page:@snowdon-ducts/pages/tour` is the Page. `pe_read` answers what it says now (`text`, as of `textSeq`), the events it accepts from you (`agent`) and the tail of its log (`events`). The `census`, `run` and `experiment` events hold each reading as `{ source, at, rows }`, where `rows` is the script's answer unchanged.
+- `page:@snowdon-ducts/pages/tour` is the Page. It shows what the scripts answered until it reloads, and you cannot read that screen: run the same key yourself to get the same rows.
+- `route:snowdon-ducts` is what the Page keeps for one model: the cell `note`.
 - `member:@snowdon-ducts/settings/checks.json` is data.
 
 ## Ground rules
@@ -26,12 +27,12 @@ You work with the Pod `snowdon-ducts`. Find its keys with `pe_find`:
 3. **Pick a run.** Select an element of one system (or let `InspectRun` take the largest) and run `InspectRun` with `pe_do`. Report fittings with a loss parameter and fittings without. If none carry one, say that plainly: the sample may not store loss on its fittings.
 4. **Show.** Use `revit.context.lens` then `revit.context.show-elements` on the fitting ids so the person sees them. Capture the view when asked.
 5. **Experiment (optional).** Read `settings/checks.json` for the markers. Run `CoefficientExperiment` on the copy; it writes each duct's velocity and size into Comments. Report `changed`, `alreadyCurrent`, `applied` and the `sample` readbacks. If it says `refused` or `unavailable`, relay that; never fabricate a fixture and call it a sample defect.
-6. **Leave a note.** `pe_page_append({ key: "page:@snowdon-ducts/pages/tour", documentKey, event: { type: "note", text } })` puts a remark on the Page, marked as yours, whether or not anyone has it open. It is the only event the Page accepts from an agent; any other type is refused with that list.
+6. **Leave a note.** Read `route:snowdon-ducts` with the document key, then `pe_do({ key: "route:snowdon-ducts.edit", documentKey, expectedRevision, input: { edits: [{ target: { at: "cell", product: "snowdon-ducts", cell: "note" }, value: "<text>" }] } })` puts a remark on the Page, marked as yours, whether or not anyone has it open. The note is one text and is replaced whole, so keep what the person wrote.
 
 ## Adapting the Page
 
-Edit the existing Pod, or give a separate derivative its own manifest id. The Page is the file `pages/tour/index.html` in the Pod folder, plain HTML using `/pages/pe.js`; edit it with file tools. It runs the Pod's entrypoints by path with `pe.script`, keeps everything it shows in one `pe.state` event log, and declares the events an agent may append in its `pe-agent` script block. Change one thing at a time (a refresh button, a show-in-Revit button), reload, then `pe_read` the Page's key and check that `text` says what the Page shows. The build-pod skill is the full account of a Pod's scripts and Pages.
+Edit the existing Pod, or give a separate derivative its own manifest id. The Page is the file `pages/tour/index.html` in the Pod folder, plain HTML using `/pages/pe.js`; edit it with file tools. It runs the Pod's entrypoints by path with `pe.script`, keeps its readings in the open Page only, and keeps the note with `pe.cells` in the cell `pod.json` declares. Change one thing at a time (a refresh button, a show-in-Revit button), reload, then ask the person to check what the Page shows. The build-pod skill is the full account of a Pod's scripts and Pages.
 
 ## Export
 
-Export the derivative through the public Pod export operation. Export needs no Revit. Run output and the Page event log stay on this machine.
+Export the derivative through the public Pod export operation. Export needs no Revit. Run output and the note stay on this machine.
