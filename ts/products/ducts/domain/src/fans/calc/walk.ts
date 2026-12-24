@@ -274,7 +274,7 @@ function nearestOf(near: Near | undefined, g: Graph, withinIn: number) {
       });
     else if (!el)
       choices.push({
-        label: `element ${p.elementId}:${p.connector} (outside this read)`,
+        label: `#${p.elementId}:${p.connector} (outside this read)`,
         gapIn: p.gapIn,
         state: `${p.partnerVacant ? "vacant" : "occupied"}, unavailable outside this read`,
       });
@@ -497,7 +497,7 @@ export function walkFrom(
             elementId: st.el.id,
             connector: c.index,
             effectInWg: null,
-            detail: `this end connects to element ${to.elementId}:${to.connector} outside this read`,
+            detail: `this end connects to #${to.elementId}:${to.connector} outside this read`,
             closer: { kind: "default", note: "re-read with the element in scope" },
           },
           st.causedBy,
@@ -540,7 +540,7 @@ export function walkFrom(
             connector: c.index,
             effectInWg: null,
             detail: to
-              ? `this end connects to excluded element ${to.elementId}:${to.connector} outside the walkable duct categories`
+              ? `this end connects to excluded element #${to.elementId}:${to.connector} outside the walkable duct categories`
               : `this end connects to an excluded element outside the walkable duct categories`,
             closer: { kind: "default", note: "inspect this excluded connection in Revit" },
           },
@@ -716,7 +716,7 @@ export function walkFrom(
           elementId: st.el.id,
           connector: c.index,
           effectInWg: null,
-          detail: `this end faces measured partner element ${externalEligible.elementId}:${externalEligible.connector} at ${externalEligible.gapIn.toFixed(3)} in${offsetSummary(externalEligible)}, vacant, opposed, but that element is unavailable outside this read`,
+          detail: `this end faces measured partner #${externalEligible.elementId}:${externalEligible.connector} at ${externalEligible.gapIn.toFixed(3)} in${offsetSummary(externalEligible)}, vacant, opposed, but that element is unavailable outside this read`,
           closer: { kind: "default", note: "re-read with the partner element in scope" },
         },
         st.causedBy,

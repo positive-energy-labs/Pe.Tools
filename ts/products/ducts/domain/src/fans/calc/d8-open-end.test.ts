@@ -4,7 +4,7 @@ import { toCapture } from "../../capture.ts";
 import { buildCalc } from "./build.ts";
 import { flowsOf } from "./flow.ts";
 import { grids } from "../../tables.fixture.ts";
-import { inputsFor } from "../../inputs.fixture.ts";
+import { inputsFor, TEST_SLOTS } from "../../inputs.fixture.ts";
 import { calcBreakdown } from "./calc-breakdown.ts";
 import type { Walk } from "./walk.ts";
 
@@ -40,7 +40,7 @@ const openWalk = (): Walk => ({
   heals: [],
   capped: [],
 });
-const options = { ordinary: true, terminalCfm: () => null };
+const options = { slots: TEST_SLOTS, ordinary: true, terminalCfm: () => null };
 const block = () => "no-flow:17";
 
 it("D8: an unresolved open end has unknown flow, never an invented zero", () => {
@@ -67,7 +67,7 @@ it("D8: one unknown contributor withholds the leg total, including known sibling
     end: { kind: "terminal", elementId: 18 },
     blockerIds: [],
   });
-  const flow = flowsOf(walk, { ordinary: true, terminalCfm: () => 150 }, block);
+  const flow = flowsOf(walk, { slots: TEST_SLOTS, ordinary: true, terminalCfm: () => 150 }, block);
   expect(flow.end).toEqual([null, 150]);
   expect(flow.leg.get("1>11")?.cfm).toBeNull();
   expect(flow.leg.get("2>")?.cfm).toBe(150);

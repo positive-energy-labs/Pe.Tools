@@ -18,6 +18,7 @@ import {
   type Place,
 } from "@pe/host-contracts/agent";
 import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
+import { storeOf } from "../../../products/ducts/domain/src/snapshot.fixture.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import { wrote } from "./write-record.ts";
 import {
@@ -99,7 +100,60 @@ export const fanWalk = {
   },
 };
 
-export function fanWorld(set: string | null = null) {
+export interface FanModel {
+  readonly target?: "missing" | "wrong-kind" | "read-only" | "shared-type" | "unset";
+  readonly terminals?: readonly number[];
+}
+function walkOf({ target, terminals }: FanModel) {
+  const flowless = terminals && {
+    nodes: fanWalk.nodes.flatMap((node): unknown[] =>
+      node.id === unit.id
+        ? [
+            {
+              ...node,
+              connectors: [
+                ...terminals.map((id, index) => ({ ...port(id), index })),
+                { ...node.connectors[1]!, index: terminals.length },
+              ],
+            },
+          ]
+        : node.id === terminal.id
+          ? terminals.map((id, index) => ({
+              ...node,
+              id,
+              uniqueId: `${node.uniqueId}-${id}`,
+              facts: [],
+              terminalDrop: { writable: true, catalogDropInWg: -1 },
+              connectors: [
+                {
+                  ...node.connectors[0]!,
+                  flowCfm: null,
+                  peer: {
+                    kind: "element" as const,
+                    target: { elementId: unit.id, connector: index },
+                  },
+                },
+              ],
+            }))
+          : [node],
+    ),
+  };
+  return {
+    ...fanWalk,
+    ...flowless,
+    ...(terminals && {
+      store: storeOf({
+        terminals: Object.fromEntries(
+          terminals.map((id) => [`${terminal.uniqueId}-${id}`, { inWg: 0.05, appliedAt: "" }]),
+        ),
+      }),
+    }),
+    ...(target && { requiredEspTargets: [{ elementId: unit.id, state: target }] }),
+  };
+}
+
+export function fanWorld(set: string | null = null, model: FanModel = {}) {
+  const walk = walkOf(model);
   const units = { equipment: "in-wg", "equipment-flow": "CFM" } as const;
   type Kind = keyof typeof units;
   const held: Record<Kind, number | null> = { equipment: 0.1, "equipment-flow": 80 };
@@ -191,8 +245,8 @@ export function fanWorld(set: string | null = null) {
         ...(set ? { ...revitAnswers.bound, path: FOLDER, set } : revitAnswers.unbound),
         username: "",
       }),
-      "ducts.snapshot.roster": () => ({ ...fanWalk, segments: [], walk: null }),
-      "ducts.snapshot.walk": () => fanWalk,
+      "ducts.snapshot.roster": () => ({ ...walk, segments: [], walk: null }),
+      "ducts.snapshot.walk": () => walk,
       "ducts.tables": () => ({ folder: "/ashrae", tables: {}, missing: [], unsupported: {} }),
       "ducts.apply.plan": () => apply(body, true),
       "ducts.apply": () => apply(body, false),

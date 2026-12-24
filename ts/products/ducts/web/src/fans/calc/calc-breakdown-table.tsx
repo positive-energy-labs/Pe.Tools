@@ -1,5 +1,4 @@
 import type { CalcInputs } from "./model.ts";
-import type { FansCalcEdits } from "@pe/ducts-contract/product/fans";
 import { delivers } from "@pe/ducts-domain/fans/calc/calc-breakdown";
 import { AttentionDocument, mention, useAttention } from "@pe/web-kernel/attention";
 import { ElementText } from "../../subject-text.tsx";
@@ -29,8 +28,7 @@ export function branchesKnown(runs: readonly Pick<Run, "end" | "complete">[]): s
 
 export interface CalcBreakdownEditing {
   inputs: CalcInputs | null;
-  subjectFor?: (id: number) => string;
-  changeInputs: (edits: FansCalcEdits) => void;
+  setFlow: (terminal: number, cfm: number | null) => Promise<unknown>;
   busy: boolean;
 }
 
@@ -41,10 +39,9 @@ function derivedFlowSource(flowSource: string | null): string {
 }
 
 function CfmCell({ run, ws, editing }: { run: Run; ws: Ws; editing: CalcBreakdownEditing }) {
-  if (run.end.kind !== "terminal" || !editing.inputs || !editing.subjectFor)
+  if (run.end.kind !== "terminal" || !editing.inputs)
     return <span className={CFM}>{run.cfm ?? "—"}</span>;
   const id = String(run.end.elementId);
-  const subject = editing.subjectFor(run.end.elementId);
   const resolved = editing.inputs.terminals[id]?.cfm;
   const room = resolved?.ref?.startsWith(ROOM_FLOW);
   const typed = resolved?.source === "Work" && !room;
@@ -62,7 +59,7 @@ function CfmCell({ run, ws, editing }: { run: Run; ws: Ws; editing: CalcBreakdow
         refusal={editing.busy ? "Wait for the current read" : null}
         clearable={typed}
         className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-x-1"
-        onValue={(value) => editing.changeInputs({ flows: { [subject]: value ?? null } })}
+        onValue={(value) => editing.setFlow(run.end.elementId, value ?? null)}
       />
       {carried && (
         <span {...useHint(flowSource)} className="text-small text-ink-2">
