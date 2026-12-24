@@ -353,11 +353,16 @@ export function createPeRoutes(options: PeRoutesOptions) {
     const asked = await request.json();
     const answer = await options.readGraph(asked, request.headers, invocation.identity);
     if (asked?.read !== OPERATION_READ) return json(answer);
-    const { value, target } = (
-      answer as { value: { value: unknown; target?: Agent.ExecutionTarget } }
+    const { value, target, revision } = (
+      answer as {
+        value: { value: unknown; target?: Agent.ExecutionTarget; revision?: number };
+      }
     ).value;
     const fence = request.headers.get("x-pe-document-fence");
-    const headers = target ? resolvedTargetHeaders(target) : {};
+    const headers: Record<string, string> = {
+      ...(target && resolvedTargetHeaders(target)),
+      ...(revision !== undefined && { "x-pe-resolved-revision": `${revision}` }),
+    };
     if (fence && fence !== headers["x-pe-resolved-fence"])
       throw new InvalidRead({
         message: "The document opening changed. Read it again before acting.",

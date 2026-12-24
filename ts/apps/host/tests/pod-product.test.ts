@@ -7,7 +7,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
-import { hostCoreLayer, WorkRead, WorkRoutes, WorkWrite, writer } from "@pe/host-core";
+import { hostCoreLayer, RevitRead, WorkRead, WorkRoutes, WorkWrite, writer } from "@pe/host-core";
 import { makeReadings } from "@pe/host-core/readings";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { productCells, settingOwner, settingOwnerNames } from "@pe/product-catalog/contracts";
@@ -309,11 +309,8 @@ test("a Pod publishes only names under its own id, and never one an operation or
   const release = registry.publish("mep.sizing", { fields }, () =>
     Effect.succeed({ rows: new Map() }),
   );
-  const facts = { last: 7 };
   const heard: string[] = [];
-  const published = podReadings(registry, facts, (name, document) =>
-    heard.push(`${name}/${document}`),
-  );
+  const published = podReadings(registry, (name, document) => heard.push(`${name}/${document}`));
   published.follow();
   const rows = [
     {
@@ -332,8 +329,19 @@ test("a Pod publishes only names under its own id, and never one an operation or
       source: model,
     },
   ];
-  let readAt = 7;
-  const put = () => published.put("mep", { name: "mep.sizing", document: model, rows, readAt });
+  let opened = at(1);
+  let read = opened[0]!;
+  const put = () =>
+    published.put(
+      "mep",
+      {
+        name: "mep.sizing",
+        document: model,
+        rows,
+        readAt: { fence: read.act.fence, revision: read.changeRevision },
+      },
+      opened,
+    );
   expect(put()).toBe("'mep.sizing' is already published by the built-in 'mep'.");
   release();
   published.follow();
@@ -342,23 +350,26 @@ test("a Pod publishes only names under its own id, and never one an operation or
   const marked = () =>
     settle(
       (registry.consume("mep.sizing", model) as Effect.Effect<any>).pipe(
+        Effect.provideService(RevitRead, {
+          native: () => Effect.die("no native read"),
+          documents: Effect.sync(() => opened),
+        }),
         Effect.provide(FeedDepsNoopLayer),
       ),
     ).then(({ modelChanged }) => modelChanged ?? false);
-  published.follows(at(1));
-  published.follows([]);
-  expect([await marked(), heard.length]).toEqual([false, 1]);
+  expect(await marked()).toBe(false);
+  opened = [];
+  expect(await marked()).toBe(false);
   for (const next of [at(2), at(2, "two")]) {
-    published.follows(next);
-    published.follows(next);
+    opened = next;
     expect(await marked()).toBe(true);
     expect(put()).toBe(null);
     expect(await marked()).toBe(true);
-    readAt = facts.last += 1;
+    read = next[0]!;
     expect([put(), put()]).toEqual([null, null]);
     expect(await marked()).toBe(false);
   }
-  expect(heard.splice(1)).toHaveLength(4);
+  expect(heard.splice(1)).toHaveLength(2);
   h.write("mep", {});
   await h.index.refresh();
   published.follow();

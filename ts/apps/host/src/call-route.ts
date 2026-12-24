@@ -7,6 +7,7 @@ import {
   blobUploadSchema,
   documentKeySchema,
   LastPerson,
+  sameOpenFence,
   workKeySchema,
   type ActionAdmission,
   type ActionReceipt,
@@ -997,18 +998,25 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       Effect.provide(FeedDepsNoopLayer),
       Effect.provideContext(serviceContext),
     );
+  const { roster } = yield* RevitFleet;
   composition.readRuntime.operation = ({ key, request, document }, identity) =>
-    callRead({
-      key,
-      request,
-      held: false,
-      scope: document && isTsOnlyOperationKey(key) ? { documentKey: document } : {},
-      named:
-        document &&
-        ((!isTsOnlyOperationKey(key) && !Object.hasOwn(productLocal, key)) || targetedRead(key))
-          ? { kind: "document", key: document }
-          : undefined,
-      identity,
+    Effect.gen(function* () {
+      const { documents } = yield* roster;
+      const answer = yield* callRead({
+        key,
+        request,
+        held: false,
+        scope: document && isTsOnlyOperationKey(key) ? { documentKey: document } : {},
+        named:
+          document &&
+          ((!isTsOnlyOperationKey(key) && !Object.hasOwn(productLocal, key)) || targetedRead(key))
+            ? { kind: "document", key: document }
+            : undefined,
+        identity,
+      });
+      const fence = answer.target && "fence" in answer.target ? answer.target.fence : undefined;
+      const opening = fence && documents.find(({ act }) => sameOpenFence(act.fence, fence));
+      return { ...answer, revision: opening?.changeRevision };
     }).pipe(
       Effect.mapError((e) => (e instanceof Refused ? e : refuse("operation.read", 409, said(e)))),
     );

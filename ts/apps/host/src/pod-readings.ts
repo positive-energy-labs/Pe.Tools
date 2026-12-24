@@ -1,8 +1,14 @@
-import type { DocumentKey, ReadingDeclaration, ReadingName } from "@pe/host-contracts/agent";
+import {
+  feedDep,
+  sameOpenFence,
+  type DocumentKey,
+  type ReadingDeclaration,
+  type ReadingName,
+} from "@pe/host-contracts/agent";
 import type { readingPublicationSchema } from "@pe/host-contracts/agent/reads/pods";
-import { Refused, type FleetDocument } from "@pe/host-core";
-import { documentFreshnessVersion } from "@pe/host-core/fleet";
+import { Refused, RevitRead, type FleetDocument } from "@pe/host-core";
 import type { Readings } from "@pe/host-core/readings";
+import { recordFeedDep } from "@pe/host-core/reads";
 import { Effect } from "effect";
 import type { z } from "zod";
 import { podProducts } from "./pod-index.ts";
@@ -17,7 +23,7 @@ interface Held {
 }
 interface Published {
   readonly rows: ReadingRows;
-  readonly readAt: number;
+  readonly readAt: ReadingPublication["readAt"];
 }
 
 function rowsProblem({ fields }: ReadingDeclaration, rows: ReadingRows): string | null {
@@ -37,15 +43,14 @@ function rowsProblem({ fields }: ReadingDeclaration, rows: ReadingRows): string 
   return null;
 }
 
+const openingsOf = (document: DocumentKey, documents: readonly FleetDocument[]) =>
+  documents.filter(({ act }) => act.key === document);
+
 export function podReadings(
   readings: Readings["Service"],
-  facts: { readonly last: number },
   changed: (name: ReadingName, document: DocumentKey) => void,
 ) {
   const held = new Map<ReadingName, Held>();
-  const models = new Map<DocumentKey, { versions: ReadonlySet<string>; movedAt: number }>();
-  const old = (document: DocumentKey, published: Published | undefined) =>
-    published !== undefined && published.readAt <= (models.get(document)?.movedAt ?? -1);
   const declarations = () =>
     new Map(
       podProducts().flatMap(
@@ -65,38 +70,42 @@ export function podReadings(
       for (const [name, declaration] of declared) {
         if (held.has(name) || readings.publishes(name)) continue;
         const rows: Held["rows"] = new Map();
-        const withdraw = readings.publish(name, declaration, (document) => {
-          const published = rows.get(document as DocumentKey);
-          return published
-            ? Effect.succeed({
-                rows: new Map(published.rows.map(({ subject, ...row }) => [subject, row])),
-                ...(old(document as DocumentKey, published) && { modelChanged: true as const }),
-              })
-            : Effect.fail(
-                new Refused({
-                  problem: "reading.not-published",
-                  status: 409,
-                  message: `The Pod '${name.split(".")[0]}' has not published ${name} for this model since Pe started. Open its Page on this model.`,
-                }),
+        const withdraw = readings.publish(
+          name,
+          declaration,
+          Effect.fn("PodReadings.read")(function* (subject) {
+            const document = subject as DocumentKey;
+            const published = rows.get(document);
+            if (!published)
+              return yield* new Refused({
+                problem: "reading.not-published",
+                status: 409,
+                message: `The Pod '${name.split(".")[0]}' has not published ${name} for this model since Pe started. Open its Page on this model.`,
+              });
+            yield* recordFeedDep(feedDep.document(document));
+            const { readAt } = published;
+            const opened = openingsOf(document, yield* (yield* RevitRead).documents);
+            const modelChanged =
+              readAt &&
+              opened.length > 0 &&
+              !opened.some(
+                ({ act, changeRevision }) =>
+                  sameOpenFence(act.fence, readAt.fence) && changeRevision <= readAt.revision,
               );
-        });
+            return {
+              rows: new Map(published.rows.map(({ subject, ...row }) => [subject, row])),
+              ...(modelChanged && { modelChanged }),
+            };
+          }),
+        );
         held.set(name, { declaration, withdraw, rows });
       }
     },
-    follows(documents: readonly FleetDocument[]) {
-      for (const [document, opened] of Map.groupBy(documents, ({ act }) => act.key)) {
-        const versions = new Set(opened.map(documentFreshnessVersion));
-        const before = models.get(document);
-        const moved = before !== undefined && !versions.isSubsetOf(before.versions);
-        const current = [...held].filter(([, { rows }]) => {
-          const published = rows.get(document);
-          return published && !old(document, published);
-        });
-        models.set(document, { versions, movedAt: moved ? facts.last : (before?.movedAt ?? -1) });
-        if (moved) for (const [name] of current) changed(name, document);
-      }
-    },
-    put(pod: string, { name, document, rows, readAt }: ReadingPublication): string | null {
+    put(
+      pod: string,
+      { name, document, rows, readAt }: ReadingPublication,
+      documents: readonly FleetDocument[],
+    ): string | null {
       const [owner] = name.split(".");
       if (owner !== pod)
         return `'${name}' belongs to '${owner}'. '${pod}' publishes only names that start with '${pod}.'.`;
@@ -108,14 +117,15 @@ export function podReadings(
       const problem = rows && rowsProblem(reading.declaration, rows);
       if (problem) return `Nothing was published. ${problem}`;
       const before = reading.rows.get(document);
-      const wasOld = old(document, before);
-      if (rows) reading.rows.set(document, { rows, readAt: readAt ?? facts.last + 1 });
+      const [opening] = openingsOf(document, documents);
+      const next = rows && {
+        rows,
+        readAt:
+          readAt ?? (opening && { fence: opening.act.fence, revision: opening.changeRevision }),
+      };
+      if (next) reading.rows.set(document, next);
       else reading.rows.delete(document);
-      if (
-        wasOld !== old(document, reading.rows.get(document)) ||
-        JSON.stringify(before?.rows ?? null) !== JSON.stringify(rows)
-      )
-        changed(name, document);
+      if (JSON.stringify(before ?? null) !== JSON.stringify(next)) changed(name, document);
       return null;
     },
   };

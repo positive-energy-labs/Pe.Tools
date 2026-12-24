@@ -22,6 +22,7 @@ const SET = "a".repeat(32);
 const P1 = "aaaaaaaa-1111-2222-3333-444444444444-0000a001";
 const P2 = "bbbbbbbb-1111-2222-3333-444444444444-0000b002";
 const PIPES = "pipe-sizes.pipes";
+const SEEN = "pipe-reader.seen";
 const reader = {
   schemaVersion: 2,
   id: "pipe-reader",
@@ -31,7 +32,7 @@ const reader = {
   cells: {
     note: { home: "work", per: "subject", domain: { kind: "text", shape: { type: "string" } } },
   },
-  readings: { consumes: [PIPES] },
+  readings: { publishes: { [SEEN]: { fields: { count: {} } } }, consumes: [PIPES] },
 };
 const readerPage = `<!doctype html><meta charset="utf-8"><title>Pipe reader</title><script src="/pages/pe.js"></script><p id="app">reader</p>`;
 const fact = (value: unknown) => ({ state: "Value", value });
@@ -61,6 +62,7 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
   write("pipe-reader/pages/reader/index.html", readerPage);
   mkdirSync(join(isolatedRoot, "shared-drive", FOLDER), { recursive: true });
   let unread = false;
+  let scriptLeavesModelAt = 0;
   let elements = [member(P1, "Pipe 1", 0.05), member(P2, "Pipe 2", 0.1)];
   const boot = async () => {
     const booted = await bootHost({
@@ -82,6 +84,19 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
           "mep.system.members": {
             systems: [{ uniqueId: "system-1", name: "Hydronic Supply 1", domain: "piping" }],
             elements,
+          },
+          "scripting.execute": {
+            status: "Succeeded",
+            output: "",
+            diagnostics: [],
+            data: 1,
+            changes: {
+              after: {
+                basis: { ...target, source: DOC_KEY, revision: scriptLeavesModelAt },
+                versionGuid: randomUUID(),
+                saveNumber: 1,
+              },
+            },
           },
         };
         if (!(key in answers) || (unread && key === "mep.system.members"))
@@ -338,6 +353,53 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     await input.shot(join(shots, "5-model-changed-1600.png"));
     unread = false;
     await host.emitDocumentChanged(6);
+    await expect.poll(consume).toEqual(current);
+
+    const seenRows = [{ element: P1, label: "Pipe 1", values: { count: { value: 1 } } }];
+    const runScript = (leavesModelAt: number) => {
+      scriptLeavesModelAt = leavesModelAt;
+      return inFrame(
+        other,
+        `win.pe.script("return 1;\\n", { expectedDocument: await win.pe.documentAct() })`,
+      );
+    };
+    const publishSeen = () => publish(other, SEEN, seenRows);
+    const seenMark = async () => {
+      const answer = await inFrame<any>(other, `win.pe.consume("${SEEN}")`);
+      expect(answer).toMatchObject({ ok: true, rows: seenRows });
+      return answer.modelChanged ?? false;
+    };
+    expect(await runScript(6)).toBe(1);
+    await host.emitDocumentChanged(7);
+    expect(await publishSeen()).toEqual({ ok: true });
+    expect(await seenMark()).toBe(true);
+    expect(await publishSeen()).toEqual({ ok: true });
+    expect(await seenMark()).toBe(true);
+
+    await runScript(8);
+    expect(await publishSeen()).toEqual({ ok: true });
+    expect(await seenMark()).toBe(false);
+    await host.emitDocumentChanged(8);
+    await new Promise((done) => setTimeout(done, 300));
+    expect(await seenMark()).toBe(false);
+    await host.emitDocumentChanged(9);
+    expect(await seenMark()).toBe(true);
+
+    const undeclared = {
+      ok: false,
+      reason: `pod.json of 'pipe-sizes' does not declare that it consumes '${SEEN}'.`,
+    };
+    const asked = `document: ${JSON.stringify(DOC_KEY)}`;
+    expect(
+      await inFrame(page, `win.pe.read("readings.value", { name: "${SEEN}", ${asked} })`),
+    ).toEqual(undeclared);
+    expect(await inFrame(page, `win.pe.consume("${SEEN}")`)).toEqual(undeclared);
+    expect(
+      await inFrame<any>(page, `win.pe.read("pods.product", { pod: "pipe-reader", ${asked} })`),
+    ).toMatchObject({ publishes: { [SEEN]: { answer: undeclared } } });
+    expect(
+      await inFrame<any>(page, `win.pe.read("readings.value", { name: "${PIPES}", ${asked} })`),
+    ).toMatchObject({ ok: true });
     await expect.poll(consume).toEqual(current);
 
     await size(page, 620, 900);
