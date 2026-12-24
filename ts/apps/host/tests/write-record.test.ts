@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { actionReceiptSchema, touchedSchema } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
@@ -130,6 +132,8 @@ test("the record, a gap, a rollback and a lost reply are stored and read back af
   const context = mintContext({ kind: "human", via: "cli" });
   const headers = { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(context) };
   const ids: Record<string, string> = {};
+  const shared = () => readdirSync(join(first.isolatedRoot, "shared-drive"), { recursive: true });
+  const sharedBefore = shared();
   try {
     try {
       for (const script of ["kept", "gap", "undone", "lost"]) {
@@ -150,6 +154,7 @@ test("the record, a gap, a rollback and a lost reply are stored and read back af
     } finally {
       await first.close();
     }
+    expect(shared()).toEqual(sharedBefore);
     const disk = new DatabaseSync(first.dbPath, { readOnly: true });
     const stored = (script: string) =>
       JSON.parse(
