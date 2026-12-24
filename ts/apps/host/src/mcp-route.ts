@@ -33,7 +33,8 @@ const principalKey = (caller: Caller) => {
     caller.kind === "human" || caller.kind === "external-mcp" ? caller.device : undefined;
   if (device) return JSON.stringify(["device", device]);
   const thread = t3ThreadOf(caller);
-  return JSON.stringify(thread !== undefined ? ["t3", thread] : ["opener", caller]);
+  if (thread !== undefined) return JSON.stringify(["t3", thread]);
+  return JSON.stringify(["opener", caller], (key, value) => (key === "person" ? undefined : value));
 };
 
 const error = (status: number, message: string) =>

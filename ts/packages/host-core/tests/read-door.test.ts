@@ -7,6 +7,7 @@ import {
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Ref, Scope } from "effect";
+import { openCoreLayer } from "./open-work-routes.ts";
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
 import { heavyReadCacheLayer } from "../src/cache/index.ts";
@@ -25,7 +26,6 @@ import {
   HomeRead,
   ReadDoor,
   Refused,
-  hostCoreLayer,
   RevitFleet,
   RevitRead,
   WorkRead,
@@ -102,7 +102,7 @@ function makeTestReadHost(options: {
       }
       return yield* WorkRead;
     }),
-  ).pipe(Layer.provide(hostCoreLayer()));
+  ).pipe(Layer.provide(openCoreLayer()));
 
   const clock = FactClock.layer();
   const historyLayer = designSelectionResolverLayer.pipe(
@@ -660,7 +660,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         });
 
         const mem = createInMemoryTestLayer();
-        const fullLayer = hostCoreLayer({ reads: [workReadDef], readDoorMaxRetries: 1 }).pipe(
+        const fullLayer = openCoreLayer({ reads: [workReadDef], readDoorMaxRetries: 1 }).pipe(
           Layer.provideMerge(mem.layer),
         );
 
@@ -705,7 +705,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         });
 
         const mem = createInMemoryTestLayer();
-        const fullLayer = hostCoreLayer({ reads: [settingsReadDef] }).pipe(
+        const fullLayer = openCoreLayer({ reads: [settingsReadDef] }).pipe(
           Layer.provideMerge(mem.layer),
         );
 
@@ -846,7 +846,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           });
 
         const mem = createInMemoryTestLayer();
-        const fullLayer = hostCoreLayer({ reads: [inventoryReadDef] }).pipe(
+        const fullLayer = openCoreLayer({ reads: [inventoryReadDef] }).pipe(
           Layer.provideMerge(mem.layer),
         );
 

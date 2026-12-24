@@ -396,12 +396,24 @@ export class FeedDeps extends Context.Service<
     readonly consume: (input: ConsumedInput) => Effect.Effect<void>;
   }
 >()("pe/FeedDeps") {}
+export interface WorkProblem {
+  readonly path: WorkPath;
+  readonly message: string;
+}
+export interface WorkReading {
+  readonly doc: unknown;
+  readonly problems: readonly WorkProblem[];
+}
 export class WorkRead extends Context.Service<
   WorkRead,
   {
     readonly get: (
       key: WorkKey,
-    ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused, FeedDeps>;
+    ) => Effect.Effect<
+      WorkReading & { readonly stored: unknown; readonly revision: number },
+      Refused,
+      FeedDeps
+    >;
     readonly history: (key: WorkKey) => Effect.Effect<ReadonlyArray<WorkEdit>, Refused, FeedDeps>;
     readonly timeline: (
       keys: readonly WorkKey[],
@@ -418,7 +430,6 @@ export interface WorkCensus {
     readonly address: string;
     readonly revision: number;
     readonly doc: unknown;
-    readonly current: boolean;
   }>;
   readonly truncated: boolean;
 }
@@ -485,14 +496,13 @@ export class WorkWrite extends Context.Service<
 export class WorkRoutes extends Context.Service<
   WorkRoutes,
   {
-    readonly check: (route: string, doc: unknown) => Refused | null;
-    readonly schemaVersion: (route: string) => number;
+    readonly check: (route: string, doc: unknown, prior?: unknown) => Refused | null;
+    readonly read: (route: string, doc: unknown) => WorkReading;
     readonly defaults: (route: string) => unknown;
     readonly register: (
       route: string,
       rules: {
-        readonly check: (doc: unknown) => string | null;
-        readonly schemaVersion: number;
+        readonly problems: (doc: unknown) => readonly WorkProblem[];
         readonly defaults?: () => unknown;
       },
     ) => () => void;

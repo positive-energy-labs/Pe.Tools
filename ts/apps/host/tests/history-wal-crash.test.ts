@@ -695,7 +695,6 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
               .values({
                 kind: key.route,
                 scopeKey: workKey(key),
-                schemaVersion: 1,
                 sink: "work",
                 ...value,
               })

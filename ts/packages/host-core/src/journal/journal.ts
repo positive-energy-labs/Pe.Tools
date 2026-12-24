@@ -97,6 +97,7 @@ import {
   settleMove,
   workHistory,
 } from "./work-rows.ts";
+import { introducedProblem, problemText, usableWork } from "./work-problems.ts";
 
 type StepState = "running" | "succeeded" | "failed" | "unknown" | "cancelled";
 type CommandState = StepState | "incomplete";
@@ -539,7 +540,6 @@ function retireCells(
     readonly paths: ReadonlyArray<WorkPath>;
     readonly valueHashes: ReadonlyArray<Sha256>;
   }>,
-  routes: WorkRoutes["Service"],
   at: number,
   onFact?: FactCollector,
 ): ActionReceipt["retirements"] {
@@ -554,7 +554,6 @@ function retireCells(
         receiptId: draft.id,
       },
       draft.caller,
-      routes,
       at,
     );
     if (retired.length) {
@@ -689,7 +688,6 @@ const verifyWriteEvidence = (
 function retireConfirmedCells(
   db: CoreDb,
   draft: Draft,
-  routes: WorkRoutes["Service"],
   at: number,
   onFact?: FactCollector,
   extraStep?: string,
@@ -717,13 +715,12 @@ function retireConfirmedCells(
       g.valueHashes.push(cell.valueHash);
     }
   }
-  return grouped.size ? retireCells(db, draft, [...grouped.values()], routes, at, onFact) : [];
+  return grouped.size ? retireCells(db, draft, [...grouped.values()], at, onFact) : [];
 }
 
 function strand(
   db: CoreDb,
   draft: Draft,
-  routes: WorkRoutes["Service"],
   at: number,
   onFact?: FactCollector,
   extraEvidencedStepId?: string,
@@ -736,7 +733,7 @@ function strand(
   }
   const br = draft.boundRetirement;
   if (br?.mode === "tokens" && br.confirmed.length > 0 && !Array.isArray(draft.retirements)) {
-    const retired = retireConfirmedCells(db, draft, routes, at, onFact, extraEvidencedStepId);
+    const retired = retireConfirmedCells(db, draft, at, onFact, extraEvidencedStepId);
     if (Array.isArray(retired) && retired.length) draft.retirements = retired;
     else if (draft.retirements === "undecided" && !unsettled(draft)) draft.retirements = [];
   } else if (draft.state === "succeeded" || draft.retirements === "undecided") {
@@ -748,19 +745,29 @@ function strand(
 export function makeWorkRoutes(): WorkRoutes["Service"] {
   const rules = new Map<string, Parameters<WorkRoutes["Service"]["register"]>[1]>();
   return WorkRoutes.of({
-    check: (route, doc) => {
+    check: (route, doc, prior) => {
       if (route === SPACE_PROPOSALS_ROUTE)
         return new Refused({
           problem: "work.alternative-only",
           status: 409,
           message: "Stage spatial proposals on a design alternative revision.",
         });
-      const problem = rules.get(route)?.check(doc);
+      const rule = rules.get(route);
+      if (!rule)
+        return new Refused({
+          problem: "work.route-unknown",
+          status: 409,
+          message: `Nothing here declares '${route}' Work. It stays readable, but cannot be changed.`,
+        });
+      const problem = introducedProblem(rule.problems, prior, doc);
       return problem
-        ? new Refused({ problem: "work.invalid", message: problem, status: 422 })
+        ? new Refused({ problem: "work.invalid", message: problemText(problem), status: 422 })
         : null;
     },
-    schemaVersion: (route) => rules.get(route)?.schemaVersion ?? 1,
+    read: (route, doc) => {
+      const problems = rules.get(route)?.problems ?? (() => []);
+      return { doc: usableWork(problems, doc), problems: problems(doc) };
+    },
     defaults: (route) => rules.get(route)?.defaults?.() ?? {},
     register: (route, entry) => {
       rules.set(route, entry);
@@ -948,7 +955,6 @@ export const makeJournal = () =>
         strand(
           tx,
           row.draft,
-          workRoutes,
           at,
           onFact,
           next.state === "succeeded" && sha && trusted ? stepId : undefined,
@@ -1334,7 +1340,7 @@ export const makeJournal = () =>
               draft.retirements = br?.cells.length ? [] : "none";
             }
             if (br?.confirmed.length && draft.state !== "unknown" && draft.state !== "running")
-              draft.retirements = retireConfirmedCells(tx, draft, workRoutes, at, onFact);
+              draft.retirements = retireConfirmedCells(tx, draft, at, onFact);
             remark(tx, draft, ran);
             save(tx, row, at, undefined, onFact);
             if (draft.state === "unknown") parked.set(id, park);
@@ -1668,7 +1674,7 @@ export const makeJournal = () =>
               if (!row || row.draft.state !== "running") return;
               blockPending(row.draft, blocked.restart);
               decide(row.draft);
-              strand(tx, row.draft, workRoutes, at, onFact);
+              strand(tx, row.draft, at, onFact);
               save(tx, row, at, undefined, onFact);
             });
             continue;
@@ -1717,7 +1723,7 @@ export const makeJournal = () =>
             const row = load(tx, id);
             if (!row || row.draft.state !== "running") return;
             decide(row.draft);
-            strand(tx, row.draft, workRoutes, at, onFact);
+            strand(tx, row.draft, at, onFact);
             save(tx, row, at, undefined, onFact);
           });
           yield* announce([id]);
@@ -1804,7 +1810,7 @@ export const makeJournal = () =>
           .read((tx) =>
             projectWorks(
               keys.map((key) => {
-                const stored = readWork(tx, key, workRoutes);
+                const stored = readWork(tx, key);
                 return { key, ...stored, edits: workHistory(tx, stored) };
               }),
               keys.length ? consuming(tx) : [],
@@ -1816,20 +1822,22 @@ export const makeJournal = () =>
       get: (key) =>
         Effect.gen(function* () {
           yield* (yield* FeedDeps).record(`work:${workAddress(key)}` as FeedDep);
-          const stored = yield* db
-            .read((tx) => readWork(tx, key, workRoutes))
-            .pipe(Effect.mapError(storage));
+          const stored = yield* db.read((tx) => readWork(tx, key)).pipe(Effect.mapError(storage));
           yield* (yield* FeedDeps).consume(workInput(key, stored.revision, stored.doc));
-          return { doc: stored.doc, revision: stored.revision };
+          const read =
+            stored.id === null
+              ? { doc: null, problems: [] }
+              : workRoutes.read(key.route, stored.doc);
+          return { ...read, stored: stored.doc, revision: stored.revision };
         }),
       history: (key) =>
         Effect.gen(function* () {
           yield* (yield* FeedDeps).record(`work:${workAddress(key)}` as FeedDep);
           return yield* db
-            .read((tx) => workHistory(tx, readWork(tx, key, workRoutes)))
+            .read((tx) => workHistory(tx, readWork(tx, key)))
             .pipe(Effect.mapError(storage));
         }),
-      list: db.read((tx) => listWorks(tx, workRoutes)).pipe(Effect.mapError(storage)),
+      list: db.read((tx) => listWorks(tx)).pipe(Effect.mapError(storage)),
       landedMoves: db.read((tx) => landedMoves(tx)).pipe(Effect.mapError(storage)),
     });
 
@@ -1890,7 +1898,7 @@ export const makeJournal = () =>
                 },
               }))
             : puts;
-        const before = puts.map(({ key }) => readWork(tx, key, workRoutes).revision);
+        const before = puts.map(({ key }) => readWork(tx, key).revision);
         const stored = putWorks(tx, batch, caller, workRoutes, at);
         if (stored instanceof Refused) return stored;
         const written = stored.map((entry, i) => {

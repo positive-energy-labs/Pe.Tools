@@ -1,6 +1,7 @@
 import {
   bindWork,
   documentKeySchema,
+  personKeySchema,
   draftCellSchema,
   type Caller,
   type StepRef,
@@ -46,7 +47,7 @@ const schema = z.object({
   values: z.record(z.string(), z.json()).default({}),
 });
 const person = { kind: "human", via: "local" } as const;
-const other = { ...person, login: "other" };
+const other = { ...person, person: personKeySchema.parse("other") };
 const cell = (name: string, value: number): RouteStatePatch => ({
   path: ["rows", "a", name, "edit"],
   value: { value },
@@ -89,8 +90,8 @@ async function open(dir = folder()) {
     const run =
       caller.kind === "pea"
         ? caller.run
-        : caller.kind === "page"
-          ? caller.initiator?.run
+        : caller.kind === "page" && caller.initiator.kind === "pea"
+          ? caller.initiator.run
           : undefined;
     if (run) await settle(runs.open(run, [], false));
     return settle(
@@ -212,10 +213,10 @@ const callers = (turn: string): Caller[] => [
   other,
   thread("one", turn),
   thread("two", turn),
-  ...["west", "east"].map((pod) => ({
+  ...(["west", "east"] as const).map((pod) => ({
     kind: "page" as const,
     page: `page:@${pod}/pages/check`,
-    initiator: thread("one", turn),
+    initiator: thread(pod, turn),
     load: { id: crypto.randomUUID(), document: key.target, expiresAt: Date.now() + 10000 },
   })),
   ...pairings.map((device) => ({
@@ -234,7 +235,7 @@ const inspect = (dir: string, fn: (db: DatabaseSync) => void) => {
   }
 };
 
-test("a person, two threads, two Pages with the same initiator and equally labelled pairings keep separate steps across reconnect", async () => {
+test("two people, two threads, two threads acting through Pages and equally labelled pairings keep separate steps across reconnect", async () => {
   const dir = folder();
   let h = await open(dir);
   try {
@@ -269,15 +270,7 @@ test("a person, two threads, two Pages with the same initiator and equally label
       ).toEqual(ids),
     );
     h = await open(dir);
-    const reloaded = await Promise.all(
-      callers("second").map((caller) =>
-        caller.kind === "external-mcp"
-          ? settle(
-              verified(paired(caller.device)).pipe(Effect.flatMap(writer), Effect.provide(h.ctx)),
-            )
-          : h.mint(caller),
-      ),
-    );
+    const reloaded = await Promise.all(callers("second").map(h.mint));
     expect(reloaded.slice(-2).map((by) => workAuthor(by.caller))).toEqual(authors.slice(-2));
     expect(await Promise.all(reloaded.map(h.read))).toEqual(before);
     for (const [i, by] of reloaded.entries()) {
@@ -304,7 +297,7 @@ test("a person, two threads, two Pages with the same initiator and equally label
       }),
     ).rejects.toMatchObject({ problem: "device.unpaired" });
     const page = again[4]!;
-    await settle(h.runs.apply({ type: "stop-requested", thread: "one", turn: "third" }));
+    await settle(h.runs.apply({ type: "stop-requested", thread: "west", turn: "third" }));
     expect(await h.step(page, "undo", (await h.read(page)).undo!)).toMatchObject({ ok: false });
   } finally {
     await h.close();
@@ -473,35 +466,6 @@ test("ambiguous flattened Pea and null stamps retain their past without granting
     const signed = await h.read(reloaded);
     expect(signed.rows.slice(0, 2)).toMatchObject([{ state: "superseded" }, { state: "applied" }]);
     expect(await h.ws.timeline([key], null)).toEqual(signed);
-  } finally {
-    await h.close();
-  }
-});
-
-test("a legacy person tuple recovers only its matching author after reopen", async () => {
-  const dir = folder();
-  let h = await open(dir);
-  try {
-    const me = await h.mint(person);
-    await h.put(me, [cell("left", 1)]);
-    await h.put(await h.mint(other), [cell("right", 2)]);
-    const before = (await h.read(me)).undo!;
-    await h.close();
-    inspect(dir, (db) => db.prepare("UPDATE work_edit SET by=?").run('human:["local",null,null]'));
-    h = await open(dir);
-    const mine = await h.mint(person);
-    const theirs = await h.mint(other);
-    expect((await h.view()).history!.acks.map((a) => a.author)).toEqual([
-      workAuthor(person)!.key,
-      null,
-    ]);
-    expect((await h.read(mine)).undo).toEqual(before);
-    expect((await h.read(theirs)).undo).toBeNull();
-    expect(await h.step(theirs, "undo", before)).toMatchObject({ ok: false });
-    expect(await h.step(mine, "undo", before)).toMatchObject({ ok: true, revision: 3 });
-    expect(schema.parse((await h.view()).doc).rows.a).toEqual({
-      right: expect.objectContaining({ edit: expect.objectContaining({ value: 2 }) }),
-    });
   } finally {
     await h.close();
   }

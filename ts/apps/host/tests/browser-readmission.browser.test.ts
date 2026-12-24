@@ -4,6 +4,7 @@ import {
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
 } from "@pe/host-contracts/contracts";
+import { LastPerson } from "@pe/host-contracts/agent";
 import { Deferred, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -74,6 +75,7 @@ effectTest(
                 }),
               ),
               lifecycleLayer,
+              Layer.succeed(LastPerson, { read: Effect.succeedNone }),
             ),
           ),
         ),

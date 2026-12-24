@@ -225,7 +225,7 @@ async function verifyWork(tab: BrowserPage, service: string, reopened: boolean) 
       body ? JSON.stringify(body) : null,
     );
 
-  const page = ["Studio", "page"] as const;
+  const page = ["Studio", "human"] as const;
   const human = ["Office", "human"] as const;
   async function check(revision: number, left: typeof page | null, right: typeof human | null) {
     const view = await request("human", url());
@@ -240,10 +240,9 @@ async function verifyWork(tab: BrowserPage, service: string, reopened: boolean) 
   async function submit(by: Author, suffix: string, body: unknown) {
     const answer: RouteStateWriteResult = await request(by, url(suffix), body);
     assert.ok(answer.ok, JSON.stringify(answer));
-    assert.equal(answer.write.by, by);
-    assert.equal(answer.write.actor?.kind, by);
-    if (answer.write.actor?.kind === "page")
-      assert.equal(answer.write.actor.page, `page:@pages/${slug}`);
+    assert.equal(answer.write.by, "human");
+    assert.equal(answer.write.actor?.kind, "human");
+    assert.equal(answer.write.surface?.id, by === "page" ? `page:@pages/${slug}` : undefined);
     console.log(suffix, by, answer.write.revision, answer.write.restoreOf ?? "");
   }
   if (!reopened) {
@@ -268,11 +267,11 @@ async function verifyWork(tab: BrowserPage, service: string, reopened: boolean) 
       [page, human],
     );
     const expected = timeline[direction];
-    assert.equal(expected?.label, by === "page" ? page[0] : human[0]);
+    assert.equal(expected?.label, human[0]);
     await submit(by, "/history", { works, direction, expected });
   }
   await step("page", "undo");
-  await check(3, null, human);
+  await check(3, page, null);
   await step("page", "redo");
   await check(4, page, human);
   await step("human", "undo");
@@ -481,13 +480,13 @@ try {
   try {
     const actors = db
       .prepare(`SELECT json_extract(record_json, '$.actor.kind') AS kind,
-      json_extract(record_json, '$.actor.page') AS page FROM work_edit ORDER BY revision`)
+      json_extract(record_json, '$.surface.id') AS page FROM work_edit ORDER BY revision`)
       .all();
     console.log("Stopped Host", paths[0], actors);
     assert.deepEqual(
       actors.map(({ kind, page }) => [kind, page]),
       [
-        ["page", `page:@pages/${slug}`],
+        ["human", `page:@pages/${slug}`],
         ["human", null],
       ],
     );
@@ -502,5 +501,5 @@ try {
   });
 }
 console.log(
-  "Two Chromium tabs replayed Page events and opened another Page. Page and person each undid their own Work after Host restart.",
+  "Two Chromium tabs replayed Page events and opened another Page. One person undid their Work from the Page and the app after Host restart.",
 );

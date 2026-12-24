@@ -1,7 +1,8 @@
 import { bindWork, documentKeySchema } from "@pe/host-contracts/agent";
 import { Effect, Layer } from "effect";
+import { openCoreLayer } from "./open-work-routes.ts";
 import { expect } from "vite-plus/test";
-import { CheckpointHistory, hostCoreLayer, WorkRead, WorkWrite, writer } from "../src/index.ts";
+import { CheckpointHistory, WorkRead, WorkWrite, writer } from "../src/index.ts";
 import { DesignAlternatives } from "../src/history/index.ts";
 import { FeedDepsNoopLayer } from "../src/reads/index.ts";
 import { effectTest } from "./effect-test.ts";
@@ -70,7 +71,7 @@ effectTest("Work checks the revision and document again at adoption publication"
     expect((yield* read.get(key)).doc).toEqual({ fans: { F1: { cfm: 500 } } });
   }).pipe(
     Effect.provide(
-      Layer.merge(hostCoreLayer(), FeedDepsNoopLayer).pipe(
+      Layer.merge(openCoreLayer(), FeedDepsNoopLayer).pipe(
         Layer.provide(createInMemoryTestLayer().layer),
       ),
     ),

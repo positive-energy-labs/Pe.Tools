@@ -1,3 +1,4 @@
+import { openCoreLayer } from "./open-work-routes.ts";
 import {
   bindWork,
   SPACE_PROPOSALS_ROUTE,
@@ -61,7 +62,6 @@ import {
   WorkRead,
   WorkWrite,
   defineCommand,
-  hostCoreLayer,
   identify,
   makeInProcDoor,
   querySpace,
@@ -253,7 +253,7 @@ const bootHost = (spec: BootHostSpec, memo: Layer.MemoMap, scope: Scope.Scope) =
 
     const ports = Layer.mergeAll(memory.layer, observedTransport);
     const ctx: ComposedContext = yield* Layer.buildWithMemoMap(
-      hostCoreLayer(spec.core).pipe(Layer.provideMerge(ports)),
+      openCoreLayer(spec.core).pipe(Layer.provideMerge(ports)),
       memo,
       scope,
     );
