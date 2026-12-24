@@ -4,11 +4,12 @@ Recentered 2026-09-08 from the operator stories, source history, and native test
 
 ## Decided
 
+- 2026-12-24, owner, family UI work is no longer deferred. The 2026-12-20 deferral only kept attention on the core rewrite: "probably just so the more important stuff could be done without disctraction". Family Foundry's place in the order is in the [foundations map](../host/MAP.md).
 - 2026-12-24, a family type is named as the project names it. Revit calls the only type of a never-typed family `" "` and the project shows it under the family name, so an edit planned a new type and was refused. `Document.TypeName` is the one reader; translating names only in the patch was rejected because plans, captures and `family.loadTest` would still say `" "`.
 - 2026-12-20, portable families (owner), build for new placements. Existing projects show use, adaptations and pain. A loaded family can stand in for an unrelated product and its values can be wrong. Replacement is an optional diagnostic. Preserve custom PE grilles and plumbing fixtures even where simple geometry understates their value.
 - 2026-12-20, owner, retain deliberate PE electrical conventions including the MCA calculation and no watts. Verify what each source value means separately. Prefer types for fixed dimensions and linked model selections, instances for field or design choices. Split unwieldy type lists before making designers transcribe model numbers.
 - 2026-12-20, owner, simple coordination solids are sufficient. Exact occupied space, connections, parameters and task-specific clearance volumes across every supported type are essential in tight rooms. Revisit prior expedient estimates and full-face simplifications. See [field evidence](PORTABLE-FAMILY-EVIDENCE.md).
-- 2026-12-20, owner, measure recurring placed use over the last two years by discipline after eligibility and identity checks. Develop through Pea in Revit 2025 and 2026, require 2023–2026 proof for portability. Defer family UI work.
+- 2026-12-20, owner, measure recurring placed use over the last two years by discipline after eligibility and identity checks. Develop through Pea in Revit 2025 and 2026, require 2023–2026 proof for portability.
 
 - 2026-12-08 (one-surface-20261208), fixed `D-FF-READY` by holding Read families while scope saves and binding `takenAt` without overwriting cell edits made during the read.
 - 2026-12-08 (one-surface-20261208), fixed `D-FF-PLAN` by removing the custom request ID `<actionId>:prepare:<hex>`. `Pe.Revit.Bridge` rejected the colons with `op.request-id-unusable`, and `followSdkOp` polled indefinitely.

@@ -27,12 +27,12 @@ Pea finds, reads and edits a Pod's cells through the rows it uses for Fans. `/se
 
 The kernel must stop doing four things, for built-ins too: loading an invalid document as defaults at the live revision, accepting an unknown route unvalidated, reporting a failed cold Pod scan as an empty ready list, and attributing a person's click to the Page.
 
-Work stays on one machine, so a coworker sees a choice only after it is applied to the model. A built-in added later under an installed Pod's id would inherit that Pod's Work.
+Work stays on one machine, so a coworker sees a choice only after it is applied to the model, or recorded as a shared decision under [0079](0079-recorded-decisions-are-write-once-files-in-the-project-home.md). A built-in added later under an installed Pod's id would inherit that Pod's Work.
 
 Proof is one journey on Hydronic with Manual J as the control, held in the [Pods ledger](../features/pods/LEDGER.md).
 
 ## Considered options
 
-- **Pod state as files in a home folder.** Simplest, and the owner had already ruled out folder project storage. It gives up per-author undo, checkpoints and Alternatives.
+- **Pod state as files in a home folder.** Simplest. It gives up per-author undo, checkpoints and Alternatives.
 - **Every product a Pod, Fans included.** One loader, but it loses compiled host reads and needs runtime host code, which ADR 0045 rejected.
 - **Intent stored in the Revit model.** Coworkers would share it, but nothing could be edited with Revit closed.

@@ -38,13 +38,13 @@ So agents are users of everything here. Give APIs, tools and errors the care you
 - **Observe it working the way a user would meet it.** A green build, a 200, a screenshot or another agent's summary is testimony. Decide early which run could prove you wrong, then do that run (`execute`). Report what you ran, what you saw and what you did not check.
 - **Find the cause before the fix.** Reproduce the failure and keep the failing state. An empty result or a timeout is a finding, not a reason to retry.
 - **No mocks.** Test pure logic directly and everything else through the real thing: real SQLite, the built host, Chromium, Revit.
-- **Fix at the lowest level that holds:** delete the state or branch that allows the bug; make it unrepresentable in types or schema; enforce it with codegen or a guard; fix the tool. Write a rule in prose only for judgment that code cannot hold.
+- **Fix at the lowest level that holds:** delete the state or branch that allows the bug; make it unrepresentable in types or schema; enforce it with codegen or a guard; fix the tool. When that level is `Pe.Revit.Sdk`, change the SDK and never work around it. Write a rule in prose only for judgment that code cannot hold.
 - **Greenfield.** Build the ideal shape with the least code, the fewest states and the straightest control flow. No shims, migrations or compatibility unless asked. A user's machine must always be recoverable; their old data need not be. A loop that stalls means the design is wrong: redraw it.
 - **Get a review before landing** public contracts, data-loss paths and installed surfaces, and nothing else, especially not "safety". Use an agent on another provider, never Codex unless asked. A finding needs steps an ordinary user could take and real harm; "no findings" is a good review. One review, one round of fixes, land. If that does not settle it, redraw once, then revert and record it as owed. A fix that adds code for a case nobody has hit is not a fix.
 
 ## Product stance
 
-- Pea acts without asking. People can see, edit, undo and stop anything it does. Safety nets, not guardrails.
+- Pea acts without asking and stages what it changes; it applies when told or permitted. People can see, edit, undo and stop anything it does. Safety nets, not guardrails.
 - Libraries own meaning. Revit add-in, host, CLI and UI are thin adapters over them. C# operation definitions are the public contract; everything else is generated from them.
 - One capability, one path to discover it. One stored truth; every view derives from it.
 - Shrink the world an agent has to hold instead of adding tools, prompt text or context.
