@@ -2,6 +2,7 @@ import type { HomeRoot, StateDirectory, StateRoot } from "../storage-types.ts";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { pathToFileURL } from "node:url";
 import {
   hostProcessIdentity,
   productIdentity,
@@ -194,7 +195,20 @@ export function installedNodeApp() {
     return { root, app: "host" as const, nativeDirectory: host };
   if (script === normalizeSourceRoot(path.join(pea, "main.mjs")))
     return { root, app: "pea" as const, nativeDirectory: host };
-  throw Error("Installed Node must execute an app from its SDK install.");
+  return { root, app: "pod" as const, nativeDirectory: host };
+}
+
+export function podNodeArgs(file: string): string[] {
+  const { join } = filesystemPath;
+  const checkout = checkoutRootFrom(import.meta.dirname);
+  const sdk = join(
+    installedNodeApp()?.nativeDirectory ?? join(checkout ?? "", "ts", "apps", "host", "dist"),
+    "sdk",
+  );
+  if (!existsSync(sdk))
+    throw Error(`Pod TypeScript needs the SDK at ${sdk}. Build it: pnpm --dir ts/apps/host build`);
+  const hook = `import{registerHooks}from"node:module";registerHooks({resolve(s,c,n){const m=/^@pe\\/([^/]+)(?:\\/(.+))?$/.exec(s);return n(m?new URL(m[1]+"/"+(m[2]??"index")+".mjs",${JSON.stringify(`${pathToFileURL(sdk).href}/`)}).href:s,c)}})`;
+  return ["--import", `data:text/javascript,${encodeURIComponent(hook)}`, file];
 }
 
 function sourceHostServiceName(sourceRoot: string): string {

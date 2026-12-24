@@ -73,6 +73,7 @@ export type AdmittedPackage = {
   folder: string;
   directory: string;
   entrypoints: Entrypoint[];
+  jobs: z.infer<typeof jobsSchema>;
   members: PackageMember[];
   diagnostics: MemberIssue[];
   contributions: PackageContribution[];
@@ -98,6 +99,19 @@ export type PackageDiscoveryOptions = {
     prev?: readonly AdmittedPackage[],
   ) => Promise<PackageListing>;
 };
+
+const jobsSchema = z
+  .array(
+    z.strictObject({
+      sourcePath: packageMemberPathSchema.refine(
+        (path) => path.endsWith(".ts"),
+        "must be a .ts file",
+      ),
+      everyMinutes: z.int().min(1).max(1440),
+    }),
+  )
+  .max(32)
+  .default([]);
 
 export const packageDiscoveryTimeoutMs = 5_000;
 const backgroundHomeTimeoutMs = 45_000;
@@ -373,6 +387,12 @@ async function readPackageDirectory(
   const value = parseJson(manifest.bytes);
   packageIdSchema.parse(value?.id);
   const entrypoints = parseEntrypoints(value.entrypoints, members, diagnostics);
+  const jobs = jobsSchema.safeParse(value.jobs);
+  if (!jobs.success)
+    diagnostics.push(problem("InvalidJob", "pod.json", z.prettifyError(jobs.error)));
+  for (const job of jobs.data ?? [])
+    if (!members.some((m) => m.path === job.sourcePath))
+      diagnostics.push(problem("MissingJob", job.sourcePath, "Job has no admitted source file."));
   const contributions = members.flatMap((m) => {
     const kind = memberKind(m.path, entrypoints);
     if (!kind) return [];
@@ -405,6 +425,7 @@ async function readPackageDirectory(
     directory,
     members,
     entrypoints,
+    jobs: jobs.data ?? [],
     diagnostics: projectDiagnostics(value.id, diagnostics),
     contributions,
   };

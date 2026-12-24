@@ -2,6 +2,12 @@
   "schemaVersion": 2,
   "id": "activity",
   "name": "Activity",
-  "version": "0.1.0",
-  "description": "Views of this machine's recorded activity, read through shell.activity: one day as a band, and one day as candidate time entries. Stores nothing."
+  "version": "0.2.0",
+  "description": "Views of this machine's recorded activity, read through shell.activity, and jobs that add to it: Google Chat messages and Google Meet calls from an attached browser, calendar events and recorded meetings through the firm's gateway.",
+  "jobs": [
+    { "sourcePath": "jobs/google-chat.ts", "everyMinutes": 5 },
+    { "sourcePath": "jobs/google-meet.ts", "everyMinutes": 1 },
+    { "sourcePath": "jobs/calendar.ts", "everyMinutes": 15 },
+    { "sourcePath": "jobs/fireflies.ts", "everyMinutes": 15 }
+  ]
 }

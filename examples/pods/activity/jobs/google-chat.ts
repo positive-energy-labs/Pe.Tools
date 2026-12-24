@@ -1,27 +1,7 @@
 import { BrowserError, connectBrowser, listBrowsers, type BrowserSession } from "@pe/browser";
-import type { CoreDb } from "@pe/host-core";
-import { peDbSchema, type PeDb } from "@pe/host-internal/sqlite";
-import { and, eq, sql } from "drizzle-orm";
-import { z } from "zod";
+import { lastCopied, observe } from "./host.ts";
 
-const { kv } = peDbSchema;
-const ns = "private_chat";
-const chatRows = eq(kv.ns, ns);
-const stamp = z.int().positive().max(8_640_000_000_000_000);
-const id = z.string().min(1).max(128);
-const name = z.string().min(1).max(256);
-
-const snapshot = z.strictObject({
-  self: id.nullable(),
-  conversations: z.array(z.strictObject({ id, name: name.nullable(), truncated: z.boolean() })),
-  people: z.array(z.strictObject({ id, name })),
-  messages: z.array(z.strictObject({ id, conversation: id, topic: id, by: id, at: stamp })),
-});
-type ChatSnapshot = z.infer<typeof snapshot>;
-
-const message = snapshot.shape.messages.element.omit({ id: true });
-const named = z.strictObject({ name: name.nullable() });
-const synced = z.strictObject({ at: stamp, fromMs: stamp, self: id.nullable() });
+const from = "google-chat";
 
 async function chatPage(fromMs: number, pageSize: number) {
   if (location.protocol === "about:") return "loading";
@@ -162,7 +142,7 @@ async function readGoogleChat(
   session: BrowserSession,
   fromMs: number,
   pageSize = 500,
-): Promise<ChatSnapshot | null> {
+) {
   const open = (await session.targets())
     .map((target) => /^https:\/\/(?:chat|mail)\.google\.com\/.*?\bu\/(\d+)\//.exec(target.url))
     .find(Boolean);
@@ -177,7 +157,7 @@ async function readGoogleChat(
     for (;;) {
       try {
         const result = await page.evaluate(chatPage, fromMs, pageSize);
-        if (result !== "loading") return result ? snapshot.parse(result) : null;
+        if (result !== "loading") return result;
         if (Date.now() > deadline) return null;
       } catch (error) {
         if (!(error instanceof BrowserError) || error.code !== "ProtocolError") throw error;
@@ -190,96 +170,43 @@ async function readGoogleChat(
   }
 }
 
-export function storeGoogleChat(db: PeDb, value: ChatSnapshot, fromMs: number, at: number) {
-  db.transaction("chat.sync", (tx) => {
-    const put = (key: string, row: unknown) => {
-      const json = JSON.stringify(row);
-      tx.insert(kv)
-        .values({ ns, key, value: json })
-        .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value: json } })
-        .run();
-    };
-    for (const { id: key, name: label } of value.conversations) put(`c:${key}`, { name: label });
-    for (const { id: key, name: label } of value.people) put(`p:${key}`, { name: label });
-    for (const { id: key, ...row } of value.messages) put(`m:${row.conversation}/${key}`, row);
-    put("synced", { at, fromMs, self: value.self });
-  });
+const now = Date.now();
+const last = await lastCopied(from);
+const fromMs = last === null ? now - 14 * 86_400_000 : last - 600_000;
+let failure: unknown;
+for (const info of await listBrowsers()) {
+  if (!info.viaRelay) continue;
+  const session = await connectBrowser(info.id).catch(() => undefined);
+  if (!session) continue;
+  const value = await readGoogleChat(session, fromMs)
+    .catch((error: unknown) => {
+      failure = error;
+      return null;
+    })
+    .finally(() => session.disconnect());
+  if (!value) continue;
+  const named = (list: { id: string; name: string | null }[]) =>
+    new Map(list.map((each) => [each.id, each.name]));
+  const conversations = named(value.conversations);
+  const people = named(value.people);
+  await observe(
+    from,
+    value.messages.map(({ id, conversation, topic, by, at }) => ({
+      id: `${conversation}/${id}`,
+      at,
+      through: at,
+      kind: "message",
+      title: conversations.get(conversation) ?? "",
+      data: {
+        conversation,
+        space: conversation.startsWith("space/"),
+        topic,
+        by: people.get(by) ?? null,
+        self: by === value.self,
+      },
+    })),
+    fromMs,
+  );
+  process.exit(0);
 }
-
-const backfillMs = 14 * 86_400_000;
-const overlapMs = 600_000;
-
-export async function syncGoogleChat(db: PeDb, now: number) {
-  const last = readGoogleChatRows(db.db, now, now).coverage;
-  let failure: unknown;
-  for (const info of await listBrowsers()) {
-    if (!info.viaRelay) continue;
-    const session = await connectBrowser(info.id).catch(() => undefined);
-    if (!session) continue;
-    const value = await readGoogleChat(session, last ? last.syncedMs - overlapMs : now - backfillMs)
-      .catch((error: unknown) => {
-        failure = error;
-        return null;
-      })
-      .finally(() => session.disconnect());
-    if (!value) continue;
-    storeGoogleChat(db, value, last?.fromMs ?? now - backfillMs, now);
-    return value.messages.length;
-  }
-  if (failure) throw failure;
-}
-
-export function readGoogleChatRows(db: CoreDb, fromMs: number, toMs: number) {
-  const one = <T>(key: string, schema: z.ZodType<T>) => {
-    const row = db
-      .select({ value: kv.value })
-      .from(kv)
-      .where(and(chatRows, eq(kv.key, key)))
-      .get();
-    try {
-      return row && schema.parse(JSON.parse(row.value));
-    } catch {
-      return;
-    }
-  };
-  const sync = one("synced", synced);
-  if (!sync) return { coverage: null, rows: [] };
-  const stored = db
-    .select({ key: kv.key, value: kv.value })
-    .from(kv)
-    .where(
-      and(
-        chatRows,
-        sql`${kv.key} like 'm:%' and json_valid(${kv.value}) and
-        json_extract(${kv.value}, '$.at') >= ${fromMs} and json_extract(${kv.value}, '$.at') < ${toMs}`,
-      ),
-    )
-    .all();
-  const names = new Map<string, string | null>();
-  const nameOf = (key: string) => {
-    if (!names.has(key)) names.set(key, one(key, named)?.name ?? null);
-    return names.get(key) ?? null;
-  };
-  const rows = stored.flatMap(({ key, value }) => {
-    try {
-      const { at, by, conversation, topic } = message.parse(JSON.parse(value));
-      return [
-        {
-          source: "chat" as const,
-          at,
-          id: key.slice(2),
-          conversation: {
-            id: conversation,
-            kind: conversation.startsWith("dm/") ? ("dm" as const) : ("space" as const),
-            name: nameOf(`c:${conversation}`),
-          },
-          topic,
-          by: { name: nameOf(`p:${by}`), self: by === sync.self },
-        },
-      ];
-    } catch {
-      return [];
-    }
-  });
-  return { coverage: { syncedMs: sync.at, fromMs: sync.fromMs }, rows };
-}
+if (failure) throw failure;

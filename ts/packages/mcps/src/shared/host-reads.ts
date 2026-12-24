@@ -8,7 +8,7 @@ import { adoptTerminalContext, resolveHostBaseUrl } from "@pe/product-catalog/no
 import { contextFetch } from "@pe/runtime/context";
 import { Schema } from "effect";
 
-async function client() {
+export async function hostClient() {
   const base = resolveHostBaseUrl();
   await adoptTerminalContext();
   return createPeClient(base, contextFetch);
@@ -21,7 +21,7 @@ function required(name: string, value: string) {
 
 export async function savedRead(read: string, args: unknown, historyPoint: string) {
   const point = required("historyPoint", historyPoint);
-  return (await client()).call(
+  return (await hostClient()).call(
     "reads.value",
     { body: { read, args } },
     { headers: { "x-pe-history-point": point } },
@@ -31,7 +31,7 @@ export async function savedRead(read: string, args: unknown, historyPoint: strin
 export async function settingsTiers(owner: string, documentKey: string) {
   const key = "settings.tiers.read";
   const document = required("documentKey", documentKey);
-  const host = await client();
+  const host = await hostClient();
   const result = await host.call(
     "operation.call",
     { body: { key, request: { owner } } },
@@ -58,7 +58,7 @@ export async function spaceQuery({
     question,
   });
   if (request.question.kind === "scene") throw Error("A scene publishes a picture");
-  const host = await client();
+  const host = await hostClient();
   const result = await host.call("operation.call", { body: { key, request } });
   return Schema.decodeUnknownSync(builtinLocalSchemas[key].response)(result);
 }

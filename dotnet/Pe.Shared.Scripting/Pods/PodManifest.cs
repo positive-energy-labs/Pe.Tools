@@ -47,6 +47,7 @@ public static class PodManifestValidator {
         "version",
         "description",
         "entrypoints",
+        "jobs",
         "for",
     };
 

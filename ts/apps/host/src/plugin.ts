@@ -27,8 +27,7 @@ import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { ActivityHistory } from "./activity.ts";
 import { createBrowserRelay } from "./browser-relay.ts";
 import { BrowserTabs, sampleBrowserTabs } from "./browser-tabs.ts";
-import { syncGatewayActivity } from "./gateway-activity.ts";
-import { syncGoogleChat } from "./google-chat.ts";
+import { runPodJobs } from "./pod-jobs.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer } from "./compose.ts";
 import { captureInstalledConsole } from "./console-log.ts";
@@ -663,36 +662,11 @@ export default async function registerPePlugin(
     });
   });
 
-  let chatSyncing = false;
-  const chatSync = setInterval(() => {
-    if (chatSyncing || closed) return;
-    chatSyncing = true;
-    void syncGoogleChat(sharedPeDb(peDbPath), Date.now())
-      .catch((error: unknown) => {
-        console.warn(`pe-plugin: Google Chat sync failed: ${String(error).slice(0, 300)}`);
-      })
-      .finally(() => {
-        chatSyncing = false;
-      });
-  }, 300_000);
-  chatSync.unref();
-  const copyGateway = () => {
-    const gateway = apertureGatewayOrigin();
-    if (!gateway || closed) return;
-    void syncGatewayActivity(sharedPeDb(peDbPath), gateway, Date.now()).catch((error: unknown) => {
-      console.warn(`pe-plugin: calendar and Fireflies sync failed: ${String(error).slice(0, 300)}`);
-    });
-  };
-  const gatewayFirst = setTimeout(copyGateway, 60_000);
-  gatewayFirst.unref();
-  const gatewaySync = setInterval(copyGateway, 900_000);
-  gatewaySync.unref();
+  const stopJobs = runPodJobs();
   const stopTabs = sampleBrowserTabs(new BrowserTabs(sharedPeDb(peDbPath)));
 
   host.onShutdown(async () => {
-    clearInterval(chatSync);
-    clearTimeout(gatewayFirst);
-    clearInterval(gatewaySync);
+    stopJobs();
     await stopTabs();
     unbindAperture();
     await browserRelay.closeAll().catch(() => undefined);

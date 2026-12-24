@@ -13,32 +13,12 @@ const span = z.strictObject({
   tab: z.string().min(1).max(128),
   url: z.string().min(1).max(1024),
   title: z.string().max(512),
-  meet: z
-    .strictObject({
-      presenting: z.boolean(),
-      micMuted: z.boolean().nullable(),
-      cameraMuted: z.boolean().nullable(),
-    })
-    .nullable(),
   at: stamp,
   through: stamp.nullable(),
 });
 type Span = z.infer<typeof span>;
-type Tab = Pick<Span, "tab" | "url" | "title" | "meet">;
+type Tab = Pick<Span, "tab" | "url" | "title">;
 
-function meetState() {
-  const share = document.querySelector('[jsname="hNGZQc"]');
-  if (!share) return null;
-  const muted = (name: string) => {
-    const value = document.querySelector(`[jsname="${name}"]`)?.getAttribute("data-is-muted");
-    return value === "true" ? true : value === "false" ? false : null;
-  };
-  return {
-    presenting: share.getAttribute("aria-haspopup") === "menu",
-    micMuted: muted("hw0c9"),
-    cameraMuted: muted("psRWwc"),
-  };
-}
 const keyOf = (seq: number) => String(seq).padStart(16, "0");
 
 const readSeen = (db: CoreDb) => {
@@ -76,13 +56,9 @@ export class BrowserTabs {
   observe(now: number, tabs: readonly Tab[]) {
     const changed =
       tabs.length !== this.#open.size ||
-      tabs.some(({ tab, url, title, meet }) => {
+      tabs.some(({ tab, url, title }) => {
         const last = this.#open.get(tab)?.row;
-        return (
-          last?.url !== url ||
-          last.title !== title ||
-          JSON.stringify(last.meet) !== JSON.stringify(meet)
-        );
+        return last?.url !== url || last.title !== title;
       });
     if (!changed && now - this.#beat < 30_000) return;
     this.#beat = now;
@@ -98,16 +74,11 @@ export class BrowserTabs {
       };
       const present = new Set(tabs.map(({ tab }) => tab));
       for (const tab of this.#open.keys()) if (!present.has(tab)) close(tab);
-      for (const { tab, url, title, meet } of tabs) {
+      for (const { tab, url, title } of tabs) {
         const last = this.#open.get(tab)?.row;
-        if (
-          last?.url === url &&
-          last.title === title &&
-          JSON.stringify(last.meet) === JSON.stringify(meet)
-        )
-          continue;
+        if (last?.url === url && last.title === title) continue;
         close(tab);
-        const row: Span = { tab, url, title, meet, at: now, through: null };
+        const row: Span = { tab, url, title, at: now, through: null };
         const top = tx
           .select({ key: kv.key })
           .from(kv)
@@ -155,7 +126,7 @@ export function readBrowserTabs(db: CoreDb, fromMs: number, toMs: number, asOfMs
     .all()
     .flatMap(({ key, value }) => {
       try {
-        const { tab, url, title, meet, at, through } = span.parse(JSON.parse(value));
+        const { tab, url, title, at, through } = span.parse(JSON.parse(value));
         return [
           {
             source: "browser" as const,
@@ -166,7 +137,6 @@ export function readBrowserTabs(db: CoreDb, fromMs: number, toMs: number, asOfMs
             tab,
             url,
             title,
-            meet,
           },
         ];
       } catch {
@@ -175,24 +145,21 @@ export function readBrowserTabs(db: CoreDb, fromMs: number, toMs: number, asOfMs
     });
 }
 
-const meeting = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(?:$|#)/;
-
 export function shownBrowserTabs(
   tabs: ReturnType<typeof readBrowserTabs>,
   foreground: readonly { at: number; through: number; title: string }[],
 ) {
   return tabs.filter(
     (tab) =>
-      meeting.test(tab.url) ||
-      (tab.title !== "" &&
-        foreground.some(
-          (window) =>
-            window.at <= tab.through &&
-            window.through >= tab.at &&
-            (window.title === tab.title ||
-              window.title.startsWith(`${tab.title} - `) ||
-              window.title.startsWith(`${tab.title} and `)),
-        )),
+      tab.title !== "" &&
+      foreground.some(
+        (window) =>
+          window.at <= tab.through &&
+          window.through >= tab.at &&
+          (window.title === tab.title ||
+            window.title.startsWith(`${tab.title} - `) ||
+            window.title.startsWith(`${tab.title} and `)),
+      ),
   );
 }
 
@@ -229,22 +196,7 @@ export function sampleBrowserTabs(tabs: BrowserTabs, everyMs = 5_000) {
           },
         ];
       });
-      const seen = await Promise.all(
-        open.map(async (tab) => {
-          if (!meeting.test(tab.url)) return { ...tab, meet: null };
-          try {
-            const page = await live.page({ targetId: tab.tab });
-            try {
-              return { ...tab, meet: await page.evaluate(meetState) };
-            } finally {
-              await page.release();
-            }
-          } catch {
-            return { ...tab, meet: null };
-          }
-        }),
-      );
-      tabs.observe(Date.now(), seen);
+      tabs.observe(Date.now(), open);
     })()
       .catch(async () => {
         await session?.disconnect().catch(() => undefined);

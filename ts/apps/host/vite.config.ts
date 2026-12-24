@@ -28,6 +28,18 @@ const bundle: PackUserConfig = {
   loader: { ".wasm": "base64", ".scm": "text" },
 };
 
+const sdk: PackUserConfig = {
+  ...bundle,
+  outputOptions: {},
+  entry: {
+    "browser/index": "../../packages/browser/src/index.ts",
+    "mcps/host-reads": "../../packages/mcps/src/shared/host-reads.ts",
+    "ducts-domain/index": "../../products/ducts/domain/src/standalone.ts",
+  },
+  outDir: "dist/sdk",
+  clean: false,
+};
+
 const pack: PackUserConfig[] = [
   {
     ...bundle,
@@ -37,6 +49,7 @@ const pack: PackUserConfig[] = [
     define: receiptBuildDefines("release"),
     plugins: installed ? [liteParseNativePlugin(join(import.meta.dirname, "dist-installed"))] : [],
   },
+  sdk,
 ];
 
 export default defineConfig(({ mode }) => ({
