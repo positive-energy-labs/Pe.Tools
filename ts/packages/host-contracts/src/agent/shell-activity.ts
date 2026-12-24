@@ -72,6 +72,7 @@ const row = z.discriminatedUnion("source", [
     source: z.literal("bluebeam"),
     ...observation,
     session: z.string().min(1).max(64),
+    by: z.strictObject({ name: z.string().min(1).max(128).nullable(), self: z.boolean() }),
     text: z.string().max(512),
     markup: z.string().min(1).max(64).nullable(),
     document: z
@@ -135,7 +136,7 @@ const row = z.discriminatedUnion("source", [
 
 export const shellActivity = {
   key: "shell.activity",
-  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Bluebeam rows are this person's own Studio session actions as Bluebeam recorded them, on Bluebeam's clock. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
+  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Bluebeam rows are every attendee's Studio session actions as Bluebeam recorded them, on Bluebeam's clock; by.self marks this person's. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
   input: z
     .strictObject({ ...range, after: cursor.optional() })
     .refine(({ fromMs, toMs }) => fromMs < toMs, "fromMs must precede toMs"),

@@ -70,7 +70,7 @@
   const LANES = ["attention", "tray", "revit", "document", "save", "work", "action", "document-read", "machine", "sync", "bluebeam"];
   const NOTES = {
     attention: "partitions time", tray: "desktop samples", revit: "Revit focus", document: "open, move, close",
-    save: "saves", work: "Work revisions", action: "acts", "document-read": "reads", machine: "app and Revit", sync: "synchronizes", bluebeam: "your Studio session actions",
+    save: "saves", work: "Work revisions", action: "acts", "document-read": "reads", machine: "app and Revit", sync: "synchronizes", bluebeam: "Studio session actions",
   };
   const $ = (id) => document.getElementById(id);
   const local = (ms) => new Date(ms).toLocaleString("sv-SE");
@@ -106,7 +106,7 @@
     if (row.source === "sync") return `synchronize ${row.status}`;
     if (row.source === "machine") return row.event;
     if (row.source === "action") return `act ${row.state}`;
-    if (row.source === "bluebeam") return row.text;
+    if (row.source === "bluebeam") return `${row.by.self ? "you" : row.by.name ?? "someone"}: ${row.text}`;
     return row.source;
   };
   const tone = (row) =>

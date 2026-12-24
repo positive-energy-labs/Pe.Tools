@@ -6,16 +6,18 @@ import { osLocalAppDataRoot } from "./desktop-config.ts";
 const ticksAtUnixEpoch = 621_355_968_000_000_000n;
 const ticks = (ms: number) => BigInt(ms) * 10_000n + ticksAtUnixEpoch;
 
-const ownHistory = `
+const history = `
 select h.HistoryID as id,
   (h.TimeStamp - ${ticksAtUnixEpoch}) / 10000 as at,
   h.ChatText as text,
   h.IconType as markup,
   h.DocumentID as documentId,
   d.Name as name,
-  h.PagePosition as position
+  h.PagePosition as position,
+  h.UserName as name_by,
+  coalesce(a.Self, 0) as self
 from ChatCacheObject h
-join AttendeeCacheObject a on a.UserID = h.UserID and a.Self = 1
+left join AttendeeCacheObject a on a.UserID = h.UserID
 left join SessionDocumentCacheObject d on d.DocumentID = h.DocumentID
 where h.TimeStamp >= ? and h.TimeStamp < ?
 order by h.TimeStamp, h.HistoryID`;
@@ -25,6 +27,7 @@ type BluebeamRow = {
   at: number;
   id: string;
   session: string;
+  by: { name: string | null; self: boolean };
   text: string;
   markup: string | null;
   document: { id: number; name: string | null } | null;
@@ -68,13 +71,14 @@ export function readBluebeamSessions(root: string | undefined, fromMs: number, t
       try {
         const db = new DatabaseSync(path, { readOnly: true, timeout: 500 });
         try {
-          for (const row of db.prepare(ownHistory).all(ticks(fromMs), ticks(toMs))) {
+          for (const row of db.prepare(history).all(ticks(fromMs), ticks(toMs))) {
             const documentId = Number(row.documentId);
             rows.push({
               source: "bluebeam",
               at: Number(row.at),
               id: `${session}:${String(row.id)}`.slice(0, 128),
               session: session.slice(0, 64),
+              by: { name: text(row.name_by, 128), self: row.self === 1 },
               text: text(row.text, 512) ?? "",
               markup: text(row.markup, 64),
               document:
