@@ -110,10 +110,5 @@ export function podProduct(
   const readings = readingsSchema.safeParse(manifest.readings ?? {});
   if (!readings.success) problems.push(`readings: ${why(readings.error)}`);
   if (!Object.keys(cells).length && !Object.keys(readings.data ?? {}).length) return { problems };
-  const made = declare(id, name, cells, settings, readings.data);
-  const owner = made.settingOwners[id];
-  const named = owner && {
-    [id]: { ...owner, bindings: owner.bindings.map((b) => ({ ...b, name: `${id}.${b.name}` })) },
-  };
-  return { product: { ...made, settingOwners: named ?? {} }, problems };
+  return { product: declare(id, name, cells, settings, readings.data), problems };
 }

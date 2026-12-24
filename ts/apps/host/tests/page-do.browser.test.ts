@@ -560,7 +560,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
             clickCount: 1,
           });
       };
-      const countDoor = (suffix: "/pe/do" | "/call") =>
+      const countDoor = (suffix: "/pe/do" | "/call" | "/pe/reads/value") =>
         wireRequests.filter(
           (r) => r.method === "POST" && r.path === suffix && r.page === "page-do-witness",
         ).length;

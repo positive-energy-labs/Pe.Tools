@@ -94,6 +94,15 @@ function assemble(products: readonly Declared[]) {
   );
   return { owners, acting, cells };
 }
+const qualified = (pod: Declared): Declared => ({
+  ...pod,
+  settingOwners: Object.fromEntries(
+    Object.entries(pod.settingOwners).map(([name, owner]) => [
+      name,
+      { ...owner, bindings: owner.bindings.map((b) => ({ ...b, name: `${pod.id}.${b.name}` })) },
+    ]),
+  ),
+});
 export function assembleProducts(builtIn: readonly Declared[]) {
   const compiled = assemble(builtIn);
   let held: { readonly pods: readonly Declared[]; readonly all: typeof compiled } = {
@@ -103,7 +112,7 @@ export function assembleProducts(builtIn: readonly Declared[]) {
   const today = () => {
     const pods = installed();
     if (pods.length !== held.pods.length || pods.some((pod, i) => pod !== held.pods[i]))
-      held = { pods, all: assemble([...builtIn, ...pods]) };
+      held = { pods, all: assemble([...builtIn, ...pods.map(qualified)]) };
     return held.all;
   };
   return {

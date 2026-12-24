@@ -192,7 +192,6 @@ const insulation = [
     declarations: [
       ["agent/product-homes.ts", "entity"],
       ["agent/product-homes.ts", "familyParameter"],
-      ["agent/product-homes.ts", "homeFile"],
       ["agent/product-homes.ts", "productRead"],
       ["agent/product-homes.ts", "revitEntity"],
     ],
