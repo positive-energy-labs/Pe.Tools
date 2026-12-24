@@ -890,7 +890,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         (d) => d.key === "scripting.execute",
       ).length;
       await useControl("Apply chosen diameters");
-      await expect.poll(hydronicText).toContain('"after": 32');
+      await expect.poll(hydronicText).toContain("Applied to the model: 1 diameter.");
       await expect
         .poll(() =>
           page.evaluate(() =>
@@ -923,7 +923,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         (d) => d.key === "scripting.execute",
       ).length;
       await useControl("Apply chosen diameters");
-      await expect.poll(hydronicText).toContain("The document changed");
+      await expect.poll(hydronicText).toContain("Nothing was applied. The model changed");
       expect(
         wireRequests.filter(
           (r) => r.method === "POST" && r.path === "/pe/do" && r.page === "hydronic--sizing",

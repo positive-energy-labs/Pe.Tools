@@ -29,16 +29,16 @@
     "publishes": {
       "hydronic.pipe-sizing": {
         "fields": {
-          "flow": { "label": "Flow", "unit": "L/s", "tolerance": 0.01 },
           "current": { "label": "Diameter in model", "unit": "mm" },
           "proposed": { "label": "Smallest that fits", "unit": "mm" },
           "sized": { "label": "Sized at", "unit": "mm" },
+          "result": { "label": "Result" },
+          "flow": { "label": "Flow", "unit": "L/s", "tolerance": 0.01 },
           "velocity": { "label": "Velocity", "unit": "m/s", "tolerance": 0.01 },
-          "friction": { "label": "Friction", "unit": "Pa/m", "tolerance": 1 },
-          "result": { "label": "Result" }
+          "friction": { "label": "Friction", "unit": "Pa/m", "tolerance": 1 }
         }
       }
     },
-    "consumes": ["mep.system.members", "mep.segment.sizes"]
+    "consumes": ["mep.system.members", "mep.segment.sizes", "hydronic.pipe-sizing"]
   }
 }

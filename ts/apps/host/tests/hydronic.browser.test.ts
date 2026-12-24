@@ -1,0 +1,418 @@
+import { gestures, openBrowser } from "@pe/browser";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expect, test } from "vite-plus/test";
+import { webClient } from "../../../scripts/web-paths.ts";
+import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { lastPersonState, sawPerson } from "../src/last-person.ts";
+import { bootHost, DOC_KEY } from "./action-host.ts";
+import { hydronicWorld, pipeId, PROJECT, SECOND } from "./hydronic-world.ts";
+import { settle } from "./effect-test.ts";
+
+const shots = process.env.PE_HYDRONIC_SHOTS ?? join(tmpdir(), "pe-hydronic");
+const SIZING = "hydronic.pipe-sizing";
+const example = resolve(import.meta.dirname, "../../../../examples/pods/hydronic");
+const reader = {
+  schemaVersion: 2,
+  id: "sizing-reader",
+  name: "Sizing reader",
+  version: "1.0.0",
+  entrypoints: [],
+  readings: { consumes: [SIZING] },
+};
+
+async function hydronic(options: { pipes: number; members?: number }) {
+  const owner = join(webClient, "pe-web-build.json");
+  expect(
+    existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
+    `Run 'PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build' first (${webClient})`,
+  ).toBe(resolveDesktopHostConfig().serviceName);
+  mkdirSync(shots, { recursive: true });
+  const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-hydronic-"));
+  const pods = join(isolatedRoot, "user-home", "Pods");
+  cpSync(example, join(pods, "hydronic"), { recursive: true });
+  mkdirSync(join(pods, "sizing-reader", "pages", "reader"), { recursive: true });
+  writeFileSync(join(pods, "sizing-reader", "pod.json"), JSON.stringify(reader));
+  writeFileSync(
+    join(pods, "sizing-reader", "pages", "reader", "index.html"),
+    `<!doctype html><meta charset="utf-8"><title>Reader</title><script src="/pages/pe.js"></script><p>reader</p>`,
+  );
+  mkdirSync(join(isolatedRoot, "shared-drive", PROJECT.folder), { recursive: true });
+  const world = hydronicWorld(options);
+  const boot = async () => {
+    const host = await bootHost({
+      isolatedRoot,
+      webRoot: webClient,
+      asksProjectHome: true,
+      secondModel: SECOND,
+      exchange: world.exchange,
+    });
+    await expect
+      .poll(
+        async () =>
+          (await settle(host.fleet.roster)).documents.find(({ act }) => act.key === DOC_KEY)
+            ?.projectHome,
+      )
+      .toBe(PROJECT.folder);
+    return host;
+  };
+  const at = { host: await boot() };
+  sawPerson(
+    lastPersonState({
+      ...resolveDesktopHostConfig(),
+      stateTree: () => stateTree(at.host.stateDir),
+    }),
+    "ana@firm",
+  );
+  const browser = await openBrowser({ mode: "headless" });
+  const page = await browser.page();
+  await page.send("Page.enable");
+  const size = (width: number) =>
+    page.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+  await size(1600);
+  const input = gestures(page);
+  const inPage = async <T = any>(run: string) =>
+    JSON.parse(
+      await page.evaluate(
+        async (body) =>
+          JSON.stringify(
+            (await new Function("win", "doc", `return (async () => ${body})()`)(
+              document.querySelector("iframe")?.contentWindow,
+              document.querySelector("iframe")?.contentDocument,
+            )) ?? null,
+          ),
+        run,
+      ),
+    ) as T;
+  const go = (slug: string, target: string) =>
+    page.send("Page.navigate", {
+      url: `${at.host.baseUrl}/pages/${slug}/?target=${encodeURIComponent(target)}`,
+    });
+  const text = () => inPage<string>(`doc?.body?.innerText ?? ""`);
+  const press = async (label: string, nth = 0) => {
+    await expect
+      .poll(() =>
+        inPage(`(() => {
+          const button = [...doc.querySelectorAll("button")].filter((b) => b.textContent.trim() === ${JSON.stringify(label)})[${nth}];
+          if (!button || button.disabled || button.getAttribute("aria-disabled") === "true") return "unavailable";
+          button.scrollIntoView({ block: "center" });
+          button.focus();
+          return doc.activeElement === button ? "ready" : "no focus";
+        })()`),
+      )
+      .toBe("ready");
+    await input.press("Enter");
+  };
+  const focus = (selector: string) =>
+    expect
+      .poll(() =>
+        inPage(
+          `(() => { const el = doc.querySelector(${JSON.stringify(selector)}); if (!el || el.disabled) return false; el.scrollIntoView({ block: "center" }); el.focus(); el.select?.(); return doc.activeElement === el; })()`,
+        ),
+      )
+      .toBe(true);
+  const type = async (selector: string, keys: string) => {
+    await focus(selector);
+    for (const key of keys) await input.press(key);
+  };
+  const LIMIT = (nth: number) => `article > div:nth-of-type(${nth}) input`;
+  const REASON = "article > label input";
+  const diameterOf = (pipe: number) => `select[aria-label="Diameter for Pipe Types ${101 + pipe}"]`;
+  const valueOf = (selector: string) =>
+    inPage<string>(`doc?.querySelector(${JSON.stringify(selector)})?.value ?? null`);
+  const choose = async (pipe: number, mm: string) => {
+    await focus(diameterOf(pipe));
+    await input.press("Home");
+    const steps = await inPage<number>(
+      `[...doc.querySelector(${JSON.stringify(diameterOf(pipe))}).options].findIndex((o) => o.value === "${mm}")`,
+    );
+    for (let step = 0; step < steps; step++) await input.press("ArrowDown");
+    await expect.poll(() => valueOf(diameterOf(pipe))).toBe(mm);
+  };
+  const open = async (target: string = DOC_KEY) => {
+    await go("hydronic--sizing", target);
+    await expect.poll(text, { timeout: 20_000 }).toContain("Pump head");
+  };
+  const grid = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('[aria-label="Pod values"] [role="row"]')].map((row) =>
+        [...row.querySelectorAll<HTMLElement>('[role="gridcell"],[role="columnheader"]')].map(
+          (cell) => cell.innerText.trim(),
+        ),
+      ),
+    );
+  return {
+    world,
+    at,
+    boot,
+    isolatedRoot,
+    browser,
+    page,
+    size,
+    input,
+    inPage,
+    go,
+    text,
+    press,
+    focus,
+    type,
+    choose,
+    valueOf,
+    open,
+    grid,
+    LIMIT,
+    REASON,
+    diameterOf,
+    scripts: () => world.calls.filter(({ key }) => key === "scripting.execute"),
+    reads: () => world.calls.filter(({ key }) => key.startsWith("mep.")).length,
+    close: async () => {
+      await browser.close();
+      await at.host.close();
+    },
+  };
+}
+
+test("Chromium: Hydronic keeps limits and diameters, records one, shares its result and applies once to the model it read", async () => {
+  const pod = await hydronic({ pipes: 3, members: 17_000 });
+  const { world, at, browser, input, text, press, type, choose, valueOf, open, grid, scripts } =
+    pod;
+  const decisions = join(
+    pod.isolatedRoot,
+    "shared-drive",
+    PROJECT.folder,
+    "Pe.Tools/.pe/decisions",
+    PROJECT.set,
+  );
+  const files = () => (existsSync(decisions) ? readdirSync(decisions) : []);
+  const consume = () => pod.inPage(`win.pe.consume("${SIZING}")`);
+  try {
+    await open();
+    await expect.poll(grid).toHaveLength(4);
+    expect((await grid())[1]!.slice(0, 5)).toEqual([
+      "Pipe Types 101",
+      "25",
+      "40",
+      "25",
+      "Too small",
+    ]);
+
+    await type(pod.LIMIT(1), "2.5");
+    await input.press("Enter");
+    await expect.poll(text).toContain("From your edit, not yet saved in Settings");
+    await type(pod.LIMIT(1), "fast");
+    await input.press("Enter");
+    await expect.poll(text).toContain("is not a plain number");
+    expect(await valueOf(pod.LIMIT(1))).toBe("fast");
+    await type(pod.LIMIT(1), "2.5");
+    await input.press("Tab");
+    await expect.poll(text).not.toContain("is not a plain number");
+    await type(pod.LIMIT(2), "3000");
+    await input.press("Enter");
+    await expect.poll(async () => (await grid())[1]?.[4]).toBe("OK");
+    await expect.poll(text).toContain("Pa of pipe friction");
+
+    await choose(0, "40");
+    await expect
+      .poll(async () => (await grid())[1]?.slice(3, 5))
+      .toEqual(["40", "Larger than needed"]);
+
+    const CHOSEN = `[aria-label="Pod values"] [role="row"]:has([role="gridcell"]) [role="gridcell"][aria-colindex="9"]`;
+    await expect.poll(() => input.click(CHOSEN)).toMatchObject({ outcome: "done" });
+    await input.press("5");
+    await input.press("0");
+    await input.press("Enter");
+    await expect.poll(() => valueOf(pod.diameterOf(0))).toBe("50");
+    await choose(0, "40");
+    await expect
+      .poll(async () => (await grid())[1]?.slice(3, 5))
+      .toEqual(["40", "Larger than needed"]);
+    expect(await text()).not.toContain("The model has changed since");
+    await input.shot(join(shots, "1-chosen-1600.png"));
+
+    expect(files()).toEqual([]);
+    await press("Record", 0);
+    await expect.poll(text).toContain("Write a reason first");
+    await type(pod.REASON, "Room for the next phase");
+    await press("Record", 0);
+    await expect.poll(text).toContain("40 mm by ana@firm: Room for the next phase");
+    expect(files()).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(decisions, files()[0]!), "utf8"))).toMatchObject({
+      kind: "value",
+      key: { product: "hydronic", cell: "chosen", subject: `UniqueId:${pipeId(0)}` },
+      label: "Chosen diameter",
+      value: 40,
+      unit: "mm",
+      why: "Room for the next phase",
+      recordedBy: "ana@firm",
+    });
+
+    await choose(1, "50");
+    await press("Undo my last change");
+    await expect.poll(() => valueOf(pod.diameterOf(1))).toBe("");
+    expect(await valueOf(pod.diameterOf(0))).toBe("40");
+
+    await pod.go("hydronic--sizing", SECOND.key);
+    await expect.poll(text, { timeout: 20_000 }).toContain("0 of 3 pipes");
+    expect(await valueOf(pod.diameterOf(0))).toBe("");
+    expect(await text()).not.toContain("ana@firm");
+    expect(await text()).toContain("This model has no project folder yet");
+
+    await pod.go("sizing-reader--reader", DOC_KEY);
+    await expect.poll(async () => (await consume().catch(() => null))?.ok).toBe(true);
+    expect(await consume()).toMatchObject({
+      rows: [
+        {
+          element: pipeId(0),
+          label: "Pipe Types 101",
+          values: {
+            current: { value: 25, unit: "mm" },
+            sized: { value: 40, unit: "mm" },
+            result: { value: "Larger than needed" },
+          },
+        },
+        {},
+        {},
+      ],
+    });
+    expect(await consume()).not.toHaveProperty("modelChanged");
+    await at.host.emitDocumentChanged(2);
+    await expect.poll(async () => (await consume()).modelChanged).toBe(true);
+    await at.host.close();
+    at.host = await pod.boot();
+    await pod.go("sizing-reader--reader", DOC_KEY);
+    await expect
+      .poll(async () => (await consume().catch(() => null))?.reason, { timeout: 20_000 })
+      .toContain("has not published");
+
+    await open();
+    await expect.poll(() => valueOf(pod.LIMIT(1))).toBe("2.5");
+    expect(await valueOf(pod.diameterOf(0))).toBe("40");
+    expect(await text()).toContain("40 mm by ana@firm");
+
+    const model = world.models.get(DOC_KEY)!;
+    model.flow = 1.2;
+    await at.host.emitDocumentChanged(2);
+    await expect.poll(text).toContain("The model has changed since");
+    await press("Apply chosen diameters");
+    await expect.poll(text).toContain("Nothing was applied. The model changed after");
+    expect(scripts()).toHaveLength(0);
+    await at.host.reopenDocument("open-hydronic-2", 2, 3);
+    await press("Apply chosen diameters");
+    await expect.poll(text).toContain("Nothing was applied. The model changed after");
+    expect(scripts()).toHaveLength(0);
+
+    world.refuseScript = "The diameter changed after it was read: Pipe Types 101";
+    await press("Apply chosen diameters");
+    await expect
+      .poll(text)
+      .toContain("not confirmed. The diameter changed after it was read: Pipe Types 101. Check");
+    expect(scripts()).toHaveLength(1);
+    world.refuseScript = null;
+    await press("Apply chosen diameters");
+    await expect.poll(text).toContain("Applied to the model: 1 diameter.");
+    expect(scripts()).toHaveLength(2);
+    expect(scripts()[1]!.input).toMatchObject({
+      sourcePath: "pages/sizing/Heal.cs",
+      input: { edits: [{ uniqueId: pipeId(0), expected: 25, diameter: 40 }] },
+    });
+    expect(model.diameters.get(0)).toBe(40);
+    await expect.poll(async () => (await grid())[1]?.[1]).toBe("40");
+    expect(await text()).toContain("Hydronic Supply 1 was read");
+    await input.shot(join(shots, "2-applied-1600.png"));
+
+    const other = await browser.page();
+    await other.send("Page.enable");
+    await other.send("Page.navigate", {
+      url: `${at.host.baseUrl}/pages/sizing-reader--reader/?target=${encodeURIComponent(DOC_KEY)}`,
+    });
+    const consumed = async () =>
+      JSON.parse(
+        await other.evaluate(
+          async (name) =>
+            JSON.stringify(
+              (await (document.querySelector("iframe")?.contentWindow as any)?.pe?.consume(name)) ??
+                null,
+            ),
+          SIZING,
+        ),
+      );
+    await expect
+      .poll(async () => (await consumed())?.rows?.[0].values.current)
+      .toEqual({ value: 40, unit: "mm" });
+    await choose(0, "32");
+    await expect.poll(async () => (await consumed()).rows[0].values.sized.value).toBe(32);
+    world.failReadsAfterScript = 1;
+    await press("Apply chosen diameters");
+    await expect.poll(text).toContain("That was before Apply, so these numbers are old");
+    expect(model.diameters.get(0)).toBe(32);
+    await type(pod.LIMIT(1), "2.6");
+    await input.press("Enter");
+    await expect
+      .poll(() => pod.inPage(`(await win.pe.cells()).get("maxVelocity").staged[0].value`))
+      .toBe(2.6);
+    await new Promise((done) => setTimeout(done, 500));
+    expect(await consumed()).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("has not published"),
+    });
+    await press("Read system");
+    await expect
+      .poll(async () => (await consumed()).rows?.[0].values.current)
+      .toEqual({ value: 32, unit: "mm" });
+    expect(await consumed()).not.toHaveProperty("modelChanged");
+    expect(await text()).not.toContain("before Apply");
+
+    const before = pod.reads();
+    await pod.focus('select[aria-label="Piping system"]');
+    await input.press("ArrowDown");
+    await expect
+      .poll(text)
+      .toContain("Hydronic Return 1 was not read, so nothing new is sized: More than 16384");
+    expect(await text()).toContain("Hydronic Supply 1 was read");
+    expect(await valueOf('select[aria-label="Piping system"]')).toBe("system-1");
+    expect(pod.reads()).toBe(before + 2);
+    expect(await grid()).toHaveLength(4);
+    await input.shot(join(shots, "3-too-large-1600.png"));
+
+    await pod.size(620);
+    await expect.poll(grid).toHaveLength(4);
+    await input.shot(join(shots, "4-narrow-620.png"));
+  } finally {
+    await pod.close();
+  }
+}, 180_000);
+
+test("Chromium: typing in Hydronic keeps every key and redraws nothing on a large system, and a model edit starts no read", async () => {
+  const pod = await hydronic({ pipes: 4000 });
+  const { at, input, text, open, type, valueOf } = pod;
+  try {
+    const opened = Date.now();
+    await open();
+    const waited = Date.now() - opened;
+    await pod.focus(pod.REASON);
+    const started = Date.now();
+    await type(pod.REASON, "Pressure drop, level 2");
+    const perKey = (Date.now() - started) / 22;
+    await input.press("ArrowLeft");
+    await input.press("ArrowLeft");
+    await input.press("X");
+    expect(await valueOf(pod.REASON)).toBe("Pressure drop, levelX 2");
+    console.log(`4000 pipes: open ${waited} ms, ${perKey.toFixed(1)} ms a key`);
+    expect(perKey).toBeLessThan(40);
+    const reads = pod.reads();
+    for (let revision = 2; revision < 8; revision++) await at.host.emitDocumentChanged(revision);
+    await expect.poll(text).toContain("The model has changed since");
+    await new Promise((done) => setTimeout(done, 1500));
+    expect(pod.reads()).toBe(reads);
+  } finally {
+    await pod.close();
+  }
+}, 60_000);
