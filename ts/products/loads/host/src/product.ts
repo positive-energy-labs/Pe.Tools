@@ -9,7 +9,6 @@ import { chosenHouse, LOADS_CALCULATED } from "@pe/loads-contract/calculated-loa
 import { product } from "@pe/loads-contract/product";
 import { implement, type HostOffers } from "@pe/host-internal/product";
 import { readRhvacCopy, readRhvacFile, rhvacFileName } from "@pe/host-internal/rhvac-file";
-import { readTier } from "@pe/host-internal/settings-files";
 import { Effect, Option } from "effect";
 import { HomeRead, Refused, RhvacRunner } from "@pe/host-core";
 import type { PublishedReading, ReadingPublisher } from "@pe/host-core/readings";
@@ -17,7 +16,7 @@ import { recordFeedDep } from "@pe/host-core/reads";
 import { calculatedLoads, manualJTables, publishedCalculation } from "./calculated-loads.ts";
 import { importedLoadReport, publishedReport, publishedSystems } from "./imported-report.ts";
 
-type Deps = Pick<HostOffers, "cache" | "rhvac" | "cited">;
+type Deps = Pick<HostOffers, "cache" | "rhvac" | "cited" | "jsonFiles">;
 
 const chosenFile = Effect.fn("Loads.chosenFile")(function* (
   { cited }: Deps,
@@ -60,14 +59,19 @@ const calculated = (deps: Deps): ReadingPublisher =>
   Effect.fn("Loads.calculated")(function* (subject) {
     const target = subject as DocumentKey;
     const tiers = yield* (yield* HomeRead).tiers("loads", target);
-    const tables = yield* manualJTables(tiers.find(({ home }) => home.tier === "firm") ?? {});
+    const tables = yield* manualJTables(
+      deps.jsonFiles.at,
+      tiers.find(({ home }) => home.tier === "firm") ?? {},
+    );
     const { fileName, copy } = yield* chosenFile(
       deps,
       target,
       chosenHouse,
       "no Manual J house is chosen for this model",
     );
-    return publishedCalculation(yield* calculatedLoads(tables, yield* copy, fileName));
+    return publishedCalculation(
+      yield* calculatedLoads(deps.jsonFiles.at, tables, yield* copy, fileName),
+    );
   });
 
 export const host = implement<typeof product, Deps>(product, {
@@ -78,11 +82,12 @@ export const host = implement<typeof product, Deps>(product, {
       Effect.flatMap(readRhvacFile(path, cache), (file) =>
         importedLoadReport(file, rhvacFileName(path)),
       ),
-    [LOADS_CALCULATED]: ({ path }) =>
+    [LOADS_CALCULATED]: ({ path }, { jsonFiles }) =>
       Effect.suspend(() => {
-        const { json, error } = readTier("firm", "loads", null);
-        return Effect.flatMap(manualJTables({ value: json, problem: error }), (tables) =>
-          calculatedLoads(tables, path, rhvacFileName(path)),
+        const { json, error } = jsonFiles.firmSettings("loads");
+        return Effect.flatMap(
+          manualJTables(jsonFiles.at, { value: json, problem: error }),
+          (tables) => calculatedLoads(jsonFiles.at, tables, path, rhvacFileName(path)),
         );
       }),
   },

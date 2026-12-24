@@ -515,6 +515,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       ),
     openDocuments,
     projectFolders: () => openedProjectFolders(machineState),
+    freshPods: async () => {
+      if (!(await content.lifecycle.catchUp())) return;
+      await content.settled();
+      await contributionPublication;
+    },
     capabilityCatalog: catalog,
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
     revitCommandIcon: catalog.revitCommandIcon,

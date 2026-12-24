@@ -40,7 +40,7 @@ internal static class Program {
     internal static JObject ReadObject(string path) => ParseObject(File.ReadAllText(path));
     internal static void AtomicWrite(string path, JToken value) {
         path = Path.GetFullPath(path); Directory.CreateDirectory(Path.GetDirectoryName(path)!); var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try { File.WriteAllText(temp, value.ToString(Formatting.None)); File.Move(temp, path, true); }
+        try { File.WriteAllText(temp, value.ToString(Formatting.None)); if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path); }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 }

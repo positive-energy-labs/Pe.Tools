@@ -1,35 +1,12 @@
 import type { ControlledActive, DocumentInfo } from "@pe/host-contracts/pe-revit-contract";
-import { ActionJournal, RunRegistry, writer, type RequestIdentityValue } from "@pe/host-core";
-import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
-import { Context, Effect, Exit, Layer, Scope, Stream } from "effect";
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, test } from "vite-plus/test";
-import {
-  fakeSdk,
-  openRevit,
-  sessionCensus,
-  type SdkReply,
-} from "../../../tests/isolated-home/fake-sdk.ts";
-import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
-import { desktopHostLayer } from "../src/compose.ts";
-import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import { instancesExecutors } from "../src/instances-actions.ts";
-import { makeRevitLaunchStep } from "../src/local/contributions.ts";
+import { describe, expect, test } from "vite-plus/test";
+import { openRevit, sessionCensus, type SdkReply } from "../../../tests/isolated-home/fake-sdk.ts";
 import { classifyRevitCliOpState } from "../src/local/sdk-cli-step.ts";
-import { MachineOwner, type MachineSources } from "../src/machine.ts";
-import { settle } from "./effect-test.ts";
+import { errorOf, sdkHost } from "./sdk-host.ts";
 
 const revit = { id: "sdk-dialog", pid: 4242, processStartUtc: "2026-12-24T09:00:00.000Z" };
 const HWND = "9001";
-const cleanup: Array<() => void | Promise<void>> = [];
-afterEach(async () => {
-  for (const undo of cleanup.splice(0).reverse()) await undo();
-});
-
 const window = {
   childTexts: ["Save changes?"],
   handle: HWND,
@@ -88,10 +65,8 @@ async function host(
   replies: Record<string, SdkReply>,
   read: readonly ControlledActive[] | null = null,
 ) {
-  const dir = mkdtempSync(join(tmpdir(), "pe-dialog-seat-"));
-  const sdk = fakeSdk(dir);
-  sdk.say({
-    replies: {
+  const h = await sdkHost(
+    {
       "session list": sessionCensus([openRevit(revit, [])]),
       "doc list": { result: { state: "ok", documents: [] } },
       "session dialogs": { result: dialogs("ok", "listed", [window]) },
@@ -99,94 +74,23 @@ async function host(
       "seat release": { result: { code: null, detail: null, status: "released" } },
       ...replies,
     },
-  });
-  const config = {
-    ...resolveDesktopHostConfig(),
-    revitState: {
-      kind: "isolated" as const,
-      recentsFile: join(dir, "recents.json"),
-      sessionFilesRoot: join(dir, "sdk-files"),
-      sdkEnv: {
-        PE_SESSION_FILES_ROOT: join(dir, "sdk-files"),
-        PE_SESSION_REGISTRY_ROOT: join(dir, "sdk-registry"),
-        PATH: sdk.path,
-      },
-    },
-  };
-  const none = () => Effect.succeed([]);
-  const machine = MachineOwner.layer(
-    {
-      events: Stream.never,
-      host: () => Effect.succeed({} as never),
-      peers: none,
-      sessions: () => Effect.succeed(read ?? []),
-      documents: () => Effect.succeed({ state: "ok", documents: [] }),
-      holdings: none,
-      attachments: none,
-      years: none,
-      update: {
-        current: () => ({ status: "idle" }) as never,
-        check: () => Effect.succeed({ status: "idle" } as never),
-        observe: () => () => {},
-      } as never,
-    } satisfies MachineSources,
-    { periodMs: 600_000 },
+    { read },
   );
-  const scope = Scope.makeUnsafe();
-  const close = () => settle(Scope.close(scope, Exit.void));
-  cleanup.push(async () => {
-    await close();
-    closeAllSharedPeDbs();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  const layer = Layer.mergeAll(
-    desktopHostLayer(config, {
-      ports: {
-        authorityDb: { path: join(dir, "pe.db") },
-        cacheDb: { path: join(dir, "cache.db") },
-        blobs: { rootDir: join(dir, "blobs") },
-        contributions: { steps: [makeRevitLaunchStep("pe-revit-cli", config)] },
-      },
-    }),
-    machine,
-  );
-  const ctx = await settle(Layer.build(layer).pipe(Scope.provide(scope)));
-  if (read) {
-    const owner = Context.get(ctx, MachineOwner);
-    await settle(owner.start(() => () => {}).pipe(Scope.provide(scope)));
-    await expect.poll(() => owner.current().revit.sessions?.length).toBe(read.length);
-  }
-  const journal = Context.get(ctx, ActionJournal);
-  const identity: RequestIdentityValue = {
-    requestId: randomUUID(),
-    caller: { kind: "human", via: "local" },
-    readOnly: false,
-  };
-  const by = await settle(
-    writer(identity).pipe(Effect.provideService(RunRegistry, Context.get(ctx, RunRegistry))),
-  );
-  const commands = instancesExecutors({ config });
   const session = {
     selection: { id: revit.id },
     process: { pid: revit.pid, processStartUtc: revit.processStartUtc, executable: "Revit.exe" },
   };
   return {
-    sdk,
-    close,
+    ...h,
     run: (key: string, input: object, options: { id?: string; wait?: boolean } = {}) =>
-      settle(
-        journal
-          .execute(commands[key]!, { session, ...input }, by, options)
-          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
-      ),
+      h.run(key, { session, ...input }, options),
     acts: () =>
-      sdk.asked().flatMap((line) => {
+      h.sdk.asked().flatMap((line) => {
         if (line.startsWith("seat ")) return [line.split(" ").slice(0, 2).join(" ")];
         return line.includes("--dismiss") ? ["dismiss"] : [];
       }),
   };
 }
-const errorOf = (receipt: object) => String("error" in receipt ? receipt.error : "");
 
 describe("dismissing a Revit dialog", () => {
   test("takes the seat for that window, dismisses the expected dialog and gives the seat back", async () => {
@@ -476,6 +380,29 @@ describe("force stopping a Revit that does not answer", () => {
       "not answering with a complete census",
     );
     expect(stops(h)).toEqual([]);
+  });
+
+  test("reset that discards works there and names the documents last read; reset that keeps refuses", async () => {
+    const h = await host(
+      {
+        "session list": sessionCensus([frozenRevit]),
+        "session reset": { result: { id: revit.id, state: "ok", phase: "ready", legs: [] } },
+      },
+      [frozenRevit],
+    );
+    const resets = () => h.sdk.asked().filter((line) => line.startsWith("session reset"));
+    await expect(h.run("instances.reset", { unsaved: "keep" })).rejects.toThrow(
+      "not answering with a complete census",
+    );
+    expect(resets()).toEqual([]);
+    const receipt = await h.run("instances.reset", { unsaved: "discard" });
+    expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+    expect(resets()).toHaveLength(1);
+    expect(resets()[0]).toContain("--unsaved discard");
+    expect(receipt).toMatchObject({
+      result: { openDocuments: expect.stringContaining("Last read at 2026-12-24T10:00:00.000Z") },
+    });
+    expect(receipt.consumes.map((item) => item.kind)).toEqual(["incarnation"]);
   });
 
   test("a Revit that answers keeps its document check", async () => {

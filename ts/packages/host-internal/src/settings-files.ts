@@ -11,6 +11,7 @@ import {
 
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { firmOwner } from "./firm-file.ts";
+import type { HostOffer } from "./product.ts";
 
 export function projectSettingsHomeId(pointer: string | null | undefined): string | null {
   const home = projectHomeAcceptance(pointer);
@@ -86,3 +87,8 @@ export function projectSettingTiers(
 
 export const readSettingTiers = (owner: string, pointer?: string | null): SettingTierRead[] =>
   SETTING_TIERS.map((tier) => readTier(tier, owner, pointer));
+
+export const jsonFiles: HostOffer["jsonFiles"] = {
+  firmSettings: (owner) => readTier("firm", owner, null),
+  at: readSettingsFile,
+};

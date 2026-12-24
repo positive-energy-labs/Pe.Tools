@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { capabilityRecentSchema } from "@pe/host-contracts/agent";
+import { capabilityRecentSchema, type CapabilityRecent } from "@pe/host-contracts/agent";
 
 async function readHomeRecents(path: string, year?: string) {
   const text = await readFile(path, "utf8").catch((error: unknown) => {
@@ -14,26 +14,23 @@ async function readHomeRecents(path: string, year?: string) {
   return recents.filter((row) => row.year === fullYear);
 }
 
-export async function resolveHomeRecent(
-  recentsFile: string | undefined,
+export function resolveRecent(
+  recents: readonly Pick<CapabilityRecent, "title" | "isCloud" | "path">[],
   source: string,
-  year?: string,
 ) {
-  if (!recentsFile || !/^recent:/i.test(source)) return source;
   const title = source.slice("recent:".length).toLowerCase();
-  const recents = await readHomeRecents(recentsFile, year);
   const matches = title ? recents.filter((row) => row.title.toLowerCase().includes(title)) : [];
   const exact = matches.filter((row) => row.title.toLowerCase() === title);
   const match = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : undefined;
   if (!match)
     throw Error(
       matches.length
-        ? "Recent title is ambiguous in this home. Use an exact path."
-        : "No recent document in this home matches that title.",
+        ? "Recent title is ambiguous. Use an exact path."
+        : "No recent document matches that title.",
     );
   if (match.isCloud && /^cld:\/\//i.test(match.path)) return match.path;
   if (!match.isCloud && isAbsolute(match.path)) return match.path;
-  throw Error("The home's recent document has no usable path or cloud identity.");
+  throw Error("The recent document has no usable path or cloud identity.");
 }
 
 export async function homeSdkRequest(recentsFile: string, args: readonly string[]) {
@@ -60,7 +57,7 @@ export async function homeSdkRequest(recentsFile: string, args: readonly string[
     if (args.includes("--reload")) return { kind: "sdk" as const, args };
     if (args.slice(selector + 1).some((arg) => /^recent:/i.test(arg)))
       throw Error("Expected one recent selector.");
-    const source = await resolveHomeRecent(recentsFile, recent, year);
+    const source = resolveRecent(await readHomeRecents(recentsFile, year), recent);
     return {
       kind: "sdk" as const,
       args: args.map((arg, index) => (index === selector ? source : arg)),
