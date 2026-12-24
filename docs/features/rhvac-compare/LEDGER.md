@@ -6,6 +6,7 @@
 - 2026-10-13, the user confirmed a saved, explicit identity registry. Stable logical room/system keys map each source SHA-256 to a row Number; an omitted assignment is unknown, explicit null is not present, and duplicate keys/assignments fail closed. Source slots and names never silently create correspondence.
 - 2026-10-13, static export freezes all loaded source bytes, snapshots, registry assignments and ordered-pair comparisons into one HTML viewer. The live companion connection is stripped. The Pod home is `Documents/Pe.Tools/Pods/rhvac-compare`; its Page is `/pages/rhvac-compare--compare/`.
 - 2026-10-13, extraction uses an embedded 32-bit PowerShell/Jet adapter over an owned temporary copy. C# handles domain decoding and comparison. The reader accepts `.rh9`, `.rh10` and `.r10`; VB6 scalar type 4 is single precision, both observed scalar separators are read, and non-finite values have valid JSON tags.
+- 2026-12-24, one 32-bit PowerShell process reads every database of a report, and is replaced only when it dies or passes 60 seconds on one database. One process per database took 110 s on a real report with 126 embedded databases; one process takes 18 s and writes the same bytes. The tool names an unreadable report or a missing Jet driver with a `code` in its error JSON, so the host never reads message text to tell them apart.
 
 ## Tried & rejected
 
@@ -20,7 +21,6 @@
 - Before route promotion, choose the host-owned file-operation adapter and Page principal/state integration. The Pod's local companion is the current adapter; no first-party route or installed MSI payload was added.
 
 - Show the unresolved assembly category in the RHVAC export review before allowing it to become a zero row in the destination. [W-rooms-01-069]
-- Run the edit audit (`eval/rhvac/edit-check.ps1`) on Windows after its move to `Pe.Rhvac.Tool`. [W-rooms-01-132, W-rooms-02-099]
 
 - Move 3 baselined filesystem mutations in ts/apps/host/src/rhvac-ops.ts behind its owning write boundary and ratchet the allowance down. [owed-20261119 tooling-3-141, 1 item]
 - Drive load comparison with a valid real database, a Pod launcher rebuilt with explicit lane and root, and a fresh APS sign-in. [owed-20261119 release-install-1-053, 1 item]
