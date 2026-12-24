@@ -7,6 +7,7 @@ A residential load engine that follows ANSI/ACCA 2 Manual J, 8th edition, Versio
 - 2026-12-23, owner: the engine is TypeScript. C# Pods do not need to call it in-process.
 - 2026-12-23, owner: ACCA's printed tables stay out of this public repo. The engine takes rates as an argument, so nothing in `ts/products/loads` holds a table.
 - 2026-12-23, owner: the Pod that compares an `.r10` with RHVAC lives in a private repository, tables included, and goes to one tester by hand.
+- 2026-12-24, owner: that repository also holds the only copy of the book, tables, lab answers, final exam and research. Its downloaded ZIP is cut down to the page, so the tester does not receive the book.
 - 2026-12-23, owner: build our own engine and keep it replaceable. Everything else meets it through [house.ts](../../../ts/products/loads/contract/src/house.ts) and [report.ts](../../../ts/products/loads/contract/src/report.ts).
 - 2026-12-23: two steps. The first turns tables into a rate for each surface and window. The second, [assemble.ts](../../../ts/products/loads/domain/src/assemble.ts), multiplies and adds in Form J1 order. Only the first, [rate-house.ts](../../../ts/products/loads/domain/src/rate-house.ts), needs the tables, in the shape of [tables.ts](../../../ts/products/loads/domain/src/tables.ts).
 - 2026-12-23: the engine never fills in a missing input. Defaults belong to the caller, because Manual J requires the report to show each one that was changed.
@@ -52,6 +53,7 @@ A residential load engine that follows ANSI/ACCA 2 Manual J, 8th edition, Versio
 
 ## Owed
 
+- Nothing prints a Form J1 report, and the only way to enter a house is an `.r10`. ACCA reviews finished software, including its report and its defaults, so an engine alone cannot be submitted.
 - Not in the format yet: glass block, blinds sealed between panes, the 1.15 factor for slab insulation that soaks up water, light reflected from the ground, an October check for south glass, plants and the kitchen-and-laundry scenarios as their own lines, and which defaults were changed.
 - Ask ACCA: the area of a dome skylight, the line for outdoor air supplied straight to rooms, and line 20 for zoned rooms.
 - RHVAC picks the inside-shade row by the glazing type typed on the window; the engine picks the row nearest in SHGC. This moves shaded-glass systems by 1 to 5%.
