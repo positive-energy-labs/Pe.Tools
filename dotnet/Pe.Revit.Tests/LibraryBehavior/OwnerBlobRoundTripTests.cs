@@ -492,7 +492,7 @@ public sealed class OwnerBlobRoundTripTests {
     }
 
     private static void RefusesAndKeeps(Application application, OwnerBlobStatus expected, Func<OwnerDescriptor, string> plant, bool newer = false) {
-        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces", "projectHome"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(application);
         string? path = null;
         try {
