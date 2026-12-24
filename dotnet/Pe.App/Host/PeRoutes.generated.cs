@@ -10,6 +10,17 @@ internal static class PeRoutes {
         }
     }
 
+    internal static class Captures {
+        public const string Path = "/captures";
+        internal static class Keys {
+            public const string ThreadSearch = "threadSearch";
+            public const string ThreadSort = "threadSort";
+            public const string Before = "before";
+            public const string After = "after";
+            public const string Selected = "selected";
+        }
+    }
+
     internal static class Pea {
         public const string Path = "/pea";
         internal static class Keys {
@@ -194,6 +205,16 @@ internal static class PeRoutes {
         }
     }
 
+    internal static class Schedules {
+        public const string Path = "/schedules";
+        internal static class Keys {
+            public const string ThreadSearch = "threadSearch";
+            public const string ThreadSort = "threadSort";
+            public const string Schedule = "schedule";
+            public const string Selected = "selected";
+        }
+    }
+
     internal static class Settings {
         public const string Path = "/settings";
         internal static class Keys {
@@ -202,6 +223,17 @@ internal static class PeRoutes {
             public const string Lane = "lane";
             public const string Section = "section";
             public const string Session = "session";
+            public const string Selected = "selected";
+        }
+    }
+
+    internal static class Standards {
+        public const string Path = "/standards";
+        internal static class Keys {
+            public const string ThreadSearch = "threadSearch";
+            public const string ThreadSort = "threadSort";
+            public const string Standard = "standard";
+            public const string Schedule = "schedule";
             public const string Selected = "selected";
         }
     }

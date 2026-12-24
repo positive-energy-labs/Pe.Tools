@@ -14,6 +14,7 @@ import {
 } from "../../src/agent/decision-key.ts";
 import {
   decisionBytes,
+  decisionsCommands,
   decisionSchema,
   readDecision,
   standing,
@@ -188,6 +189,61 @@ test("both orders of a pair give one key, and one element is not a pair", () => 
   );
   expect(decisionKeySchema.safeParse({ ...ruling, subject: b, pair: a }).success).toBe(false);
   expect(() => decisionKey({ ...ruling, subject: a, pair: a })).toThrow();
+});
+
+test("a cited region needs a page or a picture, and stays inside it", () => {
+  const sha256 = "1".repeat(64);
+  const region = { left: 0.1, top: 0.2, width: 0.3, height: 0.4 };
+  const stored = (citation: object) =>
+    decisionSchema.safeParse(value(25, { citations: [{ sha256, ...citation }] })).success;
+  const { v, recordedBy, recordedAt, proposedBy, replaces, ...decision } = value(25);
+  const sent = (citation: object) =>
+    decisionsCommands["decisions.record"].input.safeParse({
+      decision: { ...decision, citations: [citation] },
+      saw: [],
+    });
+  expect(file(value(25, { citations: [{ sha256, page: 2, region }] })).decision).toMatchObject({
+    citations: [{ sha256, page: 2, region }],
+  });
+  for (const place of [
+    { page: 2 },
+    { page: 2, mediaType: "application/pdf" },
+    { mediaType: "image/png" },
+  ]) {
+    expect(stored({ ...place, region })).toBe(true);
+    expect(sent({ sha256, ...place, region }).success).toBe(true);
+  }
+  expect(stored({ region })).toBe(false);
+  expect(stored({ mediaType: "application/pdf", region })).toBe(false);
+
+  for (const source of [{ sha256 }, { path: "sheet.png" }, { text: "words" }]) {
+    expect(sent({ ...source, region }).success).toBe(true);
+    const refused = sent({ ...source, mediaType: "text/plain", region });
+    expect(refused.error?.issues).toMatchObject([
+      { message: expect.stringContaining("needs a page, or a picture") },
+    ]);
+  }
+
+  for (const edge of [
+    { left: 0, top: 0, width: 1, height: 1 },
+    { left: 0.7, top: 0.7, width: 0.3, height: 0.3 },
+    { left: 0.9, top: 0, width: 0.1 + Number.EPSILON, height: 1 },
+  ])
+    expect(stored({ page: 1, region: edge })).toBe(true);
+  for (const wrong of [
+    { left: 0.8 },
+    { top: 0.7 },
+    { left: -0.1 },
+    { width: 0 },
+    { height: 0 },
+    { width: 1.1, left: 0 },
+    { left: 0.7 + 1e-6 },
+    { width: undefined },
+    { unit: "px" },
+  ]) {
+    expect(stored({ page: 1, region: { ...region, ...wrong } })).toBe(false);
+    expect(sent({ sha256, page: 1, region: { ...region, ...wrong } }).success).toBe(false);
+  }
 });
 
 test("canonical bytes ignore key order and set order, and the file reads back", () => {

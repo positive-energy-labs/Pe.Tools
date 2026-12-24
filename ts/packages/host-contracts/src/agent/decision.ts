@@ -13,6 +13,22 @@ import type { ExecutionTarget } from "./target.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 
 export const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
+const fraction = z.number().min(0).max(1);
+const ROUNDING = 1e-9;
+const regionSchema = z
+  .strictObject({
+    left: fraction,
+    top: fraction,
+    width: fraction.positive(),
+    height: fraction.positive(),
+  })
+  .refine(
+    ({ left, top, width, height }) => left + width <= 1 + ROUNDING && top + height <= 1 + ROUNDING,
+    "A region stays inside its page or picture: left + width and top + height are at most 1.",
+  )
+  .describe(
+    "The rectangle that backs up the value, as fractions (0 to 1) of the page or picture as displayed, from its top left corner. Needs page, or a picture.",
+  );
 const described = {
   label: z.string().min(1).optional(),
   page: z.number().int().positive().optional(),
@@ -21,14 +37,22 @@ const described = {
     .string()
     .regex(/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/)
     .optional(),
+  region: regionSchema.optional(),
 };
-export const citationSchema = z.strictObject({ sha256: sha256Schema, ...described });
+const citedShape = z.strictObject({ sha256: sha256Schema, ...described });
+type Placed = Pick<z.output<typeof citedShape>, "page" | "region" | "mediaType">;
+export const regionHasPlace = ({ region, page, mediaType }: Placed) =>
+  !region || page !== undefined || !!mediaType?.startsWith("image/");
+const NO_PLACE = "A region needs a page, or a picture (an image/ mediaType).";
+export const citationSchema = citedShape.refine(regionHasPlace, NO_PLACE);
 export type Citation = z.output<typeof citationSchema>;
-const citationSourceSchema = z.union([
-  z.strictObject({ path: z.string().min(1), sha256: sha256Schema.optional(), ...described }),
-  z.strictObject({ text: z.string().min(1), ...described }),
-  citationSchema,
-]);
+const citationSourceSchema = z
+  .union([
+    z.strictObject({ path: z.string().min(1), sha256: sha256Schema.optional(), ...described }),
+    z.strictObject({ text: z.string().min(1), ...described }),
+    citedShape,
+  ])
+  .refine((source) => source.mediaType === undefined || regionHasPlace(source), NO_PLACE);
 export type CitationSource = z.output<typeof citationSourceSchema>;
 const setOf = <S extends z.ZodType<string>>(item: S, min = 0) =>
   z
@@ -98,7 +122,7 @@ export const decisionsCommands = {
   },
   "decisions.record": {
     catalogEffect: "SessionWrite",
-    says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. The reply carries unusable, as decisions.read does. A value cites its sources in decision.citations, and each is stored beside the decision under its hash before the decision is written. A source is path (a document on this computer; also pass sha256, the hash of the document you read, and a file that has changed since is refused), text (words or JSON you composed, stored as UTF-8), or sha256 alone (a document a decision here already cites). Each may say label, page (counted from 1), supports (what it backs up) and mediaType. If any source cannot be read or stored, nothing is recorded. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
+    says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. The reply carries unusable, as decisions.read does. A value cites its sources in decision.citations, and each is stored beside the decision under its hash before the decision is written. A source is path (a document on this computer; also pass sha256, the hash of the document you read, and a file that has changed since is refused), text (words or JSON you composed, stored as UTF-8), or sha256 alone (a document a decision here already cites). Each may say label, page (counted from 1), region (the rectangle of that page, or of a picture), supports (what it backs up) and mediaType. If any source cannot be read or stored, nothing is recorded. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
     needs: "nothing",
     takesDocument: true,
     effect: "command",
