@@ -110,6 +110,30 @@ export const routeDeclarations = {
       },
     },
   },
+  captures: {
+    fields: { before: set(blank), after: set(blank), selected },
+    path: "/captures",
+    title: "Captures",
+    manifest: {
+      kind: "read",
+      needs: "nothing",
+      label: "Captures",
+      icon: "Images",
+      category: "Inspect changes",
+      blurb: "Compare two kept pictures of the same view",
+      aliases: ["captures", "pictures", "before", "after"],
+      exposure: "Main",
+      listed: false,
+      runtimeNeed: "Host; the kept pictures the address names",
+      surfaces: noMount,
+      panes: {
+        captures: {
+          title: "Captures",
+          purpose: "Show two kept pictures of one view side by side",
+        },
+      },
+    },
+  },
   chat: {
     fields: {
       threadSearch: field(
@@ -647,6 +671,31 @@ export const routeDeclarations = {
       },
     },
   },
+  schedules: {
+    fields: { schedule: { ...set(blank), document: true }, selected },
+    path: "/schedules",
+    title: "Schedules",
+    manifest: {
+      product: "schedules",
+      kind: "work",
+      needs: "project",
+      label: "Schedules",
+      icon: "Table2",
+      category: "Coordinate model data",
+      blurb: "Open a schedule and stage edits to its cells",
+      aliases: ["schedule", "sheet", "table"],
+      exposure: "Main",
+      listed: false,
+      runtimeNeed: "Revit for model reads and writes",
+      surfaces: noMount,
+      panes: {
+        sheet: {
+          title: "Schedule",
+          purpose: "Read and edit one schedule's rows",
+        },
+      },
+    },
+  },
   "session-admin": {
     path: "/session-admin",
     title: "Sessions",
@@ -697,6 +746,34 @@ export const routeDeclarations = {
         sheet: {
           title: "Settings",
           purpose: "Read and change settings at their saved home",
+        },
+      },
+    },
+  },
+  standards: {
+    fields: {
+      standard: set(blank),
+      schedule: { ...set(blank), document: true },
+      selected,
+    },
+    path: "/standards",
+    title: "Standards",
+    manifest: {
+      kind: "work",
+      needs: "project",
+      label: "Standards",
+      icon: "ListChecks",
+      category: "Coordinate model data",
+      blurb: "Compare a project schedule with a firm standard and update it in place",
+      aliases: ["standard", "schedule standard", "firm"],
+      exposure: "Main",
+      listed: false,
+      runtimeNeed: "Revit for model reads and writes",
+      surfaces: noMount,
+      panes: {
+        standards: {
+          title: "Standards",
+          purpose: "Preview and apply a standard to one schedule",
         },
       },
     },

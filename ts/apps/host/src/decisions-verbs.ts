@@ -7,6 +7,7 @@ import {
   type Citation,
   type CitationSource,
   type LastPerson,
+  regionHasPlace,
   sha256Schema,
 } from "@pe/host-contracts/agent";
 import {
@@ -154,6 +155,14 @@ const cite = Effect.fn("decisions.citeSources")(function* (
   sources: readonly CitationSource[],
 ) {
   const read = yield* Effect.forEach(sources, (source) => readSource(place, source));
+  const unplaced = read
+    .map((source) => ("bytes" in source ? source.described : source))
+    .find((source) => !regionHasPlace(source));
+  if (unplaced)
+    return yield* refuse(
+      "decision.citation-region",
+      `Nothing was recorded. The region cited in ${unplaced.label ?? "a document"} needs a page, or a picture. Pass page, or the picture's image/ mediaType.`,
+    );
   return yield* Effect.forEach(read, (source) =>
     "bytes" in source
       ? Effect.map(
