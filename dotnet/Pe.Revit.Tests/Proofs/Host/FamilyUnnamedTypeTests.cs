@@ -1,8 +1,8 @@
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.App.Host;
-using Pe.Revit.DocumentData.Families.Extraction;
-using Pe.Shared.HostContracts.Operations;
+using Pe.Revit.FamilyFoundry.Verify;
+using Pe.Revit.Operations;
+using Pe.Shared.RevitData.Families;
 using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Tests;
@@ -24,29 +24,41 @@ public sealed class FamilyUnnamedTypeTests {
             _ = Load(app, project, directory);
             var symbol = Symbols(project).Single();
             var native = NativeTypes(project);
-            Console.WriteLine($"[PE_UNNAMED] project symbols=[{symbol.Name}] family types={JsonConvert.SerializeObject(native)}");
             Assert.That(native, Is.EqualTo(new[] { " " }), "Revit names the only type of a family that never had one with one space");
             Assert.That(symbol.Name, Is.EqualTo(FamilyName), "the project shows that type under the family name");
 
             var filter = new LoadedFamiliesFilter { FamilyNames = [FamilyName] };
             var read = LoadedFamiliesReadTests.FreshRead(project, filter).Families.Single();
-            Console.WriteLine($"[PE_UNNAMED] matrix types={JsonConvert.SerializeObject(read.TypeNames)} proof={JsonConvert.SerializeObject(read.Parameters.Where(p => p.Definition.Identity.Name == "Proof").Select(p => p.ValuesPerType))}");
             Assert.That(read.TypeNames, Is.EqualTo(new[] { FamilyName }));
+            Assert.That(LoadedFamiliesReadTests.ReadAuthored(project, filter).Single().TypeNames, Is.EqualTo(read.TypeNames),
+                "the authored record names the type as the project does, so the matrix can reuse it");
 
             foreach (var value in new[] { "a", "b" }) {
                 var patch = new JObject { ["patch"] = new JObject { ["types"] = new JObject { [read.TypeNames.Single()] = new JObject { ["Proof"] = value } } } }.ToString();
                 var plan = FamilyFoundryBridgeOps.PlanFamilies(patch, project, [FamilyName]).Families.Single();
-                Console.WriteLine($"[PE_UNNAMED] plan={JsonConvert.SerializeObject(plan)}");
                 var id = plan.FamilyId!.Value;
                 var receipt = FamilyFoundryBridgeOps.ApplyFamilies(patch, new Dictionary<long, string> { [id] = plan.PlanHash }, project, null, null,
                     Path.Combine(directory, value), new Dictionary<long, string> { [id] = plan.FamilyName }).Receipts.Single();
-                Console.WriteLine($"[PE_UNNAMED] receipt={JsonConvert.SerializeObject(receipt)}");
-                Console.WriteLine($"[PE_UNNAMED] after symbols=[{string.Join("|", Symbols(project).Select(s => $"{s.Id.Value()}:{s.Name}={s.LookupParameter("Proof")?.AsString()}"))}] family types={JsonConvert.SerializeObject(NativeTypes(project))}");
                 Assert.That(receipt.Success && receipt.Converged, Is.True, receipt.Error);
                 Assert.That(plan.Changes.Select(c => (c.Section, c.Kind)), Is.EqualTo(new[] { ("types.cell", "Update") }), "the edit adds no type");
                 var after = Symbols(project).Single();
                 Assert.That((after.Id, after.Name, after.LookupParameter("Proof")?.AsString()), Is.EqualTo((symbol.Id, FamilyName, value)));
             }
+        } finally { RevitFamilyFixtureHarness.CloseDocument(project); }
+    }
+
+    [Test]
+    public void LoadTest_places_the_familys_only_unnamed_type() {
+        var app = this._ui.Application;
+        var directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory($"{nameof(FamilyUnnamedTypeTests)}-load");
+        var project = RevitFamilyFixtureHarness.CreateProjectDocument(app);
+        try {
+            var family = project.EditFamily(Load(app, project, directory));
+            try {
+                var row = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images")), new TransactRead(family)).Rows.Single();
+                Assert.That((row.Type, row.Error), Is.EqualTo((FamilyName, (string?)null)));
+                Assert.That(row.Id, Is.Not.Null);
+            } finally { _ = family.Close(false); }
         } finally { RevitFamilyFixtureHarness.CloseDocument(project); }
     }
 
@@ -67,6 +79,13 @@ public sealed class FamilyUnnamedTypeTests {
             using (var t = new Transaction(familyDocument, "Seed")) {
                 _ = t.Start();
                 _ = familyDocument.FamilyManager.AddParameter("Proof", GroupTypeId.Data, SpecTypeId.String.Text, false);
+                using var plane = Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero);
+                var loop = new CurveArray();
+                XYZ[] corners = [XYZ.Zero, new(2, 0, 0), new(2, 4, 0), new(0, 4, 0)];
+                for (var i = 0; i < 4; i++) loop.Append(Line.CreateBound(corners[i], corners[(i + 1) % 4]));
+                var profile = new CurveArrArray();
+                profile.Append(loop);
+                _ = familyDocument.FamilyCreate.NewExtrusion(true, profile, SketchPlane.Create(familyDocument, plane), 4);
                 Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
             path = RevitFamilyFixtureHarness.SaveDocumentCopy(familyDocument, directory, FamilyName);
