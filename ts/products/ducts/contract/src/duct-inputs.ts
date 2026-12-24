@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { subjects, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-code";
 import {
-  VALUE_SOURCES,
   validValueSchema,
   sourcedValueSchema as resolved,
   type ValueResolution,
@@ -40,7 +39,6 @@ export const elementSubjectRecord = <T extends z.ZodType>(value: T) =>
     error: (issue) => (issue.code === "invalid_key" ? elementSubjectMessage : undefined),
   });
 
-export const DUCT_INPUT_SOURCES = [...VALUE_SOURCES, "none"] as const;
 export type Resolved<T> = ValueResolution<T>;
 const stated = validValueSchema;
 export type Stated<T> = Extract<Resolved<T>, { status: "valid" }>;

@@ -13,7 +13,6 @@ import { catalogTableSchema } from "../duct-catalog.ts";
 import { ductsInputsSchema } from "../fans/calc-read.ts";
 import { fansCalcData } from "../fans/product.ts";
 import { decisionsReadingSchema } from "@pe/host-contracts/agent";
-import { statelessReadResponse } from "@pe/host-contracts/agent/value";
 import { stateCellSchema } from "@pe/host-contracts/agent/slots";
 
 const numberOrNull = z.number().nullable();
@@ -214,6 +213,5 @@ export const ductsPricingData = z.object({
   }),
   cells: z.array(stateCellSchema).default([]),
 });
-export const ductsPricingReadResponse = statelessReadResponse(ductsPricingData);
 export type DuctsNetworkData = z.infer<typeof ductsNetworkData>;
 export type DuctsPricingData = z.infer<typeof ductsPricingData>;
