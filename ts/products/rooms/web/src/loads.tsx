@@ -89,7 +89,9 @@ function Revision({ of, house }: { readonly of: Earlier; readonly house: House }
   return (
     <div className="grid gap-1">
       <p>
-        {names.map(({ name }) => name).join(", ")} still rest on the earlier {of.fileName}{" "}
+        Airflow accepted for{" "}
+        {names.length > 5 ? `${names.length} rooms` : names.map(({ name }) => name).join(", ")} is
+        from the earlier {of.fileName}{" "}
         <span className="font-mono text-ink-2">{of.sha256.slice(0, 7)}</span>
         {!of.error &&
           ` · ${["changed", "added", "removed"].map((kind) => `${count(kind)} ${kind}`).join(", ")}`}
@@ -113,6 +115,13 @@ function Revision({ of, house }: { readonly of: Earlier; readonly house: House }
   );
 }
 
+export function earlierHere(changes: ReportChanges | undefined, house: House) {
+  const here = new Set<string>(house.rooms.map(({ subject }) => subject));
+  return (changes?.earlier ?? []).filter(({ acceptedFor }) =>
+    acceptedFor.some((id) => here.has(id)),
+  );
+}
+
 export function ReportChangesSection({
   changes,
   house,
@@ -120,10 +129,7 @@ export function ReportChangesSection({
   readonly changes: ReportChanges;
   readonly house: House;
 }) {
-  const here = new Set<string>(house.rooms.map(({ subject }) => subject));
-  const earlier = changes.earlier.filter(({ acceptedFor }) =>
-    acceptedFor.some((id) => here.has(id)),
-  );
+  const earlier = earlierHere(changes, house);
   if (!earlier.length) return null;
   return (
     <section aria-label="Report changes" className="grid gap-1">
@@ -140,6 +146,9 @@ export function ReportChangesSection({
 
 function LoadsSide({ side }: { readonly side: Side }) {
   const calculated = side.mark === CALCULATED_MARK;
+  const total = [side.building.BuildingHeatingLoad, side.building.BuildingCoolingLoadNet].map(
+    amount,
+  );
   const numbers = (values: Values) => {
     const method = values.CalculatedPeakMethodForSystem?.value === true ? "Peak" : "Average";
     return [
@@ -157,11 +166,11 @@ function LoadsSide({ side }: { readonly side: Side }) {
       {side.error ? (
         <OutcomeLine kind="refused" text={side.error} />
       ) : (
-        <table className="tabular-nums">
+        <table>
           <thead className="text-ink-2">
             <tr>
               {["Btu/h", "heating", "sensible", "latent"].map((head, index) => (
-                <th key={head} scope="col" className={`px-1 ${index ? "text-end" : "text-start"}`}>
+                <th key={head} scope="col" className={`px-1 ${index ? "text-end" : "text-left"}`}>
                   {head}
                 </th>
               ))}
@@ -170,7 +179,7 @@ function LoadsSide({ side }: { readonly side: Side }) {
           <tbody>
             {side.systems.map(({ id, label, values }) => (
               <tr key={id}>
-                <th scope="row" className="px-1 text-start">
+                <th scope="row" className="px-1 text-left">
                   {label}
                 </th>
                 {numbers(values).map((value, index) => (
@@ -180,17 +189,17 @@ function LoadsSide({ side }: { readonly side: Side }) {
                 ))}
               </tr>
             ))}
-            <tr className="border-t border-line">
-              <th scope="row" className="px-1 text-start">
-                Whole building
-              </th>
-              <td className="px-1 text-end font-mono">
-                {amount(side.building.BuildingHeatingLoad) ?? "—"}
-              </td>
-              <td colSpan={2} className="px-1 text-end font-mono">
-                {amount(side.building.BuildingCoolingLoadNet) ?? "—"} net cooling
-              </td>
-            </tr>
+            {total.some(Boolean) && (
+              <tr className="border-t border-line">
+                <th scope="row" className="px-1 text-left">
+                  Whole building
+                </th>
+                <td className="px-1 text-end font-mono">{total[0] ?? "—"}</td>
+                <td colSpan={2} className="px-1 text-end font-mono">
+                  {total[1] ?? "—"} net cooling
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       )}
@@ -200,7 +209,7 @@ function LoadsSide({ side }: { readonly side: Side }) {
 
 export function LoadsBeside({ loads: { imported, calculated } }: { readonly loads: Loads }) {
   return calculated ? (
-    <div className="flex flex-wrap gap-x-8 gap-y-2">
+    <div className="flex flex-wrap gap-8">
       {imported && <LoadsSide side={imported} />}
       <LoadsSide side={calculated} />
     </div>

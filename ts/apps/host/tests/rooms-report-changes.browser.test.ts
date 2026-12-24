@@ -1,4 +1,4 @@
-import { openBrowser } from "@pe/browser";
+import { gestures, openBrowser } from "@pe/browser";
 import { routeAddress } from "@pe/host-contracts/agent";
 import { sha256Hex } from "@pe/host-core";
 import { CALCULATED_MARK, houseChoice, NO_TABLES } from "@pe/loads-contract/calculated-loads";
@@ -116,6 +116,7 @@ test("Chromium: Rooms and Takeoffs draw each room's shape, Report changes lists 
       writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
     };
     failed = () => shoot("failed");
+    const input = gestures(page);
     const text = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
     const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
     const cells = (label: string) =>
@@ -147,6 +148,17 @@ test("Chromium: Rooms and Takeoffs draw each room's shape, Report changes lists 
     const open = (url: string) => page.send("Page.navigate", { url: host.baseUrl + url });
 
     await open(routeAddress("rooms").link({ view: VIEW }, { target: DOC_KEY }));
+    await expect
+      .poll(() => shapes("Rooms of the house"), { timeout: 8_000 })
+      .toEqual(Array(3).fill({ inside: true, wide: true, drawn: true }));
+    await shoot("1-rooms-shapes");
+    const showReport = async () => {
+      const name = "report changes (4) · calculated loads";
+      await expect
+        .poll(() => input.click({ role: "radio", name }), { timeout: 8_000 })
+        .toMatchObject({ outcome: "done" });
+    };
+    await showReport();
     await says("Report changes up to made-up.r10");
     await says("1 added, 1 removed");
     expect(await cells("Changes since made-up.r10")).toEqual([
@@ -157,11 +169,8 @@ test("Chromium: Rooms and Takeoffs draw each room's shape, Report changes lists 
       ["103 Attic", "removed", "in the report", "—", "not matched"],
       ["104 Loft", "added", "—", "in the report", "not matched"],
     ]);
-    await expect
-      .poll(() => shapes("Rooms of the house"), { timeout: 8_000 })
-      .toEqual(Array(3).fill({ inside: true, wide: true, drawn: true }));
     await says(NO_TABLES);
-    await shoot("1-report-changes-no-tables");
+    await shoot("2-report-changes-no-tables");
 
     const settings = join(host.isolatedRoot, "shared-drive", "Software", "Pe.Tools", "Settings");
     mkdirSync(settings, { recursive: true });
@@ -170,6 +179,7 @@ test("Chromium: Rooms and Takeoffs draw each room's shape, Report changes lists 
       JSON.stringify({ manualJTables: file("made-up-tables.json", JSON.stringify(tables)) }),
     );
     await open(routeAddress("rooms").link({ view: VIEW }, { target: DOC_KEY }));
+    await showReport();
     await says("made-up-house.json");
     await expect.poll(text, { timeout: 8_000 }).not.toContain(NO_TABLES);
     const badges = await page.evaluate(
@@ -190,7 +200,10 @@ test("Chromium: Rooms and Takeoffs draw each room's shape, Report changes lists 
     expect(imported!.left).toBeLessThan(calculated!.left);
     expect(imported!.rows).toContain("24,000");
     expect(calculated!.rows).not.toContain("24,000");
-    await shoot("2-imported-beside-calculated");
+    await shoot("3-imported-beside-calculated");
+
+    await input.press("Escape");
+    await expect.poll(async () => (await shapes("Rooms of the house")).length).toBe(3);
 
     await open(routeAddress("takeoffs").link({ views: [VIEW] }, { target: DOC_KEY }));
     await expect
@@ -199,7 +212,7 @@ test("Chromium: Rooms and Takeoffs draw each room's shape, Report changes lists 
         { inside: true, wide: true, drawn: true },
         { inside: true, wide: false, drawn: true },
       ]);
-    await shoot("3-takeoffs-shapes");
+    await shoot("4-takeoffs-shapes");
   } catch (error) {
     await failed?.();
     throw error;

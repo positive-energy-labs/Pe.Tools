@@ -10,7 +10,9 @@ export function RoomShape({ rings }: { readonly rings: readonly (readonly [numbe
       aria-hidden
       data-room-shape
       viewBox={[-pad, -pad, width + 2 * pad, height + 2 * pad].join(" ")}
-      className="block h-5 w-8"
+      width={32}
+      height={20}
+      className="block"
     >
       <path
         d={rings
