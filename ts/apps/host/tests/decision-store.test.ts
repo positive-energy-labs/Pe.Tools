@@ -43,6 +43,7 @@ import {
   windowsRootChars,
 } from "../src/decisions-verbs.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { reaches } from "../src/local/content-store.ts";
 import { lastPersonState, sawPerson } from "../src/last-person.ts";
 import { bindProjectFolder } from "../src/project-home-action.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
@@ -1061,6 +1062,8 @@ test("A folder that cannot be listed refuses the read and the record, never a cl
   onTestFinished,
 }) => {
   const it = await splitProject(onTestFinished);
+  await it.ana.stop();
+  await it.ben.stop();
   for (const locked of [it.split, join(it.split, ".pe"), it.splitFiles, it.files(SET_A)]) {
     chmodSync(locked, 0);
     const read = await it.ben.read();
@@ -1184,3 +1187,175 @@ for (const level of [...LEVELS, "blobs"])
     expect(existsSync(own)).toBe(true);
     expect(archives.map(contents)).toEqual(before);
   });
+
+async function openLists(onTestFinished: Parameters<typeof shared>[0]) {
+  const shares = shared(onTestFinished);
+  const ana = shares.host("ana");
+  ana.saw("ana@firm");
+  const project = join(shares.drive, FOLDER);
+  const first = ok(await ana.record({ ...at, decision: citing, saw: [] }));
+  if (!first.recorded) throw Error("nothing was open, so it records");
+  const { homeId } = ok(await ana.run(decisionPlace(FOLDER, SET_A)));
+  const list = { tier: "project", homeId, relPath: `.pe/decisions/${SET_A}` } as const;
+  const setting = { tier: "project", homeId, relPath: "Settings/ducts.json" } as const;
+  const store = <A, E>(use: (content: ContentStore["Service"]) => Effect.Effect<A, E>) =>
+    ana.run(Effect.flatMap(ContentStore, use));
+  const settings = join(project, "Pe.Tools", "Settings");
+  const read = async () => {
+    ok(await ana.read());
+    ok(await ana.run(openCitationVerb(REPORT_SHA, at)));
+    ok(await store((content) => content.read(setting)));
+  };
+  await read();
+  const changes: ContentAddress[] = [];
+  const stop = Promise.withResolvers<void>();
+  const listening = store((content) =>
+    content.changes.pipe(
+      Stream.runForEach((change) => Effect.sync(() => changes.push(change))),
+      Effect.raceFirst(Effect.promise(() => stop.promise)),
+    ),
+  );
+  onTestFinished(async () => {
+    stop.resolve();
+    await listening;
+  });
+  const settled = async () => {
+    await sleep(300);
+    return changes.splice(0);
+  };
+  await settled();
+  const theirs = (why: string) => {
+    const bytes = decisionBytes({
+      v: 1,
+      ...value(JOIN, "ignore", why),
+      recordedBy: personKeySchema.parse("cy@firm"),
+      recordedAt: "2031-01-01T00:00:00.000Z",
+      proposedBy: { kind: "pea" },
+      replaces: [],
+    });
+    return { name: `${sha256Hex(bytes)}.json`, bytes };
+  };
+  const arrives = (folder: string, why: string) => {
+    const { name, bytes } = theirs(why);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, name), bytes);
+  };
+  return {
+    ...{ ...shares, ana, project, first: first.sha256, list, setting, settings },
+    ...{ store, read, settled, arrives },
+  };
+}
+
+test("After decisions, a cited document and settings are read, Pe holds one watch, on the project folder and not inside Pe.Tools", async ({
+  onTestFinished,
+}) => {
+  const it = await openLists(onTestFinished);
+  mkdirSync(it.settings);
+  await it.read();
+  await it.settled();
+  Object.assign(process.report, { excludeNetwork: true });
+  const { libuv } = process.report.getReport() as unknown as {
+    libuv: { type: string; filename?: string }[];
+  };
+  const held = libuv.flatMap(({ type, filename }) =>
+    type === "fs_event" && filename?.startsWith(it.project) ? [filename] : [],
+  );
+  expect(held.filter((path) => path === it.project)).toHaveLength(1);
+  expect(held).toHaveLength(new Set(held).size);
+  if (process.platform !== "linux") expect(held).toEqual([it.project]);
+});
+
+test("Renaming Pe.Tools as an archive while Pe runs: the next record starts a fresh Pe.Tools, and a coworker's file there refreshes the open list", async ({
+  onTestFinished,
+}) => {
+  const it = await openLists(onTestFinished);
+  const archive = join(it.project, "Pe.Tools 2025");
+  renameSync(join(it.project, "Pe.Tools"), archive);
+  expect(await it.settled()).toContainEqual(it.list);
+  const kept = contents(archive);
+  const fresh = ok(await it.ana.record({ ...at, decision: value(ROOM, 390, "New."), saw: [] }));
+  if (!fresh.recorded) throw Error("the archive is not read, so nothing is open");
+  expect(readdirSync(it.files(SET_A))).toEqual([`${fresh.sha256}.json`]);
+  await it.settled();
+  it.arrives(it.files(SET_A), "From another computer.");
+  expect(await it.settled()).toContainEqual(it.list);
+  expect(ok(await it.ana.read()).decisions).toHaveLength(2);
+  expect(contents(archive)).toEqual(kept);
+});
+
+test("Only a file for the open list or setting refreshes it: not temporary files, archives, other project files or Pe's own settings write", async ({
+  onTestFinished,
+}) => {
+  const it = await openLists(onTestFinished);
+  writeFileSync(join(it.project, "notes.pdf"), "x");
+  mkdirSync(join(it.project, "Drawings", ".pe", "decisions", SET_A), { recursive: true });
+  writeFileSync(join(it.project, "Drawings", ".pe", "decisions", SET_A, "a.json"), "x");
+  it.arrives(join(it.project, "Pe.Tools - old", ".pe", "decisions", SET_A), "Archived.");
+  writeFileSync(join(it.files(SET_A), "half.json.tmp"), "x");
+  writeFileSync(join(it.project, "Pe.Tools", "readme.txt"), "x");
+  expect(await it.settled()).toEqual([]);
+
+  it.arrives(join(it.project, "Pe 2.Tools", ".pe", "decisions", SET_A), "In a split copy.");
+  expect(await it.settled()).toContainEqual(it.list);
+
+  const save = (text: string) =>
+    it.store((content) => content.write(it.setting, new TextEncoder().encode(text), "any"));
+  ok(await save("{}"));
+  expect(await it.settled()).toContainEqual(it.setting);
+  ok(await save('{"designFriction":0.1}'));
+  expect(await it.settled()).toEqual([it.setting]);
+  writeFileSync(join(it.settings, "other.json"), "{}");
+  expect(await it.settled()).toEqual([]);
+  writeFileSync(join(it.settings, "ducts.json"), "{}");
+  expect(new Set((await it.settled()).map((change) => change.relPath))).toEqual(
+    new Set([it.setting.relPath]),
+  );
+});
+
+test("A project folder that goes away and comes back is watched again", async ({
+  onTestFinished,
+}) => {
+  const it = await openLists(onTestFinished);
+  const away = join(it.base, "away");
+  renameSync(it.project, away);
+  await it.settled();
+  expect(await it.ana.read()).toMatchObject({
+    failure: { problem: "decision.folder-unreachable" },
+  });
+  cpSync(away, it.project, { recursive: true });
+  await it.read();
+  await it.settled();
+  it.arrives(it.files(SET_A), "After it came back.");
+  expect(await it.settled()).toContainEqual(it.list);
+});
+
+test("A watch event without a name reaches every open list and setting; a named one only its own", () => {
+  const list = join("Pe.Tools", ".pe", "decisions", SET_A, "*");
+  const setting = join("Pe.Tools", "Settings", "ducts.json");
+  const reached = (event: string, name: string | null) =>
+    [list, setting].map((path) => reaches(path, event, name));
+  for (const event of ["change", "rename"]) expect(reached(event, null)).toEqual([true, true]);
+  expect(reached("rename", "Pe.Tools")).toEqual([true, true]);
+  expect(reached("change", "Pe.Tools")).toEqual([false, false]);
+  const folder = join("Pe 2.Tools", ".pe", "decisions", SET_A);
+  expect(reached("change", folder)).toEqual([false, false]);
+  expect(reached("rename", join(folder, "a.json"))).toEqual([true, false]);
+  expect(reached("rename", join(folder, "a.json.tmp"))).toEqual([false, false]);
+  expect(reached("change", setting)).toEqual([false, true]);
+});
+
+test("A folder in the project that Pe may not open never stops it from reading settings or decisions", async ({
+  onTestFinished,
+}) => {
+  const it = await openLists(onTestFinished);
+  await it.ana.stop();
+  mkdirSync(join(it.project, "Private"), { mode: 0 });
+  onTestFinished(() => chmodSync(join(it.project, "Private"), 0o700));
+  mkdirSync(it.settings);
+  writeFileSync(join(it.settings, "ducts.json"), "{}");
+  ok(await it.ana.run(decisionPlace(FOLDER, SET_A)));
+  expect(ok(await it.store((content) => content.read(it.setting)))).toMatchObject({
+    value: { sizeBytes: 2 },
+  });
+  expect(ok(await it.ana.read())).toMatchObject({ decisions: { length: 1 } });
+});
