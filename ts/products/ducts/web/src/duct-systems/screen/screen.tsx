@@ -88,6 +88,8 @@ import { useGroupEncoding } from "../../encoding/use-encoding.ts";
 import { BarRules, systemNoteCount, systemRowParts } from "./bar.tsx";
 import { FanFacts, fanFacts, type FanFact } from "./fan-sections.tsx";
 import { Inbox, type FanVerbs } from "./inbox.tsx";
+import { RoomAirflow } from "./room-airflow.tsx";
+import { isRoomTerminals } from "@pe/ducts-domain/room-terminals";
 import { useDrawing } from "./words.tsx";
 import { grilleLabels } from "./labels.ts";
 import { DuctsPicture } from "./picture.tsx";
@@ -220,6 +222,7 @@ function useNetworkData(pane: DuctsPaneProps) {
     scopeCommand,
     fanRoster: held?.fanRows ?? [],
     decisions,
+    roomTerminals: held?.roomTerminals,
     draft: workDoc,
     edit: pendingCount(workDoc),
     search,
@@ -518,18 +521,25 @@ function ScopedInbox({
   const focused = inbox
     ? focusRow(
         issueOf(selected) || selected,
-        new Set(
-          [...inbox.fix, ...inbox.set, ...inbox.check, ...inbox.diagnostics].map((row) => row.key),
-        ),
+        new Set([...inbox.fix, ...inbox.set, ...inbox.diagnostics].map((row) => row.key)),
       )
     : null;
   const handles: FanVerbs = { render: commands };
   const [role, setRole] = useState<RulingDraft | null>(null);
   const reading = data.decisions && {
     ...data.decisions,
-    decisions: data.decisions.decisions.filter(({ key }) => key.product === "ducts"),
+    decisions: data.decisions.decisions.filter(
+      ({ key }) => key.product === "ducts" && !isRoomTerminals(key),
+    ),
   };
   const drafts = [...pendingRulings(data.draft, data.decisions), ...(role ? [role] : [])];
+  const onlyRooms =
+    !!data.roomTerminals?.length &&
+    !!reading &&
+    !reading.problem &&
+    !reading.unusable &&
+    !reading.decisions.length &&
+    !drafts.length;
   const elements = ductElements(snapshot);
   const nameOf = subjectNamer(snapshot);
   const drafted = ({ segment, key, to }: RulingDraft) => {
@@ -560,12 +570,20 @@ function ScopedInbox({
   };
   return (
     <NetworkFrame data={data}>
-      {reading && (
+      {reading && !onlyRooms && (
         <Decisions
           reading={reading}
           at={{ target: pane.target }}
           drafts={drafts.map(drafted)}
           record={record}
+        />
+      )}
+      {data.roomTerminals && (
+        <RoomAirflow
+          recorded={data.roomTerminals}
+          offer={pane.rooms}
+          refusal={reading?.problem?.message ?? null}
+          record={pane.record}
         />
       )}
       {inbox && (
@@ -637,9 +655,7 @@ function ScopedNetworkPicture({
     () =>
       new Map(
         inbox
-          ? [...inbox.fix, ...inbox.set, ...inbox.check, ...inbox.diagnostics].map(
-              (row) => [row.key, row] as const,
-            )
+          ? [...inbox.fix, ...inbox.set, ...inbox.diagnostics].map((row) => [row.key, row] as const)
           : [],
       ),
     [inbox],

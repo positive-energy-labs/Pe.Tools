@@ -1,4 +1,5 @@
 import type { DuctsApplyInput } from "@pe/ducts-contract/duct-systems/ducts";
+import { ROOM_FLOW } from "../../room-terminals.ts";
 import type { BuildCalcInput } from "./build.ts";
 import { isCompleteClaim, type CompleteClaim, type DomainClaim } from "./encounters.ts";
 import type { Calc } from "./types.ts";
@@ -106,6 +107,7 @@ export function mintWriteRequest(
             ? inputs.terminals[String(n.id)]?.cfm
             : inputs.units[String(n.id)]?.cfm;
         if (value?.status !== "valid" || !["Work", "run"].includes(value.source)) return [];
+        if (value.ref.startsWith(ROOM_FLOW)) return [];
         const authored = (kind === "terminal" ? slots.terminalFlow : slots.fanFlow) ?? undefined;
         const observed = n.flowParameter;
         const slot = authored ?? observed;
