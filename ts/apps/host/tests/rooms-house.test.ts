@@ -1,6 +1,6 @@
 import { sha256Hex } from "@pe/host-core";
 import { citedDocument, readDecisions } from "@pe/host-core/decisions";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import { mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -252,7 +252,13 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
   try {
     const seen = room(await b.house(), "Kitchen");
     expect(seen).toMatchObject({
-      accepted: [{ cfm: 120, by: "ana@firm" }],
+      accepted: [
+        {
+          cfm: 120,
+          by: "ana@firm",
+          citations: [{ sha256: sha256Hex(Buffer.from(reportBytes(FIRST))), label: "clinic.r10" }],
+        },
+      ],
       review: { state: "cant-check", reason: "no load report is chosen on this computer" },
     });
     const [place, all] = await settle(
@@ -276,9 +282,9 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
       },
     });
     const opened = await settle(
-      citedDocument(place, decision.citation!).pipe(Effect.provide(b.services)),
+      citedDocument(place, decision.citations![0]!.sha256).pipe(Effect.provide(b.services)),
     );
-    expect(new TextDecoder().decode(Option.getOrThrow(opened))).toBe(reportBytes(FIRST));
+    expect(new TextDecoder().decode(opened)).toBe(reportBytes(FIRST));
 
     const path = join(other, "clinic.r10");
     writeFileSync(path, reportBytes([reportRow(1, "Garage", 120, 150), ...FIRST.slice(1)]));

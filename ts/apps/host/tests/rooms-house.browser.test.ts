@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import { DOC_KEY } from "./action-host.ts";
+import { DOC_KEY, rawHttp } from "./action-host.ts";
 import { bootRooms, reportBytes, reportRow } from "./rooms-house-world.ts";
 
 const shots = join(import.meta.dirname, "../../../../.artifacts/rooms-house");
@@ -131,6 +131,16 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
       await expect
         .poll(async () => (await room(name)).accepted.map((value) => value.cfm), { timeout: 8_000 })
         .toEqual([cfm]);
+    await says("from clinic.r10");
+    const cited = await page.evaluate(() => {
+      const link = document.querySelector<HTMLAnchorElement>('a[href^="/pe/citations/"]')!;
+      return link.href;
+    });
+    const { headers, text: opened } = await rawHttp(cited, {
+      headers: { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", accept: "text/html" },
+    });
+    expect(headers["content-disposition"]).toContain("clinic.r10");
+    expect(opened).toBe(readFileSync(path, "utf8"));
     await shoot("3-accepted");
 
     report(140);

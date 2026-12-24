@@ -1,9 +1,13 @@
 import {
+  citationPlaceSchema,
   decisionSetIdSchema,
   decisionsCommands,
   type Actor,
   type Caller,
+  type Citation,
+  type CitationSource,
   type LastPerson,
+  sha256Schema,
 } from "@pe/host-contracts/agent";
 import {
   ContentStore,
@@ -17,6 +21,8 @@ import {
 } from "@pe/host-core";
 import {
   citeDocument,
+  citedDocument,
+  foldDecisions,
   folderUnreachable,
   MOVED_OR_COPY,
   readDecisions,
@@ -31,6 +37,7 @@ import { desktopProject } from "@pe/host-internal/home-files";
 import { projectHomeAcceptance } from "@pe/host-internal/target-homes";
 import { Effect, Option, Schema, type Context } from "effect";
 import { readFile } from "node:fs/promises";
+import { extname } from "node:path";
 import type { z } from "zod";
 import { refreshProjectContent } from "./content-roots.ts";
 import { keepProjectFolder, projectFolders } from "./file-homes.ts";
@@ -90,6 +97,106 @@ type RecordInput = z.output<(typeof decisionsCommands)["decisions.record"]["inpu
 export const readDecisionsVerb = (input: ReadInput, document?: Targeted) =>
   Effect.flatMap(placeOf(input, document), (place) => readDecisions(place, input.key));
 
+const SHOWN_MEDIA: Readonly<Record<string, string>> = {
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".json": "application/json",
+  ".txt": "text/plain",
+};
+
+const readSource = Effect.fn("decisions.readSource")(function* (
+  place: DecisionPlace,
+  source: CitationSource,
+) {
+  if ("text" in source) {
+    const { text, ...described } = source;
+    const bytes: Uint8Array = new TextEncoder().encode(text);
+    return { bytes, described: { mediaType: "text/plain", ...described } };
+  }
+  if (!("path" in source)) {
+    yield* citedDocument(place, source.sha256);
+    return source;
+  }
+  const { path, sha256, ...described } = source;
+  const bytes: Uint8Array = yield* Effect.tryPromise({
+    try: () => readFile(path),
+    catch: (error) =>
+      refuse(
+        "decision.citation",
+        `Nothing was recorded. The cited document ${path} could not be read on this computer: ${String(error)}`,
+      ),
+  });
+  if (sha256 !== undefined && sha256Hex(bytes) !== sha256)
+    return yield* refuse(
+      "decision.citation-changed",
+      `Nothing was recorded. ${path} has changed since it was read. Read it again, then record.`,
+    );
+  const mediaType = SHOWN_MEDIA[extname(path).toLowerCase()];
+  return {
+    bytes,
+    described: {
+      label: path.split(/[\\/]/).at(-1)!,
+      ...(mediaType && { mediaType }),
+      ...described,
+    },
+  };
+});
+
+const cite = Effect.fn("decisions.citeSources")(function* (
+  place: DecisionPlace,
+  sources: readonly CitationSource[],
+) {
+  const read = yield* Effect.forEach(sources, (source) => readSource(place, source));
+  return yield* Effect.forEach(read, (source) =>
+    "bytes" in source
+      ? Effect.map(
+          citeDocument(place, source.bytes),
+          (sha256): Citation => ({ sha256, ...source.described }),
+        )
+      : Effect.succeed(source),
+  );
+});
+
+export const openCitationVerb = Effect.fn("decisions.openCitation")(function* (
+  named: string,
+  query: unknown,
+) {
+  const sha256 = sha256Schema.safeParse(named).data;
+  if (!sha256)
+    return yield* refuse(
+      "decision.citation-name",
+      "A cited document is opened by its sha256: 64 lowercase hex digits.",
+      400,
+    );
+  const { document, ...at } = citationPlaceSchema.parse(query);
+  const place = yield* placeOf(at, document && { key: document });
+  const { files } = yield* foldDecisions(place);
+  const cited = files
+    .flatMap(({ decision }) => (decision.kind === "value" && decision.citations) || [])
+    .filter((citation) => citation.sha256 === sha256);
+  if (!cited.length)
+    return yield* refuse(
+      "decision.citation-unknown",
+      `No decision read from ${place.label} cites ${sha256}. The decision may still be arriving.`,
+      404,
+    );
+  const bytes = yield* citedDocument(place, sha256);
+  const mediaType = cited.find((citation) => citation.mediaType)?.mediaType;
+  const shown = mediaType && Object.values(SHOWN_MEDIA).includes(mediaType) ? mediaType : null;
+  const charset = shown === "text/plain" || shown === "application/json" ? "; charset=utf-8" : "";
+  const label = cited.find((citation) => citation.label)?.label ?? sha256;
+  return new Response(bytes as Uint8Array<ArrayBuffer>, {
+    headers: {
+      "content-type": shown ? shown + charset : "application/octet-stream",
+      "content-disposition": `${shown ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(label.toWellFormed())}`,
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, no-store",
+    },
+  });
+});
+
 export const recordDecisionVerb = Effect.fn("decisions.recordVerb")(function* (
   input: RecordInput,
   document: Targeted,
@@ -101,29 +208,14 @@ export const recordDecisionVerb = Effect.fn("decisions.recordVerb")(function* (
   const byPerson = caller.kind === "human" || caller.kind === "page";
   const proposedBy: Actor = byPerson ? (input.proposedBy ?? person) : { kind: "pea" };
   const accepted = byPerson && proposedBy.kind === "pea" ? { acceptedBy: recordedBy } : {};
-  const { citePath, citeSha256, decision } = input;
-  if (citePath !== undefined && decision.kind !== "value")
-    return yield* refuse("decision.citation", "Only a value cites a document.", 422);
-  let citation = {};
-  if (citePath !== undefined) {
-    const bytes = yield* Effect.tryPromise({
-      try: () => readFile(citePath),
-      catch: (error) =>
-        refuse(
-          "decision.citation",
-          `The cited document ${citePath} could not be read on this computer: ${String(error)}`,
-        ),
-    });
-    if (citeSha256 !== undefined && sha256Hex(bytes) !== citeSha256)
-      return yield* refuse(
-        "decision.citation-changed",
-        `Nothing was recorded. ${citePath} has changed since it was read. Read it again, then record.`,
-      );
-    citation = { citation: yield* citeDocument(place, bytes) };
-  }
+  const { decision } = input;
+  const draft =
+    decision.kind === "value"
+      ? { ...decision, citations: decision.citations && (yield* cite(place, decision.citations)) }
+      : decision;
   const outcome = yield* recordDecision(
     place,
-    { ...decision, ...citation, proposedBy, ...accepted },
+    { ...draft, proposedBy, ...accepted },
     recordedBy,
     input.saw,
   );
@@ -211,11 +303,12 @@ const foldersVerb = (
       refuse("decision.folder", error instanceof Error ? error.message : String(error), 422),
   });
 
-export type DecisionServices = Context.Context<CacheDb | ContentStore | LastPerson | RevitFleet>;
+export type DecisionService = CacheDb | ContentStore | LastPerson | RevitFleet;
+export type DecisionServices = Context.Context<DecisionService>;
 
 const settle =
   (services: DecisionServices | undefined) =>
-  <A, E>(verb: Effect.Effect<A, E, CacheDb | ContentStore | LastPerson | RevitFleet>) => {
+  <A, E>(verb: Effect.Effect<A, E, DecisionService>) => {
     const provided: Effect.Effect<A, E | Refused> = services
       ? Effect.provide(verb, services)
       : Effect.fail(refuse("decision.store", "This host has no decision store.", 503));
@@ -227,6 +320,11 @@ const settle =
       ),
     );
   };
+
+export const openCitation =
+  (services: DecisionServices) =>
+  (...args: Parameters<typeof openCitationVerb>) =>
+    settle(services)(openCitationVerb(...args));
 
 export const documentDecisions = (services: DecisionServices): DocumentDecisions => ({
   record: (...args) => settle(services)(recordDecisionVerb(...args)),
@@ -248,9 +346,8 @@ export function decisionsExecutors(
       consumes: [],
       footprint: [],
     });
-  const settled = <A, E>(
-    verb: Effect.Effect<A, E, CacheDb | ContentStore | LastPerson | RevitFleet>,
-  ) => Effect.map(settle(services)(verb), (result) => ({ result }));
+  const settled = <A, E>(verb: Effect.Effect<A, E, DecisionService>) =>
+    Effect.map(settle(services)(verb), (result) => ({ result }));
   const { "decisions.read": read, "decisions.record": record } = decisionsCommands;
   return {
     "decisions.read": defineCommand(

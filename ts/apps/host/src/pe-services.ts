@@ -64,6 +64,7 @@ import { createContributionContent } from "./content-catalog.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { publishFeedSources } from "./feed.ts";
 import { openedProjectFolders } from "./file-homes.ts";
+import { openCitation, type DecisionService } from "./decisions-verbs.ts";
 import { lastPersonState, signInKeeper } from "./last-person.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { importShippedPods } from "./installed-pods.ts";
@@ -156,6 +157,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const revitRead = yield* RevitRead;
   const spaceObservations = yield* SpaceObservations;
   const space = yield* Effect.context<SpaceServices>();
+  const decisionServices = yield* Effect.context<DecisionService>();
   const journal = yield* ActionJournal;
   const readDoor = yield* ReadDoor;
   const history = yield* CheckpointHistory;
@@ -464,6 +466,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     timeline,
     runRouteEffect,
     workspace: hostWork.workspace,
+    openCitation: (...cited) => runPort(openCitation(decisionServices)(...cited)),
     runSpace: (work) => runPort(Effect.provideContext(work, space)),
     seq: () => facts.last,
     readGraph: (raw, headers, identity) =>

@@ -33,6 +33,7 @@ import { workWriteCommands } from "@pe/host-contracts/agent/write-intent";
 import { stateCellSchema } from "@pe/host-contracts/agent/slots";
 import {
   decisionSubjectSchema,
+  citationSchema,
   inputsCheckSchema,
   sha256Schema,
   type Immutable,
@@ -142,7 +143,13 @@ const house = contract("rooms.house", {
         offer: z.record(supply, z.number().nullable()).nullable(),
         blocked: z.string().nullable(),
         accepted: z.array(
-          z.object({ cfm: z.number(), by: z.string(), at: z.string(), sha256: sha256Schema }),
+          z.object({
+            cfm: z.number(),
+            by: z.string(),
+            at: z.string(),
+            sha256: sha256Schema,
+            citations: z.array(citationSchema),
+          }),
         ),
         inEffect: sha256Schema.nullable(),
         contested: z.boolean(),

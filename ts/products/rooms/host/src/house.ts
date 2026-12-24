@@ -178,7 +178,15 @@ const readHouse = Effect.fn("Rooms.readHouse")(function* (deps: Deps, target: Do
         matchSaw: matches.get(room.subject)?.replaces ?? [],
         accepted: (cfm?.open ?? []).flatMap(({ sha256, decision }) =>
           decision.kind === "value" && typeof decision.value === "number"
-            ? [{ cfm: decision.value, by: decision.recordedBy, at: decision.recordedAt, sha256 }]
+            ? [
+                {
+                  cfm: decision.value,
+                  by: decision.recordedBy,
+                  at: decision.recordedAt,
+                  sha256,
+                  citations: decision.citations ?? [],
+                },
+              ]
             : [],
         ),
         inEffect: cfm?.inEffect?.sha256 ?? null,
@@ -254,10 +262,8 @@ const decide =
           return {
             prepared: [
               {
-                decision: { kind: "value", why, ...decided },
+                decision: { kind: "value", why, ...decided, citations: [{ path, sha256 }] },
                 saw: asked.saw,
-                citePath: path,
-                citeSha256: sha256,
               },
               target,
               ctx.by.caller,

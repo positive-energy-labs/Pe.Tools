@@ -197,7 +197,24 @@ test("canonical bytes ignore key order and set order, and the file reads back", 
     covers: [otherS, ductS, otherS],
     inputs: [{ reading: "mep.system.members", values: { flow: { value: 1.2, unit: "L/s" } } }],
   };
-  const written = value(25, { replaces: [y, x], basis, citation: x });
+  const written = value(25, {
+    replaces: [y, x],
+    basis,
+    citations: [
+      { sha256: x, page: 4 },
+      { sha256: x, page: 9 },
+    ],
+  });
+  for (const citations of [
+    [],
+    x,
+    [{ sha256: "x" }],
+    [{ sha256: x, page: 0 }],
+    [{ sha256: x, path: "/a" }],
+    [{ sha256: x, mediaType: "text/html\r\nx: y" }],
+  ])
+    expect(decisionSchema.safeParse(value(25, { citations })).success).toBe(false);
+  expect(decisionSchema.safeParse(value(25, { citation: x })).success).toBe(false);
   const reordered = Object.fromEntries(
     Object.entries({
       ...written,
