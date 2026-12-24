@@ -2137,11 +2137,11 @@ process.exit(1);
       },
     });
     try {
-      const uiState = await rawHttp(`${host.baseUrl}/pages/ui/state`, {
+      const uiEvents = await rawHttp(`${host.baseUrl}/pages/ui/events`, {
         method: "GET",
         headers: { "sec-fetch-site": "same-origin" },
       });
-      expect(uiState.status, uiState.text).toBe(403);
+      expect(uiEvents.status, uiEvents.text).toBe(403);
 
       const uiAct = await rawHttp(`${host.baseUrl}/pages/ui/act`, {
         method: "POST",

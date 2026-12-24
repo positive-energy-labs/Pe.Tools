@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserPage } from "@pe/browser";
-import type { DocumentInfo } from "@pe/host-contracts/pe-revit-contract";
+import type { DocumentInfo, DocumentLineageEvent } from "@pe/host-contracts/pe-revit-contract";
 import { fakeSdk, openRevit, sessionCensus, type SdkReply } from "../isolated-home/fake-sdk.ts";
 import { log, openPage, press, startHost, until as untilFor } from "./crossing-page.ts";
 import { exited, stopOwned } from "./owned-runtime.ts";
@@ -113,11 +113,21 @@ const tower = doc("Tower");
 const annex = doc("Annex", { isWorkshared: false, stamp: { isModified: true, saves: 1 } });
 const cloud = doc("Cloud tower", { isCloud: true, stamp: { isModified: true, saves: 1 } });
 const frozen = [doc("Icebox"), { ...annex, title: "Frozen annex", openId: "open-frozen" }];
+const detached: DocumentLineageEvent = {
+  fromFence: null,
+  fromKey: "doc-Source" as DocumentInfo["key"] & string,
+  incarnationId: "inc-1",
+  kind: "detach",
+  lineageId: "lineage-1",
+  seq: 1,
+  toFence: { incarnationId: "inc-1", keyEpoch: 1, openId: "open-Detached" },
+  toKey: "doc-Detached" as DocumentInfo["key"] & string,
+};
 const say = (towerHoldings: object | null) =>
   sdk.say({
     replies: {
       "session list": sessionCensus([
-        openRevit(revit, [tower, annex]),
+        openRevit(revit, [tower, annex], { bridge: { lineage: [detached] } }),
         openRevit(cloudRevit, [cloud]),
         openRevit(frozenRevit, frozen, { bridge: { unresponsive: true } }),
       ]),

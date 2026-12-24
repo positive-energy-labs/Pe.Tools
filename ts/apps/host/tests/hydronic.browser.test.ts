@@ -243,6 +243,7 @@ test("Chromium: Hydronic keeps limits and diameters, records one, shares its res
     expect(await text()).not.toContain("The model has changed since");
     await input.shot(join(shots, "1-chosen-1600.png"));
 
+    expect(await text()).toContain("Larger than needed, not applied yet");
     expect(files()).toEqual([]);
     await press("Record", 0);
     await expect.poll(text).toContain("Write a reason first");
@@ -332,6 +333,13 @@ test("Chromium: Hydronic keeps limits and diameters, records one, shares its res
     expect(model.diameters.get(0)).toBe(40);
     await expect.poll(async () => (await grid())[1]?.[1]).toBe("40");
     expect(await text()).toContain("Hydronic Supply 1 was read");
+    expect(await valueOf(pod.diameterOf(0))).toBe("40");
+    expect(await text()).not.toContain("not applied yet");
+    expect(
+      await pod.inPage(
+        `[...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Apply chosen diameters").getAttribute("aria-disabled")`,
+      ),
+    ).toBe("true");
     await input.shot(join(shots, "2-applied-1600.png"));
 
     const other = await browser.page();

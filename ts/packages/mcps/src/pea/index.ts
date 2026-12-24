@@ -4,7 +4,7 @@ import { createReadDocumentTool } from "../shared/read-document.ts";
 import { createCaptureViewTool } from "../shared/capture-view.ts";
 import { diagram } from "../shared/diagram.ts";
 import { revitDocsFetch, revitDocsSearch } from "../shared/revit-docs.ts";
-import { peDo, peFeedback, peFind, pePageAppend, peRead } from "./capability-tools.ts";
+import { peDo, peFeedback, peFind, peRead } from "./capability-tools.ts";
 export { peDo, peFind, peRead } from "./capability-tools.ts";
 export { PeaCliCommands, assertKnownCliOptions } from "./PeaCliCommands.ts";
 
@@ -37,7 +37,6 @@ export const peaProductTools = {
   pe_find: peFind,
   pe_read: peRead,
   pe_do: peDo,
-  pe_page_append: pePageAppend,
   pe_feedback: peFeedback,
   capture_view: captureView,
   read_image: readImage,
@@ -51,7 +50,6 @@ export const peaToolLabels: Readonly<Record<keyof typeof peaProductTools, string
   pe_find: "Find a capability",
   pe_read: "Read",
   pe_do: "Do",
-  pe_page_append: "Add to a page",
   pe_feedback: "Report a tooling defect",
   capture_view: "Capture a view",
   read_image: "Look at an image",

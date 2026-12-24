@@ -34,63 +34,61 @@ pe-do button{bottom:0}
 <script>
   const documentId = String(crypto.getRandomValues(new Uint32Array(2)));
   document.body.dataset.documentId = documentId;
-  const kernel = pe.state({
-    base: 0, reduce: (count) => count + 1, render: count => document.body.dataset.count = count,
-    describe: () => documentId,
-  });
   const command = document.querySelector("pe-do");
   const button = document.querySelector("#note");
-  button.addEventListener("click", async () => {
-    await (await kernel).fire({type: "note", documentId});
+  let by = "status";
+  button.addEventListener("click", () => {
+    by = "note";
+    command.press();
   });
-  kernel.then(() => {
-    const ready = () => {
-      if (command.dataset.state === "ready") {
-        button.disabled = false;
-        observer.disconnect();
-      }
-    };
-    const observer = new MutationObserver(ready);
-    observer.observe(command, { attributes: true, attributeFilter: ["data-state"] });
-    ready();
-  });
-  command.addEventListener("pe-do", async ({ detail }) => {
-    await (await kernel).fire({type: "host-status", documentId, state: detail.state});
+  const ready = () => {
+    if (command.dataset.state !== "ready") return;
+    button.disabled = false;
+    observer.disconnect();
+  };
+  const observer = new MutationObserver(ready);
+  observer.observe(command, { attributes: true, attributeFilter: ["data-state"] });
+  ready();
+  command.addEventListener("pe-do", ({ detail }) => {
+    document.body.dataset[by] = detail.state;
+    by = "status";
   });
 </script>`;
 
-type PageState = {
-  text: string | null;
-  events: { origin: string; event: { type: string; documentId: string; state?: string } }[];
-};
+const bodyData = (tab: BrowserPage, name: string) =>
+  tab.evaluate(
+    (pageSlug, key) =>
+      document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)?.contentDocument
+        ?.body?.dataset[key] ?? null,
+    slug,
+    name,
+  );
 
-async function readState(origin: string): Promise<PageState> {
-  const response = await fetch(`${origin}/pages/${slug}/state`, {
-    signal: AbortSignal.timeout(10_000),
-  });
-  assert.equal(response.status, 200);
-  return response.json();
+async function freshDocument(tab: BrowserPage, previous: string | null) {
+  return wait(
+    async () => {
+      const id = await bodyData(tab, "documentId");
+      const ready = await tab.evaluate(
+        (pageSlug) =>
+          document
+            .querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)
+            ?.contentDocument?.querySelector<HTMLButtonElement>("#note")?.disabled === false,
+        slug,
+      );
+      return id && id !== previous && ready ? id : undefined;
+    },
+    "same-origin Page drew a new document",
+    30_000,
+  );
 }
 
 async function openPage(tab: BrowserPage, origin: string, previous: string | null) {
   const navigation = await tab.send("Page.navigate", { url: `${origin}/pages/${slug}/` });
   assert.equal(navigation.errorText, undefined);
-  return wait(
-    async () => {
-      const id = await tab.evaluate(
-        (pageSlug) =>
-          document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)
-            ?.contentDocument?.body?.dataset.documentId ?? null,
-        slug,
-      );
-      return id && id !== previous && (await readState(origin)).text === id ? id : undefined;
-    },
-    "same-origin Page wrote a new document ID",
-    30_000,
-  );
+  return freshDocument(tab, previous);
 }
 
-async function write(tab: BrowserPage, origin: string, documentId: string) {
+async function write(tab: BrowserPage, origin: string) {
   await tab.evaluate((pageSlug) => {
     const frame = document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)!;
     function observe(event: MessageEvent) {
@@ -114,9 +112,8 @@ async function write(tab: BrowserPage, origin: string, documentId: string) {
   );
   assert.deepEqual(message, { mounted: true, origin, data: { kind: "pe.focus-return" } });
   await wait(
-    async () =>
-      (await readState(origin)).events.find(({ event }) => event.documentId === documentId),
-    `Page document ${documentId} committed its note`,
+    async () => ((await bodyData(tab, "note")) === "succeeded" ? true : undefined),
+    "the note ran host.status as this Page",
     15_000,
   );
 }
@@ -166,6 +163,7 @@ function observeRequests(tab: BrowserPage) {
           ["/pe/route-state/takeoffs/history", null],
         ]);
       assert.deepEqual(calls, [
+        ["/pe/do op:host.status", slug],
         ["/pe/do op:host.status", slug],
         ["/pe/route-state/takeoffs/apply", slug],
         ["/pe/route-state/takeoffs/apply", null],
@@ -357,7 +355,6 @@ async function visit(reopened: boolean) {
       await first.send("Network.enable");
       if (reopened) {
         await openPage(first, origin, null);
-        assert.equal((await readState(origin)).events.length, 3);
         await verifyWork(first, wire.service(), true);
         wire.check(true);
         return;
@@ -366,49 +363,18 @@ async function visit(reopened: boolean) {
       assert.notEqual(first.targetId, second.targetId);
       const firstDocument = await openPage(first, origin, null);
       const secondDocument = await openPage(second, origin, firstDocument);
-      await write(first, origin, firstDocument);
-      await write(second, origin, secondDocument);
-
-      const { events } = await readState(origin);
-      assert.deepEqual(
-        events.map((row) => [row.origin, row.event]),
-        [
-          ["page", { type: "note", documentId: firstDocument }],
-          ["page", { type: "note", documentId: secondDocument }],
-        ],
-      );
+      await write(first, origin);
+      await write(second, origin);
       await clickFrame(first, slug, "pe-do button");
-      const observed = await wait(
-        async () =>
-          (await readState(origin)).events.find(({ event }) => event.type === "host-status"),
-        "same-origin <pe-do> received its host.status result and wrote it to Page state",
+      await wait(
+        async () => ((await bodyData(first, "status")) === "succeeded" ? true : undefined),
+        "same-origin <pe-do> received its host.status result after the second tab opened",
         15_000,
       );
-      assert.deepEqual(observed.event, {
-        type: "host-status",
-        documentId: firstDocument,
-        state: "succeeded",
-      });
-      const count = (tab: BrowserPage) =>
-        tab.evaluate(
-          (pageSlug) =>
-            document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)
-              ?.contentDocument?.body?.dataset.count ?? null,
-          slug,
-        );
-      await wait(
-        async () => ((await count(second)) === "3" ? true : undefined),
-        "the other tab applied the event stream",
-        5000,
-      );
-      await openPage(second, origin, secondDocument);
-      assert.equal(await count(second), "3", "a fresh Page replayed all three events");
-      console.log(
-        "Two tabs committed and replayed three events",
-        firstDocument,
-        secondDocument,
-        observed.event,
-      );
+      await writeFile(join(home, "Pages", slug, "index.html"), `${fixture}\n<!-- again -->`);
+      await freshDocument(first, firstDocument);
+      await freshDocument(second, secondDocument);
+      console.log("Two tabs acted as the Page and both reloaded when its file changed");
       await verifyWork(first, wire.service(), false);
       await verifyPageCalls(first, origin);
       await observeFocus(first, slug);
@@ -506,5 +472,5 @@ try {
   });
 }
 console.log(
-  "Two Chromium tabs replayed Page events and opened another Page. One person undid their Work from the Page and the app after Host restart.",
+  "Two Chromium tabs acted as one Page, reloaded with its file and opened another Page. One person undid their Work from the Page and the app after Host restart.",
 );

@@ -1,5 +1,5 @@
 /* list/: what Tailwind utilities cannot say. Fills, focus of controls and damage paint are ground's (COHESION 4, 5). */
-[role="listbox"] .pe-row,
+.pe-item,
 .pe-head {
   padding-inline: calc(
       var(--spacing-gutter) + min(max(attr(data-depth type(<number>), 0) - 1, 0), 4) * 12px

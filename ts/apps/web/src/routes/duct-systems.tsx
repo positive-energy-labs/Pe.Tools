@@ -23,6 +23,7 @@ import {
   type DuctsPricingData,
   type DuctsRosterData,
 } from "@pe/ducts-web/duct-systems/context";
+import { ductCells } from "@pe/ducts-web/duct-systems/cell-names";
 import { designCalc } from "@pe/ducts-web/duct-systems/design-calc";
 import {
   AllRulesBody,
@@ -32,8 +33,11 @@ import {
   SystemsPane,
   TreePane,
 } from "@pe/ducts-web/duct-systems/screen/screen";
+import { Scroll } from "@pe/ui/list";
 import { Loading, Pane, Split } from "@pe/ui/pane";
+import { cellWords, proposals, type CellWords } from "#/work/cell-words";
 import { ReviewedCommandButton } from "#/work/command-button";
+import { ReviewList } from "#/work/review-list";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { recordDecision } from "#/work/recorded-decisions";
 import { ModelPictureView } from "#/work/picture";
@@ -102,6 +106,18 @@ function useDuctSystemsScreen(
     target,
   });
   const displayed = useDisplayedRead(pricing);
+
+  const walked = pricing.data?.network ?? network.data;
+  const cellOf = useMemo(() => ductCells(pricing.data, walked), [pricing.data, walked]);
+  const cells = useMemo<CellWords>(() => {
+    const plain = cellWords("duct-systems");
+    return {
+      label: (path, row) => cellOf(path).label ?? plain.label(path, row),
+      kind: (path) => cellOf(path).kind ?? plain.kind(path),
+    };
+  }, [cellOf]);
+
+  const reviewing = proposals(hvac.work.doc).length > 0;
 
   const evidence = () => ({
     page: { stage: "network" as const },
@@ -188,6 +204,7 @@ function useDuctSystemsScreen(
         axis="row"
         sized={{ side: "start", px: 420, max: 760 }}
         startSide={{ floor: 280 }}
+        endSide={{ floor: reviewing ? 260 : 220 }}
         start={
           <Split
             id="ducts-left"
@@ -282,6 +299,17 @@ function useDuctSystemsScreen(
             }
             end={
               <Pane {...region("e-inbox")} scroll="clip" busy={pricing.status === "loading"}>
+                {reviewing && (
+                  <Scroll className="mb-gutter max-h-1/2 flex-none border-b border-line">
+                    <ReviewList
+                      work={hvac.work}
+                      words={cells}
+                      current={(path) => cellOf(path).current}
+                      readOnly={hvac.readOnly}
+                      onOutcome={hvac.onWorkOutcome}
+                    />
+                  </Scroll>
+                )}
                 {pricing.reading.state !== "reading" && (
                   <InboxBody pane={pane} rulingSearch={rulingSearch} />
                 )}

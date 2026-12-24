@@ -64,7 +64,7 @@ internal static class ScriptFileTemplates {
         - `{{ProductPathNames.SettingsDirectoryName}}/` - JSON members and fragments.
         - `{{ProductPathNames.AssetsDirectoryName}}/` - files a member or a script reads.
 
-        Every file in a pod is a **member**, addressed everywhere as `{ pod: <id>, path: <relative path> }`. Nothing made at run time is one: run output and a Page's event log are machine state. The `build-pod` skill under `.agents/skills/` is the full account of entrypoints, script input and Pages.
+        Every file in a pod is a **member**, addressed everywhere as `{ pod: <id>, path: <relative path> }`. Nothing made at run time is one: run output and the values a Page keeps are machine state. The `build-pod` skill under `.agents/skills/` is the full account of entrypoints, script input and Pages.
 
         ## Identity
 

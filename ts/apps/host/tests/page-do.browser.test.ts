@@ -817,7 +817,9 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       );
       const hydronicText = () =>
         page.evaluate(
-          () => document.querySelector("iframe")!.contentDocument?.body.textContent ?? "",
+          () =>
+            document.querySelector("iframe")!.contentDocument?.getElementById("app")?.innerText ??
+            "",
         );
       const useControl = async (label: string, value?: string) => {
         const { x, y, steps } = await vi.waitFor(

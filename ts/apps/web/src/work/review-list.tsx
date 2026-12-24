@@ -70,9 +70,13 @@ export function ReviewList({
             <ul className="grid gap-1">
               {items.map(({ path, edit }) => {
                 const kind = words.kind(path);
-                const before = edit.prior ? edit.prior.value : current(path);
+                const { prior } = edit;
+                const before = prior ? (prior.delete ? null : prior.value) : current(path);
                 const after = edit.delete ? undefined : edit.value;
-                const changes = diffCell(kind, before, after);
+                const changes =
+                  edit.delete && before === undefined
+                    ? [{ path: [] }]
+                    : diffCell(kind, before, after);
                 return (
                   <li
                     key={JSON.stringify(path)}

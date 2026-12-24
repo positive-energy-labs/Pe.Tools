@@ -16,9 +16,9 @@
   const nativeSurface = address.get("surface");
   const scope = { target: target ?? undefined, session };
   Object.defineProperty(pe, "doc", { value: target, enumerable: true });
-  const pageInput = (body, after) => ({
+  const pageInput = (body) => ({
     params: { slug: pe.slug },
-    query: { ...scope, after },
+    query: scope,
     body,
   });
   pe.fetch = (input, init = {}) => {
@@ -1064,10 +1064,7 @@
       },
     );
 
-  let streamSeq = 0;
   let streamOpened = false;
-  let rowListener = null;
-  const pendingRows = [];
   let stopped = false;
   let retryMs = 1000;
   let heard = Date.now();
@@ -1075,9 +1072,7 @@
   let watchdog;
   const follow = () => {
     if (stopped) return;
-    const es = new EventSource(
-      streamUrl(client.url("page.events", pageInput(undefined, streamSeq))),
-    );
+    const es = new EventSource(streamUrl(client.url("page.events", pageInput())));
     pe.events = es;
     heard = Date.now();
     es.onopen = () => {
@@ -1087,13 +1082,6 @@
       readingChanged(null);
       if (streamOpened) catalogChanged();
       streamOpened = true;
-    };
-    es.onmessage = (message) => {
-      heard = Date.now();
-      const row = JSON.parse(message.data);
-      streamSeq = Math.max(streamSeq, row.seq);
-      if (rowListener) rowListener(row);
-      else pendingRows.push(row);
     };
     es.addEventListener("ping", () => {
       heard = Date.now();
@@ -1141,9 +1129,9 @@
     `UniqueId:${String(id).replace(/[%:~@#/]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
   const elementOf = (subject) =>
     /^UniqueId:[^~@#]*$/.test(subject) ? decodeURIComponent(subject.slice(9)) : subject;
-  const podOf = (call) => {
+  const podOf = (call, instead = "") => {
     const pod = /^page:@([^/]+)\/pages\//.exec(pe.page || "")?.[1];
-    if (!pod) throw new Error(`${call} is for a Page inside a Pod`);
+    if (!pod) throw new Error(`${call} is for a Page inside a Pod. ${instead}`.trim());
     return pod;
   };
   const noModel = "This Page was opened on no model";
@@ -1199,7 +1187,10 @@
   pe.publish = (name, rows) => publish(name, [...rows]);
   pe.withdraw = (name) => publish(name, null);
   pe.cells = async (render = () => {}) => {
-    const pod = podOf("pe.cells");
+    const pod = podOf(
+      "pe.cells",
+      `A scratch Page stores nothing. For a diagram or an explainer that is right: keep the choice in a variable while the Page is open. If this is a tool, or must remember a choice after a reload, it takes two steps. 1. Run op:pod.promote with { page: "${pe.slug}", id: "<pod-id>" }, which moves it into a new Pod. 2. Declare each value under cells in that Pod's pod.json, then call pe.cells in its Page. Promotion alone declares no cells.`,
+    );
     const view = (route, query) =>
       whenDiscovered(() => client.response("work.get", { params: { route }, query })).then((r) =>
         r.status === 404 ? null : json(r),
@@ -1453,66 +1444,6 @@
     });
     pe.followCatalog(() => void cells.refresh().catch(console.error));
     return cells;
-  };
-  let stateMounted = false;
-  pe.state = async ({ reduce, base, render = () => {}, describe = () => "", local = [] }) => {
-    if (stateMounted) throw Error("pe.state may be called only once per Page");
-    stateMounted = true;
-    const loadState = (after = 0) =>
-      whenDiscovered(() => client.response("page.state", pageInput(undefined, after))).then(json);
-    const publishText = async () => {
-      const r = await whenDiscovered(() =>
-        client.response("page.text", pageInput({ seq, text: String(describe(k.state)) })),
-      );
-      if (r.status === 409) return;
-      if (!r.ok) return fail(r);
-    };
-    const k = { state: base };
-    let seq = 0;
-    let queue = Promise.resolve();
-    const apply = (row) => {
-      if (row.seq <= seq) return;
-      k.state = reduce(k.state, row.event, { origin: row.origin, seq: row.seq, at: row.at });
-      seq = row.seq;
-      render(k.state);
-    };
-    const saved = await loadState();
-    if (saved.agentError) banner(saved.agentError);
-    for (const row of saved.events) apply(row);
-    seq = saved.seq;
-    render(k.state);
-    await publishText();
-    const onRow = (row) => {
-      if (row.seq <= seq) return;
-      apply(row);
-      queue = queue
-        .then(publishText)
-        .catch((error) => console.error("pe.state: text not kept", error));
-    };
-    rowListener = onRow;
-    for (const row of pendingRows.splice(0)) onRow(row);
-    k.fire = (event) => {
-      if (event.type === "nav" || local.includes(event.type)) {
-        const next = reduce(k.state, event, {
-          origin: "page",
-          seq,
-          at: new Date().toISOString(),
-        });
-        if (next === k.state) return false;
-        k.state = next;
-        render(k.state);
-        return true;
-      }
-      const job = queue.then(async () => {
-        await sendAct(() => client.response("page.append", pageInput(event))).then(json);
-        for (const row of (await loadState(seq)).events) apply(row);
-        await publishText();
-        return true;
-      });
-      queue = job.catch((error) => console.error("pe.state: event not kept", error));
-      return job;
-    };
-    return k;
   };
   if (pe.slug && typeof EventSource === "function") follow();
   window.addEventListener(

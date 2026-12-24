@@ -210,7 +210,8 @@ async function apply() {
 }
 
 function applyRefusal(rows) {
-  if (!editsOf(rows).length) return 'Choose a diameter that differs from the model first';
+  if (!editsOf(rows).length)
+    return rows.some(row => row.chosen !== null) ? 'The model already has every chosen diameter' : 'Choose a diameter first';
   const odd = rows.find(row => row.chosen !== null && row.inner === null);
   return odd ? odd.label + ' does not come in ' + odd.chosen + ' mm. Choose a size from its list.' : null;
 }
@@ -254,7 +255,7 @@ function Row(row) {
       !listed && h('option', { value: row.chosen }, row.chosen + ' (not made)'),
       row.sizes.map(({ nominal }) => h('option', { key: nominal, value: nominal }, nominal))),
       refusal && h('p', { role: 'alert' }, refusal)),
-    h('td', null, row.result),
+    h('td', null, row.result + (row.chosen === null || row.chosen === row.current ? '' : ', not applied yet')),
     h('td', null, Team(row), h(Button, {
       label: 'Record', busy, onPress: () => press(() => record(row)),
       refusal: row.chosen === null ? 'Choose a diameter first' : null,
