@@ -27,7 +27,12 @@ internal static class Program {
                 _ => throw new ArgumentException("Unknown command.")
             };
             AtomicWrite(outputPath, result); return 0;
-        } catch (Exception e) { Console.Error.WriteLine(new JObject { ["error"] = e.Message }.ToString(Formatting.None)); return 1; }
+        } catch (Exception e) {
+            var failure = new JObject { ["error"] = e.Message };
+            if (e is InvalidDataException) failure["code"] = "unreadable-report";
+            if (e is PlatformNotSupportedException) failure["code"] = "reader-unavailable";
+            Console.Error.WriteLine(failure.ToString(Formatting.None)); return 1;
+        }
     }
     internal static JObject Compare(JObject request) => Comparison.Compare(RequiredObject(request, "before"), RequiredObject(request, "after"), RequiredObject(request, "registry"));
     internal static JObject RequiredObject(JObject request, string field) => request[field] as JObject ?? throw new ArgumentException(field + " object required.");

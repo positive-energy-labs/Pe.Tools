@@ -78,6 +78,7 @@ public sealed class Op {
     public OpThread Thread { get; }
 
     internal bool SameHandler(Op other) => this._method == other._method;
+    internal string Handler => $"{this._method.DeclaringType?.FullName}.{this._method.Name} in {this._method.Module.FullyQualifiedName}";
 
     public async Task<object?> ExecuteAsync(string payloadJson, object? document, object? scope, CancellationToken cancellationToken, string? derivedCommand = null) {
         OpCallGate.Require(this.Definition, derivedCommand, payloadJson);
@@ -128,9 +129,8 @@ public static class OpRegistry {
 
     public static bool TryGet(string key, out Op op) => Registered.TryGetValue(key, out op!);
 
-    public static int RegisterFromLoadedPeAssemblies() => RegisterFrom(
-        AppDomain.CurrentDomain.GetAssemblies().Where(CanDeclareOperations).ToArray()
-    );
+    public static int RegisterFromLoadedPeAssemblies() =>
+        Commit(Read(AppDomain.CurrentDomain.GetAssemblies().Where(CanDeclareOperations)));
 
     public static bool CanDeclareOperations(Assembly assembly) {
         if (assembly.IsDynamic || assembly.GetName().Name?.StartsWith("Pe.", StringComparison.Ordinal) != true)
@@ -141,55 +141,32 @@ public static class OpRegistry {
                || assembly.GetReferencedAssemblies().Any(reference => reference.Name == contractsName);
     }
 
-    public static int RegisterFrom(params Assembly[] assemblies) {
-        var discovered = Discover(assemblies, null);
-        Commit(discovered);
-        return discovered.Count;
-    }
+    public static int Bind(params object[] handlers) => Commit(Read([], handlers));
 
-    public static int Bind(params object[] handlers) {
+    public static IReadOnlyDictionary<string, Op> Read(IEnumerable<Assembly> assemblies, params object[] handlers) {
         var discovered = new Dictionary<string, Op>(StringComparer.Ordinal);
-        foreach (var handler in handlers) {
-            foreach (var method in handler.GetType().GetMethods(
-                         BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)) {
-                var attribute = GetOpAttribute(method);
-                if (attribute != null)
-                    Add(discovered, Create(attribute, method, handler));
-            }
-        }
-
-        Commit(discovered);
-        return discovered.Count;
-    }
-
-    private static Dictionary<string, Op> Discover(IEnumerable<Assembly> assemblies, object? target) {
-        var discovered = new Dictionary<string, Op>(StringComparer.Ordinal);
-        foreach (var assembly in assemblies) {
-            foreach (var type in assembly.GetTypes()) {
-                foreach (var method in type.GetMethods(
-                             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance)) {
-                    var attribute = GetOpAttribute(method);
-                    if (attribute != null)
-                        Add(discovered, Create(attribute, method, target));
-                }
-            }
-        }
-
+        foreach (var type in assemblies.SelectMany(assembly => assembly.GetTypes()))
+            Add(type, BindingFlags.Static, null);
+        foreach (var handler in handlers)
+            Add(handler.GetType(), default, handler);
         return discovered;
+
+        void Add(Type type, BindingFlags also, object? target) {
+            foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | also)) {
+                if (GetOpAttribute(method) is not { } attribute) continue;
+                var op = Create(attribute, method, target);
+                if (discovered.TryGetValue(op.Key, out var existing) && !existing.SameHandler(op))
+                    throw new InvalidOperationException($"Bridge op '{op.Key}' has two different handlers in one scan: {existing.Handler} and {op.Handler}.");
+                discovered[op.Key] = op;
+            }
+        }
     }
 
-    private static void Commit(Dictionary<string, Op> discovered) {
-        foreach (var op in discovered.Values)
-            Validate(op);
+    private static int Commit(IReadOnlyDictionary<string, Op> discovered) {
         foreach (var op in discovered.Values)
             Registered.AddOrUpdate(op.Key, op, (_, current) => current.SameHandler(op) ? op :
-                throw new InvalidOperationException($"Bridge op '{op.Key}' is registered twice with different handlers."));
-    }
-
-    private static void Add(Dictionary<string, Op> discovered, Op op) {
-        if (discovered.TryGetValue(op.Key, out var existing) && !existing.SameHandler(op))
-            throw new InvalidOperationException($"Bridge op '{op.Key}' is registered twice with different handlers.");
-        discovered[op.Key] = op;
+                throw new InvalidOperationException($"Bridge op '{op.Key}' is already registered to {current.Handler}; {op.Handler} cannot replace it."));
+        return discovered.Count;
     }
 
     private static OpAttribute? GetOpAttribute(MethodInfo method) {
@@ -337,10 +314,6 @@ public static class OpRegistry {
         },
         Converters = [new StringEnumConverter()]
     };
-
-    private static void Validate(Op op) {
-        Validate(op.Definition);
-    }
 
     private static void Validate(HostOperationDefinition definition) {
         var errors = new List<string>();

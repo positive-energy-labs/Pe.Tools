@@ -1,7 +1,7 @@
 import * as Agent from "@pe/host-contracts/agent";
 import { createPeClient, httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { documentRequestSchema } from "@pe/host-contracts/agent/target";
-import { timelineReads } from "@pe/product-catalog/contracts";
+import { productCells, timelineReads } from "@pe/product-catalog/contracts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { mentionOf, readDocumentMention } from "./mention.ts";
@@ -705,8 +705,24 @@ async function dispatch(
           const result = (await response.json()) as Agent.CellEditResult;
           return { ok: result.ok, target: scope.target, result };
         }
+        const patches: unknown[] = Array.isArray(payload.patches) ? payload.patches : [];
+        const declared =
+          parsed.route === Agent.settingsRouteState.route
+            ? [["fields"]]
+            : Object.keys(productCells(parsed.route) ?? {}).map((cell) => cell.split("."));
+        const onCell = patches
+          .map((patch) => (patch as { path?: unknown }).path)
+          .find(
+            (path) =>
+              Array.isArray(path) &&
+              declared.some((cell) => cell.every((at, i) => i >= path.length || path[i] === at)),
+          );
+        if (onCell)
+          throw new Error(
+            `${JSON.stringify(onCell)} is a declared cell of route:${parsed.route}, and patches do not edit cells: send payload {edits: [{target, text | value | clear: true}]}.`,
+          );
         const res = await routeFetch(host, parsed.route, scope.query, {
-          patches: Array.isArray(payload.patches) ? payload.patches : [],
+          patches,
           expectedRevision: input.expectedRevision,
           press: null,
           kind: "apply",

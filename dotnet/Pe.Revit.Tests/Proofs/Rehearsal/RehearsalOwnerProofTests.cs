@@ -26,16 +26,17 @@ namespace Pe.Revit.Tests.Rehearsal;
 
 [TestFixture]
 public sealed class RehearsalOwnerProofTests {
+    private static IReadOnlyDictionary<string, Op> _ops = null!;
+
     [OneTimeSetUp]
     public void Register(UIApplication ui) {
         OperationMonitor.Attach(ui.Application);
-        _ = OpRegistry.RegisterFromLoadedPeAssemblies();
-        _ = OpRegistry.RegisterFrom(typeof(RehearsalOwnerProofTests).Assembly, typeof(RehearsalBridgeOps).Assembly);
-        _ = OpRegistry.Bind(new RevitDataRequestService());
+        _ops = OpRegistry.Read([typeof(RehearsalOwnerProofTests).Assembly, typeof(RehearsalBridgeOps).Assembly],
+            new RevitDataRequestService());
     }
 
     private static OpRun Run(Document doc, string key, object request, string? via = null) {
-        Assert.That(OpRegistry.TryGet(key, out var op), Is.True, key);
+        Assert.That(_ops.TryGetValue(key, out var op), Is.True, key);
         return OpRunner.RunAsync(op!, JsonConvert.SerializeObject(request, SdkOperations.Json),
             new ProjectDocument(doc), CancellationToken.None, via).GetAwaiter().GetResult();
     }

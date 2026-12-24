@@ -370,7 +370,7 @@ test("a group preflights every member before undo and cannot clobber a scalar pa
   }
 });
 
-test("a failed second group commit resumes after reopen and redo uses accepted restores in forward order", async () => {
+test("an interrupted group restores nothing, and the whole step runs after reopen in forward order", async () => {
   const dir = folder();
   let h = await open(dir);
   try {
@@ -382,18 +382,22 @@ test("a failed second group commit resumes after reopen and redo uses accepted r
         `CREATE TRIGGER pause_restore BEFORE INSERT ON work_edit WHEN NEW.revision=4 BEGIN SELECT RAISE(ABORT,'group interrupted'); END`,
       ),
     );
-    const interrupted = await h.step(by, "undo", (await h.read(by)).undo!);
+    const undo = (await h.read(by)).undo!;
+    const interrupted = await h.step(by, "undo", undo);
     expect(interrupted).toMatchObject({
       ok: false,
       error: expect.stringMatching(/work.undo failed/),
     });
-    expect((await h.view()).doc).toMatchObject({ rows: { a: { left: { edit: { value: 1 } } } } });
+    expect(await h.view()).toMatchObject({
+      revision: 2,
+      doc: { rows: { a: { left: { edit: { value: 2 } } } } },
+    });
     await h.close();
     inspect(dir, (db) => db.exec("DROP TRIGGER pause_restore"));
     h = await open(dir);
     const reloaded = await h.mint(person);
     const remaining = await h.read(reloaded);
-    expect(remaining.undo).toHaveProperty("step");
+    expect(remaining.undo).toEqual(undo);
     expect(await h.step(reloaded, "undo", remaining.undo!)).toMatchObject({
       ok: true,
       revision: 4,
@@ -409,21 +413,13 @@ test("a failed second group commit resumes after reopen and redo uses accepted r
       ok: false,
       error: expect.stringMatching(/work.undo failed/),
     });
-    expect(await h.view()).toMatchObject({
-      revision: 5,
-      doc: { rows: { a: { left: { edit: { value: 1 } } } } },
-    });
+    expect(await h.view()).toMatchObject({ revision: 4, doc: { rows: {}, units: "mm" } });
     await h.close();
     inspect(dir, (db) => db.exec("DROP TRIGGER pause_redo"));
     h = await open(dir);
     const resumed = await h.mint(person);
-    const remainingRedo = (await h.read(resumed)).redo!;
-    expect(remainingRedo).not.toEqual(redo);
+    expect((await h.read(resumed)).redo).toEqual(redo);
     expect(await h.step(resumed, "redo", redo)).toMatchObject({
-      ok: false,
-      code: "stale_revision",
-    });
-    expect(await h.step(resumed, "redo", remainingRedo)).toMatchObject({
       ok: true,
       revision: 6,
       doc: { rows: { a: { left: { edit: { value: 2 } } } } },
