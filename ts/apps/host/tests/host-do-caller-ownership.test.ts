@@ -44,6 +44,7 @@ import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { lastPersonState, sawPerson } from "../src/last-person.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { settle } from "./effect-test.ts";
+import { wrote } from "./write-record.ts";
 import {
   bootHost,
   DOC_KEY,
@@ -145,7 +146,7 @@ function defaultScriptExchange(
         requestId,
         key: opKey,
         verdict: "ok",
-        touched: { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 },
+        touched: wrote(["Edit"], { modified: [1] }),
         result: {
           status: "Succeeded",
           output: `ran:${requestId}`,
@@ -2816,7 +2817,7 @@ process.exit(1);
               requestId,
               key: opKey,
               verdict: "ok",
-              touched: { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 },
+              touched: wrote(["Edit"], { modified: [1] }),
               result: {
                 status: "Succeeded",
                 executionId: "b1-09-done",

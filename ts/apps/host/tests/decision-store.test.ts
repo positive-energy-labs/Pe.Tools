@@ -1,3 +1,4 @@
+import { wrote } from "./write-record.ts";
 import {
   decisionBytes,
   decisionKey,
@@ -538,7 +539,7 @@ test("Over HTTP a host records, reads back, refuses an unknown person, and answe
         result: String(sent.key).startsWith("project.home.") ? stamp : {},
         touched:
           sent.key === "project.home.answer"
-            ? { kind: "wrote", transactions: ["Answer"], added: 0, modified: 1, deleted: 0 }
+            ? wrote(["Answer"], { modified: [1] })
             : { kind: "none" },
         ranOn: sent.target,
       });

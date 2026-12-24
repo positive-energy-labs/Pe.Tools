@@ -1,4 +1,5 @@
 import { request as nodeHttpRequest } from "node:http";
+import { wrote } from "./write-record.ts";
 import {
   bootHost,
   DOC_KEY,
@@ -166,7 +167,7 @@ describe("Desktop actions and reads", () => {
             requestId,
             key: opKey,
             verdict: "ok",
-            touched: { kind: "wrote", transactions: ["Edit"], added: 1, modified: 0, deleted: 0 },
+            touched: wrote(["Edit"], { added: [1] }),
             result: {
               status: "Succeeded",
               output: "checkpoint-write-ok",
@@ -723,7 +724,7 @@ describe("Desktop actions and reads", () => {
             key: opKey,
             verdict: "ok",
             ranOn: body.target,
-            touched: { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 },
+            touched: wrote(["Edit"], { modified: [1] }),
             result: {
               previewOnly: false,
               writes: [{ kind: "store", id: 0, outcome: "written" }],

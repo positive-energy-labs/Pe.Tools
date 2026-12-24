@@ -673,7 +673,21 @@ const oldWrite = {
   modified: 1,
   deleted: 0,
 };
-const wrote = touchedSchema.parse({ ...oldWrite, kind: "wrote" });
+const unnamed = (total: number) => ({ elements: [], total, unknown: total });
+const wrote = touchedSchema.parse({
+  kind: "wrote",
+  record: {
+    added: unnamed(2),
+    modified: unnamed(1),
+    deleted: unnamed(0),
+    transactions: ["Stray Edit"],
+    kept: true,
+    summary: "An earlier build recorded this write as counts only.",
+    gap: true,
+    failures: [],
+    overlapped: false,
+  },
+});
 const startedAt = "2026-12-21T14:55:00.000Z";
 const failure = { state: "failed", error: "The read committed Stray Edit.", status: 500 } as const;
 
@@ -827,7 +841,7 @@ effectTest(
         id: crypto.randomUUID(),
         state: "succeeded" as const,
         result: { healed: 2 },
-        steps: [{ ...preflight, id: "normal", touched: wrote }],
+        steps: [{ ...preflight, id: "normal", touched: { ...oldWrite, kind: "wrote" } }],
       };
       const script = {
         ...started,
@@ -945,8 +959,8 @@ effectTest(
               steps: [{ touched: { kind: "none" } }, { touched: wrote }],
             });
             expect(find(bridge.id)).toMatchObject({ ...failure, steps: [{ touched: wrote }] });
+            expect(find(success.id)).not.toHaveProperty("basis");
             expect(find(success.id)).toMatchObject({
-              basis: null,
               result: success.result,
               steps: [{ touched: wrote }],
             });
@@ -992,22 +1006,24 @@ effectTest(
                 [liveId, "run-succeeded"],
               ]),
             );
-            const restore = actionReceiptSchema.parse({
-              ...bridge,
-              id: crypto.randomUUID(),
-              steps: [
-                {
-                  ...bridgeStep,
-                  id: "restore",
-                  touched: {
-                    kind: "restoreFailed",
-                    views: [
-                      { view: { documentKey: hostKey, uniqueId: "v1", id: 1 }, left: ["crop"] },
-                    ],
+            const restore = actionReceiptSchema.parse(
+              normalizePersistedReceipt({
+                ...bridge,
+                id: crypto.randomUUID(),
+                steps: [
+                  {
+                    ...bridgeStep,
+                    id: "restore",
+                    touched: {
+                      kind: "restoreFailed",
+                      views: [
+                        { view: { documentKey: hostKey, uniqueId: "v1", id: 1 }, left: ["crop"] },
+                      ],
+                    },
                   },
-                },
-              ],
-            });
+                ],
+              }),
+            );
             const cards = buildRuns(
               {
                 receipts: [...latest.values(), { revision: 1, action: restore }],
