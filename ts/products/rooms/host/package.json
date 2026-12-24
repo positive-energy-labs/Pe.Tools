@@ -10,7 +10,8 @@
     "./takeoff-projection": "./src/takeoff-ops.ts"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit"
+    "check": "vp exec tsc --noEmit",
+    "test": "vp test run"
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
