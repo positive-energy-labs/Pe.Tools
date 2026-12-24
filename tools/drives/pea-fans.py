@@ -1,0 +1,88 @@
+"""Journey J-pea-fans: live Pea stages one airflow, four times, and each turn's tool calls are counted. Nothing is written to Revit.
+
+    python tools/drives/pea-fans.py --keep
+
+Asks 1 to 3 use the words of the 48-call run of 2026-12-24, with the Fans page open, so their counts compare with it. Ask 4 names only
+the diffuser and starts on Duct systems, so its count does not compare; it shows whether Pea finds the document and opens Fans itself.
+Every ask gets its own fan and terminal of a sample copy prepared by `j2-demo-model.cs`, and must be the first message of its conversation.
+One turn proves little about a model, so all counts are printed. The drive fails on a wrong edit, a pe_find spill or more than 8 calls,
+after every ask has run. Look at ev/pea-fans-*.png, and at ev/pea-fans.json for every call.
+"""
+import json, shutil, sys, time; sys.path.insert(0, "tools")
+from pathlib import Path
+from urllib.parse import quote
+
+import pea_calls
+from drive import Drive
+
+MOST_CALLS = 8
+SAME = "On the Fans page, stage an airflow of 150 CFM at air terminal {end}, which fan {mark} serves, so I can review it. " \
+       "Only stage it. Do not plan or write to Revit."
+OWN = "In the model I have open, set the airflow on supply diffuser {end} to 150 CFM. Don't apply it, just leave it for me to review. " \
+      "Then open Fans on this model so I can see it."
+TERMINAL = """var terminal = doc.GetElement(new Autodesk.Revit.DB.ElementId(long.Parse(Arg<string>("id"))));
+Result(new { uniqueId = terminal.UniqueId, flow = terminal.LookupParameter("PE_M_Grd_AirFlow")?.AsDouble() });
+"""
+
+with Drive("pea-fans") as d:
+    d.setup("--web", "--model", "snowdon-26=A.rvt")
+    doc = d.document()
+    target, at = doc["key"], f"/pe/route-state/fans?target={quote(doc['key'], safe='')}"
+    d.script("give the terminals an airflow", Path(__file__).with_name("j2-demo-model.cs"), doc, input={"watch": ""})
+
+    def value(name, read, **args):
+        return d.http(name, "POST", "/pe/reads/value", {"read": read, "args": {"target": target, **args}}, limit=600)["value"]
+
+    def terminal(name, end):
+        return d.script(name, TERMINAL, doc, input={"id": str(end)})
+
+    def held(end):
+        return (d.http(f"what is staged at {end['id']}", "GET", at)["doc"]["flows"].get(f"UniqueId:{end['uniqueId']}") or {}).get("edit") or {}
+
+    asks, used = [], set()
+    for port in value("fan roster", "fans.roster")["rows"]:
+        found = value(f"fan {port['mark']}", "fans.calc-detail", mode="fan", unitId=port["unitId"], portIndex=port["portIndex"])
+        paths = (found["paths"].get("supply") or {}).get("paths") or []
+        ends = [path["end"]["elementId"] for path in paths if path["end"].get("kind") == "terminal" and path["end"]["elementId"] not in used]
+        if found.get("blockers") or not ends:
+            continue
+        end = {"id": ends[0], **terminal(f"terminal {ends[0]}", ends[0])}
+        if held(end):
+            continue
+        used.add(ends[0])
+        asks.append((port, end))
+        if len(asks) == 4:
+            break
+    d.check("four fans can be written, each with a terminal of its own", len(asks) == 4, [port["mark"] for port, _ in asks])
+
+    def transcript(message, since):
+        """The conversation that starts with this message. The terminal's number makes the message unique in this run."""
+        for path in (Path.home() / ".claude/projects").glob("*/*.jsonl"):
+            if path.stat().st_mtime >= since and message in path.read_text(encoding="utf-8", errors="replace"):
+                if pea_calls.prompts(pea_calls.rows_of(path))[:1] == [message]:
+                    return path
+
+    turns = []
+    for number, (port, end) in enumerate(asks, 1):
+        name, own = f"pea-fans-{number}", number == 4
+        message = (OWN if own else SAME).format(end=end["id"], mark=port["mark"])
+        start = "duct-systems" if own else f"UniqueId:{port['uniqueId']}#port:{port['portIndex']}"
+        since = time.time()
+        d.command(f"ask {number}", "node", "--import", "jiti/register", "tests/e2e/pea-ask.ts", d.origin, target, d.evidence, name, start, message,
+                  limit=1200, cwd="ts")
+        kept = d.until(f"ask {number} began its own conversation", lambda: transcript(message, since), 30)
+        shutil.copy(kept, d.evidence / f"{name}.jsonl")
+        edit, after = held(end), terminal(f"terminal {end['id']} after the ask", end["id"])
+        page = json.loads((d.evidence / f"{name}-page.json").read_text(encoding="utf-8"))
+        turns.append({"ask": number, "comparable": not own, **pea_calls.turn(kept), "edit": edit, "fansShown": page["fansShown"],
+                      "staged": edit.get("by") == "pea" and edit.get("value") == 150 and not edit.get("acceptedBy"),
+                      "revitUnchanged": after["flow"] == end["flow"]})
+        d.keep("pea-fans", turns, numbered=False)
+        print(f"  ask {number}{' (own words)' if own else ''}: {pea_calls.summary(turns[-1])}", flush=True)
+
+    short = [{key: value for key, value in turn.items() if key not in ("each", "prompt")} for turn in turns]
+    d.check("every ask staged 150 as Pea's own edit", all(turn["staged"] for turn in turns), short)
+    d.check("no ask changed Revit", all(turn["revitUnchanged"] for turn in turns), short)
+    d.check("Pea opened Fans when asked", turns[-1]["fansShown"], short[-1])
+    d.check("no pe_find answer spilled", not any(turn["findSpills"] for turn in turns), short)
+    d.check(f"every ask took at most {MOST_CALLS} calls", all(turn["calls"] <= MOST_CALLS for turn in turns), [turn["calls"] for turn in turns])
