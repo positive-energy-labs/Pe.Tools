@@ -5,7 +5,6 @@ import { resolveOperationIntent } from "./capability-act.ts";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { requireHostMount, requirePeMount } from "./command-registry.ts";
 import { servedWebStamp } from "./build-stamp.ts";
-import { stateScope } from "./desktop-config.ts";
 import { logPage, pageSeenCodes } from "./page-publication.ts";
 
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
@@ -31,8 +30,6 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { fileURLToPath } from "node:url";
 import { classicRevit } from "./pages/classic.ts";
 
-import { stateDirectory } from "@pe/host-contracts/node/service-identity";
-import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import {
   ActionJournal,
   RequestIdentity,
@@ -40,8 +37,6 @@ import {
   type InProcDoor,
   type RequestIdentityValue,
 } from "@pe/host-core";
-import { parse, type DefaultTreeAdapterMap } from "parse5";
-import { z } from "zod";
 import {
   DesktopHostConfig,
   resolveDesktopHostConfig,
@@ -57,7 +52,6 @@ import {
 } from "./page-libraries.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
 import { escapeHtml, withPageKey } from "./page-publication.ts";
-import { appendKvLog, readKvJson, readKvLog, stateScopeKey, writeKvJson } from "./pe-db-kv.ts";
 import {
   activePackages,
   listPackages,
@@ -156,15 +150,6 @@ const SEGMENT = /^[a-z0-9_-][a-z0-9_.-]*$/i;
 const HEARTBEAT_MS = 15_000;
 const isMissing = (error: unknown) => (error as { code?: string } | null)?.code === "ENOENT";
 
-const pageEventRowSchema = z.object({
-  seq: z.number(),
-  at: z.string(),
-  origin: z.string(),
-  document: Agent.documentKeySchema.nullable().default(null),
-  event: z.unknown(),
-});
-export type PageEventRow = z.infer<typeof pageEventRowSchema>;
-const lastSeq = (rows: readonly PageEventRow[]) => rows.at(-1)?.seq ?? 0;
 export type PageRow = {
   slug: string;
   key: string | null;
@@ -173,8 +158,7 @@ export type PageRow = {
   modifiedAt: string | null;
   pod: string | null;
 };
-type Listener = (row: PageEventRow) => void;
-type Signal = (event: "file", data: unknown) => void;
+type Signal = (path: string) => void;
 
 type PageCatalogScope = { documentKey?: Agent.DocumentKey; bridgeSessionId?: string };
 type CatalogObserver = (notify: () => void, scope: PageCatalogScope) => () => void;
@@ -194,63 +178,12 @@ export interface PagePublisher {
     identity: RequestIdentityValue,
   ) => Promise<Agent.ActionReceipt>;
 }
-const originOf = (caller: Agent.Caller) =>
-  caller.kind === "page" ? "page" : caller.kind === "human" ? "person" : "agent";
-
-async function pageAgentDeclarations(pageDir: string) {
-  const file = join(resolve(pageDir), "index.html");
-  try {
-    const blocks: DefaultTreeAdapterMap["element"][] = [];
-    const visit = (node: DefaultTreeAdapterMap["node"]) => {
-      if (
-        "tagName" in node &&
-        node.attrs.some((attr) => attr.name === "id" && attr.value === "pe-agent")
-      )
-        blocks.push(node);
-      if ("childNodes" in node) node.childNodes.forEach(visit);
-    };
-    visit(parse(await readFile(file, "utf8")));
-    const [block] = blocks;
-    if (!block) return {};
-    if (
-      blocks.length !== 1 ||
-      block.tagName !== "script" ||
-      !block.attrs.some((attr) => attr.name === "type" && attr.value === "application/json")
-    )
-      throw Error('expected one <script type="application/json" id="pe-agent">');
-    return z
-      .record(
-        z.string().min(1),
-        z
-          .string()
-          .regex(/\S/)
-          .regex(/^[^\r\n]+$/),
-      )
-      .parse(
-        JSON.parse(block.childNodes.map((node) => ("value" in node ? node.value : "")).join("")),
-      );
-  } catch (error) {
-    throw Error(
-      `Invalid pe-agent declaration in Page file ${file}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-}
-
-const PAGE_EVENTS_NS = "page-events";
-const PAGE_TEXT_NS = "page-text";
-export class PageState {
-  private readonly listeners = new Set<Listener>();
+export class PageFolder {
   private readonly signals = new Set<Signal>();
-  private readonly scope: string;
   private pageDir: string;
   private unwatch: (() => void) | null = null;
-  private queue: Promise<unknown> = Promise.resolve();
-  constructor(
-    pageDir: string,
-    private readonly storage: StateDirectory,
-  ) {
+  constructor(pageDir: string) {
     this.pageDir = resolve(pageDir);
-    this.scope = stateScopeKey(storage);
   }
   rebind(pageDir: string) {
     const next = resolve(pageDir);
@@ -261,57 +194,6 @@ export class PageState {
     previous?.();
     if (this.signals.size) this.unwatch = this.watch();
   }
-  async rows(): Promise<PageEventRow[]> {
-    return readKvLog(this.storage, PAGE_EVENTS_NS, this.scope, pageEventRowSchema);
-  }
-  append(
-    event: unknown,
-    origin: string,
-    document: Agent.DocumentKey | null,
-  ): Promise<PageEventRow> {
-    const job = this.queue.then(async () => {
-      const projectionSeq = this.projection()?.seq ?? 0;
-      const row = appendKvLog(
-        this.storage,
-        PAGE_EVENTS_NS,
-        this.scope,
-        pageEventRowSchema,
-        (last) => {
-          const seq = Math.max(last, projectionSeq) + 1;
-          return {
-            seq,
-            value: { seq, at: new Date().toISOString(), origin, document, event },
-          };
-        },
-      );
-      for (const listen of this.listeners) listen(row);
-      return row;
-    });
-    this.queue = job.catch((error) => {
-      console.error("pages-route: asynchronous operation failed", error);
-      return undefined;
-    });
-    return job;
-  }
-  projection() {
-    return (
-      readKvJson(this.storage, PAGE_TEXT_NS, this.scope, peRoutes["page.text"].body.nullable()) ??
-      null
-    );
-  }
-  async writeText(value: z.infer<(typeof peRoutes)["page.text"]["body"]>) {
-    const seq = lastSeq(await this.rows());
-    if (value.seq > seq || value.seq < (this.projection()?.seq ?? 0)) return false;
-    writeKvJson(this.storage, PAGE_TEXT_NS, this.scope, value, peRoutes["page.text"].body);
-    return true;
-  }
-  follow(listen: Listener) {
-    this.listeners.add(listen);
-    return () => this.listeners.delete(listen);
-  }
-  signal: Signal = (event, data) => {
-    for (const hear of this.signals) hear(event, data);
-  };
   hear(signal: Signal) {
     this.signals.add(signal);
     if (!this.unwatch) this.unwatch = this.watch();
@@ -331,7 +213,10 @@ export class PageState {
         clearTimeout(pending.get(path));
         pending.set(
           path,
-          setTimeout(() => (pending.delete(path), this.signal("file", { path })), 50),
+          setTimeout(() => {
+            pending.delete(path);
+            for (const signal of this.signals) signal(path);
+          }, 50),
         );
       });
       watcher.on("error", () => watcher.close());
@@ -392,23 +277,15 @@ function pageScope(request: Request) {
 
 type DiscoveryWait = { done(): void; readonly expired: boolean };
 
-const pageStates = new Map<string, PageState>();
-
 export function createPagesHandler(
   root: PagesRoots,
   pods?: PodsRoots,
   live: PageLive = {},
   publisher?: PagePublisher,
-  storedInput?: StateDirectory,
+  folders = new Map<string, PageFolder>(),
   projectPointer?: string | null,
   config?: DesktopHostConfigValue,
 ) {
-  const stored: StateDirectory =
-    storedInput ??
-    (() => {
-      const state = (config ?? resolveDesktopHostConfig()).stateTree();
-      return stateScope(state, state.pages);
-    })();
   const pagePackages = async (
     id?: string,
     requestWait?: DiscoveryWait,
@@ -466,16 +343,11 @@ export function createPagesHandler(
     }
     return null;
   };
-  const stateOf = (where: { dir: string; slug: string; exists: boolean }) => {
-    const key = `${resolve(stored.path)}\0${where.slug}`;
-    let state = pageStates.get(key);
-    if (!state) {
-      state = new PageState(where.dir, stateDirectory(stored, where.slug));
-      pageStates.set(key, state);
-    } else if (where.exists) {
-      state.rebind(where.dir);
-    }
-    return state;
+  const folderOf = (where: { dir: string; slug: string; exists: boolean }) => {
+    let folder = folders.get(where.slug);
+    if (!folder) folders.set(where.slug, (folder = new PageFolder(where.dir)));
+    else if (where.exists) folder.rebind(where.dir);
+    return folder;
   };
   const list = async (requestWait?: DiscoveryWait): Promise<PageRow[]> =>
     (await pageDescriptors(await pagePackages(undefined, requestWait), root)).map((page) => ({
@@ -502,16 +374,15 @@ export function createPagesHandler(
 <p>Every folder under <code>${escapeHtml([root].flat().join(", "))}</code> with an <code>index.html</code>, newest first${pods ? `, and every <code>pages/&lt;page&gt;</code> inside a pod under <code>${escapeHtml([pods].flat().join(", "))}</code> as <code>&lt;pod&gt;--&lt;page&gt;</code>` : ""}. Doors: <a href="/pages/pe.js">pe.js</a> · <a href="/pages/pe.css">pe.css</a> · <a href="/pages/revit.js">revit.js</a>.</p>
 <ul>${rows}</ul>
 <h2>Make one</h2>
-<p>A page is a folder with an <code>index.html</code>; a pod carries pages in its <code>pages/</code> folder. Three lines give it Revit and a shared log:</p>
+<p>A page is a folder with an <code>index.html</code>; a pod carries pages in its <code>pages/</code> folder. These lines give it Revit:</p>
 <pre>&lt;link rel="stylesheet" href="/pages/pe.css"&gt;
 &lt;script src="/pages/pe.js"&gt;&lt;/script&gt;
 &lt;script&gt;
-  const k = await pe.state({ reduce, base: {}, render, describe });
   const opening = await pe.documentAct();
   await pe.do("revit.context.show-elements", { elementIds: [1234] }, opening);   // pe.find, pe.read, pe.do: Pea's doors
   await pe.script("./checks/census.csx", { expectedDocument: opening });                      // C# beside the page; pe.picture, pe.diff, pe.reading
 &lt;/script&gt;</pre>
-<p>Agents reach the same log at <code>GET /pages/&lt;slug&gt;/state</code> (<code>events</code>, <code>text</code>, <code>textSeq</code> and <code>agent</code>) and <code>POST /pages/&lt;slug&gt;/events</code>. See the Pages skill for the full <a href="/pages/pe.js">pe.js</a> reference.</p>
+<p>A Page stores nothing by itself. A Page in a pod keeps the values its <code>pod.json</code> declares through <code>pe.cells</code>. See the Pages skill for the full <a href="/pages/pe.js">pe.js</a> reference.</p>
 </body></html>`,
       { headers: { "content-type": "text/html; charset=utf-8" } },
     );
@@ -555,41 +426,21 @@ export function createPagesHandler(
     }
   }
 
-  function sse(
-    request: Request,
-    state: PageState,
-    after: number,
-    catalog?: (notify: () => void) => () => void,
-  ) {
+  function sse(request: Request, folder: PageFolder, catalog?: (notify: () => void) => () => void) {
     const encoder = new TextEncoder();
-    const frame = (row: PageEventRow) =>
-      encoder.encode(`id: ${row.seq}\ndata: ${JSON.stringify(row)}\n\n`);
     let stop = () => {};
     const body = new ReadableStream<Uint8Array>({
-      async start(controller) {
+      start(controller) {
         controller.enqueue(encoder.encode(": open\n\n"));
-        let last = after;
-        const send = (row: PageEventRow) => {
-          if (row.seq <= last) return;
-          last = row.seq;
-          controller.enqueue(frame(row));
-        };
-        const pending: PageEventRow[] = [];
-        let replayed = false;
-        const unfollow = state.follow((row) => (replayed ? send(row) : pending.push(row)));
         const say = (event: string, data: unknown = {}) =>
           controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
-        const unhear = state.hear((event, data) => {
-          if (event === "file") say("file", data);
-        });
+        const unhear = folder.hear((path) => say("file", { path }));
         const uncatalog = catalog?.(() => say("catalog")) ?? (() => {});
         const unwork = pageWork?.((work) => say("work", work)) ?? (() => {});
         const beat = setInterval(() => say("ping"), HEARTBEAT_MS);
         stop = () => {
-          last = Infinity;
           request.signal.removeEventListener("abort", stop);
           clearInterval(beat);
-          unfollow();
           unhear();
           uncatalog();
           unwork();
@@ -601,9 +452,6 @@ export function createPagesHandler(
         };
         request.signal.addEventListener("abort", stop);
         if (request.signal.aborted) stop();
-        for (const row of await state.rows()) send(row);
-        for (const row of pending.sort((a, b) => a.seq - b.seq)) send(row);
-        replayed = true;
       },
       cancel() {
         stop();
@@ -746,82 +594,9 @@ export function createPagesHandler(
     } catch {
       return problem(400, "Expected one document key and session");
     }
-    const state = stateOf(where);
-    const verb = rest.length === 1 ? rest[0] : undefined;
-    if (verb === "state" && request.method === "GET") {
-      let agent = {};
-      let agentError;
-      try {
-        agent = await pageAgentDeclarations(where.dir);
-      } catch (error) {
-        agentError = error instanceof Error ? error.message : String(error);
-      }
-      const rows = await state.rows();
-      const cursor = url.searchParams.has("after") ? Number(url.searchParams.get("after")) : null;
-      if (cursor !== null && (!Number.isSafeInteger(cursor) || cursor < 0))
-        return problem(400, "after is a nonnegative integer event sequence");
-      const projection = state.projection();
-      return json({
-        seq: lastSeq(rows),
-        events: cursor === null ? rows.slice(-50) : rows.filter((row) => row.seq > cursor),
-        text: projection?.text ?? null,
-        textSeq: projection?.seq ?? null,
-        agent,
-        agentError,
-      });
-    }
-    if (verb === "text" && request.method === "PUT") {
-      if (caller.kind === "anonymous")
-        return problem(401, "anonymous callers cannot publish Page text");
-      if (effectiveIdentity.readOnly)
-        return problem(403, "read-only sessions cannot publish Page text");
-      if (originOf(caller) === "agent")
-        return problem(403, "only a Page or person publishes its text");
-      const parsed = peRoutes["page.text"].body.safeParse(await request.json().catch(() => null));
-      if (!parsed.success) return problem(400, parsed.error.message);
-      if (!(await state.writeText(parsed.data)))
-        return problem(409, "text seq is ahead of the log or older than the saved text");
-      return new Response(null, { status: 204 });
-    }
-    if (verb === "events" && request.method === "POST") {
-      if (caller.kind === "anonymous")
-        return problem(401, "anonymous callers cannot append Page events");
-      if (effectiveIdentity.readOnly)
-        return problem(403, "read-only sessions cannot append Page events");
-      const event: unknown = await request.json().catch((error) => {
-        console.error("pages-route: asynchronous operation failed", error);
-        return undefined;
-      });
-      if (typeof event !== "object" || event === null || Array.isArray(event))
-        return problem(400, "an event is one JSON object");
-      if (originOf(caller) === "agent") {
-        let agent;
-        try {
-          agent = await pageAgentDeclarations(where.dir);
-        } catch (error) {
-          return problem(422, error instanceof Error ? error.message : String(error));
-        }
-        const declared = Object.keys(agent);
-        const type = Reflect.get(event, "type");
-        if (typeof type !== "string" || !Object.hasOwn(agent, type))
-          return problem(
-            422,
-            `undeclared agent event type; declared types: ${declared.join(", ") || "(none)"}`,
-          );
-      }
-      return json(await state.append(event, originOf(caller), scope.documentKey ?? null), 201);
-    }
-    if (verb === "events" && request.method === "GET") {
-      const after = Number(
-        url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0,
-      );
-      return sse(
-        request,
-        state,
-        Number.isFinite(after) ? after : 0,
-        (notify) => pageCatalog?.(notify, scope) ?? (() => {}),
-      );
-    }
+    const folder = folderOf(where);
+    if (rest.length === 1 && rest[0] === "events" && request.method === "GET")
+      return sse(request, folder, (notify) => pageCatalog?.(notify, scope) ?? (() => {}));
     const html = rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html";
     if (request.method !== "GET" && !(request.method === "HEAD" && html))
       return problem(405, `${request.method} has no meaning on a page file`);
@@ -882,8 +657,7 @@ export const pagesRoute = (
         : undefined;
       const rootsOwner = acquireContentRoots();
       yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
-      const state = config.stateTree();
-      const stored = stateScope(state, state.pages);
+      const folders = new Map<string, PageFolder>();
       const handler = Effect.gen(function* () {
         const identity = yield* RequestIdentity;
         return yield* HttpEffect.fromWebHandler(async (request) => {
@@ -933,7 +707,7 @@ export const pagesRoute = (
               podRoots,
               live,
               publisher,
-              stored,
+              folders,
               pointer,
               config,
             );

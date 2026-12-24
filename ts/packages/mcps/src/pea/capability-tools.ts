@@ -63,7 +63,6 @@ async function callCatalogRoute(
   });
 }
 
-const pageAfterSchema = z.strictObject({ after: z.number().int().nonnegative().optional() });
 const requireDocumentKey = (needs: string, key: string | undefined) => {
   if (needs !== "nothing" && needs !== "session" && !Agent.documentKeySchema.safeParse(key).success)
     throw Error("Target choose: missing. Pass documentKey from pe_find.");
@@ -227,7 +226,7 @@ const peDoInputSchema = z
 export const peRead = createTool({
   id: "pe_read",
   description:
-    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. Split from pe_do so reads never wait on an approval prompt. The result names the resolved target.",
+    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, a page: row's HTML source, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. Split from pe_do so reads never wait on an approval prompt. The result names the resolved target.",
   inputSchema: runInputSchema,
   execute: (input, context) =>
     executeTool(input, context, (row) =>
@@ -240,7 +239,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
   inputSchema: peDoInputSchema,
   execute: async (input, context) => {
     if (input.kind === "page") {
@@ -311,26 +310,6 @@ export const peDo = createTool({
   },
 });
 
-const pageMutationKey = z
-  .string()
-  .refine((key) => Agent.pageSlugOf(key) !== null, "Expected a Page key");
-export const pePageAppend = createTool({
-  id: "pe_page_append",
-  description:
-    "Append one event to the shared state of a Page. Pass documentKey to stamp the row with the document you worked on; a Page's log is one log for every document it is open on.",
-  inputSchema: z.strictObject({
-    key: pageMutationKey,
-    event: z.record(z.string(), z.unknown()),
-    documentKey: z.string().min(1).optional(),
-  }),
-  execute: ({ key, event, documentKey }, { host }) =>
-    createPeClient(host.baseUrl, fetch).call("page.append", {
-      params: { slug: Agent.pageSlugOf(key)! },
-      body: event,
-      ...(documentKey ? { query: { target: documentKey } } : {}),
-    }),
-});
-
 async function executeTool(
   input: RunInput,
   context: McpToolContext,
@@ -374,12 +353,8 @@ async function executeTool(
   // TODO: 2026-12-21 Report a missing document when a document-bound capability disappears from the catalog without a target.
   if (!row) return refuse(input.key, `Unknown capability '${input.key}'. Find keys with pe_find.`);
   const caller = host.caller;
-  if (
-    row.kind === "page" &&
-    input.input &&
-    !pageAfterSchema.safeParse(coerceJsonObject(input.input)).success
-  )
-    return refuse(row.key, "pe_read reads a Page. Use pe_page_append to append an event.");
+  if (row.kind === "page" && JSON.stringify(coerceJsonObject(input.input ?? {})) !== "{}")
+    return refuse(row.key, "pe_read of a Page answers its HTML and takes no input.");
   const refusal = gate(row);
   if (refusal) return refuse(row.key, refusal);
   if (
@@ -390,7 +365,7 @@ async function executeTool(
   )
     return refuse(
       row.key,
-      "Target overrides are supported by op: capabilities, Pages and document-owned route Work only.",
+      "Target overrides are supported by op: capabilities and document-owned route Work only.",
     );
   try {
     requireDocumentKey(row.needs, documentTarget(input.target)?.key);
@@ -495,18 +470,18 @@ async function dispatch(
       return { ok: true, target: scopeTarget, result: mentionOf(row, catalog) };
     }
     case "page": {
-      if (input.target) throw Error("A Page shelf takes no Revit target override.");
-      const slug = Agent.pageSlugOf(row.key);
-      if (slug === null) throw Error(`Invalid Page key '${row.key}'.`);
-      const res = await createPeClient(host.baseUrl, fetch).response("page.state", {
-        params: { slug },
-        query: pageAfterSchema.parse(payload),
-      });
-      return { ok: res.ok, result: await res.json(), target: scopeTarget };
+      const { content, sha256 } = await contributionRead(host, row.key);
+      return {
+        ok: true,
+        target: scopeTarget,
+        result: content,
+        ...(row.package && { source: { ...row.package, sha256 } }),
+      };
     }
     case "skill":
     case "member": {
-      const answer = await contributionRead(host, row);
+      if (!row.package) throw Error("Contribution has no admitted source");
+      const answer = await contributionRead(host, row.key, row.package.sha256);
       return {
         ok: true,
         target: scopeTarget,
@@ -746,10 +721,9 @@ function peaWorkValue(result: Record<string, unknown>, withSchema = false) {
   };
 }
 
-async function contributionRead(host: PeaToolHost, row: Agent.Capability) {
-  if (!row.package) throw Error("Contribution has no admitted source");
+async function contributionRead(host: PeaToolHost, key: string, sha256?: string) {
   const res = await createPeClient(host.baseUrl, fetch).response("contributions.read", {
-    query: { key: row.key, sha256: row.package.sha256 },
+    query: { key, sha256 },
   });
   const ans = (await res.json()) as {
     content: string;
@@ -757,7 +731,7 @@ async function contributionRead(host: PeaToolHost, row: Agent.Capability) {
     sha256: string;
     error?: string;
   };
-  if (!res.ok || ans.sha256 !== row.package.sha256)
+  if (!res.ok || (sha256 && ans.sha256 !== sha256))
     throw Error(ans.error ?? "Admitted contribution revision unavailable");
   return ans;
 }

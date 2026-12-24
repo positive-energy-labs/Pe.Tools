@@ -502,8 +502,6 @@ export const httpRoutes = {
     z.strictObject({ accepted: z.literal(true) }),
     metadataWrite,
   ),
-  "page.state": pages("GET", "/pages/:slug/state", none, object, axes("None", "Read", "Bounded")),
-  "page.append": pages("POST", "/pages/:slug/events", object, object, metadataWrite),
   "page.events": pages(
     "GET",
     "/pages/:slug/events",
@@ -511,16 +509,6 @@ export const httpRoutes = {
     object,
     axes("None", "Read", "Bounded"),
     { format: "stream" },
-  ),
-  "page.text": pages(
-    "PUT",
-    "/pages/:slug/text",
-    z.strictObject({
-      seq: z.number().int().nonnegative(),
-      text: z.string(),
-    }),
-    none,
-    axes("None", "SessionWrite", "Bounded"),
   ),
 };
 export type Routes = typeof httpRoutes;

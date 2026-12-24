@@ -70,6 +70,6 @@ function Worksheet() {
       }) })),
     receipt && h(ArtifactFrame, { label: 'Before and after' }, h(Code, { code: JSON.stringify(receipt, null, 2), lang: 'json', head: 'copy', copyLabel: 'copy before and after' })));
 }
-cells = await pe.cells(draw);
+cells = await pe.cells(draw).catch(error => { document.getElementById('app').textContent = error.message; throw error; });
 </script>
 </html>

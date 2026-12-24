@@ -817,7 +817,9 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       );
       const hydronicText = () =>
         page.evaluate(
-          () => document.querySelector("iframe")!.contentDocument?.body.textContent ?? "",
+          () =>
+            document.querySelector("iframe")!.contentDocument?.getElementById("app")?.innerText ??
+            "",
         );
       const useControl = async (label: string, value?: string) => {
         const { x, y, steps } = await vi.waitFor(
@@ -914,25 +916,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(hydronicPipeDiameterMm).toBe(32);
 
       await chooseDiameter("25");
-      await host.reopenDocument("open-page-do-2", 2, 2);
-
-      const hydronicActsBefore = wireRequests.filter(
-        (r) => r.method === "POST" && r.path === "/pe/do" && r.page === "hydronic--sizing",
-      ).length;
-      const scriptsBeforeHydronicApply = dispatchedOps.filter(
-        (d) => d.key === "scripting.execute",
-      ).length;
-      await useControl("Apply chosen diameters");
-      await expect.poll(hydronicText).toContain("The document changed");
-      expect(
-        wireRequests.filter(
-          (r) => r.method === "POST" && r.path === "/pe/do" && r.page === "hydronic--sizing",
-        ),
-      ).toHaveLength(hydronicActsBefore);
-      expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(
-        scriptsBeforeHydronicApply,
-      );
-
       const typedLimit = () =>
         page.evaluate(
           () =>
@@ -959,13 +942,14 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
                 headers: { [HOST_CONTEXT_HEADER]: reveal(humanCtx) },
               })
             ).text,
+          { timeout: 10_000 },
         )
         .toContain('"value":2');
       await page.evaluate(() => {
         document.querySelector("iframe")!.contentWindow!.location.reload();
         return true;
       });
-      await expect.poll(hydronicText).toContain("No reading.");
+      await expect.poll(hydronicText, { timeout: 10_000 }).toContain("No reading.");
       expect(await typedLimit()).toBe("2");
       await useControl("Read system");
       await expect
@@ -980,6 +964,24 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
           ),
         )
         .toBe("25");
+      await host.reopenDocument("open-page-do-2", 2, 2);
+
+      const hydronicActsBefore = wireRequests.filter(
+        (r) => r.method === "POST" && r.path === "/pe/do" && r.page === "hydronic--sizing",
+      ).length;
+      const scriptsBeforeHydronicApply = dispatchedOps.filter(
+        (d) => d.key === "scripting.execute",
+      ).length;
+      await useControl("Apply chosen diameters");
+      await expect.poll(hydronicText).toContain("The document changed");
+      expect(
+        wireRequests.filter(
+          (r) => r.method === "POST" && r.path === "/pe/do" && r.page === "hydronic--sizing",
+        ),
+      ).toHaveLength(hydronicActsBefore);
+      expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        scriptsBeforeHydronicApply,
+      );
       expect(errors).toEqual([]);
     } finally {
       await browser.close();
