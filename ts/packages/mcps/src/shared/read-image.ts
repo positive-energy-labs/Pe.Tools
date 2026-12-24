@@ -4,17 +4,12 @@ import { createTool } from "./tool.ts";
 import z from "zod";
 import * as os from "node:os";
 
-function workspacePathAccess(requested: string) {
+function resolveImagePath(requested: string) {
   const expanded =
     requested === "~" || /^~[\\/]/.test(requested)
       ? path.join(os.homedir(), requested.slice(2))
       : requested;
-  const absolutePath = path.resolve(expanded);
-  const root = process.cwd();
-  return {
-    absolutePath,
-    allowed: absolutePath === root || absolutePath.startsWith(root + path.sep),
-  };
+  return path.resolve(expanded);
 }
 
 const imageMediaTypesByExtension: Record<string, string> = {
@@ -32,7 +27,7 @@ const readImageInputSchema = z.object({
     .string()
     .min(1)
     .describe(
-      "Absolute or workspace-relative path to a .png, .jpg/.jpeg, .webp, or .gif image file.",
+      "Absolute path (or one starting with ~) to a .png, .jpg/.jpeg, .webp, or .gif image file anywhere this machine can read, including Desktop, Downloads and project shares.",
     ),
   maxBytes: z
     .number()
@@ -74,26 +69,21 @@ export const readImage = createTool({
     "View an image file from disk (png/jpeg/webp/gif) so you can actually SEE it. Use when you need to look at exported Revit view images, plan/sheet PNGs, or other visual artifacts referenced by path.",
   inputSchema: readImageInputSchema,
   execute: async (input): Promise<ReadImageResult> => {
-    const access = workspacePathAccess(input.filePath);
-    const mediaType = imageMediaTypesByExtension[path.extname(access.absolutePath).toLowerCase()];
+    const absolutePath = resolveImagePath(input.filePath);
+    const mediaType = imageMediaTypesByExtension[path.extname(absolutePath).toLowerCase()];
     if (!mediaType) {
       return readImageFailure(
-        `Unsupported image extension for "${access.absolutePath}". Supported: .png, .jpg, .jpeg, .webp, .gif.`,
-      );
-    }
-    if (!access.allowed) {
-      return readImageFailure(
-        `Access denied: "${access.absolutePath}" is outside the Pea workspace.`,
+        `Unsupported image extension for "${absolutePath}". Supported: .png, .jpg, .jpeg, .webp, .gif.`,
       );
     }
 
     let byteSize: number;
     try {
-      const stats = await fs.stat(access.absolutePath);
-      if (!stats.isFile()) return readImageFailure(`Not a file: "${access.absolutePath}".`);
+      const stats = await fs.stat(absolutePath);
+      if (!stats.isFile()) return readImageFailure(`Not a file: "${absolutePath}".`);
       byteSize = stats.size;
     } catch {
-      return readImageFailure(`Image not found: "${access.absolutePath}".`);
+      return readImageFailure(`Image not found: "${absolutePath}".`);
     }
 
     const maxBytes = input.maxBytes ?? defaultReadImageMaxBytes;
@@ -103,9 +93,9 @@ export const readImage = createTool({
       );
     }
 
-    const bytes = await fs.readFile(access.absolutePath);
+    const bytes = await fs.readFile(absolutePath);
     return {
-      text: `${access.absolutePath} (${byteSize} bytes, ${mediaType})`,
+      text: `${absolutePath} (${byteSize} bytes, ${mediaType})`,
       mediaType,
       byteSize,
       data: bytes.toString("base64"),
