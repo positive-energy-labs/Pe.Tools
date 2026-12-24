@@ -1,6 +1,5 @@
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.DocumentData.Schedules.Collect;
-using Pe.Revit.Failures;
 using Pe.Revit.Tasks;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Schedules;
@@ -26,17 +25,21 @@ public static class ScheduleCellApplier {
         if (request.DryRun)
             return ApplyCore(document, schedule, request, cancellationToken);
 
-        using var sandbox = DocumentSandbox.BeginCommit(document,
-            string.IsNullOrWhiteSpace(request.TransactionName) ? "Pe Apply Reviewed Schedule Cells" : request.TransactionName!);
-        var commitFailures = new List<(bool IsError, string Message)>();
-        var options = sandbox.Transaction.GetFailureHandlingOptions();
-        _ = options.SetFailuresPreprocessor(PeToolsFailureHandling.CreatePreprocessor(commitFailures));
-        _ = options.SetForcedModalHandling(false);
-        sandbox.Transaction.SetFailureHandlingOptions(options);
+        using var transaction = DocumentSandbox.BeginCommit(document,
+            string.IsNullOrWhiteSpace(request.TransactionName) ? "Pe Apply Reviewed Schedule Cells" : request.TransactionName!,
+            DocumentTx.RejectErrors,
+            edits.SelectMany(edit => edit.ExpectedBinding.Targets ?? []).Select(target => target.ElementId.ToElementId()));
 
         var result = ApplyCore(document, schedule, request, cancellationToken);
-        if (result.AppliedParameterWrites > 0)
-            sandbox.Complete();
+        if (result.AppliedParameterWrites == 0) return result;
+        var commitFailures = new List<(bool IsError, string Message)>();
+        if (ParameterValueApplier.Commit(transaction, commitFailures) is { } reason)
+            result = result with {
+                AppliedCells = 0, AppliedParameterWrites = 0,
+                Results = result.Results.Select(cell => cell.Ok ? cell with {
+                    Ok = false, Error = reason, ParameterResults = ParameterValueApplier.NotKept([cell.ParameterResults], reason)[0]
+                } : cell).ToList()
+            };
         return result with { Diagnostics = result.Diagnostics.Concat(commitFailures.Select(failure =>
             new RevitDataIssue("ScheduleCellApplyCommitFailure", failure.IsError ? RevitDataIssueSeverity.Error : RevitDataIssueSeverity.Warning,
                 failure.Message))).ToList() };
@@ -51,13 +54,15 @@ public static class ScheduleCellApplier {
         var issues = new List<RevitDataIssue>();
         var projection = ScheduleQueryCollector.CollectRequestedCells(document, schedule,
             request.Edits.Select(edit => (edit.RowNumber, edit.ColumnNumber)).ToList(), issues);
+        var itemized = schedule.Definition.IsItemized;
+        var identicalRows = (projection?.Rows ?? []).ToDictionary(row => row.RowNumber, row => itemized ? row.SubjectIds.Count : 1);
         var current = (projection?.Rows ?? [])
             .SelectMany(row => (row.Bindings ?? []).Select(binding => (row.RowNumber, binding.ColumnNumber, Binding: binding)))
             .ToDictionary(item => (item.RowNumber, item.ColumnNumber), item => item.Binding);
 
         var cells = request.Edits.Select((edit, index) => {
             var binding = current.GetValueOrDefault((edit.RowNumber, edit.ColumnNumber));
-            return (Index: index, Edit: edit, Current: binding, Error: ValidateCell(edit.ExpectedBinding, binding));
+            return (Index: index, Edit: edit, Current: binding, Error: ValidateCell(edit.ExpectedBinding, binding, identicalRows.GetValueOrDefault(edit.RowNumber)));
         }).ToList();
         var admitted = cells.Where(cell => cell.Error == null).ToList();
         var groups = admitted.Select(cell => (IReadOnlyList<ParameterValueEdit>)cell.Edit.ExpectedBinding.Targets
@@ -90,7 +95,7 @@ public static class ScheduleCellApplier {
 
     private const string StaleCell = "Reviewed schedule cell evidence is stale.";
 
-    private static string? ValidateCell(ScheduleCellBinding expected, ScheduleCellBinding? current) {
+    private static string? ValidateCell(ScheduleCellBinding expected, ScheduleCellBinding? current, int identicalRows) {
         if (current == null)
             return "Requested schedule cell is unavailable.";
         if (expected.Blocker != ScheduleCellBindingBlocker.None)
@@ -103,6 +108,8 @@ public static class ScheduleCellApplier {
             return StaleCell;
         if (current.Blocker != ScheduleCellBindingBlocker.None || current.Targets.Count == 0)
             return $"Schedule cell is unavailable for mutation ({current.Blocker}).";
+        if (identicalRows > 1 && (current.Targets.Count > 1 || !current.IsTypeParameter))
+            return $"This row reads the same as {identicalRows - 1} other element(s) in an itemized schedule, so it does not say which one it shows. Nothing was written. Add a column that tells them apart, or edit the element itself.";
         return null;
     }
 

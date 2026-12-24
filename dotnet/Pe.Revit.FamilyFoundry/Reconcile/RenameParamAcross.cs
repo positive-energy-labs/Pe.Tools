@@ -30,8 +30,7 @@ public static class RenameParamAcross {
         IReadOnlyList<string> familyNames,
         string from,
         string to,
-        DataType dataType,
-        FamilyVisitTransaction transaction = FamilyVisitTransaction.Owned
+        DataType dataType
     ) {
         if (project.IsFamilyDocument)
             throw new InvalidOperationException("RenameParamAcross runs against a project document; the family-document lane is FamilyModelBuild.Reconcile.");
@@ -45,7 +44,7 @@ public static class RenameParamAcross {
         if (families.Count > 0) {
             using var processor = new OperationProcessor(project, new ExecutionOptions {
                 SuppressWarnings = true
-            }, new FamilyVisitOptions { Transaction = transaction, SuppressWarnings = true });
+            }, new FamilyVisitOptions { SuppressWarnings = true });
             _ = processor
                 .SelectFamilies(() => families)
                 .WithPerFamilyCallback(ctx => byFamily[ctx.FamilyName] = new RenameOutcome(

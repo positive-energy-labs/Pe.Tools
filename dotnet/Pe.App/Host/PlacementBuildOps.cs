@@ -45,38 +45,26 @@ internal static class PlacementBuildOps {
         PlacementTargetRecheck NotPerformed(string reason) => new(
             Passed: false, DocumentKey: docKey, DocumentMatched: true, LevelResolved: false, SystemResolved: false,
             CheckedTerminals: [], Reason: "Live target recheck not performed: " + reason);
-        var diagnostics = new List<(bool IsError, string Message)>();
-
-        using var transaction = new Transaction(doc, $"Pe Placement {request.Action}");
-        var options = transaction.GetFailureHandlingOptions();
-        _ = options.SetFailuresPreprocessor(new DelegatingFailuresPreprocessor(a => PeToolsFailureHandling.RejectErrors(a, diagnostics)));
-        _ = options.SetClearAfterRollback(true);
-        _ = options.SetForcedModalHandling(false);
-        transaction.SetFailureHandlingOptions(options);
-
-        if (transaction.Start() != TransactionStatus.Started) {
+        DocumentTx started;
+        try {
+            started = DocumentSandbox.BeginCommit(doc, $"Pe Placement {request.Action}", DocumentTx.RejectErrors);
+        } catch (Exception ex) when (ex is InvalidOperationException or Autodesk.Revit.Exceptions.ApplicationException) {
             var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
+            var reason = $"Revit could not start the placement build transaction: {ex.Message}";
             return PlacementBuildRules.RefusedOutcome(
                 request.Action, request.Mode, docKey, generation: liveGeneration, checkedGeneration: null,
                 NotPerformed("the transaction could not start."),
-                PlacementFailureKind.TransactionFailed,
-                "Revit could not start the placement build transaction.",
-                blocker: null, draftRetained, residueCount,
-                report: "REFUSED: Revit could not start the placement build transaction.");
+                PlacementFailureKind.TransactionFailed, reason, blocker: null, draftRetained, residueCount, report: "REFUSED: " + reason);
         }
 
+        using var transaction = started;
         PlacementBuildOutcome outcome;
         try {
             cancellationToken.ThrowIfCancellationRequested();
             var placer = new DuctPlacer(doc, request.Level);
             outcome = placer.ExecuteBuild(plan!);
-        } catch (OperationCanceledException) {
-            if (transaction.GetStatus() == TransactionStatus.Started)
-                _ = transaction.RollBack();
-            throw;
-        } catch (Exception ex) {
-            if (transaction.GetStatus() == TransactionStatus.Started)
-                _ = transaction.RollBack();
+        } catch (Exception ex) when (ex is not OperationCanceledException) {
+            transaction.Dispose();
             var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
             return PlacementBuildRules.RefusedOutcome(
                 request.Action, request.Mode, docKey, generation: liveGeneration, checkedGeneration: null,
@@ -86,19 +74,16 @@ internal static class PlacementBuildOps {
         }
 
         if (outcome.State == PlacementBuildState.Refused) {
-            if (transaction.GetStatus() == TransactionStatus.Started)
-                _ = transaction.RollBack();
+            transaction.Dispose();
             var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
             return outcome with { Generation = liveGeneration, DraftRetained = draftRetained, ResidueCount = residueCount };
         }
 
-        var commitStatus = transaction.Commit();
-        if (commitStatus != TransactionStatus.Committed) {
+        try {
+            _ = transaction.CommitOrThrow();
+        } catch (InvalidOperationException ex) {
             var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
-            var errors = diagnostics.Where(d => d.IsError).Select(d => d.Message).ToArray();
-            var reason = errors.Length > 0
-                ? $"Placement build transaction did not commit: {string.Join("; ", errors)}"
-                : $"Placement build transaction ended with status {commitStatus}.";
+            var reason = $"Placement build transaction did not commit: {ex.Message}";
             return PlacementBuildRules.RefusedOutcome(
                 request.Action, request.Mode, docKey, generation: liveGeneration, outcome.CheckedGeneration, outcome.TargetRecheck,
                 PlacementFailureKind.TransactionFailed, reason, blocker: null, draftRetained, residueCount,

@@ -277,10 +277,10 @@ internal static class RevitFamilyFixtureHarness {
                 throw new InvalidOperationException($"Failed to open family document '{familyPath}'.");
             inspectOpenedFamily?.Invoke(familyDocument);
 
-            return PeToolsFailureHandling.ExecuteWithFailureHandling(
+            return Pe.Revit.Tasks.RevitFailureScope.Execute(
                 projectDocument,
+                accessor => PeToolsFailureHandling.RejectErrors(accessor, []),
                 () => familyDocument.LoadFamily(projectDocument, loadOptions ?? new DefaultFamilyLoadOptions()),
-                new List<(bool IsError, string Message)>(),
                 familyDocument);
         } finally {
             CloseDocument(familyDocument);

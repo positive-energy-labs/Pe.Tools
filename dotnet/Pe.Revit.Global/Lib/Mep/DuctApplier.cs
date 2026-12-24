@@ -299,19 +299,14 @@ public static class DuctApplier {
             }
         }));
 
+        var writes = planned.Select(i => i.Element?.Id).Append(doc.ProjectInformation?.Id).OfType<ElementId>().ToList();
         using var group = new TransactionGroup(doc, "Pe Apply Duct Losses");
         _ = group.Start();
         foreach (var (name, run) in stages) {
-            var diagnostics = new List<(bool IsError, string Message)>();
             try {
-                using var sandbox = DocumentSandbox.BeginCommit(doc, $"Pe Duct Losses ({name})");
-                var options = sandbox.Transaction.GetFailureHandlingOptions();
-                _ = options.SetFailuresPreprocessor(new DelegatingFailuresPreprocessor(a => PeToolsFailureHandling.RejectErrors(a, diagnostics)));
-                _ = options.SetClearAfterRollback(true);
-                _ = options.SetForcedModalHandling(false);
-                sandbox.Transaction.SetFailureHandlingOptions(options);
+                using var transaction = DocumentSandbox.BeginCommit(doc, $"Pe Duct Losses ({name})", DocumentTx.RejectErrors, writes);
                 run();
-                sandbox.Complete();
+                _ = transaction.CommitOrThrow();
             } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is ArgumentException) {
                 Log.Error(ex, "ducts.apply stage {Stage} failed", name);
                 try {
@@ -320,8 +315,7 @@ public static class DuctApplier {
                     Log.Error(rollback, "ducts.apply group rollback after stage {Stage}", name);
                 }
                 foreach (var i in items.Where(i => i.Outcome == "written")) i.Outcome = "planned";
-                var detail = string.Join("; ", diagnostics.Where(d => d.IsError).Select(d => d.Message));
-                return detail.Length > 0 ? $"{name} ({ex.Message}: {detail})" : $"{name} ({ex.Message})";
+                return $"{name} ({ex.Message})";
             }
         }
         if (group.Assimilate() == TransactionStatus.Committed) return null;

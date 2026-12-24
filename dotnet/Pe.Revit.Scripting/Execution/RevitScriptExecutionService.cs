@@ -209,7 +209,7 @@ public sealed class RevitScriptExecutionService(
         }
         bool Work() => request.Rollback ? window.Preview(Run) : Run();
 
-        context.ObserveFailures = accessor => report.Observe(accessor, true);
+        context.ObserveFailure = (accessor, failure) => report.Observe(accessor, true, failure);
         application.FailuresProcessing += report.OnFailures;
         var finished = false;
         try {

@@ -33,26 +33,39 @@ public static class ParameterValueApplier {
         if (request.DryRun)
             return new ParameterValueApplyData(0, true, Flatten(ApplyGroups(document, groups, dryRun: true, evidence)));
 
-        using var sandbox = DocumentSandbox.BeginCommit(
+        using var transaction = DocumentSandbox.BeginCommit(
             document,
-            string.IsNullOrWhiteSpace(request.TransactionName) ? DefaultTransactionName : request.TransactionName!);
+            string.IsNullOrWhiteSpace(request.TransactionName) ? DefaultTransactionName : request.TransactionName!,
+            DocumentTx.RejectErrors,
+            edits.Select(edit => string.IsNullOrEmpty(edit.UniqueId) ? edit.ElementId.ToElementId() : document.GetElement(edit.UniqueId)?.Id)
+                .OfType<ElementId>());
+
+        var written = ApplyGroups(document, groups, dryRun: false, evidence);
         var commitFailures = new List<(bool IsError, string Message)>();
-        var failureOptions = sandbox.Transaction.GetFailureHandlingOptions();
-        _ = failureOptions.SetFailuresPreprocessor(PeToolsFailureHandling.CreatePreprocessor(commitFailures));
-        _ = failureOptions.SetForcedModalHandling(false);
-        sandbox.Transaction.SetFailureHandlingOptions(failureOptions);
+        if (written.Any(group => group.Any(result => result.Ok)) && Commit(transaction, commitFailures) is { } reason)
+            written = NotKept(written, reason);
 
-        var results = Flatten(ApplyGroups(document, groups, dryRun: false, evidence)).ToList();
+        var results = Flatten(written).ToList();
         var applied = results.Count(result => result.Ok);
-
-        if (applied > 0)
-            sandbox.Complete();
-
         foreach (var (_, message) in commitFailures)
             results.Add(new ParameterValueEditResult(edits.Count + results.Count, false, message));
 
         return new ParameterValueApplyData(applied, false, results);
     }
+
+    internal static string? Commit(DocumentTx transaction, ICollection<(bool IsError, string Message)> diagnostics) {
+        try {
+            _ = transaction.CommitOrThrow(diagnostics);
+            return null;
+        } catch (InvalidOperationException refused) when (refused.InnerException is TxNotCommittedException) {
+            return refused.Message;
+        }
+    }
+
+    internal static IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> NotKept(
+        IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> groups, string reason
+    ) => groups.Select(group => (IReadOnlyList<ParameterValueEditResult>)group
+        .Select(result => result.Ok ? result with { Ok = false, Error = reason } : result).ToList()).ToList();
 
     internal static IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> ApplyGroups(
         Document document,
@@ -70,9 +83,18 @@ public static class ParameterValueApplier {
                 $"Coalesced native write count {plan.Writes.Count} exceeds the {ParameterValueApplyBounds.MaxEditsPerCall}-write cap.");
 
         var answers = new ParameterValueEditResult?[flat.Count];
-        foreach (var write in plan.Writes) {
-            var done = Write(document, resolved[write.Edit].Parameter!, flat[write.Edit].Edit, dryRun);
-            foreach (var i in write.Edits) answers[i] = done;
+        foreach (var component in plan.Writes.GroupBy(write => write.Component).Select(writes => writes.ToList())) {
+            using var together = dryRun || component.Count == 1 ? null : new SubTransaction(document);
+            _ = together?.Start();
+            var done = component.Select(write => Write(document, resolved[write.Edit].Parameter!, flat[write.Edit].Edit, dryRun)).ToList();
+            var cause = done.FirstOrDefault(result => !result.Ok)?.Error;
+            if (cause is null && together is not null && together.Commit() != TransactionStatus.Committed)
+                cause = "Revit did not keep the group's sub-transaction.";
+            else if (cause is not null) _ = together?.RollBack();
+            for (var k = 0; k < component.Count; k++)
+                foreach (var i in component[k].Edits)
+                    answers[i] = cause is null || !done[k].Ok ? done[k]
+                        : done[k] with { Ok = false, Error = ParameterEditPlan.GroupRefused + cause, Code = EditRefusalCode.AdmissionGroupRefused };
         }
         var results = groups.Select(group => new ParameterValueEditResult[group.Count]).ToArray();
         for (var i = 0; i < flat.Count; i++) {
