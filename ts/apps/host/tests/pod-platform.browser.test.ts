@@ -364,9 +364,12 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
       );
     };
     const publishSeen = () => publish(other, SEEN, seenRows);
+    const asked = `document: ${JSON.stringify(DOC_KEY)}`;
+    const direct = (on: typeof page, name: string) =>
+      inFrame<any>(on, `win.pe.read("readings.value", { name: "${name}", ${asked} })`);
     const seenMark = async () => {
-      const answer = await inFrame<any>(other, `win.pe.consume("${SEEN}")`);
-      expect(answer).toMatchObject({ ok: true, rows: seenRows });
+      const answer = await direct(other, SEEN);
+      expect(answer).toMatchObject({ ok: true, rows: [{ label: "Pipe 1" }] });
       return answer.modelChanged ?? false;
     };
     expect(await runScript(6)).toBe(1);
@@ -389,17 +392,15 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
       ok: false,
       reason: `pod.json of 'pipe-sizes' does not declare that it consumes '${SEEN}'.`,
     };
-    const asked = `document: ${JSON.stringify(DOC_KEY)}`;
-    expect(
-      await inFrame(page, `win.pe.read("readings.value", { name: "${SEEN}", ${asked} })`),
-    ).toEqual(undeclared);
+    expect(await direct(page, SEEN)).toEqual(undeclared);
     expect(await inFrame(page, `win.pe.consume("${SEEN}")`)).toEqual(undeclared);
     expect(
       await inFrame<any>(page, `win.pe.read("pods.product", { pod: "pipe-reader", ${asked} })`),
     ).toMatchObject({ publishes: { [SEEN]: { answer: undeclared } } });
-    expect(
-      await inFrame<any>(page, `win.pe.read("readings.value", { name: "${PIPES}", ${asked} })`),
-    ).toMatchObject({ ok: true });
+    expect(await direct(page, PIPES)).toMatchObject({ ok: true });
+    expect(await inFrame<any>(other, `win.pe.consume("${SEEN}")`)).toMatchObject({
+      rows: seenRows,
+    });
     await expect.poll(consume).toEqual(current);
 
     await size(page, 620, 900);
