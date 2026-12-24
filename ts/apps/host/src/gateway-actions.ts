@@ -38,8 +38,6 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { contentHomes, refreshProjectContent } from "./content-roots.ts";
 import { copyCanStart, seedCopiedSet } from "./decisions-verbs.ts";
-import { openProjectFolder } from "./file-homes.ts";
-import { lastPersonState } from "./last-person.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { fleetResolveSession, fleetRosterRow } from "./fleet-helpers.ts";
 import { stepCheck } from "./gateway-action-contract.ts";
@@ -101,7 +99,6 @@ type PreparedGateway =
       readonly admissionId: string;
       readonly promote?: PromotedPage;
       readonly settingPath?: string;
-      readonly projectFolder?: z.infer<typeof projectFolderSchema>;
     }
   | {
       readonly kind: "native-leaf";
@@ -222,23 +219,6 @@ export function gatewayExecutor(
                       }
                     : { bridgeSessionId: actual.kind === "session" ? actual.session : undefined },
                 );
-          if (key === projectHomeOperation && actual.kind === "host")
-            return {
-              prepared: {
-                kind: "host-leaf",
-                input,
-                target: actual,
-                by: ctx.by,
-                admissionId: ctx.admissionId,
-                projectFolder: yield* productIO("project-home.bind", () =>
-                  bindProjectFolder(z.string().parse(input.path)),
-                ),
-              } satisfies PreparedGateway,
-              target: actual,
-              claims: [],
-              consumes: [],
-              footprint: [],
-            };
           const roster = yield* fleet.roster;
           const metadata = yield* productIO("gateway.catalog", () =>
             operationDefinition(key, ctx.by, options?.revitRead, session?.sessionId),
@@ -507,17 +487,6 @@ export function gatewayExecutor(
                 ),
               );
               return { result };
-            }
-            if (prepared.projectFolder) {
-              const { pointer } = prepared.projectFolder;
-              const config = options?.config;
-              if (!config)
-                return yield* productRefusal("This host keeps no opened project folders");
-              return {
-                result: yield* productTry("project-home.open", () =>
-                  openProjectFolder(lastPersonState(config), pointer),
-                ),
-              };
             }
             const scope: HostSessionScope | undefined =
               prepared.target.kind === "document"

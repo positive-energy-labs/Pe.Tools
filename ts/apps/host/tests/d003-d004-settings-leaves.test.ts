@@ -2474,13 +2474,13 @@ test("A project folder opens through /actions with no Revit running and shows it
     const set = "c".repeat(32);
     mkdirSync(join(host.projectPeRoot!, ".pe", "decisions", set), { recursive: true });
     const receipt = await commandClient(host, token).execute(
-      "project.home.set",
-      { path: resolve(host.projectPeRoot!, "..") },
+      "decisions.folders",
+      { open: resolve(host.projectPeRoot!, "..") },
       { kind: "host" },
     );
     expect(receipt).toMatchObject({
       state: "succeeded",
-      result: { pointer: "Projects/Hospital", sets: [set] },
+      result: [{ folder: "Projects/Hospital", sets: [set] }],
     });
   } finally {
     retireContext(token);

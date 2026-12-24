@@ -1,4 +1,4 @@
-import { documentKeySchema, LastPerson } from "@pe/host-contracts/agent";
+import { decisionFoldersSchema, documentKeySchema, LastPerson } from "@pe/host-contracts/agent";
 import { useHomesConfig } from "@pe/host-contracts/node/product-paths";
 import {
   ActionJournal,
@@ -13,7 +13,7 @@ import {
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Effect, Exit, Layer, Option, Queue, Scope, Stream } from "effect";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -25,8 +25,8 @@ import {
   desktopPeDbPath,
   resolveDesktopHostConfig,
 } from "../src/desktop-config.ts";
+import { decisionsExecutors } from "../src/decisions-verbs.ts";
 import { decisionSets, fileHomes, openedProjectFolders } from "../src/file-homes.ts";
-import { gatewayExecutor } from "../src/gateway-actions.ts";
 import {
   LastPersonLive,
   lastPersonState,
@@ -36,7 +36,7 @@ import {
 } from "../src/last-person.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
 import { readRibbon } from "../src/ribbon-settings.ts";
-import { pictureCaptures, settle } from "./effect-test.ts";
+import { settle } from "./effect-test.ts";
 
 const SET_A = "a".repeat(32);
 const SET_B = "b".repeat(32);
@@ -282,23 +282,17 @@ test("A project folder opens with Revit closed, stays open across a restart, and
       Effect.provide(ctx),
     ),
   );
-  const open = gatewayExecutor(
-    "project.home.set",
-    Context.get(ctx, RevitFleet),
-    () => Effect.die("no local operation runs when a folder is opened"),
-    pictureCaptures(base),
-    { config },
-  );
-  const receipt = await settle(
-    Context.get(ctx, ActionJournal)
-      .execute(open, { path: folder }, by)
-      .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
-  );
-  expect(receipt).toMatchObject({
-    state: "succeeded",
-    result: { pointer: "Projects/clinic", sets: [SET_A] },
-  });
-  const opened = z.object({ result: z.object({ home: z.string() }) }).parse(receipt).result.home;
+  const folders = async (input: { open?: string; forget?: string }) =>
+    z.object({ result: decisionFoldersSchema }).parse(
+      await settle(
+        Context.get(ctx, ActionJournal)
+          .execute(decisionsExecutors(ctx as never, config)["decisions.folders"]!, input, by)
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      ),
+    ).result;
+  const [listed] = await folders({ open: folder });
+  expect(listed).toMatchObject({ folder: "Projects/clinic", sets: [SET_A] });
+  const opened = listed!.home!;
   const home = `project:${opened.slice("project:".length)}` as const;
   expect(home).toBe(opened);
 
@@ -315,4 +309,9 @@ test("A project folder opens with Revit closed, stays open across a restart, and
   mkdirSync(join(decisions, SET_B.replace("b", "c")));
   expect(decisionSets(root).sort()).toEqual([SET_A, SET_B.replace("b", "c")].sort());
   expect(decisionSets(join(base, "Projects"))).toEqual([]);
+
+  renameSync(folder, `${folder}-away`);
+  expect(await folders({})).toEqual([{ folder: "Projects/clinic", home: null, sets: null }]);
+  expect(await folders({ forget: "Projects/clinic" })).toEqual([]);
+  expect(readdirSync(join(`${folder}-away`, "Pe.Tools", ".pe", "decisions"))).toContain(SET_A);
 });
