@@ -20,6 +20,7 @@ interface TimelineCandidate {
   ref: StepRef;
   at: number;
   refusal: string | null;
+  written?: string;
   gesture?: string;
   plan?: { key: WorkKey; head: number; revisions: number[] }[];
 }
@@ -50,6 +51,7 @@ export function restored(doc: unknown, edit: WorkEdit): unknown {
 
 type Group = {
   author: string | null;
+  press: string | undefined;
   label: string;
   at: number;
   members: WorkEdit[];
@@ -93,6 +95,7 @@ function fold(key: WorkKey, edits: readonly WorkEdit[], rows: Row[]) {
           : undefined;
       const group: Group = last ?? {
         author: edit.author,
+        press: r.press ?? undefined,
         label: r.label || "Edit Work",
         at: r.at,
         members: [],
@@ -136,6 +139,42 @@ function fold(key: WorkKey, edits: readonly WorkEdit[], rows: Row[]) {
   return { stack, displayed };
 }
 
+const workName = (key: WorkKey) =>
+  key.binding === "document"
+    ? key.route
+    : `${key.file.home.replace(/^project:.*/, "project")} ${key.file.path}`;
+
+function pick(candidates: readonly TimelineCandidate[]): TimelineCandidate | null {
+  const steps = new Map<unknown, TimelineCandidate[]>();
+  for (const candidate of candidates) {
+    const id = (candidate.plan && candidate.gesture) || candidate;
+    steps.set(id, [...(steps.get(id) ?? []), candidate]);
+  }
+  let latest: TimelineCandidate | null = null;
+  for (const members of steps.values()) {
+    const drafts = members.filter((m) => !m.written);
+    const taken = drafts.length ? drafts : members;
+    const left = drafts.length ? members.flatMap((m) => m.written ?? []) : [];
+    const first = taken[0]!;
+    const { label } = first.ref;
+    const step: TimelineCandidate =
+      members.length === 1
+        ? first
+        : {
+            ...first,
+            at: Math.max(...taken.map((m) => m.at)),
+            ref: {
+              step: sha256Hex(canonicalJson(taken.map((m) => m.ref))),
+              label: left.length ? `${label} (leaves ${left.join(", ")}, already written)` : label,
+            },
+            refusal: taken.find((m) => m.refusal)?.refusal ?? null,
+            plan: taken.flatMap((m) => m.plan ?? []),
+          };
+    if (step.at > (latest?.at ?? -Infinity)) latest = step;
+  }
+  return latest;
+}
+
 const rowTime = (row: Row) => (typeof row.at === "number" ? row.at : Date.parse(row.at) || 0);
 
 export function projectWorks(
@@ -145,18 +184,7 @@ export function projectWorks(
   home?: TimelinePart,
 ): TimelinePart {
   const rows: Row[] = [];
-  const result: TimelinePart = { rows, undo: null, redo: null };
-  const offer = (direction: "undo" | "redo", candidate: TimelineCandidate | null) => {
-    const held = result[direction];
-    if (candidate?.gesture && held?.plan && candidate.plan && held.gesture === candidate.gesture)
-      result[direction] = {
-        ...held,
-        ref: { ...held.ref, step: sha256Hex(canonicalJson([held.ref, candidate.ref])) },
-        refusal: held.refusal ?? candidate.refusal,
-        plan: [...held.plan, ...candidate.plan],
-      };
-    else if (candidate && candidate.at > (held?.at ?? -Infinity)) result[direction] = candidate;
-  };
+  const offers = { undo: [] as TimelineCandidate[], redo: [] as TimelineCandidate[] };
   const shown = new Set<string>();
   for (const { key, edits, doc, revision } of works) {
     const { stack, displayed } = fold(key, edits, rows);
@@ -178,7 +206,17 @@ export function projectWorks(
             at: Date.parse(receipt.startedAt) || 0,
           });
         }
-        return [{ receipt, item }];
+        const retired =
+          receipt.state === "succeeded" && Array.isArray(receipt.retirements)
+            ? receipt.retirements.flatMap((r) => (sameReceiptWork(r.work, key) ? r.paths : []))
+            : [];
+        const unsettled = ["running", "unknown", "incomplete"].includes(receipt.state);
+        const writing = (unsettled && receipt.boundRetirement?.cells) || [];
+        const paths = [
+          ...item.probe.paths,
+          ...writing.flatMap((cell) => (sameReceiptWork(cell.work, key) ? [cell.path] : [])),
+        ];
+        return [{ receipt, item, retired, unsettled, paths }];
       }),
     );
     const next = {
@@ -199,22 +237,18 @@ export function projectWorks(
         edits.length + pending.length - 1 - group.first > RETAINED_EDITS
           ? "The retained history is incomplete"
           : null;
-      let barrier = members.find((e) => e.record.consumedBy)?.record.consumedBy;
+      const barriers = members.flatMap((e) => e.record.consumedBy ?? []);
+      let editedLater = false;
       let notWritten: EditRow["notWritten"];
       let landed = false;
-      for (const { receipt, item } of consumed) {
+      for (const { receipt, item, unsettled, paths } of consumed) {
         const covered = members.filter((e) => e.revision <= item.probe.handle.revision);
         const matching = covered
           .flatMap((e) => e.record.changes)
-          .filter((c) => item.probe.paths.some((p) => overlaps(c.path, p)));
+          .filter((c) => paths.some((p) => overlaps(c.path, p)));
         if (!matching.length) continue;
-        if (
-          receipt.state === "running" ||
-          receipt.state === "unknown" ||
-          receipt.state === "incomplete" ||
-          (receipt.state === "succeeded" && receipt.effects.length)
-        )
-          barrier ??= receipt.id;
+        if (unsettled || (receipt.state === "succeeded" && receipt.effects.length))
+          barriers.push(receipt.id);
         if (
           landed ||
           covered.length !== members.length ||
@@ -237,7 +271,6 @@ export function projectWorks(
           };
       }
       for (const later of edits) {
-        if (later.record.kind !== "publish" && later.record.kind !== "retire") continue;
         if (
           members.some(
             (m) =>
@@ -247,10 +280,28 @@ export function projectWorks(
               ),
           )
         ) {
-          if (later.record.receipt) barrier ??= later.record.receipt;
+          if (later.record.kind === "apply" || later.record.kind === "restore")
+            editedLater ||= !members.includes(later);
+          else if (later.record.receipt) barriers.push(later.record.receipt);
           else reason ??= `${label} was changed elsewhere at r${later.revision}`;
         }
       }
+      const barrier = barriers[0];
+      const written =
+        direction === "undo" &&
+        !reason &&
+        !editedLater &&
+        barriers.every((id) => receipts.some((r) => r.id === id && r.state === "succeeded")) &&
+        pending
+          .flatMap((e) => e.record.changes)
+          .every((c) =>
+            consumed.some(
+              ({ item, retired }) =>
+                retired.length &&
+                sameJson(valueAt(item.expected, c.path), c.after) &&
+                (c.path.at(-1) !== "edit" || retired.some((path) => overlaps(path, c.path))),
+            ),
+          );
       if (direction && !barrier && !reason) {
         let projected = doc;
         for (const member of pending) {
@@ -279,10 +330,11 @@ export function projectWorks(
       }
       if (!author || !direction || !pending.length) continue;
       const revisions = pending.map((e) => e.revision);
-      offer(direction, {
+      offers[direction].push({
         at,
+        ...(written && { written: workName(key) }),
         ref: { step: sha256Hex(canonicalJson([key, author, direction, revisions])), label },
-        gesture: members[0]?.record.press ?? undefined,
+        gesture: group.press,
         plan: [{ key, head: revision, revisions }],
         refusal: barrier
           ? `Cannot ${direction} "${label}": a write (${barrier}) already consumed it`
@@ -292,9 +344,9 @@ export function projectWorks(
   }
   if (home) {
     rows.push(...home.rows);
-    offer("undo", home.undo);
-    offer("redo", home.redo);
+    if (home.undo) offers.undo.push(home.undo);
+    if (home.redo) offers.redo.push(home.redo);
   }
   rows.sort((a, b) => rowTime(a) - rowTime(b));
-  return result;
+  return { rows, undo: pick(offers.undo), redo: pick(offers.redo) };
 }
