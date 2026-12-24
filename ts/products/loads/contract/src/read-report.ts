@@ -1,3 +1,5 @@
+import { decisionSubject, type ReadingDeclaration } from "@pe/host-contracts/agent";
+import { Effect, Schema } from "effect";
 import {
   buildingFields,
   capacityFields,
@@ -7,12 +9,18 @@ import {
   reportRoomFields,
   type ImportedLoadReport,
   type ImportedValues,
-} from "@pe/loads-contract/imported-report";
-import { decisionSubject, type ReadingDeclaration } from "@pe/host-contracts/agent";
-import type { PublishedReading } from "@pe/host-core/readings";
-import { Refused } from "@pe/host-core";
-import { Effect } from "effect";
-import type { RhvacFile, RhvacRow } from "@pe/host-internal/rhvac-file";
+} from "./imported-report.ts";
+
+type RhvacRow = Readonly<Record<string, unknown>>;
+type Table = { readonly rows: readonly RhvacRow[] };
+interface RhvacFile {
+  readonly sha256: string;
+  readonly tables: Readonly<Record<"Room" | "System" | "OutdoorDesign" | "Results", Table>>;
+}
+export class UnreadableReport extends Schema.TaggedError<UnreadableReport>()("UnreadableReport", {
+  problem: Schema.String,
+  message: Schema.String,
+}) {}
 
 const finite = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -44,9 +52,8 @@ const numbered = Effect.fn("Loads.numbered")(function* (
   for (const row of rows) {
     const identifier = row.Identifier;
     if (typeof identifier !== "number" || !Number.isInteger(identifier) || seen.has(identifier))
-      return yield* new Refused({
+      return yield* new UnreadableReport({
         problem: `loads.report-${kind}s`,
-        status: 422,
         message: `${fileName} does not give every ${kind} its own Identifier, so its ${kind}s cannot be told apart.`,
       });
     seen.set(identifier, row);
@@ -63,7 +70,7 @@ const numbered = Effect.fn("Loads.numbered")(function* (
 export const importedLoadReport = Effect.fn("Loads.importedLoadReport")(function* (
   { sha256, tables }: RhvacFile,
   fileName: string,
-): Effect.fn.Return<ImportedLoadReport, Refused> {
+): Effect.fn.Return<ImportedLoadReport, UnreadableReport> {
   const rooms = yield* numbered("room", tables.Room.rows, reportRoomFields, fileName);
   const systems = yield* numbered(
     "system",
@@ -90,7 +97,7 @@ const named = (identifier: number) =>
 const labelled = (kind: string, row: ImportedLoadReport["systems"][number]) =>
   [row.number, row.name].filter((part) => part !== null).join(" ") || `${kind} ${row.identifier}`;
 
-export const publishedReport = ({ source, rooms }: ImportedLoadReport): PublishedReading => ({
+export const publishedReport = ({ source, rooms }: ImportedLoadReport) => ({
   sha256: source.sha256,
   rows: new Map(
     rooms.map((room) => [
@@ -106,12 +113,7 @@ export const publishedReport = ({ source, rooms }: ImportedLoadReport): Publishe
   ),
 });
 
-export const publishedSystems = ({
-  origin,
-  source,
-  systems,
-  building,
-}: ImportedLoadReport): PublishedReading => ({
+export const publishedSystems = ({ origin, source, systems, building }: ImportedLoadReport) => ({
   sha256: source.sha256,
   facts: { origin, mark: IMPORTED_MARK, source, building },
   rows: new Map(

@@ -93,7 +93,7 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
     const firstRoom = () =>
       page.evaluate(
         () =>
-          document.querySelector('[aria-label="Rooms of the house"] [role=gridcell]')
+          document.querySelector('[aria-label="Rooms of the house"] [role=gridcell]:nth-child(2)')
             ?.textContent ?? "",
       );
     expect(await firstRoom()).toBe("Kitchen");
@@ -151,7 +151,7 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
         };
         return [...grid.querySelectorAll("[data-tone=caution]")].map((warning) => {
           const cell = warning.closest("[role=gridcell]")!;
-          const values = [...cell.parentElement!.children].slice(4, 7);
+          const values = [...cell.parentElement!.children].slice(5, 8);
           return [...values, warning].map((el) => [
             el.textContent,
             inside(el, pane) && inside(el, el.closest("[role=gridcell]")!.getBoundingClientRect()),
@@ -178,10 +178,10 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
         const heads = [...grid.querySelectorAll("[role=columnheader]")];
         return [...grid.querySelectorAll("[data-tone=caution]")].map((warning) =>
           [...warning.closest("[role=row]")!.children]
-            .slice(4, 7)
+            .slice(5, 8)
             .map((cell, i) =>
               Math.abs(
-                cell.getBoundingClientRect().right - heads[i + 4]!.getBoundingClientRect().right,
+                cell.getBoundingClientRect().right - heads[i + 5]!.getBoundingClientRect().right,
               ),
             ),
         );

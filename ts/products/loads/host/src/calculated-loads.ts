@@ -8,6 +8,7 @@ import {
 } from "@pe/loads-contract/calculated-loads";
 import { houseSchema, type House } from "@pe/loads-contract/house";
 import { buildingFields, loadsSystemsReading } from "@pe/loads-contract/imported-report";
+import { stated } from "@pe/loads-contract/read-report";
 import { Refused } from "@pe/host-core";
 import type { PublishedReading } from "@pe/host-core/readings";
 import { readSettingsFile } from "@pe/host-internal/home-files";
@@ -16,7 +17,6 @@ import { checkHouse } from "@pe/loads-domain/check-house";
 import { rateHouse } from "@pe/loads-domain/rate-house";
 import { tablesSchema } from "@pe/loads-domain/tables";
 import { Effect, Schema, SchemaIssue } from "effect";
-import { stated } from "./imported-report.ts";
 
 const refusal = (problem: string, message: string) =>
   new Refused({ problem: `loads.${problem}`, status: 422, message });

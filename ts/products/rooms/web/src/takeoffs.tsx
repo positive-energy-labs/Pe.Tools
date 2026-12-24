@@ -10,6 +10,7 @@ import {
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
 import { List, Table, useCollection, type Column } from "@pe/ui/list";
 import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
+import { RoomShape } from "./room-shape.tsx";
 
 const declared = product.routes.takeoffs;
 type TakeoffsCoreData = z.output<typeof declared.core.output>["value"];
@@ -36,8 +37,7 @@ function adoptRequest(rows: readonly Row[]) {
     ? {
         views: Array.from(views, ([view, regions]) => ({
           view,
-          items: regions.map(({ elementId, uniqueId, name, systemTag }) => ({
-            elementId,
+          items: regions.map(({ uniqueId, name, systemTag }) => ({
             uniqueId,
             name,
             systemTag,
@@ -130,6 +130,7 @@ export function TakeoffsScreen({
         />
       ),
     },
+    { field: "shape", width: "3rem", cell: (row) => <RoomShape rings={row.loops} /> },
     {
       field: "name",
       cell: (row) => (

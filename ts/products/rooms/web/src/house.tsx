@@ -10,8 +10,10 @@ import {
 } from "@pe/loads-contract/imported-report";
 import { product, SUPPLY, supplyDecision } from "@pe/rooms-contract/product";
 import { Citations } from "@pe/web-kernel/decisions";
-import { Table, useCollection, type Column } from "@pe/ui/list";
+import { Scroll, Table, useCollection, type Column } from "@pe/ui/list";
 import { Button, Cell, Empty, OutcomeLine, Switcher, type Outcome } from "@pe/ui/write";
+import { LoadsBeside, ReportChangesSection, type Loads, type ReportChanges } from "./loads.tsx";
+import { RoomShape } from "./room-shape.tsx";
 
 const { commands, routes } = product;
 type House = z.output<typeof routes.rooms.reads.house.output>["value"];
@@ -55,6 +57,8 @@ const FIELDS = [
 
 export function RoomsHouse({
   house,
+  changes,
+  loads,
   target,
   picked,
   onPick,
@@ -63,6 +67,8 @@ export function RoomsHouse({
   refusal,
 }: {
   readonly house: House;
+  readonly changes: ReportChanges | undefined;
+  readonly loads: Loads | undefined;
   readonly target: ExecutionTarget | null;
   readonly picked: ReadonlySet<string>;
   readonly onPick: (room: { readonly view: string; readonly subject: SubjectRefCode }) => void;
@@ -102,6 +108,7 @@ export function RoomsHouse({
   };
 
   const columns: readonly Column<Room>[] = [
+    { field: "shape", width: "3rem", cell: (row) => <RoomShape rings={[row.outer]} /> },
     { field: "room", cell: (row) => row.name || "Unnamed" },
     { field: "status", width: "12rem", cell: statusText },
     { field: "level", width: "4rem", cell: (row) => row.level },
@@ -312,6 +319,14 @@ export function RoomsHouse({
             </>
           )}
         </fieldset>
+      )}
+      {(loads?.calculated || !!changes?.earlier.length) && (
+        <Scroll className="max-h-1/2 flex-none px-gutter">
+          <div className="grid gap-2">
+            {loads && <LoadsBeside loads={loads} />}
+            {changes && <ReportChangesSection changes={changes} house={house} />}
+          </div>
+        </Scroll>
       )}
       <div className="min-h-0 flex-1">
         <Table

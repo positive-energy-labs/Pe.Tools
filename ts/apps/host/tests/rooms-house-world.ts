@@ -201,6 +201,7 @@ export async function bootRooms(options: {
   readonly webRoot?: string;
   readonly runner?: Layer.Layer<RhvacRunner>;
   readonly native?: Native;
+  readonly documentPath?: string;
 }) {
   const person = options.person ?? "ana@firm";
   const asked: { key: string; body: unknown }[] = [];
@@ -210,6 +211,7 @@ export async function bootRooms(options: {
     mcpSessions: new Map([["pea-bearer", PEA]]),
     ...(options.isolatedRoot && { isolatedRoot: options.isolatedRoot }),
     ...(options.webRoot && { webRoot: options.webRoot }),
+    ...(options.documentPath && { documentPath: options.documentPath }),
   });
   const project = join(host.isolatedRoot, "shared-drive", FOLDER);
   mkdirSync(project, { recursive: true });
