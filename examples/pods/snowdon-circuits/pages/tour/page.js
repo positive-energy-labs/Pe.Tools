@@ -17,7 +17,7 @@ const view = () => {
   const kept = target.staged?.[0].value ?? target.value;
   return {
     ...local,
-    target: Number(local.typedTarget) === kept ? local.typedTarget : String(kept),
+    target: String(kept),
     overrides: Object.fromEntries((local.reading?.rows || []).map(row => [row.id, cells.get('overrides', row.uniqueId)?.value || {}])),
   };
 };
@@ -28,10 +28,7 @@ const fire = event => {
   if (['override', 'clear-overrides'].includes(event.type) || (event.type === 'set' && event.key === 'target')) local = { ...local, proposal: null };
   if (event.type === 'override') return said(cells.set('overrides', { ...kept, [event.key]: event.value }, row.uniqueId));
   if (event.type === 'clear-overrides') return said(cells.set('overrides', null, row.uniqueId));
-  if (event.type === 'set' && event.key === 'target') {
-    local = { ...local, typedTarget: event.value };
-    return said(cells.set('target', event.value));
-  }
+  if (event.type === 'set' && event.key === 'target') return said(cells.set('target', event.value));
   const next = circuitReduce(local, event);
   if (next === local) return false;
   local = next;

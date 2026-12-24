@@ -195,7 +195,7 @@ test("generated hosted Page executes the shared instruments with its pe.cells ad
   assert.ok(button(mounted, "Read circuits"));
   assert.equal(button(mounted, "Export snapshot"), undefined);
   const target = all(mounted).find((node) => node.props["aria-label"] === "Design target percent");
-  target.props.onChange({ target: { value: "4" } });
+  await target.props.onBlur({ target: { value: "4" } });
   assert.deepEqual(sets, [["target", "4"]]);
   assert.equal(window.pageState.state.v, 1);
 });
@@ -232,7 +232,7 @@ test("the live Page keeps real reading identity when adjusting design target", a
   assert.equal(button(tree, "Export snapshot"), undefined);
   assert.ok(button(tree, "Read circuits"));
   const target = all(tree).find((node) => node.props["aria-label"] === "Design target percent");
-  target.props.onChange({ target: { value: "4" } });
+  await target.props.onBlur({ target: { value: "4" } });
   assert.equal(live.state().target, "4");
   assert.deepEqual(live.state().reading, reading);
   assert.equal(live.state().selectedId, 91);

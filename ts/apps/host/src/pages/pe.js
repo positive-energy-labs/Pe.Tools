@@ -1154,6 +1154,76 @@
       );
       Object.assign(held, { settings, work, drafts });
     };
+    let sending = Promise.resolve();
+    const own = new Map();
+    const named = (key) =>
+      key.file ? `${key.file.home}/${key.file.path}` : `${key.route}@${key.target}`;
+    const send = async (changes, label) => {
+      const seen = new Map();
+      const refused = [];
+      const edits = [];
+      for (const { cell, value, at } of changes) {
+        const home = setting(cell);
+        const draft = home ? held.drafts[at ?? "user"] : held.work;
+        if (!draft) {
+          refused.push({
+            cell,
+            at,
+            reason: home
+              ? `No ${at ?? "user"} settings file is open for this Page`
+              : target === null
+                ? "This Page was opened on no model, so it keeps no drafts"
+                : `Nothing declares '${pod}' cells. Check pod.json.`,
+          });
+          continue;
+        }
+        const revision = own.get(named(draft.handle.key)) ?? draft.handle.revision;
+        seen.set(draft, { ...draft.handle, revision });
+        const to = home
+          ? { at: "setting", tier: at ?? "user", owner: pod, path: home.path }
+          : {
+              at: "cell",
+              product: pod,
+              cell,
+              ...(at !== undefined && { subject: subjectOf(at) }),
+            };
+        edits.push({
+          target: to,
+          ...(value == null
+            ? { clear: true }
+            : typeof value === "string"
+              ? { text: value }
+              : { value }),
+        });
+      }
+      if (refused.length) return { ok: false, error: "A cell was refused.", refused };
+      const response = await sendAct(() =>
+        client.response("cells.edit", {
+          body: {
+            product: pod,
+            edits,
+            seen: [...seen.values()],
+            meta: { surface: { kind: "page", id: pe.page }, gestureId: crypto.randomUUID() },
+            ...(label && { label }),
+          },
+        }),
+      );
+      const wire = await response.json().catch(() => null);
+      if (!wire) return fail(response);
+      for (const { key, revision } of wire.drafts ?? []) own.set(named(key), revision);
+      await load();
+      render(cells);
+      if (wire.ok) return { ok: true };
+      return {
+        ok: false,
+        error: wire.error,
+        refused: (wire.cells ?? []).map(({ target: to, reason }) => ({
+          cell: to.cell ?? to.path?.at(-1) ?? to.parameter,
+          at: to.subject ? elementOf(to.subject) : (to.tier ?? to.element),
+          reason,
+        })),
+      };
+    };
     const cells = {
       problems: () => held.work?.problems ?? [],
       get(name, element) {
@@ -1178,76 +1248,16 @@
         );
       },
       set: (name, value, at) => cells.edit([{ cell: name, value, at }]),
-      async edit(changes, label) {
-        const seen = new Map();
-        const refused = [];
-        const edits = [];
-        for (const { cell, value, at } of changes) {
-          const home = setting(cell);
-          const draft = home ? held.drafts[at ?? "user"] : held.work;
-          if (!draft) {
-            refused.push({
-              cell,
-              at,
-              reason: home
-                ? `No ${at ?? "user"} settings file is open for this Page`
-                : target === null
-                  ? "This Page was opened on no model, so it keeps no drafts"
-                  : `Nothing declares '${pod}' cells. Check pod.json.`,
-            });
-            continue;
-          }
-          seen.set(draft, draft.handle);
-          const to = home
-            ? { at: "setting", tier: at ?? "user", owner: pod, path: home.path }
-            : {
-                at: "cell",
-                product: pod,
-                cell,
-                ...(at !== undefined && { subject: subjectOf(at) }),
-              };
-          edits.push({
-            target: to,
-            ...(value == null
-              ? { clear: true }
-              : typeof value === "string"
-                ? { text: value }
-                : { value }),
-          });
-        }
-        if (refused.length) return { ok: false, error: "A cell was refused.", refused };
-        const response = await sendAct(() =>
-          client.response("cells.edit", {
-            body: {
-              product: pod,
-              edits,
-              seen: [...seen.values()],
-              meta: { surface: { kind: "page", id: pe.page }, gestureId: crypto.randomUUID() },
-              ...(label && { label }),
-            },
-          }),
-        );
-        const wire = await response.json().catch(() => null);
-        if (!wire) return fail(response);
-        await load();
-        render(cells);
-        if (wire.ok) return { ok: true };
-        return {
-          ok: false,
-          error: wire.error,
-          refused: (wire.cells ?? []).map(({ target: to, reason }) => ({
-            cell: to.cell ?? to.path?.at(-1) ?? to.parameter,
-            at: to.subject ? elementOf(to.subject) : (to.tier ?? to.element),
-            reason,
-          })),
-        };
+      edit(changes, label) {
+        const mine = (sending = sending.catch(() => {}).then(() => send(changes, label)));
+        return mine.finally(() => sending === mine && own.clear());
       },
       async undo() {
         const works = [held.work, ...Object.values(held.drafts)].flatMap((draft) =>
           draft ? [draft.handle.key] : [],
         );
         if (!works.length) return { ok: false, error: "This Page keeps no drafts" };
-        const scope = { works, ...(held.work && { document: held.work.handle.key }) };
+        const scope = { works };
         const { undo, refusal } = await pe.read("work.timeline", scope);
         if (!undo) return { ok: false, error: refusal.undo ?? "You have nothing to undo here" };
         const [first] = works;

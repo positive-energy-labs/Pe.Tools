@@ -106,37 +106,33 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     await open(tour(DOC_KEY));
 
     const pea = { authorization: "Bearer pea-bearer", "content-type": "application/json" };
-    const peaSets = async (length: string) => {
+    const peaEdits = async (state: string, target: object, value: unknown) => {
       const work = JSON.parse(
-        (
-          await rawHttp(
-            `${host.baseUrl}/pe/route-state/${POD}?target=${encodeURIComponent(DOC_KEY)}`,
-            { headers: pea },
-          )
-        ).text,
+        (await rawHttp(`${host.baseUrl}/pe/route-state/${state}`, { headers: pea })).text,
       );
       const staged = await rawHttp(`${host.baseUrl}/pe/cells/edit`, {
         method: "POST",
         headers: pea,
         body: JSON.stringify({
           product: POD,
-          edits: [
-            {
-              target: {
-                at: "cell",
-                product: POD,
-                cell: "overrides",
-                subject: subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse(peas) }),
-              },
-              value: { length },
-            },
-          ],
+          edits: [{ target, value }],
           seen: [work.handle],
           meta: { surface: { kind: "route", id: POD }, gestureId: randomUUID() },
         }),
       });
       expect(JSON.parse(staged.text)).toMatchObject({ ok: true });
     };
+    const peaSets = (length: string) =>
+      peaEdits(
+        `${POD}?target=${encodeURIComponent(DOC_KEY)}`,
+        {
+          at: "cell",
+          product: POD,
+          cell: "overrides",
+          subject: subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse(peas) }),
+        },
+        { length },
+      );
     expect(await cells("cells.elements('overrides')")).toEqual([]);
     await peaSets("120");
     await expect
@@ -251,11 +247,51 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     expect(await desk()).not.toContain("Closed or unavailable Work: Snowdon Circuits");
     await input.shot(join(shots, "2-desk-pod-work.png"));
 
+    expect
+      .soft(
+        await cells(
+          `Promise.all([cells.set('overrides', { size: '8' }, '${mine}'), cells.set('overrides', { size: '6' }, '${mine}')])`,
+        ),
+      )
+      .toEqual([{ ok: true }, { ok: true }]);
+    both[0]!.value = { size: "6" };
+    expect.soft(await kept()).toEqual(both);
+
+    const TARGET = "Design target percent";
+    const at = (label: string) => `win.document.querySelector('[aria-label="${label}"]')`;
+    const stagedTarget = async () =>
+      (await cells<{ staged?: { value: number }[] }>("cells.get('target')")).staged?.[0]?.value;
+    const said = () =>
+      frame<string | null>(`win.document.querySelector('[role="alert"]')?.textContent`);
+    const quiet = await said();
+    await frame(`{ ${at(TARGET)}.focus(); ${at(TARGET)}.select(); }`);
+    for (const key of "12.5") await input.press(key);
+    await input.press("Enter");
+    await expect.poll(stagedTarget).toBe(12.5);
+    expect(await said()).toBe(quiet);
+    expect(await cells("cells.undo()")).toMatchObject({ ok: true });
+    await expect.poll(stagedTarget).toBe(5);
+
+    await frame(`{ ${at(TARGET)}.focus(); ${at(TARGET)}.select(); }`);
+    await input.press("7");
+    await peaEdits(
+      `settings?file=${encodeURIComponent(`user/Settings/${POD}.json`)}`,
+      { at: "setting", tier: "user", owner: POD, path: ["target"] },
+      9,
+    );
+    await expect.poll(stagedTarget).toBe(9);
+    await input.press("Enter");
+    await expect.poll(said).toMatch(/changed to 9 while you were typing/);
+    expect(await frame(`${at(TARGET)}.value`)).toBe("7");
+    expect(await stagedTarget()).toBe(9);
+    await input.press("Enter");
+    await expect.poll(stagedTarget).toBe(7);
+
     await host.close();
     host = await boot();
     await open(tour(DOC_KEY));
     expect(await kept()).toEqual(both);
-    expect(await cells("cells.get('target')")).toMatchObject({ staged: [{ value: 5 }] });
+    expect(await cells("cells.get('target')")).toMatchObject({ staged: [{ value: 7 }] });
 
     const read = async (target: string) =>
       JSON.parse(
@@ -301,7 +337,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
         return at && { text: at.innerText.trim(), staged: at.dataset.staged ?? null };
       });
     await expect.poll(target, { timeout: 30_000 }).toMatchObject({ staged: "human" });
-    expect((await target())?.text).toContain("5");
+    expect((await target())?.text).toContain("7");
     await input.shot(join(shots, "1-pod-setting-in-settings.png"));
   } finally {
     await browser.close();

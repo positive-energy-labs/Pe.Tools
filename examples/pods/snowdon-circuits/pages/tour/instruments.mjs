@@ -20,6 +20,7 @@ function VoltageDrop() {
   const [bound, setBound] = useState(null);
   const [filter, setFilter] = useState('');
   const [panels, setPanels] = useState('');
+  const [typed, setTyped] = useState(null);
   const [inspection, setInspection] = useState(null);
   const [picture, setPicture] = useState(null);
   const rows = state.reading?.rows || [];
@@ -117,10 +118,20 @@ function VoltageDrop() {
   useEffect(() => {
     api.onState?.(state);
   }, [state]);
-  const change = (key, value) => tell(fire(selected ? { type: 'override', id: selected.id, key, value } : { type: 'input', key, value }));
+  const send = (key, value) => fire(selected ? { type: 'override', id: selected.id, key, value } : { type: 'input', key, value });
+  const change = (key, value) => tell(send(key, value));
+  const typing = (label, value, save) => ({ 'aria-label': label, value: typed?.label === label ? typed.text : value,
+    onChange: event => setTyped({ label, from: typed?.label === label ? typed.from : value, text: event.target.value }),
+    onKeyDown: event => event.key === 'Enter' && event.target.blur(),
+    onBlur: async event => {
+      const text = event.target.value, from = typed?.label === label ? typed.from : value;
+      if (text === value) return setTyped(null);
+      if (from !== value) { setTyped({ label, from: value, text }); event.target.focus(); return setError('This changed to ' + value + ' while you were typing. Press Enter again to save yours.'); }
+      try { await save(text); setTyped(now => now?.text === text ? null : now); } catch (e) { setError(e.message); }
+    } });
   const pick = (key, label, options) => h('label', { className: 'field', key }, h('span', { className: 'muted' }, label), h('select', { 'aria-label': label, value: input[key] ?? '', onChange: event => change(key, event.target.value) },
     h('option', { value: '', disabled: true }, 'Unavailable · choose override'), options.map(o => h('option', { key: o.value, value: o.value }, o.label))));
-  const field = (key, label) => h('label', { className: 'field', key }, h('span', { className: 'muted' }, label), h(Input, { 'aria-label': label, placeholder: 'Unavailable · enter override', type: 'number', min: 0, step: 'any', value: input[key] ?? '', className: 'mono', onChange: event => change(key, event.target.value) }));
+  const field = (key, label) => h('label', { className: 'field', key }, h('span', { className: 'muted' }, label), h(Input, { ...typing(label, input[key] ?? '', text => send(key, text)), placeholder: 'Unavailable · enter override', type: 'number', min: 0, step: 'any', className: 'mono' }));
   const num = (row, key) => h('span', { className: 'mono' }, fmt(row[key]));
   const circuitColumns = [
     { key: 'panel', label: 'Panel', cell: row => h(Button, { label: 'Select ' + row.panel + ' circuit ' + row.number, pressed: row.id === state.selectedId, onPress: () => select(row) }, row.panel) },
@@ -146,7 +157,7 @@ function VoltageDrop() {
     h('div', { className: 'workspace' },
       h('section', { 'aria-label': 'Results' }, h('div', { className: 'section-head' }, h('h2', null, selected ? selected.panel + ' / ' + selected.number : 'Manual example'), selected ? h(Button, { label: 'Clear circuit overrides', onPress: () => tell(fire({ type: 'clear-overrides', id: selected.id })) }, 'Use measured values') : null),
         result.status === 'unavailable' ? h('p', { className: 'error' }, result.reason) : h('div', { className: 'summary', 'aria-live': 'polite' }, ...[['Voltage drop', result.drop, 'V'], ['Percent drop', result.percent, '%'], ['At the load', result.delivered, 'V']].map(([label, value, unit]) => h('div', { key: label }, h('div', { className: 'muted' }, label), h('div', { className: 'metric', 'data-testid': label }, fmt(value), h('span', { className: 'unit' }, unit))))),
-        h('label', { className: 'target' }, 'Design target · %', h(Input, { 'aria-label': 'Design target percent', type: 'number', min: 0.01, step: 'any', value: state.target, onChange: event => set('target', event.target.value) })),
+        h('label', { className: 'target' }, 'Design target · %', h(Input, { ...typing('Design target percent', state.target, text => fire({ type: 'set', key: 'target', value: text })), type: 'number', min: 0.01, step: 'any' })),
         h('div', { className: 'section-head' }, h('h2', null, 'Conductor comparison')), table({ rows: comparison, columns: [
           { key: 'size', label: 'Copper · AWG', cell: row => h(Button, { label: 'Use ' + row.size + ' AWG', pressed: input.size === row.size, onPress: () => change('size', row.size) }, row.size) },
           { key: 'drop', label: 'Drop · V', cell: row => num(row, 'drop') }, { key: 'percent', label: 'Drop · %', cell: row => num(row, 'percent') },
