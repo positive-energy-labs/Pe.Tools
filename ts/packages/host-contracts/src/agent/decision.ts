@@ -1,7 +1,9 @@
 import { z } from "zod";
+import type { Command } from "./command.ts";
 import {
   actorSchema,
   decisionKeySchema,
+  decisionSetIdSchema,
   decisionSubjectSchema,
   personKeySchema,
 } from "./decision-key.ts";
@@ -40,23 +42,63 @@ const common = {
   acceptedBy: personKeySchema.optional(),
   why: z.string(),
 };
-export const decisionSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    ...common,
-    kind: z.literal("value"),
-    value: z.json(),
-    unit: z.string().min(1).optional(),
-    replaces: setOf(sha256Schema),
-    basis: basisSchema.optional(),
-    fingerprints: z.record(decisionSubjectSchema, fingerprintSchema).optional(),
-    citation: sha256Schema.optional(),
-  }),
-  z.strictObject({
-    ...common,
-    kind: z.literal("withdrawal"),
-    replaces: setOf(sha256Schema, 1),
-  }),
+const valueSchema = z.strictObject({
+  ...common,
+  kind: z.literal("value"),
+  value: z.json(),
+  unit: z.string().min(1).optional(),
+  replaces: setOf(sha256Schema),
+  basis: basisSchema.optional(),
+  fingerprints: z.record(decisionSubjectSchema, fingerprintSchema).optional(),
+  citation: sha256Schema.optional(),
+});
+const withdrawalSchema = z.strictObject({
+  ...common,
+  kind: z.literal("withdrawal"),
+  replaces: setOf(sha256Schema, 1),
+});
+export const decisionSchema = z.discriminatedUnion("kind", [valueSchema, withdrawalSchema]);
+const stamped = { v: true, recordedBy: true, recordedAt: true, replaces: true } as const;
+export const decisionDraftSchema = z.discriminatedUnion("kind", [
+  valueSchema.omit(stamped),
+  withdrawalSchema.omit(stamped),
 ]);
+export type DecisionDraft = z.output<typeof decisionDraftSchema>;
+
+const place = { folder: z.string().min(1).optional(), set: decisionSetIdSchema.optional() };
+const authored = { proposedBy: true, acceptedBy: true } as const;
+export const decisionsCommands = {
+  "decisions.read": {
+    catalogEffect: "Read",
+    says: "Read what the team has recorded in a model's decision set, from the shared project folder. Target a document to use its stamped folder and set, or pass folder (the project folder, relative to the shared drive root) and set with Revit closed. For each key (product, cell, ruling, subject, pair) it returns every unreplaced file as open, newest first; contested is true when they give different values; inEffect is the newest, or null when that is a withdrawal. replaces is what to send as saw to decisions.record. heard gives each person's newest recordedAt, which is the only freshness there is: Drive cannot say whether it is still syncing. Pass key to read one. An unreachable folder is refused as decision.folder-unreachable, never answered as empty.",
+    needs: "nothing",
+    effect: "query",
+    input: z.strictObject({ ...place, key: decisionKeySchema.optional() }),
+    dirties: [],
+  },
+  "decisions.record": {
+    catalogEffect: "SessionWrite",
+    says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. citePath names a document on this computer to store beside the decision under its hash. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
+    needs: "nothing",
+    effect: "command",
+    input: z.strictObject({
+      ...place,
+      decision: z.discriminatedUnion("kind", [
+        valueSchema
+          .omit(stamped)
+          .omit(authored)
+          .extend({
+            basis: basisSchema.extend({ covers: z.array(decisionSubjectSchema) }).optional(),
+          }),
+        withdrawalSchema.omit(stamped).omit(authored),
+      ]),
+      saw: z.array(sha256Schema),
+      proposedBy: actorSchema.optional(),
+      citePath: z.string().min(1).optional(),
+    }),
+    dirties: [],
+  },
+} as const satisfies Record<string, Command>;
 export type Decision = z.output<typeof decisionSchema>;
 
 export const decisionBytes = (decision: z.input<typeof decisionSchema>): Uint8Array =>

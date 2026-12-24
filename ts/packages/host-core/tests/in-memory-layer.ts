@@ -632,6 +632,16 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
             });
           }),
         list,
+        names: (under) =>
+          Effect.gen(function* () {
+            const base = (yield* validateRelPath("list", under.relPath, false)) + "/";
+            const { files } = yield* lookupHome("list", under);
+            return [...files.keys()].flatMap((path) =>
+              path.startsWith(base) && !path.slice(base.length).includes("/")
+                ? [path.slice(base.length)]
+                : [],
+            );
+          }),
         write,
         remove,
         changes: Stream.fromPubSub(changesPubSub),

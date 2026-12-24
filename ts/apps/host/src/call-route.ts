@@ -6,6 +6,7 @@ import {
   actionStatusSchema,
   blobUploadSchema,
   documentKeySchema,
+  LastPerson,
   workKeySchema,
   type ActionAdmission,
   type ActionReceipt,
@@ -34,6 +35,7 @@ import {
 import {
   ActionJournal,
   AuthorityDb,
+  CacheDb,
   ContentStore,
   HeavyReadCache,
   HomeRead,
@@ -819,6 +821,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     });
 
   const findings = yield* FindingsRuntime;
+  const decisionServices = yield* Effect.context<
+    CacheDb | ContentStore | LastPerson | RevitFleet
+  >();
   const commandRuntime = bindCommandRuntime(
     journal,
     fleet,
@@ -834,6 +839,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       placementBuild: yield* dispatchPlacementBuild,
       rhvac: yield* RhvacRunner,
       findings,
+      decisions: decisionServices,
     },
     localDispatch,
     composition.origin,

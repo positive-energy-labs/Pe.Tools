@@ -25,6 +25,7 @@ export {
   decodeOpFrame,
   decodeSseFrame,
   opWireFrameSchema,
+  projectBindingSchema,
   sdkEventsPath,
   sdkOpCancelPath,
   sdkOpPath,

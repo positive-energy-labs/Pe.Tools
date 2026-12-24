@@ -1,0 +1,211 @@
+import {
+  decisionSetIdSchema,
+  decisionsCommands,
+  type Actor,
+  type Caller,
+  type LastPerson,
+} from "@pe/host-contracts/agent";
+import {
+  ContentStore,
+  defineCommand,
+  Refused,
+  RevitFleet,
+  type BindContext,
+  type CacheDb,
+  type Command as CoreCommand,
+} from "@pe/host-core";
+import {
+  citeDocument,
+  readDecisions,
+  recordDecision,
+  seedable,
+  seedDecisions,
+  type DecisionPlace,
+} from "@pe/host-core/decisions";
+import { projectBindingSchema } from "@pe/host-core/fleet";
+import { desktopProject } from "@pe/host-internal/home-files";
+import { projectHomeAcceptance } from "@pe/host-internal/target-homes";
+import { Effect, Option, Schema, type Context } from "effect";
+import { readFile } from "node:fs/promises";
+import type { z } from "zod";
+import { recordingPerson } from "./last-person.ts";
+
+const refuse = (problem: string, message: string, status = 409) =>
+  new Refused({ problem, status, message });
+
+export const decisionPlace = Effect.fn("decisions.place")(function* (folder: string, set: string) {
+  const accepted = projectHomeAcceptance(folder);
+  const home = yield* (yield* ContentStore)
+    .locate(folder)
+    .pipe(Effect.orElseSucceed(() => Option.none()));
+  if (accepted.kind === "refused" || Option.isNone(home))
+    return yield* refuse(
+      "decision.folder-unreachable",
+      `The project folder ${folder} cannot be reached from this computer right now. Pe cannot say what has been decided there; that is not the same as nothing decided.`,
+      503,
+    );
+  const { root, label } = desktopProject(accepted);
+  return {
+    homeId: home.value.homeId,
+    set: decisionSetIdSchema.parse(set),
+    label,
+    rootChars: root.length,
+  } satisfies DecisionPlace;
+});
+
+type Targeted = { readonly key: string; readonly session?: string | undefined } | undefined;
+
+const placeOf = Effect.fn("decisions.placeOf")(function* (
+  named: { readonly folder?: string | undefined; readonly set?: string | undefined },
+  document: Targeted,
+) {
+  const stamped = document
+    ? (yield* (yield* RevitFleet).roster).documents.find(
+        (doc) =>
+          doc.act.key === document.key &&
+          (document.session === undefined || doc.sessionId === document.session),
+      )?.projectBinding
+    : undefined;
+  const folder = named.folder ?? (stamped?.state === "bound" ? stamped.path : null);
+  const set = named.set ?? (stamped?.state === "bound" ? stamped.set : null);
+  if (!folder || !set)
+    return yield* refuse(
+      "decision.set-unknown",
+      stamped?.state === "moved-or-copy"
+        ? "This model is open from somewhere other than where it was stamped. Answer moved or copy first; until then Pe does not know which decision set it belongs to."
+        : "Pe does not know which decision set this is. Target a model whose project folder is chosen, or pass folder and set.",
+    );
+  return yield* decisionPlace(folder, set);
+});
+
+type ReadInput = z.output<(typeof decisionsCommands)["decisions.read"]["input"]>;
+type RecordInput = z.output<(typeof decisionsCommands)["decisions.record"]["input"]>;
+
+export const readDecisionsVerb = (input: ReadInput, document?: Targeted) =>
+  Effect.flatMap(placeOf(input, document), (place) => readDecisions(place, input.key));
+
+export const recordDecisionVerb = Effect.fn("decisions.recordVerb")(function* (
+  input: RecordInput,
+  document: Targeted,
+  caller: Caller,
+) {
+  const recordedBy = yield* recordingPerson;
+  const place = yield* placeOf(input, document);
+  const person: Actor = { kind: "person", key: recordedBy };
+  const byPerson = caller.kind === "human" || caller.kind === "page";
+  const proposedBy: Actor = byPerson ? (input.proposedBy ?? person) : { kind: "pea" };
+  const accepted = byPerson && proposedBy.kind === "pea" ? { acceptedBy: recordedBy } : {};
+  const { citePath, decision } = input;
+  if (citePath !== undefined && decision.kind !== "value")
+    return yield* refuse("decision.citation", "Only a value cites a document.", 422);
+  const citation =
+    citePath === undefined
+      ? {}
+      : {
+          citation: yield* citeDocument(
+            place,
+            yield* Effect.tryPromise({
+              try: () => readFile(citePath),
+              catch: (error) =>
+                refuse(
+                  "decision.citation",
+                  `The cited document ${citePath} could not be read on this computer: ${String(error)}`,
+                ),
+            }),
+          ),
+        };
+  const outcome = yield* recordDecision(
+    place,
+    { ...decision, ...citation, proposedBy, ...accepted },
+    recordedBy,
+    input.saw,
+  );
+  if (outcome.recorded) return outcome;
+  const { open, replaces } = outcome.standing;
+  const unseen = open.filter((file) => !input.saw.includes(file.sha256));
+  return yield* refuse(
+    "decision.stale-view",
+    unseen.length
+      ? `Nothing was recorded. The folder now holds ${unseen.length} open file(s) for this subject and cell that this record did not name: ${unseen
+          .map(
+            ({ sha256, decision: held }) =>
+              `${sha256} (${held.recordedBy}, ${held.recordedAt}, ${held.kind === "value" ? JSON.stringify(held.value) : "withdrawn"})`,
+          )
+          .join(
+            "; ",
+          )}. Recording now would close a value you have not seen. Read it with decisions.read, then record again with saw ${JSON.stringify(replaces)}.`
+      : `Nothing was recorded. saw names a file that is no longer open for this subject and cell. Record again with saw ${JSON.stringify(replaces)}.`,
+  );
+});
+
+export type DecisionServices = Context.Context<CacheDb | ContentStore | LastPerson | RevitFleet>;
+
+export function decisionsExecutors(
+  services: DecisionServices | undefined,
+): Record<string, CoreCommand<any, any>> {
+  const bind = <I>(input: I, ctx: BindContext) =>
+    Effect.succeed({
+      prepared: {
+        input,
+        caller: ctx.by.caller,
+        document: ctx.target?.kind === "document" ? ctx.target : undefined,
+      },
+      target: ctx.target ?? ({ kind: "host" } as const),
+      claims: [],
+      consumes: [],
+      footprint: [],
+    });
+  const settled = <A, E>(
+    verb: Effect.Effect<A, E, CacheDb | ContentStore | LastPerson | RevitFleet>,
+  ) => {
+    const provided: Effect.Effect<A, E | Refused> = services
+      ? Effect.provide(verb, services)
+      : Effect.fail(refuse("decision.store", "This host has no decision store.", 503));
+    return provided.pipe(
+      Effect.map((result) => ({ result })),
+      Effect.mapError((error) =>
+        error instanceof Refused
+          ? error
+          : refuse("decision.store", `The decision store failed: ${String(error)}`, 500),
+      ),
+    );
+  };
+  const { "decisions.read": read, "decisions.record": record } = decisionsCommands;
+  return {
+    "decisions.read": defineCommand(
+      { key: "decisions.read", input: read.input },
+      { bind, run: (p) => settled(readDecisionsVerb(p.input, p.document)) },
+    ),
+    "decisions.record": defineCommand(
+      { key: "decisions.record", input: record.input },
+      { bind, run: (p) => settled(recordDecisionVerb(p.input, p.document, p.caller)) },
+    ),
+  };
+}
+
+const decodeBinding = Schema.decodeUnknownOption(projectBindingSchema);
+
+export const copyCanStart = Effect.fn("decisions.copyCanStart")(function* (stamp: unknown) {
+  const binding = Option.getOrUndefined(decodeBinding(stamp));
+  if (binding?.path && binding.set)
+    yield* seedable(yield* decisionPlace(binding.path, binding.set));
+});
+
+export const seedCopiedSet = Effect.fn("decisions.seedCopiedSet")(function* (stamp: unknown) {
+  const binding = Option.getOrUndefined(decodeBinding(stamp));
+  if (binding?.state !== "bound" || !binding.path || !binding.set || !binding.from) return null;
+  const { path, set, from } = binding;
+  return yield* Effect.flatMap(decisionPlace(path, set), (place) =>
+    seedDecisions(place, decisionSetIdSchema.parse(from)),
+  ).pipe(
+    Effect.mapError((error) =>
+      error instanceof Refused
+        ? refuse(
+            "decision.copy-incomplete",
+            `This model now has its own decision set ${set}, but copying the original's decisions into it did not finish. ${error.message}`,
+            error.status,
+          )
+        : error,
+    ),
+  );
+});
