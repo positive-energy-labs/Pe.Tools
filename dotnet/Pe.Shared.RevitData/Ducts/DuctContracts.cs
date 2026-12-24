@@ -138,6 +138,22 @@ public sealed record DuctParameterMember(long ElementId, string UniqueId);
 [Description("Document-wide membership, including off-walk instances. Basis is the snapshot Document.ReadAt in round-trip format.")]
 public sealed record DuctFanParameterCohort(string Parameter, DuctParameterOwner Owner, IReadOnlyList<DuctParameterMember> Members, string Basis, bool Complete);
 
+[Description(
+    "Whether Pe can write a fan's required static pressure to the parameter Slots.RequiredEsp names. Present: it can.\n" +
+    "Missing: neither the instance nor its type has the parameter. WrongKind: it is not an HVAC pressure. ReadOnly: a\n" +
+    "formula or Revit drives it. SharedType: it is writable but on a type that holds more than one unit, so a write must\n" +
+    "give every unit the same value. Unset: no parameter is named, so Pe leaves the pressure out of a write.\n            ")]
+[JsonConverter(typeof(StringEnumConverter))]
+public enum DuctWriteTargetState {
+    [EnumMember(Value = "present")] Present,
+    [EnumMember(Value = "missing")] Missing,
+    [EnumMember(Value = "wrong-kind")] WrongKind,
+    [EnumMember(Value = "read-only")] ReadOnly,
+    [EnumMember(Value = "shared-type")] SharedType,
+    [EnumMember(Value = "unset")] Unset
+}
+public sealed record DuctWriteTarget(long ElementId, DuctWriteTargetState State);
+
 [Description("One open end the walk stopped at and what the candidate box around it held (CandidateCount first, cheap; CandidateIds only under the cap).")]
 public sealed record DuctOpenEnd(long ElementId, int Connector, double[] Point, int CandidateCount, IReadOnlyList<long> CandidateIds);
 
@@ -222,7 +238,8 @@ public sealed record DuctSnapshotData(
     DuctReach? Reach = null,
     IReadOnlyList<DuctFanParameterCohort>? ParameterCohorts = null,
     OwnerBlobReplacement? StoreReplacement = null,
-    DuctEvidence? Evidence = null) {
+    DuctEvidence? Evidence = null,
+    IReadOnlyList<DuctWriteTarget>? RequiredEspTargets = null) {
     public DuctFanVocabulary Vocabulary => DuctFanVocabulary.All;
 }
 
