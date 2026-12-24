@@ -13,7 +13,9 @@ public sealed class WriteReceiptTests {
     private static WriteReceipt Receipt(IReadOnlyList<string>? borrowed) => new(State, State with { SaveNumber = 13 },
         new(false, "RolledBack",
             [new(Guid.Parse("11111111-2222-4333-8444-555555555555"), "Error", "Can't keep elements joined.",
-                [new(4101, "a1b2-0004f2a1"), new(4102, null)], WriteFailureFate.Rejected)],
+                [new(4101, "a1b2-0004f2a1"), new(4102, null)], WriteFailureFate.Rejected, null),
+             new(Guid.Parse("66666666-2222-4333-8444-555555555555"), "Error", "Elements were unjoined.",
+                [new(4101, "a1b2-0004f2a1")], WriteFailureFate.Resolved, "UnjoinElements")],
             [new(4101, "a1b2-0004f2a1", "second.user")], borrowed),
         [], [new(4101, "a1b2-0004f2a1")], [new(4102, null)]);
 
@@ -32,7 +34,7 @@ public sealed class WriteReceiptTests {
     [Test]
     public void An_unreadable_element_keeps_its_id_and_every_hold_names_its_user() {
         var read = Wire(Receipt(null));
-        var failure = read.Outcome.Failures.Single();
+        var failure = read.Outcome.Failures[0];
         Assert.Multiple(() => {
             Assert.That(failure.Elements, Is.EqualTo(new WriteElement[] { new(4101, "a1b2-0004f2a1"), new(4102, null) }));
             Assert.That(read.Deleted, Is.EqualTo(new WriteElement[] { new(4102, null) }));
@@ -49,6 +51,10 @@ public sealed class WriteReceiptTests {
             Assert.That(Enum.GetNames(typeof(WriteFailureFate)), Is.EqualTo(new[] { "Dismissed", "Resolved", "Rejected" }));
             Assert.That((string?)failure["Fate"], Is.EqualTo("Rejected"));
             Assert.That((string?)failure["Definition"], Is.EqualTo("11111111-2222-4333-8444-555555555555"));
+            Assert.That(failure["Resolution"]!.Type, Is.EqualTo(JTokenType.Null));
+            Assert.That(Wire(Receipt(null)).Outcome.Failures.Select(f => (f.Fate, f.Resolution)), Is.EqualTo(new (WriteFailureFate, string?)[] {
+                (WriteFailureFate.Rejected, null), (WriteFailureFate.Resolved, "UnjoinElements")
+            }));
         });
     }
 }
