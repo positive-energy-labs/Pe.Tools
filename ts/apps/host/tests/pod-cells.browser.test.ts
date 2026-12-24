@@ -104,7 +104,6 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     };
 
     await open(tour(DOC_KEY));
-    expect(await cells(`cells.set('overrides', { size: '10' }, '${mine}')`)).toEqual({ ok: true });
 
     const pea = { authorization: "Bearer pea-bearer", "content-type": "application/json" };
     const peaSets = async (length: string) => {
@@ -138,7 +137,12 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
       });
       expect(JSON.parse(staged.text)).toMatchObject({ ok: true });
     };
+    expect(await cells("cells.elements('overrides')")).toEqual([]);
     await peaSets("120");
+    await expect
+      .poll(() => cells("cells.elements('overrides')"))
+      .toEqual([{ element: peas, value: { length: "120" }, by: "pea" }]);
+    expect(await cells(`cells.set('overrides', { size: '10' }, '${mine}')`)).toEqual({ ok: true });
     const both = [
       { element: mine, value: { size: "10" }, by: "human" },
       { element: peas, value: { length: "120" }, by: "pea" },
