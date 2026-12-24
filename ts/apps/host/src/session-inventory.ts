@@ -212,8 +212,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
         ),
         Effect.match({
           onSuccess: () => {},
-          onFailure: (error) =>
-            shell.update({ Inventory: { kind: "failure", error: String(error) } }),
+          onFailure: (error) => shell.failInventory(String(error)),
         }),
       );
     });
