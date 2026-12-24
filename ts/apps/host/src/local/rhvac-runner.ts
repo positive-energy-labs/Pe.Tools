@@ -2,7 +2,7 @@ import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { checkoutLayout } from "../desktop-config.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 
 import { runHostChild } from "@pe/host-internal/host-child";
 import { LocalOpError } from "@pe/host-internal/local-error";
@@ -12,8 +12,6 @@ import {
   statOrNull,
 } from "@pe/host-internal/local-files";
 import type {
-  RhvacAssemblyCatalogData,
-  RhvacExtractData,
   RhvacInsertRoomData,
   RhvacLaunchResult,
   RhvacListData,
@@ -37,46 +35,72 @@ function rhvacScriptDirectory(sourceRoot: string | null): string | null {
     : resolve(sourceRoot, checkoutLayout.dotnet, "Pe.Revit.Takeoff", "Rhvac");
 }
 
-export const rhvacOpenDesktop = Effect.fnUntraced(function* (
-  roots: RhvacRoots,
-  input: RhvacPathRequest,
-) {
-  const key = "rhvac.open";
-  yield* assertR10File(key, input.path);
-  const outputPath = tempJsonPath(roots.rootPath, "open");
-  return yield* Effect.ensuring(
-    Effect.gen(function* () {
-      yield* runRhvacScript(roots.sourceRoot, key, "extract-rhvac.ps1", [
-        "-Path",
-        input.path,
-        "-Output",
-        outputPath,
-      ]);
-      return (yield* readJsonOutput(key, outputPath)) as RhvacExtractData;
-    }),
-    removeQuietly(outputPath),
-  );
+const READABLE = /\.(r10|rh10|rh9)$/i;
+const TOOL_PROJECT = "Pe.Rhvac.Tool";
+const TOOL_CONFIGURATION = "Debug.R25";
+
+export const rhvacHashDesktop = Effect.fnUntraced(function* (input: RhvacPathRequest) {
+  const key = "rhvac.hash";
+  if (!READABLE.test(input.path))
+    return yield* invalid(key, `path must be an .r10, .rh10 or .rh9 file, got: ${input.path}`);
+  yield* assertFile(key, input.path);
+  const fs = yield* FileSystem.FileSystem;
+  const bytes = yield* fs
+    .readFile(input.path)
+    .pipe(Effect.mapError((error) => new LocalOpError(key, describeError(error))));
+  return createHash("sha256").update(bytes).digest("hex");
 });
 
-export const rhvacAssembliesDesktop = Effect.fnUntraced(function* (
+export const rhvacInspectDesktop = Effect.fnUntraced(function* (
   roots: RhvacRoots,
   input: RhvacPathRequest,
 ) {
-  const key = "rhvac.assemblies";
-  yield* assertR10File(key, input.path);
-  const outputPath = tempJsonPath(roots.rootPath, "assemblies");
+  const key = "rhvac.inspect";
+  if (process.platform !== "win32")
+    return yield* unavailable(
+      key,
+      "Reading a load report needs Windows: its database opens only through the 32-bit Jet driver.",
+    );
+  if (roots.sourceRoot === null)
+    return yield* unavailable(
+      key,
+      `The installed host does not ship ${TOOL_PROJECT}; read load reports from a source checkout.`,
+    );
+  const tool = join(
+    roots.sourceRoot,
+    ".artifacts",
+    "build",
+    TOOL_PROJECT,
+    TOOL_CONFIGURATION,
+    `${TOOL_PROJECT}.exe`,
+  );
+  if ((yield* statOrNull(tool, key))?.type !== "File")
+    return yield* unavailable(
+      key,
+      `${TOOL_PROJECT} is not built. Run: python tools/workstation.py with-sdk-source -- dotnet build dotnet/${TOOL_PROJECT}/${TOOL_PROJECT}.csproj -c ${TOOL_CONFIGURATION}`,
+    );
+  const fs = yield* FileSystem.FileSystem;
+  const requestPath = tempJsonPath(roots.rootPath, "inspect");
+  const outputPath = tempJsonPath(roots.rootPath, "inspected");
   return yield* Effect.ensuring(
     Effect.gen(function* () {
-      yield* runRhvacScript(roots.sourceRoot, key, "extract-rhvac.ps1", [
-        "-Path",
-        input.path,
-        "-Output",
+      yield* fs
+        .writeFileString(requestPath, JSON.stringify({ filePath: input.path }))
+        .pipe(Effect.mapError((error) => new LocalOpError(key, describeError(error))));
+      yield* runToExit(key, TOOL_PROJECT, EXTRACT_TIMEOUT_MS, tool, [
+        "--lane",
+        "dev",
+        "--root",
+        roots.sourceRoot!,
+        "inspect",
+        "--input",
+        requestPath,
+        "--output",
         outputPath,
-        "-Assemblies",
       ]);
-      return (yield* readJsonOutput(key, outputPath)) as RhvacAssemblyCatalogData;
+      return yield* readJsonOutput(key, outputPath);
     }),
-    removeQuietly(outputPath),
+    Effect.all([removeQuietly(requestPath), removeQuietly(outputPath)]),
   );
 });
 
@@ -298,7 +322,7 @@ const runRhvacScript = Effect.fnUntraced(function* (
   key: string,
   scriptName: string,
   scriptArgs: readonly string[],
-  timeoutMs: number = EXTRACT_TIMEOUT_MS,
+  timeoutMs: number,
 ) {
   const scriptDirectory = rhvacScriptDirectory(sourceRoot);
   if (scriptDirectory === null)
@@ -320,33 +344,38 @@ const runRhvacScript = Effect.fnUntraced(function* (
       ),
     );
 
-  const run = runHostChild(
-    PS32_EXE,
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-File",
-      scriptPath,
-      ...scriptArgs,
-    ],
-    { all: true },
-  );
-  const outcome = yield* Effect.timeout(run, timeoutMs).pipe(
+  return yield* runToExit(key, scriptName, timeoutMs, PS32_EXE, [
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    scriptPath,
+    ...scriptArgs,
+  ]);
+});
+
+const runToExit = Effect.fnUntraced(function* (
+  key: string,
+  name: string,
+  timeoutMs: number,
+  command: string,
+  args: readonly string[],
+) {
+  const outcome = yield* Effect.timeout(runHostChild(command, args, { all: true }), timeoutMs).pipe(
     Effect.mapError(
       (error) =>
         new LocalOpError(
           key,
           isTimeout(error)
-            ? `${scriptName} timed out after ${Math.round(timeoutMs / 1000)}s; the 32-bit Jet lane may be wedged on the file.`
-            : `${scriptName} lane failed: ${describeError(error)}`,
+            ? `${name} timed out after ${Math.round(timeoutMs / 1000)}s; the 32-bit Jet lane may be wedged on the file.`
+            : `${name} failed: ${describeError(error)}`,
         ),
     ),
   );
   if (outcome.exitCode !== 0)
     return yield* Effect.fail(
-      new LocalOpError(key, `${scriptName} exited ${outcome.exitCode}: ${tailOf(outcome.output)}`),
+      new LocalOpError(key, `${name} exited ${outcome.exitCode}: ${tailOf(outcome.output)}`),
     );
   return outcome.output;
 });
@@ -354,8 +383,14 @@ const runRhvacScript = Effect.fnUntraced(function* (
 const assertR10File = Effect.fnUntraced(function* (key: string, path: string) {
   if (!path.toLowerCase().endsWith(".r10"))
     return yield* invalid(key, `path must be an .r10 file, got: ${path}`);
+  yield* assertFile(key, path);
+});
+
+const assertFile = Effect.fnUntraced(function* (key: string, path: string) {
   if ((yield* statOrNull(path, key))?.type !== "File")
-    return yield* Effect.fail(new LocalOpError(key, `.r10 file not found: ${path}`, 404));
+    return yield* Effect.fail(
+      new LocalOpError(key, `${extname(path)} file not found: ${path}`, 404),
+    );
 });
 
 const readJsonOutput = Effect.fnUntraced(function* (key: string, path: string) {
@@ -387,6 +422,10 @@ function removeQuietly(path: string) {
   });
 }
 
+function unavailable(key: string, note: string) {
+  return Effect.fail(new LocalOpError(key, note, 501));
+}
+
 function invalid(key: string, note: string) {
   return Effect.fail(new LocalOpError(key, note, 400));
 }
@@ -398,10 +437,7 @@ function tailOf(output: string): string {
 
 function isTimeout(error: unknown): boolean {
   return (
-    typeof error === "object" &&
-    error !== null &&
-    "_tag" in error &&
-    error._tag === "TimeoutException"
+    typeof error === "object" && error !== null && "_tag" in error && error._tag === "TimeoutError"
   );
 }
 

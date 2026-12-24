@@ -601,37 +601,48 @@ test("RHVAC local writes reach one journal-owned contribution and act on real te
     clientName: "",
     stamp: "0123456789abcdef",
   };
-  const currentRoom = {
-    identifier: 101,
-    number: 1,
-    name: "Office",
-    systemNumber: 1,
-    zoneNumber: 1,
-    areaSquareFeet: 100,
-    ceilingHeightFeet: 8,
-    people: 2,
-    lightingWatts: 0,
-    equipmentSensibleBtuh: 0,
-    equipmentLatentBtuh: 0,
-    ventilationCfm: 0,
-    floors: [],
-    roofs: [],
-    walls: [],
-    glass: [],
-    doors: [],
+  const tables = {
+    Room: {
+      rows: [
+        {
+          Identifier: 101,
+          Number: 1,
+          Description: "Office",
+          SystemNumber: 1,
+          ZoneNumber: 1,
+          Length: 100,
+          Width: 1,
+          Height: 8,
+          PeopleNumber: 2,
+          LightingWatts: 0,
+          EquipmentSensible: 0,
+          EquipmentLatent: 0,
+          VentilationCFM: 0,
+          FloorLength: null,
+          RoofLength: null,
+          WallLength: null,
+          GlassWidth: null,
+          DoorWidth: null,
+        },
+      ],
+    },
+    System: { rows: [{ Number: 1, Description: "System 1" }] },
   };
+  const inspected: string[] = [];
+  const versionOf = (input: unknown) =>
+    sha256Hex(
+      readFileSync(Schema.decodeUnknownSync(localOperations["rhvac.open"].request)(input).path),
+    );
   const rhvacRunner = Layer.succeed(RhvacRunner, {
     run: ({ op, input, expectedVersion }) =>
       Effect.try({
         try: () => {
-          if (op === "open")
-            return {
-              sourceFile: file,
-              fileIdentity,
-              building: {},
-              systems: [{ number: 1, name: "System 1" }],
-              rooms: [currentRoom],
-            };
+          if (op === "hash") return versionOf(input);
+          if (op === "inspect") {
+            const sha256 = versionOf(input);
+            inspected.push(sha256);
+            return { schemaVersion: 1, source: { sha256 }, tables };
+          }
           if (op === "sync") {
             const request = Schema.decodeUnknownSync(localOperations["rhvac.sync"].request)(input);
             const prior = readFileSync(request.targetPath);
@@ -831,6 +842,7 @@ test("RHVAC local writes reach one journal-owned contribution and act on real te
       Context.get(host.serviceContext, WorkRead).get(work).pipe(Effect.provide(FeedDepsNoopLayer)),
     );
     expect(takeoffsWork.schema.parse(live.doc).edits[addr]?.edit).toBeUndefined();
+    expect(inspected).toHaveLength(1);
     const appliedFile = readFileSync(file);
     expect(JSON.parse(appliedFile.toString())).toMatchObject([{ identifier: 101, people: 6 }]);
 

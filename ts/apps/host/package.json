@@ -31,6 +31,7 @@
     "@pe/host-contracts": "workspace:*",
     "@pe/host-core": "workspace:*",
     "@pe/host-internal": "workspace:*",
+    "@pe/loads-host": "workspace:*",
     "@pe/mcps": "workspace:*",
     "@pe/product-catalog": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
@@ -63,6 +64,7 @@
     "generatedProductDependencies": [
       "@pe/ducts-contract",
       "@pe/ducts-host",
+      "@pe/loads-host",
       "@pe/rooms-contract",
       "@pe/rooms-host"
     ]

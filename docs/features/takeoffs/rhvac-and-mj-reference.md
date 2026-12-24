@@ -167,8 +167,9 @@ is ambiguous; qualify the software when it matters.
 
 - `Rhvac/export-rhvac.ps1` — JSON → `.r10` engine: insert lane (`-RoomsJson`/`-Template`) and edit
   lane (`-EditsJson`/`-Source`). 32-bit.
-- `Rhvac/extract-rhvac.ps1` — `.r10` → JSON oracle extractor: per-room inputs + the `identifier` PK +
-  stored loads; `-Assemblies` for the distinct-assembly picker listing. 32-bit.
+- `ts/apps/host/scripts/extract-rhvac.ts` — `.r10` → JSON through `Pe.Rhvac.Tool inspect`: per-room
+  inputs + the `identifier` PK + stored airflow; `--view assemblies` for the distinct-assembly
+  listing. Windows only, with the tool built.
 - `Rhvac/sync-rhvac.ps1` — the safety envelope around the engine: lock refusal → working copy →
   validation → atomic swap with a timestamped backup. Runs from any PowerShell; spawns the 32-bit
   lane itself.
@@ -177,7 +178,7 @@ is ambiguous; qualify the software when it matters.
   already use an assembly name; if neither has it, the category lands as one explicit zero row and
   the room+category is reported as a fallback. Per-project custom assemblies are deferred.
 
-These are also host local ops (`rhvac.open` / `rhvac.assemblies` / `rhvac.sync` /
+These are also host local ops (`loads.report` / `rhvac.open` / `rhvac.assemblies` / `rhvac.sync` /
 `rhvac.launch` / `rhvac.takeoff`, dev-lane only). `rhvac.sync` is the one lane that writes the
 engineer's file in place, and the only one that seeds `System` rows. Automated verification stops at
 SQL read-back of the written file; "RHVAC opens and calculates it" is a manual check per export.

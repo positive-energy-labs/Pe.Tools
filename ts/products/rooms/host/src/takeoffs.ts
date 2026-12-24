@@ -24,7 +24,7 @@ import { product, takeoffsWork } from "@pe/rooms-contract/product";
 import { applyStaged, buildRhvacInsert, rhvacRunnerOps } from "./rhvac-portable.ts";
 
 const { commands } = product;
-export type Deps = Pick<HostOffers, "captures" | "documentMark" | "rhvac">;
+export type Deps = Pick<HostOffers, "cache" | "captures" | "documentMark" | "rhvac">;
 export const takeoffs = (deps: Pick<Deps, "captures">) =>
   deps.captures.kept.of("takeoff", product.captures.takeoff);
 
@@ -187,7 +187,7 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
           `${replacing.reason}. Preview and apply rooms.draw, rooms.partition, or takeoffs.adopt to recover it.`,
         );
       const request: RhvacSyncRequest = yield* Effect.gen(function* () {
-        const before = yield* rhvacRunnerOps.open({ path: input.path }).pipe(
+        const before = yield* rhvacRunnerOps.open({ path: input.path }, deps).pipe(
           Effect.provideService(RhvacRunner, deps.rhvac),
           Effect.mapError((error) => productRefusal(error.message, "rhvac.open", error.status)),
         );

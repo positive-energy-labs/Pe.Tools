@@ -3,14 +3,14 @@ import type { Sha256 } from "./ports.ts";
 
 export { HostContributions, type RouteContribution, type StepContribution } from "./ports.ts";
 
-export type RhvacOp = "open" | "assemblies" | "sync" | "launch" | "list" | "takeoff";
+export type RhvacOp = "hash" | "inspect" | "sync" | "launch" | "list" | "takeoff";
 export interface RhvacRequest {
   readonly op: RhvacOp;
   readonly input: unknown;
   readonly expectedVersion?: string;
 }
 export class RhvacError extends Schema.TaggedError<RhvacError>()("RhvacError", {
-  op: Schema.Literals(["open", "assemblies", "sync", "launch", "list", "takeoff"]),
+  op: Schema.Literals(["hash", "inspect", "sync", "launch", "list", "takeoff"]),
   code: Schema.Literals(["unavailable", "invalid", "not-found", "timeout", "failed"]),
   message: Schema.String,
 }) {}
@@ -26,7 +26,7 @@ export class RhvacRunner extends Context.Service<
         new RhvacError({
           op,
           code: "unavailable",
-          message: "RHVAC runs only on the desktop host's 32-bit Jet lane.",
+          message: "RHVAC files open only on the desktop host.",
         }),
       ),
   });

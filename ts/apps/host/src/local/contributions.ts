@@ -1,4 +1,4 @@
-import { statusForRhvacError } from "@pe/rooms-host/rhvac";
+import { statusForRhvacError } from "@pe/host-internal/rhvac-file";
 import { NodeServices } from "@effect/platform-node";
 import { documentActTargetSchema, type DocumentActTarget } from "@pe/host-contracts/agent";
 import { opResultArgv } from "@pe/host-contracts/pe-revit-contract";
@@ -19,10 +19,10 @@ import type {
   RhvacSyncRequest,
 } from "@pe/rooms-contract/local-operations";
 import {
-  rhvacAssembliesDesktop,
+  rhvacHashDesktop,
+  rhvacInspectDesktop,
   rhvacLaunchDesktop,
   rhvacListDesktop,
-  rhvacOpenDesktop,
   rhvacSyncDesktop,
   rhvacTakeoffDesktop,
   type RhvacRoots,
@@ -68,10 +68,10 @@ export function desktopRhvacRunnerLayer(roots: RhvacRoots): Layer.Layer<RhvacRun
       ): Effect.fn.Return<unknown, RhvacError> {
         const execute = (): Effect.Effect<unknown, LocalOpError, NodeServices.NodeServices> => {
           switch (request.op) {
-            case "open":
-              return rhvacOpenDesktop(roots, request.input as RhvacPathRequest);
-            case "assemblies":
-              return rhvacAssembliesDesktop(roots, request.input as RhvacPathRequest);
+            case "hash":
+              return rhvacHashDesktop(request.input as RhvacPathRequest);
+            case "inspect":
+              return rhvacInspectDesktop(roots, request.input as RhvacPathRequest);
             case "sync":
               return rhvacSyncDesktop(
                 roots,

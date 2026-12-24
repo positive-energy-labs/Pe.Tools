@@ -18,7 +18,8 @@
     "./host-child": "./src/host-child.ts",
     "./home-files": "./src/home-files.ts",
     "./cas": "./src/cas/index.ts",
-    "./sqlite": "./src/sqlite/index.ts"
+    "./sqlite": "./src/sqlite/index.ts",
+    "./rhvac-file": "./src/rhvac-file.ts"
   },
   "scripts": {
     "test": "vp test"

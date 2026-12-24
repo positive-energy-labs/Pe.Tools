@@ -20,7 +20,8 @@
       "ignoreIssues": { "src/engine/host.ts": ["exports"] }
     },
     "apps/web": {
-      "entry": ["src/routes/**/*.{ts,tsx}!", "scripts/*"]
+      "entry": ["src/routes/**/*.{ts,tsx}!", "scripts/*"],
+      "ignoreDependencies": ["@pe/loads-contract"]
     },
     "packages/host-contracts": {
       "entry": ["scripts/*.ts", "src/agent/tests/*.typecheck.ts"]

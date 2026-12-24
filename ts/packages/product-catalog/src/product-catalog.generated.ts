@@ -6,13 +6,14 @@ import { tsOnlyOperationCatalog } from "./product-operations.generated.ts";
 import { product as product0 } from "@pe/ducts-contract/product/duct-systems";
 import { product as product1 } from "@pe/ducts-contract/product";
 import { product as product2 } from "@pe/ducts-contract/product/fans";
-import { product as product3 } from "@pe/rooms-contract/product";
-const callPolicies = [product0, product1, product2, product3].map(product => product.callPolicies);
-const reads = [product0, product1, product2, product3].map(product => product.reads);
+import { product as product3 } from "@pe/loads-contract/product";
+import { product as product4 } from "@pe/rooms-contract/product";
+const callPolicies = [product0, product1, product2, product3, product4].map(product => product.callPolicies);
+const reads = [product0, product1, product2, product3, product4].map(product => product.reads);
 assertUniqueProductKeys("call policy", callPolicies);
 assertUniqueProductKeys("named read", reads.map(read => read.inputs));
-assertUniqueProductKeys("HTTP read", [product0.http, product1.http, product2.http, product3.http]);
-const http = { ...product0.http, ...product1.http, ...product2.http, ...product3.http };
+assertUniqueProductKeys("HTTP read", [product0.http, product1.http, product2.http, product3.http, product4.http]);
+const http = { ...product0.http, ...product1.http, ...product2.http, ...product3.http, ...product4.http };
 const catalog = createPeCatalog(hostActions, {
   local: tsOnlyOperationCatalog,
   reads: {

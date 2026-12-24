@@ -20,7 +20,7 @@
 - Before route promotion, choose the host-owned file-operation adapter and Page principal/state integration. The Pod's local companion is the current adapter; no first-party route or installed MSI payload was added.
 
 - Show the unresolved assembly category in the RHVAC export review before allowing it to become a zero row in the destination. [W-rooms-01-069]
-- Validate the shape of the opened RHVAC file and repair the edit audit's default input path. [W-rooms-01-044, W-rooms-01-132, W-rooms-02-099]
+- Run the edit audit (`eval/rhvac/edit-check.ps1`) on Windows after its move to `Pe.Rhvac.Tool`. [W-rooms-01-132, W-rooms-02-099]
 
 - Move 3 baselined filesystem mutations in ts/apps/host/src/rhvac-ops.ts behind its owning write boundary and ratchet the allowance down. [owed-20261119 tooling-3-141, 1 item]
 - Drive load comparison with a valid real database, a Pod launcher rebuilt with explicit lane and root, and a fresh APS sign-in. [owed-20261119 release-install-1-053, 1 item]
