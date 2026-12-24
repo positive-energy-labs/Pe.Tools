@@ -25,7 +25,7 @@ import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config
 import { HostFacts } from "../src/host-facts.ts";
 import { mintContext, retireContext, writeTerminalContext } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
-import { activityReader } from "../src/reads/shell-activity.ts";
+import { activityReader, peaRows, type PeaTurns } from "../src/reads/shell-activity.ts";
 import {
   activityExportPath,
   createReceiptExport,
@@ -199,8 +199,8 @@ const open = Effect.fn("ActivityTest.open")(function* () {
       .pipe(Effect.provideService(RequestIdentity, identity));
   const page = (args: unknown = window) =>
     read(args).pipe(Effect.map((answer) => shellActivity.data.parse(answer.value)));
-  const connect = (history?: ActivityHistory) => {
-    runtime.shellActivity = activityReader(authority, facts, history);
+  const connect = (history?: ActivityHistory, peaTurns?: PeaTurns) => {
+    runtime.shellActivity = activityReader(authority, facts, history, undefined, peaTurns);
   };
   const recordPeaRead = Effect.gen(function* () {
     const receipts = createReceiptExport(authority, { host: null, web: null }, undefined, settle);
@@ -820,4 +820,104 @@ effectTest("the horizon hides later points, syncs and ends without inventing fut
       { source: "attention", event: { kind: "unknown" } },
     ]);
   }),
+);
+
+const turn = {
+  thread: "thread-1",
+  title: "Size the riser",
+  parent: null,
+  model: "claude-fable-5-2",
+  turn: "run-1",
+  ordinal: 1,
+  status: "completed",
+  requestedAt: fromMs + 1000,
+  completedAt: fromMs + 3000,
+};
+
+test("a turn still running at the horizon ends unknown there, and T3 answers outside the contract are unreadable", () => {
+  const late = { ...turn, turn: "run-2", ordinal: 2, completedAt: fromMs + 9000 };
+  expect(peaRows([turn, late, { ...late, completedAt: null }], fromMs + 5000)).toEqual({
+    state: "read",
+    rows: [
+      {
+        source: "pea",
+        at: fromMs + 1000,
+        through: fromMs + 3000,
+        end: "ended",
+        run: { thread: "thread-1", turn: "run-1" },
+        ordinal: 1,
+        title: "Size the riser",
+        status: "completed",
+        model: "claude-fable-5-2",
+        parent: null,
+      },
+      expect.objectContaining({ through: fromMs + 5000, end: "unknown" }),
+      expect.objectContaining({ through: fromMs + 5000, end: "unknown" }),
+    ],
+  });
+  expect(peaRows([{ ...turn, status: "dreaming" }], fromMs)).toEqual({
+    rows: [],
+    state: "unreadable",
+  });
+});
+
+effectTest(
+  "Pea turns read beside the other rows, and a turn finishing or a chat renamed mid-paging keeps the cursor",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(fromMs + 7500);
+      const { db, connect, page } = yield* open();
+      const history = new ActivityHistory(db);
+      const running = { ...turn, turn: "run-2", ordinal: 2, status: "running" };
+      let turns: unknown = [turn, { ...running, requestedAt: fromMs + 4000, completedAt: null }];
+      const spans: unknown[] = [];
+      connect(history, async (span) => {
+        spans.push(span);
+        if (turns === null) throw Error("T3 is closing");
+        return turns;
+      });
+      tray(history)(0);
+      for (let i = 0; i < 101; i++)
+        history.observe({
+          source: "revit",
+          at: fromMs + 7000,
+          target,
+          event: { kind: "active" },
+          ...processId,
+        });
+      const first = yield* page();
+      expect(spans).toEqual([{ fromMs, toMs: fromMs + 7501 }]);
+      expect(first.coverage.pea).toBe("read");
+      const peaOf = (rows: typeof first.rows) => rows.filter((row) => row.source === "pea");
+      expect(peaOf(first.rows)).toMatchObject([
+        { source: "pea", title: "Size the riser", through: fromMs + 3000, end: "ended" },
+        { source: "pea", at: fromMs + 4000, through: fromMs + 7500, end: "unknown" },
+      ]);
+      yield* TestClock.setTime(fromMs + 8000);
+      turns = [
+        { ...turn, title: "Riser sizing" },
+        {
+          ...running,
+          title: "Riser sizing",
+          status: "completed",
+          requestedAt: fromMs + 4000,
+          completedAt: fromMs + 7800,
+        },
+      ];
+      const rest = yield* page({ ...window, after: first.next });
+      expect(rest.next).toBeNull();
+      expect(first.rows.length + rest.rows.length).toBe(first.coverage.totalRows);
+      expect(peaOf((yield* page()).rows)[1]).toMatchObject({
+        title: "Riser sizing",
+        through: fromMs + 7800,
+        end: "ended",
+        status: "completed",
+      });
+      turns = null;
+      const closing = yield* page();
+      expect(closing.coverage.pea).toBe("unreadable");
+      expect(closing.coverage.totalRows).toBe(first.coverage.totalRows - 2);
+      connect(history);
+      expect((yield* page()).coverage.pea).toBe("absent");
+    }),
 );

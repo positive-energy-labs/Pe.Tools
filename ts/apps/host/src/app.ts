@@ -82,7 +82,7 @@ import { mcpRoute } from "./mcp-route.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import type { ActivityHistory } from "./activity.ts";
 import { bluebeamSessionsRoot } from "./bluebeam-sessions.ts";
-import { activityReader } from "./reads/shell-activity.ts";
+import { activityReader, type PeaTurns } from "./reads/shell-activity.ts";
 import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import { contextCallerOf } from "./page-identity.ts";
@@ -693,6 +693,7 @@ interface PeAppOptions {
   readonly lifecycle: HostLifecycle["Service"];
   readonly updateReader?: UpdateReader["Service"];
   readonly peaActive?: () => boolean;
+  readonly peaTurns?: PeaTurns;
   readonly updateFact?: (fact: UpdateFact) => void;
   readonly receipts?: ReceiptExporter;
   readonly activity?: ActivityHistory;
@@ -767,6 +768,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         facts,
         options.activity,
         bluebeamSessionsRoot(),
+        options.peaTurns,
       );
       const observations = new RevitObservations(facts, options.activity);
       if (revit) yield* observeDocuments(observations);

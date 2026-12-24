@@ -51,6 +51,7 @@ await register({
   registerAgent() {},
   registerMcpServer() {},
   providerInstances: { read: unavailable, apply: unavailable },
+  threads: { read: async () => [] },
   onListening: (cb) => listening.push(cb),
   onShutdown: (cb) => shutdown.push(cb),
   requestShutdown: () => {

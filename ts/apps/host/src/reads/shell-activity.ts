@@ -1,4 +1,9 @@
-import { activityLifetimeSchema, parseWorkKey, shellActivity } from "@pe/host-contracts/agent";
+import {
+  activityLifetimeSchema,
+  parseWorkKey,
+  peaTurnsSchema,
+  shellActivity,
+} from "@pe/host-contracts/agent";
 import { Refused, type AuthorityDb, type CoreDb } from "@pe/host-core";
 import { defineRead } from "@pe/host-core/reads";
 import { Clock, Effect } from "effect";
@@ -123,16 +128,48 @@ function partition(rows: Row[], { fromMs, toMs }: Args) {
 }
 
 type Recorder = Pick<ActivityHistory, "trayCutoff"> | undefined;
+type Span = { fromMs: number; toMs: number };
+export type PeaTurns = (span: Span) => Promise<unknown>;
+type Pea = { rows: Row[]; state: Page["coverage"]["pea"] };
+
+export function peaRows(turns: unknown, asOfMs: number): Pea {
+  const parsed = peaTurnsSchema.safeParse(turns);
+  if (!parsed.success) return { rows: [], state: "unreadable" };
+  return {
+    state: "read",
+    rows: parsed.data.map(
+      ({ thread, turn, requestedAt: at, completedAt, title, model, ...row }) => {
+        const ended = completedAt !== null && completedAt <= asOfMs;
+        return {
+          source: "pea",
+          at,
+          through: ended ? Math.max(at, completedAt) : Math.max(at, asOfMs),
+          end: ended ? "ended" : "unknown",
+          run: { thread, turn },
+          ...row,
+          title: title.slice(0, 512),
+          model: model.slice(0, 128),
+        };
+      },
+    ),
+  };
+}
+
+const settled = (row: Row) =>
+  row.source === "pea"
+    ? { source: row.source, at: row.at, through: row.through, end: row.end, run: row.run }
+    : row;
 
 function project(
   db: CoreDb,
   facts: HostFacts,
   recorder: Recorder,
   bluebeamRoot: string | undefined,
+  pea: Pea,
   { fromMs, toMs, after }: Args,
   now: number,
+  asOfMs: number,
 ) {
-  const asOfMs = after?.asOfMs ?? Math.min(now, toMs);
   const trayCutoffMs = after?.trayCutoffMs ?? Math.min(asOfMs, recorder?.trayCutoff(now) ?? now);
   const until = Math.min(toMs, asOfMs + 1);
   const rows: Row[] = [];
@@ -187,7 +224,7 @@ function project(
     ),
   );
   const observed = readObserved(db, fromMs, until, asOfMs);
-  rows.push(...observed.rows);
+  rows.push(...observed.rows, ...pea.rows);
   const totals = partition(rows, { fromMs, toMs: Math.max(fromMs, asOfMs) });
   rows.sort((a, b) => a.at - b.at);
   const coverage: Page["coverage"] = {
@@ -199,6 +236,7 @@ function project(
     hostFacts: missingFacts ? "gap" : "retained-only",
     skippedSyncs,
     bluebeam: bluebeam.state,
+    pea: pea.state,
     observed: observed.coverage,
   };
   return { rows, coverage, asOfMs };
@@ -224,7 +262,7 @@ function page(
   let offset = start;
   for (const [index, row] of rows.entries()) {
     const json = JSON.stringify(row);
-    hash.update(json);
+    hash.update(JSON.stringify(settled(row)));
     if (index !== offset || offset - start >= 100) continue;
     remaining -= escapedBytes(json) + (index === start ? 0 : 1);
     if (remaining >= 0) offset++;
@@ -254,14 +292,25 @@ export const activityReader = (
   facts: HostFacts,
   recorder: Recorder,
   bluebeamRoot?: string,
+  peaTurns?: PeaTurns,
 ) =>
   Effect.fn("Activity.read")(function* (args: Args) {
     const now = yield* Clock.currentTimeMillis;
     if (args.after && args.after.asOfMs > Math.min(now, args.toMs)) return yield* changed();
+    const asOfMs = args.after?.asOfMs ?? Math.min(now, args.toMs);
+    const span = { fromMs: args.fromMs, toMs: Math.min(args.toMs, asOfMs + 1) };
+    const pea: Pea = peaTurns
+      ? yield* Effect.promise(() =>
+          peaTurns(span).then(
+            (turns) => peaRows(turns, asOfMs),
+            (): Pea => ({ rows: [], state: "unreadable" }),
+          ),
+        )
+      : { rows: [], state: "absent" };
     return yield* authority
       .read((db) => {
         try {
-          return page(project(db, facts, recorder, bluebeamRoot, args, now), args);
+          return page(project(db, facts, recorder, bluebeamRoot, pea, args, now, asOfMs), args);
         } catch {
           return unavailable();
         }

@@ -71,6 +71,7 @@ export function createMockPluginServer(
       shutdownRequested += 1;
     },
     providerInstances: fakeProviderInstances(),
+    threads: { read: async () => [] },
   };
 
   const t3Wss = new WebSocketServer({ noServer: true });

@@ -15,6 +15,7 @@ export function testPluginHost(overrides: Partial<T3PluginHost> = {}): T3PluginH
     onShutdown: () => {},
     requestShutdown: () => {},
     providerInstances: { read: async () => ({}), apply: async () => ({}) },
+    threads: { read: async () => [] },
     ...overrides,
   } satisfies T3PluginHost;
 }

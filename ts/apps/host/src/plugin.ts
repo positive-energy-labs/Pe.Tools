@@ -143,6 +143,7 @@ export interface T3PluginHost {
   onShutdown: (cb: () => void | Promise<void>) => void;
   requestShutdown: () => void;
   providerInstances: T3ProviderInstances;
+  threads: { read: (span: { fromMs: number; toMs: number }) => Promise<unknown> };
 }
 
 const requiredHostMethods = [
@@ -171,6 +172,7 @@ function verifyT3PluginHost(
     if (typeof host?.providerInstances?.[name] !== "function")
       missing.push(`providerInstances.${name}`);
   }
+  if (typeof host?.threads?.read !== "function") missing.push("threads.read");
   if (!missing.length) return;
 
   const root = config.sourceRoot ?? config.installedRoot;
@@ -450,6 +452,7 @@ export default async function registerPePlugin(
         lifecycle,
         updateReader: updates?.reader,
         peaActive: () => host.hasLiveRun(),
+        peaTurns: (span) => host.threads.read(span),
         receipts: telemetry,
         activity,
         webRoot,
