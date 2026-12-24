@@ -86,7 +86,7 @@ const boxes = [...document.querySelectorAll("[data-cell]")];
 const say = (text) => { $("kept").textContent = text; };
 const keptText = (cells, name) => String(cells.get(name)?.value ?? "");
 const showKept = (cells) => {
-  for (const box of boxes) if (box.value === box.dataset.from) box.value = box.dataset.from = keptText(cells, box.dataset.cell);
+  for (const box of boxes) if (!box.saving && box.value === box.dataset.from) box.value = box.dataset.from = keptText(cells, box.dataset.cell);
   const note = cells.get("note");
   $("note-by").textContent = note?.by === "pea" && document.querySelector("textarea").value === note.value ? "Written by Pea." : "";
   if (cells.problems().length) say(cells.problems().map((p) => p.message).join(" "));
@@ -100,24 +100,31 @@ const save = async (box) => {
   if (value === box.dataset.from) return;
   const cells = await kept;
   const now = keptText(cells, box.dataset.cell);
-  if (now !== box.dataset.from) {
+  if (now !== box.dataset.from && !box.saving) {
     box.dataset.from = now;
     box.focus();
     return say(`This changed to ${now || "blank"} while you were typing. Leave the box again to save yours.`);
   }
-  const answer = await cells.set(box.dataset.cell, value === "" ? null : value);
-  if (answer.ok) box.dataset.from = value;
-  showKept(cells);
-  say(answer.ok ? "" : answer.refused?.map((r) => r.reason).join(" ") || answer.error);
+  say("");
+  box.dataset.from = value;
+  const mine = box.saving = cells.set(box.dataset.cell, value === "" ? null : value).catch((e) => ({ ok: false, error: e.message }));
+  const answer = await mine;
+  if (box.saving === mine) {
+    box.saving = null;
+    box.dataset.from = keptText(cells, box.dataset.cell);
+    if (answer.ok && box.value === value) box.value = box.dataset.from;
+    showKept(cells);
+  }
+  if (!answer.ok) say(answer.refused?.map((r) => r.reason).join(" ") || answer.error);
 };
-let saving;
 const main = document.querySelector("main");
-main.addEventListener("focusout", (ev) => { if (ev.target.dataset.cell) saving = save(ev.target).catch((e) => say(e.message)); });
+main.addEventListener("focusout", (ev) => { if (ev.target.dataset.cell) save(ev.target).catch((e) => say(e.message)); });
 main.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input[data-cell]")) ev.target.blur(); });
 $("undo").onclick = async () => {
   try {
-    await saving;
-    const answer = await (await kept).undo();
+    const cells = await kept;
+    await Promise.all(boxes.map((box) => box.saving));
+    const answer = await cells.undo();
     say(answer.ok ? "" : answer.error);
   } catch (e) { say(e.message); }
 };
