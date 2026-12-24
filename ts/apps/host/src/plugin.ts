@@ -25,6 +25,7 @@ import {
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { ActivityHistory } from "./activity.ts";
 import { createBrowserRelay } from "./browser-relay.ts";
+import { syncGoogleChat } from "./google-chat.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer } from "./compose.ts";
 import { captureInstalledConsole } from "./console-log.ts";
@@ -659,7 +660,20 @@ export default async function registerPePlugin(
     });
   });
 
+  let chatSyncing = false;
+  const chatSync = setInterval(() => {
+    if (chatSyncing || closed) return;
+    chatSyncing = true;
+    void syncGoogleChat(sharedPeDb(peDbPath), Date.now())
+      .catch(() => undefined)
+      .finally(() => {
+        chatSyncing = false;
+      });
+  }, 300_000);
+  chatSync.unref();
+
   host.onShutdown(async () => {
+    clearInterval(chatSync);
     unbindAperture();
     await browserRelay.closeAll().catch(() => undefined);
     await shutdownPlugin({ awaitClaim: true });

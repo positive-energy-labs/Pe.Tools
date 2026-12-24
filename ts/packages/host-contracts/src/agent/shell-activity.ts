@@ -81,6 +81,17 @@ const row = z.discriminatedUnion("source", [
     page: z.int().positive().nullable(),
   }),
   z.strictObject({
+    source: z.literal("chat"),
+    ...observation,
+    conversation: z.strictObject({
+      id: z.string().min(1).max(128),
+      kind: z.enum(["dm", "space"]),
+      name: z.string().min(1).max(256).nullable(),
+    }),
+    topic: z.string().min(1).max(128),
+    by: z.strictObject({ name: z.string().min(1).max(256).nullable(), self: z.boolean() }),
+  }),
+  z.strictObject({
     source: z.literal("document"),
     ...fact,
     action: z.enum(["document-opened", "document-moved", "document-closed"]),
@@ -136,7 +147,7 @@ const row = z.discriminatedUnion("source", [
 
 export const shellActivity = {
   key: "shell.activity",
-  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Bluebeam rows are every attendee's Studio session actions as Bluebeam recorded them, on Bluebeam's clock; by.self marks this person's. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
+  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Bluebeam rows are every attendee's Studio session actions as Bluebeam recorded them, on Bluebeam's clock; by.self marks this person's. Chat rows are one per Google Chat message, with the conversation and sender but no text, copied from an attached browser; coverage.chat says when and how far back, and null means never. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
   input: z
     .strictObject({ ...range, after: cursor.optional() })
     .refine(({ fromMs, toMs }) => fromMs < toMs, "fromMs must precede toMs"),
@@ -154,6 +165,7 @@ export const shellActivity = {
       hostFacts: z.enum(["retained-only", "gap"]),
       skippedSyncs: z.int().nonnegative(),
       bluebeam: z.enum(["absent", "read", "unreadable"]),
+      chat: z.strictObject({ syncedMs: ms, fromMs: ms }).nullable(),
       foregroundMs: ms,
       excludedMs: ms,
       unknownMs: ms,
