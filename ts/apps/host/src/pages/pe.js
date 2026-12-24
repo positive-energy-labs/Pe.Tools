@@ -1112,8 +1112,11 @@
     for (const changed of workListeners) changed(key);
   };
   pe.cells = async (render = () => {}) => {
-    const pod = /^page:@([^/]+)\//.exec(pe.page || "")?.[1];
-    if (!pod) throw new Error("pe.cells is for a Page inside a Pod");
+    const pod = /^page:@([^/]+)\/pages\//.exec(pe.page || "")?.[1];
+    if (!pod)
+      throw new Error(
+        `A scratch Page stores nothing. For a diagram or an explainer that is right: keep the choice in a variable while the Page is open. If this is a tool, or must remember a choice after a reload, it takes two steps. 1. Run op:pod.promote with { page: "${pe.slug}", id: "<pod-id>" }, which moves it into a new Pod. 2. Declare each value under cells in that Pod's pod.json, then call pe.cells in its Page. Promotion alone declares no cells.`,
+      );
     const subjectOf = (id) =>
       `UniqueId:${String(id).replace(/[%:~@#/]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
     const elementOf = (subject) =>
