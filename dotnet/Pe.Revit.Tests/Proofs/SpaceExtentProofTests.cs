@@ -11,6 +11,7 @@ namespace Pe.Revit.Tests.Proofs;
 public sealed class SpaceExtentProofTests {
     private const string ModelVariable = "PE_SPACE_EXTENT_MODEL";
     private const string BoxVariable = "PE_SPACE_EXTENT_BOX";
+    private const string OutputVariable = "PE_SPACE_EXTENT_OUTPUT";
 
     [Test]
     public void RotatedLinkExtentHoldsItsTrianglesAndSurvivesRegionReuse(UIApplication uiApplication) {
@@ -62,7 +63,10 @@ public sealed class SpaceExtentProofTests {
         var document = uiApplication.Application.OpenDocumentFile(path);
         try {
             var facts = Check(SpaceWorld.Prepare(document, new Aabb(b[0], b[1], b[2], b[3], b[4], b[5])));
-            TestContext.WriteLine(JsonConvert.SerializeObject(facts, Formatting.Indented));
+            TestContext.WriteLine(JsonConvert.SerializeObject(facts with { Open = [] }, Formatting.Indented));
+            if (Environment.GetEnvironmentVariable(OutputVariable) is { Length: > 0 } output)
+                File.WriteAllText(output, JsonConvert.SerializeObject(facts, Formatting.Indented));
+            Assert.That(facts.Unread, Is.Zero, "elements or links Revit did not read leave the whole search unknown");
             Assert.That(facts.Rows, Is.GreaterThan(0), "no shape was read in the corridor");
             Assert.That(facts.Outside, Is.Empty, "triangles outside the box Revit reports");
             Assert.That(facts.NarrowEntries, Is.Empty, "region entries narrower than an extent they hold");
@@ -70,7 +74,7 @@ public sealed class SpaceExtentProofTests {
     }
 
     private sealed record Facts(int Rows, int OffAxisLinkRows, IReadOnlyDictionary<string, int> Shapes,
-        IReadOnlyList<string> Outside, IReadOnlyList<string> NarrowEntries);
+        IReadOnlyList<string> Outside, IReadOnlyList<string> NarrowEntries, int Unread, IReadOnlyList<PrimRow> Open);
 
     private static Facts Check(World world) {
         var rows = 0;
@@ -78,6 +82,7 @@ public sealed class SpaceExtentProofTests {
         var shapes = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var outside = new List<string>();
         var narrow = new List<string>();
+        var open = new List<PrimRow>();
         foreach (var p in world.Partitions) {
             var x = p.Transform.BasisX;
             var turned = p.Kind != SourceKind.Host && Math.Min(Math.Abs(x.X), Math.Abs(x.Y)) > 1e-3;
@@ -87,8 +92,10 @@ public sealed class SpaceExtentProofTests {
                 rows++;
                 if (turned) offAxis++;
                 var faces = p.Tris[p.Starts[i]..p.Starts[i + 1]];
+                var closed = Closed(faces);
+                if (!closed || row.Kind != PrimKind.Solid) open.Add(row);
                 var raw = p.Doc.GetElement(row.UniqueId).ElementBounds(p.Transform);
-                var key = $"{p.Kind} | {row.Category} | {row.Kind} | {(Closed(faces) ? "closed" : "OPEN")} | "
+                var key = $"{p.Kind} | {row.Category} | {row.Kind} | {(closed ? "closed" : "OPEN")} | "
                     + $"{(raw is null ? "NO element box" : "element box")} | {(row.Extent is null ? "NO extent" : "extent")}";
                 shapes[key] = shapes.TryGetValue(key, out var n) ? n + 1 : 1;
                 if (raw is not { } held) continue;
@@ -102,7 +109,7 @@ public sealed class SpaceExtentProofTests {
                 .Where(e => extents[e.Acquisition.SubjectUniqueId].Any(x => e.HostBox is not { } host || !host.Contains(x)))
                 .Select(e => $"{p.Kind} {e.Category} {e.ElementId}"));
         }
-        return new(rows, offAxis, shapes, outside, narrow);
+        return new(rows, offAxis, shapes, outside, narrow, world.UnreadElements + world.UnreadLinks.Count, open);
     }
 
     private static bool Closed(Tri[] faces) {
