@@ -31,7 +31,14 @@ import {
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { workWriteCommands } from "@pe/host-contracts/agent/write-intent";
 import { stateCellSchema } from "@pe/host-contracts/agent/slots";
-import type { Immutable } from "@pe/host-contracts/agent";
+import {
+  decisionSubjectSchema,
+  readingValueSchema,
+  sha256Schema,
+  type Immutable,
+  type ReadingName,
+} from "@pe/host-contracts/agent";
+import { workCommand } from "@pe/host-contracts/agent/command";
 
 const target = documentKeySchema;
 const view = z
@@ -97,6 +104,66 @@ const regions = contract("rooms.regions", {
   }),
   uses: ["rooms.snapshot"],
   keyedBy: { regions: { kind: "UniqueId" } },
+});
+export const ROOMS_CFM = "rooms.cfm" satisfies ReadingName;
+export const LOADS_REPORT = "loads.report" satisfies ReadingName;
+export const SUPPLY = {
+  CFMSupplyActual: "actual",
+  CFMSupplyCooling: "cooling",
+  CFMSupplyHeating: "heating",
+} as const;
+const supply = z.enum(["CFMSupplyActual", "CFMSupplyCooling", "CFMSupplyHeating"]);
+export const reportPart = z.strictObject({
+  id: decisionSubjectSchema,
+  label: z.string(),
+  share: z.number().positive().max(1).optional(),
+});
+const saw = z.array(sha256Schema);
+const readingValues = z.object({
+  label: z.string(),
+  field: z.string(),
+  recorded: readingValueSchema,
+  current: readingValueSchema,
+});
+const house = contract("rooms.house", {
+  input: z.object({ target }),
+  data: z.object({
+    unread: z.array(z.object({ reason: z.string(), plans: z.array(z.string()) })),
+    undecided: z.string().nullable(),
+    report: z.object({
+      path: z.string().nullable(),
+      sha256: sha256Schema.nullable(),
+      error: z.string().nullable(),
+      rooms: z.array(z.object({ id: decisionSubjectSchema, label: z.string() })),
+    }),
+    rooms: z.array(
+      z.object({
+        subject: region,
+        name: z.string(),
+        level: z.string(),
+        view,
+        outer: ring,
+        parts: z.array(reportPart),
+        matchSaw: saw,
+        offer: z.record(supply, z.number().nullable()).nullable(),
+        blocked: z.string().nullable(),
+        accepted: z.array(
+          z.object({ cfm: z.number(), by: z.string(), at: z.string(), sha256: sha256Schema }),
+        ),
+        inEffect: sha256Schema.nullable(),
+        contested: z.boolean(),
+        cfmSaw: saw,
+        review: z
+          .discriminatedUnion("state", [
+            z.object({ state: z.literal("unchanged") }),
+            z.object({ state: z.literal("changed"), changes: z.array(readingValues) }),
+            z.object({ state: z.literal("cant-check"), reason: z.string() }),
+          ])
+          .nullable(),
+      }),
+    ),
+  }),
+  uses: ["rooms.roster", "rooms.snapshot"],
 });
 const evidence = contract("rooms.evidence", {
   input: z.object({ target, view: z.string(), runId: z.string().optional() }),
@@ -207,6 +274,14 @@ const onPlan = (page: { view: string }) => ({ view: page.view });
 const text = { kind: "text", shape: z.string() } as const;
 const value = <S extends z.ZodType>(shape: S) => ({ kind: "value", shape }) as const;
 const count = { kind: "number", min: 0 } as const;
+const decide = {
+  needs: "project-document",
+  effect: "command",
+  catalogEffect: "SessionWrite",
+  dirties: [],
+  native: [],
+  writes: {},
+} as const;
 const edit = { needs: "project-document", effect: "command", dirties: ["snapshot"] } as const;
 
 export const ROOM_FIELDS = [
@@ -284,6 +359,7 @@ export const product = define({
       "subject",
       { label: "Role" },
     ),
+    report: cell(text, "route", { label: "Load report file" }),
     marks: cell(
       value(
         z.object({
@@ -324,7 +400,7 @@ export const product = define({
     reviewFlags: cell(flag("Flagged"), "name", { label: "Review flags" }),
   },
   works: {
-    rooms: [...ROOM_FIELDS, "marks"],
+    rooms: [...ROOM_FIELDS, "marks", "report"],
     takeoffs: ["edits", "adopt", "decisions", "reviewFlags"],
   },
   captures: { takeoff: takeoffCaptureSchema },
@@ -338,6 +414,11 @@ export const product = define({
       handle: regions,
       sources: ["regions"],
       says: "rooms.regions reads one plan's zones, rooms and held regions with their fields.",
+    },
+    house: {
+      handle: house,
+      sources: ["regions"],
+      says: "rooms.house lists every room on every plan with its load report match, the report's airflow for it, and the CFM the team accepted. The report is the file named in Work at report.",
     },
     evidence: { handle: evidence, sources: ["traces"], load: { alone: true } },
     planImage: {
@@ -375,7 +456,47 @@ export const product = define({
     },
   },
   local: localOperations,
+  consumes: [LOADS_REPORT],
+  publishes: {
+    [ROOMS_CFM]: {
+      fields: {
+        supply: { label: "supply airflow", unit: "cfm" },
+        level: {},
+        decision: {},
+        contested: {},
+        review: {},
+      },
+    },
+  },
   commands: {
+    "rooms.match": workCommand(
+      "rooms",
+      {
+        ...decide,
+        says: "Record which load report rooms one Pe room is. parts replaces the whole match; [] unmatches it. Several report rooms add up. When one report room is several Pe rooms, give each a share (0 to 1) that together make 1; nothing can be accepted until they do. saw is the room's matchSaw from rooms.house.",
+        input: z.object({
+          room: region,
+          parts: z.array(reportPart.omit({ label: true })),
+          saw,
+        }),
+      },
+      { optional: true },
+    ),
+    "rooms.accept-cfm": workCommand(
+      "rooms",
+      {
+        ...decide,
+        says: "Set one room's supply CFM to the load report's number, as a recorded decision that stores the report beside it. use picks actual (the default), cooling or heating. report and cfm are the sha256 and number you saw in rooms.house, and saw is the room's cfmSaw; if any has changed, nothing is recorded. Heating is often larger than actual: say so before accepting.",
+        input: z.object({
+          room: region,
+          use: supply.default("CFMSupplyActual"),
+          report: sha256Schema,
+          cfm: amount,
+          saw,
+        }),
+      },
+      { optional: true },
+    ),
     ...workWriteCommands("rooms", "rooms.partition", {
       ...edit,
       says: "Partition every zone on a plan into rooms, keeping locked and matched rooms.",
@@ -469,7 +590,12 @@ export const product = define({
           ...(page.room.kind === "ids" ? { rooms: [...page.room.ids] } : {}),
         }),
       ],
-      reads: { plans: "plans", evidence: ["evidence", onPlan], planImage: ["planImage", onPlan] },
+      reads: {
+        plans: "plans",
+        house: "house",
+        evidence: ["evidence", onPlan],
+        planImage: ["planImage", onPlan],
+      },
     },
     takeoffs: {
       fields: {

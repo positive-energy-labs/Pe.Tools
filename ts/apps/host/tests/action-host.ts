@@ -26,6 +26,7 @@ import {
   RevitFleet,
   RevitTransport,
   RunRegistry,
+  type RhvacRunner,
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
@@ -131,6 +132,7 @@ export async function bootHost(options: {
   }) => void;
   readonly onRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
   readonly projectHome?: string | null;
+  readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
   readonly revitState?: (homes: {
     isolatedRoot: string;
     stateDir: string;
@@ -220,6 +222,7 @@ export async function bootHost(options: {
       cacheDb: { path: join(stateDir, "cache.db") },
       blobs: { rootDir: join(stateDir, "blobs") },
       revitTransportLayer: transportLayer,
+      ...(options.rhvacRunner && { rhvacRunner: options.rhvacRunner }),
       principalVerifier: {
         authenticateRequest: options.authenticateRequest,
         port: () => port,
@@ -318,6 +321,7 @@ export async function bootHost(options: {
     fleet,
     inProc,
     readRuntime,
+    services: serviceContext,
     history: Context.get(serviceContext, CheckpointHistory),
     revitRead: Context.get(serviceContext, RevitRead),
     homeRead: Context.get(serviceContext, HomeRead),

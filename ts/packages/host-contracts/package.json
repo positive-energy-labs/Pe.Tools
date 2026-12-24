@@ -98,6 +98,7 @@
     "./agent/handle": "./src/agent/handle.ts",
     "./agent/catalog": "./src/agent/catalog.ts",
     "./agent/write-intent": "./src/agent/write-intent.ts",
+    "./agent/command": "./src/agent/command.ts",
     "./agent/command-axes": {
       "types": "./src/agent/command-axes.ts",
       "import": "./src/agent/command-axes.ts",
