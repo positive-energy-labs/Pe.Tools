@@ -226,10 +226,13 @@ describe("dismissing a Revit dialog", () => {
     expect(h.acts()).toEqual(["seat acquire", "dismiss", "seat release"]);
   });
 
-  test("recovery keeps an unknown dismissal unknown", () => {
+  test.each([
+    ["session.dialogs", "session.dialog-dispatch-unknown"],
+    ["session.stop", "session.kill-unconfirmed"],
+  ])("recovery keeps an unconfirmed %s unknown", (key, code) => {
     const response = {
       verdict: "failed",
-      code: "session.dialog-dispatch-unknown",
+      code,
       result: { state: "failed" },
     };
     expect(
@@ -239,7 +242,7 @@ describe("dismissing a Revit dialog", () => {
         result: {
           state: "failed",
           requestId: "r1",
-          receipt: { requestId: "r1", key: "session.dialogs", verdict: "failed" },
+          receipt: { requestId: "r1", key, verdict: "failed" },
           response,
         } as never,
       }),
@@ -270,6 +273,43 @@ describe("dismissing a Revit dialog", () => {
     expect(receipt.steps).toEqual([]);
     expect(errorOf(receipt)).toContain("no longer open");
     expect(h.acts()).toEqual([]);
+  });
+
+  const blockedDocuments: SdkReply = {
+    exitCode: 3,
+    diagnostics: [{ code: "doc.modal-blocked", detail: "blocked by 'Save changes'" }],
+    result: { state: "refused", documents: [], unknown: true },
+  };
+  const controlled = openRevit(revit, []);
+  test.each([
+    [
+      "a Revit whose own operation raised it and has waited past the queue bound",
+      openRevit(revit, [], { bridge: { unresponsive: true } }),
+      { id: revit.id },
+    ],
+    [
+      "a Revit someone else started",
+      {
+        ...controlled,
+        case: "observed-active",
+        custody: "observed",
+        bridge: { bridge: "answering", sessionDescriptor: null },
+      },
+      { pid: revit.pid },
+    ],
+  ])("the open dialog does not block its own dismissal in %s", async (_name, row, selection) => {
+    const h = await host({
+      "session list": sessionCensus([row]),
+      "doc list": blockedDocuments,
+      "session dialogs --dismiss": { result: dialogs("ok", "window-closed") },
+    });
+    const session = {
+      selection,
+      process: { pid: revit.pid, processStartUtc: revit.processStartUtc, executable: "Revit.exe" },
+    };
+    const receipt = await h.run("instances.dialogs", { hwnd: HWND, session });
+    expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+    expect(h.acts()).toEqual(["seat acquire", "dismiss", "seat release"]);
   });
 
   test("closing the host during a dismissal gives the seat back", async () => {
@@ -304,4 +344,21 @@ test("stopping with an edited cloud model says Revit is still open and names the
     "Revit is still open and nothing was lost. Not saved: Tower openId o-1",
   );
   expect(h.sdk.asked().find((line) => line.startsWith("session stop"))).toContain("--unsaved keep");
+});
+
+test("a forced stop whose exit was not confirmed may have run", async () => {
+  const h = await host({
+    "session stop": {
+      exitCode: 1,
+      diagnostics: [
+        { code: "session.kill-unconfirmed", detail: "forced process exit was not confirmed" },
+      ],
+      result: { id: revit.id, state: "failed", phase: "failed", legs: [] },
+    },
+    "op result": { exitCode: 1, result: { state: "running", receipt: null, response: null } },
+  });
+  const receipt = await h.run("instances.stop", { unsaved: "discard", force: true });
+  expect(receipt.state, errorOf(receipt)).toBe("unknown");
+  expect(receipt.steps.at(-1)?.state).toBe("unknown");
+  expect(errorOf(receipt)).toContain("may have run");
 });
