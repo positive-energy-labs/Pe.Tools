@@ -16,7 +16,7 @@ export const product = declare({
   homes: { settings: homeFile("loads", ["firm"], { manualJTables: ["manualJTables"] }) },
   cells: {
     manualJTables: cell({ kind: "text", shape: z.string().min(1).nullable() }, "route", {
-      label: "Manual J tables file (full path)",
+      label: "Manual J tables path",
       default: null,
     }),
   },
