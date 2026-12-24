@@ -12,7 +12,10 @@ import {
   ADMISSION_RESEND_HEADER,
   type CapabilityActOutcome,
   personKeySchema,
+  uniqueIdSchema,
+  workQuery,
 } from "@pe/host-contracts/agent";
+import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import { execFile as execFileCb } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
@@ -641,6 +644,135 @@ describe("Host action ownership", () => {
       expect(doc.edits["kit--second"].edit.value).toBe("kit--second");
     } finally {
       retireContext(context);
+      await host.close();
+    }
+  });
+
+  test("Pea edits cells with pe_do edits as the web does, and an unread, stale or patched cell is refused by name", async () => {
+    const host = await bootHost({
+      exchange: defaultScriptExchange([]),
+      mcpSessions: new Map<string, T3McpSession>([
+        [
+          "pea-cells-bearer",
+          {
+            thread: "thr-cells",
+            turn: "turn-cells",
+            stopRequested: false,
+            ancestors: [],
+            initiatingRole: "owner",
+          },
+        ],
+      ]),
+    });
+    const human = mintContext({ kind: "human", via: "cli" });
+    const headers = { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(human) };
+    const rooms = bindWork("rooms", DOC_KEY);
+    const firm = bindFile({ home: "firm", path: "Settings/ducts.json" });
+    const room = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse("room-a") });
+    const people = { at: "cell", product: "rooms", cell: "people", subject: room };
+    const friction = { at: "setting", tier: "firm", owner: "ducts", path: ["designFriction"] };
+    const view = async (route: string, key: typeof rooms | typeof firm) =>
+      JSON.parse(
+        (
+          await rawHttp(
+            `${host.baseUrl}/pe/route-state/${route}?${new URLSearchParams(workQuery(key))}`,
+            {
+              headers,
+            },
+          )
+        ).text,
+      );
+    const staged = async () => {
+      const [sheet, file] = [await view("rooms", rooms), await view("settings", firm)];
+      return {
+        revisions: [sheet.revision, file.revision],
+        cells: [sheet.doc.people?.[room]?.edit, file.doc.fields?.["/designFriction"]?.edit],
+      };
+    };
+    const web = async (edits: object[], revisions: number[]) => {
+      const response = await rawHttp(host.baseUrl + "/pe/cells/edit", {
+        headers,
+        method: "POST",
+        body: JSON.stringify({
+          product: "rooms",
+          edits,
+          seen: [rooms, firm].map((key, i) => ({ key, revision: revisions[i] })),
+          meta: { surface: { kind: "route", id: "rooms" }, gestureId: randomUUID() },
+        }),
+      });
+      expect(JSON.parse(response.text), response.text).toMatchObject({ ok: true });
+    };
+    const text = [
+      { target: people, text: "12" },
+      { target: friction, text: "0.12" },
+    ];
+    try {
+      await web(text, [0, 0]);
+      const byWeb = await staged();
+      expect(byWeb).toMatchObject({
+        revisions: [1, 1],
+        cells: [
+          { value: 12, by: "human" },
+          { value: 0.12, by: "human" },
+        ],
+      });
+      await web(
+        text.map(({ target }) => ({ target, clear: true })),
+        byWeb.revisions,
+      );
+      expect((await staged()).cells).toEqual([null, null]);
+
+      const pea = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-cells-bearer" });
+      const target = { documentKey: DOC_KEY, session: SESSION_ID };
+      const sheet = await pea.callTool("pe_read", { key: "route:rooms", ...target });
+      expect(sheet.parsed, sheet.text).toMatchObject({
+        ok: true,
+        result: { revision: 2, peaMay: "stage" },
+      });
+      const file = await pea.callTool("pe_read", {
+        key: "route:settings",
+        file: "firm/Settings/ducts.json",
+      });
+      expect(file.parsed, file.text).toMatchObject({ ok: true, result: { revision: 2 } });
+      const edit = (input: object, expectedRevision = 2) =>
+        pea.callTool("pe_do", { key: "route:rooms.edit", ...target, expectedRevision, input });
+
+      const unread = await edit({ edits: text });
+      expect(unread.parsed, unread.text).toMatchObject({
+        ok: false,
+        result: {
+          cells: [
+            {
+              target: friction,
+              reason: "Read the firm ducts settings Work first and send the revision you saw",
+            },
+          ],
+        },
+      });
+      const patched = await edit({
+        patches: [{ path: ["people", room, "edit"], value: { value: 12 } }],
+      });
+      expect(patched.isError, patched.text).toBe(true);
+      expect(patched.text).toContain("send payload {edits:");
+      expect((await staged()).revisions).toEqual([2, 2]);
+
+      const done = await edit({ edits: text, seen: [{ key: firm, revision: 2 }] });
+      expect(done.parsed, done.text).toMatchObject({ ok: true, result: { ok: true } });
+      const byPea = await staged();
+      expect(byPea.cells.map((cell) => cell.value)).toEqual(byWeb.cells.map((cell) => cell.value));
+      expect(byPea).toMatchObject({ revisions: [3, 3], cells: [{ by: "pea" }, { by: "pea" }] });
+
+      const stale = await edit({ edits: [{ target: people, text: "14" }] });
+      expect(stale.parsed, stale.text).toMatchObject({
+        ok: false,
+        result: {
+          code: "stale_revision",
+          cells: [{ target: people, reason: "Its draft moved to r3 after you read r2" }],
+        },
+      });
+      expect((await staged()).cells[0]).toMatchObject({ value: 12 });
+    } finally {
+      retireContext(human);
       await host.close();
     }
   });
