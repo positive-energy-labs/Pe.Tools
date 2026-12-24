@@ -9,7 +9,7 @@ import {
 import { contract } from "@pe/host-contracts/agent/handle";
 import { Readings } from "@pe/host-core/readings";
 import { defineRead, recordFeedDep, type ReadR } from "@pe/host-core/reads";
-import { WorkRead, type Refused } from "@pe/host-core";
+import { RequestIdentity, WorkRead, type Refused } from "@pe/host-core";
 import { Effect } from "effect";
 import { z } from "zod";
 import {
@@ -17,6 +17,7 @@ import {
   canonicalRouteInput,
   documentKeySchema,
   feedDep,
+  parseContributionKey,
   podMemberFile,
   podMemberSchema,
   podsRouteState,
@@ -46,6 +47,17 @@ interface PodReads {
   runs(args: { pod: string; path?: string }): Result<{ runs: Value["runs"] }>;
 }
 const answerOf = Effect.fn("Pods.reading")(function* (name: ReadingName, document: DocumentKey) {
+  const { caller } = yield* RequestIdentity;
+  const pod = caller.kind === "page" && parseContributionKey(caller.page)?.packageId;
+  if (pod && !name.startsWith(`${pod}.`)) {
+    yield* recordFeedDep(feedDep.home("pods"));
+    const consumes = podProducts().find(({ product }) => product.id === pod)?.product.consumes;
+    if (!consumes?.includes(name))
+      return {
+        ok: false as const,
+        reason: `pod.json of '${pod}' does not declare that it consumes '${name}'.`,
+      };
+  }
   const read = yield* (yield* Readings).consume(name, document);
   return read.ok
     ? {

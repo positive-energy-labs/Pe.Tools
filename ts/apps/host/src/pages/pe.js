@@ -234,6 +234,13 @@
       throw Error("Expected the opening of this Page's document.");
   };
   let modelReadAt;
+  const readModelAt = ({ fence, revision }) => {
+    if (
+      JSON.stringify(modelReadAt?.fence) !== JSON.stringify(fence) ||
+      modelReadAt.revision < revision
+    )
+      modelReadAt = { fence, revision };
+  };
   const operationRead = async (key, request, expected) => {
     checkOpening(expected);
     if (expected && RUNTIME.operations[key] === "nothing")
@@ -252,8 +259,11 @@
   pe.read = async (key, request = {}, expectedDocument) => {
     const read = key.replace(/^op:/, "");
     if (Object.hasOwn(RUNTIME.operations, read)) {
-      const answer = await json(await operationRead(read, request, expectedDocument));
-      modelReadAt = Math.max(modelReadAt ?? 0, answer.seq);
+      const response = await operationRead(read, request, expectedDocument);
+      const answer = await json(response);
+      const revision = response.headers.get("x-pe-resolved-revision");
+      const opened = revision && openingOf(response);
+      if (opened) readModelAt({ fence: opened.fence, revision: Number(revision) });
       return answer.value ?? null;
     }
     if (expectedDocument) throw Error(`'${read}' selects its evidence in its request`);
@@ -460,7 +470,7 @@
     const record = answered && typeof answered === "object" ? answered : null;
     pe.lastRun = record;
     if (row.state === "succeeded" && record?.status === "Succeeded") {
-      modelReadAt = undefined;
+      if (record.changes?.after) readModelAt(record.changes.after.basis);
       return record.data ?? null;
     }
     const why = (record?.diagnostics || [])
@@ -1140,18 +1150,18 @@
   pe.consume = async (name, { request = {}, expectedDocument } = {}) => {
     const pod = podOf("pe.consume");
     if (target === null) return { ok: false, reason: noModel };
-    const declared = await pe.read("pods.product", { pod });
-    if (!declared) return { ok: false, reason: `Pe has not read pod.json of '${pod}' yet.` };
-    if (!declared.consumes.includes(name))
-      return {
-        ok: false,
-        reason: `pod.json of '${pod}' does not declare that it consumes '${name}'.`,
-      };
-    if (Object.hasOwn(RUNTIME.operations, name))
+    if (Object.hasOwn(RUNTIME.operations, name)) {
+      const declared = await pe.read("pods.product", { pod });
+      if (!declared?.consumes.includes(name))
+        return {
+          ok: false,
+          reason: `pod.json of '${pod}' does not declare that it consumes '${name}'.`,
+        };
       return pe.read(name, request, expectedDocument).then(
         (value) => ({ ok: true, value }),
         (error) => ({ ok: false, reason: error.message }),
       );
+    }
     const answer = await pe.read("readings.value", { name, document: target });
     if (!answer.ok) return answer;
     const rows = answer.rows.map(({ subject, ...row }) => ({
@@ -1161,10 +1171,8 @@
     return { ...answer, rows };
   };
   pe.followReading = (name, listener) => {
-    const dep = Object.hasOwn(RUNTIME.operations, name)
-      ? `document:${target}`
-      : `reading:${name}/${target}`;
-    const hear = (changed) => void ((changed === null || changed === dep) && listener());
+    const heard = [null, `document:${target}`, `reading:${name}/${target}`];
+    const hear = (changed) => void (heard.includes(changed) && listener());
     readingListeners.add(hear);
     const unfollow = pe.followCatalog(() => listener());
     return () => {

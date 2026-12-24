@@ -76,7 +76,14 @@ export interface DesktopReadRuntime {
   operation?: (
     args: z.output<typeof operationReadInput>,
     identity: RequestIdentityValue,
-  ) => Effect.Effect<{ readonly value: unknown; readonly target?: ExecutionTarget }, Refused>;
+  ) => Effect.Effect<
+    {
+      readonly value: unknown;
+      readonly target?: ExecutionTarget;
+      readonly revision?: number | undefined;
+    },
+    Refused
+  >;
   fleet?: RevitFleet["Service"];
   shellTimeline?: (
     args: unknown,

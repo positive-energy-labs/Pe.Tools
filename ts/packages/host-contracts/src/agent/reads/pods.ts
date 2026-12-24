@@ -1,5 +1,5 @@
 import { decisionSubjectSchema } from "../decision-key.ts";
-import { documentKeySchema } from "../document-key.ts";
+import { documentKeySchema, openFenceSchema } from "../document-key.ts";
 import {
   readingDeclarationSchema,
   readingNameSchema,
@@ -96,7 +96,7 @@ export const readingPublicationSchema = z.strictObject({
   name: readingNameSchema,
   document: documentKeySchema,
   rows: readingRowsSchema.nullable(),
-  readAt: z.number().int().nonnegative().optional(),
+  readAt: z.object({ fence: openFenceSchema, revision: z.int().nonnegative() }).optional(),
 });
 const readingAnswerSchema = z.discriminatedUnion("ok", [
   z.object({
