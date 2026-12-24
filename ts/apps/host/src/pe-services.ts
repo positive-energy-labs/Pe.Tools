@@ -63,6 +63,8 @@ import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { publishFeedSources } from "./feed.ts";
+import { openedProjectFolders } from "./file-homes.ts";
+import { lastPersonState, signInKeeper } from "./last-person.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import { MachineOwner, machineSources } from "./machine.ts";
@@ -181,11 +183,14 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     Context.make(AuthorityDb, yield* AuthorityDb).pipe(Context.add(BlobStore, yield* BlobStore)),
   );
   const probedProjectHomes = new Set<string>();
+  const machineState = lastPersonState(config);
+  const keepSignIns = signInKeeper(machineState);
   yield* Effect.forkScoped(
     Stream.runForEach(fleet.events, (event) =>
       Effect.sync(() => {
         if (event.type === "roster") {
           importSyncs();
+          keepSignIns(event.roster.documents);
           for (const doc of event.roster.documents) {
             if (doc.isFamilyDocument !== false || doc.projectHome !== undefined) continue;
             const probeKey = projectHomeKey(doc.act);
@@ -486,6 +491,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
         ),
       ),
     openDocuments,
+    projectFolders: () => openedProjectFolders(machineState),
     capabilityCatalog: catalog,
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
     revitCommandIcon: catalog.revitCommandIcon,

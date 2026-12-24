@@ -21,6 +21,7 @@ import {
   Option,
   PubSub,
   Queue,
+  Schema,
   type Scope,
   Stream,
 } from "effect";
@@ -56,6 +57,9 @@ import {
   sdkOpPath,
   utf8ByteLength,
   type ClassifiedWireReply,
+  liveProjectHome,
+  projectBindingSchema,
+  type ProjectBinding,
 } from "./wire.ts";
 
 const DEFAULT_POLL_DELAY: Duration.Input = "250 millis";
@@ -118,7 +122,10 @@ interface SlotJob {
 interface SessionEntry {
   ref: RevitSessionRef;
   readonly documents: Map<string, FleetDocument>;
-  readonly projectHomes: Map<string, { readonly openId: string; readonly path: string | null }>;
+  readonly projectHomes: Map<
+    string,
+    { readonly openId: string; readonly path: string | null; readonly binding?: ProjectBinding }
+  >;
   lineage: DocumentLineageEvent[];
   cursor: { readonly incarnationId: string; readonly seq: number } | null;
   streamLost: boolean;
@@ -131,11 +138,7 @@ interface SessionEntry {
 export const projectHomeKey = ({ key, fence }: DocumentActTarget) =>
   JSON.stringify([key, fence.incarnationId, fence.openId, fence.keyEpoch]);
 
-const projectHomeResultPath = (result: unknown): string | null | undefined => {
-  if (typeof result !== "object" || result === null || !("path" in result)) return undefined;
-  const path = (result as { path?: unknown }).path;
-  return typeof path === "string" || path === null ? path : undefined;
-};
+const decodeProjectBinding = Schema.decodeUnknownOption(projectBindingSchema);
 
 const cancelledDispatched: Dispatched = {
   outcome: { kind: "cancelled", notDispatched: true },
@@ -556,22 +559,30 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
               );
               if (
                 settled.outcome.kind === "succeeded" &&
-                (job.attempt.key === "project.home.get" || job.attempt.key === "project.home.set")
+                job.attempt.key.startsWith("project.home.")
               ) {
                 const target = job.attempt.target;
-                const path = projectHomeResultPath(settled.outcome.result);
-                if (target && path !== undefined && acceptsReportedOpening(target, settled)) {
+                const binding = Option.getOrUndefined(decodeProjectBinding(settled.outcome.result));
+                if (target && binding && acceptsReportedOpening(target, settled)) {
                   const openId = target.fence.openId;
                   const cacheKey = projectHomeKey(target);
-                  if (entry.projectHomes.get(cacheKey)?.path !== path) {
-                    entry.projectHomes.set(cacheKey, { openId, path });
+                  const path = liveProjectHome(binding);
+                  if (
+                    JSON.stringify(entry.projectHomes.get(cacheKey)?.binding) !==
+                    JSON.stringify(binding)
+                  ) {
+                    entry.projectHomes.set(cacheKey, { openId, path, binding });
                     const current = entry.documents.get(openId);
                     if (
                       current &&
                       !current.isFamilyDocument &&
                       projectHomeKey(current.act) === cacheKey
                     ) {
-                      entry.documents.set(openId, { ...current, projectHome: path });
+                      entry.documents.set(openId, {
+                        ...current,
+                        projectHome: path,
+                        projectBinding: binding,
+                      });
                       yield* publishEvent({ type: "roster", roster: buildRoster() });
                     }
                   }
@@ -662,9 +673,8 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                         path: row.projectHome,
                       });
                     }
-                    const cachedProjectHome = isFamily
-                      ? null
-                      : entry.projectHomes.get(homeCacheKey)?.path;
+                    const cached = entry.projectHomes.get(homeCacheKey);
+                    const cachedProjectHome = isFamily ? null : cached?.path;
                     const address = decodeDocumentAddress(row);
                     const isModified = row.stamp?.isModified ?? row.isModified ?? undefined;
                     const doc: FleetDocument = {
@@ -681,6 +691,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                       ...(cachedProjectHome !== undefined
                         ? { projectHome: cachedProjectHome }
                         : {}),
+                      ...(!isFamily && cached?.binding ? { projectBinding: cached.binding } : {}),
                       ...(row.path !== undefined ? { path: row.path } : {}),
                       ...(row.centralPath !== undefined ? { centralPath: row.centralPath } : {}),
                       ...(row.persistence !== undefined ? { persistence: row.persistence } : {}),

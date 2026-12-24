@@ -9,30 +9,48 @@ namespace Pe.Revit.Tests;
 [TestFixture]
 public class BridgeProjectHomeTests {
     [Test]
-    public void Selecting_and_reassigning_a_project_home_changes_its_readback(UIApplication uiApplication) {
+    public void A_saved_model_gets_one_decision_set_and_a_save_as_copy_gets_its_own_after_one_answer(UIApplication uiApplication) {
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        var folder = Directory.CreateDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"pe-stamp-{Guid.NewGuid():N}")).FullName;
         try {
             _ = OpRegistry.RegisterFromLoadedPeAssemblies();
-            Assert.That(OpRegistry.TryGet("project.home.get", out var getOp), Is.True);
-            Assert.That(OpRegistry.TryGet("project.home.set", out var setOp), Is.True);
-            string? Get() {
-                var run = OpRunner.RunAsync(getOp!, "{}", new ProjectDocument(document), CancellationToken.None)
+            (ProjectHomeGetData? Data, object? Error) Run(string key, JObject request) {
+                Assert.That(OpRegistry.TryGet(key, out var op), Is.True);
+                var run = OpRunner.RunAsync(op!, request.ToString(), new ProjectDocument(document), CancellationToken.None)
                     .GetAwaiter().GetResult();
-                Assert.That(run.Error, Is.Null);
-                return ((ProjectHomeGetData)run.Response!).Path;
+                return (run.Response as ProjectHomeGetData, run.Error);
             }
-            ProjectHomeSetData Set(string path) {
-                var run = OpRunner.RunAsync(setOp!, new JObject { ["path"] = path }.ToString(),
-                    new ProjectDocument(document), CancellationToken.None).GetAwaiter().GetResult();
-                Assert.That(run.Error, Is.Null);
-                return (ProjectHomeSetData)run.Response!;
+            ProjectHomeGetData Ok(string key, JObject request) {
+                var (data, error) = Run(key, request);
+                Assert.That(error, Is.Null);
+                return data!;
             }
-            Assert.That(Get(), Is.Null);
-            Assert.That(Set("Projects/First"), Is.EqualTo(new ProjectHomeSetData("Projects/First", true)));
-            Assert.That(Get(), Is.EqualTo("Projects/First"));
-            Assert.That(Set("Projects/Second"), Is.EqualTo(new ProjectHomeSetData("Projects/Second", true)));
-            Assert.That(Get(), Is.EqualTo("Projects/Second"));
-            Assert.That(Set("Projects/Second"), Is.EqualTo(new ProjectHomeSetData("Projects/Second", false)));
-        } finally { RevitFamilyFixtureHarness.CloseDocument(document); }
+            ProjectHomeGetData Get() => Ok("project.home.get", new JObject());
+            ProjectHomeGetData Set(string path) => Ok("project.home.set", new JObject { ["path"] = path });
+
+            Assert.That(Get(), Is.EqualTo(new ProjectHomeGetData("unbound", null, null, null, uiApplication.Application.Username)));
+            Assert.That(Run("project.home.set", new JObject { ["path"] = "Projects/First" }).Error, Is.Not.Null, "an unsaved model has no location to stamp");
+
+            document.SaveAs(System.IO.Path.Combine(folder, "Original.rvt"));
+            var first = Set("Projects/First");
+            Assert.That(first, Is.EqualTo(new ProjectHomeGetData("bound", "Projects/First", first.Set, null, uiApplication.Application.Username)));
+            Assert.That(first.Set, Does.Match("^[0-9a-f]{32}$"));
+            Assert.That(Set("Projects/Second"), Is.EqualTo(first with { Path = "Projects/Second" }), "changing the folder keeps the decision set");
+            Assert.That(Run("project.home.answer", new JObject { ["answer"] = "copy" }).Error, Is.Not.Null, "there is no question while the model is where it was stamped");
+
+            document.SaveAs(System.IO.Path.Combine(folder, "Copy.rvt"));
+            var asked = Get();
+            Assert.That(asked, Is.EqualTo(first with { Path = "Projects/Second", State = "moved-or-copy" }), "an unanswered question changes nothing");
+            var copy = Ok("project.home.answer", new JObject { ["answer"] = "copy" });
+            Assert.That(copy, Is.EqualTo(asked with { State = "bound", Set = copy.Set, From = first.Set }));
+            Assert.That(copy.Set, Is.Not.EqualTo(first.Set));
+            Assert.That(Get(), Is.EqualTo(copy));
+
+            document.SaveAs(System.IO.Path.Combine(folder, "Renamed.rvt"));
+            Assert.That(Ok("project.home.answer", new JObject { ["answer"] = "moved" }), Is.EqualTo(copy), "moved keeps the set and stops asking");
+        } finally {
+            RevitFamilyFixtureHarness.CloseDocument(document);
+            Directory.Delete(folder, true);
+        }
     }
 }

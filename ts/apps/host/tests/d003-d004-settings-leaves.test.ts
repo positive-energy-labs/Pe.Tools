@@ -2351,7 +2351,13 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
               requestId,
               verdict: "ok",
               ranOn: target,
-              result: { path: `Projects/Epoch${target?.fence.keyEpoch}` },
+              result: {
+                state: "bound",
+                path: `Projects/Epoch${target?.fence.keyEpoch}`,
+                set: "a".repeat(32),
+                from: null,
+                username: "kp",
+              },
             }),
           ),
         };
@@ -2459,4 +2465,25 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       await host.close();
     }
   });
+});
+
+test("A project folder opens through /actions with no Revit running and shows its decision sets", async () => {
+  const host = await bootLiveHost({ seedProjectHome: true });
+  const token = mintContext({ kind: "human", via: "cli" });
+  try {
+    const set = "c".repeat(32);
+    mkdirSync(join(host.projectPeRoot!, ".pe", "decisions", set), { recursive: true });
+    const receipt = await commandClient(host, token).execute(
+      "project.home.set",
+      { path: resolve(host.projectPeRoot!, "..") },
+      { kind: "host" },
+    );
+    expect(receipt).toMatchObject({
+      state: "succeeded",
+      result: { pointer: "Projects/Hospital", sets: [set] },
+    });
+  } finally {
+    retireContext(token);
+    await host.close();
+  }
 });

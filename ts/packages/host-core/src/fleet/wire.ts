@@ -106,6 +106,17 @@ const sseDocumentWireSchema = Schema.Struct({
   hosts: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
 });
 
+export const projectBindingSchema = Schema.Struct({
+  state: Schema.Literals(["unbound", "rebind", "bound", "moved-or-copy"]),
+  path: Schema.NullOr(Schema.String),
+  set: Schema.NullOr(Schema.String),
+  from: Schema.NullOr(Schema.String),
+  username: Schema.String,
+});
+export type ProjectBinding = typeof projectBindingSchema.Type;
+export const liveProjectHome = ({ state, path }: ProjectBinding): string | null =>
+  state === "bound" || state === "moved-or-copy" ? path : null;
+
 export const sseInventoryFrameSchema = Schema.Struct({
   event: Schema.optional(Schema.String),
   incarnationId: Schema.String,

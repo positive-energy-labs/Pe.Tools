@@ -138,7 +138,13 @@ const factFeedLayer = Layer.effectDiscard(
     let lastComplete: boolean | undefined;
     let rosterInitialized = false;
     const rowSignature = (doc: FleetDocument) =>
-      [openStamp(doc), doc.isActive, doc.title, doc.projectHome ?? ""].join("\0");
+      [
+        openStamp(doc),
+        doc.isActive,
+        doc.title,
+        doc.projectHome ?? "",
+        JSON.stringify(doc.projectBinding ?? null),
+      ].join("\0");
     const fleetDeps = (event: FleetEvent): ReadonlyArray<FeedDep> => {
       if (event.type === "document-changed") {
         const moved = new Set<FeedDep>([feedDep.inventory]);

@@ -183,6 +183,43 @@ public sealed record ProjectStamp {
             : (new ProjectStamp(pointer.Path, set!, central!, from), null);
     }
 
+    public const string CloudPrefix = "cloud:";
+
+    public (ProjectStamp? Stamp, string? Error) At(string path) => Create(path, this.Set, this.Central, this.From);
+
+    public (ProjectStamp? Stamp, string? Error) Answer(string? answer, string? central) => answer switch {
+        _ when SameCentral(this.Central, central) => (null, "this model is where its stamp says it is; there is no moved-or-copy question to answer"),
+        "moved" => Create(this.Path, this.Set, central, this.From),
+        "copy" => Create(this.Path, MintSet(), central, this.Set),
+        _ => (null, "answer 'moved' or 'copy'")
+    };
+
+    public static ProjectHomeGetData Report(OwnerBlobRead read, string? central, string? username) {
+        if (Read(read).Value is { } stamp)
+            return new(SameCentral(stamp.Central, central) ? "bound" : "moved-or-copy", stamp.Path, stamp.Set, stamp.From, username ?? "");
+        var old = ProjectHomePointer.Read(OwnerBlob.Decode(ProjectHomePointer.Owner, read.Raw)).Value;
+        return new(old is null ? "unbound" : "rebind", old?.Path, null, null, username ?? "");
+    }
+
+    public static bool SameCentral(string stamped, string? open) {
+        if (string.IsNullOrWhiteSpace(open)) return true;
+        var (a, b) = (Locate(stamped), Locate(open!));
+        if (a.Root == b.Root || a.Root == CloudPrefix || b.Root == CloudPrefix)
+            return a.Root == b.Root && a.Tail.SequenceEqual(b.Tail, StringComparer.OrdinalIgnoreCase);
+        var (shorter, longer) = a.Tail.Length <= b.Tail.Length ? (a.Tail, b.Tail) : (b.Tail, a.Tail);
+        return shorter.Length > 0 && longer.Skip(longer.Length - shorter.Length).SequenceEqual(shorter, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static (string Root, string[] Tail) Locate(string central) {
+        if (central.StartsWith(CloudPrefix, StringComparison.OrdinalIgnoreCase))
+            return (CloudPrefix, [central.Substring(CloudPrefix.Length).Trim()]);
+        var path = central.Trim().Replace('/', '\\');
+        var parts = path.Split(['\\'], StringSplitOptions.RemoveEmptyEntries);
+        return path.StartsWith(@"\\", StringComparison.Ordinal) ? ("unc", parts.Skip(1).ToArray())
+            : parts.Length > 0 && parts[0].Length == 2 && parts[0][1] == ':' ? (parts[0].ToUpperInvariant(), parts.Skip(1).ToArray())
+            : ("", parts);
+    }
+
     public static OwnerValue<ProjectStamp> Read(OwnerBlobRead read) =>
         read.Parse(data => FromData(data) is { Stamp: { } stamp } ? stamp : throw new InvalidOperationException(FromData(data).Error));
 

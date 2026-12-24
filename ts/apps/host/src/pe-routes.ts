@@ -154,6 +154,7 @@ interface PeRoutesOptions {
   workspace: RouteWorkspace;
   seq: () => number;
   openDocuments: () => Promise<unknown>;
+  projectFolders?: Parameters<typeof fileHomes>[2];
   turnElementNames: (
     request: TurnElementNamesRequest,
     identity: RequestIdentityValue,
@@ -277,7 +278,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
   const openDocuments = async () => z.array(documentRowSchema).parse(await options.openDocuments());
   // TODO: 2026-12-21 Pass the same Pods roots as command admission before supporting custom roots in route options.
-  const homes = fileHomes(openDocuments);
+  const homes = fileHomes(openDocuments, undefined, options.projectFolders);
 
   const runWorkWrite =
     <T>(

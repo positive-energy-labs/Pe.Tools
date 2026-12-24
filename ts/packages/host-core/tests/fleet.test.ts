@@ -2216,7 +2216,13 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           changeRevision: 7,
         };
         const before = "/projects/original";
-        const body = { path: "/projects/returned" };
+        const body = {
+          state: "bound",
+          path: "/projects/returned",
+          set: "a".repeat(32),
+          from: null,
+          username: "kp",
+        };
         const frames = yield* Queue.unbounded<string>();
         yield* Queue.offer(
           frames,
