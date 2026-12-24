@@ -132,6 +132,7 @@ export async function bootHost(options: {
   }) => void;
   readonly onRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
   readonly projectHome?: string | null;
+  readonly documentPath?: string;
   readonly secondModel?: { readonly key: DocumentKey; readonly title: string };
   readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
   readonly asksProjectHome?: true;
@@ -188,7 +189,7 @@ export async function bootHost(options: {
               source: DOC_KEY,
               fence,
               title: "Hospital.rvt",
-              path: "/models/Hospital.rvt",
+              path: options.documentPath ?? "/models/Hospital.rvt",
               isActive: true,
               isFamilyDocument: false,
               changeRevision,

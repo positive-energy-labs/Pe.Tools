@@ -8,6 +8,7 @@
     "./house": "./src/house.ts",
     "./imported-report": "./src/imported-report.ts",
     "./product": "./src/product.ts",
+    "./read-report": "./src/read-report.ts",
     "./report": "./src/report.ts"
   },
   "scripts": {

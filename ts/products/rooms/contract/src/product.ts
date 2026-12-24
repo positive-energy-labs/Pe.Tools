@@ -37,12 +37,14 @@ import {
   decisionSubjectSchema,
   citationSchema,
   inputsCheckSchema,
+  readingValueSchema,
   sha256Schema,
   type Immutable,
   type ReadingName,
 } from "@pe/host-contracts/agent";
 import { workCommand } from "@pe/host-contracts/agent/command";
-import { LOADS_REPORT } from "@pe/loads-contract/imported-report";
+import { LOADS_CALCULATED } from "@pe/loads-contract/calculated-loads";
+import { LOADS_REPORT, LOADS_SYSTEMS } from "@pe/loads-contract/imported-report";
 
 const target = documentKeySchema;
 const view = z
@@ -179,6 +181,51 @@ const house = contract("rooms.house", {
   }),
   uses: ["rooms.snapshot"],
 });
+export const REPORT_CHANGES = "rooms.report-changes" satisfies ReadingName;
+const reportRoomChange = z.object({
+  id: decisionSubjectSchema,
+  label: z.string(),
+  was: z.string(),
+  kind: z.enum(["added", "removed", "changed"]),
+  fields: z.array(
+    z.object({ field: z.string(), recorded: readingValueSchema, current: readingValueSchema }),
+  ),
+});
+export type ReportRoomChange = z.output<typeof reportRoomChange>;
+const reportChanges = contract(REPORT_CHANGES, {
+  input: z.object({ target }),
+  data: z.object({
+    fileName: z.string().nullable(),
+    sha256: sha256Schema.nullable(),
+    earlier: z.array(
+      z.object({
+        fileName: z.string(),
+        sha256: sha256Schema,
+        acceptedFor: z.array(decisionSubjectSchema),
+        error: z.string().nullable(),
+        changes: z.array(reportRoomChange),
+      }),
+    ),
+  }),
+  uses: [],
+});
+const loadsRow = z.object({
+  id: z.string(),
+  label: z.string(),
+  values: z.record(z.string(), readingValueSchema),
+});
+const loadsSide = z.object({
+  mark: z.string(),
+  fileName: z.string(),
+  error: z.string().nullable(),
+  systems: z.array(loadsRow),
+  building: z.record(z.string(), readingValueSchema),
+});
+const loads = contract("rooms.loads", {
+  input: z.object({ target }),
+  data: z.object({ imported: loadsSide.nullable(), calculated: loadsSide.nullable() }),
+  uses: [],
+});
 const evidence = contract("rooms.evidence", {
   input: z.object({ target, view: z.string(), runId: z.string().optional() }),
   data: z.object({
@@ -239,6 +286,7 @@ const adoption = contract("takeoffs.adoption", {
         viewName: z.string(),
         elementId: z.number(),
         uniqueId: z.string(),
+        loops: z.array(z.array(xy)),
         typeName: z.string(),
         sqft: z.number(),
         adopted: z.boolean(),
@@ -341,7 +389,6 @@ export function stagedRegions(doc: z.output<typeof roomsWork.schema>): {
   return { regions: z.array(writeRegion).parse([...rows.values()]) };
 }
 const adoptItem = z.object({
-  elementId: z.number().int(),
   uniqueId: z.string().min(1),
   name: z.string(),
   systemTag: z.string(),
@@ -440,6 +487,16 @@ export const product = define({
       sources: ["regions"],
       says: "rooms.house lists every room on every plan with its load report match, the report's airflow for it, and the CFM the team accepted. The report is one choice for the whole team, stored in the project folder; loads.report says how to choose it, with report.saw as saw. To withdraw an accepted CFM, use decisions.record: kind withdrawal, key { product: rooms, cell: supply-cfm, subject: the room }, saw its cfmSaw. When review is changed and the team keeps its CFM, record the same value again under that key in cfm, with everything in keep added to the decision.",
     },
+    reportChanges: {
+      handle: reportChanges,
+      sources: [],
+      says: "rooms.report-changes compares each earlier load report that an accepted CFM still rests on with the report now in use, room by report room: added, removed, renamed, and every field that differs. Accepting or keeping a room's CFM against the new report settles it. error means that earlier report could not be read, so its changes are unknown, not none.",
+    },
+    loads: {
+      handle: loads,
+      sources: [],
+      says: "rooms.loads puts the engineer's imported system loads beside the ones Pe calculated. Show each side's mark with its numbers and never mix the two: calculated loads are not ACCA approved. calculated is null until a Manual J house is chosen for the project.",
+    },
     evidence: { handle: evidence, sources: ["traces"], load: { alone: true } },
     planImage: {
       handle: planImage,
@@ -476,8 +533,9 @@ export const product = define({
     },
   },
   local: localOperations,
-  consumes: [LOADS_REPORT],
+  consumes: [LOADS_REPORT, LOADS_SYSTEMS, LOADS_CALCULATED],
   publishes: {
+    [REPORT_CHANGES]: { fields: { change: {} } },
     [ROOMS_CFM]: {
       fields: {
         supply: { label: "supply airflow", unit: "cfm" },
@@ -542,7 +600,7 @@ export const product = define({
       input: z.object({
         views: z.array(z.object({ view, items: z.array(adoptItem).min(1) })).min(1),
       }),
-      native: ["takeoffs.record-replacements", "takeoffs.adopt"],
+      native: ["takeoffs.record-replacements", "takeoffs.candidates", "takeoffs.adopt"],
       writes: { regions: [], registry: [], enclosure: [] },
     }),
     ...workWriteCommands("takeoffs", "takeoffs.partition", {
@@ -555,7 +613,7 @@ export const product = define({
         zoneUniqueId: z.string(),
         runId: z.string().optional(),
       }),
-      native: ["takeoffs.record-replacements", "takeoffs.partition"],
+      native: ["takeoffs.record-replacements", "takeoffs.candidates", "takeoffs.partition"],
       writes: { regions: [], traces: [] },
     }),
     ...workWriteCommands("takeoffs", "takeoffs.sync", {
@@ -606,6 +664,8 @@ export const product = define({
       reads: {
         plans: "plans",
         house: "house",
+        reportChanges: "reportChanges",
+        loads: "loads",
         evidence: ["evidence", onPlan],
         planImage: ["planImage", onPlan],
       },

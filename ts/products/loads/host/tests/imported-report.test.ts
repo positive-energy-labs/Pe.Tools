@@ -8,10 +8,14 @@ import {
   outdoorFields,
   reportRoomFields,
 } from "@pe/loads-contract/imported-report";
+import {
+  importedLoadReport,
+  publishedReport,
+  publishedSystems,
+} from "@pe/loads-contract/read-report";
 import { Effect, Schema } from "effect";
 import { expect, it } from "vite-plus/test";
 import { sealRhvacFile, type RhvacRow } from "@pe/host-internal/rhvac-file";
-import { importedLoadReport, publishedReport, publishedSystems } from "../src/imported-report.ts";
 import { inspectedReport, itWithReports } from "./private-reports.fixture.ts";
 
 const read = (raw: unknown) => Effect.runSync(importedLoadReport(sealRhvacFile(raw), "report.r10"));

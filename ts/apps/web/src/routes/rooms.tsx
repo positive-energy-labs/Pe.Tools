@@ -62,6 +62,16 @@ function useRoomsScreen(s: WorkSurface<"rooms", typeof roomsWork.schema>): WorkV
     target ? {} : null,
     options,
   );
+  const changes = useRead<z.output<typeof reads.reportChanges.output>["value"]>(
+    reads.reportChanges,
+    target ? {} : null,
+    options,
+  );
+  const loads = useRead<z.output<typeof reads.loads.output>["value"]>(
+    reads.loads,
+    target ? {} : null,
+    options,
+  );
   const status = s.statusOf(core, "Loading Rooms…");
 
   return {
@@ -176,10 +186,15 @@ function useRoomsScreen(s: WorkSurface<"rooms", typeof roomsWork.schema>): WorkV
                 help="Match every room to a load report and accept its airflow"
                 busy={house.status === "loading"}
               >
-                {house.error && <OutcomeLine kind="refused" text={house.error} />}
+                {[house, changes, loads].map(
+                  ({ error }, index) =>
+                    error && <OutcomeLine key={index} kind="refused" text={error} />,
+                )}
                 {house.data && (
                   <RoomsHouse
                     house={house.data}
+                    changes={changes.data}
+                    loads={loads.data}
                     target={target}
                     picked={picked}
                     onPick={({ view: next, subject: id }) =>

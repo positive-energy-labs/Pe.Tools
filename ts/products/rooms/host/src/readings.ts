@@ -10,14 +10,14 @@ import {
   type ObservedOpening,
 } from "@pe/host-core";
 import { readValue, defineRead, recordFeedDeps } from "@pe/host-core/reads";
-import { product, takeoffsWork } from "@pe/rooms-contract/product";
+import { product, regionCode, takeoffsWork } from "@pe/rooms-contract/product";
 import {
   stagedAdoptChoices,
   takeoffCaptureSchema,
   takeoffCaptureSummarySchema,
 } from "@pe/rooms-contract/takeoffs";
 import { readZoneMeta } from "./takeoff-adoption.ts";
-import { roomsCoreReads, planGone } from "./index.ts";
+import { roomsCoreReads, planGone, ring } from "./index.ts";
 
 const file = Effect.fn("Rooms.file")(function* <K extends keyof typeof product.files>(
   name: K,
@@ -144,13 +144,14 @@ export const readings = {
           body.regions.map((row) => {
             const adopted = row.role === "zoning-region";
             const meta = adopted && !row.unreadable ? readZoneMeta(row.blob) : null;
-            const key = `${view}:${row.elementId}`;
+            const key = regionCode(row.uniqueId);
             return {
               key,
               view,
               viewName: row.view,
               elementId: row.elementId,
               uniqueId: row.uniqueId,
+              loops: row.loops.map(ring),
               typeName: row.typeName,
               sqft: row.sqft,
               adopted,

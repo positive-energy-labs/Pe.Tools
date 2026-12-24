@@ -10,8 +10,16 @@ import {
 } from "@pe/loads-contract/imported-report";
 import { product, SUPPLY, supplyDecision } from "@pe/rooms-contract/product";
 import { Citations } from "@pe/web-kernel/decisions";
-import { Table, useCollection, type Column } from "@pe/ui/list";
+import { Scroll, Table, useCollection, type Column } from "@pe/ui/list";
 import { Button, Cell, Empty, OutcomeLine, Switcher, type Outcome } from "@pe/ui/write";
+import {
+  earlierHere,
+  LoadsBeside,
+  ReportChangesSection,
+  type Loads,
+  type ReportChanges,
+} from "./loads.tsx";
+import { RoomShape } from "./room-shape.tsx";
 
 const { commands, routes } = product;
 type House = z.output<typeof routes.rooms.reads.house.output>["value"];
@@ -55,6 +63,8 @@ const FIELDS = [
 
 export function RoomsHouse({
   house,
+  changes,
+  loads,
   target,
   picked,
   onPick,
@@ -63,6 +73,8 @@ export function RoomsHouse({
   refusal,
 }: {
   readonly house: House;
+  readonly changes: ReportChanges | undefined;
+  readonly loads: Loads | undefined;
   readonly target: ExecutionTarget | null;
   readonly picked: ReadonlySet<string>;
   readonly onPick: (room: { readonly view: string; readonly subject: SubjectRefCode }) => void;
@@ -71,6 +83,15 @@ export function RoomsHouse({
   readonly refusal: string | null;
 }) {
   const [use, setUse] = useState<Use>("CFMSupplyActual");
+  const [shown, setShown] = useState<"rooms" | "report">("rooms");
+  const earlier = earlierHere(changes, house);
+  const aside = [
+    earlier.length &&
+      `report changes (${new Set(earlier.flatMap((of) => of.changes.map(({ id }) => id))).size})`,
+    loads?.calculated && "calculated loads",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const [said, setSaid] = useState<Outcome | null>(null);
   const record: Decide = async (...asked) => {
     const outcome = await decide(...asked);
@@ -102,10 +123,11 @@ export function RoomsHouse({
   };
 
   const columns: readonly Column<Room>[] = [
+    { field: "shape", width: "3.5rem", cell: (row) => <RoomShape rings={[row.outer]} /> },
     { field: "room", cell: (row) => row.name || "Unnamed" },
-    { field: "status", width: "12rem", cell: statusText },
+    { field: "status", width: "11rem", cell: statusText },
     { field: "level", width: "4rem", cell: (row) => row.level },
-    { field: "load report", width: "9rem", cell: matched },
+    { field: "load report", width: "8rem", cell: matched },
     ...(["CFMSupplyCooling", "CFMSupplyHeating", "CFMSupplyActual"] as const).map(
       (id): Column<Room> => ({
         field: SUPPLY[id],
@@ -116,7 +138,7 @@ export function RoomsHouse({
     ),
     {
       field: "supply cfm",
-      width: "6rem",
+      width: "5rem",
       align: "end",
       cell: (row) => row.accepted.map((value) => cfm(value.cfm)).join(" or "),
     },
@@ -165,7 +187,11 @@ export function RoomsHouse({
   });
 
   return (
-    <section aria-label="House" className="flex h-full flex-col gap-1">
+    <section
+      aria-label="House"
+      className="flex h-full flex-col gap-1"
+      onKeyDown={(event) => event.key === "Escape" && !event.defaultPrevented && setShown("rooms")}
+    >
       <div className="flex flex-wrap items-center gap-2 px-gutter">
         <Cell
           label="Load report file"
@@ -181,6 +207,17 @@ export function RoomsHouse({
           options={USES.map((value) => ({ value, label: SUPPLY[value] }))}
           onChange={setUse}
         />
+        {aside && (
+          <Switcher
+            label="What the House pane shows"
+            value={shown}
+            options={[
+              { value: "rooms", label: "rooms" },
+              { value: "report", label: aside },
+            ]}
+            onChange={setShown}
+          />
+        )}
         {said && <OutcomeLine {...said} />}
       </div>
       <div className="grid px-gutter">
@@ -314,17 +351,26 @@ export function RoomsHouse({
         </fieldset>
       )}
       <div className="min-h-0 flex-1">
-        <Table
-          of={list}
-          label="Rooms of the house"
-          columns={columns}
-          search={{ label: "Find a room", placeholder: "Find a room" }}
-          empty={
-            <Empty story="scope" exit="Partition a plan into rooms">
-              No rooms on any plan
-            </Empty>
-          }
-        />
+        {aside && shown === "report" ? (
+          <Scroll className="h-full px-gutter">
+            <div className="grid gap-2">
+              {loads && <LoadsBeside loads={loads} />}
+              {changes && <ReportChangesSection changes={changes} house={house} />}
+            </div>
+          </Scroll>
+        ) : (
+          <Table
+            of={list}
+            label="Rooms of the house"
+            columns={columns}
+            search={{ label: "Find a room", placeholder: "Find a room" }}
+            empty={
+              <Empty story="scope" exit="Partition a plan into rooms">
+                No rooms on any plan
+              </Empty>
+            }
+          />
+        )}
       </div>
     </section>
   );

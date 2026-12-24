@@ -7,6 +7,11 @@ import {
 } from "@pe/loads-contract/imported-report";
 import { chosenHouse, LOADS_CALCULATED } from "@pe/loads-contract/calculated-loads";
 import { product } from "@pe/loads-contract/product";
+import {
+  importedLoadReport,
+  publishedReport,
+  publishedSystems,
+} from "@pe/loads-contract/read-report";
 import { implement, type HostOffers } from "@pe/host-internal/product";
 import { readRhvacCopy, readRhvacFile, rhvacFileName } from "@pe/host-internal/rhvac-file";
 import { Effect, Option } from "effect";
@@ -14,7 +19,6 @@ import { HomeRead, Refused, RhvacRunner } from "@pe/host-core";
 import type { PublishedReading, ReadingPublisher } from "@pe/host-core/readings";
 import { recordFeedDep } from "@pe/host-core/reads";
 import { calculatedLoads, manualJTables, publishedCalculation } from "./calculated-loads.ts";
-import { importedLoadReport, publishedReport, publishedSystems } from "./imported-report.ts";
 
 type Deps = Pick<HostOffers, "cache" | "rhvac" | "cited" | "jsonFiles">;
 
@@ -38,6 +42,10 @@ const chosenFile = Effect.fn("Loads.chosenFile")(function* (
   return { ...source, copy: cited(target, source.sha256) };
 });
 
+const readReport = (...from: Parameters<typeof importedLoadReport>) =>
+  importedLoadReport(...from).pipe(
+    Effect.mapError(({ problem, message }) => new Refused({ problem, status: 422, message })),
+  );
 const imported =
   (publish: (report: ImportedLoadReport) => PublishedReading) =>
   (deps: Deps): ReadingPublisher =>
@@ -52,7 +60,7 @@ const imported =
       const file = yield* readRhvacCopy(sha256, fileName, copy, cache).pipe(
         rhvac ? Effect.provideService(RhvacRunner, rhvac) : Effect.provide(RhvacRunner.unavailable),
       );
-      return publish(yield* importedLoadReport(file, fileName));
+      return publish(yield* readReport(file, fileName));
     });
 
 const calculated = (deps: Deps): ReadingPublisher =>
@@ -79,9 +87,7 @@ export const host = implement<typeof product, Deps>(product, {
   commands: {},
   local: {
     [LOADS_REPORT]: ({ path }, { cache }) =>
-      Effect.flatMap(readRhvacFile(path, cache), (file) =>
-        importedLoadReport(file, rhvacFileName(path)),
-      ),
+      Effect.flatMap(readRhvacFile(path, cache), (file) => readReport(file, rhvacFileName(path))),
     [LOADS_CALCULATED]: ({ path }, { jsonFiles }) =>
       Effect.suspend(() => {
         const { json, error } = jsonFiles.firmSettings("loads");
