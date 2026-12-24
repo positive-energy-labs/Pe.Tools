@@ -71,6 +71,7 @@ export function RecordedDecisions({
       )}
       <Decisions
         reading={reading}
+        at={{ ...place, target }}
         drafts={about && text.trim() ? [{ ...about, value: text.trim() }] : []}
         record={async (input) => {
           const error = await record(input);

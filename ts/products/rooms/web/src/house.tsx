@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import type { z } from "zod";
+import type { ExecutionTarget } from "@pe/host-contracts/agent";
 import type { SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
 import { product, SUPPLY } from "@pe/rooms-contract/product";
+import { Citations } from "@pe/web-kernel/decisions";
 import { Table, useCollection, type Column } from "@pe/ui/list";
 import {
   Button,
@@ -54,6 +56,7 @@ const FIELDS = [
 
 export function RoomsHouse({
   house,
+  target,
   picked,
   onPick,
   report,
@@ -61,6 +64,7 @@ export function RoomsHouse({
   refusal,
 }: {
   readonly house: House;
+  readonly target: ExecutionTarget | null;
   readonly picked: ReadonlySet<string>;
   readonly onPick: (room: { readonly view: string; readonly subject: SubjectRefCode }) => void;
   readonly report: Pick<CellProps, "locked" | "commit" | "staged">;
@@ -252,6 +256,9 @@ export function RoomsHouse({
               ))}
           </select>
           <span>{statusText(room)}</span>
+          {room.accepted.map(({ sha256, citations }) => (
+            <Citations key={sha256} of={citations} at={{ target }} />
+          ))}
         </fieldset>
       )}
       <div className="min-h-0 flex-1">

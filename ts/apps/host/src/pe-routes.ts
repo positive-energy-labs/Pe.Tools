@@ -154,6 +154,7 @@ interface PeRoutesOptions {
   timeline: ReturnType<typeof hostTimeline>;
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
   runSpace: <A>(work: Effect.Effect<A, Refused, SpaceServices>) => Promise<A>;
+  openCitation: (sha256: string, query: unknown) => Promise<Response>;
   workspace: RouteWorkspace;
   seq: () => number;
   openDocuments: () => Promise<unknown>;
@@ -353,6 +354,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
   const routeHandlers: RouteHandlers = {
     "reads.value": graphHandler,
+
+    "decisions.citation": ({ params, url }) =>
+      options.openCitation(params.sha256!, Object.fromEntries(url.searchParams)),
 
     "space.pin": async ({ body }) => json(await options.runSpace(saveSpacePin(body))),
     "space.pin-read": async ({ params }) => json(await options.runSpace(readSpacePin(params.id!))),

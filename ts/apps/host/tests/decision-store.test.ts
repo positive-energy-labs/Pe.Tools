@@ -13,8 +13,8 @@ import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { RequestIdentity, sha256Hex } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { citeDocument, citedDocument } from "@pe/host-core/decisions";
-import { Effect, Option } from "effect";
+import { citedDocument } from "@pe/host-core/decisions";
+import { Effect } from "effect";
 import {
   existsSync,
   mkdirSync,
@@ -83,9 +83,12 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
       decision: {
         ...value(ROOM, 420, "The load report says 420."),
         basis: { inputs: [], covers: [subject("room-9"), subject("room-7")], calc: "loads@1" },
+        citations: [
+          { path: report, page: 4, supports: "Room 7 420 CFM" },
+          { text: '{"flow":"420 CFM ±5"}', label: "Fan.json", mediaType: "application/json" },
+        ],
       },
       saw: [],
-      citePath: report,
     }),
   );
   expect(first).toMatchObject({ recorded: true, standing: { contested: false } });
@@ -116,14 +119,55 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
   ]);
 
   const cited = seen.decisions[0]!.inEffect!.decision;
-  if (cited.kind !== "value" || !cited.citation) throw Error("the citation was not stored");
+  if (cited.kind !== "value") throw Error("ana recorded a value");
+  const reportSha = sha256Hex(readFileSync(report));
+  const composedSha = sha256Hex(new TextEncoder().encode('{"flow":"420 CFM ±5"}'));
+  expect(cited.citations).toEqual([
+    {
+      sha256: reportSha,
+      label: "load-report.pdf",
+      page: 4,
+      supports: "Room 7 420 CFM",
+      mediaType: "application/pdf",
+    },
+    { sha256: composedSha, label: "Fan.json", mediaType: "application/json" },
+  ]);
+  expect(readdirSync(join(store, "blobs")).sort()).toEqual([reportSha, composedSha].sort());
   const place = ok(await b.run(decisionPlace(FOLDER, SET_A)));
-  const opened = ok(await b.run(citedDocument(place, cited.citation)));
-  expect(new TextDecoder().decode(Option.getOrThrow(opened))).toBe("%PDF room 7 needs 420 CFM");
-  writeFileSync(join(store, "blobs", cited.citation), "%PDF room 7 nee");
-  expect(Option.isNone(ok(await b.run(citedDocument(place, cited.citation))))).toBe(true);
-  expect(ok(await a.run(citeDocument(place, readFileSync(report))))).toBe(cited.citation);
-  expect(Option.isSome(ok(await b.run(citedDocument(place, cited.citation))))).toBe(true);
+  const text = async (sha256: string) =>
+    new TextDecoder().decode(ok(await b.run(citedDocument(place, sha256))));
+  expect(await text(reportSha)).toBe("%PDF room 7 needs 420 CFM");
+  expect(await text(composedSha)).toBe('{"flow":"420 CFM ±5"}');
+  const blob = join(store, "blobs", reportSha);
+  writeFileSync(blob, "%PDF room 7 nee");
+  expect(await b.run(citedDocument(place, reportSha))).toMatchObject({
+    failure: { _tag: "Refused", problem: "decision.citation-damaged" },
+  });
+  rmSync(blob);
+  expect(await b.run(citedDocument(place, reportSha))).toMatchObject({
+    failure: { _tag: "Refused", problem: "decision.citation-missing" },
+  });
+
+  const held = () => [readdirSync(join(store, "blobs")).sort(), readdirSync(files(SET_A)).sort()];
+  const unchanged = held();
+  const refused = async (source: object) =>
+    a.record({
+      ...at,
+      decision: {
+        ...value(JOIN, "ignore", "Stub."),
+        citations: [{ text: "never stored" }, source as { text: string }],
+      },
+      saw: [],
+    });
+  for (const [source, problem] of [
+    [{ path: report, sha256: "0".repeat(64) }, "decision.citation-changed"],
+    [{ path: join(base, "absent.pdf") }, "decision.citation"],
+    [{ sha256: reportSha }, "decision.citation-missing"],
+  ] as const) {
+    expect(await refused(source)).toMatchObject({ failure: { _tag: "Refused", problem } });
+    expect(held()).toEqual(unchanged);
+  }
+  writeFileSync(blob, "%PDF room 7 needs 420 CFM");
 
   const late = decisionBytes({
     v: 1,

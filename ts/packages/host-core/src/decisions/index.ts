@@ -232,12 +232,24 @@ export const citeDocument = Effect.fn("decisions.cite")(function* (
 
 export const citedDocument = (place: DecisionPlace, sha256: string) =>
   Effect.flatMap(ContentStore, (content) => content.read(blobAt(place, sha256))).pipe(
-    Effect.map(
-      Option.flatMap((file) =>
-        file.sha256 === sha256 ? Option.some(file.bytes) : Option.none<Uint8Array>(),
-      ),
-    ),
     Effect.mapError(unreachable(place)),
+    Effect.flatMap((file) =>
+      Option.isSome(file) && file.value.sha256 === sha256
+        ? Effect.succeed(file.value.bytes)
+        : Effect.fail(
+            Option.isNone(file)
+              ? new Refused({
+                  problem: "decision.citation-missing",
+                  status: 404,
+                  message: `The cited document ${sha256} is not in ${place.label}. It may still be arriving.`,
+                })
+              : new Refused({
+                  problem: "decision.citation-damaged",
+                  status: 409,
+                  message: `The cited document ${sha256} in ${place.label} does not match its hash, so it was not opened. It may still be arriving; otherwise cite the original document again.`,
+                }),
+          ),
+    ),
   );
 
 export const seedable = (place: DecisionPlace) =>

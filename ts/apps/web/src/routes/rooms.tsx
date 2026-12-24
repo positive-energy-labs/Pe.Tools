@@ -176,6 +176,7 @@ function useRoomsScreen(s: WorkSurface<"rooms", typeof roomsWork.schema>): WorkV
                 {house.data && (
                   <RoomsHouse
                     house={house.data}
+                    target={target}
                     picked={picked}
                     onPick={({ view: next, subject: id }) =>
                       void patch({ view: next, room: { kind: "ids", ids: [id] } })
