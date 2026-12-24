@@ -31,8 +31,8 @@ type TableProps<T> = Base<T> & { columns: readonly Column<T>[]; search?: Words }
 const CUT = "min-w-0 truncate";
 const cell = (align?: "end") => `${CUT} px-gutter ${align ? "text-end" : ""}`;
 const ARIA = { asc: "ascending", desc: "descending", none: undefined } as const;
-const ROW = "pe-row min-h-row items-center gap-2 border-b border-line whitespace-nowrap";
-const HEAD = `${ROW} flex group pe-head pointer-events-auto sticky bg-(--on) font-strong`;
+const ROW = "min-h-row items-center border-b border-line whitespace-nowrap";
+const HEAD = `${ROW} flex gap-2 group pe-head pointer-events-auto sticky bg-(--on) font-strong`;
 const BODY_ROW = `${ROW} absolute inset-x-0 top-0`;
 const RIDE = "pointer-events-none absolute inset-x-0 top-0";
 const BAR =
@@ -94,6 +94,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
     const i = Math.min(it ? it.index + +(it.start < under) : 0, of.view.length - 1);
     of.setCursor(of.view[i]?.node.key ?? null);
   };
+  const body = `${BODY_ROW} ${cols ? "grid grid-cols-(--cols)" : "pe-item flex gap-2"}`;
   const frame = {
     "--chrome": +search + +!!cols,
     "--cols": cols?.map((c) => c.width ?? "minmax(8ch, 1fr)").join(" "),
@@ -183,7 +184,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
                 data-landed={of.landed === key || undefined}
                 data-damage={bad || undefined}
                 data-depth={e.depth}
-                className={head ? HEAD : `${BODY_ROW} ${cols ? "grid grid-cols-(--cols)" : "flex"}`}
+                className={head ? HEAD : body}
                 style={head ? undefined : f.place(i, start)}
                 onClick={(ev) => {
                   const t = ev.target as Element;
