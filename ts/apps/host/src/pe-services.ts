@@ -54,7 +54,7 @@ import {
 import { openHostCatalog } from "./host-catalog.ts";
 import { openShellState } from "./places.ts";
 
-import { projectHomeKey } from "@pe/host-core/fleet";
+import { projectHomeKey, type FleetDocument } from "@pe/host-core/fleet";
 import { Context, Effect, FiberSet, Layer, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 import { unwatchFile, watchFile } from "node:fs";
@@ -187,6 +187,46 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     Context.make(AuthorityDb, yield* AuthorityDb).pipe(Context.add(BlobStore, yield* BlobStore)),
   );
   const probedProjectHomes = new Set<string>();
+  const probeProjectHomes = (documents: readonly FleetDocument[]) => {
+    for (const doc of documents) {
+      if (doc.isFamilyDocument !== false || doc.projectHome !== undefined) continue;
+      const probeKey = projectHomeKey(doc.act);
+      if (probedProjectHomes.has(probeKey)) continue;
+      probedProjectHomes.add(probeKey);
+      const probeAgainIfChanged = Effect.map(fleet.roster, (roster) => {
+        probedProjectHomes.delete(probeKey);
+        probeProjectHomes(
+          roster.documents.filter(
+            (now) =>
+              projectHomeKey(now.act) === probeKey && now.changeRevision !== doc.changeRevision,
+          ),
+        );
+      });
+      forkCallback(
+        revitRead
+          .native("project.home.get", {
+            via: null,
+            request: {},
+            target: {
+              kind: "document",
+              key: doc.act.key,
+              fence: doc.act.fence,
+              session: doc.sessionId,
+            },
+          })
+          .pipe(
+            Effect.provide(FeedDepsNoopLayer),
+            Effect.provideService(RequestIdentity, {
+              requestId: randomUUID(),
+              caller: { kind: "human", via: "local" },
+              readOnly: true,
+            }),
+            Effect.tapError(() => probeAgainIfChanged),
+            Effect.ignore,
+          ),
+      );
+    }
+  };
   const machineState = lastPersonState(config);
   const keepSignIns = signInKeeper(machineState);
   yield* Effect.forkScoped(
@@ -195,35 +235,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
         if (event.type === "roster") {
           importSyncs();
           keepSignIns(event.roster.documents);
-          for (const doc of event.roster.documents) {
-            if (doc.isFamilyDocument !== false || doc.projectHome !== undefined) continue;
-            const probeKey = projectHomeKey(doc.act);
-            if (probedProjectHomes.has(probeKey)) continue;
-            probedProjectHomes.add(probeKey);
-            forkCallback(
-              revitRead
-                .native("project.home.get", {
-                  via: null,
-                  request: {},
-                  target: {
-                    kind: "document",
-                    key: doc.act.key,
-                    fence: doc.act.fence,
-                    session: doc.sessionId,
-                  },
-                })
-                .pipe(
-                  Effect.provide(FeedDepsNoopLayer),
-                  Effect.provideService(RequestIdentity, {
-                    requestId: randomUUID(),
-                    caller: { kind: "human", via: "local" },
-                    readOnly: true,
-                  }),
-                  Effect.tapError(() => Effect.sync(() => probedProjectHomes.delete(probeKey))),
-                  Effect.ignore,
-                ),
-            );
-          }
+          probeProjectHomes(event.roster.documents);
         }
       }),
     ),
