@@ -153,3 +153,44 @@ public sealed record ProjectHomePointer {
             ? Create((string?)path)
             : (null, "the project home data is not exactly { path: string }");
 }
+
+public sealed record ProjectStamp {
+    public static readonly OwnerDescriptor Owner = new(ProjectHomePointer.Owner.Owner, 2,
+        ProjectHomePointer.Owner.Guid, ProjectHomePointer.Owner.Name, "Pe.Tools project home, decision set and central path.",
+        static read => Read(read).Refusal);
+
+    private ProjectStamp(string path, string set, string central, string? from) =>
+        (this.Path, this.Set, this.Central, this.From) = (path, set, central, from);
+
+    public string Path { get; }
+    public string Set { get; }
+    public string Central { get; }
+    public string? From { get; }
+
+    public JObject ToData() => new() { ["path"] = this.Path, ["set"] = this.Set, ["central"] = this.Central, ["from"] = this.From is null ? JValue.CreateNull() : this.From };
+
+    public static string MintSet() => Guid.NewGuid().ToString("N");
+
+    private static bool IsSet(string? id) => id is { Length: 32 } && id.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
+
+    public static (ProjectStamp? Stamp, string? Error) Create(string? path, string? set, string? central, string? from = null) {
+        var (pointer, error) = ProjectHomePointer.Create(path);
+        if (pointer is null) return (null, error);
+        if (!IsSet(set) || (from is not null && !IsSet(from)) || from == set)
+            return (null, "a decision-set id is 32 lowercase hex digits, never a path, and a copy's source set differs from its own");
+        return string.IsNullOrWhiteSpace(central)
+            ? (null, "the central path stamped at binding is empty")
+            : (new ProjectStamp(pointer.Path, set!, central!, from), null);
+    }
+
+    public static OwnerValue<ProjectStamp> Read(OwnerBlobRead read) =>
+        read.Parse(data => FromData(data) is { Stamp: { } stamp } ? stamp : throw new InvalidOperationException(FromData(data).Error));
+
+    public static (ProjectStamp? Stamp, string? Error) FromData(JObject data) =>
+        data.Count == 4 && data["path"] is JValue { Type: JTokenType.String } path
+            && data["set"] is JValue { Type: JTokenType.String } set
+            && data["central"] is JValue { Type: JTokenType.String } central
+            && data["from"] is JValue { Type: JTokenType.String or JTokenType.Null } from
+            ? Create((string?)path, (string?)set, (string?)central, (string?)from)
+            : (null, "the project stamp data is not exactly { path, set, central, from }");
+}
