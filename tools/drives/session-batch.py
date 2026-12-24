@@ -1,12 +1,12 @@
 """Every proof one Revit session owes, in one job. A stage that fails does not stop the ones that do not need it.
 
     python tools/workstation.py with-sdk-source -- python tools/drives/session-batch.py <reports folder> [--only desk|revit]
-        [--fans <alias>]
+        [--fans <alias>] [--house]
 
 `desk` needs no Revit: the harness tests, the load report reader, and the shipped reader in Windows Sandbox. `revit` runs the
 drives and Revit tests in one Revit 2026, which stays open. A project model whose links could load from a share is not opened.
-`--fans` also reports a model's fans. The capture of the turned link reads its corridor from space-extent-project-f.md, which is
-private and sits beside the reports.
+The drives use Autodesk's sample. `--house` uses the house the reports describe and captures its turned link, in the corridor that the
+private space-extent-project-f.md beside the reports gives. `--fans` also reports a model's fans.
 The summary is .artifacts/batch/<time>/summary.json; each stage's output is beside it, and links-*.json there holds real paths.
 """
 import argparse, ctypes, hashlib, json, os, re, shutil, subprocess, sys, time, zlib; sys.path.insert(0, "tools")
@@ -147,7 +147,7 @@ def desk() -> bool:
 
 
 def revit() -> None:
-    house = may_open(HOUSE, ".ifc")
+    house = options.house and may_open(HOUSE, ".ifc")
     alias = HOUSE if house else SAMPLE
 
     def drive(name: str, script: str, *given) -> bool:
@@ -159,9 +159,9 @@ def revit() -> None:
     drive("Revit tests", "revit-tests", alias, *(f"{match}={count}" for match, count in (TESTS | ({"*RotatedLinkExtent*": 1} if turned else {})).items()))
     if options.fans and may_open(options.fans):
         drive("fans", "fans-ready", options.fans)
-    if turned:
+    if options.house and turned:
         capture(house)
-    else:
+    elif options.house:
         note("capture", None, why="e5/space-extent is not in this commit")
 
 
@@ -192,6 +192,7 @@ parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.R
 parser.add_argument("reports", type=lambda given: Path(given).resolve())
 parser.add_argument("--only", choices=("desk", "revit"))
 parser.add_argument("--fans")
+parser.add_argument("--house", action="store_true")
 options = parser.parse_args()
 reports, summary, commit = options.reports, {}, acceptance.git("rev-parse", "HEAD")
 for name, sha in REPORTS.items():
