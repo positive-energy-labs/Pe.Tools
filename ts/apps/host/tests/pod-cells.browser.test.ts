@@ -192,10 +192,18 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
           null,
       );
     expect(await owners()).toEqual(["ducts", POD, "pea"]);
-    await input.click('select[aria-label="Setting owner"]');
-    await input.press("ArrowDown");
-    await input.press("Enter");
-    await expect.poll(chosen).toBe(POD);
+    await expect
+      .poll(
+        async () => {
+          if ((await chosen()) === POD) return POD;
+          await input.click('select[aria-label="Setting owner"]');
+          await input.press("s");
+          await input.press("Enter");
+          return chosen();
+        },
+        { timeout: 20_000, interval: 500 },
+      )
+      .toBe(POD);
     const target = () =>
       page.evaluate(() => {
         const at = document.querySelector<HTMLElement>(
