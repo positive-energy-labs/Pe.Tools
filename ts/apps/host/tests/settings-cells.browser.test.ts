@@ -177,6 +177,8 @@ test("Chromium: a setting is typed, staged and saved in the user, project and fi
 }, 180_000);
 
 const PODS = "saved-specs";
+const DRIFT =
+  "The file changed on disk after these edits were staged; discard them and stage again";
 const screens = [
   {
     screen: "/settings",
@@ -186,7 +188,10 @@ const screens = [
     names: ["Stage ducts firm settings", "Discard staged ducts firm settings"],
     save: "Save ducts settings at firm",
     keys: ["designFriction", "criteria"],
-    values: [0.09, 0.1, 0.11, 0.12, 0.13, 0.14],
+    answered: 409,
+    refusal: (path: string) =>
+      `${path} changed since its basis was adopted; adopt the current bytes and review the edits again.`,
+    values: [0.09, 0.1, 0.11, 0.12, 0.13, 0.14, 0.15, 0.16],
     seconds: [0.04, 0.05, 0.06, 0.07].map((terminalDropInWg) => ({ terminalDropInWg })),
   },
   {
@@ -197,14 +202,28 @@ const screens = [
     names: ["Stage Pod member raw JSON", "Discard staged Pod member raw JSON"],
     save: "Save staged member",
     keys: ["first", "second"],
-    values: [1, 2, 3, 4, 5, 6],
+    answered: 202,
+    refusal: () => "Member 'settings/spec.json' changed since it was read.",
+    values: [1, 2, 3, 4, 5, 6, 7, 8],
     seconds: [10, 20, 30, 40],
   },
 ];
 
 test.each(screens)(
   "Chromium: on $screen a second change typed at once after Save stages and saves with the first, and an outside change is refused",
-  async ({ screen, read, work, file, names, save: SAVE, keys, values, seconds }) => {
+  async ({
+    screen,
+    read,
+    work,
+    file,
+    names,
+    save: SAVE,
+    keys,
+    answered,
+    refusal,
+    values,
+    seconds,
+  }) => {
     const [STAGE, DISCARD] = names as [string, string];
     const [first, second] = keys as [string, string];
     let path = "";
@@ -231,7 +250,25 @@ test.each(screens)(
       type Kind = "read" | "work" | "action";
       const holding = new Set<Kind>();
       const held: { readonly kind: Kind; readonly requestId: string }[] = [];
+      const answers: number[] = [];
+      const landings: number[] = [];
+      const asked = new Map<string, string>();
       page.subscribe(({ method, params }) => {
+        if (method === "Network.requestWillBeSent") {
+          const { requestId, request } = params as {
+            requestId: string;
+            request: { postData?: string };
+          };
+          asked.set(requestId, request.postData ?? "");
+        }
+        if (method === "Network.responseReceived") {
+          const { requestId, response } = params as {
+            requestId: string;
+            response: { url: string; status: number };
+          };
+          if (new URL(response.url).pathname === "/actions") answers.push(response.status);
+          if (asked.get(requestId)?.includes(read)) landings.push(response.status);
+        }
         if (method !== "Fetch.requestPaused") return;
         const { requestId, request } = params as {
           requestId: string;
@@ -251,6 +288,12 @@ test.each(screens)(
         for (const { requestId } of freed)
           await page.send("Fetch.continueRequest", { requestId }).catch(() => undefined);
       };
+      const landed = async () => {
+        const before = landings.length;
+        await release("read");
+        await expect.poll(() => landings.slice(before)).toContain(200);
+      };
+      await page.send("Network.enable");
       await page.send("Fetch.enable", {
         patterns: ["*/pe/reads/value*", work, "*/actions*"].map((urlPattern) => ({ urlPattern })),
       });
@@ -269,6 +312,13 @@ test.each(screens)(
         }, label);
       const alert = () =>
         page.evaluate(() => document.querySelector('[role="alert"]')?.textContent ?? null);
+      const why = (label: string) =>
+        page.evaluate((name) => {
+          const at = document.querySelector(`button[aria-label="${name}"]`);
+          return (
+            document.getElementById(at?.getAttribute("interestfor") ?? "")?.textContent ?? null
+          );
+        }, label);
       const said = () => page.evaluate(() => document.body.innerText);
       const shown = () =>
         page.evaluate(() =>
@@ -295,10 +345,14 @@ test.each(screens)(
         await page.send("Input.insertText", { text: next });
       };
       const staged = async () => {
+        const before = await alert();
         await click(STAGE);
         await expect
-          .poll(async () => ({ staged: await button(DISCARD), alert: await alert() }))
-          .toEqual({ staged: true, alert: null });
+          .poll(async () => {
+            const now = await alert();
+            return { staged: await button(DISCARD), refused: now === before ? null : now };
+          })
+          .toEqual({ staged: true, refused: null });
       };
       const disk = () => JSON.parse(readFileSync(path, "utf8"));
       const saves = async (expected: Record<string, unknown>) => {
@@ -373,22 +427,45 @@ test.each(screens)(
           .toMatchObject({ [first]: one, [second]: two });
       }
 
-      await type({ [first]: values[4] });
-      await staged();
-      holding.add("read");
-      await saves({ [first]: values[4] });
-      const outside = { [first]: values[5], [second]: seconds[3] };
-      writeFileSync(path, JSON.stringify(outside));
-      await type({ [second]: seconds[0] });
-      await staged();
-      await pressSave();
-      await expect.poll(alert).toMatch(/changed/i);
-      await input.shot(join(shots, `outside-change${screen.replace("/", "-")}.png`));
-      expect(disk()).toEqual(outside);
-      await release("read");
-      await click(DISCARD);
-      await expect.poll(async () => JSON.parse(await shown())).toMatchObject(outside);
-      expect(disk()).toEqual(outside);
+      for (const [index, lands] of (
+        ["after Save", "before Stage", "after Stage"] as const
+      ).entries()) {
+        const outside = { [first]: values[5 + index], [second]: seconds[3] };
+        await type({ [first]: values[4] });
+        await staged();
+        holding.add("read");
+        await saves({ [first]: values[4] });
+        await expect.poll(() => held.some(({ kind }) => kind === "read")).toBe(true);
+        await type({ [second]: seconds[0] });
+        const typed = await shown();
+        writeFileSync(path, JSON.stringify(outside));
+        if (lands === "before Stage") await landed();
+        expect(await shown()).toBe(typed);
+        await staged();
+        if (lands === "after Stage") await landed();
+        expect(await shown()).toBe(typed);
+        if (lands !== "after Save") await expect.poll(said).toContain(DRIFT);
+        else expect(await said()).not.toContain(DRIFT);
+        if (lands !== "after Save" && screen === "/settings") {
+          expect({ enabled: await button(SAVE), why: await why(SAVE) }).toEqual({
+            enabled: false,
+            why: DRIFT,
+          });
+        } else {
+          const before = answers.length;
+          await pressSave();
+          await expect.poll(alert).toContain(refusal(path));
+          expect(answers[before]).toBe(answered);
+        }
+        await input.shot(
+          join(shots, `outside${screen.replace("/", "-")}-${lands.replace(" ", "-")}.png`),
+        );
+        expect(disk()).toEqual(outside);
+        await release("read");
+        await click(DISCARD);
+        await expect.poll(async () => JSON.parse(await shown())).toMatchObject(outside);
+        expect(disk()).toEqual(outside);
+      }
     } finally {
       await browser.close();
       await host.close();
