@@ -1,3 +1,10 @@
+import { decisionSubjectSchema } from "../decision-key.ts";
+import { documentKeySchema, openFenceSchema } from "../document-key.ts";
+import {
+  readingDeclarationSchema,
+  readingNameSchema,
+  readingValueSchema,
+} from "../reading-handle.ts";
 import { podMemberSchema, settingsRouteState } from "../settings.ts";
 import { subjectRefCodeSchema } from "../subject-ref.ts";
 import { effectDecoder } from "../../decoders.ts";
@@ -73,6 +80,56 @@ export const roster = contract("pods.roster", {
 export const author = contract("pods.author", {
   input: podsArgs,
   data: podsValue,
+  uses: [],
+  subject: "None",
+});
+
+const readingRowsSchema = z.array(
+  z.strictObject({
+    subject: decisionSubjectSchema,
+    label: z.string().min(1),
+    values: z.record(z.string().min(1), readingValueSchema),
+    facts: z.record(z.string(), z.json()).optional(),
+  }),
+);
+export const readingPublicationSchema = z.strictObject({
+  name: readingNameSchema,
+  document: documentKeySchema,
+  rows: readingRowsSchema.nullable(),
+  readAt: z.object({ fence: openFenceSchema, revision: z.int().nonnegative() }).optional(),
+});
+const readingAnswerSchema = z.discriminatedUnion("ok", [
+  z.object({
+    ok: z.literal(true),
+    fields: readingDeclarationSchema.shape.fields,
+    rows: readingRowsSchema,
+    modelChanged: z.literal(true).optional(),
+  }),
+  z.object({ ok: z.literal(false), reason: z.string() }),
+]);
+export const podProductSchema = z
+  .object({
+    cells: z.record(
+      z.string(),
+      z.object({
+        per: z.enum(["subject", "route"]),
+        label: z.string(),
+        unit: z.string().optional(),
+        record: z.boolean(),
+        kind: z.enum(["number", "text", "enum", "value", "object", "options"]),
+        choices: z.array(readingValueSchema.shape.value).optional(),
+      }),
+    ),
+    publishes: z.record(
+      readingNameSchema,
+      readingDeclarationSchema.extend({ answer: readingAnswerSchema.optional() }),
+    ),
+    consumes: z.array(readingNameSchema).readonly(),
+  })
+  .nullable();
+export const product = contract("pods.product", {
+  input: z.object({ pod: z.string(), document: documentKeySchema.optional() }),
+  data: podProductSchema,
   uses: [],
   subject: "None",
 });

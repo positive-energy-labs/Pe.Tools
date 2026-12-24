@@ -124,7 +124,38 @@ const COLUMNS: readonly GridColumn<Row>[] = [
   { key: "source", label: "source", width: 144, editable: false },
 ];
 
-function Choices(p: { label: string; choices: readonly Choice[]; choose: (text: string) => void }) {
+export async function stageGridEdits(
+  work: WorkDoor,
+  sent: readonly { readonly edit: GridCellEdit; readonly write: CellWrite }[],
+  label: string,
+  onOutcome?: (outcome: WorkOutcome) => void,
+): Promise<Omit<GridRefusal, "id">[]> {
+  const outcome = await work.edit(
+    sent.map(({ write }) => write),
+    label,
+  );
+  onOutcome?.(outcome);
+  if (outcome.ok) return [];
+  const reasons = new Map(
+    outcome.cells?.map(({ target, reason }) => [cellTargetId(target), reason]),
+  );
+  const held = reasons.size ? "Not staged: another cell in this edit was refused" : outcome.error;
+  return sent
+    .map(({ edit, write }) => ({ edit, own: reasons.get(cellTargetId(write.target)) }))
+    .sort((a, b) => Number(!a.own) - Number(!b.own))
+    .map(({ edit, own }) => ({
+      rowId: edit.rowId,
+      columnKey: edit.columnKey,
+      text: edit.value,
+      reason: own ?? held,
+    }));
+}
+
+export function Choices(p: {
+  label: string;
+  choices: readonly Choice[];
+  choose: (text: string) => void;
+}) {
   const of = useCollection({
     nodes: p.choices.map((item) => ({ key: item.key, item })),
     text: (c) => c.label,
@@ -239,26 +270,15 @@ export function Sheet({
       if (lock) no(edit, lock);
       return lock ? [] : [{ edit, row, write: writeOf(row, target, edit.value) }];
     });
-    if (work && sent.length) {
-      const outcome = await work.edit(
-        sent.map(({ write }) => write),
-        sent.length === 1 ? `Edit ${sent[0]!.row.label}` : `Edit ${sent.length} cells`,
+    if (work && sent.length)
+      refused.push(
+        ...(await stageGridEdits(
+          work,
+          sent,
+          sent.length === 1 ? `Edit ${sent[0]!.row.label}` : `Edit ${sent.length} cells`,
+          onWorkOutcome,
+        )),
       );
-      onWorkOutcome?.(outcome);
-      if (!outcome.ok) {
-        const reasons = new Map(
-          outcome.cells?.map(({ target, reason }) => [cellTargetId(target), reason]),
-        );
-        const reasonOf = ({ write }: (typeof sent)[number]) =>
-          reasons.get(cellTargetId(write.target));
-        for (const one of sent.filter(reasonOf)) no(one.edit, reasonOf(one)!);
-        for (const one of sent.filter((entry) => !reasonOf(entry)))
-          no(
-            one.edit,
-            reasons.size ? "Not staged: another cell in this edit was refused" : outcome.error,
-          );
-      }
-    }
     setRefusal(
       (was) =>
         gridRefusalOf(refused) ??

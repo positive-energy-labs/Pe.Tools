@@ -1,12 +1,14 @@
 import {
   bindWork,
   catalogWorks,
+  decisionSubject,
   documentKeySchema,
   type CellEditRequest,
 } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
-import { hostCoreLayer, WorkRead, WorkRoutes, WorkWrite, writer } from "@pe/host-core";
+import { hostCoreLayer, RevitRead, WorkRead, WorkRoutes, WorkWrite, writer } from "@pe/host-core";
+import { makeReadings } from "@pe/host-core/readings";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { productCells, settingOwner, settingOwnerNames } from "@pe/product-catalog/contracts";
 import { settingsSheet } from "@pe/product-catalog/settings-sheet";
@@ -27,6 +29,7 @@ import {
   podProducts,
   stopPackageDiscovery,
 } from "../src/pod-index.ts";
+import { podReadings } from "../src/pod-readings.ts";
 import { settle } from "./effect-test.ts";
 
 const model = documentKeySchema.parse("pod-product");
@@ -273,4 +276,103 @@ test("a cold start on a broken pod.json still reads stored Work and refuses a ch
   h.write("hydro", { cells });
   await h.index.refresh();
   expect(await h.choose("hydro", 32)).toMatchObject({ ok: true });
+});
+
+test("a Pod publishes only names under its own id, and never one an operation or a built-in holds", async () => {
+  const h = await open();
+  const fields = { diameter: { unit: "mm" } };
+  h.write("mep", {
+    readings: {
+      publishes: {
+        "mep.sizing": { fields },
+        "mep.system.members": { fields },
+        "ducts.sizing": { fields },
+      },
+    },
+  });
+  h.write("loose", { cells: { note: { home: "work", record: true, domain: { kind: "number" } } } });
+  await h.index.refresh();
+  const problems = (id: string) =>
+    h.index
+      .listing()
+      .packages.find((pod) => pod.id === id)!
+      .diagnostics.map(({ message }) => message);
+  expect(problems("mep")).toEqual([
+    "readings.publishes.mep.system.members: the name is already a Revit operation",
+    "readings.publishes.ducts.sizing: the name belongs to 'ducts'. 'mep' publishes names that start with 'mep.'",
+  ]);
+  expect(problems("loose")).toEqual([
+    'cells.note: a recorded cell is kept per element: add "per": "subject"',
+  ]);
+
+  const registry = makeReadings();
+  const release = registry.publish("mep.sizing", { fields }, () =>
+    Effect.succeed({ rows: new Map() }),
+  );
+  const heard: string[] = [];
+  const published = podReadings(registry, (name, document) => heard.push(`${name}/${document}`));
+  published.follow();
+  const rows = [
+    {
+      subject: decisionSubject({ keyKind: "UniqueId", key: uniqueIdSchema.parse(pipe) }),
+      label: "Pipe 1",
+      values: { diameter: { value: 25, unit: "mm" } },
+    },
+  ];
+  const at = (changeRevision: number, openId = "one") => [
+    {
+      sessionId: "s",
+      act: { key: model, fence: { incarnationId: "i", openId, keyEpoch: 1 } },
+      title: "",
+      isActive: true,
+      changeRevision,
+      source: model,
+    },
+  ];
+  let opened = at(1);
+  let read = opened[0]!;
+  const put = () =>
+    published.put(
+      "mep",
+      {
+        name: "mep.sizing",
+        document: model,
+        rows,
+        readAt: { fence: read.act.fence, revision: read.changeRevision },
+      },
+      opened,
+    );
+  expect(put()).toBe("'mep.sizing' is already published by the built-in 'mep'.");
+  release();
+  published.follow();
+  expect([put(), put()]).toEqual([null, null]);
+  expect(heard).toEqual([`mep.sizing/${model}`]);
+  const marked = () =>
+    settle(
+      (registry.consume("mep.sizing", model) as Effect.Effect<any>).pipe(
+        Effect.provideService(RevitRead, {
+          native: () => Effect.die("no native read"),
+          documents: Effect.sync(() => opened),
+        }),
+        Effect.provide(FeedDepsNoopLayer),
+      ),
+    ).then(({ modelChanged }) => modelChanged ?? false);
+  expect(await marked()).toBe(false);
+  opened = [];
+  expect(await marked()).toBe(false);
+  for (const next of [at(2), at(2, "two")]) {
+    opened = next;
+    expect(await marked()).toBe(true);
+    expect(put()).toBe(null);
+    expect(await marked()).toBe(true);
+    read = next[0]!;
+    expect([put(), put()]).toEqual([null, null]);
+    expect(await marked()).toBe(false);
+  }
+  expect(heard.splice(1)).toHaveLength(2);
+  h.write("mep", {});
+  await h.index.refresh();
+  published.follow();
+  expect(heard).toHaveLength(2);
+  expect(registry.publishes("mep.sizing")).toBe(false);
 });

@@ -26,6 +26,7 @@ import {
   type Capability,
   type CapabilityActOutcome,
   type CapabilityActRequest,
+  type Command,
   type DocumentActTarget,
   type DocumentKey,
   type ExecutionTarget,
@@ -95,12 +96,15 @@ const doRequestIntentSha = (request: CapabilityActRequest): Sha256 =>
   );
 
 export function resolveOperationIntent(key: string) {
-  if (Object.hasOwn(commands, key))
+  if (Object.hasOwn(commands, key)) {
+    const command: Command = commands[key as SemanticActionKey];
     return {
       door: "command" as const,
-      needs: commands[key as SemanticActionKey].needs,
-      mutates: commands[key as SemanticActionKey].effect === "command",
+      needs: command.needs,
+      mutates: command.effect === "command",
+      takesDocument: command.takesDocument,
     };
+  }
   if (Object.hasOwn(familyReads, key))
     return {
       door: "family-read" as const,
@@ -380,7 +384,9 @@ export async function actCapability(
       );
 
     let resolvedDoc: (DocumentActTarget & { readonly session?: string }) | undefined;
-    if (intent.needs !== "nothing" && intent.needs !== "session") {
+    const takesDocument =
+      "takesDocument" in intent && intent.takesDocument && target?.kind === "document";
+    if (takesDocument || (intent.needs !== "nothing" && intent.needs !== "session")) {
       if (target?.kind !== "document")
         throw refuse(
           "target.missing",
