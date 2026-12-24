@@ -12,6 +12,8 @@
         d.check("one duct", made["n"] == 1, made)
         d.command("page", "node", "page.ts", d.origin, limit=300)      any program, output kept
         d.test("lifecycle", "*LifecycleTests*", 2025)                  pe-revit test that must run and pass something
+        hub = d.central("hub", locals=2)                               a central this run owns, and open locals of it
+        b = d.peer("b", "--host-only")                                 a second run with its own Host
 
 Every step takes a name first and a time limit in seconds (`limit`). Drive prints PASS or FAIL per step and
 stops at the first FAIL with what it did, why it failed, the end of the output and the evidence path.
@@ -19,14 +21,23 @@ Leaving the block writes ev/verdict.json and exits 1 unless all passed. A pass t
 Evidence is .artifacts/accept/<run>/ev, one numbered file per step. Do not catch a step's failure.
 To prove a refusal, say what it must mention: d.act(..., refused="unsaved") or d.http(..., status=409).
 A failure after setup leaves Revit open. Fix it and run the same command again: that hot reloads your C# (or restarts
-Revit when it must), reopens a clean model copy and runs the steps from the top. When the setup arguments or the Host
-changed, it tears down and sets up again by itself. Starting any other drive closes what a failed one left open.
+Revit when it must), reopens a clean model copy and runs the steps from the top. When only TypeScript changed it restarts
+the Host and keeps Revit; the Host's port can change, so read d.origin again, and reload any page left open. When the setup
+arguments, dotnet/Pe.Shared.HostContracts or ts/pnpm-lock.yaml changed, or Revit will not close its active model, it tears
+down and sets up again by itself. Starting any other drive closes what a failed one left open.
+`d.central(name, source, locals=2)` copies a workshared model (an alias or a path; by default the first model of setup), opens
+the copy detached, saves that as a new central and opens locals of it, attached, so they can synchronize with each other and
+never with the real project. It returns {"central": path, "locals": [document rows]}; pass a row wherever a step takes `doc`.
+Both locals belong to one Revit user. The files are new each run, under the run's docs folder.
+`d.peer(name, "--host-only")` returns a Drive on a second Host with its own home: b.read, b.act and b.http call it, b.origin
+is its address, and its steps count in this drive. It has no Revit. It always ends with the drive, even when a failure
+leaves Revit open, and the next run makes a new one.
 A pass on a reused Revit says so: run the drive once more before landing. `--keep` leaves Revit open after a pass too.
 Commit the drive and send its path to the desk: Windows refuses a command line that carries the script's text.
 A command over its limit is stopped; programs it started can go on until the job ends, since the SDK owns Revit.
 """
 
-import json, re, shutil, subprocess, sys, time, traceback, uuid
+import copy, json, re, shutil, subprocess, sys, time, traceback, uuid
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -39,9 +50,9 @@ PE_REVIT = ["dotnet", "tool", "run", "pe-revit", "--"]
 class Failed(Exception):
     """A step's failure: why, what it was doing, and the text to show."""
 
-    def __init__(self, why: str, did: str = "", output: str = ""):
+    def __init__(self, why: str, did: str = "", output: str = "", codes: tuple = ()):
         super().__init__(why)
-        self.did, self.output = did, output
+        self.did, self.output, self.codes = did, output, codes
 
 
 def text_of(value) -> str:
@@ -70,6 +81,7 @@ class Drive:
         if self.keep_open:
             sys.argv.remove("--keep")
         self.steps: list[dict] = []
+        self.peers: list[str] = []
         self.last = None
 
     def use(self, run: str) -> None:
@@ -81,7 +93,7 @@ class Drive:
         """Runs in this checkout that were set up and never torn down, and whose drive has ended. Newest last."""
         records = [f for f in (acceptance.CHECKOUT / ".artifacts/accept").glob("*/ev/open.json")
                    if (f.parents[1] / "run.json").is_file() and not (f.parent / "teardown.json").is_file()
-                   and not acceptance.pid_alive(read_json(f)["driver"])]
+                   and (driver := read_json(f)["driver"]) != acceptance.os.getpid() and not acceptance.pid_alive(driver)]
         return [f.parents[1].name for f in sorted(records, key=lambda f: f.stat().st_mtime)]
 
     def opened(self) -> dict:
@@ -89,7 +101,8 @@ class Drive:
         return read_json(record) if record.is_file() else {}
 
     def record(self, args: list[str], ready: bool) -> None:
-        (self.evidence / "open.json").write_text(json.dumps(
+        (self.root / "ev").mkdir(parents=True, exist_ok=True)
+        (self.root / "ev/open.json").write_text(json.dumps(
             {"drive": self.name, "args": args, "ready": ready, "driver": acceptance.os.getpid()}), encoding="utf-8")
 
     def __enter__(self):
@@ -115,9 +128,12 @@ class Drive:
         if left:
             print(f"LEFT OPEN {self.run}: fix it and run the same command again. To stop here instead: "
                   f"python tools/acceptance.py teardown {self.run}", flush=True)
-        elif (self.root / "run.json").is_file():
+        # This run first: a Revit it restarted would read as one the peer started.
+        for run in ([] if left else [None]) + self.peers:
+            if not (acceptance.run_dir(run or self.run) / "run.json").is_file():
+                continue
             try:
-                self.teardown()
+                self.teardown(run)
             except Failed as stuck:
                 failure = f"{failure}; then teardown: {stuck}" if failure else f"teardown: {stuck}"
         verdict = "FAIL" if failure else "PASS"
@@ -207,11 +223,18 @@ class Drive:
         row.update(evidence=str(out), argv=argv)
         said = lambda: "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (out, err))
         with out.open("wb") as stdout, err.open("wb") as stderr:
+            run = lambda flags: subprocess.run([program, *argv[1:]], creationflags=flags, cwd=cwd or acceptance.CHECKOUT, env=variables,
+                                               timeout=limit, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr).returncode
+            # A remote job ends everything it started, and a run left open needs its Host, seat and reloader next time.
+            outlive = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0) if "tools/acceptance.py" in argv else 0
             try:
-                # A remote job ends everything it started, and a run left open needs its Host, seat and reloader next time.
-                outlive = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0) if "tools/acceptance.py" in argv else 0
-                code = subprocess.run([program, *argv[1:]], creationflags=outlive, cwd=cwd or acceptance.CHECKOUT, env=variables, timeout=limit,
-                                      stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr).returncode
+                try:
+                    code = run(outlive)
+                except PermissionError:
+                    if not outlive:
+                        raise
+                    print("  this job forbids breakaway, so Revit will not outlive this shell", flush=True)
+                    code = run(0)
             except subprocess.TimeoutExpired:
                 raise Failed(f"stopped at its limit of {limit:.0f} s", did, said()) from None
         row["exit"] = code
@@ -226,9 +249,9 @@ class Drive:
     def setup(self, *args, limit: float = 1800) -> None:
         args = [str(arg) for arg in args]
         if self.reused:
-            why = self.unusable(args)
+            why = self.unusable(args) or self.reload()
             if not why:
-                return self.reload()
+                return
             print(f"  setting up again, because {why}", flush=True)
             self.teardown()
             self.reused, self.tag = False, ""
@@ -236,6 +259,7 @@ class Drive:
         for run in self.left_open():
             self.teardown(run)
         self.record(args, ready=False)
+        self.keep("host-code", self.host_code(self.commit), numbered=False)
         self.command("setup", "python", "tools/acceptance.py", "setup", self.run, *args, limit=limit)
         self.record(args, ready=True)
 
@@ -250,19 +274,41 @@ class Drive:
             return "its Host has ended"
         if not state.get("hostOnly") and not any(map(acceptance.pid_alive, state.get("revitPids", []))):
             return "its Revit has ended"
-        # Neither a reload nor a Revit restart updates the Host or its operation catalog.
-        changed = acceptance.git("diff", "--name-only", state["commit"], "--", "ts", "dotnet/Pe.Shared.HostContracts",
-                                 ":!ts/tests", ":!ts/products/**/journeys/**").splitlines()
-        return f"the Host's code changed ({changed[0]})" if changed else None
+        started = self.host_started_from()
+        # Revit loaded these contracts too, and new packages cannot replace files the running Host holds.
+        return ("the Host's contracts or packages changed"
+                if self.host_code(started["base"])["contracts"] != started["contracts"] else None)
 
-    def reload(self) -> None:
-        """Bring an open Revit to this checkout's C# with clean model copies."""
+    def host_code(self, base: str) -> dict:
+        """The code a Host is made of, as edits on one commit."""
+        return {"base": base, "contracts": acceptance.git("diff", base, "--", "dotnet/Pe.Shared.HostContracts", "ts/pnpm-lock.yaml"),
+                "ts": acceptance.git("diff", base, "--", "ts", ":!ts/pnpm-lock.yaml", ":!ts/tests", ":!ts/products/**/journeys/**")}
+
+    def host_started_from(self) -> dict:
+        record = self.evidence / "host-code.json"
+        return read_json(record) if record.is_file() else {"base": acceptance.load(self.run)["commit"], "contracts": "", "ts": ""}
+
+    def reload(self) -> str | None:
+        """Bring an open run to this checkout's code with clean model copies, or say why only a new setup can."""
         state, session = acceptance.load(self.run), f"acc-{self.run}"
+        started = self.host_started_from()
+        now = self.host_code(started["base"])
+        if now["ts"] != started["ts"]:
+            self.command("restart Host", "python", "tools/acceptance.py", "host", self.run, limit=1200)
+            self.keep("host-code", now, numbered=False)
         if state.get("hostOnly"):
-            return
+            return None
         # Close first: a restart reopens every model by itself, without the options the drive opened it with.
         for number, doc in enumerate(self.sdk("list models", "doc", "list", "--id", session)["documents"], 1):
-            self.sdk(f"close model {number}", "doc", "close", "--id", session, "--doc", doc["openId"], "--unsaved", "discard")
+            with self.step(f"close model {number}") as row:
+                try:
+                    self.pe_revit(row, "doc", "close", "--id", session, "--doc", doc["openId"], "--unsaved", "discard")
+                except Failed as refused:
+                    if "doc.no-active-replacement" not in refused.codes:
+                        raise
+                    row["recovered"] = str(refused)
+            if "recovered" in row:
+                return "Revit will not close its active model"
         # A static field added by hot reload keeps its empty value, and the SDK still reports success (2026-12-23).
         edits = acceptance.git("diff", "-U0", state["commit"], "--", "*.cs")
         statics = "\n".join(line for line in edits.splitlines()
@@ -289,10 +335,73 @@ class Drive:
                 self.envelope(row, receipt, "pe-revit session hr --restart")
             seen.write_text(statics, encoding="utf-8")
             loaded.write_text(edits, encoding="utf-8")
-        for number, model in enumerate(state["modelCopies"], 1):
+        for number, model in enumerate((m for m in state["modelCopies"] if not m.get("central")), 1):
             shutil.copyfile(model["source"], model["copy"])
-            self.sdk(f"open model {number}", "doc", "open", model["copy"], "--id", session, "--year", state["devYear"],
-                     "--links", "allow", *acceptance.detach(model["copy"]), "--window", "headless")
+            self.open_model(f"open model {number}", model["copy"], *acceptance.detach(model["copy"]))
+        return None
+
+    def open_model(self, name: str, path, *args, limit: float = 600) -> dict:
+        return self.sdk(name, "doc", "open", path, "--id", f"acc-{self.run}", "--year", acceptance.load(self.run)["devYear"],
+                        "--links", "allow", *args, "--window", "headless", limit=limit)
+
+    def central(self, name: str, source: str | Path | None = None, *, locals: int = 2, limit: float = 1200) -> dict:
+        """Make a central this run owns from a copy of a workshared model, and open locals of it, attached."""
+        with self.step(f"copy {name}") as row:
+            state = acceptance.load(self.run)
+            if state.get("hostOnly"):
+                raise Failed("a central needs Revit, and this run is --host-only")
+            try:
+                chosen = acceptance.pick_models(["--model", str(source or state["modelCopies"][0]["source"])], state["devYear"])
+                acceptance.refuse_model_year(chosen, state["devYear"])
+            except SystemExit as refused:
+                raise Failed(str(refused)) from None
+            original = Path(chosen[0][0]).resolve()
+            if not acceptance.detach(original):
+                raise Failed(f"{source or 'the first model of setup'} is not a workshared model on this machine")
+            folder = self.root / "docs" / f"{self.tag}{name}"
+            folder.mkdir()
+            start, central = folder / f"{name}-start.rvt", folder / f"{name}.rvt"
+            digest = acceptance.copy_hashed(original, start)
+            row["evidence"] = str(folder)
+            if all(m["source"] != str(original) for m in state["modelCopies"]):  # teardown proves each source unchanged
+                state["modelCopies"].append({"source": str(original), "copy": str(start), "sourceSha256": digest,
+                                             "copySha256": digest, "central": True})
+                acceptance.save(self.run, state)
+        opened = self.open_model(f"open {name} detached", start, "--detach", limit=limit)["document"]
+        # The SDK saves a central only from a detached document, and closes it. Revit refuses a local while its central is open.
+        self.sdk(f"save {name} as a new central", "doc", "save", "--id", f"acc-{self.run}", "--doc", opened["openId"],
+                 "--out", central, "--worksets", "preserve", limit=limit)
+        paths = [folder / f"{name}-local-{number}.rvt" for number in range(1, locals + 1)]
+        self.script(f"create locals of {name}", """using Autodesk.Revit.DB;
+using Newtonsoft.Json.Linq;
+var central = ModelPathUtils.ConvertUserVisiblePathToModelPath(Arg<string>("central"));
+foreach (var local in (JArray)Input["locals"]!)
+    WorksharingUtils.CreateNewLocal(central, ModelPathUtils.ConvertUserVisiblePathToModelPath(local.ToString()));
+Result(new { made = true });
+""", self.document(), input={"central": str(central), "locals": [str(path) for path in paths]}, limit=limit)
+        rows = []
+        for path in paths:
+            opened = self.open_model(f"open {path.stem}", path, limit=limit)["document"]
+            self.check(f"{path.stem} belongs to this run's central", acceptance.same_path(opened.get("centralPath"), str(central)), opened)
+            rows.append(self.document(path.name))
+        return {"central": str(central), "locals": rows}
+
+    def peer(self, name: str, *args, limit: float = 1800) -> "Drive":
+        """Set up a second run with its own Host, and return a Drive that calls it and shares these steps."""
+        args = [str(arg) for arg in args]
+        if "--host-only" not in args:
+            raise Failed(f"peer {name}: a peer is --host-only; one desktop drives one Revit at a time")
+        for run in self.left_open():
+            self.teardown(run)
+        peer = copy.copy(self)
+        peer.name = f"{self.name}-peer-{name}"
+        peer.run = f"{peer.name}-{time.strftime('%m%d-%H%M%S')}"
+        peer.root = acceptance.run_dir(peer.run)
+        self.peers.append(peer.run)
+        peer.record(args, ready=False)
+        peer.command(f"setup peer {name}", "python", "tools/acceptance.py", "setup", peer.run, *args, limit=limit)
+        peer.record(args, ready=True)
+        return peer
 
     def teardown(self, run: str | None = None) -> None:
         with self.step(f"teardown {run}" if run else "teardown") as row:
@@ -305,9 +414,12 @@ class Drive:
     def sdk(self, name: str, *args, limit: float = 600) -> dict:
         """One pe-revit command against this run's session, through acceptance.py's guards. Returns `result`."""
         with self.step(name) as row:
-            answer = self.path(name, "")
-            self.execute(row, ["python", "tools/acceptance.py", "sdk", self.run, answer.name, *map(str, args)], limit)
-            return self.envelope(row, answer.with_name(answer.name + ".json"), f"pe-revit {' '.join(map(str, args))}")
+            return self.pe_revit(row, *args, limit=limit)
+
+    def pe_revit(self, row: dict, *args, limit: float = 600) -> dict:
+        answer = self.path(row["name"], "")
+        self.execute(row, ["python", "tools/acceptance.py", "sdk", self.run, answer.name, *map(str, args)], limit)
+        return self.envelope(row, answer.with_name(answer.name + ".json"), f"pe-revit {' '.join(map(str, args))}")
 
     def envelope(self, row: dict, path: Path, did: str) -> dict:
         row["evidence"] = str(path)
@@ -316,8 +428,10 @@ class Drive:
         except ValueError:
             raise Failed("pe-revit gave no JSON answer", did, path.read_text(errors="replace")) from None
         if envelope.get("exitCode") != 0:
-            said = [f"{d.get('code')}: {d.get('detail')}" for d in envelope.get("diagnostics") or []]
-            raise Failed(f"pe-revit exit {envelope.get('exitCode')}: {'; '.join(said)[:600]}", did, text_of(envelope))
+            diagnostics = envelope.get("diagnostics") or []
+            said = [f"{d.get('code')}: {d.get('detail')}" for d in diagnostics]
+            raise Failed(f"pe-revit exit {envelope.get('exitCode')}: {'; '.join(said)[:600]}", did, text_of(envelope),
+                         tuple(d.get("code") for d in diagnostics))
         self.last = envelope.get("result") or {}
         return self.last
 

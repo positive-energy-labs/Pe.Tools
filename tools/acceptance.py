@@ -4,6 +4,7 @@
     python tools/acceptance.py models                                   the models this machine has, by alias
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
+    python tools/acceptance.py host <run>                               new Host on this checkout's TypeScript; Revit stays open
     python tools/acceptance.py census <run> [label]
     python tools/acceptance.py teardown <run>
     python tools/acceptance.py run <run> -- <command...>
@@ -35,7 +36,7 @@ in the isolated home supply PIDs and ports. A browser started outside that home 
 recorded in run.json under "browser" with its pid and optional port.
 """
 
-import hashlib, json, mmap, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import hashlib, json, mmap, os, re, shutil, socket, stat, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
@@ -129,13 +130,14 @@ def sha256_file(path: Path) -> str:
 
 
 def copy_hashed(source: Path, target: Path) -> str:
-    """Copy source to target and return the source's sha256, from one read of the source."""
+    """Copy source to target, writable, and return the source's sha256, from one read of the source."""
     digest = hashlib.sha256()
     with source.open("rb") as r, target.open("wb") as w:
         while chunk := r.read(1 << 20):
             digest.update(chunk)
             w.write(chunk)
     shutil.copystat(source, target)
+    target.chmod(target.stat().st_mode | stat.S_IWRITE)  # a read-only source is common; a later clean copy overwrites this one
     return digest.hexdigest()
 
 
@@ -741,6 +743,75 @@ def admission_refusal(kind: str) -> str | None:
     return None
 
 
+def build_host(web: bool, t3_dir) -> None:
+    # A pinned checkout can still have workspace links from the previous tip.
+    code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
+    if code:
+        sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
+    # Source launches bypass the package build that normally refreshes these ignored projections.
+    if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts"):
+        sys.exit("Host operation catalog preparation failed before launch.")
+    if not t3_dir and not os.environ.get("T3CODE_PE_DIR"):
+        if run_command("node", "scripts/stage-t3-runtime.mjs", "--cache", cwd=CHECKOUT / "ts" / "apps" / "host"):
+            sys.exit("Pinned T3 runtime preparation failed; setup did not acquire resources.")
+    if web:
+        if run_command("pnpm", "--filter", "@pe/host", "build:plugin", cwd=CHECKOUT / "ts"):
+            sys.exit("Pe plugin build failed; setup did not acquire resources.")
+        if run_command("pnpm", "--filter", "@pe/web", "build", cwd=CHECKOUT / "ts",
+                       env=os.environ | {"PE_WEB_CHECKOUT_HOST": "1"}):
+            sys.exit("Pe web build failed; setup did not acquire resources.")
+
+
+def host_command(state: dict) -> list[str]:
+    # Two Hosts of one checkout can run at once, so T3's own state stays with the run too.
+    return ["node", str(CHECKOUT / "ts" / "apps" / "host" / "scripts" / "run-t3-pe.ts"),
+            *(["--t3-dir", state["t3Dir"]] if state.get("t3Dir") else []),
+            "--base-dir", str(Path(state["home"]).parent / "t3"),
+            *(["--port", str(state["t3Port"])] if state.get("t3Port") else ["--no-web"])]
+
+
+def launch_host(run: str, state: dict) -> None:
+    with (run_dir(run) / "host.log").open("ab") as host_log:
+        process = subprocess.Popen(
+            host_command(state), cwd=CHECKOUT / "ts" / "apps" / "host", env=env(state) | {"PE_LANE": "dev"},
+            stdout=host_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            # CREATE_NO_WINDOW, never DETACHED_PROCESS: a detached vp has no console, so every console
+            # child it starts gets a new visible window that steals the user's focus. A hidden console
+            # is inherited by the whole tree, and Popen takes no job, so the host still outlives us.
+            creationflags=QUIET | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
+    adopt_host(run, state, process.pid, lambda: process.poll() is None)
+
+
+def stop_host(run: str, state: dict, svc: dict) -> None:
+    result = http(state, "service", "POST", "/admin/shutdown", b"{}", svc=svc)
+    log(run, f"host shutdown {result['status']}")
+    deadline = time.time() + 30
+    while pid_alive(svc["pid"]) and time.time() < deadline:
+        time.sleep(1)
+
+
+def restart_host(run: str) -> None:
+    """Replace this run's Host and keep its Revit, home and web port. Revit and the Host find each other again
+    through that home: Revit reads the service file on every call, and the Host reads the SDK's session registry."""
+    state = load(run)
+    if state.get("lane") == "installed":
+        sys.exit("Only a dev run can restart its Host")
+    build_host(state["web"], state.get("t3Dir"))  # first, so a build error leaves the old Host serving
+    old, svc = state["host"] or {}, service(state)
+    if svc and svc["pid"] == old.get("pid") and pid_alive(svc["pid"]):
+        stop_host(run, state, svc)
+    deadline = time.time() + 30
+    while left := [pid for pid in (old.get("pid"), old.get("launcher")) if pid and pid_alive(pid)]:
+        if time.time() > deadline:
+            sys.exit(f"The old Host did not stop: {left}")
+        time.sleep(1)
+    if (stale := service(state)) and stale["pid"] == old.get("pid"):
+        Path(stale["file"]).unlink()  # or the wait for the new Host would adopt the old one's file
+    state["host"] = None
+    launch_host(run, state)
+
+
 def setup(run: str, args: list[str]) -> None:
     wait = value_list(args, "--wait-admission")
     # A host-only drive starts no Revit, so it takes the host+web+Chrome floor (owner, 2026-11-20: "more like 8, maybe 6"), not the cold-drive floor.
@@ -798,23 +869,7 @@ def setup(run: str, args: list[str]) -> None:
             return
         sys.exit(f"{root} exists; pick a new run name or tear it down and delete it")
     if not installed:
-        # A pinned checkout can still have workspace links from the previous tip.
-        code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
-        if code:
-            sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
-        # Source launches bypass the package build that normally refreshes these ignored projections.
-        if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts"):
-            sys.exit("Host operation catalog preparation failed before launch.")
-    host_cwd = CHECKOUT / "ts" / "apps" / "host"
-    if not installed and not t3_dir and not os.environ.get("T3CODE_PE_DIR"):
-        if run_command("node", "scripts/stage-t3-runtime.mjs", "--cache", cwd=host_cwd):
-            sys.exit("Pinned T3 runtime preparation failed; setup did not acquire resources.")
-    if web:
-        if run_command("pnpm", "--filter", "@pe/host", "build:plugin", cwd=CHECKOUT / "ts"):
-            sys.exit("Pe plugin build failed; setup did not acquire resources.")
-        if run_command("pnpm", "--filter", "@pe/web", "build", cwd=CHECKOUT / "ts",
-                       env=os.environ | {"PE_WEB_CHECKOUT_HOST": "1"}):
-            sys.exit("Pe web build failed; setup did not acquire resources.")
+        build_host(web, t3_dir)
     models = [] if host_only else pick_models(args, "2025" if installed else year)
     existing_listeners = listeners()
     listener_pids = {row["pid"] for row in existing_listeners}
@@ -880,25 +935,7 @@ def setup(run: str, args: list[str]) -> None:
         setup_installed(run, state, args)
         return
 
-    host_env = env(state)
-    host_env["PE_LANE"] = "dev"
-    command = ["node", str(host_cwd / "scripts" / "run-t3-pe.ts")]
-    if t3_dir:
-        command.extend(["--t3-dir", str(t3_dir)])
-    if web:
-        command.extend(["--port", str(state["t3Port"]), "--base-dir", str(home.parent / "t3")])
-    else:
-        command.append("--no-web")
-    with (root / "host.log").open("ab") as host_log:
-        process = subprocess.Popen(
-            command, cwd=host_cwd, env=host_env,
-            stdout=host_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            # CREATE_NO_WINDOW, never DETACHED_PROCESS: a detached vp has no console, so every console
-            # child it starts gets a new visible window that steals the user's focus. A hidden console
-            # is inherited by the whole tree, and Popen takes no job, so the host still outlives us.
-            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
-        )
-    adopt_host(run, state, process.pid, lambda: process.poll() is None)
+    launch_host(run, state)
     if not host_only:
         dev_session(run, state, args)
 
@@ -1088,11 +1125,7 @@ def teardown_owned(run: str) -> None:
                 and svc["pid"] == state["host"].get("pid")  # absent while a timed-out launcher is unadopted
                 and (not state["host"].get("instanceId") or svc.get("instanceId") == state["host"]["instanceId"])
                 and pid_alive(svc["pid"])):
-            result = http(state, "service", "POST", "/admin/shutdown", b"{}", svc=svc)
-            log(run, f"host shutdown {result['status']}")
-            deadline = time.time() + 30
-            while pid_alive(svc["pid"]) and time.time() < deadline:
-                time.sleep(1)
+            stop_host(run, state, svc)
         census(run, "teardown")
     finally:
         if custody_clear:
@@ -1230,7 +1263,7 @@ def pid_alive(pid: int) -> bool:
 
 def git(*args: str, cwd: Path | None = None) -> str:
     return subprocess.run(["git", *args], cwd=cwd or CHECKOUT, capture_output=True,
-                          text=True, check=True, creationflags=QUIET).stdout.rstrip("\r\n")
+                          encoding="utf-8", errors="replace", check=True, creationflags=QUIET).stdout.rstrip("\r\n")
 
 
 def value_list(args: list[str], flag: str) -> list[str]:
@@ -1260,16 +1293,18 @@ def main(argv: list[str]) -> None:
         cwd = Path.cwd()
         with command_record(run, rest[1:], cwd):
             sys.exit(subprocess.run(rest[1:], cwd=cwd, env=env(state)).returncode)
-    if verb not in ("setup", "call", "census", "teardown"):
+    if verb not in ("setup", "host", "call", "census", "teardown"):
         sys.exit(__doc__)
     root = run_dir(run)
     name = value_list(rest, "--out") if verb == "call" else []
-    output = {"setup": root / "host.log", "teardown": root / "ev" / "teardown.json"}.get(verb)
+    output = {"setup": root / "host.log", "host": root / "host.log", "teardown": root / "ev" / "teardown.json"}.get(verb)
     if name:
         output = root / "ev" / f"{name[0]}.json"
     with command_record(run, [sys.executable, str(Path(__file__).resolve()), *argv], Path.cwd(), output):
         if verb == "setup":
             setup(run, rest)
+        elif verb == "host":
+            restart_host(run)
         elif verb == "call":
             who, method, path = rest[:3]
             body = Path(rest[3]).read_bytes() if len(rest) > 3 and rest[3] != "--out" else None
