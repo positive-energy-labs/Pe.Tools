@@ -82,7 +82,7 @@ def stage(name):
             for native in ("liteparse.mjs", "liteparse.win32-x64-msvc.node", "pdfium.dll"):
                 if (output / native).exists():
                     raise SystemExit(f"Only the host may stage {native}.")
-    elif name in ("space", "runtime", "t3"):
+    elif name in ("space", "rhvac", "runtime", "t3"):
         # Only the manifest's isolated output leaf may be replaced by a payload build.
         if output.resolve() != Path.cwd() / ".artifacts" / "publish" / "installer" / name:
             raise SystemExit(f"Unexpected {name} staging path: {output}")
@@ -99,6 +99,10 @@ def stage(name):
                 for companion in (output / f"{payload['entry']}.config", *(p.with_suffix(".xml") for p in ours)):
                     if not companion.is_file():
                         raise SystemExit(f"The Space publish did not produce {companion.name}.")
+            elif name == "rhvac":
+                run(*publish, "dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "-c", "Release", "-f", "net48", "-o", output)
+                if not (output / payload["entry"]).is_file():
+                    raise SystemExit(f"The load report reader publish did not produce {payload['entry']}.")
             else:
                 pin = tomllib.loads(Path("mise.toml").read_text(encoding="utf-8"))["tools"]["node"]
                 node = run("node", "-p", "JSON.stringify([process.version, process.platform, process.arch, process.execPath])",

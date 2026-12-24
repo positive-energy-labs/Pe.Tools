@@ -14,7 +14,8 @@ internal static class LocalServer {
         root = Path.GetFullPath(root); Directory.CreateDirectory(root);
         if (port < 0 || port > 65535) throw new ArgumentException("Invalid port.");
         if (port == 0) { var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start(); port = ((IPEndPoint)probe.LocalEndpoint).Port; probe.Stop(); }
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)); var url = "http://127.0.0.1:" + port;
+        var secret = new byte[32]; using (var random = RandomNumberGenerator.Create()) random.GetBytes(secret);
+        var token = string.Concat(secret.Select(x => x.ToString("X2"))); var url = "http://127.0.0.1:" + port;
         var receipt = new JObject { ["url"] = url, ["token"] = token };
         using var listener = new HttpListener(); listener.Prefixes.Add(url + "/"); listener.Start();
         Program.AtomicWrite(Path.Combine(root, "pages", "compare", "runtime.json"), receipt);
@@ -69,7 +70,7 @@ internal static class LocalServer {
             for (var current = new FileInfo(file) as FileSystemInfo; current != null && current.FullName.Length >= page.Length; current = current is FileInfo fi ? fi.Directory : ((DirectoryInfo)current).Parent)
                 if ((current.Attributes & FileAttributes.ReparsePoint) != 0) throw new ArgumentException("Page symlinks are not served.");
             response.ContentType = Path.GetExtension(file).ToLowerInvariant() switch { ".html" => "text/html; charset=utf-8", ".js" => "text/javascript; charset=utf-8", ".css" => "text/css; charset=utf-8", ".json" => "application/json", ".svg" => "image/svg+xml", ".png" => "image/png", _ => "application/octet-stream" };
-            var content = File.ReadAllBytes(file); response.ContentLength64 = content.Length; response.OutputStream.Write(content);
+            var content = File.ReadAllBytes(file); response.ContentLength64 = content.Length; response.OutputStream.Write(content, 0, content.Length);
         } catch (Exception e) { response.StatusCode = e is InvalidOperationException ? 409 : 400; Json(response, new JObject { ["error"] = e.Message }); }
         finally { response.Close(); }
     }
@@ -80,5 +81,5 @@ internal static class LocalServer {
         while ((read = request.InputStream.Read(buffer, 0, buffer.Length)) > 0) { if (bytes.Length + read > MaxPayload) throw new ArgumentException("Payload exceeds 64 MiB."); bytes.Write(buffer, 0, read); }
         return Program.ParseObject(Encoding.UTF8.GetString(bytes.ToArray()));
     }
-    private static void Json(HttpListenerResponse response, JToken value) { var bytes = Encoding.UTF8.GetBytes(value.ToString(Formatting.None)); response.ContentType = "application/json; charset=utf-8"; response.ContentLength64 = bytes.Length; response.OutputStream.Write(bytes); }
+    private static void Json(HttpListenerResponse response, JToken value) { var bytes = Encoding.UTF8.GetBytes(value.ToString(Formatting.None)); response.ContentType = "application/json; charset=utf-8"; response.ContentLength64 = bytes.Length; response.OutputStream.Write(bytes, 0, bytes.Length); }
 }

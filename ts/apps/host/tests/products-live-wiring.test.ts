@@ -36,10 +36,9 @@ test.skipIf(process.platform === "win32")(
     await withTempDir("pe-loads-report-", async (dir) => {
       const path = join(dir, "report.r10");
       writeFileSync(path, "report");
-      const { sourceRoot, rootPath } = resolveDesktopHostConfig();
       const refused = await settle(
         readRhvacFile(path).pipe(
-          Effect.provide(desktopRhvacRunnerLayer({ sourceRoot, rootPath })),
+          Effect.provide(desktopRhvacRunnerLayer(resolveDesktopHostConfig())),
           Effect.flip,
         ),
       );
@@ -64,8 +63,7 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
       JSON.stringify({ matches: [{ oracleNumber: 1, candidate: "101" }], skip: [] }),
     );
 
-    const roots = { sourceRoot: hostOwnership.sourceRoot, rootPath: hostOwnership.rootPath };
-    const rhvacLayer = desktopRhvacRunnerLayer(roots);
+    const rhvacLayer = desktopRhvacRunnerLayer(hostOwnership);
 
     const listed = await settle(rhvacRunnerOps.list({ dir }).pipe(Effect.provide(rhvacLayer)));
     expect(listed.exists).toBe(true);

@@ -167,6 +167,18 @@ Phase 'installed Space runner answers' @('clean install') {
   Need ($run.exitCode -eq 0 -and $answer.status -eq 'answered' -and $answer.provenance.observationId -eq 'proof-corridor') "Space runner exited $($run.exitCode): $($run.stdout) $($run.stderr)"
   $answer.status
 }
+Phase 'installed host reads a load report' @('installer started the host') {
+  $reader = & "$PSScriptRoot\LoadReport.ps1" -InstalledRoot $root -Output "$out\load-report.json"
+  $report = "$work\sample.r10"
+  $made = Invoke-Tool "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\SampleReport.ps1", '-Path', $report)
+  Need ($made.exitCode -eq 0) "The sample report was not written: $($made.stderr)"
+  [IO.File]::WriteAllText("$work\report-request.json", (@{ path = $report } | ConvertTo-Json))
+  $hadScratch = Test-Path "$root\scratch"
+  $run = Invoke-Tool "$root\shims\pea.exe" @('host', 'call', '--key', 'rhvac.open', '--request-file', "$work\report-request.json")
+  Need ($run.exitCode -eq 0 -and $run.stdout -match 'Sample system') "pea host call rhvac.open exited $($run.exitCode): $($run.stdout) $($run.stderr)"
+  if (!$hadScratch -and !(Get-ChildItem "$root\scratch" -ErrorAction SilentlyContinue)) { Remove-Item "$root\scratch" -ErrorAction SilentlyContinue }
+  $reader
+}
 Phase 'installed MCP finds no Revit' @('installer started the host') {
   $headers = @{ Accept = 'application/json, text/event-stream' }
   $call = { param($body) Invoke-WebRequest "http://127.0.0.1:$($now.claim.port)/pe/mcp" -Method Post -UseBasicParsing -Headers $headers -ContentType 'application/json' -Body ($body | ConvertTo-Json -Depth 6) -TimeoutSec 30 }
