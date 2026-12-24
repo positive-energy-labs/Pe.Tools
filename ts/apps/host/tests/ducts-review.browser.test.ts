@@ -16,6 +16,11 @@ import { bootFans, FAN, fanWorld } from "./fans-put-back-world.ts";
 const shots =
   process.env.DUCTS_REVIEW_OUT ?? join(import.meta.dirname, "../../../../.artifacts/ducts-review");
 const DUCTS = "duct-systems";
+const ROUGHNESS = "flex-roughness:Flex Duct Round";
+const remove = (cell: string, key: string) => ({
+  path: [cell, key, "edit"],
+  value: { delete: true },
+});
 const WITHDRAWN = "proximity:fixture-100:0|fixture-4:0";
 const stages: [cell: string, subject: string | undefined, value: any, says: string][] = [
   [
@@ -51,7 +56,7 @@ const stages: [cell: string, subject: string | undefined, value: any, says: stri
   ],
   [
     "assumptions",
-    "flex-roughness:Flex Duct Round",
+    ROUGHNESS,
     { kind: "flex-roughness", ft: 0.003 },
     "Flex Duct Round · Flex roughness not read → 0.003 ft",
   ],
@@ -184,6 +189,48 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
       ],
       DUCTS,
     );
+    await host.stage(
+      "Withdraw a roughness",
+      [{ path: ["assumptions", "flex-roughness:Old Flex", "edit"], value: { delete: true } }],
+      DUCTS,
+    );
+    const [flexGone, kindGone, flexSet] = [
+      await host.peaStages("Delete a roughness", [remove("assumptions", ROUGHNESS)], DUCTS),
+      await host.peaStages("Delete a unit kind", [remove("kinds", '["Fan Coil",""]')], DUCTS),
+      await host.edit(
+        "pea",
+        [
+          {
+            target: {
+              at: "cell",
+              product: DUCTS,
+              cell: "assumptions",
+              subject: "flex-roughness:Old Flex",
+            },
+            value: { kind: "flex-roughness", ft: 0.004 },
+          },
+        ],
+        "Set a roughness",
+        DUCTS,
+      ),
+    ];
+    expect(JSON.parse(flexGone.text)).toMatchObject({ ok: true });
+    expect(JSON.parse(kindGone.text)).toMatchObject({
+      ok: false,
+      error: "the patched document is invalid",
+    });
+    expect(flexSet).toMatchObject({ ok: true });
+    await go(ducts);
+    await waiting(2);
+    expect((await items()).toSorted()).toEqual([
+      "Flex Duct Round · Flex roughness not read → removed",
+      "Old Flex · Flex roughness no roughness set → 0.004 ft Replaces your draft",
+    ]);
+    await shoot("8-deletes");
+    await press("Reject Flex Duct Round · Flex roughness");
+    await waiting(1);
+    await press("Reject Old Flex · Flex roughness");
+    await waiting(0);
     const drafted = await host.doc(DUCTS);
     await go(ducts);
     await says("Diagnostics");

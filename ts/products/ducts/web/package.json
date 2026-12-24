@@ -52,7 +52,8 @@
     "./fans/put-back": "./src/fans/put-back.tsx"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit"
+    "check": "vp exec tsc --noEmit",
+    "test": "vp test"
   },
   "dependencies": {
     "@pe/ducts-contract": "workspace:*",

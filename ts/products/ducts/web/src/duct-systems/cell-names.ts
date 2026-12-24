@@ -26,13 +26,13 @@ interface CellWord {
   readonly kind?: CellKind;
   readonly current: unknown;
 }
-const saying = (display: (value: any) => string): CellKind => ({
+const saying = (empty: string, display: (value: any) => string): CellKind => ({
   ...plainKind,
   rows: undefined,
-  display: (value) => (typeof value === "string" ? value : display(value)),
+  display: (value) => (value == null ? empty : typeof value === "string" ? value : display(value)),
 });
-const drop = saying((value) => (value ? `${value.inWg} in-wg` : "blank"));
-const table = saying((value) => value?.table?.toUpperCase() ?? "none");
+const drop = saying("blank", (value) => `${value.inWg} in-wg`);
+const table = saying("none", (value) => value.table.toUpperCase());
 const shared = (values: readonly unknown[]) =>
   new Set(values.map((value) => JSON.stringify(value))).size > 1 ? "varies" : values[0];
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -80,7 +80,7 @@ export function ductCells(
     if (head === "flex-roughness")
       return {
         label: `${rest} · Flex roughness`,
-        kind: saying((value) => `${value.ft} ft`),
+        kind: saying("no roughness set", (value) => `${value.ft} ft`),
         current: shared(
           segments
             .filter((segment) => segment.type === rest)
@@ -116,7 +116,7 @@ export function ductCells(
     const unread = !decisions || rulingsNote(decisions);
     return {
       label: `${capital(endsOf(head, key) || nameOf(""))} · ${word}`,
-      kind: saying((value) => (value ? (says?.[value.verdict] ?? value.verdict) : "no ruling")),
+      kind: saying("no ruling", (value) => says?.[value.verdict] ?? value.verdict),
       current: verdict ? { kind: "verdict", verdict } : unread ? undefined : null,
     };
   };
@@ -132,11 +132,11 @@ export function ductCells(
       case "assumptions":
         return assumption(name);
       case "rules": {
-        const stored = network?.store?.rules[name]?.table ?? ruleByKey(name)?.table ?? null;
+        const stored = network?.store?.rules[name]?.table ?? ruleByKey(name)?.table;
         return {
           label: `${ruleName(name)} · Loss table`,
           kind: table,
-          current: network && !network.storeError ? { table: stored } : undefined,
+          current: network && !network.storeError ? (stored ? { table: stored } : null) : undefined,
         };
       }
       case "catalogs":
@@ -157,13 +157,13 @@ export function ductCells(
       case "ruleAssignments":
         return {
           label: `${name} · Priced as`,
-          kind: saying((value) => (value ? ruleName(value.rule) : "each fitting's own match")),
+          kind: saying("each fitting's own match", (value) => ruleName(value.rule)),
           current: null,
         };
       case "kinds":
         return {
           label: `${linkName(name)} · Unit kind`,
-          kind: saying((value) => spaced(value.kind)),
+          kind: saying("no kind set", (value) => spaced(value.kind)),
           current: shared(
             nodes
               .filter((node) => catalogLinkKey(node.family, node.type) === name)
@@ -173,24 +173,24 @@ export function ductCells(
       case "subject":
         return {
           label: `${groupName(name)} · Duct order`,
-          kind: saying((ids) => ids?.map(nameOf).join(", ") ?? "none"),
+          kind: saying("none", (ids) => ids.map(nameOf).join(", ")),
           current: null,
         };
       case "labelParameter":
         return {
           label: "Parameter that names equipment",
-          kind: saying((value) => value ?? FIRM_TAG),
+          kind: saying(FIRM_TAG, String),
           current: FIRM_TAG,
         };
       case "workingPhase":
-        return { kind: saying((value) => value ?? "every phase"), current: null };
+        return { kind: saying("every phase", String), current: null };
       case "systemColours":
         return { current: FIRM_COLOURS };
       case "writeIntent":
         return {
           label: "Write scope",
-          kind: saying((value) => {
-            const { groups = [], cells = [], fan } = value ?? {};
+          kind: saying("none", (value) => {
+            const { groups = [], cells = [], fan } = value;
             const on = network?.systems.find((system) => system.id === fan?.systemId)?.name;
             return (
               [

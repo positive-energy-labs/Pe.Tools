@@ -265,13 +265,19 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
   const work = async () => ({
     work: { key: bindWork("fans", DOC_KEY), revision: (await view()).revision as number },
   });
+  const send = async (label: string, patches: unknown, product: string, by = context) =>
+    post(
+      `/pe/route-state/${product}/apply${at}`,
+      {
+        expectedRevision: (await view(product)).revision,
+        press: randomUUID(),
+        label,
+        patches,
+      },
+      by,
+    );
   const stage = async (label: string, patches: unknown, product = "fans") => {
-    const staged = await post(`/pe/route-state/${product}/apply${at}`, {
-      expectedRevision: (await view(product)).revision,
-      press: randomUUID(),
-      label,
-      patches,
-    });
+    const staged = await send(label, patches, product);
     expect(staged.status, staged.text).toBe(200);
   };
   const stageFlow = (cfm: number) =>
@@ -322,6 +328,8 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
     doc: async (product?: string) => (await view(product)).doc,
     work: view,
     stage,
+    peaStages: (label: string, patches: unknown, product: string) =>
+      send(label, patches, product, pea),
     edit,
     timeline,
     undo,
