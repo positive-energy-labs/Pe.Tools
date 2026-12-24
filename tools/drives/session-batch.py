@@ -1,11 +1,12 @@
 """Every proof one Revit session owes, in one job. A stage that fails does not stop the ones that do not need it.
 
     python tools/workstation.py with-sdk-source -- python tools/drives/session-batch.py <reports folder> [--only desk|revit]
-        [--fans <alias>] [--box minX,minY,minZ,maxX,maxY,maxZ]
+        [--fans <alias>]
 
 `desk` needs no Revit: the harness tests, the load report reader, and the shipped reader in Windows Sandbox. `revit` runs the
 drives and Revit tests in one Revit 2026, which stays open. A project model whose links could load from a share is not opened.
-`--fans` also reports a model's fans; `--box` is the corridor, in host feet, for the capture of the turned link.
+`--fans` also reports a model's fans. The capture of the turned link reads its corridor from space-extent-project-f.md, which is
+private and sits beside the reports.
 The summary is .artifacts/batch/<time>/summary.json; each stage's output is beside it, and links-*.json there holds real paths.
 """
 import argparse, ctypes, hashlib, json, os, re, shutil, subprocess, sys, time, zlib; sys.path.insert(0, "tools")
@@ -158,17 +159,32 @@ def revit() -> None:
     drive("Revit tests", "revit-tests", alias, *(f"{match}={count}" for match, count in (TESTS | ({"*RotatedLinkExtent*": 1} if turned else {})).items()))
     if options.fans and may_open(options.fans):
         drive("fans", "fans-ready", options.fans)
-    if not (turned and house and options.box):
-        note("capture", None, why="it needs e5/space-extent in this commit, a house that may be opened, and --box",
-             have=[turned, house, bool(options.box)])
+    if turned:
+        capture(house)
+    else:
+        note("capture", None, why="e5/space-extent is not in this commit")
+
+
+def capture(house: bool) -> None:
+    """Every element box in a real corridor holds its triangles, in a Revit of its own: an attached one keeps the variables it began with."""
+    recipe = reports / "space-extent-project-f.md"
+    box = re.search(r"^-?[\d.]+(?:,-?[\d.]+){5}$", recipe.read_text(encoding="utf-8") if recipe.is_file() else "", re.M)
+    if not (house and box):
+        note("capture", None, why="the house may not be opened" if box else "space-extent-project-f.md gives no corridor")
         return
-    copy = Path(shutil.copy(acceptance.pick_models(["--model", HOUSE], "2026")[0][0], out / "extent.rvt"))
+    copy, answer = Path(shutil.copy(acceptance.pick_models(["--model", HOUSE], "2026")[0][0], out / "extent.rvt")), reports / f"extent-{out.name}.json"
     if acceptance.detach(copy):
         note("capture", None, why="the model is workshared, and this test opens a file as it is")
         return
-    stage("capture", *PE_REVIT, "test", "--project", "dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj", "--year", "2026",
-          "--match", "*EveryElementBoxOfALocalModel*",
-          env={"PE_SPACE_EXTENT_MODEL": str(copy), "PE_SPACE_EXTENT_BOX": options.box, "PE_SPACE_EXTENT_OUTPUT": str(out / "extent.json")})
+    passed = stage("capture test", *PE_REVIT, "test", "--project", "dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj", "--year", "2026",
+                   "--match", "*EveryElementBoxOfALocalModel*",
+                   env={"PE_SPACE_EXTENT_MODEL": str(copy), "PE_SPACE_EXTENT_BOX": box[0], "PE_SPACE_EXTENT_OUTPUT": str(answer)})
+    # The test passes on the host's own ducts when the link did not load, and only lists the shapes it could not close.
+    facts = json.loads(answer.read_text(encoding="utf-8")) if answer.is_file() else {}
+    opened = {shape: count for shape, count in facts.get("Shapes", {}).items() if "| OPEN |" in shape}
+    unbounded = [shape for shape in opened if not shape.endswith("| OPEN | element box | extent")]
+    note("capture", passed and 1000 <= facts.get("OffAxisLinkRows", 0) <= 1300 and bool(opened) and not unbounded, unbounded=unbounded,
+         open=sum(opened.values()), **{key: facts.get(key) for key in ("Rows", "OffAxisLinkRows", "UnreadElements", "UnreadLinks")})
 
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -176,7 +192,6 @@ parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.R
 parser.add_argument("reports", type=lambda given: Path(given).resolve())
 parser.add_argument("--only", choices=("desk", "revit"))
 parser.add_argument("--fans")
-parser.add_argument("--box")
 options = parser.parse_args()
 reports, summary, commit = options.reports, {}, acceptance.git("rev-parse", "HEAD")
 for name, sha in REPORTS.items():
