@@ -23,6 +23,7 @@ import {
   writer,
 } from "@pe/host-core";
 import { HEAVY_READ_KINDS, jsonCacheCodec } from "@pe/host-core/cache";
+import type { Sha256 } from "@pe/host-core/ports";
 import { collectFeedDeps, FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { host as fanHost } from "../fans/product.ts";
 import { fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
@@ -277,7 +278,7 @@ effectTest("changes to the label and airflow parameter settings each require a n
     yield* network();
     const content = Context.get(ctx, ContentStore);
     const firm = (yield* content.homes).find((home) => home.tier === "firm")!;
-    const save = (parameters: object, priorSha256: string | null) =>
+    const save = (parameters: object, priorSha256: Sha256 | null) =>
       content.write(
         { ...firm, relPath: "Settings/ducts.json" },
         new TextEncoder().encode(JSON.stringify({ parameters })),

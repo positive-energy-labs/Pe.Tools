@@ -1,4 +1,4 @@
-import { keyed, uidIn } from "../../snapshot.fixture.ts";
+import { keyed, recorded, uidIn } from "../../snapshot.fixture.ts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vite-plus/test";
@@ -165,7 +165,9 @@ function portSummary(calc: ReturnType<typeof buildCalc>) {
 }
 
 const fc4AssumedVacant = () =>
-  withHealth(withAssumedVacantUnresolved(nativeResponseSchema("ducts.snapshot.walk").parse(fc4)));
+  withHealth(
+    withAssumedVacantUnresolved(nativeResponseSchema("ducts.snapshot.walk").parse(recorded(fc4))),
+  );
 
 it("publishes the friction evidence from FC-4's proposed return extension (explicit assumed-vacant control)", () => {
   const capture = toCapture(fc4AssumedVacant());
@@ -190,7 +192,7 @@ it("publishes the friction evidence from FC-4's proposed return extension (expli
 
 it("F1: 20 seeded permutations (plus connector 32/33 swap and node reversal) preserve digest, roster, paths, blockers, coverage, pressure and basis across MUAS-local, MUAS-real, Manual D and FC-4", () => {
   const fixtures: [string, DuctSnapshot][] = [
-    ["fc4", nativeResponseSchema("ducts.snapshot.walk").parse(fc4)],
+    ["fc4", nativeResponseSchema("ducts.snapshot.walk").parse(recorded(fc4))],
     ["muas-local", muasLocal as unknown as DuctSnapshot],
     ["muas-real", muasReal as unknown as DuctSnapshot],
     ["manual-d", manualD as unknown as DuctSnapshot],
@@ -731,7 +733,7 @@ it("F3: capture.digest detects every meaningful model, geometry, omission, box-c
 });
 
 it("F4: unresolved and excluded peers never infer joints, never propose heals/tees, never count as open ends, and emit native-peer gaps (vacant control still joins)", () => {
-  const baseFc4 = nativeResponseSchema("ducts.snapshot.walk").parse(fc4);
+  const baseFc4 = nativeResponseSchema("ducts.snapshot.walk").parse(recorded(fc4));
 
   const buildVariant = (
     peerOf6811111:
@@ -1146,7 +1148,7 @@ it("review-3 S2: phase filtering preserves occupied peer as excluded and never i
 
 it("review-3 L1: the generated wire decoder rejects inconsistent DuctPeer combinations", () => {
   const schema = nativeResponseSchema("ducts.snapshot.walk");
-  const base = structuredClone(fc4);
+  const base = structuredClone(recorded(fc4));
   const invalidPeers = [
     { kind: "element" },
     { kind: "element", target: null },
@@ -1163,7 +1165,7 @@ it("review-3 L1: the generated wire decoder rejects inconsistent DuctPeer combin
 });
 
 it("review-3 L2: historical pre-DuctPeer captures preserve unresolved peers and absent uncoveredPeers without invented certainty", () => {
-  const rawFc4 = toCapture(nativeResponseSchema("ducts.snapshot.walk").parse(fc4));
+  const rawFc4 = toCapture(nativeResponseSchema("ducts.snapshot.walk").parse(recorded(fc4)));
   const fc4Port3 = rawFc4.nodes
     .find((n) => n.id === 6034271)!
     .connectors.find((c) => c.index === 3)!;

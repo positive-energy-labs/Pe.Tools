@@ -163,6 +163,11 @@ export const evidenceOf = (over: Partial<Evidence> = {}): Evidence => ({
   ...over,
 });
 
+export const recorded = <T extends { slots: object }>(raw: T) => ({
+  ...raw,
+  slots: { ...raw.slots, label: "PE_G___TagInstance" },
+});
+
 export const uidIn =
   (s: {
     readonly nodes: readonly { id: number; uniqueId: string }[];

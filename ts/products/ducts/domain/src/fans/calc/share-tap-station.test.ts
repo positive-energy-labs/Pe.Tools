@@ -4,6 +4,7 @@ import { inputsFor, withFamilyFlipped } from "../../inputs.fixture.ts";
 import { suggestRoster } from "../../roster.ts";
 import { friction, sectionOf } from "../../loss-physics.ts";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { recorded } from "../../snapshot.fixture.ts";
 import { VOCABULARY } from "../../calc/scoped-snapshot.ts";
 import { toCapture } from "../../capture.ts";
 import { itWithPrivateTables as it, privateGrids } from "../../private-tables.fixture.ts";
@@ -11,7 +12,7 @@ import { buildCalc } from "./build.ts";
 
 const loadSnapshot = () =>
   nativeResponseSchema("ducts.snapshot.walk").parse({
-    ...structuredClone(raw),
+    ...recorded(structuredClone(raw)),
     vocabulary: VOCABULARY,
     walk: { ...raw.walk, uncoveredPeers: [] },
   });
