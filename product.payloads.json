@@ -77,6 +77,13 @@
     },
     {
       "type": "VersionedApp",
+      "name": "rhvac",
+      "build": "python tools/stage_payload.py rhvac",
+      "source": ".artifacts/publish/installer/rhvac",
+      "entry": "Pe.Rhvac.Tool.exe"
+    },
+    {
+      "type": "VersionedApp",
       "name": "pea",
       "source": "ts/apps/pea/dist-installed",
       "entry": "pea.exe",

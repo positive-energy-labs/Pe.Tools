@@ -80,6 +80,14 @@ export const productPayloads = [
   },
   {
     type: "VersionedApp",
+    name: "rhvac",
+    entry: "Pe.Rhvac.Tool.exe",
+    target: null,
+    service: null,
+    installPath: "bin/rhvac/Pe.Rhvac.Tool.exe",
+  },
+  {
+    type: "VersionedApp",
     name: "pea",
     entry: "pea.exe",
     target: null,
@@ -103,6 +111,7 @@ export const productInstallLayout = {
   "VersionedApp:runtime": "bin/runtime/node.exe",
   "VersionedApp:t3": "bin/t3/dist/bin.mjs",
   "VersionedApp:space": "bin/space/Pe.Space.Runner.exe",
+  "VersionedApp:rhvac": "bin/rhvac/Pe.Rhvac.Tool.exe",
   "VersionedApp:pea": "bin/pea/pea.exe",
   "PathShim:pea": "shims/pea.exe",
 } as const;
