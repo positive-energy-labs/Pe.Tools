@@ -2,6 +2,7 @@ import { decisionSubject, uniqueIdSchema, type ReadingName } from "@pe/host-cont
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
 import { checkInputs, makeReadings, type ReadingRow } from "../src/readings/index.ts";
+import { collectFeedDeps } from "../src/reads/feed-deps.ts";
 import { Refused } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
 
@@ -13,7 +14,12 @@ const row = (value: number, unit = "gpm"): ReadingRow => ({
   values: { flow: { value, unit } },
 });
 const consume = (readings: ReturnType<typeof makeReadings>) =>
-  readings.consume(NAME, "model") as Effect.Effect<any>;
+  collectFeedDeps(readings.consume(NAME, "model")).pipe(
+    Effect.map(({ value, deps }) => {
+      expect(deps).toEqual(["reading:pod.flow/model"]);
+      return value;
+    }),
+  ) as Effect.Effect<any>;
 
 effectTest("Any caller publishes and consumes by name, and whatever cannot be read says why", () =>
   Effect.gen(function* () {
@@ -33,7 +39,8 @@ effectTest("Any caller publishes and consumes by name, and whatever cannot be re
     let answer: Effect.Effect<{ rows: Map<typeof pump, ReadingRow> }, Refused> = Effect.succeed({
       rows: new Map([[pump, row(10.4)]]),
     });
-    readings.publish(NAME, declared, () => Effect.suspend(() => answer));
+    const withdraw = readings.publish(NAME, declared, () => Effect.suspend(() => answer));
+    expect(readings.publishes(NAME)).toBe(true);
     expect(() => readings.publish(NAME, declared, () => answer)).toThrow("already published");
     expect(yield* check()).toEqual({ state: "unchanged" });
 
@@ -64,6 +71,13 @@ effectTest("Any caller publishes and consumes by name, and whatever cannot be re
         reason: expect.stringContaining(reason),
       });
     }
+    withdraw();
+    expect(readings.publishes(NAME)).toBe(false);
+    expect(yield* consume(readings)).toEqual({
+      ok: false,
+      reason: "nothing on this computer publishes pod.flow",
+    });
+    readings.publish(NAME, declared, () => answer);
     const [fan, coil] = ["fan-1", "coil-1"].map((key) =>
       decisionSubject({ keyKind: "UniqueId", key: uniqueIdSchema.parse(key) }),
     ) as [typeof pump, typeof pump];

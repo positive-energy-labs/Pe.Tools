@@ -7,6 +7,148 @@ export interface BundledPeaSkill {
   content: string;
 }
 
+export const podExample = {
+  manifest: String.raw`{
+  "schemaVersion": 2,
+  "id": "pipe-sizes",
+  "name": "Pipe sizes",
+  "version": "1.0.0",
+  "description": "Choose a diameter for each pipe of the first piping system",
+  "entrypoints": [],
+  "cells": {
+    "maxVelocity": { "home": "setting", "label": "Max velocity", "default": 8,
+      "domain": { "kind": "number", "unit": "ft/s", "exclusiveMin": 0 } },
+    "chosen": { "home": "work", "per": "subject", "record": true, "label": "Chosen diameter",
+      "domain": { "kind": "number", "unit": "in", "exclusiveMin": 0 } }
+  },
+  "readings": {
+    "publishes": { "pipe-sizes.pipes": { "fields": {
+      "flow": { "label": "Flow", "unit": "gpm", "tolerance": 0.5 },
+      "chosen": { "label": "Chosen", "unit": "in" }
+    } } },
+    "consumes": ["mep.system.members"]
+  }
+}`,
+  page: String.raw`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Pipe sizes</title>
+<meta name="pe-needs" content="document">
+<link rel="stylesheet" href="/pages/pe.css">
+<script src="/pages/pe.js"></script>
+<p id="says" role="status"></p>
+<p id="limit"></p>
+<button id="undo">Undo my last choice</button>
+<table><tbody id="pipes"></tbody></table>
+<script type="module">
+  const PIPES = "mep.system.members";
+  const at = (id) => document.getElementById(id);
+  const says = (text) => { at("says").textContent = text; };
+  const rows = new Map();
+  let pipes = null, recorded = [], cells = null;
+
+  const chosenOf = (pipe) => cells.get("chosen", pipe.uniqueId)?.value ?? null;
+  const gpm = ({ value }) => (value === null ? null : Number((value * 448.831).toFixed(1)));
+  const words = (value) => (value === null ? "" : String(value));
+
+  async function save(pipe, input) {
+    if (input.value === input.dataset.was) return;
+    const now = words(chosenOf(pipe));
+    if (now !== input.dataset.was) {
+      input.dataset.was = now;
+      return says("This changed to " + (now || "nothing") + " while you were typing. Press Enter to save " + (input.value || "nothing") + ".");
+    }
+    const answer = await cells.set("chosen", input.value.trim() || null, pipe.uniqueId);
+    says(answer.ok ? "" : (answer.refused?.[0]?.reason ?? answer.error));
+  }
+
+  async function record(pipe) {
+    const answer = await cells.record("chosen", pipe.uniqueId, "Sized on the Page");
+    await readRecorded();
+    says(answer.ok ? "" : answer.error);
+  }
+
+  function rowOf(pipe) {
+    const row = document.createElement("tr");
+    const [name, choice, team, act] = [0, 1, 2, 3].map(() => row.insertCell());
+    const input = document.createElement("input");
+    const button = document.createElement("button");
+    name.textContent = pipe.name;
+    input.setAttribute("aria-label", "Diameter of " + pipe.name + " in inches");
+    input.dataset.was = "";
+    input.addEventListener("keydown", (event) => { if (event.key === "Enter") save(pipe, input); });
+    input.addEventListener("blur", () => save(pipe, input));
+    button.textContent = "Record " + pipe.name;
+    button.addEventListener("click", () => record(pipe));
+    choice.append(input);
+    act.append(button);
+    at("pipes").append(row);
+    return { row, input, team };
+  }
+
+  function draw() {
+    if (!cells) return;
+    const { value, staged } = cells.get("maxVelocity") ?? {};
+    at("limit").textContent = "Max velocity " + (staged?.[0].value ?? value) + " ft/s";
+    if (!pipes) return;
+    for (const pipe of pipes) {
+      if (!rows.has(pipe.uniqueId)) rows.set(pipe.uniqueId, rowOf(pipe));
+      const { input, team } = rows.get(pipe.uniqueId);
+      const now = words(chosenOf(pipe));
+      if (input.value === input.dataset.was || input.value === now) input.value = input.dataset.was = now;
+      const kept = recorded.find(({ element }) => element === pipe.uniqueId);
+      team.textContent = !kept ? "" : kept.contested ? "People disagree" : kept.value + " " + kept.unit + " by " + kept.by;
+    }
+    for (const [id, { row }] of rows)
+      if (!pipes.some(({ uniqueId }) => uniqueId === id)) { row.remove(); rows.delete(id); }
+    publish();
+  }
+
+  async function publish() {
+    const answer = await pe.publish("pipe-sizes.pipes", pipes.map((pipe) => ({
+      element: pipe.uniqueId,
+      label: pipe.name,
+      values: {
+        flow: { value: gpm(pipe.flowCubicFeetPerSecond), unit: "gpm" },
+        chosen: { value: chosenOf(pipe), unit: "in" },
+      },
+    })));
+    if (!answer.ok) says(answer.error);
+  }
+
+  async function readPipes() {
+    const all = await pe.consume(PIPES, { request: { domain: "piping" } });
+    if (!all.ok) return says(all.reason);
+    const [first] = all.value.systems;
+    if (!first) return says("This model has no piping system.");
+    const one = await pe.consume(PIPES, { request: { domain: "piping", systemUniqueId: first.uniqueId } });
+    if (!one.ok) return says(one.reason);
+    pipes = one.value.elements.filter(({ kind }) => kind === "curve");
+    draw();
+  }
+
+  async function readRecorded() {
+    const answer = await cells.recorded("chosen");
+    if (!answer.ok) return says(answer.error);
+    recorded = answer.values;
+    draw();
+  }
+
+  at("undo").addEventListener("click", async () => {
+    const answer = await cells.undo();
+    says(answer.ok ? "" : answer.error);
+  });
+  if (pe.doc === null) says("Open this Page on a model.");
+  else {
+    cells = await pe.cells(draw);
+    pe.followReading(PIPES, readPipes);
+    await readPipes();
+    await readRecorded();
+  }
+</script>
+</html>`,
+};
+
 export const bundledPeaSkills: readonly BundledPeaSkill[] = [
   ...corePeaSkills,
   {
@@ -41,6 +183,15 @@ pe.sameDocumentAct(first, second) compares the key and full fence. Before using 
 pe.state options: { reduce, base, render = () => {}, describe = () => "", local = [] }. reduce(state, event, { origin, seq, at }); declare agent events in script#pe-agent[type="application/json"]. k.fire(event) waits for a committed row; nav and local event types stay in this tab. The returned k has k.state and k.fire(event).
 
 A Page inside a Pod keeps the values people and you choose in the cells its pod.json declares, not in pe.state: const cells = await pe.cells(render). render(cells) runs after every load and edit. cells.get(name) answers a setting as { value, by, staged? } (by is the tier or default it came from; staged lists unsaved tier drafts); cells.get(name, uniqueId) answers one element's value of a per-element cell as { value, by } or undefined, and cells.elements(name) lists every { element, value, by }. cells.set(name, value, at) and cells.edit([{ cell, value, at }, ...], label) stage values: at is the element's UniqueId for a per-element cell and the tier (user, firm, project; user when left out) for a setting; null clears. They answer { ok: true } or { ok: false, error, refused: [{ cell, at, reason }] }; show each reason beside its cell and never retry it silently. Save a typed value when the person is done (Enter or leaving the field), not on each key: keep the typed text in the Page until then, and if the value under it changed meanwhile, say so and let them save again instead of saving over it. A Page's own edits are sent in order and never refuse each other. cells.undo() takes back this person's own last step and nobody else's. cells.problems() lists what stops the Page from keeping values, and cells.refresh() reads again. Pass UniqueIds and plain values only: the drafts are per model, saved by the host, shown in History, and a setting staged from a Page is saved in Settings like any other.
+
+Recording shares a chosen value with the team. A draft stays on this computer; a recorded value is a file in the project folder that coworkers read. Only a per-element cell declared with "record": true can be recorded. await cells.recorded(name) reads the folder and answers { ok: true, values, unusable } or { ok: false, error }. values lists { element, value, unit, by, at, why, contested }; contested is true when people recorded different values and value is then the newest. unusable above 0 means a coworker's file may still be arriving. Nothing tells the Page when a coworker records, so read again before you rely on it. await cells.record(name, uniqueId, why) records the value chosen for that element now, with the cell's label and unit from pod.json, and answers { ok: true } or { ok: false, error }. It is checked against what your last cells.recorded(name) read, so call that first and show who recorded what. If a coworker has recorded something you have not read, nothing is written and error says what it is: call cells.recorded again, show it, and let the person decide. It is also refused when the cell is not marked, when nothing is chosen, when the model has no project folder, and when this computer has never seen an Autodesk sign-in. Record only when a person presses something that says so. cells.undo() does not take back a recorded value.
+
+A reading is a set of rows about elements that others use by name. pod.json declares the names a Pod publishes and consumes.
+- await pe.consume(name, { request, expectedDocument }) reads a declared name for the Page's model and never throws for a missing one: it answers { ok: false, reason }, so show reason. Another Pod's or a built-in product's reading (rooms.cfm) answers { ok: true, fields, rows, modelChanged? } with rows of { element, label, values: { <field>: { value, unit } }, facts? }. modelChanged: true means the model was edited, saved, synchronized or reopened after another Pod's Page published these rows, so they may be old: say so beside them, for example "The model changed since these were read. Open <the Pod>'s Page to update them." It is absent otherwise. A read-only Revit operation (mep.system.members) answers { ok: true, value }, the same value pe.read gives; request is its input and expectedDocument is optional, as in pe.read. A name missing from consumes is refused, except one this Pod publishes itself.
+- pe.followReading(name, listener) calls listener() when that reading may have changed: its rows were replaced or withdrawn, the model changed, a Pod was added or edited, or the Page reconnected. Read it again with pe.consume. It returns an unsubscribe function.
+- await pe.publish(name, rows) replaces the whole reading for the Page's model. rows are { element, label, values, facts? }: element is a UniqueId listed once, values holds every declared field and no other, as { value, unit }, with exactly the declared unit (leave unit out when none is declared) and value null when it is not known. It answers { ok: true }, or { ok: false, error } naming the row and field, and then the earlier rows stand. Publish again after every change, for example at the end of render, and after every new read of the model even when the rows came out equal: that is what clears modelChanged. Rows count as read at the model state this Page last read: its last Revit operation read, or the end of its last successful script, so a script's own edit does not mark them and somebody else's later edit does. Publishing again without a new read does not clear the mark. Equal rows with no mark to clear notify nobody.
+- await pe.withdraw(name) takes the rows back.
+Published rows live in the running host only. After Pe restarts, or before the Page has been opened on that model, a consumer gets { ok: false, reason }, never empty rows; rows: [] means the Page looked and found none. A Pod that is removed, turned off or stops declaring the name is withdrawn.
 `,
   },
   {
@@ -202,7 +353,7 @@ You can write the Pod and declare scripts offline. Bootstrap supplies machine re
 
 A Pod is one folder under Pods/<folder>/ in a content home. It holds pod.json and authored files: C# scripts, Pages, skills, settings, assets and guides. Everything a tool needs travels in that folder. A folder without pod.json is not a Pod. The host admits one bounded membership set; build debris, run output, Page state is machine state and never sit in the Pod.
 
-pod.json holds schemaVersion (2), id, name, version, description, entrypoints, an optional for, and optional cells and readings; write nothing else in it. cells declares the values a Pod keeps: "cells": { "<name>": { "home": "setting" | "work", "domain": <domain>, "label"?, "default"?, "per"?: "subject", "record"?: true } }. A setting cell is one value per user, firm and project tier and appears under the Pod's id in Settings. A work cell is a saved draft per model; per: "subject" keeps one value per element, and record marks a value History should name. A domain is { "kind": "number", "unit"?, "min"?, "exclusiveMin"?, "max"? }, { "kind": "text", "shape": { "type": "string" } }, { "kind": "enum", "shape": { "enum": [...] } }, { "kind": "value", "shape": <JSON Schema> } for anything else (a boolean is { "type": "boolean" }), or { "kind": "object", "fields": { "<field>": <domain> } }. Cell names are letters and digits starting with a letter. readings declares { "publishes"?: { "<pod>.<name>": <declaration> }, "consumes"?: ["<owner>.<name>"] }. The Pod id is also its Work route and setting owner, so an id equal to a built-in screen, Work route or setting owner is refused with the reason, and one bad cell is reported by name while the others keep working. Values already saved outlive a broken pod.json: they stay readable and refuse edits with the reason until the file is mended. Libraries offer operations for JSON members; do not bind a JSON file to an operation in the manifest.
+pod.json holds schemaVersion (2), id, name, version, description, entrypoints, an optional for, and optional cells and readings; write nothing else in it. cells declares the values a Pod keeps: "cells": { "<name>": { "home": "setting" | "work", "domain": <domain>, "label"?, "default"?, "per"?: "subject", "record"?: true } }. A setting cell is one value per user, firm and project tier and appears under the Pod's id in Settings. A work cell is a saved draft per model; per: "subject" keeps one value per element, and record: true, with per: "subject" only, lets a person record that value for the team with cells.record. A domain is { "kind": "number", "unit"?, "min"?, "exclusiveMin"?, "max"? }, { "kind": "text", "shape": { "type": "string" } }, { "kind": "enum", "shape": { "enum": [...] } }, { "kind": "value", "shape": <JSON Schema> } for anything else (a boolean is { "type": "boolean" }), or { "kind": "object", "fields": { "<field>": <domain> } }. Cell names are letters and digits starting with a letter. readings declares { "publishes"?: { "<this pod's id>.<name>": { "fields": { "<field>": { "label"?, "unit"?, "tolerance"? } } } }, "consumes"?: ["<name>"] }. A published name starts with this Pod's own id and a dot, in lowercase letters, digits and hyphens; any other name is refused with its owner. tolerance is the difference that does not count as a change when a recorded value is checked against it. consumes lists published names (rooms.cfm, <other pod>.<name>) and read-only Revit operations (mep.system.members). The Pod id is also its Work route and setting owner, so an id equal to a built-in screen, Work route or setting owner is refused with the reason, and one bad cell is reported by name while the others keep working. Values already saved outlive a broken pod.json: they stay readable and refuse edits with the reason until the file is mended. Libraries offer operations for JSON members; do not bind a JSON file to an operation in the manifest.
 
 ### Scripts: one key, every door
 
@@ -223,6 +374,20 @@ Page code is what skill:@product/skills/make-page steps 3 and 4 describe (pe.tar
 - It draws with no target without throwing, and never names another document than its address's. Whoever opens it names the document; it declares <meta name="pe-needs" content="document"> when it needs one.
 - What a script answered goes into the event log unchanged, for example await k.fire({ type: "compared", rows }), so the rows on screen are the rows you get from the same key.
 - Its HTML declares the events you may append in a <script type="application/json" id="pe-agent"> block (make-page step 4), and its describe text says what the Page currently shows.
+
+### The grid beside a Page
+
+You write no grid. When pod.json declares at least one per: "subject" cell and at least one published reading, the app shows a grid beside the Pod's Page on a model. Its rows are the elements the Page published, with the label and fields read-only, followed by one column per per-element cell that a person types into. Number, text and enum cells are edited there; value and object cells are shown and edited on the Page. Both sides edit the same drafts: a value typed in the grid calls the Page's render(cells), and undo works from either. An element with a chosen value that the Page no longer lists stays in the grid under its UniqueId. Until the Page publishes, the grid says so. A Pod without both shows no grid, and neither does a Page opened alone at its /pages/ address or with no model.
+
+### A complete example
+
+A setting, a recorded per-element cell, one reading published, one consumed, and the grid. pod.json:
+
+${podExample.manifest}
+
+pages/sizes/index.html:
+
+${podExample.page}
 
 ### Pages on the Revit toolbar
 

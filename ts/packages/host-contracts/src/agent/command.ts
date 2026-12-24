@@ -126,6 +126,7 @@ export interface Command<I = unknown, R = unknown> {
   };
   writeBoundary?: import("./write-intent.ts").WriteBoundaryBinding;
   announce?: true;
+  takesDocument?: true;
   autoAdopt?: true;
   native?: readonly string[];
   target?(input: I): ExecutionTarget;

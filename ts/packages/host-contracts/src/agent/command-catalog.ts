@@ -18,6 +18,7 @@ import {
   threadPresenceSchema,
   type PeApi,
 } from "../pe-api.ts";
+import { readingPublicationSchema } from "./reads/pods.ts";
 import {
   actionReceiptSchema,
   actionStatusSchema,
@@ -391,6 +392,13 @@ export const httpRoutes = {
         namedReads: true,
       },
     },
+  ),
+  "readings.publish": pe(
+    "POST",
+    "/pe/readings",
+    readingPublicationSchema,
+    z.object({ ok: z.boolean(), error: z.string().optional() }),
+    axes("Document", "SessionWrite", "Bounded"),
   ),
   "space.pin": pe(
     "POST",

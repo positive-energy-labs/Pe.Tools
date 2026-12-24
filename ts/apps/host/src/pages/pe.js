@@ -233,6 +233,14 @@
     if (expected && (expected.key !== target || !expected.fence))
       throw Error("Expected the opening of this Page's document.");
   };
+  let modelReadAt;
+  const readModelAt = ({ fence, revision }) => {
+    if (
+      JSON.stringify(modelReadAt?.fence) !== JSON.stringify(fence) ||
+      modelReadAt.revision < revision
+    )
+      modelReadAt = { fence, revision };
+  };
   const operationRead = async (key, request, expected) => {
     checkOpening(expected);
     if (expected && RUNTIME.operations[key] === "nothing")
@@ -250,8 +258,14 @@
   };
   pe.read = async (key, request = {}, expectedDocument) => {
     const read = key.replace(/^op:/, "");
-    if (Object.hasOwn(RUNTIME.operations, read))
-      return (await json(await operationRead(read, request, expectedDocument))).value ?? null;
+    if (Object.hasOwn(RUNTIME.operations, read)) {
+      const response = await operationRead(read, request, expectedDocument);
+      const answer = await json(response);
+      const revision = response.headers.get("x-pe-resolved-revision");
+      const opened = revision && openingOf(response);
+      if (opened) readModelAt({ fence: opened.fence, revision: Number(revision) });
+      return answer.value ?? null;
+    }
     if (expectedDocument) throw Error(`'${read}' selects its evidence in its request`);
     const answer = await json(
       await whenDiscovered(() => client.response("reads.value", { body: { read, args: request } })),
@@ -455,7 +469,10 @@
     const answered = row.result ?? row.evidence?.result;
     const record = answered && typeof answered === "object" ? answered : null;
     pe.lastRun = record;
-    if (row.state === "succeeded" && record?.status === "Succeeded") return record.data ?? null;
+    if (row.state === "succeeded" && record?.status === "Succeeded") {
+      if (record.changes?.after) readModelAt(record.changes.after.basis);
+      return record.data ?? null;
+    }
     const why = (record?.diagnostics || [])
       .filter((d) => d.severity === "Error")
       .map((d) => d.message.split("\n")[0])
@@ -1067,6 +1084,7 @@
       retryMs = 1000;
       heard = Date.now();
       workChanged(null);
+      readingChanged(null);
       if (streamOpened) catalogChanged();
       streamOpened = true;
     };
@@ -1087,6 +1105,10 @@
     es.addEventListener("work", (message) => {
       heard = Date.now();
       workChanged(JSON.parse(message.data));
+    });
+    es.addEventListener("reading", (message) => {
+      heard = Date.now();
+      readingChanged(JSON.parse(message.data));
     });
     es.addEventListener("file", (message) => {
       heard = Date.now();
@@ -1111,18 +1133,78 @@
   const workChanged = (key) => {
     for (const changed of workListeners) changed(key);
   };
+  const readingListeners = new Set();
+  const readingChanged = (dep) => {
+    for (const changed of readingListeners) changed(dep);
+  };
+  const subjectOf = (id) =>
+    `UniqueId:${String(id).replace(/[%:~@#/]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
+  const elementOf = (subject) =>
+    /^UniqueId:[^~@#]*$/.test(subject) ? decodeURIComponent(subject.slice(9)) : subject;
+  const podOf = (call) => {
+    const pod = /^page:@([^/]+)\/pages\//.exec(pe.page || "")?.[1];
+    if (!pod) throw new Error(`${call} is for a Page inside a Pod`);
+    return pod;
+  };
+  const noModel = "This Page was opened on no model";
+  pe.consume = async (name, { request = {}, expectedDocument } = {}) => {
+    const pod = podOf("pe.consume");
+    if (target === null) return { ok: false, reason: noModel };
+    if (Object.hasOwn(RUNTIME.operations, name)) {
+      const declared = await pe.read("pods.product", { pod });
+      if (!declared?.consumes.includes(name))
+        return {
+          ok: false,
+          reason: `pod.json of '${pod}' does not declare that it consumes '${name}'.`,
+        };
+      return pe.read(name, request, expectedDocument).then(
+        (value) => ({ ok: true, value }),
+        (error) => ({ ok: false, reason: error.message }),
+      );
+    }
+    const answer = await pe.read("readings.value", { name, document: target });
+    if (!answer.ok) return answer;
+    const rows = answer.rows.map(({ subject, ...row }) => ({
+      element: elementOf(subject),
+      ...row,
+    }));
+    return { ...answer, rows };
+  };
+  pe.followReading = (name, listener) => {
+    const heard = [null, `document:${target}`, `reading:${name}/${target}`];
+    const hear = (changed) => void (heard.includes(changed) && listener());
+    readingListeners.add(hear);
+    const unfollow = pe.followCatalog(() => listener());
+    return () => {
+      readingListeners.delete(hear);
+      unfollow();
+    };
+  };
+  let publishing = Promise.resolve();
+  const publish = async (name, rows) => {
+    podOf("pe.publish");
+    if (target === null) return { ok: false, error: noModel };
+    const body = {
+      name,
+      document: target,
+      ...(modelReadAt !== undefined && { readAt: modelReadAt }),
+      rows: rows && rows.map(({ element, ...row }) => ({ subject: subjectOf(element), ...row })),
+    };
+    const sent = publishing.then(() =>
+      sendAct(() => client.response("readings.publish", { body })).then(json),
+    );
+    publishing = sent.catch(() => {});
+    return sent;
+  };
+  pe.publish = (name, rows) => publish(name, [...rows]);
+  pe.withdraw = (name) => publish(name, null);
   pe.cells = async (render = () => {}) => {
-    const pod = /^page:@([^/]+)\//.exec(pe.page || "")?.[1];
-    if (!pod) throw new Error("pe.cells is for a Page inside a Pod");
-    const subjectOf = (id) =>
-      `UniqueId:${String(id).replace(/[%:~@#/]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
-    const elementOf = (subject) =>
-      /^UniqueId:[^~@#]*$/.test(subject) ? decodeURIComponent(subject.slice(9)) : subject;
+    const pod = podOf("pe.cells");
     const view = (route, query) =>
       whenDiscovered(() => client.response("work.get", { params: { route }, query })).then((r) =>
         r.status === 404 ? null : json(r),
       );
-    const held = { work: null, settings: null, drafts: {} };
+    const held = { work: null, settings: null, product: null, drafts: {} };
     const setting = (name) => held.settings?.declared?.[`${pod}.${name}`]?.home;
     let running = Promise.resolve();
     let waiting = null;
@@ -1138,6 +1220,7 @@
         "settings.machine",
         target === null ? {} : { document: target },
       );
+      const product = await pe.read("pods.product", { pod });
       const work = target === null ? null : await view(pod, { target });
       const homes = { user: "user", firm: "firm", project: settings.projectHome };
       const declares = Object.keys(settings.declared ?? {}).some((name) =>
@@ -1153,7 +1236,7 @@
           ]),
         ),
       );
-      Object.assign(held, { settings, work, drafts });
+      Object.assign(held, { settings, product, work, drafts });
     };
     let sending = Promise.resolve();
     const own = new Map();
@@ -1225,7 +1308,85 @@
         })),
       };
     };
+    const saw = new Map();
+    const team = async (name, key, input) => {
+      const cell = held.product?.cells[name];
+      const error =
+        target === null
+          ? noModel
+          : !cell
+            ? `pod.json declares no cell '${name}'`
+            : !cell.record
+              ? `The cell '${name}' is not marked "record": true in pod.json, so it cannot be recorded`
+              : null;
+      if (error) return { ok: false, error };
+      try {
+        const row = await act(
+          key,
+          input(cell),
+          key === "decisions.record" ? await pe.documentAct() : undefined,
+        );
+        return row.state === "succeeded"
+          ? { ok: true, result: row.result }
+          : { ok: false, error: row.message || row.error || `${key} ${row.state}` };
+      } catch (failure) {
+        return { ok: false, error: failure.message };
+      }
+    };
     const cells = {
+      async recorded(name) {
+        if (target !== null) {
+          if (!held.settings.projectHome) await load();
+          if (!held.settings.projectHome)
+            return {
+              ok: false,
+              error: "This model has no project folder yet, and recorded decisions are kept there.",
+            };
+        }
+        const read = await team(name, "decisions.read", () => ({}));
+        if (!read.ok) return read;
+        const { decisions, unusable } = read.result;
+        const mine = decisions.filter(
+          ({ key }) => key.product === pod && key.cell === name && !key.ruling && !key.pair,
+        );
+        saw.set(name, new Map(mine.map(({ key, replaces }) => [key.subject, replaces])));
+        const values = mine
+          .filter(({ inEffect, contested }) => inEffect || contested)
+          .map(({ key, inEffect, contested }) => ({
+            element: elementOf(key.subject),
+            value: inEffect?.decision.value,
+            unit: inEffect?.decision.unit,
+            by: inEffect?.decision.recordedBy,
+            at: inEffect?.decision.recordedAt,
+            why: inEffect?.decision.why,
+            contested,
+          }));
+        return { ok: true, values, unusable };
+      },
+      async record(name, element, why = "") {
+        await sending.catch(() => {});
+        const chosen = cells.get(name, element);
+        if (held.product?.cells[name]?.record && !chosen)
+          return { ok: false, error: "Nothing is chosen for this element yet" };
+        const subject = subjectOf(element);
+        const { result, ...answer } = await team(name, "decisions.record", ({ label, unit }) => ({
+          decision: {
+            kind: "value",
+            key: { product: pod, cell: name, subject },
+            label,
+            value: chosen.value,
+            ...(unit && { unit }),
+            why,
+          },
+          saw: saw.get(name)?.get(subject) ?? [],
+          ...(chosen.by === "pea" && { proposedBy: { kind: "pea" } }),
+        }));
+        if (answer.ok) {
+          if (!saw.has(name)) saw.set(name, new Map());
+          saw.get(name).set(subject, result.standing.replaces);
+        }
+        return answer;
+      },
       problems: () => held.work?.problems ?? [],
       get(name, element) {
         const home = setting(name);
@@ -1290,6 +1451,7 @@
         : !key || (key.route === pod && key.target === target);
       if (mine) cells.refresh().catch(console.error);
     });
+    pe.followCatalog(() => void cells.refresh().catch(console.error));
     return cells;
   };
   let stateMounted = false;

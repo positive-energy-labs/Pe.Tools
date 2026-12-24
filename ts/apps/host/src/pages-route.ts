@@ -182,9 +182,9 @@ let pageCatalog: CatalogObserver | undefined;
 export const bindPageCatalog = (observe: CatalogObserver) => {
   pageCatalog = observe;
 };
-type WorkObserver = (notify: (work: Agent.WorkKey) => void) => () => void;
-let pageWork: WorkObserver | undefined;
-export const bindPageWork = (observe: WorkObserver) => void (pageWork = observe);
+type LiveObserver = (say: (event: "work" | "reading", data: unknown) => void) => () => void;
+let pageLive: LiveObserver | undefined;
+export const bindPageLive = (observe: LiveObserver) => void (pageLive = observe);
 type PageLive = {
   writeDiagnostic?(entry: Effect.Effect<void>): Promise<void>;
 };
@@ -583,7 +583,7 @@ export function createPagesHandler(
           if (event === "file") say("file", data);
         });
         const uncatalog = catalog?.(() => say("catalog")) ?? (() => {});
-        const unwork = pageWork?.((work) => say("work", work)) ?? (() => {});
+        const unlive = pageLive?.(say) ?? (() => {});
         const beat = setInterval(() => say("ping"), HEARTBEAT_MS);
         stop = () => {
           last = Infinity;
@@ -592,7 +592,7 @@ export function createPagesHandler(
           unfollow();
           unhear();
           uncatalog();
-          unwork();
+          unlive();
           try {
             controller.close();
           } catch (error) {
