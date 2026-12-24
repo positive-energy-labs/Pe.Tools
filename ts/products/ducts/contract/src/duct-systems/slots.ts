@@ -1,19 +1,13 @@
-import {
-  DUCTS_CRITERIA_CELLS,
-  isCriteriaCell,
-  type DuctFirmLine,
-  type DuctsInputs,
-} from "../duct-inputs.ts";
+import { DUCTS_CRITERIA_CELLS, isCriteriaCell, type DuctFirmLine } from "../duct-inputs.ts";
 import { slotLayer } from "../system-work.ts";
-import { cellSource, type CellLayer, type SheetSlot } from "@pe/host-contracts/agent/slots";
+import type { SheetSlot } from "@pe/host-contracts/agent/slots";
 import { settingLayer } from "@pe/host-contracts/agent/setting-owners";
 import { sheetCells } from "@pe/host-contracts/agent/product";
-import { ductsSettings, ENGINE_DEFAULT_NO_SHARED_ROOT } from "../product.ts";
+import { ductsSettings } from "../product.ts";
 import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import { product } from "./product.ts";
 
 export type DesignSlotRead = {
-  readonly criteria?: DuctsInputs["criteria"];
   readonly firm?: DuctFirmLine;
   readonly settings?: Record<string, readonly SettingTierRead[]>;
   readonly network?: Parameters<typeof slotLayer>[0];
@@ -43,7 +37,9 @@ export const designCalcSlot = {
         .filter(isCriteriaCell)
         .flatMap((cell) => {
           const binding = criteria[cell];
-          if (!binding || (binding.home.at !== "local" && binding.home.at !== "store")) return [];
+          const setting = ductsSettings[`setting.ducts.${cell}`];
+          if (!binding || !setting) return [];
+          if (binding.home.at !== "local" && binding.home.at !== "store") return [];
           return [
             [
               cell,
@@ -51,22 +47,7 @@ export const designCalcSlot = {
                 ...binding,
                 home: binding.home,
                 per: "route" as const,
-                model: (read: DesignSlotRead): CellLayer | null => {
-                  const [key, side] = DUCTS_CRITERIA_CELLS[cell].layer;
-                  const at = read?.criteria?.[key],
-                    resolved = at && "supply" in at ? (side ? at[side] : undefined) : at;
-                  if (!resolved || resolved.value == null) return null;
-                  const refused =
-                    (resolved.source === "default" || resolved.source === "firm") &&
-                    read?.firm &&
-                    "refused" in read.firm;
-                  return {
-                    value: resolved.value,
-                    source: refused ? "default" : cellSource(resolved.source),
-                    ref: refused ? ENGINE_DEFAULT_NO_SHARED_ROOT : (resolved.ref ?? undefined),
-                    ...(resolved.units ? { unit: resolved.units } : {}),
-                  };
-                },
+                model: (read: DesignSlotRead) => settingLayer(setting, read?.settings?.ducts),
               },
             ],
           ];

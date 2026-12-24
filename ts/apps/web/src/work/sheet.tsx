@@ -92,14 +92,17 @@ const bindingPath = ({ binding, row }: StateCellData): [string, ...string[]] => 
   const [first = binding, ...rest] = binding.split(".");
   return [first, ...rest, ...(row === undefined ? [] : [row])];
 };
-const sourceWords = ({ cell, ref }: Row, model: string) =>
-  [
-    cell.source === "none" ? "no value" : ref ? `${cell.source} ${ref}` : cell.source,
-    cell.drift.stagedDiffersFromModel === true && `model ${model || "blank"}`,
+const sourceWords = ({ cell, ref }: Row, model: string) => {
+  const from = (words: string) => (ref ? `${words} ${ref}` : words);
+  const differs = cell.drift.stagedDiffersFromModel === true;
+  return [
+    cell.source === "none" ? "no value" : differs ? cell.source : from(cell.source),
+    differs && from(`model ${model || "blank"}`),
     cell.freshness !== "fresh" && cell.freshness,
   ]
     .filter(Boolean)
     .join(" · ");
+};
 
 const COLUMNS: readonly GridColumn<Row>[] = [
   { key: "cell", label: "cell", width: 144, editable: false },
