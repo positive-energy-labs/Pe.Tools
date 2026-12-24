@@ -450,7 +450,10 @@ export async function verifyThemeBootAndWebViewYield(
   });
 }
 
-async function editAndStageFirmDucts(
+const STAGED_OVER_CHANGED_FILE =
+  "The file changed on disk after these edits were staged; discard them and stage again";
+
+async function typeFirmDucts(
   page: BrowserPage,
   browserInput: ReturnType<typeof gestures>,
   exceptions: unknown[],
@@ -491,21 +494,27 @@ async function editAndStageFirmDucts(
     "Stage button enabled after typing",
     15_000,
   );
+}
+
+async function stageFirmDucts(
+  page: BrowserPage,
+  browserInput: ReturnType<typeof gestures>,
+  exceptions: unknown[],
+): Promise<void> {
   await browserInput.click({ role: "button", name: "Stage ducts firm settings" });
   await wait(
     async () => {
       assert.deepEqual(exceptions, [], "browser threw during Stage");
       const s = await page.evaluate(() => ({
-        disabled:
-          document
-            .querySelector<HTMLButtonElement>('button[aria-label="Save ducts settings at firm"]')
-            ?.getAttribute("aria-disabled") ?? null,
+        staged: !!document.querySelector(
+          'button[aria-label="Discard staged ducts firm settings"]:not([aria-disabled="true"])',
+        ),
         alert: document.querySelector('[role="alert"]')?.textContent ?? null,
       }));
       if (s.alert) throw new Error(`/settings Stage showed alert: ${s.alert}`);
-      return s.disabled !== "true" ? s : undefined;
+      return s.staged ? s : undefined;
     },
-    "Save button enabled after Stage",
+    "typing staged",
     30_000,
   );
 }
@@ -553,8 +562,19 @@ export async function verifySettingsFirmAndConflictSave(options: {
   );
 
   for (const friction of [0.09, 0.1]) {
-    await editAndStageFirmDucts(page, browserInput, exceptions, { designFriction: friction });
-    await browserInput.click({ role: "button", name: "Save ducts settings at firm" });
+    await typeFirmDucts(page, browserInput, exceptions, { designFriction: friction });
+    await stageFirmDucts(page, browserInput, exceptions);
+    await wait(
+      async () => {
+        const pressed = await browserInput.click({
+          role: "button",
+          name: "Save ducts settings at firm",
+        });
+        return pressed.outcome === "done" ? true : undefined;
+      },
+      `Save ${friction} pressed`,
+      30_000,
+    );
     await wait(
       async () => {
         assert.deepEqual(exceptions, [], "browser threw during Save");
@@ -578,24 +598,53 @@ export async function verifySettingsFirmAndConflictSave(options: {
     assert.equal(disk.designFriction, friction);
   }
 
+  await typeFirmDucts(page, browserInput, exceptions, { designFriction: 0.12 });
   await writeFile(ductsPath, `${JSON.stringify({ designFriction: 0.15 }, null, 2)}\n`, "utf8");
-  await editAndStageFirmDucts(page, browserInput, exceptions, { designFriction: 0.12 });
+  await stageFirmDucts(page, browserInput, exceptions);
   const actionsBefore = actionResponses.length;
-  await browserInput.click({ role: "button", name: "Save ducts settings at firm" });
-  const conflict = await wait(
+  let pressed = false;
+  const refusedBy = await wait(
     async () => {
       assert.deepEqual(exceptions, [], "browser threw during conflict Save");
-      const http409 = actionResponses.slice(actionsBefore).find((r) => r.status === 409);
-      const alertText = await page.evaluate(
-        () => document.querySelector('[role="alert"]')?.textContent?.trim() ?? null,
-      );
-      return http409 && alertText ? { status: http409.status, alertText } : undefined;
+      const save = await page.evaluate(() => {
+        const button = document.querySelector('button[aria-label="Save ducts settings at firm"]');
+        return {
+          disabled: button?.ariaDisabled === "true",
+          busy: button?.ariaBusy === "true",
+          why:
+            document.getElementById(button?.getAttribute("interestfor") ?? "")?.textContent ?? null,
+          alert: document.querySelector('[role="alert"] [data-cut]')?.textContent ?? null,
+        };
+      });
+      const answered = actionResponses.slice(actionsBefore);
+      if (answered.length) {
+        assert.deepEqual(
+          answered.map(({ status }) => status),
+          [409],
+        );
+        if (!save.alert) return;
+        assert.ok(
+          save.alert.endsWith(
+            `${ductsPath} changed since its basis was adopted; adopt the current bytes and review the edits again.`,
+          ),
+          save.alert,
+        );
+        return "host 409";
+      }
+      if (save.busy) return;
+      if (save.disabled) {
+        assert.equal(save.why, STAGED_OVER_CHANGED_FILE);
+        return "page";
+      }
+      if (!pressed)
+        pressed =
+          (await browserInput.click({ role: "button", name: "Save ducts settings at firm" }))
+            .outcome === "done";
+      return;
     },
-    "409 conflict surfaced in UI",
+    "conflicting Save refused by the page or the host",
     30_000,
   );
-  assert.equal(conflict.status, 409);
-  assert.match(conflict.alertText, /changed/i);
   const preserved = JSON.parse(await readFile(ductsPath, "utf8")) as { designFriction?: number };
   assert.equal(preserved.designFriction, 0.15, "Conflict Save must preserve external edit (0.15)");
 
@@ -623,7 +672,7 @@ export async function verifySettingsFirmAndConflictSave(options: {
   );
   assert.ok(readResponses.some((r) => r.read === "work.timeline" && r.status === 200));
   console.log(
-    "  [ok] 4. FileEditor firm first-save (0.09), overwrite (0.1), conflict 409 preserving disk (0.15)",
+    `  [ok] 4. FileEditor firm first-save (0.09), overwrite (0.1), conflict refused by ${refusedBy} preserving disk (0.15)`,
   );
 }
 
