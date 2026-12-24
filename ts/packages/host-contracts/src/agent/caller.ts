@@ -30,6 +30,7 @@ const humanCallerSchema = z.strictObject({
   login: z.string().optional(),
   device: z.string().optional(),
   person: personKeySchema.optional(),
+  ownsUnnamed: z.literal(true).optional(),
 });
 const externalCallerSchema = z.strictObject({
   kind: z.literal("external-mcp"),
