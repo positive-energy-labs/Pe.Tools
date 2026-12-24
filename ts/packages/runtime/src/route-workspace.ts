@@ -247,7 +247,7 @@ export interface RouteWorkspaceRegistration extends Agent.HostWorkRegistration {
 
 export type StagedDraft = {
   readonly key: WorkKey;
-  readonly seen?: number;
+  readonly seen: number;
   readonly basis?: (stored: unknown) => unknown;
   readonly cells: readonly {
     readonly target: Agent.CellTarget;
@@ -488,7 +488,7 @@ export class RouteWorkspace {
         held.push({ draft, registration, envelope: { ...envelope, stored } });
       }
       const stale = held.flatMap(({ draft, envelope }) =>
-        draft.seen === undefined || draft.seen === envelope.revision
+        draft.seen === envelope.revision
           ? []
           : draft.cells.map(({ target }) => ({
               target,
@@ -514,24 +514,28 @@ export class RouteWorkspace {
           );
         const patches = draft.cells.flatMap((cell) => cell.patches);
         const applied = patched(patches);
-        const parsed =
-          applied.ok &&
-          usable(registration.spec, this.options.workRoutes.read(route, applied.doc).doc);
-        const refusal = applied.ok
-          ? await registration.admit?.(parsed, [...patches], {
-              scope: draft.key,
-              by,
-              prior: envelope.doc,
-            })
-          : applied;
-        if (refusal || !applied.ok)
+        const named = (error: string, reason: string) => {
+          const alone = draft.cells.flatMap(({ target, patches: own }) => {
+            const single = patched(own);
+            return single.ok ? [] : [{ target, reason: single.hint }];
+          });
           return no(
-            "A cell does not take its value. Nothing was staged.",
-            draft.cells.flatMap(({ target, patches: own }) => {
-              const alone = patched(own);
-              return alone.ok ? [] : [{ target, reason: alone.hint }];
-            }),
+            error,
+            alone.length ? alone : draft.cells.map(({ target }) => ({ target, reason })),
           );
+        };
+        if (!applied.ok)
+          return named("A cell does not take its value. Nothing was staged.", applied.hint);
+        const parsed = usable(
+          registration.spec,
+          this.options.workRoutes.read(route, applied.doc).doc,
+        );
+        const closed = await registration.admit?.(parsed, [...patches], {
+          scope: draft.key,
+          by,
+          prior: envelope.doc,
+        });
+        if (closed) return named(closed.agentHint, closed.agentHint);
         puts.push({
           key: draft.key,
           update: {
@@ -546,7 +550,13 @@ export class RouteWorkspace {
       const outcome = await this.options.run(
         Effect.result(this.options.workWrite.putAll(puts, writer)),
       );
-      if (outcome._tag === "Failure") return no(outcome.failure.message, []);
+      if (outcome._tag === "Failure")
+        return no(
+          outcome.failure.message,
+          drafts.flatMap(({ cells }) =>
+            cells.map(({ target }) => ({ target, reason: outcome.failure.message })),
+          ),
+        );
       for (const { key, revision } of outcome.success) this.#announce(key, revision);
       return {
         ok: true,
@@ -683,7 +693,14 @@ export class RouteWorkspace {
         stale ? "stale_revision" : undefined,
       );
     }
-    const { revision, doc } = outcome.success;
+    return this.#written(scope, outcome.success.revision, outcome.success.doc);
+  }
+
+  async #written(
+    scope: WorkKey,
+    revision: number,
+    doc: unknown,
+  ): Promise<Agent.RouteStateWriteResult> {
     const spec = this.#registry.get(scope.route)?.spec;
     const reading = this.options.workRoutes.read(scope.route, doc);
     const { acks } = await this.#history(scope, revision);
@@ -761,18 +778,23 @@ export class RouteWorkspace {
       if (next.refusal) return refuse("refused", next.refusal, "Re-read the Timeline.");
       if ("homeWrite" in next.ref && undoHome) return undoHome(next.ref);
       if (!next.plan) throw Error("Missing Work step");
+      const outcome = await this.options.run(
+        Effect.result(
+          this.options.workWrite.undoAll(
+            next.plan.map(({ key, head, revisions }) => ({
+              key,
+              revisions,
+              expectedRevision: head,
+            })),
+            writer,
+          ),
+        ),
+      );
+      if (outcome._tag === "Failure")
+        return refuse("refused", outcome.failure.message, "Re-read the Timeline.");
       let result: Agent.RouteStateWriteResult | undefined;
-      for (const { key, head, revisions } of next.plan) {
-        let revision = head;
-        for (const restoreOf of revisions) {
-          result = await this.#commit(
-            key,
-            this.options.workWrite.undo(key, writer, { restoreOf, expectedRevision: revision }),
-          );
-          if (!result.ok) return result;
-          revision = result.revision;
-        }
-      }
+      for (const { key, revision, doc } of outcome.success)
+        result = await this.#written(key, revision, doc);
       return result;
     });
   }

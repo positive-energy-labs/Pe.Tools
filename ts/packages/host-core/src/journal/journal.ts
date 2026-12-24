@@ -76,6 +76,7 @@ import {
   type StepRunner,
   type WorkAdoption,
   type WorkPut,
+  type WorkRestore,
   type WriteEvidence,
 } from "../services.ts";
 import { FactClock } from "../reads/fact-clock.ts";
@@ -91,7 +92,7 @@ import {
   moveWorks,
   putWorks,
   readWork,
-  restoreWork,
+  restoreWorks,
   retireRoutes,
   retireWork,
   settleMove,
@@ -1920,6 +1921,17 @@ export const makeJournal = () =>
         return written;
       });
 
+    const restore = (restores: ReadonlyArray<WorkRestore>, by: Writer) =>
+      guarded("work.undo", by, (tx, caller, at) => {
+        const stored = restoreWorks(tx, restores, caller, workRoutes, at, consuming(tx));
+        if (stored instanceof Refused) return stored;
+        return stored.map(({ doc, revision }, i) => {
+          const key = restores[i]!.key;
+          published(tx, key, revision, at);
+          return { key, doc, revision };
+        });
+      });
+
     const workWrite = WorkWrite.of({
       put: (key, update, by) =>
         publish("work.put", [{ key, update }], by).pipe(
@@ -1927,12 +1939,18 @@ export const makeJournal = () =>
         ),
       putAll: (puts, by, adoption) => publish("work.put-all", puts, by, adoption),
       undo: (key, by, options) =>
-        guarded("work.undo", by, (tx, caller, at) => {
-          const stored = restoreWork(tx, key, options ?? {}, caller, workRoutes, at, consuming(tx));
-          if (stored instanceof Refused) return stored;
-          published(tx, key, stored.revision, at);
-          return { doc: stored.doc, revision: stored.revision };
-        }),
+        restore(
+          [
+            {
+              key,
+              expectedRevision: options?.expectedRevision,
+              revisions: options?.restoreOf === undefined ? undefined : [options.restoreOf],
+              inverse: options?.inverse,
+            },
+          ],
+          by,
+        ).pipe(Effect.map(([written]) => ({ doc: written!.doc, revision: written!.revision }))),
+      undoAll: restore,
       move: (input) =>
         Effect.gen(function* () {
           const at = yield* Clock.currentTimeMillis;
