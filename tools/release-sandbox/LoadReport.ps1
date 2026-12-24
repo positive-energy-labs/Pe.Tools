@@ -3,7 +3,8 @@
 param([Parameter(Mandatory)][string]$InstalledRoot, [Parameter(Mandatory)][string]$Output, [string]$Report)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Machine.ps1"
-$work = (New-Item -ItemType Directory -Force (Join-Path $env:TEMP "pe-load-report-$([guid]::NewGuid().ToString('N'))")).FullName
+$scratch = Join-Path $InstalledRoot 'scratch'; $hadScratch = Test-Path -LiteralPath $scratch
+$work = (New-Item -ItemType Directory -Force (Join-Path $scratch "pe-load-report-$([guid]::NewGuid().ToString('N'))")).FullName
 try {
   if (!$Report) {
     $Report = "$work\sample.r10"
@@ -14,7 +15,6 @@ try {
   $executable = "$InstalledRoot\bin\rhvac\$($reader.entry)"
   Need ($reader -and (Test-Path -LiteralPath $executable -PathType Leaf)) "The install ships no load report reader at $executable"
   [IO.File]::WriteAllText("$work\request.json", (@{ filePath = $Report } | ConvertTo-Json))
-  $hadScratch = Test-Path "$InstalledRoot\scratch"
   $run = Invoke-Tool $executable @('--lane', 'installed', '--root', $InstalledRoot, 'inspect', '--input', "$work\request.json", '--output', "$work\read.json")
   Need ($run.exitCode -eq 0) "The reader exited $($run.exitCode): $($run.stderr)"
   # ConvertFrom-Json in Windows PowerShell refuses the size of a real report.
@@ -23,9 +23,8 @@ try {
   $read = $json.DeserializeObject([IO.File]::ReadAllText("$work\read.json"))
   Need ($read['source']['sha256'] -eq (Get-FileHash -LiteralPath $Report).Hash) 'The reader read other bytes than the report'
   Need ($read['tables'].ContainsKey('Room') -and @($read['tables']['System']['rows']).Count) 'The reader found no rooms table or no systems'
-  $left = @(Get-ChildItem "$InstalledRoot\scratch\pe-rhvac-*" -ErrorAction SilentlyContinue)
+  $left = @(Get-ChildItem "$scratch\pe-rhvac-*" -ErrorAction SilentlyContinue)
   Need (!$left.Count) "The reader left $($left.Count) working folders in scratch"
-  if (!$hadScratch) { Remove-Item "$InstalledRoot\scratch" }
   $result = [pscustomobject]@{
     proven = $true; reader = $executable; readerSha256 = (Get-FileHash -LiteralPath $executable).Hash; dotnetInstalled = Test-Path "$env:ProgramFiles\dotnet"
     tables = $read['tables'].Count; rooms = @($read['tables']['Room']['rows']).Count; systems = @($read['tables']['System']['rows']).Count
@@ -33,4 +32,7 @@ try {
   Save-Json $result $Output
   $result
 } catch { Save-Json @{ proven = $false; error = $_.Exception.Message } $Output; throw }
-finally { Remove-Item -LiteralPath $work -Recurse -Force }
+finally {
+  Remove-Item -LiteralPath $work -Recurse -Force
+  if (!$hadScratch -and !(Get-ChildItem -LiteralPath $scratch -Force)) { Remove-Item -LiteralPath $scratch }
+}
