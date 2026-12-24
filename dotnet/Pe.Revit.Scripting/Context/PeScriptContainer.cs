@@ -38,18 +38,14 @@ public abstract class PeScriptContainer {
 
     protected void Transact(string name, Action edit) {
         this.ThrowIfCancelled();
-        using var transaction = DocumentSandbox.BeginCommit(this.doc ?? throw new InvalidOperationException("No script document."), name);
-        var options = transaction.Transaction.GetFailureHandlingOptions();
-        _ = options.SetFailuresPreprocessor(new DelegatingFailuresPreprocessor(accessor => {
-            this.Context.ObserveFailures?.Invoke(accessor);
-            return PeToolsFailureHandling.RejectErrors(accessor, this.Context.TransactionMessages);
-        }));
-        _ = options.SetClearAfterRollback(true);
-        _ = options.SetForcedModalHandling(false);
-        transaction.Transaction.SetFailureHandlingOptions(options);
+        using var transaction = DocumentSandbox.BeginCommit(this.doc ?? throw new InvalidOperationException("No script document."), name,
+            (failures, failure) => {
+                this.Context.ObserveFailure?.Invoke(failures, failure);
+                return DocumentTx.RejectErrors(failures, failure);
+            });
         edit();
         this.ThrowIfCancelled();
-        transaction.Complete();
+        _ = transaction.CommitOrThrow(this.Context.TransactionMessages);
     }
 
     protected void TransactGroup(string name, Action work) =>

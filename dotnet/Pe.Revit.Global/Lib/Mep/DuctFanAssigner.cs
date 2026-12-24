@@ -63,26 +63,20 @@ public static class DuctFanAssigner {
             return Refuse(r.Message);
         }
 
-        var diagnostics = new List<(bool IsError, string Message)>();
         try {
             string check;
             DuctSystem after;
-            using (var sandbox = DocumentSandbox.BeginCommit(doc, (preview ? DocumentSandbox.TransactionNamePrefix : "") + $"Pe Assign Fan ({system.Name})")) {
-                var options = sandbox.Transaction.GetFailureHandlingOptions();
-                _ = options.SetFailuresPreprocessor(new DelegatingFailuresPreprocessor(a => PeToolsFailureHandling.RejectErrors(a, diagnostics)));
-                _ = options.SetClearAfterRollback(true);
-                _ = options.SetForcedModalHandling(false);
-                sandbox.Transaction.SetFailureHandlingOptions(options);
+            using (var transaction = DocumentSandbox.BeginCommit(doc, (preview ? DocumentSandbox.TransactionNamePrefix : "") + $"Pe Assign Fan ({system.Name})",
+                       DocumentTx.RejectErrors, [system.Id, port.Owner.Id])) {
                 check = Write(doc, system, port, out after);
-                sandbox.Complete();
+                _ = transaction.CommitOrThrow();
             }
             return new DuctAssignFanResult(preview, request.SystemId, request.UnitId, preview ? "planned" : "assigned", null, port.Id, check, before, after);
         } catch (Refused r) {
             return Refuse(r.Message, port.Id);
         } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is ArgumentException) {
             Log.Error(ex, "ducts.assign-fan {System} <- {Unit} failed", request.SystemId, request.UnitId);
-            var detail = string.Join("; ", diagnostics.Where(d => d.IsError).Select(d => d.Message));
-            return Refuse($"Revit refused and the write rolled back ({ex.Message}{(detail.Length > 0 ? ": " + detail : "")})", port.Id);
+            return Refuse($"Revit refused and the write rolled back ({ex.Message})", port.Id);
         }
     }
 

@@ -63,14 +63,37 @@ public sealed class FamilyPlanByNameTests {
         } finally { RevitFamilyFixtureHarness.CloseDocument(project); }
     }
 
+    [Test]
+    public void A_run_with_one_stale_family_keeps_the_other_and_settles_failed() {
+        const string patch = """{"patch":{"types":{"Standard":{"Proof":"a"}}}}""";
+        const string other = "PE Plan By Name Other";
+        var app = this._ui.Application;
+        var directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory($"{nameof(FamilyPlanByNameTests)}-half");
+        var project = RevitFamilyFixtureHarness.CreateProjectDocument(app);
+        try {
+            _ = Load(app, project, directory);
+            _ = Load(app, project, directory, other);
+            var plans = FamilyFoundryBridgeOps.PlanFamilies(patch, project, [FamilyName, other]).Families;
+            var data = FamilyFoundryBridgeOps.ApplyFamilies(patch,
+                plans.ToDictionary(p => p.FamilyId!.Value, p => p.FamilyName == other ? "not-the-plan" : p.PlanHash), project, null, null,
+                Path.Combine(directory, "half"), plans.ToDictionary(p => p.FamilyId!.Value, p => p.FamilyName));
+            var settled = FamilyRunSettlement.Of(data);
+            Assert.Multiple(() => {
+                Assert.That(data.Receipts.Select(r => (r.FamilyName, r.Success)), Is.EquivalentTo(new[] { (FamilyName, true), (other, false) }));
+                Assert.That(settled.Outcome, Is.EqualTo(Pe.Shared.HostContracts.Scripting.PodRunOutcome.Failed));
+                Assert.That(settled.Reason, Does.StartWith($"1 of 2 families failed; the first, {other}: "));
+            });
+        } finally { RevitFamilyFixtureHarness.CloseDocument(project); }
+    }
+
     private static FamilyFoundryApplyReceipt Apply(string spec, FamilyFoundryFamilyPlanData plan, Document project, string directory, string run) {
         var id = plan.FamilyId!.Value;
         return FamilyFoundryBridgeOps.ApplyFamilies(spec, new Dictionary<long, string> { [id] = plan.PlanHash }, project, null, null,
             Path.Combine(directory, run), new Dictionary<long, string> { [id] = plan.FamilyName }).Receipts.Single();
     }
 
-    private static Family Load(Autodesk.Revit.ApplicationServices.Application app, Document project, string directory) {
-        var familyDocument = RevitFamilyFixtureHarness.CreateFamilyDocument(app, BuiltInCategory.OST_GenericModel, FamilyName);
+    private static Family Load(Autodesk.Revit.ApplicationServices.Application app, Document project, string directory, string name = FamilyName) {
+        var familyDocument = RevitFamilyFixtureHarness.CreateFamilyDocument(app, BuiltInCategory.OST_GenericModel, name);
         string path;
         try {
             using (var t = new Transaction(familyDocument, "Seed")) {
@@ -79,7 +102,7 @@ public sealed class FamilyPlanByNameTests {
                 _ = familyDocument.FamilyManager.AddParameter("Proof", GroupTypeId.Data, SpecTypeId.String.Text, false);
                 Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
-            path = RevitFamilyFixtureHarness.SaveDocumentCopy(familyDocument, directory, FamilyName);
+            path = RevitFamilyFixtureHarness.SaveDocumentCopy(familyDocument, directory, name);
         } finally { RevitFamilyFixtureHarness.CloseDocument(familyDocument); }
         return RevitFamilyFixtureHarness.LoadFamilyIntoProject(app, project, path);
     }

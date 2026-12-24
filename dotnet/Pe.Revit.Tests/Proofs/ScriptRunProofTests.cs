@@ -40,6 +40,24 @@ public sealed partial class ScriptRunProofTests {
         }
     }
 
+    [Test]
+    public void A_script_writes_a_product_record() {
+        var (document, _, _) = Seeded();
+        try {
+            var (_, result) = Run(document, """
+                Transact("Write duct record", () => Pe.Revit.Parameters.OwnerBlobStore.Write(doc!, Pe.Shared.RevitData.Ducts.DuctLossStore.Owner,
+                    new Pe.Shared.RevitData.Ducts.DuctLossStore { WorkRevision = 3 }.ToData()));
+                """, "product-record");
+            var stored = Pe.Revit.Parameters.OwnerBlobStore.Read(document, Pe.Shared.RevitData.Ducts.DuctLossStore.Owner);
+            Assert.Multiple(() => {
+                Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded),
+                    string.Join(Environment.NewLine, result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+                Assert.That(stored.Data?.ToString(), Does.Contain("3"));
+                Assert.That(result.Changes!.Kept, Is.True);
+            });
+        } finally { RevitFamilyFixtureHarness.CloseDocument(document); }
+    }
+
     private static (OpRun Ran, ExecuteRevitScriptData Result) Run(Document document, string script, string name, int timeoutSeconds = 0,
         bool suppressDialogs = true, bool rollback = false, CancellationToken cancellation = default) {
         Assert.That(OpRegistry.TryGet("scripting.execute", out var op), Is.True);

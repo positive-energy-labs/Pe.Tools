@@ -14,14 +14,15 @@ internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDi
     private readonly string? _key = document != null && PeDocumentIdentity.TryGetKey(document, out var key) ? key.Value : null;
     private readonly List<(int Before, ScriptFailure Failure)> _raised = [];
 
-    public void OnFailures(object? sender, FailuresProcessingEventArgs args) => this.Observe(args.GetFailuresAccessor(), false);
+    public void OnFailures(object? sender, FailuresProcessingEventArgs args) =>
+        this.Observe(args.GetFailuresAccessor(), false);
 
-    public void Observe(FailuresAccessor accessor, bool dismissWarnings) {
+    public void Observe(FailuresAccessor accessor, bool dismissWarnings, FailureMessageAccessor? only = null) {
         try {
             var before = window.Changes.Count;
             var key = PeDocumentIdentity.TryGetKey(accessor.GetDocument(), out var identity) ? identity.Value : null;
             var transaction = accessor.GetTransactionName();
-            foreach (var message in accessor.GetFailureMessages()) {
+            foreach (var message in only is null ? accessor.GetFailureMessages() : [only]) {
                 var ids = new SortedSet<long>();
                 try {
                     ids.UnionWith(message.GetFailingElementIds().Select(id => id.Value()));

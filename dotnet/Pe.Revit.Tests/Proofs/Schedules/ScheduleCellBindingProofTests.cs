@@ -281,6 +281,119 @@ public sealed class ScheduleCellBindingProofTests {
     }
 
     [Test]
+    public void A_schedule_cell_revit_rejects_at_commit_changes_nothing_and_says_why(UIApplication uiApplication) {
+        RunWithBoundSchedule(uiApplication, "Rejected Cell Proof",
+            nameof(this.A_schedule_cell_revit_rejects_at_commit_changes_nothing_and_says_why),
+            includeCombinedAndCount: false,
+            (projectDocument, fixture, entry) => {
+                var row = BoundDataRows(entry)[0];
+                var mark = BindingFor(entry, row, "Mark");
+                var error = Autodesk.Revit.ApplicationServices.Application.GetFailureDefinitionRegistry().ListAllFailureDefinitions()
+                    .First(definition => definition.GetSeverity() == FailureSeverity.Error
+                        && definition.IsResolutionApplicable(FailureResolutionType.DeleteElements));
+                var updater = new RejectingUpdater(uiApplication.ActiveAddInId, error.GetId());
+                UpdaterRegistry.RegisterUpdater(updater, projectDocument, true);
+                try {
+                    UpdaterRegistry.AddTrigger(updater.GetUpdaterId(), projectDocument,
+                        new ElementCategoryFilter(BuiltInCategory.OST_MechanicalEquipment),
+                        Element.GetChangeTypeParameter(new ElementId(BuiltInParameter.ALL_MODEL_MARK)));
+                    var result = projectDocument.ApplyReviewedScheduleCells(new ScheduleCellApplyRequest(
+                        entry.ScheduleId, entry.ScheduleUniqueId,
+                        [new(row.RowNumber, mark.ColumnNumber, mark, "MUST-NOT-STAY")]));
+                    var cell = result.Results.Single();
+                    Assert.Multiple(() => {
+                        Assert.That(updater.Posted, Is.True, "the failure must reach the applier's own transaction");
+                        Assert.That(fixture.InstanceIds.Select(id => projectDocument.GetElement(id.ToElementId())
+                            ?.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.AsString()), Is.EqualTo(new[] { MarkA, MarkB }));
+                        Assert.That((result.AppliedCells, result.AppliedParameterWrites, cell.Ok), Is.EqualTo((0, 0, false)));
+                        Assert.That(cell.ParameterResults.Select(leaf => leaf.Ok), Is.All.False);
+                        Assert.That(cell.Error, Does.Contain("did not commit").And.Contain(error.GetDescriptionText()));
+                        Assert.That(result.Diagnostics.Any(issue => issue.Severity == RevitDataIssueSeverity.Error
+                            && issue.Message.Contains(mark.Targets.Single().UniqueId!, StringComparison.Ordinal)), Is.True);
+                    });
+                } finally {
+                    UpdaterRegistry.UnregisterUpdater(updater.GetUpdaterId(), projectDocument);
+                }
+            });
+    }
+
+    [Test]
+    public void Identical_itemized_rows_refuse_an_instance_cell_and_still_write_their_shared_type(UIApplication uiApplication) {
+        RunWithBoundSchedule(uiApplication, "Identical Rows Proof",
+            nameof(this.Identical_itemized_rows_refuse_an_instance_cell_and_still_write_their_shared_type),
+            includeCombinedAndCount: false,
+            (projectDocument, fixture, entry) => {
+                SetMarks(projectDocument, fixture, "PE-TWIN");
+                var twins = CollectEntry(projectDocument, entry.ScheduleId);
+                var row = BoundDataRows(twins)[0];
+                var mark = BindingFor(twins, row, "Mark");
+                var type = BindingFor(twins, row, "Type Comments");
+                Assert.That(mark.Targets, Has.Count.EqualTo(2), "the row must match both instances");
+                var result = projectDocument.ApplyReviewedScheduleCells(new ScheduleCellApplyRequest(
+                    entry.ScheduleId, entry.ScheduleUniqueId, [
+                        new(row.RowNumber, mark.ColumnNumber, mark, "MUST-NOT-WRITE"),
+                        new(row.RowNumber, type.ColumnNumber, type, "TC-TWIN")
+                    ]));
+                Assert.Multiple(() => {
+                    Assert.That(result.Results.Select(cell => cell.Ok), Is.EqualTo(new[] { false, true }));
+                    Assert.That(result.Results[0].Error, Does.Contain("itemized schedule"));
+                    Assert.That(Marks(projectDocument, fixture), Is.All.EqualTo("PE-TWIN"));
+                    Assert.That(projectDocument.GetElement(fixture.SymbolId.ToElementId())
+                        .get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!.AsString(), Is.EqualTo("TC-TWIN"));
+                });
+            });
+    }
+
+    [Test]
+    public void A_grouped_row_still_writes_every_element_it_covers(UIApplication uiApplication) {
+        RunWithBoundSchedule(uiApplication, "Grouped Row Write Proof",
+            nameof(this.A_grouped_row_still_writes_every_element_it_covers),
+            includeCombinedAndCount: false,
+            (projectDocument, fixture, entry) => {
+                var row = BoundDataRows(entry).Single();
+                var mark = BindingFor(entry, row, "Mark");
+                var result = projectDocument.ApplyReviewedScheduleCells(new ScheduleCellApplyRequest(
+                    entry.ScheduleId, entry.ScheduleUniqueId, [new(row.RowNumber, mark.ColumnNumber, mark, "PE-GROUP")]));
+                Assert.Multiple(() => {
+                    Assert.That(result.Results.Single().Ok, Is.True, result.Results.Single().Error);
+                    Assert.That((result.AppliedCells, result.AppliedParameterWrites), Is.EqualTo((1, 2)));
+                    Assert.That(Marks(projectDocument, fixture), Is.All.EqualTo("PE-GROUP"));
+                });
+            }, groupedRows: true);
+    }
+
+    private static void SetMarks(Document document, BindingFixture fixture, string value) {
+        using var transaction = new Transaction(document, "Set marks");
+        _ = transaction.Start();
+        foreach (var id in fixture.InstanceIds)
+            _ = document.GetElement(id.ToElementId()).get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.Set(value);
+        Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
+    }
+
+    private static IEnumerable<string?> Marks(Document document, BindingFixture fixture) =>
+        fixture.InstanceIds.Select(id => document.GetElement(id.ToElementId())?.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString()).ToList();
+
+    private sealed class RejectingUpdater(AddInId addIn, FailureDefinitionId failure) : IUpdater {
+        private readonly UpdaterId _id = new(addIn, Guid.NewGuid());
+        public bool Posted { get; private set; }
+
+        public void Execute(UpdaterData data) {
+            foreach (var id in data.GetModifiedElementIds()) {
+                var message = new FailureMessage(failure);
+                _ = message.SetFailingElement(id);
+                message.AddResolution(FailureResolutionType.DeleteElements, DeleteElements.Create(data.GetDocument(), id));
+                _ = data.GetDocument().PostFailure(message);
+                this.Posted = true;
+            }
+        }
+
+        public UpdaterId GetUpdaterId() => this._id;
+        public ChangePriority GetChangePriority() => ChangePriority.Annotations;
+        public string GetUpdaterName() => "Pe rejecting proof updater";
+        public string GetAdditionalInformation() => "Posts one error on every changed mark.";
+    }
+
+    [Test]
     public void Schedule_cell_bindings_block_columns_revit_itself_cannot_edit(
         UIApplication uiApplication
     ) {

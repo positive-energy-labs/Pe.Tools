@@ -69,8 +69,10 @@ public static class DuctHealer {
         RehearsalIdentityRules.ComputeRecipeSha256(new RehearsalRunRequest(RehearsalRecipeKind.DuctHeal, DuctHeal: request));
 
     internal static IReadOnlyList<long> TargetElementIds(DuctHealRequest request) =>
-        request.Groups.SelectMany(g => g.Items)
-            .SelectMany(i => new[] { i.End, i.Other })
+        ElementIds(request.Groups.SelectMany(g => g.Items));
+
+    private static IReadOnlyList<long> ElementIds(IEnumerable<DuctHealItem> items) =>
+        items.SelectMany(i => new[] { i.End, i.Other })
             .Select(key => long.TryParse(key?.Split(':')[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? id : (long?)null)
             .OfType<long>()
             .Distinct()
@@ -132,14 +134,9 @@ public static class DuctHealer {
         var before = Systems(keys.Select(k => Try(() => Find(doc, k))).OfType<Connector>());
         var outcomes = new List<DuctHealOutcome>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var diagnostics = new List<(bool IsError, string Message)>();
         try {
-            using var sandbox = DocumentSandbox.BeginCommit(doc, (preview ? DocumentSandbox.TransactionNamePrefix : "") + $"Pe Heal Ducts ({group.Group})");
-            var options = sandbox.Transaction.GetFailureHandlingOptions();
-            _ = options.SetFailuresPreprocessor(new DelegatingFailuresPreprocessor(a => PeToolsFailureHandling.RejectErrors(a, diagnostics)));
-            _ = options.SetClearAfterRollback(true);
-            _ = options.SetForcedModalHandling(false);
-            sandbox.Transaction.SetFailureHandlingOptions(options);
+            using var transaction = DocumentSandbox.BeginCommit(doc, (preview ? DocumentSandbox.TransactionNamePrefix : "") + $"Pe Heal Ducts ({group.Group})",
+                DocumentTx.RejectErrors, ElementIds(group.Items).Select(id => id.ToElementId()));
             foreach (var item in group.Items) {
                 cancellationToken.ThrowIfCancellationRequested();
                 outcomes.Add(seen.Add(item.Key)
@@ -148,11 +145,10 @@ public static class DuctHealer {
             }
             if (outcomes.All(o => o.Outcome == "refused"))
                 return new DuctHealGroupOutcome(group.Group, "empty", "no item passed its checks; nothing was changed", outcomes, before, before);
-            sandbox.Complete();
+            _ = transaction.CommitOrThrow();
         } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is ArgumentException) {
             Log.Error(ex, "ducts.heal group {Group} failed", group.Group);
-            var detail = string.Join("; ", diagnostics.Where(d => d.IsError).Select(d => d.Message));
-            var reason = $"the group's transaction failed and rolled back ({ex.Message}{(detail.Length > 0 ? ": " + detail : "")})";
+            var reason = $"the group's transaction failed and rolled back ({ex.Message})";
             var rolled = outcomes.Select(o => o.Outcome == "refused" ? o : o with { Outcome = "refused", Reason = reason, Created = [], Replaced = [] }).ToList();
             return new DuctHealGroupOutcome(group.Group, "refused", reason, rolled, before, before);
         }

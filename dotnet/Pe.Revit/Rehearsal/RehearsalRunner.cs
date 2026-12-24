@@ -26,15 +26,9 @@ internal sealed class RehearsalStepContext(Document document, RehearsalRunSpec s
 
     public T CommitStep<T>(string name, Func<T> work) {
         this.CancellationToken.ThrowIfCancellationRequested();
-        var diagnostics = new List<(bool IsError, string Message)>();
-        using var sandbox = DocumentSandbox.BeginCommit(document, DocumentSandbox.TransactionNamePrefix + name);
-        var options = sandbox.Transaction.GetFailureHandlingOptions();
-        _ = options.SetFailuresPreprocessor(new DelegatingFailuresPreprocessor(a => PeToolsFailureHandling.RejectErrors(a, diagnostics)));
-        _ = options.SetClearAfterRollback(true);
-        _ = options.SetForcedModalHandling(false);
-        sandbox.Transaction.SetFailureHandlingOptions(options);
+        using var transaction = DocumentSandbox.BeginCommit(document, DocumentSandbox.TransactionNamePrefix + name, DocumentTx.RejectErrors);
         var result = work();
-        sandbox.Complete();
+        _ = transaction.CommitOrThrow();
         this.CancellationToken.ThrowIfCancellationRequested();
         return result;
     }

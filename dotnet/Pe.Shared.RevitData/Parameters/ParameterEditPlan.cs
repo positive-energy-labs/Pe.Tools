@@ -23,7 +23,7 @@ public static class ParameterEditPlan {
 
     public sealed record Edit(int Group, ParameterValueEdit Value, ParameterTarget? Current, string? Refusal = null);
 
-    public sealed record Write(int Edit, IReadOnlyList<int> Edits);
+    public sealed record Write(int Edit, IReadOnlyList<int> Edits, int Component);
 
     public sealed record Refusal(EditRefusalCode Code, string Message, EditRefusalCode? Cause = null);
 
@@ -58,7 +58,7 @@ public static class ParameterEditPlan {
 
         var writes = Enumerable.Range(0, edits.Count).Where(index => refusals[index] == null)
             .GroupBy(index => Key(edits[index].Current!))
-            .Select(byTarget => new Write(byTarget.First(), byTarget.ToList()))
+            .Select(byTarget => new Write(byTarget.First(), byTarget.ToList(), components.Find(edits[byTarget.First()].Group)))
             .ToList();
         return new Plan(refusals, writes);
     }

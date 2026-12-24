@@ -1,13 +1,7 @@
-using Autodesk.Revit.DB.Events;
 using Pe.Revit.Failures;
 using Pe.Revit.Tasks;
 
 namespace Pe.Revit.Extensions.FamDocument;
-
-public enum FamilyVisitTransaction {
-    Owned,
-    Sandbox
-}
 
 public enum FamilyVisitRefusal {
     None,
@@ -17,8 +11,6 @@ public enum FamilyVisitRefusal {
 }
 
 public sealed class FamilyVisitOptions {
-    public FamilyVisitTransaction Transaction { get; init; } = FamilyVisitTransaction.Owned;
-
     public bool Load { get; init; } = true;
 
     public IFamilyLoadOptions LoadOptions { get; init; } = new DefaultFamilyLoadOptions();
@@ -45,40 +37,33 @@ public sealed class FamilyVisitScope {
     public void Edit(string name, Action<FamilyDocument> edit) {
         var doc = this.Document.Document;
         var diagnostics = new List<(bool IsError, string Message)>();
-
-        void OnFailures(object? _, FailuresProcessingEventArgs args) {
-            var accessor = args.GetFailuresAccessor();
-            if (accessor?.GetDocument()?.Equals(doc) != true) return;
-            var posted = new List<(bool IsError, string Message)>();
-            var result = this._options.Failures.Apply(accessor, posted, suppressWarnings: true);
-            diagnostics.AddRange(posted.Where(d => d.IsError || !this._options.SuppressWarnings));
-            args.SetProcessingResult(result);
-        }
-
-        doc.Application.FailuresProcessing += OnFailures;
         try {
-            if (doc.IsModifiable) {
-                using var transaction = new SubTransaction(doc);
-                _ = transaction.Start();
+            if (doc.IsModifiable) this.EditInside(name, edit, diagnostics);
+            else {
+                using var transaction = DocumentSandbox.BeginCommit(doc, name, this._options.Failures.Decide);
                 edit(this.Document);
-                RequireCommitted(transaction.Commit(), name, diagnostics);
-            } else if (this._options.Transaction == FamilyVisitTransaction.Sandbox) {
-                using var sandbox = DocumentSandbox.BeginCommit(doc, name);
-                Suppress(sandbox.Transaction, diagnostics);
-                edit(this.Document);
-                sandbox.Complete();
-                RequireCommitted(sandbox.Transaction.GetStatus(), name, diagnostics);
-            } else {
-                using var transaction = new Transaction(doc, name);
-                _ = transaction.Start();
-                Suppress(transaction, diagnostics);
-                edit(this.Document);
-                RequireCommitted(transaction.Commit(), name, diagnostics);
+                var result = transaction.TryComplete();
+                diagnostics.AddRange(this._options.Failures.Diagnostics(result));
+                RequireCommitted(result.Status, name, diagnostics);
             }
         } finally {
-            doc.Application.FailuresProcessing -= OnFailures;
             this.Diagnostics.AddRange(diagnostics.Select(d => (name, d.IsError, d.Message)));
         }
+    }
+
+    private void EditInside(string name, Action<FamilyDocument> edit, List<(bool IsError, string Message)> diagnostics) {
+        RevitFailureScope.Execute(this.Document.Document, accessor => {
+            var posted = new List<(bool IsError, string Message)>();
+            var result = this._options.Failures.Apply(accessor, posted);
+            diagnostics.AddRange(posted.Where(d => d.IsError || !this._options.SuppressWarnings));
+            return result;
+        }, () => {
+            using var transaction = new SubTransaction(this.Document.Document);
+            _ = transaction.Start();
+            edit(this.Document);
+            RequireCommitted(transaction.Commit(), name, diagnostics);
+            return true;
+        });
         if (diagnostics.Any(d => d.IsError))
             throw new InvalidOperationException($"'{name}' reported commit errors: {string.Join("; ", diagnostics.Where(d => d.IsError).Select(d => d.Message))}");
     }
@@ -90,17 +75,6 @@ public sealed class FamilyVisitScope {
             ? $"'{name}' did not commit: {status}."
             : $"'{name}' did not commit: {status}. Revit posted: {string.Join("; ", posted)}.");
     }
-
-    private void Suppress(Transaction transaction, List<(bool IsError, string Message)> diagnostics) {
-        var options = transaction.GetFailureHandlingOptions();
-        _ = options.SetFailuresPreprocessor(new DelegatingFailuresPreprocessor(accessor =>
-            this._options.Failures.Apply(accessor, diagnostics, this._options.SuppressWarnings)));
-        _ = options.SetClearAfterRollback(true);
-        _ = options.SetForcedModalHandling(true);
-        transaction.SetFailureHandlingOptions(options);
-    }
-
-
 }
 
 public sealed record FamilyVisitResult(

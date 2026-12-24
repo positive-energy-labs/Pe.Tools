@@ -81,8 +81,6 @@ internal static class FamilyFoundryBridgeOps {
         return BuildWithReceipt(application, composition.Composed, composition.ToSource(), request.ModelDirectory ?? Path.GetDirectoryName(specPath), specPath);
     }
 
-    private const string CancelledCode = "Cancelled";
-
     internal static FamilyBuildData BuildWithReceipt(Autodesk.Revit.ApplicationServices.Application application, string specJson, PodComposedSource composed,
         string? modelDirectory, string? specPath = null, ScriptPodPreparationService? pods = null) {
         var parsed = FamilyModelJson.Parse(specJson);
@@ -160,9 +158,9 @@ internal static class FamilyFoundryBridgeOps {
         var artifacts = Path.Combine(ProductRuntimeLayout.Current.ScratchPath, "Pe.Tools", "family-apply", Guid.NewGuid().ToString("N"));
         try {
             var data = RevitDialogs.NoModal(handled, () => ApplyFamilies(specJson, expectedPlanHashes, document, executionOptions, loadAndSave, artifacts, familyNames, cancellationToken));
-            var failures = Failures(data);
+            var (outcome, reason, failures) = FamilyRunSettlement.Of(data);
             var relative = data with {
-                Reason = Reason(data, failures),
+                Reason = reason,
                 Receipts = data.Receipts.Select(r => r with { ArtifactDirectory = r.ArtifactDirectory is { } dir ? RunPath(artifacts, dir) : null }).ToList()
             };
             var outputs = ArtifactFiles(artifacts)
@@ -172,10 +170,7 @@ internal static class FamilyFoundryBridgeOps {
                 .Concat(EngineEdge.WarningsOutput(handled));
             var (receiptPath, unsaved) = PodRuns.SettleReceiptIn(run, PodReceipt.ForSource(source, operation,
                     data.Receipts.Select(r => r.PlanHash).Where(h => h is not null).Distinct().ToList() is { Count: > 0 } hashes ? string.Join(",", hashes) : null,
-                    data.Diagnostics.Any(d => d.Code == CancelledCode) ? PodRunOutcome.Cancelled
-                        : data.Receipts.Any(r => r.Success) ? PodRunOutcome.Succeeded : PodRunOutcome.Failed,
-                    inputOutputs,
-                    relative.Reason),
+                    outcome, inputOutputs, reason),
                 outputs);
             return relative with {
                 ReceiptPath = receiptPath,
@@ -186,22 +181,6 @@ internal static class FamilyFoundryBridgeOps {
             try { if (Directory.Exists(artifacts)) Directory.Delete(artifacts, true); }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
         }
-    }
-
-    private static List<(string Subject, string Message)> Failures(FamilyFoundryApplyData data) =>
-        data.Diagnostics.Select(d => (Subject: d.Code, Message: d.Message))
-            .Concat(data.Receipts.Where(r => !r.Success).Select(r => (
-                Subject: r.FamilyName,
-                Message: string.Join(Environment.NewLine, new[] { r.Error }.Concat(r.Errors).OfType<string>().Where(m => m.Length > 0).DefaultIfEmpty("failed with no message")))))
-            .ToList();
-
-    private static string? Reason(FamilyFoundryApplyData data, List<(string Subject, string Message)> failures) {
-        if (failures.Count == 0) return null;
-        var (subject, message) = failures[0];
-        var line = message.Split('\n')[0].Trim();
-        var cause = line.LastIndexOf("Exception: ", StringComparison.Ordinal) is var at and >= 0 ? line[(at + "Exception: ".Length)..] : line;
-        var failed = data.Receipts.Count(r => !r.Success);
-        return failed == 0 ? $"{subject}: {cause}" : $"{failed} of {data.Receipts.Count} families failed; the first, {subject}: {cause}";
     }
 
     private static IEnumerable<string> ArtifactFiles(string artifacts) {
@@ -297,7 +276,7 @@ internal static class FamilyFoundryBridgeOps {
             }
         }
         return new FamilyFoundryApplyData(receipts, notStarted.Count == 0 ? [] : [
-            new FamilyFoundryDiagnostic(CancelledCode, "$.expectedPlanHashes",
+            new FamilyFoundryDiagnostic(FamilyRunSettlement.Cancelled, "$.expectedPlanHashes",
                 $"Cancelled after {receipts.Count} of {expectedPlanHashes.Count} families. Not started: {string.Join(", ", notStarted)}.")
         ]);
     }

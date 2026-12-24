@@ -3,6 +3,7 @@ using Pe.Revit.DocumentData.ParameterLinks;
 using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
+using Pe.Revit.Failures;
 using Pe.Revit.Tasks;
 using Pe.Revit.Parameters;
 using Pe.Shared.RevitData;
@@ -91,14 +92,15 @@ public sealed class ParameterLinksService {
         var applied = 0;
         ParameterLinkEvaluation evaluation = evaluated;
         var committed = false;
-        using (var sandbox = DocumentSandbox.BeginCommit(document, "Pe Apply Parameter Links")) {
+        using (var transaction = DocumentSandbox.BeginCommit(document, "Pe Apply Parameter Links", DocumentTx.RejectErrors,
+                   evaluated.Writes.Select(write => write.TargetElementId.ToElementId()).Append(document.ProjectInformation.Id))) {
             if (request.Profile != null)
                 profileChanged = this._storage.Write(document, profile, request.Replacement);
             if (request.Reconcile)
                 (evaluation, applied) = ParameterLinksEngine.Reconcile(document, profile);
             if ((profileChanged || applied > 0) &&
                 !evaluation.Issues.Any(issue => issue.Severity == ParameterLinkIssueSeverity.Error)) {
-                sandbox.Complete();
+                _ = transaction.CommitOrThrow();
                 committed = true;
             }
         }

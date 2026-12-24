@@ -382,9 +382,9 @@ internal sealed class RevitDataRequestService {
             if (transactionName == null)
                 return run(document);
 
-            using var sandbox = DocumentSandbox.BeginCommit(document, transactionName);
+            using var transaction = DocumentSandbox.BeginCommit(document, transactionName, DocumentTx.RejectErrors, [document.ProjectInformation.Id]);
             var result = run(document);
-            sandbox.Complete();
+            _ = transaction.CommitOrThrow();
             return result;
         } catch (BridgeOperationException) {
             throw;
@@ -593,7 +593,7 @@ internal sealed class RevitDataRequestService {
         }
 
         try {
-            using var sandbox = DocumentSandbox.BeginCommit(document, "Pe Apply Schedule");
+            using var transaction = DocumentSandbox.BeginCommit(document, "Pe Apply Schedule", DocumentTx.RejectErrors);
             var warnings = new List<string>();
 
             var result = DataTableEngine.Apply(document, request.Table, warnings);
@@ -603,7 +603,7 @@ internal sealed class RevitDataRequestService {
                 result = result with { Placement = DataTableEngine.Place(document, schedule, request.Placement) };
 
             if (!request.DryRun)
-                sandbox.Complete();
+                _ = transaction.CommitOrThrow();
 
             return result with { DryRun = request.DryRun };
         } catch (BridgeOperationException) {

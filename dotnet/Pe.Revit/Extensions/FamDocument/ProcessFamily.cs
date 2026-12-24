@@ -1,7 +1,5 @@
-﻿using Autodesk.Revit.DB.Events;
-using Pe.Revit.Failures;
+﻿using Pe.Revit.Failures;
 using Pe.Revit.Tasks;
-using UIFrameworkServices;
 
 namespace Pe.Revit.Extensions.FamDocument;
 
@@ -60,103 +58,6 @@ public static class FamilyDocumentProcessFamily {
         if (doc.IsFamilyDocument) return new FamilyDocument(doc);
         throw new InvalidOperationException("Document is not a family document");
     }
-
-    public static FamilyDocument Process<TContext, TOutput>(
-        this FamilyDocument famDoc,
-        TContext context,
-        Func<FamilyDocument, TContext, List<TOutput>>[] callbacks,
-        out List<TOutput> results,
-        IReadOnlyList<string>? transactionNames = null,
-        Action<string, IReadOnlyList<(bool IsError, string Message)>>? onCommitDiagnostics = null,
-        bool suppressWarnings = false
-    ) {
-        results = new List<TOutput>();
-        for (var callbackIndex = 0; callbackIndex < callbacks.Length; callbackIndex++) {
-            var callback = callbacks[callbackIndex];
-            var transactionName = callbackIndex < (transactionNames?.Count ?? 0)
-                ? transactionNames![callbackIndex]
-                : "Execute Operations";
-            using var trans = new Transaction(famDoc, transactionName);
-            _ = trans.Start();
-            var commitDiagnostics = new List<(bool IsError, string Message)>();
-
-            if (suppressWarnings) {
-                var failureOptions = trans.GetFailureHandlingOptions();
-                failureOptions.SetFailuresPreprocessor(PeToolsFailureHandling.CreatePreprocessor(commitDiagnostics));
-                failureOptions.SetForcedModalHandling(false);
-                trans.SetFailureHandlingOptions(failureOptions);
-            }
-
-            void OnFailuresProcessing(object? _, FailuresProcessingEventArgs args) {
-                var accessor = args.GetFailuresAccessor();
-                if (accessor == null || accessor.GetDocument()?.Equals(famDoc.Document) != true)
-                    return;
-
-                foreach (var failureMessage in accessor.GetFailureMessages()) {
-                    var severity = failureMessage.GetSeverity();
-                    if (suppressWarnings && severity == FailureSeverity.Warning)
-                        continue;
-
-                    var description = DescribeFailure(failureMessage);
-                    commitDiagnostics.Add((severity != FailureSeverity.Warning, description));
-                }
-            }
-
-            famDoc.Document.Application.FailuresProcessing += OnFailuresProcessing;
-            try {
-                results.AddRange(callback(famDoc, context));
-                _ = trans.Commit();
-            } finally {
-                famDoc.Document.Application.FailuresProcessing -= OnFailuresProcessing;
-            }
-
-            if (commitDiagnostics.Count == 0)
-                continue;
-
-            onCommitDiagnostics?.Invoke(
-                transactionName,
-                commitDiagnostics);
-        }
-
-        return famDoc;
-    }
-
-    private static string DescribeFailure(FailureMessageAccessor failureMessage) {
-        var description = failureMessage.GetDescriptionText();
-        var failureGuid = failureMessage.GetFailureDefinitionId().Guid;
-        if (string.IsNullOrWhiteSpace(description))
-            return failureGuid.ToString();
-
-        return $"{description} [{failureGuid}]";
-    }
-
-    public static FamilyDocument ProcessAndSaveVariant<TOutput>(
-        this FamilyDocument famDoc,
-        string outputDirectory,
-        string suffix,
-        Func<FamilyDocument, List<TOutput>> callback,
-        out List<TOutput> result
-    ) {
-        var originalFamPath = famDoc.PathName;
-        var originalFamilyName = Path.GetFileNameWithoutExtension(famDoc.Document.Title);
-        var createdFamPath = Path.Combine(outputDirectory, $"{originalFamilyName}{suffix}.rfa");
-
-        using var tGroup = new TransactionGroup(famDoc, "Process And Save Variant");
-        _ = tGroup.Start();
-        result = callback.Invoke(famDoc);
-        _ = tGroup.Assimilate();
-
-        famDoc.SaveAs(createdFamPath,
-            new SaveAsOptions { OverwriteExistingFile = true, Compact = true, MaximumBackups = 1 });
-
-        QuickAccessToolBarService.performMultipleUndoRedoOperations(true, 1);
-
-        if (!string.IsNullOrWhiteSpace(originalFamPath))
-            famDoc.SaveAs(originalFamPath, new SaveAsOptions { OverwriteExistingFile = true, Compact = true });
-
-        return famDoc;
-    }
-
 
     public static FamilyDocument SaveToPaths(
         this FamilyDocument famDoc,

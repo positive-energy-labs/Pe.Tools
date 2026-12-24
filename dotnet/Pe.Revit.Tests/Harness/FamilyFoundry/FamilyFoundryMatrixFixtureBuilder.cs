@@ -196,10 +196,10 @@ internal static class FamilyFoundryMatrixFixtureBuilder {
                 _ = transaction.Commit();
             }
 
-            return PeToolsFailureHandling.ExecuteWithFailureHandling(
+            return Pe.Revit.Tasks.RevitFailureScope.Execute(
                 hostFamilyDocument,
+                accessor => PeToolsFailureHandling.RejectErrors(accessor, []),
                 () => nestedDocument.LoadFamily(hostFamilyDocument, new DefaultFamilyLoadOptions()),
-                new List<(bool IsError, string Message)>(),
                 nestedDocument);
         } finally {
             RevitFamilyFixtureHarness.CloseDocument(nestedDocument);

@@ -3,6 +3,7 @@ using Pe.Shared.Product;
 using System.Security.Cryptography;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
+using Pe.Revit.Failures;
 using Pe.Revit.Tasks;
 using Serilog;
 using System.Threading;
@@ -451,12 +452,13 @@ public static class Rooms
                 GeometryHash = RoomsRegionRecord.PendingHash, WallHash = RoomsRegionRecord.PendingHash,
                 Flags = row.Role == TakeoffRecords.RoleRoomRegion ? [.. row.Provenance.Flags, failureFlag] : row.Provenance.Flags,
             } });
-        using var transaction = record.BeforeMutation(() => DocumentSandbox.BeginCommit(doc, "Pe Partition Rooms"), pending);
+        var obsolete = orphans.Concat(solved.SelectMany(zone => zone.Plan.Delete)).Select(r => r.ElementId.ToElementId()).Distinct().ToList();
+        using var transaction = record.BeforeMutation(() => DocumentSandbox.BeginCommit(doc, "Pe Partition Rooms", DocumentTx.RejectErrors,
+            retype.Select(fr => fr.Id).Concat(obsolete).Append(doc.ProjectInformation.Id)), pending);
         double elevation = level.ProjectElevation;
         var frType = FindOrCreateRegionTypeByName(doc);
         foreach (var fr in retype.Distinct().Where(fr => fr.GetTypeId() != frType.Id))
             fr.ChangeTypeId(frType.Id);
-        var obsolete = orphans.Concat(solved.SelectMany(zone => zone.Plan.Delete)).Select(r => r.ElementId.ToElementId()).Distinct().ToList();
         if (obsolete.Count > 0) doc.Delete(obsolete);
 
         var created = new List<(FilledRegion Fr, RegionRow Row)>();
@@ -515,7 +517,7 @@ public static class Rooms
             orphans.Count + solved.Sum(s => s.Plan.Delete.Count), createdHeld, failures,
             holds.Count > 0 ? string.Join("; ", holds) : null, Math.Round(sw.Elapsed.TotalMilliseconds, 3));
         BeginPhase("Commit");
-        transaction.Complete();
+        _ = transaction.CommitOrThrow();
         traces.MarkCommitted();
         EndPhase();
         try { traces.Publish(); }
@@ -596,7 +598,7 @@ public static class Rooms
 
         return CommitWrite(request, () =>
         {
-            using var transaction = DocumentSandbox.BeginCommit(doc, "Pe Write Room Fields");
+            using var transaction = DocumentSandbox.BeginCommit(doc, "Pe Write Room Fields", DocumentTx.RejectErrors, [doc.ProjectInformation.Id]);
             var record = RoomsRegionRecord.Stage(doc, request.Replacing);
             foreach (var patch in request.Regions)
             {
@@ -604,7 +606,7 @@ public static class Rooms
                 record.Regions[fr.UniqueId] = Patch(row, patch);
             }
             record.Save(doc, replacing: request.Replacing);
-            transaction.Complete();
+            _ = transaction.CommitOrThrow();
         }, () => RoomsRegionRecord.Read(doc).OrThrow() ?? throw new InvalidOperationException("Committed Rooms record is missing"));
     }
 
