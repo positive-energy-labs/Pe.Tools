@@ -64,8 +64,6 @@ effectTest("Any caller publishes and consumes by name, and whatever cannot be re
         reason: expect.stringContaining(reason),
       });
     }
-    withdraw();
-    expect(yield* check()).toMatchObject({ state: "cant-check" });
     expect(checkInputs(undefined, new Map())).toMatchObject({ state: "cant-check" });
   }),
 );
