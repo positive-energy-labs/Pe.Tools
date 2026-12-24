@@ -122,7 +122,7 @@ function Named(p: Look & Shared) {
       <OutcomeLine {...(s.outcome ?? blank)} />
       {plan && (
         <Popover id={id} label={p.label} trigger={() => null}>
-          <div className="grid max-w-sm gap-gutter p-gutter">
+          <div className="grid max-w-128 gap-gutter p-gutter whitespace-normal">
             <p>{plan.sentence}</p>
             <ul className="text-ink-2">
               {plan.rows.map((row, i) => (
