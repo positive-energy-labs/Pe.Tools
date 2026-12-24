@@ -9,7 +9,9 @@ import { lookupGrid } from "../../loss-grid.ts";
 import { friction, roundSection } from "../../loss-physics.ts";
 import { suggestRoster, type FanPort } from "../../roster.ts";
 import {
+  keyed,
   storeOf,
+  uidIn,
   uniqueIdOf,
   type Connector as Conn,
   type Node,
@@ -311,7 +313,7 @@ itWithPrivateTables(
       }),
     });
     expect(missing.basis).not.toBe(sheet.basis);
-    expect(missing.blockers.map((b) => b.id)).toContain("no-flow:8:0");
+    expect(missing.blockers.map((b) => b.id)).toContain(keyed("no-flow:8:0"));
     expect(missing.claim.kind).toBe("incomplete");
     expect(missing.totals.requiredEspInWg).toBeNull();
   },
@@ -408,7 +410,7 @@ it("a side-stream into another fan's return ends at the merge without a class-ch
   expect(sheet.blockers.some((b) => b.kind === "class-change" || b.kind === "shared-leg")).toBe(
     false,
   );
-  expect(sheet.blockers.map((b) => b.id)).toContain("open-end:300");
+  expect(sheet.blockers.map((b) => b.id)).toContain(keyed("open-end:300"));
   expect(sheet.totals.requiredEspInWg).toBeNull();
   const withG: CalcSnapshot = {
     ...calcSnapshot1,
@@ -486,7 +488,7 @@ it("an open end blocks its side; a vacant opposed port within the default gap au
   const sheet = buildCalc(input);
   const supply = sheet.paths.find((p) => p.side === "supply")!;
   expect(supply.end).toEqual({ kind: "open-end", elementId: 51, connector: 1 });
-  expect(sheet.blockers.find((b) => b.id === "open-end:51:1")).toMatchObject({
+  expect(sheet.blockers.find((b) => b.id === keyed("open-end:51:1"))).toMatchObject({
     closer: { kind: "ruling" },
     subject: `UniqueId:6d52156a-3876-4d76-b641-341454252f26-${(51).toString(16).padStart(8, "0")}`,
   });
@@ -497,7 +499,7 @@ it("an open end blocks its side; a vacant opposed port within the default gap au
   });
   const ret = sheet.paths.find((p) => p.side === "return")!;
   expect(ret.end).toMatchObject({ kind: "terminal", elementId: 54 });
-  expect(sheet.blockers.some((b) => b.id === "inferred-join:52:1")).toBe(false);
+  expect(sheet.blockers.some((b) => b.id === keyed("inferred-join:52:1"))).toBe(false);
   expect(sheet.notes.some((i) => i.text.includes("across 0.400 in, default \u22643 in"))).toBe(
     true,
   );
@@ -605,16 +607,16 @@ it("R-FACE: two walked stubs whose vacant ends face each other propose a join; w
   const gaps = (s: ReturnType<typeof buildCalc>) =>
     [...s.blockers, ...s.assumed.blockers].filter((b) => b.kind !== "not-priced").map((b) => b.id);
   const apart = buildCalc(facing(1.5));
-  expect(apart.blockers.find((b) => b.id === "inferred-join:64:1")!.proposal).toMatchObject({
+  expect(apart.blockers.find((b) => b.id === keyed("inferred-join:64:1"))!.proposal).toMatchObject({
     kind: "join",
     pair: ["64:1", "65:1"],
     gapIn: 12,
     fittingChange: false,
   });
-  expect(apart.blockers.find((b) => b.id === "inferred-join:65:1")!.proposal).toMatchObject({
+  expect(apart.blockers.find((b) => b.id === keyed("inferred-join:65:1"))!.proposal).toMatchObject({
     pair: ["65:1", "64:1"],
   });
-  expect(gaps(apart).sort()).toEqual(["inferred-join:64:1", "inferred-join:65:1"]);
+  expect(gaps(apart).sort()).toEqual([keyed("inferred-join:64:1"), keyed("inferred-join:65:1")]);
   expect(apart.assumed.paths.map((p) => p.end.elementId)).toEqual([70, 71]);
   const input = facing(1.5);
   const ruled = buildCalc({
@@ -660,7 +662,9 @@ it.skipIf(!existsSync(CHADDS))(
       grids,
     });
     expect(sheet.walkedElementIds.length).toBeLessThan(500);
-    const plenum = sheet.blockers.find((b) => b.id === "inferred-join:14122436:1")!;
+    const plenum = sheet.blockers.find(
+      (b) => b.id === keyed("inferred-join:14122436:1", uidIn(snap)),
+    )!;
     expect(plenum.detail).toMatch(/^this end faces .+, already capped/);
     expect(plenum.closer.candidate).toMatchObject({ toElementId: 14106988, toConnector: 1 });
     expect(sheet.paths.find((p) => p.end.fan?.unitId === 13760867)).toMatchObject({
@@ -972,11 +976,11 @@ it("end terminals decide direction despite reversed metadata; an outdoor louver 
   expect(ruled.claim).toMatchObject({
     kind: "incomplete",
     coverage: [],
-    blockingIds: ["direction-mismatch:100"],
+    blockingIds: [keyed("direction-mismatch:100")],
   });
   expect(ruled.issues).toEqual([
     expect.objectContaining({
-      id: "direction-mismatch:100",
+      id: keyed("direction-mismatch:100"),
       severity: "blocking",
       closer: expect.objectContaining({ kind: "none" }),
     }),
@@ -1147,7 +1151,7 @@ it("an inline damper C# finds inside a walked duct is priced in series; without 
   const raw = snapshot([fan, grille, damper], [host]);
   const healthy = withHealth(raw);
   expect(healthy.issues.find((i) => i.kind === "inline")).toMatchObject({
-    id: "inline:72",
+    id: keyed("inline:72"),
     inline: { segmentId: 71, ports: [2, 1] },
   });
   const calcOf = (s: CalcSnapshot) =>
@@ -1366,7 +1370,7 @@ it("R-SHARE + C3: a proposed transition in front of a shared plenum carries this
     tolerances: { candidateBoxIn: 36 },
     issues: [
       {
-        id: "open-end:11:1",
+        id: keyed("open-end:11:1"),
         kind: "open-end",
         elementId: 11,
         connector: 1,
@@ -1464,7 +1468,7 @@ it.skipIf(
     const walked = new Set(sheet.walkedElementIds);
     for (const f of sheet.fittings.filter((x) => x.elementId != null))
       expect(walked.has(f.elementId!) || crossed.has(f.elementId!)).toBe(true);
-    expect(keys).toContain("proposed:14106988:1|14122436:1>14106988");
+    expect(keys).toContain(keyed("proposed:14106988:1|14122436:1>14106988", uidIn(snap)));
   },
   120_000,
 );
@@ -1668,7 +1672,7 @@ it("H5 through two real calcs: a guest discharging into a host's supply trunk is
     endCfm: { 42: 300, 23: 200, 33: 100, 200: 200, 300: 100 },
     drops: { 40: 0.04, 42: 0.03, 23: 0.03, 33: 0.03 },
   });
-  const calc = (unitId: number, rulings: { elementId: number; connector: number }[] = []) =>
+  const calc = (unitId: number, rulings: { uniqueId: string; connector: number }[] = []) =>
     buildCalc({
       snapshot: snap,
       fan: { unitId, portIndex: 0 },
@@ -1683,19 +1687,20 @@ it("H5 through two real calcs: a guest discharging into a host's supply trunk is
       })),
     });
   const guest = calc(300);
-  expect(guest.claim).toMatchObject({ kind: "to-boundary", blockingIds: ["backflow:40:0"] });
+  expect(guest.claim).toMatchObject({ kind: "to-boundary", blockingIds: [keyed("backflow:40:0")] });
   expect(guest.encounters).toEqual([
     {
       fan: { unitId: 300, portIndex: 0 },
       host: { unitId: 200, portIndex: 0 },
       elementId: 40,
+      uniqueId: uniqueIdOf(40),
       connector: 0,
       side: "supply",
       verdict: "unruled",
       static: { kind: "none" },
     },
   ]);
-  expect(guest.issues.find((i) => i.id === "backflow:40:0")).toMatchObject({
+  expect(guest.issues.find((i) => i.id === keyed("backflow:40:0"))).toMatchObject({
     kind: "backflow",
     severity: "blocking",
     closer: { kind: "encounter" },
@@ -1740,9 +1745,9 @@ it("H5 through two real calcs: a guest discharging into a host's supply trunk is
   });
   expect(plain.fan.directionMismatch).toBeNull();
   expect(plain.encounters).toHaveLength(1);
-  expect(plain.claim).toMatchObject({ kind: "to-boundary", blockingIds: ["backflow:40:0"] });
-  const mine = { elementId: 40, connector: 0 };
-  const theirs = { elementId: 40, connector: 2 };
+  expect(plain.claim).toMatchObject({ kind: "to-boundary", blockingIds: [keyed("backflow:40:0")] });
+  const mine = { uniqueId: uniqueIdOf(40), connector: 0 };
+  const theirs = { uniqueId: uniqueIdOf(40), connector: 2 };
   expect(calc(300, [mine]).claim).toMatchObject({
     kind: "incomplete",
     coverage: [{ kind: "host-calc", elementId: 40, ref: "host 200:0 calc is to-boundary" }],
@@ -1809,7 +1814,10 @@ it("H5 through two real calcs: a guest discharging into a host's supply trunk is
       ],
     ]),
   });
-  expect(deadhead.claim).toMatchObject({ kind: "incomplete", blockingIds: ["backflow:40:0"] });
+  expect(deadhead.claim).toMatchObject({
+    kind: "incomplete",
+    blockingIds: [keyed("backflow:40:0")],
+  });
   expect(deadhead.issues.find((i) => i.kind === "backflow")).toMatchObject({
     severity: "blocking",
   });

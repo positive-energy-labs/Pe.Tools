@@ -96,6 +96,7 @@ export interface InputsShorthand {
 }
 
 export function inputsFor(snapshot: CalcSnapshot, s: InputsShorthand = {}): DuctsInputs {
+  const elements = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.id, e]));
   const byId = new Map(snapshot.nodes.map((n) => [n.id, n]));
   type Cells<K extends Exclude<keyof WorkLayer, "criteria" | "criteriaMeta">> = Record<
     string,
@@ -146,12 +147,12 @@ export function inputsFor(snapshot: CalcSnapshot, s: InputsShorthand = {}): Duct
       elementSubject([...snapshot.nodes, ...snapshot.segments].find((e) => e.id === Number(id))!)
     ] = cell(inWg);
   for (const r of s.rulings ?? [])
-    assumptions[JOIN_KEY(r.pair)] = cell({
+    assumptions[JOIN_KEY(elements, r.pair)] = cell({
       kind: "verdict",
       verdict: r.verdict === "accept" ? "connect" : "ignore",
     });
   for (const r of s.endRulings ?? [])
-    assumptions[END_KEY(r.end)] = cell({ kind: "verdict", verdict: "capped" });
+    assumptions[END_KEY(elements, r.end)] = cell({ kind: "verdict", verdict: "capped" });
   for (const [id, role] of Object.entries(s.roles ?? {}))
     roles[elementSubject(byId.get(Number(id))!)] = cell(role);
   for (const [id, kind] of Object.entries(s.kinds ?? {})) {

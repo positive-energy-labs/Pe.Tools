@@ -1,3 +1,4 @@
+import { keyed, uidIn } from "../../snapshot.fixture.ts";
 import { inputsFor } from "../../inputs.fixture.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
@@ -31,7 +32,7 @@ it.skipIf(!existsSync(CHADDS))(
 
     for (const assumeHeals of [false, true]) {
       const w = walkFrom(g, unit, 1, { roster, assumeHeals, owners });
-      const open = w.blockers.get("open-end:13756998:0")!;
+      const open = w.blockers.get(keyed("open-end:13756998:0", uidIn(snap)))!;
       expect(open.kind).toBe("open-end");
       expect(open.closer.kind).toBe("ruling");
       expect(open.closer.note).toBe(

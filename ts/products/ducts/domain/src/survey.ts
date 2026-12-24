@@ -4,7 +4,8 @@ import { type DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-
 
 import { passThrough } from "./pass-through.ts";
 import { phased } from "./phases.ts";
-import { tolerate, type InferredLink } from "./proximity.ts";
+import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
+import { byUniqueId, tolerate, type InferredLink } from "./proximity.ts";
 import {
   equipmentFlows,
   terminalFlows,
@@ -32,10 +33,18 @@ export interface Survey {
 const PERSON = new Set(["open-end", "no-terminal-flow"]);
 
 function noFanFindings(snapshot: DuctSnapshot, passive: ReadonlySet<number>): DuctFinding[] {
+  const firstIn = new Map<string, { uniqueId: string }>();
+  for (const e of [...snapshot.nodes, ...snapshot.segments].sort(byUniqueId))
+    if (e.groupId && !firstIn.has(e.groupId)) firstIn.set(e.groupId, e);
+  const firstOf = (group: string) => {
+    const first = firstIn.get(group);
+    if (!first) throw Error(`Duct group ${group} has no elements in this read`);
+    return first;
+  };
   return snapshot.groups
     .filter((g) => !g.rootIds.some((id) => !passive.has(id)))
     .map((g) => ({
-      id: `no-fan:${g.id}`,
+      id: subjectKey("no-fan", firstOf(g.id)),
       kind: "no-fan",
       elementIds: snapshot.nodes
         .filter((n) => n.groupId === g.id && n.kind === "terminal")
@@ -59,9 +68,9 @@ const ASSUMES = new Set([
 ]);
 
 const flowFinding =
-  (name: (id: number) => string) =>
+  (name: (id: number) => string, elements: ReadonlyMap<number, { uniqueId: string }>) =>
   (f: FlowFinding): DuctFinding => ({
-    id: `flow:no-flow:${f.terminal}`,
+    id: subjectKey("flow:no-flow", elements.get(f.terminal)!),
     kind: f.kind,
     elementIds: [f.terminal],
     note: `${name(f.terminal)} has no design flow: no override, no rooms share, no positive Revit flow`,
@@ -124,7 +133,9 @@ export function survey(
       assumed: ASSUMES.has(f.kind) ? f.note : null,
       clearer: "person" as const,
     })),
-    ...flows.findings.map(flowFinding(elementLabeler(snapshot))),
+    ...flows.findings.map(
+      flowFinding(elementLabeler(snapshot), new Map(m.nodes.map((n) => [n.id, n]))),
+    ),
     ...m.issues.map((i) => ({
       id: i.id,
       kind: i.kind,

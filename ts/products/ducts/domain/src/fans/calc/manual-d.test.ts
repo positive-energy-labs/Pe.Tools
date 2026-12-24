@@ -1,3 +1,4 @@
+import { keyed, uidIn } from "../../snapshot.fixture.ts";
 import { expect } from "vite-plus/test";
 import raw from "../../fixtures/manual-d-20261102.json" with { type: "json" };
 import { mintWriteRequest } from "./write-request.ts";
@@ -35,7 +36,9 @@ function replayInput(id: number, typed = false) {
         14088043: 0.026,
         ...Object.fromEntries(typed ? [[13926753, 0.04]] : []),
       },
-      fittingDrops: typed ? { "proposed:14106988:1|14122436:1>straight": 0.05 } : {},
+      fittingDrops: typed
+        ? { [keyed("proposed:14106988:1|14122436:1>straight", uidIn(snapshot))]: 0.05 }
+        : {},
       rulings: [{ pair: ["14106988:1", "14122436:1"], verdict: "accept" }],
     }),
   };
@@ -62,7 +65,7 @@ it("Manual D real r52 leaves out-of-range legs unpriced", () => {
   expect(s.blockers.map(({ fitting, detail }) => ({ fitting, detail }))).toEqual([
     { fitting: "13926753", detail: "Ab/Ac 0.11470197078869993 outside table range 0.25..1" },
     {
-      fitting: "proposed:14106988:1|14122436:1>straight",
+      fitting: keyed("proposed:14106988:1|14122436:1>straight", uidIn(snapshot)),
       detail: expect.stringContaining("Ao/A1 0.08726646259971649 outside table range 0.1..16"),
     },
   ]);
@@ -91,7 +94,12 @@ it("FC-23 names the model/terminal disagreement and preserves unresolved physica
       .filter((b) => b.kind === "open-end")
       .map((b) => b.id)
       .sort(),
-  ).toEqual(["open-end:13771256:0", "open-end:8734004:1"]);
+  ).toEqual(
+    [
+      keyed("open-end:13771256:0", uidIn(snapshot)),
+      keyed("open-end:8734004:1", uidIn(snapshot)),
+    ].sort(),
+  );
   expect(s.paths.filter((p) => p.end.kind === "open-end").every((p) => p.side === "supply")).toBe(
     true,
   );
@@ -118,7 +126,7 @@ it("Manual D r52 human Work drops close both unpriced legs and permit minting", 
   const accepted = {
     ...input,
     encounterRulings: first.encounters.map((e) => ({
-      at: { elementId: e.elementId, connector: e.connector },
+      at: { uniqueId: e.uniqueId, connector: e.connector },
       verdict: "accepted" as const,
       by: "human" as const,
       ref: "replay:accepted-tie-in",

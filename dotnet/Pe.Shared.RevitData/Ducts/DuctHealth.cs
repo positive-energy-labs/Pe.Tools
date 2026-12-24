@@ -34,7 +34,7 @@ public static class DuctHealth {
         var grid = new Grid(all, box);
         var issues = new List<DuctIssue>();
         void Add(DuctIssueKind kind, El e, int? connector, double[]? point, string note, DuctNear? near = null, DuctInline? inline = null, IReadOnlyList<long>? loopMembers = null) =>
-            issues.Add(new DuctIssue($"{Slug(kind)}:{e.Id}{(connector is { } c ? ":" + c : "")}", kind, e.Id, connector, point, note, near, inline, loopMembers));
+            issues.Add(new DuctIssue($"{Slug(kind)}:{e.UniqueId}{(connector is { } c ? ":" + c : "")}", kind, e.Id, connector, point, note, near, inline, loopMembers));
 
         foreach (var e in own) {
             var connectors = e.Connectors.OrderBy(c => c.Index).ToList();
@@ -72,18 +72,19 @@ public static class DuctHealth {
             foreach (var (part, host) in Inline(nodes, segments))
                 Add(DuctIssueKind.Inline, El.Of(part), null, part.Point,
                     $"{part.Family ?? part.Kind.ToString().ToLowerInvariant()} lies inside duct {host.SegmentId}, {host.AtFt:0.00} ft along it and aligned with it, with neither end connected", inline: host);
-        foreach (var members in LoopCores(own))
-            Add(DuctIssueKind.Loop, byId[members[0]], null, byId[members[0]].Point,
-                $"loop of {members.Count} elements", loopMembers: members);
+        foreach (var members in LoopCores(own)) {
+            var first = members.Select(id => byId[id]).OrderBy(e => e.UniqueId, StringComparer.Ordinal).First();
+            Add(DuctIssueKind.Loop, first, null, first.Point, $"loop of {members.Count} elements", loopMembers: members);
+        }
         issues.Sort((a, b) => StringComparer.Ordinal.Compare(a.Id, b.Id));
         return issues;
     }
 
     public static IReadOnlyList<(DuctNode Part, DuctInline Host)> Inline(IEnumerable<DuctNode> parts, IReadOnlyList<DuctSegment> segments) {
-        var straight = Sides(segments.Where(s => s is { Kind: DuctSegmentKind.Duct, Polyline.Count: 2 }).OrderBy(s => s.Id).Select(El.Of));
+        var straight = Sides(segments.Where(s => s is { Kind: DuctSegmentKind.Duct, Polyline.Count: 2 }).OrderBy(s => s.UniqueId, StringComparer.Ordinal).Select(El.Of));
         var hosted = new HashSet<long>();
         var found = new List<(DuctNode, DuctInline)>();
-        foreach (var n in parts.OrderBy(p => p.Id)) {
+        foreach (var n in parts.OrderBy(p => p.UniqueId, StringComparer.Ordinal)) {
             if (n.Kind is not (DuctNodeKind.Accessory or DuctNodeKind.Fitting) || n.Connectors.Count != 2) continue;
             var orderedPorts = n.Connectors.OrderBy(c => c.Index).ToList();
             var (p, q) = (orderedPorts[0], orderedPorts[1]);
@@ -218,10 +219,10 @@ public static class DuctHealth {
     }
 
 
-    private sealed record El(long Id, DuctNode? Node, DuctSegment? Segment, IReadOnlyList<DuctConnector> Connectors, double[]? Point) {
+    private sealed record El(long Id, string UniqueId, DuctNode? Node, DuctSegment? Segment, IReadOnlyList<DuctConnector> Connectors, double[]? Point) {
         public bool IsCap => this.Node?.Kind == DuctNodeKind.Cap;
-        public static El Of(DuctNode n) => new(n.Id, n, null, n.Connectors, n.Point);
-        public static El Of(DuctSegment s) => new(s.Id, null, s, s.Connectors, Mid(s));
+        public static El Of(DuctNode n) => new(n.Id, n.UniqueId, n, null, n.Connectors, n.Point);
+        public static El Of(DuctSegment s) => new(s.Id, s.UniqueId, null, s, s.Connectors, Mid(s));
     }
 
     private readonly record struct Band(double Inner, double Outer);

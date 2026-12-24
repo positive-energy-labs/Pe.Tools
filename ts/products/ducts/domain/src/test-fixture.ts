@@ -57,7 +57,7 @@ export const snapshot = snapshotOf({
   ],
   nodes: [100, 2, 4, 6].map((id) =>
     nodeOf(id, id === 100 ? "equipment" : id === 2 ? "fitting" : "terminal", {
-      uniqueId: `fixture:${id}`,
+      uniqueId: `fixture-${id}`,
       flowParameter: "Observed flow",
       category: "duct node",
       point: [id === 100 ? 0 : id, 0, 0],
@@ -70,7 +70,7 @@ export const snapshot = snapshotOf({
   ),
   segments: [1, 3, 5].map((id) =>
     ductOf(id, {
-      uniqueId: `fixture:${id}`,
+      uniqueId: `fixture-${id}`,
       size: "8 in",
       diameterIn: 8,
       lengthFt: 2,

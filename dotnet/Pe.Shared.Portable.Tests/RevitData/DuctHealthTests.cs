@@ -37,9 +37,9 @@ public sealed class DuctHealthTests {
         var issues = DuctHealth.Assess([], [left, right], Defaults);
 
         Assert.That(issues.Select(i => i.Id), Is.EquivalentTo(new[] {
-            "open-end:10:0", "open-end:10:1", "open-end:11:0", "open-end:11:1"
+            "open-end:u10:0", "open-end:u10:1", "open-end:u11:0", "open-end:u11:1"
         }));
-        var end = issues.Single(i => i.Id == "open-end:10:1");
+        var end = issues.Single(i => i.Id == "open-end:u10:1");
         Assert.Multiple(() => {
             Assert.That(end.ElementId, Is.EqualTo(10));
             Assert.That(end.Connector, Is.EqualTo(1));
@@ -62,7 +62,7 @@ public sealed class DuctHealthTests {
         var right = Duct(11, [5 + gap, 0, 0], [10, 0, 0], Port(0, [5 + gap, 0, 0], to: 12), Port(1, [10, 0, 0]));
         var cap = Node(12, DuctNodeKind.Cap, [5 + gap, 0, 0], [Port(0, [5 + gap, 0, 0], to: 11)]);
 
-        var end = DuctHealth.Assess([cap], [left, right], Defaults).Single(i => i.Id == "open-end:10:1");
+        var end = DuctHealth.Assess([cap], [left, right], Defaults).Single(i => i.Id == "open-end:u10:1");
 
         var capped = end.Near!.Ports.Single(p => p.ElementId == 11 && p.Connector == 0);
         Assert.Multiple(() => {
@@ -85,7 +85,7 @@ public sealed class DuctHealthTests {
         ]);
 
         var wide = DuctHealth.Assess([fc4, fr1], [], new DuctHealthTolerances(36));
-        var mate = wide.Single(i => i.Id == "open-end:6034271:3").Near!.Ports.Single(p => p.ElementId == 6404729 && p.Connector == 4);
+        var mate = wide.Single(i => i.Id == "open-end:u6034271:3").Near!.Ports.Single(p => p.ElementId == 6404729 && p.Connector == 4);
         Assert.Multiple(() => {
             Assert.That(mate.GapIn, Is.EqualTo(3.953742874796216).Within(1e-6));
             Assert.That(mate.FacingDot, Is.EqualTo(-1).Within(1e-9));
@@ -95,7 +95,7 @@ public sealed class DuctHealthTests {
         });
 
         var tight = DuctHealth.Assess([fc4, fr1], [], new DuctHealthTolerances(3));
-        Assert.That(tight.Single(i => i.Id == "open-end:6034271:3").Near!.Ports, Is.Empty, "3.954 in exceeds a 3 in search box");
+        Assert.That(tight.Single(i => i.Id == "open-end:u6034271:3").Near!.Ports, Is.Empty, "3.954 in exceeds a 3 in search box");
     }
 
     [Test]
@@ -107,9 +107,9 @@ public sealed class DuctHealthTests {
 
         var issues = DuctHealth.Assess([], [left, unresolved, excluded], Defaults);
 
-        Assert.That(issues.Select(i => i.Id), Does.Not.Contain("open-end:11:0"));
-        Assert.That(issues.Select(i => i.Id), Does.Not.Contain("open-end:12:0"));
-        var nearPorts = issues.Single(i => i.Id == "open-end:10:1").Near!.Ports;
+        Assert.That(issues.Select(i => i.Id), Does.Not.Contain("open-end:u11:0"));
+        Assert.That(issues.Select(i => i.Id), Does.Not.Contain("open-end:u12:0"));
+        var nearPorts = issues.Single(i => i.Id == "open-end:u10:1").Near!.Ports;
         Assert.Multiple(() => {
             Assert.That(nearPorts.Single(p => p.ElementId == 11 && p.Connector == 0).PartnerVacant, Is.False, "unresolved peer must never claim vacant");
             Assert.That(nearPorts.Single(p => p.ElementId == 12 && p.Connector == 0).PartnerVacant, Is.False, "excluded peer must never claim vacant");
@@ -131,7 +131,7 @@ public sealed class DuctHealthTests {
         var loopB = DuctHealth.Assess([], reversed, Defaults).Single(i => i.Kind == DuctIssueKind.Loop);
 
         Assert.Multiple(() => {
-            Assert.That(loopA.Id, Is.EqualTo("loop:40"));
+            Assert.That(loopA.Id, Is.EqualTo("loop:u40"));
             Assert.That(loopA.ElementId, Is.EqualTo(40));
             Assert.That(loopA.LoopMembers, Is.EqualTo(new long[] { 40, 41, 42, 43 }));
             Assert.That(loopB.Id, Is.EqualTo(loopA.Id));
@@ -148,7 +148,7 @@ public sealed class DuctHealthTests {
 
         var issues = DuctHealth.Assess([], [left, right], Defaults, measure: false);
 
-        Assert.That(issues.Select(i => i.Id), Is.EquivalentTo(new[] { "open-end:10:0", "open-end:10:1", "open-end:11:0", "open-end:11:1" }));
+        Assert.That(issues.Select(i => i.Id), Is.EquivalentTo(new[] { "open-end:u10:0", "open-end:u10:1", "open-end:u11:0", "open-end:u11:1" }));
         Assert.That(issues.All(i => i.Near is null), Is.True);
     }
 
@@ -158,7 +158,7 @@ public sealed class DuctHealthTests {
         var side = (8.0 / 2 + 1) / 12;
         var branch = Duct(21, [5, 3, 0], [5, side, 0], Port(0, [5, 3, 0], 3), Port(1, [5, side, 0]));
 
-        var end = DuctHealth.Assess([], [main, branch], Defaults).Single(i => i.Id == "open-end:21:1");
+        var end = DuctHealth.Assess([], [main, branch], Defaults).Single(i => i.Id == "open-end:u21:1");
 
         var tap = end.Near!.Faces.Single();
         Assert.Multiple(() => {
@@ -194,11 +194,11 @@ public sealed class DuctHealthTests {
         var ids = DuctHealth.Assess(nodes, segments, Defaults).Select(i => i.Id).ToList();
 
         Assert.That(ids, Is.SupersetOf(new[] {
-            "stub:43", "no-terminal-flow:30", "no-component-drop:31", "default-flex-roughness:50", "implausible-size:51",
-            "high-velocity:51", "air-type-change:31:1", "air-type-change:52:0"
+            "stub:u43", "no-terminal-flow:u30", "no-component-drop:u31", "default-flex-roughness:u50", "implausible-size:u51",
+            "high-velocity:u51", "air-type-change:u31:1", "air-type-change:u52:0"
         }));
         Assert.That(ids.Count(i => i.StartsWith("loop:", StringComparison.Ordinal)), Is.EqualTo(1), "one ring, one closer");
-        Assert.That(ids, Has.None.StartWith("no-terminal-flow:32"));
+        Assert.That(ids, Has.None.StartWith("no-terminal-flow:u32"));
     }
 
     private static DuctNode Damper(long id, double[] at, double[]? facing0 = null, double[]? facing1 = null) {
@@ -218,14 +218,14 @@ public sealed class DuctHealthTests {
 
         var inline = issues.Single(i => i.Kind == DuctIssueKind.Inline);
         Assert.Multiple(() => {
-            Assert.That(inline.Id, Is.EqualTo("inline:9"));
+            Assert.That(inline.Id, Is.EqualTo("inline:u9"));
             Assert.That(inline.ElementId, Is.EqualTo(9));
             Assert.That(inline.Connector, Is.Null);
             Assert.That(inline.Inline!.SegmentId, Is.EqualTo(1));
             Assert.That(inline.Inline.AtFt, Is.EqualTo(4).Within(1e-4));
             Assert.That(inline.Inline.Ports, Is.EqualTo(new[] { 2, 1 }));
             Assert.That(inline.Note, Does.Contain("lies inside duct 1, 4.00 ft along it"));
-            Assert.That(issues.Select(i => i.Id), Is.SupersetOf(new[] { "open-end:9:1", "open-end:9:2" }));
+            Assert.That(issues.Select(i => i.Id), Is.SupersetOf(new[] { "open-end:u9:1", "open-end:u9:2" }));
         });
         Assert.That(DuctHealth.Assess([Damper(9, [4, 0, 0])], [host, next], Defaults, measure: false)
             .Where(i => i.Kind == DuctIssueKind.Inline), Is.Empty, "an unmeasured read finds no inline part");
@@ -263,8 +263,8 @@ public sealed class DuctHealthTests {
 
         var issues = DuctHealth.Assess([], [left], Defaults, contextSegments: [rightVacant, rightOccupied]);
 
-        Assert.That(issues.Select(i => i.Id), Is.EquivalentTo(new[] { "open-end:10:0", "open-end:10:1" }));
-        var ports = issues.Single(i => i.Id == "open-end:10:1").Near!.Ports;
+        Assert.That(issues.Select(i => i.Id), Is.EquivalentTo(new[] { "open-end:u10:0", "open-end:u10:1" }));
+        var ports = issues.Single(i => i.Id == "open-end:u10:1").Near!.Ports;
         Assert.Multiple(() => {
             var vacant = ports.Single(p => p.ElementId == 11 && p.Connector == 0);
             Assert.That(vacant.PartnerVacant, Is.True);
@@ -281,7 +281,7 @@ public sealed class DuctHealthTests {
         var a = DuctNetwork.Analyze([], [Duct(10, [0, 0, 0], [5, 0, 0], Port(0, [0, 0, 0]), Port(1, [5, 0, 0]))]);
         var issues = DuctHealth.Assess(a.Nodes, a.Segments, Defaults);
         Assert.That(DuctHealth.Index(a.Groups, a.Nodes, a.Segments, issues).Single().IssueIds,
-            Is.EquivalentTo(new[] { "open-end:10:0", "open-end:10:1" }));
+            Is.EquivalentTo(new[] { "open-end:u10:0", "open-end:u10:1" }));
     }
 
     private const string Chadds = "C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/tmp/ducts-sheet/chadds-snapshot-raw.json";
@@ -412,6 +412,43 @@ public sealed class DuctHealthTests {
     }
 
     [Test]
+    public void Renumbering_every_element_keeps_every_issue_id() {
+        DuctConnector Move(DuctConnector c, Func<long, long> to) => DuctPeer.ElementTargetOf(c) is { } peer
+            ? c with { Peer = DuctPeer.Element(to(peer.ElementId), peer.Connector) } : c;
+        IReadOnlyList<string> Ids(IReadOnlyList<DuctNode> nodes, IReadOnlyList<DuctSegment> segments) =>
+            DuctHealth.Assess(nodes, segments, Defaults).Select(i => i.Id).ToList();
+        void Holds(string name, IReadOnlyList<DuctNode> nodes, IReadOnlyList<DuctSegment> segments) {
+            var ids = nodes.Select(n => n.Id).Concat(segments.Select(s => s.Id)).OrderBy(id => id).ToList();
+            var map = ids.Zip(ids.AsEnumerable().Reverse()).ToDictionary(p => p.First, p => p.Second);
+            long To(long id) => map.TryGetValue(id, out var next) ? next : id;
+            var before = Ids(nodes, segments);
+            var after = Ids(
+                nodes.Select(n => n with { Id = To(n.Id), Connectors = n.Connectors.Select(c => Move(c, To)).ToList() }).ToList(),
+                segments.Select(s => s with { Id = To(s.Id), Connectors = s.Connectors.Select(c => Move(c, To)).ToList() }).ToList());
+            Assert.That(before, Is.Not.Empty, name);
+            Assert.That(after, Is.EqualTo(before), name);
+        }
+
+        Holds("a ring", [], [
+            Duct(40, [0, 0, 0], [10, 0, 0], Port(0, [0, 0, 0], 43, 1), Port(1, [10, 0, 0], 41, 0)),
+            Duct(41, [10, 0, 0], [10, 10, 0], Port(0, [10, 0, 0], 40, 1), Port(1, [10, 10, 0], 42, 0)),
+            Duct(42, [10, 10, 0], [0, 10, 0], Port(0, [10, 10, 0], 41, 1), Port(1, [0, 10, 0], 43, 0)),
+            Duct(43, [0, 10, 0], [0, 0, 0], Port(0, [0, 10, 0], 42, 1), Port(1, [0, 0, 0], 40, 0))
+        ]);
+        var serializer = JsonSerializer.Create(new JsonSerializerSettings {
+            ContractResolver = new DefaultContractResolver { NamingStrategy = new CamelCaseNamingStrategy { ProcessDictionaryKeys = false } },
+            Converters = [new StringEnumConverter(new CamelCaseNamingStrategy())]
+        });
+        foreach (var path in new[] {
+            Path.Combine(DomainSrc(), "fans", "calc", "fixtures", "muas-real.json"),
+            Path.Combine(DomainSrc(), "fixtures", "manual-d-20261102.json")
+        }) {
+            var root = JObject.Parse(File.ReadAllText(path));
+            Holds(path, root["nodes"]!.ToObject<List<DuctNode>>(serializer)!, root["segments"]!.ToObject<List<DuctSegment>>(serializer)!);
+        }
+    }
+
+    [Test]
     public void DuctPeer_rejects_inconsistent_kind_and_target() {
         var settings = new JsonSerializerSettings {
             ContractResolver = new DefaultContractResolver { NamingStrategy = new CamelCaseNamingStrategy { ProcessDictionaryKeys = false } },
@@ -455,7 +492,8 @@ public sealed class DuctHealthTests {
             })
             .ToList();
         var issues = DuctHealth.Assess(nodes, segments, new DuctHealthTolerances(36));
-        var openEnd = issues.Single(i => i.Id == "open-end:6034271:3");
+        var openEnd = issues.Single(i => i.Kind == DuctIssueKind.OpenEnd && i is { ElementId: 6034271, Connector: 3 });
+        Assert.That(openEnd.Id, Is.EqualTo($"open-end:{nodes.Single(n => n.Id == 6034271).UniqueId}:3"));
         var fr1 = openEnd.Near!.Ports.Single(p => p.ElementId == 6404729 && p.Connector == 4);
         Assert.That(fr1.GapIn, Is.EqualTo(3.953742874796216).Within(1e-6));
         Assert.That(fr1.FacingDot, Is.EqualTo(-1.0).Within(1e-9));

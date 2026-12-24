@@ -173,8 +173,10 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
   const context = yield* Effect.context<ReadR>();
   const snapshot = yield* Effect.tryPromise({
     try: (signal) =>
-      followAcceptedJoins(first, resolveInputs(layersOf(first)).rulings.joins, (id) =>
-        Effect.runPromiseWith(context)(walk(id, "join"), { signal }),
+      followAcceptedJoins(
+        first,
+        (s) => resolveInputs(layersOf(s)).rulings.joins,
+        (id) => Effect.runPromiseWith(context)(walk(id, "join"), { signal }),
       ),
     catch: (error) =>
       error instanceof Refused

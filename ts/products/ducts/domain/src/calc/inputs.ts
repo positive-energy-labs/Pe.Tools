@@ -23,6 +23,8 @@ import type { Author } from "@pe/host-contracts/agent/author";
 import { DUCT_UNIT_KINDS, type DuctUnitKind } from "@pe/ducts-contract/vocabulary.neutral";
 import { catalogLinkKey, catalogLoss, type Catalogs } from "../catalog.ts";
 import type { SourcedValue } from "@pe/host-contracts/agent/work-value";
+import { endOf, pairKey, subjectKey, subjectsOf } from "@pe/ducts-contract/finding-key.neutral";
+import { connectorKey } from "../kernel/inferred-joins.ts";
 import { ENCOUNTER_KEY, type EncounterRuling } from "../encounter-ruling.ts";
 import { REVIT_FLOW_SLOT, slotFlowOf } from "../kernel/terminal-flow.ts";
 import { suggestKind, suggestRole } from "../roster.ts";
@@ -186,14 +188,29 @@ export function receiptDrift(
     : { drift: true, note: `Changed in Revit since Pe wrote ${wrote} ${unit}` };
 }
 
-export const JOIN_KEY = (pair: readonly [string, string]) => `join:${[...pair].sort().join("|")}`;
+type Keyed = ReadonlyMap<number, { readonly uniqueId: string }>;
+const keyedAt = (elements: Keyed, id: number) => {
+  const element = elements.get(id);
+  if (!element) throw Error(`Element ${id} is not in this read, so nothing can be ruled on it`);
+  return element;
+};
+const endAt = (elements: Keyed, end: string) => {
+  const [id, connector] = end.split(":").map(Number);
+  return endOf(keyedAt(elements, id!), connector);
+};
+export const JOIN_KEY = (elements: Keyed, [a, b]: readonly [string, string]) =>
+  pairKey("join", endAt(elements, a), endAt(elements, b));
 const COMPONENT_DROP = "component-drop:";
 const PROPOSED = "proposed:";
-export const PROPOSED_KEY = (pair: readonly [string, string], toward: number | "straight") =>
-  `${PROPOSED}${[...pair].sort().join("|")}>${toward}`;
+export const PROPOSED_KEY = (
+  elements: Keyed,
+  [a, b]: readonly [string, string],
+  toward: number | "straight",
+) =>
+  `${pairKey("proposed", endAt(elements, a), endAt(elements, b))}>${toward === "straight" ? toward : keyedAt(elements, toward).uniqueId}`;
 export const FITTING_DROP_CELL = (key: string) => `${COMPONENT_DROP}${key}`;
-export const END_KEY = (end: { elementId: number; connector: number }) =>
-  `open-end:${end.elementId}:${end.connector}`;
+export const END_KEY = (elements: Keyed, end: { elementId: number; connector: number }) =>
+  subjectKey("open-end", keyedAt(elements, end.elementId), end.connector);
 
 function familyPlaceholders(snapshot: Pick<CalcSnapshot, "nodes">) {
   const values = new Map<string, (number | null)[]>();
@@ -459,6 +476,13 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
       Work: staged(work.assumptions?.[key], verdictOf),
       "model-store": observed("model-store", `${key}/${STORE}`, store.verdicts?.[key]?.verdict),
     }).value;
+  const idOf = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.uniqueId, e.id]));
+  const sessionEnd = ({ uniqueId, connector }: ReturnType<typeof subjectsOf>[number]) => {
+    const elementId = idOf.get(uniqueId);
+    return elementId === undefined ? [] : [{ elementId, connector }];
+  };
+  const handleOf = (end: { elementId: number; connector: number | null }) =>
+    end.connector == null ? String(end.elementId) : connectorKey(end.elementId, end.connector);
   const joins: DuctsInputs["rulings"]["joins"] = [];
   const ends: DuctsInputs["rulings"]["ends"] = [];
   const keys = new Set([
@@ -469,18 +493,16 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
   for (const key of keys) {
     const verdict = verdictAt(key);
     if (!verdict) continue;
-    if (key.startsWith("join:")) {
-      const pair = key.slice(5).split("|");
-      if (pair.length === 2 && (verdict === "connect" || verdict === "ignore"))
+    const join = subjectsOf("join", key).flatMap(sessionEnd);
+    const [end] = subjectsOf("open-end", key).flatMap(sessionEnd);
+    if (join.length === 2) {
+      if (verdict === "connect" || verdict === "ignore")
         joins.push({
-          pair: [pair[0]!, pair[1]!],
+          pair: [handleOf(join[0]!), handleOf(join[1]!)],
           verdict: verdict === "connect" ? "accept" : "reject",
         });
-    } else if (key.startsWith("open-end:") && verdict === "capped") {
-      const [elementId, connector] = key.slice(9).split(":").map(Number);
-      if (Number.isInteger(elementId) && Number.isInteger(connector))
-        ends.push({ end: { elementId: elementId!, connector: connector! }, verdict: "capped" });
-    }
+    } else if (end?.connector != null && verdict === "capped")
+      ends.push({ end: { elementId: end.elementId, connector: end.connector }, verdict: "capped" });
   }
 
   const tables: DuctsInputs["tables"] = {};
@@ -551,13 +573,10 @@ export function encounterRulings(layers: Pick<InputLayers, "run" | "work">): Enc
   const verdict = (v: { verdict?: string }): EncounterRuling["verdict"] | null =>
     v.verdict === "connect" ? "accepted" : v.verdict === "ignore" ? "refused" : null;
   return Object.keys({ ...work, ...run }).flatMap((key): EncounterRuling[] => {
-    const [elementId, connector] = key.startsWith("encounter:")
-      ? key.slice(10).split(":").map(Number)
-      : [];
-    if (elementId == null || connector == null) return [];
-    const at = { elementId, connector };
-    if (!Number.isInteger(elementId) || !Number.isInteger(connector) || ENCOUNTER_KEY(at) !== key)
-      return [];
+    const [subject] = subjectsOf("encounter", key);
+    if (subject?.connector == null) return [];
+    const at = { uniqueId: subject.uniqueId, connector: subject.connector };
+    if (ENCOUNTER_KEY(at) !== key) return [];
     const r = resolveValue({
       run: staged(run?.[key], verdict),
       Work: staged(work?.[key], verdict),

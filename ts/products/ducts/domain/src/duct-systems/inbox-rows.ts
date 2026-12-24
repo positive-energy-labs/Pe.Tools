@@ -3,6 +3,7 @@ import { readIndex, type ReadIndex } from "../read-index.ts";
 import { criteriaLayer, criteriaValues, type DuctsInputs } from "@pe/ducts-contract/duct-inputs";
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import { subjectsOf } from "@pe/ducts-contract/finding-key.neutral";
 import { bin } from "../bins.ts";
 import { fanCandidates, type FanAssignment } from "../fan-assignment.ts";
 import { healFindings, type HealGroup, type HealItem, type HealPlan } from "../heal.ts";
@@ -199,13 +200,6 @@ const verdict = (
   says,
   on: verdictOf(doc, key) === which,
 });
-
-const proximityIds = (key: string) =>
-  key
-    .slice("proximity:".length)
-    .split("|")
-    .map((part) => Number(part.split(":")[0]))
-    .filter((id) => Number.isInteger(id));
 
 export function triage(input: TriageInput) {
   const { snapshot, scope, findings, flows, equipmentFlows, doc } = input;
@@ -557,16 +551,17 @@ export function triage(input: TriageInput) {
     }
   }
 
+  const idOf = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.uniqueId, e.id]));
   for (const [key, cell] of Object.entries(doc?.assumptions ?? {})) {
     if (!key.startsWith("proximity:") || cell.edit?.value?.kind !== "verdict") continue;
     if (cell.edit.value.verdict !== "ignore") continue;
-    const ids = proximityIds(key);
+    const ids = subjectsOf("proximity", key).flatMap(({ uniqueId }) => idOf.get(uniqueId) ?? []);
     if (scope && !ids.some((id) => scope.members.has(id))) continue;
     diagnostics.push({
       key,
       group: "diagnostics",
       kind: "objection",
-      title: `Join objected: ${names(ids)}`,
+      title: `Join objected: ${names(ids) || "neither end is in this read"}`,
       status: "withheld",
       tone: "caution",
       ids,

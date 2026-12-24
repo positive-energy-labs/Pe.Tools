@@ -1,13 +1,9 @@
+import { keyed } from "./snapshot.fixture.ts";
 import { designOf } from "./test-design.ts";
 import { expect, it } from "vite-plus/test";
 
 import { toCapture } from "./capture.ts";
-import {
-  HEAL_JOIN_GAP_IN,
-  healPlan as rawHealPlan,
-  healRequestGroup,
-  proximityId,
-} from "./heal.ts";
+import { HEAL_JOIN_GAP_IN, healPlan as rawHealPlan, healRequestGroup } from "./heal.ts";
 import { groupOf, snapshotOf, systemOf } from "./snapshot.fixture.ts";
 import type { DuctSnapshot } from "./types.ts";
 import { TEST_SLOTS } from "./inputs.fixture.ts";
@@ -78,7 +74,7 @@ const snap = (segments: Segment[], nodes: Node[] = []): DuctSnapshot => {
     e.connectors
       .filter((c) => c.peer.kind === "vacant")
       .map((c) => ({
-        id: `open-end:${e.id}:${c.index}`,
+        id: keyed(`open-end:${e.id}:${c.index}`),
         kind: "open-end" as const,
         elementId: e.id,
         connector: c.index,
@@ -118,14 +114,14 @@ it("caps a dangling duct end, and only that end", () => {
   const plan = healPlan(s);
   const caps = items(s).filter((i) => i.kind === "cap");
   expect(caps.map((i) => i.end).sort()).toEqual(["10:0", "11:1"]);
-  expect(plan.covered.has("open-end:10:0")).toBe(true);
+  expect(plan.covered.has(keyed("open-end:10:0"))).toBe(true);
 });
 
 it("withholds caps when two well-connected systems have the same name", () => {
   const s = snap([duct(10, [0, 0, 0], [10, 0, 0])]);
   s.systems.push({ ...s.systems[0]!, id: 2 });
   expect(items(s)).toEqual([]);
-  expect(healPlan(s).hard.get("open-end:10:1")?.note).toContain("flow unknown");
+  expect(healPlan(s).hard.get(keyed("open-end:10:1"))?.note).toContain("flow unknown");
 });
 
 it.each([
@@ -144,7 +140,9 @@ it.each([
         ? []
         : s.systems.map((system) => ({ ...system, isWellConnected: connected }));
     expect(items(s).map((item) => item.end)).not.toContain("10:1");
-    expect(healPlan(s).hard.get("open-end:10:1")?.note).toMatch(/flow unknown.*Fix it in Revit/);
+    expect(healPlan(s).hard.get(keyed("open-end:10:1"))?.note).toMatch(
+      /flow unknown.*Fix it in Revit/,
+    );
   },
 );
 
@@ -170,7 +168,11 @@ it("connects coincident same-size ends, covering the inferred join and both open
   const s = snap([duct(10, [0, 0, 0], [10, 0, 0]), duct(11, [10, 0, 0], [20, 0, 0])]);
   const join = items(s).find((i) => i.kind === "join")!;
   expect(join).toMatchObject({ how: "connect", end: "10:1", other: "11:0", gapIn: 0 });
-  expect(join.covers).toEqual([proximityId("11:0", "10:1"), "open-end:10:1", "open-end:11:0"]);
+  expect(join.covers).toEqual([
+    keyed("proximity:11:0|10:1"),
+    keyed("open-end:10:1"),
+    keyed("open-end:11:0"),
+  ]);
   expect(healPlan(s).groups.map((g) => g.group)).toEqual(["g10"]);
   const apart = toCapture(
     snap([duct(10, [0, 0, 0], [10, 0, 0]), duct(11, [10 + 2.5 * IN, 0, 0], [20, 0, 0])]),
@@ -204,7 +206,7 @@ it("bridges a 2 in collinear gap between two ducts with a union, and from a duct
 it("leaves size changes, two systems, long or skewed gaps and terminals to a person, with the reason", () => {
   const sized = snap([duct(10, [0, 0, 0], [10, 0, 0]), duct(11, [10, 0, 0], [20, 0, 0], {}, 8)]);
   expect(items(sized).some((i) => i.kind === "join")).toBe(false);
-  expect(healPlan(sized).hard.get(proximityId("10:1", "11:0"))?.note).toMatch(
+  expect(healPlan(sized).hard.get(keyed("proximity:10:1|11:0"))?.note).toMatch(
     /differ in size: a transition\. Fix it in Revit/,
   );
 
@@ -212,10 +214,10 @@ it("leaves size changes, two systems, long or skewed gaps and terminals to a per
     duct(10, [0, 0, 0], [10, 0, 0]),
     duct(11, [10, 0, 0], [20, 0, 0], { systemName: "SA 2" }),
   ]);
-  expect(healPlan(systems).hard.get(proximityId("10:1", "11:0"))?.note).toMatch(/merges systems/);
+  expect(healPlan(systems).hard.get(keyed("proximity:10:1|11:0"))?.note).toMatch(/merges systems/);
 
   const far = snap([duct(10, [0, 0, 0], [10, 0, 0]), duct(11, [10 + 6 * IN, 0, 0], [20, 0, 0])]);
-  expect(healPlan(far).hard.get(proximityId("10:1", "11:0"))?.note).toMatch(
+  expect(healPlan(far).hard.get(keyed("proximity:10:1|11:0"))?.note).toMatch(
     new RegExp(`past the ${HEAL_JOIN_GAP_IN} in heal limit`),
   );
 
@@ -223,12 +225,14 @@ it("leaves size changes, two systems, long or skewed gaps and terminals to a per
     duct(10, [0, 0, 0], [10, 0, 0]),
     duct(11, [10 + 2 * IN, 1 * IN, 0], [20, 1 * IN, 0]),
   ]);
-  expect(healPlan(skew).hard.get(proximityId("10:1", "11:0"))?.note).toMatch(/not on one axis/);
+  expect(healPlan(skew).hard.get(keyed("proximity:10:1|11:0"))?.note).toMatch(/not on one axis/);
 
   const grille = node(40, "terminal", [conn(0, [30, 0, 0], [0, 0, -1])]);
   const lone = snap([], [grille]);
   expect(items(lone)).toEqual([]);
-  expect(healPlan(lone).hard.get("open-end:40:0")?.note).toMatch(/terminal is not connected/);
+  expect(healPlan(lone).hard.get(keyed("open-end:40:0"))?.note).toMatch(
+    /terminal is not connected/,
+  );
 });
 
 it("caps a dangling fitting end, never one a person ignored", () => {
@@ -236,7 +240,9 @@ it("caps a dangling fitting end, never one a person ignored", () => {
   expect(items(snap([], [tee]))).toMatchObject([{ kind: "cap", end: "50:0" }]);
   const work = designOf({
     assumptions: {
-      "open-end:50:0": { edit: { by: "human", value: { kind: "verdict", verdict: "ignore" } } },
+      [keyed("open-end:50:0")]: {
+        edit: { by: "human", value: { kind: "verdict", verdict: "ignore" } },
+      },
     },
   });
   expect(healPlan(snap([], [tee]), work).groups).toEqual([]);
@@ -260,7 +266,7 @@ it("never caps an end Revit gives a flow: the air leaves there (Chadds EX 1 1162
   const s = snap([duct(10, [0, 0, 0], [10, 0, 0])]);
   s.segments[0]!.connectors[1]!.flowCfm = 444;
   expect(items(s).map((i) => i.end)).toEqual(["10:0"]);
-  expect(healPlan(s).hard.get("open-end:10:1")?.note).toMatch(
+  expect(healPlan(s).hard.get(keyed("open-end:10:1"))?.note).toMatch(
     /carries 444 cfm in Revit; a cap would block its air/,
   );
 });
@@ -280,15 +286,21 @@ it("never caps an end facing a vacant opposed port within the 3 in heal limit ou
       },
     ],
   });
-  Object.assign(s.issues.find((i) => i.id === "open-end:10:0")!, { near: near(0.012, 14548688) });
-  Object.assign(s.issues.find((i) => i.id === "open-end:11:0")!, { near: near(2.25, 14663834) });
+  Object.assign(s.issues.find((i) => i.id === keyed("open-end:10:0"))!, {
+    near: near(0.012, 14548688),
+  });
+  Object.assign(s.issues.find((i) => i.id === keyed("open-end:11:0"))!, {
+    near: near(2.25, 14663834),
+  });
   expect(
     items(s)
       .map((i) => i.end)
       .sort(),
   ).toEqual(["10:1", "11:1"]);
-  expect(healPlan(s).hard.get("open-end:10:0")?.note).toMatch(
+  expect(healPlan(s).hard.get(keyed("open-end:10:0"))?.note).toMatch(
     /faces 14548688:1 0\.01 in away: a join, not a cap/,
   );
-  expect(healPlan(s).hard.get("open-end:11:0")?.note).toMatch(/faces 14663834:1 2\.25 in away/);
+  expect(healPlan(s).hard.get(keyed("open-end:11:0"))?.note).toMatch(
+    /faces 14663834:1 2\.25 in away/,
+  );
 });

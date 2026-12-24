@@ -1,3 +1,5 @@
+import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
+import { keyed } from "./snapshot.fixture.ts";
 import { designOf } from "./test-design.ts";
 import { expect, it } from "vite-plus/test";
 import { type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
@@ -73,7 +75,7 @@ const snap = (segments: Segment[], nodes: Node[] = []): Capture<DuctSnapshot> =>
     s.connectors
       .filter((c) => c.peer.kind === "vacant")
       .map((c) => ({
-        id: `open-end:${s.id}:${c.index}`,
+        id: subjectKey("open-end", s, c.index),
         kind: "open-end" as const,
         elementId: s.id,
         connector: c.index,
@@ -219,7 +221,7 @@ it("reports a facing 2.88 in gap without joining it, while a 1.5 in gap still in
   expect(tolerate(raw).links).toEqual([]);
   expect(wide.findings.filter((f) => f.kind === "missed-join")).toMatchObject([
     {
-      id: "missed-join:1:2|2:1",
+      id: keyed("missed-join:1:2|2:1"),
       connectors: ["1:2", "2:1"],
       gapIn: expect.closeTo(2.88, 5),
       grade: null,
@@ -283,7 +285,7 @@ it("a 0.4 in gap joins the two open ends and merges their groups", () => {
   const { joints, taps, findings, snapshot } = tolerate(before);
   expect(joints).toEqual([
     {
-      id: "proximity:1:2|2:1",
+      id: keyed("proximity:1:2|2:1"),
       a: "1:2",
       b: "2:1",
       kind: "joined-by-proximity",
@@ -292,7 +294,7 @@ it("a 0.4 in gap joins the two open ends and merges their groups", () => {
     },
   ]);
   expect(taps).toEqual([]);
-  expect(findings.map((f) => f.id)).toEqual(["proximity:1:2|2:1"]);
+  expect(findings.map((f) => f.id)).toEqual([keyed("proximity:1:2|2:1")]);
   expect(snapshot.segments[0]!.connectors[1]!.peer).toEqual({
     kind: "element",
     target: { elementId: 2, connector: 1 },
@@ -301,9 +303,9 @@ it("a 0.4 in gap joins the two open ends and merges their groups", () => {
     kind: "element",
     target: { elementId: 1, connector: 2 },
   });
-  expect(snapshot.issues.map((i) => i.id)).toEqual(["open-end:1:1", "open-end:2:2"]);
+  expect(snapshot.issues.map((i) => i.id)).toEqual([keyed("open-end:1:1"), keyed("open-end:2:2")]);
   expect(snapshot.groups.map((g) => [g.id, g.elementCount, g.issueIds])).toEqual([
-    ["g1", 2, ["open-end:1:1", "open-end:2:2"]],
+    ["g1", 2, [keyed("open-end:1:1"), keyed("open-end:2:2")]],
   ]);
   expect(groupTree(snapshot, "g1").parent.get(2)).toBe(1);
   expect(before.segments[0]!.connectors[1]!.peer).toEqual({ kind: "vacant" });
@@ -319,7 +321,7 @@ it("a branch end 0.3 in off a main's side becomes a virtual tap on the main", ()
   expect(joints).toEqual([]);
   expect(taps).toEqual([
     {
-      id: "proximity:2:1|1",
+      id: keyed("proximity:2:1|1"),
       a: "2:1",
       segment: 1,
       kind: "tap-by-proximity",
@@ -349,9 +351,9 @@ it("a branch end 0.3 in off a main's side becomes a virtual tap on the main", ()
     target: { elementId: -1, connector: 1 },
   });
   expect(snapshot.issues.map((i) => i.id)).toEqual([
-    "open-end:1:1",
-    "open-end:1:2",
-    "open-end:2:2",
+    keyed("open-end:1:1"),
+    keyed("open-end:1:2"),
+    keyed("open-end:2:2"),
   ]);
   expect(snapshot.groups.map((g) => [g.id, g.elementCount])).toEqual([["g1", 3]]);
   const tree = groupTree(snapshot, "g1");
@@ -364,10 +366,10 @@ it("a edit ignore verdict on the finding id withholds that inference", () => {
     duct(1, [0, 0, 0], [10, 0, 0], "g1"),
     duct(2, [10 + 0.4 * IN, 0, 0], [20, 0, 0], "g2"),
   ]);
-  const out = tolerate(before, ignoring("proximity:1:2|2:1"));
+  const out = tolerate(before, ignoring(keyed("proximity:1:2|2:1")));
   expect(out.joints).toEqual([]);
   expect(out.snapshot).toBe(before);
-  expect(out.snapshot.issues.map((i) => i.id)).toContain("open-end:1:2");
+  expect(out.snapshot.issues.map((i) => i.id)).toContain(keyed("open-end:1:2"));
 });
 
 it("an inferred joint that closes a ring is also a loop-by-inference finding", () => {
@@ -381,7 +383,7 @@ it("an inferred joint that closes a ring is also a loop-by-inference finding", (
   const { joints, findings, snapshot } = tolerate(snap([d1, d2, d3, d4]));
   expect(joints).toEqual([
     {
-      id: "proximity:1:1|4:2",
+      id: keyed("proximity:1:1|4:2"),
       a: "1:1",
       b: "4:2",
       kind: "joined-by-proximity",
@@ -390,8 +392,8 @@ it("an inferred joint that closes a ring is also a loop-by-inference finding", (
     },
   ]);
   expect(findings.map((f) => [f.id, f.kind])).toEqual([
-    ["proximity:1:1|4:2", "joined-by-proximity"],
-    ["loop-by-inference:1:1|4:2", "loop-by-inference"],
+    [keyed("proximity:1:1|4:2"), "joined-by-proximity"],
+    [keyed("loop-by-inference:1:1|4:2"), "loop-by-inference"],
   ]);
   expect(groupTree(snapshot, "g1").backEdges).toHaveLength(1);
 });
@@ -408,7 +410,7 @@ it("open ends of different classifications 0.4 in apart warn and stay open; a co
     duct(1, [0, 0, 0], [10, 0, 0], "g1"),
     returnAir(duct(2, [10 + 0.4 * IN, 0, 0], [20, 0, 0], "g2")),
   ]);
-  const id = "proximity:1:2|2:1";
+  const id = keyed("proximity:1:2|2:1");
   const out = tolerate(before);
   expect(out.joints).toEqual([]);
   expect(out.snapshot).toBe(before);
@@ -481,7 +483,7 @@ it("a damper C# finds inside a duct's body is spliced inline on it", () => {
     inlineSnap([host, next], [damper(9, [4, 0, 0], facing)]),
   )) {
     const { inline, taps, joints, findings, links, snapshot } = tolerate(before);
-    const id = "proximity:9|1";
+    const id = keyed("proximity:9|1");
     expect([taps, joints]).toEqual([[], []]);
     expect(inline).toEqual([
       {
@@ -528,10 +530,10 @@ it("a damper C# finds inside a duct's body is spliced inline on it", () => {
     ]);
     expect(snapshot.groups.map((g) => [g.id, g.elementCount])).toEqual([["g1", 4]]);
     expect(snapshot.issues.map((i) => i.id).filter((i) => i.startsWith("open-end:"))).toEqual([
-      "open-end:1:1",
-      "open-end:3:2",
+      keyed("open-end:1:1"),
+      keyed("open-end:3:2"),
     ]);
-    expect(snapshot.issues.map((i) => i.id)).toContain("inline:9");
+    expect(snapshot.issues.map((i) => i.id)).toContain(keyed("inline:9"));
     const tree = groupTree(snapshot, "g1");
     expect([...tree.parts.keys()].sort((a, b) => a - b)).toEqual([-1, 1, 3, 9]);
     expect(before.segments[0]!.connectors).toHaveLength(2);
@@ -541,13 +543,14 @@ it("a damper C# finds inside a duct's body is spliced inline on it", () => {
 it("an inline part is a person-ruled warning an ignore verdict withholds; without C#'s record nothing is inline", () => {
   const host = () => duct(1, [0, 0, 0], [10, 0, 0], "g1");
   const findings = survey(inlineSnap([host()], [damper(9, [4, 0, 0])]), null).findings;
-  expect(findings.find((f) => f.id === "proximity:9|1")).toMatchObject({
+  expect(findings.find((f) => f.id === keyed("proximity:9|1"))).toMatchObject({
     kind: "inline-by-inference",
     clearer: "person",
     assumed: expect.stringContaining("neither end connected"),
   });
   expect(
-    inferJoints(inlineSnap([host()], [damper(9, [4, 0, 0])]), 1, ignoring("proximity:9|1")).inline,
+    inferJoints(inlineSnap([host()], [damper(9, [4, 0, 0])]), 1, ignoring(keyed("proximity:9|1")))
+      .inline,
   ).toEqual([]);
   expect(inferJoints(snap([host()], [damper(9, [4, 0, 0])])).inline).toEqual([]);
 });

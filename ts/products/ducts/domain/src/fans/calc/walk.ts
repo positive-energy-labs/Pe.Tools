@@ -1,4 +1,5 @@
 import type { DuctsCriteriaLayer } from "@pe/ducts-contract/duct-inputs";
+import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
 import type { Capture } from "../../capture.ts";
 import type { CalcSnapshot } from "../../input-snapshot.ts";
 import { isTap } from "../../kernel/fitting-facts.ts";
@@ -297,7 +298,7 @@ function nearestOf(near: Near | undefined, g: Graph, withinIn: number) {
 export const mintBlocker = (g: Graph, b: Omit<Blocker, "id">, causedBy?: string): Blocker => {
   const element = g.byId.get(b.elementId);
   return {
-    id: `${b.kind}:${b.elementId}${b.connector == null ? "" : `:${b.connector}`}`,
+    id: element ? subjectKey(b.kind, element, b.connector) : `${b.kind}:unkeyed`,
     ...b,
     ...(element ? { subject: elementSubject(element) } : {}),
     ...(causedBy ? { causedBy } : {}),
@@ -626,7 +627,7 @@ export function walkFrom(
         (x, y) => x.gapIn - y.gapIn || x.elementId - y.elementId || x.connector - y.connector,
       )[0];
     const accepted = proposal && rulingFor(proposal.pair, opts.rulings ?? []) === "accept";
-    const cause = `${best ? "inferred-join" : "open-end"}:${st.el.id}:${c.index}`;
+    const cause = subjectKey(best ? "inferred-join" : "open-end", st.el, c.index);
     const sameAuto = proposal && auto?.pair.every((p) => proposal.pair.includes(p));
     const autoShadowedByExternal = Boolean(
       externalEligible && auto && externalEligible.gapIn < auto.gapIn,
