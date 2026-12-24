@@ -1,6 +1,14 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { FileAddress, FileHome } from "@pe/host-contracts/agent";
+import {
+  decisionSetIdSchema,
+  type DecisionSetId,
+  type FileAddress,
+  type FileHome,
+} from "@pe/host-contracts/agent";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
+import { z } from "zod";
+import { readKvJson, updateKvJson } from "./pe-db-kv.ts";
 import { desktopProject } from "@pe/host-internal/home-files";
 import { projectHomeAcceptance } from "@pe/host-internal/target-homes";
 import { tierHome } from "@pe/host-internal/settings-files";
@@ -14,12 +22,44 @@ export type FileHomes = {
   readonly admit: (file: FileAddress) => Promise<string | null>;
 };
 
+const FOLDERS = ["project-folders", "opened", z.array(z.string())] as const;
+
+export const openedProjectFolders = (state: StateDirectory): OpenModels =>
+  (readKvJson(state, ...FOLDERS) ?? []).map((projectHome) => ({ projectHome }));
+
+export function openProjectFolder(state: StateDirectory, pointer: string) {
+  const accepted = projectHomeAcceptance(pointer);
+  if (accepted.kind === "refused")
+    throw Error(`${pointer} is not a project folder on this computer.`);
+  updateKvJson(state, ...FOLDERS, (held = []) =>
+    held.includes(pointer) ? held : [...held, pointer],
+  );
+  const { publicId, root } = desktopProject(accepted);
+  return { pointer, home: `project:${publicId}`, sets: decisionSets(root) };
+}
+
+export function decisionSets(root: string): DecisionSetId[] {
+  try {
+    return readdirSync(join(root, ".pe", "decisions"), { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory() ? (decisionSetIdSchema.safeParse(entry.name).data ?? []) : [],
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
 export function fileHomes(
   documents: () => OpenModels | Promise<OpenModels>,
   podsRoots?: PodsRoots,
+  folders: () => OpenModels = () => [],
 ): FileHomes {
   const resolve = async (home: FileHome) =>
-    resolveFileHome(home, await documents(), podsRoots ?? productPodsRoots(null));
+    resolveFileHome(
+      home,
+      [...(await documents()), ...folders()],
+      podsRoots ?? productPodsRoots(null),
+    );
   return {
     resolve,
     admit: async (file) => fileWorkRefusal(file, await resolve(file.home)),

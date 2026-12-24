@@ -126,11 +126,15 @@ export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
         SETTING_TIERS.map((tier) => readRibbonTier(tier, pointer, scratch)),
       );
       const projectSettingsHomeId = reads.find((read) => read.tier === "project")?.homeId ?? null;
+      const binding = project?.projectBinding;
       const projectHome = !project
         ? "no-project"
-        : projectSettingsHomeId
-          ? "ready"
-          : "needs-folder";
+        : binding?.state === "rebind" || binding?.state === "moved-or-copy"
+          ? binding.state
+          : projectSettingsHomeId
+            ? "ready"
+            : "needs-folder";
+      const projectFolder = binding?.path ?? null;
       const tiers = reads.map(({ tier, key, page, refusal, sha256 }) => ({
         tier,
         key: pageKeySchema.safeParse(key).data ?? null,
@@ -138,7 +142,7 @@ export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
         refusal,
         sha256,
       }));
-      if (!picker) return { projectHome, projectSettingsHomeId, tiers };
+      if (!picker) return { projectHome, projectFolder, projectSettingsHomeId, tiers };
       const eligible: string[] = [];
       for (const key of new Set(picker.keys)) {
         try {
@@ -146,7 +150,7 @@ export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
           eligible.push(key);
         } catch {}
       }
-      return { projectHome, projectSettingsHomeId, tiers, eligible };
+      return { projectHome, projectFolder, projectSettingsHomeId, tiers, eligible };
     },
     catch: () => new LocalOpError("toolbar.ribbon.read", "Toolbar settings are unavailable.", 503),
   });

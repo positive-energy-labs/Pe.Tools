@@ -1,5 +1,6 @@
 import type { TimelinePart } from "./journal/work-timeline.ts";
 import type { z } from "zod";
+import type { ProjectBinding } from "./fleet/wire.ts";
 import type { Safety } from "@pe/host-contracts/agent";
 import type { CatalogReadKey, ReadHandle } from "@pe/host-contracts/agent/handle";
 import type {
@@ -75,6 +76,7 @@ export interface FleetDocument {
   readonly isFamilyDocument?: boolean;
   readonly address?: Address | null;
   readonly projectHome?: string | null;
+  readonly projectBinding?: ProjectBinding;
   readonly path?: string | null;
   readonly centralPath?: string | null;
   readonly persistence?: "cloud" | "local-workshared" | "local" | "unsaved" | null;

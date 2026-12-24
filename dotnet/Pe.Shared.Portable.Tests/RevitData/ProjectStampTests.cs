@@ -1,4 +1,5 @@
 using Newtonsoft.Json.Linq;
+using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Serialization;
 
 namespace Pe.Shared.Portable.Tests.RevitData;
@@ -48,6 +49,67 @@ public sealed class ProjectStampTests {
             Assert.That(newBuild.Status, Is.EqualTo(OwnerBlobStatus.UnknownVersion));
             Assert.That(newBuild.Newer, Is.False);
             Assert.That(ProjectHomePointer.Read(OwnerBlob.Decode(ProjectHomePointer.Owner, one)).Value!.Path, Is.EqualTo(Home));
+        });
+    }
+
+    private static ProjectHomeGetData Report(string raw, string? central) =>
+        ProjectStamp.Report(OwnerBlob.Decode(ProjectStamp.Owner, raw), central, "kp");
+
+    [Test]
+    public void A_version_one_stamp_reports_rebind_with_its_path_and_is_never_null_or_bound() {
+        var one = OwnerBlob.Encode(ProjectHomePointer.Owner, ProjectHomePointer.Create(Home).Pointer!.ToData());
+
+        Assert.Multiple(() => {
+            Assert.That(Report(one, Central), Is.EqualTo(new ProjectHomeGetData("rebind", Home, null, null, "kp")));
+            Assert.That(ProjectStamp.Report(OwnerBlob.Decode(ProjectStamp.Owner, null), Central, null),
+                Is.EqualTo(new ProjectHomeGetData("unbound", null, null, null, "")));
+        });
+    }
+
+    [Test]
+    public void A_stamp_read_where_it_was_stamped_is_bound_and_elsewhere_asks_moved_or_copy() {
+        var stamp = ProjectStamp.Create(Home, ProjectStamp.MintSet(), Central).Stamp!;
+        var raw = OwnerBlob.Encode(ProjectStamp.Owner, stamp.ToData());
+
+        Assert.Multiple(() => {
+            Assert.That(Report(raw, Central), Is.EqualTo(new ProjectHomeGetData("bound", Home, stamp.Set, null, "kp")));
+            Assert.That(Report(raw, null).State, Is.EqualTo("bound"), "an unsaved or detached model gives no evidence, so nothing is asked");
+            Assert.That(Report(raw, @"\\server\share\Copies\Clinic.rvt"), Is.EqualTo(new ProjectHomeGetData("moved-or-copy", Home, stamp.Set, null, "kp")));
+        });
+    }
+
+    [TestCase(@"\\fs01\Projects\2026\Clinic.rvt", @"\\FS01.firm.local\projects\2026\clinic.rvt", true, TestName = "the same share by another server name")]
+    [TestCase(@"\\fs01\Projects\2026\Clinic.rvt", @"P:\2026\Clinic.rvt", true, TestName = "UNC and a drive mapped to the share")]
+    [TestCase(@"\\fs01\Projects\2026\Clinic.rvt", @"R:\Clinic.rvt", true, TestName = "UNC and a drive mapped deep")]
+    [TestCase(@"G:\Shared drives\Team\2026\Clinic.rvt", @"H:/Shared drives/Team/2026/Clinic.rvt", true, TestName = "another Drive letter")]
+    [TestCase(@"P:\2026\Clinic.rvt", @"P:\2026\Clinic.rvt", true, TestName = "the same path")]
+    [TestCase(@"P:\2026\Clinic.rvt", @"P:\Archive\2026\Clinic.rvt", false, TestName = "a deeper folder on the same drive letter")]
+    [TestCase(@"\\fs01\Projects\2026\Clinic.rvt", @"\\fs01\Projects\Archive\2026\Clinic.rvt", false, TestName = "another folder on the same share")]
+    [TestCase(@"\\fs01\Projects\2026\Clinic.rvt", @"P:\2026\Clinic option B.rvt", false, TestName = "another file name")]
+    [TestCase(@"P:\2026\Clinic.rvt", @"Q:\2027\Clinic.rvt", false, TestName = "another folder by another letter")]
+    [TestCase("cloud:0f8fad5bd9cb469fa16570867728950e", "CLOUD:0F8FAD5BD9CB469FA16570867728950E", true, TestName = "the same cloud model")]
+    [TestCase("cloud:0f8fad5bd9cb469fa16570867728950e", "cloud:7c9e6679742540de944be07fc1f90ae7", false, TestName = "a cloud Save As")]
+    [TestCase(@"P:\2026\Clinic.rvt", "cloud:0f8fad5bd9cb469fa16570867728950e", false, TestName = "a file central published to the cloud")]
+    [TestCase(@"P:\2026\Clinic.rvt", @"Q:\Backup\2026\Clinic.rvt", true, TestName = "blind spot: a folder copy whose tail matches by another letter")]
+    public void The_same_central_is_decided_by_where_the_paths_end_not_by_their_text(string stamped, string open, bool same) =>
+        Assert.That(ProjectStamp.SameCentral(stamped, open), Is.EqualTo(same));
+
+    [Test]
+    public void Moved_keeps_the_set_copy_mints_one_naming_its_source_and_no_question_refuses_both() {
+        var stamp = ProjectStamp.Create(Home, ProjectStamp.MintSet(), Central).Stamp!;
+        const string elsewhere = @"\\server\share\Copies\Clinic.rvt";
+        var moved = stamp.Answer("moved", elsewhere).Stamp!;
+        var copy = stamp.Answer("copy", elsewhere).Stamp!;
+
+        Assert.Multiple(() => {
+            Assert.That((moved.Path, moved.Set, moved.Central, moved.From), Is.EqualTo((Home, stamp.Set, elsewhere, (string?)null)));
+            Assert.That((copy.Path, copy.Central, copy.From), Is.EqualTo((Home, elsewhere, stamp.Set)));
+            Assert.That(copy.Set, Is.Not.EqualTo(stamp.Set));
+            Assert.That(copy.Answer("copy", @"\\server\share\Third\Clinic.rvt").Stamp!.From, Is.EqualTo(copy.Set));
+            Assert.That(stamp.Answer("copy", Central).Stamp, Is.Null);
+            Assert.That(stamp.Answer("moved", null).Stamp, Is.Null);
+            Assert.That(stamp.Answer("later", elsewhere).Stamp, Is.Null);
+            Assert.That(stamp.At("Projects/Other").Stamp!.Set, Is.EqualTo(stamp.Set));
         });
     }
 }

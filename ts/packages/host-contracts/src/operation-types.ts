@@ -785,7 +785,8 @@ const ribbonReadRequestSchema = Schema.Struct({
   picker: Schema.optional(Schema.Struct({ tier: settingTier, keys: Schema.Array(Schema.String) })),
 });
 const ribbonReadDataSchema = Schema.Struct({
-  projectHome: Schema.Literals(["no-project", "needs-folder", "ready"]),
+  projectHome: Schema.Literals(["no-project", "needs-folder", "rebind", "moved-or-copy", "ready"]),
+  projectFolder: Schema.NullOr(Schema.String),
   projectSettingsHomeId: Schema.NullOr(Schema.String),
   tiers: Schema.Array(
     Schema.Struct({
