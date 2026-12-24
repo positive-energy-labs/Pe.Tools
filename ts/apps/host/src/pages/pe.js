@@ -237,15 +237,12 @@
     checkOpening(expected);
     if (expected && RUNTIME.operations[key] === "nothing")
       throw Error(`'${key}' selects its evidence in its request`);
-    const headers = {
-      ...(session && { "x-pe-bridge-session-id": session }),
-      ...(target && { "x-pe-document-key": encodeURIComponent(target) }),
-      ...(expected && {
-        "x-pe-document-fence": encodeURIComponent(JSON.stringify(expected.fence)),
-      }),
+    const headers = expected && {
+      "x-pe-document-fence": encodeURIComponent(JSON.stringify(expected.fence)),
     };
+    const args = { key, request, ...(target && { document: target }) };
     const response = await whenDiscovered(() =>
-      client.response("operation.call", { body: { key, request } }, { headers }),
+      client.response("reads.value", { body: { read: "operation", args } }, { headers }),
     );
     if (response.ok && expected && !pe.sameDocumentAct(openingOf(response), expected))
       throw Error("The document opening changed. Read it again before acting.");
@@ -254,7 +251,7 @@
   pe.read = async (key, request = {}, expectedDocument) => {
     const read = key.replace(/^op:/, "");
     if (Object.hasOwn(RUNTIME.operations, read))
-      return json(await operationRead(read, request, expectedDocument));
+      return (await json(await operationRead(read, request, expectedDocument))).value ?? null;
     if (expectedDocument) throw Error(`'${read}' selects its evidence in its request`);
     const answer = await json(
       await whenDiscovered(() => client.response("reads.value", { body: { read, args: request } })),

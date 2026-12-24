@@ -993,6 +993,21 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       Effect.provide(FeedDepsNoopLayer),
       Effect.provideContext(serviceContext),
     );
+  composition.readRuntime.operation = ({ key, request, document }, identity) =>
+    callRead({
+      key,
+      request,
+      held: false,
+      scope: document && isTsOnlyOperationKey(key) ? { documentKey: document } : {},
+      named:
+        document &&
+        ((!isTsOnlyOperationKey(key) && !Object.hasOwn(productLocal, key)) || targetedRead(key))
+          ? { kind: "document", key: document }
+          : undefined,
+      identity,
+    }).pipe(
+      Effect.mapError((e) => (e instanceof Refused ? e : refuse("operation.read", 409, said(e)))),
+    );
   const tryHeader = <A>(key: string, f: () => A) =>
     Effect.try({ try: f, catch: (e) => invalid(key, said(e)) });
   const callDoor = Effect.fn("Call.operation")(function* (

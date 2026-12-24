@@ -48,6 +48,7 @@ import { z } from "zod";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
 import { catalogOpening } from "./host-catalog.ts";
 import { resolvedTargetHeaders } from "./call-route.ts";
+import { OPERATION_READ } from "./reads/desktop-reads.ts";
 import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
 import { requireHostMount, requirePeMount } from "./command-registry.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
@@ -341,9 +342,21 @@ export function createPeRoutes(options: PeRoutesOptions) {
     };
 
   const graphHandler: RouteHandler = async ({ request, invocation }) => {
-    return json(
-      await options.readGraph(await request.json(), request.headers, invocation.identity),
-    );
+    const asked = await request.json();
+    const answer = await options.readGraph(asked, request.headers, invocation.identity);
+    if (asked?.read !== OPERATION_READ) return json(answer);
+    const { value, target } = (
+      answer as { value: { value: unknown; target?: Agent.ExecutionTarget } }
+    ).value;
+    const fence = request.headers.get("x-pe-document-fence");
+    const headers = target ? resolvedTargetHeaders(target) : {};
+    if (fence && fence !== headers["x-pe-resolved-fence"])
+      throw new InvalidRead({
+        message: "The document opening changed. Read it again before acting.",
+        status: 409,
+        problem: "document.reopened",
+      });
+    return Response.json({ ...(answer as object), value }, { headers });
   };
 
   const routeHandlers: RouteHandlers = {

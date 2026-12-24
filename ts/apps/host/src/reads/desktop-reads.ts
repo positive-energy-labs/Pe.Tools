@@ -1,11 +1,13 @@
 import { NodeServices } from "@effect/platform-node";
 import {
   actionStatusSchema,
+  documentKeySchema,
   feedDep,
   readingRequestSchema,
   workKey,
   type FeedDep,
   type DocumentKey,
+  type ExecutionTarget,
   type ShellTimeline,
   type WorkKey,
 } from "@pe/host-contracts/agent";
@@ -19,8 +21,10 @@ import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import {
   HeavyReadCache,
   Refused,
+  RequestIdentity,
   RevitRead,
   type ActionJournal,
+  type RequestIdentityValue,
   type ProductFileRead,
   type RevitFleet,
 } from "@pe/host-core";
@@ -37,7 +41,7 @@ import { commandTool } from "@pe/product-catalog/actions";
 import { latestTakeoff } from "@pe/rooms-host";
 import type { RouteWorkspace } from "@pe/runtime";
 import { Clock, Effect, Option, Stream } from "effect";
-import type { z } from "zod";
+import { z } from "zod";
 import { familiesReads } from "./families.ts";
 import { controlsReads } from "./controls.ts";
 import { opsReads } from "./ops.ts";
@@ -69,12 +73,22 @@ export interface DesktopReadRuntime {
   productFile?: typeof ProductFileRead.Service;
   workspace?: RouteWorkspace;
   timeline?: ReturnType<typeof hostTimeline>;
+  operation?: (
+    args: z.output<typeof operationReadInput>,
+    identity: RequestIdentityValue,
+  ) => Effect.Effect<{ readonly value: unknown; readonly target?: ExecutionTarget }, Refused>;
   fleet?: RevitFleet["Service"];
   shellTimeline?: (
     args: unknown,
     identified: boolean,
   ) => Promise<{ readonly view: ShellTimeline; readonly documents: ReadonlyArray<DocumentKey> }>;
 }
+export const OPERATION_READ = "operation";
+const operationReadInput = z.strictObject({
+  key: z.string().min(1),
+  request: z.unknown().optional(),
+  document: documentKeySchema.optional(),
+});
 const workDeps = (work: WorkKey): FeedDep[] => [
   feedDep.work(workKey(work)),
   ...(work.binding === "document" ? [feedDep.document(work.target)] : []),
@@ -309,6 +323,20 @@ export function makeDesktopReadDefinitions(
       );
     }),
   });
+  const operation = defineRead({
+    key: OPERATION_READ,
+    input: operationReadInput,
+    run: Effect.fn("Host.operation")(function* (args) {
+      if (args.document) yield* recordFeedDep(feedDep.document(args.document));
+      if (!runtime.operation)
+        return yield* new Refused({
+          problem: "read.unavailable",
+          status: 503,
+          message: "Operations are not served yet",
+        });
+      return yield* runtime.operation(args, yield* RequestIdentity);
+    }),
+  });
   const resourceValue = (request: ResourceRequest) => readValue(resource, request);
   const readPodHome = <A, E>(
     effect: Effect.Effect<A, E, import("effect").Layer.Success<typeof NodeServices.layer>>,
@@ -334,6 +362,7 @@ export function makeDesktopReadDefinitions(
     designLayers,
     latestTakeoff,
     resource,
+    operation,
     workTimelineRead(runtime),
     shellTimelineRead(runtime),
     shellActivityRead(runtime),
