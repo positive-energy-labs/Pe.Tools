@@ -6,15 +6,8 @@ import type {
 } from "@pe/host-contracts/agent";
 import { OutcomeLine } from "@pe/ui/write";
 import { browserAddress } from "#/route/url";
-import {
-  callExplicit,
-  compareHref,
-  crossingHref,
-  pathText,
-  valueText,
-  workName,
-  type CompareResult,
-} from "./decision";
+import { callExplicit, compareHref, crossingHref, workName, type CompareResult } from "./decision";
+import { cellWords, workRows } from "./cell-words";
 import { SyncImpactCheck } from "./sync-impact";
 
 type AlternativeTarget = Extract<ShellTimelineTarget, { kind: "alternative" }>;
@@ -60,7 +53,15 @@ export function AlternativeDetail(p: {
     alternativeId: p.target.id,
     revision: p.target.revision,
   } as const;
-  const changes = base?.result?.diff.workChanges ?? [];
+  const { result } = base ?? {};
+  const changes = (result?.diff.workChanges ?? []).flatMap(({ key }) => {
+    const [before, after] = [result!.left, result!.right].map(
+      ({ work }) => work.find((held) => JSON.stringify(held.key) === JSON.stringify(key))?.doc,
+    );
+    return workRows(cellWords(key.route), before, after)
+      .rows.filter(({ status }) => status !== "same")
+      .map((row) => ({ ...row, work: workName(key) }));
+  });
   return (
     <div className="grid min-w-0 gap-1 text-small" data-alternative-detail={p.target.id}>
       <span className="font-strong">
@@ -120,23 +121,11 @@ export function AlternativeDetail(p: {
       ) : (
         <div className="grid" data-alternative-work>
           {changes.length ? (
-            changes.flatMap((c) => [
-              ...c.changed.map((d) => (
-                <span key={`${workName(c.key)}:${JSON.stringify(d.path)}`} className="font-mono">
-                  {workName(c.key)} › {pathText(d.path)}: {valueText(d.left)} → {valueText(d.right)}
-                </span>
-              )),
-              ...(c.added.length || c.removed.length || c.presence !== "both"
-                ? [
-                    <span key={`${workName(c.key)}:shape`}>
-                      {workName(c.key)}:{" "}
-                      {c.presence === "right"
-                        ? "staged only in this alternative"
-                        : `${c.added.length} added · ${c.removed.length} removed`}
-                    </span>,
-                  ]
-                : []),
-            ])
+            changes.map((row) => (
+              <span key={`${row.work}:${JSON.stringify(row.path)}`}>
+                {row.work} · {row.label}: {row.before ?? "none"} → {row.after ?? "none"}
+              </span>
+            ))
           ) : (
             <span className="text-ink-2">Same Work as its base point</span>
           )}

@@ -68,7 +68,11 @@ const seed = JSON.parse(
 };
 save("j10-seed.json", seed);
 const DOC = seed.document;
-const FAN_PATH = ["equipmentFlows", seed.fan, "edit", "value"];
+const FAN_PATH = ["equipmentFlows", seed.fan];
+const isValue = ({ path }: { path: unknown[] }) =>
+  !path.includes("edit") || path[path.indexOf("edit") + 1] === "value";
+const cellPath = (path: unknown[]) =>
+  path.includes("edit") ? path.slice(0, path.indexOf("edit")) : path;
 
 const cliEnv = (origin: string): NodeJS.ProcessEnv => {
   const dir = join(seed.stateDir, "state", "service");
@@ -218,15 +222,17 @@ async function agreeWithPea(page: BrowserPage, hostOrigin: string, left: string,
   assert.deepEqual(timeless(web.result), timeless(cli), "the page shows Pea's own answer");
   const rows = await compareRows(page);
   for (const change of cli.diff.workChanges)
-    for (const c of change.changed) {
+    for (const c of change.changed.filter(isValue)) {
       const row = rows.find(
-        (r) => r.route === change.key.route && r.path === JSON.stringify(c.path),
+        (r) => r.route === change.key.route && r.path === JSON.stringify(cellPath(c.path)),
       );
       assert.ok(row, `drawn row ${change.key.route} ${JSON.stringify(c.path)}`);
-      assert.deepEqual(
-        [row.left, row.right, row.change],
-        [valueText(c.left), valueText(c.right), "changed"],
-      );
+      assert.equal(row.change, "changed");
+      for (const [said, value] of [
+        [row.left, c.left],
+        [row.right, c.right],
+      ])
+        assert.ok(said.startsWith(valueText(value)), `${said} says ${valueText(value)}`);
     }
   const measures = await measureRows(page);
   for (const m of cli.diff.measurementChanges) {
@@ -343,12 +349,9 @@ try {
     right: { kind: "alternative", alternativeId: B.id, revision: forkB.target.revision },
   });
   const markLines = markVsPoint.diff.workChanges.flatMap((c: any) =>
-    c.changed.map(
-      (d: any) =>
-        `${c.key.route} › ${d.path.join(" › ")}: ${valueText(d.left)} → ${valueText(d.right)}`,
-    ),
+    c.changed.map((d: any) => new RegExp(`: ${valueText(d.left)}[^:]* → ${valueText(d.right)}`)),
   );
-  if (markLines.length) for (const line of markLines) assert.ok(bWork.includes(line), bWork);
+  if (markLines.length) for (const line of markLines) assert.match(bWork, line);
   else assert.ok(bWork.includes("Same Work as its base point"), bWork);
   const bVsPoint = await pea(hostOrigin, "decision.compare", {
     document: DOC,
@@ -366,7 +369,7 @@ try {
     evidence,
     peaEvidence,
     work: bWork,
-    peaWork: markLines,
+    peaWork: markLines.map(String),
   };
 
   const pointMark = `[data-timeline="mark"][data-event="history-point"] a`;
@@ -395,11 +398,8 @@ try {
     assert.ok(focused, "History retains focus when Pea starts");
   }
   const recorded = await sideValue(page, "fans", FAN_PATH);
-  assert.equal(recorded, "400", "the point shows its recorded 400 CFM");
-  assert.equal(
-    await sideValue(page, "duct-systems", ["velocitySupplyFpm", "edit", "value"]),
-    "1200",
-  );
+  assert.equal(recorded, "400 cfm", "the point shows its recorded 400 CFM");
+  assert.equal(await sideValue(page, "duct-systems", ["velocitySupplyFpm"]), "1200 fpm");
   const panelText = (await text(page, "[data-side-panel]"))!;
   assert.ok(!panelText.includes("999"), "no live value under the point");
   assert.match(panelText, /read-only/);
@@ -462,7 +462,7 @@ try {
   const fanRow = today.rows.find((r) => r.route === "fans" && r.path === JSON.stringify(FAN_PATH));
   assert.deepEqual(
     [fanRow?.left, fanRow?.right],
-    ["400", "999"],
+    ["400 cfm", "999 cfm"],
     "the point's 400 beside today's 999",
   );
   await shot(page, OUT, "j10-5-compare-today.png");
@@ -479,7 +479,7 @@ try {
     ["full-blocked", "full-blocked"],
   );
   const abFans = ab.rows.find((r) => r.route === "fans" && r.path === JSON.stringify(FAN_PATH));
-  assert.deepEqual([abFans?.left, abFans?.right], ["650", "400"]);
+  assert.deepEqual([abFans?.left, abFans?.right], ["650 cfm", "400 cfm"]);
   const abUrl = await url(page);
   await shot(page, OUT, "j10-4-compare-options.png");
   await pick(page, "Left side", /^Alternative B · r1/);
@@ -547,7 +547,7 @@ try {
   verdict.impact = { affected, gap };
 
   await openHistory(page, "live");
-  assert.equal(await sideValue(page, "fans", FAN_PATH), "999", "live shows today's 999 CFM");
+  assert.equal(await sideValue(page, "fans", FAN_PATH), "999 cfm", "live shows today's 999 CFM");
   verdict.live = { url: await url(page), fans: "999" };
 
   const beforeRestart = { ab: timeless(ab.result), offline: timeless(offline), pin: pinRead };
@@ -584,7 +584,7 @@ try {
     url: `${origin}/fans?place=${seed.place}&target=${encodeURIComponent(DOC)}&at=${seed.point}`,
   });
   await openHistory(page, "point");
-  assert.equal(await sideValue(page, "fans", FAN_PATH), "400");
+  assert.equal(await sideValue(page, "fans", FAN_PATH), "400 cfm");
   await pressShown(page, { role: "button", name: "Sweep this crossing offline at this point" });
   const replay = await until<string>(
     "the reopened offline answer",

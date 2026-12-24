@@ -8,20 +8,18 @@ import {
   callExplicit,
   clearanceOf,
   compareHref,
-  isUnset,
   liveReturn,
   crossingHref,
   feet,
   obstructionNames,
-  pathText,
   pinOf,
   pinSweep,
   valueText,
-  workLeaves,
   workName,
   type CompareResult,
   type Pin,
 } from "./decision";
+import { cellWords, workRows } from "./cell-words";
 import type { HistorySnapshot } from "./history";
 
 type Forked = { id: string; name: string; latest: number };
@@ -206,24 +204,20 @@ export function SidePanel(p: { document: DocumentKey; route: string; snapshot?: 
       ) : (
         <>
           {works.map((w) => {
-            const leaves = workLeaves(w.doc);
-            const set = leaves.filter((leaf) => !isUnset(leaf.value));
+            const { rows, unset } = workRows(cellWords(w.key.route), w.doc, w.doc);
             return (
               <div key={JSON.stringify(w.key)} className="grid" data-side-work={w.key.route}>
                 <span className="text-ink-2">
                   {workName(w.key)} {w.revision === null ? "" : `r${w.revision}`}
-                  {set.length < leaves.length
-                    ? ` · ${leaves.length - set.length} fields unset`
-                    : ""}
+                  {unset ? ` · ${unset} fields unset` : ""}
                 </span>
-                {set.map((leaf) => (
+                {rows.map((row) => (
                   <span
-                    key={JSON.stringify(leaf.path)}
-                    className="font-mono"
-                    data-path={JSON.stringify(leaf.path)}
-                    data-value={valueText(leaf.value)}
+                    key={JSON.stringify(row.path)}
+                    data-path={JSON.stringify(row.path)}
+                    data-value={row.after}
                   >
-                    {pathText(leaf.path)} = {valueText(leaf.value)}
+                    {row.label}: <span className="font-mono">{row.after}</span>
                   </span>
                 ))}
               </div>

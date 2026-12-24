@@ -3,6 +3,7 @@ import {
   cellTargetId,
   type Author,
   settingsFieldPointer,
+  unreviewed,
   type CellTarget,
   type CellWrite,
   type JsonValue,
@@ -41,7 +42,7 @@ export interface SheetProps {
 }
 
 type Choice = EnumChoice & { key: string };
-type Staged = { readonly value?: unknown; readonly by?: Author };
+type Staged = { readonly value?: unknown; readonly by?: Author; readonly acceptedBy?: Author };
 interface Row {
   readonly id: string;
   readonly cell: StateCellData;
@@ -99,7 +100,8 @@ const writeOf = (row: Row, target: CellTarget, text: string): CellWrite => {
   return { target, value };
 };
 const sourceWords = ({ cell, ref }: Row, model: string) => {
-  const from = (words: string) => (ref ? `${words} ${ref}` : words);
+  const home = ref?.replace(/^work:([^/]+)\/.*$/, "in /$1");
+  const from = (words: string) => (home ? `${words} ${home}` : words);
   const differs = cell.drift.stagedDiffersFromModel === true;
   return [
     cell.source === "none" ? "no value" : differs ? cell.source : from(cell.source),
@@ -205,12 +207,16 @@ export function Sheet({
       };
     const lock = lockOf(row);
     const staged = stagedSetting(row);
-    const by = staged?.by ?? cell.pending?.by;
+    const edit = staged ?? cell.pending;
+    const by = edit?.by;
     return {
       value: cellText(row, staged ? staged.value : cell.value),
       stagedBy: by,
       editable: !lock,
-      hint: lock ?? (by && `Staged by ${authorLabel[by]}`),
+      hint:
+        lock ??
+        (by &&
+          `Staged by ${authorLabel[by]}${unreviewed(edit) ? ", not reviewed" : edit?.acceptedBy ? ", accepted" : ""}`),
       drift:
         cell.drift.modelDrift === true
           ? { value: model || "blank", ...(cell.home.at === "store" ? { holder: "Store" } : {}) }

@@ -36,7 +36,11 @@ export interface TimelineSource {
 }
 const timelineMembers = (works: readonly WorkKey[]): WorkKey[] => {
   const bound = works.find((key) => key.binding === "document");
-  const members = works.filter((key) => key.route !== FINDINGS_OWNER);
+  const members = [
+    ...new Map(
+      works.flatMap((key) => (key.route === FINDINGS_OWNER ? [] : [[workKey(key), key] as const])),
+    ).values(),
+  ];
   return bound ? [...members, siblingWork(bound, FINDINGS_OWNER)] : members;
 };
 const timelineInput = workTimelineArgsSchema.extend({ by: z.string().nullable() });

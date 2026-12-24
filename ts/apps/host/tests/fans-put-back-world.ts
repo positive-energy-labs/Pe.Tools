@@ -6,7 +6,13 @@ import type { WrittenFanValue } from "@pe/ducts-contract/fans/put-back";
 import { expect } from "vite-plus/test";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { settle } from "./effect-test.ts";
-import { bindWork, subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent";
+import {
+  bindWork,
+  subjectCode,
+  uniqueIdSchema,
+  WORK_TIMELINE_READ,
+  type CellWrite,
+} from "@pe/host-contracts/agent";
 import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import {
@@ -24,6 +30,10 @@ type Write = DuctsApply.Res.Response["writes"][number];
 
 const [unit, terminal, back] = [snapshot.nodes[0]!, snapshot.nodes[2]!, snapshot.nodes[3]!];
 export const FAN = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse(unit.uniqueId) });
+export const TERMINAL = subjectCode({
+  keyKind: "UniqueId",
+  key: uniqueIdSchema.parse(terminal.uniqueId),
+});
 const FAN_SCOPE = { walk: { unitId: unit.id, portIndex: 0 } };
 const FLOW = "Observed flow";
 const ESP = "PE_M_Fan_ExternalStaticPressure";
@@ -205,13 +215,21 @@ const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESS
 export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: string) {
   const host = await bootHost({ exchange: world.exchange, ...(webRoot && { webRoot }) });
   const context = mintContext({ kind: "human", via: "local" });
-  const headers = {
+  const run = { thread: "fans-pea", turn: "fans-pea-1" };
+  await settle(host.runs.open(run, [], false));
+  const pea = mintContext({ kind: "pea", context: "fans-pea", thread: run.thread, run, root: run });
+  const headersOf = (by: typeof context) => ({
     "content-type": "application/json",
     [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
-    [HOST_CONTEXT_HEADER]: reveal(context),
-  };
-  const post = (path: string, body: unknown) =>
-    rawHttp(host.baseUrl + path, { method: "POST", headers, body: JSON.stringify(body) });
+    [HOST_CONTEXT_HEADER]: reveal(by),
+  });
+  const headers = headersOf(context);
+  const post = (path: string, body: unknown, by = context) =>
+    rawHttp(host.baseUrl + path, {
+      method: "POST",
+      headers: headersOf(by),
+      body: JSON.stringify(body),
+    });
   const act = async (key: string, input: object = {}) => {
     const id = randomUUID();
     const sent = await post("/actions", { id, key, target, input });
@@ -246,7 +264,53 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
       { path: ["writeIntent", "edit"], value: { value: FAN_SCOPE } },
       { path: ["equipmentFlows", FAN, "edit"], value: { value: cfm } },
     ]);
+  const key = bindWork("fans", DOC_KEY);
+  const asked = { person: context, pea };
+  type By = keyof typeof asked;
+  const view = async () =>
+    JSON.parse((await rawHttp(`${host.baseUrl}${route}${at}`, { headers })).text);
+  async function edit(by: By, edits: CellWrite[], label: string) {
+    const answer = await post(
+      "/pe/cells/edit",
+      {
+        product: "fans",
+        edits,
+        seen: [{ key, revision: await revision() }],
+        meta: { surface: { kind: "route", id: "fans" }, gestureId: randomUUID() },
+        label,
+      },
+      asked[by],
+    );
+    return JSON.parse(answer.text);
+  }
+  const timeline = async (by: By) =>
+    JSON.parse(
+      (
+        await post(
+          "/pe/reads/value",
+          { read: WORK_TIMELINE_READ, args: { works: [key] } },
+          asked[by],
+        )
+      ).text,
+    ).value;
+  const undo = async (by: By, expected: unknown) =>
+    JSON.parse(
+      (
+        await post(
+          `${route}/history${at}`,
+          { works: [key], direction: "undo", expected },
+          asked[by],
+        )
+      ).text,
+    );
   return {
+    doc: async () => (await view()).doc,
+    work: view,
+    edit,
+    timeline,
+    undo,
+    capture: async () =>
+      JSON.parse((await post("/pe/history", { kind: "captured", document: DOC_KEY })).text),
     stageFlow,
     baseUrl: host.baseUrl,
     act,
@@ -271,6 +335,7 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
     },
     close: async () => {
       retireContext(context);
+      retireContext(pea);
       await host.close();
     },
   };

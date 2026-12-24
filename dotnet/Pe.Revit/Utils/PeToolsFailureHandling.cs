@@ -40,10 +40,6 @@ public static class PeToolsFailureHandling {
         return reject ? FailureProcessingResult.ProceedWithRollBack : FailureProcessingResult.Continue;
     }
 
-    public static FailureProcessingResult RejectJoinLoss(FailuresAccessor accessor,
-        ICollection<(bool IsError, string Message)> diagnostics, bool suppressWarnings = true) =>
-        FamilyFailurePolicy.Reject.Apply(accessor, diagnostics, suppressWarnings);
-
     internal static string DescribeFailure(FailureMessageAccessor failureMessage) {
         var description = failureMessage.GetDescriptionText();
         var failureGuid = failureMessage.GetFailureDefinitionId().Guid;

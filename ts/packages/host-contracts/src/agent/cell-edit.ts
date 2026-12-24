@@ -7,6 +7,7 @@ const cellWriteSchema = z.union([
   z.strictObject({ target: cellTargetSchema, text: z.string() }),
   z.strictObject({ target: cellTargetSchema, value: z.json() }),
   z.strictObject({ target: cellTargetSchema, clear: z.literal(true) }),
+  z.strictObject({ target: cellTargetSchema, review: z.enum(["accept", "reject"]) }),
 ]);
 export type CellWrite = z.output<typeof cellWriteSchema>;
 export const cellEditRequestSchema = z.strictObject({

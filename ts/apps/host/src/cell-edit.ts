@@ -10,7 +10,6 @@ import {
   type CellRefusal,
   type CellTarget,
   type CellWrite,
-  type RouteStatePatch,
   type WorkHandle,
   type WorkKey,
 } from "@pe/host-contracts/agent";
@@ -64,7 +63,7 @@ export function readCellText(
 }
 
 const taken = (
-  edit: CellWrite,
+  edit: Exclude<CellWrite, { review: unknown }>,
   domain: TextDomain | undefined,
   accepts: (value: unknown) => boolean,
 ): Taken =>
@@ -92,7 +91,7 @@ export function cellEditor(deps: CellEditDeps) {
     const put = (
       held: WorkHandle,
       target: CellTarget,
-      patch: RouteStatePatch,
+      patch: StagedDraft["cells"][number]["patches"][number],
       basis?: StagedDraft["basis"],
     ) => {
       const address = workKey(held.key);
@@ -111,6 +110,11 @@ export function cellEditor(deps: CellEditDeps) {
       if (!deps.workspace.spec(product))
         return `Nothing here declares '${product}' Work. It stays readable, but cannot be changed.`;
       const sheet = deps.workspace.sheet(product);
+      const path = [...cell.split("."), ...(subject === undefined ? [] : [subject])];
+      if ("review" in edit) {
+        put(held, edit.target, { path: [...path, "edit"], review: edit.review });
+        return null;
+      }
       const bound = sheet?.bindings[cell];
       const own = bound ? undefined : productCells(product)?.[cell];
       const shape = bound ? schemaOfData(bound.domain) : own && schemaOf(own.domain);
@@ -120,7 +124,6 @@ export function cellEditor(deps: CellEditDeps) {
         (candidate) => shape?.safeParse(candidate).success ?? true,
       );
       if ("refusal" in value) return value.refusal;
-      const path = [...cell.split("."), ...(subject === undefined ? [] : [subject])];
       const staged = "clear" in value ? null : value.value;
       put(
         held,
@@ -138,7 +141,10 @@ export function cellEditor(deps: CellEditDeps) {
         return `No product declares the setting ${target.owner} ${target.path.join(".")}`;
       if (owner.managedBy) return `${target.owner} settings are changed through ${owner.managedBy}`;
       const shape = schemaOf(declared.domain);
-      const value = taken(edit, declared.domain, (candidate) => shape.safeParse(candidate).success);
+      const value =
+        "review" in edit
+          ? edit
+          : taken(edit, declared.domain, (candidate) => shape.safeParse(candidate).success);
       if ("refusal" in value) return value.refusal;
       if ("value" in value && !owner.accepts(target.path, value.value, target.tier))
         return declared.home.tiers.includes(target.tier)
@@ -189,7 +195,9 @@ export function cellEditor(deps: CellEditDeps) {
         target,
         {
           path: ["fields", settingsFieldPointer([...target.path]), "edit"],
-          value: "clear" in value ? null : { value: value.value },
+          ...("review" in value
+            ? { review: value.review }
+            : { value: "clear" in value ? null : { value: value.value } }),
         },
         basis,
       );
@@ -235,7 +243,7 @@ export function cellEditor(deps: CellEditDeps) {
       };
     return deps.workspace.stage([...drafts.values()], writer, {
       id: request.meta.gestureId,
-      label: request.label,
+      label: request.label ?? `Edit ${said.size === 1 ? "1 cell" : `${said.size} cells`}`,
     });
   };
 }
