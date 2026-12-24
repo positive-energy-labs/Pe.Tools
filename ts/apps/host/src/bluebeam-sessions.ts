@@ -1,6 +1,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { osLocalAppDataRoot } from "./desktop-config.ts";
 
 const ticksAtUnixEpoch = 621_355_968_000_000_000n;
 const ticks = (ms: number) => BigInt(ms) * 10_000n + ticksAtUnixEpoch;
@@ -48,8 +49,9 @@ function page(position: unknown) {
   return typeof index === "number" && index < 1_000_000 ? index + 1 : null;
 }
 
-export function bluebeamSessionsRoot(env = process.env) {
-  return env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Revu", "data", "Sessions") : undefined;
+export function bluebeamSessionsRoot() {
+  const local = osLocalAppDataRoot();
+  return local ? join(local, "Revu", "data", "Sessions") : undefined;
 }
 
 export function readBluebeamSessions(root: string | undefined, fromMs: number, toMs: number) {
