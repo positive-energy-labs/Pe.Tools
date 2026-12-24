@@ -123,9 +123,9 @@ export function RoomsHouse({
   };
 
   const columns: readonly Column<Room>[] = [
-    { field: "shape", width: "4rem", cell: (row) => <RoomShape rings={[row.outer]} /> },
+    { field: "shape", width: "3.5rem", cell: (row) => <RoomShape rings={[row.outer]} /> },
     { field: "room", cell: (row) => row.name || "Unnamed" },
-    { field: "status", width: "12rem", cell: statusText },
+    { field: "status", width: "11.5rem", cell: statusText },
     { field: "level", width: "4rem", cell: (row) => row.level },
     { field: "load report", width: "9rem", cell: matched },
     ...(["CFMSupplyCooling", "CFMSupplyHeating", "CFMSupplyActual"] as const).map(

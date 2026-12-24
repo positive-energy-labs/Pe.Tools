@@ -130,7 +130,7 @@ export function TakeoffsScreen({
         />
       ),
     },
-    { field: "shape", width: "4rem", cell: (row) => <RoomShape rings={row.loops} /> },
+    { field: "shape", width: "3.5rem", cell: (row) => <RoomShape rings={row.loops} /> },
     {
       field: "name",
       cell: (row) => (
