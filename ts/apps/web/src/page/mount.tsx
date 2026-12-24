@@ -6,10 +6,10 @@ import {
   parseContributionKey,
 } from "@pe/host-contracts/agent";
 import * as podContracts from "@pe/host-contracts/agent/reads/pods";
-import { Loading, Split } from "@pe/ui/pane";
+import { Loading } from "@pe/ui/pane";
 import { hasGrid, PodGrid } from "./pod-grid";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
-import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { nameOf, subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { useRead } from "#/work/use-read";
@@ -151,7 +151,7 @@ function PageFrame({
   );
 }
 
-export function PageRoute() {
+export function PageRoute(layout: PageLayout) {
   const place = usePlace("page");
   const { page, patch: set } = place;
   const search = new URLSearchParams(place.search).toString();
@@ -185,6 +185,7 @@ export function PageRoute() {
               query={page.query}
               fragment={page.fragment}
               pages={pages}
+              layout={layout}
             />
           ) : null,
         },
@@ -193,13 +194,20 @@ export function PageRoute() {
   );
 }
 
+export interface PageLayout {
+  readonly beside: (page: ReactNode, grid: ReactNode) => ReactNode;
+  readonly pane: ComponentProps<typeof PodGrid>["pane"];
+}
+
 function PublishedPage({
   slug,
   target,
   query,
   fragment,
   pages,
+  layout,
 }: {
+  layout: PageLayout;
   slug: string;
   target: ComponentProps<typeof PageFrame>["target"];
   query: ComponentProps<typeof PageFrame>["query"];
@@ -209,10 +217,10 @@ function PublishedPage({
   if (!slug) return <p role="status">Choose a Page.</p>;
   if (!pages.some((listed) => listed.slug === slug))
     return <p role="status">Page {slug} no longer exists.</p>;
-  return <PodPage slug={slug} target={target} query={query} fragment={fragment} />;
+  return <PodPage slug={slug} target={target} query={query} fragment={fragment} {...layout} />;
 }
 
-function PodPage(props: ComponentProps<typeof PageFrame>) {
+function PodPage({ beside, pane, ...props }: ComponentProps<typeof PageFrame> & PageLayout) {
   const target = documentKeySchema.safeParse(props.target).data;
   const pod = parseContributionKey(pageKeyOf(props.slug) ?? "")?.packageId;
   const declared = useRead(
@@ -222,15 +230,14 @@ function PodPage(props: ComponentProps<typeof PageFrame>) {
   if (declared.status === "loading" && declared.data === undefined) return <Loading what="Page" />;
   const page = <PageFrame {...props} />;
   if (!pod || !target || !declared.data || !hasGrid(declared.data)) return page;
-  return (
-    <Split
-      id="page-grid"
-      axis="row"
-      sized={{ side: "end", px: 520 }}
-      startSide={{ floor: 320 }}
-      endSide={{ floor: 320, fold: "Grid" }}
-      start={<div className="flex min-h-0 min-w-0 flex-1 flex-col">{page}</div>}
-      end={<PodGrid key={`${pod}@${target}`} pod={pod} target={target} declared={declared.data} />}
-    />
+  return beside(
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">{page}</div>,
+    <PodGrid
+      key={`${pod}@${target}`}
+      pod={pod}
+      target={target}
+      declared={declared.data}
+      pane={pane}
+    />,
   );
 }

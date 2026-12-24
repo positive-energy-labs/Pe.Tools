@@ -13,7 +13,6 @@ import {
   type GridColumn,
   type GridRefusal,
 } from "@pe/ui/grid";
-import { Pane } from "@pe/ui/pane";
 import { Empty } from "@pe/ui/write";
 import { workCell } from "#/work/cell-handle";
 import { Choices, stageGridEdits } from "#/work/sheet";
@@ -61,10 +60,12 @@ export function PodGrid({
   pod,
   target,
   declared,
+  pane,
 }: {
   pod: string;
   target: DocumentKey;
   declared: Product;
+  pane: (actions: ReactNode, body: ReactNode) => ReactNode;
 }): ReactNode {
   const mention = useMention();
   const work = useWork({ target }, { route: pod, schema: anyWork });
@@ -140,15 +141,9 @@ export function PodGrid({
     setRefusal(gridRefusalOf(await stageGridEdits(work, sent, label)));
   };
 
-  return (
-    <Pane
-      id="page-grid"
-      title="Grid"
-      help="Type the Pod’s values for each element its Page lists"
-      scroll="clip"
-      body="flush"
-      actions={<TimelineButtons owner={owner} />}
-    >
+  return pane(
+    <TimelineButtons owner={owner} />,
+    <>
       {silent.map((reason) => (
         <p key={reason} role="status" className="px-2 py-1 text-ink-2">
           {reason}
@@ -175,6 +170,6 @@ export function PodGrid({
           The Page lists no elements
         </Empty>
       )}
-    </Pane>
+    </>,
   );
 }
