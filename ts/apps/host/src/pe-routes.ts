@@ -146,7 +146,7 @@ interface PeRoutesOptions {
   runSpace: <A>(work: Effect.Effect<A, Refused, SpaceServices>) => Promise<A>;
   workspace: RouteWorkspace;
   seq: () => number;
-  observe: (body: z.infer<typeof Agent.activityObserveSchema>) => Promise<number>;
+  observe: (body: z.infer<typeof Agent.activityObserveSchema>) => Promise<number | null>;
   openDocuments: () => Promise<unknown>;
   turnElementNames: (
     request: TurnElementNamesRequest,
@@ -332,7 +332,15 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const routeHandlers: RouteHandlers = {
     "reads.value": graphHandler,
 
-    "activity.observe": async ({ body }) => json({ stored: await options.observe(body) }),
+    "activity.observe": async ({ body }) => {
+      const stored = await options.observe(body);
+      return stored === null
+        ? json(
+            { error: "Too many sources have written activity. Reuse an existing from name." },
+            409,
+          )
+        : json({ stored });
+    },
     "space.pin": async ({ body }) => json(await options.runSpace(saveSpacePin(body))),
     "space.pin-read": async ({ params }) => json(await options.runSpace(readSpacePin(params.id!))),
     "space.scene-artifact": async ({ params }) => {

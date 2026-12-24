@@ -25,15 +25,31 @@ export function runPodJobs(everyMs = 60_000) {
     console.warn(`pe-plugin: could not write ${podTsconfigPath}: ${String(error).slice(0, 300)}`);
   }
   const jobs = new Map<string, { at: number; child?: ChildProcess }>();
+  let stopped = false;
+  let ticking = false;
   const tick = async () => {
+    if (ticking) return;
+    ticking = true;
+    try {
+      await start();
+    } finally {
+      ticking = false;
+    }
+  };
+  const start = async () => {
     const listing = await listPackages({ podsRoots: productPodsRoots(), wait: "background" });
-    for (const pod of await activePackages(listing.packages))
+    const pods = await activePackages(listing.packages);
+    if (stopped) return;
+    const wanted = new Set(
+      pods.flatMap((pod) => pod.jobs.map((job) => join(pod.directory, job.sourcePath))),
+    );
+    for (const [file, { child }] of jobs) if (!wanted.has(file)) child?.kill();
+    for (const pod of pods)
       for (const { sourcePath, everyMinutes } of pod.jobs) {
         const file = join(pod.directory, sourcePath);
         const held = jobs.get(file);
         if (held?.child || Date.now() - (held?.at ?? 0) < everyMinutes * 60_000) continue;
         const child = spawnHostChild("pod-job", process.execPath, podNodeArgs(file), {
-          cwd: pod.directory,
           stdio: ["ignore", "ignore", "pipe"],
           windowsHide: true,
         });
@@ -55,6 +71,7 @@ export function runPodJobs(everyMs = 60_000) {
   first.unref();
   timer.unref();
   return () => {
+    stopped = true;
     clearTimeout(first);
     clearInterval(timer);
     for (const { child } of jobs.values()) child?.kill();

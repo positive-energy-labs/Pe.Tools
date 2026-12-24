@@ -7,7 +7,8 @@ import { z } from "zod";
 const { kv } = peDbSchema;
 const ns = "private_observed";
 const inNs = eq(kv.ns, ns);
-const cap = 50_000;
+const cap = 20_000;
+const maxSources = 64;
 const synced = z.strictObject({
   at: z.int(),
   fromMs: z.int().nullable(),
@@ -44,15 +45,26 @@ export function storeObserved(
       .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value } })
       .run();
   };
+  const known = sources(tx);
+  const last = known.find((each) => each.from === from);
+  if (!last && known.length >= maxSources) return null;
+  const mine = and(inNs, sql`${kv.key} >= ${`r:${from}/`} and ${kv.key} < ${`r:${from}0`}`);
+  if (last && now > last.at + last.nextWithinMs)
+    tx.update(kv)
+      .set({
+        value: sql`json_set(${kv.value}, '$.through', max(json_extract(${kv.value}, '$.at'), ${last.at}))`,
+      })
+      .where(and(mine, sql`json_extract(${kv.value}, '$.through') is null`))
+      .run();
   for (const { id, ...row } of rows) put(`r:${from}/${id}`, row);
-  const earlier = sources(tx).find((each) => each.from === from)?.fromMs ?? null;
+  const earlier = last?.fromMs ?? null;
   const fromMs = covered ? Math.min(covered.fromMs, earlier ?? covered.fromMs) : earlier;
   put(`s:${from}`, { at: now, fromMs, nextWithinMs: nextWithinMs ?? 0 });
   tx.delete(kv)
     .where(
       and(
-        inNs,
-        sql`${kv.key} in (select ${kv.key} from ${kv} where ${inNs} and ${kv.key} like 'r:%'
+        mine,
+        sql`${kv.key} in (select ${kv.key} from ${kv} where ${mine}
         order by json_extract(${kv.value}, '$.at') desc limit -1 offset ${cap})`,
       ),
     )
@@ -95,7 +107,8 @@ export function readObserved(db: CoreDb, fromMs: number, toMs: number, asOfMs: n
         through: Math.max(stored.at, Math.min(through, asOfMs)),
         end: stored.through === null || stored.through > asOfMs ? "unknown" : "ended",
       };
-    });
+    })
+    .filter((row) => row.through >= fromMs);
   return {
     rows,
     coverage: alive.map(({ from, at, fromMs: back }) => ({ from, syncedMs: at, fromMs: back })),

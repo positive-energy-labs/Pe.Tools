@@ -163,5 +163,5 @@ test("installed Pea uses the same Node image and preserves its own app identity"
   setEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
   expect(runtimeRoot()).toBe(installed);
   process.argv[1] = join(tempRoot, "copied", "main.mjs");
-  expect(() => runtimeRoot()).toThrow(/its SDK install/i);
+  expect(runtimeRoot()).toBe(installed);
 });

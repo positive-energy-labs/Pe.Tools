@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   globSync,
   realpathSync,
   statSync,
@@ -41,6 +42,7 @@ for (let known = -1; known !== paths.size; ) {
   known = paths.size;
   for (const each of entries) paths.set(each, source(each));
   rmSync(types, { recursive: true, force: true });
+  mkdirSync(join(host, "node_modules/.cache"), { recursive: true });
   writeFileSync(
     join(host, "node_modules/.cache/tsconfig.sdk.json"),
     JSON.stringify({

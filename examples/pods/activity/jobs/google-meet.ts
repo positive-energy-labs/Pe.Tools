@@ -31,8 +31,10 @@ while (!session.disconnected.aborted) {
   const live = new Set<string>();
   for (const { id, type, url, title } of await session.targets()) {
     if (type !== "page" || !call.test(url)) continue;
-    const page = await session.page({ targetId: id });
-    const state = await page.evaluate(meetState).finally(() => page.release());
+    const state = await session
+      .page({ targetId: id })
+      .then((page) => page.evaluate(meetState).finally(() => page.release()))
+      .catch(() => null);
     if (!state) continue;
     live.add(id);
     const data = { url: url.split(/[?#]/)[0]!, ...state };
@@ -61,3 +63,7 @@ while (!session.disconnected.aborted) {
   }
   await new Promise((resolve) => setTimeout(resolve, 5_000));
 }
+await observe(
+  from,
+  [...open.values()].map((row) => ({ ...row, through: Date.now() })),
+);

@@ -10,7 +10,7 @@ Two outside counsels compared ways to give a Pod file our packages. Copying `nod
 
 ## Decision
 
-The activity read has one generic row, `observed`, and one write, `activity.observe`, open to any local caller. A row carries the writer's name in `from`, a time or span, a `kind`, a `title` and the writer's own `data`. The Host stores it and does not interpret it. A row that says it is still going ends at the read's horizon while its writer keeps its promised cadence.
+The activity read has one generic row, `observed`, and one write, `activity.observe`, open to any local caller the Host already admits for writes. A row carries the writer's name in `from`, a time or span, a `kind`, a `title` and the writer's own `data`. The Host stores it and does not interpret it. A row that says it is still going ends at the read's horizon while its writer keeps its promised cadence.
 
 A Pod may list TypeScript files under `jobs` in `pod.json`, each with an interval. The Host runs each with the Node it ships, with no build step, and starts it again at the next interval if it is not still running. `pea run <file>` runs one by hand the same way. Only syntax Node can erase is allowed.
 
@@ -23,6 +23,7 @@ Chat, Meet, calendar and Fireflies are jobs of the shipped Activity Pod. The Hos
 - This supersedes ADR 0045's "C# scripts" as the only Pod code. Pages remain the only Pod UI.
 - The packages a Pod can import are not a stable contract. They change with any release, and a Pod that breaks is fixed by Pea against the new types.
 - A package joins the bundle by adding its entry to the build. Until then a Pod cannot import it.
-- Any local program can add rows under any name, so a reader weighs a row by its `from`. No restriction is added until a real problem shows one is needed.
+- Any admitted local program can add rows under any name, so a reader weighs a row by its `from`. Each name keeps its own newest rows, so one writer cannot push out another's, and the number of names is capped so the read's coverage stays small.
+- Pea's own shell holds no caller context, so `pea run` there can read but its write is refused.
 - A machine with two signed-in people shares one pointer file; the last Host to start wins. Both installs have the same shape, so types still resolve.
 - An older install rejects a `pod.json` that has `jobs`, so a Pod using them needs this release.

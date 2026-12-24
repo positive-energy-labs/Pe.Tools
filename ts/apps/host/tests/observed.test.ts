@@ -50,5 +50,11 @@ test("any source's dated rows are stored once and read back by time", ({ onTestF
     "m1",
     "live",
   ]);
+  write({ from: "zoom", rows: [] }, now + 3_600_000);
+  const later = readObserved(db.db, now - 120_000, now + 7_200_000, now + 7_000_000);
+  expect(later.rows.map(({ id, through, end }) => [id, through, end])).toEqual([
+    ["live", now, "ended"],
+  ]);
+  expect(readObserved(db.db, now + 60_000, now + 7_200_000, now + 7_000_000).rows).toEqual([]);
   expect(activityObserveSchema.safeParse({ from: "Bad Name", rows: [] }).success).toBe(false);
 });
