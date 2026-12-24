@@ -932,6 +932,54 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(
         scriptsBeforeHydronicApply,
       );
+
+      const typedLimit = () =>
+        page.evaluate(
+          () =>
+            document
+              .querySelector("iframe")!
+              .contentDocument?.querySelector<HTMLInputElement>('input[type="number"]')?.value ??
+            null,
+        );
+      await page.evaluate(() => {
+        const box = document
+          .querySelector("iframe")!
+          .contentDocument!.querySelector<HTMLInputElement>('input[type="number"]')!;
+        box.focus();
+        box.select();
+        return true;
+      });
+      await press("2");
+      await press("Enter");
+      await expect
+        .poll(
+          async () =>
+            (
+              await rawHttp(`${baseUrl}/pe/route-state/settings?file=user/Settings/hydronic.json`, {
+                headers: { [HOST_CONTEXT_HEADER]: reveal(humanCtx) },
+              })
+            ).text,
+        )
+        .toContain('"value":2');
+      await page.evaluate(() => {
+        document.querySelector("iframe")!.contentWindow!.location.reload();
+        return true;
+      });
+      await expect.poll(hydronicText).toContain("No reading.");
+      expect(await typedLimit()).toBe("2");
+      await useControl("Read system");
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              document
+                .querySelector("iframe")!
+                .contentDocument!.querySelector<HTMLSelectElement>(
+                  'select[aria-label="Diameter for Pipe 101"]',
+                )?.value ?? null,
+          ),
+        )
+        .toBe("25");
       expect(errors).toEqual([]);
     } finally {
       await browser.close();
