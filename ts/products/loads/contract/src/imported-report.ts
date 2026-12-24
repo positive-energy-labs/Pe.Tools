@@ -11,6 +11,7 @@ import { Option, Schema } from "effect";
 
 export const LOADS_REPORT = "loads.report" satisfies ReadingName;
 export const LOADS_SYSTEMS = "loads.systems" satisfies ReadingName;
+export const IMPORTED_MARK = "Imported (RHVAC)";
 
 export const reportRoomFields = {
   CFMSupplyCooling: { unit: "cfm" },
@@ -81,7 +82,7 @@ const importedValueSchema = Schema.Struct({
   unit: Schema.optional(Schema.String),
 });
 type ImportedValue = Schema.Schema.Type<typeof importedValueSchema> & ReadingValue;
-const stated = {
+export const stated = {
   values: Schema.Record(Schema.String, importedValueSchema),
   missing: Schema.Array(Schema.String),
 };
@@ -91,12 +92,12 @@ const numbered = {
   name: Schema.NullOr(Schema.String),
   ...stated,
 };
-const reportSourceSchema = Schema.Struct({ fileName: Schema.String, sha256: Schema.String });
+export const loadSourceSchema = Schema.Struct({ fileName: Schema.String, sha256: Schema.String });
 
 export const importedLoadReportSchema = Schema.Struct({
   origin: Schema.Literal("imported"),
   reading: Schema.Literal(LOADS_REPORT),
-  source: reportSourceSchema,
+  source: loadSourceSchema,
   rooms: Schema.Array(Schema.Struct({ ...numbered, system: Schema.NullOr(Schema.Int) })),
   systems: Schema.Array(Schema.Struct(numbered)),
   building: Schema.Struct(stated),
@@ -104,30 +105,39 @@ export const importedLoadReportSchema = Schema.Struct({
 export type ImportedLoadReport = Schema.Schema.Type<typeof importedLoadReportSchema>;
 export type ImportedValues = Readonly<Record<string, ImportedValue>>;
 
-type ReportSource = Schema.Schema.Type<typeof reportSourceSchema>;
-const key = decisionKey({
-  product: "loads",
-  cell: "report",
-  subject: decisionSubject({ keyKind: "name", key: ["project"] }),
-});
-const about = { key, label: "Load report" };
-export const reportChoice = ({ fileName, sha256 }: ReportSource, path: string) => ({
-  kind: "value" as const,
-  ...about,
-  value: { fileName, sha256 },
-  why: "",
-  citations: [{ path, sha256, label: fileName }],
-});
-export const noReportChoice = { kind: "withdrawal" as const, ...about, why: "" };
-export function chosenReport(decisions: DecisionsReading["decisions"]) {
-  const held = decisions.find((entry) => decisionKeyCode(entry.key) === decisionKeyCode(key));
-  const decision = held?.inEffect?.decision;
+type LoadSource = Schema.Schema.Type<typeof loadSourceSchema>;
+export function sourceChoice(cell: string, label: string) {
+  const key = decisionKey({
+    product: "loads",
+    cell,
+    subject: decisionSubject({ keyKind: "name", key: ["project"] }),
+  });
+  const about = { key, label };
   return {
-    source:
-      decision?.kind === "value"
-        ? Option.getOrNull(Schema.decodeUnknownOption(reportSourceSchema)(decision.value))
-        : null,
-    contested: held?.contested ?? false,
-    saw: held?.replaces ?? [],
+    choose: ({ fileName, sha256 }: LoadSource, path: string) => ({
+      kind: "value" as const,
+      ...about,
+      value: { fileName, sha256 },
+      why: "",
+      citations: [{ path, sha256, label: fileName }],
+    }),
+    none: { kind: "withdrawal" as const, ...about, why: "" },
+    chosen(decisions: DecisionsReading["decisions"]) {
+      const held = decisions.find((entry) => decisionKeyCode(entry.key) === decisionKeyCode(key));
+      const decision = held?.inEffect?.decision;
+      return {
+        source:
+          decision?.kind === "value"
+            ? Option.getOrNull(Schema.decodeUnknownOption(loadSourceSchema)(decision.value))
+            : null,
+        contested: held?.contested ?? false,
+        saw: held?.replaces ?? [],
+      };
+    },
   };
 }
+export const {
+  choose: reportChoice,
+  none: noReportChoice,
+  chosen: chosenReport,
+} = sourceChoice("report", "Load report");

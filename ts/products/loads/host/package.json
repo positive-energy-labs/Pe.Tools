@@ -15,6 +15,7 @@
     "@pe/host-core": "workspace:*",
     "@pe/host-internal": "workspace:*",
     "@pe/loads-contract": "workspace:*",
+    "@pe/loads-domain": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

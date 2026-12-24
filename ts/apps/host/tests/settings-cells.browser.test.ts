@@ -98,13 +98,16 @@ test("Chromium: a setting is typed, staged and saved in the user, project and fi
           ),
         )
         .toBe(ownerName);
+      const choice = `fieldset[aria-label="Setting tier"] label:nth-of-type(${["user", "project", "firm"].indexOf(tier) + 1}) input`;
       await expect
-        .poll(() =>
-          input.click(
-            `fieldset[aria-label="Setting tier"] label:nth-of-type(${["user", "project", "firm"].indexOf(tier) + 1}) input`,
-          ),
-        )
-        .toMatchObject({ outcome: "done" });
+        .poll(async () => {
+          await input.click(choice);
+          return page.evaluate(
+            (selector) => !!document.querySelector<HTMLInputElement>(selector)?.checked,
+            choice,
+          );
+        })
+        .toBe(true);
     };
     const save = async (ownerName: string, tier: string) =>
       expect
@@ -158,6 +161,18 @@ test("Chromium: a setting is typed, staged and saved in the user, project and fi
     await expect.poll(() => state("Velocity limit supply")).toMatchObject({ staged: null });
     await expect.poll(() => state("Velocity limit return")).toMatchObject({ staged: null });
     await input.shot(join(shots, "8-paste-undone.png"));
+
+    await pick("loads", "firm");
+    await typeInto("Manual J tables path", "C:/firm/tables.json");
+    await expect.poll(() => state("Manual J tables path")).toMatchObject({ staged: "human" });
+    await save("loads", "firm");
+    await expect
+      .poll(() => saved(homes.firm, "loads.json")?.manualJTables)
+      .toBe("C:/firm/tables.json");
+    await expect
+      .poll(() => state("Manual J tables path"))
+      .toMatchObject({ staged: null, text: expect.stringContaining("C:/firm/tables.json") });
+    await input.shot(join(shots, "9-manual-j-tables-saved.png"));
 
     await pick("pea", "user");
     await expect.poll(() => input.click(cell("Pea in fans"))).toMatchObject({ outcome: "done" });
