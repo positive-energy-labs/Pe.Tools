@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
 import { gestures, openBrowser } from "@pe/browser";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import { sharedPeDb } from "@pe/host-internal/sqlite";
@@ -74,11 +75,9 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
         const answers: Record<string, unknown> = {
           "host.ops.catalog": { hostContractVersion: HOST_CONTRACT_VERSION, keys: [] },
           "project.home.get": {
-            state: "bound",
+            ...revitAnswers.bound,
             path: FOLDER,
             set: SET,
-            from: null,
-            username: "ana@firm",
           },
           "revit.context.summary": { title: "Hospital.rvt" },
           "mep.system.members": {

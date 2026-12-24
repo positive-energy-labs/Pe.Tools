@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
 import { wrote } from "./write-record.ts";
 import {
   actionReceiptSchema,
@@ -2353,11 +2354,8 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
               verdict: "ok",
               ranOn: target,
               result: {
-                state: "bound",
+                ...revitAnswers.bound,
                 path: `Projects/Epoch${target?.fence.keyEpoch}`,
-                set: "a".repeat(32),
-                from: null,
-                username: "kp",
               },
             }),
           ),
@@ -2512,11 +2510,8 @@ async function bootHostWithBusyFirstProbe(firstAnswer: Promise<void>) {
                   verdict: "ok",
                   ranOn: target,
                   result: {
-                    state: "bound",
+                    ...revitAnswers.bound,
                     path: "Projects/Hospital",
-                    set: "a".repeat(32),
-                    from: null,
-                    username: "kp",
                   },
                 },
           ),

@@ -17,7 +17,7 @@ import {
   BridgeWireRoutes,
   BridgeWireVerdictsAll,
 } from "@pe/host-contracts/pe-revit-contract";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import type { AttemptOutcome, NativeStepEvidence } from "../ports.ts";
 import type { ReportedOpening } from "../services.ts";
 
@@ -106,11 +106,15 @@ const sseDocumentWireSchema = Schema.Struct({
   hosts: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
 });
 
+const nullWhenOmitted = Schema.NullOr(Schema.String).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(null)),
+);
+
 export const projectBindingSchema = Schema.Struct({
   state: Schema.Literals(["unbound", "rebind", "bound", "moved-or-copy"]),
-  path: Schema.NullOr(Schema.String),
-  set: Schema.NullOr(Schema.String),
-  from: Schema.NullOr(Schema.String),
+  path: nullWhenOmitted,
+  set: nullWhenOmitted,
+  from: nullWhenOmitted,
   username: Schema.String,
 });
 export type ProjectBinding = typeof projectBindingSchema.Type;

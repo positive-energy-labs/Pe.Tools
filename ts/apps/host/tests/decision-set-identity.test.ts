@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
 import { decisionFoldersSchema, documentKeySchema, LastPerson } from "@pe/host-contracts/agent";
 import { useHomesConfig } from "@pe/host-contracts/node/product-paths";
 import {
@@ -129,10 +130,9 @@ test("A model open from somewhere else asks moved or copy, changes nothing until
     selector: { lane: "test", serviceName: "s1", sourceRoot: null, installedRoot: null },
   };
   let stamp: Record<string, unknown> = {
-    state: "moved-or-copy",
+    ...revitAnswers.movedOrCopy,
     path: pointer,
     set: SET_A,
-    from: null,
     username: "kp@firm",
   };
   const asked: string[] = [];
@@ -262,7 +262,7 @@ test("A model open from somewhere else asks moved or copy, changes nothing until
   });
   expect(await ribbon()).toBe("ready");
 
-  stamp = { state: "rebind", path: pointer, set: null, from: null, username: "" };
+  stamp = { ...revitAnswers.rebind, path: pointer, username: "" };
   await probe();
   expect(await model()).toMatchObject({ projectHome: null, projectBinding: { state: "rebind" } });
   expect(await ribbon()).toBe("rebind");

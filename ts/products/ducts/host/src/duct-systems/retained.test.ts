@@ -1,3 +1,4 @@
+import revitAnswers from "../../../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
 import { snapshot } from "@pe/ducts-domain/test-fixture";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import {
@@ -124,13 +125,9 @@ const boot = Effect.gen(function* () {
             );
             break;
           case "project.home.get":
-            result = {
-              state: model.projectHome ? "bound" : "unbound",
-              path: model.projectHome,
-              set: model.projectHome ? "a".repeat(32) : null,
-              from: null,
-              username: "drafter",
-            };
+            result = model.projectHome
+              ? { ...revitAnswers.bound, path: model.projectHome }
+              : revitAnswers.unbound;
             break;
           case "ducts.tables":
             model.tables++;

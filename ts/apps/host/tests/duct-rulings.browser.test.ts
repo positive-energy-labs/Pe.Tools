@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
 import { gestures, openBrowser } from "@pe/browser";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { routeAddress, subjectCode } from "@pe/host-contracts/agent";
@@ -219,11 +220,9 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
       const answers: Record<string, unknown> = {
         "host.ops.catalog": { hostContractVersion: HOST_CONTRACT_VERSION, keys: [] },
         "project.home.get": {
-          state: "bound",
+          ...revitAnswers.bound,
           path: FOLDER,
           set: SET,
-          from: null,
-          username: "ana@firm",
         },
         "ducts.snapshot.roster": network,
         "ducts.snapshot.walk": network,

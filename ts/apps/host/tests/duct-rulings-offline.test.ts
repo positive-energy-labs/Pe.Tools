@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { bindWork, subjectCode } from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
@@ -87,11 +88,9 @@ async function boot(isolatedRoot?: string, stamp: { state?: string; unread?: boo
           keys: Object.keys(answers),
         }),
         "project.home.get": () => ({
-          state: stamp.state ?? "bound",
+          ...(stamp.state === "moved-or-copy" ? revitAnswers.movedOrCopy : revitAnswers.bound),
           path: FOLDER,
           set: SET,
-          from: null,
-          username: "ana@firm",
         }),
         "ducts.snapshot.roster": () => network,
         "ducts.snapshot.walk": () => network,

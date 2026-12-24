@@ -1,3 +1,4 @@
+import revitAnswers from "../../host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
 import {
   documentKeySchema,
   feedDep,
@@ -11,7 +12,19 @@ import {
   BridgeWireFields,
   BridgeWireRoutes,
 } from "@pe/host-contracts/pe-revit-contract";
-import { Clock, Context, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Stream } from "effect";
+import {
+  Clock,
+  Context,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Logger,
+  Option,
+  Queue,
+  Ref,
+  Stream,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import {
@@ -2217,11 +2230,8 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         };
         const before = "/projects/original";
         const body = {
-          state: "bound",
+          ...revitAnswers.bound,
           path: "/projects/returned",
-          set: "a".repeat(32),
-          from: null,
-          username: "kp",
         };
         const frames = yield* Queue.unbounded<string>();
         yield* Queue.offer(
@@ -2324,6 +2334,84 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
       }),
     );
   }
+
+  effectTest(
+    "An answer about a project folder that cannot be used is logged once, by operation and field and without what it said",
+    () =>
+      Effect.gen(function* () {
+        const session = makeSession("s-d018", 1801);
+        const said: string[] = [];
+        const answers: Record<string, object> = {
+          "project.home.get": { ...revitAnswers.bound, path: 7, state: "bound" },
+          "project.home.answer": { ...revitAnswers.bound, state: "secret state" },
+          "revit.read.commands.list": { state: "secret state" },
+        };
+        const transport = Layer.succeed(
+          RevitTransport,
+          RevitTransport.of({
+            roster: Stream.make({ sessions: [session], complete: true }).pipe(
+              Stream.concat(Stream.never),
+            ),
+            events: () =>
+              Stream.make(
+                sseSnapshot(opening.fence.incarnationId, 0, [
+                  {
+                    openId: opening.fence.openId,
+                    key: opening.key,
+                    title: "Clinic.rvt",
+                    isActive: true,
+                    changeRevision: 1,
+                  },
+                ]),
+              ).pipe(Stream.concat(Stream.never)),
+            exchange: (_sessionId, request) => {
+              const { requestId, key } = JSON.parse(request.body!);
+              const frame = { requestId, key, verdict: "ok", result: answers[key] };
+              return Effect.succeed({
+                status: 200,
+                body: new TextEncoder().encode(JSON.stringify(frame)),
+              });
+            },
+          }),
+        );
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-d018" });
+        const ctx = yield* Layer.build(
+          fleetLayer.pipe(
+            Layer.provide(Layer.mergeAll(mem.layer, transport)),
+            Layer.provide(
+              Logger.layer([
+                Logger.make(({ logLevel, message }) => {
+                  if (logLevel === "Warn") said.push([message].flat().join(" "));
+                }),
+              ]),
+            ),
+          ),
+        );
+        const fleet = Context.get(ctx, RevitFleet);
+        yield* fleet.events.pipe(
+          Stream.filter((event) => event.type === "roster" && event.roster.documents.length === 1),
+          Stream.runHead,
+        );
+        for (const key of Object.keys(answers))
+          expect(
+            (yield* fleet.dispatch({
+              requestId: `req-${key}`,
+              intentSha: sha256Hex(key),
+              sessionId: session.sessionId,
+              key,
+              body: {},
+              target: opening,
+              via: null,
+            })).outcome.kind,
+          ).toBe("succeeded");
+        expect(said).toHaveLength(2);
+        expect(said[0]).toMatch(/project\.home\.get .*Expected string.*\["path"\]/s);
+        expect(said[1]).toMatch(/project\.home\.answer .*\["state"\]/s);
+        const { path, set, username } = revitAnswers.bound;
+        for (const kept of [path, set, username, "secret"]) expect(said.join()).not.toContain(kept);
+        expect((yield* fleet.roster).documents[0]!.projectHome).toBeUndefined();
+      }),
+  );
 
   effectTest(
     "16. P-109: RevitRead.native stamps pre-dispatch document revision so an in-flight DocumentChanged never mislabels revision 1 data as revision 2",

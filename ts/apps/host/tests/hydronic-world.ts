@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import { randomUUID } from "node:crypto";
 import { documentKeySchema } from "@pe/host-contracts/agent";
@@ -73,13 +74,11 @@ export function hydronicWorld(options: { pipes: number; members?: number }) {
     if (key === "project.home.get")
       return document === DOC_KEY
         ? ok({
-            state: "bound",
+            ...revitAnswers.bound,
             path: PROJECT.folder,
             set: PROJECT.set,
-            from: null,
-            username: "ana@firm",
           })
-        : ok({ state: "unbound" });
+        : ok(revitAnswers.unbound);
     if (key === "revit.context.summary") {
       const title = document === DOC_KEY ? "Hospital.rvt" : SECOND.title;
       return ok({ documentTitle: title, document: { title, isFamilyDocument: false } });
