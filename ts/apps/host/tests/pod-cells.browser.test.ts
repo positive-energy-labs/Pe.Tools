@@ -316,7 +316,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
           document.querySelector<HTMLSelectElement>('select[aria-label="Setting owner"]')?.value ??
           null,
       );
-    expect(await owners()).toEqual(["ducts", "hydronic", POD, "pea"]);
+    expect(await owners()).toEqual(["ducts", "loads", "hydronic", POD, "pea"]);
     await expect
       .poll(
         async () => {
