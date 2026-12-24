@@ -97,6 +97,7 @@ elif verb == "sdk":
     if action == "list": answer = {"result": {"documents": [{"openId": "one"}]}}
     elif action == "close" and code: answer = {"exitCode": 1, "diagnostics": [{"code": code, "detail": "refused"}]}
     elif action == "open": answer = {"result": {"document": {"openId": Path(rest[3]).stem, "centralPath": str(Path(rest[3]).parent / "hub.rvt")}}}
+    elif action == "hr": answer = {"result": {"phase": "ready" if "--restart" in rest else "no-change"}}
     else: answer = {"result": {}}
     out(name + ".json", {"exitCode": 0, **answer})
 """
@@ -110,6 +111,7 @@ class StandInTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.checkout = Path(folder.name).resolve()
         for name, text in {"tools/acceptance.py": STAND_IN, "ts/a.ts": "1", "dotnet/Pe.Shared.HostContracts/A.cs": "1",
+                           "dotnet/Pe.App/A.cs": "1", "dotnet/Pe.Revit.Tests/A.cs": "1", "tools/drives/a.cs": "1",
                            ".gitignore": ".artifacts\n*.txt\nhost.json\n"}.items():
             (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
             (self.checkout / name).write_text(text)
@@ -138,11 +140,11 @@ class StandInTest(unittest.TestCase):
         # This process is alive for the whole test, so it is every run's Host and Revit.
         (self.checkout / "host.json").write_text(json.dumps({"pid": os.getpid(), "port": server.server_port}))
 
-    def drive(self, *lines, setup="d.setup('--model', 'source.rvt')"):
+    def drive(self, *lines, setup="d.setup('--model', 'source.rvt')", name="x", flags=()):
         head = HEAD.replace("with Drive", f"import acceptance, os; from pathlib import Path; acceptance.CHECKOUT = Path({str(self.checkout)!r})\n"
                             + ("" if os.name == "nt" else "acceptance.processes = lambda: [{'ProcessId': int(p)} for p in os.listdir('/proc') if p.isdigit()]\n")
                             + "with Drive")
-        done = subprocess.run([sys.executable, "-c", head + "\n".join("    " + line for line in (setup, *lines)), "x"],
+        done = subprocess.run([sys.executable, "-c", head + "\n".join("    " + line for line in (setup, *lines)), name, *flags],
                               cwd=acceptance.CHECKOUT, capture_output=True, text=True, encoding="utf-8", timeout=120)
         log = self.checkout / "calls.txt"
         calls = [json.loads(line) for line in log.read_text().splitlines()]
@@ -157,6 +159,23 @@ class StandInTest(unittest.TestCase):
         self.assertEqual([c[0] for c in calls], ["sdk", "sdk", "teardown", "setup", "teardown"])
         self.assertEqual(calls[3][2:], ["--model", "source.rvt"])
         self.assertIn("setting up again, because Revit will not close its active model", done.stdout)
+
+    def test_a_session_is_shared_by_drives_until_more_than_the_model_changes(self):
+        shared = {"flags": ("--session", "a")}
+        done, calls = self.drive("d.check('good', True)", name="one", **shared)
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (0, ["setup"]), done.stdout + done.stderr)
+        self.assertIn("the next drive with --session a takes it over", done.stdout)
+        (self.checkout / "other.rvt").write_bytes((self.checkout / "source.rvt").read_bytes() + b"other")
+        swap = f"d.setup('--model', {str(self.checkout / 'other.rvt') + '=B.rvt'!r})"
+        done, calls = self.drive("d.check('bad', False)", name="two", setup=swap, **shared)
+        self.assertEqual((done.returncode, {c[0] for c in calls}), (1, {"sdk"}), done.stdout + done.stderr)
+        self.assertEqual([Path(c[5]).name for c in calls if c[4] == "open"], ["B.rvt"])
+        root = next((self.checkout / ".artifacts/accept").glob("a-*"))
+        self.assertEqual((root / "docs/B.rvt").read_bytes(), (self.checkout / "other.rvt").read_bytes())
+        self.assertEqual([Path(m["source"]).name for m in json.loads((root / "run.json").read_text())["modelCopies"]], ["source.rvt", "other.rvt"])
+        self.assertEqual(sorted(p.name for p in (root / "ev").glob("verdict*")), ["verdict-one.json", "verdict-two.json"])
+        done, calls = self.drive("d.check('good', True)", name="three", setup="d.setup('--year', '2025', '--model', 'source.rvt')", **shared)
+        self.assertEqual([c[0] for c in calls], ["teardown", "setup"], done.stdout + done.stderr)
 
     def test_any_other_refused_close_fails(self):
         self.drive("d.check('bad', False)")
@@ -174,6 +193,13 @@ class StandInTest(unittest.TestCase):
             self.assertNotIn("setup", [c[0] for c in calls])
         (self.checkout / "dotnet/Pe.Shared.HostContracts/A.cs").write_text("2")
         self.assertEqual([c[0] for c in self.drive("d.check('good', True)")[1]], ["teardown", "setup", "teardown"])
+
+    def test_only_csharp_that_revit_loads_restarts_it(self):
+        self.drive("d.check('bad', False)")
+        for file, restarts in {"tools/drives/a.cs": False, "dotnet/Pe.Revit.Tests/A.cs": False, "dotnet/Pe.App/A.cs": True}.items():
+            (self.checkout / file).write_text("2")
+            done, calls = self.drive("d.check('bad', False)")
+            self.assertEqual(any("--restart" in c for c in calls), restarts, file + done.stdout + done.stderr)
 
     def test_a_peer_has_its_own_host_and_ends_with_the_drive(self):
         lines = ("b = d.peer('b', '--host-only')", "d.read('mine', 'x')", "b.read('theirs', 'x')", "d.check('last', {})")
