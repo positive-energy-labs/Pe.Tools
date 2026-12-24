@@ -165,6 +165,7 @@ interface PeRoutesOptions {
     request: TurnElementNamesRequest,
     identity: RequestIdentityValue,
   ) => Promise<TurnElementNamesObservation>;
+  freshPods: () => Promise<void>;
   capabilityCatalog: Pick<CapabilityCatalogSource, "read" | "search">;
   capabilityAct: Omit<CapabilityActPorts, "tool" | "open">;
   podIconPackages: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
@@ -225,7 +226,13 @@ const asInvalidRead = (error: Refused) =>
 const placeRefusal = (result: Agent.ShellActResult) =>
   result.kind !== "refused"
     ? { error: `unexpected ${result.kind}` }
-    : { reason: result.reason, error: Agent.shellRefusalText(result.reason) };
+    : {
+        reason: result.reason,
+        error: [
+          Agent.shellRefusalText(result.reason),
+          ...("error" in result ? [result.error] : []),
+        ].join(" "),
+      };
 
 type RouteContext<B = unknown> = {
   readonly id: string;
@@ -648,6 +655,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
             sdk === undefined ? undefined : Agent.sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
         };
         const searching = Object.keys(filters).length > 0;
+        await options.freshPods();
         const observe = async () => {
           if (!target || !(searching || session || sdk)) return;
           return catalogOpening(
@@ -807,6 +815,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "work.get": async ({ params, url }) => {
       const route = params.route!;
+      if (!Agent.builtinViewRoute(route)) await options.freshPods();
       const scope = await workKey(url, route, "read", homes);
       if (scope instanceof Response) return scope;
       try {
