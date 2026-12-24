@@ -1,14 +1,17 @@
 import { useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { Schema } from "effect";
 import { z } from "zod";
 import { handle } from "@pe/host-contracts/agent/handle";
+import { importedLoadReportSchema } from "@pe/loads-contract/imported-report";
 import { product, roomsWork } from "@pe/rooms-contract/product";
 import { roomsSheetSlot } from "@pe/rooms-contract/slots";
 import { RoomsHouse } from "@pe/rooms-web/house";
 import { RoomsScreen } from "@pe/rooms-web/screen";
 import { Pane, Split } from "@pe/ui/pane";
 import { OutcomeLine } from "@pe/ui/write";
-import { cellProps, workCellAt } from "#/work/cell-handle";
+import { workCellAt } from "#/work/cell-handle";
+import { readOp } from "#/frame/host-call";
 import { ReviewedCommandButton, said } from "#/work/command-button";
 import { outcomeOf, submitCommand } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";
@@ -17,6 +20,7 @@ import { Sheet } from "#/work/sheet";
 import { WorkRoute, openSet, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const { core: regions, reads } = product.routes.rooms;
+const loadReport = Schema.decodeUnknownPromise(importedLoadReportSchema);
 
 export const Route = createFileRoute("/rooms")({ component: RoomsRoute });
 
@@ -181,7 +185,9 @@ function useRoomsScreen(s: WorkSurface<"rooms", typeof roomsWork.schema>): WorkV
                     onPick={({ view: next, subject: id }) =>
                       void patch({ view: next, room: { kind: "ids", ids: [id] } })
                     }
-                    report={{ ...cellProps(s.cellAt(["report"]), z.string()), staged: undefined }}
+                    readReport={(path) =>
+                      readOp("loads.report", { path }, null, null).then(loadReport)
+                    }
                     decide={(key, input) => {
                       const id = crypto.randomUUID();
                       return submitCommand({ id, key, target: target!, input }).then(

@@ -12,7 +12,15 @@ import { ductFindingSchema, DUCT_INFERENCE_GRADES } from "./ducts-pricing-read.t
 import { catalogTableSchema } from "../duct-catalog.ts";
 import { ductsInputsSchema } from "../fans/calc-read.ts";
 import { fansCalcData } from "../fans/product.ts";
-import { decisionsReadingSchema } from "@pe/host-contracts/agent";
+import {
+  decisionKeySchema,
+  decisionSchema,
+  decisionsReadingSchema,
+  decisionSubjectSchema,
+  inputsCheckSchema,
+  sha256Schema,
+  type ReadingName,
+} from "@pe/host-contracts/agent";
 import { stateCellSchema } from "@pe/host-contracts/agent/slots";
 
 const numberOrNull = z.number().nullable();
@@ -156,6 +164,52 @@ const equipmentFlow = z.object({
   source: ductEquipmentFlowSourceSchema.nullable(),
   grilles: z.number().optional(),
 });
+export const ROOMS_CFM = "rooms.cfm" satisfies ReadingName;
+const roomTerminals = z.object({
+  room: decisionSubjectSchema,
+  label: z.string(),
+  level: z.string().nullable(),
+  cfm: numberOrNull,
+  decision: sha256Schema.nullable(),
+  review: z.string().nullable(),
+  terminals: z.array(
+    z.object({
+      terminal: decisionSubjectSchema,
+      name: z.string(),
+      share: z.number(),
+      cfm: numberOrNull,
+    }),
+  ),
+  recorded: z.boolean(),
+  contested: z.boolean(),
+  saw: z.array(sha256Schema),
+  blocked: z.string().nullable(),
+  notes: z.array(z.string()),
+});
+export type RoomTerminals = z.infer<typeof roomTerminals>;
+export const roomTerminalsData = z.object({
+  reason: z.string().nullable(),
+  rooms: z.array(roomTerminals),
+  unplaced: z.array(z.string()),
+});
+const { basis, fingerprints } = decisionSchema.options[0].shape;
+const rulingEvidence = z.object({ basis, fingerprints });
+export type RulingEvidence = z.infer<typeof rulingEvidence>;
+const rulingReview = z.object({
+  ruling: sha256Schema,
+  check: inputsCheckSchema,
+  now: rulingEvidence.nullable(),
+  rebind: z
+    .object({
+      key: decisionKeySchema,
+      to: z.string(),
+      saw: z.array(sha256Schema),
+      held: z.boolean(),
+      now: rulingEvidence,
+    })
+    .nullable(),
+});
+export type RulingReview = z.infer<typeof rulingReview>;
 export type DuctsPriceRow = z.infer<typeof ductsPriceRow>;
 export const ductsPricingData = z.object({
   fanRows: fansCalcData.shape.rows,
@@ -163,6 +217,8 @@ export const ductsPricingData = z.object({
   network: ductsNetworkData,
   ductSystemsWork: ductsDocumentSchema,
   decisions: decisionsReadingSchema,
+  rulingReviews: z.array(rulingReview),
+  roomTerminals: z.array(roomTerminals),
   fansWork: fansDocumentSchema,
   catalogFindings: z.array(z.string()),
   criteria: ductsInputsSchema.shape.criteria,

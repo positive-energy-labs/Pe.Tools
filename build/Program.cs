@@ -33,8 +33,8 @@ try {
             signing.VerifyVendorFile(node);
             File.Copy(node, Entry(name), overwrite: true);
             signing.VerifyVendorFile(Entry(name));
-        } else if (args is ["payload", "host" or "pea" or "space"]) {
-            if (name != "space") {
+        } else if (args is ["payload", "host" or "pea" or "space" or "rhvac"]) {
+            if (name is "host" or "pea") {
                 using var stream = File.OpenRead(Entry(name));
                 using var pe = new PEReader(stream);
                 var subsystem = name == "host" ? Subsystem.WindowsGui : Subsystem.WindowsCui;
@@ -61,7 +61,7 @@ try {
     var host = Text(apps["host"], "source");
     if (Text(Read(Path.Combine(host, "src-manifest.json")), "commit") != head)
         throw new InvalidDataException("Staged host source differs from HEAD.");
-    foreach (var app in new[] { "host", "pea", "space" })
+    foreach (var app in new[] { "host", "pea", "space", "rhvac" })
         foreach (var file in ProductFiles(app)) signing.VerifyProductFile(file);
     signing.VerifyVendorFile(Entry("runtime"));
     VerifyBundle(product, signing, head);

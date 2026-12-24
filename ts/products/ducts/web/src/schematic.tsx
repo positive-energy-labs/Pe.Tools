@@ -10,14 +10,9 @@ import { useHint } from "@pe/ui/overlay";
 import type { IssueKind } from "@pe/ducts-domain/issues";
 import { useContext, useMemo, type ReactNode } from "react";
 
-import {
-  chainsOf,
-  groupTree,
-  terminalCfm,
-  type Chain,
-  type GroupTree,
-} from "@pe/ducts-domain/topology";
+import { chainsOf, groupTree, type Chain, type GroupTree } from "@pe/ducts-domain/topology";
 
+import { readIndex, type ReadIndex } from "@pe/ducts-domain/read-index";
 import { PanZoom } from "@pe/web-kernel/scene/pan-zoom";
 import { dashOf, ink, strokeOf, type Encoding, type EncodingFacts } from "./encoding.tsx";
 import { ISSUE_KINDS, type Tone } from "./issues.tsx";
@@ -107,6 +102,7 @@ export interface SchematicProps {
   encoding: Encoding;
   onSelect: (id: number | null) => void;
   size?: "main" | "inset";
+  flows: ReadIndex<number, { cfm: number | null }> | undefined;
 }
 
 const SELECT_WIDTH = 8;
@@ -122,6 +118,7 @@ export function Schematic({
   encoding,
   onSelect,
   size = "main",
+  flows,
 }: SchematicProps) {
   const mark = useMention();
   const { selected, lit: cited, hovered } = useElementAttention();
@@ -303,6 +300,7 @@ export function Schematic({
                     glow={lit.has(chain.to)}
                     far={tree.longest.at(-1) === chain.to}
                     labelled={!inset}
+                    cfm={readIndex(flows, chain.to)?.cfm}
                   />
                 </g>
               );
@@ -351,11 +349,13 @@ function Vertex({
   glow,
   far,
   labelled,
+  cfm,
 }: {
   tree: GroupTree;
   id: number;
   x: number;
   y: number;
+  cfm: number | null | undefined;
   hot: boolean;
   glow: boolean;
   far: boolean;
@@ -365,10 +365,9 @@ function Vertex({
   const kind = part.node?.kind;
   const open = (tree.issuesByElement.get(id) ?? []).filter((i) => i.kind === "open-end");
   const extra = tree.extraRoots.filter((r) => r.element === id);
-  const cfm = terminalCfm(part.node);
   const label =
-    kind === "terminal"
-      ? cfm != null
+    kind === "terminal" && cfm !== undefined
+      ? cfm !== null
         ? `${fmt(cfm)} cfm design · ${id}${far ? ` · longest run ${fmt(tree.dist.get(id)!, 1)} ft` : ""}`
         : `no design flow · ${id}${far ? " · longest run" : ""}`
       : kind === "cap"
@@ -384,7 +383,7 @@ function Vertex({
           y={y - 4}
           width={8}
           height={8}
-          fill={cfm != null ? ink("ink") : issueInk("no-terminal-flow")}
+          fill={cfm !== null ? ink("ink") : issueInk("no-terminal-flow")}
         />
       ) : kind === "cap" ? (
         <path d={`M${x} ${y - 6} V${y + 6}`} stroke={ink("ink")} strokeWidth={2.5} />
@@ -396,7 +395,7 @@ function Vertex({
           x={x + 8}
           y={y}
           dominantBaseline="central"
-          fill={cfm == null && kind === "terminal" ? issueInk("no-terminal-flow") : ink("ink")}
+          fill={cfm === null && kind === "terminal" ? issueInk("no-terminal-flow") : ink("ink")}
         >
           {label}
         </text>

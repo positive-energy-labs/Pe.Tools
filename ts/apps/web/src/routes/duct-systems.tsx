@@ -17,11 +17,13 @@ import {
 import {
   network as networkRead,
   pricing as pricingRead,
+  roomTerminals as roomsRead,
   roster as rosterReadDef,
   type DuctsNetworkData,
   type DuctsPaneProps,
   type DuctsPricingData,
   type DuctsRosterData,
+  type RoomTerminalsData,
 } from "@pe/ducts-web/duct-systems/context";
 import { ductCells } from "@pe/ducts-web/duct-systems/cell-names";
 import { designCalc } from "@pe/ducts-web/duct-systems/design-calc";
@@ -105,6 +107,10 @@ function useDuctSystemsScreen(
   const pricing = useRead<DuctsPricingData>(pricingRead, target ? scopeArgs : null, {
     target,
   });
+  const [roomsAsked, setRoomsAsked] = useState(false);
+  const rooms = useRead<RoomTerminalsData>(roomsRead, target && roomsAsked ? {} : null, {
+    target,
+  });
   const displayed = useDisplayedRead(pricing);
 
   const walked = pricing.data?.network ?? network.data;
@@ -166,6 +172,7 @@ function useDuctSystemsScreen(
       patch: hvac.patchWork,
     },
     record: recordDecision(target),
+    rooms: { reading: roomsAsked ? rooms.reading : null, ask: () => setRoomsAsked(true) },
     system: systemSubject.value as Many<SubjectRefCode>,
     fan: fanScope,
     pose: pose.page,

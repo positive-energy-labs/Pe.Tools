@@ -1,4 +1,4 @@
-import type { Emitting, ExecutionTarget, ReadingName } from "@pe/host-contracts/agent";
+import type { DocumentKey, Emitting, ExecutionTarget, ReadingName } from "@pe/host-contracts/agent";
 import type {
   FileBody,
   HostBodies,
@@ -46,6 +46,7 @@ type OwedBodies<P extends ProductDeclaration, Bodies> = Undeclared<P> &
 
 export type HostOffer = {
   readonly decisions: DocumentDecisions;
+  readonly cited: (document: DocumentKey, sha256: string) => Effect.Effect<string, Refused>;
   readonly captures: { readonly kept: CaptureKinds };
 };
 export type HostOffers = HostOffer & {

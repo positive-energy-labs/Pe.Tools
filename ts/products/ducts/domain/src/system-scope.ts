@@ -1,4 +1,4 @@
-import { markOf } from "./terminal-flows.ts";
+import { markOf } from "./element-label.ts";
 import { groupTree, pathTo } from "./topology.ts";
 import type { DuctSnapshot } from "./types.ts";
 

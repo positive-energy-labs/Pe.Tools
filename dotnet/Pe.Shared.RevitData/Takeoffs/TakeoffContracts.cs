@@ -40,7 +40,7 @@ public sealed record TakeoffSnapshotData(
     IReadOnlyList<TakeoffUnreadableBlob>? Unreadable = null);
 
 [Description("A model record the listing cannot read. Document records report a null ElementId.\n            ")]
-public sealed record TakeoffUnreadableBlob(long? ElementId, string Parameter, string Reason);
+public sealed record TakeoffUnreadableBlob(long? ElementId, string Parameter, string Reason, string? View = null);
 public sealed record TakeoffSnapshotResponse(Reading Reading, TakeoffSnapshotData Snapshot);
 
 public sealed record TakeoffCandidatesRequest(string View);
@@ -208,4 +208,5 @@ public sealed record RoomsTraceData(string RunId, IReadOnlyList<RoomsZoneTrace> 
 
 [Description("Geometry scope. Empty scope reads only the geometry-free roster.")]
 public sealed record TakeoffReadRequest(IReadOnlyList<string>? Views = null, IReadOnlyList<string>? ZoneUniqueIds = null);
-public sealed record RoomsReadRequest(string View);
+[Description("One plan view by UniqueId, or every plan of the document when View is absent.")]
+public sealed record RoomsReadRequest(string? View = null);

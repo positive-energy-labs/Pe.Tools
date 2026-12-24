@@ -202,7 +202,6 @@ export function Inbox({
           </span>
         ),
         title: item.title,
-        lead: item.kind === "suggestion" ? <span data-tone="pea">pea</span> : undefined,
         damage,
         meta: damage ?? status,
         actions: () => verbsOf(item, false),
@@ -226,7 +225,6 @@ export function Inbox({
     () => [
       ...groups.fix.map(spec),
       ...groups.set.map(spec),
-      ...groups.check.map(spec),
       writeRow(write),
       ...groups.diagnostics.map(spec),
     ],
@@ -251,7 +249,7 @@ export function Inbox({
   );
   const desired =
     focused ??
-    [...groups.fix, ...groups.set, ...groups.check, ...groups.diagnostics].find(
+    [...groups.fix, ...groups.set, ...groups.diagnostics].find(
       (item) => selected != null && item.ids.includes(selected),
     )?.key ??
     null;
@@ -291,7 +289,7 @@ export function Inbox({
           row={(line) =>
             "head" in line
               ? { title: line.head }
-              : { lead: line.lead, title: line.label, meta: line.meta, trail: line.actions?.() }
+              : { title: line.label, meta: line.meta, trail: line.actions?.() }
           }
         />
       </Scroll>

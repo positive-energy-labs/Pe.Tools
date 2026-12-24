@@ -4,7 +4,10 @@ import { bin } from "./bins.ts";
 import { toCapture } from "./capture.ts";
 
 import { survey } from "./survey.ts";
-import { terminalFlows } from "./terminal-flows.ts";
+import { resolveInputs } from "./calc/inputs.ts";
+import { FIRM_SEED, workLayer } from "./input-layers.ts";
+import { elementSubject } from "./work-subject.ts";
+import type { DuctsDesign } from "@pe/ducts-contract/system-work";
 import { designOf } from "./test-design.ts";
 import {
   connOf,
@@ -14,7 +17,9 @@ import {
   nodeOf,
   round,
   snapshotOf,
+  storeOf,
   systemOf,
+  uniqueIdOf,
   type Connector,
   type Node,
 } from "./snapshot.fixture.ts";
@@ -101,45 +106,39 @@ const snapshot = (area31: number | null): DuctSnapshot =>
     ],
   });
 
-const run = (edit = {}) => {
-  const { flows, findings } = terminalFlows(snapshot(0.7854), edit);
-  return { flows: Object.fromEntries(flows), findings };
+const typed = (id: number, value: number) => ({
+  flows: { [elementSubject({ uniqueId: uniqueIdOf(id) })]: { edit: { by: "human", value } } },
+});
+const flowsIn = (work: DuctsDesign, s = snapshot(0.7854)) => {
+  const { flows, findings } = survey(toCapture(s), work);
+  const calc = resolveInputs({ snapshot: s, work: workLayer(work), firm: FIRM_SEED }).terminals;
+  for (const [id, flow] of flows) expect(flow.cfm).toBe(calc[id]!.cfm.value);
+  return { flows, silent: findings.filter(({ kind }) => kind === "no-flow") };
 };
 
-describe("terminalFlows", () => {
-  it("falls back to Revit, and a terminal with no flow is a finding", () => {
-    const { flows, findings } = run();
-    expect(flows[30]).toEqual({ cfm: null, source: null, finding: "no-flow" });
-    expect(flows[40]).toEqual({ cfm: 120, source: "revit" });
-    expect(flows[41]).toEqual({ cfm: null, source: null, finding: "no-flow" });
-    expect(findings).toEqual([
-      { kind: "no-flow", terminal: 30 },
-      { kind: "no-flow", terminal: 31 },
-      { kind: "no-flow", terminal: 41 },
-    ]);
+describe("one flow for a terminal", () => {
+  it("is the Revit value, and a terminal with none is a finding", () => {
+    const { flows, silent } = flowsIn(designOf());
+    expect(flows.get(40)).toEqual({ cfm: 120, source: "revit" });
+    expect(flows.get(41)).toEqual({ cfm: null, source: null, finding: "no-flow" });
+    expect(silent.map(({ elementIds }) => elementIds)).toEqual([[30], [31], [41]]);
   });
 
-  it("takes an edit flow over Revit", () => {
-    expect(run({ "UniqueId:6d52156a-3876-4d76-b641-341454252f26-00000028": 90 }).flows[40]).toEqual(
-      { cfm: 90, source: "override" },
-    );
+  it("is the typed value over Revit", () => {
+    expect(flowsIn(designOf(typed(40, 90))).flows.get(40)).toEqual({ cfm: 90, source: "override" });
   });
 
-  it("takes a rooms flow after an edit one and before Revit", () => {
+  it("stays 0 where Pe wrote 0, in the survey as in the calculation", () => {
     const s = snapshot(0.7854);
-    const rooms = new Map([
-      [30, { cfm: 111, source: "room 101" }],
-      [31, { cfm: 222, source: "room 102" }],
-      [40, { cfm: 333, source: "room 103" }],
-    ]);
-    const { flows } = terminalFlows(
-      s,
-      { "UniqueId:6d52156a-3876-4d76-b641-341454252f26-0000001f": 150 },
-      rooms,
-    );
-    expect(flows.get(31)).toEqual({ cfm: 150, source: "override" });
-    expect(flows.get(30)).toEqual({ cfm: 111, source: "rooms:room 101" });
-    expect(flows.get(40)).toEqual({ cfm: 333, source: "rooms:room 103" });
+    s.nodes.find(({ id }) => id === 40)!.facts = [flow(0)];
+    s.store = storeOf({
+      terminalFlows: {
+        [uniqueIdOf(40)]: { cfm: 0, source: "", appliedAt: "", parameter: s.slots.terminalFlow },
+      },
+    });
+    const { flows, silent } = flowsIn(designOf(), s);
+    expect(flows.get(40)).toEqual({ cfm: 0, source: "revit" });
+    expect(silent.map(({ elementIds }) => elementIds)).toEqual([[30], [31], [41]]);
   });
 });
 

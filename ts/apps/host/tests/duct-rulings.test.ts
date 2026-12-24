@@ -3,6 +3,12 @@ import { ductSystemsCoreReads } from "../../../products/ducts/host/src/duct-syst
 import { fanRoster, networkCalcsBody } from "../../../products/ducts/host/src/fans/index.ts";
 import { designLayers, ductsCoreReads } from "../../../products/ducts/host/src/index.ts";
 import { rulingDecision } from "../../../products/ducts/domain/src/rulings.ts";
+import { ductEnds, rebindRuling } from "../../../products/ducts/domain/src/ruling-review.ts";
+import {
+  openDuct,
+  SPLIT_END,
+  splitOpenDuct,
+} from "../../../products/ducts/domain/src/split.fixture.ts";
 import { elementSubject } from "../../../products/ducts/domain/src/work-subject.ts";
 import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { bindWork, documentKeySchema, type DecisionsReading } from "@pe/host-contracts/agent";
@@ -20,7 +26,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { Context, Effect, Layer, Option, Stream } from "effect";
-import { readdirSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { fence, session } from "../../../packages/host-core/tests/journal-harness.ts";
@@ -49,7 +55,7 @@ const network = {
   ],
 };
 
-const revit = (binding: object) => ({
+const revit = (binding: object, model: () => object = () => network) => ({
   reads: [
     ...Object.values(ductSystemsCoreReads),
     designLayers,
@@ -85,8 +91,8 @@ const revit = (binding: object) => ({
         const envelope = JSON.parse(request.body!);
         const op = envelope[BridgeWireFields.Key];
         const answers: Record<string, unknown> = {
-          "ducts.snapshot.roster": network,
-          "ducts.snapshot.walk": network,
+          "ducts.snapshot.roster": model(),
+          "ducts.snapshot.walk": model(),
           "ducts.tables": { folder: "/ashrae", tables: {}, missing: [], unsupported: {} },
           "project.home.get": binding,
           "revit.context.document-changes": { unchanged: false, verdict: "Unknown" },
@@ -301,4 +307,145 @@ test("A draft left behind after recording prices the same, and an unread folder 
   const moved = host("moved", revit({ ...revitAnswers.movedOrCopy, path: FOLDER, set: SET_A }));
   ok(await openModel(moved));
   expect((await seen(moved)).problem).toBe("unanswered");
+});
+
+const OPEN = "open-end:fixture-5:1";
+const openKey = rulingDecision("assumptions", OPEN);
+const splitKey = rulingDecision("assumptions", SPLIT_END);
+async function splitAfterRuling(onTestFinished: Parameters<typeof shared>[0]) {
+  const world = shared(onTestFinished);
+  const { host } = world;
+  let model = openDuct;
+  const a = host(
+    "ana",
+    revit(BOUND, () => model),
+  );
+  a.saw("ana@firm");
+  ok(await openModel(a));
+  ok(
+    await a.record({
+      ...at,
+      decision: { ...ignoreEnd, key: openKey, ...ductEnds(openDuct).evidence(openKey) },
+      saw: [],
+    }),
+  );
+  const look = async (from: Host = a) => {
+    const { decisions, survey, rulingReviews } = await pricing(from);
+    const row = (key: object) => standingOf(decisions, JSON.stringify(key));
+    return {
+      ignored: [OPEN, SPLIT_END].filter((key) => survey.effective.assumptions[key] !== undefined),
+      old: row(openKey),
+      review: rulingReviews.find(({ ruling }) => ruling === row(openKey)?.inEffect?.sha256),
+      contested: decisions.decisions.some(({ contested }) => contested),
+    };
+  };
+  expect(await look()).toMatchObject({
+    ignored: [OPEN],
+    review: { check: { state: "unchanged" }, rebind: null },
+    old: { inEffect: { decision: { basis: {}, fingerprints: {} } } },
+  });
+  model = splitOpenDuct;
+  await a.stop();
+  ok(await openModel(a));
+  const sent: string[] = [];
+  const send =
+    (cutAfter = Infinity): Parameters<typeof rebindRuling>[3] =>
+    async (input) => {
+      if (sent.length >= cutAfter) return "The connection dropped.";
+      ok(await a.record({ ...at, ...input }));
+      sent.push(input.decision.kind);
+      return null;
+    };
+  const rebind = async (cutAfter?: number) => {
+    const { old, review } = await look();
+    return rebindRuling(
+      old! as never,
+      { from: "Open end", to: "Open end" },
+      review!.rebind!,
+      send(cutAfter),
+    );
+  };
+  return { ...world, a, look, rebind, sent };
+}
+
+test("Splitting a ruled duct never moves its ruling; a person moves it, new end first, and an interrupted move finishes with the withdrawal alone", async ({
+  onTestFinished,
+}) => {
+  const { look, rebind, sent } = await splitAfterRuling(onTestFinished);
+  const flagged = await look();
+  expect(flagged).toMatchObject({
+    ignored: [OPEN],
+    review: { check: { state: "changed" }, rebind: { key: splitKey, held: false, saw: [] } },
+  });
+  expect(await look()).toEqual(flagged);
+
+  expect(await rebind(1)).toContain("still recorded here too. The connection dropped.");
+  expect(sent).toEqual(["value"]);
+  expect(await look()).toMatchObject({
+    ignored: [OPEN, SPLIT_END],
+    contested: false,
+    review: { rebind: { held: true } },
+  });
+
+  expect(await rebind()).toBeNull();
+  expect(sent).toEqual(["value", "withdrawal"]);
+  expect(await look()).toMatchObject({
+    ignored: [SPLIT_END],
+    review: undefined,
+    old: {
+      inEffect: null,
+      open: [{ decision: { kind: "withdrawal", why: expect.stringMatching(/^Moved to .+duct/) } }],
+    },
+  });
+});
+
+test("A coworker who has received only some of a move's files never loses the ruling without a trace", async ({
+  onTestFinished,
+}) => {
+  const { look, rebind, files, host } = await splitAfterRuling(onTestFinished);
+  const folder = files(SET_A);
+  const [old] = readdirSync(folder);
+  expect(await rebind()).toBeNull();
+  const { old: withdrawn } = await look();
+  const names = {
+    old: old!,
+    withdraw: `${withdrawn!.open[0]!.sha256}.json`,
+    new: "",
+  };
+  names.new = readdirSync(folder).find((name) => !Object.values(names).includes(name))!;
+  const away = join(folder, "..", "away");
+  mkdirSync(away);
+  const b = host(
+    "ben",
+    revit(BOUND, () => splitOpenDuct),
+  );
+  b.saw("ben@firm");
+  ok(await openModel(b));
+  const arrived = async (...parts: (keyof typeof names)[]) => {
+    for (const name of readdirSync(folder)) renameSync(join(folder, name), join(away, name));
+    for (const part of parts) renameSync(join(away, names[part]), join(folder, names[part]));
+    await b.stop();
+    ok(await openModel(b));
+    return look(b);
+  };
+  expect(await arrived("old")).toMatchObject({
+    ignored: [OPEN],
+    contested: false,
+    review: { rebind: { held: false } },
+  });
+  expect(await arrived("old", "new")).toMatchObject({
+    ignored: [OPEN, SPLIT_END],
+    contested: false,
+    review: { rebind: { held: true } },
+  });
+  expect(await arrived("old", "withdraw")).toMatchObject({
+    ignored: [],
+    contested: false,
+    old: { open: [{ decision: { why: expect.stringContaining("Moved to") } }] },
+  });
+  expect(await arrived("old", "new", "withdraw")).toMatchObject({
+    ignored: [SPLIT_END],
+    contested: false,
+    review: undefined,
+  });
 });

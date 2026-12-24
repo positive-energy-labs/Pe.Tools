@@ -1,23 +1,31 @@
 import { neutralFansWork } from "@pe/ducts-contract/fans/fans";
-import { stagedValues, workingPhaseOf, type DuctsDesign } from "@pe/ducts-contract/system-work";
+import {
+  ductsDesign,
+  stagedValues,
+  workingPhaseOf,
+  type DuctsDesign,
+} from "@pe/ducts-contract/system-work";
+import type { DuctTerminalFlowSource } from "@pe/ducts-contract/duct-systems/ducts-read";
 import { type DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 
 import { passThrough } from "./pass-through.ts";
 import { phased } from "./phases.ts";
 import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
 import { byUniqueId, tolerate, type InferredLink } from "./proximity.ts";
-import {
-  equipmentFlows,
-  terminalFlows,
-  type EquipmentFlow,
-  type FlowFinding,
-  type RoomFlows,
-  type TerminalFlow,
-} from "./terminal-flows.ts";
-import { passiveOf, unitRoles, type UnitRole } from "./unit-roles.ts";
+import { resolveFlow } from "./calc/inputs.ts";
+import { workLayer } from "./input-layers.ts";
+import { ROOM_FLOW } from "./room-terminals.ts";
+import { elementSubject } from "./work-subject.ts";
+import { passiveOf, unitRoles, type EquipmentFlow, type UnitRole } from "./unit-roles.ts";
 import type { Capture } from "./capture.ts";
 import type { DuctSnapshot } from "./types.ts";
 import { elementLabeler } from "./element-label.ts";
+
+interface TerminalFlow {
+  cfm: number | null;
+  source: DuctTerminalFlowSource | null;
+  finding?: "no-flow";
+}
 
 export interface Survey {
   snapshot: DuctSnapshot;
@@ -66,16 +74,25 @@ const ASSUMES = new Set([
   "out-of-phase",
 ]);
 
-const flowFinding =
-  (name: (id: number) => string, elements: ReadonlyMap<number, { uniqueId: string }>) =>
-  (f: FlowFinding): DuctFinding => ({
-    id: subjectKey("flow:no-flow", elements.get(f.terminal)!),
-    kind: f.kind,
-    elementIds: [f.terminal],
-    note: `${name(f.terminal)} has no design flow: no override, no rooms share, no positive Revit flow`,
-    assumed: null,
-    clearer: "pea",
-  });
+const flowFinding = (
+  node: DuctSnapshot["nodes"][number],
+  name: string,
+  invalid: string | undefined,
+): DuctFinding => ({
+  id: subjectKey("flow:no-flow", node),
+  kind: "no-flow",
+  elementIds: [node.id],
+  note: `${name} has no design flow: ${invalid ?? "no override, no rooms share, no positive Revit flow"}`,
+  assumed: null,
+  clearer: invalid ? "person" : "pea",
+});
+
+const sourceOf = ({ source, ref }: ReturnType<typeof resolveFlow>) =>
+  source === "Work"
+    ? ref.startsWith(ROOM_FLOW)
+      ? (ref as `rooms:${string}`)
+      : ("override" as const)
+    : ("revit" as const);
 
 const verdictKey = (work: DuctsDesign | null) =>
   Object.entries(work?.assumptions ?? {})
@@ -104,23 +121,35 @@ export function tolerated(snapshot: Capture<DuctSnapshot>, work: DuctsDesign | n
 const inline = new WeakMap<DuctSnapshot, Map<string, ReturnType<typeof passThrough>>>();
 const last = new WeakMap<Capture<DuctSnapshot>, { work: DuctsDesign | null; survey: Survey }>();
 
-export function survey(
-  snapshot: Capture<DuctSnapshot>,
-  work: DuctsDesign | null,
-  roomFlows?: RoomFlows,
-): Survey {
+export function survey(snapshot: Capture<DuctSnapshot>, work: DuctsDesign | null): Survey {
   const hit = last.get(snapshot);
-  if (!roomFlows && hit && hit.work === work) return hit.survey;
+  if (hit && hit.work === work) return hit.survey;
   const t = tolerated(snapshot, work);
-  const edit = stagedValues(work, work ?? neutralFansWork);
-  const units = equipmentFlows(t.snapshot, edit.equipmentFlows);
-  const roles = unitRoles(t.snapshot, units, edit.roles);
+  const design = work ?? ductsDesign(null, neutralFansWork);
+  const layers = { snapshot: t.snapshot, work: workLayer(design) };
+  const flowOf = (n: DuctSnapshot["nodes"][number]) => {
+    const flow = resolveFlow(n, layers);
+    return { cfm: flow.value, source: flow.status === "valid" ? sourceOf(flow) : null };
+  };
+  const units = new Map(
+    t.snapshot.nodes.flatMap((n) =>
+      n.kind === "equipment" ? [[n.id, flowOf(n) as EquipmentFlow] as const] : [],
+    ),
+  );
+  const roles = unitRoles(t.snapshot, units, stagedValues(design, design).roles);
   const passive = passiveOf(roles);
   const key = [...passive].join(",");
   const byPassive = inline.get(t.snapshot) ?? inline.set(t.snapshot, new Map()).get(t.snapshot)!;
   const p = byPassive.get(key) ?? byPassive.set(key, passThrough(t.snapshot, passive)).get(key)!;
   const m = p.snapshot;
-  const flows = terminalFlows(m, edit.flows, roomFlows);
+  const terminals = m.nodes.filter((n) => n.kind === "terminal");
+  const flows = new Map(
+    terminals.map((n): [number, TerminalFlow] => {
+      const flow = flowOf(n);
+      return [n.id, flow.cfm === null ? { ...flow, finding: "no-flow" } : flow];
+    }),
+  );
+  const name = elementLabeler(snapshot);
   const noFan = noFanFindings(m, passive);
   const fanFlows = new Map<string, Map<number, EquipmentFlow>>();
   const findings: DuctFinding[] = [
@@ -131,8 +160,10 @@ export function survey(
       assumed: ASSUMES.has(f.kind) ? f.note : null,
       clearer: "person" as const,
     })),
-    ...flows.findings.map(
-      flowFinding(elementLabeler(snapshot), new Map(m.nodes.map((n) => [n.id, n]))),
+    ...terminals.flatMap((n) =>
+      flows.get(n.id)?.finding
+        ? [flowFinding(n, name(n.id), design.flows[elementSubject(n)]?.invalid)]
+        : [],
     ),
     ...m.issues.map((i) => ({
       id: i.id,
@@ -145,7 +176,7 @@ export function survey(
   ];
   const result = {
     snapshot: m,
-    flows: flows.flows,
+    flows,
     equipmentFlows: units,
     fanFlows,
     roles,
@@ -153,7 +184,7 @@ export function survey(
     inferred: t.links,
   };
 
-  if (!roomFlows) last.set(snapshot, { work, survey: result });
+  last.set(snapshot, { work, survey: result });
   return result;
 }
 

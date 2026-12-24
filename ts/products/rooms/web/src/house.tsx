@@ -2,18 +2,16 @@ import { useMemo, useState } from "react";
 import type { z } from "zod";
 import type { ExecutionTarget } from "@pe/host-contracts/agent";
 import type { SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
-import { product, SUPPLY } from "@pe/rooms-contract/product";
+import type { decisionsCommands } from "@pe/host-contracts/agent";
+import {
+  noReportChoice,
+  reportChoice,
+  type ImportedLoadReport,
+} from "@pe/loads-contract/imported-report";
+import { product, SUPPLY, supplyDecision } from "@pe/rooms-contract/product";
 import { Citations } from "@pe/web-kernel/decisions";
 import { Table, useCollection, type Column } from "@pe/ui/list";
-import {
-  Button,
-  Cell,
-  Empty,
-  OutcomeLine,
-  Switcher,
-  type CellProps,
-  type Outcome,
-} from "@pe/ui/write";
+import { Button, Cell, Empty, OutcomeLine, Switcher, type Outcome } from "@pe/ui/write";
 
 const { commands, routes } = product;
 type House = z.output<typeof routes.rooms.reads.house.output>["value"];
@@ -24,6 +22,7 @@ type Decide = (
   ...asked:
     | ["rooms.match", z.input<(typeof commands)["rooms.match"]["input"]>]
     | ["rooms.accept-cfm", z.input<(typeof commands)["rooms.accept-cfm"]["input"]>]
+    | ["decisions.record", z.input<(typeof decisionsCommands)["decisions.record"]["input"]>]
 ) => Promise<Outcome | null>;
 
 const cfm = (value: unknown) =>
@@ -59,7 +58,7 @@ export function RoomsHouse({
   target,
   picked,
   onPick,
-  report,
+  readReport,
   decide,
   refusal,
 }: {
@@ -67,7 +66,7 @@ export function RoomsHouse({
   readonly target: ExecutionTarget | null;
   readonly picked: ReadonlySet<string>;
   readonly onPick: (room: { readonly view: string; readonly subject: SubjectRefCode }) => void;
-  readonly report: Pick<CellProps, "locked" | "commit" | "staged">;
+  readonly readReport: (path: string) => Promise<ImportedLoadReport>;
   readonly decide: Decide;
   readonly refusal: string | null;
 }) {
@@ -85,6 +84,7 @@ export function RoomsHouse({
   );
   const loose = house.report.rooms.filter(({ id }) => !claims.has(id));
   const room = rooms.find(({ subject }) => picked.has(subject));
+  const held = room?.accepted[0];
 
   const match = (of: Room, parts: Room["parts"]) =>
     record("rooms.match", {
@@ -92,6 +92,14 @@ export function RoomsHouse({
       parts: parts.map(({ id, share }) => ({ id, ...(share && { share }) })),
       saw: of.matchSaw,
     });
+
+  const choose = async (path: string) => {
+    if (path === (house.report.fileName ?? "")) return null;
+    return record("decisions.record", {
+      decision: path ? reportChoice((await readReport(path)).source, path) : noReportChoice,
+      saw: house.report.saw,
+    });
+  };
 
   const columns: readonly Column<Room>[] = [
     { field: "room", cell: (row) => row.name || "Unnamed" },
@@ -161,12 +169,12 @@ export function RoomsHouse({
       <div className="flex flex-wrap items-center gap-2 px-gutter">
         <Cell
           label="Load report file"
-          value={house.report.path}
+          value={house.report.fileName}
           placeholder="Path of the Rhvac file"
-          {...report}
+          locked={refusal}
           parse={(text) => text.trim().replace(/^"|"$/g, "")}
+          commit={(path) => choose(String(path))}
         />
-        <span>{house.report.path?.split(/[\\/]/).at(-1)}</span>
         <Switcher
           label="Airflow to accept"
           value={use}
@@ -182,12 +190,18 @@ export function RoomsHouse({
             text={`The load report cannot be read here: ${house.report.error}`}
           />
         )}
+        {house.report.contested && (
+          <OutcomeLine
+            kind="advisory"
+            text="People chose different load reports; the newest is used. Choose one to settle it."
+          />
+        )}
         {house.undecided && <OutcomeLine kind="refused" text={house.undecided} />}
         {house.unread.map(({ reason, plans }) => (
           <OutcomeLine
             key={reason}
             kind="refused"
-            text={`Rooms missing from this list · ${plans.join(", ")}: ${reason}`}
+            text={`${["Rooms missing from this list", plans.join(", ")].filter(Boolean).join(" · ")}: ${reason}`}
           />
         ))}
         {loose.length > 0 && (
@@ -259,6 +273,44 @@ export function RoomsHouse({
           {room.accepted.map(({ sha256, citations }) => (
             <Citations key={sha256} of={citations} at={{ target }} />
           ))}
+          {held && !room.contested && (
+            <>
+              {room.keep && (
+                <Button
+                  label={`Keep ${cfm(held.cfm)} cfm for ${room.name} against ${house.report.fileName}`}
+                  refusal={refusal}
+                  onPress={() =>
+                    void record("decisions.record", {
+                      decision: {
+                        kind: "value",
+                        ...supplyDecision(room),
+                        value: held.cfm,
+                        unit: "cfm",
+                        why: `Kept against the load report ${house.report.fileName}`,
+                        ...room.keep,
+                      },
+                      saw: room.cfmSaw,
+                    })
+                  }
+                >
+                  Keep {cfm(held.cfm)} against the new report
+                </Button>
+              )}
+              <Button
+                kind="quiet"
+                label={`Withdraw ${cfm(held.cfm)} cfm for ${room.name}`}
+                refusal={refusal}
+                onPress={() =>
+                  void record("decisions.record", {
+                    decision: { kind: "withdrawal", ...supplyDecision(room), why: "" },
+                    saw: room.cfmSaw,
+                  })
+                }
+              >
+                Withdraw {cfm(held.cfm)}
+              </Button>
+            </>
+          )}
         </fieldset>
       )}
       <div className="min-h-0 flex-1">

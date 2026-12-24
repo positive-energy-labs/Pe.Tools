@@ -23,8 +23,13 @@ import type {
 } from "@pe/rooms-contract/local-operations";
 import { Effect, FileSystem, Option } from "effect";
 import { z } from "zod";
+import { installedAppExecutable } from "./installed-app.ts";
 
-export type RhvacRoots = { sourceRoot: string | null; rootPath: string };
+export type RhvacRoots = {
+  sourceRoot: string | null;
+  installedRoot: string | null;
+  rootPath: string;
+};
 
 const PS32_EXE = "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe";
 const EXTRACT_TIMEOUT_MS = 120_000;
@@ -36,7 +41,7 @@ function rhvacScriptDirectory(sourceRoot: string | null): string | null {
     : resolve(sourceRoot, checkoutLayout.dotnet, "Pe.Revit.Takeoff", "Rhvac");
 }
 
-const READABLE = /\.(r10|rh10|rh9)$/i;
+const READABLE = /(\.(r10|rh10|rh9)|[\\/][0-9a-f]{64})$/i;
 const TOOL_PROJECT = "Pe.Rhvac.Tool";
 const TOOL_CONFIGURATION = "Debug.R25";
 const TOOL_REFUSAL_STATUS = { "unreadable-report": 400, "reader-unavailable": 501 };
@@ -57,6 +62,40 @@ export const rhvacHashDesktop = Effect.fnUntraced(function* (input: RhvacPathReq
   return createHash("sha256").update(bytes).digest("hex");
 });
 
+export const resolveRhvacTool = Effect.fnUntraced(function* (
+  roots: Pick<RhvacRoots, "sourceRoot" | "installedRoot">,
+) {
+  const key = "rhvac.inspect";
+  const { sourceRoot, installedRoot } = roots;
+  if (installedRoot !== null)
+    return yield* Effect.try({
+      try: () => ({
+        executable: installedAppExecutable(installedRoot, "rhvac"),
+        owner: ["--lane", "installed", "--root", installedRoot],
+      }),
+      catch: (error) => new LocalOpError(key, describeError(error), 501),
+    });
+  if (sourceRoot === null)
+    return yield* unavailable(
+      key,
+      `This host has neither an installed root nor a checkout to find ${TOOL_PROJECT} in.`,
+    );
+  const executable = join(
+    sourceRoot,
+    ".artifacts",
+    "build",
+    TOOL_PROJECT,
+    TOOL_CONFIGURATION,
+    `${TOOL_PROJECT}.exe`,
+  );
+  if ((yield* statOrNull(executable, key))?.type !== "File")
+    return yield* unavailable(
+      key,
+      `${TOOL_PROJECT} is not built at '${executable}'. Run: python tools/workstation.py with-sdk-source -- dotnet build dotnet/${TOOL_PROJECT}/${TOOL_PROJECT}.csproj -c ${TOOL_CONFIGURATION}`,
+    );
+  return { executable, owner: ["--lane", "dev", "--root", sourceRoot] };
+});
+
 export const rhvacInspectDesktop = Effect.fnUntraced(function* (
   roots: RhvacRoots,
   input: RhvacPathRequest,
@@ -67,24 +106,7 @@ export const rhvacInspectDesktop = Effect.fnUntraced(function* (
       key,
       "Reading a load report needs Windows: its database opens only through the 32-bit Jet driver.",
     );
-  if (roots.sourceRoot === null)
-    return yield* unavailable(
-      key,
-      `The installed host does not ship ${TOOL_PROJECT}; read load reports from a source checkout.`,
-    );
-  const tool = join(
-    roots.sourceRoot,
-    ".artifacts",
-    "build",
-    TOOL_PROJECT,
-    TOOL_CONFIGURATION,
-    `${TOOL_PROJECT}.exe`,
-  );
-  if ((yield* statOrNull(tool, key))?.type !== "File")
-    return yield* unavailable(
-      key,
-      `${TOOL_PROJECT} is not built. Run: python tools/workstation.py with-sdk-source -- dotnet build dotnet/${TOOL_PROJECT}/${TOOL_PROJECT}.csproj -c ${TOOL_CONFIGURATION}`,
-    );
+  const tool = yield* resolveRhvacTool(roots);
   const fs = yield* FileSystem.FileSystem;
   const requestPath = tempJsonPath(roots.rootPath, "inspect");
   const outputPath = tempJsonPath(roots.rootPath, "inspected");
@@ -93,11 +115,8 @@ export const rhvacInspectDesktop = Effect.fnUntraced(function* (
       yield* fs
         .writeFileString(requestPath, JSON.stringify({ filePath: input.path }))
         .pipe(Effect.mapError((error) => new LocalOpError(key, describeError(error))));
-      yield* runToExit(key, TOOL_PROJECT, EXTRACT_TIMEOUT_MS, tool, [
-        "--lane",
-        "dev",
-        "--root",
-        roots.sourceRoot!,
+      yield* runToExit(key, TOOL_PROJECT, EXTRACT_TIMEOUT_MS, tool.executable, [
+        ...tool.owner,
         "inspect",
         "--input",
         requestPath,

@@ -2,7 +2,7 @@ import { peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 
 import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
-import { markOf } from "./terminal-flows.ts";
+import { markOf } from "./element-label.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 type Group = DuctSnapshot["groups"][number];
