@@ -280,14 +280,17 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
   type By = keyof typeof asked;
   const view = async () =>
     JSON.parse((await rawHttp(`${host.baseUrl}${route}${at}`, { headers })).text);
-  async function edit(by: By, edits: CellWrite[], label: string) {
+  async function edit(by: By, edits: CellWrite[], label: string, product = "fans") {
+    const key = bindWork(product, DOC_KEY);
+    const at = `/pe/route-state/${product}?target=${encodeURIComponent(DOC_KEY)}`;
+    const { revision } = JSON.parse((await rawHttp(host.baseUrl + at, { headers })).text);
     const answer = await post(
       "/pe/cells/edit",
       {
-        product: "fans",
+        product,
         edits,
-        seen: [{ key, revision: await revision() }],
-        meta: { surface: { kind: "route", id: "fans" }, gestureId: randomUUID() },
+        seen: [{ key, revision }],
+        meta: { surface: { kind: "route", id: product }, gestureId: randomUUID() },
         label,
       },
       asked[by],
@@ -323,6 +326,7 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
     capture: async () =>
       JSON.parse((await post("/pe/history", { kind: "captured", document: DOC_KEY })).text),
     stageFlow,
+    plan: async () => act("sheet.plan", await work()),
     baseUrl: host.baseUrl,
     act,
     async putBack(rows: readonly WrittenFanValue[]) {

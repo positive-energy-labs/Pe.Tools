@@ -1,6 +1,6 @@
 import type { WrittenFanValue } from "@pe/ducts-contract/fans/put-back";
 import { expect, test } from "vite-plus/test";
-import { bootFans, fanWorld } from "./fans-put-back-world.ts";
+import { bootFans, FAN, fanWorld } from "./fans-put-back-world.ts";
 
 test("two written fan values: the untouched one goes back, the one changed by hand stays and both values come back", async () => {
   const world = fanWorld();
@@ -35,6 +35,21 @@ test("two written fan values: the untouched one goes back, the one changed by ha
       { putBack: true, current: { rawValue: "80" } },
     ]);
     expect(await host.written()).toEqual([]);
+  } finally {
+    await host.close();
+  }
+});
+
+test("a Fans value that writes nothing is named by its element and label", async () => {
+  const host = await bootFans(fanWorld());
+  try {
+    await host.stageFlow(120);
+    const target = { at: "cell" as const, product: "fans", cell: "componentDrops", subject: FAN };
+    const staged = await host.edit("person", [{ target, value: { inWg: 0.2 } }], "Part drop");
+    expect(staged).toMatchObject({ ok: true });
+    const { error } = await host.plan();
+    expect(error).toContain("write nothing to Revit from this fan: FC-1 · Part drop (staged, but");
+    expect(error).not.toMatch(/UniqueId:|componentDrops/);
   } finally {
     await host.close();
   }
