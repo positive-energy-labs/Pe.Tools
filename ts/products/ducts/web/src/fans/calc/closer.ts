@@ -1,5 +1,6 @@
 import type { CalcFitting } from "./model.ts";
 import type { FanCloser } from "@pe/ducts-contract/fans/fans-inputs";
+import { encounterKey } from "@pe/ducts-contract/finding-key.neutral";
 import type { Stated } from "@pe/ducts-contract/duct-inputs";
 import { ruleByKey, ruleWords } from "@pe/ducts-domain/loss-rules";
 import { tableMeaning } from "./fitting-groups.ts";
@@ -143,7 +144,7 @@ function describeBase(blocker: CalcBlocker, typed: number | null, context: Close
   if (fix?.kind === "encounter")
     return live("rule encounter", {
       kind: "encounter",
-      key: `encounter:${fix.encounter.elementId}:${fix.encounter.connector}`,
+      key: encounterKey(fix.encounter),
     });
   const cell = fix?.kind === "cell" ? fix : null;
   const terminal = cell

@@ -2,7 +2,8 @@ import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-
 import type { DuctsDesign } from "@pe/ducts-contract/system-work";
 import type { Capture } from "./capture.ts";
 import { isOpposed, isVacant } from "./kernel/inferred-joins.ts";
-import { tolerate, topologyRulingsKey, verdictOf } from "./proximity.ts";
+import { endOf, pairKey } from "@pe/ducts-contract/finding-key.neutral";
+import { byUniqueId, tolerate, topologyRulingsKey, verdictOf } from "./proximity.ts";
 import { subjectName } from "./words.ts";
 import { withStoredRulings } from "./stored-rulings.ts";
 import type { DuctSnapshot } from "./types.ts";
@@ -40,6 +41,7 @@ type Element = DuctSnapshot["nodes"][number] | DuctSnapshot["segments"][number];
 type Connector = Element["connectors"][number];
 interface End {
   k: string;
+  stored: string;
   e: Element;
   c: Connector;
   cls: string | null;
@@ -78,15 +80,6 @@ const sizeWord = (c: Connector) =>
   c.shape === "round"
     ? `${c.diameterIn ?? "?"} in round`
     : `${c.widthIn ?? "?"}x${c.heightIn ?? "?"} in`;
-export const proximityId = (a: string, b: string) =>
-  `proximity:${[a, b]
-    .sort((x, y) => {
-      const [xi, xc] = x.split(":").map(Number);
-      const [yi, yc] = y.split(":").map(Number);
-      return xi! - yi! || xc! - yc!;
-    })
-    .join("|")}`;
-
 const FIX = "Fix it in Revit; its own tools enforce the rules its API does not.";
 
 const plans = new WeakMap<Capture<DuctSnapshot>, { key: string; plan: HealPlan }>();
@@ -138,7 +131,7 @@ function build(snapshot: Capture<DuctSnapshot>, raw: DuctsDesign | null): HealPl
     ...tolerated.taps.map((t) => t.a),
     ...tolerated.inline.flatMap((x) => x.ports),
   ]);
-  const ends: End[] = [...snapshot.nodes, ...snapshot.segments].flatMap((e) =>
+  const ends: End[] = [...snapshot.nodes, ...snapshot.segments].sort(byUniqueId).flatMap((e) =>
     e.kind === "cap" || e.kind === "equipment"
       ? []
       : e.connectors
@@ -147,6 +140,7 @@ function build(snapshot: Capture<DuctSnapshot>, raw: DuctsDesign | null): HealPl
             const k = `${e.id}:${c.index}`;
             return {
               k,
+              stored: endOf(e, c.index),
               e,
               c,
               cls: classOf(c.classification) ?? classOf(e.classification),
@@ -240,7 +234,7 @@ function build(snapshot: Capture<DuctSnapshot>, raw: DuctsDesign | null): HealPl
     }
     const y = near.y;
     const back = nearest(y);
-    const join = proximityId(x.k, y.k);
+    const join = pairKey("proximity", x.stored, y.stored);
     const why = (words: string) => {
       hard.set(join, {
         ids: [x.e.id, y.e.id],

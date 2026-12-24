@@ -16,14 +16,14 @@ import { z } from "zod";
 import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { cellPatches } from "@pe/host-contracts/agent/draft";
 import type { FanIssue } from "../fans/fans-inputs.ts";
+import { encounterKey } from "../finding-key.neutral.ts";
 export function encounterPatches(
   issue: FanIssue,
   choice: "connect" | "ignore",
   doc: DuctsRouteDocument | null,
 ) {
   if (issue.closer.kind !== "encounter") throw Error("This encounter cannot be ruled");
-  const e = issue.closer.encounter,
-    key = `encounter:${e.elementId}:${e.connector}`;
+  const key = encounterKey(issue.closer.encounter);
   return cellPatches(["assumptions"], key, doc?.assumptions[key] ?? {}, {
     kind: "set",
     rung: { value: { kind: "verdict", verdict: choice } },

@@ -972,7 +972,7 @@ describe("Desktop actions and reads", () => {
 
       const fanSubjectCode = subjectCode({
         keyKind: "UniqueId",
-        key: uniqueIdSchema.parse("fixture:100"),
+        key: uniqueIdSchema.parse("fixture-100"),
       });
       const applyFansRes = await rawHttp(
         `${host.baseUrl}/pe/route-state/fans/apply?target=${encodeURIComponent(DOC_KEY)}`,

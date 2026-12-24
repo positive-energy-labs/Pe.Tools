@@ -164,8 +164,10 @@ const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPr
     });
     const walked = yield* Effect.tryPromise({
       try: (signal) =>
-        followAcceptedJoins(near, resolveInputs(layers(near)).rulings.joins, (unitId) =>
-          Effect.runPromiseWith(context)(read({ kind: "from", unitId }), { signal }),
+        followAcceptedJoins(
+          near,
+          (s) => resolveInputs(layers(s)).rulings.joins,
+          (unitId) => Effect.runPromiseWith(context)(read({ kind: "from", unitId }), { signal }),
         ),
       catch: (error) =>
         error instanceof Refused

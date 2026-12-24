@@ -1,3 +1,4 @@
+import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
 import { subjectName } from "./words.ts";
 import { workingPhaseOf, type DuctsDesign } from "@pe/ducts-contract/system-work";
 
@@ -87,7 +88,7 @@ export function phased(
         t.inside.size ? `sits inside ${list(t.inside)}` : null,
       ].filter((s) => s != null);
       return {
-        id: `out-of-phase:${id}`,
+        id: subjectKey("out-of-phase", e),
         kind: "out-of-phase" as const,
         elementIds: [
           id,

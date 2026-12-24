@@ -69,6 +69,7 @@ import {
   type DuctsInputs,
   type Resolved,
 } from "@pe/ducts-contract/duct-inputs";
+import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
 import { resolveValue } from "@pe/host-contracts/agent/work-value";
 import { hashCanonical, type Capture } from "../../capture.ts";
 import { elementSubject } from "../../work-subject.ts";
@@ -1038,7 +1039,7 @@ class Pricer {
     const { proposal } = h;
     const pairText = proposal.pair.join(" to ");
     const straight = proposal.kind === "transition";
-    const key = PROPOSED_KEY(proposal.pair, straight ? "straight" : d.toward);
+    const key = PROPOSED_KEY(this.g.byId, proposal.pair, straight ? "straight" : d.toward);
     const proposed: ProposedPath = {
       pair: proposal.pair,
       kind: proposal.kind,
@@ -1261,7 +1262,7 @@ class Pricer {
       const into = `${kid.el.id}:${kid.in}`;
       const site = sites.find((x) => x.ends.includes(from) && x.ends.includes(into));
       if (!site) continue;
-      const key = PROPOSED_KEY(site.pair, "straight");
+      const key = PROPOSED_KEY(this.g.byId, site.pair, "straight");
       const id = `tee:${site.pair.join("|")}:straight`;
       const cfm = flows.leg.get(legKey(chain[k - 1]!, kid.via))?.cfm ?? null;
       const typed = this.input.inputs.fittingDrops[key];
@@ -1792,7 +1793,7 @@ function buildCalcPass(
         (g.byId.has(host.unitId) && input.roster.some((p) => fanKey(p) === fanKey(host))
           ? buildHost(host)
           : "absent"));
-  const met = encountersOf(input.fan, paths, pricer.legs, input.encounterRulings);
+  const met = encountersOf(input.fan, paths, pricer.legs, g.byId, input.encounterRulings);
   for (const m of met) {
     if (m.encounter.tiedHosts && m.encounter.tiedHosts.length > 1) {
       notes.push(
@@ -1872,8 +1873,8 @@ function buildCalcPass(
       });
   }
   if (directionMismatch)
-    pricer.blockers.set(`direction-mismatch:${unit.id}`, {
-      id: `direction-mismatch:${unit.id}`,
+    pricer.blockers.set(subjectKey("direction-mismatch", unit), {
+      id: subjectKey("direction-mismatch", unit),
       kind: "direction-mismatch",
       elementId: unit.id,
       effectInWg: null,
@@ -2067,14 +2068,12 @@ export function buildChain(input: BuildChainInput): Chain {
   }
   let searchOmissionId: string | null = null;
   if (w.searchBoundExceeded) {
-    searchOmissionId = `search-bound:${input.start.elementId}${input.start.connector == null ? "" : `:${input.start.connector}`}`;
-    const startEl = g.byId.get(input.start.elementId);
-    const subject = startEl ? elementSubject(startEl) : undefined;
+    searchOmissionId = subjectKey("search-bound", start, input.start.connector);
     pricer.blockers.set(searchOmissionId, {
       id: searchOmissionId,
       kind: "open-end",
       elementId: input.start.elementId,
-      ...(subject ? { subject } : {}),
+      subject: elementSubject(start),
       ...(input.start.connector == null ? {} : { connector: input.start.connector }),
       effectInWg: null,
       detail: w.searchBoundExceeded.detail,

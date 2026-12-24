@@ -2,6 +2,7 @@ import { subjectName } from "./words.ts";
 import { elementLabeler } from "./element-label.ts";
 import type { DuctInferenceGrade } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/system-work";
+import { endOf, pairKey } from "@pe/ducts-contract/finding-key.neutral";
 import { cells } from "./geometry.ts";
 import type { Capture } from "./capture.ts";
 import { isVacant, peerTarget } from "./kernel/inferred-joins.ts";
@@ -68,6 +69,8 @@ export interface Inference {
   findings: ProximityFinding[];
 }
 
+export const byUniqueId = (a: { uniqueId: string }, b: { uniqueId: string }) =>
+  a.uniqueId < b.uniqueId ? -1 : a.uniqueId > b.uniqueId ? 1 : 0;
 const key = (id: number, index: number) => `${id}:${index}`;
 const parse = (k: string) => {
   const [id, index] = k.split(":").map(Number);
@@ -145,6 +148,7 @@ export function axisOf(e: Element, c: Element["connectors"][number]): number[] |
 
 interface Port {
   k: string;
+  stored: string;
   id: number;
   index: number;
   point: number[];
@@ -388,13 +392,14 @@ function infer(
   work: DuctsDesign | null = null,
 ): Inference {
   const tol = tolIn / 12;
-  const elements: Element[] = [...snapshot.nodes, ...snapshot.segments];
+  const elements: Element[] = [...snapshot.nodes, ...snapshot.segments].sort(byUniqueId);
   const equipment = new Set(snapshot.nodes.filter((n) => n.kind === "equipment").map((n) => n.id));
   const open: Port[] = elements.flatMap((e) =>
     e.connectors
       .filter((c) => isVacant(c) && c.point.length === 3)
       .map((c) => ({
         k: key(e.id, c.index),
+        stored: endOf(e, c.index),
         id: e.id,
         index: c.index,
         point: c.point,
@@ -458,7 +463,7 @@ function infer(
     if (!host || !n || "polyline" in n || !byId.has(host.segmentId)) continue;
     const [p, q] = host.ports.map((index) => portOf.get(key(n.id, index)));
     if (!p || !q) continue;
-    const id = `proximity:${n.id}|${host.segmentId}`;
+    const id = pairKey("proximity", endOf(n), endOf(byId.get(host.segmentId)!));
     if (verdictOf(work, id) === "ignore") continue;
     used.add(p.k).add(q.k);
     const at = host.atFt;
@@ -488,14 +493,17 @@ function infer(
   for (let i = 0; i < open.length; i++)
     for (const j of near(open[i]!.point)) {
       if (j <= i) continue;
-      const [a, b] = [open[i]!, open[j]!].sort((x, y) => x.id - y.id || x.index - y.index);
+      const [a, b] = [open[i]!, open[j]!].sort((x, y) => (x.stored < y.stored ? -1 : 1));
       const d = dist(a!.point, b!.point);
       if (a!.id !== b!.id && d <= tol) pairs.push({ a: a!, b: b!, d });
     }
-  pairs.sort((x, y) => x.d - y.d || x.a.k.localeCompare(y.a.k) || x.b.k.localeCompare(y.b.k));
+  pairs.sort(
+    (x, y) =>
+      x.d - y.d || x.a.stored.localeCompare(y.a.stored) || x.b.stored.localeCompare(y.b.stored),
+  );
   for (const { a, b, d } of pairs) {
     if (used.has(a.k) || used.has(b.k)) continue;
-    const id = `proximity:${a.k}|${b.k}`;
+    const id = pairKey("proximity", a.stored, b.stored);
     const verdict = verdictOf(work, id);
     if (verdict === "ignore") continue;
     const gapIn = d * 12;
@@ -547,17 +555,16 @@ function infer(
         const near = hit && (face.label === "side" ? hit.d <= faceTol : Math.abs(hit.d) <= faceTol);
         return near ? [{ ...hit, face }] : [];
       })
-      .sort((x, y) => Math.abs(x.d) - Math.abs(y.d));
+      .sort(
+        (x, y) =>
+          Math.abs(x.d) - Math.abs(y.d) ||
+          byUniqueId(byId.get(x.face.owner)!, byId.get(y.face.owner)!),
+      );
     for (const { d, onto, face } of hits) {
       const gapIn = d * 12;
       const how = `${Math.abs(gapIn).toFixed(2)} in ${gapIn < 0 ? "into" : "short of"} its face`;
       const q = "port" in onto ? onto.port : null;
-      const id = q
-        ? `proximity:${[p, q]
-            .sort((x, y) => x.id - y.id || x.index - y.index)
-            .map((x) => x.k)
-            .join("|")}`
-        : `proximity:${p.k}|${face.owner}`;
+      const id = pairKey("proximity", p.stored, q?.stored ?? endOf(byId.get(face.owner)!));
       const verdict = verdictOf(work, id);
       const crossing = differ(p.cls, face.cls);
       if (verdict === "ignore") {
@@ -643,10 +650,7 @@ function infer(
       .sort((x, y) => dist(p.point, x.q.point) - dist(p.point, y.q.point))[0];
     if (!best) continue;
     const { q, s, plane } = best;
-    const id = `proximity:${[p, q]
-      .sort((x, y) => x.id - y.id || x.index - y.index)
-      .map((x) => x.k)
-      .join("|")}`;
+    const id = pairKey("proximity", p.stored, q.stored);
     const verdict = verdictOf(work, id);
     if (verdict === "ignore") continue;
     const crossing = differ(p.cls, q.cls);
@@ -692,7 +696,7 @@ function infer(
       const ports = [a.onto.port, b.onto.port].sort((p, q) => p.id - q.id || p.index - q.index);
       const connectors: [string, string] = [ports[0]!.k, ports[1]!.k];
       findings.push({
-        id: `missed-join:${connectors.join("|")}`,
+        id: pairKey("missed-join", ports[0]!.stored, ports[1]!.stored),
         kind: "missed-join",
         elementIds: ports.map((p) => p.id),
         connectors,

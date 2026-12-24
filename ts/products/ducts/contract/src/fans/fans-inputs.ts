@@ -17,6 +17,7 @@ export type Encounter = {
   host: FanRef;
   tiedHosts?: readonly FanRef[];
   elementId: number;
+  uniqueId: string;
   connector: number;
   side: "supply" | "return";
   verdict: "unruled" | "accepted" | "refused";
@@ -116,6 +117,7 @@ export const encounterSchema = z.strictObject({
   host: fanRefSchema,
   tiedHosts: z.array(fanRefSchema).optional(),
   elementId: id,
+  uniqueId: ref,
   connector: z.number().int().nonnegative(),
   side: z.enum(["supply", "return"]),
   verdict: z.enum(["unruled", "accepted", "refused"]),

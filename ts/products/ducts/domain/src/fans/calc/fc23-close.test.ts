@@ -1,3 +1,4 @@
+import { keyed, uidIn } from "../../snapshot.fixture.ts";
 import { inputsFor } from "../../inputs.fixture.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
@@ -46,7 +47,9 @@ it("Chadds RA 37 leaves both side-tapped stubs open even if Revit reports zero",
     expect(
       plan.groups.flatMap((group) => group.items).some((item) => item.key === `cap:${id}:1`),
     ).toBe(false);
-    expect(plan.hard.get(`open-end:${id}:1`)?.note).toContain("flow unknown");
+    expect(plan.hard.get(keyed(`open-end:${id}:1`, uidIn(rawSnap)))?.note).toContain(
+      "flow unknown",
+    );
   }
 });
 
@@ -118,12 +121,14 @@ it.skipIf(!existsSync(CHADDS))(
     };
     const sheet = buildCalc(input);
 
-    expect(noFlow(sheet).sort()).toEqual([
-      "no-flow:13771684:0",
-      "no-flow:13771684:0",
-      "no-flow:13975612:1",
-      "no-flow:13975612:1",
-    ]);
+    expect(noFlow(sheet).sort()).toEqual(
+      [
+        keyed("no-flow:13771684:0", uidIn(snap)),
+        keyed("no-flow:13771684:0", uidIn(snap)),
+        keyed("no-flow:13975612:1", uidIn(snap)),
+        keyed("no-flow:13975612:1", uidIn(snap)),
+      ].sort(),
+    );
     const siblings = sheet.paths.filter((p) => p.end.kind === "sibling-fan");
     expect(siblings.map((p) => `${p.side}:${p.end.elementId}:${p.end.fan!.unitId}`).sort()).toEqual(
       [`return:13926753:${RV7}`, `supply:13889080:${RV25}`],
@@ -178,17 +183,19 @@ it.skipIf(!existsSync(CHADDS))(
     ).toEqual([8728502, 8728554, 8728636, 8728831, 8728974, 13883887]);
     expect(supply.some((p) => p.end.kind === "open-end" && p.end.elementId === 8734004)).toBe(true);
 
-    const trunk = sheet.blockers.find((b) => b.id === "open-end:13771256:0")!;
+    const trunk = sheet.blockers.find((b) => b.id === keyed("open-end:13771256:0", uidIn(snap)))!;
     expect(trunk.closer.kind).toBe("heal");
     expect(trunk.proposal).toMatchObject({ kind: "tee", pair: ["13771256:0", "13771267:1"] });
 
-    expect(sheet.blockers.find((b) => b.id === "inferred-join:14663504:1")!.proposal).toMatchObject(
-      { kind: "join", pair: ["14663504:1", "14663546:1"], fittingChange: true },
-    );
-    expect(sheet.blockers.find((b) => b.id === "inferred-join:14663546:1")!.proposal).toMatchObject(
-      { kind: "join", pair: ["14663546:1", "14663504:1"] },
-    );
-    expect(sheet.blockers.find((b) => b.id === "open-end:8734004:1")!.proposal).toBeUndefined();
+    expect(
+      sheet.blockers.find((b) => b.id === keyed("inferred-join:14663504:1", uidIn(snap)))!.proposal,
+    ).toMatchObject({ kind: "join", pair: ["14663504:1", "14663546:1"], fittingChange: true });
+    expect(
+      sheet.blockers.find((b) => b.id === keyed("inferred-join:14663546:1", uidIn(snap)))!.proposal,
+    ).toMatchObject({ kind: "join", pair: ["14663546:1", "14663504:1"] });
+    expect(
+      sheet.blockers.find((b) => b.id === keyed("open-end:8734004:1", uidIn(snap)))!.proposal,
+    ).toBeUndefined();
 
     const endRulings: EndRuling[] = [
       { end: { elementId: 8734004, connector: 1 }, verdict: "capped" },
@@ -229,9 +236,14 @@ it.skipIf(!existsSync(CHADDS))(
         .map(Number)
         .sort((x, y) => x - y),
     ).toEqual([13760866]);
-    expect(Object.keys(blind.fittingDrops)).toEqual(["proposed:14663546:0|14663850:1>14663850"]);
-    const missing = ["no-flow:13771684:0", "no-flow:13975612:1"];
-    const met = ["backflow:13771256:7", ...missing];
+    expect(Object.keys(blind.fittingDrops)).toEqual([
+      keyed("proposed:14663546:0|14663850:1>14663850", uidIn(snap)),
+    ]);
+    const missing = [
+      keyed("no-flow:13771684:0", uidIn(snap)),
+      keyed("no-flow:13975612:1", uidIn(snap)),
+    ];
+    const met = [keyed("backflow:13771256:7", uidIn(snap)), ...missing].sort();
     expect(ids(blind.closed.blockers)).toEqual(met);
     expect(ids(blind.closed.assumed.blockers)).toEqual(met);
     expect(blind.closed.claim.kind).toBe("incomplete");
@@ -313,8 +325,14 @@ it.skipIf(!existsSync(CHADDS))(
     expect(sheet.blockers.some((b) => b.kind === "no-flow")).toBe(false);
     expect(all.some((b) => b.elementId === 13415684)).toBe(false);
     expect(sheet.assumed.blockers.filter((b) => b.kind === "no-flow")).toMatchObject([
-      { id: "no-flow:13342116:0", causedBy: "inferred-join:8738359:1" },
-      { id: "no-flow:8738359:1", causedBy: "inferred-join:8732550:3" },
+      {
+        id: keyed("no-flow:13342116:0", uidIn(snap)),
+        causedBy: keyed("inferred-join:8738359:1", uidIn(snap)),
+      },
+      {
+        id: keyed("no-flow:8738359:1", uidIn(snap)),
+        causedBy: keyed("inferred-join:8732550:3", uidIn(snap)),
+      },
     ]);
     expect(sheet.walkedElementIds).toContain(13415684);
     expect(sheet.walkedElementIds).toContain(12871538);
@@ -500,7 +518,7 @@ it.skipIf(!existsSync(CHADDS))(
     });
     expect(widget.blockers).toContainEqual(
       expect.objectContaining({
-        id: "unknown-drop:13493795",
+        id: keyed("unknown-drop:13493795", uidIn(snap)),
         detail: "accessory has no drop (family placeholder 1 on 252; type the real drop)",
       }),
     );

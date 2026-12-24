@@ -5,6 +5,7 @@ import { expect, it } from "vite-plus/test";
 import type { DuctSnapshot } from "../../types.ts";
 import { suggestRoster, type FanPort } from "../../roster.ts";
 import {
+  keyed,
   slots,
   snapshotOf,
   uniqueIdOf,
@@ -18,7 +19,6 @@ import { buildCalc as rawBuildCalc } from "./build.ts";
 import { grids } from "../../tables.fixture.ts";
 import { withHealth } from "../../health.fixture.ts";
 import { graphOf as rawGraphOf, walkFrom } from "./walk.ts";
-import { PROPOSED_KEY } from "../../calc/inputs.ts";
 import { assumedFanFlows as rawAssumedFanFlows } from "./assumed-flow.ts";
 
 const buildCalc = (
@@ -202,8 +202,8 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
     inputs: inputsFor(input.snapshot, {
       endCfm: { 300: 50, 400: 50 },
       fittingDrops: {
-        [PROPOSED_KEY(proposal.pair, 300)]: 0.02,
-        [PROPOSED_KEY(proposal.pair, 400)]: 0.05,
+        [keyed(`proposed:${proposal.pair.join("|")}>300`)]: 0.02,
+        [keyed(`proposed:${proposal.pair.join("|")}>400`)]: 0.05,
       },
     }),
   });
@@ -224,8 +224,8 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
     inputs: inputsFor(input.snapshot, {
       endCfm: { 300: 50, 400: 50 },
       fittingDrops: {
-        [PROPOSED_KEY(proposal.pair, 300)]: 0.02,
-        [PROPOSED_KEY(proposal.pair, 400)]: 0.05,
+        [keyed(`proposed:${proposal.pair.join("|")}>300`)]: 0.02,
+        [keyed(`proposed:${proposal.pair.join("|")}>400`)]: 0.05,
       },
       rulings: [{ pair: proposal.pair, verdict: "accept" }],
     }),
@@ -332,7 +332,7 @@ it("a capped mouth 2.6 in from an open end proposes replacing the cap with a tra
     risk: "Remove end cap 900 and fit a transition; fitting loss required",
   });
   expect(p.gapIn).toBeCloseTo(2.6, 3);
-  const key = PROPOSED_KEY(p.pair, "straight");
+  const key = keyed(`proposed:${p.pair.join("|")}>straight`);
   const rows = sheet.fittings.filter((f) => f.proposed);
   expect(rows.map((f) => f.key)).toEqual([key]);
   expect(rows[0]).toMatchObject({
@@ -457,7 +457,7 @@ it("a proposed join's turn at the fan root is priced on its path, not by the uni
   expect(proposal.fittingChange).toBe(true);
   expect(sheet.totals.requiredEspAssumedInWg).toBeNull();
   const blocked = sheet.assumed.blockers.find((b) => b.fitting?.startsWith("proposed:"))!;
-  expect(blocked.fitting).toBe(PROPOSED_KEY(proposal.pair, 200));
+  expect(blocked.fitting).toBe(keyed(`proposed:${proposal.pair.join("|")}>200`));
   expect(sheet.fittings.find((f) => f.key === blocked.fitting)).toMatchObject({
     proposed: { kind: "join", toward: 200 },
     candidates: [],
@@ -468,7 +468,7 @@ it("a proposed join's turn at the fan root is priced on its path, not by the uni
     fan: { unitId: 100, portIndex: 0 },
     grids: {},
     inputs: inputsFor(calcSnapshot6, {
-      fittingDrops: { [PROPOSED_KEY(proposal.pair, 200)]: 0.02 },
+      fittingDrops: { [keyed(`proposed:${proposal.pair.join("|")}>200`)]: 0.02 },
     }),
   });
   expect(typed.totals.requiredEspAssumedInWg).toBeCloseTo(
