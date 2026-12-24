@@ -46,7 +46,7 @@ import { ductLayers, type CatalogReading } from "./index.ts";
 import { acquireFreshDuctWalk, type WalkRequest } from "./walk-owner.ts";
 
 import type { DuctsApply } from "@pe/host-contracts/generated";
-import { rulesRequest, withRecorded } from "@pe/ducts-domain/rulings";
+import { rulesRequest, rulingsNote, withRecorded } from "@pe/ducts-domain/rulings";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 import { ductWriteExpect } from "@pe/ducts-domain/write-expect";
 
@@ -318,8 +318,7 @@ export function ductActionBody(
           );
           return {
             ...p,
-            note:
-              decisions?.problem?.code === "no-folder" ? undefined : decisions?.problem?.message,
+            note: rulingsNote(decisions),
             request,
             evidence: p.dependencies,
             replacement,

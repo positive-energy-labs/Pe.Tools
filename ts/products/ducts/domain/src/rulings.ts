@@ -104,6 +104,9 @@ export const recordedRulings = (
       : [];
   });
 
+export const rulingsNote = (reading: DecisionsReading | null | undefined) =>
+  reading?.problem && reading.problem.code !== "no-folder" ? reading.problem.message : undefined;
+
 export function withRecorded(
   doc: DuctsDesign | null,
   reading: DecisionsReading | null | undefined,

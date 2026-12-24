@@ -1,4 +1,6 @@
+import { calc } from "@pe/ducts-contract/product/fans";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import type { DuctsApply, DuctsPutBack } from "@pe/host-contracts/generated";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
@@ -35,6 +37,7 @@ export const TERMINAL = subjectCode({
   key: uniqueIdSchema.parse(terminal.uniqueId),
 });
 const FAN_SCOPE = { walk: { unitId: unit.id, portIndex: 0 } };
+const FOLDER = "Projects/clinic";
 const FLOW = "Observed flow";
 const ESP = "PE_M_Fan_ExternalStaticPressure";
 
@@ -93,7 +96,7 @@ const walk = {
   },
 };
 
-export function fanWorld() {
+export function fanWorld(set: string | null = null) {
   const units = { equipment: "in-wg", "equipment-flow": "CFM" } as const;
   type Kind = keyof typeof units;
   const held: Record<Kind, number | null> = { equipment: 0.1, "equipment-flow": 80 };
@@ -183,9 +186,9 @@ export function fanWorld() {
         keys: Object.keys(answers),
       }),
       "project.home.get": () => ({
-        state: "unbound",
-        path: null,
-        set: null,
+        state: set ? "bound" : "unbound",
+        path: set && FOLDER,
+        set,
         from: null,
         username: "",
       }),
@@ -326,6 +329,13 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
     capture: async () =>
       JSON.parse((await post("/pe/history", { kind: "captured", document: DOC_KEY })).text),
     stageFlow,
+    project: join(host.isolatedRoot, "shared-drive", FOLDER),
+    calc: async () => {
+      const args = { target: DOC_KEY, fan: [`${FAN}#port:0`] };
+      const answer = await post("/pe/reads/value", { read: calc.key, args });
+      expect(answer.status, answer.text).toBe(200);
+      return JSON.parse(answer.text).value;
+    },
     plan: async () => act("sheet.plan", await work()),
     baseUrl: host.baseUrl,
     act,

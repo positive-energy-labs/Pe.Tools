@@ -22,6 +22,8 @@ export function fanCells(read: FansCalcData | null | undefined, rows = read?.row
     },
     current: ([cell, code]: readonly [string, ...string[]]) => {
       const key = uniqueIdOf(code);
+      const role = cell === "roles" && code ? read?.rulings.roles[code] : undefined;
+      if (role) return { role };
       return snapshot && key ? modelValue(snapshot, cell, key) : undefined;
     },
   };
