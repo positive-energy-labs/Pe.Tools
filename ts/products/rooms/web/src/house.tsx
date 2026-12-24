@@ -125,9 +125,9 @@ export function RoomsHouse({
   const columns: readonly Column<Room>[] = [
     { field: "shape", width: "3.5rem", cell: (row) => <RoomShape rings={[row.outer]} /> },
     { field: "room", cell: (row) => row.name || "Unnamed" },
-    { field: "status", width: "11.5rem", cell: statusText },
+    { field: "status", width: "11rem", cell: statusText },
     { field: "level", width: "4rem", cell: (row) => row.level },
-    { field: "load report", width: "9rem", cell: matched },
+    { field: "load report", width: "8rem", cell: matched },
     ...(["CFMSupplyCooling", "CFMSupplyHeating", "CFMSupplyActual"] as const).map(
       (id): Column<Room> => ({
         field: SUPPLY[id],
@@ -138,7 +138,7 @@ export function RoomsHouse({
     ),
     {
       field: "supply cfm",
-      width: "6rem",
+      width: "5rem",
       align: "end",
       cell: (row) => row.accepted.map((value) => cfm(value.cfm)).join(" or "),
     },
