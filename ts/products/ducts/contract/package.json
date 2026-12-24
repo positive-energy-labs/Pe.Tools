@@ -31,6 +31,7 @@
     "./fans/fans": "./src/fans/fans.ts",
     "./fans/link": "./src/fans/link.ts",
     "./product/fans": "./src/fans/product.ts",
+    "./fans/put-back": "./src/fans/put-back.ts",
     "./fans/slots": "./src/fans/slots.ts"
   },
   "scripts": {

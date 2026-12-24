@@ -10,7 +10,7 @@ internal static class ParameterBridgeOps {
         Does = "Write element parameter values in one transaction, including parameters no schedule shows. First call revit.detail.parameter-values with parameterId or parameterName. For each edit, use the returned current.parameterId and copy current into expected. Missing or stale evidence refuses the edit. Identical edits to one parameter write once. Conflicting edits to one parameter are refused together.",
         Title = "Apply Parameter Values", Finds = ["parameters", "apply", "mutation", "elements", "unscheduled", "evidence", "expected", "write"],
         Cost = OpCost.Mutation,
-        Example = """{ "edits": [{ "elementId": 12345, "parameterId": -1001203, "value": "AHU-2", "expected": { "elementId": 12345, "parameterId": -1001203, "parameterName": "Mark", "storageType": "String", "isReadOnly": false, "hasValue": true, "rawValue": "AHU-1" } }] }""")]
+        Example = """{ "edits": [{ "elementId": 12345, "parameterId": -1001203, "value": "AHU-2", "expected": { "elementId": 12345, "uniqueId": "<UniqueId>", "parameterId": -1001203, "parameterName": "Mark", "storageType": "String", "isReadOnly": false, "hasValue": true, "rawValue": "AHU-1" } }] }""")]
     private static ParameterValueApplyData Apply(ParameterValueApplyRequest request, RevitDocument document, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         if (request.DryRun)

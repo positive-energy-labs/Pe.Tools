@@ -2,6 +2,7 @@ using Newtonsoft.Json;
 using Autodesk.Revit.DB.ExtensibleStorage;
 using Autodesk.Revit.DB.ExternalService;
 using Autodesk.Revit.DB.Mechanical;
+using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.Failures;
 using Pe.Revit.Parameters;
 using Pe.Revit.Tasks;
@@ -62,6 +63,9 @@ public static class DuctApplier {
         public Func<string>? Write { get; set; }
         public Element? Element { get; init; }
         public ElementId? Owner { get; init; }
+        public ParameterTarget? Was { get; init; }
+        public Func<Parameter?>? Live { get; init; }
+        public ParameterTarget? Wrote { get; set; }
         public (Guid Server, Schema Schema, IReadOnlyList<(string Field, string Value)> Fields)? Loss { get; init; }
 
         public Item Refuse(string reason) {
@@ -180,6 +184,8 @@ public static class DuctApplier {
             return Result(false, items, null, storeRevision);
         }
 
+        foreach (var i in items.Where(i => i.Outcome == "written" && i.Live is not null))
+            i.Wrote = Try(i.Live!) is { } live ? ParameterTargets.Read(live.Element, live) : null;
         foreach (var i in items.Where(i => i.Outcome == "written" && i.Element is { IsValidObject: true } && i.Loss is not null))
             if (Pressure(i.Element!.get_Parameter(BuiltInParameter.RBS_DUCT_PRESSURE_DROP)) is { } effective)
                 i.After += $"; reported effective pressure {effective:0.#####} in-wg";
@@ -439,6 +445,8 @@ public static class DuctApplier {
             return item.Refuse($"the instance has no writable number parameter '{named}' (the TerminalDrop slot)");
         var value = UnitUtils.ConvertToInternalUnits(w.InWg, InWg);
         return item with {
+            Was = bound is null ? null : ParameterTargets.Read(e, bound),
+            Live = bound is null ? null : () => doc.GetElement(e.Id)?.LookupParameter(slots.TerminalDrop!),
             After = bound is null ? $"connector {w.InWg:0.#####} in-wg" : $"'{bound.Definition.Name}' {w.InWg:0.#####} in-wg",
             Write = () => {
                 if (bound is null) {
@@ -455,7 +463,8 @@ public static class DuctApplier {
                 _ = bound.Set(value);
                 doc.Regenerate();
                 if (Read() is { } read && Math.Abs(read - w.InWg) < 1e-6) {
-                    _ = sub.Commit();
+                    if (sub.Commit() is not TransactionStatus.Committed and var status)
+                        throw new InvalidOperationException($"it did not keep '{slots.TerminalDrop}' (the sub-transaction ended {status}); nothing kept");
                     return $"'{bound.Definition.Name}' {read:0.#####} in-wg; connector reads it";
                 }
                 _ = sub.RollBack();
@@ -535,10 +544,13 @@ public static class DuctApplier {
         if (!Finite(value) || value < 0) return item.Refuse($"the {noun} must be a finite number of 0 or more");
         var after = $"{where} '{name}' {value:0.####} {unitText}";
         if (p.HasValue && Math.Abs(Shown(p, unit) - value) < 1e-6 * Math.Max(1, Math.Abs(value))) return item.Unchanged(after);
+        Parameter? Live() => doc.GetElement(item.Owner!)?.LookupParameter(name);
         return item with {
             After = after,
+            Was = ParameterTargets.Read(p.Element, p),
+            Live = Live,
             // FOOTGUN: Revit Regenerate can invalidate the planned Parameter wrapper before the write.
-            Write = () => doc.GetElement(item.Owner!)?.LookupParameter(name)
+            Write = () => Live()
                 ?.Set(UnitUtils.ConvertToInternalUnits(value, unit)) == true
                 ? after
                 : throw new InvalidOperationException($"Revit rejected '{name}' ({slot} slot) on the {where}")
@@ -566,9 +578,12 @@ public static class DuctApplier {
         if (!Finite(w.Cfm) || w.Cfm < 0) return item.Refuse("the flow must be a finite number of 0 or more");
         var after = $"'{slot}' {w.Cfm:0.####} cfm";
         if (p.HasValue && Math.Abs(Shown(p, Cfm) - w.Cfm) < 1e-6 * Math.Max(1, Math.Abs(w.Cfm))) return item.Unchanged(after);
+        Parameter? Live() => Parameters(e).FirstOrDefault(x => !x.IsReadOnly && IsAirFlow(x));
         return item with {
             After = after,
-            Write = () => Parameters(e).FirstOrDefault(x => !x.IsReadOnly && IsAirFlow(x))
+            Was = ParameterTargets.Read(e, p),
+            Live = Live,
+            Write = () => Live()
                 ?.Set(UnitUtils.ConvertToInternalUnits(w.Cfm, Cfm)) == true
                 ? after
                 : throw new InvalidOperationException($"Revit rejected '{slot}'")
@@ -639,7 +654,8 @@ public static class DuctApplier {
     private static DuctApplyResult Result(bool preview, List<Item> items, IReadOnlyList<DuctSystem>? systems, int revision) => new(
         preview,
         items.Select(i => new DuctWrite(i.Id, i.Kind, i.Outcome, i.Reason, i.Before, i.Outcome == "refused" ? null : i.After, i.Key,
-            i.ElementLabel, i.UniqueId, i.Parameter, i.Scope, i.Changes, i.ReportedPressureDropInWg)).ToList(),
+            i.ElementLabel, i.UniqueId, i.Parameter, i.Scope,
+            i.Was is not null && i.Outcome is ("planned" or "written") ? [new(i.Parameter!, i.Before, i.After, i.Was, i.Wrote)] : i.Changes, i.ReportedPressureDropInWg)).ToList(),
         new DuctApplyCounts(
             items.Count(i => i.Outcome == "planned"),
             items.Count(i => i.Outcome == "written"),

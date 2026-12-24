@@ -191,7 +191,8 @@ public static class DuctHealer {
                 var after = Try(() => doc.GetElement(system) as MechanicalSystem) is { } now ? DuctSnapshots.RevitSystem(now) : null;
                 if (after is not null && DuctSystemHarm.Of(before, after) is { } harm) throw new Refused(harm, done.How);
             }
-            _ = sub.Commit();
+            if (sub.Commit() is not TransactionStatus.Committed and var status)
+                return Outcome(item, done.How, "refused", $"Revit did not keep this repair (the sub-transaction ended {status}); nothing was changed for it", null);
             return new DuctHealOutcome(item.Key, Word(item.Kind), done.How, preview ? "planned" : "healed", null, done.Created, done.Replaced, done.Check);
         } catch (Refused r) {
             _ = sub.RollBack();

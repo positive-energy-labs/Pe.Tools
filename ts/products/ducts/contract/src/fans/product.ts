@@ -39,6 +39,7 @@ import { ductsDocumentSchema, ductSlotSourcesSchema } from "../system-work.ts";
 import { subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
 import { settingTiersSchema } from "@pe/host-contracts/agent/tiered-setting";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
+import { putBackInput } from "./put-back.ts";
 import { CALC_READ, CALC_DETAIL_READ, CALC_BREAKDOWN_READ } from "./fan-calc.ts";
 import { ductsBaseSchema } from "../duct-inputs.ts";
 import { catalogTableSchema } from "../duct-catalog.ts";
@@ -188,7 +189,27 @@ export const product = declare({
   },
   homes: ducts.homes,
   cells: fanCells,
-  commands: {},
+  commands: {
+    "fans.written": {
+      native: [],
+      effect: "query",
+      catalogEffect: "Read",
+      says: "List the fan parameter values written to this document from this computer that can be put back, newest write per value. Receipts stay on the computer that wrote them, so another computer's writes are never listed. Stored loss results, connector drops, rulings and base-equipment assignments cannot be put back.",
+      dirties: [],
+      needs: "project-document",
+      input: z.strictObject({}),
+      writes: {},
+    },
+    "fans.put-back": {
+      native: ["ducts.put-back"],
+      effect: "command",
+      says: "Put back fan parameter values Pe wrote. Name each by its receipt and the wrote.uniqueId and wrote.parameterId from fans.written. A value someone changed since is refused: current holds what Revit has now, and nothing is written for it. A value on a type changes every fan of that type.",
+      dirties: ["snapshot"],
+      needs: "project-document",
+      input: putBackInput,
+      writes: { losses: [] },
+    },
+  },
   sheetWrites: { route: "fans", writes, native: lossSheetNative },
   readings: {
     calc: {

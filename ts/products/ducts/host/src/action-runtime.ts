@@ -368,7 +368,7 @@ export function ductActionBody(
     };
 }
 
-const invalidateDucts =
+export const invalidateDucts =
   ({ cache }: DuctActionDependencies) =>
   (opening: Effect.Success<ReturnType<typeof openProductDocument>>) =>
     cache?.invalidateScope(opening.act.key, HEAVY_READ_KINDS.ductsRetained) ?? Effect.void;

@@ -70,7 +70,7 @@ public static class ParameterEditPlan {
     }
 
     private static bool SameEvidence(ParameterTarget expected, ParameterTarget current) =>
-        expected.ElementId == current.ElementId && expected.ParameterId == current.ParameterId &&
+        expected.UniqueId == current.UniqueId && expected.ParameterId == current.ParameterId &&
         expected.ParameterName == current.ParameterName && expected.StorageType == current.StorageType &&
         expected.IsReadOnly == current.IsReadOnly && expected.HasValue == current.HasValue &&
         expected.RawValue == current.RawValue;
@@ -80,7 +80,7 @@ public static class ParameterEditPlan {
         void Check<T>(string field, T was, T now) {
             if (!EqualityComparer<T>.Default.Equals(was, now)) moved.Add($"{field} expected {Show(was)}, now {Show(now)}");
         }
-        Check("elementId", expected.ElementId, current.ElementId);
+        Check("uniqueId", expected.UniqueId, current.UniqueId);
         Check("parameterId", expected.ParameterId, current.ParameterId);
         Check("parameterName", expected.ParameterName, current.ParameterName);
         Check("storageType", expected.StorageType, current.StorageType);

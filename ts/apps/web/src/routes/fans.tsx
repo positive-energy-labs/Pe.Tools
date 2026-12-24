@@ -12,6 +12,8 @@ import {
 import { useDuctAttention } from "@pe/ducts-web/attention";
 import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
+import { writtenFanValuesSchema } from "@pe/ducts-contract/fans/put-back";
+import { PutBack, putBackOutcome } from "@pe/ducts-web/fans/put-back";
 import { presentLosses } from "@pe/ducts-web/reviews";
 import { fansCalc } from "@pe/ducts-web/fans/calc";
 import {
@@ -22,6 +24,7 @@ import {
 import { LedgerBody, RosterBody } from "@pe/ducts-web/fans/mount";
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
+import { useCommand } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
@@ -126,6 +129,29 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
       }),
   } satisfies ComponentProps<typeof ReviewedCommandButton>;
 
+  const command = useCommand();
+  const putBack = target && !hvac.readOnly && (
+    <PutBack
+      key="put-back"
+      list={async () => {
+        const outcome = await command.run(handle("fans.written"), target);
+        if (outcome.kind !== "done")
+          throw Error(outcome.kind === "failed" ? outcome.error : "This tab stopped waiting");
+        return writtenFanValuesSchema.parse(outcome.result).values;
+      }}
+      putBack={async ({ receipt, value }) => {
+        const { uniqueId, parameterId } = value.wrote;
+        const outcome = await command.run(handle("fans.put-back"), target, {
+          values: [{ receipt, uniqueId, parameterId }],
+        });
+        if (outcome.kind === "failed") return { kind: "error", text: outcome.error };
+        if (outcome.kind === "detached")
+          return { kind: "advisory", text: "Still running. Open this list again to check." };
+        return putBackOutcome(value, outcome.result);
+      }}
+    />
+  );
+
   const attention = useDuctAttention(calc.data?.calcSnapshot, selected);
   const displayed = useDisplayedRead(calc);
   const onEdit = (edits: FansCalcEdits, history?: unknown) =>
@@ -134,7 +160,7 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
   return {
     ...displayed,
     status: hvac.statusOf(calc, "Loading Fans…"),
-    verbs: [<ReviewedCommandButton key="losses" {...writeVerb} />],
+    verbs: [<ReviewedCommandButton key="losses" {...writeVerb} />, putBack],
     subject: fanSubject.door,
     attention,
     panes: (

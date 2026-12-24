@@ -5,10 +5,10 @@ namespace Pe.Revit.DocumentData.Parameters;
 
 public static class ParameterTargets {
     public static ParameterTarget Read(Element source, Parameter parameter, string? fallbackName = null) =>
-        new(source.Id.Value(), parameter.Id.Value(),
+        new(source.Id.Value(), source.UniqueId, parameter.Id.Value(),
             SafeName(parameter) ?? fallbackName,
             StorageOf(parameter.StorageType), parameter.IsReadOnly, parameter.HasValue, RawValue(parameter),
-            ReviewLabel(source), source.UniqueId, source is ElementType ? "type" : "instance",
+            ReviewLabel(source), source is ElementType ? "type" : "instance",
             parameter.HasValue
                 ? parameter.StorageType == StorageType.String ? parameter.AsString() : parameter.AsValueString() ?? RawValue(parameter)
                 : "unset");

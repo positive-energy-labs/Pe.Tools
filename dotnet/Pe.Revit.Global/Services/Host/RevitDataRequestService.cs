@@ -166,6 +166,14 @@ internal sealed class RevitDataRequestService {
         }
     }
 
+    [Op("ducts.put-back", OpSubject.Elements, OpTouches.Metadata, Internal = true, Writes = ["ductLosses"], Does = "Set duct parameter values that ducts.apply wrote back to what they were. Send each change's was and wrote from the apply receipt. A value goes back only if Revit still holds wrote at write time; otherwise it is refused, nothing is written for it, and current holds what Revit has now. Pe's record of the value it wrote is removed in the same undo step. A value on a family type changes every element of that type.", Title = "Put Back Duct Values", Finds = ["ducts", "fans", "put back", "undo", "restore", "receipt"], Cost = OpCost.Mutation)]
+    private static DuctPutBackResult PutBackDuctsCore(DuctPutBackRequest request, ProjectDocument activeDocument, ModelWrite scope) {
+        if (activeDocument.Value.IsReadOnly)
+            throw BridgeOperationExceptions.Conflict("The project document is read-only. Open a writable document and retry.");
+        try { return Lib.Mep.DuctPutBack.Run(activeDocument.Value, request); }
+        catch (ArgumentException exception) { throw BridgeOperationExceptions.BadRequest(exception.Message); }
+    }
+
     [Op("ducts.heal", OpSubject.Document, OpTouches.Geometry, Internal = true, Does = "Heal duct geometry so the model itself is whole: cap a dangling open end with its duct type's Caps routing rule, connect coincident same-size ends, and close a same-size gap of at most 3 in with a union (two ducts) or by extending the duct (duct to part). Each item names connector keys elementId:connectorIndex from ducts.snapshot; the op refuses size changes, cross-class or cross-system joins, equipment, and longer gaps (a person's, in Revit). Every item must pass Pe's own post-check (connected, sizes equal, origins within 1/16 in, no system split or merged) or it is refused and rolled back alone. ducts.heal.preview runs everything and rolls it back; a real heal commits one transaction per group. Returns per-item outcomes with created and replaced element ids (Revit gives new ids to what it rebuilds; read ducts.snapshot again) and the touched systems' Revit critical path before and after.", Title = "Heal Duct Geometry", Finds = ["ducts", "heal", "cap", "open-end", "connect", "union", "repair", "mutation"], Cost = OpCost.Mutation, Example = "{ \"groups\": [{ \"group\": \"g12345\", \"items\": [{ \"key\": \"cap:12345:1\", \"kind\": \"cap\", \"end\": \"12345:1\" }, { \"key\": \"join:12350:0|12351:1\", \"kind\": \"join\", \"end\": \"12350:0\", \"other\": \"12351:1\" }] }] }")]
     private static DuctHealResult HealDuctsCore(DuctHealRequest request, ProjectDocument activeDocument, ModelWrite scope, CancellationToken cancellationToken) =>
         HealDucts(request, activeDocument, false, scope, cancellationToken);
