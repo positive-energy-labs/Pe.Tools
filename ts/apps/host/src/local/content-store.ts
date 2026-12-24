@@ -125,7 +125,7 @@ async function readBytesOrNull(path: string): Promise<Uint8Array | null> {
 export const nameMatch = (name: string) => {
   const dot = Math.max(name.lastIndexOf("."), 0);
   const parts = [name.slice(0, dot), name.slice(dot)];
-  const numbered = parts.map((part) => `${RegExp.escape(part)}(?: \\(\\d+\\)| \\d+)*`);
+  const numbered = parts.map((part) => `${RegExp.escape(part)}(?: \\(\\d{1,2}\\)| \\d{1,2})*`);
   return new RegExp(`^${numbered.join("")}$`, sep === "\\" ? "i" : "");
 };
 
