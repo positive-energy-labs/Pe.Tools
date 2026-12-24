@@ -774,17 +774,21 @@ const LEVELS = ["Pe.Tools", ".pe", "decisions", SET_A];
 const splitNames = (name: string) => {
   const dot = name.lastIndexOf(".");
   const inside = (extra: string) => name.slice(0, dot) + extra + name.slice(dot);
-  const after = [`${name} (1)`, `${name} 2`];
+  const after = [`${name} (1)`, `${name} 2`, `${name} (12)`];
   return dot < 0
     ? [...after, ` (1)${name}`]
-    : [inside(" (1)"), inside(" 2"), ...after, inside(" (1) 2")];
+    : [inside(" (1)"), inside(" 2"), inside(" 12"), ...after, inside(" (1) 2")];
 };
-const archiveNames = (name: string) => [
-  ...[" - old", "-old", ".bak", " backup", " - Copy", " (old)", "2"].map((end) => name + end),
-  `Copy of ${name}`,
-  `OLD ${name}`,
-  `1 ${name}`,
-];
+const archiveNames = (name: string) =>
+  [
+    ...[" - old", "-old", ".bak", " backup", " - Copy", " (old)", "2", " 2025", " (2025)"].map(
+      (end) => name + end,
+    ),
+    `Copy of ${name}`,
+    `OLD ${name}`,
+    `1 ${name}`,
+    name.replace(/(?=\.)/, " 2025"),
+  ].filter((archive) => archive !== name);
 const contents = (root: string) =>
   Object.fromEntries(
     readdirSync(root, { recursive: true, withFileTypes: true })

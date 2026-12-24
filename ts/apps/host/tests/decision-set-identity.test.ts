@@ -334,6 +334,7 @@ test("A project folder opens with Revit closed, stays open across a restart, and
     `${setD} (1)`,
     ` 2${setG}`,
     `${setF}-old`,
+    `${setF} 2025`,
     `Copy of ${setF}`,
     `${setF}0`,
   ])
