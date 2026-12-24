@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "id": "activity",
   "name": "Activity",
-  "version": "0.2.0",
-  "description": "Views of this machine's recorded activity, read through shell.activity, and scripts that add to it: Google Chat messages and Google Meet calls from an attached browser, calendar events and recorded meetings through the firm's gateway.",
+  "version": "0.3.0",
+  "description": "Views of this machine's recorded activity, read through shell.activity, and scripts that add to it: Google Chat messages and Google Meet calls from an attached browser, calendar events, recorded meetings, mail and Drive files through the firm's gateway.",
   "entrypoints": [
     {
       "sourcePath": "jobs/google-chat.ts",
@@ -27,6 +27,18 @@
       "sourcePath": "jobs/fireflies.ts",
       "name": "Copy recorded meetings",
       "description": "Adds meetings Fireflies recorded in the last two weeks to the activity read, through the firm's gateway.",
+      "everyMinutes": 15
+    },
+    {
+      "sourcePath": "jobs/gmail.ts",
+      "name": "Copy mail activity",
+      "description": "Adds one activity row per Gmail message sent or received, with subject, people and link and no body, through the firm's gateway. Covers the last two days, or the span given as {fromMs, toMs}.",
+      "everyMinutes": 30
+    },
+    {
+      "sourcePath": "jobs/drive.ts",
+      "name": "Copy Drive file activity",
+      "description": "Adds an activity row for your latest view of each Drive file you opened, and its latest change, through the firm's gateway. More than five in one minute, as a sync makes, become one counted row. Drive keeps only the latest of each, so history builds up from repeated runs. Covers the last day, or the span given as {fromMs, toMs}.",
       "everyMinutes": 15
     }
   ]

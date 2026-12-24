@@ -76,3 +76,10 @@ export const emails = (value: unknown): string[] =>
     .map((each) => String(typeof each === "string" ? each : (each?.email ?? "")).slice(0, 256))
     .filter(Boolean)
     .slice(0, 50);
+
+export function asked(days: number) {
+  const input = JSON.parse(process.argv[2] ?? "{}") as { fromMs?: number; toMs?: number };
+  const toMs = Number(input.toMs) > 0 ? Number(input.toMs) : Date.now();
+  const given = Number(input.fromMs) > 0;
+  return { fromMs: given ? Number(input.fromMs) : toMs - days * 86_400_000, toMs, given };
+}

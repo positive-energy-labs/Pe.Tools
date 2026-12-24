@@ -14,5 +14,6 @@ A foreground window is what was in front, not proof of work. Deciding what a str
 - `jobs/google-chat.ts`: one row per Google Chat message, with the conversation and sender and no text, read from an attached browser. First run copies two weeks.
 - `jobs/google-meet.ts`: one row per stretch of a Google Meet call, saying whether you were presenting and had the microphone or camera muted. Stays running and looks every five seconds.
 - `jobs/calendar.ts` and `jobs/fireflies.ts`: timed calendar events and recorded meetings, through the firm's gateway.
+- `jobs/gmail.ts` and `jobs/drive.ts`: mail sent and received (no bodies) and Drive files you opened, through the firm's gateway. Both take `{fromMs, toMs}` to fill in any older span on demand.
 
 Copy one and change it to feed any other dated source into the same read: a row needs `id`, `at`, `through`, `kind`, `title` and whatever `data` helps. While writing one, `pea run jobs/calendar.ts` runs it from a terminal.
