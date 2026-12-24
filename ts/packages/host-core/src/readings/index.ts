@@ -1,5 +1,6 @@
 import {
   checkReading,
+  feedDep,
   readingDeclarationSchema,
   readingNameSchema,
   type Decision,
@@ -12,6 +13,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { Context, Effect, Layer } from "effect";
 import type { RequestIdentity } from "../ports.ts";
+import { recordFeedDep } from "../reads/feed-deps.ts";
 import type { FeedDeps, HomeRead, Refused, RevitRead, WorkRead } from "../services.ts";
 
 export interface ReadingRow {
@@ -38,19 +40,26 @@ export function makeReadings() {
     { readonly declaration: ReadingDeclaration; readonly read: ReadingPublisher }
   >();
   return {
+    publishes: (name: ReadingName) => publishers.has(name),
     publish(name: ReadingName, declaration: ReadingDeclaration, read: ReadingPublisher) {
       const key = readingNameSchema.parse(name);
       if (publishers.has(key)) throw Error(`The reading ${key} is already published`);
       publishers.set(key, { declaration: readingDeclarationSchema.parse(declaration), read });
+      return () => void publishers.delete(key);
     },
     consume(name: ReadingName, subject: string): Effect.Effect<ConsumedReading, never, ReadingR> {
       const publisher = publishers.get(name);
-      if (!publisher)
-        return Effect.succeed({ ok: false, reason: `nothing on this computer publishes ${name}` });
-      return publisher.read(subject).pipe(
-        Effect.map((read) => ({ ok: true as const, declaration: publisher.declaration, ...read })),
-        Effect.catch((error) => Effect.succeed({ ok: false as const, reason: error.message })),
-      );
+      const read: Effect.Effect<ConsumedReading, never, ReadingR> = publisher
+        ? publisher.read(subject).pipe(
+            Effect.map((rows) => ({
+              ok: true as const,
+              declaration: publisher.declaration,
+              ...rows,
+            })),
+            Effect.catch((error) => Effect.succeed({ ok: false as const, reason: error.message })),
+          )
+        : Effect.succeed({ ok: false, reason: `nothing on this computer publishes ${name}` });
+      return recordFeedDep(feedDep.reading(name, subject)).pipe(Effect.andThen(read));
     },
   };
 }

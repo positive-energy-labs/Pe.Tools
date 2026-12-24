@@ -11,6 +11,7 @@ import { cellEditor } from "./cell-edit.ts";
 import { readTier } from "@pe/host-internal/settings-files";
 import { peaStanding } from "@pe/product-catalog/contracts";
 import { fileHomes, type FileHomes } from "./file-homes.ts";
+import type { ReadingPublication } from "@pe/host-contracts/agent/reads/pods";
 import type { SpaceServices, ThreadPresence } from "./pe-services.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
 import type { TurnElementNamesObservation, TurnElementNamesRequest } from "./turn-element-names.ts";
@@ -178,6 +179,7 @@ interface PeRoutesOptions {
     headers: Headers,
     identity: RequestIdentityValue,
   ) => Promise<unknown>;
+  publishReading: (pod: string, publication: ReadingPublication) => Promise<string | null>;
   noticesPresence: (caller: string, presence: ThreadPresence) => void;
   homesServices: Context.Context<HomesServices>;
 }
@@ -829,6 +831,17 @@ export function createPeRoutes(options: PeRoutesOptions) {
     "cells.edit": async ({ body, invocation }) => {
       const minted = await invocation.mintWriter();
       return minted.ok ? json(await editCells(body, minted.writer)) : minted.response;
+    },
+
+    "readings.publish": async ({ body, caller, invocation }) => {
+      const minted = await invocation.mintWriter();
+      if (!minted.ok) return minted.response;
+      const pod =
+        caller.kind === "page" ? Agent.parseContributionKey(caller.page)?.packageId : undefined;
+      const error = pod
+        ? await options.publishReading(pod, body)
+        : "Only a Page inside a Pod publishes a reading.";
+      return json(error === null ? { ok: true } : { ok: false, error });
     },
 
     "work.history": runWorkWrite(({ writer }, write) => options.timeline.step(write, writer)),

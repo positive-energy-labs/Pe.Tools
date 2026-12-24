@@ -3,12 +3,15 @@ import {
   message,
   readingDeclarationSchema,
   readingNameSchema,
+  type ReadingDeclaration,
+  type ReadingName,
 } from "@pe/host-contracts/agent";
 import { cell, homeFile, product, type Cell } from "@pe/host-contracts/agent/product";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { domainDataSchema, domainOfData, schemaOf } from "@pe/host-contracts/agent/slots/sheet";
 import { tools } from "@pe/product-catalog/actions";
 import { builtInSettingOwners } from "@pe/product-catalog/contracts";
+import { isAnyOperationKey } from "@pe/product-catalog/operations";
 import { z } from "zod";
 
 const CELL_NAME = /^[A-Za-z][A-Za-z0-9]*$/;
@@ -96,6 +99,8 @@ export function podProduct(
         } = cellSchema.parse(value);
         if (home === "setting" && (per || record))
           throw Error("a setting cell holds one value and cannot be recorded");
+        if (record && !per)
+          throw Error('a recorded cell is kept per element: add "per": "subject"');
         const drawn = domainOfData(domain);
         if (fallback !== undefined) schemaOf(drawn).parse(fallback);
         cells[key] = {
@@ -109,6 +114,16 @@ export function podProduct(
     }
   const readings = readingsSchema.safeParse(manifest.readings ?? {});
   if (!readings.success) problems.push(`readings: ${why(readings.error)}`);
+  const publishes: Record<ReadingName, ReadingDeclaration> = {};
+  for (const [key, declaration] of Object.entries(readings.data?.publishes ?? {})) {
+    const problem = !key.startsWith(`${id}.`)
+      ? `the name belongs to '${key.split(".")[0]}'. '${id}' publishes names that start with '${id}.'`
+      : isAnyOperationKey(key)
+        ? "the name is already a Revit operation"
+        : null;
+    if (problem) problems.push(`readings.publishes.${key}: ${problem}`);
+    else publishes[key as ReadingName] = declaration;
+  }
   if (!Object.keys(cells).length && !Object.keys(readings.data ?? {}).length) return { problems };
-  return { product: declare(id, name, cells, settings, readings.data), problems };
+  return { product: declare(id, name, cells, settings, { ...readings.data, publishes }), problems };
 }

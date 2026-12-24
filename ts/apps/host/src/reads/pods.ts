@@ -1,22 +1,30 @@
 import {
   author,
+  product,
+  reading,
   roster,
+  type ReadingAnswer,
   type podsValue,
   type podsRosterValue,
 } from "@pe/host-contracts/agent/reads/pods";
-import { defineRead, type ReadR } from "@pe/host-core/reads";
+import { Readings } from "@pe/host-core/readings";
+import { defineRead, recordFeedDep, type ReadR } from "@pe/host-core/reads";
 import { WorkRead, type Refused } from "@pe/host-core";
 import { Effect } from "effect";
 import { z } from "zod";
 import {
   bindFile,
   canonicalRouteInput,
+  feedDep,
   podMemberFile,
   podMemberSchema,
   podsRouteState,
   settingsCandidate,
+  type DocumentKey,
   type PodMember,
+  type ReadingName,
 } from "@pe/host-contracts/agent";
+import { podProducts } from "../pod-index.ts";
 
 type Result<A> = Effect.Effect<A, Refused, ReadR>;
 type Value = z.output<typeof podsValue>;
@@ -28,7 +36,57 @@ interface PodReads {
   ): Result<NonNullable<Value["composition"]>["result"]>;
   runs(args: { pod: string; path?: string }): Result<{ runs: Value["runs"] }>;
 }
+const answerOf = Effect.fn("Pods.reading")(function* (name: ReadingName, document: DocumentKey) {
+  const read = yield* (yield* Readings).consume(name, document);
+  return read.ok
+    ? {
+        ok: read.ok,
+        fields: read.declaration.fields,
+        rows: [...read.rows].map(([subject, row]) => ({
+          subject,
+          label: row.label,
+          values: { ...row.values },
+          ...(row.facts && { facts: { ...row.facts } }),
+        })),
+      }
+    : read;
+});
 export const podsReads = (pods: PodReads) => [
+  defineRead(reading, ({ name, document }) => answerOf(name, document)),
+  defineRead(
+    product,
+    Effect.fn("Pods.product")(function* ({ pod, document }) {
+      yield* recordFeedDep(feedDep.home("pods"));
+      const held = podProducts().find((one) => one.product.id === pod)?.product;
+      if (!held) return null;
+      const publishes: NonNullable<z.output<typeof product.data>>["publishes"] = {};
+      for (const [key, declaration] of Object.entries(held.publishes ?? {})) {
+        const name = key as ReadingName;
+        const answer: ReadingAnswer | undefined = document && (yield* answerOf(name, document));
+        publishes[name] = { ...declaration!, ...(answer && { answer }) };
+      }
+      return {
+        cells: Object.fromEntries(
+          Object.entries(held.cells).map(([name, { domain, per, label = name, recordable }]) => [
+            name,
+            {
+              per: per === "subject" ? per : ("route" as const),
+              label,
+              ...(domain.kind === "number" && { unit: domain.unit }),
+              record: recordable === true,
+              kind: domain.kind,
+              ...(domain.kind === "enum" &&
+                Array.isArray(domain.choices) && {
+                  choices: domain.choices.map(({ value }) => value),
+                }),
+            },
+          ]),
+        ),
+        publishes,
+        consumes: held.consumes ?? [],
+      };
+    }),
+  ),
   defineRead(roster, () => pods.list()),
   defineRead(
     author,

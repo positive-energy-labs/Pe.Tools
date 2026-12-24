@@ -1,5 +1,13 @@
 import { browserAddress, historyOf, captureVisit } from "#/route/url";
-import { pageAddress } from "@pe/host-contracts/agent";
+import {
+  documentKeySchema,
+  pageAddress,
+  pageKeyOf,
+  parseContributionKey,
+} from "@pe/host-contracts/agent";
+import * as podContracts from "@pe/host-contracts/agent/reads/pods";
+import { Loading, Split } from "@pe/ui/pane";
+import { hasGrid, PodGrid } from "./pod-grid";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { nameOf, subjectCode } from "@pe/host-contracts/agent/subject-ref";
@@ -201,5 +209,28 @@ function PublishedPage({
   if (!slug) return <p role="status">Choose a Page.</p>;
   if (!pages.some((listed) => listed.slug === slug))
     return <p role="status">Page {slug} no longer exists.</p>;
-  return <PageFrame slug={slug} target={target} query={query} fragment={fragment} />;
+  return <PodPage slug={slug} target={target} query={query} fragment={fragment} />;
+}
+
+function PodPage(props: ComponentProps<typeof PageFrame>) {
+  const target = documentKeySchema.safeParse(props.target).data;
+  const pod = parseContributionKey(pageKeyOf(props.slug) ?? "")?.packageId;
+  const declared = useRead(
+    podContracts.product,
+    pod && pod !== "pages" && target ? { pod, document: target } : null,
+  );
+  if (declared.status === "loading" && declared.data === undefined) return <Loading what="Page" />;
+  const page = <PageFrame {...props} />;
+  if (!pod || !target || !declared.data || !hasGrid(declared.data)) return page;
+  return (
+    <Split
+      id="page-grid"
+      axis="row"
+      sized={{ side: "end", px: 520 }}
+      startSide={{ floor: 320 }}
+      endSide={{ floor: 320, fold: "Grid" }}
+      start={<div className="flex min-h-0 min-w-0 flex-1 flex-col">{page}</div>}
+      end={<PodGrid key={`${pod}@${target}`} pod={pod} target={target} declared={declared.data} />}
+    />
+  );
 }

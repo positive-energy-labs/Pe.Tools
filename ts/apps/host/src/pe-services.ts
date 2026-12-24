@@ -79,6 +79,8 @@ import {
 } from "./pe-routes.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
+import { podReadings } from "./pod-readings.ts";
+import { Readings } from "@pe/host-core/readings";
 import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
 import {
@@ -441,7 +443,12 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     hostWork,
     runRouteEffect,
   });
+  const published = podReadings(yield* Readings, (name, document) =>
+    canonical(feedDep.reading(name, document)),
+  );
+  void content.lifecycle.ready.then(published.follow);
   contributionChanged = () => {
+    published.follow();
     contributionPublication = catalog.changed({ kind: "content" });
     canonical(feedDep.home("pods"));
   };
@@ -518,6 +525,10 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     telemetry,
     navigationLog: (receipt, join) =>
       log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
+    publishReading: async (pod, body) => {
+      await content.settled();
+      return published.put(pod, body);
+    },
     noticesPresence: (caller, presence) => register.beat(caller, presence),
     homesServices,
   });
