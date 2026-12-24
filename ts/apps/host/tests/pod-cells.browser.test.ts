@@ -1,5 +1,5 @@
 import { gestures, openBrowser } from "@pe/browser";
-import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
+import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -126,7 +126,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
               at: "cell",
               product: POD,
               cell: "overrides",
-              subject: subjectCode({ keyKind: "UniqueId", key: peas }),
+              subject: subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse(peas) }),
             },
             value: { length: "120" },
           },
@@ -188,7 +188,8 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     const chosen = () =>
       page.evaluate(
         () =>
-          document.querySelector<HTMLSelectElement>('select[aria-label="Setting owner"]')?.value,
+          document.querySelector<HTMLSelectElement>('select[aria-label="Setting owner"]')?.value ??
+          null,
       );
     expect(await owners()).toEqual(["ducts", POD, "pea"]);
     await input.click('select[aria-label="Setting owner"]');

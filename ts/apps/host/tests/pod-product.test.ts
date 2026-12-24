@@ -5,7 +5,7 @@ import {
   type CellEditRequest,
 } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
-import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
+import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { hostCoreLayer, WorkRead, WorkRoutes, WorkWrite, writer } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { productCells, settingOwner, settingOwnerNames } from "@pe/product-catalog/contracts";
@@ -31,7 +31,7 @@ import { settle } from "./effect-test.ts";
 
 const model = documentKeySchema.parse("pod-product");
 const pipe = "11111111-2222-3333-4444-555555555555-0000abcd";
-const row = subjectCode({ keyKind: "UniqueId", key: pipe });
+const row = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse(pipe) });
 const cells = {
   maxFriction: {
     home: "setting",
