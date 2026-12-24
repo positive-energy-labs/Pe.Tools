@@ -1,6 +1,6 @@
 # Foundations map
 
-Plan for the shared core and the products that return on it. Delete this file when the effort ends, after its rulings are promoted to ledgers and ADRs. Draft 3 of sections 1 to 9 was signed by six design threads on 2026-12-24; the owner then answered the open questions (R19 to R42) and accepted the phasing in section 10. Where section 6 and section 10 disagree, section 10 is the order of work. Shared decisions are specified in [ADR 0079](../../adr/0079-recorded-decisions-are-write-once-files-in-the-project-home.md). Prototype screens and fixtures are not linked here.
+Plan for the shared core and the products that return on it. Delete this file when the effort ends, after its rulings are promoted to ledgers and ADRs. Draft 3 of sections 1 to 9 was signed by six design threads on 2026-12-24; the owner then answered the open questions (R19 to R42) and accepted the phasing in section 10, and the six acknowledged that diff. Where section 6 and section 10 disagree, section 10 is the order of work. Shared decisions are specified in [ADR 0079](../../adr/0079-recorded-decisions-are-write-once-files-in-the-project-home.md). Prototype screens and fixtures are not linked here.
 
 ## 1. Intent
 
@@ -183,8 +183,7 @@ Phase letters are explained in section 6. "Not reviewed" means this round did no
 | D2 | A marker parameter on elements for exact lineage through splits and copies | The Ducts pilot shows splits orphan rulings often enough that suggestions are not enough |
 | D3 | Lineage capture in the SDK | D2 is tried and is not enough |
 | D4 | A scheduler for incremental recalculation | A measured recalculation is too slow |
-| D5 | A guarantee that a rehearsal on a copy still holds on the original. Rehearsing on a copy itself is built before Family Foundry (Q12). | A product needs to apply a copy rehearsal unattended |
-| D7 | A hook for continuous gestures computed from their starting state, and custom column content | Sizing round 3 or the Space capability spec confirms the need (Q13) |
+| D5 | A guarantee that a rehearsal on a copy still holds on the original. Rehearsing on a copy itself is built before Family Foundry (R41). | A product needs to apply a copy rehearsal unattended |
 | D8 | Per-element staleness in the host | With D4 |
 | D6 | Publishing the whole sync digest | Fingerprints in decisions prove too thin for rebinding |
 
@@ -247,7 +246,7 @@ Phase letters are explained in section 6. "Not reviewed" means this round did no
 
 | Wave | What a user gets | What it deletes | Proof | Revit seat |
 |---|---|---|---|---|
-| BASE | Nothing visible. The contracts every writer forks from: decision key (SubjectRef, port, link instance, set id, person key), decision file shape, reading handle with fields and units, edit metadata, the C# transaction helper's signature. |  |  | No |
+| BASE | Nothing visible. The contracts every writer forks from: decision key (SubjectRef, port, link instance, set id, person key), decision file shape, reading handle with fields and units, edit metadata, the cell-kind contract (a kind owns its display, diff and shape; R41), the C# transaction helper's signature. |  |  | No |
 | S1-1 | A changed or broken declaration never loses stored edits. A click in a Page is credited to the person. | Defaults replacing an invalid document; unvalidated routes; `page` as an author | Tighten a cell's domain, edit, undo, restart; the bytes survive | No |
 | S2-1 | A Ducts ruling stays on its duct after a sync renumbers elements. | `elementId` and `elementId:connector` keys in Ducts | Two locals of one central; force the renumbering from E1 | Yes |
 | S2-2 | Pe knows which decision set a model belongs to and asks once when a central moved or was copied. | Finding a project home only through an open model | Save As a central, open it, answer "copy"; the new set starts from the source's decisions and then diverges | Yes |
@@ -257,17 +256,17 @@ Phase letters are explained in section 6. "Not reviewed" means this round did no
 | S3-1 | Record a Ducts ruling, including one on a linked element. A teammate's machine shows who, what and why. **Main half of J1.** | The `Verdicts` map in the model store | Host A records; host B on another local shows it; the Mac reads the same file over Drive | Yes |
 | S2-3 | After a split, Pe flags the kept half and offers to rebind. It never moves a ruling silently. **Finishes J1.** | Rulings that silently vanish | Split a ruled duct, accept, see it on the second host; reload a revised link | Yes |
 | S3-3 | Two people who change the same ruling see both. A withdrawal is visible. Each teammate has a last-heard time. | Silent last-writer-wins | Two hosts, one folder, then Windows to Mac over Drive | No |
-| S5-1 + S3-2 | Pea's Fans edits arrive as one reviewable group showing proposed-by and accepted-by. Apply's summary counts unreviewed Pea values. | Pea's direct route to an applied value, unless permitted | Real Pea in Chromium: three changes, accept two, reject one, undo | No |
+| S5-1 + S3-2 | Pea's Fans edits arrive as one reviewable group showing proposed-by and accepted-by. Apply's summary counts unreviewed Pea values. Each kind supplies its own display and diff, and a change inside a list shows as that row, not as the whole list. The shape kind waits for Takeoffs. | Pea's direct route to an applied value, unless permitted; whole-array comparison in Compare | Real Pea in Chromium: three changes, accept two, reject one, undo. One changed list row shows in both the review list and Compare | No |
 | S5-2 | People, Pea and Pods edit through one path. A cell names what it writes, not its row. | Per-caller edit resolution; duplicate unit parsers | Type, paste and Pea-edit one measured cell | No |
-| S6-2 | Operations and scripts report the same facts: ids, failures, what was kept, model state before and after. | Counts-only receipts; raw transaction sites in product libraries | Brief rows 7 and 8 | Yes |
-| S6-3 | An applied Fans value can be put back, unless someone changed it since. **J2.** | Before-values held only as display text | Stage, accept, write, change one by hand, put back; the hand-changed one is shown and not overwritten | Yes |
+| S6-2 | Operations and scripts report the same facts: ids, failures, what was kept, model state before and after. The SDK change tracker captures `UniqueId` before a change, because Revit reports only numeric ids for deleted elements (R22); its cost is measured on a large model. | Counts-only receipts; raw transaction sites in product libraries | Brief rows 7 and 8 | Yes |
+| S6-3 | An applied Fans value can be put back, unless someone changed it since. Only the machine that wrote it holds the receipt (R23), so a teammate elsewhere is told that instead of shown a dead control. **J2.** | Before-values held only as display text | Stage, accept, write, change one by hand, put back; the hand-changed one is shown and not overwritten | Yes |
 | S5-3 | One real schedule edited safely, including a mixed paste and a partial apply. **J5.** | Row-addressed schedule edits | J5 as section 6 states it | Yes |
 | S4-1 | No visible change: Fans and Duct systems price from one shared input path. | Ducts' own input assembly | Retained captures priced before and after, every difference explained | No |
 | S4-3 | Match report rooms to Pe rooms and accept a room's CFM with one click (R16). Shape is provisional (R31). | The hard-coded null that blocks Rooms sync | Match, accept, see the decision name its report; a second host can open that report | Short |
 | S4-4 | Ducts uses the accepted CFM. A revised report flags it and leaves it unchanged. **J3.** Shape is provisional (R32). | Any Ducts-only needs-review check | J3 end to end | Yes |
 | S1-2 | Any setting in any tier is edited, staged and undone the same way. | `settingOwners` lookups | Change a firm friction limit and undo it | No |
 | S1-3 | A Pod author declares cells and gets drafts, undo and settings. | Frozen catalog route list; Hydronic's use of `pe.state` | A person and Pea each choose a diameter in Hydronic; the person undoes only their own | No |
-| S1-4 | A Pod with no host code declares a setting, a recordable cell, one published and one consumed reading, and an apply command. **J4.** | The Page's raw Revit read path | J4 on Hydronic, written by an agent outside the crusade; control: a Pod that opens without Revit and stores nothing | Yes |
+| S1-4 | A Pod with no host code declares a setting, a recordable cell, one published and one consumed reading, and an apply command. **J4.** | The Page's raw Revit read path | J4 on Hydronic, written from the author docs by an agent outside the crusade, not by extending S1-3's port. A recorded native read replays at a History point. Control: a Pod that opens without Revit and stores nothing | Yes |
 | S1-5 | The other three example Pods work the new way. | `pe.state`, `PageState`, its three routes | One drive of each moved Pod | Yes |
 
 **Longest chain:** BASE, S1-1, S3-1, S4-1, S1-4, S1-5. Six steps, tied with the chain through S1-2 and S1-3 and the one through S5-1 and S5-2. S2, S3 and S4 all edit the same Ducts files, so that stretch is one lane and more agents do not shorten it.
@@ -336,7 +335,7 @@ Needs first: W0, and two local-only refs made reachable from the workbench (`adr
 | Sheet-2 | A value keeps the PDF crop it came from. | One PDF read reviewed beside the sheet | S3-1, Q4, Q9 |
 | Standards-1 | A standard updates a schedule in place. | One standard on two real models | Sheet-1, round 3 |
 | Standards-2 | A project adopts or exempts with a reason a teammate sees; the re-planning job arrives. | One exemption seen by a second host | Standards-1, Q5 |
-| Rehearsal | Try a change on a copy and count it for the real model while nothing it touched has changed. | Rehearse on a detached copy, apply on the original, compare the records | S6-2, Q12 |
+| Rehearsal | Try a change on a copy and get its result as evidence labelled as from the copy. It counts for the original only after the affected set and the relevant scope are rechecked there (D5 stands). | Rehearse a type edit on a detached copy; place one more element of that type in the original; apply: the extra element is reported, not silently covered | S6-2, R41 |
 | Family-1 | Open a real family; click a part to see what drives it. | A family that is not one of the two samples | Round 3 |
 | Family-2 | Save and load it with connectors wired and citations kept. | The same family, open to loaded | Family-1, Rehearsal, Q6 |
 | Rooms | The full room list on shared decisions. | Match, record, revise, see the flag, on a whole house | J3 |
