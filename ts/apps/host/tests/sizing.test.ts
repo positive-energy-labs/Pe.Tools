@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { houseChoice } from "@pe/loads-contract/calculated-loads";
 import {
@@ -27,7 +27,8 @@ const boot = async (over: Partial<Parameters<typeof bootSizing>[0]> = {}) =>
 const line = (unit: SizingUnit, name: string) => unit.lines.find((each) => each.line === name)!;
 const text = ({ findings }: { findings: readonly Finding[] }) =>
   findings.map(({ title, text }) => [title, text].filter(Boolean).join(" ")).join("\n");
-const cutSheet = () => world.file("made-up-cut-sheet.txt", "Model MX-24. Made-up capacities.");
+const cutSheet = (content = "Model MX-24. Made-up capacities.") =>
+  world.file("made-up-cut-sheet.txt", content);
 const setFirm = (name: string, json: string) => {
   const settings = join(world.isolatedRoot, "shared-drive", "Software", "Pe.Tools", "Settings");
   mkdirSync(settings, { recursive: true });
@@ -111,8 +112,7 @@ it("records a choice, keeps it, and names what changed until someone keeps or wi
   await world.matchRoom("Kitchen", 1);
   await world.matchRoom("Hall", 2);
   await world.match("AHU-1", [id(31)]);
-  const sourcePath = cutSheet();
-  await world.stage("AHU-1", { ...CAPACITY, latent: 2_100, sourcePath });
+  await world.stage("AHU-1", { ...CAPACITY, latent: 2_100, sourcePath: cutSheet() });
   const { subject, against } = await world.unit("AHU-1");
   const stale = await world.act("sizing.select", {
     unit: subject,
@@ -125,7 +125,7 @@ it("records a choice, keeps it, and names what changed until someone keeps or wi
   expect(first).toMatchObject({
     state: "Recorded",
     rooms: ["Kitchen", "Hall"],
-    choice: { staged: {}, values: { sourcePath, sourcePage: 3 } },
+    choice: { staged: {}, values: { sourcePath: "made-up-cut-sheet.txt", sourcePage: 3 } },
     recorded: { model: "MX-24", against, why: "Fits the closet", recordedBy: "ana@firm" },
   });
   expect((await world.select("AHU-1")).error).toContain("This choice is already recorded.");
@@ -177,6 +177,49 @@ it("records a choice, keeps it, and names what changed until someone keeps or wi
   await withdraw(["selection", subject], kept.selectionSaw);
   expect((await world.unit("AHU-1")).recorded).toBeNull();
 }, 120_000);
+
+it("knows the recorded cut sheet by its contents and never stores where it was", async () => {
+  await boot();
+  await world.match("AHU-1", [id(31)]);
+  const sourcePath = cutSheet();
+  await world.stage("AHU-1", { ...CAPACITY, latent: 2_100, sourcePath });
+  await world.select("AHU-1");
+  const stored = readdirSync(world.project, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"));
+  expect
+    .soft(stored.filter((file) => file.includes("MX-24") && file.includes("against")))
+    .toHaveLength(1);
+  expect.soft(stored.filter((file) => file.includes(world.isolatedRoot))).toEqual([]);
+
+  const settled = {
+    state: "Recorded",
+    choice: { staged: {}, values: { sourcePath: "made-up-cut-sheet.txt", sourcePage: 3 } },
+  };
+  const copy = world.file("a-copy.txt", readFileSync(sourcePath, "utf8"));
+  await world.stage("AHU-1", { sourcePath: copy });
+  const same = await world.unit("AHU-1");
+  expect.soft(same).toMatchObject(settled);
+  expect.soft(same.choice.staged).toEqual({});
+
+  await world.stage("AHU-1", { sourcePath });
+  renameSync(sourcePath, `${sourcePath}.moved`);
+  await world.stage("AHU-1", { sourcePath });
+  expect.soft(await world.unit("AHU-1")).toMatchObject(settled);
+
+  cutSheet("Model MX-24, revised. Made-up capacities.");
+  await world.stage("AHU-1", { sourcePath });
+  const revised = await world.unit("AHU-1");
+  expect.soft(revised.state).toBe("Not recorded");
+  expect.soft(revised.choice.staged).toEqual({ sourcePath: "human" });
+  expect(await world.select("AHU-1")).toMatchObject({ state: "succeeded" });
+  const again = (await world.unit("AHU-1")).recorded!;
+  expect(again.citations[0]!.sha256).not.toBe(same.recorded!.citations[0]!.sha256);
+
+  await world.stage("AHU-1", { sourcePath: null, sourcePage: null, sensible: 19_500 });
+  expect(await world.select("AHU-1")).toMatchObject({ state: "succeeded" });
+  expect((await world.unit("AHU-1")).recorded!.citations[0]).toEqual(again.citations[0]);
+}, 90_000);
 
 it("shows a recorded choice, never as recorded, while the report or the settings cannot be read", async () => {
   let refusal: string | null = null;

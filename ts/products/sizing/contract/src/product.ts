@@ -53,7 +53,6 @@ export const selectionSchema = z.strictObject({
   model: z.string().min(1),
   capacity: perLoad(capacityValue),
   at: conditions,
-  sourcePath: z.string().min(1),
   against: amounts,
 });
 const systemId = decisionSubjectSchema;

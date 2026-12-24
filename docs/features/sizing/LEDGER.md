@@ -10,6 +10,7 @@
 - 2026-12-25: Imported loads are used whenever a report is chosen, even if it cannot be read here. Falling back to calculated loads would swap the engineer's report for ours without anyone asking.
 - 2026-12-25: A recorded choice keeps the loads it was made against. The host works the loads out again on each read and says what moved. It never changes the choice.
 - 2026-12-25: The page clears a unit's staged cells after it records them. The host treats a staged value equal to the recorded one as not staged, so a missed clear is harmless.
+- 2026-12-25: A recorded choice cites its cut sheet by file name, page and SHA-256, never by path. Decisions live in the shared project folder, and a local path can hold a user or client name. A typed path is the recorded sheet when its contents have the cited hash, or when it cannot be read and has the cited file name.
 
 ## Owed
 

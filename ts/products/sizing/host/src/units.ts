@@ -6,6 +6,7 @@ import {
   uniqueIdSchema,
   unreviewed,
   type CellLike,
+  type Citation,
   type DecisionFile,
   type DecisionSubject,
   type DocumentKey,
@@ -45,7 +46,7 @@ import {
 import { Effect } from "effect";
 import { z } from "zod";
 
-export type Deps = Pick<HostOffers, "readings" | "decisions" | "cited">;
+export type Deps = Pick<HostOffers, "readings" | "decisions" | "cited" | "jsonFiles">;
 type System = Sizing["systems"][number];
 type Values = SizingUnit["choice"]["values"];
 type Basis = Parameters<typeof checkInputs>[0];
@@ -109,6 +110,11 @@ const missingFile = ({ cited }: Deps, target: DocumentKey, sha256: string) =>
     Effect.as(false),
     Effect.catch(({ problem }) => Effect.succeed(problem === "decision.citation-missing")),
   );
+
+const isSheet = ({ jsonFiles }: Deps, sheet: Citation, path: string) => {
+  const { sha256 } = jsonFiles.at(path);
+  return sha256 ? sha256 === sheet.sha256 : path.split(/[\\/]/).at(-1) === sheet.label;
+};
 
 const staged = (doc: unknown, cell: string, subject: string) => {
   const cells = (doc as Record<string, Record<string, CellLike>>)[cell];
@@ -266,7 +272,7 @@ export const readUnits = Effect.fn("Sizing.readUnits")(function* (deps: Deps, ta
           model: recorded.model,
           ...recorded.capacity,
           ...recorded.at,
-          sourcePath: recorded.sourcePath,
+          sourcePath: sheet ? (sheet.label ?? "Cut sheet") : null,
           sourcePage: sheet?.page ?? null,
         }
       : {};
@@ -278,13 +284,16 @@ export const readUnits = Effect.fn("Sizing.readUnits")(function* (deps: Deps, ta
       edits.map(({ cell, value }) => [cell, value]),
     );
     const carried = drawn.model === undefined || drawn.model === before.model ? before : {};
+    const typed = drawn.sourcePath;
+    const sameSheet =
+      recorded && sheet && (typed ? isSheet(deps, sheet, typed) : carried === before);
+    if (sameSheet && typed) drawn.sourcePath = before.sourcePath;
     const values = { ...BLANK, ...carried, ...drawn };
-    const sameSheet = values.sourcePath === carried.sourcePath;
     const choice: SizingUnit["choice"] = {
       values: sameSheet ? values : { ...values, sourcePage: drawn.sourcePage ?? null },
-      sheet: (drawn.sourcePath === undefined && sameSheet && sheet?.sha256) || null,
+      sheet: sameSheet ? sheet.sha256 : null,
       staged: Object.fromEntries(
-        edits.flatMap(({ cell, value, by }) => (value === before[cell] ? [] : [[cell, by]])),
+        edits.flatMap(({ cell, by }) => (drawn[cell] === before[cell] ? [] : [[cell, by]])),
       ),
     };
 

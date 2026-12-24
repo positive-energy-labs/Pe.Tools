@@ -112,7 +112,7 @@ export const host = implement<typeof product, Deps>(product, {
       "sizing.select",
       commands["sizing.select"].input,
       ({ against, why }, unit, read) => {
-        const { refusal, choice, inputs, covers } = unit;
+        const { refusal, choice, recorded, inputs, covers } = unit;
         if (refusal) return refusal;
         const changed = LINES.find((line) => against[line] !== unit.against?.[line]);
         if (changed)
@@ -121,13 +121,14 @@ export const host = implement<typeof product, Deps>(product, {
         return {
           key: sizingDecision("selection", unit.subject),
           label: `Equipment for ${unit.name}`,
-          value: { model, capacity: { sensible, latent, heating }, at, sourcePath, against },
+          value: { model, capacity: { sensible, latent, heating }, at, against },
           why,
           basis: { inputs, covers, calc: CALC },
           citations: [
             {
-              ...(choice.sheet ? { sha256: choice.sheet } : { path: sourcePath! }),
-              label: sourcePath!.split(/[\\/]/).at(-1)!,
+              ...(recorded?.citations.find(({ sha256 }) => sha256 === choice.sheet) ?? {
+                path: sourcePath!,
+              }),
               page: sourcePage!,
               supports: "capacity",
             },
