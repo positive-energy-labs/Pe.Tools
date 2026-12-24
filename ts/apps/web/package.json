@@ -16,6 +16,7 @@
     "type-sweep": "node ../../scripts/type-sweep.mjs",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp build",
     "preview": "vp preview",
+    "test": "vp test run",
     "check": "vp check"
   },
   "dependencies": {

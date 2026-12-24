@@ -40,15 +40,29 @@ const listed = spawnSync("pnpm", ["-r", "list", "--depth", "-1", "--json"], {
 });
 if (listed.status !== 0) throw new Error(`pnpm -r list failed: ${listed.stderr}`);
 const manifest = z.object({ scripts: z.object({ test: z.string().optional() }).optional() });
-const tested = z
+const packages = z
   .array(z.object({ name: z.string(), path: z.string() }))
   .parse(JSON.parse(listed.stdout))
-  .filter(({ name }) => name.startsWith("@pe/") && name !== "@pe/repo-guards")
-  .filter(
-    ({ path }) =>
-      manifest.parse(JSON.parse(readFileSync(resolve(path, "package.json"), "utf8"))).scripts?.test,
-  )
+  .filter(({ name }) => name.startsWith("@pe/") && name !== "@pe/repo-guards");
+const hasTestScript = ({ path }: { path: string }) =>
+  Boolean(
+    manifest.parse(JSON.parse(readFileSync(resolve(path, "package.json"), "utf8"))).scripts?.test,
+  );
+const tested = packages.filter(hasTestScript).map(({ name }) => name);
+const unrun = packages
+  .filter((entry) => !hasTestScript(entry))
+  .filter(({ path }) => {
+    const files = spawnSync(
+      "git",
+      ["ls-files", "-co", "--exclude-standard", "--", "*.test.ts", "*.test.tsx"],
+      { cwd: path, encoding: "utf8" },
+    );
+    if (files.status !== 0) throw new Error(`git ls-files failed in ${path}: ${files.stderr}`);
+    return files.stdout.trim();
+  })
   .map(({ name }) => name);
+if (unrun.length)
+  throw new Error(`test files that never run: add a "test" script to ${unrun.join(", ")}`);
 if (!tested.length) throw new Error("no @pe/* package declares a test script");
 
 const testCommand = (name: string): Stage["command"] => [

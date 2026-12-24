@@ -34,6 +34,7 @@
   "scripts": {
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
     "dev": "vp pack --watch",
+    "test": "vp test run",
     "check": "vp check",
     "prepublishOnly": "vp run build"
   },
