@@ -29,7 +29,7 @@ export const FOLDER = "Projects/clinic";
 export const SET = "a".repeat(32);
 export type House = z.output<typeof product.readings.house.handle.data>;
 
-export type Plan = { view: string; level: string; name: string; rooms: string[]; fails?: string };
+type Plan = { view: string; level: string; name: string; rooms: string[]; fails?: string };
 const region = (view: string, name: string, index: number) => {
   const [x, y] = [(index % 3) * 16, Math.floor(index / 3) * 12];
   return {
@@ -56,7 +56,7 @@ const region = (view: string, name: string, index: number) => {
   };
 };
 
-export const roomsExchange =
+const roomsExchange =
   (plans: readonly Plan[]): ExchangeFn =>
   (_session, sent) => {
     const { requestId = randomUUID(), key, body, target } = JSON.parse(sent.body || "{}");
@@ -115,7 +115,7 @@ export const reportRow = (
 });
 export const reportBytes = (rows: readonly object[]) => JSON.stringify({ rows });
 
-export const fileRunner = (refusal: () => string | null = () => null) =>
+const fileRunner = (refusal: () => string | null = () => null) =>
   Layer.succeed(RhvacRunner, {
     run: ({ op, input }) =>
       Effect.try({

@@ -90,8 +90,8 @@ export function RoomsHouse({
 
   const columns: readonly Column<Room>[] = [
     { field: "name", cell: (row) => row.name || "Unnamed" },
-    { field: "status", width: "13rem", cell: statusText },
-    { field: "level", width: "5rem", cell: (row) => row.level },
+    { field: "status", width: "12rem", cell: statusText },
+    { field: "level", width: "4rem", cell: (row) => row.level },
     {
       field: "report",
       width: "9rem",
@@ -113,7 +113,7 @@ export function RoomsHouse({
     },
     {
       field: "accept",
-      width: "12rem",
+      width: "13rem",
       cell: (row) => {
         const value = row.offer?.[use] ?? null;
         const { sha256 } = house.report;

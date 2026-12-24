@@ -128,6 +128,11 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
     await shoot("4-needs-review");
     expect((await room("Kitchen")).accepted.map(({ cfm }) => cfm)).toEqual([120]);
 
+    await press("Accept actual 140 cfm for Kitchen");
+    await says("recorded");
+    await expect.poll(text, { timeout: 8_000 }).not.toContain("Needs review");
+    expect((await room("Kitchen")).accepted.map(({ cfm }) => cfm)).toEqual([140]);
+
     refusal = "Pe.Rhvac.Tool timed out after 120s";
     await host.documentChanged(2);
     await says("Can't check: Pe.Rhvac.Tool timed out after 120s");

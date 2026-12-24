@@ -1,14 +1,7 @@
 import { sha256Hex } from "@pe/host-core";
 import { citedDocument, readDecisions } from "@pe/host-core/decisions";
 import { Effect, Option } from "effect";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
