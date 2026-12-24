@@ -12,7 +12,8 @@ import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import {
   decisionFolder,
-  folderUnreachable,
+  lastReadDecisions,
+  lastRulings,
   MOVED_OR_COPY,
   readDecisions,
 } from "../decisions/index.ts";
@@ -647,20 +648,37 @@ const makeHomeRead = (options: HomeReadOptions) =>
           fleet &&
           (yield* fleet.roster).documents.find((doc) => doc.act.key === document)?.projectBinding;
         if (!binding)
-          return missing("unanswered", "Pe has not read this model's project folder yet.");
+          return missing(
+            "unanswered",
+            "Pe has not read this model's project folder yet, so no recorded rulings are used.",
+          );
         const set = decisionSetIdSchema.safeParse(binding.set).data;
-        if (binding.state === "moved-or-copy") return missing("unanswered", MOVED_OR_COPY);
+        if (binding.state === "moved-or-copy")
+          return missing("unanswered", `${MOVED_OR_COPY} No recorded rulings are used.`);
         if (binding.state !== "bound" || !binding.path || !set)
           return missing(
             "no-folder",
             "This model has no project folder, so rulings cannot be recorded or shared. Choose one in Settings.",
           );
+        const { path } = binding;
+        const offline = lastReadDecisions(set).pipe(
+          Effect.provideService(CacheDb, cache),
+          Effect.map(
+            (read): DecisionsReading => ({
+              problem: {
+                code: "unreachable",
+                message: lastRulings(path, read.decisions.length > 0),
+              },
+              ...read,
+            }),
+          ),
+        );
         const home = yield* content
-          .locate(binding.path)
+          .locate(path)
           .pipe(Effect.orElseSucceed(() => Option.none<HomeRef>()));
         if (Option.isNone(home)) {
           yield* record(feedDep.inventory);
-          return missing("unreachable", folderUnreachable(binding.path));
+          return yield* offline;
         }
         const { homeId, label } = home.value;
         yield* record(feedDep.file(homeId, decisionFolder(set)));
@@ -668,9 +686,7 @@ const makeHomeRead = (options: HomeReadOptions) =>
           Effect.provideService(ContentStore, content),
           Effect.provideService(CacheDb, cache),
           Effect.map((read) => ({ problem: null, ...read })),
-          Effect.catch(() =>
-            Effect.succeed(missing("unreachable", folderUnreachable(binding.path!))),
-          ),
+          Effect.catch(() => offline),
         );
       });
     return HomeRead.of({ file, list, tiers, projectHome, folders, decisions });

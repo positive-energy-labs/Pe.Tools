@@ -51,9 +51,10 @@ export function ReviewedCommandButton(p: {
         const planned = await cmd.plan(p.command, p.target!, input);
         if (planned.kind !== "done")
           return said(planned) ?? { kind: "advisory", text: "This tab stopped waiting" };
-        const shown = p.present?.(writePreviewSchema.parse(planned.result));
+        const preview = writePreviewSchema.parse(planned.result);
+        const shown = p.present?.(preview);
         return {
-          sentence: shown?.sentence ?? `Apply ${p.label}`,
+          sentence: [preview.note, shown?.sentence ?? `Apply ${p.label}`].filter(Boolean).join(" "),
           rows: shown?.rows ?? [],
           stale: () => latest.current !== input.work.revision,
           apply: async () => {
