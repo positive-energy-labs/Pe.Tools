@@ -55,17 +55,20 @@ export const decisionPlace = Effect.fn("decisions.place")(function* (folder: str
 
 type Targeted = { readonly key: string; readonly session?: string | undefined } | undefined;
 
+const stampOf = Effect.fn("decisions.stampOf")(function* (document: Targeted) {
+  if (!document) return undefined;
+  return (yield* (yield* RevitFleet).roster).documents.find(
+    (doc) =>
+      doc.act.key === document.key &&
+      (document.session === undefined || doc.sessionId === document.session),
+  )?.projectBinding;
+});
+
 const placeOf = Effect.fn("decisions.placeOf")(function* (
   named: { readonly folder?: string | undefined; readonly set?: string | undefined },
   document: Targeted,
 ) {
-  const stamped = document
-    ? (yield* (yield* RevitFleet).roster).documents.find(
-        (doc) =>
-          doc.act.key === document.key &&
-          (document.session === undefined || doc.sessionId === document.session),
-      )?.projectBinding
-    : undefined;
+  const stamped = yield* stampOf(document);
   const folder = named.folder ?? (stamped?.state === "bound" ? stamped.path : null);
   const set = named.set ?? (stamped?.state === "bound" ? stamped.set : null);
   if (!folder || !set)
@@ -134,7 +137,53 @@ export const recordDecisionVerb = Effect.fn("decisions.recordVerb")(function* (
           .join(
             "; ",
           )}. Recording now would close a value you have not seen. Read it with decisions.read, then record again with saw ${JSON.stringify(replaces)}.`
-      : `Nothing was recorded. saw names a file that is no longer open for this subject and cell. Record again with saw ${JSON.stringify(replaces)}.`,
+      : `Nothing was recorded. saw names a file that is no longer open for this subject and cell.${outcome.unusable ? ` ${outcome.unusable} file(s) in the folder are not whole yet, so a coworker's decision may still be arriving.` : ""} Record again with saw ${JSON.stringify(replaces)}.`,
+  );
+});
+
+const decodeBinding = Schema.decodeUnknownOption(projectBindingSchema);
+
+export const copyCanStart = Effect.fn("decisions.copyCanStart")(function* (stamp: unknown) {
+  const binding = Option.getOrUndefined(decodeBinding(stamp));
+  if (binding?.path && binding.set)
+    yield* seedable(yield* decisionPlace(binding.path, binding.set));
+});
+
+const RERUN =
+  "Run decisions.seed on this model to finish. It is safe to repeat and only adds files, so nothing decided in the copy is undone.";
+
+export const seedCopiedSet = Effect.fn("decisions.seedCopiedSet")(function* (stamp: unknown) {
+  const binding = Option.getOrUndefined(decodeBinding(stamp));
+  if (binding?.state !== "bound" || !binding.path || !binding.set || !binding.from) return null;
+  const { path, set, from } = binding;
+  const seeded = yield* Effect.flatMap(decisionPlace(path, set), (place) =>
+    seedDecisions(place, decisionSetIdSchema.parse(from)),
+  ).pipe(
+    Effect.mapError((error) =>
+      error instanceof Refused
+        ? refuse(
+            "decision.copy-incomplete",
+            `This model now has its own decision set ${set}, but copying the original's decisions into it did not finish. ${error.message} ${RERUN}`,
+            error.status,
+          )
+        : error,
+    ),
+  );
+  if (seeded.skipped)
+    return yield* refuse(
+      "decision.copy-incomplete",
+      `This model has its own decision set ${set}. ${seeded.files} of the original's decisions were copied into it; ${seeded.skipped} file(s) in the original's folder were not whole yet and were left behind. ${RERUN}`,
+    );
+  return seeded;
+});
+
+const seedDecisionsVerb = Effect.fn("decisions.seedVerb")(function* (document: Targeted) {
+  return (
+    (yield* seedCopiedSet(yield* stampOf(document))) ??
+    (yield* refuse(
+      "decision.not-a-copy",
+      "Target a model whose stamp names the decision set it was copied from. This one is not a copy, or its project folder has not been read yet.",
+    ))
   );
 });
 
@@ -180,32 +229,9 @@ export function decisionsExecutors(
       { key: "decisions.record", input: record.input },
       { bind, run: (p) => settled(recordDecisionVerb(p.input, p.document, p.caller)) },
     ),
+    "decisions.seed": defineCommand(
+      { key: "decisions.seed", input: decisionsCommands["decisions.seed"].input },
+      { bind, run: (p) => settled(seedDecisionsVerb(p.document)) },
+    ),
   };
 }
-
-const decodeBinding = Schema.decodeUnknownOption(projectBindingSchema);
-
-export const copyCanStart = Effect.fn("decisions.copyCanStart")(function* (stamp: unknown) {
-  const binding = Option.getOrUndefined(decodeBinding(stamp));
-  if (binding?.path && binding.set)
-    yield* seedable(yield* decisionPlace(binding.path, binding.set));
-});
-
-export const seedCopiedSet = Effect.fn("decisions.seedCopiedSet")(function* (stamp: unknown) {
-  const binding = Option.getOrUndefined(decodeBinding(stamp));
-  if (binding?.state !== "bound" || !binding.path || !binding.set || !binding.from) return null;
-  const { path, set, from } = binding;
-  return yield* Effect.flatMap(decisionPlace(path, set), (place) =>
-    seedDecisions(place, decisionSetIdSchema.parse(from)),
-  ).pipe(
-    Effect.mapError((error) =>
-      error instanceof Refused
-        ? refuse(
-            "decision.copy-incomplete",
-            `This model now has its own decision set ${set}, but copying the original's decisions into it did not finish. ${error.message}`,
-            error.status,
-          )
-        : error,
-    ),
-  );
-});

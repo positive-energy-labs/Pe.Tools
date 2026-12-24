@@ -601,9 +601,9 @@ export function gatewayExecutor(
           }
 
           yield* productTry("step.check", () => stepCheck(key, body)(value));
-          yield* seedCopy(value);
+          const seeded = yield* seedCopy(value);
 
-          let result = value;
+          let result = seeded ? { ...(value as object), seeded } : value;
           if (isViewImage(key)) {
             result = yield* projectNativeOutput(
               pictures,
@@ -645,8 +645,8 @@ export function gatewayExecutor(
           }
           const value = yield* stepResult({ ...finalStep, stepId: prepared.stepId });
           yield* productTry("step.check", () => stepCheck(key, prepared.input)(value));
-          yield* seedCopy(value);
-          return { result: value };
+          const seeded = yield* seedCopy(value);
+          return { result: seeded ? { ...(value as object), seeded } : value };
         }),
     },
   );

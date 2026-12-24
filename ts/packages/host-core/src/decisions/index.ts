@@ -119,10 +119,11 @@ export const foldDecisions = Effect.fn("decisions.fold")(function* (place: Decis
         .onConflictDoNothing()
         .all();
   });
-  return (yield* cache.read(folded)).flatMap(({ sha256, json }): DecisionFile[] => {
+  const files = (yield* cache.read(folded)).flatMap(({ sha256, json }): DecisionFile[] => {
     const read = readDecision(new TextEncoder().encode(json));
     return read.ok ? [{ sha256, decision: read.decision }] : [];
   });
+  return { files, unusable: present.length - files.length };
 });
 
 const standingOf = (files: readonly DecisionFile[], key: DecisionKey) => {
@@ -131,7 +132,7 @@ const standingOf = (files: readonly DecisionFile[], key: DecisionKey) => {
 };
 
 export const readDecisions = (place: DecisionPlace, only?: DecisionKey) =>
-  Effect.map(foldDecisions(place), (files) => {
+  Effect.map(foldDecisions(place), ({ files, unusable }) => {
     const keys = new Map<string, DecisionKey>();
     const heard = new Map<PersonKey, string>();
     for (const { decision } of files) {
@@ -147,6 +148,7 @@ export const readDecisions = (place: DecisionPlace, only?: DecisionKey) =>
       heard: [...heard]
         .map(([person, lastRecordedAt]) => ({ person, lastRecordedAt }))
         .sort((a, b) => (a.person < b.person ? -1 : 1)),
+      unusable,
     };
   });
 
@@ -157,9 +159,10 @@ export const recordDecision = Effect.fn("decisions.record")(function* (
   saw: readonly string[],
 ) {
   yield* fits(place);
-  const before = standingOf(yield* foldDecisions(place), draft.key);
+  const seen = yield* foldDecisions(place);
+  const before = standingOf(seen.files, draft.key);
   if (before.replaces.length !== new Set(saw).size || before.replaces.some((s) => !saw.includes(s)))
-    return { recorded: false as const, standing: before };
+    return { recorded: false as const, standing: before, unusable: seen.unusable };
   if (draft.kind === "withdrawal" && before.open.length === 0)
     return yield* new Refused({
       problem: "decision.nothing-to-withdraw",
@@ -177,10 +180,12 @@ export const recordDecision = Effect.fn("decisions.record")(function* (
   yield* put(fileAt(place, place.set, sha256), bytes, sha256).pipe(
     Effect.mapError(unreachable(place)),
   );
+  const after = yield* foldDecisions(place);
   return {
     recorded: true as const,
     sha256,
-    standing: standingOf(yield* foldDecisions(place), draft.key),
+    standing: standingOf(after.files, draft.key),
+    unusable: after.unusable,
   };
 });
 
@@ -214,15 +219,19 @@ export const seedDecisions = Effect.fn("decisions.seed")(function* (
   yield* fits(place);
   const content = yield* ContentStore;
   let files = 0;
+  let skipped = 0;
   for (const sha256 of yield* wholeNames(place, from)) {
     const source = yield* content
       .read(fileAt(place, from, sha256))
       .pipe(Effect.mapError(unreachable(place)));
-    if (Option.isNone(source) || source.value.sha256 !== sha256) continue;
+    if (Option.isNone(source) || source.value.sha256 !== sha256) {
+      skipped++;
+      continue;
+    }
     yield* put(fileAt(place, place.set, sha256), source.value.bytes, sha256).pipe(
       Effect.mapError(unreachable(place)),
     );
     files++;
   }
-  return { from, files };
+  return { from, files, skipped };
 });

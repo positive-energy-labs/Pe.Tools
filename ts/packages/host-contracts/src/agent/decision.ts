@@ -70,7 +70,7 @@ const authored = { proposedBy: true, acceptedBy: true } as const;
 export const decisionsCommands = {
   "decisions.read": {
     catalogEffect: "Read",
-    says: "Read what the team has recorded in a model's decision set, from the shared project folder. Target a document to use its stamped folder and set, or pass folder (the project folder, relative to the shared drive root) and set with Revit closed. For each key (product, cell, ruling, subject, pair) it returns every unreplaced file as open, newest first; contested is true when they give different values; inEffect is the newest, or null when that is a withdrawal. replaces is what to send as saw to decisions.record. heard gives each person's newest recordedAt, which is the only freshness there is: Drive cannot say whether it is still syncing. Pass key to read one. An unreachable folder is refused as decision.folder-unreachable, never answered as empty.",
+    says: "Read what the team has recorded in a model's decision set, from the shared project folder. Target a document to use its stamped folder and set, or pass folder (the project folder, relative to the shared drive root) and set with Revit closed. For each key (product, cell, ruling, subject, pair) it returns every unreplaced file as open, newest first; contested is true when they give different values; inEffect is the newest, or null when that is a withdrawal. replaces is what to send as saw to decisions.record. heard gives each person's newest recordedAt, which is the only freshness there is: Drive cannot say whether it is still syncing. unusable counts the hash-named files in the folder that are not whole or not a decision yet; above 0, a coworker's decision may still be arriving and this answer is not complete. Pass key to read one. An unreachable folder is refused as decision.folder-unreachable, never answered as empty.",
     needs: "nothing",
     effect: "query",
     input: z.strictObject({ ...place, key: decisionKeySchema.optional() }),
@@ -78,7 +78,7 @@ export const decisionsCommands = {
   },
   "decisions.record": {
     catalogEffect: "SessionWrite",
-    says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. citePath names a document on this computer to store beside the decision under its hash. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
+    says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. The reply carries unusable, as decisions.read does. citePath names a document on this computer to store beside the decision under its hash. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
     needs: "nothing",
     effect: "command",
     input: z.strictObject({
@@ -96,6 +96,14 @@ export const decisionsCommands = {
       proposedBy: actorSchema.optional(),
       citePath: z.string().min(1).optional(),
     }),
+    dirties: [],
+  },
+  "decisions.seed": {
+    catalogEffect: "SessionWrite",
+    says: "Finish or repeat the copy a model's decision set started from. Target a model whose stamp names the set it was copied from: every whole file in the original's folder that the copy lacks is added, unchanged. It only adds files, so a decision made in the copy since still stands, and anything recorded in the original since comes over too. Returns files (whole in the original, all now in the copy) and skipped. When a file in the original is not whole yet it is refused as decision.copy-incomplete with both counts; run it again once the file has arrived.",
+    needs: "project-document",
+    effect: "command",
+    input: z.strictObject({}),
     dirties: [],
   },
 } as const satisfies Record<string, Command>;
