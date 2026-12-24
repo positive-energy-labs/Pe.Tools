@@ -1,4 +1,5 @@
 import {
+  cellEditRequestSchema,
   defaultCapabilityIcon,
   isDoToolRoute,
   packageProjectionSchema,
@@ -170,12 +171,18 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     effect: "command",
     mutates: true,
     input: z.toJSONSchema(
-      z.object({
-        patches: z
-          .array(z.object({ path: z.array(z.union([z.string(), z.number()])), value: z.unknown() }))
-          .min(1)
-          .optional(),
-      }),
+      cellEditRequestSchema
+        .pick({ edits: true, seen: true, label: true })
+        .partial()
+        .extend({
+          patches: z
+            .array(
+              z.object({ path: z.array(z.union([z.string(), z.number()])), value: z.unknown() }),
+            )
+            .min(1)
+            .optional(),
+        }),
+      { unrepresentable: "any" },
     ) as Record<string, unknown>,
     source: "route registry",
     rank: 0,

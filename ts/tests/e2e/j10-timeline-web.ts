@@ -69,6 +69,8 @@ const seed = JSON.parse(
 save("j10-seed.json", seed);
 const DOC = seed.document;
 const FAN_PATH = ["equipmentFlows", seed.fan];
+const isValue = ({ path }: { path: unknown[] }) =>
+  !path.includes("edit") || path[path.indexOf("edit") + 1] === "value";
 const cellPath = (path: unknown[]) =>
   path.includes("edit") ? path.slice(0, path.indexOf("edit")) : path;
 
@@ -220,7 +222,7 @@ async function agreeWithPea(page: BrowserPage, hostOrigin: string, left: string,
   assert.deepEqual(timeless(web.result), timeless(cli), "the page shows Pea's own answer");
   const rows = await compareRows(page);
   for (const change of cli.diff.workChanges)
-    for (const c of change.changed) {
+    for (const c of change.changed.filter(isValue)) {
       const row = rows.find(
         (r) => r.route === change.key.route && r.path === JSON.stringify(cellPath(c.path)),
       );

@@ -10,6 +10,7 @@ import {
   type CellRefusal,
   type CellTarget,
   type CellWrite,
+  type WorkHandle,
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { schemaOf, type Placement } from "@pe/host-contracts/agent/slots/sheet";
@@ -86,17 +87,13 @@ export function cellEditor(deps: CellEditDeps) {
     const said = new Map<string, string>();
     const seen = (match: (key: WorkKey) => boolean) => request.seen.find(({ key }) => match(key));
     const put = (
-      key: WorkKey,
+      held: WorkHandle,
       target: CellTarget,
       patch: StagedDraft["cells"][number]["patches"][number],
       basis?: StagedDraft["basis"],
     ) => {
-      const address = workKey(key);
-      const draft = drafts.get(address) ?? {
-        key,
-        seen: seen((held) => workKey(held) === address)?.revision,
-        cells: [],
-      };
+      const address = workKey(held.key);
+      const draft = drafts.get(address) ?? { key: held.key, seen: held.revision, cells: [] };
       drafts.set(address, {
         ...draft,
         ...(basis !== undefined && { basis }),
@@ -111,7 +108,7 @@ export function cellEditor(deps: CellEditDeps) {
       const sheet = deps.workspace.sheet(product);
       const path = [...cell.split("."), ...(subject === undefined ? [] : [subject])];
       if ("review" in edit) {
-        put(held.key, edit.target, { path: [...path, "edit"], review: edit.review });
+        put(held, edit.target, { path: [...path, "edit"], review: edit.review });
         return null;
       }
       const bound = sheet?.bindings[cell];
@@ -125,7 +122,7 @@ export function cellEditor(deps: CellEditDeps) {
       if ("refusal" in value) return value.refusal;
       const staged = "clear" in value ? null : value.value;
       put(
-        held.key,
+        held,
         edit.target,
         sheet && !sheet.draft
           ? { path, value: staged }
@@ -161,6 +158,9 @@ export function cellEditor(deps: CellEditDeps) {
             )?.key
           : bindFile({ home: target.tier, path });
       if (key?.binding !== "file") return "Open the project and read its settings file first";
+      const held = seen((other) => workKey(other) === workKey(key));
+      if (!held)
+        return `Read the ${target.tier} ${target.owner} settings Work first and send the revision you saw`;
       const closed = await deps.admit(key.file);
       if (closed) return closed;
       const project =
@@ -187,7 +187,7 @@ export function cellEditor(deps: CellEditDeps) {
         return message(error);
       }
       put(
-        key,
+        held,
         target,
         {
           path: ["fields", settingsFieldPointer([...target.path]), "edit"],

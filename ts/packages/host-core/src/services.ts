@@ -459,6 +459,12 @@ export interface WorkMove {
   readonly toAddress: string;
   readonly expectedRevision: number;
 }
+export interface WorkRestore {
+  readonly key: WorkKey;
+  readonly expectedRevision?: number;
+  readonly revisions?: readonly number[];
+  readonly inverse?: readonly RouteStatePatch[];
+}
 export class WorkWrite extends Context.Service<
   WorkWrite,
   {
@@ -484,6 +490,13 @@ export class WorkWrite extends Context.Service<
         readonly inverse?: readonly RouteStatePatch[];
       },
     ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused>;
+    readonly undoAll: (
+      restores: ReadonlyArray<WorkRestore>,
+      by: Writer,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown; readonly revision: number }>,
+      Refused
+    >;
     readonly move: (input: {
       readonly lineages: ReadonlyArray<string>;
       readonly moves: ReadonlyArray<WorkMove>;

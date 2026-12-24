@@ -22,6 +22,7 @@ import type {
   RhvacTakeoffData,
 } from "@pe/rooms-contract/local-operations";
 import { Effect, FileSystem, Option } from "effect";
+import { z } from "zod";
 
 export type RhvacRoots = { sourceRoot: string | null; rootPath: string };
 
@@ -38,6 +39,11 @@ function rhvacScriptDirectory(sourceRoot: string | null): string | null {
 const READABLE = /\.(r10|rh10|rh9)$/i;
 const TOOL_PROJECT = "Pe.Rhvac.Tool";
 const TOOL_CONFIGURATION = "Debug.R25";
+const TOOL_REFUSAL_STATUS = { "unreadable-report": 400, "reader-unavailable": 501 };
+const toolRefusalSchema = z.object({
+  error: z.string(),
+  code: z.enum(["unreadable-report", "reader-unavailable"]),
+});
 
 export const rhvacHashDesktop = Effect.fnUntraced(function* (input: RhvacPathRequest) {
   const key = "rhvac.hash";
@@ -368,17 +374,31 @@ const runToExit = Effect.fnUntraced(function* (
         new LocalOpError(
           key,
           isTimeout(error)
-            ? `${name} timed out after ${Math.round(timeoutMs / 1000)}s; the 32-bit Jet lane may be wedged on the file.`
+            ? `${name} timed out after ${Math.round(timeoutMs / 1000)}s and was stopped.`
             : `${name} failed: ${describeError(error)}`,
         ),
     ),
   );
-  if (outcome.exitCode !== 0)
+  if (outcome.exitCode !== 0) {
+    const refusal = toolRefusal(outcome.stderr);
+    if (refusal)
+      return yield* Effect.fail(
+        new LocalOpError(key, refusal.error, TOOL_REFUSAL_STATUS[refusal.code]),
+      );
     return yield* Effect.fail(
       new LocalOpError(key, `${name} exited ${outcome.exitCode}: ${tailOf(outcome.output)}`),
     );
+  }
   return outcome.output;
 });
+
+function toolRefusal(stderr: string) {
+  try {
+    return toolRefusalSchema.safeParse(JSON.parse(stderr)).data;
+  } catch {
+    return undefined;
+  }
+}
 
 const assertR10File = Effect.fnUntraced(function* (key: string, path: string) {
   if (!path.toLowerCase().endsWith(".r10"))

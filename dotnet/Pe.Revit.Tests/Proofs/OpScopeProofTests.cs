@@ -12,14 +12,14 @@ namespace Pe.Revit.Tests;
 [TestFixture]
 public sealed class OpScopeProofTests {
     private UIApplication _ui = null!;
+    private static IReadOnlyDictionary<string, Op> _ops = null!;
 
     [OneTimeSetUp]
     public void SetUp(UIApplication ui) {
         this._ui = ui;
         OperationMonitor.Attach(ui.Application);
-        _ = OpRegistry.RegisterFromLoadedPeAssemblies();
-        _ = OpRegistry.RegisterFrom(typeof(OpScopeProofTests).Assembly, typeof(Pe.App.Host.FamilyVerifyBridgeOps).Assembly);
-        _ = OpRegistry.Bind(new RevitDataRequestService());
+        _ops = OpRegistry.Read([typeof(OpScopeProofTests).Assembly, typeof(Pe.App.Host.FamilyVerifyBridgeOps).Assembly],
+            new RevitDataRequestService());
     }
 
     public sealed record Committed(long LevelId);
@@ -139,9 +139,9 @@ public sealed class OpScopeProofTests {
     }
 
     private static OpRun Run(string key, object request, Document document) {
-        Assert.That(OpRegistry.TryGet(key, out var op), Is.True, $"{key} is registered");
-        var ran = OpRunner.RunAsync(op, JsonConvert.SerializeObject(request, SdkOperations.Json),
-            SdkOperations.Wrap(op.Definition.Needs, document), CancellationToken.None).GetAwaiter().GetResult();
+        Assert.That(_ops.TryGetValue(key, out var op), Is.True, $"{key} is registered");
+        var ran = OpRunner.RunAsync(op!, JsonConvert.SerializeObject(request, SdkOperations.Json),
+            SdkOperations.Wrap(op!.Definition.Needs, document), CancellationToken.None).GetAwaiter().GetResult();
         Console.WriteLine($"[PE_OP_SCOPE] {key} effect={op.Definition.Effect} touched={JsonConvert.SerializeObject(ran.Touched)} error={ran.Error?.Message}");
         return ran;
     }

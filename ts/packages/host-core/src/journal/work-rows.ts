@@ -6,7 +6,6 @@ import {
   workEditRecordSchema,
   type Caller,
   type DocumentKey,
-  type RouteStatePatch,
   type WorkEdit,
   type WorkEditRecord,
   type WorkKey,
@@ -17,7 +16,13 @@ import { subject, workEdit } from "../../../host-internal/src/sqlite/schema-work
 import { workAuthor } from "../identity.ts";
 import { projectWorks, restored, RETAINED_EDITS } from "./work-timeline.ts";
 import type { CoreDb } from "../ports.ts";
-import { Refused, type WorkPut, type WorkRetirement, type WorkRoutes } from "../services.ts";
+import {
+  Refused,
+  type WorkPut,
+  type WorkRestore,
+  type WorkRetirement,
+  type WorkRoutes,
+} from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import { canonicalJson, overlaps, sameJson, setAt, valueAt, workAddress } from "./json.ts";
 
@@ -254,63 +259,79 @@ const rewrite = (db: CoreDb, edit: Row, record: WorkEditRecord) =>
     .returning({ id: workEdit.id })
     .all();
 
-export function restoreWork(
+export function restoreWorks(
   db: CoreDb,
-  key: WorkKey,
-  options: {
-    readonly expectedRevision?: number;
-    readonly restoreOf?: number;
-    readonly inverse?: readonly RouteStatePatch[];
-  },
+  restores: ReadonlyArray<WorkRestore>,
   caller: Caller,
   routes: Routes,
   now: number,
   receipts: readonly ActionReceipt[],
-): Stored | Refused {
-  const stored = readWork(db, key);
-  if (stored.id === null) return refuse("work.none", "There is no Work to undo", 404);
-  const stale = fence(stored, options.expectedRevision);
-  if (stale) return stale;
+): Stored[] | Refused {
   const author = workAuthor(caller);
   if (!author) return refuse("work.author", "Work needs an identified writer", 403);
-  const history = rows(db, stored.id);
-  const part = projectWorks([{ key, ...stored, edits: history }], receipts, author.key);
-  const revision = options.restoreOf ?? part.undo?.plan?.[0]?.revisions[0];
-  const step = history.find((e) => e.revision === revision && e.author === author.key);
-  if (step?.record.consumedBy)
-    return refuse(
-      "work.undo-consumed",
-      `Revit already applied this step (action ${step.record.consumedBy})`,
+  if (new Set(restores.map(({ key }) => workAddress(key))).size !== restores.length)
+    return refuse("work.invalid", "One restore names each Work once", 422);
+  const prepared: { key: WorkKey; stored: Stored; steps: { step: Row; doc: unknown }[] }[] = [];
+  for (const { key, expectedRevision, revisions, inverse } of restores) {
+    const stored = readWork(db, key);
+    if (stored.id === null) return refuse("work.none", "There is no Work to undo", 404);
+    const stale = fence(stored, expectedRevision);
+    if (stale) return stale;
+    const history = rows(db, stored.id);
+    const part = projectWorks([{ key, ...stored, edits: history }], receipts, author.key);
+    const wanted = revisions ?? part.undo?.plan?.[0]?.revisions.slice(0, 1) ?? [];
+    const own = wanted.flatMap(
+      (revision) => history.find((e) => e.revision === revision && e.author === author.key) ?? [],
     );
-  const candidate = [part.undo, part.redo].find((c) => c?.plan?.[0]?.revisions[0] === revision);
-  if (!step || !candidate) return refuse("work.undo-none", "This is not your next Timeline step");
-  if (candidate.refusal) return refuse("work.undo-moved", candidate.refusal);
-  if (
-    options.inverse &&
-    !sameJson(
-      options.inverse,
-      step.record.changes.map(({ path, before }) => ({ path, value: before })),
+    const consumed = own.find((step) => step.record.consumedBy);
+    if (consumed)
+      return refuse(
+        "work.undo-consumed",
+        `Revit already applied this step (action ${consumed.record.consumedBy})`,
+      );
+    const candidate = [part.undo, part.redo].find(
+      (c) => wanted.length && wanted.every((r, i) => c?.plan?.[0]?.revisions[i] === r),
+    );
+    if (own.length !== wanted.length || !candidate)
+      return refuse("work.undo-none", "This is not your next Timeline step");
+    if (candidate.refusal) return refuse("work.undo-moved", candidate.refusal);
+    if (
+      inverse &&
+      !sameJson(
+        inverse,
+        own[0]!.record.changes.map(({ path, before }) => ({ path, value: before })),
+      )
     )
-  )
-    return refuse("work.undo-moved", "This inverse does not match the recorded change");
-  const doc = restored(stored.doc, step);
-  if (doc == null) return refuse("work.undo-moved", "Work changed since this step");
-  const invalid = routes.check(key.route, doc, stored.doc);
-  if (invalid) return invalid;
-  rewrite(db, step, { ...step.record, undone: true });
-  return commit(
-    db,
-    key,
-    stored,
-    doc,
-    {
-      kind: "restore",
-      ...provenance(caller),
-      at: now,
-      restores: step.revision,
-      changes: changesBetween(stored.doc, doc),
-    },
-    author.key,
+      return refuse("work.undo-moved", "This inverse does not match the recorded change");
+    const steps = [];
+    for (const step of own) {
+      const from = steps.at(-1)?.doc ?? stored.doc;
+      const doc = restored(from, step);
+      if (doc == null) return refuse("work.undo-moved", "Work changed since this step");
+      const invalid = routes.check(key.route, doc, from);
+      if (invalid) return invalid;
+      steps.push({ step, doc });
+    }
+    prepared.push({ key, stored, steps });
+  }
+  return prepared.map(({ key, stored, steps }) =>
+    steps.reduce((at, { step, doc }) => {
+      rewrite(db, step, { ...step.record, undone: true });
+      return commit(
+        db,
+        key,
+        at,
+        doc,
+        {
+          kind: "restore",
+          ...provenance(caller),
+          at: now,
+          restores: step.revision,
+          changes: changesBetween(at.doc, doc),
+        },
+        author.key,
+      );
+    }, stored),
   );
 }
 
