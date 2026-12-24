@@ -1,5 +1,10 @@
 # Hydronic Pod
 
-Open `page:@hydronic/pages/sizing`. The Page reads `mep.system.members` and `mep.segment.sizes`, calculates candidate diameters using `pages/sizing/size.mjs`, and keeps limits, choices, readings and receipts in its event log. Apply checks the document opening and runs `pages/sizing/Heal.cs` once with `pe.script`. The script checks the current diameters and uses `Transact` to apply the choices together. The Page records the before and after rows and reads the system again.
+Sizes the pipes of one hydronic piping system against a velocity limit and a friction limit. Open `page:@hydronic/pages/sizing` on a project.
 
-Water at 60 °C and commercial steel are the calculation assumptions. Firm `Settings/hydronic.json` loading and marked pictures remain owed; local defaults are explicitly 400 Pa/m and 1.5 m/s. There is no kernel Work, Sheet, Goal or app History for this Page. Old route Work stays on disk without a reader. See ADR 0045.
+- **Limits** are settings, 1.5 m/s and 400 Pa/m until you or the firm change them. An edit on the Page is a draft of your own setting; save it in Settings.
+- **Choices** are one diameter per pipe, kept for each model on your computer. Choose on the Page or type in the grid beside it. Record shares one with coworkers through the project folder, with your reason; Use takes theirs.
+- **Apply** reads the system again and stops if anything differs from what you were looking at. Otherwise `pages/sizing/Heal.cs` runs once, writes every chosen diameter in one Revit undo step or none, and the Page reads the system again. Choices stay after they are applied.
+- **Other Pods** can consume `hydronic.pipe-sizing`: flow, diameter in the model, smallest diameter that fits, diameter it was sized at, velocity, friction and the result for each pipe.
+
+The Page reads `mep.system.members` for the pipes and `mep.segment.sizes` for the sizes they come in. `pages/sizing/size.mjs` holds the arithmetic: water at 60 °C, commercial steel. Pump head counts pipe friction only and assumes a tree, not a loop. The Page opens on the first piping system each time. Choices made in another system stay in the grid under their UniqueId and are not applied from this one.

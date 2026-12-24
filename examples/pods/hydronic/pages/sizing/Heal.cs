@@ -4,33 +4,38 @@ public sealed class Heal : PeScriptContainer
     {
         var edits = Arg<Newtonsoft.Json.Linq.JArray>("edits");
         var prepared = edits.Select(edit => {
-            var uid = (string)edit["uniqueId"];
-            var pipe = doc.GetElement(uid) as Autodesk.Revit.DB.Plumbing.Pipe;
-            if (pipe == null) throw new Exception("Pipe no longer exists: " + uid);
+            var uniqueId = (string)edit["uniqueId"];
+            var pipe = doc.GetElement(uniqueId) as Autodesk.Revit.DB.Plumbing.Pipe;
+            if (pipe == null) throw new Exception("A pipe is no longer in the model: " + uniqueId);
+            var name = pipe.Name + " " + pipe.Id;
             var diameter = (double)edit["diameter"];
             var expected = (double)edit["expected"];
             if (double.IsNaN(diameter) || double.IsInfinity(diameter) || diameter <= 0)
-                throw new Exception("Diameter must be positive, in mm: " + uid);
+                throw new Exception("The diameter must be above 0 mm: " + name);
             var parameter = pipe.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM);
-            if (parameter == null || parameter.IsReadOnly) throw new Exception("Diameter is not writable: " + uid);
+            if (parameter == null || parameter.IsReadOnly)
+                throw new Exception("Revit does not allow a new diameter on this pipe: " + name);
             if (Math.Abs(parameter.AsDouble() * 304.8 - expected) > 0.11)
-                throw new Exception("Diameter changed. Read the system again: " + uid);
-            return new { pipe, parameter, diameter, expected };
+                throw new Exception("The diameter changed after it was read: " + name);
+            return new { pipe, name, parameter, diameter, expected };
         }).ToList();
         Transact("Apply pipe diameters", () => {
             foreach (var edit in prepared)
             {
                 ThrowIfCancelled();
-                if (!edit.parameter.Set(edit.diameter / 304.8)) throw new Exception("Diameter refused: " + edit.pipe.UniqueId);
+                if (!edit.parameter.Set(edit.diameter / 304.8))
+                    throw new Exception("Revit refused the diameter: " + edit.name);
             }
             doc.Regenerate();
-            var rows = prepared.Select(edit => new {
-                elementId = edit.pipe.Id.Value, uniqueId = edit.pipe.UniqueId,
+            foreach (var edit in prepared)
+                if (Math.Abs(edit.parameter.AsDouble() * 304.8 - edit.diameter) > 0.11)
+                    throw new Exception("Revit did not keep the diameter: " + edit.name);
+        });
+        Result(new {
+            rows = prepared.Select(edit => new {
+                uniqueId = edit.pipe.UniqueId, name = edit.name,
                 before = edit.expected, after = edit.parameter.AsDouble() * 304.8
-            }).ToList();
-            if (rows.Where((row, i) => Math.Abs(row.after - prepared[i].diameter) > 0.11).Any())
-                throw new Exception("Revit did not keep the requested diameters.");
-            Result(new { rows });
+            }).ToList()
         });
     }
 }

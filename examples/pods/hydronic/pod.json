@@ -2,12 +2,43 @@
   "schemaVersion": 2,
   "id": "hydronic",
   "name": "Hydronic",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Size the pipes of one hydronic piping system against the firm's velocity and friction limits.",
   "entrypoints": [
     {
       "sourcePath": "pages/sizing/Heal.cs",
-      "name": "Apply pipe diameters"
+      "name": "Apply pipe diameters",
+      "description": "Write chosen diameters to pipes that still have the diameter that was read"
     }
-  ]
+  ],
+  "cells": {
+    "maxVelocity": {
+      "home": "setting", "label": "Max velocity", "default": 1.5,
+      "domain": { "kind": "number", "unit": "m/s", "exclusiveMin": 0 }
+    },
+    "maxFriction": {
+      "home": "setting", "label": "Max friction", "default": 400,
+      "domain": { "kind": "number", "unit": "Pa/m", "exclusiveMin": 0 }
+    },
+    "chosen": {
+      "home": "work", "per": "subject", "record": true, "label": "Chosen diameter",
+      "domain": { "kind": "number", "unit": "mm", "exclusiveMin": 0 }
+    }
+  },
+  "readings": {
+    "publishes": {
+      "hydronic.pipe-sizing": {
+        "fields": {
+          "flow": { "label": "Flow", "unit": "L/s", "tolerance": 0.01 },
+          "current": { "label": "Diameter in model", "unit": "mm" },
+          "proposed": { "label": "Smallest that fits", "unit": "mm" },
+          "sized": { "label": "Sized at", "unit": "mm" },
+          "velocity": { "label": "Velocity", "unit": "m/s", "tolerance": 0.01 },
+          "friction": { "label": "Friction", "unit": "Pa/m", "tolerance": 1 },
+          "result": { "label": "Result" }
+        }
+      }
+    },
+    "consumes": ["mep.system.members", "mep.segment.sizes"]
+  }
 }
