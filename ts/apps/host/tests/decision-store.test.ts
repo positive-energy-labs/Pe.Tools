@@ -33,7 +33,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { join, toNamespacedPath } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
 import {
@@ -1257,12 +1257,15 @@ test("After decisions, a cited document and settings are read, Pe holds one watc
   const { libuv } = process.report.getReport() as unknown as {
     libuv: { type: string; filename?: string }[];
   };
-  const held = libuv.flatMap(({ type, filename }) =>
-    type === "fs_event" && filename?.startsWith(it.project) ? [filename] : [],
-  );
-  expect(held.filter((path) => path === it.project)).toHaveLength(1);
+  const project = toNamespacedPath(it.project);
+  const held = libuv
+    .flatMap(({ type, filename }) =>
+      type === "fs_event" && filename ? [toNamespacedPath(filename)] : [],
+    )
+    .filter((path) => path.startsWith(project));
+  expect(held.filter((path) => path === project)).toHaveLength(1);
   expect(held).toHaveLength(new Set(held).size);
-  if (process.platform !== "linux") expect(held).toEqual([it.project]);
+  if (process.platform !== "linux") expect(held).toEqual([project]);
 });
 
 test("Renaming Pe.Tools as an archive while Pe runs: the next record starts a fresh Pe.Tools, and a coworker's file there refreshes the open list", async ({
