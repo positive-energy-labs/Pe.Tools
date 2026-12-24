@@ -27,6 +27,7 @@
 
 - 2026-11-20, PROVEN[browser and session, 09943e6c, 2026-11-20]: the seventeenth system was disabled with the limit’s wording, the sixteen read systems, Picture and Rulings stayed visible, and no read was sent. The fourth drive used controlled Revit 2025 session `acc-tieup-rooms-09943e6c` (pid 29324), add-ins off, on a fresh Chadds copy. Evidence: `rooms-drive/tieup-rooms-09943e6c/REPORT.md`, row 5. UNPROVEN[oversized system addresses and Pea navigation, and All on a roster that fits in Revit].
 - 2026-11-20, Pea can plan saving staged duct rulings without a Fans write scope. The fan-scope preflight applies only to Fans. `8d2a6057`, merged in `7d1e67e8`. UNPROVEN[the unscoped duct-rulings plan on Revit].
+- 2026-12-24, root ruled that heal, Fans and fan-assignment writes never refuse because the project folder is offline. They use the last rulings this computer folded into `cache.db`, and the plan and the kept receipt say so in `note`. The cache holds one copy of each decision set, whichever folder it was last read from, so a moved project keeps its rulings while offline.
 
 - 2026-11-21, settled reload and Back/Forward restore the system IDs of each history entry. The explicit document picker clears selections and search. Evidence in `.artifacts/runs/product-decl-20261120/drive-90dbe51e/Ducts-address-recheck.json`.
 
