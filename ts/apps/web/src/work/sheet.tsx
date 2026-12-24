@@ -268,7 +268,7 @@ export function Sheet({
       ) : (
         <Grid
           ariaLabel="Sheet cells"
-          className="max-w-full"
+          className="w-full"
           height={`min(${30 + shown.length * 24}px, 70dvh)`}
           columns={COLUMNS}
           rows={shown}
