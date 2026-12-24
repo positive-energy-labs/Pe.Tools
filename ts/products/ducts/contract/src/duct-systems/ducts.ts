@@ -157,29 +157,3 @@ export const ductsApplyInputSchema = z.strictObject({
     .optional(),
 });
 export type DuctsApplyInput = z.infer<typeof ductsApplyInputSchema>;
-
-const connectorKey = z.string().regex(/^\d+:\d+$/);
-export const ductsHealInputSchema = z.strictObject({
-  groups: z
-    .array(
-      z.strictObject({
-        group: z.string().min(1),
-        items: z
-          .array(
-            z.strictObject({
-              key: z.string().min(1),
-              kind: z.enum(["cap", "join"]),
-              end: connectorKey,
-              other: connectorKey.optional(),
-            }),
-          )
-          .optional(),
-      }),
-    )
-    .min(1),
-});
-
-export const ductsAssignFanInputSchema = z.strictObject({
-  systemId: z.number().int().positive(),
-  unitId: z.number().int().positive(),
-});

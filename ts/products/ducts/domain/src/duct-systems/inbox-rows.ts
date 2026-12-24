@@ -885,8 +885,6 @@ const FOCUS_SEGMENTS = new Set<string>([
   ...fanWriteSegments,
 ]);
 
-export const cellFocus = (segment: string, key: string) => `${segment}:${key}`;
-
 export function focusRow(issue: string, rowKeys: ReadonlySet<string>): string | null {
   if (!issue) return null;
   if (rowKeys.has(issue)) return issue;

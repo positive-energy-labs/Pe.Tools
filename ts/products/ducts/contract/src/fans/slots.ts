@@ -272,5 +272,3 @@ export function createFansCalcSlot(helpers: FansSlotHelpers = {}): SheetSlot {
     },
   };
 }
-
-export const fansCalcSlot: SheetSlot = createFansCalcSlot();

@@ -35,7 +35,6 @@ import { lossSheetNative, product as ducts } from "../product.ts";
 import { admissionPreflight } from "./admission.ts";
 import { peaGuide } from "./pea/ducts-skill.ts";
 import { contract } from "@pe/host-contracts/agent/handle";
-import { statelessReadRequest, statelessReadResponse } from "@pe/host-contracts/agent/value";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { ductsDocumentSchema, ductSlotSourcesSchema } from "../system-work.ts";
 import { subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
@@ -81,7 +80,6 @@ export const fansReadArgs = z.strictObject({
 });
 export const FAN_DETAIL_LIMIT = 8;
 export const fanDetailLimitMessage = `Open up to ${FAN_DETAIL_LIMIT} fan ports at a time from the roster.`;
-export const fansReadRequest = statelessReadRequest.extend({ args: fansReadArgs });
 
 export const fansCalcData = fanCalcSchema.extend({
   calcView: z.object({
@@ -116,7 +114,6 @@ export const fansCalcData = fanCalcSchema.extend({
   ]),
   cells: z.array(stateCellSchema).default([]),
 });
-export const fansReadResponse = statelessReadResponse(fansCalcData);
 
 const rosterReads = ["ducts.snapshot.roster", "revit.context.document-changes"] as const;
 const pricingReads = [...rosterReads, "ducts.snapshot.walk", "ducts.tables"] as const;

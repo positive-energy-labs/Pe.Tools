@@ -52,8 +52,6 @@ const OTHER_WRITES: Readonly<Record<string, string>> = {
   fitting: "stored loss results",
   component: "stored loss results",
   terminal: "drops written on a connector",
-  role: "fan roles",
-  verdict: "rulings",
   "store-rule": "rule tables",
   slot: "parameter choices",
 };
