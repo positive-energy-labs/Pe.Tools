@@ -14,6 +14,7 @@ import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import {
   cellPatches,
   subjectCode,
+  type DecisionKey,
   type DecisionsReading,
   type ListSearch,
   type ReadingState,
@@ -88,6 +89,9 @@ import { useGroupEncoding } from "../../encoding/use-encoding.ts";
 import { BarRules, systemNoteCount, systemRowParts } from "./bar.tsx";
 import { FanFacts, fanFacts, type FanFact } from "./fan-sections.tsx";
 import { Inbox, type FanVerbs } from "./inbox.tsx";
+import { ductEnds, endsOf } from "@pe/ducts-domain/ruling-review";
+import type { RulingReview } from "@pe/ducts-contract/duct-systems/ducts-read";
+import { RulingReviewLine } from "./ruling-review.tsx";
 import { RoomAirflow } from "./room-airflow.tsx";
 import { isRoomTerminals } from "@pe/ducts-domain/room-terminals";
 import { useDrawing } from "./words.tsx";
@@ -222,6 +226,7 @@ function useNetworkData(pane: DuctsPaneProps) {
     scopeCommand,
     fanRoster: held?.fanRows ?? [],
     decisions,
+    rulingReviews: (held?.rulingReviews ?? []) as RulingReview[],
     roomTerminals: held?.roomTerminals,
     draft: workDoc,
     edit: pendingCount(workDoc),
@@ -542,17 +547,22 @@ function ScopedInbox({
     !drafts.length;
   const elements = ductElements(snapshot);
   const nameOf = subjectNamer(snapshot);
-  const drafted = ({ segment, key, to }: RulingDraft) => {
-    const decision = rulingDecision(segment, key);
-    const names = [decision.subject, decision.pair].flatMap((code) => {
-      const id = code ? elements.idOf(code) : NaN;
+  const labelOf = (decision: DecisionKey) => {
+    const names = endsOf(decision).flatMap((code) => {
+      const id = elements.idOf(code);
       return Number.isNaN(id) ? [] : [nameOf(id)];
     });
+    return `${decision.ruling?.replace(/[-.]/g, " ") ?? "role"} at ${names.join(" and ") || "an element outside this read"}`;
+  };
+  const ends = ductEnds(snapshot);
+  const drafted = ({ segment, key, to }: RulingDraft) => {
+    const decision = rulingDecision(segment, key);
     return {
       key: decision,
-      label: `${decision.ruling?.replace(/[-.]/g, " ") ?? "role"} at ${names.join(" and ") || "an element outside this read"}`,
+      label: labelOf(decision),
       value: to,
       by: data.draft?.[segment][key]?.edit?.by,
+      ...ends.evidence(decision),
     };
   };
   const record = async (input: RecordInput) => {
@@ -575,6 +585,23 @@ function ScopedInbox({
           reading={reading}
           at={{ target: pane.target }}
           drafts={drafts.map(drafted)}
+          review={(standing) => {
+            const review = data.rulingReviews.find(
+              ({ ruling }) => ruling === standing.inEffect?.sha256,
+            );
+            return (
+              review && (
+                <RulingReviewLine
+                  key={review.ruling}
+                  standing={standing}
+                  review={review}
+                  labelOf={labelOf}
+                  refusal={reading.problem?.message ?? null}
+                  record={record}
+                />
+              )
+            );
+          }}
           record={record}
         />
       )}

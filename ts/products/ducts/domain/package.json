@@ -46,6 +46,7 @@
     "./room-terminals": "./src/room-terminals.ts",
     "./roster-inputs": "./src/roster-inputs.ts",
     "./roster": "./src/roster.ts",
+    "./ruling-review": "./src/ruling-review.ts",
     "./rulings": "./src/rulings.ts",
     "./stage-issue": "./src/stage-issue.ts",
     "./staged": "./src/staged.ts",

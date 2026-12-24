@@ -22,6 +22,7 @@ import { DUCTS_IDS_PER_READ } from "@pe/ducts-contract/reading";
 import { Readings } from "@pe/host-core/readings";
 import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
+import { rulingReviews } from "./ruling-reviews.ts";
 import { acquireDuctWalk, snapshotProvenance } from "../walk-owner.ts";
 
 const rosterHandle = { ...contracts.roster, data: contracts.roster.data.and(snapshotProvenance) };
@@ -250,6 +251,7 @@ export const ductSystemsCoreReads = {
         fanRows: fans.rows,
         design: ductsDesign(layers.ducts, layers.fans),
         decisions: layers.decisions,
+        rulingReviews: rulingReviews(net, layers.decisions),
         roomTerminals: nameTerminals(layers.rooms, roster),
         network: net,
         ductSystemsWork: layers.ducts,

@@ -25,7 +25,7 @@ export interface RulingDraft {
 }
 
 const FINDING = /^(.+?):([\w-]+(?::\d+)?)(?:\|([\w-]+(?::\d+)?))?$/;
-const subjectOfEnd = (end: string) => {
+export const subjectOfEnd = (end: string) => {
   const [uniqueId, port] = end.split(":");
   return decisionSubject({
     keyKind: "UniqueId",
@@ -33,7 +33,7 @@ const subjectOfEnd = (end: string) => {
     ...(port === undefined ? {} : { sub: { port: Number(port) } }),
   });
 };
-const endOfSubject = (code: string) => {
+export const endOfSubject = (code: string) => {
   const decoded = decisionSubjects.decode(code);
   if (!decoded.ok) return null;
   const ref = decoded.value;

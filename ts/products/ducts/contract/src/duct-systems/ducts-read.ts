@@ -13,8 +13,11 @@ import { catalogTableSchema } from "../duct-catalog.ts";
 import { ductsInputsSchema } from "../fans/calc-read.ts";
 import { fansCalcData } from "../fans/product.ts";
 import {
+  decisionKeySchema,
+  decisionSchema,
   decisionsReadingSchema,
   decisionSubjectSchema,
+  inputsCheckSchema,
   sha256Schema,
   type ReadingName,
 } from "@pe/host-contracts/agent";
@@ -189,6 +192,24 @@ export const roomTerminalsData = z.object({
   rooms: z.array(roomTerminals),
   unplaced: z.array(z.string()),
 });
+const { basis, fingerprints } = decisionSchema.options[0].shape;
+const rulingEvidence = z.object({ basis, fingerprints });
+export type RulingEvidence = z.infer<typeof rulingEvidence>;
+const rulingReview = z.object({
+  ruling: sha256Schema,
+  check: inputsCheckSchema,
+  now: rulingEvidence.nullable(),
+  rebind: z
+    .object({
+      key: decisionKeySchema,
+      to: z.string(),
+      saw: z.array(sha256Schema),
+      held: z.boolean(),
+      now: rulingEvidence,
+    })
+    .nullable(),
+});
+export type RulingReview = z.infer<typeof rulingReview>;
 export type DuctsPriceRow = z.infer<typeof ductsPriceRow>;
 export const ductsPricingData = z.object({
   fanRows: fansCalcData.shape.rows,
@@ -196,6 +217,7 @@ export const ductsPricingData = z.object({
   network: ductsNetworkData,
   ductSystemsWork: ductsDocumentSchema,
   decisions: decisionsReadingSchema,
+  rulingReviews: z.array(rulingReview),
   roomTerminals: z.array(roomTerminals),
   fansWork: fansDocumentSchema,
   catalogFindings: z.array(z.string()),
