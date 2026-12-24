@@ -204,7 +204,7 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
         {
           element: P1,
           label: "Pipe 1",
-          values: { flow: { value: 22.4, unit: "gpm" }, chosen: { value: null, unit: "in" } },
+          values: { flow: { value: 22.4, unit: "gpm" }, velocity: { value: null, unit: "ft/s" } },
         },
         { element: P2 },
       ],
@@ -217,12 +217,12 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     const publish = (on: typeof page, name: string, rows: unknown) =>
       inFrame<any>(on, `win.pe.publish(${JSON.stringify(name)}, ${JSON.stringify(rows)})`);
     const row = (values: object, element = P1) => ({ element, label: "Pipe 1", values });
-    const whole = { flow: { value: 1, unit: "gpm" }, chosen: { value: 2, unit: "in" } };
+    const whole = { flow: { value: 1, unit: "gpm" }, velocity: { value: 2, unit: "ft/s" } };
     for (const [on, name, rows, error] of [
       [other, PIPES, [], "belongs to 'pipe-sizes'"],
       [page, "pipe-sizes.pumps", [], "does not declare that it publishes"],
       [page, PIPES, [row({ ...whole, head: { value: 1 } })], "declares no field 'head'"],
-      [page, PIPES, [row({ flow: whole.flow })], "'chosen' is missing"],
+      [page, PIPES, [row({ flow: whole.flow })], "'velocity' is missing"],
       [
         page,
         PIPES,
@@ -243,10 +243,10 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     await input.press("3");
     await input.press("Enter");
     await expect.poll(() => shown("Pipe 1")).toBe("3");
-    await expect.poll(async () => (await grid())[1]).toEqual(["Pipe 1", "22.4", "3", "3"]);
+    await expect.poll(async () => (await grid())[1]).toEqual(["Pipe 1", "22.4", "1.02", "3"]);
     await expect
-      .poll(async () => (await consume()).rows[0].values.chosen)
-      .toEqual({ value: 3, unit: "in" });
+      .poll(async () => (await consume()).rows[0].values.velocity)
+      .toEqual({ value: 1.02, unit: "ft/s" });
 
     await inFrame(page, `{ ${field("Pipe 2")}.focus(); }`);
     await input.press("4");
