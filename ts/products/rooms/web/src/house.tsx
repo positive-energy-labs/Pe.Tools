@@ -91,9 +91,9 @@ export function RoomsHouse({
 
   const columns: readonly Column<Room>[] = [
     { field: "room", cell: (row) => row.name || "Unnamed" },
-    { field: "status", width: "12rem", cell: statusText },
+    { field: "status", width: "9.5rem", cell: statusText },
     { field: "level", width: "4rem", cell: (row) => row.level },
-    { field: "load report", width: "9rem", cell: matched },
+    { field: "load report", width: "8rem", cell: matched },
     ...(["CFMSupplyCooling", "CFMSupplyHeating", "CFMSupplyActual"] as const).map(
       (id): Column<Room> => ({
         field: SUPPLY[id],

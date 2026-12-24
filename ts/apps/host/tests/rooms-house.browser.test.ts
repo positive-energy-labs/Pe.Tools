@@ -9,6 +9,7 @@ import { DOC_KEY } from "./action-host.ts";
 import { bootRooms, reportBytes, reportRow } from "./rooms-house-world.ts";
 
 const shots = join(import.meta.dirname, "../../../../.artifacts/rooms-house");
+const LONG = "Storage and Equipment Room North of the Lobby";
 const id = (n: number) => `name:["${n}"]`;
 
 test("Chromium: the House list matches a room to a load report, accepts its airflow, and says when the report changed or cannot be read", async () => {
@@ -24,7 +25,7 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
     refusal: () => refusal,
     plans: [
       { view: "plan-1", level: "Level 1", name: "Level 1", rooms: ["Kitchen", "Hall", "Office"] },
-      { view: "plan-2", level: "Level 2", name: "Level 2", rooms: ["Open Office", "Store"] },
+      { view: "plan-2", level: "Level 2", name: "Level 2", rooms: ["Open Office", LONG] },
       { view: "plan-3", level: "Roof", name: "Roof", rooms: [], fails: "This plan has no level." },
     ],
   });
@@ -37,7 +38,7 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
         reportRow(2, "Hall north", 40, 30),
         reportRow(3, "Hall south", 60, 50),
         reportRow(4, "Offices", 300, 200),
-        reportRow(5, "Plant", 90, 80),
+        reportRow(5, "Plant", 190, 210),
       ]),
     );
   report(120);
@@ -46,12 +47,14 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
   try {
     const page = await browser.page();
     await page.send("Page.enable");
-    await page.send("Emulation.setDeviceMetricsOverride", {
-      width: 1600,
-      height: 1000,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
+    const resize = (width: number) =>
+      page.send("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: 1000,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+    await resize(1600);
     const text = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
     const shoot = async (name: string) => {
       const { data } = (await page.send("Page.captureScreenshot", { format: "png" })) as {
@@ -112,13 +115,56 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
       ["Hall", [{ id: id(2) }, { id: id(3) }]],
       ["Office", [{ id: id(4) }]],
       ["Open Office", [{ id: id(4) }]],
+      [LONG, [{ id: id(5) }]],
     ] as const) {
       const row = await room(name);
       await host.act("rooms.match", { room: row.subject, parts: [...parts], saw: row.matchSaw });
     }
     await says("104 Offices is 2 rooms here; give each its share");
     await says("heating is 150");
+    await says("heating is 210");
     await shoot("2-matched-heating-larger");
+    const airflows = (scrolled: boolean) =>
+      page.evaluate((toEnd) => {
+        const grid = document.querySelector('[aria-label="Rooms of the house"]')!;
+        const scroller = grid.closest("[data-scroll]")!;
+        scroller.scrollLeft = toEnd ? scroller.scrollWidth : 0;
+        const pane = scroller.getBoundingClientRect();
+        const inside = (el: Element, box: DOMRect) => {
+          const text = document.createRange();
+          text.selectNodeContents(el);
+          const { left, right } = text.getBoundingClientRect();
+          return left >= box.left && right <= box.left + scroller.clientWidth && right <= box.right;
+        };
+        return [...grid.querySelectorAll("[data-tone=caution]")].map((warning) => {
+          const cell = warning.closest("[role=gridcell]")!;
+          const values = [...cell.parentElement!.children].slice(4, 7);
+          return [...values, warning].map((el) => [
+            el.textContent,
+            inside(el, pane) && inside(el, el.closest("[role=gridcell]")!.getBoundingClientRect()),
+          ]);
+        });
+      }, scrolled);
+    const readable = [
+      [
+        ["120", true],
+        ["150", true],
+        ["120", true],
+        ["heating is 150", true],
+      ],
+      [
+        ["190", true],
+        ["210", true],
+        ["190", true],
+        ["heating is 210", true],
+      ],
+    ];
+    expect(await airflows(false)).toEqual(readable);
+    await resize(1280);
+    await expect.poll(() => airflows(true), { timeout: 8_000 }).toEqual(readable);
+    await shoot("2-matched-heating-larger-1280");
+    await resize(1600);
+    await airflows(false);
     await page.evaluate(() => {
       const buttons = document.querySelectorAll<HTMLButtonElement>('button[aria-label^="Accept "]');
       for (const button of buttons) button.click();
