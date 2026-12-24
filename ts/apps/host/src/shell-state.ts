@@ -75,6 +75,11 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
   let sequence = 0;
   let applyingLineage = false;
   let lineageEnds: Promise<void> = Promise.resolve();
+  let machineCensus: PromiseWithResolvers<void> | undefined = Promise.withResolvers();
+  const settleMachine = () => {
+    machineCensus?.resolve();
+    machineCensus = undefined;
+  };
   const start = immutable(basis(incarnation, 0, 0));
   const cutBasis = (nextEpoch = epoch, nextSeq = sequence) =>
     immutable(basis(incarnation, nextEpoch, nextSeq));
@@ -353,11 +358,15 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
         subscribers.delete(subscriber);
       };
     },
-    update(update: Pick<Update, "Machine" | "Inventory">) {
-      commit(update);
+    machineArrives: () => machineCensus?.promise,
+    failInventory(error: string) {
+      const failure = { kind: "failure", error } as const;
+      commit({ Inventory: failure, ...(machineCensus && { Machine: failure }) });
+      settleMachine();
     },
     project(
-      projection: Pick<Update, "Work" | "Machine"> & {
+      projection: Pick<Update, "Work"> & {
+        Machine: Extract<Update["Machine"], { kind: "success" }> | undefined;
         rows: ShellRuns["rows"];
         delivery: Omit<ShellRuns["delivery"], "shown">;
       },
@@ -366,6 +375,7 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
       const { Machine, Work, rows, delivery } = projection;
       const Runs = ok({ rows, seen: shared.seen, delivery: { ...delivery, shown } });
       commit({ Machine, Work, Runs });
+      if (Machine) settleMachine();
     },
     async ingest(
       { documents, sessions, lineage }: ShellRoster,
@@ -417,13 +427,7 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
               ),
             })
           : undefined;
-        const machine =
-          inventoryMoved && cut.Machine.outcome.kind === "success"
-            ? {
-                kind: "failure" as const,
-                error: "Machine census is awaiting the current inventory",
-              }
-            : undefined;
+        const awaitsCensus = inventoryMoved && !machineCensus;
         const next = advanced
           ? {
               ...shared,
@@ -435,7 +439,9 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
           : shared;
         commit(
           {
-            Machine: machine,
+            Machine: awaitsCensus
+              ? { kind: "failure", error: "Machine census is awaiting the current inventory" }
+              : undefined,
             Inventory: inventory,
             Places: ok(places),
             Runs: dependent,
@@ -448,6 +454,7 @@ export function createShellState({ incarnation, initial, load, persist, now }: O
           applied,
           roll,
         );
+        if (awaitsCensus) machineCensus = Promise.withResolvers();
       };
       if (!moves.length) return install();
       if (!relocate) throw Error("Save As lineage requires its durable store move");

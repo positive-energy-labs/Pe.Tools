@@ -40,7 +40,7 @@ import { routeGraphReads } from "../catalog/routes.ts";
 import { commandTool } from "@pe/product-catalog/actions";
 import { latestTakeoff } from "@pe/rooms-host";
 import type { RouteWorkspace } from "@pe/runtime";
-import { Clock, Effect, Option, Schedule, Stream } from "effect";
+import { Clock, Effect, Option, Stream } from "effect";
 import { z } from "zod";
 import { familiesReads } from "./families.ts";
 import { controlsReads } from "./controls.ts";
@@ -151,6 +151,7 @@ type ResourceSources = {
   catalog: Effect.Success<ReturnType<typeof openHostCatalog>>["catalog"];
   pointers: Pick<ReturnType<typeof openThreadPointers>, "snapshot">;
 };
+const MACHINE_CENSUS_WAIT = "2 seconds";
 export const readResource = Effect.fn("Desktop.resource")(function* (
   request: ResourceRequest,
   source: ResourceSources,
@@ -160,14 +161,16 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
     case "shell":
       return shell.full();
     case "machine": {
-      return yield* Effect.suspend(() => {
-        const frame = shell.read().Machine.outcome;
-        return frame.kind === "failure"
-          ? Effect.fail(
-              new Refused({ problem: "read.resource", status: 502, message: frame.error }),
-            )
-          : Effect.succeed(frame.value);
-      }).pipe(Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 20 }));
+      yield* Effect.gen(function* () {
+        for (let census; (census = shell.machineArrives()); ) yield* Effect.promise(() => census!);
+      }).pipe(Effect.timeoutOption(MACHINE_CENSUS_WAIT));
+      const { outcome } = shell.read().Machine;
+      if (outcome.kind === "success") return outcome.value;
+      return yield* new Refused({
+        problem: "read.resource",
+        status: 502,
+        message: outcome.error,
+      });
     }
     case "sdk":
       if (request.read === "holdings")
