@@ -309,8 +309,11 @@ test("a Pod publishes only names under its own id, and never one an operation or
   const release = registry.publish("mep.sizing", { fields }, () =>
     Effect.succeed({ rows: new Map() }),
   );
+  const facts = { last: 7 };
   const heard: string[] = [];
-  const published = podReadings(registry, (name, document) => heard.push(`${name}/${document}`));
+  const published = podReadings(registry, facts, (name, document) =>
+    heard.push(`${name}/${document}`),
+  );
   published.follow();
   const rows = [
     {
@@ -329,8 +332,8 @@ test("a Pod publishes only names under its own id, and never one an operation or
       source: model,
     },
   ];
-  let opened = at(1);
-  const put = () => published.put("mep", { name: "mep.sizing", document: model, rows }, opened);
+  let readAt = 7;
+  const put = () => published.put("mep", { name: "mep.sizing", document: model, rows, readAt });
   expect(put()).toBe("'mep.sizing' is already published by the built-in 'mep'.");
   release();
   published.follow();
@@ -342,14 +345,16 @@ test("a Pod publishes only names under its own id, and never one an operation or
         Effect.provide(FeedDepsNoopLayer),
       ),
     ).then(({ modelChanged }) => modelChanged ?? false);
-  published.modelMoved(opened);
-  published.modelMoved([]);
+  published.follows(at(1));
+  published.follows([]);
   expect([await marked(), heard.length]).toEqual([false, 1]);
   for (const next of [at(2), at(2, "two")]) {
-    opened = next;
-    published.modelMoved(opened);
-    published.modelMoved(opened);
+    published.follows(next);
+    published.follows(next);
     expect(await marked()).toBe(true);
+    expect(put()).toBe(null);
+    expect(await marked()).toBe(true);
+    readAt = facts.last += 1;
     expect([put(), put()]).toEqual([null, null]);
     expect(await marked()).toBe(false);
   }

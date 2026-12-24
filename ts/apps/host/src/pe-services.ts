@@ -445,13 +445,13 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     hostWork,
     runRouteEffect,
   });
-  const published = podReadings(yield* Readings, (name, document) =>
+  const published = podReadings(yield* Readings, facts, (name, document) =>
     canonical(feedDep.reading(name, document)),
   );
   void content.lifecycle.ready.then(published.follow);
   yield* Effect.forkScoped(
     Stream.runForEach(fleet.events, () =>
-      Effect.map(fleet.roster, ({ documents }) => published.modelMoved(documents)),
+      Effect.map(fleet.roster, ({ documents }) => published.follows(documents)),
     ),
   );
   contributionChanged = () => {
@@ -535,7 +535,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
     publishReading: async (pod, body) => {
       await content.settled();
-      return published.put(pod, body, (await runRouteEffect(fleet.roster)).documents);
+      return published.put(pod, body);
     },
     noticesPresence: (caller, presence) => register.beat(caller, presence),
     homesServices,

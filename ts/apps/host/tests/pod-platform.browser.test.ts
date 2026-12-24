@@ -332,6 +332,9 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
       .poll(() => page.evaluate(() => document.body.innerText))
       .toContain("The model changed after the Page read these values.");
     expect(await grid()).toHaveLength(2);
+    await inFrame(page, "{ await (await win.pe.cells()).refresh(); }");
+    expect(await publish(page, PIPES, [row(whole)])).toEqual({ ok: true });
+    expect(await consume()).toMatchObject({ ok: true, modelChanged: true });
     await input.shot(join(shots, "5-model-changed-1600.png"));
     unread = false;
     await host.emitDocumentChanged(6);

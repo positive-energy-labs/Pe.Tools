@@ -17,11 +17,8 @@ interface Held {
 }
 interface Published {
   readonly rows: ReadingRows;
-  readonly models: readonly string[];
-  readonly modelChanged?: true;
+  readonly readAt: number;
 }
-const modelsOf = (documents: readonly FleetDocument[], key: DocumentKey) =>
-  documents.filter(({ act }) => act.key === key).map(documentFreshnessVersion);
 
 function rowsProblem({ fields }: ReadingDeclaration, rows: ReadingRows): string | null {
   const seen = new Set<string>();
@@ -42,9 +39,13 @@ function rowsProblem({ fields }: ReadingDeclaration, rows: ReadingRows): string 
 
 export function podReadings(
   readings: Readings["Service"],
+  facts: { readonly last: number },
   changed: (name: ReadingName, document: DocumentKey) => void,
 ) {
   const held = new Map<ReadingName, Held>();
+  const models = new Map<DocumentKey, { versions: ReadonlySet<string>; movedAt: number }>();
+  const old = (document: DocumentKey, published: Published | undefined) =>
+    published !== undefined && published.readAt <= (models.get(document)?.movedAt ?? -1);
   const declarations = () =>
     new Map(
       podProducts().flatMap(
@@ -69,7 +70,7 @@ export function podReadings(
           return published
             ? Effect.succeed({
                 rows: new Map(published.rows.map(({ subject, ...row }) => [subject, row])),
-                ...(published.modelChanged && { modelChanged: published.modelChanged }),
+                ...(old(document as DocumentKey, published) && { modelChanged: true as const }),
               })
             : Effect.fail(
                 new Refused({
@@ -82,21 +83,20 @@ export function podReadings(
         held.set(name, { declaration, withdraw, rows });
       }
     },
-    modelMoved(documents: readonly FleetDocument[]) {
-      for (const [name, { rows }] of held)
-        for (const [document, published] of rows) {
-          if (published.modelChanged) continue;
-          if (modelsOf(documents, document).every((model) => published.models.includes(model)))
-            continue;
-          rows.set(document, { ...published, modelChanged: true });
-          changed(name, document);
-        }
+    follows(documents: readonly FleetDocument[]) {
+      for (const [document, opened] of Map.groupBy(documents, ({ act }) => act.key)) {
+        const versions = new Set(opened.map(documentFreshnessVersion));
+        const before = models.get(document);
+        const moved = before !== undefined && !versions.isSubsetOf(before.versions);
+        const current = [...held].filter(([, { rows }]) => {
+          const published = rows.get(document);
+          return published && !old(document, published);
+        });
+        models.set(document, { versions, movedAt: moved ? facts.last : (before?.movedAt ?? -1) });
+        if (moved) for (const [name] of current) changed(name, document);
+      }
     },
-    put(
-      pod: string,
-      { name, document, rows }: ReadingPublication,
-      documents: readonly FleetDocument[],
-    ): string | null {
+    put(pod: string, { name, document, rows, readAt }: ReadingPublication): string | null {
       const [owner] = name.split(".");
       if (owner !== pod)
         return `'${name}' belongs to '${owner}'. '${pod}' publishes only names that start with '${pod}.'.`;
@@ -108,9 +108,13 @@ export function podReadings(
       const problem = rows && rowsProblem(reading.declaration, rows);
       if (problem) return `Nothing was published. ${problem}`;
       const before = reading.rows.get(document);
-      if (rows) reading.rows.set(document, { rows, models: modelsOf(documents, document) });
+      const wasOld = old(document, before);
+      if (rows) reading.rows.set(document, { rows, readAt: readAt ?? facts.last + 1 });
       else reading.rows.delete(document);
-      if (before?.modelChanged || JSON.stringify(before?.rows ?? null) !== JSON.stringify(rows))
+      if (
+        wasOld !== old(document, reading.rows.get(document)) ||
+        JSON.stringify(before?.rows ?? null) !== JSON.stringify(rows)
+      )
         changed(name, document);
       return null;
     },

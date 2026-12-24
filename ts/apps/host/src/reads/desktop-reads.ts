@@ -40,7 +40,7 @@ import { routeGraphReads } from "../catalog/routes.ts";
 import { commandTool } from "@pe/product-catalog/actions";
 import { latestTakeoff } from "@pe/rooms-host";
 import type { RouteWorkspace } from "@pe/runtime";
-import { Clock, Effect, Option, Stream } from "effect";
+import { Clock, Effect, Option, Schedule, Stream } from "effect";
 import { z } from "zod";
 import { familiesReads } from "./families.ts";
 import { controlsReads } from "./controls.ts";
@@ -153,10 +153,14 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
     case "shell":
       return shell.full();
     case "machine": {
-      const frame = shell.read().Machine.outcome;
-      if (frame.kind === "failure")
-        return yield* new Refused({ problem: "read.resource", status: 502, message: frame.error });
-      return frame.value;
+      return yield* Effect.suspend(() => {
+        const frame = shell.read().Machine.outcome;
+        return frame.kind === "failure"
+          ? Effect.fail(
+              new Refused({ problem: "read.resource", status: 502, message: frame.error }),
+            )
+          : Effect.succeed(frame.value);
+      }).pipe(Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 20 }));
     }
     case "sdk":
       if (request.read === "holdings")

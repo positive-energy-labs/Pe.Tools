@@ -96,6 +96,7 @@ export const readingPublicationSchema = z.strictObject({
   name: readingNameSchema,
   document: documentKeySchema,
   rows: readingRowsSchema.nullable(),
+  readAt: z.number().int().nonnegative().optional(),
 });
 const readingAnswerSchema = z.discriminatedUnion("ok", [
   z.object({

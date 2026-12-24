@@ -233,6 +233,7 @@
     if (expected && (expected.key !== target || !expected.fence))
       throw Error("Expected the opening of this Page's document.");
   };
+  let modelReadAt;
   const operationRead = async (key, request, expected) => {
     checkOpening(expected);
     if (expected && RUNTIME.operations[key] === "nothing")
@@ -250,8 +251,11 @@
   };
   pe.read = async (key, request = {}, expectedDocument) => {
     const read = key.replace(/^op:/, "");
-    if (Object.hasOwn(RUNTIME.operations, read))
-      return (await json(await operationRead(read, request, expectedDocument))).value ?? null;
+    if (Object.hasOwn(RUNTIME.operations, read)) {
+      const answer = await json(await operationRead(read, request, expectedDocument));
+      modelReadAt = Math.max(modelReadAt ?? 0, answer.seq);
+      return answer.value ?? null;
+    }
     if (expectedDocument) throw Error(`'${read}' selects its evidence in its request`);
     const answer = await json(
       await whenDiscovered(() => client.response("reads.value", { body: { read, args: request } })),
@@ -455,7 +459,10 @@
     const answered = row.result ?? row.evidence?.result;
     const record = answered && typeof answered === "object" ? answered : null;
     pe.lastRun = record;
-    if (row.state === "succeeded" && record?.status === "Succeeded") return record.data ?? null;
+    if (row.state === "succeeded" && record?.status === "Succeeded") {
+      modelReadAt = undefined;
+      return record.data ?? null;
+    }
     const why = (record?.diagnostics || [])
       .filter((d) => d.severity === "Error")
       .map((d) => d.message.split("\n")[0])
@@ -1172,6 +1179,7 @@
     const body = {
       name,
       document: target,
+      ...(modelReadAt !== undefined && { readAt: modelReadAt }),
       rows: rows && rows.map(({ element, ...row }) => ({ subject: subjectOf(element), ...row })),
     };
     const sent = publishing.then(() =>
