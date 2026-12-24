@@ -1,4 +1,4 @@
-import revitAnswers from "../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import { randomUUID } from "node:crypto";
 import { documentKeySchema } from "@pe/host-contracts/agent";

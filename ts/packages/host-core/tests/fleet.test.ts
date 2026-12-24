@@ -1,4 +1,4 @@
-import revitAnswers from "../../host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
+import revitAnswers from "./project-home-answers.json" with { type: "json" };
 import {
   documentKeySchema,
   feedDep,

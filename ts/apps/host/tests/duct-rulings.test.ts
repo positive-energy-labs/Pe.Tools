@@ -1,4 +1,4 @@
-import revitAnswers from "../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { ductSystemsCoreReads } from "../../../products/ducts/host/src/duct-systems/index.ts";
 import { fanRoster, networkCalcsBody } from "../../../products/ducts/host/src/fans/index.ts";
 import { designLayers, ductsCoreReads } from "../../../products/ducts/host/src/index.ts";

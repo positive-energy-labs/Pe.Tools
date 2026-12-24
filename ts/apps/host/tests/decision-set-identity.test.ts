@@ -1,4 +1,4 @@
-import revitAnswers from "../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { decisionFoldersSchema, documentKeySchema, LastPerson } from "@pe/host-contracts/agent";
 import { useHomesConfig } from "@pe/host-contracts/node/product-paths";
 import {

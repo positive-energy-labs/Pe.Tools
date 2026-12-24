@@ -1,4 +1,4 @@
-import revitAnswers from "../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { wrote } from "./write-record.ts";
 import {
   decisionBytes,

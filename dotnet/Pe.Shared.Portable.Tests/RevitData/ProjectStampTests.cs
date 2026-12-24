@@ -70,7 +70,7 @@ public sealed class ProjectStampTests {
 
     private static string HostSample([CallerFilePath] string source = "") =>
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "..",
-            "ts", "packages", "host-contracts", "src", "fixtures", "project-home-answers.json"));
+            "ts", "packages", "host-core", "tests", "project-home-answers.json"));
 
     [Test]
     public void The_answers_Revit_sends_are_the_sample_the_Host_tests_read() {

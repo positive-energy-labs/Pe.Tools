@@ -1,4 +1,4 @@
-import revitAnswers from "../../../../../packages/host-contracts/src/fixtures/project-home-answers.json" with { type: "json" };
+import revitAnswers from "../../../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { snapshot } from "@pe/ducts-domain/test-fixture";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import {
