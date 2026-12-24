@@ -17,6 +17,7 @@ import {
 } from "../../../apps/host/src/decisions-verbs.ts";
 import { authorityForState } from "../../../apps/host/src/local/authority-db.ts";
 import { makeDesktopBlobStore } from "../../../apps/host/src/local/blob-store.ts";
+import { jsonFiles } from "../../../packages/host-internal/src/settings-files.ts";
 import { CaptureKinds } from "../../../packages/host-internal/src/kept-captures.ts";
 import { closeSharedPeDb } from "../../../packages/host-internal/src/sqlite/pe-db.ts";
 import { runEffect } from "../../../packages/host-internal/src/tests/effect-test.ts";
@@ -60,6 +61,7 @@ test("the HVAC package binds separate sheet executors for both Work routes", () 
     const { sheets } = productExecutors({
       decisions,
       cited: cited(root),
+      jsonFiles,
       captures: {
         kept: new CaptureKinds({
           db: authorityForState(state, true),
@@ -246,6 +248,7 @@ test("an authored product folder feeds Host, web and Pea without editing their s
       hostExecutors.productExecutors({
         decisions,
         cited: cited(root),
+        jsonFiles,
         captures: {
           kept: new CaptureKinds({
             db: authorityForState(stateTree(root).directory("host", "assembly"), true),
