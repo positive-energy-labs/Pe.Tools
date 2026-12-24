@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Serialization;
@@ -64,6 +66,30 @@ public sealed class ProjectStampTests {
             Assert.That(ProjectStamp.Report(OwnerBlob.Decode(ProjectStamp.Owner, null), Central, null),
                 Is.EqualTo(new ProjectHomeGetData("unbound", null, null, null, "")));
         });
+    }
+
+    private static string HostSample([CallerFilePath] string source = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "..",
+            "ts", "packages", "host-contracts", "src", "fixtures", "project-home-answers.json"));
+
+    [Test]
+    public void The_answers_Revit_sends_are_the_sample_the_Host_tests_read() {
+        const string elsewhere = @"\\server\share\Copies\Clinic.rvt";
+        var original = new string('a', 32);
+        string Stamped(string set, string? from = null) =>
+            OwnerBlob.Encode(ProjectStamp.Owner, ProjectStamp.Create("Projects/clinic", set, Central, from).Stamp!.ToData());
+        ProjectHomeGetData Answer(string? raw, string central) =>
+            ProjectStamp.Report(OwnerBlob.Decode(ProjectStamp.Owner, raw), central, "ana@firm");
+        var answers = new Dictionary<string, ProjectHomeGetData> {
+            ["unbound"] = Answer(null, Central),
+            ["rebind"] = Answer(OwnerBlob.Encode(ProjectHomePointer.Owner, ProjectHomePointer.Create("Projects/clinic").Pointer!.ToData()), Central),
+            ["bound"] = Answer(Stamped(original), Central),
+            ["movedOrCopy"] = Answer(Stamped(original), elsewhere),
+            ["copied"] = Answer(Stamped(new string('b', 32), original), Central)
+        };
+
+        Assert.That(JsonConvert.SerializeObject(answers, Formatting.Indented, RevitDataJson.Wire),
+            Is.EqualTo(File.ReadAllText(HostSample()).ReplaceLineEndings().TrimEnd()));
     }
 
     [Test]
