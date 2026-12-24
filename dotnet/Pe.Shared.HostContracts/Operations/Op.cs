@@ -146,13 +146,13 @@ public static class OpRegistry {
     public static IReadOnlyDictionary<string, Op> Read(IEnumerable<Assembly> assemblies, params object[] handlers) {
         var discovered = new Dictionary<string, Op>(StringComparer.Ordinal);
         foreach (var type in assemblies.SelectMany(assembly => assembly.GetTypes()))
-            Add(type, BindingFlags.Static, null);
+            Add(type, null);
         foreach (var handler in handlers)
-            Add(handler.GetType(), default, handler);
+            Add(handler.GetType(), handler);
         return discovered;
 
-        void Add(Type type, BindingFlags also, object? target) {
-            foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | also)) {
+        void Add(Type type, object? target) {
+            foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)) {
                 if (GetOpAttribute(method) is not { } attribute) continue;
                 var op = Create(attribute, method, target);
                 if (discovered.TryGetValue(op.Key, out var existing) && !existing.SameHandler(op))
