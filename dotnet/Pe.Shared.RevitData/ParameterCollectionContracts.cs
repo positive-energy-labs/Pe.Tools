@@ -1,10 +1,6 @@
 
 namespace Pe.Shared.RevitData;
 
-public record ParameterCollectionRequest(
-    LoadedFamiliesFilter? Filter = null
-);
-
 public record ParameterCollectionArtifact(
     string RunId,
     string Engine,
