@@ -75,7 +75,7 @@ effectTest(
                 }),
               ),
               lifecycleLayer,
-              Layer.succeed(LastPerson, { read: Effect.succeedNone }),
+              Layer.succeed(LastPerson, { read: Effect.succeedNone, first: Effect.succeedNone }),
             ),
           ),
         ),

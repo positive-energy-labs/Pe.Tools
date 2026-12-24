@@ -7,6 +7,7 @@ import {
   refusalText,
   staleUnder,
   workKey,
+  workProblemSchema,
   workQuery,
   type WorkStepRequest,
   type DocumentKey,
@@ -16,6 +17,7 @@ import {
   type RouteStatePatch,
   type RouteStateWriteResult,
   type WorkKey,
+  type WorkProblem,
 } from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed";
@@ -54,6 +56,7 @@ export interface WorkDoor {
 
 interface Held<T> {
   readonly doc: T;
+  readonly problems: readonly WorkProblem[];
   readonly revision: number;
   readonly seq: number;
 }
@@ -69,7 +72,12 @@ interface WorkPorts {
   readonly client: Pick<typeof peClient, "response">;
 }
 
-const viewSchema = z.object({ doc: z.unknown(), revision: z.number(), seq: z.number() });
+const viewSchema = z.object({
+  doc: z.unknown(),
+  problems: z.array(workProblemSchema),
+  revision: z.number(),
+  seq: z.number(),
+});
 
 async function writeResult(response: Response): Promise<RouteStateWriteResult> {
   const wire = await response.json().catch(() => null);
@@ -123,7 +131,7 @@ export function openWork<TSchema extends z.ZodType>(
         const response = await client.response("work.get", input, { signal });
         if (!response.ok) throw Error(`Work read refused (${response.status})`);
         const view = viewSchema.parse(await response.json());
-        const value = { doc: schema.parse(view.doc), revision: view.revision, seq: view.seq };
+        const value = { ...view, doc: schema.parse(view.doc) };
         if (!signal.aborted) latestHeld = value;
         return { value, error: null, loading: false };
       } catch (error: unknown) {
@@ -167,7 +175,14 @@ export function openWork<TSchema extends z.ZodType>(
     return {
       result: { ok: true as const, revision: result.revision },
       ...(doc.success
-        ? { value: { ...held, doc: doc.data, revision: result.revision } }
+        ? {
+            value: {
+              ...held,
+              doc: doc.data,
+              problems: result.problems,
+              revision: result.revision,
+            },
+          }
         : { reload: true }),
     };
   };
@@ -299,6 +314,7 @@ export function useWork<TSchema extends z.ZodType>(
   return {
     key: work.key,
     doc: value?.doc,
+    problems: value?.problems ?? [],
     revision: value?.revision,
     seq: value?.seq,
     loading,

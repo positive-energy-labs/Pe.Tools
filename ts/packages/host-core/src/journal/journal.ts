@@ -81,7 +81,7 @@ import {
 import { FactClock } from "../reads/fact-clock.ts";
 import { workInput } from "../selection/inputs.ts";
 import { sha256Hex } from "../sha256.ts";
-import { canonicalJson, sameJson, workAddress } from "./json.ts";
+import { canonicalJson, sameJson, valueAt, workAddress } from "./json.ts";
 import { projectWorks } from "./work-timeline.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
 import {
@@ -766,7 +766,13 @@ export function makeWorkRoutes(): WorkRoutes["Service"] {
     },
     read: (route, doc) => {
       const problems = rules.get(route)?.problems ?? (() => []);
-      return { doc: usableWork(problems, doc), problems: problems(doc) };
+      return {
+        doc: usableWork(problems, doc),
+        problems: problems(doc).map((problem) => ({
+          ...problem,
+          stored: valueAt(doc, problem.path),
+        })),
+      };
     },
     defaults: (route) => rules.get(route)?.defaults?.() ?? {},
     register: (route, entry) => {
