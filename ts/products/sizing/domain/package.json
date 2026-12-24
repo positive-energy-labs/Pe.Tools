@@ -13,12 +13,10 @@
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
-    "@pe/loads-contract": "workspace:*",
     "@pe/sizing-contract": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",
-    "effect": "catalog:",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:"
   }

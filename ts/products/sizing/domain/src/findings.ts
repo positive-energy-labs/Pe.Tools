@@ -181,7 +181,7 @@ export function judgeUnit(unit: Judged): Finding[] {
         : unit.undecided;
   const review = staged ? null : "review";
 
-  const [sensible, latent] = lines;
+  const latent = lines.find(({ line }) => line === "latent");
   const spareLatent =
     typeof latent?.capacity === "number" && latent.load !== null && latent.capacity > latent.load;
   const alone = systems.filter(({ hasIndoorUnit }) => !hasIndoorUnit).length;
