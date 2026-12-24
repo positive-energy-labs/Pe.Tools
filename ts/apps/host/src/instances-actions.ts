@@ -61,6 +61,7 @@ import { Effect, Option } from "effect";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, constants, copyFile, lstat, mkdir, realpath } from "node:fs/promises";
+import { unescape } from "node:querystring";
 import { dirname, extname, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
@@ -635,7 +636,7 @@ const revitWords = (row: SessionRow, start: InstancesStart | null) => {
 };
 
 const cloudTitle = (source: string) =>
-  decodeURIComponent(source.replace(/^cloud:/i, "").replace(/^.*\//, "")).replace(/^\{[^}]*\}/, "");
+  unescape(source.replace(/^cloud:/i, "").replace(/^.*\//, "")).replace(/^\{[^}]*\}/, "");
 
 function openWords(
   launch: InstancesLaunch,

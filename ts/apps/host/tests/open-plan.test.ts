@@ -19,7 +19,7 @@ const front = (documents: readonly DocumentInfo[] = []) => {
 };
 const PROJECT = "11111111-2222-3333-4444-555555555555";
 const MODEL = "66666666-7777-8888-9999-000000000000";
-const cloud = `cld://US/{${PROJECT}}Riverside/{${MODEL}}Cloud%20tower.rvt`;
+const cloud = `cld://US/{${PROJECT}}Riverside/{${MODEL}}Cloud%20tower%.rvt`;
 const openDocument = (over: Partial<DocumentInfo>): DocumentInfo => ({
   centralFreshnessAtObservation: null,
   centralPath: null,
@@ -107,8 +107,8 @@ describe("opening says what it will do, then does exactly that", () => {
   });
 
   test.each([
-    ["keep", /Opens this computer's copy of the cloud model Cloud tower\.rvt .* keeps any work/],
-    ["discard", /^Drops any work .* Cloud tower\.rvt .* the dropped work cannot be recovered\.$/],
+    ["keep", /Opens this computer's copy of the cloud model Cloud tower%\.rvt .* keeps any work/],
+    ["discard", /^Drops any work .* Cloud tower%\.rvt .* the dropped work cannot be recovered\.$/],
   ])("a cloud model, %s", async (unsynced, says) => {
     const h = await world();
     const plan = await h.plan({ source: cloud, unsynced });
