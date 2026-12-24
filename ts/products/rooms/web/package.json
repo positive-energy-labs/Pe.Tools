@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./house": "./src/house.tsx",
     "./takeoffs": "./src/takeoffs.tsx",
     "./screen": "./src/screen.tsx"
   },

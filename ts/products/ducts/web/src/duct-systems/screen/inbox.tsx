@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { Ban, EyeOff, Fan, Link, Pencil } from "lucide-react";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import type { LossesWork } from "../../work.ts";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DecisionsReading } from "@pe/host-contracts/agent";
 import { List, Scroll, useCollection, type Node, type Query } from "@pe/ui/list";
 import { Select, footnotes } from "@pe/ui/teach";
 import { Button, Chip, Empty } from "@pe/ui/write";
@@ -13,7 +13,7 @@ import {
   type ShowElementsResult,
 } from "@pe/web-kernel/revit/element-target";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
-import { rulingPatches, verdictPatches } from "./assumptions.tsx";
+import { rulingPatches } from "./assumptions.tsx";
 import { encounterPatches } from "@pe/ducts-contract/duct-systems/ducts";
 import {
   compactStatus,
@@ -25,6 +25,7 @@ import {
   type InboxItem,
   type RowVerb,
 } from "@pe/ducts-domain/duct-systems/inbox-rows";
+import type { RulingDraft } from "@pe/ducts-domain/rulings";
 import { writeRow, type WriteVerbs, type RulingRow } from "./inbox-write.tsx";
 import { RuleAssignment } from "./rule-assignment.tsx";
 import { Subjects, revit, useParts } from "./words.tsx";
@@ -33,7 +34,7 @@ type InboxWork = {
   doc: DuctsDesign | null;
   revision: number | null;
   write: LossesWork["write"];
-  store: DuctSnapshot["store"];
+  decisions: DecisionsReading | null;
 };
 
 export interface FanVerbs {
@@ -54,6 +55,7 @@ type Line = RulingRow | { head: string; key: string };
 export function Inbox({
   groups,
   work,
+  onRole,
   onFocusCell,
   write,
   heal,
@@ -66,6 +68,7 @@ export function Inbox({
 }: {
   groups: Record<Exclude<InboxGroup, "write">, readonly InboxItem[]>;
   work: InboxWork;
+  onRole: (role: RulingDraft) => void;
   onFocusCell: (cell: CellRef) => void;
   write: WriteVerbs;
   heal: FanVerbs;
@@ -123,18 +126,19 @@ export function Inbox({
             verb.says,
             () =>
               void work.write(
-                verdictPatches(work.doc, verb.key, verb.on ? "unset" : verb.verdict, work.store),
+                rulingPatches(
+                  work.doc,
+                  work.decisions,
+                  "assumptions",
+                  verb.key,
+                  verb.on ? null : verb.verdict,
+                ),
               ),
             { pressed: verb.on },
           );
         case "role":
-          return make(
-            `r${i}`,
-            <Fan {...ICON} />,
-            verb.label,
-            verb.says,
-            () =>
-              void work.write(rulingPatches(work.doc, work.store, "roles", verb.key, verb.role)),
+          return make(`r${i}`, <Fan {...ICON} />, verb.label, verb.says, () =>
+            onRole({ segment: "roles", key: verb.key, to: verb.role }),
           );
         case "airflow":
           return worded ? (
@@ -172,7 +176,7 @@ export function Inbox({
         }
       }
     },
-    [work, heal, fan, onFocusCell, cells, observation, selecting],
+    [work, heal, fan, onRole, onFocusCell, cells, observation, selecting],
   );
   const verbsOf = useCallback(
     (item: InboxItem, worded: boolean) => item.verbs.map((verb, i) => verbButton(verb, i, worded)),

@@ -4,14 +4,13 @@ using Pe.Revit.Compat;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
 using Pe.Shared.HostContracts.Scripting;
+using Pe.Shared.RevitData;
 using Pe.Shared.Scripting.Diagnostics;
 
 namespace Pe.Revit.Scripting.Execution;
 
 internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDiagnostic> diagnostics, Document? document) {
     private readonly string? _title = document?.Title;
-    private readonly string? _openId = document != null && PeDocumentIdentity.TryGetOpenId(document, out var id) ? id : null;
-    private readonly string? _key = document != null && PeDocumentIdentity.TryGetKey(document, out var key) ? key.Value : null;
     private readonly List<(int Before, ScriptFailure Failure)> _raised = [];
 
     public void OnFailures(object? sender, FailuresProcessingEventArgs args) =>
@@ -57,52 +56,29 @@ internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDi
         var commits = target.Where(change => !change.RolledBack).ToList();
         var rolled = commits.Count == 0 && target.Count > 0;
         if (rolled) commits = target;
-        HashSet<long> added = [], modified = [], deleted = [];
-        foreach (var change in commits) {
-            var ids = change.Ids!;
-            added.UnionWith(ids.Added);
-            modified.UnionWith(ids.Modified.Where(id => !added.Contains(id)));
-            foreach (var id in ids.Deleted) {
-                modified.Remove(id);
-                if (!added.Remove(id)) deleted.Add(id);
-            }
-        }
-        var others = all.Where(change => change.Ids == null && !change.Contained)
-            .Select((change, index) => (change, index))
-            .GroupBy(item => item.change.OpenId ?? $"unidentified-{item.index}", item => item.change)
-            .Select(group => {
-                var first = group.First();
-                var open = first.OpenId != null && PeDocumentIdentity.TryGetKey(first.OpenId, out _);
-                return new ScriptDocumentChange(first.DocumentKey, first.OpenId, first.DocumentTitle,
-                    group.SelectMany(c => c.Transactions).ToList(), group.Sum(c => c.Added), group.Sum(c => c.Modified),
-                    group.Sum(c => c.Deleted), window.Unconfirmed || window.Overlapped || !open ? null : true);
-            }).ToList();
+        var foreign = all.Where(change => change.Ids == null && !change.Contained);
 
         var names = commits.SelectMany(change => change.Transactions).ToList();
-        bool? kept = window.Unconfirmed || window.Overlapped || document is { IsValidObject: false }
-            ? null : !rolled && ((!preview && !failed) || commits.Count != 0);
-        var counts = $"{added.Count} added, {modified.Count} modified, {deleted.Count} deleted";
+        var kept = WriteReceipts.Kept(window.Unconfirmed || window.Overlapped || document is { IsValidObject: false },
+            rolled, commits.Count != 0, !preview && !failed);
         var where = this._title == null ? "the target" : $"'{this._title}'";
-        var summary = kept switch {
-            null => $"Could not confirm the final state of {where}. Observed {counts}.",
-            true when commits.Count != 0 => $"{(failed ? "The script did not finish. " : "")}Committed in {where}: {counts}.",
-            false when rolled => $"Changes rolled back in {where}: {counts}.",
-            _ => $"No committed element changes observed in {where}."
-        };
-        foreach (var other in others)
-            summary += $" Observed commits in '{other.Title}' ({other.DocumentKey}): {string.Join(", ", other.Transactions)}.";
-        foreach (var failure in output.Failures.Where(f => f.Outcome == ScriptFailureOutcome.RolledBack))
-            summary += $" Revit rolled back '{failure.Transaction}': {failure.Message}";
-        if (window.Overlapped) summary += " Another operation overlapped this run.";
-        static ScriptChangedIds Bound(HashSet<long> ids) => new(ids.OrderBy(id => id).Take(2000).ToList(), ids.Count);
         var group = commits.Select(c => c.UndoGroup).Distinct().ToList() is [var single] ? single : null;
         var undo = kept == true ? group?.Name ?? (names.Count == 1 ? names[0] : null) : null;
         var ungrouped = kept == true && undo == null && names.Count > 1 ? "No single undo entry was observed." : null;
-        output.Changes = new ScriptChanges(Bound(added), Bound(modified), Bound(deleted), names, kept, summary,
-            undo, ungrouped, window.Overlapped, this._key, others, this._openId);
+        var summary = (output.Changes = window.Receipt([.. commits, .. foreign], kept, counts => {
+            var text = kept switch {
+                null => $"Could not confirm the final state of {where}. Observed {counts}.",
+                true when commits.Count != 0 => $"{(failed ? "The script did not finish. " : "")}Committed in {where}: {counts}.",
+                false when rolled => $"Changes rolled back in {where}: {counts}.",
+                _ => $"No committed element changes observed in {where}."
+            };
+            foreach (var failure in output.Failures.Where(f => f.Outcome == ScriptFailureOutcome.RolledBack))
+                text += $" Revit rolled back '{failure.Transaction}': {failure.Message}";
+            return window.Overlapped ? text + " Another operation overlapped this run." : text;
+        }, undo, ungrouped)).Summary;
         if (window.RecoveryUncertain)
             diagnostics.Add(ScriptDiagnosticFactory.Error("transaction", summary));
-        else if (kept == null || failed || others.Count != 0 || output.Failures.Any(f => f.Outcome == ScriptFailureOutcome.RolledBack))
+        else if (kept == null || failed || output.Changes.OtherDocuments is { Count: > 0 } || output.Failures.Any(f => f.Outcome == ScriptFailureOutcome.RolledBack))
             diagnostics.Add(ScriptDiagnosticFactory.Warning("transaction", summary));
     }
 }

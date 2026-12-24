@@ -5,12 +5,16 @@ import {
   decisionKeyCode,
   readDecision,
   standing,
+  type Caller,
   type DecisionDraft,
   type DecisionFile,
   type DecisionKey,
   type DecisionSetId,
+  type decisionsCommands,
+  type DocumentKey,
   type PersonKey,
 } from "@pe/host-contracts/agent";
+import type { z } from "zod";
 import { cacheDecision } from "../cache/schema.ts";
 import {
   CacheDb,
@@ -28,23 +32,40 @@ export interface DecisionPlace {
   readonly label: string;
   readonly rootChars: number;
 }
+type ReadPlace = Omit<DecisionPlace, "rootChars">;
+
+type RecordInput = z.output<(typeof decisionsCommands)["decisions.record"]["input"]>;
+export interface DocumentDecisions {
+  record(
+    input: RecordInput,
+    document: { readonly key: DocumentKey },
+    caller: Caller,
+  ): Effect.Effect<unknown, Refused>;
+}
 
 export const DECISION_PATH_LIMIT = 290;
 const FILE = /^([0-9a-f]{64})\.json$/;
 const STORE_CHARS = "/.pe/decisions/".length + 32 + "/".length + 64 + ".json".length;
 
-const inHome = (place: DecisionPlace, relPath: string): ContentAddress => ({
+const inHome = (place: ReadPlace, relPath: string): ContentAddress => ({
   tier: "project",
   homeId: place.homeId,
   relPath,
 });
-const setFolder = (place: DecisionPlace, set: DecisionSetId) =>
-  inHome(place, `.pe/decisions/${set}`);
-const fileAt = (place: DecisionPlace, set: DecisionSetId, sha256: string) =>
+export const decisionFolder = (set: DecisionSetId) => `.pe/decisions/${set}`;
+const setFolder = (place: ReadPlace, set: DecisionSetId) => inHome(place, decisionFolder(set));
+const fileAt = (place: ReadPlace, set: DecisionSetId, sha256: string) =>
   inHome(place, `.pe/decisions/${set}/${sha256}.json`);
 const blobAt = (place: DecisionPlace, sha256: string) => inHome(place, `.pe/blobs/${sha256}`);
 
-const unreachable = (place: DecisionPlace) => (cause: ContentError) =>
+export const MOVED_OR_COPY =
+  "This model is open from somewhere other than where it was stamped. Answer moved or copy first; until then Pe does not know which decision set it belongs to.";
+export const lastRulings = (folder: string, held: boolean) =>
+  `The project folder ${folder} cannot be reached from this computer right now. ${held ? "Pe is using the last rulings this computer read from it; anything newer is missing." : "No rulings from it are saved on this computer, so none are used; that is not the same as nothing decided."}`;
+export const folderUnreachable = (folder: string) =>
+  `The project folder ${folder} cannot be reached from this computer right now. Pe cannot say what has been decided there; that is not the same as nothing decided.`;
+
+const unreachable = (place: ReadPlace) => (cause: ContentError) =>
   new Refused({
     problem: "decision.folder-unreachable",
     status: 503,
@@ -78,24 +99,30 @@ const put = (address: ContentAddress, bytes: Uint8Array, sha256: string) =>
     ),
   );
 
-const wholeNames = (place: DecisionPlace, set: DecisionSetId) =>
+const wholeNames = (place: ReadPlace, set: DecisionSetId) =>
   Effect.flatMap(ContentStore, (content) => content.names(setFolder(place, set))).pipe(
     Effect.map((names) => names.flatMap((name) => FILE.exec(name)?.[1] ?? [])),
     Effect.mapError(unreachable(place)),
   );
 
-export const foldDecisions = Effect.fn("decisions.fold")(function* (place: DecisionPlace) {
+type CacheRead = Parameters<Parameters<(typeof CacheDb)["Service"]["read"]>[0]>[0];
+const heldFiles = (set: DecisionSetId) => (db: CacheRead) =>
+  db
+    .select()
+    .from(cacheDecision)
+    .where(eq(cacheDecision.setId, set))
+    .orderBy(cacheDecision.sha256)
+    .all()
+    .flatMap(({ sha256, json }): DecisionFile[] => {
+      const read = readDecision(new TextEncoder().encode(json));
+      return read.ok ? [{ sha256, decision: read.decision }] : [];
+    });
+
+export const foldDecisions = Effect.fn("decisions.fold")(function* (place: ReadPlace) {
   const content = yield* ContentStore;
   const cache = yield* CacheDb;
   const present = yield* wholeNames(place, place.set);
-  const here = and(eq(cacheDecision.homeId, place.homeId), eq(cacheDecision.setId, place.set));
-  const folded = (db: Parameters<Parameters<typeof cache.read>[0]>[0]) =>
-    db
-      .select({ sha256: cacheDecision.sha256, json: cacheDecision.json })
-      .from(cacheDecision)
-      .where(here)
-      .all();
-  const held = new Set((yield* cache.read(folded)).map((row) => row.sha256));
+  const held = new Set((yield* cache.read(heldFiles(place.set))).map((file) => file.sha256));
   const arrived = yield* Effect.forEach(
     present.filter((sha256) => !held.has(sha256)),
     (sha256) =>
@@ -109,19 +136,16 @@ export const foldDecisions = Effect.fn("decisions.fold")(function* (place: Decis
       ),
     { concurrency: 8 },
   );
-  yield* cache.tx("decisions.fold", (tx) => {
+  const files = yield* cache.tx("decisions.fold", (tx) => {
     tx.delete(cacheDecision)
-      .where(present.length ? and(here, notInArray(cacheDecision.sha256, present)) : here)
+      .where(and(eq(cacheDecision.setId, place.set), notInArray(cacheDecision.sha256, present)))
       .all();
     for (const row of arrived.flat())
       tx.insert(cacheDecision)
-        .values({ homeId: place.homeId, setId: place.set, ...row })
+        .values({ setId: place.set, ...row })
         .onConflictDoNothing()
         .all();
-  });
-  const files = (yield* cache.read(folded)).flatMap(({ sha256, json }): DecisionFile[] => {
-    const read = readDecision(new TextEncoder().encode(json));
-    return read.ok ? [{ sha256, decision: read.decision }] : [];
+    return heldFiles(place.set)(tx);
   });
   return { files, unusable: present.length - files.length };
 });
@@ -131,26 +155,33 @@ const standingOf = (files: readonly DecisionFile[], key: DecisionKey) => {
   return standing(files.filter((file) => decisionKeyCode(file.decision.key) === code));
 };
 
-export const readDecisions = (place: DecisionPlace, only?: DecisionKey) =>
-  Effect.map(foldDecisions(place), ({ files, unusable }) => {
-    const keys = new Map<string, DecisionKey>();
-    const heard = new Map<PersonKey, string>();
-    for (const { decision } of files) {
-      keys.set(decisionKeyCode(decision.key), decision.key);
-      if ((heard.get(decision.recordedBy) ?? "") < decision.recordedAt)
-        heard.set(decision.recordedBy, decision.recordedAt);
-    }
-    return {
-      decisions: (only ? [only] : [...keys.values()]).map((key) => ({
-        key,
-        ...standingOf(files, key),
-      })),
-      heard: [...heard]
-        .map(([person, lastRecordedAt]) => ({ person, lastRecordedAt }))
-        .sort((a, b) => (a.person < b.person ? -1 : 1)),
-      unusable,
-    };
-  });
+const readingOf = (files: readonly DecisionFile[], unusable: number, only?: DecisionKey) => {
+  const keys = new Map<string, DecisionKey>();
+  const heard = new Map<PersonKey, string>();
+  for (const { decision } of files) {
+    keys.set(decisionKeyCode(decision.key), decision.key);
+    if ((heard.get(decision.recordedBy) ?? "") < decision.recordedAt)
+      heard.set(decision.recordedBy, decision.recordedAt);
+  }
+  return {
+    decisions: (only ? [only] : [...keys.values()]).map((key) => ({
+      key,
+      ...standingOf(files, key),
+    })),
+    heard: [...heard]
+      .map(([person, lastRecordedAt]) => ({ person, lastRecordedAt }))
+      .sort((a, b) => (a.person < b.person ? -1 : 1)),
+    unusable,
+  };
+};
+
+export const readDecisions = (place: ReadPlace, only?: DecisionKey) =>
+  Effect.map(foldDecisions(place), ({ files, unusable }) => readingOf(files, unusable, only));
+export const lastReadDecisions = (set: DecisionSetId) =>
+  Effect.flatMap(CacheDb, (cache) => cache.read(heldFiles(set))).pipe(
+    Effect.orElseSucceed(() => []),
+    Effect.map((files) => readingOf(files, 0)),
+  );
 
 export const recordDecision = Effect.fn("decisions.record")(function* (
   place: DecisionPlace,

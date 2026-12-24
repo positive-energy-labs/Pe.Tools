@@ -1,3 +1,4 @@
+using Pe.Shared.RevitData;
 using System.Runtime.ExceptionServices;
 using Autodesk.Revit.DB;
 using Pe.Revit.Extensions.ProjDocument;
@@ -34,8 +35,8 @@ internal sealed class RehearsalStepContext(Document document, RehearsalRunSpec s
     }
 
     private IEnumerable<ObservedIds> Changes => window.Changes.Select(c => c.Ids).OfType<ObservedIds>();
-    public IEnumerable<long> CollectTouchedElementIds() => this.Changes.SelectMany(c => c.Added.Concat(c.Modified)).Distinct();
-    public IEnumerable<long> Added => this.Changes.SelectMany(c => c.Added).Distinct();
+    public IEnumerable<long> CollectTouchedElementIds() => this.Changes.SelectMany(c => c.Added.Concat(c.Modified)).Select(e => e.Id).Distinct();
+    public IEnumerable<long> Added => this.Changes.SelectMany(c => c.Added).Select(e => e.Id).Distinct();
     public IEnumerable<long> Deleted => this.Changes.SelectMany(c => c.Deleted).Except(this.Added);
     public IReadOnlyList<Element> Created() => this.Added.Select(id => document.GetElement(id.ToElementId())).OfType<Element>().ToArray();
     public IReadOnlyList<string> CollectCreatedUniqueIds() => this.Created().Select(e => e.UniqueId).ToArray();

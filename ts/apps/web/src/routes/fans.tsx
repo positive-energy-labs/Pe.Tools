@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { cellPatches } from "@pe/host-contracts/agent";
+import { cellPatches, type Consumed } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
 import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
@@ -140,7 +140,12 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
         },
       });
       const waiting = unreviewedNote(hvac.work.doc);
-      return { sentence: [waiting, sentence].filter(Boolean).join(" "), rows };
+      const { consumed } = result.seal.work as { consumed: readonly Consumed[] };
+      const planned = consumed.find(
+        (item) => item.kind === "work" && item.probe.handle.key.route === "duct-systems",
+      );
+      const ducts = unreviewedNote(planned?.expected, " on the Ducts page; review them there");
+      return { sentence: [waiting, ducts, sentence].filter(Boolean).join(" "), rows };
     },
   } satisfies ComponentProps<typeof ReviewedCommandButton>;
 
@@ -186,7 +191,10 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
   return {
     ...displayed,
     words,
-    status: withWarnings(hvac.statusOf(calc, "Loading Fans…"), warned),
+    status: withWarnings(
+      hvac.statusOf(calc, "Loading Fans…"),
+      warned ?? calc.data?.rulings.note ?? null,
+    ),
     verbs: [<ReviewedCommandButton key="losses" {...writeVerb} />, ...(putBack ? [putBack] : [])],
     subject: fanSubject.door,
     attention,

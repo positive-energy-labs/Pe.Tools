@@ -61,6 +61,7 @@ const prepareHeal = Effect.fn("Ducts.prepareHeal")(function* ({
   intent,
   snapshot,
   design,
+  decisions,
 }: DuctActionPreparation) {
   if (!intent.groups?.length)
     return yield* productRefusal("Stage writeIntent.groups in Work before healing");
@@ -71,7 +72,10 @@ const prepareHeal = Effect.fn("Ducts.prepareHeal")(function* ({
       ? Effect.succeed(healRequestGroup(found))
       : Effect.fail(productRefusal(`Group ${group} has nothing to heal`));
   });
-  return { input: { groups }, dependencies: ductWriteEvidence(snapshot) };
+  return {
+    input: { groups },
+    dependencies: { snapshot: ductWriteEvidence(snapshot), decisions: decisions?.decisions },
+  };
 });
 const prepareFanAssignment = Effect.fn("Ducts.prepareFanAssignment")(function* ({
   intent,
@@ -88,6 +92,7 @@ const prepareFanAssignment = Effect.fn("Ducts.prepareFanAssignment")(function* (
 
 export const heal = ductActionBody(
   {
+    ruled: true,
     snapshot: (intent, read) => healSnapshot(intent.groups ?? [], read),
     derive: prepareHeal,
     entry: {
@@ -104,6 +109,7 @@ export const heal = ductActionBody(
 
 export const assignFan = ductActionBody(
   {
+    ruled: true,
     snapshot: (intent, read) =>
       intent.fan
         ? read({ kind: "systems", systemIds: [intent.fan.systemId] })

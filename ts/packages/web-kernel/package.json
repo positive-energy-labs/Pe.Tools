@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./attention": "./src/attention.tsx",
+    "./decisions": "./src/decisions.tsx",
     "./declutter": "./src/declutter.ts",
     "./element-index": "./src/element-index.ts",
     "./host/build-stamp": "./src/host/build-stamp.ts",

@@ -129,7 +129,6 @@ export const storeOf = (
   terminals: {},
   terminalFlows: {},
   equipmentFlows: {},
-  verdicts: {},
   roles: {},
   ...over,
 });

@@ -156,6 +156,22 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
     expect(reviewed.ratedEsp[FAN].edit.acceptedBy).toBeTruthy();
     await summary(null, "6-summary-0");
 
+    const verdict = {
+      at: "cell" as const,
+      product: "duct-systems",
+      cell: "assumptions",
+      subject: "open-end:fixture-100:0",
+    };
+    const inDucts = (edits: CellWrite[]) => host.edit("pea", edits, "Rule", "duct-systems");
+    expect(
+      await inDucts([{ target: verdict, value: { kind: "verdict", verdict: "ignore" } }]),
+    ).toMatchObject({ ok: true });
+    await summary(
+      "Nobody has reviewed 1 value from Pea on the Ducts page; review them there.",
+      "6b-summary-ducts",
+    );
+    expect(await inDucts([{ target: verdict, value: null }])).toMatchObject({ ok: true });
+
     await undo();
     await waiting([1]);
     expect((await host.doc()).equipmentFlows[FAN]).toEqual(proposed.equipmentFlows[FAN]);

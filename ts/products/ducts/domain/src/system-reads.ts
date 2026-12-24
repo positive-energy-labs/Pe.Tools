@@ -88,12 +88,6 @@ export function systemReadCoverage(snapshot: NetworkSnapshot | null, roster: Duc
 // TODO: 2026-12-21 Retry smaller batches if sixteen systems on one shared network exceed the 16 MiB frame.
 export const SYSTEMS_PER_READ = 16;
 
-export const nextSystemsRead = (
-  wanted: readonly number[],
-  read: ReadonlySet<number>,
-  size = SYSTEMS_PER_READ,
-): number[] => [...new Set(wanted)].filter((id) => !read.has(id)).slice(0, size);
-
 const byKey = <T>(items: Iterable<T>, key: (item: T) => string | number) => [
   ...new Map([...items].map((item) => [key(item), item] as const)).values(),
 ];

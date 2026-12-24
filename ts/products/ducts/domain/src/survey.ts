@@ -14,7 +14,6 @@ import {
   type RoomFlows,
   type TerminalFlow,
 } from "./terminal-flows.ts";
-import { withStoredRulings } from "./rulings.ts";
 import { passiveOf, unitRoles, type UnitRole } from "./unit-roles.ts";
 import type { Capture } from "./capture.ts";
 import type { DuctSnapshot } from "./types.ts";
@@ -110,7 +109,6 @@ export function survey(
   work: DuctsDesign | null,
   roomFlows?: RoomFlows,
 ): Survey {
-  work = withStoredRulings(work, snapshot.store, snapshot);
   const hit = last.get(snapshot);
   if (!roomFlows && hit && hit.work === work) return hit.survey;
   const t = tolerated(snapshot, work);

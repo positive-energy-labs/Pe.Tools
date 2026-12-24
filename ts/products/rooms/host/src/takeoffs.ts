@@ -24,7 +24,10 @@ import { product, takeoffsWork } from "@pe/rooms-contract/product";
 import { applyStaged, buildRhvacInsert, rhvacRunnerOps } from "./rhvac-portable.ts";
 
 const { commands } = product;
-export type Deps = Pick<HostOffers, "cache" | "captures" | "documentMark" | "rhvac">;
+export type Deps = Pick<
+  HostOffers,
+  "cache" | "captures" | "documentMark" | "rhvac" | "readings" | "decisions"
+>;
 export const takeoffs = (deps: Pick<Deps, "captures">) =>
   deps.captures.kept.of("takeoff", product.captures.takeoff);
 

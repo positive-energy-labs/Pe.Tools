@@ -14,6 +14,7 @@ export type Cell<D extends SchemaDomain = Domain, K extends CellKey = CellKey> =
   readonly label?: string;
   readonly default?: DomainValue<D>;
   readonly deletable?: true;
+  readonly choice?: true;
   readonly record?: SubjectRecord;
 };
 type CellOptions<D extends SchemaDomain, K extends CellKey> = Pick<
@@ -21,6 +22,7 @@ type CellOptions<D extends SchemaDomain, K extends CellKey> = Pick<
   "label" | "default"
 > & {
   deletable?: K extends "route" ? never : true;
+  choice?: K extends "route" ? true : never;
   record?: K extends "route" ? never : SubjectRecord;
 };
 export function cellFor<Allowed extends SchemaDomain = Domain>() {

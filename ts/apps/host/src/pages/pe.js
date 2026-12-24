@@ -568,7 +568,8 @@
       }
       return elements;
     };
-    const ids = (changes, ...kinds) => kinds.flatMap((kind) => changes?.[kind]?.ids || []);
+    const ids = (changes, ...kinds) =>
+      kinds.flatMap((kind) => (changes?.[kind]?.elements || []).map((element) => element.id));
     const before = await read([...new Set(expect)]);
     const data = await pe.script(script, { input, timeoutSeconds, expectedDocument });
     const changes = pe.lastRun?.changes ?? null;

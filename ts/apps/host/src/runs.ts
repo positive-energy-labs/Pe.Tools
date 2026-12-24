@@ -141,6 +141,29 @@ function nativeTouchedRows(receipt: ActionReceipt): NoticeDraft[] {
         },
       ];
     const failedWrite = step.touched?.kind === "wrote" && step.state !== "succeeded";
+    const raised =
+      step.touched?.kind === "wrote" && !failedWrite ? step.touched.record.failures : [];
+    if (raised.length)
+      return [
+        {
+          key: `native:${step.id}`,
+          group: "unread" as const,
+          revision: 0,
+          verb: "warned",
+          what: step.key,
+          where: callerWord(receipt.caller),
+          says: `Revit raised ${raised.length === 1 ? "a warning" : `${raised.length} warnings`} on this write: ${raised[0]!.message}`,
+          detail: raised
+            .map(
+              (failure) =>
+                `${failure.severity}, ${failure.fate}: ${failure.message} (${failure.elements.length} element${failure.elements.length === 1 ? "" : "s"})`,
+            )
+            .join("\n"),
+          at: receipt.startedAt,
+          url: null,
+          refusal: "No address yet: this receipt has no page",
+        },
+      ];
     if (
       !step.touched ||
       (!failedWrite && !["restoreFailed", "unknown"].includes(step.touched.kind))

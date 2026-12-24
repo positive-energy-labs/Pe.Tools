@@ -1,10 +1,8 @@
 import type { RouteStatePatch } from "@pe/host-contracts/agent";
-import type { withStoredRulings } from "@pe/ducts-domain/rulings";
-
-type DuctWork = NonNullable<Parameters<typeof withStoredRulings>[0]>;
+import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 
 export interface LossesWork {
-  doc: DuctWork | null;
+  doc: DuctsDesign | null;
   revision: number | null;
   write: (
     patches: RouteStatePatch[],

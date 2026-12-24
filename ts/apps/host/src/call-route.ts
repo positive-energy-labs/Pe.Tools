@@ -56,6 +56,7 @@ import {
   type FleetRoster,
   type RequestIdentityValue,
 } from "@pe/host-core";
+import { Readings } from "@pe/host-core/readings";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { dispatchRehearsal } from "./local/rehearsal-dispatch.ts";
 import {
@@ -92,6 +93,7 @@ import {
   type CommandRuntime,
   type Offer,
 } from "./command-registry.ts";
+import { documentDecisions } from "./decisions-verbs.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { notifyCaptureChanged } from "./feed.ts";
 import { projectReader } from "./fleet-helpers.ts";
@@ -693,7 +695,11 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     roster: fleet.roster,
     run: runCallback,
   });
-  const offer: Offer = { cache, captures: { kept } };
+  const decisionServices = yield* Effect.context<
+    CacheDb | ContentStore | LastPerson | RevitFleet
+  >();
+  const decisions = documentDecisions(decisionServices);
+  const offer: Offer = { cache, captures: { kept }, decisions };
   composition.readRuntime.productFile = (name, args, opening) =>
     Effect.gen(function* () {
       const file = productFiles[name];
@@ -821,9 +827,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     });
 
   const findings = yield* FindingsRuntime;
-  const decisionServices = yield* Effect.context<
-    CacheDb | ContentStore | LastPerson | RevitFleet
-  >();
   const commandRuntime = bindCommandRuntime(
     journal,
     fleet,
@@ -838,6 +841,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       nativeRead: revitRead,
       placementBuild: yield* dispatchPlacementBuild,
       rhvac: yield* RhvacRunner,
+      readings: yield* Readings,
       findings,
       decisions: decisionServices,
     },

@@ -1,4 +1,6 @@
+import { calc } from "@pe/ducts-contract/product/fans";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import type { DuctsApply, DuctsPutBack } from "@pe/host-contracts/generated";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
@@ -15,6 +17,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
+import { wrote } from "./write-record.ts";
 import {
   bootHost,
   DOC_FENCE,
@@ -35,6 +38,7 @@ export const TERMINAL = subjectCode({
   key: uniqueIdSchema.parse(terminal.uniqueId),
 });
 const FAN_SCOPE = { walk: { unitId: unit.id, portIndex: 0 } };
+const FOLDER = "Projects/clinic";
 const FLOW = "Observed flow";
 const ESP = "PE_M_Fan_ExternalStaticPressure";
 
@@ -93,7 +97,7 @@ const walk = {
   },
 };
 
-export function fanWorld() {
+export function fanWorld(set: string | null = null) {
   const units = { equipment: "in-wg", "equipment-flow": "CFM" } as const;
   type Kind = keyof typeof units;
   const held: Record<Kind, number | null> = { equipment: 0.1, "equipment-flow": 80 };
@@ -174,13 +178,19 @@ export function fanWorld() {
       return { putBack: true, current: read(kind as Kind) };
     }),
   });
-  const wrote = { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 };
   const exchange: ExchangeFn = (_session, sent) => {
     const { requestId = randomUUID(), key, body, target } = JSON.parse(sent.body || "{}");
     const answers: Record<string, () => unknown> = {
       "host.ops.catalog": () => ({
         hostContractVersion: HOST_CONTRACT_VERSION,
         keys: Object.keys(answers),
+      }),
+      "project.home.get": () => ({
+        state: set ? "bound" : "unbound",
+        path: set && FOLDER,
+        set,
+        from: null,
+        username: "",
       }),
       "ducts.snapshot.roster": () => ({ ...walk, segments: [], walk: null }),
       "ducts.snapshot.walk": () => walk,
@@ -200,7 +210,9 @@ export function fanWorld() {
       key,
       verdict: "ok",
       ranOn: target,
-      ...(["ducts.apply", "ducts.put-back"].includes(key) && { touched: wrote }),
+      ...(["ducts.apply", "ducts.put-back"].includes(key) && {
+        touched: wrote(["Edit"], { modified: [1] }),
+      }),
       result: answer(),
     });
   };
@@ -213,7 +225,11 @@ export function fanWorld() {
 const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
 
 export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: string) {
-  const host = await bootHost({ exchange: world.exchange, ...(webRoot && { webRoot }) });
+  const host = await bootHost({
+    exchange: world.exchange,
+    asksProjectHome: true,
+    ...(webRoot && { webRoot }),
+  });
   const context = mintContext({ kind: "human", via: "local" });
   const run = { thread: "fans-pea", turn: "fans-pea-1" };
   await settle(host.runs.open(run, [], false));
@@ -269,14 +285,17 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
   type By = keyof typeof asked;
   const view = async () =>
     JSON.parse((await rawHttp(`${host.baseUrl}${route}${at}`, { headers })).text);
-  async function edit(by: By, edits: CellWrite[], label: string) {
+  async function edit(by: By, edits: CellWrite[], label: string, product = "fans") {
+    const key = bindWork(product, DOC_KEY);
+    const at = `/pe/route-state/${product}?target=${encodeURIComponent(DOC_KEY)}`;
+    const { revision } = JSON.parse((await rawHttp(host.baseUrl + at, { headers })).text);
     const answer = await post(
       "/pe/cells/edit",
       {
-        product: "fans",
+        product,
         edits,
-        seen: [{ key, revision: await revision() }],
-        meta: { surface: { kind: "route", id: "fans" }, gestureId: randomUUID() },
+        seen: [{ key, revision }],
+        meta: { surface: { kind: "route", id: product }, gestureId: randomUUID() },
         label,
       },
       asked[by],
@@ -312,6 +331,14 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
     capture: async () =>
       JSON.parse((await post("/pe/history", { kind: "captured", document: DOC_KEY })).text),
     stageFlow,
+    project: join(host.isolatedRoot, "shared-drive", FOLDER),
+    calc: async () => {
+      const args = { target: DOC_KEY, fan: [`${FAN}#port:0`] };
+      const answer = await post("/pe/reads/value", { read: calc.key, args });
+      expect(answer.status, answer.text).toBe(200);
+      return JSON.parse(answer.text).value;
+    },
+    plan: async () => act("sheet.plan", await work()),
     baseUrl: host.baseUrl,
     act,
     async putBack(rows: readonly WrittenFanValue[]) {

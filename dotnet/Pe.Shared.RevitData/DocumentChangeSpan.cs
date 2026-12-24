@@ -51,6 +51,8 @@ public sealed record DocumentIntervalStep(
     IReadOnlyList<long> Deleted,
     bool Complete
 ) {
+    public IReadOnlyList<string?> DeletedUniqueIds { get; init; } = [];
+
     public bool IsOpaqueEdit =>
         !this.Complete
         || (this.Kind == DocumentIntervalKind.Edit

@@ -55,10 +55,9 @@ export const cacheKv = sqliteTable(
 export const cacheDecision = sqliteTable(
   "decision",
   {
-    homeId: text("home_id").notNull(),
     setId: text("set_id").notNull(),
     sha256: text("sha256").notNull(),
     json: text("json").notNull(),
   },
-  (table) => [primaryKey({ columns: [table.homeId, table.setId, table.sha256] })],
+  (table) => [primaryKey({ columns: [table.setId, table.sha256] })],
 );

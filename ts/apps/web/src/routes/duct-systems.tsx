@@ -35,6 +35,7 @@ import {
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { useDisplayedRead, useRead } from "#/work/use-read";
+import { recordDecision } from "#/work/recorded-decisions";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
 import {
@@ -148,6 +149,7 @@ function useDuctSystemsScreen(
       at: hvac.cellAt,
       patch: hvac.patchWork,
     },
+    record: recordDecision(target),
     system: systemSubject.value as Many<SubjectRefCode>,
     fan: fanScope,
     pose: pose.page,

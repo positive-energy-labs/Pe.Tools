@@ -10,17 +10,21 @@ import {
   defineCommand,
   Refused,
   RevitFleet,
+  sha256Hex,
   type BindContext,
   type CacheDb,
   type Command as CoreCommand,
 } from "@pe/host-core";
 import {
   citeDocument,
+  folderUnreachable,
+  MOVED_OR_COPY,
   readDecisions,
   recordDecision,
   seedable,
   seedDecisions,
   type DecisionPlace,
+  type DocumentDecisions,
 } from "@pe/host-core/decisions";
 import { projectBindingSchema } from "@pe/host-core/fleet";
 import { desktopProject } from "@pe/host-internal/home-files";
@@ -28,7 +32,10 @@ import { projectHomeAcceptance } from "@pe/host-internal/target-homes";
 import { Effect, Option, Schema, type Context } from "effect";
 import { readFile } from "node:fs/promises";
 import type { z } from "zod";
-import { recordingPerson } from "./last-person.ts";
+import { refreshProjectContent } from "./content-roots.ts";
+import { keepProjectFolder, projectFolders } from "./file-homes.ts";
+import { lastPersonState, recordingPerson } from "./last-person.ts";
+import { bindProjectFolder } from "./project-home-action.ts";
 
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, status, message });
@@ -39,11 +46,7 @@ export const decisionPlace = Effect.fn("decisions.place")(function* (folder: str
     .locate(folder)
     .pipe(Effect.orElseSucceed(() => Option.none()));
   if (accepted.kind === "refused" || Option.isNone(home))
-    return yield* refuse(
-      "decision.folder-unreachable",
-      `The project folder ${folder} cannot be reached from this computer right now. Pe cannot say what has been decided there; that is not the same as nothing decided.`,
-      503,
-    );
+    return yield* refuse("decision.folder-unreachable", folderUnreachable(folder), 503);
   const { root, label } = desktopProject(accepted);
   return {
     homeId: home.value.homeId,
@@ -75,7 +78,7 @@ const placeOf = Effect.fn("decisions.placeOf")(function* (
     return yield* refuse(
       "decision.set-unknown",
       stamped?.state === "moved-or-copy"
-        ? "This model is open from somewhere other than where it was stamped. Answer moved or copy first; until then Pe does not know which decision set it belongs to."
+        ? MOVED_OR_COPY
         : "Pe does not know which decision set this is. Target a model whose project folder is chosen, or pass folder and set.",
     );
   return yield* decisionPlace(folder, set);
@@ -98,25 +101,26 @@ export const recordDecisionVerb = Effect.fn("decisions.recordVerb")(function* (
   const byPerson = caller.kind === "human" || caller.kind === "page";
   const proposedBy: Actor = byPerson ? (input.proposedBy ?? person) : { kind: "pea" };
   const accepted = byPerson && proposedBy.kind === "pea" ? { acceptedBy: recordedBy } : {};
-  const { citePath, decision } = input;
+  const { citePath, citeSha256, decision } = input;
   if (citePath !== undefined && decision.kind !== "value")
     return yield* refuse("decision.citation", "Only a value cites a document.", 422);
-  const citation =
-    citePath === undefined
-      ? {}
-      : {
-          citation: yield* citeDocument(
-            place,
-            yield* Effect.tryPromise({
-              try: () => readFile(citePath),
-              catch: (error) =>
-                refuse(
-                  "decision.citation",
-                  `The cited document ${citePath} could not be read on this computer: ${String(error)}`,
-                ),
-            }),
-          ),
-        };
+  let citation = {};
+  if (citePath !== undefined) {
+    const bytes = yield* Effect.tryPromise({
+      try: () => readFile(citePath),
+      catch: (error) =>
+        refuse(
+          "decision.citation",
+          `The cited document ${citePath} could not be read on this computer: ${String(error)}`,
+        ),
+    });
+    if (citeSha256 !== undefined && sha256Hex(bytes) !== citeSha256)
+      return yield* refuse(
+        "decision.citation-changed",
+        `Nothing was recorded. ${citePath} has changed since it was read. Read it again, then record.`,
+      );
+    citation = { citation: yield* citeDocument(place, bytes) };
+  }
   const outcome = yield* recordDecision(
     place,
     { ...decision, ...citation, proposedBy, ...accepted },
@@ -187,10 +191,50 @@ const seedDecisionsVerb = Effect.fn("decisions.seedVerb")(function* (document: T
   );
 });
 
+const foldersVerb = (
+  { open, forget }: z.output<(typeof decisionsCommands)["decisions.folders"]["input"]>,
+  config: Parameters<typeof lastPersonState>[0] | undefined,
+) =>
+  Effect.tryPromise({
+    try: async () => {
+      if (!config) throw Error("This host keeps no opened project folders.");
+      const state = lastPersonState(config);
+      if (forget) keepProjectFolder(state, forget, false);
+      if (open) {
+        const { pointer } = await bindProjectFolder(open);
+        keepProjectFolder(state, pointer, true);
+        await refreshProjectContent(pointer);
+      }
+      return projectFolders(state);
+    },
+    catch: (error) =>
+      refuse("decision.folder", error instanceof Error ? error.message : String(error), 422),
+  });
+
 export type DecisionServices = Context.Context<CacheDb | ContentStore | LastPerson | RevitFleet>;
+
+const settle =
+  (services: DecisionServices | undefined) =>
+  <A, E>(verb: Effect.Effect<A, E, CacheDb | ContentStore | LastPerson | RevitFleet>) => {
+    const provided: Effect.Effect<A, E | Refused> = services
+      ? Effect.provide(verb, services)
+      : Effect.fail(refuse("decision.store", "This host has no decision store.", 503));
+    return provided.pipe(
+      Effect.mapError((error) =>
+        error instanceof Refused
+          ? error
+          : refuse("decision.store", `The decision store failed: ${String(error)}`, 500),
+      ),
+    );
+  };
+
+export const documentDecisions = (services: DecisionServices): DocumentDecisions => ({
+  record: (...args) => settle(services)(recordDecisionVerb(...args)),
+});
 
 export function decisionsExecutors(
   services: DecisionServices | undefined,
+  config: Parameters<typeof lastPersonState>[0] | undefined,
 ): Record<string, CoreCommand<any, any>> {
   const bind = <I>(input: I, ctx: BindContext) =>
     Effect.succeed({
@@ -206,19 +250,7 @@ export function decisionsExecutors(
     });
   const settled = <A, E>(
     verb: Effect.Effect<A, E, CacheDb | ContentStore | LastPerson | RevitFleet>,
-  ) => {
-    const provided: Effect.Effect<A, E | Refused> = services
-      ? Effect.provide(verb, services)
-      : Effect.fail(refuse("decision.store", "This host has no decision store.", 503));
-    return provided.pipe(
-      Effect.map((result) => ({ result })),
-      Effect.mapError((error) =>
-        error instanceof Refused
-          ? error
-          : refuse("decision.store", `The decision store failed: ${String(error)}`, 500),
-      ),
-    );
-  };
+  ) => Effect.map(settle(services)(verb), (result) => ({ result }));
   const { "decisions.read": read, "decisions.record": record } = decisionsCommands;
   return {
     "decisions.read": defineCommand(
@@ -228,6 +260,10 @@ export function decisionsExecutors(
     "decisions.record": defineCommand(
       { key: "decisions.record", input: record.input },
       { bind, run: (p) => settled(recordDecisionVerb(p.input, p.document, p.caller)) },
+    ),
+    "decisions.folders": defineCommand(
+      { key: "decisions.folders", input: decisionsCommands["decisions.folders"].input },
+      { bind, run: (p) => settled(foldersVerb(p.input, config)) },
     ),
     "decisions.seed": defineCommand(
       { key: "decisions.seed", input: decisionsCommands["decisions.seed"].input },

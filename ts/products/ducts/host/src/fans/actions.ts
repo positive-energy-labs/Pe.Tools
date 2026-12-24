@@ -7,6 +7,7 @@ import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 import { ductsPricingData } from "@pe/ducts-contract/duct-systems/ducts-read";
 import { type DuctsApplyInput } from "@pe/ducts-contract/duct-systems/ducts";
 import { type FanClaim } from "@pe/ducts-contract/fans/fans-inputs";
+import { fanCells } from "@pe/ducts-contract/work-cells.neutral";
 import { fanWriteScopeMessage } from "@pe/ducts-contract/fans/fans";
 
 import { TABLE_IDS } from "@pe/ducts-domain/table-ids";
@@ -28,7 +29,6 @@ import {
   type CalcSnapshot,
 } from "@pe/ducts-domain/fans/calc/index";
 import { followAcceptedJoins } from "@pe/ducts-domain/calc/joins";
-import { pendingRulings, storeRulings, withStoredRulings } from "@pe/ducts-domain/rulings";
 import { suggestRoster } from "@pe/ducts-domain/roster";
 import { workLayer } from "../ducts-inputs.ts";
 
@@ -102,11 +102,12 @@ function unwrittenCells(
   request: Pick<DuctsApplyInput, FanApplyRows>,
   cells: readonly (readonly [string, string])[],
   snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
-): (readonly [string, string])[] {
-  return cells.filter(([segment, key]) =>
-    fanApplyRows.some(
-      ({ cell, rows }) =>
-        cell === segment && !request[rows].some((row) => row.id === workElementId(snapshot, key)),
+) {
+  return cells.flatMap(([segment, key]) =>
+    fanApplyRows.flatMap(({ cell, rows }) =>
+      cell === segment && !request[rows].some((row) => row.id === workElementId(snapshot, key))
+        ? [[cell, key] as const]
+        : [],
     ),
   );
 }
@@ -119,25 +120,6 @@ function unwrittenReason(
   return cells && key in cells
     ? "staged, but this scope derives no write for it"
     : "no staged edit: its Work cell is empty (published, restored or never staged); stage it again to write it";
-}
-
-function fanRulings(
-  design: DuctActionPreparation["design"],
-  snapshot: Pick<DuctSnapshot, "nodes" | "segments" | "store">,
-  appliedAt: string,
-) {
-  const { roles } = storeRulings(
-    stagedValues(withStoredRulings(design, snapshot.store, snapshot), design),
-    snapshot.store,
-    appliedAt,
-    snapshot,
-  );
-  return {
-    rulings: { roles },
-    storeDeletes: {
-      roles: Object.keys(snapshot.store?.roles ?? {}).filter((id) => !(id in roles)),
-    },
-  };
 }
 
 const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPreparation) {
@@ -234,7 +216,6 @@ const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPr
       appliedAt: appliedAt ?? "",
       slots: snapshot.slots,
       peerClaims,
-      ...fanRulings(design, snapshot, appliedAt ?? ""),
     }),
   );
   const scoped = scopeApplyRequest(request, snapshot.store, cells, snapshot, fittingRules);
@@ -248,34 +229,34 @@ const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPr
         "ducts.rule-unsaved",
       );
   }
+  const label = elementLabeler(snapshot, { unique: true });
   const unwritten = unwrittenCells(scoped, cells, snapshot);
   if (unwritten.length)
     return yield* productRefusal(
-      `These requested cells derive no write in this scope: ${unwritten
-        .map((cell) => `${cell.join("/")} (${unwrittenReason(stagedValues(doc, fans), cell)})`)
+      `These values write nothing to Revit from this fan: ${unwritten
+        .map(
+          ([cell, key]) =>
+            `${label(workElementId(snapshot, key))} · ${fanCells[cell].label} (${unwrittenReason(stagedValues(doc, fans), [cell, key])})`,
+        )
         .join("; ")}`,
     );
-  const label = elementLabeler(snapshot, { unique: true });
   return {
     cells,
     subjects: Object.fromEntries(staged.map(([, k]) => [k, String(workElementId(snapshot, k))])),
     input: scoped as unknown as Record<string, unknown>,
-    nothingToWrite:
-      !pendingRulings(design, snapshot.store, snapshot).some(
-        (delta) => delta.segment === "roles",
-      ) &&
-      [
-        scoped.fittings,
-        scoped.terminals,
-        scoped.components,
-        scoped.equipment,
-        scoped.terminalFlows,
-        scoped.equipmentFlows,
-      ].every((rows) => rows.length === 0),
+    nothingToWrite: [
+      scoped.fittings,
+      scoped.terminals,
+      scoped.components,
+      scoped.equipment,
+      scoped.terminalFlows,
+      scoped.equipmentFlows,
+    ].every((rows) => rows.length === 0),
     labels: Object.fromEntries(snapshot.nodes.map((n) => [String(n.id), label(n.id)])),
     claim: { basis: claim.basis, requiredEspInWg: claim.requiredEspInWg },
     dependencies: {
       snapshot: ductWriteEvidence(snapshot),
+      decisions: p.decisions?.decisions,
       grids,
       catalogs: catalogs.tables,
       firm,
@@ -285,6 +266,7 @@ const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPr
 
 export const fanLosses = ductActionBody(
   {
+    ruled: true,
     snapshot: lossSnapshot,
     derive: prepareLosses,
     entry: {

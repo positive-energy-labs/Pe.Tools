@@ -208,8 +208,6 @@ const DuctLossStore = (v: Duct.DuctLossStore) => ({
     "terminals",
     "terminalFlows",
     "equipmentFlows",
-    "verdicts",
-    "roles",
     "workRevision",
     "appliedAt",
   ),

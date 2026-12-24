@@ -142,12 +142,6 @@ export const ductsApplyInputSchema = z.strictObject({
       .optional(),
     terminalFlows: flowReceipts,
     equipmentFlows: flowReceipts,
-    verdicts: z
-      .record(z.string(), z.strictObject({ verdict: z.string().min(1), ruledAt: z.string() }))
-      .optional(),
-    roles: z
-      .record(elementKey, z.strictObject({ role: z.string().min(1), ruledAt: z.string() }))
-      .optional(),
     slots: slotsSchema.nullable().optional(),
     workRevision: z.number().int().nonnegative().optional(),
     appliedAt: optionalText,
@@ -159,35 +153,7 @@ export const ductsApplyInputSchema = z.strictObject({
       terminals: z.array(elementKey).optional(),
       terminalFlows: z.array(elementKey).optional(),
       equipmentFlows: z.array(elementKey).optional(),
-      verdicts: z.array(z.string()).optional(),
-      roles: z.array(elementKey).optional(),
     })
     .optional(),
 });
 export type DuctsApplyInput = z.infer<typeof ductsApplyInputSchema>;
-
-const connectorKey = z.string().regex(/^\d+:\d+$/);
-export const ductsHealInputSchema = z.strictObject({
-  groups: z
-    .array(
-      z.strictObject({
-        group: z.string().min(1),
-        items: z
-          .array(
-            z.strictObject({
-              key: z.string().min(1),
-              kind: z.enum(["cap", "join"]),
-              end: connectorKey,
-              other: connectorKey.optional(),
-            }),
-          )
-          .optional(),
-      }),
-    )
-    .min(1),
-});
-
-export const ductsAssignFanInputSchema = z.strictObject({
-  systemId: z.number().int().positive(),
-  unitId: z.number().int().positive(),
-});

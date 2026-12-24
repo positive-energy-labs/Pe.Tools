@@ -16,6 +16,7 @@ import {
   ReadDoor,
   RequestIdentity,
   RevitFleet,
+  RevitRead,
   RevitTransport,
   WorkWrite,
   writer,
@@ -53,6 +54,7 @@ const boot = Effect.gen(function* () {
   const model = {
     projectHome: null as string | null,
     atTables: Effect.void,
+    atRoster: Effect.void as Effect.Effect<unknown>,
     current: basis,
     unknown: false,
     unrelated: false,
@@ -104,6 +106,7 @@ const boot = Effect.gen(function* () {
         switch (op) {
           case "ducts.snapshot.roster":
             model.rosters++;
+            yield* model.atRoster;
             result = {
               ...snapshot,
               systems,
@@ -119,6 +122,15 @@ const boot = Effect.gen(function* () {
                 ? []
                 : z.array(z.number()).parse(input.selector.systemIds),
             );
+            break;
+          case "project.home.get":
+            result = {
+              state: model.projectHome ? "bound" : "unbound",
+              path: model.projectHome,
+              set: model.projectHome ? "a".repeat(32) : null,
+              from: null,
+              username: "drafter",
+            };
             break;
           case "ducts.tables":
             model.tables++;
@@ -206,10 +218,24 @@ const boot = Effect.gen(function* () {
     });
     expect(receipt.state).toBe("succeeded");
   }).pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer));
+  const readProjectHome = Effect.flatMap(RevitRead, (revit) =>
+    revit.native("project.home.get", {
+      via: null,
+      request: {},
+      target: { kind: "document", key, fence },
+    }),
+  ).pipe(
+    Effect.asVoid,
+    Effect.provide(ctx),
+    Effect.provide(FeedDepsNoopLayer),
+    Effect.provideService(RequestIdentity, identity),
+    Effect.orDie,
+  );
   return {
     model,
     memory,
     refresh,
+    readProjectHome,
     catchUp: Effect.suspend(() => publish(++seq)).pipe(Effect.andThen(caughtUp)),
     ctx,
     network: (name?: string) => read("ducts.network", name),
@@ -493,12 +519,13 @@ effectTest("walkOwnerKey normalizes default search bounds and excludes engineeri
 
 effectTest("fan plan binds the same project tables and firm layer as the registered read", () =>
   Effect.gen(function* () {
-    const { ctx, model, memory, catchUp } = yield* boot;
+    const { ctx, model, memory, catchUp, readProjectHome } = yield* boot;
     const store = Context.get(ctx, ContentStore);
     const project = memory.controls.content.registerPointer("Projects/Fans");
     model.projectHome = "Projects/Fans";
     model.current = { ...basis, revision: 2 };
     yield* catchUp;
+    yield* readProjectHome;
     const office = (yield* store.homes).find((h) => h.tier === "firm")!;
     const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
     yield* store.write({ ...project, relPath: "Catalogs/price/catalog.json" }, encode(price), {
@@ -640,13 +667,16 @@ effectTest("fan plan binds the same project tables and firm layer as the registe
     yield* stop.resume;
     expect(Exit.hasInterrupts(yield* Fiber.await(stop.pending))).toBe(true);
 
-    model.atTables = Effect.suspend(() => {
+    model.atTables = Effect.void;
+    model.atRoster = Effect.suspend(() => {
       model.projectHome = null;
-      return Effect.asVoid(catchUp);
+      return Effect.forkDetach(readProjectHome).pipe(
+        Effect.andThen(Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))),
+      );
     });
     const moved = yield* Effect.result(bind);
     expect(moved._tag === "Failure" && moved.failure.problem).toBe("document.stale");
-    model.atTables = Effect.void;
+    model.atRoster = Effect.void;
     const fresh = yield* bind;
     expect(fresh.value.prepared.evidence.firm).toMatchObject({
       version: "office",

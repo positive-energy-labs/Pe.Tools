@@ -62,11 +62,17 @@ function own(id: string, homes: Homes) {
   );
 }
 type EditablePath<C extends Cells> = {
-  [K in keyof C & string]: C[K]["per"] extends "route" ? readonly [K] : readonly [K, "*"];
+  [K in keyof C & string]: C[K] extends { readonly choice: true }
+    ? never
+    : C[K]["per"] extends "route"
+      ? readonly [K]
+      : readonly [K, "*"];
 }[keyof C & string];
 function editable<C extends Cells>(cells: C): readonly EditablePath<C>[];
 function editable(cells: Cells): readonly (readonly string[])[] {
-  return Object.entries(cells).map(([name, { per }]) => (per === "route" ? [name] : [name, "*"]));
+  return Object.entries(cells).flatMap(([name, { per, choice }]) =>
+    choice ? [] : [per === "route" ? [name] : [name, "*"]],
+  );
 }
 
 type RouteWorks<C extends Cells> = Readonly<Record<string, readonly (keyof C & string)[]>>;

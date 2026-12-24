@@ -367,7 +367,6 @@ public sealed class OwnerBlobRoundTripTests {
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             var owner = DuctLossStore.Owner;
-            var target = document.ProjectInformation;
             var raw = $$$"""{"owner":"duct-losses","version":2,"data":{"roles":{"42":{"role":"fan"}},"test":"{{{Guid.NewGuid():N}}}"}}""";
             void Plant(Document model, string text) {
                 using var transaction = new Transaction(model, "Plant v2 numeric duct store");
@@ -386,7 +385,7 @@ public sealed class OwnerBlobRoundTripTests {
             var backup = Path.Combine(recovery, replacement.RawUtf8Sha256 + ".txt");
 
             var request = new DuctApplyRequest(null, [], [], [], [], [], [], new DuctLossStore {
-                Roles = new() { [target.UniqueId] = new DuctRoleRecord("passive", DateTimeOffset.UnixEpoch) }
+                Rules = new() { ["rule-n"] = new DuctRuleChoice("SR5-1") }
             });
 
             var preview = ObservedDuctWrites.Apply(document, request, true);
@@ -420,9 +419,8 @@ public sealed class OwnerBlobRoundTripTests {
                 var result = ObservedDuctWrites.Apply(document, sealedRequest, false);
                 Assert.Multiple(() => {
                     Assert.That(result.Writes.Single(w => w.Kind == "store").Outcome, Is.EqualTo("written"));
-                    var role = result.Writes.Single(w => w.Kind == "role");
-                    Assert.That((role.Id, role.UniqueId), Is.EqualTo(((long?)target.Id.Value(), target.UniqueId)));
-                    Assert.That(DuctApplier.ReadStore(document).Store!.Roles.Keys, Is.EqualTo(new[] { target.UniqueId }));
+                    Assert.That(result.Writes.Single(w => w.Kind == "store-rule").Key, Is.EqualTo("rule-n"));
+                    Assert.That(DuctApplier.ReadStore(document).Store!.Rules.Keys, Is.EqualTo(new[] { "rule-n" }));
                     Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Encoding.UTF8.GetBytes(raw)));
                     Assert.That(Directory.GetFiles(recovery, replacement.RawUtf8Sha256 + "*"), Is.EqualTo(new[] { backup }));
                 });

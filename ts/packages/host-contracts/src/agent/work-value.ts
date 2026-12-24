@@ -1,6 +1,6 @@
 import { authorSchema, type Author } from "./author.ts";
 import { z } from "zod";
-export const VALUE_SOURCES = [
+const VALUE_SOURCES = [
   "run",
   "Work",
   "model-store",

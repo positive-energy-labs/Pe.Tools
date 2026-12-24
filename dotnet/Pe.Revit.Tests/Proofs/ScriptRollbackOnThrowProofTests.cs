@@ -54,7 +54,7 @@ public sealed partial class ScriptRunProofTests {
             Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), result.Output);
             Assert.That(result.Output, Does.Contain("commit 1: Committed").And.Contain("commit 2: Committed"));
             Assert.That(Snapshot.Of(document, delete, keep).Facts, Is.EqualTo(before.Facts));
-            Assert.That(result.Changes!.Deleted.Ids, Does.Contain(delete));
+            Assert.That(result.Changes!.Deleted.Elements.Select(element => element.Id), Does.Contain(delete));
             Assert.That(result.Changes.Kept, Is.False);
             Assert.That(ran.Touched, Is.InstanceOf<Touched.RolledBack>());
         } finally { _ = document.Close(false); }
@@ -138,9 +138,12 @@ public sealed partial class ScriptRunProofTests {
                     Assert.That(result.Output, Does.Contain("commit 2: Committed"));
                 Assert.That(after.Facts, Is.EqualTo(before.Facts));
                 Assert.That(after.Versions.Keys, Is.EquivalentTo(before.Versions.Keys));
-                if (arm == "family-round-trip")
-                    Assert.That((ran.Touched as Touched.Wrote)?.Transactions, Is.EqualTo(new[] { "Proof touch family" }));
-                else
+                if (arm == "family-round-trip") {
+                    var others = (ran.Touched as Touched.Wrote)?.Record.OtherDocuments;
+                    Assert.That(others?.Select(other => other.Transactions), Is.EqualTo(new[] { new[] { "Proof touch family" } }));
+                    Assert.That(others?.Sum(other => other.Added + other.Modified + other.Deleted), Is.Positive,
+                        "the family document's changes are counted, not folded into an empty target record");
+                } else
                     Assert.That(ran.Touched, Is.InstanceOf<Touched.RolledBack>());
                 if (arm != "timeout")
                     Assert.That(Said(result, "runtime", ScriptDiagnosticSeverity.Error).Single(), Does.Contain("PROOF-THROW"));

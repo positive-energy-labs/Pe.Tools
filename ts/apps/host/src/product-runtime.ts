@@ -40,6 +40,9 @@ export function bindProducts(
   );
   return {
     productReads: hosts.flatMap(({ reads }) => reads),
+    publishProducts(readings: Parameters<(typeof hosts)[number]["publish"]>[0], deps: HostOffers) {
+      for (const { publish } of hosts) publish(readings, deps);
+    },
     productHttp: hosts.flatMap(({ http }) => http),
     productLocal: merged(
       "local operation",

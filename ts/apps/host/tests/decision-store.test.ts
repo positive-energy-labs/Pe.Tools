@@ -1,22 +1,20 @@
+import { wrote } from "./write-record.ts";
 import {
   decisionBytes,
   decisionKey,
   decisionSubject,
   decisionSubjects,
   decisionSubjectSchema,
-  decisionsCommands,
   personKeySchema,
   uniqueIdSchema,
   type DecisionKey,
 } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
-import { useHomesConfig } from "@pe/host-contracts/node/product-paths";
-import { ContentStore, hostCoreLayer, RequestIdentity, sha256Hex } from "@pe/host-core";
+import { RequestIdentity, sha256Hex } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { citeDocument, citedDocument } from "@pe/host-core/decisions";
-import { closeSharedPeDb } from "@pe/host-internal/sqlite";
-import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
+import { Effect, Option } from "effect";
 import {
   existsSync,
   mkdirSync,
@@ -27,38 +25,18 @@ import {
   writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
-import type { z } from "zod";
-import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
-import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
-import {
-  decisionPlace,
-  readDecisionsVerb,
-  recordDecisionVerb,
-  seedCopiedSet,
-} from "../src/decisions-verbs.ts";
-import {
-  DesktopHostConfig,
-  desktopCacheDbPath,
-  desktopPeDbPath,
-  resolveDesktopHostConfig,
-} from "../src/desktop-config.ts";
-import { LastPersonLive, lastPersonState, sawPerson } from "../src/last-person.ts";
-import { desktopCacheDbLayer } from "../src/local/cache-db.ts";
-import { desktopContentStoreLayer } from "../src/local/content-store.ts";
+import { decisionPlace, seedCopiedSet } from "../src/decisions-verbs.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { lastPersonState, sawPerson } from "../src/last-person.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
+import { FOLDER, human, ok, SET_A, shared } from "./decision-hosts.ts";
 import { bootHost, DOC_FENCE, DOC_KEY, jsonReply, rawHttp, SESSION_ID } from "./action-host.ts";
 import { settle } from "./effect-test.ts";
 
-const READ = decisionsCommands["decisions.read"].input;
-const RECORD = decisionsCommands["decisions.record"].input;
-const SET_A = "a".repeat(32);
 const SET_B = "b".repeat(32);
-const FOLDER = "Projects/clinic";
-const human = { kind: "human", via: "local" } as const;
 const subject = (id: string) =>
   decisionSubject({ keyKind: "UniqueId", key: uniqueIdSchema.parse(id) });
 const keyOf = (key: Parameters<typeof decisionKey>[0]): DecisionKey =>
@@ -71,103 +49,6 @@ const JOIN = keyOf({
 });
 const ROOM = keyOf({ product: "rooms", cell: "cfm", subject: subject("room-7") });
 
-function shared(onTestFinished: (fn: () => void | Promise<void>) => void) {
-  const base = mkdtempSync(join(tmpdir(), "pe-decisions-"));
-  const drive = join(base, "drive");
-  const env = (name: string, value: string) => {
-    mkdirSync(value, { recursive: true });
-    const old = process.env[name];
-    process.env[name] = value;
-    onTestFinished(() => {
-      if (old === undefined) delete process.env[name];
-      else process.env[name] = old;
-    });
-  };
-  env("PE_TOOLS_SHARED_ROOT", join(drive, "Software", "Pe.Tools"));
-  const previous = useHomesConfig(undefined);
-  onTestFinished(() => {
-    useHomesConfig(previous);
-  });
-  mkdirSync(join(drive, FOLDER), { recursive: true });
-
-  const host = (name: string) => {
-    env("PE_TOOLS_PRODUCT_HOME", join(base, name, "user"));
-    env("PE_HOST_RUNTIME_ROOT", join(base, name, "runtime"));
-    const config = resolveDesktopHostConfig();
-    const cachePath = desktopCacheDbPath(config);
-    mkdirSync(join(cachePath, ".."), { recursive: true });
-    const reads: string[] = [];
-    const counted = Layer.effect(
-      ContentStore,
-      Effect.map(ContentStore, (store) =>
-        ContentStore.of({
-          ...store,
-          read: (at) => {
-            reads.push(at.relPath);
-            return store.read(at);
-          },
-        }),
-      ),
-    ).pipe(Layer.provide(desktopContentStoreLayer({ config })));
-    let scope = Scope.makeUnsafe();
-    const boot = () =>
-      settle(
-        Layer.buildWithScope(
-          Layer.mergeAll(LastPersonLive, hostCoreLayer()).pipe(
-            Layer.provideMerge(
-              Layer.mergeAll(
-                createInMemoryTestLayer().layer,
-                counted,
-                desktopCacheDbLayer(cachePath),
-                DesktopHostConfig.layer(config),
-              ),
-            ),
-          ),
-          scope,
-        ),
-      );
-    let ctx: Promise<Awaited<ReturnType<typeof boot>>> | undefined;
-    const stop = async () => {
-      await settle(Scope.close(scope, Exit.void));
-      closeSharedPeDb(desktopPeDbPath(config));
-      ctx = undefined;
-      scope = Scope.makeUnsafe();
-    };
-    onTestFinished(stop);
-    const run = async <A, E>(effect: Effect.Effect<A, E, any>) =>
-      settle(
-        Effect.result(effect).pipe(
-          Effect.provide((await (ctx ??= boot())) as Context.Context<any>),
-        ),
-      );
-    const record = (
-      input: z.input<typeof RECORD>,
-      caller: Parameters<typeof recordDecisionVerb>[2] = human,
-    ) => run(recordDecisionVerb(RECORD.parse(input), undefined, caller));
-    const read = (set = SET_A, key?: DecisionKey, folder = FOLDER) =>
-      run(readDecisionsVerb(READ.parse({ folder, set, key }), undefined));
-    return {
-      run,
-      record,
-      read,
-      reads,
-      stop,
-      cachePath,
-      saw: (person: string) => sawPerson(lastPersonState(config), person),
-    };
-  };
-  const store = join(drive, FOLDER, "Pe.Tools", ".pe");
-  return { base, drive, store, files: (set: string) => join(store, "decisions", set), host };
-}
-
-const ok = <A, E>(result: {
-  readonly _tag: string;
-  readonly success?: A;
-  readonly failure?: E;
-}) => {
-  if (result._tag !== "Success") throw Error(`refused: ${JSON.stringify(result.failure)}`);
-  return result.success as A;
-};
 const value = (key: DecisionKey, cfm: number | string, why: string) => ({
   kind: "value" as const,
   key,
@@ -538,7 +419,7 @@ test("Over HTTP a host records, reads back, refuses an unknown person, and answe
         result: String(sent.key).startsWith("project.home.") ? stamp : {},
         touched:
           sent.key === "project.home.answer"
-            ? { kind: "wrote", transactions: ["Answer"], added: 0, modified: 1, deleted: 0 }
+            ? wrote(["Answer"], { modified: [1] })
             : { kind: "none" },
         ranOn: sent.target,
       });

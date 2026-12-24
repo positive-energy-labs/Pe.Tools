@@ -78,7 +78,7 @@ export const decisionsCommands = {
   },
   "decisions.record": {
     catalogEffect: "SessionWrite",
-    says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. The reply carries unusable, as decisions.read does. citePath names a document on this computer to store beside the decision under its hash. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
+    says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. The reply carries unusable, as decisions.read does. citePath names a document on this computer to store beside the decision under its hash; pass citeSha256, the hash of the document you read, and a file that has changed since is refused with nothing written. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
     needs: "nothing",
     effect: "command",
     input: z.strictObject({
@@ -95,6 +95,7 @@ export const decisionsCommands = {
       saw: z.array(sha256Schema),
       proposedBy: actorSchema.optional(),
       citePath: z.string().min(1).optional(),
+      citeSha256: sha256Schema.optional(),
     }),
     dirties: [],
   },
@@ -106,7 +107,25 @@ export const decisionsCommands = {
     input: z.strictObject({}),
     dirties: [],
   },
+  "decisions.folders": {
+    catalogEffect: "SessionWrite",
+    says: "List the project folders kept open on this computer, so their recorded decisions can be read with Revit closed. Pass open with a project folder (absolute, or relative to the shared drive root) to keep one, or forget with the folder as listed. Each folder answers its sets, to pass to decisions.read with the folder; sets is null when the folder cannot be reached now, which is not the same as nothing decided. Forgetting removes the folder from this list only and deletes no decision.",
+    needs: "nothing",
+    effect: "command",
+    input: z.strictObject({
+      open: z.string().min(1).optional(),
+      forget: z.string().min(1).optional(),
+    }),
+    dirties: [],
+  },
 } as const satisfies Record<string, Command>;
+export const decisionFoldersSchema = z.array(
+  z.object({
+    folder: z.string(),
+    home: z.string().nullable(),
+    sets: z.array(decisionSetIdSchema).nullable(),
+  }),
+);
 export type Decision = z.output<typeof decisionSchema>;
 
 export const decisionBytes = (decision: z.input<typeof decisionSchema>): Uint8Array =>
@@ -127,7 +146,26 @@ export function readDecision(
   }
 }
 
-export type DecisionFile = { readonly sha256: string; readonly decision: Decision };
+const decisionFileSchema = z.object({ sha256: sha256Schema, decision: decisionSchema });
+export type DecisionFile = Readonly<z.output<typeof decisionFileSchema>>;
+export const decisionsReadingSchema = z.object({
+  problem: z
+    .object({ code: z.enum(["no-folder", "unanswered", "unreachable"]), message: z.string() })
+    .nullable(),
+  decisions: z.array(
+    z.object({
+      key: decisionKeySchema,
+      open: z.array(decisionFileSchema),
+      replaces: z.array(sha256Schema),
+      contested: z.boolean(),
+      inEffect: decisionFileSchema.nullable(),
+    }),
+  ),
+  heard: z.array(z.object({ person: personKeySchema, lastRecordedAt: z.string() })),
+  unusable: z.number(),
+});
+export type DecisionsReading = z.output<typeof decisionsReadingSchema>;
+export type RecordedStanding = DecisionsReading["decisions"][number];
 const laterFirst = (a: DecisionFile, b: DecisionFile) =>
   a.decision.recordedAt === b.decision.recordedAt
     ? a.sha256 < b.sha256

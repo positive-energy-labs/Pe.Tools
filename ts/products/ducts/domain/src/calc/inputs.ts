@@ -107,8 +107,6 @@ const STORE = "_PE_DuctLosses";
 
 type FlowReceipt = { cfm: number; parameter?: string | null };
 export interface StoreLayer {
-  verdicts?: Readonly<Record<string, { verdict: string }>>;
-  roles?: Readonly<Record<string, { role: string }>>;
   rules?: Readonly<Record<string, { table?: string | null }>>;
   terminals?: Readonly<Record<string, { inWg: number }>>;
   terminalFlows?: Readonly<Record<string, FlowReceipt>>;
@@ -142,7 +140,6 @@ const written = (
 const writtenFlow = (at: string, read: number | null, receipt: FlowReceipt | undefined) =>
   written(at, read, receipt && receipt.parameter === at ? receipt.cfm : undefined, "cfm");
 const WRITTEN = {
-  roles: null,
   componentDrops: null,
   flows: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) =>
     writtenFlow(
@@ -180,7 +177,7 @@ export function modelValue(
     case "ratedEsp":
       return drop(slots.ratedEsp ? factOf(node, "ratedStatic") : null);
     case "roles":
-      return { role: store?.roles?.[uniqueId]?.role ?? suggestRole(node, suggestKind(node).kind) };
+      return { role: suggestRole(node, suggestKind(node).kind) };
     default:
       return undefined;
   }
@@ -384,11 +381,6 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
         {
           run: staged(run.roles?.[key]),
           Work: staged(work.roles?.[key]),
-          "model-store": observed(
-            "model-store",
-            `${id}/${STORE}`,
-            store.roles?.[n.uniqueId]?.role as "fan" | "passive",
-          ),
           default: observed("default", `${id}/name`, suggestRole(n, kind.value ?? suggestion.kind)),
         },
         null,
@@ -499,7 +491,6 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
     resolveValue({
       run: staged(run.assumptions?.[key], verdictOf),
       Work: staged(work.assumptions?.[key], verdictOf),
-      "model-store": observed("model-store", `${key}/${STORE}`, store.verdicts?.[key]?.verdict),
     }).value;
   const idOf = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.uniqueId, e.id]));
   const sessionEnd = ({ uniqueId, connector }: ReturnType<typeof subjectsOf>[number]) => {
@@ -513,7 +504,6 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
   const keys = new Set([
     ...Object.keys(run.assumptions ?? {}),
     ...Object.keys(work.assumptions ?? {}),
-    ...Object.keys(store.verdicts ?? {}),
   ]);
   for (const key of keys) {
     const verdict = verdictAt(key);

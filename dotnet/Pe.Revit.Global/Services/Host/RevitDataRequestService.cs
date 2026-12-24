@@ -358,10 +358,11 @@ internal sealed class RevitDataRequestService {
             throw BridgeOperationExceptions.BadRequest("symbolId must name a family type in the active project.");
         if (!ui.CanPlaceElementType(symbol))
             throw BridgeOperationExceptions.Conflict("Revit cannot place this family type interactively.");
-        if (!symbol.IsActive) scope.Transact("Activate family type", () => {
+        if (!symbol.IsActive) {
+            using var transaction = DocumentSandbox.BeginCommit(activeDocument.Value, "Activate family type", DocumentTx.RejectErrors);
             symbol.Activate();
-            return true;
-        });
+            _ = transaction.CommitOrThrow();
+        }
         try {
             ui.PostRequestForElementTypePlacement(symbol);
         } catch (Exception error) when (error is Autodesk.Revit.Exceptions.ArgumentException or Autodesk.Revit.Exceptions.InvalidOperationException) {
@@ -1330,8 +1331,7 @@ internal sealed class RevitDataRequestService {
         var view = new FilteredElementCollector(document).OfClass(typeof(View3D)).Cast<View3D>()
             .FirstOrDefault(v => !v.IsTemplate && v.Name == name);
         var created = view is null;
-        using var transaction = new Transaction(document, $"Lens: {name}");
-        transaction.Start();
+        using var transaction = DocumentSandbox.BeginCommit(document, $"Lens: {name}", DocumentTx.RejectErrors);
         if (view is null) {
             var family = new FilteredElementCollector(document).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>()
                 .First(x => x.ViewFamily == ViewFamily.ThreeDimensional);
@@ -1351,7 +1351,9 @@ internal sealed class RevitDataRequestService {
             Max = new XYZ(boxes.Max(b => b.Max.X), boxes.Max(b => b.Max.Y), boxes.Max(b => b.Max.Z)) + margin,
         });
         view.IsSectionBoxActive = true;
-        if (transaction.Commit() != TransactionStatus.Committed)
+        var kept = transaction.TryComplete();
+        _ = OperationMonitor.Raised(kept);
+        if (!kept.Committed)
             throw BridgeOperationExceptions.Conflict("Revit did not keep the lens.",
                 [BridgeOperationExceptions.Issue("$", "LensRefused", $"The transaction for '{name}' was not committed.",
                     "Close any modal dialog or edit mode in Revit and retry.")]);

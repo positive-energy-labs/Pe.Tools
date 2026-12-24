@@ -114,14 +114,8 @@ const ductsFocus = (
 
 export function DuctsPicture(props: DuctsPictureProps & DuctsPictureExtra) {
   const { snapshot } = props;
-  if (!snapshot) {
-    const read = props.pane.network;
-    return "value" in read ? (
-      <p className="p-3 text-ink-2">No snapshot</p>
-    ) : (
-      <ReadingAbsent reading={read} />
-    );
-  }
+  const read = props.pane.network;
+  if (!snapshot) return "value" in read ? null : <ReadingAbsent reading={read} />;
   return <Content {...props} snapshot={snapshot} />;
 }
 

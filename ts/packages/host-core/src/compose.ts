@@ -22,6 +22,7 @@ import {
   type HomeReadOptions,
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
+import { Readings } from "./readings/index.ts";
 import { makeMovedFacts } from "./reads/reading-facts.ts";
 import {
   liveModelState,
@@ -101,7 +102,8 @@ export type CoreServices =
   | ReadDoor
   | FactClock
   | HomesService
-  | HomeRead;
+  | HomeRead
+  | Readings;
 
 export interface HostCoreOptions {
   readonly nativeOutput?: Layer.Layer<RevitRead, never, RevitRead>;
@@ -248,7 +250,7 @@ export function hostCoreLayer(
     homeReadLayer(options.homeRead),
     designAlternativesLayer,
   ).pipe(Layer.provideMerge(journal));
-  const readDeps = Layer.mergeAll(homes, ReadRegistry.from(options.reads ?? []));
+  const readDeps = Layer.mergeAll(homes, ReadRegistry.from(options.reads ?? []), Readings.layer);
   const readDoor = options.productFile
     ? ReadDoorLive.pipe(Layer.provide(Layer.succeed(ProductFileRead, options.productFile)))
     : ReadDoorLive;

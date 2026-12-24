@@ -32,8 +32,6 @@ public sealed record DuctStoreDeletes {
     public List<string> Terminals { get; init; } = [];
     public List<string> TerminalFlows { get; init; } = [];
     public List<string> EquipmentFlows { get; init; } = [];
-    public List<string> Verdicts { get; init; } = [];
-    public List<string> Roles { get; init; } = [];
 }
 
 [Description("Results are the host engine's priced legs, including their velocity-pressure basis. Table and Inputs are provenance only.")]
@@ -93,8 +91,7 @@ public sealed record DuctApplyResult(
 
 [Description(
     "One target's outcome. Kind: fitting, terminal, component, equipment, terminal-flow, equipment-flow, store, and the\n" +
-    "store entries a write changes: slot (Key names the slot), verdict (Key is the issue or finding id, Id its first\n" +
-    "element) and role (Id is the unit). Outcome: planned (preview), written, refused (Reason says why), unchanged\n" +
+    "store entries a write changes: slot (Key names the slot) and store-rule (Key is the rule). Outcome: planned (preview), written, refused (Reason says why), unchanged\n" +
     "(already holds the value). Before and After are display text; \"none\" is no entry. UniqueId is the durable key.\n" +
     "Id and ElementLabel identify an extant native target;\n" +
     "Parameter and Scope name its native setting and owner. Changes expands a target into parameter review rows without\n" +
@@ -140,18 +137,10 @@ public sealed record DuctDropRecord(double InWg, string? Source, DateTimeOffset 
 public sealed record DuctFlowRecord(double Cfm, string? Source, DateTimeOffset AppliedAt, string? Parameter = null);
 
 [Description(
-    "A person's ruling on an issue or inferred-join finding id: `ignore` leaves an open end out of the walk, or\n" +
-    "withholds (objects to) an inferred join.\n            ")]
-public sealed record DuctVerdictRecord(string Verdict, DateTimeOffset RuledAt);
-
-[Description("A person's ruling on an air mover: `passive` moves no design air (or `fan`, the default, said aloud).")]
-public sealed record DuctRoleRecord(string Role, DateTimeOffset RuledAt);
-
-[Description(
     "Pe's provenance for duct losses: one owner blob in the hidden Project Information text parameter\n" +
     "`_PE_DuctLosses` (pressure-drop ledger: never extensible storage). WorkRevision counts applies; a request\n" +
     "carrying an older revision than the model holds is stale. Unknown keys survive read-modify-write.\n" +
-    "Element maps use Revit UniqueId. Rules use authored rule keys and Verdicts use issue or finding IDs.\n" +
+    "Element maps use Revit UniqueId. Rules use authored rule keys.\n" +
     "Older envelopes are unreadable. Only explicit replacement can supersede one.\n            \n             ")]
 public sealed record DuctLossStore {
     public const int CurrentVersion = 3;
@@ -170,8 +159,6 @@ public sealed record DuctLossStore {
     public Dictionary<string, DuctDropRecord> Terminals { get; init; } = new();
     public Dictionary<string, DuctFlowRecord> TerminalFlows { get; init; } = new();
     public Dictionary<string, DuctFlowRecord> EquipmentFlows { get; init; } = new();
-    public Dictionary<string, DuctVerdictRecord> Verdicts { get; init; } = new(StringComparer.Ordinal);
-    public Dictionary<string, DuctRoleRecord> Roles { get; init; } = new();
     public DuctParameterSlotOverrides? Slots { get; init; }
     public int WorkRevision { get; init; }
     public DateTimeOffset? AppliedAt { get; init; }
@@ -205,7 +192,7 @@ public sealed record DuctLossStore {
         try {
             var store = data.ToObject<DuctLossStore>(RevitDataJson.CreateStoredSerializer())!;
             var keys = store.Instances.Keys.Concat(store.Terminals.Keys).Concat(store.TerminalFlows.Keys)
-                .Concat(store.EquipmentFlows.Keys).Concat(store.Roles.Keys);
+                .Concat(store.EquipmentFlows.Keys);
             if (keys.Any(key => string.IsNullOrEmpty(key) || long.TryParse(key, out _)))
                 throw new InvalidOperationException("duct loss store element keys must be Revit UniqueIds");
             return store;

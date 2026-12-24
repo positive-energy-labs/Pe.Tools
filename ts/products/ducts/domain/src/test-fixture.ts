@@ -1,5 +1,3 @@
-import { VOCABULARY } from "./calc/scoped-snapshot.ts";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
   connOf,
   ductOf,
@@ -10,14 +8,6 @@ import {
   snapshotOf,
   systemOf,
 } from "./snapshot.fixture.ts";
-import type { DuctSnapshot } from "./types.ts";
-import saved from "@pe/ducts-contract/fixtures/synthetic-snapshot.json" with { type: "json" };
-
-export const syntheticSnapshot = (): DuctSnapshot =>
-  nativeResponseSchema("ducts.snapshot.walk").parse({
-    ...structuredClone(saved),
-    vocabulary: VOCABULARY,
-  });
 
 const links = [
   [100, 1],

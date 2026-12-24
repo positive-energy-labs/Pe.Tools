@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { Effect } from "effect";
 import { acquireDuctWalk } from "./walk-owner.ts";
-import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
+import { stagedDucts, type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import {
   collectCriteria,
   ductsCriteriaValuesSchema,
@@ -27,12 +27,10 @@ export const rosterInputsFor = Effect.fn("Ducts.rosterInputs")(function* (
   target: DocumentKey,
   saved: {
     settings: readonly SettingTierRead[];
-    ducts: Parameters<typeof ductsDesign>[0];
-    fans: Parameters<typeof ductsDesign>[1];
+    design: DuctsDesign;
   },
 ) {
-  const design = ductsDesign(saved.ducts, saved.fans);
-  const labelParameter = stagedDucts(design, design).labelParameter ?? undefined;
+  const labelParameter = stagedDucts(saved.design, saved.design).labelParameter ?? undefined;
   const slots = ductSlotRequest(saved.settings);
   const { body, version, reuse } = yield* acquireDuctWalk(target, {
     ...(Object.keys(slots).length ? { slots } : {}),

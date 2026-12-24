@@ -149,7 +149,11 @@ const spoken = (value: string | null | undefined) =>
 
 export function revitWarnings(result: unknown): string | null {
   const { warnings } = responseOf<{ warnings?: readonly string[] | null }>(result);
-  return warnings?.length ? `Revit warned: ${warnings.join(" ")}` : null;
+  const { note } = result as { note?: string };
+  return (
+    [note, warnings?.length && `Revit warned: ${warnings.join(" ")}`].filter(Boolean).join(" ") ||
+    null
+  );
 }
 
 export const withWarnings = <S extends { says: string | null; blocked?: boolean }>(

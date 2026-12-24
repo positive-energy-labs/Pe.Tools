@@ -12,7 +12,7 @@ import { ductFindingSchema, DUCT_INFERENCE_GRADES } from "./ducts-pricing-read.t
 import { catalogTableSchema } from "../duct-catalog.ts";
 import { ductsInputsSchema } from "../fans/calc-read.ts";
 import { fansCalcData } from "../fans/product.ts";
-import { statelessReadResponse } from "@pe/host-contracts/agent/value";
+import { decisionsReadingSchema } from "@pe/host-contracts/agent";
 import { stateCellSchema } from "@pe/host-contracts/agent/slots";
 
 const numberOrNull = z.number().nullable();
@@ -162,6 +162,7 @@ export const ductsPricingData = z.object({
   design: fansDocumentSchema.extend(ductsDocumentSchema.shape),
   network: ductsNetworkData,
   ductSystemsWork: ductsDocumentSchema,
+  decisions: decisionsReadingSchema,
   fansWork: fansDocumentSchema,
   catalogFindings: z.array(z.string()),
   criteria: ductsInputsSchema.shape.criteria,
@@ -175,7 +176,7 @@ export const ductsPricingData = z.object({
     roles: record(
       z.object({
         role: z.enum(DUCT_UNIT_ROLES),
-        why: z.enum(["ruled", "edit", "proposed"]),
+        why: z.enum(["ruled", "proposed"]),
         reason: z.string(),
       }),
     ),
@@ -212,6 +213,5 @@ export const ductsPricingData = z.object({
   }),
   cells: z.array(stateCellSchema).default([]),
 });
-export const ductsPricingReadResponse = statelessReadResponse(ductsPricingData);
 export type DuctsNetworkData = z.infer<typeof ductsNetworkData>;
 export type DuctsPricingData = z.infer<typeof ductsPricingData>;
