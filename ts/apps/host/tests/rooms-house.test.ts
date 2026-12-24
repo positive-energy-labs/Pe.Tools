@@ -183,6 +183,11 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
       unit: "cfm",
     });
 
+    const sha = await a.coworker(room(house, "Hall"), 95);
+    await expect
+      .poll(async () => room(await a.house(), "Hall"), { timeout: 5_000 })
+      .toMatchObject({ inEffect: sha, accepted: [{ cfm: 95, by: "ben@firm" }] });
+
     refusal = "Pe.Rhvac.Tool timed out after 120s";
     await a.documentChanged(2);
     house = await a.house();
