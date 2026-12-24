@@ -1,6 +1,6 @@
 import { canonicalRouteInput, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import type { HostSessionScope, OpRequestOf } from "@pe/host-contracts/operation-types";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { z } from "zod";
 import { FactClock } from "../reads/fact-clock.ts";
 import { FeedDepsNoopLayer } from "../reads/index.ts";
@@ -204,6 +204,18 @@ const keep = Effect.fn("Space.keep")(function* (
 });
 
 export const answerSpace = Effect.fn("Space.answer")(function* (
+  ...args: Parameters<typeof dispatchSpace>
+) {
+  const started = yield* Clock.currentTimeMillis;
+  const result = yield* dispatchSpace(...args);
+  const { status, gap } = result;
+  yield* Effect.logInfo(
+    `space.answer kind=${args[0].question.kind} status=${status} ms=${(yield* Clock.currentTimeMillis) - started}${gap ? ` gap=${gap.kind} reason=${JSON.stringify(gap.reason)}` : ""}`,
+  );
+  return result;
+});
+
+const dispatchSpace = Effect.fn("Space.dispatch")(function* (
   input: SpaceQueryInput,
   point: string | null,
   live: boolean,

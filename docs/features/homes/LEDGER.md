@@ -81,7 +81,7 @@ All under `<install folder>\state\` for the installed product, and `<checkout>\.
 | `pea-work\` | The copies of models Pea opens, so your own file is never its scratch | Pea, /open | Pea |
 | `captures\`, `ducts\analyses\` | Captured view images and stored duct calculations (learned Family Foundry read timings live bounded in `cache.db`) | /captures, /takeoffs, /duct-loss, /families | the same |
 | `homes.json`, `plugins.json`, `places.json`, `share.json`, `<service>\devices.json`, `scheduled-tasks.json`, `host-update.json`, `install.json`, `aps-auth\`, `shipped-pods*`, `pod-imports\`, `pod-discovery.jsonl`, `browser\` | Machine settings: which folders are your homes, which Pods are on, pairing, scheduled tasks, update state, install id, Autodesk sign-in | /settings, /pods, /open | /settings, /pods, the host at start |
-| `<install folder>\logs\`, `scratch\`, `cache\space-linked-geometry`, per-command state folders (colour choices, family snapshots, room traces, palette usage) | Logs, temporary renders, cached link geometry, small C# command state | the Revit add-in, /rooms, the palette | the same |
+| `<install folder>\logs\`, `scratch\`, per-command state folders (colour choices, family snapshots, room traces, palette usage) | Logs, temporary renders, small C# command state | the Revit add-in, /rooms, the palette | the same |
 | `%LOCALAPPDATA%\Positive Energy\PeScripts.props` | This machine's Revit and Pe assembly paths, so a Pod's project builds offline | a Pod build | the script bootstrap |
 | Browser storage | Theme, pane sizes, panel positions, which thread shelf is open, whether OS notices are on | the web shell | the web shell |
 

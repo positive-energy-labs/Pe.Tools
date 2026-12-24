@@ -29,10 +29,11 @@ It guards five lessons from a week of reading Chadds:
 - **Centre lines, CAD and insulation are not geometry.** Count them before they become context.
 - **A stand-in model must name what it lacks** (links, walls, wings, meshes) before it decides a look or a cost.
 
-Score any scene artifact with no Revit connection (stdlib, deterministic):
+Score any scene artifact with no Revit connection (stdlib, deterministic). The host serves each one at
+`/pe/space/scenes/<id>/artifact`, the `url` a scene read returns; save it to a file first:
 
 ```powershell
-python -I tools/scene_readability.py "$env:LOCALAPPDATA/Positive Energy/Pe.Tools/cache/space-scenes/<hash>.bin"
+python -I tools/scene_readability.py scene.bin
 ```
 
 It reports square-in-plan context boxes, box sizes, context by category, noise categories and run bearings, and ends with a one-line verdict. A clean verdict is not proof that the scene reads. Method and history: [docs/features/spatial/READING-REVIT.md](../../../docs/features/spatial/READING-REVIT.md).

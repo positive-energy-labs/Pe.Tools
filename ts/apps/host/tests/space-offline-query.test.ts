@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
@@ -47,6 +55,11 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
     expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
     const stateRoot = join(tmpdir(), `pe-space-offline-${randomUUID()}`);
     const human = mintContext({ kind: "human", via: "local" });
+    const cache = join(stateRoot, "state", "cache");
+    for (const name of ["space-scenes", "space-linked-geometry", "toolbar"]) {
+      mkdirSync(join(cache, name), { recursive: true });
+      writeFileSync(join(cache, name, "kept.bin"), "x");
+    }
     try {
       let pendingReply: unknown = null;
       const live = await bootSpaceHost({
@@ -307,6 +320,18 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         const refusedIngest = await call("revit.detail.space-scene", { elementIds: [1] });
         expect(refusedIngest.status).toBe(502);
         expect(refusedIngest.text).toContain("does not match its receipt digest");
+        expect(live.logs.at(-1)?.annotations).toMatchObject({
+          "http.status": 502,
+          "http.refusal": "native.staging",
+        });
+        expect(live.logs.map((line) => String(line.message))).toContainEqual(
+          expect.stringMatching(
+            /^door\.failed problem=native\.staging status=502 reason=.*does not match its receipt digest/,
+          ),
+        );
+        await expect
+          .poll(() => readdirSync(cache).filter((name) => name !== "space-staging"))
+          .toEqual(["toolbar"]);
         expect(existsSync(tampered.folder)).toBe(false);
       } finally {
         await live.close();
@@ -739,6 +764,11 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         const corrupt = await viaHttp({ observationId: occupiedId, question: route });
         expect(corrupt.status).toBe("gap");
         expect(corrupt.gap.kind).toBe("corrupt-chunk");
+        expect(offline.logs.map((line) => String(line.message))).toContainEqual(
+          expect.stringMatching(
+            /^space\.answer kind=route status=gap ms=\d+ gap=corrupt-chunk reason=/,
+          ),
+        );
         expect(corrupt.gap.chunkSha256).toBe(beam.ref.sha256);
         expect(wire.count(), "offline answers send nothing to Revit").toBe(0);
 

@@ -69,17 +69,18 @@ export const doorProblemJson = (failure: DoorFailure) =>
         ...(failure._tag === "ReadRetiring" || failure._tag === "ReadBusy"
           ? { "retry-after": "1" }
           : {}),
-        ...(failure._tag === "Refused"
-          ? { "x-pe-refusal": failure.refusal?.code ?? failure.problem }
-          : [403, 404, 410].includes(failure.status)
-            ? { "x-pe-refusal": failure.problem }
-            : {}),
+        [REFUSAL_HEADER]: failure.refusal?.code ?? failure.problem,
       },
     },
   ] as const;
 
+export const logDoorFailure = ({ problem, status, message }: HttpRefusal) =>
+  Effect.logWarning(
+    `door.failed problem=${problem} status=${status} reason=${JSON.stringify(message)}`,
+  );
+
 const response = (failure: DoorFailure) =>
-  Effect.succeed(HttpServerResponse.jsonUnsafe(...doorProblemJson(failure)));
+  Effect.as(logDoorFailure(failure), HttpServerResponse.jsonUnsafe(...doorProblemJson(failure)));
 
 const handlers = {
   InvalidRequest: response,

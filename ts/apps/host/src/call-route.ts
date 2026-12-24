@@ -15,7 +15,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { HomesServices } from "./home-apply.ts";
 import { receiptsForWork } from "./host-facts.ts";
-import { refusalJson } from "./http-problems.ts";
+import { logDoorFailure, refusalJson } from "./http-problems.ts";
 import { MachineOwner } from "./machine.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
@@ -645,7 +645,16 @@ const answered =
     ) => Effect.Effect<Response.HttpServerResponse, E, R>,
   ) =>
   (req: HttpServerRequest.HttpServerRequest) =>
-    handle(req).pipe(Effect.catch((error) => Effect.succeed(problemResponse(error))));
+    handle(req).pipe(
+      Effect.catch((error) => {
+        const response = problemResponse(error);
+        const problem = error instanceof Refused ? error.problem : "call.failed";
+        return Effect.as(
+          logDoorFailure({ problem, status: response.status, message: said(error) }),
+          response,
+        );
+      }),
+    );
 
 const route = <E, R>(
   id: string,

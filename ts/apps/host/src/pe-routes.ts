@@ -51,7 +51,14 @@ import { homesStatus, writeHomesConfig } from "./content-roots.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import { InvalidRead, doorProblemJson, isDoorFailure, refusalJson } from "./http-problems.ts";
+import {
+  InvalidRead,
+  type DoorFailure,
+  doorProblemJson,
+  isDoorFailure,
+  logDoorFailure,
+  refusalJson,
+} from "./http-problems.ts";
 import { readThreadWork } from "./navigation.ts";
 import { PackageDiscoveryExceeded, podIconResponse, type AdmittedPackage } from "./pod-index.ts";
 import { historyHeaders, historyReadOnly, pointSelection } from "@pe/host-core/selection";
@@ -911,16 +918,19 @@ export const addPeHttpRoutes = (
                 seq: 0,
               });
           }
+          const failures: DoorFailure[] = [];
           const response = yield* HttpEffect.fromWebHandler((web) =>
             serveDeclaredRoute(id, route, rawParams, web, (req, params, input) =>
               handle(req, context, { id, route, params, input }).catch((error) => {
                 if (error instanceof StateUnavailable)
                   return json({ error: "Could not read saved state. Try again shortly." }, 503);
                 if (!isDoorFailure(error)) throw error;
+                failures.push(error);
                 return Response.json(...doorProblemJson(error));
               }),
             ),
           );
+          yield* Effect.forEach(failures, logDoorFailure);
           if (response.status >= 400) normalizedPeResponses.add(response);
           return response;
         }),

@@ -61,6 +61,10 @@ whatever their age. The ZIP holds:
 - every Revit add-in manifest's name, size and time under the user's profile, plus the
   assembly path of Pe.Tools' own manifests and whether that file exists
 
+The host log explains failures. `door.failed` gives the problem code, status and reason of each
+request the host refused or could not finish. `space.answer` gives the outcome and duration of
+each Space question and, for a gap, its kind and reason. `space.picture` times each scene read.
+
 SDK session records include command responses, which can contain model data. Logs and
 dialog records can name documents. The ZIP leaves out credentials, sign-in stores,
 screenshots, browser profiles, databases, user activity logs, server traces, the contents
