@@ -124,15 +124,6 @@ public sealed class Handoff(Document? document) : OperationScope(document) {
     }
 }
 
-public sealed record ObservedChange(
-    string DocumentTitle, IReadOnlyList<string> Transactions, int Added, int Modified, int Deleted, bool Contained) {
-    public ObservedIds? Ids { get; init; }
-    public string? DocumentKey { get; init; }
-    public string? OpenId { get; init; }
-    public (long Mark, string Name)? UndoGroup { get; init; }
-    public bool RolledBack { get; init; }
-}
-
 public static class OperationMonitor {
     private static readonly object Gate = new();
     private static readonly List<Window> Open = [];
@@ -258,7 +249,8 @@ public static class OperationMonitor {
         var title = document?.Title ?? "<unknown>";
         var key = PeDocumentIdentity.TryGetKey(openId, out var identity) ? identity : null;
         ObservedIds? ids = null;
-        static List<long> Values(ICollection<ElementId> elementIds) => elementIds.Select(id => id.Value()).ToList();
+        List<WriteElement> Live(ICollection<ElementId> elementIds) =>
+            elementIds.Select(id => new WriteElement(id.Value(), document!.GetElement(id)?.UniqueId)).ToList();
         lock (Gate) {
             var order = ++_commits;
             foreach (var window in Open) {
@@ -266,7 +258,8 @@ public static class OperationMonitor {
                 window.Add(order, document is not null && window.Owns(document), new ObservedChange(title, names, added, modified, deleted, sandbox || discarded) {
                     // FOOTGUN: Revit supplies distinct document wrappers to separate events. Reference equality misses events on the same document.
                     Ids = document is not null && window.Owns(document)
-                        ? ids ??= new ObservedIds(Values(args.GetAddedElementIds()), Values(args.GetModifiedElementIds()), Values(args.GetDeletedElementIds()))
+                        ? ids ??= new ObservedIds(Live(args.GetAddedElementIds()), Live(args.GetModifiedElementIds()),
+                            args.GetDeletedElementIds().Select(id => id.Value()).ToList())
                         : null,
                     DocumentKey = key, OpenId = openId
                 });
@@ -282,17 +275,23 @@ public static class OperationMonitor {
         internal List<WriteFailure> Failures { get; } = [];
 
         public WriteReceipt Receipt(IReadOnlyList<ObservedChange> counted, bool? kept, Func<string, string> summary,
-            List<OtherDocumentChange>? others = null, string? undo = null, string? ungrouped = null) {
+            string? undo = null, string? ungrouped = null) {
             var target = this.IdsOf ?? this.Scope?.Target;
             var after = State(target);
             var feed = this._before is { } before && after is not null
                 ? PeDocumentIdentity.ChangesSince(target!, before.Basis.ToSdk()).ToPortable() : null;
-            var (added, modified, deleted, gap) = WriteReceipts.Net(counted.Select(change => change.Ids).OfType<ObservedIds>(), feed);
+            var own = counted.Where(change => change.Ids != null).ToList();
+            var (added, modified, deleted, gap) = WriteReceipts.Net(own.Select(change => change.Ids!), feed);
+            var uncertain = this.Unconfirmed || this.Overlapped;
+            var others = WriteReceipts.Others(counted.Where(change => change.Ids == null),
+                openId => uncertain || openId == null || !PeDocumentIdentity.TryGetKey(openId, out _) ? null : true);
             List<WriteFailure> failures;
             lock (Gate) failures = this.Failures.ToList();
-            return new(added, modified, deleted, counted.SelectMany(change => change.Transactions).Distinct(StringComparer.Ordinal).ToList(),
-                kept, summary($"{added.Total} added, {modified.Total} modified, {deleted.Total} deleted"), gap, this._before, after,
-                failures, undo, ungrouped, this.Overlapped, others);
+            var text = summary($"{added.Total} added, {modified.Total} modified, {deleted.Total} deleted");
+            foreach (var other in others)
+                text += $" Observed commits in '{other.Title}' ({other.DocumentKey}): {string.Join(", ", other.Transactions)}.";
+            return new(added, modified, deleted, own.SelectMany(change => change.Transactions).Distinct(StringComparer.Ordinal).ToList(),
+                kept, text, gap && target is not null, this._before, after, failures, undo, ungrouped, this.Overlapped, others);
         }
         public OperationScope? Scope { get; }
         internal Document? IdsOf { get; }

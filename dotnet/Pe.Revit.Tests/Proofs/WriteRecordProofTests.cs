@@ -50,6 +50,30 @@ public sealed partial class ScriptRunProofTests {
     }
 
     [Test]
+    public void A_script_with_more_transactions_than_the_feed_remembers_still_names_every_wall() {
+        var (document, _, _) = Seeded();
+        try {
+            var (ran, result) = Run(document, """
+                var level = new FilteredElementCollector(doc!).OfClass(typeof(Level)).FirstElementId();
+                for (var n = 0; n < 140; n++)
+                    Transact($"Wall {n}", () => Wall.Create(doc, Line.CreateBound(new XYZ(0, 200 + n, 0), new XYZ(10, 200 + n, 0)), level, false));
+                """, "many-transactions");
+            var record = (ran.Touched as Touched.Wrote)?.Record;
+            Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), result.Output);
+            Assert.That(record, Is.Not.Null);
+            Assert.Multiple(() => {
+                Assert.That(record!.Transactions, Has.Count.EqualTo(140));
+                Assert.That(record.Added.Total, Is.GreaterThanOrEqualTo(140));
+                Assert.That(record.Added.Unknown, Is.Zero, "every wall is named although the feed kept 128 changes");
+                Assert.That(record.Added.Elements.Select(element => element.UniqueId),
+                    Is.EqualTo(record.Added.Elements.Select(element => document.GetElement(element.Id.ToElementId()).UniqueId)));
+                Assert.That(result.Changes!.Added.Unknown, Is.Zero);
+            });
+            Console.WriteLine($"[PE_PROOF] many-transactions gap={record!.Gap} added={record.Added.Total}");
+        } finally { _ = document.Close(false); }
+    }
+
+    [Test]
     public void A_write_that_Revit_warned_about_records_the_warning_and_a_rolled_back_one_records_no_write() {
         var (document, _, keep) = Seeded();
         try {

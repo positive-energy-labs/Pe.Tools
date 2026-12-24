@@ -56,16 +56,7 @@ internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDi
         var commits = target.Where(change => !change.RolledBack).ToList();
         var rolled = commits.Count == 0 && target.Count > 0;
         if (rolled) commits = target;
-        var others = all.Where(change => change.Ids == null && !change.Contained)
-            .Select((change, index) => (change, index))
-            .GroupBy(item => item.change.OpenId ?? $"unidentified-{item.index}", item => item.change)
-            .Select(group => {
-                var first = group.First();
-                var open = first.OpenId != null && PeDocumentIdentity.TryGetKey(first.OpenId, out _);
-                return new OtherDocumentChange(first.DocumentKey, first.OpenId, first.DocumentTitle,
-                    group.SelectMany(c => c.Transactions).ToList(), group.Sum(c => c.Added), group.Sum(c => c.Modified),
-                    group.Sum(c => c.Deleted), window.Unconfirmed || window.Overlapped || !open ? null : true);
-            }).ToList();
+        var foreign = all.Where(change => change.Ids == null && !change.Contained);
 
         var names = commits.SelectMany(change => change.Transactions).ToList();
         var kept = WriteReceipts.Kept(window.Unconfirmed || window.Overlapped || document is { IsValidObject: false },
@@ -74,22 +65,20 @@ internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDi
         var group = commits.Select(c => c.UndoGroup).Distinct().ToList() is [var single] ? single : null;
         var undo = kept == true ? group?.Name ?? (names.Count == 1 ? names[0] : null) : null;
         var ungrouped = kept == true && undo == null && names.Count > 1 ? "No single undo entry was observed." : null;
-        var summary = (output.Changes = window.Receipt(commits, kept, counts => {
+        var summary = (output.Changes = window.Receipt([.. commits, .. foreign], kept, counts => {
             var text = kept switch {
                 null => $"Could not confirm the final state of {where}. Observed {counts}.",
                 true when commits.Count != 0 => $"{(failed ? "The script did not finish. " : "")}Committed in {where}: {counts}.",
                 false when rolled => $"Changes rolled back in {where}: {counts}.",
                 _ => $"No committed element changes observed in {where}."
             };
-            foreach (var other in others)
-                text += $" Observed commits in '{other.Title}' ({other.DocumentKey}): {string.Join(", ", other.Transactions)}.";
             foreach (var failure in output.Failures.Where(f => f.Outcome == ScriptFailureOutcome.RolledBack))
                 text += $" Revit rolled back '{failure.Transaction}': {failure.Message}";
             return window.Overlapped ? text + " Another operation overlapped this run." : text;
-        }, others, undo, ungrouped)).Summary;
+        }, undo, ungrouped)).Summary;
         if (window.RecoveryUncertain)
             diagnostics.Add(ScriptDiagnosticFactory.Error("transaction", summary));
-        else if (kept == null || failed || others.Count != 0 || output.Failures.Any(f => f.Outcome == ScriptFailureOutcome.RolledBack))
+        else if (kept == null || failed || output.Changes.OtherDocuments is { Count: > 0 } || output.Failures.Any(f => f.Outcome == ScriptFailureOutcome.RolledBack))
             diagnostics.Add(ScriptDiagnosticFactory.Warning("transaction", summary));
     }
 }

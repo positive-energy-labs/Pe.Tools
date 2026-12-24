@@ -51,7 +51,7 @@ public sealed class ElementDigestDiffProofTests {
                     ElementTransformUtils.MoveElement(local1, wall.Id, new XYZ(0, 7, 0));
                     return transaction.Commit();
                 });
-                Assert.That(watch.Changes.Any(c => c.RolledBack && c.Ids!.Modified.Contains(wall.Id.Value())), Is.True);
+                Assert.That(watch.Changes.Any(c => c.RolledBack && c.Ids!.Modified.Any(e => e.Id == wall.Id.Value())), Is.True);
                 Assert.That(watch.RecoveryUncertain, Is.False);
             }
             var same = Sync(local1);
