@@ -357,6 +357,50 @@ public sealed class SpaceRouteTests {
         Assert.That(above.Solve(Corridor).Certified.Single().Polyline, Is.EqualTo(Straight), "one off the path changes nothing");
     }
 
+    private static IEnumerable<TestCaseData> ThinHits() =>
+        from place in new[] { "bend", "offset leg", "straight run" }
+        from part in new[] { "flange tip", "elbow arm", "web" }
+        from axis in Enumerable.Range(0, 3)
+        where part != "web" || axis == 1 || axis == 0 && place == "bend"
+        select new TestCaseData(place, part, axis);
+
+    [TestCaseSource(nameof(ThinHits))]
+    public void AThinPartThatReachesTheDuctBlocksItWhereverItHitsAndHoweverTheShapeIsTurned(string place, string part, int axis) {
+        Vec3 tip = place switch { "bend" => new(6.6, 14.4, 6), "offset leg" => new(15, 14.4, 6), _ => new(15, 10.4, 6) };
+        Vec3 Turn(double outward, double across, double along) => axis switch {
+            0 => new(tip.X - along, tip.Y + outward, tip.Z + across),
+            1 when part == "web" => new(tip.X - outward, tip.Y + along, tip.Z + across),
+            1 => new(tip.X - across, tip.Y + along, tip.Z + outward),
+            _ => new(tip.X - across, tip.Y + outward, tip.Z + along)
+        };
+        Vec3 Set(Vec3 v) => part switch {
+            "flange tip" => Turn(v.X + .45, v.Z - .05, v.Y - .05),
+            "web" => Turn(v.X, v.Z - .75, v.Y - .05),
+            _ => Turn(2.95 - v.X, v.Y - .05, v.Z - .05)
+        };
+        var solid = (part == "elbow arm" ? Ell(0, 0, 3, .1, 0, 5) : IBeam(0, 0, 0, 5))
+            .Select(t => new Triangle3(Set(t.A), Set(t.B), Set(t.C), 2)).ToArray();
+
+        var duct = place == "straight run"
+            ? new Dictionary<string, Obb> { [place] = Obb.FromSegment(new(2, 10, 6), new(30, 10, 6), 1, 1) }
+            : new Dictionary<string, Obb> {
+                ["first leg"] = Obb.FromSegment(new(7, 10.5, 6), new(7, 13.5, 6), 1, 1),
+                ["bend"] = Obb.FromSegment(new(6.5, 14, 6), new(7.5, 14, 6), 1, 1),
+                ["offset leg"] = Obb.FromSegment(new(7.5, 14, 6), new(23.5, 14, 6), 1, 1)
+            };
+        Assert.That(duct.Where(d => solid.Any(t => Geom.BoxTriangle(d.Value, t, 1, out _) < 0)).Select(d => d.Key),
+            Is.EqualTo(new[] { place }), "its material crosses the duct there and nowhere else");
+        var box = solid.Aggregate(Aabb.Empty, (b, t) => b.Include(t.A).Include(t.B).Include(t.C));
+        Vec3 centre = new((box.MinX + box.MaxX) / 2, (box.MinY + box.MaxY) / 2, (box.MinZ + box.MaxZ) / 2);
+        Assert.That(new[] { new Aabb(6.5, 10, 5.5, 7.5, 14.5, 6.5), new Aabb(6.5, 13.5, 5.5, 24.5, 14.5, 6.5), new Aabb(2, 9.5, 5.5, 30, 10.5, 6.5) }
+            .Any(b => b.Contains(centre)), Is.False, "the shape is centred outside the duct");
+
+        var answer = Capture(Beam, _ => solid).Solve(Corridor with { CheckPolyline = place == "straight run" ? Straight : Offset });
+        Blocked(answer);
+        Assert.That(answer.Advisory.Single().Obstacle, Is.EqualTo(Body7));
+        if (part != "web") Assert.That(answer.Advisory.Single().Reason, Does.StartWith(place == "bend" ? "Bend" : "Segment"));
+    }
+
     [Test]
     public void ARouteBuriedInASolidOrSealedInItsVoidIsBlockedThoughItTouchesNoFace() {
         var buried = Capture(Beam, _ => Ell(-20, -20, 90, 45, -20, 30));
