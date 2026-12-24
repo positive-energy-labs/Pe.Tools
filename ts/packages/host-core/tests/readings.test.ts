@@ -33,7 +33,7 @@ effectTest("Any caller publishes and consumes by name, and whatever cannot be re
     let answer: Effect.Effect<{ rows: Map<typeof pump, ReadingRow> }, Refused> = Effect.succeed({
       rows: new Map([[pump, row(10.4)]]),
     });
-    const withdraw = readings.publish(NAME, declared, () => Effect.suspend(() => answer));
+    readings.publish(NAME, declared, () => Effect.suspend(() => answer));
     expect(() => readings.publish(NAME, declared, () => answer)).toThrow("already published");
     expect(yield* check()).toEqual({ state: "unchanged" });
 

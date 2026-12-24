@@ -56,3 +56,20 @@ export function checkReading(
   }
   return changes.length ? { state: "changed", changes } : { state: "unchanged" };
 }
+
+export const inputsCheckSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("unchanged") }),
+  z.object({
+    state: z.literal("changed"),
+    changes: z.array(
+      z.object({
+        label: z.string(),
+        field: z.string(),
+        recorded: readingValueSchema,
+        current: readingValueSchema,
+      }),
+    ),
+  }),
+  z.object({ state: z.literal("cant-check"), reason: z.string() }),
+]);
+export type InputsCheck = z.output<typeof inputsCheckSchema>;

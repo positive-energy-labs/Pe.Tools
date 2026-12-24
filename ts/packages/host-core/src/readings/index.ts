@@ -4,6 +4,7 @@ import {
   readingNameSchema,
   type Decision,
   type DecisionSubject,
+  type InputsCheck,
   type JsonValue,
   type ReadingDeclaration,
   type ReadingName,
@@ -40,11 +41,7 @@ export function makeReadings() {
     publish(name: ReadingName, declaration: ReadingDeclaration, read: ReadingPublisher) {
       const key = readingNameSchema.parse(name);
       if (publishers.has(key)) throw Error(`The reading ${key} is already published`);
-      const entry = { declaration: readingDeclarationSchema.parse(declaration), read };
-      publishers.set(key, entry);
-      return () => {
-        if (publishers.get(key) === entry) publishers.delete(key);
-      };
+      publishers.set(key, { declaration: readingDeclarationSchema.parse(declaration), read });
     },
     consume(name: ReadingName, subject: string): Effect.Effect<ConsumedReading, never, ReadingR> {
       const publisher = publishers.get(name);
@@ -65,26 +62,13 @@ export class Readings extends Context.Service<Readings, ReturnType<typeof makeRe
 }
 
 type Basis = Extract<Decision, { kind: "value" }>["basis"];
-export type InputsCheck =
-  | { readonly state: "unchanged" }
-  | {
-      readonly state: "changed";
-      readonly changes: readonly {
-        readonly label: string;
-        readonly field: string;
-        readonly recorded: ReadingValue;
-        readonly current: ReadingValue;
-      }[];
-    }
-  | { readonly state: "cant-check"; readonly reason: string };
-
 export function checkInputs(
   basis: Basis,
   current: ReadonlyMap<ReadingName, ConsumedReading>,
 ): InputsCheck {
   if (!basis?.inputs.length)
     return { state: "cant-check", reason: "it was recorded without the values it was based on" };
-  const changes: Extract<InputsCheck, { state: "changed" }>["changes"][number][] = [];
+  const changes: Extract<InputsCheck, { state: "changed" }>["changes"] = [];
   const unread: string[] = [];
   for (const { reading, subject, values } of basis.inputs) {
     const now = current.get(reading);

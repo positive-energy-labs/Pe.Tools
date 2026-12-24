@@ -45,6 +45,7 @@ type OwedBodies<P extends ProductDeclaration, Bodies> = Undeclared<P> &
   >;
 
 export type HostOffer = {
+  readonly decisions: DocumentDecisions;
   readonly captures: { readonly kept: CaptureKinds };
 };
 export type HostOffers = HostOffer & {
@@ -52,7 +53,6 @@ export type HostOffers = HostOffer & {
   readonly documentMark?: ProductDocumentMark;
   cache?: HeavyReadCache["Service"];
   readonly readings?: Readings["Service"];
-  readonly decisions?: DocumentDecisions;
 };
 type Dependencies = Pick<HostOffers, "cache" | "rhvac">;
 
@@ -153,11 +153,6 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
     if (definition?.key !== handle.key) throw Error(`Wrong host body for ${handle.key}`);
     return definition;
   });
-  const publishers = (Object.keys(product.publishes ?? {}) as ReadingName[]).map((name) => {
-    const body = bodies.publishes?.[name];
-    if (!body) throw Error(`No host body for the published reading ${name}`);
-    return [name, body] as const;
-  });
   const local: Readonly<
     Record<string, LocalStep | ((input: unknown, deps: D) => LocalRun) | undefined>
   > = bodies.local ?? {};
@@ -219,8 +214,11 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
     ),
     files: { ...bodies.files },
     publish(readings, deps) {
-      for (const [name, body] of publishers)
-        readings.publish(name, product.publishes![name]!, body(deps));
+      for (const [name, declaration] of Object.entries(product.publishes ?? {})) {
+        const body = bodies.publishes?.[name as ReadingName];
+        if (!body) throw Error(`No host body for the published reading ${name}`);
+        readings.publish(name as ReadingName, declaration!, body(deps));
+      }
     },
     emitters: Object.fromEntries(
       Object.entries(product.readings).flatMap(([name, { emits, load }]) => {

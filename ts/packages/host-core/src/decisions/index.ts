@@ -33,17 +33,16 @@ export interface DecisionPlace {
   readonly rootChars: number;
 }
 
-type Targeted = { readonly key: DocumentKey; readonly session?: string | undefined };
 type RecordInput = z.output<(typeof decisionsCommands)["decisions.record"]["input"]>;
 export interface DocumentDecisions {
-  readonly read: (
-    document: Targeted,
-  ) => Effect.Effect<Effect.Success<ReturnType<typeof readDecisions>>, Refused>;
-  readonly record: (
+  read(document: {
+    readonly key: DocumentKey;
+  }): Effect.Effect<Effect.Success<ReturnType<typeof readDecisions>>, Refused>;
+  record(
     input: RecordInput,
-    document: Targeted,
+    document: { readonly key: DocumentKey },
     caller: Caller,
-  ) => Effect.Effect<Effect.Success<ReturnType<typeof recordDecision>>, Refused>;
+  ): Effect.Effect<unknown, Refused>;
 }
 
 export const DECISION_PATH_LIMIT = 290;

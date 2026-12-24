@@ -112,7 +112,6 @@ import {
   productFiles,
   productHttp,
   productLocal,
-  publishProducts,
 } from "./product-executors.generated.ts";
 import { readRibbon } from "./ribbon-settings.ts";
 import { readSchedule } from "./schedule-actions.ts";
@@ -696,7 +695,11 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     roster: fleet.roster,
     run: runCallback,
   });
-  const offer: Offer = { cache, captures: { kept } };
+  const decisionServices = yield* Effect.context<
+    CacheDb | ContentStore | LastPerson | RevitFleet
+  >();
+  const decisions = documentDecisions(decisionServices);
+  const offer: Offer = { cache, captures: { kept }, decisions };
   composition.readRuntime.productFile = (name, args, opening) =>
     Effect.gen(function* () {
       const file = productFiles[name];
@@ -824,17 +827,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     });
 
   const findings = yield* FindingsRuntime;
-  const decisionServices = yield* Effect.context<
-    CacheDb | ContentStore | LastPerson | RevitFleet
-  >();
-  const readings = yield* Readings;
-  const rhvac = yield* RhvacRunner;
-  publishProducts(readings, {
-    ...offer,
-    rhvac,
-    readings,
-    decisions: documentDecisions(decisionServices),
-  });
   const commandRuntime = bindCommandRuntime(
     journal,
     fleet,
@@ -848,8 +840,8 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       homesServices,
       nativeRead: revitRead,
       placementBuild: yield* dispatchPlacementBuild,
-      rhvac,
-      readings,
+      rhvac: yield* RhvacRunner,
+      readings: yield* Readings,
       findings,
       decisions: decisionServices,
     },

@@ -58,13 +58,14 @@ import { podsExecutors } from "./pods-actions.ts";
 import {
   familyCommandsFor,
   productExecutors,
+  publishProducts,
   productLocal,
 } from "./product-executors.generated.ts";
 import { readMember, writeMemberWithEvidence } from "./settings.ts";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { productRefusal, stepResult } from "@pe/host-internal/product-command";
 import { settingsFileExecutors } from "./settings-file-work.ts";
-import { decisionsExecutors, documentDecisions, type DecisionServices } from "./decisions-verbs.ts";
+import { decisionsExecutors, type DecisionServices } from "./decisions-verbs.ts";
 import { findingsExecutors, type FindingsRuntimeValue } from "./slots/findings.ts";
 import { sheetExecutors } from "./slots/sheet.ts";
 import { workStartExecutor } from "./work-start.ts";
@@ -241,12 +242,13 @@ export function bindCommandRuntime(
 ): CommandRuntime {
   const documentMark: HostOffers["documentMark"] = async (act) =>
     documentMarkOf((await fleetCurrentDocument(fleet, act, false)).document);
-  const products = productExecutors({
+  const offers = {
     ...deps,
     ...offer,
     documentMark,
-    decisions: deps.decisions && documentDecisions(deps.decisions),
-  });
+  };
+  const products = productExecutors(offers);
+  if (deps.readings) publishProducts(deps.readings, offers);
   const localFile = <A>(effect: Effect.Effect<A, unknown, FileSystem.FileSystem>) =>
     effect.pipe(Effect.provide(NodeFileSystem.layer), Effect.mapError(toRefused));
   const native: Record<string, CoreCommand<any, any>> = {

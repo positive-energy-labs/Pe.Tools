@@ -126,6 +126,14 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
     await open();
     await says("Needs review: 101 Kitchen actual 120 → 140 cfm; 101 Kitchen cooling 120 → 140 cfm");
     await shoot("4-needs-review");
+    const desk = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll("iframe")]
+          .map((frame) => frame.contentDocument?.body.innerText.replace(/\s+/g, " "))
+          .join(" "),
+      );
+    await expect.poll(desk, { timeout: 8_000 }).toContain("Work without a Place rooms");
+    expect(await desk()).not.toContain("not written");
     expect((await room("Kitchen")).accepted.map(({ cfm }) => cfm)).toEqual([120]);
 
     await press("Accept actual 140 cfm for Kitchen");

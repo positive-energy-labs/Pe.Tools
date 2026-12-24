@@ -17,39 +17,23 @@ type Decide = (
 
 const cfm = (value: unknown) =>
   typeof value === "number" ? String(Math.round(value * 10) / 10) : "—";
-const heatingIsLarger = ({ offer }: Room, use: Use) =>
-  (offer?.CFMSupplyHeating ?? 0) > (offer?.[use] ?? Infinity);
-const reviewText = ({ review }: Room) =>
-  review?.state === "changed"
-    ? `Needs review: ${review.changes
+const matched = ({ parts }: Room) => parts.map(({ label }) => label).join(" + ");
+const statusText = ({ review, blocked, contested, parts }: Room) => {
+  const says = [contested && "Two values are recorded; accept one"];
+  if (review?.state === "changed")
+    says.push(
+      `Needs review: ${review.changes
         .map(
           ({ label, field, recorded, current }) =>
             `${label} ${SUPPLY[field as Use] ?? field} ${cfm(recorded.value)} → ${cfm(current.value)} cfm`,
         )
-        .join("; ")}`
-    : review?.state === "cant-check"
-      ? `Can't check: ${review.reason}`
-      : "";
-const statusText = (room: Room) =>
-  [
-    room.contested && "Two values are recorded; accept one",
-    reviewText(room) || room.blocked,
-    !room.parts.length && "Not matched",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-const FIELDS = [
-  { id: "name", label: "room", of: (row: Room) => row.name },
-  { id: "level", label: "level", of: (row: Room) => row.level },
-  {
-    id: "report",
-    label: "load report",
-    of: (row: Room) => row.parts.map(({ label }) => label).join(" + "),
-  },
-  { id: "supply", label: "supply cfm", of: (row: Room) => row.accepted.map((v) => cfm(v.cfm)) },
-  { id: "status", label: "status", of: statusText },
-];
+        .join("; ")}`,
+    );
+  else if (review?.state === "cant-check") says.push(`Can't check: ${review.reason}`);
+  else if (blocked) says.push(blocked);
+  if (!parts.length) says.push("Not matched");
+  return says.filter(Boolean).join(" · ");
+};
 
 export function RoomsHouse({
   house,
@@ -89,14 +73,10 @@ export function RoomsHouse({
     });
 
   const columns: readonly Column<Room>[] = [
-    { field: "name", cell: (row) => row.name || "Unnamed" },
+    { field: "room", cell: (row) => row.name || "Unnamed" },
     { field: "status", width: "12rem", cell: statusText },
     { field: "level", width: "4rem", cell: (row) => row.level },
-    {
-      field: "report",
-      width: "9rem",
-      cell: (row) => row.parts.map(({ label }) => label).join(" + "),
-    },
+    { field: "load report", width: "9rem", cell: matched },
     ...(["CFMSupplyCooling", "CFMSupplyHeating", "CFMSupplyActual"] as const).map(
       (id): Column<Room> => ({
         field: SUPPLY[id],
@@ -106,7 +86,7 @@ export function RoomsHouse({
       }),
     ),
     {
-      field: "supply",
+      field: "supply cfm",
       width: "6rem",
       align: "end",
       cell: (row) => row.accepted.map((value) => cfm(value.cfm)).join(" or "),
@@ -135,7 +115,7 @@ export function RoomsHouse({
             >
               Accept {cfm(value)}
             </Button>
-            {heatingIsLarger(row, use) && (
+            {(row.offer?.CFMSupplyHeating ?? 0) > value && (
               <span data-tone="caution">heating is {cfm(row.offer?.CFMSupplyHeating)}</span>
             )}
           </span>
@@ -145,8 +125,7 @@ export function RoomsHouse({
   ];
   const list = useCollection({
     nodes: useMemo(() => rooms.map((item) => ({ key: item.subject, item })), [rooms]),
-    text: (row) => `${row.name} ${row.level} ${statusText(row)}`,
-    fields: FIELDS,
+    text: (row) => `${row.name} ${row.level} ${matched(row)} ${statusText(row)}`,
     subject: (row) => row.subject,
     selected: picked,
     onPick: (key) => {

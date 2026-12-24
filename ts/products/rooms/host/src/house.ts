@@ -18,7 +18,6 @@ import {
   productDecode,
   productRefusal,
 } from "@pe/host-internal/product-command";
-import type { HostOffers } from "@pe/host-internal/product";
 import {
   LOADS_REPORT,
   product,
@@ -42,13 +41,9 @@ const stagedReport = z.object({ report: z.object({ edit: z.object({ value: z.str
 
 const valued = (file: DecisionFile | null | undefined) =>
   file?.decision.kind === "value" ? file.decision : null;
+const inCfm = (value: number | null) => ({ value, unit: "cfm" });
 const roomKey = (cell: "report-match" | "supply-cfm", room: string): DecisionKey =>
   decisionKey({ product: "rooms", cell, subject: decisionSubjectSchema.parse(room) });
-const store = (decisions: HostOffers["decisions"]) =>
-  decisions
-    ? Effect.succeed(decisions)
-    : Effect.fail(productRefusal("This host has no decision store.", "decision.store", 503));
-
 const roomList = Effect.fn("Rooms.roomList")(function* (target: DocumentKey) {
   const revit = yield* RevitRead;
   const at = { via: null, target: { kind: "document" as const, key: target } };
@@ -127,9 +122,7 @@ const readHouse = Effect.fn("Rooms.readHouse")(function* (deps: Deps, target: Do
       : { ok: false, reason: "no load report is chosen on this computer" };
   const current = new Map<ReadingName, ConsumedReading>([[LOADS_REPORT, report]]);
 
-  const decided = yield* Effect.result(
-    Effect.flatMap(store(deps.decisions), (decisions) => decisions.read({ key: target })),
-  );
+  const decided = yield* Effect.result(deps.decisions.read({ key: target }));
   const { decisions, unusable } =
     decided._tag === "Success" ? decided.success : { decisions: [], unusable: 0 };
   const undecided =
@@ -173,22 +166,17 @@ const readHouse = Effect.fn("Rooms.readHouse")(function* (deps: Deps, target: Do
       const review = (): Room["review"] => {
         if (!held) return undecided ? { state: "cant-check", reason: undecided } : null;
         const check = checkInputs(held.basis, current);
-        if (check.state !== "unchanged") return check as Room["review"];
+        if (check.state !== "unchanged") return check;
         if (!offer) return { state: "cant-check", reason: blocked ?? "it is no longer matched" };
         const now = offer[held.basis!.calc.slice(CALC.length) as Use] ?? null;
-        if (now === held.value) return { state: "unchanged" };
-        const [recorded, value] = [z.number().parse(held.value), now];
-        return {
-          state: "changed",
-          changes: [
-            {
-              label: "The match",
-              field: "supply airflow",
-              recorded: { value: recorded, unit: "cfm" },
-              current: { value, unit: "cfm" },
-            },
-          ],
+        if (now === held.value) return check;
+        const change = {
+          label: "The match",
+          field: "supply airflow",
+          recorded: inCfm(Number(held.value)),
+          current: inCfm(now),
         };
+        return { state: "changed", changes: [change] };
       };
       return {
         ...room,
@@ -220,10 +208,9 @@ export const publishRoomsCfm = (deps: Deps) => (target: string) =>
         {
           label: room.name || "Unnamed room",
           values: {
-            supply: {
-              value: room.accepted.find(({ sha256 }) => sha256 === room.inEffect)?.cfm ?? null,
-              unit: "cfm",
-            },
+            supply: inCfm(
+              room.accepted.find(({ sha256 }) => sha256 === room.inEffect)?.cfm ?? null,
+            ),
             level: { value: room.level },
             decision: { value: room.inEffect },
             contested: { value: room.contested },
@@ -295,10 +282,7 @@ const decide =
             footprint: [],
           };
         }),
-        run: (args) =>
-          Effect.flatMap(store(deps.decisions), (decisions) =>
-            Effect.map(decisions.record(...args), (result) => ({ result })),
-          ),
+        run: (args) => Effect.map(deps.decisions.record(...args), (result) => ({ result })),
       },
     );
 const { commands } = product;

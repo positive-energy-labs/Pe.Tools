@@ -33,7 +33,7 @@ import { workWriteCommands } from "@pe/host-contracts/agent/write-intent";
 import { stateCellSchema } from "@pe/host-contracts/agent/slots";
 import {
   decisionSubjectSchema,
-  readingValueSchema,
+  inputsCheckSchema,
   sha256Schema,
   type Immutable,
   type ReadingName,
@@ -119,12 +119,6 @@ export const reportPart = z.strictObject({
   share: z.number().positive().max(1).optional(),
 });
 const saw = z.array(sha256Schema);
-const readingValues = z.object({
-  label: z.string(),
-  field: z.string(),
-  recorded: readingValueSchema,
-  current: readingValueSchema,
-});
 const house = contract("rooms.house", {
   input: z.object({ target }),
   data: z.object({
@@ -153,13 +147,7 @@ const house = contract("rooms.house", {
         inEffect: sha256Schema.nullable(),
         contested: z.boolean(),
         cfmSaw: saw,
-        review: z
-          .discriminatedUnion("state", [
-            z.object({ state: z.literal("unchanged") }),
-            z.object({ state: z.literal("changed"), changes: z.array(readingValues) }),
-            z.object({ state: z.literal("cant-check"), reason: z.string() }),
-          ])
-          .nullable(),
+        review: inputsCheckSchema.nullable(),
       }),
     ),
   }),
@@ -274,14 +262,21 @@ const onPlan = (page: { view: string }) => ({ view: page.view });
 const text = { kind: "text", shape: z.string() } as const;
 const value = <S extends z.ZodType>(shape: S) => ({ kind: "value", shape }) as const;
 const count = { kind: "number", min: 0 } as const;
-const decide = {
-  needs: "project-document",
-  effect: "command",
-  catalogEffect: "SessionWrite",
-  dirties: [],
-  native: [],
-  writes: {},
-} as const;
+const decision = <S extends z.ZodObject>(says: string, input: S) =>
+  workCommand(
+    "rooms",
+    {
+      says,
+      input,
+      needs: "project-document",
+      effect: "command",
+      catalogEffect: "SessionWrite",
+      dirties: [],
+      native: [],
+      writes: {},
+    } as const,
+    { optional: true },
+  );
 const edit = { needs: "project-document", effect: "command", dirties: ["snapshot"] } as const;
 
 export const ROOM_FIELDS = [
@@ -359,7 +354,7 @@ export const product = define({
       "subject",
       { label: "Role" },
     ),
-    report: cell(text, "route", { label: "Load report file" }),
+    report: cell(text, "route", { label: "Load report file", choice: true }),
     marks: cell(
       value(
         z.object({
@@ -469,33 +464,23 @@ export const product = define({
     },
   },
   commands: {
-    "rooms.match": workCommand(
-      "rooms",
-      {
-        ...decide,
-        says: "Record which load report rooms one Pe room is. parts replaces the whole match; [] unmatches it. Several report rooms add up. When one report room is several Pe rooms, give each a share (0 to 1) that together make 1; nothing can be accepted until they do. saw is the room's matchSaw from rooms.house.",
-        input: z.object({
-          room: region,
-          parts: z.array(reportPart.omit({ label: true })),
-          saw,
-        }),
-      },
-      { optional: true },
+    "rooms.match": decision(
+      "Record which load report rooms one Pe room is. parts replaces the whole match; [] unmatches it. Several report rooms add up. When one report room is several Pe rooms, give each a share (0 to 1) that together make 1; nothing can be accepted until they do. saw is the room's matchSaw from rooms.house.",
+      z.object({
+        room: region,
+        parts: z.array(reportPart.omit({ label: true })),
+        saw,
+      }),
     ),
-    "rooms.accept-cfm": workCommand(
-      "rooms",
-      {
-        ...decide,
-        says: "Set one room's supply CFM to the load report's number, as a recorded decision that stores the report beside it. use picks actual (the default), cooling or heating. report and cfm are the sha256 and number you saw in rooms.house, and saw is the room's cfmSaw; if any has changed, nothing is recorded. Heating is often larger than actual: say so before accepting.",
-        input: z.object({
-          room: region,
-          use: supply.default("CFMSupplyActual"),
-          report: sha256Schema,
-          cfm: amount,
-          saw,
-        }),
-      },
-      { optional: true },
+    "rooms.accept-cfm": decision(
+      "Set one room's supply CFM to the load report's number, as a recorded decision that stores the report beside it. use picks actual (the default), cooling or heating. report and cfm are the sha256 and number you saw in rooms.house, and saw is the room's cfmSaw; if any has changed, nothing is recorded. Heating is often larger than actual: say so before accepting.",
+      z.object({
+        room: region,
+        use: supply.default("CFMSupplyActual"),
+        report: sha256Schema,
+        cfm: amount,
+        saw,
+      }),
     ),
     ...workWriteCommands("rooms", "rooms.partition", {
       ...edit,
