@@ -122,10 +122,11 @@ async function readBytesOrNull(path: string): Promise<Uint8Array | null> {
   }
 }
 
-const nameMatch = (name: string) => {
-  const dot = name.lastIndexOf(".");
-  const parts = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name];
-  return new RegExp(parts.map(RegExp.escape).join(".*"), sep === "\\" ? "i" : "");
+export const nameMatch = (name: string) => {
+  const dot = Math.max(name.lastIndexOf("."), 0);
+  const parts = [name.slice(0, dot), name.slice(dot)];
+  const numbered = parts.map((part) => `${RegExp.escape(part)}(?: \\(\\d+\\)| \\d+)*`);
+  return new RegExp(`^${numbered.join("")}$`, sep === "\\" ? "i" : "");
 };
 
 export async function storeFolders(root: string, segments: readonly string[]) {

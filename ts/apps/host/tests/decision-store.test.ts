@@ -771,14 +771,20 @@ test("A nested link written as outer/inner is refused as a decision subject", ()
 });
 
 const LEVELS = ["Pe.Tools", ".pe", "decisions", SET_A];
-const otherNames = (name: string) => {
+const splitNames = (name: string) => {
   const dot = name.lastIndexOf(".");
   const inside = (extra: string) => name.slice(0, dot) + extra + name.slice(dot);
-  const copy = `Copy of ${name} [from ben]`;
-  return dot > 0
-    ? [inside(" 2"), copy, inside(" (1)"), inside("~conflict-7")]
-    : [`${name} 2`, copy, `${name} (1)`];
+  const after = [`${name} (1)`, `${name} 2`];
+  return dot < 0
+    ? [...after, ` (1)${name}`]
+    : [inside(" (1)"), inside(" 2"), ...after, inside(" (1) 2")];
 };
+const archiveNames = (name: string) => [
+  ...[" - old", "-old", ".bak", " backup", " - Copy", " (old)", "2"].map((end) => name + end),
+  `Copy of ${name}`,
+  `OLD ${name}`,
+  `1 ${name}`,
+];
 const contents = (root: string) =>
   Object.fromEntries(
     readdirSync(root, { recursive: true, withFileTypes: true })
@@ -840,7 +846,7 @@ async function splitProject(
 }
 
 for (const level of LEVELS)
-  for (const name of otherNames(level))
+  for (const name of splitNames(level))
     test(`Two first records that split the project at ${name} read as one from both computers, and no read changes a byte`, async ({
       onTestFinished,
     }) => {
@@ -867,11 +873,11 @@ for (const level of LEVELS)
 
 for (const [level, name] of [
   ...LEVELS.flatMap((level) =>
-    otherNames(level)
+    splitNames(level)
       .slice(0, 2)
       .map((name) => [level, name] as const),
   ),
-  ...otherNames("blobs")
+  ...splitNames("blobs")
     .slice(0, 2)
     .map((name) => ["blobs", name] as const),
 ])
@@ -1025,7 +1031,7 @@ test("Other sets, links and unrelated folders are never read or written", async 
   const it = await splitProject(onTestFinished);
   const outside = join(it.base, "outside");
   renameSync(it.split, outside);
-  for (const name of ["Pictures", "Pe Tools", "Tools.Pe", "P.e.Tools2"])
+  for (const name of ["Pictures", "Pe Tools", "Tools.Pe", "Pe~conflict-7.Tools"])
     cpSync(outside, join(it.project, name), { recursive: true });
   symlinkSync(outside, join(it.project, "Pe (2).Tools"));
   const theirs = join(outside, ".pe", "decisions", SET_A);
@@ -1136,3 +1142,41 @@ test("Choosing a project folder creates its shared folders, and still works wher
   expect(await bindProjectFolder(locked)).toEqual({ pointer: "Projects/locked" });
   expect(readdirSync(locked)).toEqual([]);
 });
+
+for (const level of [...LEVELS, "blobs"])
+  test(`Folders someone renamed from ${level === SET_A ? "a set" : level} as archives are neither read nor written, and a new record starts fresh`, async ({
+    onTestFinished,
+  }) => {
+    const { drive, store, base, host } = shared(onTestFinished);
+    const ana = host("ana");
+    ana.saw("ana@firm");
+    ok(await ana.record({ ...at, decision: citing, saw: [] }));
+    const project = join(drive, FOLDER);
+    const path = level === "blobs" ? ["Pe.Tools", ".pe", "blobs"] : LEVELS;
+    const own = join(project, ...path.slice(0, path.indexOf(level) + 1));
+    const aside = join(base, "aside");
+    renameSync(own, aside);
+    const archives = archiveNames(level).map((name) => join(own, "..", name));
+    for (const archive of archives) cpSync(aside, archive, { recursive: true });
+    const before = archives.map(contents);
+
+    const decided = level === "blobs" ? 1 : 0;
+    expect(ok(await ana.read())).toMatchObject({ unusable: 0, decisions: { length: decided } });
+    expect(await ana.run(openCitationVerb(REPORT_SHA, at))).toMatchObject({ _tag: "Failure" });
+    expect(existsSync(own)).toBe(false);
+    if (level !== SET_A) {
+      expect(await bindProjectFolder(project)).toEqual({ pointer: FOLDER });
+      expect(readdirSync(store).sort()).toEqual(expect.arrayContaining(["blobs", "decisions"]));
+    }
+    const fresh = ok(
+      await ana.record({
+        ...at,
+        decision: { ...value(JOIN, "ignore", "Stub."), citations: [{ text: "fresh" }] },
+        saw: [],
+      }),
+    );
+    expect(fresh.recorded).toBe(true);
+    expect(ok(await ana.read())).toMatchObject({ unusable: 0, decisions: { length: decided + 1 } });
+    expect(existsSync(own)).toBe(true);
+    expect(archives.map(contents)).toEqual(before);
+  });

@@ -328,9 +328,18 @@ test("A project folder opens with Revit closed, stays open across a restart, and
   await setsAre([SET_A, SET_B.replace("b", "c")].sort());
   const second = join(store, ".pe", "decisions");
   const [setD, setE] = ["d".repeat(32), "e".repeat(32)];
-  for (const name of [SET_A, `${setD} (1)`]) mkdirSync(join(second, name), { recursive: true });
+  const [setF, setG] = ["f".repeat(32), "7".repeat(32)];
+  for (const name of [
+    SET_A,
+    `${setD} (1)`,
+    ` 2${setG}`,
+    `${setF}-old`,
+    `Copy of ${setF}`,
+    `${setF}0`,
+  ])
+    mkdirSync(join(second, name), { recursive: true });
   symlinkSync(join(second, SET_A), join(second, setE));
-  const every = [SET_A, SET_B.replace("b", "c"), setD].sort();
+  const every = [SET_A, SET_B.replace("b", "c"), setD, setG].sort();
   await setsAre(every);
 
   const other = join(base, "Projects", "school");
