@@ -82,19 +82,19 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
         )
         .toBe(true);
     };
-    const cells = <T>(run: string) =>
-      page.evaluate(
-        async (body) =>
-          JSON.parse(
+    const cells = async <T = unknown>(run: string) =>
+      JSON.parse(
+        await page.evaluate(
+          async (body) =>
             JSON.stringify(
               (await new Function("cells", `return (async () => ${body})()`)(
                 (document.querySelector("iframe")!.contentWindow as never as { cells: unknown })
                   .cells,
               )) ?? null,
             ),
-          ) as T,
-        run,
-      );
+          run,
+        ),
+      ) as T;
     const kept = async () => {
       await cells("cells.refresh()");
       const rows = await cells<{ element: string; value: unknown; by: string }[]>(
