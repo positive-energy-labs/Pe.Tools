@@ -86,6 +86,17 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
     await says("Rooms missing from this list · Roof · Roof:");
     await says("Kitchen in the load report");
     await shoot("1-list");
+    const firstRoom = () =>
+      page.evaluate(
+        () =>
+          document.querySelector('[aria-label="Rooms of the house"] [role=gridcell]')
+            ?.textContent ?? "",
+      );
+    expect(await firstRoom()).toBe("Kitchen");
+    await press("room");
+    await expect.poll(firstRoom).toBe("Hall");
+    await press("room ↑");
+    await press("room ↓");
 
     await host.chooseReport(path);
     await says("5 in the report not matched: 101 Kitchen");

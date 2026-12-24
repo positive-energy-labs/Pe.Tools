@@ -13,21 +13,19 @@ import { defineCommand, RevitRead, WorkRead } from "@pe/host-core";
 import { checkInputs, Readings, type ConsumedReading } from "@pe/host-core/readings";
 import type { DocumentDecisions } from "@pe/host-core/decisions";
 import { defineRead, recordFeedDep } from "@pe/host-core/reads";
-import {
-  openProductDocument,
-  productDecode,
-  productRefusal,
-} from "@pe/host-internal/product-command";
+import { openProductDocument, productRefusal } from "@pe/host-internal/product-command";
 import {
   LOADS_REPORT,
   product,
   regionCode,
   reportPart,
   ROOMS_CFM,
+  roomsWork,
   SUPPLY,
 } from "@pe/rooms-contract/product";
 import { Effect } from "effect";
 import { z } from "zod";
+import { ring } from "./index.ts";
 import type { Deps } from "./takeoffs.ts";
 
 const handle = product.readings.house.handle;
@@ -37,7 +35,6 @@ type Use = keyof typeof SUPPLY;
 const USES = Object.keys(SUPPLY) as Use[];
 const CALC = "rooms.supply-from-report@1/";
 const matchValue = z.array(reportPart);
-const stagedReport = z.object({ report: z.object({ edit: z.object({ value: z.string() }) }) });
 
 const valued = (file: DecisionFile | null | undefined) =>
   file?.decision.kind === "value" ? file.decision : null;
@@ -69,9 +66,7 @@ const roomList = Effect.fn("Rooms.roomList")(function* (target: DocumentKey) {
             name: row.name,
             level: level.name,
             view: plan.uniqueId,
-            outer: row.outer.map((point) =>
-              z.tuple([z.number(), z.number()]).parse(point.slice(0, 2)),
-            ),
+            outer: ring(row.outer),
           });
     }
   return { rooms, unread: Array.from(unread, ([reason, plans]) => ({ reason, plans })) };
@@ -115,7 +110,7 @@ const readHouse = Effect.fn("Rooms.readHouse")(function* (deps: Deps, target: Do
   yield* recordFeedDep(feedDep.receipts(target));
   const { rooms, unread } = yield* roomList(target);
   const work = yield* (yield* WorkRead).get(bindWork("rooms", target));
-  const path = stagedReport.safeParse(work.doc).data?.report.edit.value || null;
+  const path = roomsWork.schema.parse(work.doc ?? {}).report.edit?.value || null;
   const report: ConsumedReading =
     path && deps.readings
       ? yield* deps.readings.consume(LOADS_REPORT, path)
@@ -235,22 +230,16 @@ type Decided = Pick<
   "key" | "label" | "value" | "unit" | "basis"
 >;
 const decide =
-  <S extends z.ZodType<{ readonly room: string; readonly saw: string[] }>>(
+  <I extends { readonly room: string; readonly saw: string[] }>(
     key: string,
-    input: S,
-    of: (
-      input: z.output<S>,
-      room: Room,
-      house: House,
-      reading: ConsumedReading,
-    ) => Decided | string,
+    input: z.ZodType<I>,
+    of: (input: I, room: Room, house: House, reading: ConsumedReading) => Decided | string,
   ) =>
   (deps: Deps) =>
-    defineCommand<unknown, Parameters<DocumentDecisions["record"]>>(
-      { key },
+    defineCommand<I, Parameters<DocumentDecisions["record"]>>(
+      { key, input },
       {
-        bind: Effect.fn("Rooms.bindDecision")(function* (raw, ctx) {
-          const asked = yield* productDecode(input, raw);
+        bind: Effect.fn("Rooms.bindDecision")(function* (asked, ctx) {
           const { target } = yield* openProductDocument(ctx.target);
           const { house, reading } = yield* readHouse(deps, target.key);
           const room = house.rooms.find(({ subject }) => subject === asked.room);

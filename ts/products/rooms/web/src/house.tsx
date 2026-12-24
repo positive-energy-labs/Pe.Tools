@@ -3,12 +3,21 @@ import type { z } from "zod";
 import type { SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
 import { product, SUPPLY } from "@pe/rooms-contract/product";
 import { Table, useCollection, type Column } from "@pe/ui/list";
-import { Button, Cell, Empty, OutcomeLine, type Outcome } from "@pe/ui/write";
+import {
+  Button,
+  Cell,
+  Empty,
+  OutcomeLine,
+  Switcher,
+  type CellProps,
+  type Outcome,
+} from "@pe/ui/write";
 
 const { commands, routes } = product;
 type House = z.output<typeof routes.rooms.reads.house.output>["value"];
 type Room = House["rooms"][number];
 type Use = keyof typeof SUPPLY;
+const USES = Object.keys(SUPPLY) as Use[];
 type Decide = (
   ...asked:
     | ["rooms.match", z.input<(typeof commands)["rooms.match"]["input"]>]
@@ -35,6 +44,14 @@ const statusText = ({ review, blocked, contested, parts }: Room) => {
   return says.filter(Boolean).join(" · ");
 };
 
+const FIELDS = [
+  { id: "room", label: "room", of: (row: Room) => row.name },
+  { id: "status", label: "status", of: statusText },
+  { id: "level", label: "level", of: (row: Room) => row.level },
+  { id: "load report", label: "load report", of: matched },
+  { id: "supply cfm", label: "supply cfm", of: (row: Room) => row.accepted.map((v) => cfm(v.cfm)) },
+];
+
 export function RoomsHouse({
   house,
   picked,
@@ -46,7 +63,7 @@ export function RoomsHouse({
   readonly house: House;
   readonly picked: ReadonlySet<string>;
   readonly onPick: (room: { readonly view: string; readonly subject: SubjectRefCode }) => void;
-  readonly report: (path: string) => Promise<Outcome | null>;
+  readonly report: Pick<CellProps, "locked" | "commit" | "staged">;
   readonly decide: Decide;
   readonly refusal: string | null;
 }) {
@@ -125,7 +142,8 @@ export function RoomsHouse({
   ];
   const list = useCollection({
     nodes: useMemo(() => rooms.map((item) => ({ key: item.subject, item })), [rooms]),
-    text: (row) => `${row.name} ${row.level} ${matched(row)} ${statusText(row)}`,
+    text: (row) => row.name,
+    fields: FIELDS,
     subject: (row) => row.subject,
     selected: picked,
     onPick: (key) => {
@@ -141,21 +159,16 @@ export function RoomsHouse({
           label="Load report file"
           value={house.report.path}
           placeholder="Path of the Rhvac file"
-          locked={refusal}
+          {...report}
           parse={(text) => text.trim().replace(/^"|"$/g, "")}
-          commit={(path) => report(String(path))}
         />
         <span>{house.report.path?.split(/[\\/]/).at(-1)}</span>
-        <label>
-          Accept{" "}
-          <select value={use} onChange={(event) => setUse(event.target.value as Use)}>
-            {Object.entries(SUPPLY).map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Switcher
+          label="Airflow to accept"
+          value={use}
+          options={USES.map((value) => ({ value, label: SUPPLY[value] }))}
+          onChange={setUse}
+        />
         {said && <OutcomeLine {...said} />}
       </div>
       <div className="grid px-gutter">

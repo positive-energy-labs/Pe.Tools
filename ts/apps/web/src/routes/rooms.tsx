@@ -1,16 +1,17 @@
-import { useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import type { z } from "zod";
+import { z } from "zod";
 import { handle } from "@pe/host-contracts/agent/handle";
+import { submitAction } from "@pe/product-catalog/client/actions";
 import { product, roomsWork } from "@pe/rooms-contract/product";
 import { roomsSheetSlot } from "@pe/rooms-contract/slots";
 import { RoomsHouse } from "@pe/rooms-web/house";
 import { RoomsScreen } from "@pe/rooms-web/screen";
 import { Pane, Split } from "@pe/ui/pane";
 import { OutcomeLine } from "@pe/ui/write";
-import { workCellAt } from "#/work/cell-handle";
+import { cellProps, workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton, said } from "#/work/command-button";
-import { useCommand } from "#/work/use-command";
+import { outcomeOf } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { PlanPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
@@ -58,13 +59,6 @@ function useRoomsScreen(s: WorkSurface<"rooms", typeof roomsWork.schema>): WorkV
     target ? {} : null,
     options,
   );
-  const { run } = useCommand();
-  const turn = useRef<Promise<unknown>>(Promise.resolve());
-  const inTurn: typeof run = (...command) => {
-    const next = turn.current.then(() => run(...command));
-    turn.current = next;
-    return next;
-  };
   const status = s.statusOf(core, "Loading Rooms…");
 
   return {
@@ -187,13 +181,14 @@ function useRoomsScreen(s: WorkSurface<"rooms", typeof roomsWork.schema>): WorkV
                     onPick={({ view: next, subject: id }) =>
                       void patch({ view: next, room: { kind: "ids", ids: [id] } })
                     }
-                    report={async (path) => {
-                      const failed = await s
-                        .cellAt(["report"])
-                        .stage(path, { label: "Choose the load report" });
-                      return failed && { kind: "error", text: failed.message };
+                    report={{ ...cellProps(s.cellAt(["report"]), z.string()), staged: undefined }}
+                    decide={(key, input) => {
+                      const id = crypto.randomUUID();
+                      return submitAction({ id, key, target: target!, input }).then(
+                        (row) => said(outcomeOf(row, id)),
+                        (error: Error) => ({ kind: "error", text: error.message }),
+                      );
                     }}
-                    decide={async (key, input) => said(await inTurn(handle(key), target!, input))}
                     refusal={readOnly}
                   />
                 )}
