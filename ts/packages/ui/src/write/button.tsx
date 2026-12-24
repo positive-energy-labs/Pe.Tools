@@ -22,7 +22,12 @@ type Look = Pass & {
   hint?: string;
   refusal?: string | null;
 };
-export type Plan = { sentence: string; rows: readonly ReactNode[]; apply: Act };
+export type Plan = {
+  sentence: string;
+  rows: readonly ReactNode[];
+  apply: Act;
+  stale?: () => boolean;
+};
 type Local = { onPress?: () => void; busy?: boolean; pressed?: boolean };
 type Shared = { name: CommandName } & (
   | { act: Act }
@@ -107,7 +112,7 @@ function Named(p: Look & Shared) {
     "act" in p
       ? p.act
       : async (input, by) => {
-          if (plan) return show();
+          if (plan && !plan.stale?.()) return show();
           const next = await p.plan(input, by);
           return "kind" in next ? next : setPlan(next);
         };

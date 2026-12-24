@@ -53,11 +53,9 @@ test("Chromium: Fans says what can be put back before Write, puts one value back
         .toMatchObject({ outcome: "done" });
     const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
 
-    await press("1 more verbs");
     await press("Put back");
     await says("no written fan values to put back");
     await shoot("0-nothing-written");
-    await input.press("Escape");
     await input.press("Escape");
 
     await host.stageFlow(120);
@@ -72,7 +70,6 @@ test("Chromium: Fans says what can be put back before Write, puts one value back
     await shoot("2-written-with-warning");
 
     world.held["equipment-flow"] = 95;
-    await press("1 more verbs");
     await press("Put back");
     await says("On the type: changes every fan of this type.");
     await shoot("3-list");
@@ -90,7 +87,7 @@ test("Chromium: Fans says what can be put back before Write, puts one value back
         ),
     });
     await says("Velocity limit supply");
-    expect(await text()).not.toContain("Put back");
+    expect((await text()).split("Put back")).toHaveLength(2);
     expect(world.held).toEqual({ equipment: 0.1, "equipment-flow": 95 });
   } catch (error) {
     await failed?.();

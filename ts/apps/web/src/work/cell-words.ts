@@ -38,7 +38,7 @@ interface Field {
   readonly value: unknown;
   readonly edit?: Change;
 }
-export function fieldsOf(node: unknown, path: Path = []): Field[] {
+function fieldsOf(node: unknown, path: Path = []): Field[] {
   if (node === undefined) return [];
   if (!isRecord(node) || (path.length && !Object.keys(node).length)) return [{ path, value: node }];
   if (path.length && Object.hasOwn(node, "edit")) {

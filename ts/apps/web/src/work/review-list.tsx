@@ -29,7 +29,7 @@ export function ReviewList({
   const { key } = work;
   const groups = proposals(work.doc);
   if (!key || !groups.length) return null;
-  const verdicts = (items: readonly Proposal[], name: string) =>
+  const verdicts = (items: readonly Proposal[], name: string, all = "") =>
     (["accept", "reject"] as const).map((review) => {
       const verb = review === "accept" ? "Accept" : "Reject";
       return (
@@ -50,7 +50,7 @@ export function ReviewList({
             setBusy(false);
           }}
         >
-          {verb}
+          {verb + all}
         </Button>
       );
     });
@@ -65,7 +65,7 @@ export function ReviewList({
                 <span data-tone="pea">Pea</span> proposes {count(items.length)}
                 {at && <span className="text-ink-2"> · {new Date(at).toLocaleTimeString()}</span>}
               </span>
-              {items.length > 1 && verdicts(items, `all ${count(items.length)}`)}
+              {items.length > 1 && verdicts(items, `all ${count(items.length)}`, " all")}
             </div>
             <ul className="grid gap-1">
               {items.map(({ path, edit }) => {

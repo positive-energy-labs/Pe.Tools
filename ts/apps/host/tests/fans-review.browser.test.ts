@@ -1,0 +1,203 @@
+import { gestures, openBrowser } from "@pe/browser";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { routeAddress, subjectRefCodeSchema, type CellWrite } from "@pe/host-contracts/agent";
+import { expect, test } from "vite-plus/test";
+import { webClient } from "../../../scripts/web-paths.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { DOC_KEY } from "./action-host.ts";
+import { bootFans, FAN, fanWorld, TERMINAL } from "./fans-put-back-world.ts";
+
+const shots =
+  process.env.FANS_REVIEW_OUT ?? join(import.meta.dirname, "../../../../.artifacts/fans-review");
+const at = (cell: string, subject: string) => ({
+  at: "cell" as const,
+  product: "fans",
+  cell,
+  subject,
+});
+const flow = at("equipmentFlows", FAN);
+const esp = at("ratedEsp", FAN);
+const terminal = at("terminalDrops", TERMINAL);
+
+test("Chromium: a person reviews Pea's Fans edits as one group, and undo, recorded Work and the write summary agree", async () => {
+  const owner = join(webClient, "pe-web-build.json");
+  expect(
+    existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
+    `Run 'PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build' first (${webClient})`,
+  ).toBe(resolveDesktopHostConfig().serviceName);
+  mkdirSync(shots, { recursive: true });
+  const host = await bootFans(fanWorld(), webClient);
+  const browser = await openBrowser({ mode: "headless" });
+  let failed: (() => Promise<void>) | undefined;
+  try {
+    const page = await browser.page();
+    await page.send("Page.enable");
+    await page.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    const text = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
+    const shoot = async (name: string) => {
+      await page.evaluate(() =>
+        Promise.all(
+          document.getAnimations().map(({ finished }) => finished.catch(() => null)),
+        ).then(() => null),
+      );
+      const { data } = (await page.send("Page.captureScreenshot", { format: "png" })) as {
+        data: string;
+      };
+      writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
+      writeFileSync(join(shots, `${name}.txt`), await text());
+    };
+    failed = async () => {
+      await shoot("failed");
+      writeFileSync(join(shots, "failed.txt"), await text());
+    };
+    const input = gestures(page);
+    const press = (name: string | RegExp) =>
+      expect
+        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
+        .toMatchObject({ outcome: "done" });
+    const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
+    const items = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("[data-review-group]")].map((group) =>
+          [...group.querySelectorAll<HTMLElement>("[data-review-item]")].map((item) =>
+            item.innerText.replace(/\s+/g, " "),
+          ),
+        ),
+      );
+    const waiting = (groups: number[]) =>
+      expect
+        .poll(async () => (await items()).map((group) => group.length), { timeout: 8_000 })
+        .toEqual(groups);
+    const plain = async () => {
+      const seen = await text();
+      for (const raw of ["UniqueId:", "equipmentFlows", "terminalDrops", "fixture-"])
+        expect(seen).not.toContain(raw);
+    };
+    const undo = async () => {
+      const { revision } = await host.work();
+      await press(/^Undo /);
+      await says(` r${revision + 1} `);
+      expect(await text()).not.toContain("re-read it first");
+    };
+    const summary = async (words: string | null, name: string) => {
+      await press("Write to Revit");
+      await says("cannot put back");
+      await (words
+        ? says(words)
+        : expect.poll(text, { timeout: 8_000 }).not.toContain("Nobody has reviewed"));
+      await plain();
+      await shoot(name);
+      await input.press("Escape");
+      await expect.poll(text, { timeout: 8_000 }).not.toContain("cannot put back");
+    };
+    const pea = async (edits: CellWrite[], label: string) =>
+      expect(await host.edit("pea", edits, label)).toMatchObject({ ok: true });
+
+    await host.stageFlow(120);
+    await pea(
+      [
+        { target: flow, value: 400 },
+        { target: esp, value: { inWg: 0.5 } },
+        { target: terminal, value: { inWg: 0.03 } },
+      ],
+      "Size FC-1",
+    );
+    const live =
+      host.baseUrl +
+      routeAddress("fans").link(
+        { fan: { kind: "ids", ids: [subjectRefCodeSchema.parse(`${FAN}#port:0`)] } },
+        { target: DOC_KEY },
+      );
+    await page.send("Page.navigate", { url: live });
+    await waiting([3]);
+    await shoot("1-group");
+    const [group] = await items();
+    expect(group).toEqual([
+      "FC-1 · Unit airflow 120 cfm → 400 cfm Replaces your draft Accept Reject",
+      "FC-1 · Unit rated ESP blank → 0.5 in-wg Accept Reject",
+      "Duct node grille (1 of 2) · Terminal drop blank → 0.03 in-wg Accept Reject",
+    ]);
+    await plain();
+    await summary("Nobody has reviewed 3 values from Pea.", "2-summary-3");
+
+    const proposed = await host.doc();
+    const refused = await host.edit("pea", [{ target: flow, review: "accept" }], "Accept");
+    expect(refused).toMatchObject({ ok: false });
+    const peas = (await host.timeline("pea")).undo;
+    expect(peas).toMatchObject({ label: "Size FC-1" });
+    const notPersons = await host.undo("person", peas);
+    expect(notPersons).toMatchObject({ ok: false });
+    expect(await host.doc()).toEqual(proposed);
+
+    await press(/^Accept .*Unit rated ESP$/);
+    await waiting([2]);
+    const oneAccepted = await host.doc();
+    const notPeas = await host.undo("pea", (await host.timeline("person")).undo);
+    expect(notPeas).toMatchObject({ ok: false });
+    for (const { error } of [notPersons, notPeas])
+      expect(error).toBe("The Timeline changed. Nothing was restored.");
+    expect(await host.doc()).toEqual(oneAccepted);
+    await summary("Nobody has reviewed 2 values from Pea.", "3-summary-2");
+    await press(/^Accept .*Terminal drop$/);
+    await waiting([1]);
+    await summary("Nobody has reviewed 1 value from Pea.", "4-summary-1");
+    await press(/^Reject .*Unit airflow$/);
+    await waiting([]);
+    await shoot("5-reviewed");
+    const reviewed = await host.doc();
+    expect(reviewed.equipmentFlows[FAN].edit).toMatchObject({ value: 120, by: "human" });
+    expect(reviewed.ratedEsp[FAN].edit).toMatchObject({ by: "pea", value: { inWg: 0.5 } });
+    expect(reviewed.ratedEsp[FAN].edit.acceptedBy).toBeTruthy();
+    await summary(null, "6-summary-0");
+
+    await undo();
+    await waiting([1]);
+    expect((await host.doc()).equipmentFlows[FAN]).toEqual(proposed.equipmentFlows[FAN]);
+    await undo();
+    await waiting([2]);
+    await undo();
+    await waiting([3]);
+    expect(await host.doc()).toEqual(proposed);
+    await shoot("7-undone");
+
+    await press("Reject all 3 values");
+    await waiting([]);
+    expect((await host.doc()).equipmentFlows[FAN].edit).toMatchObject({ value: 120, by: "human" });
+    await undo();
+    await waiting([3]);
+    await press("Accept all 3 values");
+    await waiting([]);
+    const accepted = await host.doc();
+    const point = await host.capture();
+    expect(point.id, JSON.stringify(point)).toBeTruthy();
+
+    await pea([{ target: flow, value: 410 }], "Resize FC-1");
+    await waiting([1]);
+    await says("Replaces a value you accepted");
+    await summary("Nobody has reviewed 1 value from Pea.", "8-changed-after-accept");
+
+    await page.send("Page.navigate", { url: `${live}&at=${point.id}` });
+    await press("History");
+    await press("Restore recorded Work");
+    await expect
+      .poll(async () => (await host.doc()).equipmentFlows[FAN], { timeout: 8_000 })
+      .toEqual(accepted.equipmentFlows[FAN]);
+    expect((await host.doc()).ratedEsp).toEqual(accepted.ratedEsp);
+    await page.send("Page.navigate", { url: live });
+    await says("Write to Revit");
+    await waiting([]);
+    await shoot("9-restored");
+  } catch (error) {
+    await failed?.();
+    throw error;
+  } finally {
+    await browser.close();
+    await host.close();
+  }
+}, 180_000);

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { writePreviewSchema, type ExecutionTarget, type WorkKey } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import { Button, type CommandName, type Outcome } from "@pe/ui/write";
@@ -11,14 +11,18 @@ export const said = (o: CommandOutcome): Outcome | null =>
       ? { kind: "error", text: o.error }
       : null;
 
+interface PlannedWork {
+  readonly key: WorkKey | null;
+  readonly revision?: number;
+}
 export function ReviewedCommandButton(p: {
   readonly name: CommandName;
   readonly command: CommandRef;
   readonly label: string;
   readonly target: ExecutionTarget | null;
-  readonly work: { readonly key: WorkKey | null; readonly revision?: number };
+  readonly work: PlannedWork;
   readonly refusal?: string | null;
-  readonly prepare?: () => Promise<Record<string, unknown>> | Record<string, unknown>;
+  readonly prepare?: () => Promise<{ readonly work?: PlannedWork }>;
   readonly present?: (preview: z.infer<typeof writePreviewSchema>) => {
     readonly sentence: string | null;
     readonly rows: readonly ReactNode[];
@@ -26,6 +30,8 @@ export function ReviewedCommandButton(p: {
   readonly onDone?: (outcome: CommandOutcome) => void;
 }) {
   const cmd = useCommand();
+  const latest = useRef(p.work.revision);
+  useEffect(() => void (latest.current = p.work.revision), [p.work.revision]);
   return (
     <Button
       name={p.name}
@@ -41,13 +47,15 @@ export function ReviewedCommandButton(p: {
       plan={async () => {
         if (!p.work.key) return { kind: "advisory", text: "Choose a document first" };
         const work = { key: p.work.key, revision: p.work.revision };
-        const planned = await cmd.plan(p.command, p.target!, { work, ...(await p.prepare?.()) });
+        const input: { work: PlannedWork } = { work, ...(await p.prepare?.()) };
+        const planned = await cmd.plan(p.command, p.target!, input);
         if (planned.kind !== "done")
           return said(planned) ?? { kind: "advisory", text: "This tab stopped waiting" };
         const shown = p.present?.(writePreviewSchema.parse(planned.result));
         return {
           sentence: shown?.sentence ?? `Apply ${p.label}`,
           rows: shown?.rows ?? [],
+          stale: () => latest.current !== input.work.revision,
           apply: async () => {
             const applied = await cmd.apply();
             p.onDone?.(applied);

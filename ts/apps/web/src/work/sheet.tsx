@@ -100,7 +100,8 @@ const writeOf = (row: Row, target: CellTarget, text: string): CellWrite => {
   return { target, value };
 };
 const sourceWords = ({ cell, ref }: Row, model: string) => {
-  const from = (words: string) => (ref ? `${words} ${ref}` : words);
+  const home = ref?.replace(/^work:([^/]+)\/.*$/, "in /$1");
+  const from = (words: string) => (home ? `${words} ${home}` : words);
   const differs = cell.drift.stagedDiffersFromModel === true;
   return [
     cell.source === "none" ? "no value" : differs ? cell.source : from(cell.source),
