@@ -120,7 +120,7 @@ public sealed class DeleteFamilyTypes(string[] names) : DocOperation<DefaultOper
         var fm = doc.FamilyManager;
         foreach (var name in names) {
             try {
-                var type = fm.Types.Cast<FamilyType>().FirstOrDefault(t => t.Name == name);
+                var type = fm.Types.Cast<FamilyType>().FirstOrDefault(t => doc.Document.TypeName(t) == name);
                 if (type is null) { logs.Add(new LogEntry(name).Skip("Not found.")); continue; }
                 if (fm.Types.Size <= 1) { logs.Add(new LogEntry(name).Skip("The last type cannot be deleted.")); continue; }
                 fm.CurrentType = type;

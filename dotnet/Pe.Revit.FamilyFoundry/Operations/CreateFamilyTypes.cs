@@ -7,7 +7,7 @@ public sealed class CreateFamilyTypes(string[] names) : DocOperation<DefaultOper
 
     public override OperationLog Execute(FamilyDocument famDoc, FamilyProcessingContext processingContext, OperationContext groupContext) {
         var fm = famDoc.FamilyManager;
-        var existing = fm.Types.Cast<FamilyType>().Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        var existing = fm.Types.Cast<FamilyType>().Select(t => famDoc.Document.TypeName(t)).ToHashSet(StringComparer.Ordinal);
         var logs = new List<LogEntry>();
         foreach (var name in names) {
             if (existing.Contains(name)) { logs.Add(new LogEntry(name).Skip("Already exists.")); continue; }

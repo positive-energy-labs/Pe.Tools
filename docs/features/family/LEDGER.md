@@ -4,6 +4,7 @@ Recentered 2026-09-08 from the operator stories, source history, and native test
 
 ## Decided
 
+- 2026-12-24, a family type is named as the project names it. Revit calls the only type of a never-typed family `" "` and the project shows it under the family name, so an edit planned a new type and was refused. `Document.TypeName` is the one reader; translating names only in the patch was rejected because plans, captures and `family.loadTest` would still say `" "`.
 - 2026-12-20, portable families (owner), build for new placements. Existing projects show use, adaptations and pain. A loaded family can stand in for an unrelated product and its values can be wrong. Replacement is an optional diagnostic. Preserve custom PE grilles and plumbing fixtures even where simple geometry understates their value.
 - 2026-12-20, owner, retain deliberate PE electrical conventions including the MCA calculation and no watts. Verify what each source value means separately. Prefer types for fixed dimensions and linked model selections, instances for field or design choices. Split unwieldy type lists before making designers transcribe model numbers.
 - 2026-12-20, owner, simple coordination solids are sufficient. Exact occupied space, connections, parameters and task-specific clearance volumes across every supported type are essential in tight rooms. Revisit prior expedient estimates and full-face simplifications. See [field evidence](PORTABLE-FAMILY-EVIDENCE.md).
@@ -223,7 +224,7 @@ Recentered 2026-09-08 from the operator stories, source history, and native test
 - Bind vendor PDF fetching to the approved public destination through the request and redirect path. [owed-20261119 family-1-116, 1 item]
 - Decide whether the attached PDF evidence viewer should also support quality checks and review of Revit or Bluebeam deliverables. [owed-20261119 family-1-117, 1 item]
 - Render a settled Families effect from its known receipt so the result no longer says Effects unproven when the native write is known. [owed-20261119 family-1-119, 1 item]
-- Fix and verify a Families type-cell edit when the family's only native type name is one space. [owed-20261119 family-1-123, 1 item]
+- 2026-12-24, adding a second type to a family whose only type is unnamed is refused with nothing written: once the named type exists, the `" "` type reads back the named type's value, so the apply never converges. Seen in Revit 2026. Try naming the unnamed type before `CreateFamilyTypes` adds another.
 - Correct the older HCB audit verdict that calls connector 6723737 stray so it agrees with the outside-air identity on host stub 6722523 documented in the same ledger. [owed-20261119 family-1-001, 1 item]
 - Resolve the diagnostics behind 2 guarded check suppressions in ts/apps/web/src/family/workspace-columns.tsx and ratchet the allowance down. [owed-20261119 tooling-3-051, 1 item]
 - Move readFamilyPlacements onto the owner-admitted typed read path and retire its direct host call allowance. [owed-20261119 tooling-2-023, 1 item]
