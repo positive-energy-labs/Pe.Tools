@@ -240,8 +240,8 @@ importers:
         version: 4.3.6
     devDependencies:
       '@pe/revit-client':
-        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.255.tgz
-        version: file:../sdk/pe-revit-client-0.1.0-beta.255.tgz
+        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.256.tgz
+        version: file:../sdk/pe-revit-client-0.1.0-beta.256.tgz
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.2
@@ -435,8 +435,8 @@ importers:
   packages/host-contracts:
     dependencies:
       '@pe/revit-client':
-        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.255.tgz
-        version: file:../sdk/pe-revit-client-0.1.0-beta.255.tgz
+        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.256.tgz
+        version: file:../sdk/pe-revit-client-0.1.0-beta.256.tgz
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -2249,9 +2249,9 @@ packages:
     resolution: {integrity: sha512-titLmukUt/h8ho7Svlf0xSBjoy2ccZKrXjpXpZCj+v6V4CJccC2KyP45BLSCMx8YIpifMyiDyUptM4+5sruKbQ==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
-  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.255.tgz':
-    resolution: {integrity: sha512-ncd3G9fHvv1o8ELR8gMJPG/a9u4EhpNGDA25LAAz+QPZmbiYFi7/8U3rb6PuLEC5Blq5OOKghKr0PL5ap7ipPg==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.255.tgz}
-    version: 0.1.0-beta.255
+  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.256.tgz':
+    resolution: {integrity: sha512-sTwW/pZqV0nALnsntDp9Sa2ke/z/ESHbWxwaBqCHxcq1A+GjEWblMG55RIT7UsNB4RWvtCjpx7IlC8HRvEG9nw==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.256.tgz}
+    version: 0.1.0-beta.256
 
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
@@ -5664,7 +5664,7 @@ snapshots:
 
   '@oxlint/plugins@1.68.0': {}
 
-  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.255.tgz': {}
+  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.256.tgz': {}
 
   '@polka/url@1.0.0-next.29': {}
 
