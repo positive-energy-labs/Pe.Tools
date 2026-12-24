@@ -349,8 +349,6 @@ async function executeTool(
       result,
     };
   }
-  // TODO: docs/features/routes/LEDGER.md#s7-6f559ec645 with no Target, a row that needs a document is absent from the catalog and refuses as
-  // TODO: 2026-12-21 Report a missing document when a document-bound capability disappears from the catalog without a target.
   if (!row) return refuse(input.key, `Unknown capability '${input.key}'. Find keys with pe_find.`);
   const caller = host.caller;
   if (row.kind === "page" && JSON.stringify(coerceJsonObject(input.input ?? {})) !== "{}")

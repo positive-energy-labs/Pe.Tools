@@ -338,9 +338,7 @@ export function createCapabilityCatalogSource(options: {
         ...(revit ? { "Revit commands": revit.status } : {}),
       },
       diagnostics: content.diagnostics,
-      capabilities: [...projection.rows, ...(revit?.rows ?? [])].filter(
-        (row) => hasCatalogTarget(scope) || row.needs === "nothing" || row.needs === "session",
-      ),
+      capabilities: [...projection.rows, ...(revit?.rows ?? [])],
     };
   }
 
@@ -493,7 +491,13 @@ export function createCapabilityCatalogSource(options: {
         }
         void readParts(entry);
         const [pointer] = await Promise.all([pagePointer(scope), commands(entry, false, false)]);
-        return currentRows(entry, pointer);
+        const rows = currentRows(entry, pointer);
+        return {
+          ...rows,
+          capabilities: rows.capabilities.filter(
+            ({ needs }) => hasCatalogTarget(scope) || needs === "nothing" || needs === "session",
+          ),
+        };
       }),
     revitCommandIcon: (hash) => {
       for (const { parts } of entries.values()) {

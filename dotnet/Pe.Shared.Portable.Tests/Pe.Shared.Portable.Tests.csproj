@@ -37,4 +37,16 @@
         <Compile Include="../Pe.Revit.Scripting/Storage/RevitScriptingStorageLocations.cs" Link="Scripting/Linked/RevitScriptingStorageLocations.cs" />
         <None Include="Fixtures/jcs-numbers.txt" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
+
+    <!-- The assemblies a script compiles against in Revit: the Revit API reference package, .NET for Windows and our own libraries. -->
+    <Target Name="WritePodCompilerReferences" AfterTargets="CopyFilesToOutputDirectory">
+        <PropertyGroup>
+            <_PodRuntimeProject>../Pe.Revit.Scripting/Pe.Revit.Scripting.csproj</_PodRuntimeProject>
+        </PropertyGroup>
+        <MSBuild Projects="$(_PodRuntimeProject)" Targets="Restore" Properties="Configuration=Debug.R25;PodCompilerRestore=true" />
+        <MSBuild Projects="$(_PodRuntimeProject)" Targets="Build;PodCompilerReferences" Properties="Configuration=Debug.R25">
+            <Output TaskParameter="TargetOutputs" ItemName="_PodCompilerReference" />
+        </MSBuild>
+        <WriteLinesToFile File="$(TargetDir)pod-compiler-references.txt" Lines="@(_PodCompilerReference->'%(FullPath)'->Distinct())" Overwrite="true" />
+    </Target>
 </Project>

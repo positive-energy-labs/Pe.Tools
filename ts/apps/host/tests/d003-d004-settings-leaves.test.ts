@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { wrote } from "./write-record.ts";
 import {
   actionReceiptSchema,
@@ -2353,11 +2354,8 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
               verdict: "ok",
               ranOn: target,
               result: {
-                state: "bound",
+                ...revitAnswers.bound,
                 path: `Projects/Epoch${target?.fence.keyEpoch}`,
-                set: "a".repeat(32),
-                from: null,
-                username: "kp",
               },
             }),
           ),
@@ -2468,7 +2466,7 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
   });
 });
 
-test("A model whose project folder could not be read when it opened is asked again at its next change", async () => {
+async function bootHostWithBusyFirstProbe(firstAnswer: Promise<void>) {
   const change = Deferred.makeUnsafe<void>();
   const frame = (changeRevision: number) =>
     JSON.stringify({
@@ -2496,9 +2494,10 @@ test("A model whose project folder could not be read when it opened is asked aga
       Stream.concat(Stream.fromEffect(Deferred.await(change).pipe(Effect.as(frame(2))))),
       Stream.concat(Stream.never),
     ),
-    exchangeHandler: (_session, req) => {
+    exchangeHandler: async (_session, req) => {
       const { key, requestId, target } = JSON.parse(req.body!);
       const failed = key === "project.home.get" && ++probes === 1;
+      if (failed) await firstAnswer;
       return {
         status: failed ? 409 : 200,
         body: new TextEncoder().encode(
@@ -2511,11 +2510,8 @@ test("A model whose project folder could not be read when it opened is asked aga
                   verdict: "ok",
                   ranOn: target,
                   result: {
-                    state: "bound",
+                    ...revitAnswers.bound,
                     path: "Projects/Hospital",
-                    set: "a".repeat(32),
-                    from: null,
-                    username: "kp",
                   },
                 },
           ),
@@ -2523,15 +2519,49 @@ test("A model whose project folder could not be read when it opened is asked aga
       };
     },
   });
+  const fleet = Context.get(host.serviceContext, RevitFleet);
+  return {
+    host,
+    fleet,
+    probes: () => probes,
+    changeModel: () => Deferred.doneUnsafe(change, Effect.void),
+    home: async () => (await settle(fleet.roster)).documents[0]?.projectHome,
+  };
+}
+
+test("A model whose project folder could not be read when it opened is asked again at its next change", async () => {
+  const { host, probes, changeModel, home } = await bootHostWithBusyFirstProbe(Promise.resolve());
   try {
-    await expect.poll(() => probes).toBe(1);
+    await expect.poll(probes).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(probes).toBe(1);
-    Deferred.doneUnsafe(change, Effect.void);
-    const home = async () =>
-      (await settle(Context.get(host.serviceContext, RevitFleet).roster)).documents[0]?.projectHome;
+    expect(probes()).toBe(1);
+    changeModel();
     await expect.poll(home).toBe("Projects/Hospital");
   } finally {
+    await host.close();
+  }
+});
+
+test("A model that changes while its project folder read is still failing is asked again without another change", async () => {
+  const answer = Promise.withResolvers<void>();
+  const { host, fleet, probes, changeModel, home } = await bootHostWithBusyFirstProbe(
+    answer.promise,
+  );
+  try {
+    await expect.poll(probes).toBe(1);
+    await settle(
+      fleet.events.pipe(
+        Stream.tap(() => Effect.sync(changeModel)),
+        Stream.takeUntil((event) => event.type === "document-changed"),
+        Stream.runDrain,
+      ),
+    );
+    expect(probes()).toBe(1);
+    answer.resolve();
+    await expect.poll(home).toBe("Projects/Hospital");
+    expect(probes()).toBe(2);
+  } finally {
+    answer.resolve();
     await host.close();
   }
 });

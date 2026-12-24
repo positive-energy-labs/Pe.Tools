@@ -9,7 +9,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { z } from "zod";
-import { storeFolders } from "./local/content-store.ts";
+import { nameMatch, storeFolders } from "./local/content-store.ts";
 import { readKvJson, updateKvJson } from "./pe-db-kv.ts";
 import { desktopProject } from "@pe/host-internal/home-files";
 import { projectHomeAcceptance } from "@pe/host-internal/target-homes";
@@ -55,8 +55,8 @@ export async function decisionSets(root: string): Promise<DecisionSetId[]> {
     folders.map((folder) => readdir(folder, { withFileTypes: true })),
   );
   const sets = entries.flat().flatMap((entry) => {
-    const named = entry.isDirectory() && /[0-9a-f]{32}/.exec(entry.name)?.[0];
-    return named ? [decisionSetIdSchema.parse(named)] : [];
+    const named = entry.isDirectory() && /[0-9a-f]{32}(?= |$)/.exec(entry.name)?.[0];
+    return named && nameMatch(named).test(entry.name) ? [decisionSetIdSchema.parse(named)] : [];
   });
   return [...new Set(sets)].sort();
 }

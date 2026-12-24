@@ -9,6 +9,7 @@ import { webClient } from "../../../scripts/web-paths.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { bootHost, DOC_KEY, jsonReply, rawHttp } from "./action-host.ts";
+import { typeOverUnansweredSave } from "./unanswered-save.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const shots = process.env.PE_POD_CELLS_SHOTS ?? join(tmpdir(), "pe-pod-cells");
@@ -271,6 +272,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     expect(await said()).toBe(quiet);
     expect(await cells("cells.undo()")).toMatchObject({ ok: true });
     await expect.poll(stagedTarget).toBe(5);
+    await expect.poll(() => frame(`${at(TARGET)}.value`)).toBe("5");
 
     await frame(`{ ${at(TARGET)}.focus(); ${at(TARGET)}.select(); }`);
     await input.press("7");
@@ -286,6 +288,26 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     expect(await stagedTarget()).toBe(9);
     await input.press("Enter");
     await expect.poll(stagedTarget).toBe(7);
+
+    const typeTarget = async (text: string) => {
+      await frame(`{ ${at(TARGET)}.focus(); ${at(TARGET)}.select(); }`);
+      for (const key of text) await input.press(key);
+    };
+    const alert = await said();
+    for (const again of ["7", "8"]) {
+      await typeOverUnansweredSave(page, {
+        save: async () => {
+          await typeTarget("11");
+          await input.press("Enter");
+        },
+        type: () => typeTarget(again),
+        redrawn: () => expect.poll(stagedTarget).toBe(11),
+        saveAgain: () => input.press("Enter"),
+      });
+      await expect.poll(stagedTarget).toBe(Number(again));
+      expect(await said()).toBe(alert);
+    }
+    await cells("cells.set('target', '7')");
 
     await host.close();
     host = await boot();

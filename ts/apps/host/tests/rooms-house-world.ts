@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import {
   bindWork,
   decisionBytes,
@@ -95,10 +96,9 @@ const roomsExchange =
     }));
     const answers: Record<string, () => unknown> = {
       "project.home.get": () => ({
-        state: "bound",
+        ...revitAnswers.bound,
         path: FOLDER,
         set: SET,
-        from: null,
         username,
       }),
       "rooms.roster": () => ({ trackedRegionIds: [], levels }),

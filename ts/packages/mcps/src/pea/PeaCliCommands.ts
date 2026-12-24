@@ -286,7 +286,9 @@ export class PeaCliCommands {
           limit: ctx.values.limit,
         });
         if (ctx.values.json) console.log(JSON.stringify(rows, null, 2));
-        else for (const row of rows) console.log(`${row.key}  ${row.kind}  ${row.title}`);
+        else
+          for (const row of rows)
+            console.log(`${row.key}  ${row.kind}  ${row.title}  needs ${row.needs}`);
       },
     });
   }

@@ -144,7 +144,7 @@ let saving;
 const say = (text) => { $("kept").textContent = text; };
 const keptNote = (cells) => cells.get("note")?.value ?? "";
 const showNote = (cells) => {
-  if ($("note").value === from) $("note").value = from = keptNote(cells);
+  if (!saving && $("note").value === from) $("note").value = from = keptNote(cells);
   const note = cells.get("note");
   $("note-by").textContent = note?.by === "pea" && $("note").value === note.value ? "Written by Pea." : "";
   if (cells.problems().length) say(cells.problems().map((p) => p.message).join(" "));
@@ -155,21 +155,29 @@ const save = async () => {
   const value = $("note").value;
   if (value === from) return;
   const cells = await kept;
-  if (keptNote(cells) !== from) {
+  if (keptNote(cells) !== from && !saving) {
     from = keptNote(cells);
     $("note").focus();
     return say(`This changed to "${from}" while you were typing. Leave the box again to save yours.`);
   }
-  const answer = await cells.set("note", value || null);
-  if (answer.ok) from = value;
-  showNote(cells);
-  say(answer.ok ? "" : answer.refused?.map((r) => r.reason).join(" ") || answer.error);
+  say("");
+  from = value;
+  const mine = saving = cells.set("note", value || null).catch((e) => ({ ok: false, error: e.message }));
+  const answer = await mine;
+  if (saving === mine) {
+    saving = null;
+    from = keptNote(cells);
+    if (answer.ok && $("note").value === value) $("note").value = from;
+    showNote(cells);
+  }
+  if (!answer.ok) say(answer.refused?.map((r) => r.reason).join(" ") || answer.error);
 };
-$("note").onblur = () => { saving = save().catch((e) => say(e.message)); };
+$("note").onblur = () => save().catch((e) => say(e.message));
 $("undo").onclick = async () => {
   try {
+    const cells = await kept;
     await saving;
-    const answer = await (await kept).undo();
+    const answer = await cells.undo();
     say(answer.ok ? "" : answer.error);
   } catch (e) { say(e.message); }
 };

@@ -56,20 +56,30 @@ export const podExample = {
   const words = (value) => (value === null ? "" : String(value));
 
   async function save(pipe, input) {
-    if (input.value === input.dataset.was) return;
+    const text = input.value;
+    if (text === input.dataset.was) return;
     const now = words(chosenOf(pipe));
-    if (now !== input.dataset.was) {
+    if (now !== input.dataset.was && !input.saving) {
       input.dataset.was = now;
-      return says("This changed to " + (now || "nothing") + " while you were typing. Press Enter to save " + (input.value || "nothing") + ".");
+      return says("This changed to " + (now || "nothing") + " while you were typing. Press Enter to save " + (text || "nothing") + ".");
     }
-    const answer = await cells.set("chosen", input.value.trim() || null, pipe.uniqueId);
-    says(answer.ok ? "" : (answer.refused?.[0]?.reason ?? answer.error));
+    says("");
+    input.dataset.was = text;
+    const saving = input.saving = cells.set("chosen", text.trim() || null, pipe.uniqueId)
+      .catch((error) => ({ ok: false, error: error.message }));
+    const answer = await saving;
+    if (!answer.ok) says(answer.refused?.[0]?.reason ?? answer.error);
+    if (input.saving !== saving) return;
+    input.saving = null;
+    input.dataset.was = words(chosenOf(pipe));
+    if (answer.ok && input.value === text) input.value = input.dataset.was;
   }
 
   async function record(pipe) {
+    says("");
     const answer = await cells.record("chosen", pipe.uniqueId, "Sized on the Page");
     await readRecorded();
-    says(answer.ok ? "" : answer.error);
+    if (!answer.ok) says(answer.error);
   }
 
   function rowOf(pipe) {
@@ -100,7 +110,7 @@ export const podExample = {
       if (!rows.has(pipe.uniqueId)) rows.set(pipe.uniqueId, rowOf(pipe));
       const { input, team } = rows.get(pipe.uniqueId);
       const now = words(chosenOf(pipe));
-      if (input.value === input.dataset.was || input.value === now) input.value = input.dataset.was = now;
+      if (!input.saving && (input.value === input.dataset.was || input.value === now)) input.value = input.dataset.was = now;
       const kept = recorded.find(({ element }) => element === pipe.uniqueId);
       team.textContent = !kept ? "" : kept.contested ? "People disagree" : kept.value + " " + kept.unit + " by " + kept.by;
     }

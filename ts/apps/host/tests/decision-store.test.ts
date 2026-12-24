@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { wrote } from "./write-record.ts";
 import {
   decisionBytes,
@@ -6,6 +7,7 @@ import {
   decisionSubjects,
   decisionSubjectSchema,
   feedDep,
+  LastPerson,
   personKeySchema,
   uniqueIdSchema,
   type DecisionKey,
@@ -16,7 +18,7 @@ import { ContentStore, RequestIdentity, sha256Hex, type ContentAddress } from "@
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { citedDocument, decisionFolder } from "@pe/host-core/decisions";
 import { contentDeps } from "@pe/host-core/homes";
-import { Effect, Stream } from "effect";
+import { Context, Effect, Option, Stream } from "effect";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -33,7 +35,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { join, toNamespacedPath } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
 import {
@@ -43,6 +45,7 @@ import {
   windowsRootChars,
 } from "../src/decisions-verbs.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { reaches } from "../src/local/content-store.ts";
 import { lastPersonState, sawPerson } from "../src/last-person.ts";
 import { bindProjectFolder } from "../src/project-home-action.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
@@ -330,7 +333,9 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
   expect(existsSync(b.cachePath)).toBe(true);
 
   const stamp = { state: "bound", path: FOLDER, set: SET_B, from: SET_A, username: "ana@firm" };
-  expect(ok(await a.run(seedCopiedSet({ ...stamp, from: null })))).toBeNull();
+  expect(
+    ok(await a.run(seedCopiedSet({ ...revitAnswers.bound, path: FOLDER, set: SET_B }))),
+  ).toBeNull();
   expect(ok(await a.run(seedCopiedSet({ ...stamp, state: "moved-or-copy" })))).toBeNull();
   const wholeFiles = readdirSync(files(SET_A)).filter(
     (name) =>
@@ -562,13 +567,79 @@ test("A write the disk refuses is logged once with its OS code; conflicts and fa
   expect(readdirSync(files(SET_A))).toEqual(held);
 });
 
+for (const [answer, { home, targeted }] of Object.entries({
+  unbound: { home: null, targeted: /does not know which decision set/ },
+  bound: { home: FOLDER, targeted: null },
+  movedOrCopy: { home: FOLDER, targeted: /moved/ },
+} as const))
+  test(`Revit's own ${answer} answer keeps the sign-in and the project folder, so decisions are read and recorded, also after Revit closes`, async () => {
+    const stamp = revitAnswers[answer as "unbound" | "bound" | "movedOrCopy"];
+    const host = await bootHost({
+      asksProjectHome: true,
+      setupHomes: ({ isolatedRoot }) =>
+        mkdirSync(join(isolatedRoot, "shared-drive", FOLDER), { recursive: true }),
+      exchange: (_session, request) => {
+        const { requestId, key, target } = JSON.parse(request.body ?? "{}");
+        const result = key === "project.home.get" ? stamp : {};
+        return jsonReply({ requestId, key, verdict: "ok", result, ranOn: target });
+      },
+    });
+    const context = mintContext({ kind: "human", via: "local" });
+    const headers = { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(context) };
+    const act = async (key: string, target: unknown, input: unknown) => {
+      const id = randomUUID();
+      const body = JSON.stringify({ id, key, target, input });
+      const sent = await rawHttp(`${host.baseUrl}/actions`, { method: "POST", headers, body });
+      expect([200, 202], sent.text).toContain(sent.status);
+      return (await settle(host.journal.wait(id))) as Record<string, unknown>;
+    };
+    const model = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
+    const named = { folder: FOLDER, set: SET_A };
+    try {
+      await expect
+        .poll(async () => (await settle(host.fleet.roster)).documents[0]?.projectHome)
+        .toBe(home);
+      const signedIn = Context.get(host.services, LastPerson).read;
+      await expect.poll(() => settle(signedIn)).toEqual(Option.some(stamp.username));
+      const record = (cfm: number, saw: string[]) =>
+        act(
+          "decisions.record",
+          { kind: "host" },
+          { ...named, decision: value(ROOM, cfm, "Said."), saw },
+        );
+      const first = await record(420, []);
+      expect(first).toMatchObject({ state: "succeeded", result: { recorded: true } });
+      const { sha256 } = first.result as { sha256: string };
+
+      const read = await act("decisions.read", model, {});
+      if (targeted)
+        expect(read).toMatchObject({ state: "failed", error: expect.stringMatching(targeted) });
+      else
+        expect(read.result).toMatchObject({
+          decisions: [{ key: ROOM, inEffect: { decision: { value: 420 } } }],
+          heard: [{ person: stamp.username }],
+        });
+
+      await host.setSessions([]);
+      expect(await record(380, [sha256])).toMatchObject({
+        state: "succeeded",
+        result: { recorded: true },
+      });
+      expect((await act("decisions.read", { kind: "host" }, named)).result).toMatchObject({
+        decisions: [{ key: ROOM, inEffect: { decision: { value: 380 } } }],
+        heard: [{ person: stamp.username }],
+      });
+    } finally {
+      retireContext(context);
+      await host.close();
+    }
+  });
+
 test("Over HTTP a host records, reads back, refuses an unknown person, and answering copy seeds the new set", async () => {
   let stamp: Record<string, unknown> = {
-    state: "moved-or-copy",
+    ...revitAnswers.movedOrCopy,
     path: FOLDER,
     set: SET_A,
-    from: null,
-    username: "ana@firm",
   };
   let seen = (_key: string) => {};
   const host = await bootHost({
@@ -771,14 +842,24 @@ test("A nested link written as outer/inner is refused as a decision subject", ()
 });
 
 const LEVELS = ["Pe.Tools", ".pe", "decisions", SET_A];
-const otherNames = (name: string) => {
+const splitNames = (name: string) => {
   const dot = name.lastIndexOf(".");
   const inside = (extra: string) => name.slice(0, dot) + extra + name.slice(dot);
-  const copy = `Copy of ${name} [from ben]`;
-  return dot > 0
-    ? [inside(" 2"), copy, inside(" (1)"), inside("~conflict-7")]
-    : [`${name} 2`, copy, `${name} (1)`];
+  const after = [`${name} (1)`, `${name} 2`, `${name} (12)`];
+  return dot < 0
+    ? [...after, ` (1)${name}`]
+    : [inside(" (1)"), inside(" 2"), inside(" 12"), ...after, inside(" (1) 2")];
 };
+const archiveNames = (name: string) =>
+  [
+    ...[" - old", "-old", ".bak", " backup", " - Copy", " (old)", "2", " 2025", " (2025)"].map(
+      (end) => name + end,
+    ),
+    `Copy of ${name}`,
+    `OLD ${name}`,
+    `1 ${name}`,
+    name.replace(/(?=\.)/, " 2025"),
+  ].filter((archive) => archive !== name);
 const contents = (root: string) =>
   Object.fromEntries(
     readdirSync(root, { recursive: true, withFileTypes: true })
@@ -840,7 +921,7 @@ async function splitProject(
 }
 
 for (const level of LEVELS)
-  for (const name of otherNames(level))
+  for (const name of splitNames(level))
     test(`Two first records that split the project at ${name} read as one from both computers, and no read changes a byte`, async ({
       onTestFinished,
     }) => {
@@ -867,11 +948,11 @@ for (const level of LEVELS)
 
 for (const [level, name] of [
   ...LEVELS.flatMap((level) =>
-    otherNames(level)
+    splitNames(level)
       .slice(0, 2)
       .map((name) => [level, name] as const),
   ),
-  ...otherNames("blobs")
+  ...splitNames("blobs")
     .slice(0, 2)
     .map((name) => ["blobs", name] as const),
 ])
@@ -1025,7 +1106,7 @@ test("Other sets, links and unrelated folders are never read or written", async 
   const it = await splitProject(onTestFinished);
   const outside = join(it.base, "outside");
   renameSync(it.split, outside);
-  for (const name of ["Pictures", "Pe Tools", "Tools.Pe", "P.e.Tools2"])
+  for (const name of ["Pictures", "Pe Tools", "Tools.Pe", "Pe~conflict-7.Tools"])
     cpSync(outside, join(it.project, name), { recursive: true });
   symlinkSync(outside, join(it.project, "Pe (2).Tools"));
   const theirs = join(outside, ".pe", "decisions", SET_A);
@@ -1051,6 +1132,8 @@ test("A folder that cannot be listed refuses the read and the record, never a cl
   onTestFinished,
 }) => {
   const it = await splitProject(onTestFinished);
+  await it.ana.stop();
+  await it.ben.stop();
   for (const locked of [it.split, join(it.split, ".pe"), it.splitFiles, it.files(SET_A)]) {
     chmodSync(locked, 0);
     const read = await it.ben.read();
@@ -1135,4 +1218,217 @@ test("Choosing a project folder creates its shared folders, and still works wher
   onTestFinished(() => chmodSync(locked, 0o700));
   expect(await bindProjectFolder(locked)).toEqual({ pointer: "Projects/locked" });
   expect(readdirSync(locked)).toEqual([]);
+});
+
+for (const level of [...LEVELS, "blobs"])
+  test(`Folders someone renamed from ${level === SET_A ? "a set" : level} as archives are neither read nor written, and a new record starts fresh`, async ({
+    onTestFinished,
+  }) => {
+    const { drive, store, base, host } = shared(onTestFinished);
+    const ana = host("ana");
+    ana.saw("ana@firm");
+    ok(await ana.record({ ...at, decision: citing, saw: [] }));
+    const project = join(drive, FOLDER);
+    const path = level === "blobs" ? ["Pe.Tools", ".pe", "blobs"] : LEVELS;
+    const own = join(project, ...path.slice(0, path.indexOf(level) + 1));
+    const aside = join(base, "aside");
+    renameSync(own, aside);
+    const archives = archiveNames(level).map((name) => join(own, "..", name));
+    for (const archive of archives) cpSync(aside, archive, { recursive: true });
+    const before = archives.map(contents);
+
+    const decided = level === "blobs" ? 1 : 0;
+    expect(ok(await ana.read())).toMatchObject({ unusable: 0, decisions: { length: decided } });
+    expect(await ana.run(openCitationVerb(REPORT_SHA, at))).toMatchObject({ _tag: "Failure" });
+    expect(existsSync(own)).toBe(false);
+    if (level !== SET_A) {
+      expect(await bindProjectFolder(project)).toEqual({ pointer: FOLDER });
+      expect(readdirSync(store).sort()).toEqual(expect.arrayContaining(["blobs", "decisions"]));
+    }
+    const fresh = ok(
+      await ana.record({
+        ...at,
+        decision: { ...value(JOIN, "ignore", "Stub."), citations: [{ text: "fresh" }] },
+        saw: [],
+      }),
+    );
+    expect(fresh.recorded).toBe(true);
+    expect(ok(await ana.read())).toMatchObject({ unusable: 0, decisions: { length: decided + 1 } });
+    expect(existsSync(own)).toBe(true);
+    expect(archives.map(contents)).toEqual(before);
+  });
+
+async function openLists(onTestFinished: Parameters<typeof shared>[0]) {
+  const shares = shared(onTestFinished);
+  const ana = shares.host("ana");
+  ana.saw("ana@firm");
+  const project = join(shares.drive, FOLDER);
+  const first = ok(await ana.record({ ...at, decision: citing, saw: [] }));
+  if (!first.recorded) throw Error("nothing was open, so it records");
+  const { homeId } = ok(await ana.run(decisionPlace(FOLDER, SET_A)));
+  const list = { tier: "project", homeId, relPath: `.pe/decisions/${SET_A}` } as const;
+  const setting = { tier: "project", homeId, relPath: "Settings/ducts.json" } as const;
+  const store = <A, E>(use: (content: ContentStore["Service"]) => Effect.Effect<A, E>) =>
+    ana.run(Effect.flatMap(ContentStore, use));
+  const settings = join(project, "Pe.Tools", "Settings");
+  const read = async () => {
+    ok(await ana.read());
+    ok(await ana.run(openCitationVerb(REPORT_SHA, at)));
+    ok(await store((content) => content.read(setting)));
+  };
+  await read();
+  const changes: ContentAddress[] = [];
+  const stop = Promise.withResolvers<void>();
+  const listening = store((content) =>
+    content.changes.pipe(
+      Stream.runForEach((change) => Effect.sync(() => changes.push(change))),
+      Effect.raceFirst(Effect.promise(() => stop.promise)),
+    ),
+  );
+  onTestFinished(async () => {
+    stop.resolve();
+    await listening;
+  });
+  const settled = async () => {
+    await sleep(300);
+    return changes.splice(0);
+  };
+  await settled();
+  const theirs = (why: string) => {
+    const bytes = decisionBytes({
+      v: 1,
+      ...value(JOIN, "ignore", why),
+      recordedBy: personKeySchema.parse("cy@firm"),
+      recordedAt: "2031-01-01T00:00:00.000Z",
+      proposedBy: { kind: "pea" },
+      replaces: [],
+    });
+    return { name: `${sha256Hex(bytes)}.json`, bytes };
+  };
+  const arrives = (folder: string, why: string) => {
+    const { name, bytes } = theirs(why);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, name), bytes);
+  };
+  return {
+    ...{ ...shares, ana, project, first: first.sha256, list, setting, settings },
+    ...{ store, read, settled, arrives },
+  };
+}
+
+test("After decisions, a cited document and settings are read, Pe holds one watch, on the project folder and not inside Pe.Tools", async ({
+  onTestFinished,
+}) => {
+  const it = await openLists(onTestFinished);
+  mkdirSync(it.settings);
+  await it.read();
+  await it.settled();
+  Object.assign(process.report, { excludeNetwork: true });
+  const { libuv } = process.report.getReport() as unknown as {
+    libuv: { type: string; filename?: string }[];
+  };
+  const project = toNamespacedPath(it.project);
+  const held = libuv
+    .flatMap(({ type, filename }) =>
+      type === "fs_event" && filename ? [toNamespacedPath(filename)] : [],
+    )
+    .filter((path) => path.startsWith(project));
+  expect(held.filter((path) => path === project)).toHaveLength(1);
+  expect(held).toHaveLength(new Set(held).size);
+  if (process.platform !== "linux") expect(held).toEqual([project]);
+});
+
+test("Renaming Pe.Tools as an archive while Pe runs: the next record starts a fresh Pe.Tools, and a coworker's file there refreshes the open list", async ({
+  onTestFinished,
+}) => {
+  const it = await openLists(onTestFinished);
+  const archive = join(it.project, "Pe.Tools 2025");
+  renameSync(join(it.project, "Pe.Tools"), archive);
+  expect(await it.settled()).toContainEqual(it.list);
+  const kept = contents(archive);
+  const fresh = ok(await it.ana.record({ ...at, decision: value(ROOM, 390, "New."), saw: [] }));
+  if (!fresh.recorded) throw Error("the archive is not read, so nothing is open");
+  expect(readdirSync(it.files(SET_A))).toEqual([`${fresh.sha256}.json`]);
+  await it.settled();
+  it.arrives(it.files(SET_A), "From another computer.");
+  expect(await it.settled()).toContainEqual(it.list);
+  expect(ok(await it.ana.read()).decisions).toHaveLength(2);
+  expect(contents(archive)).toEqual(kept);
+});
+
+test("Only a file for the open list or setting refreshes it: not temporary files, archives, other project files or Pe's own settings write", async ({
+  onTestFinished,
+}) => {
+  const it = await openLists(onTestFinished);
+  writeFileSync(join(it.project, "notes.pdf"), "x");
+  mkdirSync(join(it.project, "Drawings", ".pe", "decisions", SET_A), { recursive: true });
+  writeFileSync(join(it.project, "Drawings", ".pe", "decisions", SET_A, "a.json"), "x");
+  it.arrives(join(it.project, "Pe.Tools - old", ".pe", "decisions", SET_A), "Archived.");
+  writeFileSync(join(it.files(SET_A), "half.json.tmp"), "x");
+  writeFileSync(join(it.project, "Pe.Tools", "readme.txt"), "x");
+  expect(await it.settled()).toEqual([]);
+
+  it.arrives(join(it.project, "Pe 2.Tools", ".pe", "decisions", SET_A), "In a split copy.");
+  expect(await it.settled()).toContainEqual(it.list);
+
+  const save = (text: string) =>
+    it.store((content) => content.write(it.setting, new TextEncoder().encode(text), "any"));
+  ok(await save("{}"));
+  expect(await it.settled()).toContainEqual(it.setting);
+  ok(await save('{"designFriction":0.1}'));
+  expect(await it.settled()).toEqual([it.setting]);
+  writeFileSync(join(it.settings, "other.json"), "{}");
+  expect(await it.settled()).toEqual([]);
+  writeFileSync(join(it.settings, "ducts.json"), "{}");
+  expect(new Set((await it.settled()).map((change) => change.relPath))).toEqual(
+    new Set([it.setting.relPath]),
+  );
+});
+
+test("A project folder that goes away and comes back is watched again", async ({
+  onTestFinished,
+}) => {
+  const it = await openLists(onTestFinished);
+  const away = join(it.base, "away");
+  renameSync(it.project, away);
+  await it.settled();
+  expect(await it.ana.read()).toMatchObject({
+    failure: { problem: "decision.folder-unreachable" },
+  });
+  cpSync(away, it.project, { recursive: true });
+  await it.read();
+  await it.settled();
+  it.arrives(it.files(SET_A), "After it came back.");
+  expect(await it.settled()).toContainEqual(it.list);
+});
+
+test("A watch event without a name reaches every open list and setting; a named one only its own", () => {
+  const list = join("Pe.Tools", ".pe", "decisions", SET_A, "*");
+  const setting = join("Pe.Tools", "Settings", "ducts.json");
+  const reached = (event: string, name: string | null) =>
+    [list, setting].map((path) => reaches(path, event, name));
+  for (const event of ["change", "rename"]) expect(reached(event, null)).toEqual([true, true]);
+  expect(reached("rename", "Pe.Tools")).toEqual([true, true]);
+  expect(reached("change", "Pe.Tools")).toEqual([false, false]);
+  const folder = join("Pe 2.Tools", ".pe", "decisions", SET_A);
+  expect(reached("change", folder)).toEqual([false, false]);
+  expect(reached("rename", join(folder, "a.json"))).toEqual([true, false]);
+  expect(reached("rename", join(folder, "a.json.tmp"))).toEqual([false, false]);
+  expect(reached("change", setting)).toEqual([false, true]);
+});
+
+test("A folder in the project that Pe may not open never stops it from reading settings or decisions", async ({
+  onTestFinished,
+}) => {
+  const it = await openLists(onTestFinished);
+  await it.ana.stop();
+  mkdirSync(join(it.project, "Private"), { mode: 0 });
+  onTestFinished(() => chmodSync(join(it.project, "Private"), 0o700));
+  mkdirSync(it.settings);
+  writeFileSync(join(it.settings, "ducts.json"), "{}");
+  ok(await it.ana.run(decisionPlace(FOLDER, SET_A)));
+  expect(ok(await it.store((content) => content.read(it.setting)))).toMatchObject({
+    value: { sizeBytes: 2 },
+  });
+  expect(ok(await it.ana.read())).toMatchObject({ decisions: { length: 1 } });
 });

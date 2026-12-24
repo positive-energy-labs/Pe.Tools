@@ -1,3 +1,4 @@
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { calc } from "@pe/ducts-contract/product/fans";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ import {
   uniqueIdSchema,
   WORK_TIMELINE_READ,
   type CellWrite,
+  type Place,
 } from "@pe/host-contracts/agent";
 import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
@@ -186,10 +188,7 @@ export function fanWorld(set: string | null = null) {
         keys: Object.keys(answers),
       }),
       "project.home.get": () => ({
-        state: set ? "bound" : "unbound",
-        path: set && FOLDER,
-        set,
-        from: null,
+        ...(set ? { ...revitAnswers.bound, path: FOLDER, set } : revitAnswers.unbound),
         username: "",
       }),
       "ducts.snapshot.roster": () => ({ ...fanWalk, segments: [], walk: null }),
@@ -327,6 +326,8 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
   return {
     doc: async (product?: string) => (await view(product)).doc,
     work: view,
+    places: async (): Promise<readonly Place[]> =>
+      JSON.parse((await rawHttp(`${host.baseUrl}/pe/places`, { headers })).text).places,
     stage,
     peaStages: (label: string, patches: unknown, product: string) =>
       send(label, patches, product, pea),

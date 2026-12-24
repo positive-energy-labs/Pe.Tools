@@ -2,6 +2,7 @@ using Newtonsoft.Json.Linq;
 using NetTopologySuite.Geometries;
 using Pe.Revit.Partition;
 using Pe.Revit.Space;
+using Pe.Space;
 using Pe.Shared.RevitData.Space;
 
 namespace Pe.Partition.Tests;
@@ -51,12 +52,10 @@ public sealed class Main09Tests {
 
     [Test]
     public void Projected_triangle_keeps_its_dimension_under_translation() {
-        var clip = typeof(Pe.Revit.Space.Verbs).GetMethod("ClipToSlab",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
         var piece = typeof(Solve).GetMethod("Piece",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
         foreach (var offset in new[] { 0f, 1024f }) {
-            double[]? Clip(Tri triangle) => (double[]?)clip.Invoke(null, [triangle, 2.0, 8.0]);
+            double[]? Clip(Tri triangle) => HorizontalSlice.ClipToSlab(triangle.AsTriangle(), 2.0, 8.0);
             Geometry? Piece(double[] xy) => (Geometry?)piece.Invoke(null, [xy]);
             var line = Clip(new Tri {
                 A = new(offset, offset, 0), B = new(offset + 10, offset + 5, 0),

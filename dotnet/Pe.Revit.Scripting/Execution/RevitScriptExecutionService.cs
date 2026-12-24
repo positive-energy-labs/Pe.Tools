@@ -178,10 +178,10 @@ public sealed class RevitScriptExecutionService(
             diagnostics.Insert(0, ScriptDiagnosticFactory.Error("cancel", $"{message} {output.Changes?.Summary}", typeName));
             return Finish(cancellation.IsTimeout ? ScriptExecutionStatus.TimedOut : ScriptExecutionStatus.Cancelled);
         } catch (Exception ex) {
-            if (ex is ArgumentException { ParamName: PodManifestValidator.DiagnosticStage }) stage = PodManifestValidator.DiagnosticStage;
+            if (ex is ArgumentException { ParamName: PodManifest.DiagnosticStage }) stage = PodManifest.DiagnosticStage;
             diagnostics.Insert(0, ScriptDiagnosticFactory.Error(stage, stage is "runtime" or "instantiate" ? ex.ToString() : ex.Message, typeName));
             return Finish(stage switch {
-                "normalize" or PodManifestValidator.DiagnosticStage => ScriptExecutionStatus.Rejected,
+                "normalize" or PodManifest.DiagnosticStage => ScriptExecutionStatus.Rejected,
                 "resolve" => ScriptExecutionStatus.ReferenceResolutionFailed,
                 "compile" => ScriptExecutionStatus.CompilationFailed,
                 _ => ScriptExecutionStatus.RuntimeFailed

@@ -14,10 +14,8 @@ public static class ScriptPodSourceNormalizer {
         var captured = DecodeFiles(bundle);
         var selected = ScriptingSourcePath.NormalizeWorkspaceSourcePath(sourcePath, "Pod entrypoint");
         if (!captured.TryGetValue("pod.json", out var manifestBytes))
-            throw new ArgumentException("Captured Pod lacks pod.json.", PodManifestValidator.DiagnosticStage);
-        var manifest = PodManifestValidator.ValidateUtf8(manifestBytes);
-        if (!manifest.Success || manifest.Manifest is null)
-            throw new ArgumentException(string.Join("; ", manifest.Diagnostics.Select(d => d.Message)), PodManifestValidator.DiagnosticStage);
+            throw new ArgumentException("Captured Pod lacks pod.json.", PodManifest.DiagnosticStage);
+        var manifest = PodManifest.Read(manifestBytes);
         var project = captured.TryGetValue("PeScripts.csproj", out var projectBytes) ? Text(projectBytes) : null;
         var files = new List<ScriptSourceFile>();
         foreach (var file in captured) {
@@ -31,7 +29,7 @@ public static class ScriptPodSourceNormalizer {
             files.Add(new ScriptSourceFile(path, content));
         }
         if (!captured.TryGetValue(selected, out var bytes)) throw new ArgumentException("Captured Pod source lacks the selected entrypoint.");
-        return new NormalizedPodSource(new ScriptSourceSet(files, selected), manifest.Manifest, project, bytes);
+        return new NormalizedPodSource(new ScriptSourceSet(files, selected), manifest, project, bytes);
     }
 
     public static IReadOnlyDictionary<string, byte[]> DecodeFiles(ScriptPodSourceBundle bundle) {

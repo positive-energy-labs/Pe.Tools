@@ -12,6 +12,7 @@ const table = ({ rows, columns, rowKey, activeKey, label, maxHeight, empty }) =>
   ? h('div', { className: 'table', style: { maxHeight } }, h('table', { 'aria-label': label }, h('thead', null, h('tr', null, columns.map(c => h('th', { key: c.key }, c.label)))), h('tbody', null, rows.map(row => h('tr', { key: rowKey(row), 'data-active': rowKey(row) === activeKey ? '' : undefined }, columns.map(c => h('td', { key: c.key }, c.cell(row))))))))
   : h('p', { className: 'muted' }, empty);
 
+const saving = {};
 function VoltageDrop() {
   const { state, fire: dispatch } = api.useState();
   const fire = event => dispatch({ ...event, v: SCHEMA_VERSION });
@@ -125,9 +126,12 @@ function VoltageDrop() {
     onKeyDown: event => event.key === 'Enter' && event.target.blur(),
     onBlur: async event => {
       const text = event.target.value, from = typed?.label === label ? typed.from : value;
-      if (text === value) return setTyped(null);
-      if (from !== value) { setTyped({ label, from: value, text }); event.target.focus(); return setError('This changed to ' + value + ' while you were typing. Press Enter again to save yours.'); }
-      try { await save(text); setTyped(now => now?.text === text ? null : now); } catch (e) { setError(e.message); }
+      if (text === value && !saving[label]) return setTyped(null);
+      if (from !== value && !saving[label]) { setTyped({ label, from: value, text }); event.target.focus(); return setError('This changed to ' + value + ' while you were typing. Press Enter again to save yours.'); }
+      setTyped({ label, from: text, text });
+      const mine = saving[label] = save(text);
+      try { await mine; setTyped(now => now?.text === text ? null : now); } catch (e) { setTyped(now => now?.label === label ? { ...now, from } : now); setError(e.message); }
+      if (saving[label] === mine) delete saving[label];
     } });
   const pick = (key, label, options) => h('label', { className: 'field', key }, h('span', { className: 'muted' }, label), h('select', { 'aria-label': label, value: input[key] ?? '', onChange: event => change(key, event.target.value) },
     h('option', { value: '', disabled: true }, 'Unavailable · choose override'), options.map(o => h('option', { key: o.value, value: o.value }, o.label))));
