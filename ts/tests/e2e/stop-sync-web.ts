@@ -142,6 +142,23 @@ say(
   }),
 );
 
+const recent = (title: string, year: number) => ({
+  title,
+  path: join(root, `${title}.rvt`),
+  isCloud: false,
+  region: null,
+  projectGuid: null,
+  modelGuid: null,
+  year,
+  savedYear: year,
+  rank: 1,
+});
+mkdirSync(join(root, "home", "Revit"), { recursive: true });
+writeFileSync(
+  join(root, "home", "Revit", "recents.json"),
+  JSON.stringify([recent("Riverside plant", 2026), recent("Old annex", 2024)]),
+);
+
 const began = performance.now();
 const { host, origin, output } = await startHost(
   new URL("../../apps/host/", import.meta.url),
@@ -174,6 +191,18 @@ try {
       return shown.test(text) && text;
     });
   };
+
+  await page.send("Page.navigate", { url: `${origin}/settings?desk=whole` });
+  const recents = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>("[data-desk-recent]")].map((row) => row.innerText),
+    );
+  const desk = await until("the Desk's recent models", async () => {
+    const rows = await recents();
+    return rows.some((row) => row.includes("Riverside plant")) && rows;
+  });
+  await shot(page, OUT, "0-desk-recents.png");
+  assert(desk.some((row) => row.includes("Old annex")));
 
   await enter(revit.id);
   const stop = await open("stop", /save and stop/);

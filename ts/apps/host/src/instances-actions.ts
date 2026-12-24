@@ -307,9 +307,11 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
     ctx: BindContext,
     selection?: SdkSessionSelection,
     expected?: NativeProcess,
-    document?: DocumentActTarget,
+    scope?: DocumentActTarget | "process-only",
     implicitOriginal = false,
   ) {
+    const processOnly = scope === "process-only";
+    const document = processOnly ? undefined : scope;
     const footprint: Footprint = [];
     const consumes: Consumed[] = [];
     if (!selection) return { target: null, footprint, consumes };
@@ -348,7 +350,7 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
       controlled && row.bridge.bridge === "ready" && !row.bridge.unresponsive
         ? row.bridge.documents
         : null;
-    if (controlled ? !bridge : row.bridge.bridge !== "answering")
+    if (!processOnly && (controlled ? !bridge : row.bridge.bridge !== "answering"))
       return yield* productRefusal("The selected Revit is not answering with a complete census");
     const target: Target = {
       process,
@@ -357,8 +359,11 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
         ? yield* productTry("sdk.receipt", () => sessionReceiptPath(row))
         : null,
     };
-    const documents =
-      document || !bridge ? yield* listDocuments(config, selection, process) : bridge;
+    const documents = processOnly
+      ? null
+      : document || !bridge
+        ? yield* listDocuments(config, selection, process)
+        : bridge;
     const roster = yield* lifecycleRoster("lifecycle.ungranted-documents");
     const sockets = roster.filter(
       (s) =>
@@ -371,6 +376,16 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
         (attached.documentIdentity !== DOCUMENT_IDENTITY_AUTHORITY || !attached.documents))
     )
       return yield* productRefusal("The session attachment is ambiguous or incomplete");
+    const alias = `${process.pid}:${process.processStartUtc}`;
+    const session = attached?.session ?? alias;
+    for (const name of new Set([session, alias]))
+      footprint.push({ kind: "session", session: name });
+    consumes.push({
+      kind: "incarnation",
+      probe: { target: ctx.target ?? { kind: "host" }, process },
+      expected: true,
+    });
+    if (!documents) return { target, footprint, consumes };
     if (document && !documents.some((doc) => doc.openId === document.fence.openId))
       return yield* productRefusal("The SDK document lifetime is not open in the original process");
     const census = yield* productTry("lifecycle.ungranted-documents", () => {
@@ -398,16 +413,7 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
       if (document) assertLifecycleAct(roster, process, document);
       return documentCensus(acts);
     });
-    const alias = `${process.pid}:${process.processStartUtc}`;
-    const session = attached?.session ?? alias;
-    for (const name of new Set([session, alias]))
-      footprint.push({ kind: "session", session: name });
     for (const { key } of document ? [document] : census) footprint.push({ kind: "document", key });
-    consumes.push({
-      kind: "incarnation",
-      probe: { target: ctx.target ?? { kind: "host" }, process },
-      expected: true,
-    });
     if (!document) consumes.push({ kind: "census", probe: { session, process }, expected: census });
     return { target, footprint, consumes };
   },
@@ -429,7 +435,7 @@ const bindControl = <I>(
   ctx: BindContext,
   input: I,
   session: Incarnation,
-  document?: DocumentActTarget,
+  scope?: DocumentActTarget | "process-only",
 ): Effect.Effect<Bound<ControlPrepared<I>>, Refused> =>
   Effect.gen(function* () {
     const { target, footprint, consumes } = yield* observeLifecycle(
@@ -437,7 +443,7 @@ const bindControl = <I>(
       ctx,
       session.selection,
       session.process,
-      document,
+      scope,
     );
     if (!target) return yield* productRefusal("The original SDK process is unavailable");
     return {
@@ -1092,7 +1098,7 @@ export function instancesExecutors(
     "instances.dialogs": defineCommand(
       { key: "instances.dialogs", input: commands["instances.dialogs"].input },
       {
-        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session),
+        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session, "process-only"),
         run: (p, step) =>
           Effect.gen(function* () {
             const config = getConfig();

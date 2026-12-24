@@ -523,6 +523,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       openDocuments,
       catalog,
       machine,
+      recents: readRecents,
       pointers,
     });
   readRuntime.workspace = routes.workspace;
