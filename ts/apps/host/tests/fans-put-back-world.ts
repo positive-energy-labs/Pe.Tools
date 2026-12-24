@@ -260,15 +260,14 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
   };
   const route = `/pe/route-state/fans`;
   const at = `?target=${encodeURIComponent(DOC_KEY)}`;
-  const revision = async () =>
-    JSON.parse((await rawHttp(`${host.baseUrl}${route}${at}`, { headers })).text)
-      .revision as number;
+  const view = async (product = "fans") =>
+    JSON.parse((await rawHttp(`${host.baseUrl}/pe/route-state/${product}${at}`, { headers })).text);
   const work = async () => ({
-    work: { key: bindWork("fans", DOC_KEY), revision: await revision() },
+    work: { key: bindWork("fans", DOC_KEY), revision: (await view()).revision as number },
   });
-  const stage = async (label: string, patches: unknown) => {
-    const staged = await post(`${route}/apply${at}`, {
-      expectedRevision: await revision(),
+  const stage = async (label: string, patches: unknown, product = "fans") => {
+    const staged = await post(`/pe/route-state/${product}/apply${at}`, {
+      expectedRevision: (await view(product)).revision,
       press: randomUUID(),
       label,
       patches,
@@ -283,12 +282,9 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
   const key = bindWork("fans", DOC_KEY);
   const asked = { person: context, pea };
   type By = keyof typeof asked;
-  const view = async () =>
-    JSON.parse((await rawHttp(`${host.baseUrl}${route}${at}`, { headers })).text);
   async function edit(by: By, edits: CellWrite[], label: string, product = "fans") {
     const key = bindWork(product, DOC_KEY);
-    const at = `/pe/route-state/${product}?target=${encodeURIComponent(DOC_KEY)}`;
-    const { revision } = JSON.parse((await rawHttp(host.baseUrl + at, { headers })).text);
+    const { revision } = await view(product);
     const answer = await post(
       "/pe/cells/edit",
       {
@@ -323,8 +319,9 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
       ).text,
     );
   return {
-    doc: async () => (await view()).doc,
+    doc: async (product?: string) => (await view(product)).doc,
     work: view,
+    stage,
     edit,
     timeline,
     undo,

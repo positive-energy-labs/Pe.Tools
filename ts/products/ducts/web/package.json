@@ -40,6 +40,7 @@
     "./subject-text": "./src/subject-text.tsx",
     "./work": "./src/work.ts",
     "./fixtures/fan-sheet.json": "./src/fixtures/fan-sheet.json",
+    "./duct-systems/cell-names": "./src/duct-systems/cell-names.ts",
     "./duct-systems/context": "./src/duct-systems/context.ts",
     "./duct-systems/design-calc": "./src/duct-systems/design-calc.ts",
     "./duct-systems/screen/screen": "./src/duct-systems/screen/screen.tsx",
