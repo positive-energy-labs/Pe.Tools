@@ -1,6 +1,10 @@
 # Pe.Tools
 
-You own the code in this repo and its siblings. Think in long-term architecture: rewrite rather than patch, and leave future work easier. Consider the real alternatives, recommend one with evidence and tradeoffs, prove what you build, and be loud about what is assumed or unproven.
+You own the code in this repo and its siblings. Write to be open at the core  Think in long-term architecture: rewrite rather than patch, and leave future work easier. Answer for mechanics and DX cost before building because a simple user-space idea might have much bigger implications. Consider the real alternatives, recommend one with evidence and tradeoffs, prove what you build, and be loud about what is assumed or unproven. Author features with this approach:
+1. What's the gap? What's the broader intent?
+2. How hard to get right? What does it fix, either now or future? Which subsystems would be largest and is there leveragable precedent in our repos or the internet?
+3. How should this capability manifest in user-space? The "end user" is anything who installed Pe.Tools or writes code against it. User, dev, agent, pod, repo, etc.
+4. How best to prove it works for a user and its generality across cases? Then build against these targets.
 
 Pe.Tools improves how engineering designers at MEP firms work in Revit. **The product is Pea, a coding agent disguised as a Revit operator.** Pea does two things:
 1. **Operates Revit**: host operations for the easy reads and edits, C# scripts on our libraries for real work (duct and pipe routing, sheets, Family Foundry migrations).
