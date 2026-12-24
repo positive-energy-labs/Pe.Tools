@@ -338,6 +338,9 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
       JSON.parse((await post("/pe/history", { kind: "captured", document: DOC_KEY })).text),
     stageFlow,
     project: join(host.isolatedRoot, "shared-drive", FOLDER),
+    firm: join(host.isolatedRoot, "shared-drive", "Software", "Pe.Tools"),
+    read: async (read: string, args: object, by: By = "pea") =>
+      (await post("/pe/reads/value", { read, args }, asked[by])).text,
     calc: async () => {
       const args = { target: DOC_KEY, fan: [`${FAN}#port:0`] };
       const answer = await post("/pe/reads/value", { read: calc.key, args });

@@ -34,7 +34,8 @@ public static class DuctPutBack {
         return new DuctPutBackResult(edits.Select((_, index) => {
             var done = index < written.Count ? written[index] : null;
             var kept = lost is null && done is { Ok: true };
-            return new DuctPutBackOutcome(kept, kept ? null : done is { Ok: false } ? done.Error : lost, live[index].Current);
+            return new DuctPutBackOutcome(kept, kept ? null : done is { Ok: false } ? done.Error : lost, 
+                live[index].Current is { } now ? now with { ElementLabel = request.Values[index].Was.ElementLabel } : null);
         }).ToList(), lost is null && warnings.Count > 0 ? warnings : null);
     }
 

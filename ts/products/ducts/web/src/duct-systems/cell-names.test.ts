@@ -26,7 +26,6 @@ const EMPTY: Record<string, string> = {
   catalogs: "none",
   ruleAssignments: "each fitting's own match",
   subject: "none",
-  labelParameter: "PE_G___TagInstance",
   workingPhase: "every phase",
   kinds: "no kind set",
 };

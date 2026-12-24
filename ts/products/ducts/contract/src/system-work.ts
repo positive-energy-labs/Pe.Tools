@@ -111,7 +111,6 @@ export const ductSystemCells = {
   subject: cell({ kind: "value", shape: z.array(z.number().int()).min(1).readonly() }, "name", {
     record: named,
   }),
-  labelParameter: cell({ kind: "text", shape: nonempty.nullable() }, "route"),
   workingPhase: cell({ kind: "text", shape: nonempty.nullable() }, "route"),
   systemColours: value(ductSystemColoursSchema, "route"),
   kinds: cell({ kind: "value", shape: z.strictObject({ kind: z.enum(DUCT_UNIT_KINDS) }) }, "name", {
@@ -250,7 +249,6 @@ export function stagedDucts(doc: DuctsRouteDocument | null, fans: FansDocument) 
     criteriaMeta: criteriaMeta(doc ?? {}),
     ...families(stagedOf, "duct-systems", doc, ductSystemNameCells),
     ...families(stagedOf, "fans", fans, fanSubjectCells),
-    labelParameter: doc?.labelParameter?.edit?.value ?? null,
     workingPhase: doc?.workingPhase?.edit?.value ?? null,
   };
 }

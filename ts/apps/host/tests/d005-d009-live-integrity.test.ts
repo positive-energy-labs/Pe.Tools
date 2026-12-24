@@ -107,7 +107,7 @@ async function bootLiveHost(options: {
       if (options.settingsFixture) {
         for (const [home, settings] of [
           [firmHome, { designFriction: 0.08 }],
-          [projectHome, {}],
+          [projectHome, { parameters: { label: "Equipment Mark" } }],
           [userHome, options.settingsFixture === "denied-user" ? { designFriction: 0.23 } : {}],
         ] as const) {
           mkdirSync(join(home, "Settings"), { recursive: true });
@@ -889,7 +889,7 @@ describe("Desktop actions and reads", () => {
         if (opKey === "ducts.snapshot.roster" || opKey === "ducts.snapshot.walk") {
           if (opKey === "ducts.snapshot.roster") {
             seenRosterLabelParams.push(
-              (body.body as { labelParameter?: string } | undefined)?.labelParameter,
+              (body.body as { slots?: { label?: string } } | undefined)?.slots?.label,
             );
           }
           return jsonReply({
@@ -963,15 +963,11 @@ describe("Desktop actions and reads", () => {
           body: JSON.stringify({
             expectedRevision: initialDucts.revision,
             press: "press-d013-stage-ducts",
-            label: "Stage rule table and labelParameter for D-013 witness",
+            label: "Stage rule table for D-013 witness",
             patches: [
               {
                 path: ["rules", "elbow-round-smooth", "edit"],
                 value: { value: { table: "CD3-21" } },
-              },
-              {
-                path: ["labelParameter", "edit"],
-                value: { value: "PE_Equipment_Mark" },
               },
             ],
           }),
@@ -1040,7 +1036,7 @@ describe("Desktop actions and reads", () => {
           ?.ratedEspInWg,
       ).toBe(1.75);
       expect(seenRosterLabelParams.length).toBeGreaterThan(0);
-      expect(new Set(seenRosterLabelParams)).toEqual(new Set(["PE_Equipment_Mark"]));
+      expect(new Set(seenRosterLabelParams)).toEqual(new Set(["Equipment Mark"]));
       const held = JSON.parse(pressures.text) as { seq: number; deps: string[] };
       const expectStaleAfterSettingChange = async (
         answer: typeof held,
@@ -1066,7 +1062,7 @@ describe("Desktop actions and reads", () => {
 
       writeFileSync(
         join(host.projectHome, "Settings", "ducts.json"),
-        JSON.stringify({ designFriction: 0.21 }),
+        JSON.stringify({ designFriction: 0.21, parameters: { label: "Equipment Mark" } }),
       );
       await expectStaleAfterSettingChange(held, "project");
       if (!denyUserTier) {
@@ -1142,7 +1138,7 @@ describe("Desktop actions and reads", () => {
       expect(fanRow).toBeDefined();
       expect(fanRow!.ratedEspInWg).toBe(1.75);
 
-      expect(seenRosterLabelParams).toEqual(["PE_Equipment_Mark"]);
+      expect(seenRosterLabelParams).toEqual(["Equipment Mark"]);
       seenRosterLabelParams.length = 0;
       const overviewRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
@@ -1153,7 +1149,7 @@ describe("Desktop actions and reads", () => {
         }),
       });
       expect(overviewRes.status).toBe(200);
-      expect(seenRosterLabelParams).toContain("PE_Equipment_Mark");
+      expect(seenRosterLabelParams).toContain("Equipment Mark");
     } finally {
       if (denyUserTier && existsSync(userSettings)) chmodSync(userSettings, 0o600);
       retireContext(humanContext);

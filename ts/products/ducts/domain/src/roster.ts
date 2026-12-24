@@ -107,10 +107,7 @@ function fanPort(
           ? sideOf(p) === "exhaust" || sideOf(p) === "return"
           : sideOf(p) === "supply" || sideOf(p) === "outdoor")),
   );
-  const tag =
-    node.facts.find((f) => f.key === "PE_G___TagInstance" && f.text?.trim())?.text?.trim() ??
-    node.facts.find((f) => f.key === "mark")?.text?.trim() ??
-    "";
+  const tag = node.facts.find((f) => f.key === "mark")?.text?.trim() ?? "";
   return {
     unitId: node.id,
     portIndex: port.index,

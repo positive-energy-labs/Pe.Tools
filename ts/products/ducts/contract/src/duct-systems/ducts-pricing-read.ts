@@ -91,7 +91,6 @@ export const effectiveDuctsReadSchema = z.object({
   ...effectiveCells,
   criteria: ductsCriteriaLayerSchema,
   parameters: record(s),
-  labelParameter: s.nullable(),
   workingPhase: s.nullable(),
   designFriction: n.nullable(),
 });

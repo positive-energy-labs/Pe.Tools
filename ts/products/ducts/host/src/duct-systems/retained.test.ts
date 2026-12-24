@@ -23,6 +23,7 @@ import {
   writer,
 } from "@pe/host-core";
 import { HEAVY_READ_KINDS, jsonCacheCodec } from "@pe/host-core/cache";
+import type { Sha256 } from "@pe/host-core/ports";
 import { collectFeedDeps, FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { host as fanHost } from "../fans/product.ts";
 import { fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
@@ -271,28 +272,22 @@ effectTest("a different system misses and returning to the first keeps its readi
   }),
 );
 
-effectTest("changes to the label parameter and served slots each require a new walk", () =>
+effectTest("changes to the label and airflow parameter settings each require a new walk", () =>
   Effect.gen(function* () {
     const { network, model, ctx } = yield* boot;
     yield* network();
-    const by = yield* writer(identity).pipe(Effect.provide(ctx));
-    yield* Context.get(ctx, WorkWrite).put(
-      bindWork("duct-systems", key),
-      {
-        expectedRevision: 0,
-        doc: { labelParameter: { edit: { value: "Tag", by: "human" } } },
-      },
-      by,
-    );
-    yield* network();
-    expect(model.walks).toBe(2);
     const content = Context.get(ctx, ContentStore);
     const firm = (yield* content.homes).find((home) => home.tier === "firm")!;
-    yield* content.write(
-      { ...firm, relPath: "Settings/ducts.json" },
-      new TextEncoder().encode(JSON.stringify({ parameters: { fanFlow: "Supply flow" } })),
-      { priorSha256: null },
-    );
+    const save = (parameters: object, priorSha256: Sha256 | null) =>
+      content.write(
+        { ...firm, relPath: "Settings/ducts.json" },
+        new TextEncoder().encode(JSON.stringify({ parameters })),
+        { priorSha256 },
+      );
+    const { sha256 } = yield* save({ label: "Mark" }, null);
+    yield* network();
+    expect(model.walks).toBe(2);
+    yield* save({ label: "Mark", fanFlow: "Supply flow" }, sha256);
     yield* network();
     expect(model.walks).toBe(3);
     yield* network();

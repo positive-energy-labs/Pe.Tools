@@ -14,7 +14,7 @@ Each step has one owner and writes to one home. "Op" means a `takeoff.*`/`rhvac.
 | 4 | Edit | designer | Room Region FRs | Revit's native sketch editor — the edit surface |
 | 5 | Room data | designer via web grid | the `.r10` copy | deterministic assists (lighting 0.25 W/sf, people by bedrooms, PE equipment table, OA/exhaust, ERV latent) keyed off room type; closed assembly picker |
 | 6 | Export | op | surgical sync into the existing `.r10`; `.r10` link blob on FRs | 32-bit Jet lane; upsert by `Identifier` on geometry-owned fields only; copy → validate → atomic swap + timestamped backup; refuses while RHVAC holds the file; deterministic `SystemNumber`; tag written into the RHVAC system name |
-| 7 | Reconcile | op | report only | tag join across `.r10` ↔ zones ↔ equipment (`PE_G___TagInstance`) ↔ FOM workbook |
+| 7 | Reconcile | op | report only | tag join across `.r10` ↔ zones ↔ equipment label ↔ FOM workbook |
 
 ## Data homes
 
@@ -28,7 +28,7 @@ Each step has one owner and writes to one home. "Op" means a `takeoff.*`/`rhvac.
 | Rooms name, type, ceiling and load inputs | `fields` on each Rooms row | `rooms.write` confirms submitted cells from committed readback |
 | Manual J room data (people, lighting, equipment, assemblies, ventilation) | the `.r10` | edited via the grid; assists compute, engineer confirms |
 | Loads and results | the `.r10` | RHVAC is the calculation authority; no headless calc exists |
-| Equipment identity and parameters | `PE_G___TagInstance` etc. on equipment instances | office standard; read-only to this pipeline |
+| Equipment identity and parameters | the configured equipment label (`DuctParameterSlots.Label`) etc. on equipment instances | office standard; read-only to this pipeline |
 | Manual S selection | FOM workbook | read-only to this pipeline |
 | Held data conflicts (e.g. two accepted rooms merged) | marker on the surviving region's row | the only persisted pending state; blocks export until resolved |
 | Pending proposals (unaccepted rerun diffs) | nowhere — session-ephemeral | admissible because reruns are deterministic and every decision writes through immediately |

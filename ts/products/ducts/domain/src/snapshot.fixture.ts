@@ -117,6 +117,7 @@ export const slots: DuctSnapshot["slots"] = {
   terminalDrop: "PE_M_Grd_ExternalStaticPressure",
   fittingCoefficient: "Pe_C",
   terminalFlow: "PE_M_Grd_AirFlow",
+  label: "PE_G___TagInstance",
 };
 
 export const storeOf = (
@@ -160,6 +161,11 @@ export const evidenceOf = (over: Partial<Evidence> = {}): Evidence => ({
   },
   facts: [],
   ...over,
+});
+
+export const recorded = <T extends { slots: object }>(raw: T) => ({
+  ...raw,
+  slots: { ...raw.slots, label: "PE_G___TagInstance" },
 });
 
 export const uidIn =

@@ -91,7 +91,6 @@ const stages: [cell: string, subject: string | undefined, value: any, says: stri
     "Fan Coil · every type · Unit kind fan coil → air handler",
   ],
   ["subject", "g1", [100, 4], "SA · FC-1 · Duct order none → FC-1, duct node grille (1 of 2)"],
-  ["labelParameter", undefined, "Mark", "Parameter that names equipment PE_G___TagInstance → Mark"],
   ["workingPhase", undefined, "New Construction", "Working phase every phase → New Construction"],
   [
     "systemColours",

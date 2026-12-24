@@ -20,9 +20,10 @@ export const DUCT_PARAMETER_KEYS = [
   "terminalDrop",
   "componentDrop",
   "fittingCoefficient",
+  "label",
 ] as const;
 export const ductParameterNameSchema = (key: (typeof DUCT_PARAMETER_KEYS)[number]) =>
-  key === "requiredEsp" ? z.string().trim() : z.string().min(1);
+  key === "requiredEsp" ? z.string().trim() : z.string().trim().min(1);
 const elementId = z.number().int().positive();
 const portIndex = z.number().int().nonnegative();
 const elementSubjectMessage =

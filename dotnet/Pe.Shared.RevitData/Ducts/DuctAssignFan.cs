@@ -5,8 +5,9 @@ namespace Pe.Shared.RevitData.Ducts;
 [Description(
     "SystemId is the MechanicalSystem; UnitId the mechanical equipment to make its base equipment. Expect is the\n" +
     "evidence of the reads the proposal decided from (DuctWriteExpect): without it, or on any difference\n" +
-    "the native guard finds, the write and its preview refuse before any transaction.\n            ")]
-public sealed record DuctAssignFanRequest(long SystemId, long UnitId, DuctWriteExpect? Expect = null);
+    "the native guard finds, the write and its preview refuse before any transaction. Slots.Label names equipment in\n" +
+    "Reason and Check (absent reads the default).\n            ")]
+public sealed record DuctAssignFanRequest(long SystemId, long UnitId, DuctWriteExpect? Expect = null, DuctParameterSlotOverrides? Slots = null);
 
 [Description(
     "Outcome: planned (preview), assigned, refused (Reason says why; nothing changed). Connector is the\n" +
