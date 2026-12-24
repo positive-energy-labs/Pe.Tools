@@ -297,6 +297,7 @@ restated here.
 
 ## Owed
 
+- 2026-12-24, `pe_find "draw room region on plan view"` does not lead to drawing: no row names `rooms.draw`, which only the `route:rooms` read lists, and with the Revit operations included that row ranks 40th behind reads and view rows. `scoreCapability` matches substrings, so "on" scores in "region" and "session".
 - Check layering and lag when resizing the pane or zooming. Keep standalone T3 usable.
 - 2026-12-15, skill projections still land under `state/Agent`, which is no longer any conversation's start folder; Pea reaches skills through `pe_find`.
 
