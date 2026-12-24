@@ -133,6 +133,7 @@ const insulation = [
     side: "web",
     reason: "Web keeps its current contract imports.",
     declarations: [
+      ["agent/author.ts", "authorLabel"],
       ["agent/contribution.ts", "pageAddress"],
       ["agent/document-key.ts", "unsaved"],
       ["agent/families.ts", "showFamilyCell"],
