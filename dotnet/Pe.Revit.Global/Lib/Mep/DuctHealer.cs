@@ -52,11 +52,12 @@ public static class DuctHealer {
 
     private static DuctHealResult RunGroups(Document doc, DuctHealRequest request, bool preview, CancellationToken token) {
         var groups = new List<DuctHealGroupOutcome>();
+        var warnings = new List<string>();
         foreach (var group in request.Groups) {
             token.ThrowIfCancellationRequested();
-            groups.Add(Group(doc, group, preview, token));
+            groups.Add(Group(doc, group, preview, warnings, token));
         }
-        return BuildResult(preview, groups);
+        return BuildResult(preview, groups) with { Warnings = warnings.Count > 0 ? warnings : null };
     }
 
     internal static RehearsalExecution<DuctHealResult> Rehearse(
@@ -129,7 +130,7 @@ public static class DuctHealer {
         return byId.Values.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id).ToList();
     }
 
-    private static DuctHealGroupOutcome Group(Document doc, DuctHealGroup group, bool preview, CancellationToken cancellationToken) {
+    private static DuctHealGroupOutcome Group(Document doc, DuctHealGroup group, bool preview, List<string> warnings, CancellationToken cancellationToken) {
         var keys = group.Items.SelectMany(i => new[] { i.End, i.Other }).OfType<string>().Distinct().ToList();
         var before = Systems(keys.Select(k => Try(() => Find(doc, k))).OfType<Connector>());
         var outcomes = new List<DuctHealOutcome>();
@@ -145,7 +146,7 @@ public static class DuctHealer {
             }
             if (outcomes.All(o => o.Outcome == "refused"))
                 return new DuctHealGroupOutcome(group.Group, "empty", "no item passed its checks; nothing was changed", outcomes, before, before);
-            _ = transaction.CommitOrThrow();
+            warnings.AddRange(transaction.CommitOrThrow().Warnings());
         } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is ArgumentException) {
             Log.Error(ex, "ducts.heal group {Group} failed", group.Group);
             var reason = $"the group's transaction failed and rolled back ({ex.Message})";
@@ -191,7 +192,8 @@ public static class DuctHealer {
                 var after = Try(() => doc.GetElement(system) as MechanicalSystem) is { } now ? DuctSnapshots.RevitSystem(now) : null;
                 if (after is not null && DuctSystemHarm.Of(before, after) is { } harm) throw new Refused(harm, done.How);
             }
-            _ = sub.Commit();
+            if (sub.Commit() is not TransactionStatus.Committed and var status)
+                return Outcome(item, done.How, "refused", $"Revit did not keep this repair (the sub-transaction ended {status}); nothing was changed for it", null);
             return new DuctHealOutcome(item.Key, Word(item.Kind), done.How, preview ? "planned" : "healed", null, done.Created, done.Replaced, done.Check);
         } catch (Refused r) {
             _ = sub.RollBack();

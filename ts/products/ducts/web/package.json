@@ -46,7 +46,8 @@
     "./fans/context": "./src/fans/context.ts",
     "./fans/calc": "./src/fans/calc.ts",
     "./fans/mount": "./src/fans/mount.tsx",
-    "./fans/picture": "./src/fans/picture.tsx"
+    "./fans/picture": "./src/fans/picture.tsx",
+    "./fans/put-back": "./src/fans/put-back.tsx"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit"

@@ -66,12 +66,14 @@ public static class DuctFanAssigner {
         try {
             string check;
             DuctSystem after;
+            IReadOnlyList<string> warnings;
             using (var transaction = DocumentSandbox.BeginCommit(doc, (preview ? DocumentSandbox.TransactionNamePrefix : "") + $"Pe Assign Fan ({system.Name})",
                        DocumentTx.RejectErrors, [system.Id, port.Owner.Id])) {
                 check = Write(doc, system, port, out after);
-                _ = transaction.CommitOrThrow();
+                warnings = transaction.CommitOrThrow().Warnings();
             }
-            return new DuctAssignFanResult(preview, request.SystemId, request.UnitId, preview ? "planned" : "assigned", null, port.Id, check, before, after);
+            return new DuctAssignFanResult(preview, request.SystemId, request.UnitId, preview ? "planned" : "assigned", null, port.Id, check, before, after,
+                warnings.Count > 0 ? warnings : null);
         } catch (Refused r) {
             return Refuse(r.Message, port.Id);
         } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is ArgumentException) {

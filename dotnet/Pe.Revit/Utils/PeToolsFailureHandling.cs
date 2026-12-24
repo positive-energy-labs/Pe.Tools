@@ -73,6 +73,12 @@ public static class PeToolsFailureHandling {
             _ => $"Acknowledged warning: {DescribeFailure(failure)}"
         }));
 
+    public static IReadOnlyList<string> Warnings(this TxResult result) => result.Failures
+        .Where(failure => failure.Fate != TxFailureFate.Rejected)
+        .Select(failure => (failure.Fate == TxFailureFate.Resolved ? $"Revit fixed this itself ({failure.Resolution}): " : "") + failure.Message
+            + (failure.Elements.Count == 0 ? "" : $" (element {string.Join(", ", failure.Elements.Select(element => element.Id))})"))
+        .Distinct().ToList();
+
     public static string Reason(this TxNotCommittedException refused) => refused.Result.NewlyBorrowed is { Count: > 0 } borrowed
         ? $"{refused.Message} This write borrowed and still holds: {string.Join(", ", borrowed)}."
         : refused.Message;

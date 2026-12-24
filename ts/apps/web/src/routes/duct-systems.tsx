@@ -1,4 +1,4 @@
-import { Suspense, useMemo, type ComponentProps } from "react";
+import { Suspense, useMemo, useState, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { type Many, type SubjectRefCode } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
@@ -7,7 +7,13 @@ import { DUCTS_DETAIL_LIMIT } from "@pe/ducts-contract/duct-systems/ducts-read";
 import { ductSystemsWork } from "@pe/ducts-contract/product/duct-systems";
 import { useDuctAttention } from "@pe/ducts-web/attention";
 import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
-import { presentFan, presentHeal, presentLosses } from "@pe/ducts-web/reviews";
+import {
+  presentFan,
+  presentHeal,
+  presentLosses,
+  revitWarnings,
+  withWarnings,
+} from "@pe/ducts-web/reviews";
 import {
   network as networkRead,
   pricing as pricingRead,
@@ -106,6 +112,7 @@ function useDuctSystemsScreen(
     },
   });
 
+  const [warned, setWarned] = useState<string | null>(null);
   const verb = (
     name: `--pe.duct-systems.${string}`,
     command: Parameters<typeof handle>[0],
@@ -119,6 +126,8 @@ function useDuctSystemsScreen(
       target,
       work: { key: hvac.work.key, revision: hvac.work.revision },
       refusal: hvac.readOnly,
+      onDone: (outcome) =>
+        setWarned(outcome.kind === "done" ? revitWarnings(outcome.result) : null),
       present: (result) => present(result, evidence() as never),
     }) satisfies ComponentProps<typeof ReviewedCommandButton>;
   const verbs = [
@@ -167,7 +176,7 @@ function useDuctSystemsScreen(
 
   return {
     ...displayed,
-    status: hvac.statusOf(pricing, "Loading Ducts…"),
+    status: withWarnings(hvac.statusOf(pricing, "Loading Ducts…"), warned),
     verbs: verbs.map((v) => <ReviewedCommandButton key={v.name} {...v} />),
     subject: systemSubject.door,
     attention,

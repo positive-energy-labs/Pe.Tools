@@ -21,4 +21,5 @@ public sealed record DuctAssignFanResult(
     int? Connector,
     string? Check,
     DuctSystem? Before,
-    DuctSystem? After);
+    DuctSystem? After,
+    IReadOnlyList<string>? Warnings = null);

@@ -10,8 +10,8 @@ namespace Pe.Revit.DocumentData.Parameters;
 public static class ParameterValueApplier {
     public const string DefaultTransactionName = "Pe Apply Parameter Values";
 
-    public static ParameterValueApplyData Apply(Document document, ParameterValueApplyRequest request) =>
-        Run(document, request, request.DryRun ? ParameterEditPlan.Evidence.IfGiven : ParameterEditPlan.Evidence.Required);
+    public static ParameterValueApplyData Apply(Document document, ParameterValueApplyRequest request, List<string>? warnings = null) =>
+        Run(document, request, request.DryRun ? ParameterEditPlan.Evidence.IfGiven : ParameterEditPlan.Evidence.Required, warnings);
 
     public static ParameterValueApplyData WriteWithoutEvidence(
         Document document, IReadOnlyList<ParameterValueEdit> edits, string? transactionName = null
@@ -20,7 +20,7 @@ public static class ParameterValueApplier {
         return Run(document, new ParameterValueApplyRequest(edits, false, transactionName), ParameterEditPlan.Evidence.IfGiven);
     }
 
-    private static ParameterValueApplyData Run(Document document, ParameterValueApplyRequest request, ParameterEditPlan.Evidence evidence) {
+    private static ParameterValueApplyData Run(Document document, ParameterValueApplyRequest request, ParameterEditPlan.Evidence evidence, List<string>? warnings = null) {
         var edits = request.Edits ?? [];
         if (edits.Count > ParameterValueApplyBounds.MaxEditsPerCall)
             throw new ArgumentException(
@@ -42,7 +42,7 @@ public static class ParameterValueApplier {
 
         var written = ApplyGroups(document, groups, dryRun: false, evidence);
         var commitFailures = new List<(bool IsError, string Message)>();
-        if (written.Any(group => group.Any(result => result.Ok)) && Commit(transaction, commitFailures) is { } reason)
+        if (written.Any(group => group.Any(result => result.Ok)) && Commit(transaction, commitFailures, warnings) is { } reason)
             written = NotKept(written, reason);
 
         var results = Flatten(written).ToList();
@@ -53,9 +53,10 @@ public static class ParameterValueApplier {
         return new ParameterValueApplyData(applied, false, results);
     }
 
-    internal static string? Commit(DocumentTx transaction, ICollection<(bool IsError, string Message)> diagnostics) {
+    internal static string? Commit(DocumentTx transaction, ICollection<(bool IsError, string Message)> diagnostics, List<string>? warnings = null) {
         try {
-            _ = transaction.CommitOrThrow(diagnostics);
+            var kept = transaction.CommitOrThrow(diagnostics);
+            warnings?.AddRange(kept.Warnings());
             return null;
         } catch (InvalidOperationException refused) when (refused.InnerException is TxNotCommittedException) {
             return refused.Message;
