@@ -228,6 +228,19 @@ const toolingOnly = [
   ["node/service-identity.ts#devT3Home", "apps/host/scripts/run-t3-pe.ts"],
 ] as const;
 
+const awaitingConsumers = {
+  reason:
+    "Crusade foundations-20261224 settled these contracts before the slices that consume them. An entry is stale once every export under it has two sides.",
+  prefixes: [
+    "agent/cell-kind.ts#",
+    "agent/decision-key.ts#",
+    "agent/decision.ts#",
+    "agent/edit-meta.ts#",
+    "agent/product.ts#StoredWork",
+    "agent/reading-handle.ts#",
+  ],
+} as const;
+
 function protectedPath(file: string) {
   return /^(?:apps\/web\/src\/|packages\/web-kernel\/src\/|products\/[^/]+\/(?:domain|contract|web)\/|packages\/(?:browser\/|ui\/|runtime\/src\/basis\.ts$|host-core\/src\/ports\.ts$|product-catalog\/src\/client\/))/.test(
     file,
@@ -559,6 +572,7 @@ test("each host-contracts export serves at least two production sides", () => {
     }
   }
 
+  const stillAwaited = new Set<string>();
   for (const [key, symbol] of definitions) {
     const callers = [...(sides.get(symbol) ?? [])].sort();
     const roots = [...(origins.get(symbol) ?? [])];
@@ -572,10 +586,18 @@ test("each host-contracts export serves at least two production sides", () => {
       continue;
     if (crossModule.has(symbol) && roots.length && roots.every((origin) => allowed.has(origin)))
       continue;
+    const awaited = awaitingConsumers.prefixes.find((prefix) => key.startsWith(prefix));
+    if (awaited) {
+      stillAwaited.add(awaited);
+      continue;
+    }
     const subpaths = [...(entries.get(symbol) ?? [])].sort();
     violations.push(
       `${contracts}${key} [${subpaths.join(", ") || "package-private export"}]: ${callers.join(", ") || "no production side"}${callers.length && !demanded ? " (same-file only)" : ""}`,
     );
   }
+  for (const prefix of awaitingConsumers.prefixes)
+    if (!stillAwaited.has(prefix))
+      violations.push(`${contracts}${prefix}: stale awaiting-consumers entry`);
   expect(violations.sort()).toEqual([]);
 });
