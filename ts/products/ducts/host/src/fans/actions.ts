@@ -7,6 +7,7 @@ import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 import { ductsPricingData } from "@pe/ducts-contract/duct-systems/ducts-read";
 import { type DuctsApplyInput } from "@pe/ducts-contract/duct-systems/ducts";
 import { type FanClaim } from "@pe/ducts-contract/fans/fans-inputs";
+import { fanCells } from "@pe/ducts-contract/work-cells.neutral";
 import { fanWriteScopeMessage } from "@pe/ducts-contract/fans/fans";
 
 import { TABLE_IDS } from "@pe/ducts-domain/table-ids";
@@ -101,11 +102,12 @@ function unwrittenCells(
   request: Pick<DuctsApplyInput, FanApplyRows>,
   cells: readonly (readonly [string, string])[],
   snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
-): (readonly [string, string])[] {
-  return cells.filter(([segment, key]) =>
-    fanApplyRows.some(
-      ({ cell, rows }) =>
-        cell === segment && !request[rows].some((row) => row.id === workElementId(snapshot, key)),
+) {
+  return cells.flatMap(([segment, key]) =>
+    fanApplyRows.flatMap(({ cell, rows }) =>
+      cell === segment && !request[rows].some((row) => row.id === workElementId(snapshot, key))
+        ? [[cell, key] as const]
+        : [],
     ),
   );
 }
@@ -227,14 +229,17 @@ const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPr
         "ducts.rule-unsaved",
       );
   }
+  const label = elementLabeler(snapshot, { unique: true });
   const unwritten = unwrittenCells(scoped, cells, snapshot);
   if (unwritten.length)
     return yield* productRefusal(
-      `These requested cells derive no write in this scope: ${unwritten
-        .map((cell) => `${cell.join("/")} (${unwrittenReason(stagedValues(doc, fans), cell)})`)
+      `These values write nothing to Revit from this fan: ${unwritten
+        .map(
+          ([cell, key]) =>
+            `${label(workElementId(snapshot, key))} · ${fanCells[cell].label} (${unwrittenReason(stagedValues(doc, fans), [cell, key])})`,
+        )
         .join("; ")}`,
     );
-  const label = elementLabeler(snapshot, { unique: true });
   return {
     cells,
     subjects: Object.fromEntries(staged.map(([, k]) => [k, String(workElementId(snapshot, k))])),

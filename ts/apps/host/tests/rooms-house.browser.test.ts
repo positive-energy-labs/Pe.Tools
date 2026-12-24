@@ -1,6 +1,6 @@
 import { gestures, openBrowser } from "@pe/browser";
 import { routeAddress, subjectRefCodeSchema } from "@pe/host-contracts/agent";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
@@ -152,11 +152,22 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
     await expect.poll(text, { timeout: 8_000 }).not.toContain("Needs review");
     expect((await room("Kitchen")).accepted.map(({ cfm }) => cfm)).toEqual([140]);
 
-    refusal = "Pe.Rhvac.Tool timed out after 120s";
+    const theirs = await host.coworker(await room("Kitchen"), 165);
+    await says("165");
+    expect(await room("Kitchen")).toMatchObject({ inEffect: theirs, accepted: [{ cfm: 165 }] });
+    await shoot("5-coworker-without-a-reload");
+    renameSync(host.project, `${host.project}-away`);
     await host.documentChanged(2);
+    await says("Pe is using the last rulings this computer read from it");
+    await says("165");
+    await shoot("6-folder-offline");
+    renameSync(`${host.project}-away`, host.project);
+
+    refusal = "Pe.Rhvac.Tool timed out after 120s";
+    await host.documentChanged(3);
     await says("Can't check: Pe.Rhvac.Tool timed out after 120s");
     await says("The load report cannot be read here: Pe.Rhvac.Tool timed out after 120s");
-    await shoot("5-cant-check");
+    await shoot("7-cant-check");
   } catch (error) {
     await failed?.();
     throw error;

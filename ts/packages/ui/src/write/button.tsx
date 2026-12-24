@@ -26,7 +26,6 @@ export type Plan = {
   sentence: string;
   rows: readonly ReactNode[];
   apply: Act;
-  stale?: () => boolean;
 };
 type Local = { onPress?: () => void; busy?: boolean; pressed?: boolean };
 type Shared = { name: CommandName } & (
@@ -112,7 +111,6 @@ function Named(p: Look & Shared) {
     "act" in p
       ? p.act
       : async (input, by) => {
-          if (plan && !plan.stale?.()) return show();
           const next = await p.plan(input, by);
           return "kind" in next ? next : setPlan(next);
         };
@@ -124,7 +122,7 @@ function Named(p: Look & Shared) {
       <OutcomeLine {...(s.outcome ?? blank)} />
       {plan && (
         <Popover id={id} label={p.label} trigger={() => null}>
-          <div className="grid max-w-sm gap-gutter p-gutter">
+          <div className="grid max-w-128 gap-gutter p-gutter whitespace-normal">
             <p>{plan.sentence}</p>
             <ul className="text-ink-2">
               {plan.rows.map((row, i) => (

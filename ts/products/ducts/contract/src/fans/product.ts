@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { product as declare, type Cell } from "@pe/host-contracts/agent/product";
+import { DUCT_UNIT_ROLES } from "../duct-inputs.ts";
 import {
   fanCells,
   fanWrites as writes,
@@ -92,6 +93,10 @@ export const fansCalcData = fanCalcSchema.extend({
   design: fansDesignSchema,
   settings: z.record(z.string(), settingTiersSchema),
   fans: ductsRosterResponseSchema,
+  rulings: z.object({
+    note: z.string().optional(),
+    roles: z.record(z.string(), z.enum(DUCT_UNIT_ROLES)),
+  }),
   ductSystemsWork: ductsDocumentSchema,
   ductSystemsRevision: z.number().int().nonnegative(),
   fansWork: z.lazy((): FansWorkSchema => product.work.schema),

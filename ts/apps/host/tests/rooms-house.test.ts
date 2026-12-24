@@ -184,6 +184,11 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
       unit: "cfm",
     });
 
+    const sha = await a.coworker(room(house, "Hall"), 95);
+    await expect
+      .poll(async () => room(await a.house(), "Hall"), { timeout: 5_000 })
+      .toMatchObject({ inEffect: sha, accepted: [{ cfm: 95, by: "ben@firm" }] });
+
     const pea = await a.pea();
     const on = { documentKey: DOC_KEY, session: SESSION_ID };
     const search = await pea.callTool("pe_find", { query: "rooms", kind: "tool" });

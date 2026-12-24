@@ -229,7 +229,6 @@ const settle =
   };
 
 export const documentDecisions = (services: DecisionServices): DocumentDecisions => ({
-  read: (document) => settle(services)(readDecisionsVerb({}, document)),
   record: (...args) => settle(services)(recordDecisionVerb(...args)),
 });
 

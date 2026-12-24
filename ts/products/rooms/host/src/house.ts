@@ -9,7 +9,7 @@ import {
   type DocumentKey,
   type ReadingName,
 } from "@pe/host-contracts/agent";
-import { defineCommand, RevitRead, WorkRead } from "@pe/host-core";
+import { defineCommand, HomeRead, RevitRead, WorkRead } from "@pe/host-core";
 import { checkInputs, Readings, type ConsumedReading } from "@pe/host-core/readings";
 import type { DocumentDecisions } from "@pe/host-core/decisions";
 import { defineRead, recordFeedDep } from "@pe/host-core/reads";
@@ -117,15 +117,12 @@ const readHouse = Effect.fn("Rooms.readHouse")(function* (deps: Deps, target: Do
       : { ok: false, reason: "no load report is chosen on this computer" };
   const current = new Map<ReadingName, ConsumedReading>([[LOADS_REPORT, report]]);
 
-  const decided = yield* Effect.result(deps.decisions.read({ key: target }));
-  const { decisions, unusable } =
-    decided._tag === "Success" ? decided.success : { decisions: [], unusable: 0 };
+  const { problem, decisions, unusable } = yield* (yield* HomeRead).decisions(target);
   const undecided =
-    decided._tag === "Failure"
-      ? decided.failure.message
-      : unusable
-        ? `${unusable} decision file(s) in the project folder cannot be read yet, so this list may be missing some.`
-        : null;
+    problem?.message ??
+    (unusable
+      ? `${unusable} decision file(s) in the project folder cannot be read yet, so this list may be missing some.`
+      : null);
   const here = new Set<string>(rooms.map(({ subject }) => subject));
   const of = (cell: Parameters<typeof roomKey>[0]) =>
     new Map(

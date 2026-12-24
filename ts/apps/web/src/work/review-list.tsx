@@ -7,9 +7,9 @@ import type { WorkDoor, WorkOutcome } from "./use-work";
 
 const count = (n: number) => `${n} ${n === 1 ? "value" : "values"}`;
 
-export function unreviewedNote(doc: unknown): string | null {
+export function unreviewedNote(doc: unknown, where = ""): string | null {
   const waiting = proposals(doc).flat().length;
-  return waiting ? `Nobody has reviewed ${count(waiting)} from Pea.` : null;
+  return waiting ? `Nobody has reviewed ${count(waiting)} from Pea${where}.` : null;
 }
 
 export function ReviewList({

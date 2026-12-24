@@ -1,4 +1,11 @@
-import { bindWork, type ReadingName } from "@pe/host-contracts/agent";
+import {
+  bindWork,
+  decisionBytes,
+  decisionKey,
+  decisionSubjectSchema,
+  personKeySchema,
+  type ReadingName,
+} from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { RequestIdentity, RhvacRunner, sha256Hex } from "@pe/host-core";
@@ -8,7 +15,7 @@ import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import type { product } from "@pe/rooms-contract/product";
 import { Effect, Layer } from "effect";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
@@ -211,6 +218,30 @@ export async function bootRooms(options: {
       if (sent.status !== 202 && sent.status !== 200) return { state: "refused", error: sent.text };
       const receipt = (await settle(host.journal.wait(id))) as { state: string; error?: string };
       return { state: receipt.state, error: receipt.error ?? "" };
+    },
+    async coworker(room: House["rooms"][number], value: number) {
+      const bytes = decisionBytes({
+        v: 1,
+        kind: "value",
+        key: decisionKey({
+          product: "rooms",
+          cell: "supply-cfm",
+          subject: decisionSubjectSchema.parse(room.subject),
+        }),
+        label: `Supply airflow for ${room.name}`,
+        value,
+        unit: "cfm",
+        why: "Measured on site.",
+        proposedBy: { kind: "person", key: personKeySchema.parse("ben@firm") },
+        recordedBy: "ben@firm",
+        recordedAt: new Date().toISOString(),
+        replaces: room.cfmSaw,
+      });
+      const sha256 = sha256Hex(bytes);
+      const files = join(project, "Pe.Tools", ".pe", "decisions", SET);
+      mkdirSync(files, { recursive: true });
+      writeFileSync(join(files, `${sha256}.json`), bytes);
+      return sha256;
     },
     async chooseReport(path: string) {
       const route = `/pe/route-state/rooms`;

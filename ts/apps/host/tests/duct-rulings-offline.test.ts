@@ -2,9 +2,13 @@ import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contr
 import { bindWork, subjectCode } from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
 import type { DuctsHeal } from "@pe/host-contracts/generated";
+import { ContentStore } from "@pe/host-core";
+import { Effect, Option } from "effect";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { expect, test } from "vite-plus/test";
 import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { rulingDecision } from "../../../products/ducts/domain/src/rulings.ts";
@@ -13,6 +17,7 @@ import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { lastPersonState, sawPerson } from "../src/last-person.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { bootHost, DOC_FENCE, DOC_KEY, jsonReply, rawHttp, SESSION_ID } from "./action-host.ts";
+import { ok, shared } from "./decision-hosts.ts";
 import { settle } from "./effect-test.ts";
 
 const SET = "a".repeat(32);
@@ -296,3 +301,35 @@ test("A heal runs without recorded rulings, and says so, while nobody has said w
     }
   }
 }, 60_000);
+
+test("Listing decision files while the project folder disappears is refused, never read as an empty folder", async ({
+  onTestFinished,
+}) => {
+  const { drive, files, host } = shared(onTestFinished);
+  const { run } = host("ana");
+  mkdirSync(files(SET), { recursive: true });
+  writeFileSync(join(files(SET), "ruling.json"), "{}");
+  const homeId = ok(
+    await run(
+      Effect.flatMap(ContentStore, (content) =>
+        Effect.map(content.locate(FOLDER), (home) => Option.getOrThrow(home).homeId),
+      ),
+    ),
+  );
+  const names = Effect.flatMap(ContentStore, (content) =>
+    content.names({ tier: "project", homeId, relPath: `.pe/decisions/${SET}` }),
+  );
+  const [here, away] = [join(drive, "Projects"), join(drive, "Away")];
+  const read = new Set<string>();
+  for (let round = 0; round < 60; round++) {
+    let gone = false;
+    const moved = promisify(execFile)("mv", [here, away]).then(() => (gone = true));
+    while (!gone) {
+      const listed = await run(names);
+      read.add(listed._tag === "Success" ? listed.success.join() || "empty" : "refused");
+    }
+    await moved;
+    renameSync(away, here);
+  }
+  expect([...read].sort()).toEqual(["refused", "ruling.json"]);
+}, 30_000);

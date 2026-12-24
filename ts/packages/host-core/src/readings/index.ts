@@ -12,7 +12,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { Context, Effect, Layer } from "effect";
 import type { RequestIdentity } from "../ports.ts";
-import type { FeedDeps, Refused, RevitRead, WorkRead } from "../services.ts";
+import type { FeedDeps, HomeRead, Refused, RevitRead, WorkRead } from "../services.ts";
 
 export interface ReadingRow {
   readonly label: string;
@@ -24,7 +24,7 @@ export interface PublishedReading {
   readonly sha256?: string;
   readonly facts?: unknown;
 }
-type ReadingR = RevitRead | WorkRead | FeedDeps | RequestIdentity;
+type ReadingR = HomeRead | RevitRead | WorkRead | FeedDeps | RequestIdentity;
 export type ReadingPublisher = (
   subject: string,
 ) => Effect.Effect<PublishedReading, Refused, ReadingR>;

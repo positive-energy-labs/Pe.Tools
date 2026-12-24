@@ -36,9 +36,6 @@ type ReadPlace = Omit<DecisionPlace, "rootChars">;
 
 type RecordInput = z.output<(typeof decisionsCommands)["decisions.record"]["input"]>;
 export interface DocumentDecisions {
-  read(document: {
-    readonly key: DocumentKey;
-  }): Effect.Effect<Effect.Success<ReturnType<typeof readDecisions>>, Refused>;
   record(
     input: RecordInput,
     document: { readonly key: DocumentKey },
