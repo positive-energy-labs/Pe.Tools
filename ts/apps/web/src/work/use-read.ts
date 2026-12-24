@@ -26,7 +26,7 @@ export interface ReadResult<T> {
   readonly ranOn: RanOn | undefined;
   readonly evaluation: string | undefined;
   readonly error: string | null;
-  readonly refresh: () => void;
+  readonly refresh: (written?: (data: T) => T) => void;
 }
 
 export type ReadDescriptor<T> =
@@ -243,7 +243,11 @@ export function useRead<T>(
         },
       }),
     );
-    return { ...mounted, refresh: () => mounted.current()?.refresh() };
+    const refresh: ReadResult<T>["refresh"] = (written) =>
+      mounted
+        .current()
+        ?.refresh((held) => (written && held.data ? { ...held, data: written(held.data) } : held));
+    return { ...mounted, refresh };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, source, client, decoder]);
 

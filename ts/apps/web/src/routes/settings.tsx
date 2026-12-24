@@ -19,8 +19,7 @@ import { SettingsBody } from "#/machine/body";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { machine } from "@pe/host-contracts/agent/reads/settings";
 import { settingsSheet } from "@pe/product-catalog/settings-sheet";
-import { said } from "#/work/command-button";
-import { FileEditor, basisDoor, fileStage, type SavedFile } from "#/work/file-editor";
+import { FileEditor, basisDoor, fileStage, saveFile, type SavedFile } from "#/work/file-editor";
 import { Sheet } from "#/work/sheet";
 import { useCommand } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";
@@ -129,11 +128,24 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
           stage.blocked ??
           (stage.staged.length ? null : "Nothing staged")
         }
-        act={async () => {
-          const { key, revision } = s.work;
-          if (!key || revision === undefined) return { kind: "refused", text: "Reading Work…" };
-          return said(await run("settings.apply")({ work: { key, revision } }));
-        }}
+        act={() =>
+          saveFile({
+            work: s.work,
+            run: run("settings.apply"),
+            read: core,
+            put: (data, { sha256, rawContent }, over) => ({
+              ...data,
+              settings: {
+                ...data.settings,
+                [pick.owner]: (data.settings[pick.owner] ?? []).map((entry) =>
+                  entry.tier === pick.tier && entry.sha256 === over
+                    ? { ...entry, sha256, json: JSON.parse(rawContent) }
+                    : entry,
+                ),
+              },
+            }),
+          })
+        }
       />,
     ],
     panes: (

@@ -26,6 +26,7 @@ import {
 import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed";
 import { createLiveRead, mountable } from "./live-read";
+import type { CommandOutcome } from "./use-command";
 
 export type WorkBinding = { readonly target: DocumentKey } | { readonly file: FileAddress } | null;
 
@@ -125,6 +126,13 @@ export function openWork<TSchema extends z.ZodType>(
   const deps = [feedDep.work(workKey(key))];
   const input = { params: { route: key.route }, query: workQuery(key) };
 
+  const read = async (signal?: AbortSignal): Promise<Held<Doc>> => {
+    const response = await client.response("work.get", input, { signal });
+    if (!response.ok) throw Error(`Work read refused (${response.status})`);
+    const view = viewSchema.parse(await response.json());
+    return { ...view, doc: schema.parse(view.doc) };
+  };
+
   let written: Promise<unknown> = Promise.resolve();
   let latestHeld: Held<Doc> | undefined;
 
@@ -138,10 +146,7 @@ export function openWork<TSchema extends z.ZodType>(
     isAuthoritative: (state) => state.error === null,
     async fetch(signal, _startedSeq, current) {
       try {
-        const response = await client.response("work.get", input, { signal });
-        if (!response.ok) throw Error(`Work read refused (${response.status})`);
-        const view = viewSchema.parse(await response.json());
-        const value = { ...view, doc: schema.parse(view.doc) };
+        const value = await read(signal);
         if (!signal.aborted) latestHeld = value;
         return { value, error: null, loading: false };
       } catch (error: unknown) {
@@ -304,6 +309,14 @@ export function openWork<TSchema extends z.ZodType>(
         if (!answer || workKey(answer.handle.key) !== workKey(key)) return response;
         return { ...adopt(held, answer), result: null };
       }),
+    save: (send: () => Promise<CommandOutcome>, landed: (doc: Doc) => void) =>
+      write<CommandOutcome>(async () => {
+        const result = await send();
+        const value = result.kind === "done" && (await read().catch(() => null));
+        if (!value) return { result, reload: true };
+        landed(value.doc);
+        return { result, value };
+      }),
   };
 }
 
@@ -323,6 +336,7 @@ const closedWork = {
   edit: closedOutcome,
   restore: closedOutcome,
   step: async (_body: WorkStepRequest) => "No Work is open",
+  save: (send: () => Promise<CommandOutcome>) => send(),
 };
 
 export function useWork<TSchema extends z.ZodType>(
@@ -352,6 +366,8 @@ export function useWork<TSchema extends z.ZodType>(
       edit: ((edits, label) => live().edit(edits, label)) satisfies WorkDoor["edit"],
       restore: ((p, e) => live().restore(p, e)) satisfies WorkDoor["restore"],
       step: (request: WorkStepRequest) => live().step(request),
+      save: (send: () => Promise<CommandOutcome>, landed: (doc: z.infer<TSchema>) => void) =>
+        live().save(send, landed),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address, tool.schema, ports.feed, ports.client]);
@@ -369,5 +385,6 @@ export function useWork<TSchema extends z.ZodType>(
     edit: work.edit,
     restore: work.restore,
     step: work.step,
+    save: work.save,
   };
 }
