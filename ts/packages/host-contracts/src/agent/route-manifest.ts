@@ -632,6 +632,10 @@ export const routeDeclarations = {
           title: "Fields",
           purpose: "State each room's fields",
         },
+        house: {
+          title: "House",
+          purpose: "Match every room to a load report and accept its airflow",
+        },
         plan: {
           title: "Plan",
           purpose: "See the plan with its zones and rooms",

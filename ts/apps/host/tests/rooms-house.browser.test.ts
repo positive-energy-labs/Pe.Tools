@@ -1,0 +1,143 @@
+import { gestures, openBrowser } from "@pe/browser";
+import { routeAddress, subjectRefCodeSchema } from "@pe/host-contracts/agent";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vite-plus/test";
+import { webClient } from "../../../scripts/web-paths.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { DOC_KEY } from "./action-host.ts";
+import { bootRooms, reportBytes, reportRow } from "./rooms-house-world.ts";
+
+const shots = join(import.meta.dirname, "../../../../.artifacts/rooms-house");
+const id = (n: number) => `name:["${n}"]`;
+
+test("Chromium: the House list matches a room to a load report, accepts its airflow, and says when the report changed or cannot be read", async () => {
+  const owner = join(webClient, "pe-web-build.json");
+  expect(
+    existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
+    `Run 'PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build' first (${webClient})`,
+  ).toBe(resolveDesktopHostConfig().serviceName);
+  mkdirSync(shots, { recursive: true });
+  let refusal: string | null = null;
+  const host = await bootRooms({
+    webRoot: webClient,
+    refusal: () => refusal,
+    plans: [
+      { view: "plan-1", level: "Level 1", name: "Level 1", rooms: ["Kitchen", "Hall", "Office"] },
+      { view: "plan-2", level: "Level 2", name: "Level 2", rooms: ["Open Office", "Store"] },
+      { view: "plan-3", level: "Roof", name: "Roof", rooms: [], fails: "This plan has no level." },
+    ],
+  });
+  const path = join(host.isolatedRoot, "clinic.r10");
+  const report = (kitchen: number) =>
+    writeFileSync(
+      path,
+      reportBytes([
+        reportRow(1, "Kitchen", kitchen, 150),
+        reportRow(2, "Hall north", 40, 30),
+        reportRow(3, "Hall south", 60, 50),
+        reportRow(4, "Offices", 300, 200),
+        reportRow(5, "Plant", 90, 80),
+      ]),
+    );
+  report(120);
+  const browser = await openBrowser({ mode: "headless" });
+  let failed: (() => Promise<void>) | undefined;
+  try {
+    const page = await browser.page();
+    await page.send("Page.enable");
+    await page.send("Emulation.setDeviceMetricsOverride", {
+      width: 1600,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    const text = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
+    const shoot = async (name: string) => {
+      const { data } = (await page.send("Page.captureScreenshot", { format: "png" })) as {
+        data: string;
+      };
+      writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
+    };
+    failed = () => shoot("failed");
+    const input = gestures(page);
+    const press = (name: string | RegExp) =>
+      expect
+        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
+        .toMatchObject({ outcome: "done" });
+    const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
+    const room = async (name: string) =>
+      (await host.house()).rooms.find((row) => row.name === name)!;
+    const kitchen = await room("Kitchen");
+    const open = () =>
+      page.send("Page.navigate", {
+        url:
+          host.baseUrl +
+          routeAddress("rooms").link(
+            {
+              view: "plan-1",
+              room: { kind: "ids", ids: [subjectRefCodeSchema.parse(kitchen.subject)] },
+            },
+            { target: DOC_KEY },
+          ),
+      });
+
+    await open();
+    await says("Rooms missing from this list · Roof · Roof:");
+    await says("Kitchen in the load report");
+    await shoot("1-list");
+
+    await host.chooseReport(path);
+    await says("5 in the report not matched: 101 Kitchen");
+    await page.evaluate(() => {
+      const add = document.querySelector<HTMLSelectElement>(
+        'select[aria-label="Add a report room to Kitchen"]',
+      )!;
+      add.value = 'name:["1"]';
+      return add.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await says("4 in the report not matched");
+    for (const [name, parts] of [
+      ["Hall", [{ id: id(2) }, { id: id(3) }]],
+      ["Office", [{ id: id(4) }]],
+      ["Open Office", [{ id: id(4) }]],
+    ] as const) {
+      const row = await room(name);
+      await host.act("rooms.match", { room: row.subject, parts: [...parts], saw: row.matchSaw });
+    }
+    await says("104 Offices is 2 rooms here; give each its share");
+    await says("heating is 150");
+    await shoot("2-matched-heating-larger");
+    await page.evaluate(() => {
+      const buttons = document.querySelectorAll<HTMLButtonElement>('button[aria-label^="Accept "]');
+      for (const button of buttons) button.click();
+      return buttons.length;
+    });
+    for (const [name, cfm] of [
+      ["Kitchen", 120],
+      ["Hall", 100],
+    ] as const)
+      await expect
+        .poll(async () => (await room(name)).accepted.map((value) => value.cfm), { timeout: 8_000 })
+        .toEqual([cfm]);
+    await shoot("3-accepted");
+
+    report(140);
+    await open();
+    await says("Needs review: 101 Kitchen actual 120 → 140 cfm; 101 Kitchen cooling 120 → 140 cfm");
+    await shoot("4-needs-review");
+    expect((await room("Kitchen")).accepted.map(({ cfm }) => cfm)).toEqual([120]);
+
+    refusal = "Pe.Rhvac.Tool timed out after 120s";
+    await host.documentChanged(2);
+    await says("Can't check: Pe.Rhvac.Tool timed out after 120s");
+    await says("The load report cannot be read here: Pe.Rhvac.Tool timed out after 120s");
+    await shoot("5-cant-check");
+  } catch (error) {
+    await failed?.();
+    throw error;
+  } finally {
+    await browser.close();
+    await host.close();
+  }
+}, 120_000);
