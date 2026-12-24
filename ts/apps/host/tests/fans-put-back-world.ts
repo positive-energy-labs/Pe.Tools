@@ -14,6 +14,7 @@ import {
   uniqueIdSchema,
   WORK_TIMELINE_READ,
   type CellWrite,
+  type Place,
 } from "@pe/host-contracts/agent";
 import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
@@ -327,6 +328,8 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
   return {
     doc: async (product?: string) => (await view(product)).doc,
     work: view,
+    places: async (): Promise<readonly Place[]> =>
+      JSON.parse((await rawHttp(`${host.baseUrl}/pe/places`, { headers })).text).places,
     stage,
     peaStages: (label: string, patches: unknown, product: string) =>
       send(label, patches, product, pea),

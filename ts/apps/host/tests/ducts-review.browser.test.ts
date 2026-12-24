@@ -162,6 +162,16 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     const waiting = (count: number) =>
       expect.poll(async () => (await items()).length, { timeout: 8_000 }).toBe(count);
     const go = (url: string) => page.send("Page.navigate", { url: host.baseUrl + url });
+    const landed = () =>
+      expect
+        .poll(() => page.evaluate(() => new URLSearchParams(location.search).has("place")), {
+          timeout: 8_000,
+        })
+        .toBe(true);
+    const openSystems = async () =>
+      (await host.places())
+        .filter((place) => place.route === DUCTS)
+        .map((place) => place.fields.system ?? "none");
     const ducts = routeAddress(DUCTS).link(
       { system: { kind: "ids", ids: [subjectCode({ keyKind: "system-name", key: "SA" })] } },
       { target: DOC_KEY },
@@ -264,7 +274,10 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     expect(rulings.x + rulings.width).toBeLessThanOrEqual(outer + 1);
     expect(reject.x + reject.width).toBeLessThanOrEqual(rulings.x + rulings.width);
     await wide(1600);
+    await press("Clear systems");
+    await expect.poll(openSystems, { timeout: 8_000 }).toEqual(["none"]);
     await go(routeAddress(DUCTS).link({}, { target: DOC_KEY }));
+    await landed();
     await says("Choose a system to see its rulings.");
     await expect
       .poll(async () => (await items()).toSorted(), { timeout: 8_000 })
@@ -303,8 +316,24 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     expect(await host.doc(DUCTS)).toEqual(reviewed);
     await summary(null, "6-fans-after");
 
+    const firstReads: string[] = [];
+    page.subscribe(({ method, params }) => {
+      if (method === "Fetch.requestPaused")
+        firstReads.push((params as { requestId: string }).requestId);
+    });
+    await page.send("Fetch.enable", {
+      patterns: [{ urlPattern: `*/pe/route-state/${DUCTS}\\?*` }],
+    });
     await go(ducts);
     await press(/^Undo /);
+    await expect
+      .poll(async () => (await host.doc(DUCTS)).rules["elbow-1d-le10"].edit.acceptedBy, {
+        timeout: 8_000,
+      })
+      .toBeUndefined();
+    expect(firstReads).not.toEqual([]);
+    expect(await items()).toEqual([]);
+    await page.send("Fetch.disable");
     await waiting(stages.length - 2);
     const point = await host.capture();
     await go(`${ducts}&at=${point.id}`);
