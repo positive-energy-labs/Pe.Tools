@@ -17,11 +17,12 @@ public static class DuctPutBack {
         _ = group.Start();
         IReadOnlyList<ParameterValueEditResult> written = [];
         string? lost = null;
+        var warnings = new List<string>();
         try {
-            written = ParameterValueApplier.Apply(doc, new ParameterValueApplyRequest(edits, TransactionName: "Pe Put Back Duct Values")).Results;
+            written = ParameterValueApplier.Apply(doc, new ParameterValueApplyRequest(edits, TransactionName: "Pe Put Back Duct Values"), warnings).Results;
             var back = request.Values.Where((_, index) => written[index].Ok).ToList();
             if (back.Count > 0) {
-                ForgetWrites(doc, back);
+                ForgetWrites(doc, back, warnings);
                 if (group.Assimilate() is not TransactionStatus.Committed and var status) lost = $"Revit did not keep the change ({status}).";
             }
         } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) {
@@ -34,10 +35,10 @@ public static class DuctPutBack {
             var done = index < written.Count ? written[index] : null;
             var kept = lost is null && done is { Ok: true };
             return new DuctPutBackOutcome(kept, kept ? null : done is { Ok: false } ? done.Error : lost, live[index].Current);
-        }).ToList());
+        }).ToList(), lost is null && warnings.Count > 0 ? warnings : null);
     }
 
-    private static void ForgetWrites(Document doc, IReadOnlyList<DuctPutBackValue> back) {
+    private static void ForgetWrites(Document doc, IReadOnlyList<DuctPutBackValue> back, List<string> warnings) {
         if (back.All(value => value.Kind == "equipment")) return;
         var blob = OwnerBlobStore.Read(doc, DuctLossStore.Owner);
         var read = DuctLossStore.Read(blob);
@@ -58,6 +59,6 @@ public static class DuctPutBack {
             && next.EquipmentFlows.Count == stored.EquipmentFlows.Count) return;
         using var transaction = DocumentSandbox.BeginCommit(doc, "Pe Forget Put Back Duct Values", DocumentTx.RejectErrors, [doc.ProjectInformation.Id]);
         _ = OwnerBlobStore.Write(doc, DuctLossStore.Owner, next.ToData());
-        _ = transaction.CommitOrThrow();
+        warnings.AddRange(transaction.CommitOrThrow().Warnings());
     }
 }

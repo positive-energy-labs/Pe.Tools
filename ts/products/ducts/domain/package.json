@@ -41,7 +41,6 @@
     "./pass-through": "./src/pass-through.ts",
     "./phases": "./src/phases.ts",
     "./proximity": "./src/proximity.ts",
-    "./put-back": "./src/put-back.ts",
     "./read-index": "./src/read-index.ts",
     "./readiness": "./src/readiness.ts",
     "./roster-inputs": "./src/roster-inputs.ts",

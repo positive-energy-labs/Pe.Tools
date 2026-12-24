@@ -1,9 +1,15 @@
 import { product } from "@pe/ducts-contract/product/fans";
-import { RECEIPTS_STAY, writtenValues } from "@pe/ducts-domain/put-back";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { RECEIPTS_STAY, writtenValues } from "@pe/ducts-contract/fans/put-back";
+import { putBackInput } from "@pe/ducts-contract/work-cells.neutral";
 import { defineCommand } from "@pe/host-core";
 import type { CommandBody } from "@pe/host-internal/product";
-import { openProductDocument, productRefusal, stepResult } from "@pe/host-internal/product-command";
+import {
+  openProductDocument,
+  productDecode,
+  productRefusal,
+  productWorkWrite,
+  stepResult,
+} from "@pe/host-internal/product-command";
 import { Effect } from "effect";
 import { invalidateDucts, type DuctActionDependencies } from "../action-runtime.ts";
 
@@ -20,15 +26,18 @@ export const writtenFans: CommandBody<DuctActionDependencies> = () =>
     },
   );
 
-export const putBackFans: CommandBody<DuctActionDependencies> = (deps) =>
-  defineCommand(
-    { key: "fans.put-back", input: product.tool.commands["fans.put-back"].input },
-    {
-      bind: Effect.fn("Fans.bindPutBack")(function* ({ values: asked }, ctx) {
-        const opening = yield* openProductDocument(ctx.target);
-        const receipts = yield* ctx.readReceipts({ document: opening.act.key });
+export const putBackFans =
+  (key: "fans.plan-put-back" | "fans.put-back"): CommandBody<DuctActionDependencies> =>
+  (deps) =>
+    productWorkWrite(
+      { key, ...product.tool.commands[key] },
+      product.work,
+      deps.documentMark,
+      Effect.fn("Fans.bindPutBack")(function* (ctx) {
+        const asked = yield* productDecode(putBackInput, ctx.authored);
+        const receipts = yield* ctx.readReceipts({ document: ctx.act.key });
         const written = writtenValues(receipts);
-        const values = yield* Effect.forEach(asked, (want) => {
+        const values = yield* Effect.forEach(asked.values, (want) => {
           const row = written.find(
             ({ receipt, value: { wrote } }) =>
               receipt === want.receipt &&
@@ -49,26 +58,22 @@ export const putBackFans: CommandBody<DuctActionDependencies> = (deps) =>
                     ),
               );
         });
-        return {
-          prepared: { opening, values },
-          target: opening.target,
-          footprint: [{ kind: "document" as const, key: opening.act.key }],
-          claims: [],
-          consumes: [],
-        };
+        return { request: { values }, staged: ctx.bindEdit(["putBack"]) };
       }),
-      run: ({ opening, values }, step) =>
-        Effect.gen(function* () {
-          const answer = yield* stepResult(
-            yield* step.native({
-              key: "ducts.put-back",
-              body: { values },
-              sessionId: opening.sessionId,
-              target: opening.act,
+      key === "fans.plan-put-back"
+        ? undefined
+        : ({ request, staged }, opening, step) =>
+            Effect.gen(function* () {
+              const answer = yield* step.native({
+                key: "ducts.put-back",
+                body: request,
+                sessionId: opening.sessionId,
+                target: opening.act,
+              });
+              const value = yield* stepResult(answer);
+              yield* invalidateDucts(deps)(opening);
+              if (staged)
+                yield* step.retire([staged], { kind: "op-attempt", stepId: answer.stepId });
+              return { value };
             }),
-          );
-          yield* invalidateDucts(deps)(opening);
-          return { result: nativeResponseSchema("ducts.put-back").parse(answer) };
-        }),
-    },
-  );
+    );

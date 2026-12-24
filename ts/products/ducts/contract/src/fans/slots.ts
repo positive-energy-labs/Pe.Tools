@@ -92,7 +92,7 @@ const layer = (
   };
 };
 
-type Cells = typeof product.cells;
+type Cells = Omit<typeof product.cells, "putBack">;
 export type FanCellDraws = {
   [K in keyof Cells]: Cells[K]["per"] extends "subject"
     ? Required<Pick<BindingDraw<FansSlotRead>, "rows" | "rowLabel" | "model">>
@@ -103,13 +103,14 @@ const bindCells = (
   draws: FanCellDraws & Readonly<Record<string, BindingDraw<FansSlotRead>>>,
 ): Record<string, SheetBinding> =>
   Object.fromEntries(
-    Object.entries(sheetCells(product)).map(([name, { domain, home, per, ...cell }]) => {
+    Object.entries(sheetCells(product)).flatMap(([name, { domain, home, per, ...cell }]) => {
+      if (name === "putBack") return [];
       if (home.at === "setting" || per === "name")
         throw Error(`Unexpected Fans Work placement for ${name}`);
       const draw = { ...cell, ...draws[name] };
       if (home.at === "parameter" && per !== "subject")
         throw Error(`Parameter ${name} needs an element`);
-      return [name, { ...draw, home, per, domain }];
+      return [[name, { ...draw, home, per, domain }]];
     }),
   );
 

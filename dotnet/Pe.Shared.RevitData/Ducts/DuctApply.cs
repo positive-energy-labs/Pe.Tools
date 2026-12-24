@@ -79,7 +79,8 @@ public sealed record DuctFlowWrite(long Id, double Cfm, string? Source, string? 
 
 [Description(
     "StoreRevision is the store's WorkRevision after this call (unchanged on preview). Worksharing is set on a preview of a\n" +
-    "workshared document: what the commit will borrow. Replacement is set on preview when the old store is unreadable.\n            ")]
+    "workshared document: what the commit will borrow. Replacement is set on preview when the old store is unreadable.\n" +
+    "Warnings are what Revit warned about as it kept the write.\n            ")]
 public sealed record DuctApplyResult(
     bool PreviewOnly,
     IReadOnlyList<DuctWrite> Writes,
@@ -87,7 +88,8 @@ public sealed record DuctApplyResult(
     IReadOnlyList<DuctSystem>? SystemsAfter,
     int StoreRevision,
     WorksharingDisclosure? Worksharing = null,
-    OwnerBlobReplacement? Replacement = null);
+    OwnerBlobReplacement? Replacement = null,
+    IReadOnlyList<string>? Warnings = null);
 
 [Description(
     "One target's outcome. Kind: fitting, terminal, component, equipment, terminal-flow, equipment-flow, store, and the\n" +
@@ -117,8 +119,8 @@ public sealed record DuctPutBackValue(
     [property: JsonProperty(Required = Required.Always)] ParameterTarget Was,
     [property: JsonProperty(Required = Required.Always)] ParameterTarget Wrote);
 
-[Description("One outcome per requested value, in request order.")]
-public sealed record DuctPutBackResult(IReadOnlyList<DuctPutBackOutcome> Values);
+[Description("One outcome per requested value, in request order. Warnings are what Revit warned about as it kept the write.")]
+public sealed record DuctPutBackResult(IReadOnlyList<DuctPutBackOutcome> Values, IReadOnlyList<string>? Warnings = null);
 
 [Description("Current is what Revit holds after the call. When PutBack is false nothing was written for this value and Reason says why.")]
 public sealed record DuctPutBackOutcome(bool PutBack, string? Reason, ParameterTarget? Current);

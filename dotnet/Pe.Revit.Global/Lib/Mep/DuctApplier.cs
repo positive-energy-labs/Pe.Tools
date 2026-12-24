@@ -177,7 +177,8 @@ public static class DuctApplier {
             return $"revision {next.WorkRevision}";
         };
 
-        var failed = Execute(doc, items);
+        var warnings = new List<string>();
+        var failed = Execute(doc, items, warnings);
         if (failed is not null) {
             foreach (var i in items.Where(i => i.Outcome == "planned"))
                 i.Refuse($"not written: stage {failed} failed and the whole apply rolled back");
@@ -197,7 +198,9 @@ public static class DuctApplier {
             .OrderBy(m => m.Name, StringComparer.Ordinal)
             .Select(DuctSnapshots.RevitSystem)
             .ToList();
-        return Result(false, items, systems, store.Outcome == "written" ? next.WorkRevision : storeRevision);
+        return Result(false, items, systems, store.Outcome == "written" ? next.WorkRevision : storeRevision) with {
+            Warnings = warnings.Count > 0 ? warnings : null
+        };
     }
 
     private static IEnumerable<Item> StoreEntries(Document doc, DuctLossStore? stored, DuctLossStore next) {
@@ -276,7 +279,7 @@ public static class DuctApplier {
         if (store) HomeDoor.Require("owner-blob", DuctLossStore.Owner.Guid);
     }
 
-    private static string? Execute(Document doc, List<Item> items) {
+    private static string? Execute(Document doc, List<Item> items, List<string> warnings) {
         var planned = items.Where(i => i.Outcome == "planned").ToList();
         var lossy = planned.Where(i => i.Loss is not null).ToList();
         RequireHomes(lossy.Select(i => i.Loss!.Value.Server).Distinct(), planned.Any(i => i.Kind == "store"));
@@ -312,7 +315,7 @@ public static class DuctApplier {
             try {
                 using var transaction = DocumentSandbox.BeginCommit(doc, $"Pe Duct Losses ({name})", DocumentTx.RejectErrors, writes);
                 run();
-                _ = transaction.CommitOrThrow();
+                warnings.AddRange(transaction.CommitOrThrow().Warnings());
             } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is ArgumentException) {
                 Log.Error(ex, "ducts.apply stage {Stage} failed", name);
                 try {

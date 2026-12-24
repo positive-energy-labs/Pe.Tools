@@ -1,5 +1,6 @@
 using Autodesk.Revit.DB.Structure;
 using Pe.Revit.Extensions.FamDocument;
+using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.Global.Lib.Mep;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Ducts;
@@ -76,6 +77,18 @@ public sealed class DuctPutBackProofTests {
                 Assert.That(again.Select(v => v.PutBack), Is.EqualTo(new[] { true, false }), "content decides, not the document revision");
                 Assert.That(Static(0), Is.EqualTo(staticBefore));
                 Assert.That(Static(1), Is.EqualTo(written), "the other fan keeps its own value");
+            });
+
+            ParameterTarget Mark(int fan) => ParameterTargets.Read(fans[fan], fans[fan].get_Parameter(BuiltInParameter.ALL_MODEL_MARK));
+            void SetMark(int fan, string mark) => Commit(doc, () => Assert.That(fans[fan].get_Parameter(BuiltInParameter.ALL_MODEL_MARK).Set(mark), Is.True));
+            SetMark(0, "EF-1");
+            var mark = Mark(0);
+            SetMark(0, "EF-2");
+            SetMark(1, "EF-1");
+            var warned = DuctPutBack.Run(doc, new DuctPutBackRequest([new DuctPutBackValue("equipment", mark, Mark(0))]));
+            Assert.Multiple(() => {
+                Assert.That(warned.Values.Single().PutBack, Is.True, warned.Values.Single().Reason);
+                Assert.That(warned.Warnings, Has.Some.Contains("Mark"), "Revit's duplicate-mark warning reaches the caller");
             });
         } finally {
             RevitFamilyFixtureHarness.CloseDocument(family);

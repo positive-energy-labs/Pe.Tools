@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, type ComponentProps } from "react";
+import { lazy, Suspense, useMemo, useState, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { cellPatches } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
@@ -14,7 +14,7 @@ import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { writtenFanValuesSchema } from "@pe/ducts-contract/fans/put-back";
 import { PutBack, putBackOutcome } from "@pe/ducts-web/fans/put-back";
-import { presentLosses } from "@pe/ducts-web/reviews";
+import { presentLosses, revitWarnings, withWarnings } from "@pe/ducts-web/reviews";
 import { fansCalc } from "@pe/ducts-web/fans/calc";
 import {
   calc as calcRead,
@@ -88,6 +88,9 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
     target,
   });
 
+  const [warned, setWarned] = useState<string | null>(null);
+  const opened = calc.data?.calcSnapshot;
+  const openSnapshot = opened && "nodes" in opened ? opened : undefined;
   const writeVerb = {
     name: "--pe.fans.write",
     command: handle("sheet.apply"),
@@ -119,11 +122,12 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
       }
       return { work: { key: hvac.work.key, revision: outcome.revision } };
     },
+    onDone: (outcome) => setWarned(outcome.kind === "done" ? revitWarnings(outcome.result) : null),
     present: (result) =>
       presentLosses(result as never, {
         page: { stage: "calc" },
         readings: {
-          calcSnapshot: { value: calc.data?.calcSnapshot as never },
+          calcSnapshot: { value: openSnapshot as never },
           fansWork: { value: hvac.work.doc as never },
         },
       }),
@@ -141,13 +145,24 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
       }}
       putBack={async ({ receipt, value }) => {
         const { uniqueId, parameterId } = value.wrote;
-        const outcome = await command.run(handle("fans.put-back"), target, {
-          values: [{ receipt, uniqueId, parameterId }],
+        const patches = cellPatches([], "putBack", (hvac.work.doc?.putBack ?? {}) as never, {
+          kind: "set",
+          rung: { value: { values: [{ receipt, uniqueId, parameterId }] } },
         });
+        const staged = await hvac.work.apply(patches, { label: "Put back" });
+        if (!staged.ok) return { kind: "error", text: staged.error };
+        const planned = await command.plan(handle("fans.put-back"), target, {
+          work: { key: hvac.work.key, revision: staged.revision },
+        });
+        const outcome = planned.kind === "done" ? await command.apply() : planned;
         if (outcome.kind === "failed") return { kind: "error", text: outcome.error };
         if (outcome.kind === "detached")
           return { kind: "advisory", text: "Still running. Open this list again to check." };
-        return putBackOutcome(value, outcome.result);
+        const told = putBackOutcome(value, outcome.result);
+        return {
+          ...told,
+          text: [told.text, revitWarnings(outcome.result)].filter(Boolean).join(" "),
+        };
       }}
     />
   );
@@ -159,8 +174,8 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
 
   return {
     ...displayed,
-    status: hvac.statusOf(calc, "Loading Fans…"),
-    verbs: [<ReviewedCommandButton key="losses" {...writeVerb} />, putBack],
+    status: withWarnings(hvac.statusOf(calc, "Loading Fans…"), warned),
+    verbs: [<ReviewedCommandButton key="losses" {...writeVerb} />, ...(putBack ? [putBack] : [])],
     subject: fanSubject.door,
     attention,
     panes: (

@@ -18,7 +18,8 @@ export const host = implement<typeof product, DuctActionDependencies>(product, {
   },
   commands: {
     "fans.written": writtenFans,
-    "fans.put-back": putBackFans,
+    "fans.plan-put-back": putBackFans("fans.plan-put-back"),
+    "fans.put-back": putBackFans("fans.put-back"),
     "sheet.plan": fanLosses("sheet.plan", "plan"),
     "sheet.apply": fanLosses("sheet.apply", "apply"),
   },

@@ -8,6 +8,18 @@ const esp = {
   kind: "object",
   fields: { inWg: { kind: "number", min: 0, unit: "in-wg", digits: 4 } },
 } as const;
+export const putBackInput = z.strictObject({
+  values: z
+    .array(
+      z.strictObject({
+        receipt: z.string(),
+        uniqueId: z.string(),
+        parameterId: z.number().int(),
+      }),
+    )
+    .min(1)
+    .readonly(),
+});
 const drop = { ...esp, metadata: { source: z.string().optional() } };
 export const fanCells = {
   writeIntent: cell(
@@ -21,6 +33,7 @@ export const fanCells = {
     "route",
     { label: "Write scope" },
   ),
+  putBack: cell({ kind: "value", shape: putBackInput }, "route", { label: "Put back" }),
   roles: cell(
     {
       kind: "object",

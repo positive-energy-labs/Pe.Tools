@@ -4,7 +4,7 @@ import type { DuctsApply, DuctsAssignFan, DuctsHeal } from "@pe/host-contracts/g
 import { fanApplyRows } from "@pe/ducts-domain/staged";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { HealPlan } from "@pe/ducts-domain/heal";
-import { putBackLimits } from "@pe/ducts-domain/put-back";
+import { putBackLimits } from "@pe/ducts-contract/fans/put-back";
 import { healSystems, healWords, networkWord, outcomeWords } from "@pe/ducts-domain/words";
 type ReviewEvidence = {
   readonly heal?: import("@pe/host-contracts/agent").Immutable<Pick<HealPlan, "groups">> | null;
@@ -173,6 +173,16 @@ const spoken = (value: string | null | undefined) =>
     (m) => METHODS[m]!,
   );
 
+export function revitWarnings(result: unknown): string | null {
+  const { warnings } = responseOf<{ warnings?: readonly string[] | null }>(result);
+  return warnings?.length ? `Revit warned: ${warnings.join(" ")}` : null;
+}
+
+export const withWarnings = <S extends { says: string | null; blocked?: boolean }>(
+  status: S,
+  warned: string | null,
+): S => (warned && !status.blocked ? { ...status, says: warned, detail: warned } : status);
+
 export function presentLosses(result: unknown, scope: ReviewEvidence) {
   const response = responseOf<DuctsApply.Res.Response>(result);
   const envelope = result as {
@@ -322,9 +332,9 @@ export function presentLosses(result: unknown, scope: ReviewEvidence) {
       (response.writes.length
         ? response.previewOnly && response.writes.every((write) => write.outcome === "unchanged")
           ? "Nothing to write: all native targets are unchanged."
-          : `${response.writes.length} Revit target${response.writes.length === 1 ? "" : "s"}: ${outcomeWords(response)}`
+          : `${response.writes.length} Revit target${response.writes.length === 1 ? "" : "s"}: ${outcomeWords(response)}.`
         : "Nothing to write: no native targets were derived from this Work in the selected scope.") +
-      (limits ? `. ${limits}` : ""),
+      (limits ? ` ${limits}` : ""),
     rows: lines.map((line) => line.row),
     cells: lines
       .map((line) => line.cell)

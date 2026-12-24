@@ -3,6 +3,7 @@ import { product as declare, type Cell } from "@pe/host-contracts/agent/product"
 import {
   fanCells,
   fanWrites as writes,
+  putBackInput,
   type FansWorkSchema,
   type SubjectCell,
 } from "../work-cells.neutral.ts";
@@ -26,6 +27,7 @@ import {
   type Domain,
   type DomainValue,
 } from "@pe/host-contracts/agent/slots/sheet";
+import { workWriteCommands } from "@pe/host-contracts/agent/write-intent";
 import type { Immutable } from "@pe/host-contracts/agent/route-types";
 import type { RouteStatePatch } from "@pe/host-contracts/agent/route-state";
 import { elementSubjectRecord } from "../duct-inputs.ts";
@@ -39,7 +41,6 @@ import { ductsDocumentSchema, ductSlotSourcesSchema } from "../system-work.ts";
 import { subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
 import { settingTiersSchema } from "@pe/host-contracts/agent/tiered-setting";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
-import { putBackInput } from "./put-back.ts";
 import { CALC_READ, CALC_DETAIL_READ, CALC_BREAKDOWN_READ } from "./fan-calc.ts";
 import { ductsBaseSchema } from "../duct-inputs.ts";
 import { catalogTableSchema } from "../duct-catalog.ts";
@@ -163,6 +164,15 @@ export const networkCalcs = contract("fans.network-calcs", {
   uses: [],
 });
 
+const putBack = {
+  native: ["ducts.put-back"],
+  effect: "command",
+  says: "Put back fan parameter values Pe wrote. Name each by its receipt and the wrote.uniqueId and wrote.parameterId from fans.written. A value someone changed since is refused: current holds what Revit has now, and nothing is written for it. A value on a type changes every fan of that type.",
+  dirties: ["snapshot"],
+  needs: "project-document",
+  input: putBackInput,
+  writes: { losses: [] },
+} as const;
 const fan = subjectSchema(Number.MAX_SAFE_INTEGER);
 const fields = {
   ...picturePose,
@@ -200,15 +210,25 @@ export const product = declare({
       input: z.strictObject({}),
       writes: {},
     },
-    "fans.put-back": {
-      native: ["ducts.put-back"],
-      effect: "command",
-      says: "Put back fan parameter values Pe wrote. Name each by its receipt and the wrote.uniqueId and wrote.parameterId from fans.written. A value someone changed since is refused: current holds what Revit has now, and nothing is written for it. A value on a type changes every fan of that type.",
-      dirties: ["snapshot"],
-      needs: "project-document",
-      input: putBackInput,
-      writes: { losses: [] },
-    },
+    ...workWriteCommands("fans", "fans.put-back", putBack, {
+      derive: (work) => {
+        const staged = (work as z.output<FansWorkSchema>).putBack.edit?.value;
+        if (!staged) throw Error("No value is chosen: stage putBack.edit from fans.written first.");
+        return staged;
+      },
+      preview: {
+        key: "fans.plan-put-back",
+        definition: {
+          ...putBack,
+          native: [],
+          effect: "query",
+          catalogEffect: "Read",
+          dirties: [],
+          writes: {},
+          says: "Name the values the staged put-back would restore. Revit is not read or changed; fans.put-back checks each live value as it writes.",
+        },
+      },
+    }),
   },
   sheetWrites: { route: "fans", writes, native: lossSheetNative },
   readings: {
