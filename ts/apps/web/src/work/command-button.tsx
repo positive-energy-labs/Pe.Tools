@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { writePreviewSchema, type ExecutionTarget, type WorkKey } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import { Button, type CommandName, type Outcome } from "@pe/ui/write";
@@ -30,8 +30,6 @@ export function ReviewedCommandButton(p: {
   readonly onDone?: (outcome: CommandOutcome) => void;
 }) {
   const cmd = useCommand();
-  const latest = useRef(p.work.revision);
-  useEffect(() => void (latest.current = p.work.revision), [p.work.revision]);
   return (
     <Button
       name={p.name}
@@ -56,7 +54,6 @@ export function ReviewedCommandButton(p: {
         return {
           sentence: [preview.note, shown?.sentence ?? `Apply ${p.label}`].filter(Boolean).join(" "),
           rows: shown?.rows ?? [],
-          stale: () => latest.current !== input.work.revision,
           apply: async () => {
             const applied = await cmd.apply();
             p.onDone?.(applied);
