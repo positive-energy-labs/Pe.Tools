@@ -415,6 +415,8 @@ Phase 'foreground check catches 0.7.47' @('0.7.47 installed') {
 Phase '0.7.47 updates itself to the candidate' @('0.7.47 installed', 'later releases built') {
   $before = Wait-Host '0.7.47' ''
   $files = @(Add-UserFiles)
+  $retired = 'space-scenes', 'space-linked-geometry' | ForEach-Object { New-Item -ItemType Directory -Force "$root\cache\$_" }
+  $retired | ForEach-Object { Set-Content "$_\old.bin" 'x' }
   $now.legacy = Request-Update (New-UpdatePlan '0.7.47' $version "$served\$(Split-Path $candidate -Leaf)" $receipt.sha256 -Old)
   $receipts = "$sdk\sessions\receipts\_update"
   try {
@@ -430,6 +432,7 @@ Phase '0.7.47 updates itself to the candidate' @('0.7.47 installed', 'later rele
   $line = [regex]::Match((Read-Shared (Get-ChildItem "$receipts\$($now.legacy).*.msi.log").FullName), 'Command Line: .*').Value.Trim()
   Need ($line -match '\bMSIFASTINSTALL=6\b' -and $line -match '\bPE_SUPPRESS_START=1\b') "The installer log says: $line"
   Confirm-UserFiles $files
+  $null = Wait-Until 30 'The retired Space caches being deleted' { !@($retired | Where-Object { Test-Path $_ }).Count }
   Need (@(Get-InstalledProduct).Count -eq 1) 'Two Pe.Tools products are registered'
   @{ msi = $line; host = Format-Claim $claim; launchedAs = Confirm-ShowTray $claim; legs = @($legs | ForEach-Object { "$($_.name)=$($_.status)" }) }
 }
