@@ -1,6 +1,6 @@
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { NodeHttpServer } from "@effect/platform-node";
-import { documentKeySchema } from "@pe/host-contracts/agent";
+import { ADMISSION_RESEND_HEADER, documentKeySchema } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
@@ -126,7 +126,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     });
   });
 
-  test("scripting.execute via POST /call is refused as operation.mutation (readOnlyScript backdoor retired)", async () => {
+  test("scripting.execute via POST /call is refused as operation.mutation, and only a first-send admission refusal claims it was never dispatched", async () => {
     const encoder = new TextEncoder();
     const docKey = documentKeySchema.parse("doc-ro-script-phase1");
     const docFence = { incarnationId: "inc-ro", openId: "open-ro-1", keyEpoch: 1 };
@@ -300,6 +300,38 @@ describe("Wave 2 Phase 1 desktop seams", () => {
       };
       expect(refusedBody.error?.code, refusedText).toBe("operation.mutation");
       expect(sent.filter((s) => s.key === "scripting.execute")).toHaveLength(0);
+
+      const refusal = async (path: string, body: object, headers: object = {}) => {
+        const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+          method: "POST",
+          headers: { ...baseHeaders(), ...headers },
+          body: JSON.stringify(body),
+        });
+        const { error } = (await response.json()) as {
+          error: { code: string; details: { notDispatched?: true } };
+        };
+        return { code: error.code, claimsUnsent: error.details.notDispatched === true };
+      };
+      failNext = true;
+      expect(await refusal("/call", { key: "revit.catalog.loaded-families", request: {} })).toEqual(
+        { code: "native.failed", claimsUnsent: false },
+      );
+      expect(sent.map((s) => s.key)).toEqual(["revit.catalog.loaded-families"]);
+
+      const staleAdmission = {
+        id: "stale-admission",
+        key: "scripting.execute",
+        target: { kind: "document", key: docKey, fence: { ...docFence, openId: "closed" } },
+        input: { scriptContent: "Console.WriteLine(42);" },
+      };
+      const firstSend = await refusal("/actions", staleAdmission);
+      expect(firstSend.claimsUnsent, firstSend.code).toBe(true);
+      expect(
+        await refusal("/actions", staleAdmission, {
+          [ADMISSION_RESEND_HEADER]: new Date().toISOString(),
+        }),
+      ).toEqual({ code: firstSend.code, claimsUnsent: false });
+      expect(sent).toHaveLength(1);
 
       expect(await settle(journal.read({ document: docKey }))).toHaveLength(0);
     } finally {

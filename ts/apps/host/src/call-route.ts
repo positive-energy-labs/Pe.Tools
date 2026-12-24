@@ -570,6 +570,16 @@ const runReadOperation = (
     return { value: result.value ?? null, target: result.target };
   });
 
+const claimUnsentOnFirstSend = <E, R>(
+  admitted: Effect.Effect<Response.HttpServerResponse, E | Refused, R>,
+  req: HttpServerRequest.HttpServerRequest,
+) =>
+  Effect.catch(admitted, (error) =>
+    error instanceof Refused && req.headers[ADMISSION_RESEND_HEADER] === undefined
+      ? Effect.succeed(Response.jsonUnsafe(...refusalJson("first-admission", error)))
+      : Effect.fail(error),
+  );
+
 const actionsAdmit = (runtime: CommandRuntime) =>
   Effect.fn("Actions.admit")(function* (req: HttpServerRequest.HttpServerRequest) {
     yield* requireLive(req.headers);
@@ -588,7 +598,7 @@ const actionsAdmit = (runtime: CommandRuntime) =>
       })
       .pipe(Effect.provide(FeedDepsNoopLayer));
     return Response.jsonUnsafe(row, { status: row.state === "running" ? 202 : 200 });
-  });
+  }, claimUnsentOnFirstSend);
 
 const WAIT_MAX_MS = 30_000;
 

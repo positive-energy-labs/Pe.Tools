@@ -27,7 +27,7 @@ export const REFUSAL_HEADER = "x-pe-refusal";
 type HttpRefusal = Pick<DoorFailure, "problem" | "message" | "status">;
 
 export function refusalJson(
-  door: "identity" | "permission" | "call" | "work",
+  door: "identity" | "permission" | "call" | "first-admission" | "work",
   failure: HttpRefusal,
 ): readonly [object, { status: number; headers: Record<string, string> }] {
   const { problem: code, message, status } = failure;
@@ -38,6 +38,8 @@ export function refusalJson(
     case "permission":
       return [{ error: message, refusal: { code, detail: message } }, init] as const;
     case "call":
+      return [{ error: message, message, refusal: { code, reason: message } }, init] as const;
+    case "first-admission":
       return [
         { error: message, message, refusal: { code, reason: message }, notDispatched: true },
         init,
