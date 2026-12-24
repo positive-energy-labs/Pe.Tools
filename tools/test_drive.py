@@ -1,5 +1,6 @@
 """drive.py against real processes: it stops at the first failure, says why, and exits 1. No Revit; one real Host."""
-import json, re, shutil, subprocess, sys, tempfile, unittest, uuid
+import json, os, re, shutil, subprocess, sys, tempfile, threading, unittest, uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import acceptance
@@ -37,6 +38,168 @@ class DriveTest(unittest.TestCase):
         done, verdict = self.drive("d.check('good', True)", "{'key': 1}['documentKey']")
         self.assertEqual((done.returncode, verdict["failure"]), (1, "after step 1 (good): KeyError: 'documentKey'"))
         self.assertEqual(self.drive("pass")[1]["failure"], "no step ran")
+
+    def test_a_job_that_forbids_breakaway(self):
+        # subprocess.run answers as Windows does in such a job; JobTest meets the real one.
+        refuse = ("import subprocess", "real, subprocess.CREATE_BREAKAWAY_FROM_JOB = subprocess.run, 7",
+                  "def run(*a, creationflags=0, **k):",
+                  "    if creationflags == 7 or always: raise PermissionError(5, 'Access is denied')",
+                  "    return real(*a, creationflags=creationflags, **k)")
+        call = "d.command('help', 'python', 'tools/acceptance.py', '--help')"
+        done, verdict = self.drive("always = False", *refuse, "subprocess.run = run", call)
+        self.assertEqual((done.returncode, verdict["steps"][-1].get("exit")), (0, 0), done.stdout)
+        self.assertIn("Revit will not outlive this shell", done.stdout)
+        done, verdict = self.drive("always = True", *refuse, "subprocess.run = run", "d.command('other', 'python', '-c', '1')")
+        self.assertIn("PermissionError", verdict["failure"])
+        self.assertNotIn("outlive", done.stdout)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows jobs")
+class JobTest(unittest.TestCase):
+    def test_a_real_job_that_forbids_breakaway(self):
+        name = f"selftest-{uuid.uuid4().hex[:8]}"
+        join = ("import ctypes, sys; from ctypes import wintypes as w; k = ctypes.WinDLL('kernel32'); "
+                "k.CreateJobObjectW.restype = k.GetCurrentProcess.restype = w.HANDLE; "
+                "k.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]; "
+                "assert k.AssignProcessToJobObject(k.CreateJobObjectW(None, None), k.GetCurrentProcess())\n")
+        done = subprocess.run([sys.executable, "-c", join + HEAD + "    d.command('help', 'python', 'tools/acceptance.py', '--help')", name],
+                              cwd=acceptance.CHECKOUT, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.addCleanup(shutil.rmtree, acceptance.run_dir(re.search(r"DRIVE (\S+)", done.stdout)[1]))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Revit will not outlive this shell", done.stdout)
+
+
+# Stands in for tools/acceptance.py in a checkout of its own: a real program with real files, and Revit's answers written down.
+STAND_IN = """
+import json, os, subprocess, sys, time
+from pathlib import Path
+verb, run, rest = sys.argv[1], sys.argv[2], sys.argv[3:]
+root = Path(".artifacts/accept").resolve() / run
+with open("calls.txt", "a") as f: f.write(json.dumps([verb, run, *rest]) + "\\n")
+def out(name, value): (root / "ev" / name).write_text(json.dumps(value))
+if verb == "setup":
+    source, only = Path("source.rvt").resolve(), "--host-only" in rest
+    host, home = json.loads(Path("host.json").read_text()), root / "home"
+    service = home / ".local-state/state/service/host-source-x.json"
+    service.parent.mkdir(parents=True)
+    service.write_text(json.dumps(host | {"sourceRoot": str(Path.cwd())}))
+    service.with_suffix(".context").write_text(run)
+    (root / "docs").mkdir()
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    (root / "run.json").write_text(json.dumps({"lane": "dev", "home": str(home), "commit": head, "hostOnly": only, "devYear": "2026",
+        "host": {"pid": host["pid"]}, "revitPids": [host["pid"]], "docs": ["A.rvt"],
+        "modelCopies": [] if only else [{"source": str(source), "copy": str(root / "docs/A.rvt"), "sourceSha256": ""}]}))
+elif verb == "teardown":
+    time.sleep(1.1)  # run names count seconds, and a real teardown takes several
+    out("teardown.json", {"hostAlive": False, "livePids": [], "newRevit": [], "sourceModelsUnchanged": True})
+elif verb == "sdk":
+    name, action, code = rest[0], rest[2], Path("refuse.txt").read_text() if Path("refuse.txt").exists() else ""
+    if action == "list": answer = {"result": {"documents": [{"openId": "one"}]}}
+    elif action == "close" and code: answer = {"exitCode": 1, "diagnostics": [{"code": code, "detail": "refused"}]}
+    elif action == "open": answer = {"result": {"document": {"openId": Path(rest[3]).stem, "centralPath": str(Path(rest[3]).parent / "hub.rvt")}}}
+    else: answer = {"result": {}}
+    out(name + ".json", {"exitCode": 0, **answer})
+"""
+
+
+class StandInTest(unittest.TestCase):
+    """What drive.py asks of acceptance.py, in order. Whether Revit agrees needs a live run."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.checkout = Path(folder.name).resolve()
+        for name, text in {"tools/acceptance.py": STAND_IN, "ts/a.ts": "1", "dotnet/Pe.Shared.HostContracts/A.cs": "1",
+                           ".gitignore": ".artifacts\n*.txt\nhost.json\n"}.items():
+            (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.checkout / name).write_text(text)
+        (self.checkout / "source.rvt").write_bytes("Worksharing: Central\r\nFormat: 2026\r\n".encode("utf-16-le"))
+        for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "t"]):
+            subprocess.run(["git", *args], cwd=self.checkout, check=True)
+        self.asked = asked = []
+
+        class Host(BaseHTTPRequestHandler):
+            def do_POST(self):
+                asked.append((self.headers["x-pe-context"], body := json.loads(self.rfile.read(int(self.headers["content-length"])))))
+                rows = [{"key": n, "title": n, "path": n, "openId": n, "fence": {}} for n in ("A.rvt", "hub-local-1.rvt", "hub-local-2.rvt")]
+                answer = ({"state": "succeeded", "result": {"data": {}}} if self.path == "/actions"
+                          else {"sessions": [{"openDocuments": rows}]} if body["key"] == "bridge.sessions.list" else {})
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(answer).encode())
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Host)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        # This process is alive for the whole test, so it is every run's Host and Revit.
+        (self.checkout / "host.json").write_text(json.dumps({"pid": os.getpid(), "port": server.server_port}))
+
+    def drive(self, *lines, setup="d.setup('--model', 'source.rvt')"):
+        head = HEAD.replace("with Drive", f"import acceptance, os; from pathlib import Path; acceptance.CHECKOUT = Path({str(self.checkout)!r})\n"
+                            + ("" if os.name == "nt" else "acceptance.processes = lambda: [{'ProcessId': int(p)} for p in os.listdir('/proc') if p.isdigit()]\n")
+                            + "with Drive")
+        done = subprocess.run([sys.executable, "-c", head + "\n".join("    " + line for line in (setup, *lines)), "x"],
+                              cwd=acceptance.CHECKOUT, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        log = self.checkout / "calls.txt"
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        log.unlink()
+        return done, calls
+
+    def test_a_refused_close_of_the_active_model_sets_up_again(self):
+        self.drive("d.check('bad', False)")
+        (self.checkout / "refuse.txt").write_text("doc.no-active-replacement")
+        done, calls = self.drive("d.check('good', True)")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual([c[0] for c in calls], ["sdk", "sdk", "teardown", "setup", "teardown"])
+        self.assertEqual(calls[3][2:], ["--model", "source.rvt"])
+        self.assertIn("setting up again, because Revit will not close its active model", done.stdout)
+
+    def test_any_other_refused_close_fails(self):
+        self.drive("d.check('bad', False)")
+        (self.checkout / "refuse.txt").write_text("doc.busy")
+        done, calls = self.drive("d.check('never', True)")
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["sdk", "sdk"]))
+        self.assertIn("step 2 (close model 1): pe-revit exit 1: doc.busy", done.stdout)
+
+    def test_typescript_restarts_the_host_and_contracts_set_up_again(self):
+        self.drive("d.check('bad', False)")
+        (self.checkout / "ts/a.ts").write_text("2 ”", encoding="utf-8")
+        for expected in (["host", "sdk"], ["sdk", "sdk"]):  # one restart per edit
+            done, calls = self.drive("d.check('bad', False)")
+            self.assertEqual([c[0] for c in calls][:2], expected, done.stdout + done.stderr)
+            self.assertNotIn("setup", [c[0] for c in calls])
+        (self.checkout / "dotnet/Pe.Shared.HostContracts/A.cs").write_text("2")
+        self.assertEqual([c[0] for c in self.drive("d.check('good', True)")[1]], ["teardown", "setup", "teardown"])
+
+    def test_a_peer_has_its_own_host_and_ends_with_the_drive(self):
+        lines = ("b = d.peer('b', '--host-only')", "d.read('mine', 'x')", "b.read('theirs', 'x')", "d.check('last', {})")
+        for good in (False, True):
+            self.asked.clear()
+            done, calls = self.drive(*(line.format(good) for line in lines))
+            self.assertEqual(done.returncode, int(not good), done.stdout + done.stderr)
+            peer = next(c[1] for c in calls if c[0] == "setup" and c[1].startswith("x-peer-b-"))
+            self.assertIn(["teardown", peer], calls)
+            mine, theirs = [who for who, _ in self.asked]
+            self.assertEqual((mine != theirs, theirs), (True, peer))
+            self.assertEqual("LEFT OPEN" in done.stdout, not good)
+
+    def test_a_central_is_a_copy_and_its_locals_are_attached(self):
+        before = (self.checkout / "source.rvt").read_bytes()
+        done, calls = self.drive("hub = d.central('hub')", "d.check('two', [r['key'] for r in hub['locals']] == ['hub-local-1.rvt', 'hub-local-2.rvt'], hub)")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        sdk = [c[3:] for c in calls if c[0] == "sdk"]
+        self.assertEqual([(c[1], Path(c[2]).name, "--detach" in c) for c in sdk if c[1] == "open"],
+                         [("open", "hub-start.rvt", True), ("open", "hub-local-1.rvt", False), ("open", "hub-local-2.rvt", False)])
+        self.assertEqual([c[1] for c in sdk], ["open", "save", "open", "open"])
+        self.assertNotIn(str(self.checkout / "source.rvt"), [word for c in sdk for word in c])
+        self.assertEqual((self.checkout / "source.rvt").read_bytes(), before)
+        done, _ = self.drive("d.central('elsewhere')")
+        self.assertIn("belongs to this run's central): expected something true", done.stdout)
+
 
 
 @unittest.skipUnless(sys.platform == "win32", "acceptance setup needs Windows")

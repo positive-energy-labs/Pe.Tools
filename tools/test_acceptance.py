@@ -1,6 +1,6 @@
 """Plain-assert checks for the setup logic in acceptance.py: python tools/test_acceptance.py. No Revit, no host."""
 
-import hashlib, json, os, shutil, subprocess, sys, tempfile
+import hashlib, json, os, shutil, stat, subprocess, sys, tempfile, textwrap
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -80,6 +80,14 @@ def test_copy_hashed(tmp: Path) -> None:
         assert target.read_bytes() == source.read_bytes()
         assert a.sha256_file(target) == expected
         assert target.stat().st_mtime_ns == source.stat().st_mtime_ns  # copy2's metadata survives
+    source.chmod(stat.S_IREAD)
+    try:
+        mode = source.stat().st_mode
+        a.copy_hashed(source, tmp / "copy.bin")
+        shutil.copyfile(source, tmp / "copy.bin")  # what a drive does for its next clean copy
+        assert source.stat().st_mode == mode
+    finally:
+        source.chmod(stat.S_IREAD | stat.S_IWRITE)
 
 
 def test_isolated_home(tmp: Path) -> None:
@@ -169,6 +177,48 @@ def test_host_wait(tmp: Path) -> None:
         sleeper.kill()
 
 
+def test_restart_host(tmp: Path) -> None:
+    """Two real HTTP servers stand in for the old and the new Host: one stops, leaving its file behind, and one is adopted."""
+    program = tmp / "host.py"
+    program.write_text(textwrap.dedent("""
+        import json, os, sys, threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from pathlib import Path
+        class Host(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+                threading.Thread(target=server.shutdown).start()
+        server = HTTPServer(("127.0.0.1", 0), Host)
+        file = Path(sys.argv[1]); file.parent.mkdir(parents=True, exist_ok=True)
+        file.with_suffix(".tmp").write_text(json.dumps({"port": server.server_port, "pid": os.getpid(), "sourceRoot": sys.argv[2], "token": "t"}))
+        file.with_suffix(".tmp").replace(file)
+        server.serve_forever()
+    """))
+    home = tmp / "Pe.Tools"
+    file = home / ".local-state/state/service/host-source-t.json"
+    children = []
+    def alive(pid): return any(c.pid == pid and c.poll() is None for c in children)
+    def start(argv, **options):
+        children.append(real_popen(argv, **options))
+        return children[-1]
+    (tmp / "run").mkdir()
+    (tmp / "ts/apps/host").mkdir(parents=True)
+    state = {"home": str(home), "lane": "dev", "web": False, "sessions": ["acc-t"], "docs": [], "host": None}
+    with patch.multiple(a, run_dir=lambda _: tmp / "run", CHECKOUT=tmp, pid_alive=alive, build_host=lambda *_: None,
+                        host_command=lambda _: [sys.executable, str(program), str(file), str(tmp)]), \
+            patch.object(a.subprocess, "Popen", side_effect=start):
+        try:
+            a.launch_host("t", state)
+            old = a.load("t")["host"]
+            a.restart_host("t")
+            new = a.load("t")
+            assert not alive(old["pid"]) and alive(new["host"]["pid"]), (old, new["host"])
+            assert a.service(new)["pid"] == new["host"]["pid"] and new["sessions"] == ["acc-t"], new
+        finally:
+            for child in children:
+                child.kill(); child.wait()
+
+
 def test_teardown_home(tmp: Path) -> None:
     names = ("run_dir", "load", "service", "census", "processes", "git", "log")
     prior = {name: getattr(a, name) for name in names}
@@ -222,7 +272,7 @@ with tempfile.TemporaryDirectory() as t, \
         patch.object(a, "listeners", return_value=[]), \
         patch.multiple(a, sdk=no_runtime, dev_session=no_runtime, setup_installed=no_runtime,
                        installed_identity=no_runtime, processes=no_runtime, revit_pids=no_runtime):
-    for test in (test_help, test_pod_build_skip, test_pick_models, test_copy_hashed, test_isolated_home, test_host_wait, test_teardown_home):
+    for test in (test_help, test_pod_build_skip, test_pick_models, test_copy_hashed, test_isolated_home, test_host_wait, test_restart_host, test_teardown_home):
         test(Path(tempfile.mkdtemp(dir=t)))
 print("ok")
 
