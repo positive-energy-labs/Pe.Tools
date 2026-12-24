@@ -1,0 +1,24 @@
+{
+  "name": "@pe/sizing-domain",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./compare": "./src/compare.ts"
+  },
+  "scripts": {
+    "check": "vp exec tsc --noEmit",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@pe/host-contracts": "workspace:*",
+    "@pe/loads-contract": "workspace:*",
+    "@pe/sizing-contract": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.2",
+    "effect": "catalog:",
+    "typescript": "^6.0.3",
+    "vite-plus": "catalog:"
+  }
+}

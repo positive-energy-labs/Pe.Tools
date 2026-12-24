@@ -1,0 +1,22 @@
+{
+  "name": "@pe/sizing-contract",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./product": "./src/product.ts"
+  },
+  "scripts": {
+    "check": "vp exec tsc --noEmit"
+  },
+  "dependencies": {
+    "@pe/host-contracts": "workspace:*",
+    "@pe/loads-contract": "workspace:*",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.2",
+    "typescript": "^6.0.3",
+    "vite-plus": "catalog:"
+  }
+}
