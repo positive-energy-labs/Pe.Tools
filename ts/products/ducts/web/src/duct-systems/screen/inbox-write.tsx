@@ -16,7 +16,6 @@ export type RulingRow = {
   label: ReactNode;
   meta?: ReactNode;
   damage?: string | null;
-  lead?: ReactNode;
   actions?: () => ReactNode;
   detail?: () => ReactNode;
 };

@@ -1,5 +1,7 @@
 import { ductInputError, solve } from "@pe/ducts-domain/duct-loss-math";
+import { recordedRooms, roomRows } from "@pe/ducts-domain/room-terminals";
 import { withRecorded } from "@pe/ducts-domain/rulings";
+import { ROOMS_CFM } from "@pe/ducts-contract/duct-systems/ducts-read";
 import { ductsDesign, ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { product } from "@pe/ducts-contract/product";
@@ -12,6 +14,7 @@ import {
   type SettingTierRead,
 } from "@pe/host-contracts/agent";
 import { HomeRead, RevitRead, WorkRead, type SettingTier } from "@pe/host-core";
+import { Readings } from "@pe/host-core/readings";
 import { defineRead, recordFeedDep } from "@pe/host-core/reads";
 import { Effect } from "effect";
 import { readDuctCatalogs, type CatalogReading } from "./catalog-reader.ts";
@@ -120,13 +123,17 @@ export const designLayers = defineRead({
       const fansWork = yield* work.get(bindWork("fans", target));
       const { settings, firm } = yield* ductLayers(target);
       const decisions = yield* (yield* HomeRead).decisions(target);
+      const rooms = recordedRooms(decisions).length
+        ? roomRows(decisions, yield* (yield* Readings).consume(ROOMS_CFM, target))
+        : [];
       const ducts = ductsDocumentSchema.parse(ductsWork.doc ?? {});
       const fans = fansDocumentSchema.parse(fansWork.doc ?? {});
       return {
         ducts,
         fans,
         decisions,
-        design: withRecorded(ductsDesign(ducts, fans), decisions),
+        rooms,
+        design: withRecorded(ductsDesign(ducts, fans), decisions, rooms),
         revision: ductsWork.revision,
         fansRevision: fansWork.revision,
         firm,

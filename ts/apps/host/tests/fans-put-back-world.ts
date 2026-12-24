@@ -37,7 +37,7 @@ export const TERMINAL = subjectCode({
   keyKind: "UniqueId",
   key: uniqueIdSchema.parse(terminal.uniqueId),
 });
-const FAN_SCOPE = { walk: { unitId: unit.id, portIndex: 0 } };
+export const FAN_SCOPE = { walk: { unitId: unit.id, portIndex: 0 } };
 const FOLDER = "Projects/clinic";
 const FLOW = "Observed flow";
 const ESP = "PE_M_Fan_ExternalStaticPressure";
@@ -50,7 +50,7 @@ const port = (elementId: number) => ({
   heightIn: 4,
   flowCfm: 100,
 });
-const walk = {
+export const fanWalk = {
   ...snapshot,
   reach: { complete: true, uncoveredPeers: [] },
   slots: { ...snapshot.slots, requiredEsp: ESP, fanFlow: FLOW },
@@ -192,8 +192,8 @@ export function fanWorld(set: string | null = null) {
         from: null,
         username: "",
       }),
-      "ducts.snapshot.roster": () => ({ ...walk, segments: [], walk: null }),
-      "ducts.snapshot.walk": () => walk,
+      "ducts.snapshot.roster": () => ({ ...fanWalk, segments: [], walk: null }),
+      "ducts.snapshot.walk": () => fanWalk,
       "ducts.tables": () => ({ folder: "/ashrae", tables: {}, missing: [], unsupported: {} }),
       "ducts.apply.plan": () => apply(body, true),
       "ducts.apply": () => apply(body, false),

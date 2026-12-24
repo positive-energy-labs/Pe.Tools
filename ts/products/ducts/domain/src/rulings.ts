@@ -11,6 +11,8 @@ import {
 import type { DecisionsReading, RecordedStanding } from "@pe/host-contracts/agent/decision";
 import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-code";
 import { pairKey, subjectKey } from "@pe/ducts-contract/finding-key.neutral";
+import type { RoomTerminals } from "@pe/ducts-contract/duct-systems/ducts-read";
+import { roomFlows } from "./room-terminals.ts";
 import { elementSubject } from "./work-subject.ts";
 import type { DuctSnapshot } from "./types.ts";
 
@@ -110,6 +112,7 @@ export const rulingsNote = (reading: DecisionsReading | null | undefined) =>
 export function withRecorded(
   doc: DuctsDesign | null,
   reading: DecisionsReading | null | undefined,
+  rooms: readonly RoomTerminals[] = [],
 ): DuctsDesign {
   const base = doc ?? ductsDesign(null, neutralFansWork);
   const cells = { assumptions: { ...base.assumptions }, roles: { ...base.roles } };
@@ -121,7 +124,8 @@ export function withRecorded(
       cells.assumptions[key] = { edit: { ...edit, value: { kind: "verdict", verdict: value } } };
     else cells.roles[key] = { edit: { ...edit, value: { role: value } } };
   }
-  return { ...base, ...cells };
+  const typed = Object.entries(base.flows).filter(([, { edit, invalid }]) => edit || invalid);
+  return { ...base, ...cells, flows: { ...roomFlows(rooms), ...Object.fromEntries(typed) } };
 }
 
 export function pendingRulings(

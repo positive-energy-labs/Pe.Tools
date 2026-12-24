@@ -40,11 +40,6 @@ export interface GroupTree {
 const area = (s: Segment) =>
   s.diameterIn != null ? (Math.PI * s.diameterIn ** 2) / 4 : (s.widthIn ?? 0) * (s.heightIn ?? 0);
 
-export const terminalCfm = (node: Node | null | undefined) => {
-  const fact = node?.facts.find((f) => f.key === "flow");
-  return fact?.value ?? null;
-};
-
 interface GroupIndex {
   groups: Map<string, DuctSnapshot["groups"][number]>;
   nodeById: Map<number, Node>;

@@ -343,6 +343,7 @@ function Content({
       groups={groups}
       members={members}
       targets={reviewTargets}
+      flows={priced?.flows}
       encoding={scale.encoding}
       onSelect={(id) => pick(id)}
       size={size}

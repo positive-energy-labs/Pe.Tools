@@ -65,8 +65,9 @@ const region = (view: string, name: string, index: number) => {
   };
 };
 
+type Native = Readonly<Record<string, (request: any) => unknown>>;
 const roomsExchange =
-  (plans: readonly Plan[]): ExchangeFn =>
+  (plans: readonly Plan[], native: Native = {}): ExchangeFn =>
   (_session, sent) => {
     const { requestId = randomUUID(), key, body, target } = JSON.parse(sent.body || "{}");
     const plan = plans.find(({ view }) => view === body?.view);
@@ -92,6 +93,7 @@ const roomsExchange =
         levels: [],
         regions: plan!.rooms.map((name, index) => region(plan!.view, name, index)),
       }),
+      ...(key in native && { [key]: () => native[key]!(body) }),
     };
     const answer = answers[key];
     if (!answer || (key === "rooms.snapshot" && plan?.fails))
@@ -160,9 +162,10 @@ export async function bootRooms(options: {
   readonly isolatedRoot?: string;
   readonly webRoot?: string;
   readonly runner?: Layer.Layer<RhvacRunner>;
+  readonly native?: Native;
 }) {
   const host = await bootHost({
-    exchange: roomsExchange(options.plans),
+    exchange: roomsExchange(options.plans, options.native),
     rhvacRunner: options.runner ?? fileRunner(options.refusal),
     mcpSessions: new Map([["pea-bearer", PEA]]),
     ...(options.isolatedRoot && { isolatedRoot: options.isolatedRoot }),
@@ -195,22 +198,38 @@ export async function bootRooms(options: {
         .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provideService(RequestIdentity, identity)),
     );
   await bind();
+  const value = async (read: string, args: object = {}) => {
+    const answer = await post("/pe/reads/value", { read, args: { target: DOC_KEY, ...args } });
+    if (answer.status !== 200) throw Error(answer.text);
+    return JSON.parse(answer.text).value;
+  };
+  const work = async (product: string) => {
+    const at = `/pe/route-state/${product}?target=${encodeURIComponent(DOC_KEY)}`;
+    const { revision } = JSON.parse((await rawHttp(host.baseUrl + at, { headers })).text);
+    return { key: bindWork(product, DOC_KEY), revision: revision as number };
+  };
+  const stage = async (product: string, patches: object[]) => {
+    const { revision } = await work(product);
+    const at = `/pe/route-state/${product}/apply?target=${encodeURIComponent(DOC_KEY)}`;
+    const staged = await post(at, {
+      expectedRevision: revision,
+      press: randomUUID(),
+      label: "Stage a value",
+      patches,
+    });
+    if (staged.status !== 200) throw Error(staged.text);
+  };
   return {
     ...host,
     project,
+    work,
     pea: () => openMcpSession(host.baseUrl, { authorization: "Bearer pea-bearer" }),
     documentChanged: async (revision: number) => {
       await host.emitDocumentChanged(revision);
       await bind();
     },
-    house: async (): Promise<House> => {
-      const answer = await post("/pe/reads/value", {
-        read: "rooms.house",
-        args: { target: DOC_KEY },
-      });
-      if (answer.status !== 200) throw Error(answer.text);
-      return JSON.parse(answer.text).value;
-    },
+    value,
+    house: (): Promise<House> => value("rooms.house"),
     async decisions(): Promise<unknown> {
       const read = Effect.provideService(
         host.homeRead.decisions(DOC_KEY),
@@ -251,17 +270,9 @@ export async function bootRooms(options: {
       writeFileSync(join(files, `${sha256}.json`), bytes);
       return sha256;
     },
+    stage,
     async chooseReport(path: string) {
-      const route = `/pe/route-state/rooms`;
-      const at = `?target=${encodeURIComponent(DOC_KEY)}`;
-      const held = JSON.parse((await rawHttp(host.baseUrl + route + at, { headers })).text);
-      const staged = await post(`${route}/apply${at}`, {
-        expectedRevision: held.revision,
-        press: randomUUID(),
-        label: "Choose the load report",
-        patches: [{ path: ["report", "edit"], value: { value: path } }],
-      });
-      if (staged.status !== 200) throw Error(staged.text);
+      await stage("rooms", [{ path: ["report", "edit"], value: { value: path } }]);
       return bindWork("rooms", DOC_KEY);
     },
     consume: (name: ReadingName): Promise<ConsumedReading> =>

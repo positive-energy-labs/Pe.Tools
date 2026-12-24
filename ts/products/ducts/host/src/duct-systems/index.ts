@@ -3,6 +3,7 @@ import {
   DUCTS_DETAIL_LIMIT,
   ductDetailLimitMessage,
   ductsPricingData,
+  ROOMS_CFM,
 } from "@pe/ducts-contract/duct-systems/ducts-read";
 import * as contracts from "@pe/ducts-contract/duct-systems/contract";
 import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
@@ -11,10 +12,14 @@ import { pricingValue, pricingWire } from "@pe/ducts-domain/duct-systems/pricing
 import { systemList } from "@pe/ducts-domain/duct-systems/system-list";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
 import { mergeSnapshots, portWalkSystems, SYSTEMS_PER_READ } from "@pe/ducts-domain/system-reads";
+import { elementLabeler } from "@pe/ducts-domain/element-label";
+import { nameTerminals, proposeRooms, supplyTerminals } from "@pe/ducts-domain/room-terminals";
 import { TABLE_IDS } from "@pe/ducts-domain/table-ids";
 import { rosterInputsFor, designLayers, ductsCoreReads, firmLayer, workLayer } from "../index.ts";
 import { stateCells } from "@pe/host-contracts/agent/slots";
 import { Refused, RevitRead } from "@pe/host-core";
+import { DUCTS_IDS_PER_READ } from "@pe/ducts-contract/reading";
+import { Readings } from "@pe/host-core/readings";
 import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
 import { acquireDuctWalk, snapshotProvenance } from "../walk-owner.ts";
@@ -158,6 +163,38 @@ export const ductSystemsCoreReads = {
   ),
 
   network,
+  roomTerminals: defineRead(
+    contracts.roomTerminals,
+    Effect.fn("DuctSystems.roomTerminals")(function* ({ target }) {
+      const read = yield* (yield* Readings).consume(ROOMS_CFM, target);
+      if (!read.ok) return { reason: read.reason, rooms: [], unplaced: [] };
+      const roster = yield* readValue(rosterRead, { target });
+      const { rooms: held } = yield* readValue(designLayers, target);
+      const ids = supplyTerminals(roster, held).map(({ id }) => id);
+      const placed = [];
+      for (let i = 0; i < ids.length; i += DUCTS_IDS_PER_READ)
+        placed.push(
+          ...(yield* acquireDuctWalk(target, {
+            slots: roster.slots,
+            selector: { kind: "ids", ids: ids.slice(i, i + DUCTS_IDS_PER_READ) },
+          })).body.nodes,
+        );
+      const wanted = new Set(ids);
+      const proposed = proposeRooms(
+        read.rows,
+        held,
+        placed.filter(({ id }) => wanted.has(id)),
+        roster.levels,
+      );
+      return {
+        reason: null,
+        rooms: nameTerminals(proposed.rooms, roster),
+        unplaced: proposed.unplaced
+          .map(({ id }) => id)
+          .map(elementLabeler(roster, { unique: true })),
+      };
+    }),
+  ),
   pricing: defineRead(
     { ...contracts.pricing, data: ductsPricingData.extend({ network: network.output }) },
     Effect.fn("DuctSystems.pricing")(function* (args) {
@@ -213,6 +250,7 @@ export const ductSystemsCoreReads = {
         fanRows: fans.rows,
         design: ductsDesign(layers.ducts, layers.fans),
         decisions: layers.decisions,
+        roomTerminals: nameTerminals(layers.rooms, roster),
         network: net,
         ductSystemsWork: layers.ducts,
         fansWork: layers.fans,

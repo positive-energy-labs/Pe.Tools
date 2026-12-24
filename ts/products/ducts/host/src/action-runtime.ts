@@ -46,11 +46,13 @@ import { ductLayers, type CatalogReading } from "./index.ts";
 import { acquireFreshDuctWalk, type WalkRequest } from "./walk-owner.ts";
 
 import type { DuctsApply } from "@pe/host-contracts/generated";
+import { ROOMS_CFM } from "@pe/ducts-contract/duct-systems/ducts-read";
+import { recordedRooms, roomRows } from "@pe/ducts-domain/room-terminals";
 import { rulesRequest, rulingsNote, withRecorded } from "@pe/ducts-domain/rulings";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 import { ductWriteExpect } from "@pe/ducts-domain/write-expect";
 
-export type DuctActionDependencies = Pick<HostOffers, "cache" | "documentMark">;
+export type DuctActionDependencies = Pick<HostOffers, "cache" | "documentMark" | "readings">;
 type ReadResult<A> = Effect.Effect<A, Refused, FeedDeps | RequestIdentity>;
 export type ReadSnapshot = (selector: Record<string, unknown>) => ReadResult<Capture<DuctSnapshot>>;
 type Intent = {
@@ -213,7 +215,15 @@ export function ductActionBody(
             ({ projectHome } = (yield* resolveOpenDocument(ctx.target)).openDoc);
           }
           const decisions = action.ruled ? yield* (yield* HomeRead).decisions(ctx.act.key) : null;
-          const design = withRecorded(ductsDesign(doc, fans), decisions);
+          const rooms = recordedRooms(decisions).length
+            ? roomRows(
+                decisions,
+                deps.readings
+                  ? yield* deps.readings.consume(ROOMS_CFM, ctx.act.key)
+                  : { ok: false, reason: "Rooms is not running on this computer" },
+              )
+            : [];
+          const design = withRecorded(ductsDesign(doc, fans), decisions, rooms);
           const plan = ctx.preview;
           const result =
             plan?.state === "succeeded" && isRecord(plan.result) ? plan.result : undefined;

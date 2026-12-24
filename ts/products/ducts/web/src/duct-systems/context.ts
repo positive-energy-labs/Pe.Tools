@@ -16,12 +16,13 @@ import type { WorkPatchError } from "../context.ts";
 export const {
   fields,
   core: pricing,
-  reads: { roster, network },
+  reads: { roster, network, roomTerminals },
 } = product.routes["duct-systems"];
 
 export type DuctsPricingData = z.output<typeof pricing.output>["value"];
 export type DuctsNetworkData = z.output<typeof network.output>["value"];
 export type DuctsRosterData = z.output<typeof roster.output>["value"];
+export type RoomTerminalsData = z.output<typeof roomTerminals.output>["value"];
 export type DuctsWorkDoc = z.output<typeof product.work.schema>;
 
 export type CellHandle = {
@@ -48,6 +49,10 @@ export interface DuctsPaneProps {
   readonly network: ReadingState<DuctsNetworkData>;
   readonly work: DuctsWorkAccess;
   readonly record: (input: RecordInput) => Promise<string | null>;
+  readonly rooms: {
+    readonly reading: ReadingState<RoomTerminalsData> | null;
+    readonly ask: () => void;
+  };
   readonly system: Many<SubjectRefCode>;
   readonly fan: FanScope | null;
   readonly pose: Pick<PicturePage, "layers" | "encoding">;
