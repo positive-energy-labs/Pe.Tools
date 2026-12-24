@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { activityEvicted, readActivity, type ActivityHistory } from "../activity.ts";
 import { readBluebeamSessions } from "../bluebeam-sessions.ts";
+import { readBrowserTabs, shownBrowserTabs } from "../browser-tabs.ts";
 import { readGoogleChatRows } from "../google-chat.ts";
 import type { HostFactEntry, HostFacts } from "../host-facts.ts";
 import { datedSyncs } from "../sync-store.ts";
@@ -174,6 +175,16 @@ function project(
   rows.push(...bluebeam.rows);
   const chat = readGoogleChatRows(db, fromMs, until);
   rows.push(...chat.rows);
+  rows.push(
+    ...shownBrowserTabs(
+      readBrowserTabs(db, fromMs, until),
+      rows.flatMap((row) =>
+        row.source === "tray" && row.event.kind === "foreground"
+          ? [{ at: row.at, through: row.through, title: row.event.title }]
+          : [],
+      ),
+    ),
+  );
   const totals = partition(rows, { fromMs, toMs: Math.max(fromMs, asOfMs) });
   rows.sort((a, b) => a.at - b.at);
   const coverage: Page["coverage"] = {

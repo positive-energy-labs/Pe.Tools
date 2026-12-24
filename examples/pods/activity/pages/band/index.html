@@ -67,10 +67,10 @@
 <script type="module">
   const DAY = 864e5, HOUR = 36e5;
   // Lanes in a fixed order: the observers the read can answer, whether or not this day has rows for them.
-  const LANES = ["attention", "tray", "revit", "document", "save", "work", "action", "document-read", "machine", "sync", "bluebeam", "chat"];
+  const LANES = ["attention", "tray", "revit", "document", "save", "work", "action", "document-read", "machine", "sync", "bluebeam", "chat", "browser"];
   const NOTES = {
     attention: "partitions time", tray: "desktop samples", revit: "Revit focus", document: "open, move, close",
-    save: "saves", work: "Work revisions", action: "acts", "document-read": "reads", machine: "app and Revit", sync: "synchronizes", bluebeam: "Studio session actions", chat: "Google Chat messages",
+    save: "saves", work: "Work revisions", action: "acts", "document-read": "reads", machine: "app and Revit", sync: "synchronizes", bluebeam: "Studio session actions", chat: "Google Chat messages", browser: "browser tabs shown, Meet calls",
   };
   const $ = (id) => document.getElementById(id);
   const local = (ms) => new Date(ms).toLocaleString("sv-SE");
@@ -107,6 +107,7 @@
     if (row.source === "machine") return row.event;
     if (row.source === "action") return `act ${row.state}`;
     if (row.source === "bluebeam") return `${row.by.self ? "you" : row.by.name ?? "someone"}: ${row.text}`;
+    if (row.source === "browser") return `${row.title} ${row.url}`;
     if (row.source === "chat") return `${row.by.self ? "you" : row.by.name ?? "someone"} in ${row.conversation.name ?? row.conversation.id}`;
     return row.source;
   };

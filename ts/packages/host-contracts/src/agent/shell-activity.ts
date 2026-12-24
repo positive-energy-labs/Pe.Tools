@@ -81,6 +81,15 @@ const row = z.discriminatedUnion("source", [
     page: z.int().positive().nullable(),
   }),
   z.strictObject({
+    source: z.literal("browser"),
+    ...observation,
+    through: ms,
+    end: z.enum(["ended", "unknown"]),
+    tab: z.string().min(1).max(128),
+    url: z.string().min(1).max(1024),
+    title: z.string().max(512),
+  }),
+  z.strictObject({
     source: z.literal("chat"),
     ...observation,
     conversation: z.strictObject({
@@ -147,7 +156,7 @@ const row = z.discriminatedUnion("source", [
 
 export const shellActivity = {
   key: "shell.activity",
-  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Bluebeam rows are every attendee's Studio session actions as Bluebeam recorded them, on Bluebeam's clock; by.self marks this person's. Chat rows are one per Google Chat message, with the conversation and sender but no text, copied from an attached browser; coverage.chat says when and how far back, and null means never. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
+  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Bluebeam rows are every attendee's Studio session actions as Bluebeam recorded them, on Bluebeam's clock; by.self marks this person's. Browser rows are tabs of an attached browser while they kept one address and title, without the query string; only tabs whose title a foreground window showed in the range, and Google Meet calls, are listed. A foreground browser window names its tab, so match titles to learn the address; a Chat address carries the conversation id of the chat rows. Chat rows are one per Google Chat message, with the conversation and sender but no text, copied from an attached browser; coverage.chat says when and how far back, and null means never. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
   input: z
     .strictObject({ ...range, after: cursor.optional() })
     .refine(({ fromMs, toMs }) => fromMs < toMs, "fromMs must precede toMs"),
