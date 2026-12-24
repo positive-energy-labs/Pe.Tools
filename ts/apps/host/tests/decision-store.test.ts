@@ -28,7 +28,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
-import { decisionPlace, seedCopiedSet } from "../src/decisions-verbs.ts";
+import { decisionPlace, openCitationVerb, seedCopiedSet } from "../src/decisions-verbs.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { lastPersonState, sawPerson } from "../src/last-person.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
@@ -439,6 +439,39 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
     });
   renameSync(join(drive, "Projects", "offline"), join(drive, FOLDER));
   expect(ok(await b.read())).toEqual(online);
+});
+
+test("Recording again with the same file repairs its damaged copy, and a coworker's host opens it", async ({
+  onTestFinished,
+}) => {
+  const { base, store, host } = shared(onTestFinished);
+  const a = host("ana");
+  const b = host("ben");
+  const at = { folder: FOLDER, set: SET_A };
+  a.saw("ana@firm");
+  const report = join(base, "load-report.pdf");
+  const words = "%PDF room 7 needs 420 CFM";
+  writeFileSync(report, words);
+  const sha256 = sha256Hex(readFileSync(report));
+  const record = async (saw: string[]) =>
+    ok(
+      await a.record({
+        ...at,
+        decision: { ...value(ROOM, 420, "The report."), citations: [{ path: report, sha256 }] },
+        saw,
+      }),
+    );
+  const first = await record([]);
+  if (!first.recorded) throw Error("nothing was open, so it records");
+  const blob = join(store, "blobs", sha256);
+  writeFileSync(blob, words.slice(0, 15));
+  expect(await b.run(openCitationVerb(sha256, at))).toMatchObject({
+    failure: { _tag: "Refused", problem: "decision.citation-damaged" },
+  });
+
+  expect(await record([first.sha256])).toMatchObject({ recorded: true });
+  expect(readFileSync(blob, "utf8")).toBe(words);
+  expect(await ok(await b.run(openCitationVerb(sha256, at))).text()).toBe(words);
 });
 
 test("Over HTTP a host records, reads back, refuses an unknown person, and answering copy seeds the new set", async () => {
