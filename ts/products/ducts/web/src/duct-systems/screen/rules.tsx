@@ -104,7 +104,7 @@ export function Chips({
     </span>
   );
 }
-const COUNTED = ["catalogs", ...fanWriteSegments] as const;
+const COUNTED = ["catalogs", "roles", ...fanWriteSegments] as const;
 const STAGED_WORD: Record<(typeof COUNTED)[number], string> = {
   terminalDrops: "terminal drop",
   componentDrops: "component drop",

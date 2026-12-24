@@ -127,7 +127,26 @@ export function readDecision(
   }
 }
 
-export type DecisionFile = { readonly sha256: string; readonly decision: Decision };
+const decisionFileSchema = z.object({ sha256: sha256Schema, decision: decisionSchema });
+export type DecisionFile = Readonly<z.output<typeof decisionFileSchema>>;
+export const decisionsReadingSchema = z.object({
+  problem: z
+    .object({ code: z.enum(["no-folder", "unanswered", "unreachable"]), message: z.string() })
+    .nullable(),
+  decisions: z.array(
+    z.object({
+      key: decisionKeySchema,
+      open: z.array(decisionFileSchema),
+      replaces: z.array(sha256Schema),
+      contested: z.boolean(),
+      inEffect: decisionFileSchema.nullable(),
+    }),
+  ),
+  heard: z.array(z.object({ person: personKeySchema, lastRecordedAt: z.string() })),
+  unusable: z.number(),
+});
+export type DecisionsReading = z.output<typeof decisionsReadingSchema>;
+export type RecordedStanding = DecisionsReading["decisions"][number];
 const laterFirst = (a: DecisionFile, b: DecisionFile) =>
   a.decision.recordedAt === b.decision.recordedAt
     ? a.sha256 < b.sha256

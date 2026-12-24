@@ -4,11 +4,19 @@ import { builtinCommands } from "@pe/host-contracts/agent/semantic-actions";
 import { product as fans } from "@pe/ducts-contract/product/fans";
 const fansTool = fans.tool;
 
-import { isRecord, siblingWork, subjectOf, workKey, type WorkPath } from "@pe/host-contracts/agent";
+import {
+  type DecisionsReading,
+  isRecord,
+  siblingWork,
+  subjectOf,
+  workKey,
+  type WorkPath,
+} from "@pe/host-contracts/agent";
 import { ductsDesign, ownerBlobReplacementSchema } from "@pe/ducts-contract/duct-systems/ducts";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
   defineCommand,
+  HomeRead,
   resolveOpenDocument,
   RevitRead,
   WorkRead,
@@ -38,7 +46,7 @@ import { ductLayers, type CatalogReading } from "./index.ts";
 import { acquireFreshDuctWalk, type WalkRequest } from "./walk-owner.ts";
 
 import type { DuctsApply } from "@pe/host-contracts/generated";
-import { rulingsRequest } from "@pe/ducts-domain/rulings";
+import { rulesRequest, withRecorded } from "@pe/ducts-domain/rulings";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 import { ductWriteExpect } from "@pe/ducts-domain/write-expect";
 
@@ -60,6 +68,7 @@ export interface DuctActionPreparation {
   read: ReadSnapshot;
   readNative: ReadNative;
   snapshot: Capture<DuctSnapshot>;
+  decisions: DecisionsReading | null;
   design: import("@pe/ducts-contract/duct-systems/ducts").DuctsDesign;
   doc: import("@pe/ducts-contract/system-work").DuctsRouteDocument;
   fans: import("@pe/ducts-contract/fans/fans").FansRouteDocument;
@@ -74,6 +83,7 @@ const ductCommands = {
 };
 
 export interface DuctAction {
+  ruled: boolean;
   snapshot: (intent: Intent, read: ReadSnapshot) => ReadResult<Capture<DuctSnapshot>>;
   derive: (input: DuctActionPreparation) => ReadResult<{
     input: object;
@@ -103,11 +113,12 @@ type Phase = "plan" | "rehearse" | "apply";
 const ductsRoute = ductSystems.tool.work.route,
   fansRoute = fansTool.work.route;
 
-const rulingsDoor: Pick<DuctAction, "snapshot" | "derive" | "entry"> = {
+const rulesDoor: DuctAction = {
+  ruled: false,
   snapshot: (_intent, read) => read({ kind: "roster" }),
   derive: ({ design, snapshot, appliedAt }) =>
     Effect.sync(() => ({
-      ...rulingsRequest(design, snapshot, appliedAt ?? ""),
+      ...rulesRequest(design, snapshot, appliedAt ?? ""),
       dependencies: ductWriteEvidence(snapshot),
     })),
   entry: {
@@ -194,7 +205,13 @@ export function ductActionBody(
           const fansHandle = yield* select(fansRoute);
           const doc = yield* readProductWork(ductSystems.tool.work.schema, ductsHandle);
           const fans = yield* readProductWork(fansTool.work.schema, fansHandle);
-          const design = ductsDesign(doc, fans);
+          const decisions = action.ruled ? yield* (yield* HomeRead).decisions(ctx.act.key) : null;
+          if (decisions?.problem && decisions.problem.code !== "no-folder")
+            return yield* productRefusal(
+              `${decisions.problem.message} A coworker's ruling may change this write.`,
+              "ducts.rulings-unread",
+            );
+          const design = withRecorded(ductsDesign(doc, fans), decisions);
           const plan = ctx.preview;
           const result =
             plan?.state === "succeeded" && isRecord(plan.result) ? plan.result : undefined;
@@ -237,14 +254,14 @@ export function ductActionBody(
                 via: null,
               })
               .pipe(Effect.map((answer) => nativeResponseSchema(key).parse(answer.body)));
-          const decisionReads: DuctSnapshot[] = [];
-          const recorded = <S extends DuctSnapshot>(snapshot: S): S => {
-            decisionReads.push(snapshot);
+          const measuredReads: DuctSnapshot[] = [];
+          const measured = <S extends DuctSnapshot>(snapshot: S): S => {
+            measuredReads.push(snapshot);
             return snapshot;
           };
           const { flow } = yield* acquireSnapshotInputs(settings, (slots) =>
             freshWalk({ slots, selector: { kind: "roster" } }).pipe(
-              Effect.map((answer) => recorded(answer.body)),
+              Effect.map((answer) => measured(answer.body)),
             ),
           );
           const read: ReadSnapshot = (selector) => {
@@ -259,7 +276,7 @@ export function ductActionBody(
             return freshWalk({
               selector: scopedSelector,
               slots: flow.slots,
-            }).pipe(Effect.map((answer) => recorded(answer.body)));
+            }).pipe(Effect.map((answer) => measured(answer.body)));
           };
           const snapshot = yield* action.snapshot(intent, read);
           const p = yield* action.derive({
@@ -268,6 +285,7 @@ export function ductActionBody(
             read,
             readNative,
             snapshot,
+            decisions,
             design,
             doc,
             fans,
@@ -281,7 +299,7 @@ export function ductActionBody(
               "The project home changed during preparation. Plan again.",
               "document.stale",
             );
-          const expect = yield* productTry("ducts.expect", () => ductWriteExpect(decisionReads));
+          const expect = yield* productTry("ducts.expect", () => ductWriteExpect(measuredReads));
           const request = z.record(z.string(), z.unknown()).parse({ ...p.input, expect });
           const cells = (p.cells ?? []).map(([field, subject]): [string, string] => [
             field,
@@ -393,4 +411,4 @@ export const ductsRefresh: CommandBody<DuctActionDependencies> = (deps) =>
         ),
     },
   );
-export const ductsRulings = ductActionBody(rulingsDoor, ductSystems.tool);
+export const ductsRules = ductActionBody(rulesDoor, ductSystems.tool);

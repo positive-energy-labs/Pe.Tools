@@ -220,8 +220,6 @@ public static class DuctApplier {
         foreach (var (name, before, after) in names)
             if (!string.Equals(before, after, StringComparison.Ordinal))
                 yield return Entry(null, "slot", name, before ?? "none", after ?? "none");
-        foreach (var e in Changes("verdict", stored?.Verdicts, next.Verdicts, v => v.Verdict, FirstId)) yield return e;
-        foreach (var e in Changes("role", stored?.Roles, next.Roles, v => v.Role)) yield return e;
         foreach (var e in Changes("store-rule", stored?.Rules, next.Rules, v => v.Table ?? "none")) yield return e;
         foreach (var e in Changes("store-instance", stored?.Instances, next.Instances, v => $"{v.Table ?? "no table"} c={v.Coefficient:0.#####}")) yield return e;
         foreach (var e in Changes("store-drop", stored?.Terminals, next.Terminals, v => $"{v.InWg:0.#####} in-wg ({v.Source ?? "no source"})")) yield return e;
@@ -231,14 +229,14 @@ public static class DuctApplier {
         static string FlowReceipt(DuctFlowRecord v) => $"{v.Cfm:0.###} cfm to {v.Parameter ?? "unknown parameter"} ({v.Source ?? "no source"})";
 
         IEnumerable<Item> Changes<TValue>(string kind, IReadOnlyDictionary<string, TValue>? had, IReadOnlyDictionary<string, TValue> will,
-            Func<TValue, string> show, Func<string, long?>? semanticId = null) {
+            Func<TValue, string> show) {
             had ??= new Dictionary<string, TValue>();
             foreach (var key in had.Keys.Union(will.Keys).OrderBy(key => key, StringComparer.Ordinal)) {
                 var before = had.TryGetValue(key, out var b) ? show(b) : "none";
                 var after = will.TryGetValue(key, out var a) ? show(a) : "none";
                 if (before == after) continue;
-                if (kind is "verdict" or "store-rule") {
-                    yield return Entry(semanticId?.Invoke(key), kind, key, before, after);
+                if (kind is "store-rule") {
+                    yield return Entry(null, kind, key, before, after);
                     continue;
                 }
 
@@ -266,12 +264,6 @@ public static class DuctApplier {
         return unbacked.Count == 0 ? null
             : $"the request authors provenance with no write of its own ({string.Join(", ", unbacked)}); provenance records only writes that land, so stage the write or delete the entry";
     }
-
-    private static long? FirstId(string key) =>
-        key.Split(':', '|').Skip(1).FirstOrDefault(part => part.Length > 0 && part.All(char.IsDigit)) is { } id
-        && long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
-            ? value
-            : null;
 
     internal static void RequireHomes(IEnumerable<Guid> servers, bool store) {
         foreach (var server in servers)
@@ -622,8 +614,6 @@ public static class DuctApplier {
         foreach (var kv in asked.Unknown ?? new Dictionary<string, Newtonsoft.Json.Linq.JToken>()) unknown[kv.Key] = kv.Value;
         return new DuctLossStore {
             Version = DuctLossStore.CurrentVersion, Rules = rules, Instances = instances, Terminals = drops, TerminalFlows = terminalFlows, EquipmentFlows = equipmentFlows,
-            Verdicts = DuctLossStore.Overlay(stored?.Verdicts, asked.Verdicts, deletes.Verdicts, StringComparer.Ordinal),
-            Roles = DuctLossStore.Overlay(stored?.Roles, asked.Roles, deletes.Roles),
             Slots = new DuctParameterSlotOverrides(slots.RequiredEsp ?? "", slots.RatedEsp, slots.FanFlow, slots.ComponentDrop,
                 slots.TerminalDrop, slots.FittingCoefficient, slots.TerminalFlow), WorkRevision = revision, AppliedAt = now, Unknown = unknown
         };
@@ -638,9 +628,7 @@ public static class DuctApplier {
         Instances = s.Instances.ToDictionary(kv => kv.Key, kv => kv.Value with { AppliedAt = default }),
         Terminals = s.Terminals.ToDictionary(kv => kv.Key, kv => kv.Value with { AppliedAt = default }),
         TerminalFlows = s.TerminalFlows.ToDictionary(kv => kv.Key, kv => kv.Value with { AppliedAt = default }),
-        EquipmentFlows = s.EquipmentFlows.ToDictionary(kv => kv.Key, kv => kv.Value with { AppliedAt = default }),
-        Verdicts = s.Verdicts.ToDictionary(kv => kv.Key, kv => kv.Value with { RuledAt = default }, StringComparer.Ordinal),
-        Roles = s.Roles.ToDictionary(kv => kv.Key, kv => kv.Value with { RuledAt = default })
+        EquipmentFlows = s.EquipmentFlows.ToDictionary(kv => kv.Key, kv => kv.Value with { AppliedAt = default })
     }).ToJson();
 
     private static WorksharingDisclosure? Borrows(Document doc, List<Item> items) {

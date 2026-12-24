@@ -1,5 +1,6 @@
 import { ductInputError, solve } from "@pe/ducts-domain/duct-loss-math";
-import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
+import { withRecorded } from "@pe/ducts-domain/rulings";
+import { ductsDesign, ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { product } from "@pe/ducts-contract/product";
 import { fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
@@ -118,9 +119,14 @@ export const designLayers = defineRead({
       const ductsWork = yield* work.get(bindWork("duct-systems", target));
       const fansWork = yield* work.get(bindWork("fans", target));
       const { settings, firm } = yield* ductLayers(target);
+      const decisions = yield* (yield* HomeRead).decisions(target);
+      const ducts = ductsDocumentSchema.parse(ductsWork.doc ?? {});
+      const fans = fansDocumentSchema.parse(fansWork.doc ?? {});
       return {
-        ducts: ductsDocumentSchema.parse(ductsWork.doc ?? {}),
-        fans: fansDocumentSchema.parse(fansWork.doc ?? {}),
+        ducts,
+        fans,
+        decisions,
+        design: withRecorded(ductsDesign(ducts, fans), decisions),
         revision: ductsWork.revision,
         fansRevision: fansWork.revision,
         firm,

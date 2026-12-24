@@ -881,6 +881,7 @@ const FOCUS_SEGMENTS = new Set<string>([
   "rules",
   "catalogs",
   "esp",
+  "roles",
   ...fanWriteSegments,
 ]);
 

@@ -29,22 +29,29 @@ export interface DecisionPlace {
   readonly rootChars: number;
 }
 
+type ReadPlace = Omit<DecisionPlace, "rootChars">;
+
 export const DECISION_PATH_LIMIT = 290;
 const FILE = /^([0-9a-f]{64})\.json$/;
 const STORE_CHARS = "/.pe/decisions/".length + 32 + "/".length + 64 + ".json".length;
 
-const inHome = (place: DecisionPlace, relPath: string): ContentAddress => ({
+const inHome = (place: ReadPlace, relPath: string): ContentAddress => ({
   tier: "project",
   homeId: place.homeId,
   relPath,
 });
-const setFolder = (place: DecisionPlace, set: DecisionSetId) =>
-  inHome(place, `.pe/decisions/${set}`);
-const fileAt = (place: DecisionPlace, set: DecisionSetId, sha256: string) =>
+export const decisionFolder = (set: DecisionSetId) => `.pe/decisions/${set}`;
+const setFolder = (place: ReadPlace, set: DecisionSetId) => inHome(place, decisionFolder(set));
+const fileAt = (place: ReadPlace, set: DecisionSetId, sha256: string) =>
   inHome(place, `.pe/decisions/${set}/${sha256}.json`);
 const blobAt = (place: DecisionPlace, sha256: string) => inHome(place, `.pe/blobs/${sha256}`);
 
-const unreachable = (place: DecisionPlace) => (cause: ContentError) =>
+export const MOVED_OR_COPY =
+  "This model is open from somewhere other than where it was stamped. Answer moved or copy first; until then Pe does not know which decision set it belongs to.";
+export const folderUnreachable = (folder: string) =>
+  `The project folder ${folder} cannot be reached from this computer right now. Pe cannot say what has been decided there; that is not the same as nothing decided.`;
+
+const unreachable = (place: ReadPlace) => (cause: ContentError) =>
   new Refused({
     problem: "decision.folder-unreachable",
     status: 503,
@@ -78,13 +85,13 @@ const put = (address: ContentAddress, bytes: Uint8Array, sha256: string) =>
     ),
   );
 
-const wholeNames = (place: DecisionPlace, set: DecisionSetId) =>
+const wholeNames = (place: ReadPlace, set: DecisionSetId) =>
   Effect.flatMap(ContentStore, (content) => content.names(setFolder(place, set))).pipe(
     Effect.map((names) => names.flatMap((name) => FILE.exec(name)?.[1] ?? [])),
     Effect.mapError(unreachable(place)),
   );
 
-export const foldDecisions = Effect.fn("decisions.fold")(function* (place: DecisionPlace) {
+export const foldDecisions = Effect.fn("decisions.fold")(function* (place: ReadPlace) {
   const content = yield* ContentStore;
   const cache = yield* CacheDb;
   const present = yield* wholeNames(place, place.set);
@@ -131,7 +138,7 @@ const standingOf = (files: readonly DecisionFile[], key: DecisionKey) => {
   return standing(files.filter((file) => decisionKeyCode(file.decision.key) === code));
 };
 
-export const readDecisions = (place: DecisionPlace, only?: DecisionKey) =>
+export const readDecisions = (place: ReadPlace, only?: DecisionKey) =>
   Effect.map(foldDecisions(place), ({ files, unusable }) => {
     const keys = new Map<string, DecisionKey>();
     const heard = new Map<PersonKey, string>();

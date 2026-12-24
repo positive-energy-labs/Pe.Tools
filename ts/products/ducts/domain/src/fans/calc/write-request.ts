@@ -10,8 +10,6 @@ export interface FanWriteContext {
   appliedAt: string;
   slots: DuctsApplyInput["slots"];
   peerClaims: ReadonlyMap<number, DomainClaim>;
-  rulings: Pick<NonNullable<DuctsApplyInput["store"]>, "roles">;
-  storeDeletes: Pick<NonNullable<DuctsApplyInput["storeDeletes"]>, "roles">;
 }
 
 const instantTicks = (value: string): bigint | null => {
@@ -219,9 +217,7 @@ export function mintWriteRequest(
           { cfm: f.cfm, source: f.source, appliedAt, parameter: f.slot },
         ]),
       ),
-      ...context.rulings,
     },
-    storeDeletes: context.storeDeletes,
   };
   return { request: Object.defineProperty(request, MINTED, { enumerable: false }), fittingRules };
 }

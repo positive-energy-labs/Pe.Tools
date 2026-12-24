@@ -59,7 +59,7 @@ export const fanCells = {
 export type FansWorkSchema = ReturnType<typeof workSchema<typeof fanCells>>;
 
 export const fanWrites = {
-  losses: ["roles"],
+  losses: [],
   fittingResults: [],
   specificCoefficient: [],
   specificLoss: ["componentDrops"],
@@ -80,5 +80,5 @@ function subjectCells(cells: Readonly<Record<string, Cell>>) {
 }
 export const fanSubjectCells = subjectCells(fanCells);
 
-export const ductSystemWrites = { losses: ["rules", "assumptions"] } as const;
+export const ductSystemWrites = { losses: ["rules"] } as const;
 export const ductSystemWriteSegments = Object.values(ductSystemWrites).flat();

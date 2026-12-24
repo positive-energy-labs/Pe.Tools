@@ -142,12 +142,6 @@ export const ductsApplyInputSchema = z.strictObject({
       .optional(),
     terminalFlows: flowReceipts,
     equipmentFlows: flowReceipts,
-    verdicts: z
-      .record(z.string(), z.strictObject({ verdict: z.string().min(1), ruledAt: z.string() }))
-      .optional(),
-    roles: z
-      .record(elementKey, z.strictObject({ role: z.string().min(1), ruledAt: z.string() }))
-      .optional(),
     slots: slotsSchema.nullable().optional(),
     workRevision: z.number().int().nonnegative().optional(),
     appliedAt: optionalText,
@@ -159,8 +153,6 @@ export const ductsApplyInputSchema = z.strictObject({
       terminals: z.array(elementKey).optional(),
       terminalFlows: z.array(elementKey).optional(),
       equipmentFlows: z.array(elementKey).optional(),
-      verdicts: z.array(z.string()).optional(),
-      roles: z.array(elementKey).optional(),
     })
     .optional(),
 });

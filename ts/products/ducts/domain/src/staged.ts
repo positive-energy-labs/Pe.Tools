@@ -6,7 +6,6 @@ import type { WorkPath, Immutable } from "@pe/host-contracts/agent/route-types";
 import type { FansDocument } from "@pe/ducts-contract/fans/fans";
 import type { DuctApplyResult } from "./types.ts";
 
-import { pendingRulings } from "./rulings.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 export function fanWriteCells(
@@ -30,19 +29,16 @@ export function fanWriteCells(
 }
 
 export const APPLY_ROWS = {
-  roles: null,
   terminalDrops: ["terminals", "terminal"],
   componentDrops: ["components", "component"],
   flows: ["terminalFlows", "terminal-flow"],
   equipmentFlows: ["equipmentFlows", "equipment-flow"],
-} as const satisfies Record<FanWriteCell, readonly [keyof DuctsApplyInput, string] | null>;
-export type FanApplyRows = NonNullable<(typeof APPLY_ROWS)[FanWriteCell]>[0];
-export const fanApplyRows = fanWriteSegments.flatMap((cell) => {
-  const at = APPLY_ROWS[cell];
-  return at ? [{ cell, rows: at[0], kind: at[1] }] : [];
+} as const satisfies Record<FanWriteCell, readonly [keyof DuctsApplyInput, string]>;
+export type FanApplyRows = (typeof APPLY_ROWS)[FanWriteCell][0];
+export const fanApplyRows = fanWriteSegments.map((cell) => {
+  const [rows, kind] = APPLY_ROWS[cell];
+  return { cell, rows, kind };
 });
-const isRole = (segment: string) =>
-  fanWriteSegments.some((cell) => cell === segment && APPLY_ROWS[cell] === null);
 
 const stagedCells = (doc: DuctsDesign | null) =>
   (
@@ -53,11 +49,7 @@ const stagedCells = (doc: DuctsDesign | null) =>
     ),
   );
 
-export const pendingCount = (
-  doc: DuctsDesign | null,
-  store: DuctSnapshot["store"],
-  snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
-) => stagedCells(doc).length + pendingRulings(doc, store, snapshot).length;
+export const pendingCount = (doc: DuctsDesign | null) => stagedCells(doc).length;
 
 export function appliedCellPaths(
   input: DuctsApplyInput,
@@ -76,16 +68,6 @@ export function appliedCellPaths(
     for (const row of input[rows])
       if (has(kind, row.id))
         paths.push(...cells.filter(([s, key]) => s === cell && subjects[key] === String(row.id)));
-  for (const [segment, key] of cells) {
-    if (!isRole(segment)) continue;
-    const ref = decode(key);
-    if (
-      ref.ok &&
-      ref.value.keyKind === "UniqueId" &&
-      succeeded.some((write) => write.kind === "role" && write.uniqueId === ref.value.key)
-    )
-      paths.push([segment, key]);
-  }
   return paths;
 }
 
@@ -128,11 +110,6 @@ export function scopeApplyRequest(
       ),
     ),
   });
-  const roleKeys = new Set(
-    cells.flatMap(([segment, key]) =>
-      isRole(segment) ? [uniqueIds.get(workElementId(snapshot, key))] : [],
-    ),
-  );
   return {
     ...request,
     fittings,
@@ -145,16 +122,6 @@ export function scopeApplyRequest(
       terminals: merge("terminals", [...sent.terminals, ...sent.components]),
       terminalFlows: merge("terminalFlows", sent.terminalFlows),
       equipmentFlows: merge("equipmentFlows", sent.equipmentFlows),
-      roles: {
-        ...store?.roles,
-        ...Object.fromEntries(
-          Object.entries(request.store?.roles ?? {}).filter(([id]) => roleKeys.has(id)),
-        ),
-      },
-    },
-    storeDeletes: {
-      ...request.storeDeletes,
-      roles: request.storeDeletes?.roles?.filter((id) => roleKeys.has(id)),
     },
   };
 }

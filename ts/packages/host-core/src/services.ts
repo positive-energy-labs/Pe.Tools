@@ -10,6 +10,7 @@ import type {
   Caller,
   Claim,
   Consumed,
+  DecisionsReading,
   DocumentActTarget,
   DocumentMark,
   DocumentKey,
@@ -533,6 +534,7 @@ export class HomeRead extends Context.Service<
     readonly projectHome: (
       document: DocumentKey,
     ) => Effect.Effect<Option.Option<HomeRef>, Refused, FeedDeps>;
+    readonly decisions: (document: DocumentKey) => Effect.Effect<DecisionsReading, never, FeedDeps>;
   }
 >()("pe/HomeRead") {}
 export type ObservedOpening = DocumentActTarget & { readonly version: string };

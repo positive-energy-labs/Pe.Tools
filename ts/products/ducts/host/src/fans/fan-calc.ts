@@ -7,7 +7,6 @@ import { designLayers, ductsCoreReads, rosterInputsFor } from "../index.ts";
 import { fansFingerprint } from "./index.ts";
 import { fanRoster } from "@pe/ducts-contract/product/fans";
 import { canonicalRouteInput } from "@pe/host-contracts/agent";
-import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import { ductsInputsSchema } from "@pe/ducts-contract/duct-inputs";
 import {
   ductsRosterRequestSchema,
@@ -117,7 +116,7 @@ const project = <A>(make: () => A) =>
 const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
   const revit = yield* RevitRead;
   const saved = yield* readValue(designLayers, request.target);
-  const design = ductsDesign(saved.ducts, saved.fans),
+  const { design } = saved,
     work = workLayer(design, { ducts: saved.revision, fans: saved.fansRevision });
   const criteria = resolveCriteria(work, firmLayer(saved.firm, saved.settings));
   const searchBounds = {

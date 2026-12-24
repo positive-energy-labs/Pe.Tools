@@ -13,6 +13,7 @@ import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import {
   subjectCode,
+  type DecisionsReading,
   type ListSearch,
   type ReadingState,
   type RouteStatePatch,
@@ -60,7 +61,7 @@ import { DUCTS_MULTI } from "../../selection.ts";
 import type { EditMeta } from "../../calc/input-history.neutral.ts";
 import { EMPTY_SNAPSHOT } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { noRunParts, subjectNamer } from "../../subject-text.tsx";
-import { withStoredRulings } from "@pe/ducts-domain/rulings";
+import { withRecorded } from "@pe/ducts-domain/rulings";
 import type { systemList } from "@pe/ducts-domain/duct-systems/system-list";
 import type { SystemNote } from "@pe/ducts-domain/duct-systems/system-list-search";
 import { systemReadCoverage } from "@pe/ducts-domain/system-reads";
@@ -82,6 +83,7 @@ function useNetworkData(pane: DuctsPaneProps) {
   const { pricing, network: networkRead, target, work: workAccess } = pane;
   const held = "value" in pricing ? pricing.value : undefined;
   const workDoc = held?.design ?? null;
+  const decisions = (held?.decisions ?? null) as DecisionsReading | null;
   const system = namesOf(pane.system);
   const fanScope = system !== "all" && !system.length ? pane.fan : null;
   const hasScope = system !== "all" && (system.length > 0 || fanScope !== null);
@@ -100,7 +102,7 @@ function useNetworkData(pane: DuctsPaneProps) {
     [priced],
   );
   const edit = useMemo(() => stagedValues(workDoc ?? null, workDoc ?? neutralFansWork), [workDoc]);
-  const seen = held ? withStoredRulings(workDoc, held.network.store, held.network) : null;
+  const seen = held ? withRecorded(workDoc, decisions) : null;
   const attentionDoc = doc ?? "ducts:unbound";
   const selection = useMemo(
     () => Atom.make<ReadonlySet<SubjectKey>>(new Set(selectedKeys(pane.selected))),
@@ -201,7 +203,9 @@ function useNetworkData(pane: DuctsPaneProps) {
       networkRead.state === "ready" && doc && version ? { document: doc, version } : null,
     scopeCommand,
     fanRoster: held?.fanRows ?? [],
-    edit: pendingCount(workDoc ?? null, snapshot?.store, snapshot ?? { nodes: [], segments: [] }),
+    decisions,
+    draft: workDoc,
+    edit: pendingCount(workDoc),
     search,
     coverage: coverage
       ? {
@@ -492,8 +496,8 @@ function ScopedInbox({
     data.criteria,
   );
   const inboxWork = useMemo(
-    () => ({ ...work, store: snapshot.store ?? null }),
-    [work.doc, work.revision, work.write, snapshot],
+    () => ({ ...work, doc: data.draft, decisions: data.decisions }),
+    [data.draft, work.revision, work.write, data.decisions],
   );
   const focused = inbox
     ? focusRow(

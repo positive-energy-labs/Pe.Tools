@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { Ban, EyeOff, Fan, Link, Pencil } from "lucide-react";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import type { LossesWork } from "../../work.ts";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DecisionsReading } from "@pe/host-contracts/agent";
 import { List, Scroll, useCollection, type Node, type Query } from "@pe/ui/list";
 import { Select, footnotes } from "@pe/ui/teach";
 import { Button, Chip, Empty } from "@pe/ui/write";
@@ -13,7 +13,7 @@ import {
   type ShowElementsResult,
 } from "@pe/web-kernel/revit/element-target";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
-import { rulingPatches, verdictPatches } from "./assumptions.tsx";
+import { rulingPatches } from "./assumptions.tsx";
 import { encounterPatches } from "@pe/ducts-contract/duct-systems/ducts";
 import {
   compactStatus,
@@ -33,7 +33,7 @@ type InboxWork = {
   doc: DuctsDesign | null;
   revision: number | null;
   write: LossesWork["write"];
-  store: DuctSnapshot["store"];
+  decisions: DecisionsReading | null;
 };
 
 export interface FanVerbs {
@@ -123,7 +123,13 @@ export function Inbox({
             verb.says,
             () =>
               void work.write(
-                verdictPatches(work.doc, verb.key, verb.on ? "unset" : verb.verdict, work.store),
+                rulingPatches(
+                  work.doc,
+                  work.decisions,
+                  "assumptions",
+                  verb.key,
+                  verb.on ? null : verb.verdict,
+                ),
               ),
             { pressed: verb.on },
           );
@@ -134,7 +140,9 @@ export function Inbox({
             verb.label,
             verb.says,
             () =>
-              void work.write(rulingPatches(work.doc, work.store, "roles", verb.key, verb.role)),
+              void work.write(
+                rulingPatches(work.doc, work.decisions, "roles", verb.key, verb.role),
+              ),
           );
         case "airflow":
           return worded ? (

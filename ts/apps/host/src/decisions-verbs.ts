@@ -16,6 +16,8 @@ import {
 } from "@pe/host-core";
 import {
   citeDocument,
+  folderUnreachable,
+  MOVED_OR_COPY,
   readDecisions,
   recordDecision,
   seedable,
@@ -39,11 +41,7 @@ export const decisionPlace = Effect.fn("decisions.place")(function* (folder: str
     .locate(folder)
     .pipe(Effect.orElseSucceed(() => Option.none()));
   if (accepted.kind === "refused" || Option.isNone(home))
-    return yield* refuse(
-      "decision.folder-unreachable",
-      `The project folder ${folder} cannot be reached from this computer right now. Pe cannot say what has been decided there; that is not the same as nothing decided.`,
-      503,
-    );
+    return yield* refuse("decision.folder-unreachable", folderUnreachable(folder), 503);
   const { root, label } = desktopProject(accepted);
   return {
     homeId: home.value.homeId,
@@ -75,7 +73,7 @@ const placeOf = Effect.fn("decisions.placeOf")(function* (
     return yield* refuse(
       "decision.set-unknown",
       stamped?.state === "moved-or-copy"
-        ? "This model is open from somewhere other than where it was stamped. Answer moved or copy first; until then Pe does not know which decision set it belongs to."
+        ? MOVED_OR_COPY
         : "Pe does not know which decision set this is. Target a model whose project folder is chosen, or pass folder and set.",
     );
   return yield* decisionPlace(folder, set);

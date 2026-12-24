@@ -249,8 +249,6 @@ export interface DuctLossStore {
   terminals: Record<string, DuctDropRecord>;
   terminalFlows: Record<string, DuctFlowRecord>;
   equipmentFlows: Record<string, DuctFlowRecord>;
-  verdicts: Record<string, DuctVerdictRecord>;
-  roles: Record<string, DuctRoleRecord>;
   slots?: null | DuctParameterSlotOverrides;
   workRevision: number;
   appliedAt?: null | string;
@@ -270,8 +268,6 @@ export interface DuctFlowRecord {
   appliedAt: string;
   parameter?: null | string;
 }
-export type DuctVerdictRecord = { verdict: string; ruledAt: string };
-export type DuctRoleRecord = { role: string; ruledAt: string };
 export type DuctParameterSlotOverrides = { [K in keyof DuctParameterSlots]?: string | null };
 export type DuctPhases = { order: string[]; views: DuctPhaseViews[] };
 export interface DuctPhaseViews {

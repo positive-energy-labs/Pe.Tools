@@ -11,7 +11,6 @@ import {
   rollOf,
   verdictOf,
 } from "@pe/ducts-domain/proximity";
-import { withStoredRulings } from "@pe/ducts-domain/rulings";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { inkOf } from "@pe/web-kernel/scene/ink";
 import { markFrame, markLines, markVolume } from "@pe/web-kernel/scene/marks";
@@ -76,7 +75,6 @@ export function findingShapes(
   evidence?: ReturnType<typeof inferJoints>,
 ): FindingShapes {
   const capture = toCapture(snapshot);
-  if (!evidence) work = withStoredRulings(work, capture.store, capture);
   let cached = inferences.get(snapshot);
   if (!evidence && (!cached || cached.work !== work)) {
     cached = { work, value: inferJoints(capture, 1, work) };

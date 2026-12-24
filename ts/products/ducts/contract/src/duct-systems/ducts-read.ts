@@ -12,6 +12,7 @@ import { ductFindingSchema, DUCT_INFERENCE_GRADES } from "./ducts-pricing-read.t
 import { catalogTableSchema } from "../duct-catalog.ts";
 import { ductsInputsSchema } from "../fans/calc-read.ts";
 import { fansCalcData } from "../fans/product.ts";
+import { decisionsReadingSchema } from "@pe/host-contracts/agent";
 import { statelessReadResponse } from "@pe/host-contracts/agent/value";
 import { stateCellSchema } from "@pe/host-contracts/agent/slots";
 
@@ -162,6 +163,7 @@ export const ductsPricingData = z.object({
   design: fansDocumentSchema.extend(ductsDocumentSchema.shape),
   network: ductsNetworkData,
   ductSystemsWork: ductsDocumentSchema,
+  decisions: decisionsReadingSchema,
   fansWork: fansDocumentSchema,
   catalogFindings: z.array(z.string()),
   criteria: ductsInputsSchema.shape.criteria,
@@ -175,7 +177,7 @@ export const ductsPricingData = z.object({
     roles: record(
       z.object({
         role: z.enum(DUCT_UNIT_ROLES),
-        why: z.enum(["ruled", "edit", "proposed"]),
+        why: z.enum(["ruled", "proposed"]),
         reason: z.string(),
       }),
     ),
