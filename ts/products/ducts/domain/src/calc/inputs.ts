@@ -160,6 +160,31 @@ const WRITTEN = {
   equipmentFlows: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) =>
     writtenFlow(slots.fanFlow, factOf(n, "fanFlow"), store.equipmentFlows?.[n.uniqueId]),
 } satisfies Record<FanWriteCell, unknown>;
+export function modelValue(
+  snapshot: Immutable<Pick<CalcSnapshot, "nodes" | "slots"> & { store?: StoreLayer | null }>,
+  cell: string,
+  uniqueId: string,
+): unknown {
+  const node = snapshot.nodes.find((n) => n.uniqueId === uniqueId);
+  if (!node) return undefined;
+  const { slots, store } = snapshot;
+  const drop = (inWg: number | null) => (inWg === null ? null : { inWg });
+  switch (cell) {
+    case "flows":
+    case "equipmentFlows":
+      return WRITTEN[cell](node, slots, store ?? {}).live;
+    case "terminalDrops":
+      return drop(WRITTEN.terminalDrops(node, slots, store ?? {}).live);
+    case "componentDrops":
+      return drop(factOf(node, "pressureDrop"));
+    case "ratedEsp":
+      return drop(slots.ratedEsp ? factOf(node, "ratedStatic") : null);
+    case "roles":
+      return { role: store?.roles?.[uniqueId]?.role ?? suggestRole(node, suggestKind(node).kind) };
+    default:
+      return undefined;
+  }
+}
 type Drifting = {
   [K in FanWriteCell]: (typeof WRITTEN)[K] extends null ? never : K;
 }[FanWriteCell];

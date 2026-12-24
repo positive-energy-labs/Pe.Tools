@@ -1,6 +1,7 @@
 import { assertUniqueProductKeys } from "./assembly-checks.ts";
 import { pageKeySchema, settingOwner } from "@pe/host-contracts/agent";
-import { sheetCells } from "@pe/host-contracts/agent/product";
+import { kindOf } from "@pe/host-contracts/agent/cell-kind";
+import { sheetCells, type ProductDeclaration } from "@pe/host-contracts/agent/product";
 import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
 import { apertureGatewaySchema, defaultApertureGateway } from "@pe/host-contracts/aperture";
 import { z } from "zod";
@@ -63,6 +64,7 @@ const standing = (product: string) => ({
 
 type Declared = Parameters<typeof sheetCells>[0] & {
   readonly id: string;
+  readonly kinds?: ProductDeclaration["kinds"];
   readonly settingOwners: Readonly<Record<string, SettingOwner>>;
 };
 export function assembleProducts(products: readonly Declared[]) {
@@ -76,7 +78,17 @@ export function assembleProducts(products: readonly Declared[]) {
   ];
   assertUniqueProductKeys("settings owner", declared);
   const owners: Readonly<Record<string, SettingOwner>> = Object.assign({}, ...declared);
-  const cells = new Map(products.map((product) => [product.id, sheetCells(product)]));
+  const cells = new Map(
+    products.map((product) => [
+      product.id,
+      Object.fromEntries(
+        Object.entries(sheetCells(product)).map(([name, cell]) => [
+          name,
+          { ...cell, kind: product.kinds?.[name] ?? kindOf(cell.domain) },
+        ]),
+      ),
+    ]),
+  );
   return {
     settingOwner: (name: string): SettingOwner | undefined =>
       Object.hasOwn(owners, name) ? owners[name] : undefined,

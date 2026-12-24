@@ -2,6 +2,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 import {
+  HOST_STAMPS,
   type JsonValue,
   type PicturePage,
   type RanOn,
@@ -11,6 +12,7 @@ import {
   type WorkKey,
   type WorkProblem,
 } from "@pe/host-contracts/agent";
+import { sayValue } from "@pe/host-contracts/agent/cell-kind";
 import { subjectRefCodeSchema, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
 import {
   AttentionDocument,
@@ -25,6 +27,7 @@ import { OutcomeLine, press, useKeys } from "@pe/ui/write";
 import { usePlace } from "#/frame/navigation";
 import { RouteBand } from "#/navigation/route-controls";
 import { workCellAt } from "./cell-handle";
+import { cellWords, type CellWords } from "./cell-words";
 import type { HistorySnapshot } from "./history";
 import { HistoryBoundary, RecordedPoints } from "./history-rail";
 import { HistoryControls, ShellTimelineBand } from "./shell-timeline";
@@ -66,6 +69,7 @@ export interface WorkSurface<R extends RouteKey, S extends Doc = Doc> {
 export interface WorkView {
   readonly ranOn?: RanOn | null;
   readonly stale?: boolean;
+  readonly words?: CellWords;
   readonly works?: readonly WorkKey[];
   readonly context?: ReactNode;
   readonly status?: {
@@ -157,18 +161,17 @@ function stripWorkStamps(value: unknown, parentKey?: string): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value)) {
     if (key === "invalid") continue;
-    if (parentKey === "edit" && (key === "by" || key === "at" || key === "base")) continue;
+    if (parentKey === "edit" && HOST_STAMPS.some((stamp) => stamp === key)) continue;
     out[key] = stripWorkStamps(child, key);
   }
   return out;
 }
 
-function unusedValue({ path, message, stored }: WorkProblem) {
+function unusedValue(words: CellWords, { path, stored }: WorkProblem) {
   const edit = path.indexOf("edit");
   const cell = edit < 0 ? path : path.slice(0, edit);
   const value = z.object({ value: z.unknown() }).safeParse(stored).data?.value ?? stored;
-  const held = value === undefined ? "nothing" : JSON.stringify(value);
-  return `${cell.join(" › ") || "This Work"}: stored ${held} is not used. ${message}`;
+  return `${words.label(cell)}: the stored value ${sayValue(value)} is not one it takes now, so it is not used. Type a new value or undo the edit that stored it.`;
 }
 
 const noWork = z.record(z.string(), z.unknown());
@@ -427,7 +430,7 @@ function Owner<R extends RouteKey, S extends Doc>({
                 <OutcomeLine
                   key={JSON.stringify([problem.path, problem.message])}
                   kind="advisory"
-                  text={unusedValue(problem)}
+                  text={unusedValue(view.words ?? cellWords(route), problem)}
                 />
               ))}
             </div>

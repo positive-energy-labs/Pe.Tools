@@ -16,6 +16,7 @@ import { writtenFanValuesSchema } from "@pe/ducts-contract/fans/put-back";
 import { PutBack, putBackOutcome } from "@pe/ducts-web/fans/put-back";
 import { presentLosses, revitWarnings, withWarnings } from "@pe/ducts-web/reviews";
 import { fansCalc } from "@pe/ducts-web/fans/calc";
+import { fanCells } from "@pe/ducts-web/fans/cell-names";
 import {
   calc as calcRead,
   roster as rosterReadOf,
@@ -24,6 +25,8 @@ import {
 import { LedgerBody, RosterBody } from "@pe/ducts-web/fans/mount";
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
+import { cellWords } from "#/work/cell-words";
+import { ReviewList, unreviewedNote } from "#/work/review-list";
 import { useCommand } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { ModelPictureView } from "#/work/picture";
@@ -90,6 +93,11 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
 
   const [warned, setWarned] = useState<string | null>(null);
   const opened = calc.data?.calcSnapshot;
+  const cells = useMemo(
+    () => fanCells(calc.data, rosterRead.data?.rows),
+    [calc.data, rosterRead.data?.rows],
+  );
+  const words = useMemo(() => cellWords("fans", cells.nameOf), [cells]);
   const openSnapshot = opened && "nodes" in opened ? opened : undefined;
   const writeVerb = {
     name: "--pe.fans.write",
@@ -123,14 +131,17 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
       return { work: { key: hvac.work.key, revision: outcome.revision } };
     },
     onDone: (outcome) => setWarned(outcome.kind === "done" ? revitWarnings(outcome.result) : null),
-    present: (result) =>
-      presentLosses(result as never, {
+    present: (result) => {
+      const { sentence, rows } = presentLosses(result as never, {
         page: { stage: "calc" },
         readings: {
           calcSnapshot: { value: openSnapshot as never },
           fansWork: { value: hvac.work.doc as never },
         },
-      }),
+      });
+      const waiting = unreviewedNote(hvac.work.doc);
+      return { sentence: [waiting, sentence].filter(Boolean).join(" "), rows };
+    },
   } satisfies ComponentProps<typeof ReviewedCommandButton>;
 
   const command = useCommand();
@@ -174,6 +185,7 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
 
   return {
     ...displayed,
+    words,
     status: withWarnings(hvac.statusOf(calc, "Loading Fans…"), warned),
     verbs: [<ReviewedCommandButton key="losses" {...writeVerb} />, ...(putBack ? [putBack] : [])],
     subject: fanSubject.door,
@@ -211,6 +223,13 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
             }
             end={
               <Pane {...region("calc-inputs")} scroll="auto" busy={calc.status === "loading"}>
+                <ReviewList
+                  work={hvac.work}
+                  words={words}
+                  current={cells.current}
+                  readOnly={hvac.readOnly}
+                  onOutcome={hvac.onWorkOutcome}
+                />
                 {calc.reading.state !== "reading" && (
                   <Sheet
                     slot={fansCalc}

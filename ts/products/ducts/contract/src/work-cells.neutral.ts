@@ -49,12 +49,13 @@ export const fanCells = {
       },
     },
     "subject",
+    { label: "Unit role" },
   ),
-  equipmentFlows: cell(cfm, "subject"),
-  ratedEsp: cell(esp, "subject"),
-  flows: cell(cfm, "subject"),
-  terminalDrops: cell(drop, "subject"),
-  componentDrops: cell(drop, "subject"),
+  equipmentFlows: cell(cfm, "subject", { label: "Unit airflow" }),
+  ratedEsp: cell(esp, "subject", { label: "Unit rated ESP" }),
+  flows: cell(cfm, "subject", { label: "Terminal airflow" }),
+  terminalDrops: cell(drop, "subject", { label: "Terminal drop" }),
+  componentDrops: cell(drop, "subject", { label: "Part drop" }),
 };
 export type FansWorkSchema = ReturnType<typeof workSchema<typeof fanCells>>;
 

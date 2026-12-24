@@ -239,7 +239,7 @@ export function cellEditor(deps: CellEditDeps) {
       };
     return deps.workspace.stage([...drafts.values()], writer, {
       id: request.meta.gestureId,
-      label: request.label,
+      label: request.label ?? `Edit ${said.size === 1 ? "1 cell" : `${said.size} cells`}`,
     });
   };
 }

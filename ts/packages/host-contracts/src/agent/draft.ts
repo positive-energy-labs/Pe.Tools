@@ -85,7 +85,7 @@ export type Change = Rung & {
 };
 export const unreviewed = <E extends Pick<Change, "by" | "acceptedBy">>(
   edit: E | null | undefined,
-): edit is E => edit?.by === "pea" && edit.acceptedBy === undefined;
+): edit is E & { by: "pea" } => edit?.by === "pea" && edit.acceptedBy === undefined;
 export interface CellLike {
   edit?: Change | null | undefined;
 }

@@ -95,11 +95,12 @@ const layer = (
 type Cells = Omit<typeof product.cells, "putBack">;
 export type FanCellDraws = {
   [K in keyof Cells]: Cells[K]["per"] extends "subject"
-    ? Required<Pick<BindingDraw<FansSlotRead>, "rows" | "rowLabel" | "model">>
+    ? Required<Pick<BindingDraw<FansSlotRead>, "rows" | "model">>
     : BindingDraw<FansSlotRead>;
 };
 
 const bindCells = (
+  nameOf: (read: FansSlotRead, row: string, word: string) => string,
   draws: FanCellDraws & Readonly<Record<string, BindingDraw<FansSlotRead>>>,
 ): Record<string, SheetBinding> =>
   Object.fromEntries(
@@ -107,7 +108,13 @@ const bindCells = (
       if (name === "putBack") return [];
       if (home.at === "setting" || per === "name")
         throw Error(`Unexpected Fans Work placement for ${name}`);
-      const draw = { ...cell, ...draws[name] };
+      const draw = {
+        ...cell,
+        ...(per === "subject" && {
+          rowLabel: (read: FansSlotRead, row: string) => nameOf(read, row, cell.label ?? name),
+        }),
+        ...draws[name],
+      };
       if (home.at === "parameter" && per !== "subject")
         throw Error(`Parameter ${name} needs an element`);
       return [[name, { ...draw, home, per, domain }]];
@@ -174,7 +181,7 @@ export function createFansCalcSlot(helpers: FansSlotHelpers = {}): SheetSlot {
             },
           ]),
       ),
-      ...bindCells({
+      ...bindCells(nameOf, {
         writeIntent: {},
         roles: {
           rows: (read: FansSlotRead) =>
@@ -184,7 +191,6 @@ export function createFansCalcSlot(helpers: FansSlotHelpers = {}): SheetSlot {
                 .filter((n) => n.kind === "equipment")
                 .map((n) => String(n.id)),
             ),
-          rowLabel: (read, row) => nameOf(read, row, "Unit role"),
           model: (read: FansSlotRead, row) => {
             const id = idOf(read, row),
               resolved = id == null ? undefined : inputsOf(read)?.units[String(id)]?.role;
@@ -197,7 +203,6 @@ export function createFansCalcSlot(helpers: FansSlotHelpers = {}): SheetSlot {
         },
         equipmentFlows: {
           rows: (read: FansSlotRead) => rowsOf(read, units(read)),
-          rowLabel: (read, row) => nameOf(read, row, "Unit airflow"),
           model: (read: FansSlotRead, row) => {
             const id = idOf(read, row),
               node = snapshotOf(read)?.nodes.find((n) => n.id === id);
@@ -231,13 +236,11 @@ export function createFansCalcSlot(helpers: FansSlotHelpers = {}): SheetSlot {
         },
         ratedEsp: {
           rows: (read: FansSlotRead) => rowsOf(read, units(read)),
-          rowLabel: (read, row) => nameOf(read, row, "Unit rated ESP"),
           model: (read: FansSlotRead, row) =>
             layer(inputsOf(read)?.units[String(idOf(read, row))]?.esp, (v) => ({ inWg: v })),
         },
         flows: {
           rows: (read: FansSlotRead) => rowsOf(read, Object.keys(inputsOf(read)?.terminals ?? {})),
-          rowLabel: (read, row) => nameOf(read, row, "Terminal airflow"),
           model: (read: FansSlotRead, row) =>
             live(
               read,
@@ -249,7 +252,6 @@ export function createFansCalcSlot(helpers: FansSlotHelpers = {}): SheetSlot {
         },
         terminalDrops: {
           rows: (read: FansSlotRead) => rowsOf(read, Object.keys(inputsOf(read)?.terminals ?? {})),
-          rowLabel: (read, row) => nameOf(read, row, "Terminal drop"),
           model: (read: FansSlotRead, row) =>
             live(
               read,
@@ -261,7 +263,6 @@ export function createFansCalcSlot(helpers: FansSlotHelpers = {}): SheetSlot {
         },
         componentDrops: {
           rows: (read: FansSlotRead) => rowsOf(read, Object.keys(inputsOf(read)?.components ?? {})),
-          rowLabel: (read, row) => nameOf(read, row, "Part drop"),
           model: (read: FansSlotRead, row) =>
             layer(inputsOf(read)?.components[String(idOf(read, row))]?.drop, (v) => ({
               inWg: v,

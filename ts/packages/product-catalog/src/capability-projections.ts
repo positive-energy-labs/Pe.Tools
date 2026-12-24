@@ -164,7 +164,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     kind: "route-doc",
     icon: defaultCapabilityIcon("route-doc"),
     title: `${spec.title}: edit`,
-    description: `Edit shared Work with expectedRevision from the read. Each cell holds one staged edit; either author may replace it and the last writer wins, shown with its author. Attribution and host evidence are host-owned. Omit value to delete an authored key. To take back your own edit, use route:${spec.route}.history, never a null or cleared value. ${spec.finds?.join(" ") ?? ""} ${scopeHint}`,
+    description: `Edit shared Work with expectedRevision from the read. Each cell holds one staged edit; either author may replace it. What Pea stages waits for the person to accept or reject it. Attribution and host evidence are host-owned. Omit value to delete an authored key. To take back your own edit, use route:${spec.route}.history, never a null or cleared value. ${spec.finds?.join(" ") ?? ""} ${scopeHint}`,
     finds: spec.finds ? [...spec.finds] : undefined,
     needs,
     effect: "command",
