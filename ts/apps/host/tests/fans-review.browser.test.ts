@@ -190,7 +190,7 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
       .toEqual(accepted.equipmentFlows[FAN]);
     expect((await host.doc()).ratedEsp).toEqual(accepted.ratedEsp);
     await page.send("Page.navigate", { url: live });
-    await says("Write to Revit");
+    await says("FC-1 · Unit airflow 400 cfm");
     await waiting([]);
     await shoot("9-restored");
   } catch (error) {
