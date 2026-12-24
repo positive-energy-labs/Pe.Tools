@@ -11,5 +11,19 @@
     { "sourcePath": "src/DeletionExperiment.cs", "name": "Compare deletion interventions", "description": "Opt-in, disposable copy only. Repeats sham/deletion/rollback controls; does not measure rendered UI or reclaimed RAM." },
     { "sourcePath": "src/SaveVariant.cs", "name": "Save deletion variant", "description": "Opt-in, disposable copy only. Commits one configured intervention and saves a NEW variant for external fresh-process comparisons." },
     { "sourcePath": "src/ViewOpenProbe.cs", "name": "Measure view-opening calls", "description": "Opt-in, foreground disposable copy only. Measures activation, refresh and supported zoom calls, then verifies view/tab/zoom restoration. Does not measure pixels or FPS." }
-  ]
+  ],
+  "cells": {
+    "budgetSeconds": { "home": "work", "label": "Census time limit", "domain": { "kind": "number", "unit": "s" } },
+    "maxElements": { "home": "work", "label": "Elements inventoried", "domain": { "kind": "number" } },
+    "samples": { "home": "work", "label": "API timing samples", "domain": { "kind": "number" } },
+    "censusBudgetSeconds": { "home": "work", "label": "Read cost time limit", "domain": { "kind": "number", "unit": "s" } },
+    "firstTouchSample": { "home": "work", "label": "First-touch sample", "domain": { "kind": "number" } },
+    "categoryWalk": { "home": "work", "label": "Elements walked per category", "domain": { "kind": "number" } },
+    "orientationSample": { "home": "work", "label": "Orientation sample", "domain": { "kind": "number" } },
+    "obbSample": { "home": "work", "label": "Oriented box sample", "domain": { "kind": "number" } },
+    "fidelitySample": { "home": "work", "label": "Fidelity sample", "domain": { "kind": "number" } },
+    "chunk": { "home": "work", "label": "Elements per chunk", "domain": { "kind": "number" } },
+    "seed": { "home": "work", "label": "Sampling seed", "domain": { "kind": "number" } },
+    "note": { "home": "work", "label": "Note", "domain": { "kind": "text", "shape": { "type": "string" } } }
+  }
 }
