@@ -371,10 +371,16 @@ class Drive:
         # The SDK saves a central only from a detached document, and closes it. Revit refuses a local while its central is open.
         self.sdk(f"save {name} as a new central", "doc", "save", "--id", f"acc-{self.run}", "--doc", opened["openId"],
                  "--out", central, "--worksets", "preserve", limit=limit)
+        # A source that was e-transmitted passes that flag on, and Revit makes no local of a transmitted model.
         paths = [folder / f"{name}-local-{number}.rvt" for number in range(1, locals + 1)]
         self.script(f"create locals of {name}", """using Autodesk.Revit.DB;
 using Newtonsoft.Json.Linq;
 var central = ModelPathUtils.ConvertUserVisiblePathToModelPath(Arg<string>("central"));
+var links = TransmissionData.ReadTransmissionData(central);
+if (links is { IsTransmitted: true }) {
+    links.IsTransmitted = false;
+    TransmissionData.WriteTransmissionData(central, links);
+}
 foreach (var local in (JArray)Input["locals"]!)
     WorksharingUtils.CreateNewLocal(central, ModelPathUtils.ConvertUserVisiblePathToModelPath(local.ToString()));
 Result(new { made = true });
