@@ -12,7 +12,14 @@ import { useDestination } from "#/navigation/state";
 import { useDeskDoor, useFace } from "./desk";
 import { useShellLine, type ShellLine } from "./line-scope";
 import { groupedRuns, runTitle } from "./register";
-import { recentRefusal, recentRevitTargets, useDeskReadings, useRevitLaunch } from "./desk/model";
+import { OpenReview } from "./desk/open-review";
+import {
+  askOf,
+  recentRefusal,
+  recentRevitTargets,
+  useDeskReadings,
+  useRevitLaunch,
+} from "./desk/model";
 import { RowState, useOpenRegisterRow } from "./register-rows";
 import { OneFind, type FindRow } from "./one-find";
 
@@ -44,7 +51,8 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const desk = useDeskDoor();
   const openRun = useOpenRegisterRow(line.closeFind);
   const { sessions, idle, recents, years } = useDeskReadings();
-  const { start, open, outcome, say } = useRevitLaunch();
+  const launch = useRevitLaunch();
+  const { start, setAsk, outcome, say } = launch;
   const { href: here, origin, pathname, search, hash } = browserAddress();
   const text = query.keywords.trim();
   const link = !/\s/.test(text) && /^(\/|[a-z][a-z0-9+.-]*:\/\/)/i.test(text);
@@ -197,7 +205,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         ...row,
         key: `recent:${recent.path}:${JSON.stringify(into)}`,
         title: `${recent.title} · ${label}`,
-        open: () => open(recent.selector, into),
+        open: () => setAsk(askOf(recent, into)),
       }));
     }),
   ];
@@ -252,6 +260,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
             onDone={line.closeFind}
           />
         </div>
+        <OpenReview launch={launch} />
       </DialogContent>
     </Dialog>
   );

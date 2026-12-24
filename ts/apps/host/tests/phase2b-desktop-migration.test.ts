@@ -952,6 +952,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
         "instances.close",
         "instances.dialogs",
         "instances.open",
+        "instances.plan-open",
         "instances.reset",
         "instances.restart",
         "instances.save",
