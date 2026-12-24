@@ -1,23 +1,31 @@
 import {
   decisionSetIdSchema,
-  decisionsReadRequestSchema,
-  decisionsRecordRequestSchema,
+  decisionsCommands,
   type Actor,
   type Caller,
+  type LastPerson,
 } from "@pe/host-contracts/agent";
-import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { ContentStore, Refused, RevitFleet } from "@pe/host-core";
+import {
+  ContentStore,
+  defineCommand,
+  Refused,
+  RevitFleet,
+  type BindContext,
+  type CacheDb,
+  type Command as CoreCommand,
+} from "@pe/host-core";
 import {
   citeDocument,
   readDecisions,
   recordDecision,
+  seedable,
   seedDecisions,
   type DecisionPlace,
 } from "@pe/host-core/decisions";
 import { projectBindingSchema } from "@pe/host-core/fleet";
 import { desktopProject } from "@pe/host-internal/home-files";
 import { projectHomeAcceptance } from "@pe/host-internal/target-homes";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema, type Context } from "effect";
 import { readFile } from "node:fs/promises";
 import type { z } from "zod";
 import { recordingPerson } from "./last-person.ts";
@@ -45,15 +53,17 @@ export const decisionPlace = Effect.fn("decisions.place")(function* (folder: str
   } satisfies DecisionPlace;
 });
 
+type Targeted = { readonly key: string; readonly session?: string | undefined } | undefined;
+
 const placeOf = Effect.fn("decisions.placeOf")(function* (
   named: { readonly folder?: string | undefined; readonly set?: string | undefined },
-  scope: HostSessionScope | undefined,
+  document: Targeted,
 ) {
-  const stamped = scope?.documentKey
+  const stamped = document
     ? (yield* (yield* RevitFleet).roster).documents.find(
         (doc) =>
-          doc.act.key === scope.documentKey &&
-          (scope.bridgeSessionId === undefined || doc.sessionId === scope.bridgeSessionId),
+          doc.act.key === document.key &&
+          (document.session === undefined || doc.sessionId === document.session),
       )?.projectBinding
     : undefined;
   const folder = named.folder ?? (stamped?.state === "bound" ? stamped.path : null);
@@ -68,18 +78,19 @@ const placeOf = Effect.fn("decisions.placeOf")(function* (
   return yield* decisionPlace(folder, set);
 });
 
-export const readDecisionsVerb = (
-  input: z.output<typeof decisionsReadRequestSchema>,
-  scope: HostSessionScope | undefined,
-) => Effect.flatMap(placeOf(input, scope), (place) => readDecisions(place, input.key));
+type ReadInput = z.output<(typeof decisionsCommands)["decisions.read"]["input"]>;
+type RecordInput = z.output<(typeof decisionsCommands)["decisions.record"]["input"]>;
+
+export const readDecisionsVerb = (input: ReadInput, document?: Targeted) =>
+  Effect.flatMap(placeOf(input, document), (place) => readDecisions(place, input.key));
 
 export const recordDecisionVerb = Effect.fn("decisions.recordVerb")(function* (
-  input: z.output<typeof decisionsRecordRequestSchema>,
-  scope: HostSessionScope | undefined,
+  input: RecordInput,
+  document: Targeted,
   caller: Caller,
 ) {
   const recordedBy = yield* recordingPerson;
-  const place = yield* placeOf(input, scope);
+  const place = yield* placeOf(input, document);
   const person: Actor = { kind: "person", key: recordedBy };
   const byPerson = caller.kind === "human" || caller.kind === "page";
   const proposedBy: Actor = byPerson ? (input.proposedBy ?? person) : { kind: "pea" };
@@ -103,21 +114,98 @@ export const recordDecisionVerb = Effect.fn("decisions.recordVerb")(function* (
             }),
           ),
         };
-  return yield* recordDecision(
+  const outcome = yield* recordDecision(
     place,
     { ...decision, ...citation, proposedBy, ...accepted },
     recordedBy,
     input.saw,
   );
+  if (outcome.recorded) return outcome;
+  const { open, replaces } = outcome.standing;
+  const unseen = open.filter((file) => !input.saw.includes(file.sha256));
+  return yield* refuse(
+    "decision.stale-view",
+    unseen.length
+      ? `Nothing was recorded. The folder now holds ${unseen.length} open file(s) for this subject and cell that this record did not name: ${unseen
+          .map(
+            ({ sha256, decision: held }) =>
+              `${sha256} (${held.recordedBy}, ${held.recordedAt}, ${held.kind === "value" ? JSON.stringify(held.value) : "withdrawn"})`,
+          )
+          .join(
+            "; ",
+          )}. Recording now would close a value you have not seen. Read it with decisions.read, then record again with saw ${JSON.stringify(replaces)}.`
+      : `Nothing was recorded. saw names a file that is no longer open for this subject and cell. Record again with saw ${JSON.stringify(replaces)}.`,
+  );
 });
 
+export type DecisionServices = Context.Context<CacheDb | ContentStore | LastPerson | RevitFleet>;
+
+export function decisionsExecutors(
+  services: DecisionServices | undefined,
+): Record<string, CoreCommand<any, any>> {
+  const bind = <I>(input: I, ctx: BindContext) =>
+    Effect.succeed({
+      prepared: {
+        input,
+        caller: ctx.by.caller,
+        document: ctx.target?.kind === "document" ? ctx.target : undefined,
+      },
+      target: ctx.target ?? ({ kind: "host" } as const),
+      claims: [],
+      consumes: [],
+      footprint: [],
+    });
+  const settled = <A, E>(
+    verb: Effect.Effect<A, E, CacheDb | ContentStore | LastPerson | RevitFleet>,
+  ) => {
+    const provided: Effect.Effect<A, E | Refused> = services
+      ? Effect.provide(verb, services)
+      : Effect.fail(refuse("decision.store", "This host has no decision store.", 503));
+    return provided.pipe(
+      Effect.map((result) => ({ result })),
+      Effect.mapError((error) =>
+        error instanceof Refused
+          ? error
+          : refuse("decision.store", `The decision store failed: ${String(error)}`, 500),
+      ),
+    );
+  };
+  const { "decisions.read": read, "decisions.record": record } = decisionsCommands;
+  return {
+    "decisions.read": defineCommand(
+      { key: "decisions.read", input: read.input },
+      { bind, run: (p) => settled(readDecisionsVerb(p.input, p.document)) },
+    ),
+    "decisions.record": defineCommand(
+      { key: "decisions.record", input: record.input },
+      { bind, run: (p) => settled(recordDecisionVerb(p.input, p.document, p.caller)) },
+    ),
+  };
+}
+
 const decodeBinding = Schema.decodeUnknownOption(projectBindingSchema);
+
+export const copyCanStart = Effect.fn("decisions.copyCanStart")(function* (stamp: unknown) {
+  const binding = Option.getOrUndefined(decodeBinding(stamp));
+  if (binding?.path && binding.set)
+    yield* seedable(yield* decisionPlace(binding.path, binding.set));
+});
 
 export const seedCopiedSet = Effect.fn("decisions.seedCopiedSet")(function* (stamp: unknown) {
   const binding = Option.getOrUndefined(decodeBinding(stamp));
   if (binding?.state !== "bound" || !binding.path || !binding.set || !binding.from) return null;
-  return yield* seedDecisions(
-    yield* decisionPlace(binding.path, binding.set),
-    decisionSetIdSchema.parse(binding.from),
+  const { path, set, from } = binding;
+  return yield* Effect.flatMap(decisionPlace(path, set), (place) =>
+    seedDecisions(place, decisionSetIdSchema.parse(from)),
+  ).pipe(
+    Effect.mapError((error) =>
+      error instanceof Refused
+        ? refuse(
+            "decision.copy-incomplete",
+            `This model now has its own decision set ${set}, but copying the original's decisions into it did not finish. ${error.message}`,
+            error.status,
+          )
+        : error,
+    ),
   );
 });

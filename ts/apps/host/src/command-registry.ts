@@ -64,6 +64,7 @@ import { readMember, writeMemberWithEvidence } from "./settings.ts";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { productRefusal, stepResult } from "@pe/host-internal/product-command";
 import { settingsFileExecutors } from "./settings-file-work.ts";
+import { decisionsExecutors, type DecisionServices } from "./decisions-verbs.ts";
 import { findingsExecutors, type FindingsRuntimeValue } from "./slots/findings.ts";
 import { sheetExecutors } from "./slots/sheet.ts";
 import { workStartExecutor } from "./work-start.ts";
@@ -192,6 +193,7 @@ type CommandDependencies = PodDependencies &
     >;
     homesServices: Context.Context<HomesServices>;
     findings?: FindingsRuntimeValue;
+    decisions?: DecisionServices;
   };
 
 export interface Offer extends HostOffer {
@@ -277,6 +279,7 @@ export function bindCommandRuntime(
     sheetExecutors(fleet, deps, documentMark),
     catalogWorkExecutors(fleet, documentMark),
     findingsExecutors(deps.workspace, fleet, deps.config, deps.findings),
+    decisionsExecutors(deps.decisions),
     settingsFileExecutors(fleet, deps),
   ]) {
     for (const [key, cmd] of Object.entries(group)) {

@@ -5,8 +5,6 @@ import {
   actionAdmissionSchema,
   actionStatusSchema,
   blobUploadSchema,
-  decisionsReadRequestSchema,
-  decisionsRecordRequestSchema,
   documentKeySchema,
   LastPerson,
   workKeySchema,
@@ -128,7 +126,6 @@ import {
   saveMember,
   writeMember,
 } from "./settings.ts";
-import { readDecisionsVerb, recordDecisionVerb } from "./decisions-verbs.ts";
 import { FindingsRuntime } from "./slots/findings.ts";
 import { dispatchPlacementBuild } from "./local/build-dispatch.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
@@ -275,10 +272,6 @@ const pointReadEntries = {
 
 const localReadEntries = {
   ...pointReadEntries,
-  "decisions.read": (call: LocalCall) =>
-    Effect.flatMap(decodeRequest("decisions.read", call.request), (input) =>
-      readDecisionsVerb(decisionsReadRequestSchema.parse(input), call.scope),
-    ),
   "pointers.list": (call: LocalCall) =>
     Effect.gen(function* () {
       const input = yield* decodeRequest("pointers.list", call.request);
@@ -760,21 +753,10 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       return { pointer, homesServices };
     });
 
-  const decisionServices = yield* Effect.context<
-    CacheDb | ContentStore | LastPerson | RevitFleet
-  >();
   const localWriteEntries: Partial<Record<TsOnlyOperationKey, LocalWriteDispatch>> = {
     "host.shell.open": (localInput) =>
       Effect.flatMap(decodeRequest("host.shell.open", localInput), (req) =>
         openShellPath(req).pipe(Effect.provide(NodeFileSystem.layer)),
-      ),
-    "decisions.record": (localInput, localScope, identity) =>
-      Effect.flatMap(decodeRequest("decisions.record", localInput), (input) =>
-        recordDecisionVerb(
-          decisionsRecordRequestSchema.parse(input),
-          localScope,
-          identity.caller,
-        ).pipe(Effect.provide(decisionServices)),
       ),
     "pointers.point": (localInput, _scope, identity) =>
       Effect.gen(function* () {
@@ -839,6 +821,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     });
 
   const findings = yield* FindingsRuntime;
+  const decisionServices = yield* Effect.context<
+    CacheDb | ContentStore | LastPerson | RevitFleet
+  >();
   const commandRuntime = bindCommandRuntime(
     journal,
     fleet,
@@ -854,6 +839,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       placementBuild: yield* dispatchPlacementBuild,
       rhvac: yield* RhvacRunner,
       findings,
+      decisions: decisionServices,
     },
     localDispatch,
     composition.origin,

@@ -112,12 +112,12 @@ export const foldDecisions = Effect.fn("decisions.fold")(function* (place: Decis
   yield* cache.tx("decisions.fold", (tx) => {
     tx.delete(cacheDecision)
       .where(present.length ? and(here, notInArray(cacheDecision.sha256, present)) : here)
-      .run();
+      .all();
     for (const row of arrived.flat())
       tx.insert(cacheDecision)
         .values({ homeId: place.homeId, setId: place.set, ...row })
         .onConflictDoNothing()
-        .run();
+        .all();
   });
   return (yield* cache.read(folded)).flatMap(({ sha256, json }): DecisionFile[] => {
     const read = readDecision(new TextEncoder().encode(json));
@@ -203,6 +203,9 @@ export const citedDocument = (place: DecisionPlace, sha256: string) =>
     ),
     Effect.mapError(unreachable(place)),
   );
+
+export const seedable = (place: DecisionPlace) =>
+  Effect.andThen(fits(place), Effect.asVoid(wholeNames(place, place.set)));
 
 export const seedDecisions = Effect.fn("decisions.seed")(function* (
   place: DecisionPlace,

@@ -4,14 +4,16 @@ import {
   decisionSubject,
   decisionSubjects,
   decisionSubjectSchema,
-  decisionsReadRequestSchema,
-  decisionsRecordRequestSchema,
+  decisionsCommands,
   personKeySchema,
   uniqueIdSchema,
   type DecisionKey,
 } from "@pe/host-contracts/agent";
+import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
 import { useHomesConfig } from "@pe/host-contracts/node/product-paths";
-import { ContentStore, hostCoreLayer, sha256Hex } from "@pe/host-core";
+import { ContentStore, hostCoreLayer, RequestIdentity, sha256Hex } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { citeDocument, citedDocument } from "@pe/host-core/decisions";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
@@ -24,6 +26,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -46,8 +49,12 @@ import {
 import { LastPersonLive, lastPersonState, sawPerson } from "../src/last-person.ts";
 import { desktopCacheDbLayer } from "../src/local/cache-db.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
+import { bootHost, DOC_FENCE, DOC_KEY, jsonReply, rawHttp, SESSION_ID } from "./action-host.ts";
 import { settle } from "./effect-test.ts";
 
+const READ = decisionsCommands["decisions.read"].input;
+const RECORD = decisionsCommands["decisions.record"].input;
 const SET_A = "a".repeat(32);
 const SET_B = "b".repeat(32);
 const FOLDER = "Projects/clinic";
@@ -134,11 +141,11 @@ function shared(onTestFinished: (fn: () => void | Promise<void>) => void) {
         ),
       );
     const record = (
-      input: z.input<typeof decisionsRecordRequestSchema>,
+      input: z.input<typeof RECORD>,
       caller: Parameters<typeof recordDecisionVerb>[2] = human,
-    ) => run(recordDecisionVerb(decisionsRecordRequestSchema.parse(input), undefined, caller));
+    ) => run(recordDecisionVerb(RECORD.parse(input), undefined, caller));
     const read = (set = SET_A, key?: DecisionKey, folder = FOLDER) =>
-      run(readDecisionsVerb(decisionsReadRequestSchema.parse({ folder, set, key }), undefined));
+      run(readDecisionsVerb(READ.parse({ folder, set, key }), undefined));
     return {
       run,
       record,
@@ -192,7 +199,10 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
   const first = ok(
     await a.record({
       ...at,
-      decision: value(ROOM, 420, "The load report says 420."),
+      decision: {
+        ...value(ROOM, 420, "The load report says 420."),
+        basis: { inputs: [], covers: [subject("room-9"), subject("room-7")], calc: "loads@1" },
+      },
       saw: [],
       citePath: report,
     }),
@@ -216,6 +226,7 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
         proposedBy: { kind: "person", key: "ana@firm" },
         why: "The load report says 420.",
         replaces: [],
+        basis: { covers: [subject("room-7"), subject("room-9")], calc: "loads@1" },
       },
     },
   });
@@ -279,12 +290,21 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
   }
 
   const count = readdirSync(files(SET_A)).length;
-  const stale = ok(
-    await a.record({ ...at, decision: value(ROOM, 430, "Split it."), saw: [first.sha256] }),
-  );
-  expect(stale).toMatchObject({ recorded: false, standing: { contested: true } });
-  expect(stale.standing.replaces.sort()).toEqual([first.sha256, second.sha256].sort());
+  const stale = await a.record({
+    ...at,
+    decision: value(ROOM, 430, "Split it."),
+    saw: [first.sha256],
+  });
+  expect(stale).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "Refused", problem: "decision.stale-view", status: 409 },
+  });
+  const said = JSON.stringify(stale);
+  expect(said).toContain(`${second.sha256} (ben@firm`);
+  expect(said).toContain("400");
   expect(readdirSync(files(SET_A)).length).toBe(count);
+  const both = ok(await a.read(SET_A, ROOM)).decisions[0]!.replaces;
+  expect([...both].sort()).toEqual([first.sha256, second.sha256].sort());
 
   await sleep(5);
   const closed = ok(
@@ -292,7 +312,7 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
       {
         ...at,
         decision: value(ROOM, 430, "Split it."),
-        saw: stale.standing.replaces,
+        saw: both,
         proposedBy: { kind: "pea" },
       },
       human,
@@ -408,6 +428,14 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
     wholeFiles.length,
   );
 
+  for (const name of readdirSync(store, { recursive: true, withFileTypes: true })) {
+    if (!name.isFile()) continue;
+    const text = readFileSync(join(name.parentPath, name.name), "latin1");
+    for (const mark of [base, "runtime", "cache.db", "pe.db"])
+      expect(text.includes(mark), `${name.name} names ${mark}`).toBe(false);
+  }
+  expect(readdirSync(store).sort()).toEqual(["blobs", "decisions"]);
+
   const deep = `Projects/${"x".repeat(160)}`;
   mkdirSync(join(drive, deep), { recursive: true });
   const long = await a.record({
@@ -430,6 +458,142 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
     });
   renameSync(join(drive, "Projects", "offline"), join(drive, FOLDER));
   expect(ok(await b.read())).toEqual(before);
+});
+
+test("Over HTTP a host records, reads back, refuses an unknown person, and answering copy seeds the new set", async () => {
+  let stamp: Record<string, unknown> = {
+    state: "moved-or-copy",
+    path: FOLDER,
+    set: SET_A,
+    from: null,
+    username: "ana@firm",
+  };
+  let seen = (_key: string) => {};
+  const host = await bootHost({
+    exchange: (_session, request) => {
+      const sent = JSON.parse(request.body ?? "{}");
+      if (String(sent.key).startsWith("project.home.")) seen(sent.key);
+      if (sent.key === "project.home.answer")
+        stamp = { ...stamp, state: "bound", set: SET_B, from: SET_A };
+      return jsonReply({
+        requestId: sent.requestId,
+        key: sent.key,
+        verdict: "ok",
+        result: String(sent.key).startsWith("project.home.") ? stamp : {},
+        touched:
+          sent.key === "project.home.answer"
+            ? { kind: "wrote", transactions: ["Answer"], added: 0, modified: 1, deleted: 0 }
+            : { kind: "none" },
+        ranOn: sent.target,
+      });
+    },
+  });
+  const context = mintContext({ kind: "human", via: "local" });
+  const headers = { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(context) };
+  const act = async (key: string, target: unknown, input: unknown) => {
+    const id = randomUUID();
+    const sent = await rawHttp(`${host.baseUrl}/actions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ id, key, target, input }),
+    });
+    expect([200, 202], sent.text).toContain(sent.status);
+    return (await settle(host.journal.wait(id))) as Record<string, unknown>;
+  };
+  const read = (set: string) => act("decisions.read", { kind: "host" }, { folder: FOLDER, set });
+  try {
+    const project = join(host.isolatedRoot, "shared-drive", FOLDER);
+    const input = {
+      folder: FOLDER,
+      set: SET_A,
+      decision: value(ROOM, 420, "The load report says 420."),
+      saw: [],
+    };
+    expect(await read(SET_A)).toMatchObject({
+      state: "failed",
+      status: 503,
+      error: expect.stringContaining("not the same as nothing decided"),
+    });
+    mkdirSync(project, { recursive: true });
+    expect(await read(SET_A)).toMatchObject({
+      state: "succeeded",
+      result: { decisions: [], heard: [] },
+    });
+
+    const unknown = await act("decisions.record", { kind: "host" }, input);
+    expect(unknown).toMatchObject({ state: "failed", status: 409 });
+    expect(JSON.stringify(unknown)).toContain("never seen an Autodesk sign-in");
+    expect(existsSync(join(project, "Pe.Tools", ".pe"))).toBe(false);
+
+    sawPerson(
+      lastPersonState({ ...resolveDesktopHostConfig(), serviceName: host.serviceName }),
+      "ana@firm",
+    );
+    const recorded = await act("decisions.record", { kind: "host" }, input);
+    expect(recorded).toMatchObject({ state: "succeeded", result: { recorded: true } });
+    const sha256 = (recorded.result as { sha256: string }).sha256;
+    const file = join(project, "Pe.Tools", ".pe", "decisions", SET_A, `${sha256}.json`);
+    expect(sha256Hex(readFileSync(file))).toBe(sha256);
+    expect((await read(SET_A)).result).toMatchObject({
+      decisions: [{ key: ROOM, replaces: [sha256], inEffect: { decision: { value: 420 } } }],
+      heard: [{ person: "ana@firm" }],
+    });
+    expect(
+      await act("decisions.record", { kind: "host" }, { ...input, saw: ["f".repeat(64)] }),
+    ).toMatchObject({ state: "failed", status: 409, error: expect.stringContaining(sha256) });
+
+    const asked: string[] = [];
+    seen = (key) => asked.push(key);
+    await settle(
+      host.revitRead
+        .native("project.home.get", {
+          via: null,
+          request: {},
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+        })
+        .pipe(
+          Effect.provide(FeedDepsNoopLayer),
+          Effect.provideService(RequestIdentity, {
+            requestId: randomUUID(),
+            caller: { kind: "human", via: "local" },
+            readOnly: true,
+          }),
+        ),
+    );
+    renameSync(project, `${project}-offline`);
+    const offline = await rawHttp(`${host.baseUrl}/actions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        id: randomUUID(),
+        key: "project.home.answer",
+        target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+        input: { answer: "copy" },
+      }),
+    });
+    expect(offline.status).toBe(503);
+    expect(JSON.parse(offline.text).error).toMatchObject({
+      code: "decision.folder-unreachable",
+      details: { notDispatched: true },
+    });
+    expect(asked).toEqual(["project.home.get"]);
+    expect(stamp.state).toBe("moved-or-copy");
+    renameSync(`${project}-offline`, project);
+
+    const answered = await act(
+      "project.home.answer",
+      { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+      { answer: "copy" },
+    );
+    expect(answered).toMatchObject({ state: "succeeded", result: { set: SET_B, from: SET_A } });
+    expect(readdirSync(join(project, "Pe.Tools", ".pe", "decisions", SET_B))).toEqual([
+      `${sha256}.json`,
+    ]);
+    expect((await read(SET_B)).result).toEqual((await read(SET_A)).result);
+  } finally {
+    retireContext(context);
+    await host.close();
+  }
 });
 
 test("A nested link written as outer/inner is refused as a decision subject", () => {

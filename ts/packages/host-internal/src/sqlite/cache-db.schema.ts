@@ -6,7 +6,7 @@ import {
   cacheReading as reading,
 } from "../../../host-core/src/cache/schema.ts";
 
-export { blob, decision, kv, reading };
+export { blob, kv, reading };
 
 export const readingElement = sqliteTable(
   "reading_element",

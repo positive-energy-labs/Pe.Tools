@@ -6,7 +6,6 @@ import {
   type BuildReceipt,
 } from "./build-receipt.ts";
 import { Schema } from "effect";
-import { decisionsReadRequestSchema, decisionsRecordRequestSchema } from "./agent/decision.ts";
 import type { OpenFence } from "./sdk-contract.ts";
 import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import {
@@ -884,38 +883,6 @@ export const builtinLocalSchemas = {
     description:
       "Solve a duct draft with intentJson, convert it on the live level, or Keep a manual conversion. Manual conversion stays replaceable until Keep. Automatic conversion keeps on success. Pin expectedGeneration and expectedTerminalIds to recheck the draft. Optionally name an alternative revision and confirmed rehearsalRunId to compare the real build. Returns a separate build receipt. Synchronization is a separate action.",
     searchTerms: ["placement", "duct", "convert", "keep", "draft", "build"],
-  },
-  "decisions.read": {
-    request: Schema.declare(
-      (u: unknown): u is z.infer<typeof decisionsReadRequestSchema> =>
-        decisionsReadRequestSchema.safeParse(u).success,
-    ),
-    response: Schema.Unknown,
-    requestSchemaJson: JSON.stringify(z.toJSONSchema(decisionsReadRequestSchema, { io: "input" })),
-    displayName: "Recorded Decisions",
-    description:
-      "Read what the team has recorded in a model's decision set, from the shared project folder. Target a document to use its stamped folder and set, or pass folder (the project folder, relative to the shared drive root) and set with Revit closed. For each key (product, cell, ruling, subject, pair) it returns every unreplaced file as open, newest first; contested is true when they give different values; inEffect is the newest, or null when that is a withdrawal. replaces is what to send as saw to decisions.record. heard gives each person's newest recordedAt, which is the only freshness there is: Drive cannot say whether it is still syncing. Pass key to read one. An unreachable folder is refused as decision.folder-unreachable, never answered as empty.",
-    requestTypeName: "DecisionsReadRequest",
-    responseTypeName: "DecisionsData",
-    searchTerms: ["decision", "ruling", "recorded", "contested", "coworker", "last heard"],
-  },
-  "decisions.record": {
-    request: Schema.declare(
-      (u: unknown): u is z.infer<typeof decisionsRecordRequestSchema> =>
-        decisionsRecordRequestSchema.safeParse(u).success,
-    ),
-    response: Schema.Unknown,
-    requestSchemaJson: JSON.stringify(
-      z.toJSONSchema(decisionsRecordRequestSchema, { io: "input" }),
-    ),
-    effect: "SessionWrite",
-    costTier: "Mutation",
-    displayName: "Record Decision",
-    description:
-      "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): the new file replaces exactly those, which closes a contested value. If the folder now holds an open file not in saw, nothing is written and the reply is { recorded: false, standing } so nobody closes a coworker's value unseen; read it, then record again. citePath names a document on this computer to store beside the decision under its hash. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
-    requestTypeName: "DecisionsRecordRequest",
-    responseTypeName: "DecisionRecorded",
-    searchTerms: ["decision", "record", "ruling", "withdraw", "accept", "cite"],
   },
   "pointers.point": {
     request: pointersPointRequestSchema,

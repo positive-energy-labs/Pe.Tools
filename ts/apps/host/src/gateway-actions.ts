@@ -37,7 +37,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { contentHomes, refreshProjectContent } from "./content-roots.ts";
-import { seedCopiedSet } from "./decisions-verbs.ts";
+import { copyCanStart, seedCopiedSet } from "./decisions-verbs.ts";
 import { openProjectFolder } from "./file-homes.ts";
 import { lastPersonState } from "./last-person.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
@@ -268,6 +268,11 @@ export function gatewayExecutor(
           if (document)
             yield* productTry("target.mismatch", () => checkDocumentKind(metadata.needs, document));
           yield* productTry("input.invalid", () => validateInput(input, metadata));
+          if (key === "project.home.answer" && input.answer === "copy" && options?.homesServices)
+            yield* copyCanStart(document?.projectBinding).pipe(
+              Effect.provide(options.homesServices),
+              Effect.mapError((error) => mapGatewayError(key, error)),
+            );
 
           const consumes: Consumed[] = [];
           const footprint: Footprint = [];
@@ -465,7 +470,6 @@ export function gatewayExecutor(
               break;
             }
             case "host.shell.open":
-            case "decisions.record":
             case "pointers.point":
             case "pointers.dismiss":
               break;
