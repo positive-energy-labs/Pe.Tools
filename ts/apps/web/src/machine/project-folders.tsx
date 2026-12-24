@@ -1,32 +1,30 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { decisionFoldersSchema } from "@pe/host-contracts/agent";
-import { handle } from "@pe/host-contracts/agent/handle";
 import { Button, Input, OutcomeLine } from "@pe/ui/write";
 import { RecordedDecisions } from "#/work/recorded-decisions";
-import { useCommand } from "#/work/use-command";
+import { sendOnce } from "#/work/use-command";
 
 const HOST = { kind: "host" } as const;
 
 export function ProjectFolders({ refusal }: { refusal: string | null }) {
-  const { run } = useCommand();
   const [folders, setFolders] = useState<z.output<typeof decisionFoldersSchema>>();
   const [path, setPath] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const ask = useCallback(
-    async (input: { open?: string; forget?: string }) => {
-      const outcome = await run(handle("decisions.folders"), HOST, input);
-      if (outcome.kind === "done") {
-        setFolders(decisionFoldersSchema.parse(outcome.result));
-        setPath("");
-      }
-      setError(outcome.kind === "failed" ? outcome.error : null);
-    },
-    [run],
-  );
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const ask = (input: { open?: string; forget?: string }) => {
+    queue.current = queue.current.then(async () => {
+      const outcome = await sendOnce("decisions.folders", HOST, input);
+      if (outcome.kind !== "done")
+        return setError(outcome.kind === "failed" ? outcome.error : "It is still running.");
+      setFolders(decisionFoldersSchema.parse(outcome.result));
+      setPath((typed) => (typed.trim() === input.open ? "" : typed));
+      setError(null);
+    });
+  };
   useEffect(() => {
-    if (!refusal) void ask({});
-  }, [refusal, ask]);
+    if (!refusal) ask({});
+  }, [refusal]);
   return (
     <section className="flex flex-col gap-2" aria-label="Project folders">
       <span className="font-strong">Project folders</span>
@@ -44,10 +42,12 @@ export function ProjectFolders({ refusal }: { refusal: string | null }) {
         <Button
           label="open folder"
           refusal={refusal ?? (path.trim() ? null : "Type a project folder first.")}
-          onPress={() => void ask({ open: path.trim() })}
+          onPress={() => ask({ open: path.trim() })}
         />
       </div>
-      {error && <OutcomeLine kind="error" text="The folder was not changed." detail={error} />}
+      {error && (
+        <OutcomeLine kind="error" text="The folder list could not be updated." detail={error} />
+      )}
       {folders?.map(({ folder, sets }) => (
         <div key={folder} className="flex flex-col gap-1" data-project-folder={folder}>
           <div className="flex flex-wrap items-center gap-2">
@@ -56,7 +56,7 @@ export function ProjectFolders({ refusal }: { refusal: string | null }) {
               label="forget"
               hint="Take it off this list; no decision is deleted"
               refusal={refusal}
-              onPress={() => void ask({ forget: folder })}
+              onPress={() => ask({ forget: folder })}
             />
           </div>
           {sets === null && (

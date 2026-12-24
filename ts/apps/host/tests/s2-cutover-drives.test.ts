@@ -750,7 +750,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         caller: { kind: "human" as const, via: "local" as const },
         target: { kind: "document" as const, key: DOC_KEY, fence: DOC_FENCE },
         input: {},
-        basis: null,
         prepared: { state: "ready" as const, value: {} },
         recovery: [],
         retirements: "none" as const,

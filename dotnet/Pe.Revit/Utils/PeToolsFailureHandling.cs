@@ -81,9 +81,10 @@ public static class PeToolsFailureHandling {
 
     public static TxResult CommitOrThrow(this DocumentTx transaction, ICollection<(bool IsError, string Message)>? diagnostics = null) {
         var result = transaction.TryComplete();
+        var recorded = Pe.Revit.Operations.OperationMonitor.Raised(result);
         foreach (var diagnostic in result.Diagnostics()) {
             if (diagnostics is not null) diagnostics.Add(diagnostic);
-            else Log.Warning("Revit posted during a write: {Failure}", diagnostic.Message);
+            else if (!recorded) Log.Warning("Revit posted during a write: {Failure}", diagnostic.Message);
         }
         try { return transaction.Complete(); }
         catch (TxNotCommittedException refused) { throw new InvalidOperationException(refused.Reason(), refused); }

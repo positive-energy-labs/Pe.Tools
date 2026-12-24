@@ -3,6 +3,7 @@ import {
   type Command,
   type Routes,
   shellActivity,
+  workHandleSchema,
   callPolicies,
 } from "@pe/host-contracts/agent";
 import { type CatalogAxes, type CatalogLink, nativeAxes } from "@pe/host-contracts/agent/catalog";
@@ -132,7 +133,7 @@ export function createPeCatalog<const Extra extends HttpReads>(
               title: key,
               description: action.says,
               needs: action.needs,
-              input: z.toJSONSchema(action.input),
+              input: z.toJSONSchema(action.input, { override: handleInWords }),
               effect: action.effect,
             },
           } satisfies CatalogRow,
@@ -154,6 +155,18 @@ export function createPeCatalog<const Extra extends HttpReads>(
   }
   return { ...transport, peRoutes, linkedCatalog };
 }
+
+const handleInWords: NonNullable<Parameters<typeof z.toJSONSchema>[1]>["override"] = ({
+  zodSchema,
+  jsonSchema,
+}) => {
+  if (!(zodSchema instanceof z.ZodObject)) return;
+  if (zodSchema.shape.revision !== workHandleSchema.shape.revision) return;
+  const { description = "A Work handle { key, revision }." } = jsonSchema;
+  for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
+  jsonSchema.type = "object";
+  jsonSchema.description = `${description} Copy handle from that route's pe_read.`;
+};
 
 function namedReadInput(inputs: Readonly<Record<string, z.ZodType>>) {
   const named = Object.entries(inputs);

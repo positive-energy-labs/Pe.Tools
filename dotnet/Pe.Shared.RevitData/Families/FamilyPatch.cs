@@ -235,32 +235,3 @@ public sealed class BlankRule {
     [JsonProperty("value", Required = Required.Always)]
     public PortableValue Value { get; init; }
 }
-
-public static class FamilyPatchSchema {
-    public static JObject Derive(JObject modelSchema) {
-        var patch = (JObject)modelSchema.DeepClone();
-        patch["$id"] = "https://pe.tools/schemas/family-patch.json";
-        patch.Remove("required");
-        Nullify(patch["properties"] as JObject);
-        foreach (var def in (patch["$defs"] as JObject ?? patch["definitions"] as JObject)?.Properties().Select(p => p.Value as JObject) ?? []) {
-            def?.Remove("required");
-            Nullify(def?["properties"] as JObject);
-        }
-        return patch;
-    }
-
-    private static void Nullify(JObject? properties) {
-        if (properties == null) return;
-        foreach (var prop in properties.Properties()) {
-            if (prop.Value is not JObject slot) continue;
-            slot.Remove("required");
-            Nullify(slot["properties"] as JObject);
-            if (slot["additionalProperties"] is JObject map) {
-                map.Remove("required");
-                Nullify(map["properties"] as JObject);
-                slot["additionalProperties"] = new JObject { ["anyOf"] = new JArray(new JObject { ["type"] = "null" }, map) };
-            }
-            prop.Value = new JObject { ["anyOf"] = new JArray(new JObject { ["type"] = "null" }, slot) };
-        }
-    }
-}

@@ -167,6 +167,20 @@ export function outcomeOf(
   };
 }
 
+export async function sendOnce(
+  key: string,
+  target: ExecutionTarget,
+  input: Record<string, unknown>,
+  submit: SubmitCommand = submitAction,
+): Promise<CommandOutcome> {
+  const id = crypto.randomUUID();
+  try {
+    return outcomeOf(await submit({ id, key, target, input }), id);
+  } catch (error) {
+    return { kind: "failed", id, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export function useCommand(submit: SubmitCommand = submitAction) {
   const [state, setState] = useState<CommandState>({ pending: false, review: null, outcome: null });
   const held = useRef<CommandReview | null>(null);
@@ -177,18 +191,9 @@ export function useCommand(submit: SubmitCommand = submitAction) {
       busy.current = true;
       held.current = null;
       setState({ pending: true, review: null, outcome: null });
-      const id = crypto.randomUUID();
-      try {
-        return outcomeOf(await submit({ id, key, target, input }), id);
-      } catch (error) {
-        return {
-          kind: "failed",
-          id,
-          error: error instanceof Error ? error.message : String(error),
-        } as const;
-      } finally {
-        busy.current = false;
-      }
+      const outcome = await sendOnce(key, target, input, submit);
+      busy.current = false;
+      return outcome;
     },
     [submit],
   );

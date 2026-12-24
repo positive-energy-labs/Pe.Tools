@@ -17,6 +17,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
+import { wrote } from "./write-record.ts";
 import {
   bootHost,
   DOC_FENCE,
@@ -177,7 +178,6 @@ export function fanWorld(set: string | null = null) {
       return { putBack: true, current: read(kind as Kind) };
     }),
   });
-  const wrote = { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 };
   const exchange: ExchangeFn = (_session, sent) => {
     const { requestId = randomUUID(), key, body, target } = JSON.parse(sent.body || "{}");
     const answers: Record<string, () => unknown> = {
@@ -210,7 +210,9 @@ export function fanWorld(set: string | null = null) {
       key,
       verdict: "ok",
       ranOn: target,
-      ...(["ducts.apply", "ducts.put-back"].includes(key) && { touched: wrote }),
+      ...(["ducts.apply", "ducts.put-back"].includes(key) && {
+        touched: wrote(["Edit"], { modified: [1] }),
+      }),
       result: answer(),
     });
   };

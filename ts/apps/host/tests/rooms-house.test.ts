@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { decisionPlace } from "../src/decisions-verbs.ts";
+import { DOC_KEY, SESSION_ID } from "./action-host.ts";
 import { settle } from "./effect-test.ts";
 import { bootRooms, FOLDER, reportBytes, reportRow, SET, type House } from "./rooms-house-world.ts";
 
@@ -187,6 +188,50 @@ test("Rooms are matched to a load report, take its airflow as a recorded decisio
     await expect
       .poll(async () => room(await a.house(), "Hall"), { timeout: 5_000 })
       .toMatchObject({ inEffect: sha, accepted: [{ cfm: 95, by: "ben@firm" }] });
+
+    const pea = await a.pea();
+    const on = { documentKey: DOC_KEY, session: SESSION_ID };
+    const search = await pea.callTool("pe_find", { query: "rooms", kind: "tool" });
+    const [tool] = search.parsed.matches as { key: string }[];
+    expect(tool.key).toBe("route:rooms.open");
+    const sheet = await pea.callTool("pe_read", { key: tool.key.replace(".open", ""), ...on });
+    const { graph, handle } = sheet.parsed.result as any;
+    const readHouse = async (): Promise<House> => {
+      const answer = await pea.callTool("pe_read", {
+        key: "route:reads.value",
+        input: { read: "rooms.house", args: { target: DOC_KEY } },
+      });
+      expect(answer.parsed, answer.text).toMatchObject({ ok: true });
+      return (answer.parsed.result as any).value;
+    };
+    const does = async (verb: string, input: object) => {
+      const { key, input: schema } = graph.verbs[verb];
+      expect(Object.keys(schema.properties)).toEqual(expect.arrayContaining(Object.keys(input)));
+      expect(Object.keys(input)).toEqual(expect.arrayContaining(schema.required));
+      const done = await pea.callTool("pe_do", { key, ...on, input });
+      expect(done.parsed, done.text).toMatchObject({ ok: true });
+    };
+    house = await readHouse();
+    const store = room(house, "Store");
+    await does("rooms.match", {
+      room: store.subject,
+      parts: [{ id: id(5) }],
+      saw: store.matchSaw,
+      work: handle,
+    });
+    house = await readHouse();
+    const { sha256: report } = house.report;
+    await does("rooms.accept-cfm", {
+      room: store.subject,
+      use: "CFMSupplyActual",
+      report,
+      cfm: 90,
+      saw: [],
+    });
+    expect(room(await a.house(), "Store")).toMatchObject({
+      accepted: [{ cfm: 90 }],
+      review: { state: "unchanged" },
+    });
 
     refusal = "Pe.Rhvac.Tool timed out after 120s";
     await a.documentChanged(2);

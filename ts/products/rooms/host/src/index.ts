@@ -1,13 +1,6 @@
 import { bindWork, type DocumentKey } from "@pe/host-contracts/agent";
 import { stateCells } from "@pe/host-contracts/agent/slots";
-import {
-  HeavyReadCache,
-  RevitRead,
-  WorkRead,
-  sha256Hex,
-  type Refused,
-  type CacheCodec,
-} from "@pe/host-core";
+import { HeavyReadCache, RevitRead, WorkRead, type Refused, type CacheCodec } from "@pe/host-core";
 import { defineRead } from "@pe/host-core/reads";
 import { product, regionCode } from "@pe/rooms-contract/product";
 import { roomsSheetSlot } from "@pe/rooms-contract/slots";
@@ -213,5 +206,3 @@ export const latestTakeoff = defineRead({
       return yield* cache.latest("takeoff", target, takeoffCaptureCodec);
     }),
 });
-
-export const takeoffContentDigest = (text: string) => sha256Hex(text);

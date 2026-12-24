@@ -368,11 +368,25 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
     await shoot("3-unreachable");
     renameSync(join(drive, "Away"), join(drive, "Projects"));
 
+    const { identifier } = (await page.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `const send = window.fetch; window.fetch = async (...args) => {
+        const sent = await new Request(...args).clone().text();
+        if (sent.includes('"decisions.folders"') && window.loading === undefined) {
+          window.loading = true;
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          window.loading = false;
+        }
+        return send(...args);
+      };`,
+    })) as { identifier: string };
+    const loading = () => page.evaluate(() => Reflect.get(window, "loading") === true);
     await go("/settings?section=host");
-    await says("Project folders");
+    await expect.poll(loading, { timeout: 8_000 }).toBe(true);
     await type("Project folder", FOLDER);
     await press("open folder");
+    expect(await loading()).toBe(true);
     await says("ana@firm");
+    await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
     await shoot("4-folder-revit-closed");
     renameSync(join(drive, "Projects"), join(drive, "Away"));
     await go("/settings?section=host");

@@ -1,3 +1,4 @@
+import { wrote } from "./write-record.ts";
 import {
   actionReceiptSchema,
   bindFile,
@@ -1399,7 +1400,7 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
           if (mode.endsWith("delivered")) await deliver();
           return reply({
             verdict: "ok",
-            touched: { kind: "wrote", transactions: ["apply"], added: 0, modified: 1, deleted: 0 },
+            touched: wrote(["apply"], { modified: [1] }),
             evidence,
             result: {
               diagnostics: [],

@@ -129,12 +129,12 @@ public sealed class RehearsalOwnerProofTests {
             Assert.That(outcome.Reason, Is.EqualTo(throwAfterCommit ? $"{residue.Detail} {StepFailure}" : residue.Detail));
             Assert.That(run.Touched, Is.TypeOf<Touched.Wrote>(), run.Error?.Message);
             var effects = (Touched.Wrote)run.Touched;
-            Assert.That(effects.Added, Is.EqualTo(1));
-            Assert.That(effects.Transactions.Single(), Does.EndWith("incident level"));
+            Assert.That(effects.Record.Added.Total, Is.EqualTo(1));
+            Assert.That(effects.Record.Transactions.Single(), Does.EndWith("incident level"));
             var touched = JObject.Parse(reply.TouchedJson!);
             Assert.That((string?)touched["kind"], Is.EqualTo("wrote"));
-            Assert.That((int?)touched["added"], Is.EqualTo(1));
-            Assert.That(touched["transactions"]!.Values<string>(), Is.EqualTo(effects.Transactions));
+            Assert.That((int?)touched["record"]!["added"]!["total"], Is.EqualTo(1));
+            Assert.That(touched["record"]!["transactions"]!.Values<string>(), Is.EqualTo(effects.Record.Transactions));
             if (preview) {
                 Assert.That(run.Error, Is.TypeOf<BridgeOperationException>());
                 Assert.That(reply.Verdict, Is.EqualTo(BridgeWire.Verdicts.Failed));
@@ -229,7 +229,7 @@ public sealed class RehearsalOwnerProofTests {
             var rollback = outcome.Restoration.Residue.Single(r => r.Kind == "rollback-failed");
             Assert.That(outcome.Reason, Does.Contain(StepFailure).And.Contain(rollback.Detail));
             Assert.That(run.Touched, Is.TypeOf<Touched.Wrote>());
-            Assert.That(((Touched.Wrote)run.Touched).Transactions.Single(), Does.EndWith("survivor level"));
+            Assert.That(((Touched.Wrote)run.Touched).Record.Transactions.Single(), Does.EndWith("survivor level"));
             Assert.That((string?)JObject.Parse(reply.TouchedJson!)["kind"], Is.EqualTo("wrote"));
             Assert.That(reply.Verdict, Is.EqualTo(BridgeWire.Verdicts.Ok));
             var wire = JObject.Parse(reply.ResultJson!);

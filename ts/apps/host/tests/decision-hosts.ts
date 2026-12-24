@@ -26,7 +26,7 @@ interface RevitFake {
   readonly reads: readonly RegisteredRead<any, any>[];
   readonly transport: Layer.Layer<RevitTransport>;
 }
-export const READ = decisionsCommands["decisions.read"].input;
+const READ = decisionsCommands["decisions.read"].input;
 export const RECORD = decisionsCommands["decisions.record"].input;
 export const SET_A = "a".repeat(32);
 export const FOLDER = "Projects/clinic";

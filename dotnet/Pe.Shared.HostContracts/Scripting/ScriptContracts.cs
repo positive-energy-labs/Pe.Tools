@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Linq;
+using Pe.Shared.RevitData;
 
 namespace Pe.Shared.HostContracts.Scripting;
 
@@ -65,33 +66,10 @@ public record ExecuteRevitScriptData(
     List<ScriptArtifactData>? Artifacts = null,
     object? Data = null,
     PodReceipt? Attribution = null,
-    ScriptChanges? Changes = null,
+    WriteReceipt? Changes = null,
     [property: Description("Failures Revit raised during execution and their outcomes. Null when the script never started.")]
     List<ScriptFailure>? Failures = null
 );
-
-[Description("Element ids of one kind of change. `Ids` holds at most 2,000 and `Total` counts them all.")]
-public record ScriptChangedIds(List<long> Ids, int Total);
-
-[Description("Net element changes observed in the target document. Kept is false after confirmed rollback and null when retention is uncertain. Commits can survive failure or cancellation. OtherDocuments reports changes in other documents separately.")]
-public record ScriptChanges(
-    ScriptChangedIds Added,
-    ScriptChangedIds Modified,
-    ScriptChangedIds Deleted,
-    List<string> Transactions,
-    bool? Kept,
-    string Summary,
-    string? Undo = null,
-    string? Ungrouped = null,
-    bool Overlapped = false,
-    string? DocumentKey = null,
-    List<ScriptDocumentChange>? OtherDocuments = null,
-    string? OpenId = null
-);
-
-[Description("Observed transactions and element counts in another document. A null Kept means the final state is uncertain.")]
-public record ScriptDocumentChange(string? DocumentKey, string? OpenId, string Title, List<string> Transactions,
-    int Added, int Modified, int Deleted, bool? Kept);
 
 [Description("What became of a failure Revit raised during a script run.")]
 [JsonConverter(typeof(StringEnumConverter))]
