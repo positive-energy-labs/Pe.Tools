@@ -159,6 +159,23 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
         ["heating is 210", true],
       ],
     ];
+    const headerOffsets = () =>
+      page.evaluate(() => {
+        const grid = document.querySelector('[aria-label="Rooms of the house"]')!;
+        const heads = [...grid.querySelectorAll("[role=columnheader]")];
+        return [...grid.querySelectorAll("[data-tone=caution]")].map((warning) =>
+          [...warning.closest("[role=row]")!.children]
+            .slice(4, 7)
+            .map((cell, i) =>
+              Math.abs(
+                cell.getBoundingClientRect().right - heads[i + 4]!.getBoundingClientRect().right,
+              ),
+            ),
+        );
+      });
+    const offsets = await headerOffsets();
+    expect(offsets).toHaveLength(2);
+    expect(Math.max(...offsets.flat())).toBeLessThanOrEqual(1);
     expect(await airflows(false)).toEqual(readable);
     await resize(1280);
     await expect.poll(() => airflows(true), { timeout: 8_000 }).toEqual(readable);
