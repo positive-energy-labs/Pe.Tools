@@ -69,6 +69,8 @@ const isDenied = (error: unknown): boolean => {
 
 function toContentError(op: ContentOp, error: unknown): ContentError {
   if (error instanceof ContentError) return error;
+  if (op === "write" || op === "remove")
+    console.warn(`Could not ${op} a home file: ${String(error)}`);
   return new ContentError({ op, code: isDenied(error) ? "denied" : "io", cause: error });
 }
 

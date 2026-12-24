@@ -47,6 +47,9 @@ import { bindProjectFolder } from "./project-home-action.ts";
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, status, message });
 
+export const windowsRootChars = (root: string) =>
+  root.replace(/^.*?\/Library\/CloudStorage\/[^/]+\//, "G:\\").length;
+
 export const decisionPlace = Effect.fn("decisions.place")(function* (folder: string, set: string) {
   const accepted = projectHomeAcceptance(folder);
   const home = yield* (yield* ContentStore)
@@ -59,7 +62,7 @@ export const decisionPlace = Effect.fn("decisions.place")(function* (folder: str
     homeId: home.value.homeId,
     set: decisionSetIdSchema.parse(set),
     label,
-    rootChars: root.length,
+    rootChars: windowsRootChars(root),
   } satisfies DecisionPlace;
 });
 

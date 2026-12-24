@@ -2,6 +2,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -70,6 +71,18 @@ test("copies and cross-role handles cannot authorize file access, including cach
   ).rejects.toThrow(/kind-minted/);
   expect(existsSync(dirname(home.path))).toBe(false);
   expect(existsSync(file.path)).toBe(false);
+});
+
+test("creating a home file where a folder already sits is refused and leaves the folder alone", () => {
+  const { root, tree } = fixture();
+  const home = homeKind(spec).in(tree.home({ tier: "user", root: join(root, "home") }));
+  mkdirSync(join(home.path, "kept"), { recursive: true });
+  writeFileSync(join(home.path, "kept", "note.txt"), "mine");
+  expect(() => storedFiles.writeHome(home, '{"n":1}', null)).toThrow(
+    expect.objectContaining({ code: "EISDIR" }),
+  );
+  expect(readdirSync(dirname(home.path))).toEqual(["value.json"]);
+  expect(readFileSync(join(home.path, "kept", "note.txt"), "utf8")).toBe("mine");
 });
 
 test("sync and async state reads share only exact bytes, including confirmed commits", async () => {
