@@ -525,6 +525,10 @@ function ScopedInbox({
     : null;
   const handles: FanVerbs = { render: commands };
   const [role, setRole] = useState<RulingDraft | null>(null);
+  const reading = data.decisions && {
+    ...data.decisions,
+    decisions: data.decisions.decisions.filter(({ key }) => key.product === "ducts"),
+  };
   const drafts = [...pendingRulings(data.draft, data.decisions), ...(role ? [role] : [])];
   const elements = ductElements(snapshot);
   const nameOf = subjectNamer(snapshot);
@@ -556,9 +560,7 @@ function ScopedInbox({
   };
   return (
     <NetworkFrame data={data}>
-      {data.decisions && (
-        <Decisions reading={data.decisions} drafts={drafts.map(drafted)} record={record} />
-      )}
+      {reading && <Decisions reading={reading} drafts={drafts.map(drafted)} record={record} />}
       {inbox && (
         <Inbox
           groups={inbox}
@@ -694,7 +696,7 @@ function ScopedNetworkPicture({
     <NetworkFrame data={data} jump={jump}>
       <DuctsPicture
         pane={pane}
-        snapshot={data.snapshotRead.state === "ready" ? snapshot : null}
+        snapshot={"value" in data.snapshotRead ? snapshot : null}
         priced={priced}
         analysis={analysis}
         source={{

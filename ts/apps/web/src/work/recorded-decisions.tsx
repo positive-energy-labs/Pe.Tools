@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   decisionKey,
   decisionsReadingSchema,
@@ -43,8 +43,7 @@ export function RecordedDecisions({
   const [text, setText] = useState("");
   const place = folder ? { folder, set } : {};
   const record = useRecordDecision(target, place);
-  const asked = JSON.stringify([target, place, about?.key]);
-  const read = useCallback(async () => {
+  const read = async () => {
     const outcome = await run(handle("decisions.read"), target, {
       ...place,
       ...(about ? { key: about.key } : {}),
@@ -56,12 +55,8 @@ export function RecordedDecisions({
           ? outcome.error
           : "The decisions were not read in time.",
     );
-  }, [asked, run]); // eslint-disable-line react-hooks/exhaustive-deps -- `asked` is every input by value
-  useEffect(() => {
-    setText("");
-    setReading(undefined);
-    void read();
-  }, [read]);
+  };
+  useEffect(() => void read(), []); // eslint-disable-line react-hooks/exhaustive-deps -- callers key this component by what it asks
   if (reading === undefined) return <OutcomeLine kind="busy" text="Reading decisions…" />;
   if (typeof reading === "string") return <OutcomeLine kind="error" text={reading} />;
   return (

@@ -817,6 +817,7 @@ export function Picture<L extends string, F extends string>({
           >
             {linkedKey && pictureDocument ? (
               <RecordedDecisions
+                key={linked!.key}
                 target={{ kind: "document", key: pictureDocument }}
                 about={{ key: linkedKey, label: `${linked!.category} ${linked!.uniqueId}` }}
               />

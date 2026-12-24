@@ -215,6 +215,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
                     caller: { kind: "human", via: "local" },
                     readOnly: true,
                   }),
+                  Effect.tapError(() => Effect.sync(() => probedProjectHomes.delete(probeKey))),
                   Effect.ignore,
                 ),
             );

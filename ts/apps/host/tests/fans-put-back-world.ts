@@ -172,6 +172,13 @@ export function fanWorld() {
         hostContractVersion: HOST_CONTRACT_VERSION,
         keys: Object.keys(answers),
       }),
+      "project.home.get": () => ({
+        state: "unbound",
+        path: null,
+        set: null,
+        from: null,
+        username: "",
+      }),
       "ducts.snapshot.roster": () => ({ ...walk, segments: [], walk: null }),
       "ducts.snapshot.walk": () => walk,
       "ducts.tables": () => ({ folder: "/ashrae", tables: {}, missing: [], unsupported: {} }),
@@ -203,7 +210,11 @@ export function fanWorld() {
 const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
 
 export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: string) {
-  const host = await bootHost({ exchange: world.exchange, ...(webRoot && { webRoot }) });
+  const host = await bootHost({
+    exchange: world.exchange,
+    asksProjectHome: true,
+    ...(webRoot && { webRoot }),
+  });
   const context = mintContext({ kind: "human", via: "local" });
   const headers = {
     "content-type": "application/json",

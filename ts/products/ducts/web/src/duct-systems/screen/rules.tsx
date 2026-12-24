@@ -104,14 +104,13 @@ export function Chips({
     </span>
   );
 }
-const COUNTED = ["catalogs", "roles", ...fanWriteSegments] as const;
+const COUNTED = ["catalogs", ...fanWriteSegments] as const;
 const STAGED_WORD: Record<(typeof COUNTED)[number], string> = {
   terminalDrops: "terminal drop",
   componentDrops: "component drop",
   catalogs: "catalog link",
   flows: "terminal flow",
   equipmentFlows: "unit flow",
-  roles: "unit role",
 };
 export function StagedRules({ priced, work }: { priced: Priced; work: LossesWork }) {
   const keys = Object.keys(priced.effective.rules).sort();
@@ -153,10 +152,7 @@ export function StagedRules({ priced, work }: { priced: Priced; work: LossesWork
       })}
       {counts.length ? <div>{counts.join(" · ")}</div> : null}
       <div className="flex items-baseline gap-2">
-        <Button
-          label="Discard every edit rule, drop, catalog link, flow and role"
-          onPress={discard}
-        >
+        <Button label="Discard every edit rule, drop, catalog link and flow" onPress={discard}>
           discard
         </Button>
       </div>

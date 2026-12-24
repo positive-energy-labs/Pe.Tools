@@ -69,6 +69,7 @@ function DecisionRow({
       onPress={() => void send(decision(), by)}
     />
   );
+  const canWithdraw = !draft && standing?.inEffect && !standing.contested;
   const withdraw = () => ({ kind: "withdrawal" as const, key, label, why });
   return (
     <li className="flex flex-col gap-1 border-b border-line py-1" data-decision={label}>
@@ -101,12 +102,14 @@ function DecisionRow({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-1">
-        <Input
-          aria-label={`Why, for ${label}`}
-          placeholder="Why"
-          value={why}
-          onChange={(event) => setWhy(event.target.value)}
-        />
+        {(draft || canWithdraw || standing?.contested) && (
+          <Input
+            aria-label={`Why, for ${label}`}
+            placeholder="Why"
+            value={why}
+            onChange={(event) => setWhy(event.target.value)}
+          />
+        )}
         {draft &&
           (draft.value === null
             ? act("Record withdrawal", withdraw, draft.by)
@@ -115,7 +118,7 @@ function DecisionRow({
                 () => ({ kind: "value", key, label, value: draft.value, why }),
                 draft.by,
               ))}
-        {!draft && standing?.inEffect && !standing.contested && act("Withdraw", withdraw)}
+        {canWithdraw && act("Withdraw", withdraw)}
       </div>
       {state.error && <OutcomeLine kind="error" text="Not recorded." detail={state.error} />}
     </li>
@@ -166,9 +169,11 @@ export function Decisions({
         </Empty>
       )}
       <ul>
-        {[...rows].map(([code, row]) => (
-          <DecisionRow key={code} row={row} refusal={problem?.message ?? null} record={record} />
-        ))}
+        {[...rows]
+          .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+          .map(([code, row]) => (
+            <DecisionRow key={code} row={row} refusal={problem?.message ?? null} record={record} />
+          ))}
       </ul>
       {heard.length > 0 && (
         <p className="text-ink-2">

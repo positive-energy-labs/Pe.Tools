@@ -92,11 +92,13 @@ function probeSse(
 async function bootLiveHost(options: {
   readonly exchange: ExchangeFn;
   readonly settingsFixture?: "readable-user" | "denied-user";
+  readonly asksProjectHome?: true;
 }) {
   const projectPointer = "Hospital";
   let projectHome = "";
   const host = await bootHost({
     exchange: options.exchange,
+    ...(options.asksProjectHome ? { asksProjectHome: true } : {}),
     projectHome: options.settingsFixture ? projectPointer : null,
     setupHomes({ isolatedRoot, firmHome, userHome }) {
       projectHome = join(isolatedRoot, "shared-drive", projectPointer, "Pe.Tools");
@@ -447,6 +449,7 @@ describe("Desktop actions and reads", () => {
     let tableCalls = 0;
 
     const host = await bootLiveHost({
+      asksProjectHome: true,
       exchange: (_sessionId, request) => {
         const body = request.body ? JSON.parse(request.body) : {};
         const opKey = String(body.key ?? body.operationKey ?? "");
@@ -474,6 +477,13 @@ describe("Desktop actions and reads", () => {
             result: volatileSnapshot,
           });
         }
+        if (opKey === "project.home.get")
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: { state: "unbound", path: null, set: null, from: null, username: "" },
+          });
         if (opKey === "ducts.tables") {
           tableCalls++;
           return jsonReply({
