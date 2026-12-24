@@ -37,6 +37,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { contentHomes, refreshProjectContent } from "./content-roots.ts";
+import { seedCopiedSet } from "./decisions-verbs.ts";
 import { openProjectFolder } from "./file-homes.ts";
 import { lastPersonState } from "./last-person.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
@@ -165,6 +166,13 @@ export function gatewayExecutor(
     readonly homesServices?: Context.Context<HomesServices>;
   },
 ): CoreCommand<Record<string, unknown>, PreparedGateway> {
+  const seedCopy = (value: unknown) =>
+    key === "project.home.answer" && options?.homesServices
+      ? seedCopiedSet(value).pipe(
+          Effect.provide(options.homesServices),
+          Effect.mapError((error) => mapGatewayError(key, error)),
+        )
+      : Effect.succeed(null);
   const validateInput = (
     input: unknown,
     metadata: Awaited<ReturnType<typeof operationDefinition>>,
@@ -589,6 +597,7 @@ export function gatewayExecutor(
           }
 
           yield* productTry("step.check", () => stepCheck(key, body)(value));
+          yield* seedCopy(value);
 
           let result = value;
           if (isViewImage(key)) {
@@ -632,6 +641,7 @@ export function gatewayExecutor(
           }
           const value = yield* stepResult({ ...finalStep, stepId: prepared.stepId });
           yield* productTry("step.check", () => stepCheck(key, prepared.input)(value));
+          yield* seedCopy(value);
           return { result: value };
         }),
     },

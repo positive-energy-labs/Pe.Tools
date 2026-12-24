@@ -1,0 +1,446 @@
+import {
+  decisionBytes,
+  decisionKey,
+  decisionSubject,
+  decisionSubjects,
+  decisionSubjectSchema,
+  decisionsReadRequestSchema,
+  decisionsRecordRequestSchema,
+  personKeySchema,
+  uniqueIdSchema,
+  type DecisionKey,
+} from "@pe/host-contracts/agent";
+import { useHomesConfig } from "@pe/host-contracts/node/product-paths";
+import { ContentStore, hostCoreLayer, sha256Hex } from "@pe/host-core";
+import { citeDocument, citedDocument } from "@pe/host-core/decisions";
+import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { expect, test } from "vite-plus/test";
+import type { z } from "zod";
+import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
+import {
+  decisionPlace,
+  readDecisionsVerb,
+  recordDecisionVerb,
+  seedCopiedSet,
+} from "../src/decisions-verbs.ts";
+import {
+  DesktopHostConfig,
+  desktopCacheDbPath,
+  desktopPeDbPath,
+  resolveDesktopHostConfig,
+} from "../src/desktop-config.ts";
+import { LastPersonLive, lastPersonState, sawPerson } from "../src/last-person.ts";
+import { desktopCacheDbLayer } from "../src/local/cache-db.ts";
+import { desktopContentStoreLayer } from "../src/local/content-store.ts";
+import { settle } from "./effect-test.ts";
+
+const SET_A = "a".repeat(32);
+const SET_B = "b".repeat(32);
+const FOLDER = "Projects/clinic";
+const human = { kind: "human", via: "local" } as const;
+const subject = (id: string) =>
+  decisionSubject({ keyKind: "UniqueId", key: uniqueIdSchema.parse(id) });
+const keyOf = (key: Parameters<typeof decisionKey>[0]): DecisionKey =>
+  JSON.parse(JSON.stringify(decisionKey(key)));
+const JOIN = keyOf({
+  product: "ducts",
+  cell: "verdict",
+  ruling: "join",
+  subject: subject("duct-1"),
+});
+const ROOM = keyOf({ product: "rooms", cell: "cfm", subject: subject("room-7") });
+
+function shared(onTestFinished: (fn: () => void | Promise<void>) => void) {
+  const base = mkdtempSync(join(tmpdir(), "pe-decisions-"));
+  const drive = join(base, "drive");
+  const env = (name: string, value: string) => {
+    mkdirSync(value, { recursive: true });
+    const old = process.env[name];
+    process.env[name] = value;
+    onTestFinished(() => {
+      if (old === undefined) delete process.env[name];
+      else process.env[name] = old;
+    });
+  };
+  env("PE_TOOLS_SHARED_ROOT", join(drive, "Software", "Pe.Tools"));
+  const previous = useHomesConfig(undefined);
+  onTestFinished(() => {
+    useHomesConfig(previous);
+  });
+  mkdirSync(join(drive, FOLDER), { recursive: true });
+
+  const host = (name: string) => {
+    env("PE_TOOLS_PRODUCT_HOME", join(base, name, "user"));
+    env("PE_HOST_RUNTIME_ROOT", join(base, name, "runtime"));
+    const config = resolveDesktopHostConfig();
+    const cachePath = desktopCacheDbPath(config);
+    mkdirSync(join(cachePath, ".."), { recursive: true });
+    const reads: string[] = [];
+    const counted = Layer.effect(
+      ContentStore,
+      Effect.map(ContentStore, (store) =>
+        ContentStore.of({
+          ...store,
+          read: (at) => {
+            reads.push(at.relPath);
+            return store.read(at);
+          },
+        }),
+      ),
+    ).pipe(Layer.provide(desktopContentStoreLayer({ config })));
+    let scope = Scope.makeUnsafe();
+    const boot = () =>
+      settle(
+        Layer.buildWithScope(
+          Layer.mergeAll(LastPersonLive, hostCoreLayer()).pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                createInMemoryTestLayer().layer,
+                counted,
+                desktopCacheDbLayer(cachePath),
+                DesktopHostConfig.layer(config),
+              ),
+            ),
+          ),
+          scope,
+        ),
+      );
+    let ctx: Promise<Awaited<ReturnType<typeof boot>>> | undefined;
+    const stop = async () => {
+      await settle(Scope.close(scope, Exit.void));
+      closeSharedPeDb(desktopPeDbPath(config));
+      ctx = undefined;
+      scope = Scope.makeUnsafe();
+    };
+    onTestFinished(stop);
+    const run = async <A, E>(effect: Effect.Effect<A, E, any>) =>
+      settle(
+        Effect.result(effect).pipe(
+          Effect.provide((await (ctx ??= boot())) as Context.Context<any>),
+        ),
+      );
+    const record = (
+      input: z.input<typeof decisionsRecordRequestSchema>,
+      caller: Parameters<typeof recordDecisionVerb>[2] = human,
+    ) => run(recordDecisionVerb(decisionsRecordRequestSchema.parse(input), undefined, caller));
+    const read = (set = SET_A, key?: DecisionKey, folder = FOLDER) =>
+      run(readDecisionsVerb(decisionsReadRequestSchema.parse({ folder, set, key }), undefined));
+    return {
+      run,
+      record,
+      read,
+      reads,
+      stop,
+      cachePath,
+      saw: (person: string) => sawPerson(lastPersonState(config), person),
+    };
+  };
+  const store = join(drive, FOLDER, "Pe.Tools", ".pe");
+  return { base, drive, store, files: (set: string) => join(store, "decisions", set), host };
+}
+
+const ok = <A, E>(result: {
+  readonly _tag: string;
+  readonly success?: A;
+  readonly failure?: E;
+}) => {
+  if (result._tag !== "Success") throw Error(`refused: ${JSON.stringify(result.failure)}`);
+  return result.success as A;
+};
+const value = (key: DecisionKey, cfm: number | string, why: string) => ({
+  kind: "value" as const,
+  key,
+  label: "Supply airflow",
+  value: cfm,
+  unit: "CFM",
+  why,
+});
+
+test("A decision recorded on one computer is read on a coworker's, with its author, its cited document and both sides of a disagreement", async ({
+  onTestFinished,
+}) => {
+  const { base, drive, store, files, host } = shared(onTestFinished);
+  const a = host("ana");
+  const b = host("ben");
+  const at = { folder: FOLDER, set: SET_A };
+
+  expect(await a.record({ ...at, decision: value(ROOM, 420, "report"), saw: [] })).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "Refused", problem: "decision.person-unknown" },
+  });
+  expect(existsSync(store)).toBe(false);
+  expect(ok(await b.read())).toEqual({ decisions: [], heard: [] });
+
+  a.saw("ana@firm");
+  b.saw("ben@firm");
+  const report = join(base, "load-report.pdf");
+  writeFileSync(report, "%PDF room 7 needs 420 CFM");
+  const first = ok(
+    await a.record({
+      ...at,
+      decision: value(ROOM, 420, "The load report says 420."),
+      saw: [],
+      citePath: report,
+    }),
+  );
+  expect(first).toMatchObject({ recorded: true, standing: { contested: false } });
+  if (!first.recorded) throw Error("unreachable");
+  expect(readdirSync(files(SET_A))).toEqual([`${first.sha256}.json`]);
+
+  const seen = ok(await b.read());
+  expect(seen.decisions).toHaveLength(1);
+  expect(seen.decisions[0]).toMatchObject({
+    key: ROOM,
+    contested: false,
+    replaces: [first.sha256],
+    inEffect: {
+      sha256: first.sha256,
+      decision: {
+        value: 420,
+        unit: "CFM",
+        recordedBy: "ana@firm",
+        proposedBy: { kind: "person", key: "ana@firm" },
+        why: "The load report says 420.",
+        replaces: [],
+      },
+    },
+  });
+  expect(seen.heard).toEqual([
+    { person: "ana@firm", lastRecordedAt: seen.decisions[0]!.inEffect!.decision.recordedAt },
+  ]);
+
+  const cited = seen.decisions[0]!.inEffect!.decision;
+  if (cited.kind !== "value" || !cited.citation) throw Error("the citation was not stored");
+  const place = ok(await b.run(decisionPlace(FOLDER, SET_A)));
+  const opened = ok(await b.run(citedDocument(place, cited.citation)));
+  expect(new TextDecoder().decode(Option.getOrThrow(opened))).toBe("%PDF room 7 needs 420 CFM");
+  writeFileSync(join(store, "blobs", cited.citation), "%PDF room 7 nee");
+  expect(Option.isNone(ok(await b.run(citedDocument(place, cited.citation))))).toBe(true);
+  expect(ok(await a.run(citeDocument(place, readFileSync(report))))).toBe(cited.citation);
+  expect(Option.isSome(ok(await b.run(citedDocument(place, cited.citation))))).toBe(true);
+
+  const late = decisionBytes({
+    v: 1,
+    kind: "value",
+    key: JOIN,
+    label: "Ignore this join",
+    value: "ignore",
+    recordedBy: personKeySchema.parse("cy@firm"),
+    recordedAt: "2031-01-01T00:00:00.000Z",
+    proposedBy: { kind: "pea" },
+    why: "Stub left for a future tenant.",
+    replaces: [],
+  });
+  const lateName = `${sha256Hex(late)}.json`;
+  writeFileSync(join(files(SET_A), lateName), late.slice(0, 40));
+  writeFileSync(join(files(SET_A), `${"c".repeat(64)}.json`), late);
+  writeFileSync(join(files(SET_A), `${lateName}.tmp`), late);
+  writeFileSync(join(files(SET_A), "notes.txt"), "not a decision");
+  expect(ok(await b.read()).decisions.map((d) => d.key)).toEqual([ROOM]);
+  expect(ok(await b.read()).decisions.map((d) => d.key)).toEqual([ROOM]);
+  writeFileSync(join(files(SET_A), lateName), late);
+  const whole = ok(await b.read());
+  expect(whole.decisions.map((d) => d.key.product).sort()).toEqual(["ducts", "rooms"]);
+  expect(whole.heard.map((h) => h.person)).toEqual(["ana@firm", "cy@firm"]);
+
+  b.reads.length = 0;
+  await b.read();
+  expect(b.reads.filter((path) => path.endsWith(`${first.sha256}.json`))).toEqual([]);
+  expect(b.reads.filter((path) => path.endsWith(lateName))).toEqual([]);
+
+  const anaFile = join(files(SET_A), `${first.sha256}.json`);
+  renameSync(anaFile, join(base, "not-synced-yet"));
+  await sleep(5);
+  const second = ok(
+    await b.record({ ...at, decision: value(ROOM, 400, "Diffuser limit."), saw: [] }),
+  );
+  if (!second.recorded) throw Error("ben saw nothing open, so his value records");
+  renameSync(join(base, "not-synced-yet"), anaFile);
+
+  for (const reader of [a, b]) {
+    const both = ok(await reader.read(SET_A, ROOM)).decisions[0]!;
+    expect(both.contested).toBe(true);
+    expect(both.open.map((file) => file.sha256)).toEqual([second.sha256, first.sha256]);
+    expect(both.inEffect).toMatchObject({ sha256: second.sha256, decision: { value: 400 } });
+  }
+
+  const count = readdirSync(files(SET_A)).length;
+  const stale = ok(
+    await a.record({ ...at, decision: value(ROOM, 430, "Split it."), saw: [first.sha256] }),
+  );
+  expect(stale).toMatchObject({ recorded: false, standing: { contested: true } });
+  expect(stale.standing.replaces.sort()).toEqual([first.sha256, second.sha256].sort());
+  expect(readdirSync(files(SET_A)).length).toBe(count);
+
+  await sleep(5);
+  const closed = ok(
+    await a.record(
+      {
+        ...at,
+        decision: value(ROOM, 430, "Split it."),
+        saw: stale.standing.replaces,
+        proposedBy: { kind: "pea" },
+      },
+      human,
+    ),
+  );
+  if (!closed.recorded) throw Error("ana saw both, so her value closes them");
+  expect(closed.standing).toMatchObject({ contested: false, replaces: [closed.sha256] });
+  const settled = ok(await b.read(SET_A, ROOM)).decisions[0]!;
+  expect(settled.inEffect?.decision).toMatchObject({
+    value: 430,
+    proposedBy: { kind: "pea" },
+    acceptedBy: "ana@firm",
+    replaces: [first.sha256, second.sha256].sort(),
+  });
+
+  renameSync(join(files(SET_A), `${second.sha256}.json`), join(base, "not-synced-yet"));
+  expect(ok(await b.read(SET_A, ROOM)).decisions[0]!.replaces).toEqual([closed.sha256]);
+  renameSync(join(base, "not-synced-yet"), join(files(SET_A), `${second.sha256}.json`));
+
+  const byPea = ok(
+    await b.record(
+      { ...at, decision: value(JOIN, "connect", "They share a plenum."), saw: [sha256Hex(late)] },
+      { kind: "pea", context: "t3:t1:u1", thread: "t1" },
+    ),
+  );
+  expect(byPea.standing.inEffect?.decision).toMatchObject({
+    recordedBy: "ben@firm",
+    proposedBy: { kind: "pea" },
+  });
+  expect(byPea.standing.inEffect?.decision.acceptedBy).toBeUndefined();
+
+  await sleep(5);
+  const withdrawn = ok(
+    await b.record({
+      ...at,
+      decision: { kind: "withdrawal", key: ROOM, label: "Supply airflow", why: "Room removed." },
+      saw: [closed.sha256],
+    }),
+  );
+  expect(withdrawn).toMatchObject({
+    recorded: true,
+    standing: { inEffect: null, contested: false, open: [{ decision: { kind: "withdrawal" } }] },
+  });
+  expect(
+    await b.record({
+      ...at,
+      decision: {
+        kind: "withdrawal",
+        key: keyOf({ product: "rooms", cell: "cfm", subject: subject("room-8") }),
+        label: "Supply airflow",
+        why: "",
+      },
+      saw: [],
+    }),
+  ).toMatchObject({ _tag: "Failure", failure: { problem: "decision.nothing-to-withdraw" } });
+
+  const heard = Object.fromEntries(
+    ok(await a.read()).heard.map(({ person, lastRecordedAt }) => [person, lastRecordedAt]),
+  );
+  expect(Object.keys(heard).sort()).toEqual(["ana@firm", "ben@firm", "cy@firm"]);
+  expect(heard["ana@firm"]).toBe(settled.inEffect!.decision.recordedAt);
+  expect(heard["ben@firm"]).toBe(withdrawn.standing.open[0]!.decision.recordedAt);
+  expect(heard["cy@firm"]).toBe("2031-01-01T00:00:00.000Z");
+
+  const before = ok(await b.read());
+  await b.stop();
+  expect(existsSync(b.cachePath)).toBe(true);
+  for (const suffix of ["", "-wal", "-shm"]) rmSync(b.cachePath + suffix, { force: true });
+  b.reads.length = 0;
+  expect(ok(await b.read())).toEqual(before);
+  expect(b.reads.length).toBeGreaterThan(0);
+  expect(existsSync(b.cachePath)).toBe(true);
+
+  const stamp = { state: "bound", path: FOLDER, set: SET_B, from: SET_A, username: "ana@firm" };
+  expect(ok(await a.run(seedCopiedSet({ ...stamp, from: null })))).toBeNull();
+  expect(ok(await a.run(seedCopiedSet({ ...stamp, state: "moved-or-copy" })))).toBeNull();
+  const wholeFiles = readdirSync(files(SET_A)).filter(
+    (name) =>
+      /^[0-9a-f]{64}\.json$/.test(name) &&
+      sha256Hex(readFileSync(join(files(SET_A), name))) === name.slice(0, 64),
+  );
+  expect(ok(await a.run(seedCopiedSet(stamp)))).toEqual({ from: SET_A, files: wholeFiles.length });
+  expect(readdirSync(files(SET_B)).sort()).toEqual(wholeFiles.sort());
+  const copied = ok(await b.read(SET_B));
+  expect(copied).toEqual(ok(await b.read(SET_A)));
+
+  rmSync(join(files(SET_B), wholeFiles[0]!));
+  writeFileSync(join(files(SET_B), wholeFiles[1]!), "half a co");
+  expect(readdirSync(files(SET_B))).toHaveLength(wholeFiles.length - 1);
+  expect(ok(await a.run(seedCopiedSet(stamp)))).toEqual({ from: SET_A, files: wholeFiles.length });
+  expect(ok(await a.read(SET_B))).toEqual(copied);
+  for (const name of wholeFiles)
+    expect(readFileSync(join(files(SET_B), name))).toEqual(readFileSync(join(files(SET_A), name)));
+
+  await sleep(5);
+  const diverged = ok(
+    await b.record({
+      folder: FOLDER,
+      set: SET_B,
+      decision: value(JOIN, "ignore", "The copy keeps the stub."),
+      saw: [byPea.recorded ? byPea.sha256 : ""],
+    }),
+  );
+  expect(diverged.recorded).toBe(true);
+  expect(ok(await a.read(SET_A, JOIN)).decisions[0]!.inEffect?.decision).toMatchObject({
+    value: "connect",
+  });
+  expect(ok(await a.read(SET_B, JOIN)).decisions[0]!.inEffect?.decision).toMatchObject({
+    value: "ignore",
+    replaces: [byPea.recorded ? byPea.sha256 : ""],
+  });
+  expect(readdirSync(files(SET_A)).filter((name) => wholeFiles.includes(name))).toHaveLength(
+    wholeFiles.length,
+  );
+
+  const deep = `Projects/${"x".repeat(160)}`;
+  mkdirSync(join(drive, deep), { recursive: true });
+  const long = await a.record({
+    folder: deep,
+    set: SET_A,
+    decision: value(ROOM, 1, "too deep"),
+    saw: [],
+  });
+  expect(long).toMatchObject({ _tag: "Failure", failure: { problem: "decision.path-too-long" } });
+  expect(readdirSync(join(drive, deep))).toEqual([]);
+
+  renameSync(join(drive, FOLDER), join(drive, "Projects", "offline"));
+  for (const refused of [
+    await b.read(),
+    await b.record({ ...at, decision: value(ROOM, 2, "offline"), saw: [] }),
+  ])
+    expect(refused).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "Refused", problem: "decision.folder-unreachable", status: 503 },
+    });
+  renameSync(join(drive, "Projects", "offline"), join(drive, FOLDER));
+  expect(ok(await b.read())).toEqual(before);
+});
+
+test("A nested link written as outer/inner is refused as a decision subject", () => {
+  const nested = (links: string[]) =>
+    decisionSubjects.subjectCode({
+      keyKind: "UniqueId",
+      key: uniqueIdSchema.parse("element-1"),
+      placement: { host: "", links: links.map((link) => uniqueIdSchema.parse(link)) },
+    });
+  expect(decisionSubjectSchema.safeParse(nested(["outer", "inner"])).success).toBe(true);
+  const joined = decisionSubjectSchema.safeParse(nested(["outer/inner"]));
+  expect(joined.success).toBe(false);
+  expect(joined.error?.issues[0]?.message).toContain("never 'outer/inner'");
+});
