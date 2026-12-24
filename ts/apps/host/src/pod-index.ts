@@ -48,6 +48,7 @@ type Entrypoint = {
   name: string | null;
   description: string | null;
   icon?: string;
+  everyMinutes?: number;
 };
 export type PackageMember = {
   path: string;
@@ -73,7 +74,6 @@ export type AdmittedPackage = {
   folder: string;
   directory: string;
   entrypoints: Entrypoint[];
-  jobs: z.infer<typeof jobsSchema>;
   members: PackageMember[];
   diagnostics: MemberIssue[];
   contributions: PackageContribution[];
@@ -100,19 +100,6 @@ export type PackageDiscoveryOptions = {
   ) => Promise<PackageListing>;
 };
 
-const jobsSchema = z
-  .array(
-    z.strictObject({
-      sourcePath: packageMemberPathSchema.refine(
-        (path) => path.endsWith(".ts"),
-        "must be a .ts file",
-      ),
-      everyMinutes: z.int().min(1).max(1440),
-    }),
-  )
-  .max(32)
-  .default([]);
-
 export const packageDiscoveryTimeoutMs = 5_000;
 const backgroundHomeTimeoutMs = 45_000;
 const staleInFlightMs = 60_000;
@@ -122,7 +109,7 @@ const FATAL = new Set(["PackageMemberInvalid", "DuplicatePodId"]);
 const DEBRIS = new Set(
   ".state output bin obj node_modules .git .vs .idea .cache cache dist .artifacts".split(" "),
 );
-const ENTRYPOINT_KEYS = new Set(["sourcePath", "name", "description", "icon"]);
+const ENTRYPOINT_KEYS = new Set(["sourcePath", "name", "description", "icon", "everyMinutes"]);
 
 export class PackageDiscoveryExceeded extends Error {
   readonly code = "pod.discovery.exceeded";
@@ -353,10 +340,14 @@ function parseEntrypoints(
         throw Error("Unknown entrypoint field; sourcePath is its identity");
       const path = packageMemberPathSchema.parse(e.sourcePath);
       if (
-        !isCompilerSource(path) ||
+        !(isCompilerSource(path) || path.endsWith(".ts")) ||
         out.some((i) => i.sourcePath.toLowerCase() === path.toLowerCase())
       )
         throw Error("Invalid or duplicate script sourcePath");
+      const everyMinutes =
+        e.everyMinutes === undefined ? undefined : z.int().min(1).max(1440).parse(e.everyMinutes);
+      if (everyMinutes !== undefined && !path.endsWith(".ts"))
+        throw Error(`${path}: only a .ts script can run on an interval`);
       const icon = e.icon === undefined ? undefined : packageMemberPathSchema.parse(e.icon);
       if (icon !== undefined && (!imageMediaType(icon) || !members.some((m) => m.path === icon)))
         throw Error(`${path}: icon '${icon}' must be an admitted image member`);
@@ -365,6 +356,7 @@ function parseEntrypoints(
         name: typeof e.name === "string" ? e.name : null,
         description: typeof e.description === "string" ? e.description : null,
         ...(icon === undefined ? {} : { icon }),
+        ...(everyMinutes === undefined ? {} : { everyMinutes }),
       });
       if (!members.some((m) => m.path === path))
         diagnostics.push(
@@ -389,12 +381,6 @@ async function readPackageDirectory(
   const value = parseJson(manifest.bytes);
   packageIdSchema.parse(value?.id);
   const entrypoints = parseEntrypoints(value.entrypoints, members, diagnostics);
-  const jobs = jobsSchema.safeParse(value.jobs);
-  if (!jobs.success)
-    diagnostics.push(problem("InvalidJob", "pod.json", z.prettifyError(jobs.error)));
-  for (const job of jobs.data ?? [])
-    if (!members.some((m) => m.path === job.sourcePath))
-      diagnostics.push(problem("MissingJob", job.sourcePath, "Job has no admitted source file."));
   const contributions = members.flatMap((m) => {
     const kind = memberKind(m.path, entrypoints);
     if (!kind) return [];
@@ -427,7 +413,6 @@ async function readPackageDirectory(
     directory,
     members,
     entrypoints,
-    jobs: jobs.data ?? [],
     diagnostics: projectDiagnostics(value.id, diagnostics),
     contributions,
   };

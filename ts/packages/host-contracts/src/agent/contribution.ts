@@ -49,7 +49,7 @@ const contributionReferenceSchema = z
     if (packageId === "pages") return kind === "page" && pageFolder.test(path);
     if (packageId === "skills" || packageId === "product")
       return kind === "skill" && /^skills\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path);
-    if (kind === "script") return /\.csx?$/i.test(path);
+    if (kind === "script") return /\.(csx?|ts)$/i.test(path);
     if (kind === "page") return /^pages\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path);
     if (kind === "skill") return /^skills\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path);
     return true;

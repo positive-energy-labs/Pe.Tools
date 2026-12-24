@@ -5,6 +5,7 @@ import {
   podSdkDirectory,
   podTsconfigPath,
 } from "@pe/host-contracts/node/service-identity";
+import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { activePackages, listPackages, productPodsRoots } from "./pod-index.ts";
@@ -41,11 +42,16 @@ export function runPodJobs(everyMs = 60_000) {
     const pods = await activePackages(listing.packages);
     if (stopped) return;
     const wanted = new Set(
-      pods.flatMap((pod) => pod.jobs.map((job) => join(pod.directory, job.sourcePath))),
+      pods.flatMap((pod) =>
+        pod.entrypoints.flatMap((each) =>
+          each.everyMinutes ? [join(pod.directory, each.sourcePath)] : [],
+        ),
+      ),
     );
     for (const [file, { child }] of jobs) if (!wanted.has(file)) child?.kill();
     for (const pod of pods)
-      for (const { sourcePath, everyMinutes } of pod.jobs) {
+      for (const { sourcePath, everyMinutes } of pod.entrypoints) {
+        if (!everyMinutes) continue;
         const file = join(pod.directory, sourcePath);
         const held = jobs.get(file);
         if (held?.child || Date.now() - (held?.at ?? 0) < everyMinutes * 60_000) continue;
@@ -76,4 +82,43 @@ export function runPodJobs(everyMs = 60_000) {
     clearInterval(timer);
     for (const { child } of jobs.values()) child?.kill();
   };
+}
+
+export function runPodScript(
+  file: string,
+  {
+    context,
+    input,
+    timeoutSeconds = 120,
+  }: { context: string; input?: unknown; timeoutSeconds?: number },
+) {
+  return new Promise<{ exitCode: number | null; output: unknown; problems: string }>((resolve) => {
+    const child = spawnHostChild(
+      "pod-script",
+      process.execPath,
+      [...podNodeArgs(file), JSON.stringify(input ?? {})],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        env: { ...process.env, [HOST_CONTEXT_VARIABLE]: context },
+      },
+    );
+    let out = "";
+    let problems = "";
+    child.stdout?.on("data", (chunk) => (out = (out + String(chunk)).slice(0, 64_000)));
+    child.stderr?.on("data", (chunk) => (problems = (problems + String(chunk)).slice(-4000)));
+    const timer = setTimeout(() => child.kill(), timeoutSeconds * 1000);
+    const done = (exitCode: number | null, failure = "") => {
+      clearTimeout(timer);
+      let output: unknown = out.trim();
+      try {
+        output = JSON.parse(out);
+      } catch {}
+      resolve({ exitCode, output, problems: (problems + failure).trim() });
+    };
+    child.on("error", (error) => done(null, String(error)));
+    child.on("exit", (code) =>
+      done(code, code === null ? `stopped after ${timeoutSeconds} s` : ""),
+    );
+  });
 }

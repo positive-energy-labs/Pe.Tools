@@ -69,7 +69,7 @@ public sealed class ShippedPodCompilationTests {
             var bundle = Capture(folder);
             var manifest = PodManifestValidator.ValidateJson(File.ReadAllText(Path.Combine(folder, "pod.json"))).Manifest
                 ?? throw new AssertionException($"Shipped Pod '{folder}' has an invalid manifest.");
-            foreach (var entrypoint in manifest.Entrypoints) {
+            foreach (var entrypoint in manifest.Entrypoints.Where(entry => !entry.SourcePath.EndsWith(".ts", StringComparison.Ordinal))) {
                 var normalized = ScriptPodSourceNormalizer.Normalize(bundle, entrypoint.SourcePath);
                 var result = compiler.Compile(normalized.SourceSet, references, projectUsings);
                 Assert.That(new ScriptEntryPointResolver(nameof(PeScriptContainer))

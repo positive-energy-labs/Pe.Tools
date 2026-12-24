@@ -47,7 +47,6 @@ public static class PodManifestValidator {
         "version",
         "description",
         "entrypoints",
-        "jobs",
         "for",
     };
 
@@ -55,7 +54,8 @@ public static class PodManifestValidator {
         "sourcePath",
         "name",
         "description",
-        "icon"
+        "icon",
+        "everyMinutes"
     };
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

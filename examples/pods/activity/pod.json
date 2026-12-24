@@ -4,10 +4,30 @@
   "name": "Activity",
   "version": "0.2.0",
   "description": "Views of this machine's recorded activity, read through shell.activity, and jobs that add to it: Google Chat messages and Google Meet calls from an attached browser, calendar events and recorded meetings through the firm's gateway.",
-  "jobs": [
-    { "sourcePath": "jobs/google-chat.ts", "everyMinutes": 5 },
-    { "sourcePath": "jobs/google-meet.ts", "everyMinutes": 1 },
-    { "sourcePath": "jobs/calendar.ts", "everyMinutes": 15 },
-    { "sourcePath": "jobs/fireflies.ts", "everyMinutes": 15 }
+  "entrypoints": [
+    {
+      "sourcePath": "jobs/google-chat.ts",
+      "name": "Copy Google Chat activity",
+      "description": "Adds one activity row per Google Chat message of the last two weeks, with conversation and sender and no text, read from an attached browser.",
+      "everyMinutes": 5
+    },
+    {
+      "sourcePath": "jobs/google-meet.ts",
+      "name": "Watch Google Meet calls",
+      "description": "Stays running and adds an activity row for each stretch of a Google Meet call in an attached browser: presenting, microphone and camera.",
+      "everyMinutes": 1
+    },
+    {
+      "sourcePath": "jobs/calendar.ts",
+      "name": "Copy calendar events",
+      "description": "Adds timed Google Calendar events of the last two weeks to the activity read, through the firm's gateway.",
+      "everyMinutes": 15
+    },
+    {
+      "sourcePath": "jobs/fireflies.ts",
+      "name": "Copy recorded meetings",
+      "description": "Adds meetings Fireflies recorded in the last two weeks to the activity read, through the firm's gateway.",
+      "everyMinutes": 15
+    }
   ]
 }
