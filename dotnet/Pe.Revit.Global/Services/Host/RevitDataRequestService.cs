@@ -75,6 +75,10 @@ internal sealed class RevitDataRequestService {
     private static TakeoffCandidatesData GetTakeoffCandidatesCore(TakeoffCandidatesRequest request, ProjectDocument activeDocument) =>
         RunTakeoff(activeDocument.Value, document => new TakeoffCandidatesData(TakeoffAtlas.CandidateRegions(document, request)));
 
+    [Op("rooms.envelope", OpSubject.View, OpTouches.Geometry, Does = "Read the building envelope of the rooms drawn on plan views for a heating and cooling load: room faces with true direction and what is behind them, ceiling heights, what is above and below, windows, doors and skylights with size and overhang, and the construction types in use. Anything it cannot read says unresolved.", Title = "Read Rooms Envelope", Finds = ["rooms", "envelope", "loads", "manual-j", "windows", "orientation", "true-north", "overhang", "ceiling-height"], Cost = OpCost.Expensive)]
+    private static RoomsEnvelopeResponse GetRoomsEnvelopeCore(RoomsEnvelopeRequest request, ProjectDocument activeDocument) =>
+        RunTakeoff(activeDocument.Value, document => new RoomsEnvelopeResponse(DocumentReading.Here(document), RoomsEnvelope.Read(document, request)));
+
     [Op("takeoffs.record-replacements", OpSubject.Document, OpTouches.Metadata, Internal = true, Does = "Read replacement evidence for unreadable Rooms and Takeoff registry records.", Title = "Read Takeoff Record Replacements", Finds = ["takeoffs", "rooms", "records", "replacement"], Cost = OpCost.Bounded)]
     private static TakeoffRecordReplacements GetTakeoffRecordReplacements(NoRequest _, ProjectDocument document) =>
         TakeoffRecords.Replacements(document.Value);

@@ -1,13 +1,14 @@
-import { createReadStream, statSync, writeFileSync, renameSync } from "node:fs";
+import { createReadStream, renameSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 
-const [msi, portFile] = process.argv.slice(2);
-const name = basename(msi);
-const length = statSync(msi).size;
+const [folder, portFile] = process.argv.slice(2);
 const server = createServer(async (request, response) => {
-  if (request.url !== `/${name}` || !["GET", "HEAD"].includes(request.method)) {
+  const name = basename(request.url);
+  const path = join(folder, name);
+  const length = name.endsWith(".msi") && statSync(path, { throwIfNoEntry: false })?.size;
+  if (!length || !["GET", "HEAD"].includes(request.method)) {
     response.writeHead(404).end();
     return;
   }
@@ -20,8 +21,7 @@ const server = createServer(async (request, response) => {
     return;
   }
   try {
-    await pipeline(createReadStream(msi), response);
-    process.stdout.write(`Served ${name} (${length} bytes)\n`);
+    await pipeline(createReadStream(path), response);
   } catch (error) {
     process.stderr.write(`Asset transfer interrupted: ${error.code ?? error.message}\n`);
   }

@@ -44,7 +44,7 @@ After a write, read the result back through a different path. Call a failure old
 Revit, WPF, installers and signing need an interactive Windows desktop. Portable work belongs on Linux.
 
 - Another machine runs your commit, not your edits. Send a script's path, not its text.
-- CI builds and test-installs every installer; read that result first. Local time goes only to what CI cannot reach: Revit, Windows 11 trust prompts, a standard user, automatic updates. Use `python tools/release-sandbox/sandbox.py`.
+- CI builds and test-installs every installer (the `prove` job of `.github/workflows/installer-candidate.yml` runs `tools/release-sandbox/Lifecycle.ps1`); read that result first. Dispatch it with `artifact_run_id` to prove an earlier candidate without packing. Local time goes only to what CI cannot reach: Revit, Windows 11 trust prompts, a standard user, the live GitHub download of an update. Use `python tools/release-sandbox/sandbox.py`; a release needs one `run --smart-app-control` pass.
 - Put JSON and patterns in files, never inline in PowerShell. In Git Bash, set `MSYS_NO_PATHCONV=1` before passing an argument that starts with `/`. Never write source with PowerShell redirection.
 - If only a person can do a step, give them every such step at once.
 

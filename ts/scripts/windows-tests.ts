@@ -8,7 +8,7 @@ if (!list && process.platform !== "win32") throw new Error("Windows only; use --
 const root = join(import.meta.dirname, "..");
 const files = execFileSync(
   "git",
-  ["grep", "-lE", String.raw`process\.platform [!=]== "win32"`, "--", "*.test.ts"],
+  ["grep", "-lE", String.raw`process\.platform [!=]== "win32"`, "--", "*.test.ts", "*.test.mjs"],
   { cwd: root, encoding: "utf8" },
 )
   .split("\n")
@@ -23,13 +23,21 @@ const byPackage = Map.groupBy(files, (file) => {
 
 const failed: string[] = [];
 for (const [pkg, tests] of byPackage) {
-  const command = `pnpm exec vp test run ${tests.map((file) => relative(pkg, file).replaceAll("\\", "/")).join(" ")}`;
-  console.log(`> ${relative(root, pkg)}: ${command}`);
-  if (list) continue;
-  try {
-    execSync(command, { cwd: pkg, stdio: "inherit" });
-  } catch {
-    failed.push(relative(root, pkg));
+  const paths = tests.map((file) => relative(pkg, file).replaceAll("\\", "/"));
+  for (const [runner, suffix] of [
+    ["pnpm exec vp test run", ".ts"],
+    ["node --test", ".mjs"],
+  ]) {
+    const selected = paths.filter((path) => path.endsWith(suffix));
+    if (!selected.length) continue;
+    const command = `${runner} ${selected.join(" ")}`;
+    console.log(`> ${relative(root, pkg)}: ${command}`);
+    if (list) continue;
+    try {
+      execSync(command, { cwd: pkg, stdio: "inherit" });
+    } catch {
+      failed.push(`${relative(root, pkg)} (${runner})`);
+    }
   }
 }
 if (failed.length) {

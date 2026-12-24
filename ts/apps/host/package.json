@@ -14,7 +14,7 @@
     "attach": "node scripts/run-t3-pe.ts --frontend",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
     "build:plugin": "pnpm run build",
-    "build:payload": "node scripts/build-plugin.ts && pnpm --filter @pe/ui build && pnpm --filter @pe/web build && node scripts/stage-web.ts && node scripts/stage-source.ts && node scripts/stage-tray.mjs",
+    "build:payload": "node scripts/build-plugin.ts && pnpm --filter @pe/ui build && pnpm --filter @pe/web build && node scripts/stage-web.ts && node scripts/stage-source.ts",
     "t3-pe": "node scripts/run-t3-pe.ts",
     "pretest": "pnpm run build:plugin",
     "test": "vp test && node --test ../../../examples/pods/snowdon-circuits/tests",
@@ -46,7 +46,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.253.tgz",
+    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.254.tgz",
     "@types/node": "^25.6.2",
     "@types/ws": "catalog:",
     "tsx": "catalog:",

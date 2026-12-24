@@ -56,7 +56,13 @@ export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   problem: Schema.String,
   message: Schema.String,
   status: Schema.Number,
+  mayHaveRun: Schema.optionalKey(Schema.Literal(true)),
 }) {}
+
+export const provesNeverSent = (
+  refusal: Pick<Refused, "mayHaveRun">,
+  resentFrom: string | undefined,
+) => !refusal.mayHaveRun && resentFrom === undefined;
 
 export interface FleetDocument {
   readonly sessionId: string;

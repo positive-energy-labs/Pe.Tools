@@ -51,13 +51,26 @@ before it exited and to stay running through the exit.
 Run [Export-PeDiagnostics.ps1](../tools/diagnostics/Export-PeDiagnostics.ps1) promptly.
 The shared `pe-diagnostics` Pod writes to the firm's `Diagnostics` folder. Use
 `-Destination` for local review. The standalone script defaults to the desktop.
-The ZIP contains recent host, Revit, Tray and PeaServer stall logs plus summaries of up
-to three journals per Revit year (2023–2026). The default window is seven days.
-Journal timings can include linked models. Above 24 MiB only the first and last 12 MiB
-are scanned. Full journal text stays local.
+The default window is seven days; installer, install-state and add-in records are kept
+whatever their age. The ZIP holds:
 
-Review logs before sharing. The exporter masks Bearer tokens, `sk-` and `ghp_` values,
-and the active host service token. Other credentials and private information may remain.
+- host, host supervisor, Revit add-in, Tray and PeaServer stall logs, and the installed version
+- SDK update, session and registry records, from both updater layouts
+- installer logs, and Windows installer, crash and code-integrity events that mention Pe or Revit
+- summaries of up to three journals per Revit year (2023–2026)
+- every Revit add-in manifest's name, size and time under the user's profile, plus the
+  assembly path of Pe.Tools' own manifests and whether that file exists
+
+SDK session records include command responses, which can contain model data. Logs and
+dialog records can name documents. The ZIP leaves out credentials, sign-in stores,
+screenshots, browser profiles, databases, user activity logs, server traces, the contents
+of other vendors' manifests and raw journals. Journal timings can include linked models.
+Above 24 MiB only the first and last 12 MiB of a journal are scanned.
+
+Masking is best effort. The exporter masks the tokens it can read on the machine, strings
+shaped like tokens or passwords, and model file names in SDK records. Without a readable
+host token it also masks bare IDs in product and service logs. Other private information
+may remain, so review the ZIP before sharing it.
 
 ## Update diagnostics
 

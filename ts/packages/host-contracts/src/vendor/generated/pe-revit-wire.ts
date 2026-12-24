@@ -11,7 +11,7 @@ export interface SelectedSdkTypes {
   readonly UpdatePlan: SDK.UpdatePlan;
   readonly UpdateReceipt: SDK.UpdateReceipt;
 }
-export const contractSha256 = "7584d93bf23a6b3201140798510a966f63cd7a9c4b833b9e4f0e04aad802696f";
+export const contractSha256 = "23b72e0e7e8cd5ec8c2c11a1c6490bd11dfff81c17e53be2452d89f4ed28360d";
 export const wire = {
   "ControlledPending": {"fields":{"case":{"literal":"controlled-pending"},"attempt":{"union":["AwaitingLaunch","LaunchedPending",{"fields":{"attempt":{"literal":"unrecognised"},"raw":"unknown"}}]},"desktop":{"optional":"string"},"detail":"string","devtoolsPort":{"optional":"number"},"execution":{"union":["null","SessionExecution"]},"facts":{"optional":"ProcessFactsView"},"id":"string","observedAtUtc":"string","origin":"string","project":{"union":["null","string"]},"receipt":{"union":["CheckoutReceipt","InstalledReceipt",{"fields":{"payload":{"literal":"unrecognised"},"raw":"unknown"}}]},"shape":"SessionShape","worktree":"string","year":"number"}},
   "AwaitingLaunch": {"fields":{"attempt":{"literal":"awaiting-launch"}}},
@@ -69,5 +69,5 @@ export const wire = {
   "UpdateTimings": {"fields":{"installerActions":{"array":"UpdateInstallerAction"},"phases":{"array":"UpdateTiming"},"successor":{"union":["null","UpdateTimingSuccessor"]}}},
   "UpdateInstallerAction": {"fields":{"durationMs":"number","name":"string"}},
   "UpdateTiming": {"fields":{"detail":{"union":["null","string"]},"durationMs":{"union":["null","number"]},"fileCount":{"union":["null","number"]},"observedAtUtc":"string","phase":{"union":[{"literal":"unrecognised"},{"literal":"download"},{"literal":"document-reopen"},{"literal":"file-copy"},{"literal":"file-removal"},{"literal":"handoff-wait"},{"literal":"host-start"},{"literal":"package-digest"},{"literal":"package-verification"},{"literal":"revit-sdk-bridge-ready"},{"literal":"windows-installer"}]},"status":{"union":[{"literal":"unrecognised"},{"literal":"failed"},{"literal":"unobserved"},{"literal":"measured"},{"literal":"skipped"}]}}},
-  "UpdateTimingSuccessor": {"fields":{"frequency":"number","hostStartedTicks":"string","hostStartedUtc":"string","instanceId":{"union":["null","string"]},"pageRequested":{"union":[{"literal":false},{"literal":true}]},"pid":"number","processStartUtc":{"union":["null","string"]},"revitSessions":{"array":"string"}}}
+  "UpdateTimingSuccessor": {"fields":{"frequency":"number","hostStartedTicks":"string","hostStartedUtc":"string","instanceId":{"union":["null","string"]},"pageRequested":{"union":[{"literal":false},{"literal":true}]},"pid":"number","processStartUtc":{"union":["null","string"]}}}
 };

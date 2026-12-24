@@ -182,6 +182,7 @@ const storage = (error: DbError) =>
     problem: "journal.storage",
     message: `pe.db ${error.label} failed (${error.code})`,
     status: 503,
+    mayHaveRun: true,
   });
 const notFound = (id: string) =>
   new Refused({ problem: "action.not-found", message: `No action ${id}`, status: 404 });
@@ -416,6 +417,7 @@ const reusedRefusal = (id: string) =>
     problem: "action.id-reused",
     message: `Action id ${id} already names a different command`,
     status: 409,
+    mayHaveRun: true,
   });
 function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
   const stored = db
@@ -1433,7 +1435,13 @@ export const makeJournal = () =>
         if (prior?.kind === "refused") return yield* prior.refused;
         if (prior) return asReceipt(prior.draft);
         const fence = yield* db.fence.pipe(Effect.mapError(storage));
-        if (!fence.open) return yield* refuse("journal.discarded", fence.reason);
+        if (!fence.open)
+          return yield* new Refused({
+            problem: "journal.discarded",
+            message: fence.reason,
+            status: 409,
+            mayHaveRun: true,
+          });
         const bad = checkResendTimestamp(
           id,
           options,

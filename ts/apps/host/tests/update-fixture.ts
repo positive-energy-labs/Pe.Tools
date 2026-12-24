@@ -110,7 +110,6 @@ export function writeProgress(
               hostStartedTicks: "1",
               hostStartedUtc: observedAtUtc,
               pageRequested: false,
-              revitSessions: [],
             }
           : null,
     },

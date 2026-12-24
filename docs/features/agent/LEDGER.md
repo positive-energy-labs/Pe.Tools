@@ -11,6 +11,7 @@ restated here.
 
 ## Decided
 
+- 2026-12-24, agent: `read_image` opens any image the person's account can read, the same rule as `read_document` and the harness's shell ([ADR 0077](../../adr/0077-shared-capabilities-after-admission.md)). The old limit compared the path with the host process's folder, which in an install is the program folder, so it refused Desktop, Downloads and project shares. It was half of an ask-first flow whose `request_access` tool went away with Mastra.
 - 2026-12-16, p3 `5b2977eb99` in the dev browser. History reopened a conversation at 440 px. Search and Settings opened. Opus 5.5 found both Chadds models and asked which to open. After confirmation and a dev host restart, it used the controlled Revit 2025 session, opened the cloud model and navigated the same window to `/fans`, MUAS-1 port 2. The worksheet showed eight blockers. Pea correctly left required ESP unknown. The SDK reported no modified documents at close. Evidence under `.artifacts/runs/release43/` in `pea-drive.json` and `revit-doc.txt`. This run needed follow-up messages.
 
 - 2026-12-15, owner: Pea keeps every capability of its harness (shell, files, web, the harness's own subagents) and the person's own provider setup; Pe adds no provider home and changes no provider settings.
@@ -297,6 +298,7 @@ restated here.
 
 ## Owed
 
+- 2026-12-24, `pe_find "draw room region on plan view"` does not lead to drawing: no row names `rooms.draw`, which only the `route:rooms` read lists, and with the Revit operations included that row ranks 40th behind reads and view rows. `scoreCapability` matches substrings, so "on" scores in "region" and "session".
 - Check layering and lag when resizing the pane or zooming. Keep standalone T3 usable.
 - 2026-12-15, skill projections still land under `state/Agent`, which is no longer any conversation's start folder; Pea reaches skills through `pe_find`.
 

@@ -61,24 +61,6 @@ public static class FamilyDocumentProcessFamily {
         throw new InvalidOperationException("Document is not a family document");
     }
 
-    public static FamilyDocument EnsureDefaultType(this FamilyDocument famDoc) {
-        var fm = famDoc.FamilyManager;
-
-        var emptyNameFamilyType =
-            fm.Types.Cast<FamilyType>().FirstOrDefault(type => string.IsNullOrWhiteSpace(type.Name));
-
-        var hasOnlyOneEmptyName = fm.Types.Size == 1 && emptyNameFamilyType != null;
-        if (fm.Types.Size != 0 && !hasOnlyOneEmptyName) return famDoc;
-
-        using var trans = new Transaction(famDoc, "Create Default Family Type");
-        _ = trans.Start();
-        var defaultType = fm.NewType("Default");
-        fm.CurrentType = defaultType;
-        _ = trans.Commit();
-
-        return famDoc;
-    }
-
     public static FamilyDocument Process<TContext, TOutput>(
         this FamilyDocument famDoc,
         TContext context,

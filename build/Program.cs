@@ -23,12 +23,9 @@ try {
     var apps = product.GetProperty("payloads").EnumerateArray().Where(row => Text(row, "type") == "VersionedApp")
         .ToDictionary(row => Text(row, "name"));
     string Entry(string name) => Path.Combine(Text(apps[name], "source"), Text(apps[name], "entry"));
-    IEnumerable<string> Executables(string name) {
-        yield return Entry(name);
-        if (name == "host") {
-            var host = Text(apps[name], "source");
-            yield return Path.Combine(host, "tray", "Pe.Host.Tray.exe");
-        }
+    IEnumerable<string> ProductFiles(string name) {
+        string[] programs = name == "host" ? [Entry(name), Path.Combine(Text(apps[name], "source"), "tray", "Pe.Host.Tray.exe")] : [Entry(name)];
+        return programs.SelectMany(program => Directory.GetFiles(Path.GetDirectoryName(program)!, "Pe.*.dll").Prepend(program));
     }
 
     if (args is ["payload", var name, ..] && Env("PE_RELEASE_SIGN_MSI") == "1" && Env("PE_RELEASE_MSI_PATH") is null) {
@@ -45,9 +42,9 @@ try {
                     || pe.PEHeaders.PEHeader?.Subsystem != subsystem)
                     throw new InvalidDataException($"Invalid x64 launcher for {name}.");
             }
-            foreach (var exe in Executables(name)) {
-                signing.SignFile(exe);
-                signing.VerifyProductFile(exe);
+            foreach (var file in ProductFiles(name)) {
+                signing.SignFile(file);
+                signing.VerifyProductFile(file);
             }
         } else throw new ArgumentException($"Unknown signing policy for '{name}'.");
         return 0;
@@ -65,7 +62,7 @@ try {
     if (Text(Read(Path.Combine(host, "src-manifest.json")), "commit") != head)
         throw new InvalidDataException("Staged host source differs from HEAD.");
     foreach (var app in new[] { "host", "pea", "space" })
-        foreach (var exe in Executables(app)) signing.VerifyProductFile(exe);
+        foreach (var file in ProductFiles(app)) signing.VerifyProductFile(file);
     signing.VerifyVendorFile(Entry("runtime"));
     VerifyBundle(product, signing, head);
     signing.SignFile(msi);

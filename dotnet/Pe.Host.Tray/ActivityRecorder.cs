@@ -157,7 +157,8 @@ internal sealed class ActivityRecorder : IDisposable {
 
     private async Task SendAsync() {
         try {
-            await foreach (var line in _lines.Reader.ReadAllAsync()) Console.WriteLine(line);
+            while (await _lines.Reader.WaitToReadAsync())
+                while (_lines.Reader.TryRead(out var line)) Console.WriteLine(line);
         } catch (IOException) { }
     }
 

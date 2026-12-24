@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 const dest = join(here, "..", "dist-installed", "web", "client");
 
-if (!existsSync(src)) {
+if (!existsSync(join(src, "index.html"))) {
   console.error(`web build not found at ${src} — run \`pnpm --filter @pe/web build\` first`);
   process.exit(1);
 }

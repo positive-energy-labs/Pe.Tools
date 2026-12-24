@@ -48,8 +48,11 @@ def stage(name):
     payload, = (p for p in product["payloads"] if p["type"] == "VersionedApp" and p["name"] == name)
     output = Path(payload["source"])
     signing_args = ["payload", name]
-    prepared = os.getenv("GITHUB_ACTIONS") == "true"
-    publish = ["dotnet", "publish", *(["--no-restore"] if prepared else [])]
+    artifacts = Path(os.getenv("PeArtifactsRoot") or ".artifacts").resolve()
+    if name != "runtime":
+        artifacts = artifacts / "payload" / name
+    os.environ["PeArtifactsRoot"] = f"{artifacts}{os.sep}"
+    publish = ["dotnet", "publish"]
     if name in ("host", "pea"):
         if not Path("ts/node_modules/.bin").is_dir():
             raise SystemExit("Install the TypeScript workspace once with mise run setup before building.")
@@ -62,6 +65,12 @@ def stage(name):
         run(*publish, f"dotnet/Pe.Host.Launcher/{launcher}.csproj", "-c", "Release", "-r", "win-x64", "-o", published)
         shutil.copyfile(published / payload["entry"], output / payload["entry"])
         if name == "host":
+            tray = output / "tray"
+            if tray.exists():
+                shutil.rmtree(tray)
+            run(*publish, "dotnet/Pe.Host.Tray/Pe.Host.Tray.csproj", "-c", "Release", "-r", "win-x64", "-o", tray)
+            if not (tray / "Pe.Host.Tray.exe").is_file():
+                raise SystemExit(f"The tray publish did not produce Pe.Host.Tray.exe in {tray}.")
             if (output / "src").exists() or any(output.rglob("*.map")):
                 raise SystemExit("Loose source and source maps must stay out of the host payload.")
             examples = Path(".artifacts/usage-index/examples.json")
@@ -85,6 +94,11 @@ def stage(name):
             output.mkdir(parents=True)
             if name == "space":
                 run(*publish, "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-c", "Release", "-f", "net48", "-o", output)
+                ours = [p for p in (output / payload["entry"], *output.glob("Pe.*.dll"))
+                        if Path("dotnet", p.stem, f"{p.stem}.csproj").is_file()]
+                for companion in (output / f"{payload['entry']}.config", *(p.with_suffix(".xml") for p in ours)):
+                    if not companion.is_file():
+                        raise SystemExit(f"The Space publish did not produce {companion.name}.")
             else:
                 pin = tomllib.loads(Path("mise.toml").read_text(encoding="utf-8"))["tools"]["node"]
                 node = run("node", "-p", "JSON.stringify([process.version, process.platform, process.arch, process.execPath])",
@@ -97,22 +111,8 @@ def stage(name):
         raise SystemExit(f"No staging policy for {name}.")
 
     if name != "t3":
-        # CI compiles once before SDK dispatch. Local checkouts can start cold, so give
-        # concurrent builds isolated outputs. Runtime builds the final callback's copy.
-        artifacts = Path(os.getenv("PeArtifactsRoot") or ".artifacts")
-        signer = artifacts / "build/Build/Release/Build.dll"
-        if not prepared:
-            options = []
-            if name != "runtime":
-                root = artifacts / "signing" / name
-                options = ["--artifacts-path", root, "-p:PeIsolatedBuild=false"]
-                signer = root / "bin/Build/release/Build.dll"
-            run("dotnet", "build", "build/Build.csproj", "-c", "Release", *options)
-        subprocess.run(["dotnet", signer, *signing_args], check=True)
-    prefix = f"app/bin/{name}/"
-    for path in product["release"]["smokePaths"]:
-        if path.startswith(prefix) and not (output / path.removeprefix(prefix)).is_file():
-            raise SystemExit(f"Missing {name} payload file: {path}")
+        run("dotnet", "build", "build/Build.csproj", "-c", "Release")
+        subprocess.run(["dotnet", artifacts / "build/Build/Release/Build.dll", *signing_args], check=True)
 
 
 if __name__ == "__main__":

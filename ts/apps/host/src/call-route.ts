@@ -48,6 +48,7 @@ import {
   executionTargetScope,
   WorkRead,
   documentFreshnessVersion,
+  provesNeverSent,
   resolveOpenDocument,
   writer,
   type FleetRoster,
@@ -571,24 +572,38 @@ const runReadOperation = (
   });
 
 const actionsAdmit = (runtime: CommandRuntime) =>
-  Effect.fn("Actions.admit")(function* (req: HttpServerRequest.HttpServerRequest) {
-    yield* requireLive(req.headers);
-    const identity = yield* RequestIdentity;
-    const by = yield* writer(identity);
-    const body = yield* req.json;
-    const admission = yield* Effect.try({
-      try: () => actionAdmissionSchema.parse(body),
-      catch: (error) => invalid("actions.admit", said(error)),
-    });
-    const sentAt = req.headers[ADMISSION_RESEND_HEADER];
-    const row = yield* runtime
-      .execute(admission, by, {
-        wait: false,
-        ...(sentAt !== undefined ? { resent: true, sentAt } : {}),
-      })
-      .pipe(Effect.provide(FeedDepsNoopLayer));
-    return Response.jsonUnsafe(row, { status: row.state === "running" ? 202 : 200 });
-  });
+  Effect.fn("Actions.admit")(
+    function* (req: HttpServerRequest.HttpServerRequest) {
+      yield* requireLive(req.headers);
+      const identity = yield* RequestIdentity;
+      const by = yield* writer(identity);
+      const body = yield* req.json;
+      const admission = yield* Effect.try({
+        try: () => actionAdmissionSchema.parse(body),
+        catch: (error) => invalid("actions.admit", said(error)),
+      });
+      const sentAt = req.headers[ADMISSION_RESEND_HEADER];
+      const row = yield* runtime
+        .execute(admission, by, {
+          wait: false,
+          ...(sentAt !== undefined ? { resent: true, sentAt } : {}),
+        })
+        .pipe(Effect.provide(FeedDepsNoopLayer));
+      return Response.jsonUnsafe(row, { status: row.state === "running" ? 202 : 200 });
+    },
+    (admitted, req) =>
+      Effect.catchTag(admitted, "Refused", (error) =>
+        Effect.succeed(
+          Response.jsonUnsafe(
+            ...refusalJson(
+              "call",
+              error,
+              provesNeverSent(error, req.headers[ADMISSION_RESEND_HEADER]),
+            ),
+          ),
+        ),
+      ),
+  );
 
 const WAIT_MAX_MS = 30_000;
 

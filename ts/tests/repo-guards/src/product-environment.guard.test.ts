@@ -7,8 +7,7 @@ import { expect, test } from "vite-plus/test";
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const testScripts = new Set([
   "tools/release-sandbox/Check.ps1",
-  "tools/release-sandbox/CheckAutomatic.ps1",
-  "tools/release-sandbox/ProveInCi.ps1",
+  "tools/release-sandbox/Lifecycle.ps1",
   "ts/apps/host/scripts/time-cold-start.ts",
 ]);
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
@@ -115,66 +114,6 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Repairs the OS environment.",
     },
   ],
-  "tools/release-sandbox/Collect.ps1": [
-    {
-      line: "[string]$LocalAppDataRoot = $env:LOCALAPPDATA,",
-      reason:
-        "Sandbox guest evidence collector; copies the installed product's files out, writes none.",
-    },
-  ],
-  "tools/release-sandbox/Automatic.ps1": [
-    {
-      line: "$planDirectory=Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\\sessions\\updates'",
-      reason: "SDK-owned update registry.",
-    },
-    {
-      line: "$directory=Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\\sessions\\receipts\\_update'",
-      reason: "SDK-owned update receipts.",
-    },
-  ],
-  "tools/release-sandbox/StagedUpdate.ps1": [
-    {
-      line: "$scratch = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('PeStaged-' + [guid]::NewGuid()))",
-      reason:
-        "Disposable Sandbox asset server runs from OS temp so Windows Installer can replace the installed Node binary.",
-    },
-    {
-      line: "$planDirectory = Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\\sessions\\updates'",
-      reason:
-        "Sandbox fixture stages its plan in the installed SDK's registry, outside Pe.Tools-owned storage.",
-    },
-  ],
-  "tools/release-sandbox/Guest.ps1": [
-    {
-      line: "$localMsi=Join-Path $env:TEMP ([IO.Path]::GetFileName($SourceMsi))",
-      reason: "Stages the verified MSI on the disposable guest disk for Windows Installer.",
-    },
-    {
-      line: "$localLog=Join-Path $env:TEMP $LogName",
-      reason: "Windows Installer writes its verbose log locally before the guest exports evidence.",
-    },
-    {
-      line: "$work=Join-Path $env:TEMP ('Pe.Revit.Sdk\\update\\'+$requestId);Copy-Item $work \"$run\\sdk-work\" -Recurse",
-      reason: "Collects SDK-owned update work as release evidence.",
-    },
-    {
-      line: "$root=Join-Path $env:LOCALAPPDATA 'Positive Energy\\Pe.Tools';$manifest=Join-Path $root 'product.payloads.json';$cli=Join-Path $root 'shims\\pe-revit.exe'",
-      reason:
-        "Windows Sandbox MSI acceptance locates the real installed binary, not an override home.",
-    },
-  ],
-  "tools/release-sandbox/VcRuntime.ps1": [
-    {
-      line: "$path = Join-Path $env:USERPROFILE 'WindowsSandbox\\InstallerTests\\Input\\VcRuntime\\vc_redist.x64.exe'",
-      reason: "Reads the release gate's host-staged pinned VC++ installer, not product storage.",
-    },
-  ],
-  "tools/release-sandbox/ReadInstalledMcp.ps1": [
-    {
-      line: "if ($env:USERNAME -ne 'WDAGUtilityAccount' -or $Output -notlike 'C:\\GateEvidence\\*' -or $InstallRoot -ne (Join-Path $env:LOCALAPPDATA 'Positive Energy\\Pe.Tools')) { throw 'Canonical owned Sandbox install and evidence only.' }",
-      reason: "Refuses anything except the actual MSI root in an owned Windows Sandbox guest.",
-    },
-  ],
   "tools/crossing-kit.ps1": [
     {
       line: "$installRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Positive Energy\\Pe.Tools'",
@@ -186,6 +125,10 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
     {
       line: "$local = $env:LOCALAPPDATA",
       reason: "Reads the installed logs and service claim for the support archive.",
+    },
+    {
+      line: "$roaming = $env:APPDATA",
+      reason: "Lists Revit's per-user add-in manifests for the support archive.",
     },
   ],
   "dotnet/Pe.App/AppCore.cs": [
