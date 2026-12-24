@@ -87,7 +87,7 @@ import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import { contextCallerOf } from "./page-identity.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
-import { pagesRoute } from "./pages-route.ts";
+import { bindPageWork, pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
 import { LastPersonLive } from "./last-person.ts";
 import { desktopMachineLayer, peRoutesLayer } from "./pe-services.ts";
@@ -789,6 +789,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         run: runCallback,
       });
       yield* Effect.promise(() => workspace.ready);
+      bindPageWork((notify) => workspace.subscribe(({ scope }) => notify(scope)));
       const pointers = threadPointerPort();
       const hostWork: HostWork = { workspace, registrations, pointers };
 

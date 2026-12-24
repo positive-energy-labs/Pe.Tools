@@ -182,6 +182,9 @@ let pageCatalog: CatalogObserver | undefined;
 export const bindPageCatalog = (observe: CatalogObserver) => {
   pageCatalog = observe;
 };
+type WorkObserver = (notify: (work: Agent.WorkKey) => void) => () => void;
+let pageWork: WorkObserver | undefined;
+export const bindPageWork = (observe: WorkObserver) => void (pageWork = observe);
 type PageLive = {
   writeDiagnostic?(entry: Effect.Effect<void>): Promise<void>;
 };
@@ -574,17 +577,14 @@ export function createPagesHandler(
         const pending: PageEventRow[] = [];
         let replayed = false;
         const unfollow = state.follow((row) => (replayed ? send(row) : pending.push(row)));
+        const say = (event: string, data: unknown = {}) =>
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
         const unhear = state.hear((event, data) => {
-          if (event === "file")
-            controller.enqueue(encoder.encode(`event: file\ndata: ${JSON.stringify(data)}\n\n`));
+          if (event === "file") say("file", data);
         });
-        const uncatalog =
-          catalog?.(() => controller.enqueue(encoder.encode("event: catalog\ndata: {}\n\n"))) ??
-          (() => {});
-        const beat = setInterval(
-          () => controller.enqueue(encoder.encode("event: ping\ndata: {}\n\n")),
-          HEARTBEAT_MS,
-        );
+        const uncatalog = catalog?.(() => say("catalog")) ?? (() => {});
+        const unwork = pageWork?.((work) => say("work", work)) ?? (() => {});
+        const beat = setInterval(() => say("ping"), HEARTBEAT_MS);
         stop = () => {
           last = Infinity;
           request.signal.removeEventListener("abort", stop);
@@ -592,6 +592,7 @@ export function createPagesHandler(
           unfollow();
           unhear();
           uncatalog();
+          unwork();
           try {
             controller.close();
           } catch (error) {

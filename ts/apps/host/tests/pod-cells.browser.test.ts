@@ -107,35 +107,38 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     expect(await cells(`cells.set('overrides', { size: '10' }, '${mine}')`)).toEqual({ ok: true });
 
     const pea = { authorization: "Bearer pea-bearer", "content-type": "application/json" };
-    const work = JSON.parse(
-      (
-        await rawHttp(
-          `${host.baseUrl}/pe/route-state/${POD}?target=${encodeURIComponent(DOC_KEY)}`,
-          { headers: pea },
-        )
-      ).text,
-    );
-    const staged = await rawHttp(`${host.baseUrl}/pe/cells/edit`, {
-      method: "POST",
-      headers: pea,
-      body: JSON.stringify({
-        product: POD,
-        edits: [
-          {
-            target: {
-              at: "cell",
-              product: POD,
-              cell: "overrides",
-              subject: subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse(peas) }),
+    const peaSets = async (length: string) => {
+      const work = JSON.parse(
+        (
+          await rawHttp(
+            `${host.baseUrl}/pe/route-state/${POD}?target=${encodeURIComponent(DOC_KEY)}`,
+            { headers: pea },
+          )
+        ).text,
+      );
+      const staged = await rawHttp(`${host.baseUrl}/pe/cells/edit`, {
+        method: "POST",
+        headers: pea,
+        body: JSON.stringify({
+          product: POD,
+          edits: [
+            {
+              target: {
+                at: "cell",
+                product: POD,
+                cell: "overrides",
+                subject: subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse(peas) }),
+              },
+              value: { length },
             },
-            value: { length: "120" },
-          },
-        ],
-        seen: [work.handle],
-        meta: { surface: { kind: "route", id: POD }, gestureId: randomUUID() },
-      }),
-    });
-    expect(JSON.parse(staged.text)).toMatchObject({ ok: true });
+          ],
+          seen: [work.handle],
+          meta: { surface: { kind: "route", id: POD }, gestureId: randomUUID() },
+        }),
+      });
+      expect(JSON.parse(staged.text)).toMatchObject({ ok: true });
+    };
+    await peaSets("120");
     const both = [
       { element: mine, value: { size: "10" }, by: "human" },
       { element: peas, value: { length: "120" }, by: "pea" },
@@ -162,11 +165,93 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     });
     await input.shot(join(shots, "0-tour-on-cells.png"));
 
+    const LENGTH = "One-way length · ft";
+    const frame = async <T = unknown>(run: string) =>
+      JSON.parse(
+        await page.evaluate(
+          async (body) =>
+            JSON.stringify(
+              (await new Function("win", `return (async () => ${body})()`)(
+                document.querySelector("iframe")!.contentWindow,
+              )) ?? null,
+            ),
+          run,
+        ),
+      ) as T;
+    const typed = () =>
+      frame(
+        `({ value: win.document.querySelector('[aria-label="${LENGTH}"]').value, focused: win.document.activeElement.getAttribute("aria-label") })`,
+      );
+    await frame(
+      `{ const at = win.document.querySelector('[aria-label="${LENGTH}"]'); at.focus(); at.select(); }`,
+    );
+    await input.press("7");
+    await input.press("5");
+    await expect.poll(typed).toEqual({ value: "75", focused: LENGTH });
+
+    await peaSets("140");
+    both[1]!.value = { length: "140" };
+    await expect
+      .poll(async () =>
+        (await cells<{ element: string }[]>("cells.elements('overrides')")).toSorted((a, b) =>
+          a.element.localeCompare(b.element),
+        ),
+      )
+      .toEqual(both);
+    expect(await typed()).toEqual({ value: "75", focused: LENGTH });
+
+    const settings = await browser.page();
+    await settings.send("Page.enable");
+    await settings.send("Page.navigate", { url: `${host.baseUrl}/settings?target=${DOC_KEY}` });
+    const elsewhere = gestures(settings);
+    const SETTING =
+      '[data-sheet-cell="Voltage drop design target"] [role="gridcell"][aria-colindex="2"]';
+    await expect
+      .poll(
+        async () => {
+          const owner = 'select[aria-label="Setting owner"]';
+          const picked = () =>
+            settings.evaluate(
+              (at) => document.querySelector<HTMLSelectElement>(at)?.value ?? null,
+              owner,
+            );
+          if ((await picked()) === POD) return POD;
+          await elsewhere.click(owner);
+          await elsewhere.press("s");
+          await elsewhere.press("Enter");
+          return picked();
+        },
+        { timeout: 30_000, interval: 500 },
+      )
+      .toBe(POD);
+    await expect.poll(() => elsewhere.click(SETTING)).toMatchObject({ outcome: "done" });
+    await elsewhere.press("5");
+    await elsewhere.press("Enter");
+    await expect
+      .poll(() => frame(`win.document.querySelector('[aria-label="Design target percent"]').value`))
+      .toBe("5");
+    expect(await typed()).toMatchObject({ value: "75" });
+
+    const desk = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll("section[data-desk-section]")].flatMap((section) =>
+          [...section.querySelectorAll("[data-desk-work]")].map(
+            (work) =>
+              `${section.getAttribute("aria-label")}: ${work.querySelector("b")?.textContent}`,
+          ),
+        ),
+      );
+    await expect
+      .poll(desk, { timeout: 30_000 })
+      .toContain("Work without a Place: Snowdon Circuits");
+    expect(await desk()).not.toContain("Closed or unavailable Work: Snowdon Circuits");
+    await input.shot(join(shots, "2-desk-pod-work.png"));
+
     await host.close();
     host = await boot();
     await open(tour(DOC_KEY));
     expect(await kept()).toEqual(both);
-    expect(await cells("cells.get('target')")).toMatchObject({ staged: [{ value: 4 }] });
+    expect(await cells("cells.get('target')")).toMatchObject({ staged: [{ value: 5 }] });
 
     const read = async (target: string) =>
       JSON.parse(
@@ -212,7 +297,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
         return at && { text: at.innerText.trim(), staged: at.dataset.staged ?? null };
       });
     await expect.poll(target, { timeout: 30_000 }).toMatchObject({ staged: "human" });
-    expect((await target())?.text).toContain("4");
+    expect((await target())?.text).toContain("5");
     await input.shot(join(shots, "1-pod-setting-in-settings.png"));
   } finally {
     await browser.close();

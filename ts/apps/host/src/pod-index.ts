@@ -643,6 +643,12 @@ const readFlag = (root: StateRoot, key: string) =>
   readKvJson(root, POD_ENABLED_NS, key, z.boolean()) ?? true;
 const writeFlag = (root: StateRoot, key: string, enabled: boolean) =>
   writeKvJson(root, POD_ENABLED_NS, key, enabled, z.boolean());
+export const podPage = (id: string) =>
+  serving
+    ?.packages()
+    .find((pod) => pod.id === id && pod.product)
+    ?.members.map((m) => /^pages\/([^/]+)\/index\.html$/.exec(m.path)?.[1])
+    .find(Boolean);
 const closedBy = (problem: string | undefined) =>
   problem && `This Pod cannot be read just now (${problem}), so its values cannot be changed.`;
 const fatalError = (pod: AdmittedPackage) => {

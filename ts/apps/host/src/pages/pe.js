@@ -1065,6 +1065,7 @@
     es.onopen = () => {
       retryMs = 1000;
       heard = Date.now();
+      workChanged(null);
       if (streamOpened) catalogChanged();
       streamOpened = true;
     };
@@ -1081,6 +1082,10 @@
     es.addEventListener("catalog", () => {
       heard = Date.now();
       catalogChanged();
+    });
+    es.addEventListener("work", (message) => {
+      heard = Date.now();
+      workChanged(JSON.parse(message.data));
     });
     es.addEventListener("file", (message) => {
       heard = Date.now();
@@ -1101,6 +1106,10 @@
       if (Date.now() - heard > (es.readyState === 1 ? 45000 : 10000)) replace();
     }, 2000);
   };
+  const workListeners = new Set();
+  const workChanged = (key) => {
+    for (const changed of workListeners) changed(key);
+  };
   pe.cells = async (render = () => {}) => {
     const pod = /^page:@([^/]+)\//.exec(pe.page || "")?.[1];
     if (!pod) throw new Error("pe.cells is for a Page inside a Pod");
@@ -1114,17 +1123,26 @@
       );
     const held = { work: null, settings: null, drafts: {} };
     const setting = (name) => held.settings?.declared?.[`${pod}.${name}`]?.home;
-    const load = async () => {
-      held.settings = await pe.read(
+    let running = Promise.resolve();
+    let waiting = null;
+    const load = () =>
+      (waiting ??= running = running
+        .catch(() => {})
+        .then(() => {
+          waiting = null;
+          return read();
+        }));
+    const read = async () => {
+      const settings = await pe.read(
         "settings.machine",
         target === null ? {} : { document: target },
       );
-      held.work = target === null ? null : await view(pod, { target });
-      const homes = { user: "user", firm: "firm", project: held.settings.projectHome };
-      const declares = Object.keys(held.settings.declared ?? {}).some((name) =>
+      const work = target === null ? null : await view(pod, { target });
+      const homes = { user: "user", firm: "firm", project: settings.projectHome };
+      const declares = Object.keys(settings.declared ?? {}).some((name) =>
         name.startsWith(`${pod}.`),
       );
-      held.drafts = Object.fromEntries(
+      const drafts = Object.fromEntries(
         await Promise.all(
           Object.entries(homes).map(async ([tier, home]) => [
             tier,
@@ -1134,6 +1152,7 @@
           ]),
         ),
       );
+      Object.assign(held, { settings, work, drafts });
     };
     const cells = {
       problems: () => held.work?.problems ?? [],
@@ -1254,6 +1273,12 @@
     };
     await load();
     setTimeout(() => render(cells));
+    workListeners.add((key) => {
+      const mine = key?.file
+        ? key.file.path === `Settings/${pod}.json`
+        : !key || (key.route === pod && key.target === target);
+      if (mine) cells.refresh().catch(console.error);
+    });
     return cells;
   };
   let stateMounted = false;
