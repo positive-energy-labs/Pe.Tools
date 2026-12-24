@@ -302,11 +302,10 @@ export function openWork<TSchema extends z.ZodType>(
       }),
     step: (body: WorkStepRequest) =>
       write<string | null>(async (held) => {
-        if (!held) return { result: unloaded.result.error };
         const response = await submitStep(client, key, body);
         const answer = response.answer;
         if (!answer || workKey(answer.handle.key) !== workKey(key)) return response;
-        return { ...adopt(held, answer), result: null };
+        return held ? { ...adopt(held, answer), result: null } : { result: null, reload: true };
       }),
     save: (send: () => Promise<CommandOutcome>, landed: (doc: Doc) => void) =>
       write<CommandOutcome>(async () => {

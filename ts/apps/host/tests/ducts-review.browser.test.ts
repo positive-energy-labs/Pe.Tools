@@ -316,8 +316,24 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     expect(await host.doc(DUCTS)).toEqual(reviewed);
     await summary(null, "6-fans-after");
 
+    const firstReads: string[] = [];
+    page.subscribe(({ method, params }) => {
+      if (method === "Fetch.requestPaused")
+        firstReads.push((params as { requestId: string }).requestId);
+    });
+    await page.send("Fetch.enable", {
+      patterns: [{ urlPattern: `*/pe/route-state/${DUCTS}\\?*` }],
+    });
     await go(ducts);
     await press(/^Undo /);
+    await expect
+      .poll(async () => (await host.doc(DUCTS)).rules["elbow-1d-le10"].edit.acceptedBy, {
+        timeout: 8_000,
+      })
+      .toBeUndefined();
+    expect(firstReads).not.toEqual([]);
+    expect(await items()).toEqual([]);
+    await page.send("Fetch.disable");
     await waiting(stages.length - 2);
     const point = await host.capture();
     await go(`${ducts}&at=${point.id}`);
