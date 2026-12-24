@@ -9,13 +9,19 @@ const ns = "private_activity";
 const ACTIVITY_CAP = 50_000;
 const maxGapMs = 12_000;
 const stamp = z.int().positive().max(8_640_000_000_000_000);
+const app = z.string().min(1).max(128);
 const foreground = z.strictObject({
   kind: z.literal("foreground"),
-  app: z.string().min(1).max(128),
+  app,
   pid: z.int().positive(),
   processStartMs: stamp,
   title: z.string().max(512),
+  detail: z
+    .record(z.string().regex(/^[a-z][a-z0-9]{0,31}$/), z.string().min(1).max(512))
+    .default({}),
 });
+const use = z.strictObject({ device: z.enum(["microphone", "camera"]), app });
+const capture = { capture: z.array(use).max(16).default([]) };
 const exclusions = [
   z.strictObject({ kind: z.literal("idle") }),
   z.strictObject({ kind: z.literal("locked") }),
@@ -27,20 +33,21 @@ const sample = z.strictObject({
   sequence: z.int().positive(),
   at: stamp,
   event: z.discriminatedUnion("kind", [
-    foreground.extend({ lastInputMs: stamp }),
-    z.strictObject({ kind: z.literal("idle"), lastInputMs: stamp }),
-    z.strictObject({ kind: z.literal("locked") }),
+    foreground.extend({ lastInputMs: stamp, ...capture }),
+    z.strictObject({ kind: z.literal("idle"), lastInputMs: stamp, ...capture }),
+    z.strictObject({ kind: z.literal("locked"), ...capture }),
     z.strictObject({ kind: z.literal("stop") }),
     z.strictObject({ kind: z.literal("gap") }),
   ]),
 });
-const span = sample
-  .omit({ sequence: true })
-  .extend({ event: state, through: stamp, end: z.enum(["ended", "unknown"]) });
+const ends = { through: stamp, end: z.enum(["ended", "unknown"]) };
+const span = sample.omit({ sequence: true }).extend({ event: state, ...ends });
 type Span = z.infer<typeof span>;
+const captured = use.extend({ source: z.literal("capture"), at: stamp, ...ends });
+type Captured = z.infer<typeof captured>;
 const focus = revitFocusSchema.extend(foreground.pick({ pid: true, processStartMs: true }).shape);
 type RevitFocus = z.infer<typeof focus>;
-const visible = z.discriminatedUnion("source", [span, focus]);
+const visible = z.discriminatedUnion("source", [span, focus, captured]);
 export type ActivityRecord = { id: string } & z.infer<typeof visible>;
 
 type Observation = z.infer<typeof sample> | RevitFocus;
@@ -48,7 +55,7 @@ type Observation = z.infer<typeof sample> | RevitFocus;
 const keyOf = (seq: number) => String(seq).padStart(16, "0");
 const privateRows = eq(kv.ns, ns);
 
-function append(tx: PeDbConnection, value: Span | RevitFocus, limit: number) {
+function append(tx: PeDbConnection, value: Span | RevitFocus | Captured, limit: number) {
   const last = tx
     .select({ key: kv.key })
     .from(kv)
@@ -68,7 +75,7 @@ function append(tx: PeDbConnection, value: Span | RevitFocus, limit: number) {
   return key;
 }
 
-function update(tx: PeDbConnection, key: string, value: Span) {
+function update(tx: PeDbConnection, key: string, value: Span | Captured) {
   return tx
     .update(kv)
     .set({ value: JSON.stringify(value) })
@@ -82,7 +89,8 @@ const same = (left: Span["event"], right: Span["event"]) =>
     ? left.app === right.app &&
       left.pid === right.pid &&
       left.processStartMs === right.processStartMs &&
-      left.title === right.title
+      left.title === right.title &&
+      JSON.stringify(left.detail) === JSON.stringify(right.detail)
     : left.kind === right.kind;
 
 type Current = {
@@ -97,6 +105,7 @@ type Current = {
 
 export class ActivityHistory {
   #current?: Current;
+  #capture = new Map<string, { key: string; row: Captured }>();
 
   constructor(
     private readonly db: PeDb,
@@ -108,6 +117,31 @@ export class ActivityHistory {
 
   disconnect() {
     this.#current = undefined;
+    this.#capture.clear();
+  }
+
+  #devices(at: number, uses: readonly z.infer<typeof use>[]) {
+    if (!uses.length && !this.#capture.size) return;
+    this.db.transaction("activity.capture", (tx) => {
+      const held = new Map<string, { key: string; row: Captured }>();
+      for (const { device, app } of uses) {
+        const id = JSON.stringify([device, app]);
+        const open = this.#capture.get(id);
+        const row: Captured = {
+          source: "capture",
+          device,
+          app,
+          at: open?.row.at ?? at,
+          through: at,
+          end: "unknown",
+        };
+        const kept = open && update(tx, open.key, row);
+        held.set(id, { key: kept ? open.key : append(tx, row, this.limit), row });
+      }
+      for (const [id, open] of this.#capture)
+        if (!held.has(id)) update(tx, open.key, { ...open.row, end: "ended" });
+      this.#capture = held;
+    });
   }
 
   trayCutoff(now: number) {
@@ -159,9 +193,15 @@ export class ActivityHistory {
         );
       return;
     }
-    const { lastInputMs, ...event } =
-      observed.kind === "locked" ? { ...observed, lastInputMs: at } : observed;
-    if (lastInputMs > at) return this.disconnect();
+    const {
+      lastInputMs: inputMs,
+      capture: uses,
+      ...event
+    } = observed.kind === "locked" ? { ...observed, lastInputMs: at } : observed;
+    if (inputMs > at) return this.disconnect();
+    if (!prior) this.#capture.clear();
+    this.#devices(at, uses);
+    const lastInputMs = uses.length ? at : inputMs;
     const continuing = prior && same(prior.event, event);
     const idleFloor =
       prior?.event.kind === "foreground" ? Math.max(prior.idleFloor, lastInputMs) : at;

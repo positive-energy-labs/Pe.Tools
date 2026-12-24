@@ -4,6 +4,7 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <OutputType>WinExe</OutputType>
     <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -11,6 +12,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" PrivateAssets="build;buildTransitive" />
     <InternalsVisibleTo Include="Pe.Host.Tray.Tests" />
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
     <ProjectReference Include="../Pe.Shared.Product/Pe.Shared.Product.csproj" />
     <ProjectReference Include="../Pe.Aps/Pe.Aps.csproj" />
     <ProjectReference Include="../Pe.Shared.StorageRuntime/Pe.Shared.StorageRuntime.csproj" />

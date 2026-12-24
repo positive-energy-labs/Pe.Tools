@@ -23,10 +23,12 @@ export const activityLifetimeSchema = z.tuple([
   openFenceSchema.unwrap().shape.openId,
 ]);
 const processIdentity = { pid: z.int().positive(), processStartMs: ms };
+const app = z.string().min(1).max(128);
 const foreground = z.strictObject({
   kind: z.literal("foreground"),
-  app: z.string().min(1).max(128),
+  app,
   title: z.string().max(512),
+  detail: z.record(z.string().regex(/^[a-z][a-z0-9]{0,31}$/), z.string().min(1).max(512)),
   ...processIdentity,
 });
 const exclusions = [
@@ -76,6 +78,14 @@ const row = z.discriminatedUnion("source", [
     end: z.enum(["ended", "unknown"]),
     clip: z.strictObject(range),
     event: z.discriminatedUnion("kind", [foreground, ...exclusions]),
+  }),
+  z.strictObject({
+    source: z.literal("capture"),
+    ...observation,
+    through: ms,
+    end: z.enum(["ended", "unknown"]),
+    device: z.enum(["microphone", "camera"]),
+    app,
   }),
   z.strictObject({
     source: z.literal("attention"),
@@ -175,7 +185,7 @@ const row = z.discriminatedUnion("source", [
 
 export const shellActivity = {
   key: "shell.activity",
-  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Bluebeam rows are every attendee's Studio session actions as Bluebeam recorded them, on Bluebeam's clock; by.self marks this person's. Browser rows are tabs of an attached browser while they kept one address and title, without the query string; only tabs whose title a foreground window showed in the range are listed. A foreground browser window names its tab, so match titles to learn the address. Observed rows are whatever other sources wrote: from names the source, kind what the row is, title its label, and data the source's own fields, which differ by source; end unknown means the source said it was still going. coverage.observed lists each source with when it last wrote and how far back it says it copied, null when it never said. A source can be a Pod job, Pea or any local program, so weigh a row by its source. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
+  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. A foreground event carries detail: what the Tray read out of that window, by field name, such as address, a browser's address without its query string. A field is missing when that application has no reader or it could not be read; never infer from its absence. Capture rows are spans while an application held the microphone or camera, in front or not, so a call is a capture row whatever the meeting vendor; app is the process name, or the package name for a Store app, and a dictation tool holds the microphone too. Time with a device held is not idle. Bluebeam rows are every attendee's Studio session actions as Bluebeam recorded them, on Bluebeam's clock; by.self marks this person's. Browser rows are tabs of an attached browser while they kept one address and title, without the query string; only tabs whose title a foreground window showed in the range are listed. A foreground browser window names its tab, so match titles to learn the address. Observed rows are whatever other sources wrote: from names the source, kind what the row is, title its label, and data the source's own fields, which differ by source; end unknown means the source said it was still going. coverage.observed lists each source with when it last wrote and how far back it says it copied, null when it never said. A source can be a Pod job, Pea or any local program, so weigh a row by its source. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
   input: z
     .strictObject({ ...range, after: cursor.optional() })
     .refine(({ fromMs, toMs }) => fromMs < toMs, "fromMs must precede toMs"),

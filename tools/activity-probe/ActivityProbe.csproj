@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Pe.Host.Tray</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Compile Include="../../dotnet/Pe.Host.Tray/ActivitySampler.cs" Link="Tray/ActivitySampler.cs" />
+    <Compile Include="../../dotnet/Pe.Host.Tray/ActivityDetail.cs" Link="Tray/ActivityDetail.cs" />
+    <Compile Include="../../dotnet/Pe.Host.Tray/ActivityDetailRules.cs" Link="Tray/ActivityDetailRules.cs" />
+    <Compile Include="../../dotnet/Pe.Host.Tray/ActivityCapture.cs" Link="Tray/ActivityCapture.cs" />
+  </ItemGroup>
+</Project>

@@ -142,12 +142,15 @@ function project(
       if (record.at >= trayCutoffMs) continue;
       const through = Math.min(trayCutoffMs, record.through);
       if (through < record.at || (through <= fromMs && record.at < fromMs)) continue;
-      rows.push({
-        ...record,
-        through,
-        end: record.through >= trayCutoffMs ? "unknown" : record.end,
-        clip: { fromMs: Math.max(fromMs, record.at), toMs: through },
-      });
+      const end = record.through >= trayCutoffMs ? "unknown" : record.end;
+      if (record.source === "capture") rows.push({ ...record, through, end });
+      else
+        rows.push({
+          ...record,
+          through,
+          end,
+          clip: { fromMs: Math.max(fromMs, record.at), toMs: through },
+        });
     }
   }
   const { entries, gap } = facts.read(0);

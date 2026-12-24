@@ -158,7 +158,11 @@ function tray(history: ActivityHistory, startMs = fromMs) {
   const session = randomUUID();
   return (
     ms: number,
-    event: typeof app | { kind: "locked" | "idle" | "stop" } = app,
+    event:
+      | (typeof app & { detail?: object; capture?: object[] })
+      | {
+          kind: "locked" | "idle" | "stop";
+        } = app,
     lastInput = ms,
   ) =>
     history.line(
@@ -373,6 +377,80 @@ effectTest(
         },
       );
     }),
+);
+
+effectTest(
+  "a call behind another window reads as one capture row, and the window in front carries its address",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(fromMs + 42000);
+      const { db, connect, page } = yield* open();
+      const history = new ActivityHistory(db);
+      connect(history);
+      const sample = tray(history);
+      const call = [{ device: "microphone", app: "ms-teams" }];
+      const browser = { ...app, app: "chrome", pid: 44, detail: { address: "example.test/sheet" } };
+      sample(0);
+      for (let ms = 5000; ms <= 30000; ms += 5000)
+        sample(ms, { ...(ms < 20000 ? app : browser), capture: call }, 0);
+      sample(35000, browser, 0);
+      const unsettled = yield* page();
+      expect(unsettled.rows.find((r) => r.source === "capture")).toMatchObject({ end: "unknown" });
+      sample(40000, browser, 33000);
+      const first = yield* page();
+      expect(first.rows.filter((r) => r.source === "capture")).toMatchObject([
+        {
+          device: "microphone",
+          app: "ms-teams",
+          at: fromMs + 5000,
+          through: fromMs + 30000,
+          end: "ended",
+        },
+      ]);
+      expect(
+        first.rows.flatMap((r) =>
+          r.source === "attention" && r.event.kind === "foreground"
+            ? [[r.event.app, r.event.detail, r.at - fromMs, r.through - fromMs]]
+            : [],
+        ),
+      ).toEqual([
+        ["Revit", {}, 0, 15000],
+        ["chrome", { address: "example.test/sheet" }, 20000, 33000],
+      ]);
+      expect(first.coverage).toMatchObject({ foregroundMs: 28000, excludedMs: 0 });
+    }),
+);
+
+effectTest("a call still going is cut at the Tray cutoff so paging stays stable", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(fromMs + 12000);
+    const { db, connect, page } = yield* open();
+    const history = new ActivityHistory(db);
+    connect(history);
+    const sample = tray(history);
+    const call = [{ device: "camera", app: "chrome" }];
+    sample(0, { ...app, capture: call });
+    sample(5000, { ...app, capture: call }, 0);
+    for (let i = 0; i < 101; i++)
+      history.observe({
+        source: "revit",
+        at: fromMs + 1000,
+        target,
+        event: { kind: "active" },
+        ...processId,
+      });
+    sample(10000, { ...app, capture: call }, 0);
+    const first = yield* page();
+    expect(first.rows.find((r) => r.source === "capture")).toMatchObject({
+      at: fromMs,
+      through: fromMs + 10000,
+      end: "unknown",
+    });
+    yield* TestClock.setTime(fromMs + 16000);
+    sample(15000, { ...app, capture: call }, 0);
+    const more = yield* page({ ...window, after: first.next });
+    expect(more.version).toBe(first.version);
+  }),
 );
 
 effectTest(

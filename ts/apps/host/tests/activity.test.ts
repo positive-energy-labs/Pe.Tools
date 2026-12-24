@@ -234,10 +234,87 @@ test("only consecutive observations extend attention, even across a database reo
       ["foreground", 67000, 67000, "unknown"],
     ]);
     expect(readActivity(db.db, start + 4000, start + 10000)).toEqual([rows[0]]);
-    const titles = rows.flatMap((r) => (r.event.kind === "foreground" ? [r.event.title] : []));
+    const titles = rows.flatMap((r) =>
+      r.source === "tray" && r.event.kind === "foreground" ? [r.event.title] : [],
+    );
     expect(titles.length).toBeGreaterThan(0);
     expect(new Set(titles)).toEqual(new Set([privateTitle]));
     expect(db.db.select().from(peDbSchema.hostFact).all()).toHaveLength(0);
+  } finally {
+    db.close();
+  }
+});
+
+test("a settled detail value splits a span, an unchanged one does not, and a malformed one drops the line", () => {
+  const db = openPeDb(dbPath());
+  try {
+    const history = new ActivityHistory(db);
+    const browser = (address: string) => ({ ...foreground, app: "chrome", detail: { address } });
+    history.line(line(0, browser("example.test/a")));
+    history.line(line(5000, browser("example.test/a")));
+    history.line(line(10000, browser("example.test/b")));
+    history.line(line(15000, { ...foreground, app: "chrome", detail: { Address: "x" } }));
+    history.line(line(20000, { ...foreground, app: "chrome" }));
+    expect(
+      readActivity(db.db, 0, Infinity).map(
+        (row) =>
+          row.source === "tray" &&
+          row.event.kind === "foreground" && [
+            row.at - start,
+            row.through - start,
+            row.event.detail,
+          ],
+      ),
+    ).toEqual([
+      [0, 5000, { address: "example.test/a" }],
+      [10000, 10000, { address: "example.test/b" }],
+      [20000, 20000, {}],
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+test("a held device is one span across window changes and locks, counts as presence, and never bridges a break", () => {
+  const db = openPeDb(dbPath());
+  try {
+    const history = new ActivityHistory(db);
+    const microphone = { device: "microphone", app: "Zoom" };
+    const other = { ...foreground, title: "Another window" };
+    history.line(line(0));
+    for (let ms = 5000; ms <= 25000; ms += 5000)
+      history.line(line(ms, { ...(ms < 15000 ? foreground : other), capture: [microphone] }, 0));
+    expect(history.trayCutoff(start + 26000)).toBe(start + 25000);
+    history.line(line(30000, other, 0));
+    history.line(
+      line(35000, { kind: "locked", capture: [microphone, { device: "camera", app: "Zoom" }] }),
+    );
+    history.line(line(40000, { kind: "gap" }));
+    history.line(line(45000, { ...other, capture: [microphone] }, 0));
+    history.line(line(50000, { ...other, capture: [{ device: "speaker", app: "Zoom" }] }, 0));
+    const rows = readActivity(db.db, 0, Infinity);
+    expect(
+      rows.flatMap((row) =>
+        row.source === "capture"
+          ? [[row.device, row.app, row.at - start, row.through - start, row.end]]
+          : [],
+      ),
+    ).toEqual([
+      ["microphone", "Zoom", 5000, 25000, "ended"],
+      ["microphone", "Zoom", 35000, 35000, "unknown"],
+      ["camera", "Zoom", 35000, 35000, "unknown"],
+      ["microphone", "Zoom", 45000, 45000, "unknown"],
+    ]);
+    expect(
+      rows.flatMap((row) =>
+        row.source === "tray" ? [[row.event.kind, row.at - start, row.through - start]] : [],
+      ),
+    ).toEqual([
+      ["foreground", 0, 10000],
+      ["foreground", 15000, 25000],
+      ["locked", 35000, 35000],
+      ["foreground", 45000, 45000],
+    ]);
   } finally {
     db.close();
   }
@@ -465,7 +542,7 @@ effectTest(
         await expect.poll(() => received.length).toBe(1);
         expect(received[0].event).toBe("revit_process_exit");
         expect(JSON.stringify(received)).not.toContain("Private planning");
-        const rows = readActivity(db.db, 0, start + 5800);
+        const rows = readActivity(db.db, 0, start + 5800).filter((row) => row.source !== "capture");
         expect(rows.map((row) => row.event.kind)).toEqual([
           "foreground",
           "active",

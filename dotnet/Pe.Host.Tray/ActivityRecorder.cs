@@ -1,16 +1,12 @@
 using Microsoft.Win32;
 using Pe.Shared.Product;
 using System.ComponentModel;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 
 namespace Pe.Host.Tray;
 
 internal sealed class ActivityRecorder : IDisposable {
-    private const uint IdleMs = 5 * 60 * 1000;
     private readonly string _pausePath = Path.Combine(ProductRuntimeLayout.Current.RootPath, "activity.paused");
     private readonly ToolStripMenuItem _toggle = new();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 5000 };
@@ -19,10 +15,9 @@ internal sealed class ActivityRecorder : IDisposable {
     });
     private readonly NotifyIcon _icon;
     private readonly CancellationToken _stop;
+    private readonly ActivitySampler _sampler = new();
     private Guid _session;
     private long _sequence;
-    private uint? _lastInputTick;
-    private long _lastInputMs;
     private bool _recording;
     private bool _locked;
     private bool _disposed;
@@ -73,7 +68,7 @@ internal sealed class ActivityRecorder : IDisposable {
         if (_recording && !enabled) Emit(new { kind = "stop" });
         _recording = enabled;
         _timer.Enabled = enabled;
-        _toggle.Text = enabled ? "Stop local activity recording (includes window titles)" : "Resume local activity recording";
+        _toggle.Text = enabled ? "Stop local activity recording (window titles, web addresses, microphone and camera use)" : "Resume local activity recording";
         _toggle.Checked = enabled;
         _icon.Text = "Pe.Tools" + Status;
         if (enabled) {
@@ -105,46 +100,12 @@ internal sealed class ActivityRecorder : IDisposable {
         if (!_recording || _stop.IsCancellationRequested || _disposed) return;
         try {
             var at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            Emit(Observe(at), at);
+            Emit(_sampler.Observe(at, _locked), at);
         } catch (Exception e) when (e is Win32Exception or InvalidOperationException or ArgumentException
-                                             or NotSupportedException or System.Security.SecurityException) {
+                                             or NotSupportedException or System.Security.SecurityException
+                                             or IOException or UnauthorizedAccessException) {
             Emit(new { kind = "gap" });
         }
-    }
-
-    private object Observe(long at) {
-        if (_locked) return new { kind = "locked" };
-        var desktop = OpenInputDesktop(0, false, 1);
-        if (desktop == 0) return new { kind = "gap" };
-        try {
-            var name = new StringBuilder(128);
-            if (!GetUserObjectInformation(desktop, 2, name, name.Capacity * sizeof(char), out _) ||
-                !string.Equals(name.ToString(), "Default", StringComparison.OrdinalIgnoreCase))
-                return new { kind = "gap" };
-        } finally { _ = CloseDesktop(desktop); }
-
-        var last = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
-        if (!GetLastInputInfo(ref last)) return new { kind = "gap" };
-        var age = unchecked((uint)Environment.TickCount - last.Tick);
-        if (_lastInputTick != last.Tick || _lastInputMs > at) {
-            _lastInputTick = last.Tick;
-            _lastInputMs = at - age;
-        }
-        if (age >= IdleMs) return new { kind = "idle", lastInputMs = _lastInputMs };
-        var window = GetForegroundWindow();
-        if (window == 0 || GetWindowThreadProcessId(window, out var pid) == 0 || pid <= 0)
-            return new { kind = "gap" };
-        using var process = Process.GetProcessById(pid);
-        var app = process.ProcessName;
-        var start = new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
-        var title = new StringBuilder(513);
-        _ = GetWindowText(window, title, title.Capacity);
-        if (window != GetForegroundWindow() || GetWindowThreadProcessId(window, out var current) == 0 || current != pid)
-            return new { kind = "gap" };
-        return new {
-            kind = "foreground", lastInputMs = _lastInputMs,
-            app = app[..Math.Min(app.Length, 128)], pid, processStartMs = start, title = title.ToString()
-        };
     }
 
     private void Emit(object value, long? sampledAt = null) {
@@ -169,15 +130,4 @@ internal sealed class ActivityRecorder : IDisposable {
         if (_recording) Emit(new { kind = "stop" });
         _lines.Writer.TryComplete();
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LastInputInfo { internal uint Size; internal uint Tick; }
-
-    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInputInfo info);
-    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int pid);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint window, StringBuilder text, int length);
-    [DllImport("user32.dll")] private static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
-    [DllImport("user32.dll")] private static extern bool CloseDesktop(nint desktop);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetUserObjectInformation(nint handle, int index, StringBuilder name, int length, out int required);
 }
