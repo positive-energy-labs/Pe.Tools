@@ -13,7 +13,16 @@ import {
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Effect, Exit, Layer, Option, Queue, Scope, Stream } from "effect";
-import { mkdirSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -307,8 +316,41 @@ test("A project folder opens with Revit closed, stays open across a restart, and
   expect(realpathSync.native((await offline.resolve(home))!)).toBe(root);
 
   mkdirSync(join(decisions, SET_B.replace("b", "c")));
-  expect(decisionSets(root).sort()).toEqual([SET_A, SET_B.replace("b", "c")].sort());
-  expect(decisionSets(join(base, "Projects"))).toEqual([]);
+  expect(await decisionSets(root)).toEqual([SET_A, SET_B.replace("b", "c")].sort());
+  expect(await decisionSets(join(base, "Projects"))).toEqual([]);
+
+  const store = join(folder, "Pe.Tools");
+  const setsAre = async (sets: string[] | null) =>
+    expect(await folders({})).toMatchObject([{ folder: "Projects/clinic", sets }]);
+  renameSync(store, join(folder, "Pe 2.Tools"));
+  await setsAre([SET_A, SET_B.replace("b", "c")].sort());
+  mkdirSync(store);
+  await setsAre([SET_A, SET_B.replace("b", "c")].sort());
+  const second = join(store, ".pe", "decisions");
+  const [setD, setE] = ["d".repeat(32), "e".repeat(32)];
+  for (const name of [SET_A, `${setD} (1)`]) mkdirSync(join(second, name), { recursive: true });
+  symlinkSync(join(second, SET_A), join(second, setE));
+  const every = [SET_A, SET_B.replace("b", "c"), setD].sort();
+  await setsAre(every);
+
+  const other = join(base, "Projects", "school");
+  mkdirSync(other);
+  expect(await folders({ open: other })).toMatchObject([
+    { folder: "Projects/clinic", sets: every },
+    { folder: "Projects/school", sets: [] },
+  ]);
+  for (const locked of [second, join(folder, "Pe 2.Tools")]) {
+    chmodSync(locked, 0);
+    const listed = await folders({});
+    chmodSync(locked, 0o700);
+    expect(listed).toMatchObject([
+      { folder: "Projects/clinic", sets: null },
+      { folder: "Projects/school", sets: [] },
+    ]);
+  }
+  await folders({ forget: "Projects/school" });
+  rmSync(store, { recursive: true });
+  renameSync(join(folder, "Pe 2.Tools"), store);
 
   renameSync(folder, `${folder}-away`);
   expect(await folders({})).toEqual([{ folder: "Projects/clinic", home: null, sets: null }]);

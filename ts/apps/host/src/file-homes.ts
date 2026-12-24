@@ -1,4 +1,5 @@
 import { readdirSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   decisionSetIdSchema,
@@ -8,6 +9,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { z } from "zod";
+import { storeFolders } from "./local/content-store.ts";
 import { readKvJson, updateKvJson } from "./pe-db-kv.ts";
 import { desktopProject } from "@pe/host-internal/home-files";
 import { projectHomeAcceptance } from "@pe/host-internal/target-homes";
@@ -34,22 +36,29 @@ export const keepProjectFolder = (state: StateDirectory, pointer: string, keep: 
   ]);
 
 export const projectFolders = (state: StateDirectory) =>
-  (readKvJson(state, ...FOLDERS) ?? []).map((folder) => {
-    const accepted = projectHomeAcceptance(folder);
-    if (accepted.kind === "refused") return { folder, home: null, sets: null };
-    const { publicId, root } = desktopProject(accepted);
-    return { folder, home: `project:${publicId}`, sets: decisionSets(root) };
-  });
+  Promise.all(
+    (readKvJson(state, ...FOLDERS) ?? []).map(async (folder) => {
+      const accepted = projectHomeAcceptance(folder);
+      if (accepted.kind === "refused") return { folder, home: null, sets: null };
+      const { publicId, root } = desktopProject(accepted);
+      return {
+        folder,
+        home: `project:${publicId}`,
+        sets: await decisionSets(root).catch(() => null),
+      };
+    }),
+  );
 
-export function decisionSets(root: string): DecisionSetId[] {
-  try {
-    return readdirSync(join(root, ".pe", "decisions"), { withFileTypes: true }).flatMap((entry) =>
-      entry.isDirectory() ? (decisionSetIdSchema.safeParse(entry.name).data ?? []) : [],
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
+export async function decisionSets(root: string): Promise<DecisionSetId[]> {
+  const { folders } = await storeFolders(root, [".pe", "decisions"]);
+  const entries = await Promise.all(
+    folders.map((folder) => readdir(folder, { withFileTypes: true })),
+  );
+  const sets = entries.flat().flatMap((entry) => {
+    const named = entry.isDirectory() && /[0-9a-f]{32}/.exec(entry.name)?.[0];
+    return named ? [decisionSetIdSchema.parse(named)] : [];
+  });
+  return [...new Set(sets)].sort();
 }
 
 export function fileHomes(
