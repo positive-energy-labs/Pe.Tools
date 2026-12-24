@@ -48,6 +48,7 @@ import {
   executionTargetScope,
   WorkRead,
   documentFreshnessVersion,
+  provesNeverSent,
   resolveOpenDocument,
   writer,
   type FleetRoster,
@@ -570,35 +571,39 @@ const runReadOperation = (
     return { value: result.value ?? null, target: result.target };
   });
 
-const claimUnsentOnFirstSend = <E, R>(
-  admitted: Effect.Effect<Response.HttpServerResponse, E | Refused, R>,
-  req: HttpServerRequest.HttpServerRequest,
-) =>
-  Effect.catch(admitted, (error) =>
-    error instanceof Refused && req.headers[ADMISSION_RESEND_HEADER] === undefined
-      ? Effect.succeed(Response.jsonUnsafe(...refusalJson("first-admission", error)))
-      : Effect.fail(error),
-  );
-
 const actionsAdmit = (runtime: CommandRuntime) =>
-  Effect.fn("Actions.admit")(function* (req: HttpServerRequest.HttpServerRequest) {
-    yield* requireLive(req.headers);
-    const identity = yield* RequestIdentity;
-    const by = yield* writer(identity);
-    const body = yield* req.json;
-    const admission = yield* Effect.try({
-      try: () => actionAdmissionSchema.parse(body),
-      catch: (error) => invalid("actions.admit", said(error)),
-    });
-    const sentAt = req.headers[ADMISSION_RESEND_HEADER];
-    const row = yield* runtime
-      .execute(admission, by, {
-        wait: false,
-        ...(sentAt !== undefined ? { resent: true, sentAt } : {}),
-      })
-      .pipe(Effect.provide(FeedDepsNoopLayer));
-    return Response.jsonUnsafe(row, { status: row.state === "running" ? 202 : 200 });
-  }, claimUnsentOnFirstSend);
+  Effect.fn("Actions.admit")(
+    function* (req: HttpServerRequest.HttpServerRequest) {
+      yield* requireLive(req.headers);
+      const identity = yield* RequestIdentity;
+      const by = yield* writer(identity);
+      const body = yield* req.json;
+      const admission = yield* Effect.try({
+        try: () => actionAdmissionSchema.parse(body),
+        catch: (error) => invalid("actions.admit", said(error)),
+      });
+      const sentAt = req.headers[ADMISSION_RESEND_HEADER];
+      const row = yield* runtime
+        .execute(admission, by, {
+          wait: false,
+          ...(sentAt !== undefined ? { resent: true, sentAt } : {}),
+        })
+        .pipe(Effect.provide(FeedDepsNoopLayer));
+      return Response.jsonUnsafe(row, { status: row.state === "running" ? 202 : 200 });
+    },
+    (admitted, req) =>
+      Effect.catchTag(admitted, "Refused", (error) =>
+        Effect.succeed(
+          Response.jsonUnsafe(
+            ...refusalJson(
+              "call",
+              error,
+              provesNeverSent(error, req.headers[ADMISSION_RESEND_HEADER]),
+            ),
+          ),
+        ),
+      ),
+  );
 
 const WAIT_MAX_MS = 30_000;
 

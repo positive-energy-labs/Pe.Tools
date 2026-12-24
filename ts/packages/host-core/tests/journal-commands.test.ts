@@ -234,8 +234,8 @@ describe("ActionJournal.execute on in-process hosts", () => {
 
         yield* host.controls.authority.setFence({ open: false, reason: "pe.db was discarded" });
         expect(
-          yield* refused(execute(host, command, { rids: ["g-2"] }, { id: "g-2" })),
-        ).toMatchObject({ problem: "journal.discarded", status: 409 });
+          yield* Effect.flip(execute(host, command, { rids: ["g-2"] }, { id: "g-2" })),
+        ).toMatchObject({ problem: "journal.discarded", status: 409, mayHaveRun: true });
 
         expect(calls.run).toBe(0);
         expect(yield* journalRows(host)).toEqual(before);
