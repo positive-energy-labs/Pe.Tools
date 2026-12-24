@@ -500,7 +500,7 @@ describe("openWork real adapter invariants", () => {
     const pe = createPeClient("", async (url, init) => {
       if (init?.method === "GET") {
         gets += 1;
-        return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10 });
+        return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10, problems: [] });
       }
       expect(url).toContain("/apply");
       return applyGate.promise;
@@ -511,7 +511,7 @@ describe("openWork real adapter invariants", () => {
     current().emit("ping", { seq: 1 });
     await flush();
     expect(gets).toBe(1);
-    expect(work.get().value).toEqual({ doc: { note: "v1" }, revision: 1, seq: 10 });
+    expect(work.get().value).toEqual({ doc: { note: "v1" }, revision: 1, seq: 10, problems: [] });
 
     const writing = work.apply([{ path: ["note"], value: "v2" }]);
     await flush();
@@ -522,7 +522,7 @@ describe("openWork real adapter invariants", () => {
     });
     await flush();
 
-    applyGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
+    applyGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2, problems: [] }));
     const outcome = await writing;
     await flush();
 
@@ -543,7 +543,8 @@ describe("openWork real adapter invariants", () => {
     const pe = createPeClient("", async (_url, init) => {
       if (init?.method === "GET") {
         gets += 1;
-        if (gets === 1) return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10 });
+        if (gets === 1)
+          return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10, problems: [] });
         return recoveryGet.promise;
       }
       return applyGate.promise;
@@ -567,16 +568,18 @@ describe("openWork real adapter invariants", () => {
     expect(work.get().loading).toBe(true);
     expect(gets).toBe(1);
 
-    applyGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
+    applyGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2, problems: [] }));
     expect(await writing).toEqual({ ok: true, revision: 2 });
     await flush();
     expect(gets).toBe(2);
     expect(work.get().loading).toBe(true);
 
-    recoveryGet.resolve(Response.json({ doc: { note: "v3-external" }, revision: 3, seq: 12 }));
+    recoveryGet.resolve(
+      Response.json({ doc: { note: "v3-external" }, revision: 3, seq: 12, problems: [] }),
+    );
     await flush();
     expect(work.get()).toEqual({
-      value: { doc: { note: "v3-external" }, revision: 3, seq: 12 },
+      value: { doc: { note: "v3-external" }, revision: 3, seq: 12, problems: [] },
       error: null,
       loading: false,
     });
@@ -593,9 +596,10 @@ describe("openWork real adapter invariants", () => {
     const pe = createPeClient("", async (_url, init) => {
       if (init?.method === "GET") {
         gets += 1;
-        if (gets === 1) return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10 });
+        if (gets === 1)
+          return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10, problems: [] });
         if (gets === 2) return secondGet.promise;
-        return Response.json({ doc: { note: "v3-recovered" }, revision: 3, seq: 25 });
+        return Response.json({ doc: { note: "v3-recovered" }, revision: 3, seq: 25, problems: [] });
       }
       return applyGate.promise;
     });
@@ -618,16 +622,23 @@ describe("openWork real adapter invariants", () => {
     current().emit("gap", { seq: 20 });
     await flush();
 
-    secondGet.resolve(Response.json({ doc: { note: "v1-old" }, revision: 1, seq: 11 }));
+    secondGet.resolve(
+      Response.json({ doc: { note: "v1-old" }, revision: 1, seq: 11, problems: [] }),
+    );
     await flush();
     expect(gets).toBe(2);
 
-    applyGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
+    applyGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2, problems: [] }));
     expect(await writing).toEqual({ ok: true, revision: 2 });
     await flush();
 
     expect(gets).toBe(3);
-    expect(work.get().value).toEqual({ doc: { note: "v3-recovered" }, revision: 3, seq: 25 });
+    expect(work.get().value).toEqual({
+      doc: { note: "v3-recovered" },
+      revision: 3,
+      seq: 25,
+      problems: [],
+    });
     expect(work.get().loading).toBe(false);
 
     stop();
@@ -643,8 +654,9 @@ describe("openWork real adapter invariants", () => {
     const pe = createPeClient("", async (_url, init) => {
       if (init?.method === "GET") {
         gets += 1;
-        if (gets === 1) return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10 });
-        return Response.json({ doc: { note: "v4-recovered" }, revision: 4, seq: 35 });
+        if (gets === 1)
+          return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10, problems: [] });
+        return Response.json({ doc: { note: "v4-recovered" }, revision: 4, seq: 35, problems: [] });
       }
       const body = JSON.parse(String(init?.body)) as { expectedRevision: number };
       expectedRevisions.push(body.expectedRevision);
@@ -666,18 +678,23 @@ describe("openWork real adapter invariants", () => {
     await flush();
     expect(work.get().loading).toBe(true);
 
-    write1Gate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
+    write1Gate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2, problems: [] }));
     expect(await p1).toEqual({ ok: true, revision: 2 });
     await flush();
     expect(expectedRevisions).toEqual([1, 2]);
     expect(work.get().loading).toBe(true);
     expect(gets).toBe(1);
 
-    write2Gate.resolve(Response.json({ ok: true, doc: { note: "v3" }, revision: 3 }));
+    write2Gate.resolve(Response.json({ ok: true, doc: { note: "v3" }, revision: 3, problems: [] }));
     expect(await p2).toEqual({ ok: true, revision: 3 });
     await flush();
     expect(gets).toBe(2);
-    expect(work.get().value).toEqual({ doc: { note: "v4-recovered" }, revision: 4, seq: 35 });
+    expect(work.get().value).toEqual({
+      doc: { note: "v4-recovered" },
+      revision: 4,
+      seq: 35,
+      problems: [],
+    });
     expect(work.get().loading).toBe(false);
 
     stop();
@@ -692,12 +709,12 @@ describe("openWork real adapter invariants", () => {
     const pe = createPeClient("", async (_url, init) => {
       if (init?.method === "GET") {
         gets += 1;
-        return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10 });
+        return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10, problems: [] });
       }
       const body = JSON.parse(String(init?.body)) as { expectedRevision: number };
       expectedRevisions.push(body.expectedRevision);
       if (expectedRevisions.length === 1) return writeAGate.promise;
-      return Response.json({ ok: true, doc: { note: "v3" }, revision: 3 });
+      return Response.json({ ok: true, doc: { note: "v3" }, revision: 3, problems: [] });
     });
 
     const work = openWork(key, workSchema, { feed: feedClient, client: pe });
@@ -720,7 +737,7 @@ describe("openWork real adapter invariants", () => {
 
     stop();
 
-    writeAGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
+    writeAGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2, problems: [] }));
     expect(await editA).toEqual({ ok: true, revision: 2 });
     expect(await editB).toEqual({ ok: true, revision: 3 });
     await flush();
@@ -742,9 +759,10 @@ describe("openWork real adapter invariants", () => {
     const pe = createPeClient("", async (_url, init) => {
       if (init?.method === "GET") {
         gets += 1;
-        if (gets === 1) return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10 });
+        if (gets === 1)
+          return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10, problems: [] });
         if (gets === 2) return new Response("Service Unavailable", { status: 503 });
-        return Response.json({ doc: { note: "v4-recovered" }, revision: 4, seq: 25 });
+        return Response.json({ doc: { note: "v4-recovered" }, revision: 4, seq: 25, problems: [] });
       }
       applies += 1;
       return applies === 1 ? writeAGate.promise : writeBGate.promise;
@@ -759,26 +777,26 @@ describe("openWork real adapter invariants", () => {
     const pA = work.apply([{ path: ["note"], value: "v2" }]);
     await flush();
     current().emit("gap", { seq: 15 });
-    writeAGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
+    writeAGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2, problems: [] }));
     expect(await pA).toEqual({ ok: true, revision: 2 });
     await flush();
 
     expect(gets).toBe(2);
     expect(work.get()).toEqual({
-      value: { doc: { note: "v2" }, revision: 2, seq: 10 },
+      value: { doc: { note: "v2" }, revision: 2, seq: 10, problems: [] },
       error: "Work read refused (503)",
       loading: false,
     });
 
     const pB = work.apply([{ path: ["note"], value: "v3" }]);
     await flush();
-    writeBGate.resolve(Response.json({ ok: true, doc: { note: "v3" }, revision: 3 }));
+    writeBGate.resolve(Response.json({ ok: true, doc: { note: "v3" }, revision: 3, problems: [] }));
     expect(await pB).toEqual({ ok: true, revision: 3 });
     await flush();
 
     expect(gets).toBe(3);
     expect(work.get()).toEqual({
-      value: { doc: { note: "v4-recovered" }, revision: 4, seq: 25 },
+      value: { doc: { note: "v4-recovered" }, revision: 4, seq: 25, problems: [] },
       error: null,
       loading: false,
     });
@@ -812,7 +830,7 @@ describe("openWork real adapter invariants", () => {
     expect(signals[0]?.aborted).toBe(true);
     expect(current().closed).toBe(true);
 
-    pendingGet.resolve(Response.json({ doc: { note: "late" }, revision: 1, seq: 2 }));
+    pendingGet.resolve(Response.json({ doc: { note: "late" }, revision: 1, seq: 2, problems: [] }));
     current().emit("gap", { seq: 3 });
     await flush();
     expect(notifiedAfterStop).toBe(0);

@@ -133,6 +133,9 @@ const say = (towerHoldings: object | null) =>
         result: { state: "ok", documents: [held("Cloud tower", { unsaved: true })] },
       },
       "session stop": unsaveable,
+      [`session stop ${frozenRevit.id}`]: {
+        result: { id: frozenRevit.id, state: "ok", phase: "stopped", legs: [] },
+      },
     },
   });
 say(
@@ -140,6 +143,23 @@ say(
     savedNotSynced: true,
     elements: [element(1, "Unchanged duct", false), element(2, "Main riser", true)],
   }),
+);
+
+const recent = (title: string, year: number) => ({
+  title,
+  path: join(root, `${title}.rvt`),
+  isCloud: false,
+  region: null,
+  projectGuid: null,
+  modelGuid: null,
+  year,
+  savedYear: year,
+  rank: 1,
+});
+mkdirSync(join(root, "home", "Revit"), { recursive: true });
+writeFileSync(
+  join(root, "home", "Revit", "recents.json"),
+  JSON.stringify([recent("Riverside plant", 2026), recent("Old annex", 2024)]),
 );
 
 const began = performance.now();
@@ -174,6 +194,18 @@ try {
       return shown.test(text) && text;
     });
   };
+
+  await page.send("Page.navigate", { url: `${origin}/settings?desk=whole` });
+  const recents = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>("[data-desk-recent]")].map((row) => row.innerText),
+    );
+  const desk = await until("the Desk's recent models", async () => {
+    const rows = await recents();
+    return rows.some((row) => row.includes("Riverside plant")) && rows;
+  });
+  await shot(page, OUT, "0-desk-recents.png");
+  assert(desk.some((row) => row.includes("Old annex")));
 
   await enter(revit.id);
   const stop = await open("stop", /save and stop/);
@@ -227,6 +259,19 @@ try {
   assert.match(force, /Icebox: unknown whether synced/);
   assert.match(force, /Frozen annex: unsaved edits/);
   assert.doesNotMatch(force, /keep work|save and stop|sync cloud/);
+  await press(page, { role: "button", name: "force stop, discard edits" });
+  await until("the force stop to end", async () => /The request ended\./.test(await body()));
+  await shot(page, OUT, "8-force-stopped.png");
+  assert(
+    sdk
+      .asked()
+      .some(
+        (line) =>
+          /^session stop .*--force/.test(line) &&
+          line.includes(frozenRevit.id) &&
+          line.includes("--unsaved discard"),
+      ),
+  );
 
   assert.deepEqual(errors, [], "no page errors");
   log("Stop and Sync web PASS");

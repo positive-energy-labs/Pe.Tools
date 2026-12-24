@@ -25,6 +25,7 @@ import type {
   WorkEdit,
   WorkKey,
   WorkPath,
+  WorkProblem,
 } from "@pe/host-contracts/agent";
 import type { ConsumedInputs, SavedSelection, WorkInputRef } from "./selection/schema.ts";
 import { Context, Effect, type Option, Schema, type Stream } from "effect";
@@ -398,10 +399,6 @@ export class FeedDeps extends Context.Service<
     readonly consume: (input: ConsumedInput) => Effect.Effect<void>;
   }
 >()("pe/FeedDeps") {}
-export interface WorkProblem {
-  readonly path: WorkPath;
-  readonly message: string;
-}
 export interface WorkReading {
   readonly doc: unknown;
   readonly problems: readonly WorkProblem[];

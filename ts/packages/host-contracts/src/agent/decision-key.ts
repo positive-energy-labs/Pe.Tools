@@ -70,5 +70,8 @@ export type Actor = z.output<typeof actorSchema>;
 
 export class LastPerson extends Context.Service<
   LastPerson,
-  { readonly read: Effect.Effect<Option.Option<PersonKey>> }
+  {
+    readonly read: Effect.Effect<Option.Option<PersonKey>>;
+    readonly first: Effect.Effect<Option.Option<PersonKey>>;
+  }
 >()("pe/LastPerson") {}

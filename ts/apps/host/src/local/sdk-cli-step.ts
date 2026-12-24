@@ -46,12 +46,15 @@ const NOT_DISPATCHED = new Set([
   "session.no-sessions-for-year",
 ]);
 
-const DISMISSAL_EFFECT_UNKNOWN = "session.dialog-dispatch-unknown";
+const SENT_EFFECT_UNKNOWN = new Map([
+  ["session.dialog-dispatch-unknown", "The dismissal was sent but its effect is unknown"],
+  ["session.kill-unconfirmed", "Revit was told to end but its exit was not confirmed"],
+]);
 
-const dismissalMayHaveRun = (said?: string): AttemptOutcome => ({
+const mayHaveRun = (sent: string, said?: string): AttemptOutcome => ({
   kind: "unknown",
   dispatched: true,
-  message: `The dismissal was sent but its effect is unknown, so it may have run. Look at Revit before trying again.${said ? ` (${said})` : ""}`,
+  message: `${sent}, so it may have run. Look at Revit before trying again.${said ? ` (${said})` : ""}`,
 });
 
 type SupervisorResponse = {
@@ -177,8 +180,8 @@ export function classifyRevitCliReply(
 
   if (envelope.diagnostics.some((d) => d.code === "op.queue-unresponsive"))
     return { kind: "unknown", dispatched: false, message: said };
-  if (envelope.diagnostics.some((d) => d.code === DISMISSAL_EFFECT_UNKNOWN))
-    return dismissalMayHaveRun(said);
+  const sent = envelope.diagnostics.flatMap((d) => SENT_EFFECT_UNKNOWN.get(d.code) ?? [])[0];
+  if (sent) return mayHaveRun(sent, said);
   if (envelope.diagnostics.some((d) => d.code === "doc.missing-links"))
     return identityMatches
       ? { kind: "failed", status: 409, message: said, payload: envelope }
@@ -281,7 +284,8 @@ export function classifyRevitCliOpState(
         message: "SDK supervisor response disagreed with receipt state.",
       };
     }
-    if (answer.code === DISMISSAL_EFFECT_UNKNOWN) return dismissalMayHaveRun();
+    const sent = SENT_EFFECT_UNKNOWN.get(answer.code ?? "");
+    if (sent) return mayHaveRun(sent);
   }
 
   if (result.state === "ok" && answered) {

@@ -28,7 +28,7 @@ test("real loopback HTTP refuses a foreign checkout before routing", async () =>
     desktopHostLayer(config, { ports: { principalVerifier: { port } } }),
     Layer.succeed(HostLifecycle, { handle, requestShutdown: () => {} }),
     NodeServices.layer,
-    Layer.succeed(LastPerson, { read: Effect.succeedNone }),
+    Layer.succeed(LastPerson, { read: Effect.succeedNone, first: Effect.succeedNone }),
   );
   const scope = Scope.makeUnsafe();
   try {

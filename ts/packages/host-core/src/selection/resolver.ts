@@ -8,6 +8,8 @@ import {
   CheckpointHistory,
   Refused,
   type CapturedWork,
+  type WorkReading,
+  WorkRoutes,
   type PointView,
   type Publication,
 } from "../services.ts";
@@ -58,7 +60,7 @@ export class DesignSelectionResolver extends Context.Service<
     readonly savedWork: (
       selection: DesignSelection,
       route: string,
-    ) => Effect.Effect<CapturedWork, Refused>;
+    ) => Effect.Effect<CapturedWork & WorkReading, Refused>;
     readonly evidence: (ask: EvidenceAsk) => Effect.Effect<ResolvedEvidence, Refused>;
   }
 >()("pe/DesignSelectionResolver") {}
@@ -94,6 +96,7 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
   const observations = yield* SpaceObservations;
   const rehearsals = yield* RehearsalOutcomes;
   const proposals = yield* makeProposalReader;
+  const workRoutes = yield* WorkRoutes;
 
   const rehearsed = Effect.fn("Selection.rehearsed")(function* (
     target: Extract<DesignSelection["target"], { kind: "alternative" }> & { rehearsal: string },
@@ -214,7 +217,7 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
         entry.key.route === route &&
         entry.key.target === view.point.document,
     );
-    if (saved) return saved;
+    if (saved) return { ...saved, ...workRoutes.read(route, saved.doc) };
     return yield* refused(
       "history.unavailable",
       409,
@@ -415,5 +418,5 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
 export const designSelectionResolverLayer: Layer.Layer<
   DesignSelectionResolver,
   never,
-  CheckpointHistory | SpaceObservations | RehearsalOutcomes | AuthorityDb | BlobStore
+  CheckpointHistory | SpaceObservations | RehearsalOutcomes | AuthorityDb | BlobStore | WorkRoutes
 > = Layer.effect(DesignSelectionResolver, makeDesignSelectionResolver);

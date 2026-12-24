@@ -374,9 +374,13 @@ export const coreRequestIdentityMiddleware = (
             admitted.caller.kind === "human"
               ? Option.getOrUndefined(yield* lastPerson.read)
               : undefined;
+          const ownsUnnamed = person === Option.getOrUndefined(yield* lastPerson.first);
           const identity: RequestIdentityValue =
             admitted.caller.kind === "human" && person
-              ? { ...admitted, caller: { ...admitted.caller, person } }
+              ? {
+                  ...admitted,
+                  caller: { ...admitted.caller, person, ...(ownsUnnamed && { ownsUnnamed }) },
+                }
               : admitted;
           const slug = flatHeaders["x-pe-page"];
           if (slug === undefined)

@@ -121,6 +121,7 @@ function resourceDeps(request: z.output<typeof readingRequestSchema>): readonly 
 
 type ResourceSources = {
   machine: MachineOwner["Service"];
+  recents: Effect.Effect<unknown, unknown>;
   fleet: RevitFleet["Service"];
   journal: ActionJournal["Service"];
   shell: ReturnType<typeof openShellState>;
@@ -146,7 +147,22 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
     case "sdk":
       if (request.read === "holdings")
         return readHoldings(yield* source.machine.withFreshHoldings(request.key), request);
-      return { sessions: (yield* fleet.roster).sessions };
+      if (request.read === "recents")
+        return yield* source.recents.pipe(
+          Effect.mapError(
+            (error) =>
+              new Refused({
+                problem: "sdk.recents",
+                status: 502,
+                message: error instanceof Error ? error.message : String(error),
+              }),
+          ),
+        );
+      return yield* new Refused({
+        problem: "read.unserved",
+        status: 400,
+        message: `The page cannot read SDK '${request.read}' here`,
+      });
     case "capabilities":
       return request.changesOnly
         ? 1

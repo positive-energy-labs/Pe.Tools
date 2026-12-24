@@ -129,7 +129,7 @@ export function workAuthor(
   });
   switch (caller.kind) {
     case "human":
-      return stamp("human", caller.person ?? null);
+      return stamp("human", caller.ownsUnnamed ? null : (caller.person ?? null));
     case "pea":
       return caller.thread ? stamp("pea", caller.thread) : null;
     case "external-mcp":

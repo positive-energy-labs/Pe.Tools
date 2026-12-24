@@ -913,6 +913,7 @@ export const addPeHttpRoutes = (
               return HttpServerResponse.jsonUnsafe({
                 route: rawParams.route,
                 doc: saved.doc,
+                problems: saved.problems,
                 revision: saved.revision,
                 handle: Agent.workHandle(saved.key, saved.revision),
                 schemaVersion: null,

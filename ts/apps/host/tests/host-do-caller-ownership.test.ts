@@ -6,6 +6,7 @@ import {
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import {
   actionReceiptSchema,
+  bindFile,
   bindWork,
   capabilityCatalogSchema,
   ADMISSION_RESEND_HEADER,
@@ -597,7 +598,12 @@ describe("Host action ownership", () => {
       await host.close();
       host = await start(host.isolatedRoot);
       const db = new DatabaseSync(host.dbPath, { readOnly: true });
-      const alex = { kind: "human", via: "cli", person: personKeySchema.parse("alex") } as const;
+      const alex = {
+        kind: "human",
+        via: "cli",
+        person: personKeySchema.parse("alex"),
+        ownsUnnamed: true,
+      } as const;
       try {
         expect(
           db
@@ -635,6 +641,89 @@ describe("Host action ownership", () => {
       expect(doc.edits["kit--second"].edit.value).toBe("kit--second");
     } finally {
       retireContext(context);
+      await host.close();
+    }
+  });
+
+  test("the first person seen on a machine owns its unnamed edits, and nobody else gains them", async () => {
+    const host = await bootHost({ exchange: defaultScriptExchange([]) });
+    const human = mintContext({ kind: "human", via: "cli" });
+    const run = { thread: "one", turn: "first" };
+    await settle(host.runs.open(run, [], false));
+    const pea = mintContext({ kind: "pea", context: "t3:one:first", thread: "one", run });
+    const post = (path: string, body: unknown, context = human) =>
+      rawHttp(host.baseUrl + path, {
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(context) },
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    const works = [
+      bindWork("takeoffs", DOC_KEY),
+      bindFile({ home: "user", path: "Settings/toolbar.json" }),
+    ];
+    const route = (suffix: string) => `/pe/route-state/takeoffs${suffix}?target=${DOC_KEY}`;
+    const edit = async (id: string, expectedRevision: number, context = human) => {
+      const result = await post(
+        route("/apply"),
+        {
+          expectedRevision,
+          press: randomUUID(),
+          patches: [{ path: ["edits", id, "edit"], value: { value: id } }],
+        },
+        context,
+      );
+      expect(result.status, result.text).toBe(200);
+    };
+    const save = async (value: string, expectedSha256: string | null) => {
+      const id = randomUUID();
+      await post("/actions", {
+        id,
+        key: "settings.tiers.write",
+        target: { kind: "host" },
+        input: { owner: "toolbar", tier: "user", path: ["ribbon"], value, expectedSha256 },
+      });
+      expect(await settle(host.journal.wait(id))).toMatchObject({ state: "succeeded" });
+    };
+    const timeline = async () => {
+      const result = await post("/pe/reads/value", { read: "work.timeline", args: { works } });
+      return JSON.parse(result.text).value;
+    };
+    const undo = async () => {
+      const { undo: expected } = await timeline();
+      const result = await post(route("/history"), { direction: "undo", works, expected });
+      expect(result.status, result.text).toBe(200);
+      return expected;
+    };
+    const signIn = (name: string) => sawPerson(lastPersonState(resolveDesktopHostConfig()), name);
+    const homeWrites = async () =>
+      (await timeline()).rows.filter((row: { kind: string }) => row.kind === "home-write");
+    try {
+      await edit("unnamed", 0);
+      await edit("agent", 1, pea);
+      await save("page:@pages/unnamed", null);
+
+      signIn("alex");
+      expect(await homeWrites()).toMatchObject([{ undoable: true }]);
+      signIn("blair");
+      expect(await homeWrites()).toMatchObject([{ undoable: false }]);
+      expect((await timeline()).undo).toBeNull();
+      await edit("blair", 2);
+
+      signIn("alex");
+      expect(await undo()).toMatchObject({ homeWrite: expect.any(Number) });
+      expect(await undo()).toMatchObject({ label: expect.any(String) });
+      expect((await timeline()).undo).toBeNull();
+      const read = await rawHttp(host.baseUrl + route(""), {
+        headers: { [HOST_CONTEXT_HEADER]: reveal(human) },
+      });
+      const { doc } = JSON.parse(read.text);
+      expect(Object.keys(doc.edits).filter((id) => doc.edits[id].edit)).toEqual(["agent", "blair"]);
+      signIn("blair");
+      expect(await undo()).toMatchObject({ label: expect.any(String) });
+      expect((await timeline()).undo).toBeNull();
+    } finally {
+      retireContext(human);
+      retireContext(pea);
       await host.close();
     }
   });

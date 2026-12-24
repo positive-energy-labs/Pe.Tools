@@ -217,12 +217,20 @@ export interface WorkEdit {
 
 export type { RouteWriteKind } from "./route-doc.ts";
 
+export const workProblemSchema = z.object({
+  path: z.array(z.union([z.string(), z.number()])).readonly(),
+  message: z.string(),
+  stored: z.unknown().optional(),
+});
+export type WorkProblem = z.output<typeof workProblemSchema>;
+
 export type RouteStateWriteResult =
   | {
       ok: true;
       revision: number;
       handle: import("./command.ts").WorkHandle;
       doc?: unknown;
+      problems: readonly WorkProblem[];
       result?: unknown;
       write: WorkWriteAck;
     }

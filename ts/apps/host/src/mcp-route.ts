@@ -34,7 +34,9 @@ const principalKey = (caller: Caller) => {
   if (device) return JSON.stringify(["device", device]);
   const thread = t3ThreadOf(caller);
   if (thread !== undefined) return JSON.stringify(["t3", thread]);
-  return JSON.stringify(["opener", caller], (key, value) => (key === "person" ? undefined : value));
+  return JSON.stringify(["opener", caller], (key, value) =>
+    key === "person" || key === "ownsUnnamed" ? undefined : value,
+  );
 };
 
 const error = (status: number, message: string) =>
