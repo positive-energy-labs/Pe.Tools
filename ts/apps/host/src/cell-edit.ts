@@ -13,12 +13,12 @@ import {
   type RouteStatePatch,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import { schemaOf } from "@pe/host-contracts/agent/slots/sheet";
+import { schemaOf, type Placement } from "@pe/host-contracts/agent/slots/sheet";
 import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import type { Writer } from "@pe/host-core";
+import { productCells, settingOwner } from "@pe/product-catalog/contracts";
 import type { RouteWorkspace, StagedDraft } from "@pe/runtime";
 import { openProject } from "./file-homes.ts";
-import { settingOwnerOf } from "./setting-owner.ts";
 import { settingsFileBytes } from "./settings-file-work.ts";
 import { schemaOfData } from "./slots/sheet.ts";
 
@@ -102,9 +102,14 @@ export function cellEditor(deps: CellEditDeps) {
       const held = seen((key) => key.route === product);
       if (!held) return `Read ${product} Work first and send the revision you saw`;
       const sheet = deps.workspace.sheet(product);
-      const domain = sheet?.bindings[cell]?.domain;
-      const shape = domain && schemaOfData(domain);
-      const value = taken(edit, domain, (candidate) => shape?.safeParse(candidate).success ?? true);
+      const bound = sheet?.bindings[cell];
+      const own = bound ? undefined : productCells(product)?.[cell];
+      const shape = bound ? schemaOfData(bound.domain) : own && schemaOf(own.domain);
+      const value = taken(
+        edit,
+        bound?.domain ?? own?.domain,
+        (candidate) => shape?.safeParse(candidate).success ?? true,
+      );
       if ("refusal" in value) return value.refusal;
       const path = [...cell.split("."), ...(subject === undefined ? [] : [subject])];
       const staged = "clear" in value ? null : value.value;
@@ -118,7 +123,7 @@ export function cellEditor(deps: CellEditDeps) {
       return null;
     };
     const setting = async (edit: CellWrite, target: Extract<CellTarget, { at: "setting" }>) => {
-      const owner = settingOwnerOf(target.owner);
+      const owner = settingOwner(target.owner);
       const declared = owner?.at(target.path);
       if (!owner || !declared)
         return `No product declares the setting ${target.owner} ${target.path.join(".")}`;
@@ -185,7 +190,9 @@ export function cellEditor(deps: CellEditDeps) {
         const product = request.product;
         const cell =
           product &&
-          Object.entries(deps.workspace.sheet(product)?.bindings ?? {}).find(
+          Object.entries<{ readonly home: Placement }>(
+            deps.workspace.sheet(product)?.bindings ?? productCells(product) ?? {},
+          ).find(
             ([, b]) => b.home.at === "parameter" && b.home.parameter === target.parameter,
           )?.[0];
         reason = !product

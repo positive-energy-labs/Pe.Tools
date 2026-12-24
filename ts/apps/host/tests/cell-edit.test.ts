@@ -11,11 +11,23 @@ import {
   type WorkHandle,
 } from "@pe/host-contracts/agent";
 import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
-import { hostCoreLayer, workAuthor, WorkRead, WorkRoutes, WorkWrite, writer } from "@pe/host-core";
+import {
+  ActionJournal,
+  hostCoreLayer,
+  RevitFleet,
+  workAuthor,
+  WorkRead,
+  WorkRoutes,
+  WorkWrite,
+  writer,
+} from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
+import { commands } from "@pe/product-catalog/actions";
+import { peaStanding } from "@pe/product-catalog/contracts";
 import { RouteWorkspace } from "@pe/runtime";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { z } from "zod";
@@ -25,6 +37,7 @@ import { createRouteRegistrations } from "../src/catalog/routes.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
 import { hostTimeline } from "../src/reads/work-timeline.ts";
+import { settingsFileExecutors } from "../src/settings-file-work.ts";
 import { settle } from "./effect-test.ts";
 
 const document = documentKeySchema.parse("cell-edit");
@@ -108,7 +121,24 @@ async function open() {
     run: (effect) => settle(effect.pipe(Effect.provide(FeedDepsNoopLayer))),
   });
   await workspace.ready;
-  const edit = cellEditor({ workspace, documents: async () => [], admit: async () => null });
+  const models: { projectHome: string }[] = [];
+  const edit = cellEditor({ workspace, documents: async () => models, admit: async () => null });
+  const executors = settingsFileExecutors(Context.get(ctx, RevitFleet), {
+    homesServices: ctx,
+    workspace,
+  });
+  const save = async (key: ReturnType<typeof bindFile>) =>
+    settle(
+      Context.get(ctx, ActionJournal)
+        .execute(
+          executors["settings.apply"],
+          commands["settings.apply"].input.parse({
+            work: { key, revision: (await workspace.view(key, "settings"))!.revision },
+          }),
+          by,
+        )
+        .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+    );
   const by = await mint();
   const seen = async (): Promise<WorkHandle[]> => [
     { key: product, revision: (await workspace.view(product, "plant"))?.revision ?? 0 },
@@ -119,17 +149,13 @@ async function open() {
       product: "plant",
       edits,
       seen: handles,
-      meta: {
-        proposedBy: by.caller as never,
-        surface: { kind: "route", id: "plant" },
-        gestureId,
-      },
+      meta: { surface: { kind: "route", id: "plant" }, gestureId },
       label: "Paste 2 cells",
     }) satisfies CellEditRequest;
   const plant = async () => plantSchema.parse((await workspace.view(product, "plant"))?.doc ?? {});
   const settings = async () =>
     settingsRouteState.schema.parse((await workspace.view(firmFile, "settings"))?.doc ?? {});
-  return { workspace, edit, by, mint, seen, request, plant, settings };
+  return { workspace, edit, by, mint, seen, request, plant, settings, save, firm, models };
 }
 
 test("a paste across a parameter and a firm setting stages together and undoes together", async () => {
@@ -245,4 +271,81 @@ test("measured text typed, pasted or sent by Pea is read once, and a unit is nev
   expect((await h.plant()).note.edit?.value).toBe(450);
   const unit = await h.edit(h.request([{ target: friction, text: "0.1 in/100ft" }], []), h.by);
   expect(!unit.ok && unit.cells[0]?.reason).toContain("A value with a unit is read by Revit");
+});
+
+test("a setting in the user, project and firm file is staged the same way, basis and all", async () => {
+  const h = await open();
+  const user = process.env.PE_TOOLS_PRODUCT_HOME!;
+  mkdirSync(join(h.firm, "../..", "a", "Pe.Tools"), { recursive: true });
+  const project = bindFile({
+    home: `project:${projectSettingsHomeId("a")}`,
+    path: "Settings/ducts.json",
+  });
+  const standing = peaStanding("fans")!;
+  const pea: CellTarget = { at: "setting", tier: "user", owner: "pea", path: standing.home.path };
+  const peaFile = bindFile({ home: "user", path: "Settings/pea.json" });
+  const read = () =>
+    standing.domain.shape.safeParse(
+      (readTier("user", "pea", null).json as { standing?: Record<string, unknown> } | undefined)
+        ?.standing?.fans,
+    ).data ?? standing.default;
+  expect(read()).toBe("stage");
+
+  const closed = await h.edit(
+    h.request(
+      [{ target: { ...friction, tier: "project" }, text: "0.11" }],
+      [{ key: project, revision: 0 }],
+    ),
+    h.by,
+  );
+  expect(!closed.ok && closed.cells[0]?.reason).toBe("Open the project's model first");
+  h.models.push({ projectHome: "a" });
+  const staged = await h.edit(
+    h.request(
+      [
+        { target: pea, text: "apply" },
+        { target: { ...friction, tier: "project" }, text: "0.11" },
+        { target: friction, text: "0.12" },
+      ],
+      [{ key: project, revision: 0 }],
+    ),
+    h.by,
+  );
+  expect(staged).toMatchObject({ ok: true });
+  for (const [key, field, value] of [
+    [peaFile, "/standing/fans", "apply"],
+    [project, "/designFriction", 0.11],
+    [firmFile, "/designFriction", 0.12],
+  ] as const) {
+    const doc = settingsRouteState.schema.parse((await h.workspace.view(key, "settings"))?.doc);
+    expect(doc.fields[field]?.edit?.value).toBe(value);
+    expect(doc.basis).toMatchObject({ rawContent: "{}", sha256: null });
+  }
+
+  const refused = await h.edit(
+    h.request(
+      [
+        { target: { ...pea, tier: "firm" }, value: "apply" },
+        { target: { ...friction, tier: "user" }, value: 0.1 },
+        { target: pea, text: "always" },
+      ],
+      [],
+    ),
+    h.by,
+  );
+  expect(!refused.ok && refused.cells.map(({ reason }) => reason)).toEqual([
+    "Pea in fans is not set at the firm tier",
+    "Design friction is not set at the user tier",
+    '"always" is not a value this cell takes',
+  ]);
+
+  expect((await h.save(peaFile)).state).toBe("succeeded");
+  expect((await h.save(firmFile)).state).toBe("succeeded");
+  expect(read()).toBe("apply");
+  expect(JSON.parse(readFileSync(join(user, "Settings", "pea.json"), "utf8"))).toMatchObject({
+    standing: { fans: "apply" },
+  });
+  expect(
+    JSON.parse(readFileSync(join(h.firm, "Settings", "ducts.json"), "utf8")).designFriction,
+  ).toBe(0.12);
 });

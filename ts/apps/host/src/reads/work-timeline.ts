@@ -13,7 +13,7 @@ import {
 import { workAuthor, type Writer } from "@pe/host-core/identity";
 import { z } from "zod";
 
-import { settingOwners } from "@pe/product-catalog/contracts";
+import { settingOwnerNames } from "@pe/product-catalog/contracts";
 
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { FINDINGS_OWNER } from "@pe/host-contracts/agent/slots";
@@ -82,7 +82,7 @@ const workTimelineDeps = (members: readonly WorkKey[], document?: WorkKey) => {
     ...(document?.binding === "document"
       ? [feedDep.document(document.target), feedDep.receipts(document.target)]
       : []),
-    ...Object.keys(settingOwners).flatMap((owner) =>
+    ...settingOwnerNames.flatMap((owner) =>
       (["user", "firm", "project"] as const).map((tier) => feedDep.settings(tier, owner)),
     ),
   ];

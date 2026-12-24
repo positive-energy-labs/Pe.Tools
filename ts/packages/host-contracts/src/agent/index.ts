@@ -10,6 +10,7 @@ export * from "./contribution.ts";
 export * from "./discovery-machine.ts";
 export * from "../build-receipt.ts";
 export * from "./design-alternatives.ts";
+export * from "./cell-edit.ts";
 export * from "./cell-kind.ts";
 export * from "./decision.ts";
 export * from "./decision-key.ts";

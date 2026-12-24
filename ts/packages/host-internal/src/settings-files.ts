@@ -62,9 +62,10 @@ export function readTier(
 export function projectSettingTiers(
   owner: string,
   observations: readonly import("@pe/host-core").SettingTier[],
+  pointer: string | null = null,
 ): SettingTierRead[] {
   return SETTING_TIERS.map((tier) => {
-    const at = settingLocation(tier, owner, null);
+    const at = settingLocation(tier, owner, pointer);
     if (at.path === null || at.home === null) return { ...at, sha256: null };
     const id = desktopHomeId(tier, at.home);
     const observed = observations.find((row) => row.home.homeId === id && row.home.tier === tier);

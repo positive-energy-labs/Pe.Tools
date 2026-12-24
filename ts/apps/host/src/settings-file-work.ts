@@ -22,7 +22,7 @@ import {
 } from "@pe/host-internal/product-command";
 import { readTier } from "@pe/host-internal/settings-files";
 import { commands, tools } from "@pe/product-catalog/actions";
-import { settingOwners } from "@pe/product-catalog/contracts";
+import { settingOwner } from "@pe/product-catalog/contracts";
 import type { RouteWorkspace } from "@pe/runtime";
 import { openProject } from "./file-homes.ts";
 import type { HomesServices } from "./home-apply.ts";
@@ -39,7 +39,7 @@ const settingsFileOf = Effect.fn("SettingsFile.resolve")(function* (
   fleet: Pick<RevitFleet["Service"], "roster">,
 ) {
   const owner = HOME_SETTINGS_FILE.exec(file.path)?.[1] ?? "";
-  if (!Object.hasOwn(settingOwners, owner))
+  if (!settingOwner(owner))
     return yield* productRefusal(
       `${file.path} is not a declared ${productPathNames.homeSettingsDirectoryName}/<owner>.json file`,
     );
@@ -224,7 +224,7 @@ export function settingsFileExecutors(
           if (canonicalRouteInput(basis.file) !== canonicalRouteInput(handle.key.file))
             return yield* productRefusal("The Work's basis is another file");
           const at = yield* settingsFileOf(handle.key.file, fleet);
-          const owner = settingOwners[at.owner]!;
+          const owner = settingOwner(at.owner)!;
           if (owner.managedBy)
             return yield* productRefusal(
               `${at.owner} settings are managed through ${owner.managedBy}; apply them there.`,

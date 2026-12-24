@@ -8,6 +8,8 @@ import {
   type ParsedPeInput,
 } from "@pe/host-contracts/pe-api";
 import { cellEditor } from "./cell-edit.ts";
+import { readTier } from "@pe/host-internal/settings-files";
+import { peaStanding } from "@pe/product-catalog/contracts";
 import { fileHomes, type FileHomes } from "./file-homes.ts";
 import type { SpaceServices, ThreadPresence } from "./pe-services.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
@@ -776,7 +778,19 @@ export function createPeRoutes(options: PeRoutesOptions) {
       try {
         const seq = options.seq();
         const view = await work.view(scope, route);
-        return view ? json({ ...view, seq }) : json({ error: `unknown route '${route}'` }, 404);
+        const standing = peaStanding(route);
+        const peaMay =
+          standing &&
+          Agent.serveSetting(
+            [readTier("user", "pea", null)],
+            standing.home.tiers,
+            standing.home.path,
+            standing.domain.shape,
+            "stage",
+          ).value;
+        return view
+          ? json({ ...view, seq, ...(peaMay && { peaMay }) })
+          : json({ error: `unknown route '${route}'` }, 404);
       } catch (error) {
         if (isDoorFailure(error)) throw error;
         return json({ error: message(error) }, 403);

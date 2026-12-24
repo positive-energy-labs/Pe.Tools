@@ -10,7 +10,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { peDbSchema } from "@pe/host-internal/sqlite";
-import { settingOwners } from "@pe/product-catalog/contracts";
+import { settingOwner, settingOwnerNames } from "@pe/product-catalog/contracts";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,10 +64,10 @@ test("settings discovery reads each available tier once, and first save stamps o
     Layer.buildWithScope(hostCoreLayer().pipe(Layer.provideMerge(ports)), scope),
   );
   const discover = () =>
-    settle(readMachineSettings.pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)));
+    settle(readMachineSettings().pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)));
   const before = await discover();
-  for (const [owner, definition] of Object.entries(settingOwners)) {
-    if (definition.bindings.length)
+  for (const owner of settingOwnerNames) {
+    if (settingOwner(owner)!.bindings.length)
       for (const tier of ["user", "firm"])
         expect(counts.get(tier + "/Settings/" + owner + ".json")).toBe(1);
   }

@@ -56,7 +56,7 @@ import { parsedDocViewSchema } from "./grounded-doc.ts";
 import { placesReadingSchema } from "./places.ts";
 import { pluginStatusSchema } from "./plugin.ts";
 import { receiptBodySchema } from "./receipts.ts";
-import { cellEditRequestSchema } from "./edit-meta.ts";
+import { cellEditRequestSchema } from "./cell-edit.ts";
 import { workWriteSchema } from "./route-state.ts";
 import { routeViewOpenSchema, routeViewSetSchema } from "./route-view.ts";
 import { shellActResultSchema, shellActSchema } from "./shell-state.ts";

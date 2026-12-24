@@ -10,6 +10,10 @@ import {
   workProblemSchema,
   workQuery,
   type WorkStepRequest,
+  type CellEditRequest,
+  type CellEditResult,
+  type CellRefusal,
+  type CellWrite,
   type DocumentKey,
   type FeedFact,
   type FileAddress,
@@ -32,7 +36,12 @@ export interface WorkTool<TSchema extends z.ZodType = z.ZodType> {
 
 export type WorkOutcome =
   | { readonly ok: true; readonly revision: number }
-  | { readonly ok: false; readonly stale: boolean; readonly error: string };
+  | {
+      readonly ok: false;
+      readonly stale: boolean;
+      readonly error: string;
+      readonly cells?: readonly CellRefusal[];
+    };
 
 interface WorkEdit {
   readonly label?: string;
@@ -47,6 +56,7 @@ export interface WorkDoor {
   readonly loading: boolean;
   readonly error: string | null;
   readonly apply: (patches: readonly RouteStatePatch[], edit?: WorkEdit) => Promise<WorkOutcome>;
+  readonly edit: (edits: readonly CellWrite[], label?: string) => Promise<WorkOutcome>;
   readonly restore: (
     patches: readonly RouteStatePatch[],
     edit: Omit<WorkEdit, "kind"> & { readonly pointId: string },
@@ -208,6 +218,40 @@ export function openWork<TSchema extends z.ZodType>(
         });
         return adopt(held, await writeResult(response));
       }),
+    edit: (edits: readonly CellWrite[], label?: string) =>
+      write<WorkOutcome>(async (held) => {
+        if (!held) return unloaded;
+        const response = await client.response("cells.edit", {
+          body: {
+            product: key.route,
+            edits: [...edits],
+            seen: [{ key, revision: held.revision }],
+            meta: {
+              surface: { kind: "route", id: key.route },
+              gestureId: crypto.randomUUID(),
+            },
+            ...(label && { label }),
+          } satisfies CellEditRequest,
+        });
+        const wire: CellEditResult | null = await response.json().catch(() => null);
+        if (wire?.ok) {
+          const mine = wire.drafts.find((draft) => workKey(draft.key) === workKey(key));
+          return {
+            result: { ok: true, revision: mine?.revision ?? held.revision },
+            reload: true,
+          };
+        }
+        const stale = wire?.code === "stale_revision";
+        return {
+          result: {
+            ok: false,
+            stale,
+            error: wire?.error ?? `The edit was refused (${response.status})`,
+            cells: wire?.cells ?? [],
+          },
+          reload: stale,
+        };
+      }),
     restore: (
       patches: readonly RouteStatePatch[],
       { pointId, ...edit }: Omit<WorkEdit, "kind"> & { readonly pointId: string },
@@ -276,6 +320,7 @@ const closedWork = {
   subscribe: () => () => {},
   mount: () => undefined,
   apply: closedOutcome,
+  edit: closedOutcome,
   restore: closedOutcome,
   step: async (_body: WorkStepRequest) => "No Work is open",
 };
@@ -304,6 +349,7 @@ export function useWork<TSchema extends z.ZodType>(
       key: capturedKey,
       ...mounted,
       apply: ((p, e) => live().apply(p, e)) satisfies WorkDoor["apply"],
+      edit: ((edits, label) => live().edit(edits, label)) satisfies WorkDoor["edit"],
       restore: ((p, e) => live().restore(p, e)) satisfies WorkDoor["restore"],
       step: (request: WorkStepRequest) => live().step(request),
     };
@@ -320,6 +366,7 @@ export function useWork<TSchema extends z.ZodType>(
     loading,
     error,
     apply: work.apply,
+    edit: work.edit,
     restore: work.restore,
     step: work.step,
   };

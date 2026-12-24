@@ -2,35 +2,44 @@ import type { Resource } from "./desktop-reads.ts";
 import { defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
 import { stateCells } from "@pe/host-contracts/agent/slots";
-import { discoveryMachineSchema } from "@pe/host-contracts/agent";
+import { discoveryMachineSchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { HomeRead } from "@pe/host-core";
-import { settingOwners } from "@pe/product-catalog/contracts";
+import { settingOwner, settingOwnerNames } from "@pe/product-catalog/contracts";
 import * as contracts from "@pe/host-contracts/agent/reads/settings";
 import { settingsSheet } from "@pe/product-catalog/settings-sheet";
-import { projectSettingTiers } from "@pe/host-internal/settings-files";
-export const readMachineSettings = Effect.gen(function* () {
+import { projectSettingsHomeId, projectSettingTiers } from "@pe/host-internal/settings-files";
+export const readMachineSettings = Effect.fn("Settings.tiers")(function* (
+  document: DocumentKey | null = null,
+  pointer: string | null = null,
+) {
   const homes = yield* HomeRead;
   return Object.fromEntries(
     yield* Effect.forEach(
-      Object.entries(settingOwners).filter(([, owner]) => owner.bindings.length > 0),
-      ([owner]) =>
+      settingOwnerNames.filter((owner) => settingOwner(owner)!.bindings.length > 0),
+      (owner) =>
         Effect.gen(function* () {
-          const tiers = yield* homes.tiers(owner, null);
-          return [owner, projectSettingTiers(owner, tiers)] as const;
+          const tiers = yield* homes.tiers(owner, document);
+          return [owner, projectSettingTiers(owner, tiers, pointer)] as const;
         }),
     ),
   );
 });
 
-export const settingsReads = (resource: Resource) => [
+export const settingsReads = (
+  resource: Resource,
+  projectPointer: (document: DocumentKey) => Effect.Effect<string | null>,
+) => [
   defineRead(
     contracts.machine,
-    Effect.fn("Settings.machine")(function* () {
+    Effect.fn("Settings.machine")(function* ({ document }) {
       const machine = discoveryMachineSchema.parse(yield* resource({ kind: "machine" }));
-      const settings = yield* readMachineSettings;
+      const pointer = document ? yield* projectPointer(document) : null;
+      const settings = yield* readMachineSettings(document ?? null, pointer);
+      const id = projectSettingsHomeId(pointer);
       return {
         machine,
         settings,
+        projectHome: id && `project:${id}`,
         cells: [...stateCells(settingsSheet, { rows: [], work: null, read: { settings } })],
       };
     }),
