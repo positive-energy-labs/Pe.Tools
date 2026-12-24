@@ -25,6 +25,7 @@ export interface PublishedReading {
   readonly rows: ReadonlyMap<DecisionSubject, ReadingRow>;
   readonly sha256?: string;
   readonly facts?: unknown;
+  readonly modelChanged?: true;
 }
 type ReadingR = HomeRead | RevitRead | WorkRead | FeedDeps | RequestIdentity;
 export type ReadingPublisher = (

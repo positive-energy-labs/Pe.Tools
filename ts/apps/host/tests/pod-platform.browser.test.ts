@@ -60,6 +60,7 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
   write("pipe-reader/pod.json", JSON.stringify(reader));
   write("pipe-reader/pages/reader/index.html", readerPage);
   mkdirSync(join(isolatedRoot, "shared-drive", FOLDER), { recursive: true });
+  let unread = false;
   let elements = [member(P1, "Pipe 1", 0.05), member(P2, "Pipe 2", 0.1)];
   const boot = async () => {
     const booted = await bootHost({
@@ -83,7 +84,7 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
             elements,
           },
         };
-        if (!(key in answers))
+        if (!(key in answers) || (unread && key === "mep.system.members"))
           return jsonReply(
             { requestId, key, verdict: "failed", code: "Unavailable", detail: key },
             409,
@@ -306,6 +307,35 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     await host.emitDocumentChanged(2);
     await expect.poll(async () => (await consume()).rows.length).toBe(1);
     await expect.poll(grid).toHaveLength(2);
+
+    await expect.poll(consume).not.toHaveProperty("modelChanged");
+
+    await page.send("Page.navigate", { url: "about:blank" });
+    const current = await consume();
+    expect(current).toMatchObject({ ok: true, rows: [{ element: P1 }] });
+    const beforeMark = await heard();
+    await host.emitDocumentChanged(3);
+    await expect.poll(consume).toEqual({ ...current, modelChanged: true });
+    await expect.poll(heard).toBeGreaterThan(beforeMark);
+    await open(page, "pipe-sizes--sizes");
+    await expect.poll(consume).toEqual(current);
+
+    const seen = await inFrame<number>(other, "win.heard");
+    await host.emitDocumentChanged(4);
+    await expect.poll(heard).toBeGreaterThanOrEqual(seen + 2);
+    await expect.poll(consume).toEqual(current);
+    await expect.poll(grid).toHaveLength(2);
+
+    unread = true;
+    await host.emitDocumentChanged(5);
+    await expect
+      .poll(() => page.evaluate(() => document.body.innerText))
+      .toContain("The model changed after the Page read these values.");
+    expect(await grid()).toHaveLength(2);
+    await input.shot(join(shots, "5-model-changed-1600.png"));
+    unread = false;
+    await host.emitDocumentChanged(6);
+    await expect.poll(consume).toEqual(current);
 
     await size(page, 620, 900);
     await expect.poll(grid).toHaveLength(2);

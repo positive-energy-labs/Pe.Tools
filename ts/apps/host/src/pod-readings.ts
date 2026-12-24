@@ -1,6 +1,7 @@
 import type { DocumentKey, ReadingDeclaration, ReadingName } from "@pe/host-contracts/agent";
 import type { readingPublicationSchema } from "@pe/host-contracts/agent/reads/pods";
-import { Refused } from "@pe/host-core";
+import { Refused, type FleetDocument } from "@pe/host-core";
+import { documentFreshnessVersion } from "@pe/host-core/fleet";
 import type { Readings } from "@pe/host-core/readings";
 import { Effect } from "effect";
 import type { z } from "zod";
@@ -12,8 +13,15 @@ type ReadingRows = NonNullable<ReadingPublication["rows"]>;
 interface Held {
   readonly declaration: ReadingDeclaration;
   readonly withdraw: () => void;
-  readonly rows: Map<DocumentKey, ReadingRows>;
+  readonly rows: Map<DocumentKey, Published>;
 }
+interface Published {
+  readonly rows: ReadingRows;
+  readonly models: readonly string[];
+  readonly modelChanged?: true;
+}
+const modelsOf = (documents: readonly FleetDocument[], key: DocumentKey) =>
+  documents.filter(({ act }) => act.key === key).map(documentFreshnessVersion);
 
 function rowsProblem({ fields }: ReadingDeclaration, rows: ReadingRows): string | null {
   const seen = new Set<string>();
@@ -60,7 +68,8 @@ export function podReadings(
           const published = rows.get(document as DocumentKey);
           return published
             ? Effect.succeed({
-                rows: new Map(published.map(({ subject, ...row }) => [subject, row])),
+                rows: new Map(published.rows.map(({ subject, ...row }) => [subject, row])),
+                ...(published.modelChanged && { modelChanged: published.modelChanged }),
               })
             : Effect.fail(
                 new Refused({
@@ -73,7 +82,21 @@ export function podReadings(
         held.set(name, { declaration, withdraw, rows });
       }
     },
-    put(pod: string, { name, document, rows }: ReadingPublication): string | null {
+    modelMoved(documents: readonly FleetDocument[]) {
+      for (const [name, { rows }] of held)
+        for (const [document, published] of rows) {
+          if (published.modelChanged) continue;
+          if (modelsOf(documents, document).every((model) => published.models.includes(model)))
+            continue;
+          rows.set(document, { ...published, modelChanged: true });
+          changed(name, document);
+        }
+    },
+    put(
+      pod: string,
+      { name, document, rows }: ReadingPublication,
+      documents: readonly FleetDocument[],
+    ): string | null {
       const [owner] = name.split(".");
       if (owner !== pod)
         return `'${name}' belongs to '${owner}'. '${pod}' publishes only names that start with '${pod}.'.`;
@@ -84,10 +107,11 @@ export function podReadings(
           : `pod.json of '${pod}' does not declare that it publishes '${name}'.`;
       const problem = rows && rowsProblem(reading.declaration, rows);
       if (problem) return `Nothing was published. ${problem}`;
-      if (JSON.stringify(reading.rows.get(document) ?? null) === JSON.stringify(rows)) return null;
-      if (rows) reading.rows.set(document, rows);
+      const before = reading.rows.get(document);
+      if (rows) reading.rows.set(document, { rows, models: modelsOf(documents, document) });
       else reading.rows.delete(document);
-      changed(name, document);
+      if (before?.modelChanged || JSON.stringify(before?.rows ?? null) !== JSON.stringify(rows))
+        changed(name, document);
       return null;
     },
   };

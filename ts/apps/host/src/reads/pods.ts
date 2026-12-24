@@ -57,6 +57,7 @@ const answerOf = Effect.fn("Pods.reading")(function* (name: ReadingName, documen
           values: { ...row.values },
           ...(row.facts && { facts: { ...row.facts } }),
         })),
+        ...(read.modelChanged && { modelChanged: read.modelChanged }),
       }
     : read;
 });

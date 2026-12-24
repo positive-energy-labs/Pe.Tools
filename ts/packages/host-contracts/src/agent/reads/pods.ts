@@ -102,6 +102,7 @@ const readingAnswerSchema = z.discriminatedUnion("ok", [
     ok: z.literal(true),
     fields: readingDeclarationSchema.shape.fields,
     rows: readingRowsSchema,
+    modelChanged: z.literal(true).optional(),
   }),
   z.object({ ok: z.literal(false), reason: z.string() }),
 ]);

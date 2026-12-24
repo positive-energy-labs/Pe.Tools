@@ -96,6 +96,9 @@ export function PodGrid({
   const silent = Object.values(declared.publishes).flatMap(({ answer }) =>
     answer?.ok === false ? [answer.reason] : [],
   );
+  const modelChanged = Object.values(declared.publishes).some(
+    ({ answer }) => answer?.ok && answer.modelChanged,
+  );
   const choicesOf = ({ choices = [] }: Cell) =>
     choices.map((value) => ({ key: textOf(value), value, label: String(value) }));
 
@@ -169,6 +172,11 @@ export function PodGrid({
         <Empty story="scope" exit="Choose elements on the Page">
           The Page lists no elements
         </Empty>
+      )}
+      {modelChanged && (
+        <p role="status" className="px-2 py-1 text-ink-2">
+          The model changed after the Page read these values. They may be old.
+        </p>
       )}
     </>,
   );

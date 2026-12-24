@@ -447,6 +447,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     canonical(feedDep.reading(name, document)),
   );
   void content.lifecycle.ready.then(published.follow);
+  yield* Effect.forkScoped(
+    Stream.runForEach(fleet.events, () =>
+      Effect.map(fleet.roster, ({ documents }) => published.modelMoved(documents)),
+    ),
+  );
   contributionChanged = () => {
     published.follow();
     contributionPublication = catalog.changed({ kind: "content" });
@@ -527,7 +532,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
     publishReading: async (pod, body) => {
       await content.settled();
-      return published.put(pod, body);
+      return published.put(pod, body, (await runRouteEffect(fleet.roster)).documents);
     },
     noticesPresence: (caller, presence) => register.beat(caller, presence),
     homesServices,

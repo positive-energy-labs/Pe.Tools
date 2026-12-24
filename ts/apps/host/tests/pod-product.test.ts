@@ -319,12 +319,41 @@ test("a Pod publishes only names under its own id, and never one an operation or
       values: { diameter: { value: 25, unit: "mm" } },
     },
   ];
-  const put = () => published.put("mep", { name: "mep.sizing", document: model, rows });
+  const at = (changeRevision: number, openId = "one") => [
+    {
+      sessionId: "s",
+      act: { key: model, fence: { incarnationId: "i", openId, keyEpoch: 1 } },
+      title: "",
+      isActive: true,
+      changeRevision,
+      source: model,
+    },
+  ];
+  let opened = at(1);
+  const put = () => published.put("mep", { name: "mep.sizing", document: model, rows }, opened);
   expect(put()).toBe("'mep.sizing' is already published by the built-in 'mep'.");
   release();
   published.follow();
   expect([put(), put()]).toEqual([null, null]);
   expect(heard).toEqual([`mep.sizing/${model}`]);
+  const marked = () =>
+    settle(
+      (registry.consume("mep.sizing", model) as Effect.Effect<any>).pipe(
+        Effect.provide(FeedDepsNoopLayer),
+      ),
+    ).then(({ modelChanged }) => modelChanged ?? false);
+  published.modelMoved(opened);
+  published.modelMoved([]);
+  expect([await marked(), heard.length]).toEqual([false, 1]);
+  for (const next of [at(2), at(2, "two")]) {
+    opened = next;
+    published.modelMoved(opened);
+    published.modelMoved(opened);
+    expect(await marked()).toBe(true);
+    expect([put(), put()]).toEqual([null, null]);
+    expect(await marked()).toBe(false);
+  }
+  expect(heard.splice(1)).toHaveLength(4);
   h.write("mep", {});
   await h.index.refresh();
   published.follow();
