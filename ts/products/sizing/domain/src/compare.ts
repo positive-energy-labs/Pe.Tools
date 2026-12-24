@@ -4,7 +4,7 @@ import type { Line, LoadLine, Sizing, SizingUnit } from "@pe/sizing-contract/pro
 type Values = Readonly<Record<string, ReadingValue>>;
 type PerLoad<T> = Readonly<Record<LoadLine, T>>;
 type Compared = SizingUnit["lines"][number];
-export type Capacity = SizingUnit["choice"]["capacity"];
+export type Capacity = Pick<SizingUnit["choice"]["values"], LoadLine>;
 const METHODS = { average: "Average", peak: "Peak" } as const;
 type Method = keyof typeof METHODS;
 
@@ -15,28 +15,16 @@ const sum = (values: readonly (number | null)[]) =>
   );
 const whole = (value: number | null) => (value === null ? null : Math.round(value));
 
-export function systemLoads(values: Values, replaceCredit: boolean) {
+export function systemLoads(values: Values) {
   const at = (field: string) => {
     const value = values[field]?.value;
     return typeof value === "number" ? value : null;
   };
   const peak = values.CalculatedPeakMethodForSystem?.value;
   const method: Method | null = peak === true ? "peak" : peak === false ? "average" : null;
-  const typed = at("MiscellaneousReturnLatentGain");
-  const latentOf = (by: Method) => {
-    const total = at(`CalculatedCoolingLatentLoad${METHODS[by]}`);
-    if (!replaceCredit) return total;
-    const others = sum([
-      at(`CalculatedRoomsOnlyLatentGain${METHODS[by]}`),
-      typed,
-      at("MiscellaneousSupplyLatentGain"),
-    ]);
-    if (total === null || typed === null || others === null) return null;
-    return total - Math.min(0, typed) - Math.max(0, total - others) / 2;
-  };
   const cooling = (by: Method | null) => ({
     sensible: by && at(`CalculatedCoolingSensibleLoad${METHODS[by]}`),
-    latent: by && latentOf(by),
+    latent: by && at(`CalculatedCoolingLatentLoad${METHODS[by]}`),
   });
   const other: Method | null = method && (method === "peak" ? "average" : "peak");
   return {
@@ -44,8 +32,7 @@ export function systemLoads(values: Values, replaceCredit: boolean) {
     other,
     printed: { ...cooling(method), heating: at("CalculatedHeatingLoad") },
     otherwise: cooling(other),
-    typedCredit: Math.min(0, typed ?? 0),
-    noCredit: replaceCredit && method !== null && latentOf(method) === null,
+    typedCredit: Math.min(0, at("MiscellaneousReturnLatentGain") ?? 0),
     fields: [
       "CalculatedPeakMethodForSystem",
       ...(method
@@ -56,9 +43,6 @@ export function systemLoads(values: Values, replaceCredit: boolean) {
         : []),
       "CalculatedHeatingLoad",
       "MiscellaneousReturnLatentGain",
-      ...(replaceCredit && method
-        ? [`CalculatedRoomsOnlyLatentGain${METHODS[method]}`, "MiscellaneousSupplyLatentGain"]
-        : []),
       "SummerOutdoorDryBulb",
       "SummerOutdoorWetBulb",
       "SummerIndoorDryBulb",

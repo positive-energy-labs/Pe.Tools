@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { decisionsCommands, ExecutionTarget } from "@pe/host-contracts/agent";
 import type { SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
 import {
+  CONDITIONS,
   LINE_LABEL,
   LINES,
   LOADS,
@@ -10,6 +11,7 @@ import {
   sizingDecision,
   WRITTEN,
   type ChoiceCell,
+  type Finding,
   type LoadLine,
   type Sizing,
   type SizingUnit,
@@ -17,8 +19,10 @@ import {
 import { Table, useCollection, type Column } from "@pe/ui/list";
 import {
   Button,
+  type ButtonProps,
   Cell,
   Empty,
+  Input,
   OutcomeLine,
   Switcher,
   type CellProps,
@@ -62,27 +66,20 @@ const capacityOf = (text: string) => {
 const numberOf = (text: string) => (text.trim() ? Number(text.replaceAll(",", "")) : null);
 const textOf = (text: string) => text.trim().replace(/^"|"$/g, "") || null;
 
-export function Says({ of, href }: { of: Sizing["says"]; href: string }) {
+const Go = ({ href, children }: { href: string; children: string }) => (
+  <a href={href} className="underline">
+    {children}
+  </a>
+);
+const Together = ({ children }: { children: ReactNode }) => (
+  <span className="inline-flex flex-wrap items-center gap-1">{children}</span>
+);
+function Findings({ of, door }: { of: readonly Finding[]; door: SizingDoor }) {
   return of.map(({ title, text, fix }) => (
-    <p key={(title ?? "") + text}>
+    <p key={(title ?? "") + text} data-tone={fix === "review" ? "caution" : undefined}>
       {title && <strong>{title} </strong>}
-      {text}
-      {fix === "settings" && (
-        <>
-          {" "}
-          <a href={href} className="underline">
-            Settings
-          </a>
-        </>
-      )}
-      {fix === "rooms" && (
-        <>
-          {" "}
-          <a href="/rooms" className="underline">
-            Rooms
-          </a>
-        </>
-      )}
+      {text} {fix === "settings" && <Go href={door.settingsHref}>Settings</Go>}
+      {fix === "rooms" && <Go href="/rooms">Rooms</Go>}
     </p>
   ));
 }
@@ -91,7 +88,7 @@ type Row =
   | { readonly kind: "unit"; readonly unit: SizingUnit }
   | { readonly kind: "system"; readonly system: System };
 const nameOf = (row: Row) => (row.kind === "unit" ? row.unit.name : "—");
-const stateOf = (row: Row) => (row.kind === "unit" ? row.unit.state : "No unit matched");
+const stateOf = (row: Row) => (row.kind === "unit" ? row.unit : row.system).state ?? "";
 const systemsOf = (row: Row) =>
   row.kind === "unit"
     ? (row.unit.match?.systems.map(({ label }) => label).join(" + ") ?? "")
@@ -118,12 +115,12 @@ export function SizingUnits({
     () => [
       ...sizing.units.map((unit) => ({ key: unit.subject, item: { kind: "unit", unit } as Row })),
       ...sizing.systems
-        .filter(({ units }) => !units.length)
+        .filter(({ state }) => state)
         .map((system) => ({ key: system.id, item: { kind: "system", system } as Row })),
     ],
     [sizing],
   );
-  const picked = sizing.systems.find(({ id, units }) => id === system && !units.length);
+  const picked = sizing.systems.find(({ id, state }) => id === system && state);
   const list = useCollection<Row>({
     nodes,
     text: nameOf,
@@ -166,10 +163,10 @@ export function SizingUnits({
             Loads from {fileName} · <strong>{mark}</strong>
           </p>
         )}
-        <Says of={sizing.says} href={door.settingsHref} />
+        <Findings of={sizing.findings} door={door} />
         {picked && (
           <div className="grid gap-1" role="group" aria-label={`System ${picked.label}`}>
-            <Says of={picked.says} href={door.settingsHref} />
+            <Findings of={picked.findings} door={door} />
             <p>{PLACE}</p>
           </div>
         )}
@@ -228,14 +225,6 @@ const Grid = ({ heads, rows }: { heads: readonly string[]; rows: readonly ReactN
   </table>
 );
 
-const CONDITIONS = [
-  ["outdoorDb", "°F"],
-  ["enteringDb", "°F"],
-  ["enteringWb", "°F"],
-  ["airflow", "cfm"],
-  ["heatingOutdoorDb", "°F"],
-] as const;
-
 export function SizingUnitPane({
   unit,
   sizing,
@@ -249,8 +238,7 @@ export function SizingUnitPane({
   const [said, setSaid] = useState<Outcome | null>(null);
   const [why, setWhy] = useState("");
   const [instead, setInstead] = useState({ load: "sensible" as LoadLine, value: "", why: "" });
-  const { subject, name, match, choice, review, recorded, against } = unit;
-  const at = { target: door.target };
+  const { subject, name, match, choice, recorded, against } = unit;
   const record = async (...asked: Parameters<SizingDoor["record"]>) => {
     const outcome = await door.record(...asked);
     setSaid(outcome?.kind === "ok" ? { kind: "advisory", text: SAID[asked[0]] } : outcome);
@@ -263,21 +251,11 @@ export function SizingUnitPane({
     );
   const cell = (id: ChoiceCell, props: Omit<CellProps, keyof StagedCell | "label" | "value">) => {
     const { label } = product.cells[id];
-    const value =
-      id === "model"
-        ? choice.model
-        : id === "sourcePath"
-          ? choice.source?.label
-          : id === "sourcePage"
-            ? choice.source?.page
-            : id in choice.at
-              ? choice.at[id as keyof typeof choice.at]
-              : choice.capacity[id as LoadLine];
     const { staged, commit, ...held } = door.cell(id, subject);
     return (
       <Cell
         label={`${label} of ${name}`}
-        value={value}
+        value={choice.values[id]}
         staged={choice.staged[id] ? staged : undefined}
         {...held}
         {...props}
@@ -291,7 +269,6 @@ export function SizingUnitPane({
   const role = match?.role ?? "indoor";
   const systems = match?.systems ?? [];
   const stagedMatch = !!match?.staged;
-  const edited = Object.keys(choice.staged).length > 0;
   const select = (reason: string) =>
     against &&
     void record("sizing.select", { unit: subject, against, why: reason, saw: unit.selectionSaw });
@@ -304,16 +281,19 @@ export function SizingUnitPane({
       decision: { kind: "withdrawal", key: sizingDecision(...key), label, why: "" },
       saw: [...saw],
     });
-  const withdrawChoice = (
-    <Button
-      kind="quiet"
-      label="Withdraw"
-      refusal={door.refusal}
-      onPress={() => withdraw(["selection", subject], `Equipment for ${name}`, unit.selectionSaw)}
-    />
-  );
-  const again = recorded && review?.state !== "unchanged";
-  const limitsOf = (line: (typeof LINES)[number]) => sizing.settings.limits[line];
+  const press = (
+    label: string,
+    onPress: () => void,
+    { refusal, ...props }: Partial<ButtonProps> = {},
+  ) => <Button {...props} label={label} refusal={door.refusal ?? refusal} onPress={onPress} />;
+  const withdrawChoice =
+    recorded &&
+    press(
+      "Withdraw",
+      () => withdraw(["selection", subject], `Equipment for ${name}`, unit.selectionSaw),
+      { kind: "quiet" },
+    );
+  const again = recorded && unit.findings.some(({ fix }) => fix === "review");
 
   return (
     <section aria-label={name} className="grid gap-gutter">
@@ -324,61 +304,24 @@ export function SizingUnitPane({
         <p>{unit.state}</p>
         {said && <OutcomeLine {...said} />}
       </div>
-      {unit.says.length > 0 && (
-        <div className="grid gap-1" role="group" aria-label="What to know">
-          <Says of={unit.says} href={door.settingsHref} />
-        </div>
-      )}
-
+      <div className="grid gap-1" role="group" aria-label="What to know">
+        <Findings of={unit.findings} door={door} />
+      </div>
       {again && (
-        <Group title={review?.state === "changed" ? "Look at this choice again" : "Can't check"}>
-          {review?.state === "changed" ? (
-            <>
-              <p data-tone="caution">
-                The load report changed after this choice was recorded. The choice was not changed.
-              </p>
-              <Grid
-                heads={["Btu/h", "Recorded", "Now", "Capacity"]}
-                rows={unit.lines.map((line) => [
-                  LINE_LABEL[line.line],
-                  shown(line.recorded),
-                  shown(line.load),
-                  shown(line.capacity),
-                ])}
-              />
-              <ul>
-                {review.changes.map(({ label, field, recorded, current }, index) => (
-                  <li key={index}>
-                    {field === "covered"
-                      ? `${label} ${current.value ? "was added" : "was removed"}`
-                      : `${label}, ${field}: ${shown(recorded.value) === "—" ? String(recorded.value) : shown(recorded.value)} → ${shown(current.value) === "—" ? String(current.value) : shown(current.value)}`}
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <p>{review?.state === "cant-check" && review.reason}</p>
-          )}
-          <span className="inline-flex flex-wrap gap-1">
-            <Button
-              label="Keep this choice"
-              refusal={
-                door.refusal ?? (edited ? "Clear or record the staged values first." : unit.refusal)
-              }
-              onPress={() => select(recorded.why)}
-            />
-            <Button
-              label="Choose other equipment"
-              kind="quiet"
-              refusal={door.refusal}
-              onPress={() => {
+        <Group title="Look at this choice again">
+          <Together>
+            {press("Keep this choice", () => select(recorded.why), { refusal: unit.refusal })}
+            {press(
+              "Choose other equipment",
+              () => {
                 const input = model.current?.querySelector("input");
                 input?.focus();
                 input?.click();
-              }}
-            />
+              },
+              { kind: "quiet" },
+            )}
             {withdrawChoice}
-          </span>
+          </Together>
         </Group>
       )}
 
@@ -393,24 +336,20 @@ export function SizingUnitPane({
           onChange={(next) => systems.length > 0 && void stageMatch(next, systems)}
         />
         {systems.map(({ id, label }) => (
-          <span key={id} className="inline-flex items-center gap-1">
+          <Together key={id}>
             {label}
-            <Button
-              kind="quiet"
-              label={`Remove ${label}`}
-              refusal={door.refusal}
-              onPress={() =>
+            {press(
+              `Remove ${label}`,
+              () =>
                 void stageMatch(
                   role,
                   systems.filter((system) => system.id !== id),
-                )
-              }
-            >
-              ×
-            </Button>
-          </span>
+                ),
+              { kind: "quiet", children: "×" },
+            )}
+          </Together>
         ))}
-        <span className="inline-flex flex-wrap items-center gap-1">
+        <Together>
           <select
             aria-label={`Add a report system to ${name}`}
             value=""
@@ -430,47 +369,39 @@ export function SizingUnitPane({
                 </option>
               ))}
           </select>
-          {unit.proposed && (
-            <Button
-              label={`Use ${unit.proposed.systems[0]!.label}, which this unit's mark names`}
-              refusal={door.refusal}
-              onPress={() => void stageMatch("indoor", unit.proposed!.systems)}
-            />
-          )}
-          {stagedMatch && (
-            <Button
-              label="Record this match"
-              refusal={door.refusal}
-              onPress={() =>
+          {unit.proposed &&
+            press(
+              `Use ${unit.proposed.systems[0]!.label}, which this unit's mark names`,
+              () => void stageMatch("indoor", unit.proposed!.systems),
+            )}
+          {stagedMatch &&
+            press(
+              "Record this match",
+              () =>
                 void record("sizing.match", {
                   unit: subject,
                   role,
                   systems: systems.map(({ id }) => id),
                   saw: unit.matchSaw,
-                })
-              }
-            />
-          )}
-          {unit.matchSaw.length > 0 && !stagedMatch && (
-            <Button
-              kind="quiet"
-              label="Withdraw this match"
-              refusal={door.refusal}
-              onPress={() =>
-                withdraw(["unit-match", subject], `Report systems for ${name}`, unit.matchSaw)
-              }
-            />
-          )}
-        </span>
+                }),
+            )}
+          {unit.matchSaw.length > 0 &&
+            !stagedMatch &&
+            press(
+              "Withdraw this match",
+              () => withdraw(["unit-match", subject], `Report systems for ${name}`, unit.matchSaw),
+              { kind: "quiet" },
+            )}
+        </Together>
         {unit.rooms.length > 0 && <p>Rooms: {unit.rooms.join(", ")}</p>}
       </Group>
 
       <Group title="Capacity against load">
         {sizing.report.mark && <p>Loads: {sizing.report.mark}</p>}
         <Grid
-          heads={["Btu/h", "Load", "Capacity", "% of load", ""]}
+          heads={["Btu/h", "Load", ...(recorded ? ["Recorded"] : []), "Capacity", "% of load", ""]}
           rows={unit.lines.map((line) => {
-            const { low, high } = limitsOf(line.line);
+            const { low, high } = sizing.settings.limits[line.line];
             return [
               LINE_LABEL[line.line],
               <Fragment key="load">
@@ -485,6 +416,7 @@ export function SizingUnitPane({
                   </p>
                 )}
               </Fragment>,
+              ...(recorded ? [shown(line.recorded)] : []),
               line.line === "totalCooling"
                 ? shown(line.capacity)
                 : cell(line.line, {
@@ -517,113 +449,96 @@ export function SizingUnitPane({
             override && (
               <p key={line}>
                 {LINE_LABEL[line]} is sized against {shown(override.value)} Btu/h: {override.why}.{" "}
-                {override.recordedBy}
-                {override.review.state === "changed" && (
-                  <span data-tone="caution"> The report changed after this was recorded.</span>
-                )}{" "}
-                <Button
-                  kind="quiet"
-                  label={`Use the report's ${LINE_LABEL[line].toLowerCase()} load`}
-                  refusal={door.refusal ?? (load === null ? "The report can't be read." : null)}
-                  onPress={() =>
+                {override.recordedBy}{" "}
+                {press(
+                  `Use the report's ${LINE_LABEL[line].toLowerCase()} load`,
+                  () =>
                     withdraw(
                       ["override", subject, line as LoadLine],
                       `${LINE_LABEL[line]} load for ${name}`,
                       overrideSaw,
-                    )
-                  }
-                />
+                    ),
+                  { kind: "quiet", refusal: load === null ? "The report can't be read." : null },
+                )}
               </p>
             ),
         )}
         <details>
           <summary>Use a different load than the report</summary>
-          <span className="inline-flex flex-wrap items-center gap-1">
+          <Together>
             <Switcher<LoadLine>
               label="Load to change"
               value={instead.load}
               options={LOADS.map((value) => ({ value, label: LINE_LABEL[value] }))}
               onChange={(load) => setInstead({ ...instead, load })}
             />
-            <input
+            <Input
               aria-label="Load to size against, Btu/h"
               placeholder="Btu/h"
               value={instead.value}
-              onChange={(event) => setInstead({ ...instead, value: event.target.value })}
+              onChange={({ target }) => setInstead({ ...instead, value: target.value })}
             />
-            <input
+            <Input
               aria-label="Why this load"
               placeholder="Why"
               value={instead.why}
-              onChange={(event) => setInstead({ ...instead, why: event.target.value })}
+              onChange={({ target }) => setInstead({ ...instead, why: target.value })}
             />
-            <Button
-              label="Record this load"
-              refusal={
-                door.refusal ??
-                (!instead.why.trim()
-                  ? "Say why first."
-                  : !((numberOf(instead.value) ?? -1) >= 0)
-                    ? "Enter the load in Btu/h."
-                    : null)
-              }
-              onPress={() =>
+            {press(
+              "Record this load",
+              () =>
                 void record("sizing.override", {
                   unit: subject,
                   load: instead.load,
                   value: numberOf(instead.value)!,
                   why: instead.why,
                   saw: unit.lines.find(({ line }) => line === instead.load)!.overrideSaw,
-                })
-              }
-            />
-          </span>
+                }),
+              {
+                refusal: !instead.why.trim()
+                  ? "Say why first."
+                  : (numberOf(instead.value) ?? -1) >= 0
+                    ? null
+                    : "Enter the load in Btu/h.",
+              },
+            )}
+          </Together>
         </details>
       </Group>
 
       <Group title="Equipment">
         <span ref={model}>{cell("model", { placeholder: "Model", parse: textOf })}</span>
         <p className="text-ink-2">Capacity is stated at:</p>
-        {CONDITIONS.map(([id, unitOf]) => (
-          <span key={id} className="inline-flex items-center gap-1">
+        {CONDITIONS.map((id) => (
+          <Together key={id}>
             {product.cells[id].label}
-            {cell(id, { unit: unitOf, parse: numberOf })}
-          </span>
+            {cell(id, { unit: product.cells[id].domain.unit, parse: numberOf })}
+          </Together>
         ))}
-        <span className="inline-flex flex-wrap items-center gap-1">
+        <Together>
           {cell("sourcePath", { placeholder: "Path of the cut sheet", parse: textOf })}
           {cell("sourcePage", { placeholder: "Page", parse: numberOf })}
-        </span>
+        </Together>
         {recorded && (
           <p>
             Recorded: {recorded.model}, by {recorded.recordedBy} on{" "}
             {new Date(recorded.recordedAt).toLocaleDateString()}
             {recorded.why && `: ${recorded.why}`}{" "}
-            <span className="inline-flex flex-wrap gap-1">
-              <Citations of={recorded.citations} at={at} />
-            </span>
+            <Together>
+              <Citations of={recorded.citations} at={{ target: door.target }} />
+            </Together>
           </p>
         )}
-        <span className="inline-flex flex-wrap items-center gap-1">
-          <input
+        <Together>
+          <Input
             aria-label={`Why this equipment for ${name}`}
             placeholder="Why (optional)"
             value={why}
-            onChange={(event) => setWhy(event.target.value)}
+            onChange={({ target }) => setWhy(target.value)}
           />
-          <Button
-            label="Record this choice"
-            refusal={
-              door.refusal ??
-              unit.refusal ??
-              (recorded && !edited && review?.state === "unchanged"
-                ? "This choice is already recorded."
-                : null)
-            }
-            onPress={() => select(why)}
-          />
-          {recorded && !again && withdrawChoice}
-        </span>
+          {press("Record this choice", () => select(why), { refusal: unit.refusal })}
+          {!again && withdrawChoice}
+        </Together>
       </Group>
     </section>
   );
@@ -636,11 +551,7 @@ export function SizingWrite({ sizing, door }: { sizing: Sizing; door: SizingDoor
         Pe does not write sizing values to Revit yet. Choices are recorded in the project folder.
       </p>
       <p>
-        Parameters named in{" "}
-        <a href={door.settingsHref} className="underline">
-          Settings
-        </a>
-        :
+        Parameters named in <Go href={door.settingsHref}>Settings</Go>:
       </p>
       <Grid
         heads={["Value", "Parameter"]}

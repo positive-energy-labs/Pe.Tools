@@ -9,11 +9,8 @@ const values = (over: Record<string, number | boolean> = {}) =>
       CalculatedCoolingLatentLoadAverage: 2_000,
       CalculatedCoolingSensibleLoadPeak: 13_000,
       CalculatedCoolingLatentLoadPeak: 2_500,
-      CalculatedRoomsOnlyLatentGainAverage: 1_500,
-      CalculatedRoomsOnlyLatentGainPeak: 1_500,
       CalculatedHeatingLoad: 20_000,
       MiscellaneousReturnLatentGain: 0,
-      MiscellaneousSupplyLatentGain: 0,
       ...over,
     }).map(([field, value]) => [field, { value }]),
   );
@@ -34,7 +31,7 @@ const compare = (
 
 describe("equipment compared with a load report", () => {
   it("names a latent shortfall that total cooling hides", () => {
-    const lines = compare([systemLoads(values(), false)], {
+    const lines = compare([systemLoads(values())], {
       sensible: 12_500,
       latent: 1_500,
       heating: 21_000,
@@ -46,7 +43,7 @@ describe("equipment compared with a load report", () => {
   });
 
   it("gives no verdict without limits, and one limit alone never says within", () => {
-    const system = [systemLoads(values(), false)];
+    const system = [systemLoads(values())];
     const capacity = { sensible: 11_000, latent: 2_200, heating: 22_000 };
     const verdicts = (limits: typeof blank | { low: number | null; high: number | null }) =>
       Object.values(compare(system, capacity, limits)).map(({ limit }) => limit);
@@ -58,8 +55,8 @@ describe("equipment compared with a load report", () => {
   });
 
   it("prints a negative latent load as it is and counts it as zero", () => {
-    const system = systemLoads(values({ CalculatedCoolingLatentLoadAverage: -300 }), false);
-    const { latent, totalCooling } = compare([system, systemLoads(values(), false)], {
+    const system = systemLoads(values({ CalculatedCoolingLatentLoadAverage: -300 }));
+    const { latent, totalCooling } = compare([system, systemLoads(values())], {
       sensible: 25_000,
       latent: 2_000,
       heating: 45_000,
@@ -72,24 +69,16 @@ describe("equipment compared with a load report", () => {
     ).toMatchObject({ load: 0, percent: null, short: null });
   });
 
-  it("replaces a typed return-air credit instead of adding to it", () => {
-    const typed = values({
-      CalculatedCoolingLatentLoadAverage: 1_700,
-      CalculatedRoomsOnlyLatentGainAverage: 1_500,
-      MiscellaneousReturnLatentGain: -400,
-      MiscellaneousSupplyLatentGain: 0,
-    });
-    expect(systemLoads(typed, false)).toMatchObject({
-      printed: { latent: 1_700 },
-      typedCredit: -400,
-    });
-    expect(systemLoads(typed, true).printed.latent).toBe(1_700 + 400 - 600 / 2);
-    const { CalculatedRoomsOnlyLatentGainAverage: _gone, ...without } = typed;
-    expect(systemLoads(without, true)).toMatchObject({ printed: { latent: null }, noCredit: true });
+  it("uses the report's own latent load and says how much of it is a typed credit", () => {
+    const system = systemLoads(
+      values({ CalculatedCoolingLatentLoadAverage: 1_700, MiscellaneousReturnLatentGain: -400 }),
+    );
+    expect(system).toMatchObject({ printed: { latent: 1_700 }, typedCredit: -400 });
+    expect(sizingLoads([system]).latent).toBe(1_700);
   });
 
   it("uses the method the report flags and shows the other beneath it", () => {
-    const system = systemLoads(values({ CalculatedPeakMethodForSystem: true }), false);
+    const system = systemLoads(values({ CalculatedPeakMethodForSystem: true }));
     const { sensible, heating } = compare([system], {
       sensible: 12_000,
       latent: 3_000,

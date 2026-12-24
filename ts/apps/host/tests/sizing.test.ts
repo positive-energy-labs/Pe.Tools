@@ -1,7 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { houseChoice } from "@pe/loads-contract/calculated-loads";
-import { sizingDecision, type Sizing, type SizingUnit } from "@pe/sizing-contract/product";
+import {
+  sizingDecision,
+  type Finding,
+  type Sizing,
+  type SizingUnit,
+} from "@pe/sizing-contract/product";
 import { afterEach, expect, it } from "vite-plus/test";
 import { tables } from "../../../products/loads/domain/src/made-up-tables.fixture.ts";
 import { house as twoRooms } from "../../../products/loads/domain/src/two-room-house.fixture.ts";
@@ -20,9 +25,14 @@ const boot = async (over: Partial<Parameters<typeof bootSizing>[0]> = {}) =>
     ...over,
   }));
 const line = (unit: SizingUnit, name: string) => unit.lines.find((each) => each.line === name)!;
-const text = ({ says }: { says: SizingUnit["says"] }) =>
-  says.map(({ title, text }) => [title, text].filter(Boolean).join(" ")).join("\n");
+const text = ({ findings }: { findings: readonly Finding[] }) =>
+  findings.map(({ title, text }) => [title, text].filter(Boolean).join(" ")).join("\n");
 const cutSheet = () => world.file("made-up-cut-sheet.txt", "Model MX-24. Made-up capacities.");
+const setFirm = (name: string, json: string) => {
+  const settings = join(world.isolatedRoot, "shared-drive", "Software", "Pe.Tools", "Settings");
+  mkdirSync(settings, { recursive: true });
+  writeFileSync(join(settings, `${name}.json`), json);
+};
 const CAPACITY = {
   model: "MX-24",
   sensible: 19_000,
@@ -32,142 +42,7 @@ const CAPACITY = {
   sourcePage: 3,
 };
 
-it("lists placed units with their systems, names what is missing, and never passes a unit without limits", async () => {
-  await boot();
-  let sizing = await world.read();
-  expect(sizing.report).toMatchObject({ origin: "imported", mark: "Imported (RHVAC)" });
-  expect(sizing.units.map(({ name }) => name)).toEqual(["AHU-1", "HEAD-7"]);
-  expect(sizing.units[0]!.proposed).toEqual({
-    role: "indoor",
-    systems: [{ id: id(31), label: "1 AHU-1" }],
-  });
-  expect(text(sizing.systems[1]!)).toBe(
-    "No unit matched. System 2 AHU-2 needs 18,000 sensible, 2,000 latent and 24,000 heating Btu/h.",
-  );
-
-  expect(await world.match("HEAD-7", [id(32)])).toMatchObject({ state: "succeeded" });
-  await world.stage("HEAD-7", { ...CAPACITY, sourcePage: null });
-  const head = await world.unit("HEAD-7");
-  expect(line(head, "totalCooling")).toMatchObject({ percent: 103, short: null, limit: null });
-  expect(line(head, "latent")).toMatchObject({ percent: 75, short: 500, limit: null });
-  expect(head.lines.map(({ limit }) => limit)).toEqual([null, null, null, null]);
-  expect(head.state).toBe("Latent short by 500");
-  expect(head.refusal).toBe("Missing: Cut sheet file, Cut sheet page.");
-  expect(text(head)).toContain(
-    "Needs a source. Attach the cut sheet page these capacities came from.",
-  );
-  const refused = await world.select("HEAD-7");
-  expect(refused.error).toContain("Missing: Cut sheet file, Cut sheet page.");
-  expect(await world.match("AHU-1", [id(31), id(32)], "outdoor")).toMatchObject({
-    state: "succeeded",
-  });
-  const outdoor = await world.unit("AHU-1");
-  expect(line(outdoor, "sensible")).toMatchObject({ load: 36_000, capacity: null, percent: null });
-  expect(text(outdoor)).toContain(
-    "Outdoor load is incomplete. 1 of 2 connected systems has no unit matched.",
-  );
-  expect(text(outdoor)).toContain("Sum of 2 systems. They may not peak at the same time.");
-  sizing = await world.read();
-  expect(sizing.units.every(({ recorded }) => recorded === null)).toBe(true);
-}, 60_000);
-
-it("keeps a recorded choice through a revised report and a room that leaves, until someone keeps or withdraws it", async () => {
-  await boot();
-  await world.matchRoom("Kitchen", 1);
-  await world.matchRoom("Hall", 2);
-  expect(await world.match("AHU-1", [id(31)])).toMatchObject({ state: "succeeded" });
-  await world.stage("AHU-1", { ...CAPACITY, sourcePath: cutSheet() });
-  const { subject, against } = await world.unit("AHU-1");
-  expect(against).toEqual({
-    sensible: 18_000,
-    latent: 2_000,
-    heating: 24_000,
-    totalCooling: 20_000,
-  });
-  const stale = await world.act("sizing.select", {
-    unit: subject,
-    against: { ...against, sensible: 17_000 },
-    saw: [],
-  });
-  expect(stale.error).toContain("Sensible is now 18000 Btu/h. Look again, then record.");
-  expect(await world.select("AHU-1", "Fits the closet")).toMatchObject({ state: "succeeded" });
-
-  let unit = await world.unit("AHU-1");
-  expect(unit).toMatchObject({
-    review: { state: "unchanged" },
-    choice: { staged: {}, source: { label: "made-up-cut-sheet.txt", page: 3 } },
-    recorded: { model: "MX-24", against, why: "Fits the closet", recordedBy: "ana@firm" },
-  });
-  expect(unit.rooms).toEqual(["Kitchen", "Hall"]);
-
-  const kept = unit.recorded!.sha256;
-  await world.report("revised.r10", world.ROOMS, [
-    reportSystem(31, 1, { ...LOADS, CalculatedCoolingSensibleLoadAverage: 20_000 }),
-    reportSystem(32, 2, LOADS),
-  ]);
-  unit = await world.unit("AHU-1");
-  expect(unit.review).toMatchObject({
-    state: "changed",
-    changes: [
-      { field: "average sensible load", recorded: { value: 18_000 }, current: { value: 20_000 } },
-    ],
-  });
-  expect(unit.recorded).toMatchObject({ sha256: kept, against });
-  expect(line(unit, "sensible")).toMatchObject({ recorded: 18_000, load: 20_000, short: 1_000 });
-
-  expect(await world.select("AHU-1", "Kept")).toMatchObject({ state: "succeeded" });
-  unit = await world.unit("AHU-1");
-  expect(unit.review).toEqual({ state: "unchanged" });
-  expect(unit.recorded).toMatchObject({ against: { sensible: 20_000 }, model: "MX-24" });
-  expect(unit.recorded!.sha256).not.toBe(kept);
-
-  await world.matchRoom("Hall", null);
-  unit = await world.unit("AHU-1");
-  expect(unit.review).toMatchObject({
-    state: "changed",
-    changes: [{ label: "Hall", field: "covered", recorded: { value: true } }],
-  });
-
-  await world.act("sizing.override", {
-    unit: subject,
-    load: "latent",
-    value: 1_200,
-    why: "Made-up reason",
-    saw: [],
-  });
-  unit = await world.unit("AHU-1");
-  expect(line(unit, "latent")).toMatchObject({ load: 1_200, printed: 2_000, short: null });
-
-  const withdrawn = await world.act("decisions.record", {
-    decision: {
-      kind: "withdrawal",
-      key: sizingDecision("selection", subject),
-      label: "Equipment for AHU-1",
-      why: "",
-    },
-    saw: unit.selectionSaw,
-  });
-  expect(withdrawn.error).toBe("");
-  expect((await world.unit("AHU-1")).recorded).toBeNull();
-}, 90_000);
-
-it("says why it cannot check when the report cannot be read, and still shows the recorded choice", async () => {
-  let refusal: string | null = null;
-  await boot({ refusal: () => refusal });
-  await world.match("AHU-1", [id(31)]);
-  await world.stage("AHU-1", { ...CAPACITY, sourcePath: cutSheet() });
-  await world.select("AHU-1");
-  refusal = "The made-up reader is not installed";
-  await world.report("newer.r10", [...world.ROOMS, reportRow(3, "Attic", 10, 10)]);
-  const sizing = await world.read();
-  expect(text(sizing)).toContain("This computer can't read the load report.");
-  expect(text(sizing)).toContain(refusal);
-  const unit = sizing.units[0]!;
-  expect(unit).toMatchObject({ review: { state: "cant-check" }, recorded: { model: "MX-24" } });
-  expect(line(unit, "sensible")).toMatchObject({ load: null, recorded: 18_000 });
-}, 60_000);
-
-it("keeps imported and calculated loads apart, and applies the firm's credit and limits", async () => {
+it("reads units, systems, limits and both kinds of load, and says what each unit needs next", async () => {
   await boot({
     systems: [
       reportSystem(31, 1, {
@@ -175,13 +50,9 @@ it("keeps imported and calculated loads apart, and applies the firm's credit and
         CalculatedCoolingLatentLoadAverage: 1_700,
         MiscellaneousReturnLatentGain: -500,
       }),
+      reportSystem(32, 2, LOADS),
     ],
   });
-  const settings = join(world.isolatedRoot, "shared-drive", "Software", "Pe.Tools", "Settings");
-  mkdirSync(settings, { recursive: true });
-  const set = (name: string, value: object) =>
-    writeFileSync(join(settings, `${name}.json`), JSON.stringify(value));
-  set("loads", { manualJTables: world.file("tables.json", JSON.stringify(tables)) });
   const path = world.file(
     "made-up-house.json",
     JSON.stringify({
@@ -191,34 +62,145 @@ it("keeps imported and calculated loads apart, and applies the firm's credit and
       ventilation: [],
     }),
   );
+  setFirm("loads", JSON.stringify({ manualJTables: world.file("t.json", JSON.stringify(tables)) }));
   const { source } = JSON.parse((await world.call("loads.calculated", { path })).text);
   await world.act("decisions.record", { decision: houseChoice(source, path), saw: [] });
-  await world.match("AHU-1", [id(31)]);
-  await world.stage("AHU-1", CAPACITY);
 
   let sizing = await world.read();
-  expect(sizing.report.mark).toBe("Imported (RHVAC)");
-  expect(sizing.units[0]!.calculated).toMatchObject({
-    label: "Calculated (Manual J — not ACCA approved)",
+  expect(sizing.report).toMatchObject({ origin: "imported", mark: "Imported (RHVAC)" });
+  expect(sizing.units.map(({ name, state }) => [name, state])).toEqual([
+    ["AHU-1", "No system matched"],
+    ["HEAD-7", "No system matched"],
+  ]);
+  expect(sizing.units[0]!.proposed).toEqual({
+    role: "indoor",
+    systems: [{ id: id(31), label: "1 AHU-1" }],
   });
-  expect(line(sizing.units[0]!, "sensible").load).toBe(18_000);
-  expect(line(sizing.units[0]!, "latent").load).toBe(1_700);
-  expect(text(sizing.units[0]!)).toContain(
-    "The report includes a 500 Btu/h return-air latent credit someone typed. Unconfirmed by firm engineer.",
-  );
+  expect(sizing.systems.map(({ state }) => state)).toEqual(["No unit matched", "No unit matched"]);
 
-  set("sizing", {
-    returnAirLatentCredit: true,
-    limits: { sensible: { low: 95, high: 120 }, heating: { low: 90 } },
-  });
+  await world.match("HEAD-7", [id(32)]);
+  await world.match("AHU-1", [id(31), id(32)], "outdoor");
+  const outdoor = await world.unit("AHU-1");
+  expect(line(outdoor, "sensible")).toMatchObject({ load: 36_000, capacity: null, percent: null });
+  expect(text(outdoor)).toContain("1 of 2 connected systems has no unit matched.");
+
+  await world.match("AHU-1", [id(31)]);
+  await world.stage("AHU-1", CAPACITY);
+  setFirm(
+    "sizing",
+    JSON.stringify({ limits: { sensible: { low: 95, high: 120 }, heating: { low: 90 } } }),
+  );
   await world.documentChanged(2);
   await expect
-    .poll(async () => (await world.read()).settings.returnAirLatentCredit, { timeout: 10_000 })
-    .toBe(true);
+    .poll(async () => (await world.read()).settings.limits.sensible.low, { timeout: 10_000 })
+    .toBe(95);
   sizing = await world.read();
-  expect(line(sizing.units[0]!, "latent").load).toBe(1_700 + 500 - (1_700 - 1_400 + 500) / 2);
-  expect(sizing.units[0]!.lines.map(({ limit }) => limit)).toEqual(["within", null, null, null]);
-  expect(text(sizing.units[0]!)).toContain("in place of the 500 typed in the report.");
+  const unit = sizing.units[0]!;
+  expect(sizing.systems.map(({ state }) => state)).toEqual([null, null]);
+  expect(unit.lines.map(({ limit }) => limit)).toEqual(["within", null, null, null]);
+  expect(line(unit, "latent").load).toBe(1_700);
+  expect(text(unit)).toContain("a 500 Btu/h return-air latent credit someone typed");
+  expect(unit.calculated).toMatchObject({ label: "Calculated (Manual J — not ACCA approved)" });
+  expect(unit).toMatchObject({ state: "Latent short by 200", recorded: null });
+  expect((await world.select("AHU-1")).error).toContain(unit.refusal);
+  expect(unit.refusal).toContain("Missing: Cut sheet file.");
+}, 90_000);
+
+it("records a choice, keeps it, and names what changed until someone keeps or withdraws it", async () => {
+  await boot();
+  await world.matchRoom("Kitchen", 1);
+  await world.matchRoom("Hall", 2);
+  await world.match("AHU-1", [id(31)]);
+  const sourcePath = cutSheet();
+  await world.stage("AHU-1", { ...CAPACITY, latent: 2_100, sourcePath });
+  const { subject, against } = await world.unit("AHU-1");
+  const stale = await world.act("sizing.select", {
+    unit: subject,
+    against: { ...against, sensible: 17_000 },
+    saw: [],
+  });
+  expect(stale.error).toContain("Sensible is now 18000 Btu/h. Look again, then record.");
+  expect(await world.select("AHU-1", "Fits the closet")).toMatchObject({ state: "succeeded" });
+  const first = await world.unit("AHU-1");
+  expect(first).toMatchObject({
+    state: "Recorded",
+    rooms: ["Kitchen", "Hall"],
+    choice: { staged: {}, values: { sourcePath, sourcePage: 3 } },
+    recorded: { model: "MX-24", against, why: "Fits the closet", recordedBy: "ana@firm" },
+  });
+  expect((await world.select("AHU-1")).error).toContain("This choice is already recorded.");
+  const state = async () => (await world.unit("AHU-1")).state;
+
+  await world.matchRoom("Hall", null);
+  expect(await state()).toBe("Room list changed");
+  await world.matchRoom("Hall", 2);
+  expect(await state()).toBe("Recorded");
+
+  await world.match("AHU-1", [id(32)]);
+  expect(await state()).toBe("Match changed");
+  await world.match("AHU-1", [id(31)]);
+  expect(await state()).toBe("Recorded");
+
+  const own = { unit: subject, load: "latent", why: "Made-up reason" };
+  await world.act("sizing.override", { ...own, value: 1_200, saw: [] });
+  const set = await world.unit("AHU-1");
+  expect(set.state).toBe("Set load changed");
+  expect(line(set, "latent")).toMatchObject({ load: 1_200, printed: 2_000, short: null });
+  const withdraw = async (of: Parameters<typeof sizingDecision>, saw: readonly string[]) =>
+    world.act("decisions.record", {
+      decision: { kind: "withdrawal", key: sizingDecision(...of), label: "AHU-1", why: "" },
+      saw,
+    });
+  await withdraw(["override", subject, "latent"], line(set, "latent").overrideSaw);
+  expect(await state()).toBe("Recorded");
+
+  await world.report("revised.r10", world.ROOMS, [
+    reportSystem(31, 1, { ...LOADS, CalculatedCoolingSensibleLoadAverage: 20_000 }),
+    reportSystem(32, 2, LOADS),
+  ]);
+  const revised = await world.unit("AHU-1");
+  expect(revised.state).toBe("Report changed");
+  expect(text(revised)).toContain("average sensible load: 18,000 → 20,000");
+  expect(revised.recorded).toEqual(first.recorded);
+  expect(line(revised, "sensible")).toMatchObject({ recorded: 18_000, load: 20_000, short: 1_000 });
+
+  expect(await world.select("AHU-1", "Kept")).toMatchObject({ state: "succeeded" });
+  const kept = await world.unit("AHU-1");
+  expect(kept).toMatchObject({
+    state: "Sensible short by 1,000",
+    recorded: {
+      against: { sensible: 20_000 },
+      model: "MX-24",
+      citations: first.recorded!.citations.slice(0, 1),
+    },
+  });
+  await withdraw(["selection", subject], kept.selectionSaw);
+  expect((await world.unit("AHU-1")).recorded).toBeNull();
+}, 120_000);
+
+it("shows a recorded choice, never as recorded, while the report or the settings cannot be read", async () => {
+  let refusal: string | null = null;
+  await boot({ refusal: () => refusal });
+  await world.match("AHU-1", [id(31)]);
+  await world.stage("AHU-1", { ...CAPACITY, latent: 2_100, sourcePath: cutSheet() });
+  await world.select("AHU-1");
+  setFirm("sizing", "{ not json");
+  await world.documentChanged(2);
+  await expect
+    .poll(async () => (await world.unit("AHU-1")).state, { timeout: 10_000 })
+    .toBe("Can't read settings");
+  setFirm("sizing", "{}");
+  refusal = "The made-up reader is not installed";
+  await world.report("newer.r10", [...world.ROOMS, reportRow(3, "Attic", 10, 10)]);
+  await world.documentChanged(3);
+  await expect
+    .poll(async () => (await world.unit("AHU-1")).state, { timeout: 10_000 })
+    .toBe("Can't read the report");
+  const sizing = await world.read();
+  expect(text(sizing)).toContain(`This computer can't read the load report.`);
+  expect(text(sizing)).toContain(refusal);
+  expect(sizing.units[0]!.recorded).toMatchObject({ model: "MX-24" });
+  expect(line(sizing.units[0]!, "sensible")).toMatchObject({ load: null, recorded: 18_000 });
 }, 90_000);
 
 it("lets Pea match a unit, stops it without a cut sheet, and leaves its staged choice for a person", async () => {
@@ -261,16 +243,10 @@ it("lets Pea match a unit, stops it without a cut sheet, and leaves its staged c
   ]);
   sizing = await units();
   const asked = sizing.units.find(({ name }) => name === "HEAD-7")!;
+  expect(text(asked)).toContain("Missing: Sensible capacity, Latent capacity, Heating capacity.");
   expect(asked).toMatchObject({
     match: { staged: "pea" },
-    missing: [
-      "Model",
-      "Sensible capacity",
-      "Latent capacity",
-      "Heating capacity",
-      "Cut sheet file",
-      "Cut sheet page",
-    ],
+    refusal: "The match is staged. Record the match first.",
     against: { sensible: 18_000, latent: 2_000, heating: 24_000 },
   });
   expect(calls).toBe(4);
@@ -285,9 +261,11 @@ it("lets Pea match a unit, stops it without a cut sheet, and leaves its staged c
   expect(calls).toBe(6);
   const staged = sizing.units.find(({ name }) => name === "HEAD-7")!;
   expect(staged).toMatchObject({
-    missing: [],
     recorded: null,
-    choice: { model: "MX-24", staged: { model: "pea", latent: "pea", sourcePath: "pea" } },
+    choice: {
+      values: { model: "MX-24" },
+      staged: { model: "pea", latent: "pea", sourcePath: "pea" },
+    },
     refusal: "The match is staged. Record the match first.",
   });
   expect(line(staged, "latent").short).toBe(500);

@@ -164,11 +164,12 @@ test("Chromium: Sizing matches a unit, names a short load without calling anythi
       "The load report changed after this choice was recorded. The choice was not changed.",
     );
     await says("average sensible load: 18,000 → 20,000");
+    await says("Look at this choice again");
     await shoot("5-report-changed");
     await press("Keep this choice");
     await expect
-      .poll(async () => (await host.unit("AHU-1")).review, { timeout: 8_000 })
-      .toEqual({ state: "unchanged" });
+      .poll(async () => (await host.unit("AHU-1")).state, { timeout: 8_000 })
+      .toBe("Sensible short by 1,000");
     await expect.poll(text, { timeout: 8_000 }).not.toContain("Look at this choice again");
     await press("Withdraw");
     await expect

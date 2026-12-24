@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./compare": "./src/compare.ts"
+    "./compare": "./src/compare.ts",
+    "./findings": "./src/findings.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit",

@@ -2,17 +2,19 @@ import {
   decisionKey,
   decisionSubjectSchema,
   feedDep,
-  type DecisionDraft,
   type DecisionFile,
   type DecisionKey,
   type DocumentKey,
   type ReadingName,
 } from "@pe/host-contracts/agent";
-import { defineCommand, HomeRead, RevitRead } from "@pe/host-core";
+import { HomeRead, RevitRead } from "@pe/host-core";
 import { checkInputs, Readings, type ConsumedReading } from "@pe/host-core/readings";
-import type { DocumentDecisions } from "@pe/host-core/decisions";
 import { defineRead, recordFeedDep } from "@pe/host-core/reads";
-import { openProductDocument, productRefusal } from "@pe/host-internal/product-command";
+import {
+  decisionCommand,
+  productRefusal,
+  type DecidedValue,
+} from "@pe/host-internal/product-command";
 import { chosenReport, LOADS_REPORT } from "@pe/loads-contract/imported-report";
 import {
   product,
@@ -296,10 +298,7 @@ export const houseRead = defineRead(handle, ({ target }) =>
   }),
 );
 
-type Decided = Pick<
-  Extract<DecisionDraft, { kind: "value" }>,
-  "key" | "label" | "value" | "unit" | "basis"
->;
+type Decided = Omit<DecidedValue, "why" | "citations">;
 const decide =
   <I extends { readonly room: string; readonly saw: string[] }>(
     key: string,
@@ -307,46 +306,28 @@ const decide =
     of: (input: I, room: Room, house: House, reading: ConsumedReading) => Decided | string,
   ) =>
   (deps: Deps) =>
-    defineCommand<I, Parameters<DocumentDecisions["record"]>>(
+    decisionCommand(
       { key, input },
-      {
-        bind: Effect.fn("Rooms.bindDecision")(function* (asked, ctx) {
-          const { target } = yield* openProductDocument(ctx.target);
-          const { house, reading } = yield* readHouse(deps, target.key);
-          const room = house.rooms.find(({ subject }) => subject === asked.room);
-          const { fileName, sha256, error } = house.report;
-          if (!room || !fileName || !sha256)
-            return yield* productRefusal(
-              room
-                ? `The load report cannot be read: ${error ?? "choose one first"}.`
-                : "That room is not on any plan Pe can read in this model.",
-              "rooms.decision",
-            );
-          const decided = of(asked, room, house, reading);
-          if (typeof decided === "string") return yield* productRefusal(decided, "rooms.decision");
-          const why = `From the load report ${fileName}`;
-          return {
-            prepared: [
-              {
-                decision: {
-                  kind: "value",
-                  why,
-                  ...decided,
-                  citations: [{ sha256, label: fileName }],
-                },
-                saw: asked.saw,
-              },
-              target,
-              ctx.by.caller,
-            ],
-            target,
-            claims: [],
-            consumes: [],
-            footprint: [],
-          };
-        }),
-        run: (args) => Effect.map(deps.decisions.record(...args), (result) => ({ result })),
-      },
+      deps.decisions,
+      Effect.fn("Rooms.decide")(function* (asked, target) {
+        const { house, reading } = yield* readHouse(deps, target);
+        const room = house.rooms.find(({ subject }) => subject === asked.room);
+        const { fileName, sha256, error } = house.report;
+        if (!room || !fileName || !sha256)
+          return yield* productRefusal(
+            room
+              ? `The load report cannot be read: ${error ?? "choose one first"}.`
+              : "That room is not on any plan Pe can read in this model.",
+            "rooms.decision",
+          );
+        const decided = of(asked, room, house, reading);
+        if (typeof decided === "string") return yield* productRefusal(decided, "rooms.decision");
+        return {
+          why: `From the load report ${fileName}`,
+          ...decided,
+          citations: [{ sha256, label: fileName }],
+        };
+      }),
     );
 const { commands } = product;
 export const roomDecisions = {

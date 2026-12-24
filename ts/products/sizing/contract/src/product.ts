@@ -3,7 +3,6 @@ import {
   citationSchema,
   decisionKey,
   decisionSubjectSchema,
-  inputsCheckSchema,
   type ReadingName,
   sha256Schema,
 } from "@pe/host-contracts/agent";
@@ -54,6 +53,7 @@ export const selectionSchema = z.strictObject({
   model: z.string().min(1),
   capacity: perLoad(capacityValue),
   at: conditions,
+  sourcePath: z.string().min(1),
   against: amounts,
 });
 const systemId = decisionSubjectSchema;
@@ -78,19 +78,6 @@ export const WRITTEN = {
   model: "Model",
 } as const;
 const settings = Object.fromEntries([
-  setting(
-    ["returnAirLatentCredit"],
-    {
-      kind: "enum",
-      shape: z.boolean(),
-      choices: [
-        { value: false, label: "Off" },
-        { value: true, label: "On" },
-      ],
-    },
-    "Return-air latent credit (Unconfirmed by firm engineer)",
-    false,
-  ),
   ...LINES.flatMap((line) =>
     (["low", "high"] as const).map((end) =>
       setting(
@@ -131,6 +118,13 @@ const choiceCells = {
 };
 export type ChoiceCell = keyof typeof choiceCells;
 export const CHOICE_CELLS = Object.keys(choiceCells) as ChoiceCell[];
+export const CONDITIONS = [
+  "outdoorDb",
+  "enteringDb",
+  "enteringWb",
+  "airflow",
+  "heatingOutdoorDb",
+] as const satisfies ChoiceCell[];
 export const choiceLabel = (name: ChoiceCell) => choiceCells[name].label;
 
 const saw = z.array(sha256Schema);
@@ -140,13 +134,15 @@ const recordedBy = {
   sha256: sha256Schema,
   why: z.string(),
 };
-const says = z.array(
-  z.object({
-    title: z.string().nullable(),
-    text: z.string(),
-    fix: z.enum(["capacity", "source", "match", "settings", "rooms"]).nullable(),
-  }),
-);
+const finding = z.object({
+  status: z.string().nullable(),
+  title: z.string().nullable(),
+  text: z.string(),
+  fix: z.enum(["capacity", "source", "match", "settings", "rooms", "review"]).nullable(),
+  blocks: z.boolean(),
+});
+export type Finding = z.output<typeof finding>;
+const findings = z.array(finding);
 const line = z.object({
   line: z.enum(LINES),
   printed: z.number().nullable(),
@@ -159,14 +155,11 @@ const line = z.object({
   percent: z.number().nullable(),
   short: z.number().nullable(),
   limit: z.enum(["below", "above", "within"]).nullable(),
-  override: z
-    .object({ value: amount, ...recordedBy, review: inputsCheckSchema, contested: z.boolean() })
-    .nullable(),
+  override: z.object({ value: amount, why: z.string(), recordedBy: z.string() }).nullable(),
   overrideSaw: saw,
 });
 const systemLoads = perLine(amount.nullable());
 const servedSettings = z.object({
-  returnAirLatentCredit: z.boolean(),
   limits: perLine(z.object({ low: z.number().nullable(), high: z.number().nullable() })),
   parameters: z.record(
     z.enum(Object.keys(WRITTEN) as (keyof typeof WRITTEN)[]),
@@ -184,7 +177,7 @@ const units = contract("sizing.units", {
       origin: z.enum(["imported", "calculated"]).nullable(),
       mark: z.string().nullable(),
     }),
-    says,
+    findings,
     settings: servedSettings,
     systems: z.array(
       z.object({
@@ -192,7 +185,8 @@ const units = contract("sizing.units", {
         label: z.string(),
         loads: systemLoads,
         units: z.array(subjectRefCodeSchema),
-        says,
+        state: z.string().nullable(),
+        findings,
       }),
     ),
     units: z.array(
@@ -202,7 +196,7 @@ const units = contract("sizing.units", {
         type: z.string(),
         level: z.string().nullable(),
         found: z.boolean(),
-        state: z.string(),
+        state: z.string().nullable(),
         match: matchSchema.extend({ staged: z.enum(["pea", "human"]).nullable() }).nullable(),
         matchSaw: saw,
         proposed: matchSchema.nullable(),
@@ -212,27 +206,22 @@ const units = contract("sizing.units", {
         calculated: z.object({ label: z.string(), loads: systemLoads }).nullable(),
         reportConditions: z.record(z.string(), z.number()),
         choice: z.object({
-          model: z.string().nullable(),
-          capacity: perLoad(capacityValue.nullable()),
-          at: conditions,
-          source: z
-            .object({
-              path: z.string().optional(),
-              sha256: sha256Schema.optional(),
-              label: z.string(),
-              page: z.number().nullable(),
-            })
-            .nullable(),
+          values: z.object({
+            model: z.string().nullable(),
+            ...perLoad(capacityValue.nullable()).shape,
+            ...conditions.shape,
+            sourcePath: z.string().nullable(),
+            sourcePage: z.number().nullable(),
+          }),
+          sheet: sha256Schema.nullable(),
           staged: z.partialRecord(z.enum(CHOICE_CELLS), z.enum(["pea", "human"])),
         }),
-        missing: z.array(z.string()),
         refusal: z.string().nullable(),
         recorded: selectionSchema
-          .extend({ ...recordedBy, citations: z.array(citationSchema), contested: z.boolean() })
+          .extend({ ...recordedBy, citations: z.array(citationSchema) })
           .nullable(),
         selectionSaw: saw,
-        review: inputsCheckSchema.nullable(),
-        says,
+        findings,
       }),
     ),
   }),
@@ -278,18 +267,12 @@ export const product = define({
       handle: units,
       sources: ["settings"],
       load: { slow: "Reading equipment", freshBy: ["document-mark"] },
-      says: "sizing.units lists every placed mechanical unit with its report systems, loads, capacity, what is missing, and whether its recorded choice still holds.",
+      says: "sizing.units lists every placed mechanical unit with its report systems, loads, capacity, and what Pe found: the status, what blocks recording, and what changed since the choice was recorded.",
     },
   },
   publishes: {
     [SIZING_CHOICES]: {
-      fields: {
-        model: { label: "model" },
-        review: { label: "review" },
-        ...Object.fromEntries(
-          LINES.map((line) => [line, { label: LINE_LABEL[line].toLowerCase(), unit: "Btu/h" }]),
-        ),
-      },
+      fields: {},
     },
   },
   consumes: [LOADS_SYSTEMS, LOADS_CALCULATED, "rooms.cfm"],
@@ -343,7 +326,6 @@ export function readSettings(tiers: readonly SettingTierRead[]): Sizing["setting
       : null;
   };
   return servedSettings.parse({
-    returnAirLatentCredit: at("returnAirLatentCredit") ?? false,
     limits: Object.fromEntries(
       LINES.map((line) => [
         line,
