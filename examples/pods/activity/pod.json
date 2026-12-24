@@ -3,7 +3,7 @@
   "id": "activity",
   "name": "Activity",
   "version": "0.2.0",
-  "description": "Views of this machine's recorded activity, read through shell.activity, and jobs that add to it: Google Chat messages and Google Meet calls from an attached browser, calendar events and recorded meetings through the firm's gateway.",
+  "description": "Views of this machine's recorded activity, read through shell.activity, and scripts that add to it: Google Chat messages and Google Meet calls from an attached browser, calendar events and recorded meetings through the firm's gateway.",
   "entrypoints": [
     {
       "sourcePath": "jobs/google-chat.ts",

@@ -215,6 +215,7 @@ function packageRows(
       const reference = parseContributionKey(entry.key)!;
       const member = pod.members.find((m) => m.path === entry.sourcePath)!;
       const writes = reference.kind === "script";
+      const node = writes && reference.path.endsWith(".ts");
       return {
         key: entry.key,
         kind: reference.kind,
@@ -222,12 +223,14 @@ function packageRows(
         title: entry.title,
         description:
           entry.description ||
-          (reference.kind === "script"
-            ? "Runs the admitted source through scripting.execute; pass rollback: true to preview target-document changes."
-            : reference.kind === "member"
-              ? "Read or mention this member. It cannot execute."
-              : "Read this Page's shared state or append events through pe_do."),
-        needs: reference.kind === "script" ? "document" : "nothing",
+          (node
+            ? "Runs this TypeScript file with the Host's Node, no Revit needed; input reaches it as JSON and its printed JSON comes back."
+            : reference.kind === "script"
+              ? "Runs the admitted source through scripting.execute; pass rollback: true to preview target-document changes."
+              : reference.kind === "member"
+                ? "Read or mention this member. It cannot execute."
+                : "Read this Page's shared state or append events through pe_do."),
+        needs: reference.kind === "script" && !node ? "document" : "nothing",
         effect: writes ? "command" : "query",
         mutates: writes,
         input: reference.kind === "script" ? podInputSchema : {},

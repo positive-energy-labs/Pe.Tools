@@ -12,11 +12,11 @@ Two outside counsels compared ways to give a Pod file our packages. Copying `nod
 
 The activity read has one generic row, `observed`, and one write, `activity.observe`, open to any local caller the Host already admits for writes. A row carries the writer's name in `from`, a time or span, a `kind`, a `title` and the writer's own `data`. The Host stores it and does not interpret it. A row that says it is still going ends at the read's horizon while its writer keeps its promised cadence.
 
-A Pod may list TypeScript files under `jobs` in `pod.json`, each with an interval. The Host runs each with the Node it ships, with no build step, and starts it again at the next interval if it is not still running. `pea run <file>` runs one by hand the same way. Only syntax Node can erase is allowed.
+A TypeScript file is an ordinary Pod script. It is declared in `entrypoints` beside C# scripts, Pea finds it the same way, and the same act runs it: a `.cs` script goes to Revit, a `.ts` script goes to the Node the Host ships, with no build step and no document. Input reaches it as JSON and what it prints comes back. The Host hands the child the caller's own context, so what the script writes is admitted as that caller. An entrypoint may add `everyMinutes`; the Host then also starts it on that interval unless it is still running. `pea run <file>` runs any file by hand for someone writing one. Only syntax Node can erase is allowed.
 
 A Pod file imports our packages under their real names. The install carries one bundle of them built together, their declaration files, and the declaration files of the outside packages those mention. A resolve hook passed to Node maps `@pe/*` to that bundle. A Pod's `tsconfig.json` extends one file at a fixed machine path that the Host rewrites to point at the installed bundle, so the same Pod folder type-checks on every machine.
 
-Chat, Meet, calendar and Fireflies are jobs of the shipped Activity Pod. The Host keeps only what needs the operating system or files a Pod cannot reach: the Tray's samples, Bluebeam session files and browser tabs.
+Chat, Meet, calendar and Fireflies are scripts of the shipped Activity Pod. The Host keeps only what needs the operating system or files a Pod cannot reach: the Tray's samples, Bluebeam session files and browser tabs.
 
 ## Consequences
 
@@ -24,6 +24,6 @@ Chat, Meet, calendar and Fireflies are jobs of the shipped Activity Pod. The Hos
 - The packages a Pod can import are not a stable contract. They change with any release, and a Pod that breaks is fixed by Pea against the new types.
 - A package joins the bundle by adding its entry to the build. Until then a Pod cannot import it.
 - Any admitted local program can add rows under any name, so a reader weighs a row by its `from`. Each name keeps its own newest rows, so one writer cannot push out another's, and the number of names is capped so the read's coverage stays small.
-- Pea's own shell holds no caller context, so `pea run` there can read but its write is refused.
 - A machine with two signed-in people shares one pointer file; the last Host to start wins. Both installs have the same shape, so types still resolve.
-- An older install rejects a `pod.json` that has `jobs`, so a Pod using them needs this release.
+- An older install rejects a `.ts` entrypoint, so a Pod using one needs this release.
+- A TypeScript run leaves no action receipt. It is not in the journal the way a Revit script is.

@@ -7,12 +7,12 @@ Two plain views of the activity this machine records. Both read `shell.activity`
 
 A foreground window is what was in front, not proof of work. Deciding what a stretch of time was belongs to the person, or to Pea in chat.
 
-## Jobs
+## Scripts
 
-`pod.json` lists four TypeScript files under `jobs`. The Host runs each on its interval with the Node it ships, no build step, and each writes dated rows into the activity read with `activity.observe`. They import the same `@pe/*` packages our own code uses.
+`pod.json` lists four TypeScript files as entrypoints. Pea finds each as a script and can run it; because each also sets `everyMinutes`, the Host runs it on that interval with the Node it ships, no build step. Each writes dated rows into the activity read with `activity.observe`, and imports the same `@pe/*` packages our own code uses.
 
 - `jobs/google-chat.ts`: one row per Google Chat message, with the conversation and sender and no text, read from an attached browser. First run copies two weeks.
 - `jobs/google-meet.ts`: one row per stretch of a Google Meet call, saying whether you were presenting and had the microphone or camera muted. Stays running and looks every five seconds.
 - `jobs/calendar.ts` and `jobs/fireflies.ts`: timed calendar events and recorded meetings, through the firm's gateway.
 
-Run one by hand with `pea run jobs/calendar.ts`. Copy one and change it to feed any other dated source into the same read: a row needs `id`, `at`, `through`, `kind`, `title` and whatever `data` helps.
+Copy one and change it to feed any other dated source into the same read: a row needs `id`, `at`, `through`, `kind`, `title` and whatever `data` helps. While writing one, `pea run jobs/calendar.ts` runs it from a terminal.
