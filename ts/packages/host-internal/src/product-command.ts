@@ -179,6 +179,7 @@ type WorkAdmission = { work: WorkHandle; readWorks?: Record<string, WorkHandle> 
 type ProductPrepared = {
   readonly request: unknown;
   readonly evidence?: unknown;
+  readonly note?: string | undefined;
   readonly footprint?: Footprint;
   readonly consumes?: readonly Consumed[];
   readonly claims?: readonly Claim[];
@@ -275,7 +276,8 @@ export function productWorkWrite<D, P extends ProductPrepared>(
     run: (bound, step) =>
       Effect.gen(function* () {
         const body = run ? yield* run(bound.p, bound.opening, step) : undefined;
-        return { result: workWriteEnvelope(bound, body) };
+        const { note } = bound.p;
+        return { result: { ...workWriteEnvelope(bound, body), ...(note && { note }) } };
       }),
   });
 }

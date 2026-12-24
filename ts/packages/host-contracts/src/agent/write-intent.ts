@@ -22,6 +22,7 @@ export const writeSealSchema = z.object({
 const writeResponseSchema = z.object({
   previewOnly: z.boolean(),
   derivedRequest: z.unknown(),
+  note: z.string().optional(),
   seal: writeSealSchema,
 });
 export const writePreviewSchema = writeResponseSchema

@@ -251,7 +251,7 @@ const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPr
     claim: { basis: claim.basis, requiredEspInWg: claim.requiredEspInWg },
     dependencies: {
       snapshot: ductWriteEvidence(snapshot),
-      decisions: p.decisions,
+      decisions: p.decisions?.decisions,
       grids,
       catalogs: catalogs.tables,
       firm,

@@ -72,7 +72,10 @@ const prepareHeal = Effect.fn("Ducts.prepareHeal")(function* ({
       ? Effect.succeed(healRequestGroup(found))
       : Effect.fail(productRefusal(`Group ${group} has nothing to heal`));
   });
-  return { input: { groups }, dependencies: { snapshot: ductWriteEvidence(snapshot), decisions } };
+  return {
+    input: { groups },
+    dependencies: { snapshot: ductWriteEvidence(snapshot), decisions: decisions?.decisions },
+  };
 });
 const prepareFanAssignment = Effect.fn("Ducts.prepareFanAssignment")(function* ({
   intent,

@@ -205,12 +205,14 @@ export function ductActionBody(
           const fansHandle = yield* select(fansRoute);
           const doc = yield* readProductWork(ductSystems.tool.work.schema, ductsHandle);
           const fans = yield* readProductWork(fansTool.work.schema, fansHandle);
+          let { projectHome } = ctx.openDoc;
+          if (action.ruled && !ctx.openDoc.projectBinding) {
+            yield* (yield* RevitRead)
+              .native("project.home.get", { via: null, request: {}, target: ctx.target })
+              .pipe(Effect.ignore);
+            ({ projectHome } = (yield* resolveOpenDocument(ctx.target)).openDoc);
+          }
           const decisions = action.ruled ? yield* (yield* HomeRead).decisions(ctx.act.key) : null;
-          if (decisions?.problem && decisions.problem.code !== "no-folder")
-            return yield* productRefusal(
-              `${decisions.problem.message} A coworker's ruling may change this write.`,
-              "ducts.rulings-unread",
-            );
           const design = withRecorded(ductsDesign(doc, fans), decisions);
           const plan = ctx.preview;
           const result =
@@ -294,7 +296,7 @@ export function ductActionBody(
             appliedAt,
           });
           const { openDoc } = yield* resolveOpenDocument(ctx.target);
-          if ((openDoc.projectHome ?? null) !== (ctx.openDoc.projectHome ?? null))
+          if ((openDoc.projectHome ?? null) !== (projectHome ?? null))
             return yield* productRefusal(
               "The project home changed during preparation. Plan again.",
               "document.stale",
@@ -316,6 +318,8 @@ export function ductActionBody(
           );
           return {
             ...p,
+            note:
+              decisions?.problem?.code === "no-folder" ? undefined : decisions?.problem?.message,
             request,
             evidence: p.dependencies,
             replacement,

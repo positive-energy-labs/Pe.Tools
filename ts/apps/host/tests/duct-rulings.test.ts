@@ -263,7 +263,7 @@ test("Two people who rule before hearing each other both show, and one closes it
   expect(standingOf(closed.decisions, roleKey)).toMatchObject({ contested: false });
 });
 
-test("A draft left behind after recording prices the same, and an unread folder is never nothing decided", async ({
+test("A draft left behind after recording prices the same, and an unread folder keeps the last rulings read", async ({
   onTestFinished,
 }) => {
   const { drive, host } = shared(onTestFinished);
@@ -292,7 +292,7 @@ test("A draft left behind after recording prices the same, and an unread folder 
   expect((await seen(a)).survey).toEqual(drafted.survey);
 
   renameSync(join(drive, "Projects"), join(drive, "Offline"));
-  expect(await seen(a)).toMatchObject({ problem: "unreachable", ignored: false });
+  expect(await seen(a)).toMatchObject({ problem: "unreachable", ignored: true });
 
   const none = host("no-folder", revit({ state: "unbound", path: null, set: null }));
   ok(await openModel(none));

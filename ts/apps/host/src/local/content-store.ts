@@ -439,6 +439,7 @@ export function desktopContentStoreLayer(
               return entries.flatMap((entry) => (entry.isFile() ? [entry.name] : []));
             } catch (error) {
               if (!isMissing(error)) throw error;
+              await stat(dirname(home.root));
               return [];
             }
           },

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   decisionKey,
   decisionsReadingSchema,
@@ -9,23 +9,21 @@ import {
   type ExecutionTarget,
 } from "@pe/host-contracts/agent";
 import { decode } from "@pe/host-contracts/agent/subject-ref";
-import { handle } from "@pe/host-contracts/agent/handle";
 import { Decisions, type RecordInput } from "@pe/web-kernel/decisions";
 import { Input, OutcomeLine } from "@pe/ui/write";
-import { useCommand } from "./use-command";
+import { sendOnce } from "./use-command";
 
-export function useRecordDecision(target: ExecutionTarget | null, place: object = {}) {
-  const { run } = useCommand();
-  return async (input: RecordInput) => {
+export const recordDecision =
+  (target: ExecutionTarget | null, place: object = {}) =>
+  async (input: RecordInput) => {
     if (!target) return "Choose a model first.";
-    const outcome = await run(handle("decisions.record"), target, { ...place, ...input });
+    const outcome = await sendOnce("decisions.record", target, { ...place, ...input });
     return outcome.kind === "done"
       ? null
       : outcome.kind === "failed"
         ? outcome.error
         : "This window stopped waiting. Read the decisions again before recording.";
   };
-}
 
 export function RecordedDecisions({
   target,
@@ -38,16 +36,18 @@ export function RecordedDecisions({
   set?: string;
   about?: { readonly key: DecisionKey; readonly label: string };
 }) {
-  const { run } = useCommand();
+  const latest = useRef(0);
   const [reading, setReading] = useState<DecisionsReading | string>();
   const [text, setText] = useState("");
   const place = folder ? { folder, set } : {};
-  const record = useRecordDecision(target, place);
+  const record = recordDecision(target, place);
   const read = async () => {
-    const outcome = await run(handle("decisions.read"), target, {
+    const asked = ++latest.current;
+    const outcome = await sendOnce("decisions.read", target, {
       ...place,
       ...(about ? { key: about.key } : {}),
     });
+    if (asked !== latest.current) return;
     setReading(
       outcome.kind === "done"
         ? decisionsReadingSchema.parse({ problem: null, ...(outcome.result as object) })
