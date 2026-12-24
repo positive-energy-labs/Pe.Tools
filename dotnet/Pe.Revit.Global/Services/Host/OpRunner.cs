@@ -14,13 +14,14 @@ internal static class OpRunner {
         RunAsync(op, document, scope => op.ExecuteAsync(payloadJson, document, scope, cancellationToken, derivedCommand));
 
     internal static async Task<OpRun> RunAsync(Op op, object? document, Func<OperationScope?, Task<object?>> execute) {
-        var scope = Scope(op.Definition.Effect, document switch {
+        var target = document switch {
             RevitDocument wrapped => wrapped.Value,
             ProjectDocument wrapped => wrapped.Value,
             FamilyDocument wrapped => wrapped.Value,
             _ => null
-        });
-        using var window = op.Thread == OpThread.Revit ? OperationMonitor.Watch(scope) : null;
+        };
+        var scope = Scope(op.Definition.Effect, target);
+        using var window = op.Thread == OpThread.Revit ? OperationMonitor.Watch(scope, target) : null;
         object? response = null;
         Exception? error = null;
         try {

@@ -6,14 +6,14 @@ Find suspects, test them on a copy, recommend only measured improvements. Requir
 
 ## Start here
 
-Open the Page `pages/profile` (key `page:@document-profiler/pages/profile`), open it on a document, and press a census button. Each run is kept on the Page with its document, time and who ran it, and its rows are drawn as a table. A number box left blank keeps the script's default.
+Open the Page `pages/profile` (key `page:@document-profiler/pages/profile`), open it on a document, and press a census button. Its rows are drawn as a table with the document and time, and stay until you reload. The numbers in the boxes and the note are the `cells` in [pod.json](pod.json): the host keeps them for each model, and **Undo my last change** takes back your own. A number box left blank keeps the script's default.
 
 Or ask Pea. Pea uses `pe_do` and the Page uses `pe.script` to run the same censuses declared in [pod.json](pod.json).
 
 - `script:@document-profiler/src/Profile.cs` reports inventories, repeated API timings and whole-process memory observations. Input: `maxElements`, `budgetSeconds`, `samples`.
 - `script:@document-profiler/src/MechanicalPlanCensus.cs` lists mechanical working views. It preserves the distinction between parents and their sheeted dependents. Input: `budgetSeconds`.
 
-Options are read with `Arg(name, fallback)` in [Settings.cs](src/Settings.cs), the one home of each default. The answer carries up to 200 `rows`; the artifact file it names holds everything. [skills/profile-document/SKILL.md](skills/profile-document/SKILL.md) tells Pea the keys, the inputs and what the Page records.
+Options are read with `Arg(name, fallback)` in [Settings.cs](src/Settings.cs), the one home of each default. The answer carries up to 200 `rows`; the artifact file it names holds everything. [skills/profile-document/SKILL.md](skills/profile-document/SKILL.md) tells Pea the keys, the inputs and the values the Page keeps.
 
 These reads identify candidates. They do not measure element RAM or finished drawing.
 

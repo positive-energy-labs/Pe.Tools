@@ -21,6 +21,22 @@ public sealed class OpRegistryTests {
         private string Answer(Ask request) => "second";
     }
 
+    private sealed class Mixed {
+        [Op("test.mixed.static", OpSubject.None, OpTouches.Metadata, Does = "Answer without the handler.", IsPublic = false)]
+        private static string Shared(Ask request) => "static";
+
+        [Op("test.mixed.instance", OpSubject.None, OpTouches.Metadata, Does = "Answer from the handler.", IsPublic = false)]
+        private string Own(Ask request) => "instance";
+    }
+
+    [Test]
+    public async Task A_handler_object_yields_and_runs_its_static_and_instance_operations() {
+        var ops = OpRegistry.Read([], new Mixed());
+        Assert.That(ops.Keys, Is.EquivalentTo(new[] { "test.mixed.static", "test.mixed.instance" }));
+        foreach (var answer in new[] { "static", "instance" })
+            Assert.That(await ops[$"test.mixed.{answer}"].ExecuteAsync("{}", null, null, CancellationToken.None), Is.EqualTo(answer));
+    }
+
     [Test]
     public async Task Each_loaded_copy_of_an_assembly_reads_its_own_handlers_and_registers_none() {
         var root = Path.Combine(TestContext.CurrentContext.WorkDirectory, "op-copies");

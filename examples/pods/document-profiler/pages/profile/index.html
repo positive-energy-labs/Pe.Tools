@@ -9,11 +9,12 @@
 <script src="/pages/pe.js"></script>
 </head>
 <body>
-<!-- No stylesheet of its own: plain elements take the house look from pe.css. The one inline style is the page gutter. -->
+<!-- No stylesheet of its own: plain elements take the house look from pe.css. Inline styles only place things; the undo line stays in view because it says why a value was not kept. -->
 <main style="max-width: 980px; margin: 0 auto; padding: 16px 20px 48px">
   <h1>Document profiler</h1>
   <p id="doc" class="muted">Reading this Page's document.</p>
-  <p class="muted">A large count is a clue, not a cost. Nothing here runs until you press its button, and every run is kept below with its document and time.</p>
+  <p class="muted">A large count is a clue, not a cost. Nothing here runs until you press its button. Results stay until you reload; the limits you set and the note are kept for this model.</p>
+  <p style="position: sticky; top: 0; margin: 0; padding: 6px 0; background: var(--page)"><button id="undo">Undo my last change</button> <span id="kept" class="caution" role="alert"></span></p>
 
   <h2>Censuses</h2>
   <div id="censuses"></div>
@@ -22,15 +23,11 @@
   <p class="caution">These delete elements, save files or switch views. They ship disabled: each one refuses until <code>src/Settings.cs</code> names your disposable copy, its original, and the acknowledgement sentence. Open this Page on that copy, never on the original. A Page input cannot arm them.</p>
   <div id="experiments"></div>
 
-  <h2>Notes</h2>
-  <ul id="notes"></ul>
+  <h2>Note</h2>
+  <textarea data-cell="note" aria-label="Note" rows="4" autocomplete="off" style="width: 100%; box-sizing: border-box" placeholder="What the next reader or Pea should know. Saved when you leave the box."></textarea>
+  <p id="note-by" class="muted"></p>
 </main>
 
-<!-- C2: the events an agent may append. The host reads this from the file; any other type is refused. -->
-<script type="application/json" id="pe-agent">{
-  "reading": "a census run by key: { reading: { source: 'script:@document-profiler/src/<File>.cs', at: <ms>, rows: <the script's whole answer> }, input: <what was passed>, document: <title> }",
-  "note": "one line for the person reading this Page: { text }"
-}</script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -55,69 +52,75 @@ const RUNS = [
 ];
 const slot = (run) => run.path.replace(/\W/g, "-");
 
-// Static skeleton, drawn once. render() only fills each run's result, so nothing moves while a reading arrives.
+// Static skeleton, drawn once. draw() only fills each run's result, so nothing moves while a reading arrives.
 for (const run of RUNS) {
   $(run.experiment ? "experiments" : "censuses").insertAdjacentHTML("beforeend", `
     <h3>${esc(run.title)}</h3>
     <p class="${run.experiment ? "caution" : "muted"}">${esc(run.words)}</p>
-    <p>${run.args.map((a) => `<label>${esc(a)} <input type="number" size="8" data-arg="${esc(a)}" data-run="${slot(run)}" placeholder="default"></label> `).join("")}
+    <p>${run.args.map((a) => `<label>${esc(a)} <input type="number" size="8" autocomplete="off" data-cell="${esc(a)}" data-run="${slot(run)}" placeholder="default"></label> `).join("")}
       <button data-run="${slot(run)}">${esc(run.verb)}</button>
       <span id="status-${slot(run)}" class="muted"></span></p>
     <div id="result-${slot(run)}" class="muted">No reading yet.</div>`);
 }
 
-// C2: the event log is the Page's whole state. A reading is kept per script key; the last one wins.
-const base = { readings: {}, notes: [] };
-const reduce = (s, e, meta) => {
-  if (e.type === "reading" && e.reading?.source)
-    return { ...s, readings: { ...s.readings, [e.reading.source]: { ...e, origin: meta.origin, seq: meta.seq } } };
-  if (e.type === "note") return { ...s, notes: [...s.notes, { text: e.text, origin: meta.origin, at: meta.at }] };
-  return s;
-};
-const by = (origin) => (origin === "agent" ? "Pea" : "a person");
 const cell = (v) => v == null ? '<span class="muted">unknown</span>' : v === true ? "yes" : v === false ? "no" : esc(typeof v === "object" ? JSON.stringify(v) : v);
 
-function render(s) {
-  for (const run of RUNS) {
-    const kept = s.readings[POD + run.path.slice(1)];
-    if (!kept) continue;
-    const r = kept.reading.rows ?? {};
-    const rows = Array.isArray(r.rows) ? r.rows : [];
-    // uniqueId is the row's identity for a later run (it rides the title); the table shows names.
-    const cols = rows.length ? Object.keys(rows[0]).filter((c) => c !== "uniqueId") : [];
-    const facts = Object.entries(r).filter(([k, v]) => k !== "rows" && k !== "diagnostics" && k !== "refused" && typeof v !== "object");
-    $("result-" + slot(run)).className = "";
-    $("result-" + slot(run)).innerHTML =
-      `<p class="muted">${esc(kept.document ?? "document not recorded")}, ${new Date(kept.reading.at).toLocaleString()}, run by ${by(kept.origin)}` +
-        `${kept.input && Object.keys(kept.input).length ? `, input ${esc(JSON.stringify(kept.input))}` : ""}</p>` +
-      (r.refused ? `<p class="caution">Refused: ${esc(r.refused)}</p>` : "") +
-      (r.diagnostics || []).map((d) => `<p class="caution">${esc(d)}</p>`).join("") +
-      (facts.length ? `<p>${facts.map(([k, v]) => `${esc(k)} <span class="mono">${esc(v)}</span>`).join(" · ")}</p>` : "") +
-      (rows.length ? `<table><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>${rows.map((row) =>
-        `<tr title="${esc(row.uniqueId ?? "")}">${cols.map((c) => `<td>${cell(row[c])}</td>`).join("")}</tr>`).join("")}</table>` : "") +
-      (r.rowsListed != null && r.rowsListed < (r.groups ?? r.mechanicalPlans ?? 0) ? `<p class="muted">Listed ${r.rowsListed}; the rest is in the artifact.</p>` : "");
-  }
-  $("notes").innerHTML = s.notes.map((n) => `<li>${esc(n.text)} <span class="muted">(${by(n.origin)}, ${new Date(n.at).toLocaleString()})</span></li>`).join("") ||
-    '<li class="muted">None. Pea can leave a note here after it reads a census.</li>';
+function draw(run, { rows: r, at }, input, title) {
+  const rows = Array.isArray(r.rows) ? r.rows : [];
+  // uniqueId is the row's identity for a later run (it rides the title); the table shows names.
+  const cols = rows.length ? Object.keys(rows[0]).filter((c) => c !== "uniqueId") : [];
+  const facts = Object.entries(r).filter(([k, v]) => k !== "rows" && k !== "diagnostics" && k !== "refused" && typeof v !== "object");
+  $("result-" + slot(run)).className = "";
+  $("result-" + slot(run)).innerHTML =
+    `<p class="muted">${esc(title)}, ${new Date(at).toLocaleString()}${Object.keys(input).length ? `, input ${esc(JSON.stringify(input))}` : ""}</p>` +
+    (r.refused ? `<p class="caution">Refused: ${esc(r.refused)}</p>` : "") +
+    (r.diagnostics || []).map((d) => `<p class="caution">${esc(d)}</p>`).join("") +
+    (facts.length ? `<p>${facts.map(([k, v]) => `${esc(k)} <span class="mono">${esc(v)}</span>`).join(" · ")}</p>` : "") +
+    (rows.length ? `<table><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>${rows.map((row) =>
+      `<tr title="${esc(row.uniqueId ?? "")}">${cols.map((c) => `<td>${cell(row[c])}</td>`).join("")}</tr>`).join("")}</table>` : "") +
+    (r.rowsListed != null && r.rowsListed < (r.groups ?? r.mechanicalPlans ?? 0) ? `<p class="muted">Listed ${r.rowsListed}; the rest is in the artifact.</p>` : "");
 }
 
-// What an agent reads instead of the pixels: one block per kept reading, with its first rows.
-const describe = (s) => [
-  "# Document profiler",
-  ...RUNS.map((run) => {
-    const kept = s.readings[POD + run.path.slice(1)];
-    if (!kept) return `- ${run.path}: no reading`;
-    const r = kept.reading.rows ?? {};
-    const rows = Array.isArray(r.rows) ? r.rows : [];
-    return [`## ${run.title} (${POD}${run.path.slice(1)})`,
-      `Document ${kept.document ?? "not recorded"}, read ${new Date(kept.reading.at).toISOString()} by ${by(kept.origin)}, event ${kept.seq}.`,
-      r.refused ? `Refused: ${r.refused}` : `Status ${r.status ?? "?"}, ${rows.length} rows kept${r.artifact ? `, artifact ${r.artifact}` : ""}.`,
-      ...rows.slice(0, 20).map((row) => "- " + JSON.stringify(row))].join("\n");
-  }),
-  ...s.notes.map((n) => `- note (${by(n.origin)}): ${n.text}`),
-].join("\n");
-
-const kernel = pe.state({ reduce, base, render, describe });
+// The limits and the note are the cells pod.json declares. A box being typed in keeps its text until it is saved.
+const boxes = [...document.querySelectorAll("[data-cell]")];
+const say = (text) => { $("kept").textContent = text; };
+const keptText = (cells, name) => String(cells.get(name)?.value ?? "");
+const showKept = (cells) => {
+  for (const box of boxes) if (box.value === box.dataset.from) box.value = box.dataset.from = keptText(cells, box.dataset.cell);
+  const note = cells.get("note");
+  $("note-by").textContent = note?.by === "pea" && document.querySelector("textarea").value === note.value ? "Written by Pea." : "";
+  if (cells.problems().length) say(cells.problems().map((p) => p.message).join(" "));
+};
+for (const box of boxes) box.dataset.from = box.value;
+const kept = pe.cells(showKept);
+kept.catch((e) => say(e.message));
+const save = async (box) => {
+  const value = box.value;
+  if (box.validity.badInput) return say(`${box.dataset.cell} takes a number.`);
+  if (value === box.dataset.from) return;
+  const cells = await kept;
+  const now = keptText(cells, box.dataset.cell);
+  if (now !== box.dataset.from) {
+    box.dataset.from = now;
+    box.focus();
+    return say(`This changed to ${now || "blank"} while you were typing. Leave the box again to save yours.`);
+  }
+  const answer = await cells.set(box.dataset.cell, value === "" ? null : value);
+  if (answer.ok) box.dataset.from = value;
+  showKept(cells);
+  say(answer.ok ? "" : answer.refused?.map((r) => r.reason).join(" ") || answer.error);
+};
+let saving;
+const main = document.querySelector("main");
+main.addEventListener("focusout", (ev) => { if (ev.target.dataset.cell) saving = save(ev.target).catch((e) => say(e.message)); });
+main.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input[data-cell]")) ev.target.blur(); });
+$("undo").onclick = async () => {
+  try {
+    await saving;
+    const answer = await (await kept).undo();
+    say(answer.ok ? "" : answer.error);
+  } catch (e) { say(e.message); }
+};
 
 const showDoc = async () => {
   try {
@@ -134,7 +137,7 @@ const showDoc = async () => {
 };
 showDoc().catch(() => {});
 
-document.querySelector("main").addEventListener("click", async (ev) => {
+main.addEventListener("click", async (ev) => {
   const button = ev.target.closest("button[data-run]");
   const run = button && RUNS.find((x) => slot(x) === button.dataset.run);
   if (!run) return;
@@ -146,13 +149,12 @@ document.querySelector("main").addEventListener("click", async (ev) => {
     const doc = await showDoc();
     const expectedDocument = await pe.documentAct();
     const input = Object.fromEntries([...document.querySelectorAll(`input[data-run="${slot(run)}"]`)]
-      .filter((box) => box.value !== "").map((box) => [box.dataset.arg, Number(box.value)]));
+      .filter((box) => box.value !== "").map((box) => [box.dataset.cell, Number(box.value)]));
     // Pod-relative path: the host resolves it to this Pod's entrypoint key.
     const budget = input.censusBudgetSeconds ?? input.budgetSeconds ?? 0;
     const reading = await pe.reading(POD + run.path.slice(1), () =>
       pe.script(run.path, { input, expectedDocument, timeoutSeconds: Math.max(run.seconds ?? 120, budget + 60) }));
-    // A shared event is kept by the host first, then reduced with its seq and time; a refusal lands in the catch below.
-    await (await kernel).fire({ type: "reading", reading, input, document: doc.title });
+    draw(run, reading, input, doc.title);
     status.textContent = "";
   } catch (e) {
     status.className = "alarm";
