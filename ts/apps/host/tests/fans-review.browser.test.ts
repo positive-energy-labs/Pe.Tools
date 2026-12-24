@@ -190,6 +190,7 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
     await press("Accept all 3 values");
     await waiting([]);
     const accepted = await host.doc();
+    const recorded = (await host.work()).revision;
     const point = await host.capture();
     expect(point.id, JSON.stringify(point)).toBeTruthy();
 
@@ -198,17 +199,71 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
     await says("Replaces a value you accepted");
     await summary("Nobody has reviewed 1 value from Pea.", "8-changed-after-accept");
 
-    await page.send("Page.navigate", { url: `${live}&at=${point.id}` });
-    await press("History");
-    await press("Restore recorded Work");
+    type Kind = "first read" | "restore write";
+    const holding = new Set<Kind>();
+    const held: { readonly kind: Kind; readonly requestId: string }[] = [];
+    page.subscribe(({ method, params }) => {
+      if (method !== "Fetch.requestPaused") return;
+      const { requestId, request } = params as {
+        requestId: string;
+        request: { method: string; headers: Record<string, string> };
+      };
+      const restores = Object.keys(request.headers).some(
+        (name) => name.toLowerCase() === "x-pe-history-restore",
+      );
+      const kind = restores
+        ? request.method === "POST" && "restore write"
+        : request.method === "GET" && "first read";
+      if (kind && holding.has(kind)) held.push({ kind, requestId });
+      else void page.send("Fetch.continueRequest", { requestId }).catch(() => undefined);
+    });
+    const holds = (kind: Kind) => held.some((request) => request.kind === kind);
+    const release = async (kind: Kind) => {
+      holding.delete(kind);
+      for (const request of held.filter((one) => one.kind === kind))
+        await page
+          .send("Fetch.continueRequest", { requestId: request.requestId })
+          .catch(() => undefined);
+    };
+    const shownRevision = () =>
+      page.evaluate(() => document.querySelector("[data-revision]")?.textContent ?? null);
+    const restoreBeforeWorkLoads = async () => {
+      held.length = 0;
+      holding.add("first read");
+      await page.send("Page.navigate", { url: `${live}&at=${point.id}` });
+      await press("History");
+      await expect.poll(() => holds("first read")).toBe(true);
+      expect(await shownRevision()).toBe("");
+      await press("Restore recorded Work");
+    };
+    const loadsRecorded = async () => {
+      await release("first read");
+      await expect.poll(shownRevision, { timeout: 8_000 }).toBe(`r${recorded}`);
+    };
+    await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/pe/route-state/fans*" }] });
+
+    await restoreBeforeWorkLoads();
     await expect
       .poll(async () => (await host.doc()).equipmentFlows[FAN], { timeout: 8_000 })
       .toEqual(accepted.equipmentFlows[FAN]);
     expect((await host.doc()).ratedEsp).toEqual(accepted.ratedEsp);
-    await page.send("Page.navigate", { url: live });
+    await loadsRecorded();
+    await press("Return to live");
+    await expect.poll(shownRevision, { timeout: 8_000 }).toBe(`r${(await host.work()).revision}`);
     await says("FC-1 · Unit airflow 400 cfm");
     await waiting([]);
     await shoot("9-restored");
+
+    holding.add("restore write");
+    await restoreBeforeWorkLoads();
+    await expect.poll(() => holds("restore write")).toBe(true);
+    await pea([{ target: flow, value: 420 }], "Overtake the Restore");
+    const overtaken = await host.doc();
+    await release("restore write");
+    await says(`the document moved to r${(await host.work()).revision}`);
+    await loadsRecorded();
+    await shoot("10-restore-refused");
+    expect(await host.doc()).toEqual(overtaken);
   } catch (error) {
     await failed?.();
     throw error;

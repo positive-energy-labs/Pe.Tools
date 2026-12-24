@@ -261,8 +261,7 @@ export function openWork<TSchema extends z.ZodType>(
       patches: readonly RouteStatePatch[],
       { pointId, ...edit }: Omit<WorkEdit, "kind"> & { readonly pointId: string },
     ) =>
-      write<WorkOutcome>(async (held) => {
-        if (!held) return unloaded;
+      write<WorkOutcome>(async () => {
         const restoreHeaders = { headers: { "x-pe-history-restore": pointId } };
         const liveRes = await client.response("work.get", input, restoreHeaders);
         if (!liveRes.ok) {
