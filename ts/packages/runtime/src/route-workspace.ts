@@ -58,6 +58,12 @@ function checkInput(
   mode: "apply" | "publish" | "seed",
 ): void {
   const key = path.at(-1);
+  if (
+    mode !== "publish" &&
+    path.at(-2) === "edit" &&
+    ["acceptedBy", "gesture", "prior"].includes(String(key))
+  )
+    throw Error(`Caller edits cannot supply ${key}`);
   if (key === "invalid") throw Error("Caller edits cannot supply invalid markers");
   if (
     mode !== "publish" &&
@@ -70,15 +76,56 @@ function checkInput(
     for (const [part, child] of Object.entries(value)) checkInput([...path, part], child, mode);
 }
 
+type ReviewPatch = {
+  readonly path: RouteStatePatch["path"];
+  readonly review: "accept" | "reject";
+};
+type DraftPatch = RouteStatePatch | ReviewPatch;
+
+function reviewed(stored: unknown, { path, review }: ReviewPatch, by: Agent.WorkAuthor) {
+  if (by === "pea") throw Error("Only a person reviews what Pea staged");
+  const held = path.reduce<unknown>(
+    (at, key) => (isRecord(at) && Object.hasOwn(at, key) ? at[key] : undefined),
+    stored,
+  );
+  const edit = isRecord(held) ? (held as Agent.Change) : null;
+  if (!Agent.unreviewed(edit)) throw Error("Pea has nothing here waiting for review");
+  const { prior = null, ...proposed } = edit;
+  return { path, value: review === "accept" ? { ...proposed, acceptedBy: by } : prior };
+}
+
+type Stamps = {
+  readonly by: Agent.WorkAuthor;
+  readonly base: number;
+  readonly at: string;
+  readonly gesture?: string;
+  readonly trusted: boolean;
+};
+
 function applyPatches(
   prior: DocumentState,
-  by: Agent.WorkAuthor,
-  patches: readonly RouteStatePatch[],
-  trusted: boolean,
+  {
+    by,
+    gesture,
+    trusted,
+    recorded,
+  }: Pick<Stamps, "by" | "gesture" | "trusted"> & {
+    readonly recorded?: unknown;
+  },
+  patches: readonly DraftPatch[],
   check: (next: unknown) => string | null,
 ): { ok: true; doc: unknown } | Agent.RouteRefusal {
   const draft = structuredClone(prior.stored) as Record<string, unknown>;
+  const reviews: RouteStatePatch[] = [];
   for (const patch of patches) {
+    if ("review" in patch) {
+      try {
+        reviews.push(reviewed(prior.stored, patch, by));
+      } catch (error) {
+        return refuse("refused", "Nothing was reviewed", message(error));
+      }
+      continue;
+    }
     if (!trusted && observed.has(String(patch.path[0])))
       return refuse(
         "refused",
@@ -96,7 +143,13 @@ function applyPatches(
       return refuse("error", message(error), "patch paths must address plain document keys.");
     }
   }
-  const doc = stampChanges(draft, prior.stored, by, prior.revision);
+  const doc = stampChanges(
+    draft,
+    prior.stored,
+    { by, base: prior.revision, at: new Date().toISOString(), gesture, trusted },
+    recorded,
+  );
+  for (const patch of reviews) applyPatch(doc as Record<string, unknown>, patch);
   const problem = check(doc);
   return problem
     ? refuse(
@@ -132,20 +185,55 @@ function formatPath(path: (string | number)[]): string {
   return `[${path.map((segment) => JSON.stringify(segment)).join(", ")}]`;
 }
 
+const authored = (edit: unknown) =>
+  isRecord(edit)
+    ? Agent.canonicalRouteInput(
+        Object.fromEntries(
+          Object.entries(edit).filter(([key]) => !Agent.HOST_STAMPS.some((stamp) => stamp === key)),
+        ),
+      )
+    : null;
+
+function stampEdit(next: unknown, held: unknown, stamps: Stamps, recorded: unknown): unknown {
+  const old = isRecord(held) ? (held as Agent.Change) : null;
+  const proposing = stamps.by === "pea" && !stamps.trusted;
+  if (next == null && proposing && Agent.unreviewed(old)) return old.prior ?? next;
+  if (!isRecord(next) || !(Object.hasOwn(next, "value") || next.delete === true)) return next;
+  if (Agent.canonicalRouteInput(next) === Agent.canonicalRouteInput(held)) return next;
+  if (isRecord(recorded) && authored(next) === authored(recorded)) return recorded;
+  const { by, base, at, gesture } = stamps;
+  const { prior: under, ...own } = old ?? {};
+  const prior = Agent.unreviewed(old) ? under : old && own;
+  return {
+    ...next,
+    by,
+    at,
+    base,
+    ...(gesture && { gesture }),
+    ...(proposing && prior && { prior }),
+  };
+}
+
 function stampChanges(
   next: unknown,
   prior: unknown,
-  by: Agent.WorkAuthor,
-  base: number,
-  at = new Date().toISOString(),
+  stamps: Stamps,
+  recorded?: unknown,
   depth = 0,
 ): unknown {
   if (Array.isArray(next))
     return next.map((value, index) =>
-      stampChanges(value, Array.isArray(prior) ? prior[index] : undefined, by, base, at, depth + 1),
+      stampChanges(
+        value,
+        Array.isArray(prior) ? prior[index] : undefined,
+        stamps,
+        Array.isArray(recorded) ? recorded[index] : undefined,
+        depth + 1,
+      ),
     );
   if (!isRecord(next)) return next;
   const old = isRecord(prior) ? prior : {};
+  const saved = isRecord(recorded) ? recorded : {};
   return Object.fromEntries(
     Object.entries(next).map(([key, value]) => {
       if (
@@ -163,7 +251,7 @@ function stampChanges(
               Agent.canonicalRouteInput(exclusion) === Agent.canonicalRouteInput(was[name])
                 ? exclusion
                 : isRecord(exclusion)
-                  ? { ...exclusion, by: by }
+                  ? { ...exclusion, by: stamps.by }
                   : exclusion,
             ]),
           ),
@@ -171,14 +259,11 @@ function stampChanges(
       }
       if (
         key === "edit" &&
-        isRecord(value) &&
-        (Object.hasOwn(value, "value") || value.delete === true)
-      ) {
-        if (Agent.canonicalRouteInput(value) === Agent.canonicalRouteInput(old[key]))
-          return [key, value];
-        return [key, { ...value, by: by, at, base }];
-      }
-      return [key, stampChanges(value, old[key], by, base, at, depth + 1)];
+        (value === null ||
+          (isRecord(value) && (Object.hasOwn(value, "value") || value.delete === true)))
+      )
+        return [key, stampEdit(value, old[key], stamps, saved[key])];
+      return [key, stampChanges(value, old[key], stamps, saved[key], depth + 1)];
     }),
   );
 }
@@ -251,7 +336,7 @@ export type StagedDraft = {
   readonly basis?: (stored: unknown) => unknown;
   readonly cells: readonly {
     readonly target: Agent.CellTarget;
-    readonly patches: readonly RouteStatePatch[];
+    readonly patches: readonly DraftPatch[];
   }[];
 };
 
@@ -449,8 +534,8 @@ export class RouteWorkspace {
       receiptId,
     );
   }
-  write(scope: WorkKey, route: string, writer: Writer, input: WorkWrite) {
-    return this.#apply(scope, route, writer, input, false);
+  write(scope: WorkKey, route: string, writer: Writer, input: WorkWrite, recorded?: unknown) {
+    return this.#apply(scope, route, writer, input, false, undefined, recorded);
   }
   stage(
     drafts: readonly StagedDraft[],
@@ -499,12 +584,11 @@ export class RouteWorkspace {
       const puts = [];
       for (const { draft, registration, envelope } of held) {
         const route = draft.key.route;
-        const patched = (patches: readonly RouteStatePatch[]) =>
+        const patched = (patches: readonly DraftPatch[]) =>
           applyPatches(
             envelope,
-            by,
+            { by, gesture: gesture.id, trusted: false },
             patches,
-            false,
             (next) =>
               this.options.workRoutes.check(
                 route,
@@ -518,11 +602,15 @@ export class RouteWorkspace {
           applied.ok &&
           usable(registration.spec, this.options.workRoutes.read(route, applied.doc).doc);
         const refusal = applied.ok
-          ? await registration.admit?.(parsed, [...patches], {
-              scope: draft.key,
-              by,
-              prior: envelope.doc,
-            })
+          ? await registration.admit?.(
+              parsed,
+              patches.filter((patch) => !("review" in patch)),
+              {
+                scope: draft.key,
+                by,
+                prior: envelope.doc,
+              },
+            )
           : applied;
         if (refusal || !applied.ok)
           return no(
@@ -562,6 +650,7 @@ export class RouteWorkspace {
     input: WorkWrite,
     trusted: boolean,
     receiptId?: string,
+    recorded?: unknown,
   ): Promise<Agent.RouteStateWriteResult> {
     const { patches, expectedRevision, press, kind, restoreOf, label } = input;
     const author = workAuthor(writer.caller);
@@ -627,9 +716,8 @@ export class RouteWorkspace {
         };
       const applied = applyPatches(
         envelope,
-        by,
+        { by, trusted, recorded, ...(press && { gesture: press }) },
         patches,
-        trusted,
         (next) =>
           this.options.workRoutes.check(
             route,
@@ -783,7 +871,14 @@ export class RouteWorkspace {
     const registration = this.#registry.get(scope.route);
     if (!registration) throw Error(`Unknown Work route ${scope.route}`);
     checkInput([], seed, "seed");
-    return registration.spec.schema.parse(stampChanges(seed, undefined, author.by, 0));
+    return registration.spec.schema.parse(
+      stampChanges(seed, undefined, {
+        by: author.by,
+        base: 0,
+        at: new Date().toISOString(),
+        trusted: false,
+      }),
+    );
   }
 
   async start(

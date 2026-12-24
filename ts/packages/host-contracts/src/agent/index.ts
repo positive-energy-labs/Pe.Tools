@@ -102,7 +102,15 @@ export { native } from "./catalog-work.ts";
 
 export { type Routes } from "./command-catalog.ts";
 
-export { CALLER_META, ONE_WRITE, deletableRung, oneWrite } from "./draft.ts";
+export {
+  CALLER_META,
+  HOST_STAMPS,
+  ONE_WRITE,
+  deletableRung,
+  oneWrite,
+  unreviewed,
+  type Change,
+} from "./draft.ts";
 export { type Safety } from "./handle.ts";
 export { updateEvidence } from "./machine.ts";
 export { inventoryKnown, type MentionMachine } from "./mention.ts";
