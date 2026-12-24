@@ -5,24 +5,31 @@ import {
   decisionSubject,
   decisionSubjects,
   decisionSubjectSchema,
+  feedDep,
   personKeySchema,
   uniqueIdSchema,
   type DecisionKey,
 } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
-import { RequestIdentity, sha256Hex } from "@pe/host-core";
+import { ContentStore, RequestIdentity, sha256Hex, type ContentAddress } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { citedDocument } from "@pe/host-core/decisions";
-import { Effect } from "effect";
+import { citedDocument, decisionFolder } from "@pe/host-core/decisions";
+import { contentDeps } from "@pe/host-core/homes";
+import { Effect, Stream } from "effect";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -37,6 +44,7 @@ import {
 } from "../src/decisions-verbs.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { lastPersonState, sawPerson } from "../src/last-person.ts";
+import { bindProjectFolder } from "../src/project-home-action.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { FOLDER, human, ok, SET_A, shared } from "./decision-hosts.ts";
 import { bootHost, DOC_FENCE, DOC_KEY, jsonReply, rawHttp, SESSION_ID } from "./action-host.ts";
@@ -760,4 +768,371 @@ test("A nested link written as outer/inner is refused as a decision subject", ()
   const joined = decisionSubjectSchema.safeParse(nested(["outer/inner"]));
   expect(joined.success).toBe(false);
   expect(joined.error?.issues[0]?.message).toContain("never 'outer/inner'");
+});
+
+const LEVELS = ["Pe.Tools", ".pe", "decisions", SET_A];
+const otherNames = (name: string) => {
+  const dot = name.lastIndexOf(".");
+  const inside = (extra: string) => name.slice(0, dot) + extra + name.slice(dot);
+  const copy = `Copy of ${name} [from ben]`;
+  return dot > 0
+    ? [inside(" 2"), copy, inside(" (1)"), inside("~conflict-7")]
+    : [`${name} 2`, copy, `${name} (1)`];
+};
+const contents = (root: string) =>
+  Object.fromEntries(
+    readdirSync(root, { recursive: true, withFileTypes: true })
+      .map((entry) => join(entry.parentPath, entry.name))
+      .sort()
+      .map((path) => {
+        const at = statSync(path);
+        const held = at.isFile() ? [readFileSync(path, "latin1"), at.mtimeMs, at.ino] : "folder";
+        return [path.slice(root.length), held];
+      }),
+  );
+const at = { folder: FOLDER, set: SET_A };
+const REPORT = "%PDF 420";
+const REPORT_SHA = sha256Hex(new TextEncoder().encode(REPORT));
+const citing = {
+  ...value(ROOM, 420, "The report."),
+  citations: [{ text: REPORT }],
+};
+
+async function splitProject(
+  onTestFinished: Parameters<typeof shared>[0],
+  level = "Pe.Tools",
+  name = "Pe (1).Tools",
+) {
+  const shares = shared(onTestFinished);
+  const [ana, ben] = [shares.host("ana"), shares.host("ben")];
+  ana.saw("ana@firm");
+  ben.saw("ben@firm");
+  const project = join(shares.drive, FOLDER);
+  const depth = LEVELS.indexOf(level);
+  const above = join(project, ...LEVELS.slice(0, depth));
+  const [own, split, aside] = [join(above, level), join(above, name), join(shares.drive, "aside")];
+  const write = async (
+    who: typeof ana,
+    decision: Parameters<typeof ana.record>[0]["decision"],
+    saw: string[] = [],
+  ) => {
+    const sent = ok(await who.record({ ...at, decision, saw }));
+    if (!sent.recorded) throw Error("nothing unseen was open, so it records");
+    return sent.sha256;
+  };
+  const first = await write(ana, citing);
+  renameSync(own, aside);
+  await sleep(5);
+  const second = await write(ben, value(ROOM, 400, "Diffuser limit."));
+  renameSync(aside, split);
+  const otherComputer = () => {
+    renameSync(own, aside);
+    renameSync(split, own);
+    renameSync(aside, split);
+  };
+  const splitFiles = join(split, ...LEVELS.slice(depth + 1));
+  const opened = async (who: typeof ana) =>
+    ok(await who.run(openCitationVerb(REPORT_SHA, at))).text();
+  return {
+    ...shares,
+    ...{ ana, ben, project, write, first, second, own, split, splitFiles, otherComputer, opened },
+  };
+}
+
+for (const level of LEVELS)
+  for (const name of otherNames(level))
+    test(`Two first records that split the project at ${name} read as one from both computers, and no read changes a byte`, async ({
+      onTestFinished,
+    }) => {
+      const it = await splitProject(onTestFinished, level, name);
+      const views = [];
+      for (const who of [it.ben, it.ana]) {
+        const before = contents(it.project);
+        for (let round = 0; round < 2; round++) {
+          const seen = ok(await who.read());
+          expect(seen).toMatchObject({ unusable: 0, decisions: [{ contested: true }] });
+          expect(seen.decisions[0]!.open.map((file) => file.sha256)).toEqual([it.second, it.first]);
+          expect(await it.opened(who)).toBe(REPORT);
+          views.push(seen);
+        }
+        expect(contents(it.project)).toEqual(before);
+        it.otherComputer();
+      }
+      const theirs = join(it.splitFiles, `${it.first}.json`);
+      renameSync(theirs, join(it.files(SET_A), `${it.first}.json`));
+      rmSync(it.split, { recursive: true });
+      views.push(ok(await it.ben.read()));
+      for (const view of views) expect(view).toEqual(views[0]);
+    });
+
+for (const [level, name] of [
+  ...LEVELS.flatMap((level) =>
+    otherNames(level)
+      .slice(0, 2)
+      .map((name) => [level, name] as const),
+  ),
+  ...otherNames("blobs")
+    .slice(0, 2)
+    .map((name) => ["blobs", name] as const),
+])
+  test(`With only ${name}, reading, recording, citing, opening and starting a copy all use it and create no second folder`, async ({
+    onTestFinished,
+  }) => {
+    const { drive, store, host } = shared(onTestFinished);
+    const [ana, ben] = [host("ana"), host("ben")];
+    ana.saw("ana@firm");
+    ben.saw("ben@firm");
+    const first = ok(await ana.record({ ...at, decision: citing, saw: [] }));
+    if (!first.recorded) throw Error("nothing was open, so it records");
+    const project = join(drive, FOLDER);
+    const above = {
+      "Pe.Tools": project,
+      ".pe": join(store, ".."),
+      [SET_A]: join(store, "decisions"),
+    };
+    const own = join((above as Record<string, string>)[level] ?? store, level);
+    renameSync(own, join(own, "..", name));
+    const before = contents(project);
+    const missing = () => expect(existsSync(own)).toBe(false);
+
+    expect(ok(await ben.read())).toMatchObject({
+      unusable: 0,
+      decisions: [{ replaces: [first.sha256] }],
+    });
+    expect(await ok(await ben.run(openCitationVerb(REPORT_SHA, at))).text()).toBe(REPORT);
+    expect(
+      await ben.record({ ...at, decision: value(ROOM, 390, "Unseen."), saw: [] }),
+    ).toMatchObject({ failure: { problem: "decision.stale-view" } });
+    expect(contents(project)).toEqual(before);
+
+    await sleep(5);
+    const later = "%PDF 390";
+    const second = ok(
+      await ben.record({
+        ...at,
+        decision: { ...value(ROOM, 390, "New report."), citations: [{ text: later }] },
+        saw: [first.sha256],
+      }),
+    );
+    expect(second).toMatchObject({ recorded: true, unusable: 0, standing: { contested: false } });
+    missing();
+    const laterSha = sha256Hex(new TextEncoder().encode(later));
+    expect(await ok(await ana.run(openCitationVerb(laterSha, at))).text()).toBe(later);
+    const stamp = { state: "bound", path: FOLDER, set: SET_B, from: SET_A, username: "ben@firm" };
+    expect(ok(await ben.run(seedCopiedSet(stamp)))).toEqual({ from: SET_A, files: 2, skipped: 0 });
+    expect(ok(await ana.read(SET_B))).toEqual(ok(await ana.read()));
+    expect(await bindProjectFolder(project)).toEqual({ pointer: FOLDER });
+    missing();
+    const folders = readdirSync(project, { recursive: true, withFileTypes: true }).filter((entry) =>
+      entry.isDirectory(),
+    );
+    expect(folders.map((entry) => entry.name).sort()).toEqual(
+      ["Pe.Tools", ".pe", "decisions", "blobs", SET_A, SET_B]
+        .map((folder) => (folder === level ? name : folder))
+        .sort(),
+    );
+  });
+
+test("Pe.Tools comes back empty while the decisions sit in Pe 2.Tools: both are read, records go into Pe.Tools, and late files join", async ({
+  onTestFinished,
+}) => {
+  const it = await splitProject(onTestFinished, "Pe.Tools", "Pe 2.Tools");
+  const late = join(it.base, "late");
+  renameSync(it.own, late);
+  mkdirSync(it.own);
+  expect(ok(await it.ben.read())).toMatchObject({
+    unusable: 0,
+    decisions: [{ contested: false, replaces: [it.first] }],
+  });
+  const over = (saw: string[]) =>
+    it.ben.record({ ...at, decision: value(ROOM, 390, "Mine."), saw });
+  expect(await over([])).toMatchObject({ failure: { problem: "decision.stale-view" } });
+  expect(readdirSync(it.own)).toEqual([]);
+  const before = contents(it.split);
+  await sleep(5);
+  const third = await it.write(it.ben, value(ROOM, 390, "Mine."), [it.first]);
+  expect(readdirSync(it.files(SET_A))).toEqual([`${third}.json`]);
+  expect(contents(it.split)).toEqual(before);
+  expect(ok(await it.ben.read()).decisions[0]).toMatchObject({
+    contested: false,
+    replaces: [third],
+  });
+  cpSync(late, it.own, { recursive: true });
+  const joined = ok(await it.ben.read()).decisions[0]!;
+  expect(joined.contested).toBe(true);
+  expect(joined.replaces.toSorted()).toEqual([it.second, third].sort());
+});
+
+test("Recording over a decision that is only in the other folder is refused as stale, at first and after both were read", async ({
+  onTestFinished,
+}) => {
+  const it = await splitProject(onTestFinished);
+  const from = (saw: string[]) =>
+    it.ben.record({ ...at, decision: value(ROOM, 390, "Closing what I saw."), saw });
+  const stale = await from([it.second]);
+  expect(stale).toMatchObject({ failure: { problem: "decision.stale-view", status: 409 } });
+  expect(JSON.stringify(stale)).toContain(`${it.first} (ana@firm`);
+
+  const shown = ok(await it.ben.read()).decisions[0]!.replaces;
+  it.otherComputer();
+  await sleep(5);
+  const third = await it.write(it.ana, value(ROOM, 430, "Split it."), shown);
+  it.otherComputer();
+  expect(readdirSync(it.files(SET_A))).not.toContain(`${third}.json`);
+  const late = await from(shown);
+  expect(late).toMatchObject({ failure: { problem: "decision.stale-view", status: 409 } });
+  expect(JSON.stringify(late)).toContain(third);
+  expect(ok(await it.ben.read()).decisions[0]).toMatchObject({
+    contested: false,
+    inEffect: { sha256: third, decision: { value: 430 } },
+  });
+});
+
+test("A file that is not whole in any folder counts as unusable, and one whole copy anywhere is enough", async ({
+  onTestFinished,
+}) => {
+  const it = await splitProject(onTestFinished);
+  const theirs = join(it.splitFiles, `${it.first}.json`);
+  const mine = join(it.files(SET_A), `${it.first}.json`);
+  const whole = readFileSync(theirs);
+  writeFileSync(theirs, whole.subarray(0, 40));
+  writeFileSync(mine, whole.subarray(0, 60));
+  const damaged = join(it.split, ".pe", "blobs", REPORT_SHA);
+  writeFileSync(damaged, "%PDF");
+  expect(ok(await it.ben.read())).toMatchObject({ unusable: 1, decisions: [{ contested: false }] });
+  expect(
+    await it.ben.run(
+      seedCopiedSet({ state: "bound", path: FOLDER, set: SET_B, from: SET_A, username: "b" }),
+    ),
+  ).toMatchObject({
+    failure: { problem: "decision.copy-incomplete" },
+  });
+  writeFileSync(theirs, whole);
+  expect(ok(await it.ben.read())).toMatchObject({ unusable: 0, decisions: [{ contested: true }] });
+  expect(await it.ben.run(openCitationVerb(REPORT_SHA, at))).toMatchObject({
+    failure: { problem: "decision.citation-damaged" },
+  });
+  mkdirSync(join(it.store, "blobs"));
+  writeFileSync(join(it.store, "blobs", REPORT_SHA), REPORT);
+  expect(await it.opened(it.ben)).toBe(REPORT);
+  expect(readFileSync(mine)).toEqual(whole.subarray(0, 60));
+  expect(readFileSync(damaged, "utf8")).toBe("%PDF");
+});
+
+test("Other sets, links and unrelated folders are never read or written", async ({
+  onTestFinished,
+}) => {
+  const it = await splitProject(onTestFinished);
+  const outside = join(it.base, "outside");
+  renameSync(it.split, outside);
+  for (const name of ["Pictures", "Pe Tools", "Tools.Pe", "P.e.Tools2"])
+    cpSync(outside, join(it.project, name), { recursive: true });
+  symlinkSync(outside, join(it.project, "Pe (2).Tools"));
+  const theirs = join(outside, ".pe", "decisions", SET_A);
+  const copy = join(it.project, "Pe (3).Tools", ".pe", "decisions");
+  mkdirSync(join(copy, SET_A), { recursive: true });
+  cpSync(theirs, join(copy, SET_B), { recursive: true });
+  symlinkSync(join(theirs, `${it.first}.json`), join(copy, SET_A, `${it.first}.json`));
+  expect(ok(await it.ben.read())).toMatchObject({
+    unusable: 0,
+    decisions: [{ contested: false, replaces: [it.second] }],
+  });
+  expect(ok(await it.ben.read(SET_B)).decisions[0]).toMatchObject({ replaces: [it.first] });
+
+  rmSync(it.own, { recursive: true });
+  rmSync(join(it.project, "Pe (3).Tools"), { recursive: true });
+  const kept = contents(outside);
+  await it.write(it.ben, value(ROOM, 1, "A new folder."));
+  expect(readdirSync(it.files(SET_A))).toHaveLength(1);
+  expect(contents(outside)).toEqual(kept);
+});
+
+test("A folder that cannot be listed refuses the read and the record, never a clean result without its decisions", async ({
+  onTestFinished,
+}) => {
+  const it = await splitProject(onTestFinished);
+  for (const locked of [it.split, join(it.split, ".pe"), it.splitFiles, it.files(SET_A)]) {
+    chmodSync(locked, 0);
+    const read = await it.ben.read();
+    const decision = value(ROOM, 390, "Mine.");
+    const record = await it.ben.record({ ...at, decision, saw: [it.second] });
+    chmodSync(locked, 0o700);
+    for (const refused of [read, record])
+      expect(refused).toMatchObject({ failure: { problem: "decision.folder-unreachable" } });
+  }
+  expect(ok(await it.ben.read())).toMatchObject({ decisions: [{ contested: true }] });
+});
+
+test("A project folder that keeps disappearing reads as every decision, as unusable files or as unreachable, never as fewer", async ({
+  onTestFinished,
+}) => {
+  const it = await splitProject(onTestFinished);
+  const flapping = spawn("python3", [
+    "-c",
+    "import os, sys, time\na, b = sys.argv[1:]\nend = time.time() + 2\nwhile time.time() < end:\n  os.rename(a, b); os.rename(b, a); time.sleep(0.00005)",
+    join(it.drive, "Projects"),
+    join(it.drive, "Away"),
+  ]);
+  const stopped = once(flapping, "exit");
+  const seen = { all: 0, refused: 0, fewer: [] as unknown[] };
+  while (flapping.exitCode === null) {
+    const read = await it.ben.read();
+    if (read._tag === "Failure") {
+      expect(read.failure).toMatchObject({ problem: "decision.folder-unreachable" });
+      seen.refused++;
+      continue;
+    }
+    const { decisions, unusable } = read.success;
+    const open = decisions[0]?.open.length ?? 0;
+    if (open === 2) seen.all++;
+    if (open + unusable !== 2) seen.fewer.push({ open, unusable });
+  }
+  await stopped;
+  expect(seen.fewer).toEqual([]);
+  expect(seen.all).toBeGreaterThan(0);
+  expect(seen.refused).toBeGreaterThan(0);
+}, 30_000);
+
+test("A list that is open refreshes after its own user records into Pe 2.Tools, and a read publishes nothing", async ({
+  onTestFinished,
+}) => {
+  const it = await splitProject(onTestFinished, "Pe.Tools", "Pe 2.Tools");
+  rmSync(it.own, { recursive: true });
+  const place = ok(await it.ben.run(decisionPlace(FOLDER, SET_A)));
+  const changes: ContentAddress[] = [];
+  const watching = it.ben.run(
+    Effect.flatMap(ContentStore, (content) =>
+      content.changes.pipe(
+        Stream.runForEach((change) => Effect.sync(() => changes.push(change))),
+        Effect.timeoutOption("1 second"),
+      ),
+    ),
+  );
+  await sleep(100);
+  ok(await it.ben.read());
+  ok(await it.ben.read());
+  await sleep(200);
+  expect(changes).toEqual([]);
+  await it.write(it.ben, value(ROOM, 390, "Mine."), [it.first]);
+  await watching;
+  expect(changes.flatMap(contentDeps)).toContainEqual(
+    feedDep.file(place.homeId, decisionFolder(place.set)),
+  );
+  expect(existsSync(it.own)).toBe(false);
+});
+
+test("Choosing a project folder creates its shared folders, and still works where they cannot be created", async ({
+  onTestFinished,
+}) => {
+  const { drive, store } = shared(onTestFinished);
+  mkdirSync(join(store, ".."));
+  for (let round = 0; round < 2; round++) {
+    expect(await bindProjectFolder(join(drive, FOLDER))).toEqual({ pointer: FOLDER });
+    expect(readdirSync(store).sort()).toEqual(["blobs", "decisions"]);
+  }
+  const locked = join(drive, "Projects", "locked");
+  mkdirSync(locked, { mode: 0o500 });
+  onTestFinished(() => chmodSync(locked, 0o700));
+  expect(await bindProjectFolder(locked)).toEqual({ pointer: "Projects/locked" });
+  expect(readdirSync(locked)).toEqual([]);
 });

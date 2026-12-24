@@ -1,5 +1,5 @@
 import { and, eq, notInArray } from "drizzle-orm";
-import { Clock, Effect, Option } from "effect";
+import { Clock, Effect, Option, Result } from "effect";
 import {
   decisionBytes,
   decisionKeyCode,
@@ -21,6 +21,7 @@ import {
   ContentStore,
   type ContentAddress,
   type ContentError,
+  type ContentStores,
   type Sha256,
 } from "../ports.ts";
 import { Refused } from "../services.ts";
@@ -53,10 +54,11 @@ const inHome = (place: ReadPlace, relPath: string): ContentAddress => ({
   relPath,
 });
 export const decisionFolder = (set: DecisionSetId) => `.pe/decisions/${set}`;
-const setFolder = (place: ReadPlace, set: DecisionSetId) => inHome(place, decisionFolder(set));
-const fileAt = (place: ReadPlace, set: DecisionSetId, sha256: string) =>
-  inHome(place, `.pe/decisions/${set}/${sha256}.json`);
-const blobAt = (place: DecisionPlace, sha256: string) => inHome(place, `.pe/blobs/${sha256}`);
+const BLOBS = ".pe/blobs";
+const fileIn = (folder: ContentAddress, name: string): ContentAddress => ({
+  ...folder,
+  relPath: `${folder.relPath}/${name}`,
+});
 
 export const MOVED_OR_COPY =
   "This model is open from somewhere other than where it was stamped. Answer moved or copy first; until then Pe does not know which decision set it belongs to.";
@@ -102,11 +104,32 @@ const put = (address: ContentAddress, bytes: Uint8Array, sha256: string) =>
     ),
   );
 
-const wholeNames = (place: ReadPlace, set: DecisionSetId) =>
-  Effect.flatMap(ContentStore, (content) => content.names(setFolder(place, set))).pipe(
-    Effect.map((names) => names.flatMap((name) => FILE.exec(name)?.[1] ?? [])),
+const storesOf = (place: ReadPlace, relPath: string) =>
+  Effect.flatMap(ContentStore, (content) => content.stores(inHome(place, relPath))).pipe(
     Effect.mapError(unreachable(place)),
   );
+
+const wholeBytes = Effect.fn("decisions.wholeBytes")(function* (
+  { folders }: ContentStores,
+  name: string,
+  sha256: string,
+) {
+  const content = yield* ContentStore;
+  let failed: ContentError | undefined;
+  for (const { at } of folders.filter(({ names }) => names.includes(name))) {
+    const file = yield* Effect.result(content.read(fileIn(at, name)));
+    if (Result.isFailure(file)) failed = file.failure;
+    else if (Option.isSome(file.success) && file.success.value.sha256 === sha256)
+      return file.success.value.bytes;
+  }
+  return failed ? yield* failed : null;
+});
+
+const listSet = (place: ReadPlace, set: DecisionSetId) =>
+  Effect.map(storesOf(place, decisionFolder(set)), (stores) => {
+    const names = stores.folders.flatMap((folder) => folder.names);
+    return { stores, present: [...new Set(names.flatMap((name) => FILE.exec(name)?.[1] ?? []))] };
+  });
 
 type CacheRead = Parameters<Parameters<(typeof CacheDb)["Service"]["read"]>[0]>[0];
 const heldFiles = (set: DecisionSetId) => (db: CacheRead) =>
@@ -122,17 +145,16 @@ const heldFiles = (set: DecisionSetId) => (db: CacheRead) =>
     });
 
 export const foldDecisions = Effect.fn("decisions.fold")(function* (place: ReadPlace) {
-  const content = yield* ContentStore;
   const cache = yield* CacheDb;
-  const present = yield* wholeNames(place, place.set);
+  const { stores, present } = yield* listSet(place, place.set);
   const held = new Set((yield* cache.read(heldFiles(place.set))).map((file) => file.sha256));
   const arrived = yield* Effect.forEach(
     present.filter((sha256) => !held.has(sha256)),
     (sha256) =>
-      content.read(fileAt(place, place.set, sha256)).pipe(
-        Effect.map((file) =>
-          Option.isSome(file) && file.value.sha256 === sha256 && readDecision(file.value.bytes).ok
-            ? [{ sha256, json: new TextDecoder().decode(file.value.bytes) }]
+      wholeBytes(stores, `${sha256}.json`, sha256).pipe(
+        Effect.map((bytes) =>
+          bytes && readDecision(bytes).ok
+            ? [{ sha256, json: new TextDecoder().decode(bytes) }]
             : [],
         ),
         Effect.orElseSucceed(() => []),
@@ -150,7 +172,7 @@ export const foldDecisions = Effect.fn("decisions.fold")(function* (place: ReadP
         .all();
     return heldFiles(place.set)(tx);
   });
-  return { files, unusable: present.length - files.length };
+  return { files, unusable: present.length - files.length, target: stores.target };
 });
 
 const standingOf = (files: readonly DecisionFile[], key: DecisionKey) => {
@@ -211,7 +233,7 @@ export const recordDecision = Effect.fn("decisions.record")(function* (
     replaces: before.replaces,
   });
   const sha256 = sha256Hex(bytes);
-  yield* put(fileAt(place, place.set, sha256), bytes, sha256).pipe(
+  yield* put(fileIn(seen.target, `${sha256}.json`), bytes, sha256).pipe(
     Effect.mapError(unreachable(place)),
   );
   const after = yield* foldDecisions(place);
@@ -229,54 +251,51 @@ export const citeDocument = Effect.fn("decisions.cite")(function* (
 ) {
   yield* fits(place);
   const sha256 = sha256Hex(bytes);
-  yield* put(blobAt(place, sha256), bytes, sha256).pipe(Effect.mapError(unreachable(place)));
+  const { target } = yield* storesOf(place, BLOBS);
+  yield* put(fileIn(target, sha256), bytes, sha256).pipe(Effect.mapError(unreachable(place)));
   return sha256;
 });
 
-export const citedDocument = (place: DecisionPlace, sha256: string) =>
-  Effect.flatMap(ContentStore, (content) => content.read(blobAt(place, sha256))).pipe(
-    Effect.mapError(unreachable(place)),
-    Effect.flatMap((file) =>
-      Option.isSome(file) && file.value.sha256 === sha256
-        ? Effect.succeed(file.value.bytes)
-        : Effect.fail(
-            Option.isNone(file)
-              ? new Refused({
-                  problem: "decision.citation-missing",
-                  status: 404,
-                  message: `The cited document ${sha256} is not in ${place.label}. It may still be arriving.`,
-                })
-              : new Refused({
-                  problem: "decision.citation-damaged",
-                  status: 409,
-                  message: `The cited document ${sha256} in ${place.label} does not match its hash, so it was not opened. It may still be arriving; otherwise cite the original document again.`,
-                }),
-          ),
-    ),
-  );
+export const citedDocument = Effect.fn("decisions.cited")(function* (
+  place: DecisionPlace,
+  sha256: string,
+) {
+  const stores = yield* storesOf(place, BLOBS);
+  const bytes = yield* wholeBytes(stores, sha256, sha256).pipe(Effect.mapError(unreachable(place)));
+  if (bytes) return bytes;
+  return yield* stores.folders.some(({ names }) => names.includes(sha256))
+    ? new Refused({
+        problem: "decision.citation-damaged",
+        status: 409,
+        message: `The cited document ${sha256} in ${place.label} does not match its hash, so it was not opened. It may still be arriving; otherwise cite the original document again.`,
+      })
+    : new Refused({
+        problem: "decision.citation-missing",
+        status: 404,
+        message: `The cited document ${sha256} is not in ${place.label}. It may still be arriving.`,
+      });
+});
 
 export const seedable = (place: DecisionPlace) =>
-  Effect.andThen(fits(place), Effect.asVoid(wholeNames(place, place.set)));
+  Effect.andThen(fits(place), Effect.asVoid(listSet(place, place.set)));
 
 export const seedDecisions = Effect.fn("decisions.seed")(function* (
   place: DecisionPlace,
   from: DecisionSetId,
 ) {
   yield* fits(place);
-  const content = yield* ContentStore;
+  const { stores, present } = yield* listSet(place, from);
+  const { target } = yield* storesOf(place, decisionFolder(place.set));
   let files = 0;
   let skipped = 0;
-  for (const sha256 of yield* wholeNames(place, from)) {
-    const source = yield* content
-      .read(fileAt(place, from, sha256))
-      .pipe(Effect.mapError(unreachable(place)));
-    if (Option.isNone(source) || source.value.sha256 !== sha256) {
+  for (const sha256 of present) {
+    const name = `${sha256}.json`;
+    const bytes = yield* wholeBytes(stores, name, sha256).pipe(Effect.mapError(unreachable(place)));
+    if (!bytes) {
       skipped++;
       continue;
     }
-    yield* put(fileAt(place, place.set, sha256), source.value.bytes, sha256).pipe(
-      Effect.mapError(unreachable(place)),
-    );
+    yield* put(fileIn(target, name), bytes, sha256).pipe(Effect.mapError(unreachable(place)));
     files++;
   }
   return { from, files, skipped };
