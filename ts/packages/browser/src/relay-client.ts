@@ -107,7 +107,7 @@ export async function relayAttach(
   return relayFetch<SessionInfo>(relay, "/pe/browser/attach", {
     method: "POST",
     body: JSON.stringify(body),
-    timeoutMs: timeoutMs ?? 60_000,
+    timeoutMs: (timeoutMs ?? 60_000) + 5_000,
   });
 }
 

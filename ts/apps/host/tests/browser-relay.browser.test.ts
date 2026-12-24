@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
-import WebSocket from "ws";
+import WebSocket, { WebSocketServer } from "ws";
 import {
   attachBrowser,
   gestures,
@@ -274,6 +274,51 @@ test("relay isolates attached custody from owned browsers and preserves persiste
   } finally {
     dlServer.closeAllConnections();
     await new Promise<void>((r) => dlServer.close(() => r()));
+  }
+});
+
+test("a browser that has not answered keeps one pending connection across attach calls", async () => {
+  const sockets = new WebSocketServer({ noServer: true });
+  sockets.on("connection", (socket) =>
+    socket.on("message", (data) => {
+      const { id } = JSON.parse(String(data));
+      socket.send(JSON.stringify({ id, result: { product: "Held/1", userAgent: "held" } }));
+    }),
+  );
+  let upgrades = 0;
+  let allow = () => {};
+  const browser = createServer();
+  browser.on("upgrade", (req, socket, head) => {
+    upgrades++;
+    allow = () => sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit("connection", ws));
+  });
+  browser.listen(0, "127.0.0.1");
+  await once(browser, "listening");
+  const endpoint = `ws://127.0.0.1:${(browser.address() as { port: number }).port}/devtools/browser/held`;
+  const good = { "x-pe-service-token": token };
+  try {
+    for (const id of ["waiting-1", "waiting-2"]) {
+      const waiting = await call("POST", "/pe/browser/attach", good, {
+        endpoint,
+        id,
+        timeoutMs: 300,
+      });
+      expect(waiting.status, waiting.body).not.toBe(200);
+      expect(JSON.parse(waiting.body)).toMatchObject({
+        code: "Timeout",
+        message: expect.stringContaining("click Allow and attach again"),
+      });
+    }
+    expect(upgrades).toBe(1);
+    allow();
+    const attached = await call("POST", "/pe/browser/attach", good, { endpoint, id: "held" });
+    expect(attached.status, attached.body).toBe(200);
+    expect(JSON.parse(attached.body)).toMatchObject({ id: "held", browser: "Held/1" });
+    expect(upgrades).toBe(1);
+  } finally {
+    for (const socket of sockets.clients) socket.terminate();
+    browser.closeAllConnections();
+    await new Promise<void>((done) => browser.close(() => done()));
   }
 });
 

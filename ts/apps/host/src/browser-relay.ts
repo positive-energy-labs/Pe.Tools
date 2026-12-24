@@ -111,29 +111,14 @@ function normalizeEndpointKey(rawUrl: string): string {
   }
 }
 
-function openUpstreamSocket(url: string, timeoutMs: number): Promise<RawWs> {
+function openUpstreamSocket(url: string): Promise<RawWs> {
   return new Promise((resolveWs, rejectWs) => {
-    const ws = new BrowserRelaySocket(url, {
-      handshakeTimeout: timeoutMs,
-      maxPayload: MAX_CDP_FRAME,
-      perMessageDeflate: false,
-    });
-    const timer = setTimeout(() => {
-      ws.terminate();
-      rejectWs(
-        new BrowserError("Timeout", `Timed out connecting to browser at ${url}`, {
-          endpoint: url,
-          outcome: "not-sent",
-        }),
-      );
-    }, timeoutMs);
+    const ws = new BrowserRelaySocket(url, { maxPayload: MAX_CDP_FRAME, perMessageDeflate: false });
     const onOpen = () => {
-      clearTimeout(timer);
       ws.off("error", onError);
       resolveWs(ws);
     };
     const onError = (cause: unknown) => {
-      clearTimeout(timer);
       ws.off("open", onOpen);
       rejectWs(
         new BrowserError("ConnectionFailed", `Failed to connect to browser at ${url}`, {
@@ -352,38 +337,58 @@ export function createBrowserRelay(
     const existing = upstreams.get(key);
     if (existing && existing.upstream.readyState === 1) return existing;
 
-    const pending = inflightUpstreams.get(key);
-    if (pending) return pending;
-
-    const connectPromise = (async () => {
-      const upstream = await openUpstreamSocket(upstreamUrl, timeoutMs);
-      let version: { product?: string; userAgent?: string };
-      try {
-        version = await queryVersion(upstream, Math.min(timeoutMs, 10_000));
-      } catch (error) {
-        upstream.terminate();
-        throw error;
-      }
-      const conn: UpstreamConnection = {
-        endpoint: upstreamUrl,
-        upstream,
-        version,
-        nextUpstreamId: 1,
-        inflight: new Map(),
-        sessionOwners: new Map(),
-        clients: new Set(),
-        sessions: new Set(),
+    let pending = inflightUpstreams.get(key);
+    if (!pending) {
+      const started = (async () => {
+        const upstream = await openUpstreamSocket(upstreamUrl);
+        let version: { product?: string; userAgent?: string };
+        try {
+          version = await queryVersion(upstream, 10_000);
+        } catch (error) {
+          upstream.terminate();
+          throw error;
+        }
+        const conn: UpstreamConnection = {
+          endpoint: upstreamUrl,
+          upstream,
+          version,
+          nextUpstreamId: 1,
+          inflight: new Map(),
+          sessionOwners: new Map(),
+          clients: new Set(),
+          sessions: new Set(),
+        };
+        upstreams.set(key, conn);
+        wireUpstream(conn);
+        return conn;
+      })();
+      pending = started;
+      inflightUpstreams.set(key, started);
+      const settled = () => {
+        if (inflightUpstreams.get(key) === started) inflightUpstreams.delete(key);
       };
-      upstreams.set(key, conn);
-      wireUpstream(conn);
-      return conn;
-    })();
-
-    inflightUpstreams.set(key, connectPromise);
+      started.then(settled, settled);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await connectPromise;
+      return await Promise.race([
+        pending,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(
+            () =>
+              reject(
+                new BrowserError(
+                  "Timeout",
+                  'The browser has not accepted the connection yet. If it shows an "Allow remote debugging?" prompt, click Allow and attach again. The request stays open, so it asks only once.',
+                  { endpoint: upstreamUrl, outcome: "not-sent" },
+                ),
+              ),
+            timeoutMs,
+          );
+        }),
+      ]);
     } finally {
-      if (inflightUpstreams.get(key) === connectPromise) inflightUpstreams.delete(key);
+      clearTimeout(timer);
     }
   }
 

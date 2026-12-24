@@ -12,6 +12,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import { connect as connectTcp } from "node:net";
 import { join, resolve } from "node:path";
 import type { ProtocolMapping } from "devtools-protocol/types/protocol-mapping.js";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
@@ -339,6 +340,20 @@ function pidAlive(pid: number | undefined): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException)?.code === "EPERM";
   }
+}
+
+function portListening(endpoint: string): Promise<boolean> {
+  const { hostname, port } = new URL(endpoint);
+  return new Promise((done) => {
+    const socket = connectTcp({ host: hostname.replace(/^\[|\]$/g, ""), port: Number(port) });
+    const settle = (alive: boolean) => {
+      socket.destroy();
+      done(alive);
+    };
+    socket.setTimeout(2_000, () => settle(false));
+    socket.once("connect", () => settle(true));
+    socket.once("error", () => settle(false));
+  });
 }
 
 async function probeEndpointAlive(endpoint: string): Promise<boolean> {
@@ -1201,7 +1216,7 @@ export async function listBrowsers(
     const alive =
       info.custody === "owned" && info.pid
         ? pidAlive(info.pid) && (await probeEndpointAlive(info.endpoint))
-        : await probeEndpointAlive(info.endpoint);
+        : await portListening(info.endpoint);
     if (alive) {
       found.set(info.id, info);
     } else {
@@ -1245,7 +1260,7 @@ export async function connectBrowser(
   }
   let endpoint = info.endpoint;
   if (info.custody === "attached" && info.profile) {
-    if (!(await probeEndpointAlive(endpoint))) {
+    if (!(await portListening(endpoint))) {
       const fresh = await activeEndpoint(info.profile).catch(() => null);
       if (fresh) {
         endpoint = fresh;
