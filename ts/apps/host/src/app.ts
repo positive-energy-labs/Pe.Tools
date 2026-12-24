@@ -1,3 +1,4 @@
+import { podProducts } from "./pod-index.ts";
 import { NodeHttpClient, NodeHttpServerRequest, NodeServices } from "@effect/platform-node";
 import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
 import { catalogWorkSpecs } from "./catalog-work-actions.ts";
@@ -86,7 +87,7 @@ import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import { contextCallerOf } from "./page-identity.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
-import { pagesRoute } from "./pages-route.ts";
+import { bindPageWork, pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
 import { LastPersonLive } from "./last-person.ts";
 import { desktopMachineLayer, peRoutesLayer } from "./pe-services.ts";
@@ -781,12 +782,14 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       ];
       const workspace = new RouteWorkspace({
         registrations,
+        derived: () => podProducts().map(({ product, closed }) => ({ spec: product.work, closed })),
         workRead: yield* WorkRead,
         workWrite: yield* WorkWrite,
         workRoutes: yield* WorkRoutes,
         run: runCallback,
       });
       yield* Effect.promise(() => workspace.ready);
+      bindPageWork((notify) => workspace.subscribe(({ scope }) => notify(scope)));
       const pointers = threadPointerPort();
       const hostWork: HostWork = { workspace, registrations, pointers };
 

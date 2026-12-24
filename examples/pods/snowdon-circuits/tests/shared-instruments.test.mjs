@@ -11,7 +11,14 @@ const documentAct = {
 const module = async () => {
   const { createInstruments } = await import(sharedUrl);
   const { initialCircuitState, circuitReduce } = await import("../pages/tour/circuits.mjs");
-  return { initial: initialCircuitState, reducer: circuitReduce, create: createInstruments };
+  return {
+    initial: { ...initialCircuitState, overrides: {}, target: "3" },
+    reducer: (state, event) =>
+      event.type === "set" && event.key === "target"
+        ? { ...state, target: event.value }
+        : circuitReduce(state, event),
+    create: createInstruments,
+  };
 };
 
 test("authored instrument labels retain their exact Unicode", async () => {
@@ -138,11 +145,11 @@ test("the portable Page authors theme changes through its reducer", async () => 
   assert.equal(h.state().theme, "light");
 });
 
-test("generated hosted Page executes the shared instruments with its pe.state adapter", async () => {
+test("generated hosted Page executes the shared instruments with its pe.cells adapter", async () => {
   const route = await module();
   const h = harness(route.initial, route.reducer);
   let mounted;
-  let kernel;
+  const sets = [];
   const source = await readFile(new URL("../pages/tour/index.html", import.meta.url), "utf8");
   const sources = /<script id="page-source" type="application\/json">([\s\S]*?)<\/script>/.exec(
     source,
@@ -171,19 +178,13 @@ test("generated hosted Page executes the shared instruments with its pe.state ad
           },
         }),
       },
-      state: async ({ reduce, base, render }) => {
-        kernel = {
-          state: base,
-          log: [],
-          fire: (event) => {
-            kernel.log.push(event);
-            kernel.state = reduce(kernel.state, event);
-            render(kernel.state);
-          },
-        };
-        return kernel;
-      },
-      describe() {},
+      cells: async () => ({
+        get: (name) => (name === "target" ? { value: 3, by: "default" } : undefined),
+        set: async (...change) => {
+          sets.push(change);
+          return { ok: true };
+        },
+      }),
     },
   };
   for (const [, script] of source.matchAll(/<script>([\s\S]*?)<\/script>/g))
@@ -194,8 +195,8 @@ test("generated hosted Page executes the shared instruments with its pe.state ad
   assert.ok(button(mounted, "Read circuits"));
   assert.equal(button(mounted, "Export snapshot"), undefined);
   const target = all(mounted).find((node) => node.props["aria-label"] === "Design target percent");
-  target.props.onChange({ target: { value: "4" } });
-  assert.equal(kernel.state.target, "4");
+  await target.props.onBlur({ target: { value: "4" } });
+  assert.deepEqual(sets, [["target", "4"]]);
   assert.equal(window.pageState.state.v, 1);
 });
 
@@ -231,7 +232,7 @@ test("the live Page keeps real reading identity when adjusting design target", a
   assert.equal(button(tree, "Export snapshot"), undefined);
   assert.ok(button(tree, "Read circuits"));
   const target = all(tree).find((node) => node.props["aria-label"] === "Design target percent");
-  target.props.onChange({ target: { value: "4" } });
+  await target.props.onBlur({ target: { value: "4" } });
   assert.equal(live.state().target, "4");
   assert.deepEqual(live.state().reading, reading);
   assert.equal(live.state().selectedId, 91);

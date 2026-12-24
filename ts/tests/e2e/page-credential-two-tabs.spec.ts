@@ -135,12 +135,17 @@ function observeRequests(tab: BrowserPage) {
     const { pathname, searchParams } = new URL(request.url);
     const headers = new Headers(request.headers);
     runtime ??= headers.get("x-pe-runtime-service");
-    if (/^\/pages\/[^/]+\/(call|act|find|actions)\b/.test(pathname)) retired.push(pathname);
+    if (pathname === "/call" || /^\/pages\/[^/]+\/(call|act|find|actions)\b/.test(pathname))
+      retired.push(pathname);
     const page = headers.get("x-pe-page");
-    if (pathname === "/pe/do" || pathname === "/call")
+    if (pathname === "/pe/do")
       calls.push([`${pathname} ${JSON.parse(request.postData!).key}`, page]);
-    if (pathname === "/pe/reads/value" && request.postData?.includes("page-open"))
-      calls.push([`/pe/reads/value ${JSON.parse(request.postData).read}`, page]);
+    if (pathname === "/pe/reads/value") {
+      const { read, args } = JSON.parse(request.postData!);
+      if (read === "operation") calls.push([`/pe/reads/value operation ${args.key}`, page]);
+      else if (request.postData!.includes("page-open"))
+        calls.push([`/pe/reads/value ${read}`, page]);
+    }
     if (pathname === "/pe/capabilities" && searchParams.get("query") === "host.status")
       calls.push(["/pe/capabilities host.status", page]);
     if (pathname.startsWith("/pe/route-state/takeoffs/")) calls.push([pathname, page]);
@@ -165,7 +170,7 @@ function observeRequests(tab: BrowserPage) {
         ["/pe/route-state/takeoffs/apply", slug],
         ["/pe/route-state/takeoffs/apply", null],
         ["/pe/capabilities host.status", slug],
-        ["/call host.status", slug],
+        ["/pe/reads/value operation host.status", slug],
         ["/pe/do op:instances.inspect-copy", slug],
         ["/pe/reads/value host.resource", slug],
         ["/pe/do page:@pages/opened-visible", slug],

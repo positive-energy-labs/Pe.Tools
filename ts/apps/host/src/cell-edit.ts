@@ -71,7 +71,9 @@ const taken = (
     ? { clear: true }
     : "text" in edit
       ? readCellText(domain, edit.text, accepts)
-      : edit;
+      : edit.value === null || accepts(edit.value)
+        ? edit
+        : { refusal: `${JSON.stringify(edit.value)} is not a value this cell takes` };
 
 export interface CellEditDeps {
   readonly workspace: RouteWorkspace;
@@ -105,6 +107,8 @@ export function cellEditor(deps: CellEditDeps) {
       if (!held) return `Read ${product} Work first and send the revision you saw`;
       const closed = deps.closed(product);
       if (closed) return closed;
+      if (!deps.workspace.spec(product))
+        return `Nothing here declares '${product}' Work. It stays readable, but cannot be changed.`;
       const sheet = deps.workspace.sheet(product);
       const path = [...cell.split("."), ...(subject === undefined ? [] : [subject])];
       if ("review" in edit) {

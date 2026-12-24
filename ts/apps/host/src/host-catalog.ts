@@ -1,3 +1,4 @@
+import { podProducts } from "./pod-index.ts";
 import { randomUUID } from "node:crypto";
 import { documentActTargetSchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
@@ -43,7 +44,6 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
   hostWork: HostWork;
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
 }) {
-  const { registrations } = hostWork;
   const catalogDocument = async (scope: HostSessionScope) => {
     if (!scope.documentKey) return;
     const match = resolveRoster(await runRouteEffect(fleet.roster), scope);
@@ -125,7 +125,10 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
         ),
       ),
     readRecents: () => runRouteEffect(readRecents),
-    registrations,
+    routes: () => [
+      ...hostWork.registrations.map(({ spec }) => spec),
+      ...podProducts().map(({ product }) => product.work),
+    ],
     revitCommands,
     machine: (yield* MachineOwner).current,
     content: async () => {
