@@ -4,7 +4,6 @@ import { expect, test } from "vite-plus/test";
 
 const root = resolve(import.meta.dirname, "../../..");
 const allow = new Set([
-  "apps/host/src/cloud-version.ts",
   "apps/host/src/host-lifecycle.ts",
   "apps/host/src/mcp-route.ts",
   "apps/host/src/page-identity.ts",

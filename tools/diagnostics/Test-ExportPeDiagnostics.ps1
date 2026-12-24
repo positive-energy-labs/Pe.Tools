@@ -77,8 +77,8 @@ $listed = foreach ($file in "2025/Other.addin", "2026/Pe.Tools.addin", "2026/Pe.
 $expected['revit/addins.txt'] = $listed -join "`r`n"
 
 foreach ($file in '.env', 'auth.json', 'tokens.json', 'host.context', 'host.log.pem', 'secrets/host.log',
-    'aps-auth/host.log', 'host.log.bak', 'host-activity.log.txt', 'shot.png') { Plant "$product/logs/$file" 'excluded' }
-foreach ($file in 'service/host.context', 'aps-auth/tokens.json', 'aps-auth/credentials.json', 'captures/blobs/a.png',
+    'nested/host.log', 'host.log.bak', 'host-activity.log.txt', 'shot.png') { Plant "$product/logs/$file" 'excluded' }
+foreach ($file in 'service/host.context', 'service/tokens.json', 'service/credentials.json', 'captures/blobs/a.png',
     'browser/s/session.json', 'PeaServer/userdata/logs/relay-client.log', 'PeaServer/userdata/logs/server.trace.ndjson') {
   Plant "$product/state/$file" 'excluded'
 }

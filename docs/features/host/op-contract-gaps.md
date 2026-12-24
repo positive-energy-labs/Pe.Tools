@@ -80,4 +80,3 @@ Format: **op → what the UI needed → what the contract returns → suggested 
   returns the host's own port/baseUrl.
 - **settings.tree → absolute base path → relative-only tree** — the UI can't render "where on disk
   is this" without the base. Return it.
-- **aps.auth.status** — good: tokens elided server-side; keep it that way.

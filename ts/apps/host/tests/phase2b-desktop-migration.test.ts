@@ -8,16 +8,15 @@ import {
 } from "@pe/host-contracts/agent";
 import { workAuthor } from "@pe/host-core/identity";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { docDownloadArgv } from "@pe/host-contracts/pe-revit-contract";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { buildCapabilities } from "@pe/product-catalog/capability-rows";
 import { commandLeafRefusal } from "../src/fleet-helpers.ts";
 import { operationRows } from "../src/ops-catalog.ts";
 import { scriptSourceRevision } from "../src/script-revision.ts";
 import { hostTimeline } from "../src/reads/work-timeline.ts";
-import type { CloudVersion } from "../src/cloud-version.ts";
 import { NodeFileSystem } from "@effect/platform-node";
 import { createHash, randomUUID } from "node:crypto";
-import { once } from "node:events";
 import {
   chmodSync,
   linkSync,
@@ -29,7 +28,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -65,7 +63,6 @@ import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "ef
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
-import { cloudVersionDownloader } from "../src/cloud-version.ts";
 import { bindCommandRuntime } from "../src/command-registry.ts";
 import { desktopHostLayer, localPortsLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
@@ -214,10 +211,7 @@ const makeRoster = (): FleetRoster => ({
   complete: true,
 });
 
-async function copyJournal(
-  dir: string,
-  downloadVersion?: ReturnType<typeof cloudVersionDownloader>,
-) {
+async function copyJournal(dir: string, sdk: StepContribution = makeRevitLaunchStep()) {
   const scope = Scope.makeUnsafe();
   const config = resolveDesktopHostConfig();
   const layer = desktopHostLayer(config, {
@@ -225,7 +219,7 @@ async function copyJournal(
       authorityDb: { path: join(dir, "pe.db") },
       cacheDb: { path: join(dir, "cache.db") },
       blobs: { rootDir: join(dir, "blobs") },
-      contributions: { steps: [makeRevitLaunchStep()] },
+      contributions: { steps: [sdk] },
     },
   });
   const ctx = await settle(Layer.build(layer).pipe(Scope.provide(scope)));
@@ -237,7 +231,7 @@ async function copyJournal(
   };
   const by = await settle(writer(identity).pipe(Effect.provide(ctx)));
   const home = join(dir, "pea-work");
-  const open = instancesExecutors({ config, peaWork: home, downloadVersion })["instances.open"]!;
+  const open = instancesExecutors({ config, peaWork: home })["instances.open"]!;
   return {
     home,
     execute: (
@@ -519,147 +513,126 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     }
   });
 
-  test("PUR-003: cloudVersionDownloader acquires immutable cloud version via APS token + local HTTP server and refuses bad lineage", async () => {
-    const dir = makeIsolatedTempDir(join(tmpdir(), "pe-pur003-"));
+  test("a cloud version copy starts Revit, downloads through the SDK into its own folder, and verifies the bytes", async () => {
+    const dir = makeIsolatedTempDir(join(tmpdir(), "pe-cloud-copy-"));
     cleanup.push(dir);
-    const projectGuid = "11111111-2222-3333-4444-555555555555";
-    const modelGuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-    const source = `cld://US/{${projectGuid}}Proj/{${modelGuid}}Model.rvt`;
-    const version: CloudVersion = {
-      projectId: `b.${projectGuid}`,
+    const cloudVersion = {
+      projectId: "b.99999999-9999-9999-9999-999999999999",
       itemId: "urn:adsk.wipprod:dm.lineage:item-1",
       versionId: "urn:adsk.wipprod:fs.file:vf.item-1?version=3",
     };
-    const payload = Buffer.from("RVT-IMMUTABLE-VERSION-BYTES-v3");
-    const expectedSha = createHash("sha256").update(payload).digest("hex");
-    const seenAuth: Array<string | undefined> = [];
-
-    const server = createServer((req, res) => {
-      seenAuth.push(req.headers.authorization);
-      if (req.url?.startsWith("/data/v1/projects/")) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            data: {
-              type: "versions",
-              id: version.versionId,
-              attributes: { extension: { data: { projectGuid, modelGuid } } },
-              relationships: {
-                item: { data: { id: version.itemId } },
-                storage: { data: { id: "urn:adsk.objects:os.object:wip.dm.prod/model-v3.rvt" } },
+    const source =
+      "cld://US/{11111111-2222-3333-4444-555555555555}Proj/{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}Model.rvt";
+    const payload = Buffer.from("saved cloud version 3");
+    const sha256 = createHash("sha256").update(payload).digest("hex");
+    const proc = { pid: 4321, processStartUtc: "2026-12-24T00:00:00.0000000Z" };
+    const sent: string[][] = [];
+    let refusal: string | undefined;
+    let said = {};
+    const sdk: StepContribution = {
+      kind: "pe-revit-cli",
+      dispatch: ({ input }) =>
+        Effect.sync(() => {
+          const { argv } = input as { argv: string[] };
+          const flag = (name: string) => argv[argv.indexOf(name) + 1]!;
+          sent.push(argv);
+          const id = flag("--id");
+          if (argv[0] === "session") {
+            expect(readdirSync(dir)).not.toContain("pea-work");
+            return {
+              kind: "succeeded" as const,
+              result: {
+                id,
+                session: {
+                  case: "controlled-active",
+                  custody: "controlled",
+                  id,
+                  year: 2026,
+                  execution: { allowed: true },
+                  process: { ...proc, executable: "Revit.exe" },
+                  receipt: { payload: "checkout", receiptPath: "/receipts/session.json" },
+                },
+              },
+            };
+          }
+          if (refusal) return { kind: "refused" as const, message: refusal };
+          const hostPath = flag("--out");
+          expect(readdirSync(dirname(hostPath))).toEqual([]);
+          writeFileSync(hostPath, payload);
+          return {
+            kind: "succeeded" as const,
+            result: {
+              resolved: { ...proc, id },
+              result: {
+                state: "ok",
+                projectId: flag("--project-id"),
+                itemId: flag("--item-id"),
+                version: { id: flag("--version-id") },
+                storageId: "urn:adsk.objects:os.object:wip/model.rvt",
+                hostPath,
+                sha256,
+                ...said,
               },
             },
-          }),
-        );
-        return;
-      }
-      if (req.url?.startsWith("/oss/v2/buckets/")) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            status: "complete",
-            url: "https://storage.local.test/signed/model-v3.rvt?sig=ok",
-          }),
-        );
-        return;
-      }
-      if (req.url?.startsWith("/signed/model-v3.rvt")) {
-        res.writeHead(200, { "content-type": "application/octet-stream" });
-        res.end(payload);
-        return;
-      }
-      res.writeHead(404).end();
-    });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (!address || typeof address === "string") throw Error("Expected TCP address");
-    const baseUrl = `http://127.0.0.1:${address.port}`;
-
-    try {
-      let requestedScope: string | undefined;
-      const aps = {
-        token: async (opts?: { scopeProfile?: string }) => {
-          requestedScope = opts?.scopeProfile;
-          return {
-            accessToken: "aps-secret-token-pur003",
-            expiresAtUtc: new Date(Date.now() + 3600_000).toISOString(),
-            flowKind: "ThreeLeggedConfidential" as const,
-            scopeProfile: "AutomationUserContext" as const,
-            scopes: ["data:read"],
           };
-        },
+        }),
+      opState: () => Effect.die("unused"),
+      cancel: () => Effect.void,
+    };
+    const journal = await copyJournal(dir, sdk);
+    const input = { source, into, copy: true, cloudVersion };
+    const run = async () => {
+      sent.length = 0;
+      rmSync(journal.home, { recursive: true, force: true });
+      const row = await journal.execute(input);
+      expect(row.state).toBe("incomplete");
+      return {
+        path: row.effects.find((f) => f.kind === "file")!.path,
+        error: "error" in row ? row.error : "",
       };
-      const localFetch: typeof fetch = (input, init) => {
-        const raw = input instanceof URL ? input.href : String(input);
-        const target = raw.startsWith("https://storage.local.test")
-          ? raw.replace("https://storage.local.test", baseUrl)
-          : raw;
-        return fetch(target, init);
-      };
-      const download = cloudVersionDownloader(aps, { fetch: localFetch, apiBaseUrl: baseUrl });
-      const dest = join(dir, "baseline", "model.rvt");
-      const result = await download(source, version, dest);
+    };
+    try {
+      for (const bad of [
+        { ...input, copy: false },
+        { ...input, links: "allow" },
+        { ...input, source: join(dir, "model.rvt") },
+      ])
+        await expect(journal.execute(bad)).rejects.toBeInstanceOf(Refused);
+      expect(sent).toEqual([]);
 
-      expect(requestedScope).toBe("AutomationUserContext");
-      expect(result).toEqual({
-        version,
-        storageId: "urn:adsk.objects:os.object:wip.dm.prod/model-v3.rvt",
-        sha256: expectedSha,
-        bytes: payload.length,
-      });
-      expect(readFileSync(dest)).toEqual(payload);
-      expect(seenAuth).toEqual([
-        "Bearer aps-secret-token-pur003",
-        "Bearer aps-secret-token-pur003",
-        undefined,
+      const good = await run();
+      expect(good.error).toMatch(/Machine census is unavailable/);
+      expect(readFileSync(good.path)).toEqual(payload);
+      expect(sent.map((argv) => argv.slice(0, 2).join(" "))).toEqual([
+        "session start",
+        "doc download",
       ]);
-
-      await expect(
-        download(
+      expect(sent[1]).toEqual(
+        docDownloadArgv({
+          ...cloudVersion,
           source,
-          { ...version, projectId: "b.99999999-9999-9999-9999-999999999999" },
-          join(dir, "bad.rvt"),
-        ),
-      ).rejects.toThrow(/APS project must match/);
-      expect(seenAuth).toHaveLength(3);
-      const journal = await copyJournal(dir, download);
-      const input = { source, into, copy: true, cloudVersion: version };
-      try {
-        for (const bad of [
-          { ...input, copy: false },
-          { ...input, links: "allow" },
-          { ...input, source: dest },
-        ])
-          await expect(journal.execute(bad)).rejects.toBeInstanceOf(Refused);
-        expect(seenAuth).toHaveLength(3);
-        const row = await journal.execute(input);
-        const path = row.effects.find((f) => f.kind === "file")!.path;
-        expect(readFileSync(path)).toEqual(payload);
-        expect(readdirSync(dirname(path))).toEqual(["model.rvt"]);
-        expect(row.steps[0]!.input).toHaveProperty("copy", {
-          path,
-          sha256: expectedSha,
-          bytes: payload.length,
-          storageId: result.storageId,
-        });
-        expect(seenAuth.slice(3)).toEqual(seenAuth.slice(0, 3));
-        const wrong = await journal.execute({
-          ...input,
-          cloudVersion: { ...version, itemId: "other" },
-        });
-        expect(wrong.state).toBe("failed");
-        if (wrong.state === "failed") expect(wrong.error).toMatch(/lineage/);
-        expect(wrong.steps).toHaveLength(0);
-        expect(readdirSync(dirname(wrong.effects.find((f) => f.kind === "file")!.path))).toEqual(
-          [],
-        );
-        expect(seenAuth).toHaveLength(7);
-      } finally {
-        await journal.close();
-      }
+          out: good.path,
+          id: sent[0]![sent[0]!.indexOf("--id") + 1]!,
+        }),
+      );
+
+      said = { sha256: "0".repeat(64) };
+      expect((await run()).error).toMatch(/admitted bytes/);
+      for (said of [
+        { version: { id: "another version" } },
+        { itemId: "another item" },
+        { projectId: "another project" },
+        { hostPath: join(dir, "elsewhere.rvt") },
+      ])
+        expect((await run()).error).toMatch(/did not attest the requested version/);
+
+      refusal = "doc.cloud-lineage-mismatch: the model asked for does not match";
+      const refused = await run();
+      expect(refused.error).toContain("doc.cloud-lineage-mismatch");
+      expect(readdirSync(dirname(refused.path))).toEqual([]);
+      expect(sent).toHaveLength(2);
     } finally {
-      server.close();
+      await journal.close();
     }
   });
 

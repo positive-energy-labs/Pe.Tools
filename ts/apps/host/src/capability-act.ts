@@ -64,7 +64,6 @@ import { checkDocumentKind } from "./gateway-catalog.ts";
 
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
-export const pageMayNotRun = (key: string): boolean => key === "aps.auth.token";
 
 export const actRefusal = (
   code: string,
@@ -236,11 +235,6 @@ export async function actCapability(
     return refuseUnsent(
       "capability.not-actionable",
       `Command '(none)' does not declare Internal leaf '${operation}'`,
-    );
-  if (kind === "op" && caller.kind === "page" && pageMayNotRun(operation))
-    return refuseUnsent(
-      "grant.context-cannot-hold",
-      `Refused at capabilities.act: a Page cannot obtain the Autodesk token ('${operation}').`,
     );
 
   const settle = (row: ActionReceipt) =>

@@ -8,8 +8,6 @@ internal static class Program {
     private static int Main(string[] args) {
         try {
             var (lane, root, rest) = ProductRuntimeLayout.ParseOwnerArguments(args);
-            if (rest is ["aps", ..])
-                return ApsCommand.Run(lane, root, rest, Console.In, Console.Out);
             ProductRuntimeLayout.Configure(lane, root);
             args = rest;
             if (args is ["--show-installed" or "--open-installed", var mutexName])

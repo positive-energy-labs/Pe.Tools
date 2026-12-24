@@ -17,7 +17,6 @@
     <Reference Include="System.Net.Http" />
     <Using Include="System.Net.Http" />
     <ProjectReference Include="../Pe.Shared.Product/Pe.Shared.Product.csproj" />
-    <ProjectReference Include="../Pe.Aps/Pe.Aps.csproj" />
     <ProjectReference Include="../Pe.Shared.StorageRuntime/Pe.Shared.StorageRuntime.csproj" />
   </ItemGroup>
 </Project>

@@ -26,12 +26,10 @@ import { processCustody, type MachineOwner } from "./machine.ts";
 
 import type { TsOnlyOperationSchemas } from "@pe/host-contracts/operation-types";
 
-type Request<
-  K extends "aps.auth.token" | "host.shell.open" | "logs.tail" | "pod.runs" | "pod.member.compose",
-> = TsOnlyOperationSchemas[K]["request"]["Type"];
+type Request<K extends "host.shell.open" | "logs.tail" | "pod.runs" | "pod.member.compose"> =
+  TsOnlyOperationSchemas[K]["request"]["Type"];
 type Data<K extends keyof TsOnlyOperationSchemas> = TsOnlyOperationSchemas[K]["response"]["Type"];
 
-export type ApsTokenRequest = Request<"aps.auth.token">;
 type HostLogsData = Data<"logs.tail">;
 export type HostLogFileData = HostLogsData["files"][number];
 export type HostLogsRequest = Request<"logs.tail">;

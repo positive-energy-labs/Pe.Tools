@@ -147,11 +147,12 @@ export function classifyRevitCliReply(
   const expectsRequestId = rawArgv.includes(SDK_REQUEST_ID);
   const reportedId =
     typeof result?.requestId === "string" && result.requestId.length > 0 ? result.requestId : null;
-  const isSessionList = args[0] === "session" && args[1] === "list";
+  const answersWithoutId =
+    (args[0] === "session" && args[1] === "list") || (args[0] === "doc" && args[1] === "download");
 
   const identityMatches = expectsRequestId
     ? reportedId === requestId
-    : isSessionList && (reportedId === null || reportedId === requestId);
+    : answersWithoutId && (reportedId === null || reportedId === requestId);
 
   const sdkSaid =
     envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||

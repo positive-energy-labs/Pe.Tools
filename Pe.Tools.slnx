@@ -32,7 +32,6 @@
         <Project Path="dotnet/Pe.Revit.DocumentData/Pe.Revit.DocumentData.csproj" />
     </Folder>
     <Project Path="dotnet/Pe.App/Pe.App.csproj" />
-    <Project Path="dotnet/Pe.Aps/Pe.Aps.csproj" />
     <!-- Catalog metadata uses the .NET 8 add-in and its desktop references. -->
     <Project Path="dotnet/Pe.Dev.Catalog/Pe.Dev.Catalog.csproj">
         <Build Solution="Debug.R23|*" Project="false" />
@@ -73,7 +72,6 @@
     <Project Path="dotnet/Pe.Shared.HostContracts/Pe.Shared.HostContracts.csproj" />
     <Project Path="dotnet/Pe.Shared.Portable.Tests/Pe.Shared.Portable.Tests.csproj" />
     <Project Path="dotnet/Pe.Shared.Product/Pe.Shared.Product.csproj" />
-    <Project Path="dotnet/Pe.Shared.ApsAuth/Pe.Shared.ApsAuth.csproj" />
     <Project Path="dotnet/Pe.Shared.Tests/Pe.Shared.Tests.csproj" />
     <Project Path="dotnet/Pe.Shared.RevitData/Pe.Shared.RevitData.csproj" />
     <Project Path="dotnet/Pe.Shared.Rhvac/Pe.Shared.Rhvac.csproj" />

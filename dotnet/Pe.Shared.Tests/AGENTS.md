@@ -2,7 +2,7 @@
 
 ## Scope
 
-Owns ordinary non-Revit tests for shared contracts, host boundaries, APS boundaries, product layout, storage runtime, automation DTOs, bridge request evidence, partition geometry, takeoff workflows, and proven portable family diff/projection helpers.
+Owns ordinary non-Revit tests for shared contracts, host boundaries, product layout, storage runtime, automation DTOs, bridge request evidence, partition geometry, takeoff workflows, and proven portable family diff/projection helpers.
 
 ## Purpose
 
@@ -19,5 +19,5 @@ Deterministic proof; no Revit. A passing run proves ordinary package behavior on
 ## Living Memory
 
 - Keep tests only when they protect package-level capability or durable public contracts.
-- Delete or quarantine brittle constant/schema/path pinning unless it protects a user-facing authored file, storage contract, host operation contract, APS boundary, product layout, or automation input/output contract.
+- Delete or quarantine brittle constant/schema/path pinning unless it protects a user-facing authored file, storage contract, host operation contract, product layout, or automation input/output contract.
 - Do not add Revit API package references here. If a no-document test needs Revit-runtime target frameworks, keep it in `Pe.Revit.Tests/LibraryBehavior/NoDocumentRuntime/` until a better package seam exists.

@@ -299,7 +299,7 @@ describe("Host action ownership", () => {
     }
   });
 
-  test("Trap 3: a Page cannot obtain the Autodesk token at any door, runs other ops, and /call refuses mutations", async () => {
+  test("Trap 3: a Page cannot act on an internal operation, runs other ops, and /call refuses mutations", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
     const humanCtx = mintContext({ kind: "human", via: "local" });
@@ -338,13 +338,12 @@ describe("Host action ownership", () => {
           headers,
           body: JSON.stringify(body),
         });
-      const token = await post("/pe/do", { key: "op:aps.auth.token" });
-      expect(JSON.parse(token.text)).toMatchObject({
+      const internal = await post("/pe/do", { key: "op:instances.inspect-copy" });
+      expect(JSON.parse(internal.text)).toMatchObject({
         kind: "refused",
-        code: "grant.context-cannot-hold",
+        code: "capability.not-actionable",
       });
-      expect((await post("/call", { key: "aps.auth.token" })).status).toBe(403);
-      expect((await post("/call", { key: "aps.auth.status", request: 42 })).status).toBe(400);
+      expect((await post("/call", { key: "pod.runs", request: 42 })).status).toBe(400);
       for (const slug of ["", "bad/slug", "door-witness, other", "a--b--c"]) {
         const bad = await post(
           "/call",

@@ -25,7 +25,7 @@ const PAGE_HTML = `<!doctype html>
     <pe-do id="do-bad-rollback" key="op:scripting.execute" rollback input='{"scriptContent":"WriteLine(\\"no-rb\\");"}'>Bad Rollback</pe-do>
     <pe-do id="do-doc-query" key="op:revit.context.summary">Summary</pe-do>
     <pe-do id="do-host-query" key="op:host.status">Host Status</pe-do>
-    <pe-do id="do-denied" key="op:aps.auth.token">APS Token</pe-do>
+    <pe-do id="do-denied" key="op:pod.member.read">Member without input</pe-do>
     <form><label for="field">Name</label><input id="field"><button>Submit</button></form>
     <button id="plain">Plain</button>
     <span data-pe-keep-focus><button id="keep">Keep</button></span>
@@ -78,7 +78,7 @@ const PAGE_HTML = `<!doctype html>
             payload = true;
           } else if (action === "probeDeniedAct") {
             try {
-              const result = await window.pe.do("op:aps.auth.token", {});
+              const result = await window.pe.do("op:pod.member.read", {});
               payload = { ok: true, result };
             } catch (error) {
               payload = { ok: false, message: error?.message ?? String(error), refusal: error?.refusal ?? null };
@@ -729,7 +729,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         )
         .toMatchObject({
           state: "refused",
-          error: expect.stringMatching(/Autodesk token/),
+          error: expect.stringMatching(/Missing key/),
         });
       expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
@@ -741,7 +741,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         refusal?: { code?: string } | null;
       }>("probeDeniedAct");
       expect(deniedAct.ok).toBe(false);
-      expect(deniedAct.message).toMatch(/Autodesk token/);
+      expect(deniedAct.message).toMatch(/Missing key/);
       expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 

@@ -33,7 +33,6 @@
         <ProjectReference Include="..\Pe.Revit.Takeoff\Pe.Revit.Takeoff.csproj" />
         <ProjectReference Include="..\Pe.Revit.Scripting\Pe.Revit.Scripting.csproj" />
         <!-- Pe.Host retired — HostOperationExecutorTests.cs removed with it. -->
-        <ProjectReference Include="..\Pe.Shared.ApsAuth\Pe.Shared.ApsAuth.csproj" />
         <ProjectReference Include="..\Pe.Shared.HostContracts\Pe.Shared.HostContracts.csproj" />
         <ProjectReference Include="..\Pe.Shared.Product\Pe.Shared.Product.csproj" />
         <ProjectReference Include="..\Pe.Shared.RevitData\Pe.Shared.RevitData.csproj" />

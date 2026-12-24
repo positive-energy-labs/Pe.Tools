@@ -78,9 +78,6 @@ public sealed record ProductRuntimeStateLayout(string RootPath) {
             : value;
 
     public string GlobalStatePath => Path.Combine(this.RootPath, ProductPathNames.GlobalDirectoryName);
-    public string ApsAuthStatePath => Path.Combine(this.RootPath, "aps-auth");
-    public string ApsTokenStorePath => Path.Combine(this.ApsAuthStatePath, "tokens.json");
-    public string ApsCredentialsPath => Path.Combine(this.ApsAuthStatePath, "credentials.json");
 
     public string ResolveModuleStatePath(string module) =>
         ProductPathing.ResolveSafeSubDirectoryPath(this.RootPath, module, nameof(module));

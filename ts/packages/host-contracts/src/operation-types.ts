@@ -25,40 +25,6 @@ export type HostOperationKey = keyof HostOps;
 type NoRequest = Record<string, never> | undefined;
 type SchemaType<T extends Schema.Schema<any>> = Schema.Schema.Type<T>;
 
-const apsAuthFlowKindSchema = Schema.Literals(["TwoLegged", "ThreeLeggedConfidential"]);
-
-const apsScopeProfileSchema = Schema.Literals([
-  "ParameterService",
-  "AutomationManagement",
-  "AutomationUserContext",
-  "AutomationArtifactStorage",
-]);
-
-const apsTokenRequestSchema = Schema.Struct({
-  explicitScopes: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-  flowKind: Schema.optional(apsAuthFlowKindSchema),
-  scopeProfile: Schema.optional(apsScopeProfileSchema),
-});
-
-export const apsPersistedTokenStatusSchema = Schema.Struct({
-  exists: Schema.Boolean,
-  expiresAtUtc: Schema.optional(Schema.NullOr(Schema.String)),
-  flowKind: apsAuthFlowKindSchema,
-  hasRefreshToken: Schema.Boolean,
-  scopeProfile: apsScopeProfileSchema,
-});
-
-export const apsTokenResultSchema = Schema.Struct({
-  accessToken: Schema.String,
-  expiresAtUtc: Schema.String,
-  flowKind: apsAuthFlowKindSchema,
-  scopeProfile: apsScopeProfileSchema,
-});
-
-export const apsLogoutResultSchema = Schema.Struct({
-  loggedOut: Schema.Boolean,
-});
-
 const spaceBasisSchema = Schema.Struct({
   key: Schema.String,
   source: Schema.String,
@@ -1082,52 +1048,6 @@ export const builtinLocalSchemas = {
     requestTypeName: "SettingsTiersWriteRequest",
     responseTypeName: "SettingsTiersWritten",
     searchTerms: ["settings", "tier", "save", "firm", "project", "override", "criteria"],
-  },
-  "aps.auth.status": {
-    request: apsTokenRequestSchema,
-    response: apsPersistedTokenStatusSchema,
-    displayName: "APS Auth Status",
-    description:
-      "Autodesk Platform Services persisted-token status for the requested scope profile.",
-    visibility: "EscalationVisible",
-    requestTypeName: "ApsTokenRequest",
-    responseTypeName: "ApsPersistedTokenStatus",
-    searchTerms: ["aps", "autodesk", "auth", "token", "status", "credentials"],
-  },
-  "aps.auth.login": {
-    request: apsTokenRequestSchema,
-    response: apsPersistedTokenStatusSchema,
-    effect: "SessionWrite",
-    displayName: "APS Auth Login",
-    description: "Begin an Autodesk Platform Services auth flow and persist the resulting token.",
-    visibility: "EscalationVisible",
-    costTier: "Bounded",
-    requestTypeName: "ApsTokenRequest",
-    responseTypeName: "ApsPersistedTokenStatus",
-    searchTerms: ["aps", "autodesk", "auth", "login", "sign in", "oauth"],
-  },
-  "aps.auth.logout": {
-    request: Schema.Struct({}),
-    requestTypeName: "NoRequest",
-    response: apsLogoutResultSchema,
-    effect: "SessionWrite",
-    displayName: "APS Auth Logout",
-    description: "Clear the persisted Autodesk Platform Services token.",
-    visibility: "EscalationVisible",
-    responseTypeName: "ApsLogoutResult",
-    searchTerms: ["aps", "autodesk", "auth", "logout", "sign out"],
-  },
-  "aps.auth.token": {
-    request: apsTokenRequestSchema,
-    response: apsTokenResultSchema,
-    displayName: "APS Access Token",
-    description:
-      "Fetch a valid Autodesk Platform Services access token for the requested scope profile.",
-    visibility: "EscalationVisible",
-    costTier: "Bounded",
-    requestTypeName: "ApsTokenRequest",
-    responseTypeName: "ApsTokenResult",
-    searchTerms: ["aps", "autodesk", "token", "access token", "scope"],
   },
   "host.topology": {
     response: hostTopologyDataSchema,

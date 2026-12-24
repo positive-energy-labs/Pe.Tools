@@ -80,10 +80,7 @@ import { Context, Effect, FiberSet, Layer, Schema } from "effect";
 import { HttpRouter, HttpServerResponse as Response, type HttpServerRequest } from "effect/http";
 import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
-import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";
-import { pageMayNotRun } from "./capability-act.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
-import { cloudVersionDownloader } from "./cloud-version.ts";
 import {
   bindCommandRuntime,
   hostDoor,
@@ -221,7 +218,6 @@ type LocalCall = {
   readonly held?: boolean;
   readonly scope: HostSessionScope;
   readonly identity: RequestIdentityValue;
-  readonly aps: ReturnType<typeof makeAutodeskSignIn>;
   readonly pointers: ThreadPointers;
 };
 
@@ -368,14 +364,6 @@ const localReadEntries = {
         yield* homesOf(call),
       );
     }),
-  "aps.auth.status": (call: LocalCall) =>
-    Effect.flatMap(decodeRequest("aps.auth.status", call.request), (input) =>
-      autodeskCall(() => call.aps.status(input)),
-    ),
-  "aps.auth.token": (call: LocalCall) =>
-    Effect.flatMap(decodeRequest("aps.auth.token", call.request), (input) =>
-      autodeskCall(() => call.aps.token(input)),
-    ),
 } satisfies Record<
   ReadOnlyLocalOperationKey,
   (call: LocalCall) => Effect.Effect<unknown, unknown, unknown>
@@ -455,12 +443,7 @@ const refuseMutationOnCall = () =>
     "Submit the original exact admission to /actions; raw mutation dispatch is retired",
   );
 
-const runReadOperation = (
-  aps: ReturnType<typeof makeAutodeskSignIn>,
-  pointers: ThreadPointers,
-  offer: Offer,
-  kept: CaptureKinds,
-) =>
+const runReadOperation = (pointers: ThreadPointers, offer: Offer, kept: CaptureKinds) =>
   Effect.fn("Call.readOperation")(function* ({
     key,
     request,
@@ -473,12 +456,6 @@ const runReadOperation = (
     const { caller } = identity;
     if (key.startsWith("pod.") && !isAnyOperationKey(key))
       return yield* refuse("permission.undeclared", 403, `Pod query has no admitted route: ${key}`);
-    if (caller.kind === "page" && pageMayNotRun(key))
-      return yield* refuse(
-        "grant.context-cannot-hold",
-        403,
-        `A Page cannot obtain the Autodesk token ('${key}').`,
-      );
     if (Object.hasOwn(productLocal, key)) {
       const localOp = productLocal[key]!;
       if (localOp.effect === "SessionWrite") return yield* refuseMutationOnCall();
@@ -511,7 +488,6 @@ const runReadOperation = (
             held,
             scope,
             identity,
-            aps,
             pointers,
           })) ?? null,
       };
@@ -697,8 +673,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       Error("Host forwarding is disabled: execution requires this runtime's own host and Revit."),
     );
   const machine = yield* MachineOwner;
-  const aps = makeAutodeskSignIn();
-  yield* Effect.addFinalizer(() => Effect.sync(aps.close));
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
   const revitRead = yield* RevitRead;
@@ -806,11 +780,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
         const ctx = yield* homesCtxFor(localScope);
         return yield* saveMember(input, ctx).pipe(Effect.provideService(RequestIdentity, identity));
       }),
-    "aps.auth.login": (localInput) =>
-      Effect.flatMap(decodeRequest("aps.auth.login", localInput), (input) =>
-        autodeskCall(() => aps.login(input)),
-      ),
-    "aps.auth.logout": () => autodeskCall(aps.logout),
   };
 
   const localDispatch: import("./gateway-actions.ts").GatewayLocal = (
@@ -864,7 +833,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       nativeRead: revitRead,
       placementBuild: yield* dispatchPlacementBuild,
       rhvac: yield* RhvacRunner,
-      downloadVersion: cloudVersionDownloader(aps),
       findings,
     },
     localDispatch,
@@ -1006,7 +974,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     );
   });
 
-  const executeRead = runReadOperation(aps, composition.pointers, offer, kept);
+  const executeRead = runReadOperation(composition.pointers, offer, kept);
   const serviceContext = yield* Effect.context<
     | Exclude<Effect.Services<ReturnType<typeof executeRead>>, import("@pe/host-core").FeedDeps>
     | ActionJournal

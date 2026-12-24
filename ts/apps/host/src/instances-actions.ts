@@ -1,4 +1,5 @@
 import {
+  cloudVersionSchema,
   nativeProcessSchema,
   sameOpenFence,
   instancesLaunchSchema,
@@ -14,6 +15,7 @@ import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { HostOps } from "@pe/host-contracts/generated";
 import {
   docCloseArgv,
+  docDownloadArgv,
   docListArgv,
   docOpenArgv,
   docSaveArgv,
@@ -24,6 +26,7 @@ import {
   sessionStartArgv,
   sessionStopArgv,
   type ControlledObservation,
+  type DocDownloadResult,
   type DocListResult,
   type Envelope,
   type Resolved,
@@ -54,7 +57,6 @@ import { createReadStream } from "node:fs";
 import { constants, copyFile, lstat, mkdir, realpath } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
-import type { CloudVersionDownloader } from "./cloud-version.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import {
   SDK_REQUEST_ID as REQUEST_ID,
@@ -76,7 +78,6 @@ const isCloudSource = (source: string) => /^(cld:\/\/|cloud:)/i.test(source);
 export type InstancesActionDependencies = {
   config?: DesktopHostConfigValue;
   peaWork?: string;
-  downloadVersion?: CloudVersionDownloader;
 };
 
 const sdkRead = <T, R = unknown>(
@@ -499,6 +500,7 @@ const controlRun = (
 
 type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
 type InstancesStart = z.infer<typeof instancesStartSchema>;
+type CloudVersion = z.infer<typeof cloudVersionSchema>;
 type CopyEvidence = { path: string; sha256: string; bytes: number; storageId?: string };
 type LaunchPrepared = {
   target: Target | null;
@@ -610,26 +612,54 @@ async function verifyCopy(path: string, expected?: string) {
   return { path, ...bytes };
 }
 
-async function copyDocument(
-  deps: InstancesActionDependencies,
-  p: LaunchPrepared,
-): Promise<CopyEvidence> {
-  const path = p.destination!;
+async function prepareCopyRoot(path: string) {
   const root = dirname(path);
-  const home = dirname(root);
-  await ensureCopyHome(home);
+  await ensureCopyHome(dirname(root));
   await mkdir(root);
   await plainPath(root, true);
-  const spec = p.launch!;
-  if (spec.copy && spec.cloudVersion) {
-    if (!deps.downloadVersion) throw Error("Immutable cloud download is unavailable.");
-    const { storageId, sha256 } = await deps.downloadVersion(spec.source, spec.cloudVersion, path);
-    return { ...(await verifyCopy(path, sha256)), storageId };
-  }
-  await plainPath(spec.source);
-  await copyFile(spec.source, path, constants.COPYFILE_EXCL);
+}
+
+async function copyDocument(p: LaunchPrepared): Promise<CopyEvidence> {
+  const path = p.destination!;
+  const { source } = p.launch!;
+  await prepareCopyRoot(path);
+  await plainPath(source);
+  await copyFile(source, path, constants.COPYFILE_EXCL);
   return verifyCopy(path, p.sha256);
 }
+
+const downloadCopy = Effect.fn("Instances.downloadCopy")(function* (
+  step: StepRunner,
+  target: Target,
+  path: string,
+  source: string,
+  version: CloudVersion,
+) {
+  yield* productIO("file.copy", () => prepareCopyRoot(path));
+  const { result: downloaded, resolved } = yield* runSdkStep<Envelope<DocDownloadResult>>(
+    step,
+    "instances.open.download",
+    {
+      keepEnvelope: true,
+      argv: docDownloadArgv({ ...target.selection, ...version, source, out: path }),
+    },
+  );
+  if (
+    resolved?.pid !== target.process.pid ||
+    resolved.processStartUtc !== target.process.processStartUtc ||
+    downloaded.projectId !== version.projectId ||
+    downloaded.itemId !== version.itemId ||
+    downloaded.version.id !== version.versionId ||
+    relative(path, downloaded.hostPath)
+  )
+    return yield* productRefusal(
+      `The SDK download did not attest the requested version at ${path}. Inspect it before retrying.`,
+    );
+  const copy = yield* productIO("file.verify", () =>
+    verifyCopy(downloaded.hostPath, downloaded.sha256),
+  );
+  return { ...copy, storageId: downloaded.storageId };
+});
 
 const startSession = Effect.fn("Instances.startSession")(function* (
   step: StepRunner,
@@ -735,14 +765,18 @@ const inspectCopy = Effect.fn("Instances.inspectCopy")(function* (
 
 const openDocument = Effect.fn("Instances.open")(function* (
   config: DesktopHostConfigValue,
-  deps: InstancesActionDependencies,
   p: LaunchPrepared,
   step: StepRunner,
 ) {
   const spec = p.launch!;
-  const copy = spec.copy ? yield* productIO("file.copy", () => copyDocument(deps, p)) : undefined;
-  const started = p.start ? yield* startSession(step, p, copy) : undefined;
+  const cloudVersion = spec.copy ? spec.cloudVersion : undefined;
+  const local =
+    spec.copy && !cloudVersion ? yield* productIO("file.copy", () => copyDocument(p)) : undefined;
+  const started = p.start ? yield* startSession(step, p, local) : undefined;
   const target = started?.target ?? p.target!;
+  const copy = cloudVersion
+    ? yield* downloadCopy(step, target, p.destination!, spec.source, cloudVersion)
+    : local;
   const selected = yield* controlledRequest(step, "instances.open", target);
   const opened = copy?.path ?? spec.source;
   const original = spec.copy ? undefined : spec;
@@ -758,7 +792,7 @@ const openDocument = Effect.fn("Instances.open")(function* (
       ...(template ? { template: opened } : { source: reload?.fence.openId ?? opened }),
       detach,
       upgrade: spec.upgrade,
-      links: spec.copy && spec.cloudVersion ? "refuse" : spec.links,
+      links: cloudVersion ? "refuse" : spec.links,
       reload: !!reload,
       unsynced: !template && !reload && isCloudSource(opened) ? "keep" : undefined,
       window: copy && detach ? "headless" : undefined,
@@ -1068,7 +1102,7 @@ export function instancesExecutors(
             "start" in input.into ? input.into.start : null,
             input,
           ),
-        run: (p, step) => openDocument(getConfig(), deps, p, step),
+        run: (p, step) => openDocument(getConfig(), p, step),
       },
     ),
   };

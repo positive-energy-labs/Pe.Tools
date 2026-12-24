@@ -166,7 +166,7 @@ function observeRequests(tab: BrowserPage) {
         ["/pe/route-state/takeoffs/apply", null],
         ["/pe/capabilities host.status", slug],
         ["/call host.status", slug],
-        ["/pe/do op:aps.auth.token", slug],
+        ["/pe/do op:instances.inspect-copy", slug],
         ["/pe/reads/value host.resource", slug],
         ["/pe/do page:@pages/opened-visible", slug],
       ]);
@@ -182,7 +182,7 @@ async function verifyPageCalls(tab: BrowserPage, origin: string) {
     const pe = Reflect.get(frame, "pe");
     const found = await pe.find("host.status");
     await pe.read("host.status");
-    const denied = await pe.do("op:aps.auth.token").then(
+    const denied = await pe.do("op:instances.inspect-copy").then(
       () => null,
       (error: Error) => error.message,
     );
@@ -195,7 +195,7 @@ async function verifyPageCalls(tab: BrowserPage, origin: string) {
   console.log("Page origin, find and refusal", result);
   assert.equal(result.origin, origin);
   assert.equal(result.found, true);
-  assert.match(result.denied, /Page cannot obtain the Autodesk token/);
+  assert.match(result.denied, /does not declare Internal leaf/);
 }
 
 async function verifyWork(tab: BrowserPage, service: string, reopened: boolean) {

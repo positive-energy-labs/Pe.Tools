@@ -489,12 +489,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         });
         expect(response.status, path).toBe(409);
       }
-      for (const forbiddenKey of [
-        "host.shell.open",
-        "settings.tiers.write",
-        "pod.member.write",
-        "aps.auth.token",
-      ]) {
+      for (const forbiddenKey of ["host.shell.open", "settings.tiers.write", "pod.member.write"]) {
         const res = await fetch(`${booted.baseUrl}/call`, {
           method: "POST",
           headers: pageHeaders,

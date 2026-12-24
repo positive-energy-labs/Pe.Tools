@@ -439,8 +439,6 @@ export function gatewayExecutor(
             case "host.shell.open":
             case "pointers.point":
             case "pointers.dismiss":
-            case "aps.auth.login":
-            case "aps.auth.logout":
               break;
             default:
               return yield* productRefusal(`'${key}' has no declared external effect adapter`);
