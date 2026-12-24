@@ -15,6 +15,7 @@ import {
   rawHttp,
   SESSION_ID,
 } from "./action-host.ts";
+import { typeOverUnansweredSave } from "./unanswered-save.ts";
 
 const examples = resolve(import.meta.dirname, "../../../../examples/pods");
 const shots = process.env.PE_POD_EXAMPLES_SHOTS ?? join(tmpdir(), "pe-pod-examples");
@@ -26,6 +27,7 @@ const pages = [
     box: '[data-cell="maxElements"]',
     first: "2000",
     second: "3000",
+    third: "3500",
     peas: 4000,
     kept: Number,
   },
@@ -36,6 +38,7 @@ const pages = [
     box: "#note",
     first: "Level 2 return reads low",
     second: "Level 2 return is fine",
+    third: "Level 2 return reads high",
     peas: "Pea measured 14 fittings",
     kept: String,
   },
@@ -43,7 +46,7 @@ const pages = [
 
 test.each(pages)(
   "Chromium: $pod opens with no model, keeps a typed $cell for one model over a reload, undoes only the person's own and shows Pea's",
-  async ({ pod, page: name, cell, box, first, second, peas, kept }) => {
+  async ({ pod, page: name, cell, box, first, second, third, peas, kept }) => {
     const owner = join(webClient, "pe-web-build.json");
     expect(
       existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
@@ -156,6 +159,30 @@ test.each(pages)(
       await expect.poll(value).toBe(first);
       await input.shot(join(shots, `${pod}-2-undone.png`));
 
+      const pageHolds = async () =>
+        JSON.parse(
+          await tab.evaluate(async (id) => {
+            const own = document.querySelector("iframe")!.contentWindow as never as {
+              eval(name: string): Promise<{ get(name: string): unknown }>;
+            };
+            return JSON.stringify((await own.eval("kept")).get(id) ?? null);
+          }, cell),
+        );
+      for (const again of [first, third]) {
+        await typeOverUnansweredSave(tab, {
+          save: async () => {
+            await type(second);
+            await leave();
+          },
+          type: () => type(again),
+          redrawn: () => expect.poll(pageHolds).toMatchObject({ value: kept(second) }),
+          saveAgain: leave,
+        });
+        await expect.poll(stored).toMatchObject({ value: kept(again) });
+        expect(await value()).toBe(again);
+        expect(await said()).toBe("");
+      }
+
       const pea = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-bearer" });
       await type(second);
       const edited = await pea.callTool("pe_do", {
@@ -167,24 +194,7 @@ test.each(pages)(
       });
       expect(edited.parsed, edited.text).toMatchObject({ ok: true, result: { ok: true } });
       await expect.poll(stored).toMatchObject({ value: peas, by: "pea" });
-      await expect
-        .poll(async () => {
-          const cells = await tab.evaluate(
-            async (id) =>
-              JSON.stringify(
-                (
-                  await (
-                    document.querySelector("iframe")!.contentWindow as never as {
-                      pe: { cells(): Promise<{ get(name: string): unknown }> };
-                    }
-                  ).pe.cells()
-                ).get(id),
-              ),
-            cell,
-          );
-          return JSON.parse(cells);
-        })
-        .toMatchObject({ value: peas });
+      await expect.poll(pageHolds).toMatchObject({ value: peas });
       expect(await value()).toBe(second);
       await leave();
       await expect.poll(said).toMatch(/while you were typing/);

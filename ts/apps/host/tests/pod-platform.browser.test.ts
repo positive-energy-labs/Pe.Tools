@@ -15,6 +15,7 @@ import { lastPersonState, sawPerson } from "../src/last-person.ts";
 import { bootHost, DOC_KEY, jsonReply } from "./action-host.ts";
 import { reconcilePackageChanges } from "../src/pod-index.ts";
 import { settle } from "./effect-test.ts";
+import { typeOverUnansweredSave } from "./unanswered-save.ts";
 
 const shots = process.env.PE_POD_PLATFORM_SHOTS ?? join(tmpdir(), "pe-pod-platform");
 const FOLDER = "Projects/clinic";
@@ -248,18 +249,27 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
       .poll(async () => (await consume()).rows[0].values.velocity)
       .toEqual({ value: 1.02, unit: "ft/s" });
 
-    await inFrame(page, `{ ${field("Pipe 2")}.focus(); }`);
-    await input.press("4");
-    await input.press("Enter");
+    const typeInPipe2 = async (...keys: string[]) => {
+      await inFrame(page, `{ ${field("Pipe 2")}.focus(); ${field("Pipe 2")}.select(); }`);
+      for (const key of keys) await input.press(key);
+    };
+    const velocity = async () => (await consume()).rows[1].values.velocity.value;
+    const typeOver = async (first: string, ...second: string[]) => {
+      const before = await velocity();
+      await typeOverUnansweredSave(page, {
+        save: () => typeInPipe2(first, "Enter"),
+        type: () => typeInPipe2(...second),
+        redrawn: () => expect.poll(velocity).not.toBe(before),
+        saveAgain: () => input.press("Enter"),
+      });
+    };
+    await typeOver("6", "Backspace");
+    await expect.poll(async () => (await grid())[2]?.[3]).toBe("");
+    expect(await shown("Pipe 2")).toBe("");
+    await typeOver("4", "-", "1");
+    await expect.poll(says).toMatch(/0/);
     await expect.poll(async () => (await grid())[2]?.[3]).toBe("4");
     await input.shot(join(shots, "2-typed-both-sides-1600.png"));
-
-    await inFrame(page, `{ ${field("Pipe 2")}.focus(); ${field("Pipe 2")}.select(); }`);
-    await input.press("-");
-    await input.press("1");
-    await input.press("Enter");
-    await expect.poll(says).toMatch(/0/);
-    expect((await grid())[2]?.[3]).toBe("4");
     await inFrame(page, `{ ${field("Pipe 2")}.value = "4"; }`);
 
     await expect
@@ -276,6 +286,8 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     expect(files()).toEqual([]);
     await pressRecord("Pipe 2");
     await expect.poll(says).toBe("Nothing is chosen for this element yet");
+    await inFrame(page, `{ ${field("Pipe 2")}.focus(); ${field("Pipe 2")}.value = "-1"; }`);
+    await inFrame(page, `{ ${field("Pipe 1")}.focus(); }`);
     await pressRecord("Pipe 1");
     await expect.poll(() => files().length).toBe(1);
     expect(JSON.parse(readFileSync(join(decisions, files()[0]!), "utf8"))).toMatchObject({
@@ -291,6 +303,7 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     await expect
       .poll(() => inFrame(page, `win.document.querySelector("#pipes").textContent`))
       .toContain("3 in by ana@firm");
+    await expect.poll(says).toMatch(/0/);
 
     await inFrame(page, `{ win.mine = await win.pe.cells(); }`);
     const mine = (run: string) => inFrame<any>(page, `win.mine.${run}`);
@@ -300,12 +313,17 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
       values: [{ element: P1, value: 3, unit: "in", by: "ana@firm", contested: false }],
     });
     sawAs("ben@firm");
+    await inFrame(page, `{ ${field("Pipe 1")}.focus(); ${field("Pipe 1")}.select(); }`);
+    await input.press("9");
     await inFrame(
       page,
       `{ const ben = await win.pe.cells(); await ben.recorded("chosen"); await ben.set("chosen", 5, "${P1}"); win.ben = await ben.record("chosen", "${P1}"); }`,
     );
     expect(await inFrame(page, "win.ben")).toEqual({ ok: true });
     await expect.poll(async () => (await mine(`get("chosen", "${P1}")`))?.value).toBe(5);
+    await expect.poll(async () => (await consume()).rows[0].values.velocity.value).toBeLessThan(1);
+    await input.press("Enter");
+    await expect.poll(says).toMatch(/^This changed to 5 while you were typing\./);
     const stale = await mine(`record("chosen", "${P1}")`);
     expect(stale).toMatchObject({
       ok: false,
@@ -408,8 +426,12 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     await input.shot(join(shots, "3-grid-narrow-620.png"));
     await size(page, 1600, 900);
 
-    expect(await inFrame(page, `win.pe.withdraw("${PIPES}")`)).toEqual({ ok: true });
-    await expect.poll(async () => (await consume()).ok).toBe(false);
+    await expect
+      .poll(async () => {
+        expect(await inFrame(page, `win.pe.withdraw("${PIPES}")`)).toEqual({ ok: true });
+        return (await consume()).ok;
+      })
+      .toBe(false);
     expect(await publish(page, PIPES, [row(whole)])).toEqual({ ok: true });
     expect((await consume()).rows).toHaveLength(1);
 
