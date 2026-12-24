@@ -4,6 +4,8 @@ Content homes: where Pods, Pages, Catalogs, settings and keys live, how a second
 
 ## Decided
 
+- 2026-12-24, a model's stamp says where it was bound, and `ProjectStamp.SameCentral` decides whether the open model is still that one by where the two paths end, never by their text. It drops the part that differs by PC (a drive letter, a UNC server name) and compares the rest without case. Same drive letter, or two UNC paths: the rest must be equal. Different letters, or a letter against UNC: the shorter rest must be the tail of the longer, because a letter can be mapped to any depth of a share. Cloud models compare by model GUID. An unsaved or detached model gives no evidence and is never asked. A model that is not workshared uses its own file path.
+- 2026-12-24, what that rule cannot tell apart. A copy reached by another drive letter is taken for the original whenever its path ends the same way, and then shares the original's decisions unasked: `P:\2026\Clinic.rvt` copied to `E:\Clinic.rvt` is not asked, nor is `P:\2026\Clinic.rvt` copied to `Q:\Backup\2026\Clinic.rvt`. The same share and path on a second server reads as the same central. One letter mapped at different depths on two PCs asks on both. A file central published to the cloud always asks. This was accepted over asking on every PC, where one "copy" answer forks the team's set.
 - 2026-12-24, owner, recorded decisions are shared as write-once files in the project home, one per decision, named by content hash ([ADR 0079](../../adr/0079-recorded-decisions-are-write-once-files-in-the-project-home.md)). Receipts and snapshots were kept out: "I just dont want to grow a bunch of new SoT."
 - 2026-12-01, the Content homes form retries failed reads and enables saving after a successful load. Updates keep omitted choices and clear only explicitly blanked fields.
 - 2026-12-01, rejected host state reads as the current default. Only an explicit save changes its bytes, and an unavailable read blocks that save. See [ADR 0065](../../adr/0065-reset-only-rejected-host-state.md).
@@ -109,6 +111,7 @@ All under `<install folder>\state\` for the installed product, and `<checkout>\.
 
 ## Tried & rejected
 
+- 2026-12-24, comparing the stamped central path to the open one as raw text: one central opened by UNC, by a mapped drive and by another Drive letter differs on every PC, so each would be asked "moved or copy", and one "copy" answer forks the team's decision set.
 - 2026-11-11, a home qualifier on addresses (`home/kind/name`): it changes the frozen names (the contribution key `member:@<pod>/<path>`, the SubjectRef name tuple, the `/pods` `member` field) and puts a machine-local fact into Work keys. The duplicate-id refusal ends shadowing with no qualifier.
 - 2026-11-11, a firm-home cloud index (one file per project in the firm home, keyed by `projectGuid`): the owner ruled that the model points at the humans' folder. Revisit the index only if the model pointer cannot meet the project's copy and move cases in [the homes journeys](JOURNEYS.md).
 - 2026-11-11, backup files inside a home (`<home>/.pe/prior/…`, `.bak`): on a synced drive they sync, clutter, and become authored content. Prior bytes go to the writer's local blob store.
@@ -120,6 +123,7 @@ All under `<install folder>\state\` for the installed product, and `<checkout>\.
 
 ## Owed
 
+- What Revit reports as the central path on each PC has not been measured. `ProjectStamp.SameCentral` assumes it varies by how that PC reached the share. Open one real central by UNC and by a mapped drive and record `GetWorksharingCentralModelPath` each way; if Revit always resolves to UNC, the tail rule for different letters can be tightened and the copies it misses shrink.
 - A script refused at the write door is told to run the product command but not which one, because `HomeDoor` in `dotnet/Pe.Shared.Product/NativeHomeAttribute.cs` sits below the operation registry and the product declarations. A handler that starts its own thread without `HomeDoor.Carry` is refused as running no operation, which fails closed.
 - Catalog source hash, `ts/packages/host-contracts/scripts/ops-catalog-hash.ts:71`. The document-cache changes in `28718f1c` changed the hashed C# sources. Regenerate the catalog at integration.
 - Native home freshness guard, `ts/tests/repo-guards/src/product-assembly.guard.test.ts:26`. This guard invokes the same stale catalog source hash and clears when the catalog is regenerated.
