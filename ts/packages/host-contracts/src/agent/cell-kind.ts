@@ -30,9 +30,10 @@ export function diffCell<T, Row>(
   if (rows && before !== undefined && after !== undefined) {
     const keyed = (value: T) => new Map(rows.of(value).map((row) => [rows.key(row), row]));
     const [was, now] = [keyed(before), keyed(after)];
-    return [...new Set([...was.keys(), ...now.keys()])].flatMap((key) =>
+    const changes = [...new Set([...was.keys(), ...now.keys()])].flatMap((key) =>
       diffCell(rows.kind, was.get(key), now.get(key), [...path, key]),
     );
+    if (changes.length) return changes;
   }
   if (before !== undefined && after !== undefined && kind.same(before, after)) return [];
   return [

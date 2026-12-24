@@ -8,26 +8,29 @@ export const decisionSetIdSchema = z
   .brand<"DecisionSetId">();
 export type DecisionSetId = z.output<typeof decisionSetIdSchema>;
 
-export const decisionSubjects = subjectCodec(decisionSetIdSchema);
+export const decisionSubjects = subjectCodec(z.literal(""));
 type DecisionSubjectRef = ReturnType<typeof decisionSubjects.subjectOf>;
 export const decisionSubjectSchema = z
   .string()
-  .refine((code) => decisionSubjects.decode(code).ok, {
-    message: "not a canonical SubjectRef code whose source and placement name decision sets",
-  })
+  .refine(
+    (code) => {
+      const ref = decisionSubjects.decode(code);
+      return ref.ok && ref.value.source === undefined;
+    },
+    {
+      message:
+        "not a canonical SubjectRef code relative to its decision set: no source, empty host",
+    },
+  )
   .brand<"DecisionSubject">();
 export type DecisionSubject = z.output<typeof decisionSubjectSchema>;
 export const decisionSubject = (ref: DecisionSubjectRef): DecisionSubject =>
   decisionSubjectSchema.parse(decisionSubjects.subjectCode(ref));
-export const linkedElement = (
-  set: DecisionSetId,
-  linkInstance: UniqueId,
-  element: UniqueId,
-): DecisionSubject =>
+export const linkedElement = (linkInstance: UniqueId, element: UniqueId): DecisionSubject =>
   decisionSubject({
     keyKind: "UniqueId",
     key: uniqueIdSchema.parse(element),
-    placement: { host: set, links: [uniqueIdSchema.parse(linkInstance)] },
+    placement: { host: "", links: [uniqueIdSchema.parse(linkInstance)] },
   });
 
 const name = z.string().regex(/^[A-Za-z][A-Za-z0-9._-]*$/);

@@ -7,7 +7,6 @@ import {
 } from "./decision-key.ts";
 import { readingNameSchema, readingValueSchema } from "./reading-handle.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
-import { uniqueIdSchema } from "./subject-code.ts";
 
 export const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 const setOf = <S extends z.ZodType<string>>(item: S, min = 0) =>
@@ -24,7 +23,7 @@ const basisSchema = z.strictObject({
       values: z.record(z.string().min(1), readingValueSchema),
     }),
   ),
-  covers: setOf(uniqueIdSchema),
+  covers: setOf(decisionSubjectSchema),
   calc: z.string().min(1),
 });
 const fingerprintSchema = z.record(
@@ -49,7 +48,7 @@ export const decisionSchema = z.discriminatedUnion("kind", [
     unit: z.string().min(1).optional(),
     replaces: setOf(sha256Schema),
     basis: basisSchema.optional(),
-    fingerprints: z.record(uniqueIdSchema, fingerprintSchema).optional(),
+    fingerprints: z.record(decisionSubjectSchema, fingerprintSchema).optional(),
     citation: sha256Schema.optional(),
   }),
   z.strictObject({
@@ -95,6 +94,7 @@ export function standing(filesOfOneKey: readonly DecisionFile[]) {
   const open = filesOfOneKey.filter((file) => !replaced.has(file.sha256)).sort(laterFirst);
   return {
     open,
+    replaces: open.map((file) => file.sha256),
     contested: new Set(open.map(says)).size > 1,
     inEffect: open[0]?.decision.kind === "value" ? open[0] : null,
   };
