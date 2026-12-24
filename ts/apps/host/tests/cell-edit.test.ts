@@ -27,7 +27,7 @@ import { commands } from "@pe/product-catalog/actions";
 import { peaStanding } from "@pe/product-catalog/contracts";
 import { RouteWorkspace } from "@pe/runtime";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { z } from "zod";
@@ -122,7 +122,12 @@ async function open() {
   });
   await workspace.ready;
   const models: { projectHome: string }[] = [];
-  const edit = cellEditor({ workspace, documents: async () => models, admit: async () => null });
+  const edit = cellEditor({
+    workspace,
+    documents: async () => models,
+    admit: async () => null,
+    closed: () => null,
+  });
   const executors = settingsFileExecutors(Context.get(ctx, RevitFleet), {
     homesServices: ctx,
     workspace,
@@ -345,7 +350,15 @@ test("a setting in the user, project and firm file is staged the same way, basis
   expect(JSON.parse(readFileSync(join(user, "Settings", "pea.json"), "utf8"))).toMatchObject({
     standing: { fans: "apply" },
   });
+  const file = join(h.firm, "Settings", "ducts.json");
+  expect(JSON.parse(readFileSync(file, "utf8")).designFriction).toBe(0.12);
+
+  const elsewhere = JSON.stringify({ designFriction: 0.2 });
+  writeFileSync(file, elsewhere);
   expect(
-    JSON.parse(readFileSync(join(h.firm, "Settings", "ducts.json"), "utf8")).designFriction,
-  ).toBe(0.12);
+    await h.edit(h.request([{ target: friction, value: 0.3 }], [], "after"), h.by),
+  ).toMatchObject({ ok: true });
+  expect((await h.settings()).basis?.rawContent).toBe(elsewhere);
+  expect((await h.save(firmFile)).state).toBe("succeeded");
+  expect(JSON.parse(readFileSync(file, "utf8")).designFriction).toBe(0.3);
 });

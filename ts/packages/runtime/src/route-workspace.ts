@@ -248,7 +248,7 @@ export interface RouteWorkspaceRegistration extends Agent.HostWorkRegistration {
 export type StagedDraft = {
   readonly key: WorkKey;
   readonly seen?: number;
-  readonly basis?: unknown;
+  readonly basis?: (stored: unknown) => unknown;
   readonly cells: readonly {
     readonly target: Agent.CellTarget;
     readonly patches: readonly RouteStatePatch[];
@@ -482,10 +482,9 @@ export class RouteWorkspace {
             `No Work is registered for '${draft.key.route}'`,
             draft.cells.map(({ target }) => ({ target, reason: "No draft holds this cell" })),
           );
+        const basis = draft.basis?.(envelope.stored);
         const stored =
-          draft.basis === undefined || (envelope.stored as { basis?: unknown }).basis
-            ? envelope.stored
-            : { ...(envelope.stored as object), basis: draft.basis };
+          basis === undefined ? envelope.stored : { ...(envelope.stored as object), basis };
         held.push({ draft, registration, envelope: { ...envelope, stored } });
       }
       const stale = held.flatMap(({ draft, envelope }) =>

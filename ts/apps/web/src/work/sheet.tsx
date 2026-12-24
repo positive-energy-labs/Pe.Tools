@@ -243,11 +243,13 @@ export function Sheet({
         const reasons = new Map(
           outcome.cells?.map(({ target, reason }) => [cellTargetId(target), reason]),
         );
-        for (const { edit, write } of sent)
+        const reasonOf = ({ write }: (typeof sent)[number]) =>
+          reasons.get(cellTargetId(write.target));
+        for (const one of sent.filter(reasonOf)) no(one.edit, reasonOf(one)!);
+        for (const one of sent.filter((entry) => !reasonOf(entry)))
           no(
-            edit,
-            reasons.get(cellTargetId(write.target)) ??
-              (reasons.size ? "Not staged: another cell in this edit was refused" : outcome.error),
+            one.edit,
+            reasons.size ? "Not staged: another cell in this edit was refused" : outcome.error,
           );
       }
     }

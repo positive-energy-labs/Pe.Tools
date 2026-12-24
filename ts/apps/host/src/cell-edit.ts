@@ -77,6 +77,7 @@ export interface CellEditDeps {
   readonly workspace: RouteWorkspace;
   readonly documents: () => Promise<Documents>;
   readonly admit: (file: Extract<WorkKey, { binding: "file" }>["file"]) => Promise<string | null>;
+  readonly closed: (route: string) => string | null;
 }
 
 export function cellEditor(deps: CellEditDeps) {
@@ -85,7 +86,12 @@ export function cellEditor(deps: CellEditDeps) {
     const drafts = new Map<string, { -readonly [K in keyof StagedDraft]: StagedDraft[K] }>();
     const said = new Map<string, string>();
     const seen = (match: (key: WorkKey) => boolean) => request.seen.find(({ key }) => match(key));
-    const put = (key: WorkKey, target: CellTarget, patch: RouteStatePatch, basis?: unknown) => {
+    const put = (
+      key: WorkKey,
+      target: CellTarget,
+      patch: RouteStatePatch,
+      basis?: StagedDraft["basis"],
+    ) => {
       const address = workKey(key);
       const draft = drafts.get(address) ?? {
         key,
@@ -101,6 +107,8 @@ export function cellEditor(deps: CellEditDeps) {
     const inDraft = (edit: CellWrite, product: string, cell: string, subject?: string) => {
       const held = seen((key) => key.route === product);
       if (!held) return `Read ${product} Work first and send the revision you saw`;
+      const closed = deps.closed(product);
+      if (closed) return closed;
       const sheet = deps.workspace.sheet(product);
       const bound = sheet?.bindings[cell];
       const own = bound ? undefined : productCells(product)?.[cell];
@@ -152,14 +160,23 @@ export function cellEditor(deps: CellEditDeps) {
       const project =
         target.tier === "project" && openProject(key.file.home, await deps.documents());
       if (target.tier === "project" && !project) return "Open the project's model first";
-      let basis: unknown;
+      let basis: StagedDraft["basis"];
       try {
         const saved = settingsFileBytes({
           owner: target.owner,
           tier: target.tier,
           pointer: project ? project.pointer : null,
         });
-        basis = { file: key.file, rawContent: saved.rawContent ?? "{}", sha256: saved.sha256 };
+        const read = { file: key.file, rawContent: saved.rawContent ?? "{}", sha256: saved.sha256 };
+        basis = (stored) => {
+          const { basis: held, fields = {} } = stored as {
+            basis?: unknown;
+            fields?: Record<string, { edit?: unknown } | undefined>;
+          };
+          return held && Object.values(fields).some((field) => field?.edit != null)
+            ? undefined
+            : read;
+        };
       } catch (error) {
         return message(error);
       }
@@ -188,21 +205,17 @@ export function cellEditor(deps: CellEditDeps) {
         reason = inDraft(edit, target.product, target.cell, target.subject);
       else {
         const product = request.product;
-        const cell =
-          product &&
-          Object.entries<{ readonly home: Placement }>(
-            deps.workspace.sheet(product)?.bindings ?? productCells(product) ?? {},
-          ).find(
-            ([, b]) => b.home.at === "parameter" && b.home.parameter === target.parameter,
-          )?.[0];
+        const cells = Object.entries<{ readonly home: Placement }>(
+          (product && (deps.workspace.sheet(product)?.bindings ?? productCells(product))) || {},
+        ).filter(([, b]) => b.home.at === "parameter" && b.home.parameter === target.parameter);
         reason = !product
           ? "Name the product whose draft holds this parameter"
-          : !cell
-            ? `${product} declares no cell on the parameter ${target.parameter}`
+          : cells.length !== 1
+            ? `${product} declares ${cells.length || "no"} cells on the parameter ${target.parameter}`
             : inDraft(
                 edit,
                 product,
-                cell,
+                cells[0]![0],
                 subjectCode({ keyKind: "UniqueId", key: target.element }),
               );
       }

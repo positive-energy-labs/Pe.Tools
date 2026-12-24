@@ -71,8 +71,8 @@ export function assembleProducts(products: readonly Declared[]) {
     .map((product) => standing(product.id));
   const declared = [
     platformSettingOwners,
-    { pea: { bindings: acting, ...settingOwner(acting) } },
     ...products.map((product) => product.settingOwners),
+    { pea: { bindings: acting, ...settingOwner(acting) } },
   ];
   assertUniqueProductKeys("settings owner", declared);
   const owners: Readonly<Record<string, SettingOwner>> = Object.assign({}, ...declared);

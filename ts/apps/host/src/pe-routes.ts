@@ -283,7 +283,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
   // TODO: 2026-12-21 Pass the same Pods roots as command admission before supporting custom roots in route options.
   const homes = fileHomes(openDocuments, undefined, options.projectFolders);
 
-  const editCells = cellEditor({ workspace: work, documents: openDocuments, admit: homes.admit });
+  const editCells = cellEditor({
+    workspace: work,
+    documents: openDocuments,
+    admit: homes.admit,
+    closed: (route) => hostAuthoredRefusal(work.spec(route)) ?? null,
+  });
 
   const runWorkWrite =
     <T>(
