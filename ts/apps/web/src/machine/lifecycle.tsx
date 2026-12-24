@@ -143,14 +143,12 @@ function lifecycleRequest(command: Command, session: MachineSession, policy: Pol
 export function useLifecycle({
   session,
   refusal,
-  hr = true,
 }: {
   session: MachineSession;
   refusal?: string | null;
-  hr?: boolean;
 }): { verbs: ReactNode; strip: ReactNode } {
   const [stopOpen, setStopOpen] = useState(false);
-  const [hrOpen, setHrOpen] = useState(false);
+  const [restartOpen, setRestartOpen] = useState(false);
   const [outcome, setOutcome] = useState<{
     kind: OpenOutcome["kind"] | "error";
     detail: string;
@@ -169,7 +167,7 @@ export function useLifecycle({
       setOutcome({ kind: "error", detail: String(caught) });
     } finally {
       if (command === "stop") setStopOpen(false);
-      else setHrOpen(false);
+      else setRestartOpen(false);
     }
   };
   const selector = selectorWords(row);
@@ -183,11 +181,11 @@ export function useLifecycle({
   const target = `Revit ${row.year} ${nameOf(row)}${pid ? ` · pid ${pid}` : ""}`;
   const verbs = (
     <>
-      {hr && row.shape.reload === "hot" ? (
+      {phase === "ready" && row.shape.reload === "hot" ? (
         <Arm
-          open={hrOpen}
-          onOpenChange={setHrOpen}
-          {...{ label: "hr", refusal: blocked, busy, target }}
+          open={restartOpen}
+          onOpenChange={setRestartOpen}
+          {...{ label: "restart", refusal: blocked, busy, target }}
           hint={`pe-revit session hr ${selector} --restart --unsaved ${keeps ? "keep" : "discard"}`}
           commit={keeps ? "restart, save first" : "restart, discard edits"}
           says={

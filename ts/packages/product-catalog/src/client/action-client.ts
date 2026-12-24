@@ -19,18 +19,18 @@ import {
 } from "@pe/host-contracts/agent";
 import { commands, type SemanticActionKey } from "../product-actions.generated.ts";
 
-async function refusedAdmission(id: string, response: Response) {
+async function refusedAdmission(response: Response) {
   const problem = await readPeError(response);
   const notDispatched =
     (problem.details as { notDispatched?: unknown } | null)?.notDispatched === true;
   const typed = z.object({ refusal: refusalSchema }).safeParse(problem.details);
   if (!typed.success)
-    return Object.assign(Error(`Action '${id}' refused: ${problem.message}`), {
+    return Object.assign(Error(problem.message), {
       notDispatched,
     });
   const { reason, remedy } = typed.data.refusal;
   const said = remedy && !reason.includes(remedy) ? `${reason} ${remedy}` : reason;
-  return Object.assign(Error(`Action '${id}' refused. ${said}`), {
+  return Object.assign(Error(said), {
     refusal: typed.data.refusal,
     notDispatched,
   });
@@ -154,7 +154,7 @@ export async function submitAction(
       continue;
     }
     if (!response.ok) {
-      const refusal = await refusedAdmission(admission.id, response);
+      const refusal = await refusedAdmission(response);
       if (response.status < 500 && refusal.notDispatched) forget(slot, admission.id);
       throw refusal;
     }

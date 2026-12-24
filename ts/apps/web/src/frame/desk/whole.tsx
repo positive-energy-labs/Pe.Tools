@@ -12,7 +12,8 @@ import { HELP_CHORD, useFace } from "../desk";
 import { glyph } from "./desk";
 import { useShellLine, type ShellLine } from "../line-scope";
 import { RegisterRows } from "../register-rows";
-import { recentRefusal, recentRevitTargets, useDeskReadings, useRevitLaunch } from "./model";
+import { OpenReview } from "./open-review";
+import { askOf, recentRefusal, recentRevitTargets, useDeskReadings, useRevitLaunch } from "./model";
 
 export function WholeDesk(props: {
   top: ReactNode;
@@ -42,7 +43,8 @@ function Body({
   const line = useShellLine();
   const { face, toggle } = useFace();
   const { sessions, idle, recents, years } = useDeskReadings();
-  const { start, open, outcome } = useRevitLaunch();
+  const launch = useRevitLaunch();
+  const { start, setAsk, outcome } = launch;
   useEffect(() => {
     if (!revealed) return;
     const row = table.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(revealed)}"]`);
@@ -112,7 +114,7 @@ function Body({
                         kind="quiet"
                         label={`Open ${recent.title} in ${label}`}
                         refusal={refusal}
-                        onPress={() => open(recent.selector, into)}
+                        onPress={() => setAsk(askOf(recent, into))}
                       >
                         {label}
                       </Button>
@@ -127,6 +129,7 @@ function Body({
           )}
         </div>
       </Scroll>
+      <OpenReview launch={launch} />
       {foot}
     </>
   );

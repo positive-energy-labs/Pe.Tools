@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   instancesActions,
+  openPlanSchema,
   type InstancesStart,
   type MachineSession,
   type DocumentKey,
@@ -14,6 +15,8 @@ import { modelRows, type Recents } from "#/machine/open-model";
 import { executionRefusal, nameOf, pidOf, selectionOf } from "#/machine/session";
 import { useMachine } from "#/machine/use-machine";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
+import { commandTarget } from "@pe/product-catalog/actions";
+import { sendOnce } from "#/work/use-command";
 import { useShellLine, type ShellLine } from "../line-scope";
 
 export function useDeskReadings() {
@@ -33,8 +36,9 @@ export function useDeskReadings() {
   return { recents, sessions, idle, years };
 }
 
-export const recentRefusal = (recent: { cloud: boolean }) =>
-  recent.cloud
+const CLOUD_IDENTITY = /^cld:\/\/[^/]+\/\{[0-9a-f-]{36}\}[^/]+\/\{[0-9a-f-]{36}\}[^/]+$/i;
+export const recentRefusal = (recent: { cloud: boolean; selector: string }) =>
+  recent.cloud && !CLOUD_IDENTITY.test(recent.selector)
     ? "Reopen this cloud document in Revit. Recent files lack its cloud identity."
     : undefined;
 
@@ -72,8 +76,54 @@ export function recentRevitTargets(
   ];
 }
 
+const FILE_CHOICES = [
+  { value: "attached", label: "Attached", input: { detach: false } },
+  { value: "detached", label: "Detached", input: { detach: true } },
+];
+const CLOUD_CHOICES = [
+  { value: "keep", label: "Keep unsynced work", input: { unsynced: "keep" } },
+  { value: "discard", label: "Discard unsynced work", input: { unsynced: "discard" } },
+];
+
+export type OpenAsk = Readonly<{
+  title: string;
+  source: string;
+  cloud: boolean;
+  into: RevitDestination;
+  choice?: string;
+  refused?: string;
+}>;
+export const choicesOf = ({ cloud, source }: OpenAsk) =>
+  cloud ? CLOUD_CHOICES : /\.rvt$/i.test(source) ? FILE_CHOICES : [];
+
+export const askOf = (
+  recent: { title: string; selector: string; cloud: boolean },
+  into: RevitDestination,
+): OpenAsk => ({ title: recent.title, source: recent.selector, cloud: recent.cloud, into });
+
+const openRequest = (ask: OpenAsk, choice?: string, plan?: string) =>
+  instancesActions["instances.open"].input.parse({
+    source: ask.source,
+    into: ask.into,
+    copy: false,
+    ...choicesOf(ask).find(({ value }) => value === choice)?.input,
+    plan,
+  });
+
+export async function readOpenPlan(ask: OpenAsk, choice?: string) {
+  const key = "instances.plan-open";
+  const request = openRequest(ask, choice);
+  const outcome = await sendOnce(key, commandTarget(key, request), request);
+  if (outcome.kind === "done") return { plan: openPlanSchema.parse(outcome.result) };
+  return {
+    refusal:
+      outcome.kind === "failed" ? outcome.error : "Pe.Tools did not answer. Cancel and try again.",
+  };
+}
+
 export function useRevitLaunch() {
   const owner = useOpenOwner();
+  const [ask, setAsk] = useState<OpenAsk | null>(null);
   const [outcome, say] = useState<{
     kind: OpenOutcome["kind"] | "busy" | "error";
     label: string;
@@ -82,22 +132,28 @@ export function useRevitLaunch() {
     kind: "open" | "start",
     request: Readonly<Record<string, unknown>>,
     label: string,
+    refused?: (reason: string) => void,
   ) => {
     say({ kind: "busy", label });
     void owner
       .control(kind, { request, refusal: null })
       .run()
-      .then(say)
+      .then((result) => {
+        say(result);
+        if (result.kind === "refused") refused?.(result.label);
+      })
       .catch((error: unknown) => say({ kind: "error", label: String(error) }));
   };
   return {
     start: (year: number) => run("start", newRevit(year), `Starting Revit ${year}…`),
-    open: (source: string, into: RevitDestination) =>
-      run(
-        "open",
-        instancesActions["instances.open"].input.parse({ source, into, copy: false }),
-        "Opening document…",
-      ),
+    ask,
+    setAsk,
+    open: (asked: OpenAsk, plan: string, choice?: string) => {
+      setAsk(null);
+      run("open", openRequest(asked, choice, plan), "Opening document…", (refused) =>
+        setAsk({ ...asked, choice, refused }),
+      );
+    },
     outcome,
     say,
   };
