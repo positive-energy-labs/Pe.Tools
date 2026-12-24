@@ -144,7 +144,9 @@ public readonly record struct Frame3(Vec3 Origin, Vec3 X, Vec3 Y, Vec3 Z) {
                     triangles.Add(placed);
                     box = box.Include(placed.A).Include(placed.B).Include(placed.C);
                 }
-                rows.Add(row with { Source = sourceIndex, Box = box });
+                Aabb? extent = row.Extent is { } e
+                    ? this.Bounds(new(e.MinX, e.MinY, e.MinZ), new(e.MaxX, e.MaxY, e.MaxZ)).Union(box) : null;
+                rows.Add(row with { Source = sourceIndex, Box = box, Extent = extent });
             }
             offset += row.Triangles;
         }

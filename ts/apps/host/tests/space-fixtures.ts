@@ -55,14 +55,15 @@ export function encodeSolidBoxChunk(opts: {
   const uidBytes = Buffer.from(opts.uniqueId, "utf8");
   const catBytes = Buffer.from(opts.category, "utf8");
 
-  const rowSize = 8 + 4 + uidBytes.byteLength + 4 + catBytes.byteLength + 1 + 1 + 48 + 4 + 4 + 1;
+  const rowSize =
+    8 + 4 + uidBytes.byteLength + 4 + catBytes.byteLength + 1 + 1 + 48 + 4 + 4 + 1 + 1;
   const totalBytes = 16 + rowSize + triCount * 72;
   const buf = Buffer.alloc(totalBytes);
   let off = 0;
 
   buf.write("PESG", off, 4, "ascii");
   off += 4;
-  buf.writeUInt16LE(1, off);
+  buf.writeUInt16LE(2, off);
   off += 2;
   buf.writeUInt8(0, off);
   off += 1;
@@ -104,6 +105,8 @@ export function encodeSolidBoxChunk(opts: {
   off += 4;
   buf.writeUInt8(0, off);
   off += 1;
+  buf.writeUInt8(0, off);
+  off += 1;
 
   for (const [x, y, z] of verts) {
     buf.writeDoubleLE(x, off);
@@ -134,7 +137,7 @@ export function encodeSolidBoxChunk(opts: {
       rowCount: 1,
       triangleCount: triCount,
       hasCurves: false,
-      formatVersion: 1,
+      formatVersion: 2,
     },
   };
 }

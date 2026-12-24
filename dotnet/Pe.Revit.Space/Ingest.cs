@@ -78,7 +78,8 @@ internal static class Ingest {
             sawSolid ? PrimKind.Solid : PrimKind.Mesh,
             box,
             count,
-            HeightRole: HeightRoles.Of(e.Category?.Id.Value(), e is ImportInstance));
+            HeightRole: HeightRoles.Of(e.Category?.Id.Value(), e is ImportInstance),
+            Extent: miss.Failed ? null : (body ?? e.ElementBounds(xf))?.Union(box));
     }
 
     private static void Read(Element e, Options o, Transform xf, int prim, List<Tri> sink, ref bool sawSolid, SceneBudget? budget, SymbolMeshes? symbols, GeometryRead miss, GeometryLedger.SourceLedger? ledger) {

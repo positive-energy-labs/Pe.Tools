@@ -328,6 +328,53 @@ public sealed class SpaceReplayTests {
         Assert.That(openSweep.Clearance!.Segments.Single().Verdict, Is.EqualTo("UNKNOWN"));
     }
 
+    private static EncodedGeometryChunk EncodeOpenBox(Aabb box, Aabb? extent) {
+        var tris = Box(new(box.MinX, box.MinY, box.MinZ), new(box.MaxX, box.MaxY, box.MaxZ), 0)[..^1];
+        return SpaceGeometryChunkCodec.Encode(new ObservationKey("host-doc", "open", "v1", RepresentationKind.NativeMesh), "Ceilings",
+            [new PrimRow(0, 703, "open", "Ceilings", PrimKind.Solid, box, tris.Length, Extent: extent)], tris);
+    }
+
+    private static SpaceReplayResponse RouteStraightPast(EncodedGeometryChunk chunk) {
+        var (snap, chunks) = BuildSnapshot(reach: new Aabb(-10, -30, -10, 40, 40, 40),
+            placedSources: [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
+                new PlacedElementRef(703, "open", chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None)
+            ])], encodedChunks: [chunk]);
+        return SpaceReplay.Execute(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snap,
+            new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute with { CheckPolyline = StraightLine })), chunks);
+    }
+
+    [Test]
+    public void ReplayKeepsAnOpenShapeWhoseExtentAloneReachesTheCorridor() {
+        var outside = new Aabb(12, -20, 5, 16, -10, 7);
+        var reaches = RouteStraightPast(EncodeOpenBox(outside, outside with { MaxY = 12 })).Route!;
+        Assert.That(reaches.Certified, Is.Empty);
+        Assert.That(reaches.Advisory.Single().Verdict, Is.EqualTo(RouteVerdict.Unknown));
+        Assert.That(reaches.Advisory.Single().Obstacle!.SubjectUniqueId, Is.EqualTo("open"));
+        Assert.That(RouteStraightPast(EncodeOpenBox(outside, outside with { MaxY = 5 })).Route!.Certified, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void AChunkCarriesItsExtentAndAnOlderFormatIsRefused() {
+        var box = new Aabb(12, 2, 5, 16, 3, 7);
+        foreach (var extent in new Aabb?[] { null, box.Expand(1) }) {
+            var chunk = EncodeOpenBox(box, extent);
+            Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(chunk.Bytes, chunk.Ref, out var decoded, out var error), Is.True, error);
+            Assert.That(decoded!.Rows.Single().Extent, Is.EqualTo(extent));
+        }
+        Assert.Throws<ArgumentException>(() => EncodeOpenBox(box, box with { MaxX = double.PositiveInfinity }));
+        Assert.Throws<ArgumentException>(() => EncodeOpenBox(box, box with { MaxX = 13 }));
+
+        var current = EncodeOpenBox(box, null);
+        var old = current.Bytes.ToArray();
+        old[4] = 1;
+        var oldRef = current.Ref with { Sha256 = SpaceGeometryChunkCodec.ComputeSha256Hex(old) };
+        foreach (var stale in new[] { oldRef, oldRef with { FormatVersion = 1 } }) {
+            var refused = RouteStraightPast(new(old, stale));
+            Assert.That(refused.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.CorruptChunk));
+            Assert.That(refused.Gap.Reason, Does.Contain("version 1"));
+        }
+    }
+
     [Test]
     public void OmissionsUnloadedLinksIncompatibleRevisionsAndOverviewBoxesRefuseCertification() {
         var (unlocatedSnap, chunks) = BuildSnapshot(omissions: [new Omission(HostPlacement, "missing-wall", CoverageReason.FailedGeometry, null)]);

@@ -306,6 +306,71 @@ public sealed class SpaceRouteTests {
         Blocked(Capture(new(-5,-5,-1,45,25,13)).Solve(Corridor));
     }
 
+    private static Read Open(Aabb box, Aabb? extent, PrimKind kind = PrimKind.Solid, IReadOnlyList<Aabb>? more = null) {
+        var read = Capture(box, faces => faces[..^1], more: more);
+        read.Source.Rows[2] = read.Source.Rows[2] with { Kind = kind, Extent = extent };
+        return read;
+    }
+
+    private static void UnknownAt(SubjectExclusion subject, RouteAnswer answer) {
+        Unknown(answer);
+        Assert.That(answer.Advisory.Single().Obstacle, Is.EqualTo(subject));
+    }
+
+    [TestCase(PrimKind.Solid)]
+    [TestCase(PrimKind.Mesh)]
+    public void AnOpenShapeDoubtsOnlyTheRoutesThatMeetItsExtent(PrimKind kind) {
+        var drawn = new Aabb(14, 2, 3, 15, 3, 4);
+        var check = Corridor with { CheckPolyline = Straight };
+        var off = Open(drawn, new(12, 1, 2, 18, 9, 8), kind);
+        Assert.That(off.Solve(check).Certified, Has.Count.EqualTo(1), "one off the path changes nothing");
+        var across = Open(drawn, new(12, 1, 2, 18, 11, 8), kind);
+        UnknownAt(Body7, across.Solve(check));
+        Assert.That(across.Solve(Corridor).Certified.Single().LengthFt, Is.GreaterThan(28), "the search goes around the extent");
+        var blind = Open(drawn, null, kind).Solve(check);
+        Unknown(blind);
+        Assert.That(blind.Advisory.Single().Reason, Is.EqualTo("Unverified solid for body-7."));
+    }
+
+    [Test]
+    public void AProvenHitBeatsAnOpenShapeMetEarlierOnTheRoute() {
+        var read = Open(new(8, 9, 5, 9, 11, 7), new(8, 9, 5, 10, 11, 7), more: [Beam]);
+        var hit = read.Solve(Corridor with { CheckPolyline = Straight });
+        Blocked(hit);
+        Assert.That(hit.Advisory.Single().Obstacle, Is.EqualTo(new SubjectExclusion("doc", Host, "body-8")));
+    }
+
+    [Test]
+    public void APortOnAnOpenBodyIsUnknownWhereAClosedOneClears() {
+        var unit = new Aabb(.5, 9, 5, 2, 11, 7);
+        var leaves = Corridor with { From = Corridor.From with { Connection = Body7 }, CheckPolyline = Straight };
+        Assert.That(Capture(unit).Solve(leaves).Certified, Has.Count.EqualTo(1));
+        UnknownAt(Body7, Open(unit, unit).Solve(leaves));
+        UnknownAt(Body7, Open(unit, unit with { MaxX = 2.5 }).Solve(leaves));
+        UnknownAt(Body7, Open(new(.5, 2, 5, 1, 3, 7), new(.5, 2, 5, 1, 4, 7)).Solve(leaves));
+        var terminal = new Aabb(30, 9, 5, 31.5, 11, 7);
+        var lands = Corridor with { CheckPolyline = Straight };
+        Assert.That(Capture(terminal).Approach(lands, Body7, lands.To.Point).Certified, Has.Count.EqualTo(1));
+        UnknownAt(Body7, Open(terminal, terminal).Approach(lands, Body7, lands.To.Point));
+    }
+
+    [Test]
+    public void AnExtentNeverStandsInForAFailedReadOrBoundsItDoesNotHold() {
+        var drawn = new Aabb(14, 2, 3, 15, 3, 4);
+        var check = Corridor with { CheckPolyline = Straight };
+        foreach (var extent in new Aabb?[] { null, drawn }) {
+            var read = Open(drawn, extent);
+            var partial = read.Evidence.Acquisition.Select(a => a.SubjectUniqueId == "body-7"
+                ? a with { Outcome = AcquisitionOutcome.Partial, Reason = AcquisitionReason.Triangulate } : a).ToArray();
+            Unknown((read with { Evidence = read.Evidence with { Acquisition = partial } }).Solve(check));
+        }
+        foreach (var bad in new[] { drawn with { MaxX = 14.5 }, drawn with { MinY = double.NaN }, Aabb.Empty }) {
+            var answer = Open(drawn, bad).Solve(check);
+            Unknown(answer);
+            Assert.That(answer.Advisory.Single().Reason, Is.EqualTo("Invalid model bounds."));
+        }
+    }
+
     private static Triangle3[] Prism((double U, double V)[] outline, (int A, int B, int C)[] cap, double from, double to,
         Func<double, double, double, Vec3> at) {
         Vec3 P(int i, double s) => at(outline[i].U, outline[i].V, s);
