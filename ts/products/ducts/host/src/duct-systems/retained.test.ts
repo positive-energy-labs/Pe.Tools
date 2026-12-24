@@ -6,6 +6,7 @@ import {
   documentKeySchema,
   feedDep,
 } from "@pe/host-contracts/agent";
+import { servedCells } from "@pe/host-contracts/agent/slots";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
 import { BridgeWireFields } from "@pe/host-contracts/pe-revit-contract";
 import {
@@ -273,6 +274,59 @@ effectTest("changes to the label parameter and served slots each require a new w
     expect(model.walks).toBe(3);
     yield* network();
     expect(model.walks).toBe(3);
+  }),
+);
+
+effectTest("a staged criterion keeps the setting it replaces as its model value", () =>
+  Effect.gen(function* () {
+    const { pricing, ctx } = yield* boot;
+    const cellsOf = Effect.map(pricing, ({ value }) => servedCells(value) ?? []);
+    const gapOf = Effect.map(cellsOf, (cells) => cells.find((c) => c.binding === "autoJoinGapIn"));
+    const saved = { modelDrift: false, stagedDiffersFromModel: false };
+    expect(yield* gapOf).toMatchObject({ value: 3, model: 3, source: "default", pending: null });
+
+    const content = Context.get(ctx, ContentStore);
+    const firm = (yield* content.homes).find((home) => home.tier === "firm")!;
+    yield* content.write(
+      { ...firm, relPath: "Settings/ducts.json" },
+      new TextEncoder().encode(
+        JSON.stringify({ criteria: { autoJoinGapIn: 5, velocityLimitFpm: { return: 650 } } }),
+      ),
+      { priorSha256: null },
+    );
+    expect(yield* gapOf).toMatchObject({
+      value: 5,
+      model: 5,
+      source: "firm",
+      pending: null,
+      drift: saved,
+    });
+
+    const by = yield* writer(identity).pipe(Effect.provide(ctx));
+    const edit = (value: number) => ({ edit: { value, by: "human" as const } });
+    yield* Context.get(ctx, WorkWrite).put(
+      bindWork("duct-systems", key),
+      {
+        expectedRevision: 0,
+        doc: { autoJoinGapIn: edit(9), velocityReturnFpm: edit(800), healBoxIn: edit(36) },
+      },
+      by,
+    );
+    const staged = yield* cellsOf;
+    const at = (binding: string) => staged.find((c) => c.binding === binding);
+    const differs = { modelDrift: false, stagedDiffersFromModel: true };
+    expect(at("autoJoinGapIn")).toMatchObject({
+      value: 9,
+      model: 5,
+      source: "human",
+      pending: { value: 9 },
+      drift: differs,
+    });
+    expect(at("velocityReturnFpm")).toMatchObject({ value: 800, model: 650, drift: differs });
+    expect(at("healBoxIn")).toMatchObject({ value: 36, model: 36, drift: saved });
+    expect((yield* pricing).value).toMatchObject({
+      criteria: { autoJoinGapIn: { value: 9, source: "Work" } },
+    });
   }),
 );
 

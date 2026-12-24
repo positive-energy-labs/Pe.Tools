@@ -273,11 +273,13 @@ export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly St
               : false
             : (layer?.drift ?? "unknown");
       const stagedDiffersFromModel =
-        !edit || home.at === "local"
+        edit === undefined
           ? false
           : layer && layer.value !== undefined
             ? !same(edit.value, layer.value)
-            : "unknown";
+            : home.at === "local"
+              ? false
+              : "unknown";
       const layerSource = (): StateCellSource =>
         layer?.source === "work" ? (layer.by ?? "unknown") : (layer?.source ?? "model");
       const source: StateCellSource = edit
