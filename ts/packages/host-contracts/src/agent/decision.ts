@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   actorSchema,
   decisionKeySchema,
+  decisionSetIdSchema,
   decisionSubjectSchema,
   personKeySchema,
 } from "./decision-key.ts";
@@ -40,23 +41,45 @@ const common = {
   acceptedBy: personKeySchema.optional(),
   why: z.string(),
 };
-export const decisionSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    ...common,
-    kind: z.literal("value"),
-    value: z.json(),
-    unit: z.string().min(1).optional(),
-    replaces: setOf(sha256Schema),
-    basis: basisSchema.optional(),
-    fingerprints: z.record(decisionSubjectSchema, fingerprintSchema).optional(),
-    citation: sha256Schema.optional(),
-  }),
-  z.strictObject({
-    ...common,
-    kind: z.literal("withdrawal"),
-    replaces: setOf(sha256Schema, 1),
-  }),
+const valueSchema = z.strictObject({
+  ...common,
+  kind: z.literal("value"),
+  value: z.json(),
+  unit: z.string().min(1).optional(),
+  replaces: setOf(sha256Schema),
+  basis: basisSchema.optional(),
+  fingerprints: z.record(decisionSubjectSchema, fingerprintSchema).optional(),
+  citation: sha256Schema.optional(),
+});
+const withdrawalSchema = z.strictObject({
+  ...common,
+  kind: z.literal("withdrawal"),
+  replaces: setOf(sha256Schema, 1),
+});
+export const decisionSchema = z.discriminatedUnion("kind", [valueSchema, withdrawalSchema]);
+const stamped = { v: true, recordedBy: true, recordedAt: true, replaces: true } as const;
+export const decisionDraftSchema = z.discriminatedUnion("kind", [
+  valueSchema.omit(stamped),
+  withdrawalSchema.omit(stamped),
 ]);
+export type DecisionDraft = z.output<typeof decisionDraftSchema>;
+
+const place = { folder: z.string().min(1).optional(), set: decisionSetIdSchema.optional() };
+const authored = { proposedBy: true, acceptedBy: true } as const;
+export const decisionsReadRequestSchema = z.strictObject({
+  ...place,
+  key: decisionKeySchema.optional(),
+});
+export const decisionsRecordRequestSchema = z.strictObject({
+  ...place,
+  decision: z.discriminatedUnion("kind", [
+    valueSchema.omit(stamped).omit(authored),
+    withdrawalSchema.omit(stamped).omit(authored),
+  ]),
+  saw: z.array(sha256Schema),
+  proposedBy: actorSchema.optional(),
+  citePath: z.string().min(1).optional(),
+});
 export type Decision = z.output<typeof decisionSchema>;
 
 export const decisionBytes = (decision: z.input<typeof decisionSchema>): Uint8Array =>

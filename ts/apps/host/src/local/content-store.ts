@@ -417,6 +417,30 @@ export function desktopContentStoreLayer(
         });
       });
 
+      const names = Effect.fn("DesktopContentStore.names")(function* (
+        under: ContentAddress,
+      ): Effect.fn.Return<ReadonlyArray<string>, ContentError> {
+        const segments = yield* validateRelPath("list", under.relPath, false);
+        const home = yield* resolveHome("list", under);
+        const directory = yield* resolveTargetPath("list", home, segments);
+        return yield* Effect.tryPromise({
+          try: async () => {
+            try {
+              const entries = await readdir(directory, { withFileTypes: true });
+              return entries.flatMap((entry) => (entry.isFile() ? [entry.name] : []));
+            } catch (error) {
+              if (!isMissing(error)) throw error;
+              await stat(home.root);
+              return [];
+            }
+          },
+          catch: (error) =>
+            isMissing(error)
+              ? new ContentError({ op: "list", code: "home-unavailable", cause: error })
+              : toContentError("list", error),
+        });
+      });
+
       const write = Effect.fn("DesktopContentStore.write")(function* (
         at: ContentAddress,
         bytes: Uint8Array,
@@ -534,6 +558,7 @@ export function desktopContentStoreLayer(
             });
           }),
         list,
+        names,
         write,
         remove,
         changes: Stream.fromPubSub(changesPubSub),

@@ -12,4 +12,4 @@ export {
   type HeavyReadCacheLimitsConfig,
   type HeavyReadKind,
 } from "./heavy-read-cache.ts";
-export { cacheBlob, cacheKv, cacheReading } from "./schema.ts";
+export { cacheBlob, cacheDecision, cacheKv, cacheReading } from "./schema.ts";

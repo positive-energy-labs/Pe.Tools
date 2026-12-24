@@ -457,6 +457,7 @@ export function gatewayExecutor(
               break;
             }
             case "host.shell.open":
+            case "decisions.record":
             case "pointers.point":
             case "pointers.dismiss":
               break;

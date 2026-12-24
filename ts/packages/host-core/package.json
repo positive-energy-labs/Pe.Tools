@@ -14,6 +14,7 @@
     "./fleet": "./src/fleet/index.ts",
     "./journal": "./src/journal/index.ts",
     "./cache": "./src/cache/index.ts",
+    "./decisions": "./src/decisions/index.ts",
     "./history": "./src/history/index.ts",
     "./reads": "./src/reads/index.ts",
     "./homes": "./src/homes/index.ts",

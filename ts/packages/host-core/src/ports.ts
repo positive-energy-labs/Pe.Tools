@@ -119,6 +119,7 @@ export class ContentStore extends Context.Service<
     readonly list: (
       under: ContentAddress,
     ) => Effect.Effect<ReadonlyArray<ContentEntry>, ContentError>;
+    readonly names: (under: ContentAddress) => Effect.Effect<ReadonlyArray<string>, ContentError>;
     readonly write: (
       at: ContentAddress,
       bytes: Uint8Array,

@@ -15,11 +15,15 @@ export const decisionSubjectSchema = z
   .refine(
     (code) => {
       const ref = decisionSubjects.decode(code);
-      return ref.ok && ref.value.source === undefined;
+      return (
+        ref.ok &&
+        ref.value.source === undefined &&
+        !ref.value.placement?.links.some((link) => link.includes("/"))
+      );
     },
     {
       message:
-        "not a canonical SubjectRef code relative to its decision set: no source, empty host",
+        "not a canonical SubjectRef code relative to its decision set: no source, empty host, and each link is one link instance UniqueId (a nested link is one entry per level, never 'outer/inner')",
     },
   )
   .brand<"DecisionSubject">();
