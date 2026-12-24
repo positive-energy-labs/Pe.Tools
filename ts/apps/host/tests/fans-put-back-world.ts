@@ -142,6 +142,11 @@ function walkOf({ target, terminals }: FanModel) {
     ...fanWalk,
     ...flowless,
     ...(terminals && {
+      systems: fanWalk.systems.map((system) => ({
+        ...system,
+        baseEquipmentId: unit.id,
+        baseEquipmentConnector: 0,
+      })),
       store: storeOf({
         terminals: Object.fromEntries(
           terminals.map((id) => [`${terminal.uniqueId}-${id}`, { inWg: 0.05, appliedAt: "" }]),
@@ -246,7 +251,7 @@ export function fanWorld(set: string | null = null, model: FanModel = {}) {
         username: "",
       }),
       "ducts.snapshot.roster": () => ({ ...walk, segments: [], walk: null }),
-      "ducts.snapshot.walk": () => walk,
+      "ducts.snapshot.walk": () => ({ ...walk, slots: { ...walk.slots, ...body.slots } }),
       "ducts.tables": () => ({ folder: "/ashrae", tables: {}, missing: [], unsupported: {} }),
       "ducts.apply.plan": () => apply(body, true),
       "ducts.apply": () => apply(body, false),

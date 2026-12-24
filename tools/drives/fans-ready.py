@@ -21,7 +21,10 @@ with Drive("fans-ready") as d:
     route, at = "/pe/route-state/fans", f"?target={quote(target, safe='')}"
 
     def ask(method, path, body=None):
-        answer = d.request(method, path, body, limit=600)
+        for _ in range(3):
+            answer = d.request(method, path, body, limit=600)
+            if answer["status"] != 409:  # the read's inputs changed while it ran
+                break
         if answer["status"] != 200:
             raise Failed(f"HTTP {answer['status']}: {reason(answer['body'])}")
         return answer["body"]

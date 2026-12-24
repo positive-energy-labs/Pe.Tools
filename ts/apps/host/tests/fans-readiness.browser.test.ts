@@ -67,7 +67,7 @@ test("Chromium: a fan says before Write why its pressure cannot be written, wher
     await says(
       "Add 'PE_M_Fan_ExternalStaticPressure' to family 'Fan Coil', or choose a parameter in Settings",
     );
-    await says("Observed flow");
+    await says("nothing typed, no load, and 'Revit Flow' is empty");
     expect(await links("write-target")).toContain("/settings");
     expect(await links("no-flow")).toContain("/settings");
     await page.evaluate(() => {
