@@ -11,7 +11,7 @@ import {
   searchHelp,
   searchTbc,
 } from "./autodesk-docs/index.ts";
-import { extractRvtDocsText } from "./rvt-api/extractDocs.js";
+import { extractRvtDocsText } from "./rvt-api/extractDocs.ts";
 import { fetchLocalDoc } from "./rvt-api/local-docs.ts";
 import { searchWrapper } from "./rvt-api/searchDocs.ts";
 import { SearchResultTypes, toolInputArgSchemas } from "./rvt-api/validators.ts";
