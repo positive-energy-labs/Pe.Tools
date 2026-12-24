@@ -99,7 +99,7 @@ export type PeRouteInput<T extends Record<string, PeRouteLike>, K extends keyof 
 export type PeRouteOutput<T extends Record<string, PeRouteLike>, K extends keyof T> = z.output<
   T[K]["output"]
 >;
-interface PeClient<T extends Record<string, PeRouteLike>> {
+export interface PeClient<T extends Record<string, PeRouteLike>> {
   call<K extends keyof T & string>(
     id: K,
     input: PeRouteInput<T, K>,

@@ -1,0 +1,4 @@
+{
+  "extends": "C:/ProgramData/Positive Energy/Pe.Tools/tsconfig.pod.json",
+  "include": ["jobs"]
+}

@@ -1,12 +1,13 @@
-import { hostClient } from "@pe/mcps/host-reads";
+import { hostClient } from "@pe/mcps/host-client";
 
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 export type Row = {
   id: string;
   at: number;
   through: number | null;
   kind: string;
   title: string;
-  data: Record<string, unknown>;
+  data: Record<string, Json>;
 };
 
 export async function lastCopied(from: string) {

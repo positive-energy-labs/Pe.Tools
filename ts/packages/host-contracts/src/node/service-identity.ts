@@ -198,7 +198,7 @@ export function installedNodeApp() {
   return { root, app: "pod" as const, nativeDirectory: host };
 }
 
-export function podNodeArgs(file: string): string[] {
+export function podSdkDirectory(): string {
   const { join } = filesystemPath;
   const checkout = checkoutRootFrom(import.meta.dirname);
   const sdk = join(
@@ -207,6 +207,13 @@ export function podNodeArgs(file: string): string[] {
   );
   if (!existsSync(sdk))
     throw Error(`Pod TypeScript needs the SDK at ${sdk}. Build it: pnpm --dir ts/apps/host build`);
+  return sdk;
+}
+
+export const podTsconfigPath = "C:/ProgramData/Positive Energy/Pe.Tools/tsconfig.pod.json";
+
+export function podNodeArgs(file: string): string[] {
+  const sdk = podSdkDirectory();
   const hook = `import{registerHooks}from"node:module";registerHooks({resolve(s,c,n){const m=/^@pe\\/([^/]+)(?:\\/(.+))?$/.exec(s);return n(m?new URL(m[1]+"/"+(m[2]??"index")+".mjs",${JSON.stringify(`${pathToFileURL(sdk).href}/`)}).href:s,c)}})`;
   return ["--import", `data:text/javascript,${encodeURIComponent(hook)}`, file];
 }

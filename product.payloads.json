@@ -20,6 +20,8 @@
     "smokePaths": [
       "app/bin/host/Pe.Host.exe",
       "app/bin/host/pe-plugin.mjs",
+      "app/bin/host/sdk/browser/index.mjs",
+      "app/bin/host/sdk/tsconfig.json",
       "app/bin/host/tray/Pe.Host.Tray.exe",
       "app/bin/host/liteparse.mjs",
       "app/bin/host/liteparse.win32-x64-msvc.node",

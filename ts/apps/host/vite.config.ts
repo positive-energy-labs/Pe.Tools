@@ -33,7 +33,7 @@ const sdk: PackUserConfig = {
   outputOptions: {},
   entry: {
     "browser/index": "../../packages/browser/src/index.ts",
-    "mcps/host-reads": "../../packages/mcps/src/shared/host-reads.ts",
+    "mcps/host-client": "../../packages/mcps/src/shared/host-client.ts",
     "ducts-domain/index": "../../products/ducts/domain/src/standalone.ts",
   },
   outDir: "dist/sdk",

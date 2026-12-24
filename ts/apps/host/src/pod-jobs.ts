@@ -1,9 +1,29 @@
 import { spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
-import { podNodeArgs } from "@pe/host-contracts/node/service-identity";
-import { join } from "node:path";
+import {
+  installedNodeApp,
+  podNodeArgs,
+  podSdkDirectory,
+  podTsconfigPath,
+} from "@pe/host-contracts/node/service-identity";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { activePackages, listPackages, productPodsRoots } from "./pod-index.ts";
 
+function pointEditorsAtSdk() {
+  if (process.platform !== "win32" || (!installedNodeApp() && existsSync(podTsconfigPath))) return;
+  mkdirSync(dirname(podTsconfigPath), { recursive: true });
+  writeFileSync(
+    podTsconfigPath,
+    `${JSON.stringify({ extends: `${podSdkDirectory().replaceAll("\\", "/")}/tsconfig.json` })}\n`,
+  );
+}
+
 export function runPodJobs(everyMs = 60_000) {
+  try {
+    pointEditorsAtSdk();
+  } catch (error) {
+    console.warn(`pe-plugin: could not write ${podTsconfigPath}: ${String(error).slice(0, 300)}`);
+  }
   const jobs = new Map<string, { at: number; child?: ChildProcess }>();
   const tick = async () => {
     const listing = await listPackages({ podsRoots: productPodsRoots(), wait: "background" });

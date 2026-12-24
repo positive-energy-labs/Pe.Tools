@@ -40,6 +40,10 @@ for (const name of readdirSync(join(here, "..", "dist")).filter((file) => file.e
   cpSync(join(here, "..", "dist", name), join(here, "..", "dist-installed", name));
 }
 
+cpSync(join(here, "..", "dist", "sdk"), join(here, "..", "dist-installed", "sdk"), {
+  recursive: true,
+});
+
 const pages = join(here, "..", "dist-installed", "pages");
 rmSync(pages, { recursive: true, force: true });
 const { createJiti } = await import("jiti");

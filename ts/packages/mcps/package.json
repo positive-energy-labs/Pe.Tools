@@ -23,6 +23,7 @@
     },
     "./server": "./src/server.ts",
     "./host-reads": "./src/shared/host-reads.ts",
+    "./host-client": "./src/shared/host-client.ts",
     "./build": "./scripts/stage-liteparse.ts",
     "./llama-parse": "./src/shared/llama-parse.ts",
     "./llama-key": "./src/shared/llama-key.ts",

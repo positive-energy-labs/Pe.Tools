@@ -1,18 +1,10 @@
-import { createPeClient } from "@pe/host-contracts/agent/pe-api";
+import { hostClient } from "./host-client.ts";
 import {
   builtinLocalSchemas,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   type OpRequestOf,
 } from "@pe/host-contracts/operation-types";
-import { adoptTerminalContext, resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
-import { contextFetch } from "@pe/runtime/context";
 import { Schema } from "effect";
-
-export async function hostClient() {
-  const base = resolveHostBaseUrl();
-  await adoptTerminalContext();
-  return createPeClient(base, contextFetch);
-}
 
 function required(name: string, value: string) {
   if (typeof value !== "string" || !value.trim()) throw Error(`Missing ${name}`);

@@ -227,7 +227,9 @@ function memberKind(
   if (/^pages\/[^/]+\/index\.html$/.test(path)) return "page";
   if (/^skills\/[^/]+\/SKILL\.md$/.test(path)) return "skill";
   if (entrypoints.some((e) => e.sourcePath === path)) return "script";
-  return path !== "pod.json" && path.toLowerCase().endsWith(".json") ? "member" : undefined;
+  return !/^(pod|tsconfig)\.json$/.test(path) && path.toLowerCase().endsWith(".json")
+    ? "member"
+    : undefined;
 }
 
 export const podHome = (directory: string, pointer?: string | null) => {

@@ -12,7 +12,7 @@
     "dev": "vp exec node scripts/dev-watch.ts --take-over-host",
     "dev:no-revit": "vp exec node scripts/dev-watch.ts --take-over-host --no-revit",
     "attach": "node scripts/run-t3-pe.ts --frontend",
-    "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
+    "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack && node scripts/build-sdk-types.ts",
     "build:plugin": "pnpm run build",
     "build:payload": "node scripts/build-plugin.ts && pnpm --filter @pe/ui build && pnpm --filter @pe/web build && node scripts/stage-web.ts && node scripts/stage-source.ts && node scripts/stage-tray.mjs",
     "t3-pe": "node scripts/run-t3-pe.ts",
