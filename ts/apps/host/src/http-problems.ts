@@ -29,6 +29,7 @@ type HttpRefusal = Pick<DoorFailure, "problem" | "message" | "status">;
 export function refusalJson(
   door: "identity" | "permission" | "call" | "work",
   failure: HttpRefusal,
+  neverSent = false,
 ): readonly [object, { status: number; headers: Record<string, string> }] {
   const { problem: code, message, status } = failure;
   const init = { status, headers: { [REFUSAL_HEADER]: code } };
@@ -39,7 +40,12 @@ export function refusalJson(
       return [{ error: message, refusal: { code, detail: message } }, init] as const;
     case "call":
       return [
-        { error: message, message, refusal: { code, reason: message }, notDispatched: true },
+        {
+          error: message,
+          message,
+          refusal: { code, reason: message },
+          ...(neverSent && { notDispatched: true }),
+        },
         init,
       ] as const;
     case "work":

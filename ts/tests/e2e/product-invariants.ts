@@ -268,12 +268,10 @@ export async function verifyActionCancel(
   );
   assert.equal(auth.refusalHeader, "action.unknown");
   const authBody = JSON.parse(auth.text) as {
-    error?: { code?: string; details?: { notDispatched?: boolean } };
+    error?: { code?: string };
     refusal?: { code?: string };
-    notDispatched?: boolean;
   };
   assert.equal(authBody?.error?.code ?? authBody?.refusal?.code, "action.unknown");
-  assert.equal(authBody?.error?.details?.notDispatched ?? authBody?.notDispatched, true);
   console.log("  [ok] 1. POST /actions/cancel: anon 401 context.missing, auth 404 action.unknown");
 }
 

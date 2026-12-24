@@ -42,6 +42,7 @@ import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   Refused,
   RunRegistry,
+  provesNeverSent,
   resolveRoster,
   executionTargetScope,
   sha256Hex,
@@ -169,11 +170,6 @@ type CapabilityActOptions = {
   readonly onResolvedTarget?: (target: ExecutionTarget) => void;
   readonly onNotDispatched?: () => void;
 };
-const AMBIGUOUS_REFUSALS = new Set(
-  "capability.pending capability.post-unconfirmed journal.discarded journal.future-send journal.storage host.inproc-unavailable action.id-reused capability.failed".split(
-    " ",
-  ),
-);
 
 export type CapabilityActPorts = {
   readonly run: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
@@ -222,9 +218,13 @@ export async function actCapability(
   const { key, target, input = {} } = request;
   const kind = doCapabilityKindOf(key);
   const scope = executionTargetScope(target);
-  const refuseUnsent = (code: string, reason: string, actionId?: string) => {
-    if (!AMBIGUOUS_REFUSALS.has(code)) options?.onNotDispatched?.();
-    return actRefusal(code, reason, actionId);
+  const refuseUnsent = (
+    code: string,
+    reason: string,
+    refusal: Pick<Refused, "mayHaveRun"> = {},
+  ) => {
+    if (provesNeverSent(refusal, options?.sentAt)) options?.onNotDispatched?.();
+    return actRefusal(code, reason);
   };
   if (!kind) return refuseUnsent("capability.not-actionable", `'${key}' is not a Do key.`);
   let operation = key.slice(3);
@@ -518,7 +518,7 @@ export async function actCapability(
     );
     return executionOutcome(key, await settle(admitted));
   } catch (error) {
-    if (error instanceof Refused) return refuseUnsent(error.problem, error.message);
+    if (error instanceof Refused) return refuseUnsent(error.problem, error.message, error);
     const refusal =
       error instanceof Error && (error as { notDispatched?: unknown }).notDispatched === true
         ? refusalSchema.safeParse((error as { refusal?: unknown }).refusal).data
