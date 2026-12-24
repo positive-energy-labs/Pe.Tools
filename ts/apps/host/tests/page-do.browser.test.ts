@@ -757,7 +757,8 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       }>("probeDeniedCallMutation");
       expect(deniedCall.ok).toBe(false);
       expect(deniedCall.status).toBe(409);
-      expect(countDoor("/call")).toBe(1);
+      expect(countDoor("/pe/reads/value")).toBe(1);
+      expect(countDoor("/call")).toBe(0);
       expect(countDoor("/pe/do")).toBe(0);
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(3);
 

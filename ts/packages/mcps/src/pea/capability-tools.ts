@@ -882,7 +882,8 @@ async function routeFetch(
           body: peRoutes[write].body.parse(body) as never,
         });
   const wire = (await res.json()) as Record<string, unknown>;
-  if (body === undefined && res.ok) wire.graph = await routeGraph(host, route);
+  const graph = body === undefined && res.ok && (await valueOnce(host, `route:${route}`, {}));
+  if (graph && graph.ok) wire.graph = graph.value;
   const payload = res.ok
     ? wire
     : ((wire.error as { details?: Record<string, unknown> })?.details ?? wire);

@@ -190,6 +190,22 @@ test("a Pod's cells become a product: a setting owner, a Work route and catalog 
   expect(await h.choose("hydro", { length: 3 } as never, "overrides")).toMatchObject({ ok: true });
 });
 
+test("a Pod with no cells is no product: no setting owner, no Work route and no draft", async () => {
+  const h = await open();
+  h.write("plain", { description: "reads only" });
+  await h.index.refresh();
+
+  const [pod] = h.index.packages();
+  expect(pod).toMatchObject({ id: "plain", diagnostics: [] });
+  expect(pod!.product).toBeUndefined();
+  expect(podProducts()).toEqual([]);
+  expect(settingOwnerNames()).not.toContain("plain");
+  expect(h.workspace.list().map(({ route }) => route)).not.toContain("plain");
+  expect(await h.chosen("plain")).toBeUndefined();
+  expect(await h.choose("plain", 1)).toMatchObject({ ok: false });
+  expect(await h.chosen("plain")).toBeUndefined();
+});
+
 test("a Pod id that is a built-in screen, Work route or setting owner is refused with the reason", async () => {
   const h = await open();
   const work = Object.keys(catalogWorks).find((key) => !routeManifest.some((r) => r.key === key))!;
