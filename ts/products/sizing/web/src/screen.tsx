@@ -598,7 +598,10 @@ export function SizingUnitPane({
           <p>
             Recorded: {recorded.model}, by {recorded.recordedBy} on{" "}
             {new Date(recorded.recordedAt).toLocaleDateString()}
-            {recorded.why && `: ${recorded.why}`} <Citations of={recorded.citations} at={at} />
+            {recorded.why && `: ${recorded.why}`}{" "}
+            <span className="inline-flex flex-wrap gap-1">
+              <Citations of={recorded.citations} at={at} />
+            </span>
           </p>
         )}
         <span className="inline-flex flex-wrap items-center gap-1">
