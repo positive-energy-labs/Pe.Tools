@@ -211,17 +211,22 @@ const overlapMs = 600_000;
 
 export async function syncGoogleChat(db: PeDb, now: number) {
   const last = readGoogleChatRows(db.db, now, now).coverage;
+  let failure: unknown;
   for (const info of await listBrowsers()) {
     if (!info.viaRelay) continue;
     const session = await connectBrowser(info.id).catch(() => undefined);
     if (!session) continue;
     const value = await readGoogleChat(session, last ? last.syncedMs - overlapMs : now - backfillMs)
-      .catch(() => null)
+      .catch((error: unknown) => {
+        failure = error;
+        return null;
+      })
       .finally(() => session.disconnect());
     if (!value) continue;
     storeGoogleChat(db, value, last?.fromMs ?? now - backfillMs, now);
     return value.messages.length;
   }
+  if (failure) throw failure;
 }
 
 export function readGoogleChatRows(db: CoreDb, fromMs: number, toMs: number) {

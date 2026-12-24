@@ -666,7 +666,9 @@ export default async function registerPePlugin(
     if (chatSyncing || closed) return;
     chatSyncing = true;
     void syncGoogleChat(sharedPeDb(peDbPath), Date.now())
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        console.warn(`pe-plugin: Google Chat sync failed: ${String(error).slice(0, 300)}`);
+      })
       .finally(() => {
         chatSyncing = false;
       });

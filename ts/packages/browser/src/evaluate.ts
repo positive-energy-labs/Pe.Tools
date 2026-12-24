@@ -86,7 +86,7 @@ export function evaluator(sendRaw: CdpClient["sendRaw"]): Evaluation["evaluate"]
       );
     }
     const response = (await sendRaw("Runtime.evaluate", {
-      expression: `(async () => { const value = await (${source})(...JSON.parse(${JSON.stringify(argumentsJson)})); try { return {ok:true,value:(${jsonData.toString()})(value)}; } catch (error) { return {ok:false,message:error.message,path:error.path}; } })()`,
+      expression: `(async () => { const __name = (target) => target; const value = await (${source})(...JSON.parse(${JSON.stringify(argumentsJson)})); try { return {ok:true,value:(${jsonData.toString()})(value)}; } catch (error) { return {ok:false,message:error.message,path:error.path}; } })()`,
       returnByValue: true,
       awaitPromise: true,
     })) as Protocol.Runtime.EvaluateResponse;
