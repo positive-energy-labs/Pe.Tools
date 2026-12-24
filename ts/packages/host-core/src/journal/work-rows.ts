@@ -275,14 +275,14 @@ export function restoreWork(
   if (!author) return refuse("work.author", "Work needs an identified writer", 403);
   const history = rows(db, stored.id);
   const part = projectWorks([{ key, ...stored, edits: history }], receipts, author.key);
-  const revision = options.restoreOf ?? part.undo?.plan?.revisions[0];
+  const revision = options.restoreOf ?? part.undo?.plan?.[0]?.revisions[0];
   const step = history.find((e) => e.revision === revision && e.author === author.key);
   if (step?.record.consumedBy)
     return refuse(
       "work.undo-consumed",
       `Revit already applied this step (action ${step.record.consumedBy})`,
     );
-  const candidate = [part.undo, part.redo].find((c) => c?.plan?.revisions[0] === revision);
+  const candidate = [part.undo, part.redo].find((c) => c?.plan?.[0]?.revisions[0] === revision);
   if (!step || !candidate) return refuse("work.undo-none", "This is not your next Timeline step");
   if (candidate.refusal) return refuse("work.undo-moved", candidate.refusal);
   if (

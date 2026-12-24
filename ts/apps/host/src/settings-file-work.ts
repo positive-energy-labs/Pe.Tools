@@ -58,7 +58,11 @@ const settingsFileOf = Effect.fn("SettingsFile.resolve")(function* (
   };
 });
 
-function settingsFileBytes(at: { owner: string; tier: SettingTier; pointer: string | null }) {
+export function settingsFileBytes(at: {
+  owner: string;
+  tier: SettingTier;
+  pointer: string | null;
+}) {
   const read = readTier(at.tier, at.owner, at.pointer);
   if (read.path === null) throw productRefusal(read.notFound ?? `No ${at.tier} home`);
   if (read.error !== undefined)
