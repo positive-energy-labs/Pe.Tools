@@ -177,7 +177,7 @@ export function modelValue(
     case "ratedEsp":
       return drop(slots.ratedEsp ? factOf(node, "ratedStatic") : null);
     case "roles":
-      return { role: store?.roles?.[uniqueId]?.role ?? suggestRole(node, suggestKind(node).kind) };
+      return { role: suggestRole(node, suggestKind(node).kind) };
     default:
       return undefined;
   }
