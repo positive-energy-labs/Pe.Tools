@@ -53,6 +53,7 @@ const readSeen = (db: CoreDb) => {
 
 export class BrowserTabs {
   #open = new Map<string, { key: string; row: Span }>();
+  #beat = 0;
 
   constructor(
     private readonly db: PeDb,
@@ -73,6 +74,18 @@ export class BrowserTabs {
   }
 
   observe(now: number, tabs: readonly Tab[]) {
+    const changed =
+      tabs.length !== this.#open.size ||
+      tabs.some(({ tab, url, title, meet }) => {
+        const last = this.#open.get(tab)?.row;
+        return (
+          last?.url !== url ||
+          last.title !== title ||
+          JSON.stringify(last.meet) !== JSON.stringify(meet)
+        );
+      });
+    if (!changed && now - this.#beat < 30_000) return;
+    this.#beat = now;
     this.db.transaction("browser.sample", (tx) => {
       const close = (tab: string) => {
         const last = this.#open.get(tab);
@@ -107,10 +120,13 @@ export class BrowserTabs {
         tx.insert(kv)
           .values({ ns, key, value: JSON.stringify(row) })
           .run();
-        if (seq > this.limit)
+        if (seq > this.limit) {
+          const oldest = keyOf(seq - this.limit);
           tx.delete(kv)
-            .where(and(tabRows, lte(kv.key, keyOf(seq - this.limit))))
+            .where(and(tabRows, lte(kv.key, oldest)))
             .run();
+          for (const [open, held] of this.#open) if (held.key <= oldest) this.#open.delete(open);
+        }
         this.#open.set(tab, { key, row });
       }
       const value = String(now);
@@ -122,7 +138,7 @@ export class BrowserTabs {
   }
 }
 
-export function readBrowserTabs(db: CoreDb, fromMs: number, toMs: number) {
+export function readBrowserTabs(db: CoreDb, fromMs: number, toMs: number, asOfMs = toMs) {
   const seen = readSeen(db);
   if (!seen) return [];
   return db
@@ -145,7 +161,7 @@ export function readBrowserTabs(db: CoreDb, fromMs: number, toMs: number) {
             source: "browser" as const,
             at,
             id: key,
-            through: Math.max(at, through ?? seen),
+            through: Math.max(at, Math.min(through ?? seen, asOfMs)),
             end: through === null ? ("unknown" as const) : ("ended" as const),
             tab,
             url,
@@ -173,7 +189,9 @@ export function shownBrowserTabs(
           (window) =>
             window.at <= tab.through &&
             window.through >= tab.at &&
-            (window.title === tab.title || window.title.startsWith(`${tab.title} - `)),
+            (window.title === tab.title ||
+              window.title.startsWith(`${tab.title} - `) ||
+              window.title.startsWith(`${tab.title} and `)),
         )),
   );
 }
@@ -189,7 +207,9 @@ export function sampleBrowserTabs(tabs: BrowserTabs, everyMs = 5_000) {
       if (session?.disconnected.aborted) session = undefined;
       if (!session && Date.now() - lookedAt >= 30_000) {
         lookedAt = Date.now();
-        const info = (await listBrowsers()).find((each) => each.viaRelay && each.profile);
+        const info = (await listBrowsers()).find(
+          (each) => each.viaRelay && each.custody === "attached" && each.profile,
+        );
         session = info && (await connectBrowser(info.id));
       }
       if (!session) {
@@ -204,7 +224,7 @@ export function sampleBrowserTabs(tabs: BrowserTabs, everyMs = 5_000) {
         return [
           {
             tab: id,
-            url: `${origin}${pathname}${hash}`.slice(0, 1024),
+            url: `${origin}${pathname}${/^#[\w\-/.]*$/.test(hash) ? hash : ""}`.slice(0, 1024),
             title: title.slice(0, 512),
           },
         ];
@@ -212,20 +232,24 @@ export function sampleBrowserTabs(tabs: BrowserTabs, everyMs = 5_000) {
       const seen = await Promise.all(
         open.map(async (tab) => {
           if (!meeting.test(tab.url)) return { ...tab, meet: null };
-          const page = await live.page({ targetId: tab.tab });
           try {
-            return { ...tab, meet: await page.evaluate(meetState) };
+            const page = await live.page({ targetId: tab.tab });
+            try {
+              return { ...tab, meet: await page.evaluate(meetState) };
+            } finally {
+              await page.release();
+            }
           } catch {
             return { ...tab, meet: null };
-          } finally {
-            await page.release();
           }
         }),
       );
       tabs.observe(Date.now(), seen);
     })()
-      .catch(() => {
+      .catch(async () => {
+        await session?.disconnect().catch(() => undefined);
         session = undefined;
+        lookedAt = 0;
       })
       .finally(() => {
         busy = false;

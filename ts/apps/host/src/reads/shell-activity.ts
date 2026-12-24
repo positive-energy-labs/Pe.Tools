@@ -180,7 +180,7 @@ function project(
   rows.push(...gateway.rows);
   rows.push(
     ...shownBrowserTabs(
-      readBrowserTabs(db, fromMs, until),
+      readBrowserTabs(db, fromMs, until, asOfMs),
       rows.flatMap((row) =>
         row.source === "tray" && row.event.kind === "foreground"
           ? [{ at: row.at, through: row.through, title: row.event.title }]

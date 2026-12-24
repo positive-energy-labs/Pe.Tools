@@ -23,7 +23,7 @@ const text = (value: unknown, max: number) =>
   typeof value === "string" ? value.slice(0, max) : "";
 const emails = (value: unknown) =>
   (Array.isArray(value) ? value : [])
-    .flatMap((each) => (typeof each === "string" ? [each] : text(each?.email, 256) || []))
+    .map((each) => text(typeof each === "string" ? each : each?.email, 256))
     .filter(Boolean)
     .slice(0, 50);
 

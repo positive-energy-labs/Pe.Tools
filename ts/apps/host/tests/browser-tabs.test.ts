@@ -33,7 +33,7 @@ test("tabs become spans that end on change, on close and when the Host stops", (
     { ...docs, title: "Load calc v2" },
     { ...call, meet: { ...quiet, presenting: true } },
   ]);
-  tabs.observe(t0 + 20_000, [
+  tabs.observe(t0 + 50_000, [
     { ...docs, title: "Load calc v2" },
     { ...call, meet: { ...quiet, presenting: true } },
   ]);
@@ -53,10 +53,10 @@ test("tabs become spans that end on change, on close and when the Host stops", (
     ["A", "Load calc", 0, 10_000, "ended", null],
     ["B", "Meet - Coordination", 0, 15_000, "ended", false],
     ["C", "News", 0, 10_000, "ended", null],
-    ["A", "Load calc v2", 10_000, 20_000, "ended", null],
-    ["B", "Meet - Coordination", 15_000, 20_000, "ended", true],
+    ["A", "Load calc v2", 10_000, 50_000, "ended", null],
+    ["B", "Meet - Coordination", 15_000, 50_000, "ended", true],
   ]);
-  expect(readBrowserTabs(db.db, t0 + 20_001, t0 + 120_000)).toEqual([]);
+  expect(readBrowserTabs(db.db, t0 + 50_001, t0 + 120_000)).toEqual([]);
   const shown = shownBrowserTabs(all, [
     { at: t0 + 2000, through: t0 + 4000, title: "Load calc - Helium" },
     { at: t0 + 30_000, through: t0 + 40_000, title: "News - Helium" },
