@@ -59,12 +59,9 @@ public enum DuctIssueKind {
 }
 
 [Description(
-    "Optional: which parameters carry the designer-stated values (absent reads the defaults), and LabelParameter, the\n" +
-    "instance parameter whose string value names equipment for people (absent reads the firm tag, PE_G___TagInstance:\n" +
-    "PE's alternative to the built-in Mark, never the Mark itself).\n            ")]
+    "Optional: which parameters carry the designer-stated values and the equipment label (absent reads the defaults).")]
 public sealed record DuctSnapshotRequest(
     DuctParameterSlotOverrides? Slots = null,
-    string? LabelParameter = "PE_G___TagInstance",
     DuctSnapshotSelector? Selector = null);
 
 [JsonConverter(typeof(StringEnumConverter))]
@@ -148,7 +145,8 @@ public sealed record DuctOpenEnd(long ElementId, int Connector, double[] Point, 
     "Parameter names the census reads, instance first and then type. RequiredEsp (in-wg) and FanFlow (CFM) on HVAC\n" +
     "equipment, ComponentDrop (in-wg) on accessories, TerminalDrop (in-wg) and TerminalFlow (CFM) on terminals,\n" +
     "FittingCoefficient (a number) on fittings: the family's own loss coefficient, which the Pe loss server reads\n" +
-    "live (the configurable door, kaitpw 2026-10-08).\n            ")]
+    "live (the configurable door, kaitpw 2026-10-08). Label is the instance parameter whose value names an element for\n" +
+    "people. Equipment without one is named by Mark.\n            ")]
 public sealed record DuctParameterSlotOverrides(
     string? RequiredEsp = null,
     string? RatedEsp = null,
@@ -156,10 +154,12 @@ public sealed record DuctParameterSlotOverrides(
     string? ComponentDrop = null,
     string? TerminalDrop = null,
     string? FittingCoefficient = null,
-    string? TerminalFlow = null) {
+    string? TerminalFlow = null,
+    string? Label = null) {
     private static readonly DuctParameterSlots Defaults = new(
         "PE_M_Fan_ExternalStaticPressure", null, "PE_M_Fan_AirFlowDesign", "Pressure Drop",
-        "PE_M_Grd_ExternalStaticPressure", DuctParameterSlots.DefaultFittingCoefficient, "PE_M_Grd_AirFlow");
+        "PE_M_Grd_ExternalStaticPressure", DuctParameterSlots.DefaultFittingCoefficient, "PE_M_Grd_AirFlow",
+        "PE_G___TagInstance");
 
     public DuctParameterSlots Resolve() {
         var required = this.RequiredEsp ?? Defaults.RequiredEsp;
@@ -173,11 +173,12 @@ public sealed record DuctParameterSlotOverrides(
         Name(this.ComponentDrop, Defaults.ComponentDrop),
         Name(this.TerminalDrop, Defaults.TerminalDrop),
         Name(this.FittingCoefficient, Defaults.FittingCoefficient),
-        Name(this.TerminalFlow, Defaults.TerminalFlow));
+        Name(this.TerminalFlow, Defaults.TerminalFlow),
+        Name(this.Label, Defaults.Label));
     }
 
     private static string Name(string? authored, string fallback) =>
-        !string.IsNullOrWhiteSpace(authored) ? authored : fallback;
+        !string.IsNullOrWhiteSpace(authored) ? authored!.Trim() : fallback;
 }
 
 [Description("Complete parameter names after request override and C# default resolution.")]
@@ -188,7 +189,8 @@ public sealed record DuctParameterSlots(
     string ComponentDrop,
     string TerminalDrop,
     string FittingCoefficient,
-    string TerminalFlow) {
+    string TerminalFlow,
+    string Label) {
     public const string DefaultFittingCoefficient = "Pe_C";
 }
 

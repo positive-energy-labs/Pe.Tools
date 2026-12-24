@@ -728,7 +728,8 @@
     "componentDrop": "Pressure Drop",
     "terminalDrop": "PE_M_Grd_ExternalStaticPressure",
     "fittingCoefficient": "Pe_C",
-    "terminalFlow": "PE_M_Grd_AirFlow"
+    "terminalFlow": "PE_M_Grd_AirFlow",
+    "label": "PE_G___TagInstance"
   },
   "vocabulary": {
     "unitKinds": [

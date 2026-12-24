@@ -240,6 +240,7 @@ export interface DuctParameterSlots {
   terminalDrop: string;
   fittingCoefficient: string;
   terminalFlow: string;
+  label: string;
 }
 
 export interface DuctLossStore {

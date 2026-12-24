@@ -5,7 +5,7 @@ import {
   fansCalcData,
   openFanCalcSchema,
 } from "@pe/ducts-contract/product/fans";
-import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
+import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import { subjectOf } from "@pe/host-contracts/agent";
 import { calcSnapshot } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { mergeSnapshots } from "@pe/ducts-domain/system-reads";
@@ -71,8 +71,7 @@ export const fansCalc = defineRead(
     });
     const saved = yield* readValue(designLayers, args.target);
     const { ducts: ductsDoc, fans: fansDoc, revision: ductSystemsRevision, settings } = saved;
-    const design = ductsDesign(ductsDoc, fansDoc),
-      staged = stagedDucts(design, design);
+    const design = ductsDesign(ductsDoc, fansDoc);
     const ids = [
       ...new Set(
         opened.flatMap((open) => [
@@ -96,7 +95,6 @@ export const fansCalc = defineRead(
         geometry.push(
           yield* acquireDuctWalk(args.target, {
             ...(Object.keys(flow.slots).length ? { slots: flow.slots } : {}),
-            labelParameter: staged.labelParameter ?? undefined,
             selector: { kind: "ids", ids: ids.slice(offset, offset + DUCTS_IDS_PER_READ) },
           }),
         );

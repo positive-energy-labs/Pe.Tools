@@ -15,8 +15,7 @@ public static class ParameterTargets {
 
     private static string ReviewLabel(Element source) {
         string? Text(Parameter? p) => p is { HasValue: true, StorageType: StorageType.String } ? p.AsString() : null;
-        var mark = Text(source.LookupParameter("PE_G___TagInstance"));
-        if (string.IsNullOrWhiteSpace(mark)) mark = Text(source.get_Parameter(BuiltInParameter.ALL_MODEL_MARK));
+        var mark = Text(source.get_Parameter(BuiltInParameter.ALL_MODEL_MARK));
         if (string.IsNullOrWhiteSpace(mark)) mark = Text(source.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK));
         return !string.IsNullOrWhiteSpace(mark) ? mark! : source is FamilyInstance family
             ? $"{family.Symbol.FamilyName} {family.Symbol.Name}"

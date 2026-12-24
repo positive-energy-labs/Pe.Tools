@@ -127,7 +127,6 @@ export function walkOwnerKey(request: WalkRequest): string {
     op,
     selector: normalizeSelector(request.selector),
     slots: normalizeSlots(request.slots),
-    labelParameter: request.labelParameter ?? null,
   });
 }
 

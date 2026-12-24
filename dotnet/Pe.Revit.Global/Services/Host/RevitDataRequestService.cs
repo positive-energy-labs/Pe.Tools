@@ -114,7 +114,7 @@ internal sealed class RevitDataRequestService {
 
     [Op("ducts.snapshot.roster", OpSubject.Document, OpTouches.Topology, Does = "Read equipment, terminal parameters and port identities without positions or connector frames.", Cost = OpCost.Bounded)]
     private static DuctSnapshotData GetDuctRoster(DuctSnapshotRequest request, ProjectDocument document) =>
-        Lib.Mep.DuctSnapshots.Snapshot(document.Value, request.Slots, request.LabelParameter,
+        Lib.Mep.DuctSnapshots.Snapshot(document.Value, request.Slots,
             new DuctSnapshotSelector(Kind: DuctSelectorKind.Roster), metadataOnly: true);
 
     [Op("ducts.snapshot.walk", OpSubject.Elements, OpTouches.Geometry, Does = "Read a capped connector walk or explicit elements or systems, including geometry.", Cost = OpCost.Bounded)]
@@ -124,7 +124,7 @@ internal sealed class RevitDataRequestService {
             || selector.Kind == DuctSelectorKind.Ids && selector.Ids is not { Count: > 0 and <= 4096 }
             || selector.Kind == DuctSelectorKind.Systems && selector.SystemIds is not { Count: > 0 and <= 32 })
             throw BridgeOperationExceptions.BadRequest("A walk requires a start unit, explicit element ids or system ids.");
-        return Lib.Mep.DuctSnapshots.Snapshot(document.Value, request.Slots, request.LabelParameter, selector);
+        return Lib.Mep.DuctSnapshots.Snapshot(document.Value, request.Slots, selector);
     }
 
     [Op("ducts.ports", OpSubject.Elements, OpTouches.Topology, Does = "Read every physical HVAC connector of 1 to 32 explicit element IDs in this exact open project document: connector ids, origin and raw connector frame in host-model feet (BasisZ is approach orientation, not airflow), shape and inches, connected state, all physical peers, element level, connector system and system type, direction, Revit-calculated and assigned connector flow, and the family's associated airflow parameter. Each optional fact is value, absent or error, never a silent zero; Revit-calculated flow is withheld under network-based calculations. A detail read for exact connections; reread after regeneration. Use ducts.snapshot for whole networks. Read-only.", Title = "Inspect Duct Ports", Finds = ["ducts", "ports", "connectors", "equipment", "terminals", "geometry", "flow"], Cost = OpCost.Bounded, Example = "{ \"elementIds\": [6049638, 6894092] }")]

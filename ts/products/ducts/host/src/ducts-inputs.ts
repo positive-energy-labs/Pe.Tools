@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { Effect } from "effect";
 import { acquireDuctWalk } from "./walk-owner.ts";
-import { stagedDucts, type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import {
   collectCriteria,
   ductsCriteriaValuesSchema,
@@ -30,11 +30,9 @@ export const rosterInputsFor = Effect.fn("Ducts.rosterInputs")(function* (
     design: DuctsDesign;
   },
 ) {
-  const labelParameter = stagedDucts(saved.design, saved.design).labelParameter ?? undefined;
   const slots = ductSlotRequest(saved.settings);
   const { body, version, reuse } = yield* acquireDuctWalk(target, {
     ...(Object.keys(slots).length ? { slots } : {}),
-    labelParameter,
     selector: { kind: "roster" },
   });
   return { ...snapshotInputs(saved.settings, body), version, reuse };
@@ -42,9 +40,10 @@ export const rosterInputsFor = Effect.fn("Ducts.rosterInputs")(function* (
 
 export function terminalFlowSlot(settings: readonly SettingTierRead[], snapshot: DuctSnapshot) {
   const slots = ductSlotRequest(settings),
-    named = slots.terminalFlow;
-  const coverage = slotCoverage(snapshot.nodes, [named ?? "PE_M_Grd_AirFlow"]).filter(
-    (row) => row.slot === (named ?? "PE_M_Grd_AirFlow") || row.slot === REVIT_FLOW_SLOT,
+    named = slots.terminalFlow,
+    asked = snapshot.slots.terminalFlow;
+  const coverage = slotCoverage(snapshot.nodes, [asked]).filter(
+    (row) => row.slot === asked || row.slot === REVIT_FLOW_SLOT,
   );
   const chosen = coverage.find((row) => row.slot === (named ?? coverage[0]?.slot));
   if (!chosen) throw Error("Terminal airflow coverage returned no candidate");

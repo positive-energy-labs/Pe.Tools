@@ -65,6 +65,7 @@ const slotsSchema = z
     terminalDrop: optionalText,
     fittingCoefficient: z.string().min(1).nullable().optional(),
     terminalFlow: z.string().min(1).nullable().optional(),
+    label: z.string().min(1).nullable().optional(),
   })
   .refine(
     (s) => !s.requiredEsp || s.requiredEsp.toLowerCase() !== s.ratedEsp?.toLowerCase(),

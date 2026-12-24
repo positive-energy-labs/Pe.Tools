@@ -28,6 +28,7 @@ export const EMPTY_SNAPSHOT: DuctSnapshot = {
     terminalDrop: "",
     fittingCoefficient: "",
     terminalFlow: "",
+    label: "",
   },
 };
 

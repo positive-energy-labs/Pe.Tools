@@ -6,7 +6,7 @@ import {
   ROOMS_CFM,
 } from "@pe/ducts-contract/duct-systems/ducts-read";
 import * as contracts from "@pe/ducts-contract/duct-systems/contract";
-import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
+import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import { designCalcSlot } from "@pe/ducts-contract/duct-systems/slots";
 import { pricingValue, pricingWire } from "@pe/ducts-domain/duct-systems/pricing-value";
 import { systemList } from "@pe/ducts-domain/duct-systems/system-list";
@@ -58,7 +58,6 @@ const network = defineRead(networkHandle, (args) =>
     const roster = yield* readValue(rosterRead, { target: args.target });
     const layers = yield* readValue(designLayers, args.target);
     const { design } = layers;
-    const staged = stagedDucts(design, design);
     const fan = args.fan;
     const port =
       fan &&
@@ -115,7 +114,6 @@ const network = defineRead(networkHandle, (args) =>
       const systemIds = wanted.slice(i, i + SYSTEMS_PER_READ);
       const response = yield* acquireDuctWalk(args.target, {
         slots: roster.slots,
-        labelParameter: staged.labelParameter ?? undefined,
         selector: { kind: "systems", systemIds },
       });
       if (!response.version) {

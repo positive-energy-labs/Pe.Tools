@@ -117,6 +117,7 @@ export const slots: DuctSnapshot["slots"] = {
   terminalDrop: "PE_M_Grd_ExternalStaticPressure",
   fittingCoefficient: "Pe_C",
   terminalFlow: "PE_M_Grd_AirFlow",
+  label: "PE_G___TagInstance",
 };
 
 export const storeOf = (

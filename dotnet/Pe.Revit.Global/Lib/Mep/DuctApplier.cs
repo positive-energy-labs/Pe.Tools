@@ -103,12 +103,16 @@ public static class DuctApplier {
         var items = new List<Item>();
         var seen = new HashSet<(string, long)>();
         Item? Duplicate(string kind, long id) => seen.Add((kind, id)) ? null : new Item(id, kind, null).Refuse("the request names this id twice");
+        ParameterTarget? Labelled(ParameterTarget? read) =>
+            read is not null && doc.GetElement(read.UniqueId) is { } owner && DuctSnapshots.Label(owner, slots.Label) is { } label
+                ? read with { ElementLabel = label }
+                : read;
         Item Plan(string kind, long id, Func<Item> plan) {
             try {
                 var item = plan();
                 var element = item.Element ?? doc.GetElement(id.ToElementId());
                 return element is null ? item : item with {
-                    ElementLabel = ReviewLabel(element), UniqueId = element.UniqueId,
+                    ElementLabel = ReviewLabel(element, slots.Label), UniqueId = element.UniqueId, Was = Labelled(item.Was),
                     Parameter = item.Parameter ?? kind, Scope = item.Scope ?? "instance"
                 };
             } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is ArgumentException) {
@@ -186,7 +190,7 @@ public static class DuctApplier {
         }
 
         foreach (var i in items.Where(i => i.Outcome == "written" && i.Live is not null))
-            i.Wrote = Try(i.Live!) is { } live ? ParameterTargets.Read(live.Element, live) : null;
+            i.Wrote = Try(i.Live!) is { } live ? Labelled(ParameterTargets.Read(live.Element, live)) : null;
         foreach (var i in items.Where(i => i.Outcome == "written" && i.Element is { IsValidObject: true } && i.Loss is not null))
             if (Pressure(i.Element!.get_Parameter(BuiltInParameter.RBS_DUCT_PRESSURE_DROP)) is { } effective)
                 i.After += $"; reported effective pressure {effective:0.#####} in-wg";
@@ -353,9 +357,9 @@ public static class DuctApplier {
         }
     }
 
-    private static string ReviewLabel(Element e) {
+    private static string ReviewLabel(Element e, string label) {
         string? Text(Parameter? p) => p is { HasValue: true, StorageType: StorageType.String } ? p.AsString() : null;
-        var mark = Text(e.LookupParameter("PE_G___TagInstance"));
+        var mark = DuctSnapshots.Label(e, label);
         if (string.IsNullOrWhiteSpace(mark)) mark = Text(e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK));
         if (string.IsNullOrWhiteSpace(mark) && e is FamilyInstance fi)
             mark = Text(fi.Symbol.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK));

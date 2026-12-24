@@ -78,6 +78,7 @@ const prepareHeal = Effect.fn("Ducts.prepareHeal")(function* ({
   };
 });
 const prepareFanAssignment = Effect.fn("Ducts.prepareFanAssignment")(function* ({
+  flow,
   intent,
   snapshot,
 }: DuctActionPreparation) {
@@ -87,7 +88,10 @@ const prepareFanAssignment = Effect.fn("Ducts.prepareFanAssignment")(function* (
     try: () => fanOf(snapshot, intent.fan!),
     catch: (error) => productRefusal(error instanceof Error ? error.message : String(error)),
   });
-  return { input: intent.fan, dependencies: ductWriteEvidence(snapshot) };
+  return {
+    input: { ...intent.fan, slots: flow?.slots },
+    dependencies: ductWriteEvidence(snapshot),
+  };
 });
 
 export const heal = ductActionBody(

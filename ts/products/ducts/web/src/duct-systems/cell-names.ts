@@ -13,7 +13,6 @@ import { typeName } from "../element-names.tsx";
 import type { DuctsNetworkData, DuctsPricingData } from "./context.ts";
 import { designCalc } from "./design-calc.ts";
 
-const FIRM_TAG = "PE_G___TagInstance";
 const JOIN = { connect: "confirm the join", ignore: "break the join" };
 const RULINGS: Record<string, { word: string; says?: Record<string, string> }> = {
   proximity: { word: "Inferred join", says: JOIN },
@@ -175,12 +174,6 @@ export function ductCells(
           label: `${groupName(name)} · Duct order`,
           kind: saying("none", (ids) => ids.map(nameOf).join(", ")),
           current: null,
-        };
-      case "labelParameter":
-        return {
-          label: "Parameter that names equipment",
-          kind: saying(FIRM_TAG, String),
-          current: FIRM_TAG,
         };
       case "workingPhase":
         return { kind: saying("every phase", String), current: null };

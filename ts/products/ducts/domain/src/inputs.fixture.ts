@@ -71,6 +71,7 @@ export const TEST_SLOTS: DuctSnapshot["slots"] = {
   terminalDrop: "PE_M_Grd_ExternalStaticPressure",
   fittingCoefficient: "",
   terminalFlow: "",
+  label: "",
 };
 
 export const TEST_FIRM: DuctsFirm = {
