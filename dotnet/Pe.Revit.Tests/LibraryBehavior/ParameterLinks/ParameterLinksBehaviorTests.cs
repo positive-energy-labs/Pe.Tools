@@ -234,7 +234,7 @@ public sealed class ParameterLinksBehaviorTests {
                     return service.Detail(document, false).Status.ActiveAssignmentCount;
                 });
                 Assert.That(active, Is.Zero);
-                Assert.That(watch.Changes.Any(c => c.RolledBack && c.Ids!.Modified.Contains(document.ProjectInformation.Id.Value())), Is.True);
+                Assert.That(watch.Changes.Any(c => c.RolledBack && c.Ids!.Modified.Any(e => e.Id == document.ProjectInformation.Id.Value())), Is.True);
                 Assert.That(watch.RecoveryUncertain, Is.False);
             }
             foreach (var tag in new[] { "AFTER-PREVIEW", "AHU-1" }) {

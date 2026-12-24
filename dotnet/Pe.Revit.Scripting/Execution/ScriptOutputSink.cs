@@ -12,7 +12,7 @@ internal sealed class ScriptOutputSink {
 
     public Pe.Shared.HostContracts.Scripting.PodReceipt? Attribution { get; set; }
     public Pe.Revit.Scripting.Storage.ScriptArtifactWriter? Artifacts { get; set; }
-    public Pe.Shared.HostContracts.Scripting.ScriptChanges? Changes { get; set; }
+    public Pe.Shared.RevitData.WriteReceipt? Changes { get; set; }
     public List<Pe.Shared.HostContracts.Scripting.ScriptFailure>? Failures { get; set; }
 
     public string GetBufferedOutput() {

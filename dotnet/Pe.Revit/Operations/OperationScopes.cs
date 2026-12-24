@@ -1,3 +1,4 @@
+using Pe.Shared.RevitData;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Events;
 using Pe.Revit.Extensions.ProjDocument;
@@ -33,6 +34,7 @@ public abstract class OperationScope(Document? document) {
     public List<ScopeRestore> Restores { get; } = [];
     protected bool RollbackFailed { get; set; }
     protected List<Document> Disposables { get; } = [];
+    internal Document? Target => document;
     protected bool IsOpDocument(Document other) => document is not null && document.Equals(other);
     public bool IsFor(Document changed) => document is { IsValidObject: true } && document.Equals(changed);
     public ScopeFacts Facts() => new(this.Used, this.Own.ToList(), this.Restores.ToList(),
@@ -111,15 +113,7 @@ public sealed class SessionWrite(Document? document) : OperationScope(document) 
     }
 }
 
-public sealed class ModelWrite(Document? document) : OperationScope(document) {
-    public T Transact<T>(string name, Func<T> work) {
-        this.Used = true;
-        using var sandbox = DocumentSandbox.BeginCommit(this.Document, name);
-        var result = work();
-        sandbox.Complete();
-        return result;
-    }
-}
+public sealed class ModelWrite(Document? document) : OperationScope(document);
 
 public sealed class Navigate(Document? document) : OperationScope(document);
 
@@ -129,17 +123,6 @@ public sealed class Handoff(Document? document) : OperationScope(document) {
         this.Used = true;
     }
 }
-
-public sealed record ObservedChange(
-    string DocumentTitle, IReadOnlyList<string> Transactions, int Added, int Modified, int Deleted, bool Contained) {
-    public ObservedIds? Ids { get; init; }
-    public string? DocumentKey { get; init; }
-    public string? OpenId { get; init; }
-    public (long Mark, string Name)? UndoGroup { get; init; }
-    public bool RolledBack { get; init; }
-}
-
-public sealed record ObservedIds(IReadOnlyList<long> Added, IReadOnlyList<long> Modified, IReadOnlyList<long> Deleted);
 
 public static class OperationMonitor {
     private static readonly object Gate = new();
@@ -197,6 +180,27 @@ public static class OperationMonitor {
         }
     }
 
+    public static bool Raised(TxResult result) {
+        var failures = result.Failures.Select(failure => new WriteFailure(failure.Definition, failure.Severity.ToString(), failure.Message,
+            failure.Elements.Select(element => new WriteElement(element.Id, element.UniqueId)).ToList(),
+            (WriteFailureFate)Enum.Parse(typeof(WriteFailureFate), failure.Fate.ToString()), failure.Resolution?.ToString())).ToList();
+        lock (Gate) {
+            foreach (var window in Open) window.Failures.AddRange(failures);
+            return Open.Count != 0;
+        }
+    }
+
+    private static ModelStateRef? State(Document? document) {
+        try {
+            if (document is not { IsValidObject: true }) return null;
+            using var version = Document.GetDocumentVersion(document);
+            return new(PeDocumentIdentity.Observe(document).ToWire(), version.VersionGUID, version.NumberOfSaves);
+        } catch (Exception exception) {
+            Serilog.Log.Warning(exception, "Model state could not be read for a write record");
+            return null;
+        }
+    }
+
     public static void Attach(Autodesk.Revit.ApplicationServices.Application application) {
         lock (Gate) {
             if (_attached != null) return;
@@ -245,15 +249,17 @@ public static class OperationMonitor {
         var title = document?.Title ?? "<unknown>";
         var key = PeDocumentIdentity.TryGetKey(openId, out var identity) ? identity : null;
         ObservedIds? ids = null;
-        static List<long> Values(ICollection<ElementId> elementIds) => elementIds.Select(id => id.Value()).ToList();
+        List<WriteElement> Live(ICollection<ElementId> elementIds) =>
+            elementIds.Select(id => new WriteElement(id.Value(), document!.GetElement(id)?.UniqueId)).ToList();
         lock (Gate) {
             var order = ++_commits;
             foreach (var window in Open) {
                 var discarded = window.Scope?.Discards(document) == true;
                 window.Add(order, document is not null && window.Owns(document), new ObservedChange(title, names, added, modified, deleted, sandbox || discarded) {
                     // FOOTGUN: Revit supplies distinct document wrappers to separate events. Reference equality misses events on the same document.
-                    Ids = window.IdsOf is { IsValidObject: true } wanted && document is not null && wanted.Equals(document)
-                        ? ids ??= new ObservedIds(Values(args.GetAddedElementIds()), Values(args.GetModifiedElementIds()), Values(args.GetDeletedElementIds()))
+                    Ids = document is not null && window.Owns(document)
+                        ? ids ??= new ObservedIds(Live(args.GetAddedElementIds()), Live(args.GetModifiedElementIds()),
+                            args.GetDeletedElementIds().Select(id => id.Value()).ToList())
                         : null,
                     DocumentKey = key, OpenId = openId
                 });
@@ -263,7 +269,30 @@ public static class OperationMonitor {
 
     public sealed class Window : IDisposable {
         private readonly List<(long Order, bool Own, ObservedChange Change)> _changes = [];
-        internal Window(OperationScope? scope, Document? idsOf) => (this.Scope, this.IdsOf) = (scope, idsOf);
+        private readonly ModelStateRef? _before;
+        internal Window(OperationScope? scope, Document? idsOf) =>
+            (this.Scope, this.IdsOf, this._before) = (scope, idsOf, State(idsOf ?? scope?.Target));
+        internal List<WriteFailure> Failures { get; } = [];
+
+        public WriteReceipt Receipt(IReadOnlyList<ObservedChange> counted, bool? kept, Func<string, string> summary,
+            string? undo = null, string? ungrouped = null) {
+            var target = this.IdsOf ?? this.Scope?.Target;
+            var after = State(target);
+            var feed = this._before is { } before && after is not null
+                ? PeDocumentIdentity.ChangesSince(target!, before.Basis.ToSdk()).ToPortable() : null;
+            var own = counted.Where(change => change.Ids != null).ToList();
+            var (added, modified, deleted, gap) = WriteReceipts.Net(own.Select(change => change.Ids!), feed);
+            var uncertain = this.Unconfirmed || this.Overlapped;
+            var others = WriteReceipts.Others(counted.Where(change => change.Ids == null),
+                openId => uncertain || openId == null || !PeDocumentIdentity.TryGetKey(openId, out _) ? null : true);
+            List<WriteFailure> failures;
+            lock (Gate) failures = this.Failures.ToList();
+            var text = summary($"{added.Total} added, {modified.Total} modified, {deleted.Total} deleted");
+            foreach (var other in others)
+                text += $" Observed commits in '{other.Title}' ({other.DocumentKey}): {string.Join(", ", other.Transactions)}.";
+            return new(added, modified, deleted, own.SelectMany(change => change.Transactions).Distinct(StringComparer.Ordinal).ToList(),
+                kept, text, gap && target is not null, this._before, after, failures, undo, ungrouped, this.Overlapped, others);
+        }
         public OperationScope? Scope { get; }
         internal Document? IdsOf { get; }
         private readonly List<(long Order, bool Own)> _rollbacks = [];

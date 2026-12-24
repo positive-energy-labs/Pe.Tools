@@ -12,6 +12,7 @@ import { mintContext, retireContext } from "../src/page-identity.ts";
 import { settle } from "./effect-test.ts";
 import { Effect } from "effect";
 import { bootHost, DOC_KEY, DOC_FENCE, SESSION_ID, rawHttp, jsonReply } from "./action-host.ts";
+import { writeRecord, wrote, type WriteReceipt } from "./write-record.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const PAGE_HTML = `<!doctype html>
@@ -263,7 +264,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
               verdict: "ok",
               touched: isPreview
                 ? { kind: "rolledBack" }
-                : { kind: "wrote", created: [], modified: [101], deleted: [] },
+                : wrote(["Hydronic sizing heal"], { modified: [101] }),
               result: {
                 status: "Succeeded",
                 output: "hydronic-heal-ok",
@@ -278,15 +279,11 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
                     after: edit.diameter,
                   })),
                 },
-                changes: {
-                  added: { ids: [], total: 0 },
-                  modified: { ids: [101], total: 1 },
-                  deleted: { ids: [], total: 0 },
-                  transactions: ["Hydronic sizing heal"],
-                  kept: !isPreview,
-                  summary: `Modified Pipe 101 (${prevMm} -> ${nextMm} mm)`,
-                  overlapped: false,
-                },
+                changes: writeRecord(
+                  ["Hydronic sizing heal"],
+                  { modified: [101] },
+                  { kept: !isPreview, summary: `Modified Pipe 101 (${prevMm} -> ${nextMm} mm)` },
+                ),
               },
             }),
           );
@@ -298,7 +295,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
             verdict: "ok",
             touched: isPreview
               ? { kind: "rolledBack" }
-              : { kind: "wrote", created: [], modified: [77, 88], deleted: [] },
+              : wrote(["Apply pipe diameters"], { modified: [77, 88] }),
             result: {
               status: "Succeeded",
               output: "browser-ok",
@@ -307,15 +304,14 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
               targetFramework: "net8.0-windows",
               executionId: requestId,
               data: { edited: 2, rollback: isPreview },
-              changes: {
-                added: { ids: [], total: 0 },
-                modified: { ids: [77, 88], total: 2 },
-                deleted: { ids: [], total: 0 },
-                transactions: ["Apply pipe diameters"],
-                kept: !isPreview,
-                summary: isPreview ? "Rolled back 2 modified elements" : "Modified 2 elements",
-                overlapped: false,
-              },
+              changes: writeRecord(
+                ["Apply pipe diameters"],
+                { modified: [77, 88] },
+                {
+                  kept: !isPreview,
+                  summary: isPreview ? "Rolled back 2 modified elements" : "Modified 2 elements",
+                },
+              ),
             },
           }),
         );
@@ -614,7 +610,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       detailReadCount = 0;
       const diff = await askPage<{
         data: { edited: number; rollback: boolean };
-        changes: { kept: boolean; modified: { ids: number[]; total: number } };
+        changes: WriteReceipt;
         elements: Array<{ id: number; change: string }>;
         rows: Array<{ id: number; parameter: string; before: string | null; after: string | null }>;
         unread: number;
@@ -624,6 +620,8 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(3);
       expect(diff.data).toEqual({ edited: 2, rollback: false });
       expect(diff.changes.kept).toBe(true);
+      expect(diff.changes.modified.elements.map((element) => element.id)).toEqual([77, 88]);
+      expect(diff.elements.map((element) => element.id)).toEqual([77, 88]);
       expect(diff.rows).toContainEqual({
         id: 77,
         change: "modified",
