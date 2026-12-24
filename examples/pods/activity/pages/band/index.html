@@ -170,7 +170,7 @@
       `Attention: ${dur(c.foregroundMs)} in a foreground app, ${dur(c.excludedMs)} idle or locked, ` +
       `${dur(c.unknownMs)} unknown, ${dur(c.conflictMs)} in conflict. A foreground app never proves work.`;
     $("coverage").innerHTML = "<tr><th>field</th><th>value</th></tr>" + Object.entries(c)
-      .map(([k, v]) => `<tr><td>${k}</td><td class="mono">${k.endsWith("Ms") && k !== "trayCutoffMs" ? dur(v) : k === "trayCutoffMs" ? local(v) : v}</td></tr>`).join("");
+      .map(([k, v]) => `<tr><td>${k}</td><td class="mono">${k.endsWith("Ms") && k !== "trayCutoffMs" ? dur(v) : k === "trayCutoffMs" ? local(v) : k === "chat" ? (v ? `copied ${new Date(v.syncedMs).toLocaleString()}, back to ${new Date(v.fromMs).toLocaleString()}` : "never copied") : v}</td></tr>`).join("");
   }
 
   async function load() {
