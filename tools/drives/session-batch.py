@@ -2,6 +2,7 @@
 
     python tools/workstation.py with-sdk-source -- python tools/drives/session-batch.py <reports folder> [--only desk|revit]
         [--fans <alias>] [--house]
+    python tools/drives/session-batch.py <reports folder> --links <alias>      only list that model's links, beside the reports
 
 `desk` needs no Revit: the harness tests, the load report reader, and the shipped reader in Windows Sandbox. `revit` runs the
 drives and Revit tests in one Revit 2026, which stays open. A project model whose links could load from a share is not opened.
@@ -193,8 +194,13 @@ parser.add_argument("reports", type=lambda given: Path(given).resolve())
 parser.add_argument("--only", choices=("desk", "revit"))
 parser.add_argument("--fans")
 parser.add_argument("--house", action="store_true")
+parser.add_argument("--links")
 options = parser.parse_args()
 reports, summary, commit = options.reports, {}, acceptance.git("rev-parse", "HEAD")
+if options.links:
+    out = reports
+    may_open(options.links)
+    sys.exit()
 for name, sha in REPORTS.items():
     if hashlib.sha256((reports / name).read_bytes()).hexdigest() != sha:
         sys.exit(f"{name} is not the report these counts were made from")
