@@ -11,6 +11,7 @@ import {
   productReads,
 } from "../../../apps/host/src/product-executors.generated.ts";
 import {
+  citedFile,
   documentDecisions,
   type DecisionServices,
 } from "../../../apps/host/src/decisions-verbs.ts";
@@ -32,7 +33,9 @@ import {
 const ROOT = resolve(import.meta.dirname, "../../..");
 
 const checkout = resolve(ROOT, "..");
-const decisions = documentDecisions(Context.empty() as DecisionServices);
+const services = Context.empty() as DecisionServices;
+const decisions = documentDecisions(services);
+const cited = (root: string) => citedFile(services, makeDesktopBlobStore(root));
 
 test("every product declaration is in the checked-in assembly and workspace links", () => {
   const { outputs, dependencies } = renderProductAssembly(checkout);
@@ -56,6 +59,7 @@ test("the HVAC package binds separate sheet executors for both Work routes", () 
   try {
     const { sheets } = productExecutors({
       decisions,
+      cited: cited(root),
       captures: {
         kept: new CaptureKinds({
           db: authorityForState(state, true),
@@ -241,6 +245,7 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     expect(
       hostExecutors.productExecutors({
         decisions,
+        cited: cited(root),
         captures: {
           kept: new CaptureKinds({
             db: authorityForState(stateTree(root).directory("host", "assembly"), true),
