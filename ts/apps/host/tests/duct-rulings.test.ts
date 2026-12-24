@@ -236,7 +236,7 @@ test("Two people who rule before hearing each other both show, and one closes it
   ok(await openModel(a));
   ok(await openModel(b));
   ok(await a.record({ ...at, decision: role("passive", "Transfer fan."), saw: [] }));
-  const late = `${files(SET_A)}-late`;
+  const late = join(files(SET_A), "..", "late");
   renameSync(files(SET_A), late);
   ok(await b.record({ ...at, decision: role("fan", "It moves design air."), saw: [] }));
   for (const name of readdirSync(late)) renameSync(join(late, name), join(files(SET_A), name));

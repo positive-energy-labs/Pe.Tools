@@ -291,10 +291,10 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
     why: "Capped in the field.",
   });
   await record("ana@firm", role("passive", "Transfer fan."));
-  renameSync(files, `${files}-late`);
+  const late = join(files, "..", "late");
+  renameSync(files, late);
   await record("ben@firm", role("fan", "It moves design air."));
-  for (const name of readdirSync(`${files}-late`))
-    renameSync(join(`${files}-late`, name), join(files, name));
+  for (const name of readdirSync(late)) renameSync(join(late, name), join(files, name));
   writeFileSync(join(files, `${"f".repeat(64)}.json`), "{");
   sawPerson(state, "ana@firm");
 
