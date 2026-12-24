@@ -26,11 +26,18 @@ type Address = { part: Part; local: number };
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 export class FaceBatches {
+  readonly depth: Part | undefined;
+  readonly translucent: Part | undefined;
+  private readonly addresses: readonly Address[];
   constructor(
-    readonly depth: Part | undefined,
-    readonly translucent: Part | undefined,
-    private readonly addresses: readonly Address[],
-  ) {}
+    depth: Part | undefined,
+    translucent: Part | undefined,
+    addresses: readonly Address[],
+  ) {
+    this.depth = depth;
+    this.translucent = translucent;
+    this.addresses = addresses;
+  }
   get parts() {
     return [this.depth, this.translucent].filter((p): p is Part => !!p);
   }

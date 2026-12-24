@@ -24,12 +24,12 @@ export type RunAdmission = <A, E>(
 ) => Promise<A>;
 
 class CatalogError extends Error {
-  constructor(
-    readonly code: FamiliesRefusalCode,
-    text: string,
-    readonly families?: string[],
-  ) {
+  readonly code: FamiliesRefusalCode;
+  readonly families?: string[];
+  constructor(code: FamiliesRefusalCode, text: string, families?: string[]) {
     super(text);
+    this.code = code;
+    this.families = families;
   }
 }
 const catalogCode = (error: unknown) =>

@@ -43,19 +43,22 @@ export type Kinds = Readonly<Record<string, string | { hue: string; l?: number }
 export type PaintOf = (instance: SceneInstance) => Paint | undefined;
 
 export class SceneMeshes {
+  readonly bounds: Bounds;
   // FOOTGUN: React's development inspector enumerates public geometry on every update, making large meshes expensive to inspect.
   #positions: Float32Array;
   #instances: readonly SceneInstance[];
   #cuts: ReadonlyMap<number, readonly { from: readonly number[]; at: readonly number[] }[]>;
   constructor(
     positions: Float32Array,
-    readonly bounds: Bounds,
+    bounds: Bounds,
     instances: readonly SceneInstance[],
     cuts: ReadonlyMap<
       number,
       readonly { from: readonly number[]; at: readonly number[] }[]
     > = new Map(),
   ) {
+    this.bounds = bounds;
+
     this.#positions = positions;
     this.#instances = instances;
     this.#cuts = cuts;

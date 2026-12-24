@@ -63,12 +63,12 @@ const refreshDetailsSchema = z.object({
 });
 
 class RefreshRefusal extends Error {
-  constructor(
-    message: string,
-    readonly seq: number,
-    readonly deps: readonly FeedDep[],
-  ) {
+  readonly seq: number;
+  readonly deps: readonly FeedDep[];
+  constructor(message: string, seq: number, deps: readonly FeedDep[]) {
     super(message);
+    this.seq = seq;
+    this.deps = deps;
   }
 }
 

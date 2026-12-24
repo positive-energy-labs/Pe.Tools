@@ -9,6 +9,7 @@
     "vite.config.ts"
   ],
   "compilerOptions": {
+    "erasableSyntaxOnly": true,
     "target": "ES2022",
     "jsx": "react-jsx",
     "module": "ESNext",

@@ -236,16 +236,16 @@ async function pageAgentDeclarations(pageDir: string) {
 const PAGE_EVENTS_NS = "page-events";
 const PAGE_TEXT_NS = "page-text";
 export class PageState {
+  private readonly storage: StateDirectory;
   private readonly listeners = new Set<Listener>();
   private readonly signals = new Set<Signal>();
   private readonly scope: string;
   private pageDir: string;
   private unwatch: (() => void) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(
-    pageDir: string,
-    private readonly storage: StateDirectory,
-  ) {
+  constructor(pageDir: string, storage: StateDirectory) {
+    this.storage = storage;
+
     this.pageDir = resolve(pageDir);
     this.scope = stateScopeKey(storage);
   }

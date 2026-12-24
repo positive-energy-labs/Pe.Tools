@@ -32,13 +32,15 @@ const readSeen = (db: CoreDb) => {
 };
 
 export class BrowserTabs {
+  private readonly db: PeDb;
+  private readonly limit: number;
   #open = new Map<string, { key: string; row: Span }>();
   #beat = 0;
 
-  constructor(
-    private readonly db: PeDb,
-    private readonly limit = 50_000,
-  ) {
+  constructor(db: PeDb, limit = 50_000) {
+    this.db = db;
+    this.limit = limit;
+
     db.transaction("browser.resume", (tx) => {
       const seen = readSeen(tx);
       if (seen)

@@ -254,7 +254,8 @@ export async function waitForAction(
   return row;
 }
 export class ActionResultError extends Error {
-  constructor(readonly action: ActionReceipt | DetachedAction) {
+  readonly action: ActionReceipt | DetachedAction;
+  constructor(action: ActionReceipt | DetachedAction) {
     super(
       `${action.id}: ${action.state}: ${
         "error" in action
@@ -264,6 +265,7 @@ export class ActionResultError extends Error {
             : "outcome pending"
       }`,
     );
+    this.action = action;
   }
 }
 export const RECEIPT_RELAY_BYTES = 16_000;

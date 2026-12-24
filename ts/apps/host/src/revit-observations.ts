@@ -30,12 +30,14 @@ export const revitObservationSchema = revitFocusSchema.extend({
 type RevitObservation = z.infer<typeof revitObservationSchema>;
 
 export class RevitObservations {
+  private readonly facts: HostFacts;
+  private readonly activity?: ActivityHistory;
   private known = new Map<string, DocumentKey>();
 
-  constructor(
-    private readonly facts: HostFacts,
-    private readonly activity?: ActivityHistory,
-  ) {}
+  constructor(facts: HostFacts, activity?: ActivityHistory) {
+    this.facts = facts;
+    this.activity = activity;
+  }
 
   async inventory(roster: FleetRoster, observedMs: number) {
     const current = new Map<string, DocumentKey>();

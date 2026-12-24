@@ -150,13 +150,15 @@ async function retryWhileBusy<T>(run: () => Promise<T>, signal: AbortSignal): Pr
 }
 
 class Source {
+  private readonly ask: SceneAsk;
+  private readonly key: string;
   private listeners = new Set<() => void>();
   private current: Snapshot = PENDING;
   private abort: AbortController | null = null;
-  constructor(
-    private readonly ask: SceneAsk,
-    private readonly key: string,
-  ) {}
+  constructor(ask: SceneAsk, key: string) {
+    this.ask = ask;
+    this.key = key;
+  }
   read = (): Snapshot => {
     if (this.abort) return this.current;
     if (this.ask.kind === "digest") {

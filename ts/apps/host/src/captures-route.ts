@@ -19,11 +19,13 @@ const pictureKind = stateKind({
 });
 
 export class PictureCaptures {
+  private readonly storage: StateDirectory;
+  private readonly now: () => number;
   private readonly scope: string;
-  constructor(
-    private readonly storage: StateDirectory,
-    private readonly now: () => number,
-  ) {
+  constructor(storage: StateDirectory, now: () => number) {
+    this.storage = storage;
+    this.now = now;
+
     this.scope = stateScopeKey(storage);
   }
 

@@ -9,10 +9,12 @@ export class UpdateLaunchFailure extends Error {}
 export class UpdateApplyRefusal extends Error {}
 export class UpdateResponseRefusal extends Error {}
 export class UpdateAbandoned extends Error {
-  constructor(readonly requestId: string) {
+  readonly requestId: string;
+  constructor(requestId: string) {
     super(
       "This update request was abandoned. The installer may still finish and restart Pe.Tools.",
     );
+    this.requestId = requestId;
   }
 }
 export const isUpdatePlanId = (id: unknown): id is string =>

@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "erasableSyntaxOnly": true,
     "noEmit": true,
     "module": "nodenext",
     "moduleResolution": "nodenext",

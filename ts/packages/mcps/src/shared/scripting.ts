@@ -259,7 +259,10 @@ export const doTarget = (s: HostSessionScope): ExecutionTarget | undefined =>
         : undefined;
 
 export class ScriptingTools {
-  constructor(private readonly context: ScriptRuntimeContext) {}
+  private readonly context: ScriptRuntimeContext;
+  constructor(context: ScriptRuntimeContext) {
+    this.context = context;
+  }
   private timeoutMs() {
     return this.context.timeoutMs ?? scriptClientTimeoutMs(this.context.timeoutSeconds);
   }

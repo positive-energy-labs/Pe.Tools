@@ -286,6 +286,15 @@ type AuthoredEvent = Extract<
 >;
 
 export class HostFacts {
+  private readonly open: () => PeDb;
+  private readonly now: () => number;
+  private readonly onCommitted?: (
+    entries: ReadonlyArray<{ readonly dep: Agent.FeedDep; readonly seq: number }>,
+  ) => void;
+  private readonly retention: {
+    readonly retainFacts?: number;
+    readonly page?: number;
+  };
   private readonly shutdown = new AbortController();
   readonly closed = this.shutdown.signal;
 
@@ -303,17 +312,22 @@ export class HostFacts {
   private pending = false;
 
   constructor(
-    private readonly open: () => PeDb,
-    private readonly now: () => number,
-    private readonly onCommitted?: (
+    open: () => PeDb,
+    now: () => number,
+    onCommitted?: (
       entries: ReadonlyArray<{ readonly dep: Agent.FeedDep; readonly seq: number }>,
     ) => void,
-    private readonly retention: {
+    retention: {
       readonly retainFacts?: number;
       readonly page?: number;
     } = {},
     start = lastSeq(open().db),
   ) {
+    this.open = open;
+    this.now = now;
+    this.onCommitted = onCommitted;
+    this.retention = retention;
+
     this.delivered = start;
   }
 

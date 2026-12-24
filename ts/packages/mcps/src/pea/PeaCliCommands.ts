@@ -114,7 +114,10 @@ export function assertKnownCliOptions(ctx: CliOptionContextLike): void {
 }
 
 export class PeaCliCommands {
-  constructor(private readonly options: PeaCliCommandOptions = {}) {}
+  private readonly options: PeaCliCommandOptions;
+  constructor(options: PeaCliCommandOptions = {}) {
+    this.options = options;
+  }
 
   commands() {
     return {

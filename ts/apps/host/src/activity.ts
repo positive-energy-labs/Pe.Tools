@@ -104,13 +104,15 @@ type Current = {
 };
 
 export class ActivityHistory {
+  private readonly db: PeDb;
+  private readonly limit: number;
   #current?: Current;
   #capture = new Map<string, { key: string; row: Captured }>();
 
-  constructor(
-    private readonly db: PeDb,
-    private readonly limit = ACTIVITY_CAP,
-  ) {
+  constructor(db: PeDb, limit = ACTIVITY_CAP) {
+    this.db = db;
+    this.limit = limit;
+
     if (!Number.isInteger(limit) || limit < 1 || limit > ACTIVITY_CAP)
       throw Error("Invalid activity retention");
   }

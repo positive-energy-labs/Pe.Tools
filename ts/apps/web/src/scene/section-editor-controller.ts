@@ -11,14 +11,21 @@ const roundCut = (cut: Cut): Cut => ({
 });
 
 export class SectionEditorController {
+  private source: () => Source;
+  private bounds: () => Bounds | null;
+  private commit: (section: SceneSection | null) => void;
   private draft: Draft | null = null;
   private basis: string | null = null;
   private listeners = new Set<() => void>();
   constructor(
-    private source: () => Source,
-    private bounds: () => Bounds | null,
-    private commit: (section: SceneSection | null) => void,
-  ) {}
+    source: () => Source,
+    bounds: () => Bounds | null,
+    commit: (section: SceneSection | null) => void,
+  ) {
+    this.source = source;
+    this.bounds = bounds;
+    this.commit = commit;
+  }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {

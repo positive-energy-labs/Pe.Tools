@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "erasableSyntaxOnly": true,
     "target": "esnext",
     "lib": ["esnext"],
     "moduleDetection": "force",

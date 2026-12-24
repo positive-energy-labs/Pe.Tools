@@ -25,6 +25,8 @@ const eventData = (event: Event): string =>
   "data" in event && typeof event.data === "string" ? event.data : "";
 
 export class FeedClient {
+  private readonly connect: (after: number | null) => FeedSource;
+  private readonly delay: (attempt: number) => number;
   private readonly subscribers = new Set<FeedSubscriber>();
   private source?: FeedSource;
   private retry?: ReturnType<typeof setTimeout>;
@@ -36,10 +38,13 @@ export class FeedClient {
   private unwatch?: () => void;
 
   constructor(
-    private readonly connect: (after: number | null) => FeedSource = (after) =>
+    connect: (after: number | null) => FeedSource = (after) =>
       new EventSource(runtimeStreamUrl(after === null ? FEED_PATH : `${FEED_PATH}?after=${after}`)),
-    private readonly delay: (attempt: number) => number = retryDelayMs,
-  ) {}
+    delay: (attempt: number) => number = retryDelayMs,
+  ) {
+    this.connect = connect;
+    this.delay = delay;
+  }
 
   get seq(): number | null {
     return this.cursor;
