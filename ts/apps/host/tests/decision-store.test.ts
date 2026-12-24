@@ -190,7 +190,7 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
     failure: { _tag: "Refused", problem: "decision.person-unknown" },
   });
   expect(existsSync(store)).toBe(false);
-  expect(ok(await b.read())).toEqual({ decisions: [], heard: [] });
+  expect(ok(await b.read())).toEqual({ decisions: [], heard: [], unusable: 0 });
 
   a.saw("ana@firm");
   b.saw("ben@firm");
@@ -261,12 +261,13 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
   writeFileSync(join(files(SET_A), `${"c".repeat(64)}.json`), late);
   writeFileSync(join(files(SET_A), `${lateName}.tmp`), late);
   writeFileSync(join(files(SET_A), "notes.txt"), "not a decision");
-  expect(ok(await b.read()).decisions.map((d) => d.key)).toEqual([ROOM]);
-  expect(ok(await b.read()).decisions.map((d) => d.key)).toEqual([ROOM]);
+  expect(ok(await b.read())).toMatchObject({ decisions: [{ key: ROOM }], unusable: 2 });
+  expect(ok(await b.read())).toMatchObject({ decisions: [{ key: ROOM }], unusable: 2 });
   writeFileSync(join(files(SET_A), lateName), late);
   const whole = ok(await b.read());
   expect(whole.decisions.map((d) => d.key.product).sort()).toEqual(["ducts", "rooms"]);
   expect(whole.heard.map((h) => h.person)).toEqual(["ana@firm", "cy@firm"]);
+  expect(whole.unusable).toBe(1);
 
   b.reads.length = 0;
   await b.read();
@@ -320,6 +321,9 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
   );
   if (!closed.recorded) throw Error("ana saw both, so her value closes them");
   expect(closed.standing).toMatchObject({ contested: false, replaces: [closed.sha256] });
+  expect(closed.unusable).toBe(1);
+  rmSync(join(files(SET_A), `${"c".repeat(64)}.json`));
+  expect(ok(await b.read()).unusable).toBe(0);
   const settled = ok(await b.read(SET_A, ROOM)).decisions[0]!;
   expect(settled.inEffect?.decision).toMatchObject({
     value: 430,
@@ -394,7 +398,11 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
       /^[0-9a-f]{64}\.json$/.test(name) &&
       sha256Hex(readFileSync(join(files(SET_A), name))) === name.slice(0, 64),
   );
-  expect(ok(await a.run(seedCopiedSet(stamp)))).toEqual({ from: SET_A, files: wholeFiles.length });
+  expect(ok(await a.run(seedCopiedSet(stamp)))).toEqual({
+    from: SET_A,
+    files: wholeFiles.length,
+    skipped: 0,
+  });
   expect(readdirSync(files(SET_B)).sort()).toEqual(wholeFiles.sort());
   const copied = ok(await b.read(SET_B));
   expect(copied).toEqual(ok(await b.read(SET_A)));
@@ -402,7 +410,11 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
   rmSync(join(files(SET_B), wholeFiles[0]!));
   writeFileSync(join(files(SET_B), wholeFiles[1]!), "half a co");
   expect(readdirSync(files(SET_B))).toHaveLength(wholeFiles.length - 1);
-  expect(ok(await a.run(seedCopiedSet(stamp)))).toEqual({ from: SET_A, files: wholeFiles.length });
+  expect(ok(await a.run(seedCopiedSet(stamp)))).toEqual({
+    from: SET_A,
+    files: wholeFiles.length,
+    skipped: 0,
+  });
   expect(ok(await a.read(SET_B))).toEqual(copied);
   for (const name of wholeFiles)
     expect(readFileSync(join(files(SET_B), name))).toEqual(readFileSync(join(files(SET_A), name)));
@@ -428,6 +440,49 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
     wholeFiles.length,
   );
 
+  const arriving = decisionBytes({
+    v: 1,
+    kind: "value",
+    key: keyOf({ product: "rooms", cell: "cfm", subject: subject("room-9") }),
+    label: "Supply airflow",
+    value: 310,
+    unit: "CFM",
+    recordedBy: personKeySchema.parse("cy@firm"),
+    recordedAt: "2031-02-01T00:00:00.000Z",
+    proposedBy: { kind: "pea" },
+    why: "Recorded on a third computer, still syncing.",
+    replaces: [],
+  });
+  const arrivingName = `${sha256Hex(arriving)}.json`;
+  writeFileSync(join(files(SET_A), arrivingName), arriving.slice(0, 60));
+  const sourceWhole =
+    readdirSync(files(SET_A)).filter((name) => /^[0-9a-f]{64}\.json$/.test(name)).length - 1;
+  const partial = await a.run(seedCopiedSet(stamp));
+  expect(partial).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "Refused", problem: "decision.copy-incomplete" },
+  });
+  expect(JSON.stringify(partial)).toContain(`${sourceWhole} of the original's decisions`);
+  expect(JSON.stringify(partial)).toContain("1 file");
+  expect(JSON.stringify(partial)).toContain("decisions.seed");
+  expect(readdirSync(files(SET_B))).not.toContain(arrivingName);
+  writeFileSync(join(files(SET_A), arrivingName), arriving);
+  expect(ok(await a.run(seedCopiedSet(stamp)))).toEqual({
+    from: SET_A,
+    files: sourceWhole + 1,
+    skipped: 0,
+  });
+  const rerun = ok(await b.read(SET_B));
+  expect(rerun.unusable).toBe(0);
+  expect(
+    rerun.decisions.map((d) => d.inEffect?.decision.kind === "value" && d.inEffect.decision.value),
+  ).toContain(310);
+  expect(ok(await b.read(SET_B, JOIN)).decisions[0]).toMatchObject({
+    contested: false,
+    open: [{ sha256: diverged.recorded ? diverged.sha256 : "" }],
+    inEffect: { decision: { value: "ignore" } },
+  });
+
   for (const name of readdirSync(store, { recursive: true, withFileTypes: true })) {
     if (!name.isFile()) continue;
     const text = readFileSync(join(name.parentPath, name.name), "latin1");
@@ -447,6 +502,7 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
   expect(long).toMatchObject({ _tag: "Failure", failure: { problem: "decision.path-too-long" } });
   expect(readdirSync(join(drive, deep))).toEqual([]);
 
+  const online = ok(await b.read());
   renameSync(join(drive, FOLDER), join(drive, "Projects", "offline"));
   for (const refused of [
     await b.read(),
@@ -457,7 +513,7 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
       failure: { _tag: "Refused", problem: "decision.folder-unreachable", status: 503 },
     });
   renameSync(join(drive, "Projects", "offline"), join(drive, FOLDER));
-  expect(ok(await b.read())).toEqual(before);
+  expect(ok(await b.read())).toEqual(online);
 });
 
 test("Over HTTP a host records, reads back, refuses an unknown person, and answering copy seeds the new set", async () => {
@@ -585,11 +641,70 @@ test("Over HTTP a host records, reads back, refuses an unknown person, and answe
       { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
       { answer: "copy" },
     );
-    expect(answered).toMatchObject({ state: "succeeded", result: { set: SET_B, from: SET_A } });
+    expect(answered).toMatchObject({
+      state: "succeeded",
+      result: { set: SET_B, from: SET_A, seeded: { from: SET_A, files: 1, skipped: 0 } },
+    });
     expect(readdirSync(join(project, "Pe.Tools", ".pe", "decisions", SET_B))).toEqual([
       `${sha256}.json`,
     ]);
     expect((await read(SET_B)).result).toEqual((await read(SET_A)).result);
+
+    const model = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
+    const inCopy = await act(
+      "decisions.record",
+      { kind: "host" },
+      {
+        ...input,
+        set: SET_B,
+        decision: value(ROOM, 380, "The copy has a smaller room."),
+        saw: [sha256],
+      },
+    );
+    expect(inCopy).toMatchObject({ state: "succeeded", result: { recorded: true, unusable: 0 } });
+    const late = decisionBytes({
+      v: 1,
+      kind: "value",
+      key: JOIN,
+      label: "Ignore this join",
+      value: "ignore",
+      recordedBy: personKeySchema.parse("cy@firm"),
+      recordedAt: "2031-01-01T00:00:00.000Z",
+      proposedBy: { kind: "pea" },
+      why: "Recorded in the original, still syncing.",
+      replaces: [],
+    });
+    const lateFile = join(
+      project,
+      "Pe.Tools",
+      ".pe",
+      "decisions",
+      SET_A,
+      `${sha256Hex(late)}.json`,
+    );
+    writeFileSync(lateFile, late.slice(0, 50));
+    expect((await read(SET_A)).result).toMatchObject({ unusable: 1 });
+    expect(await act("decisions.seed", model, {})).toMatchObject({
+      state: "failed",
+      error: expect.stringMatching(/1 of the original's decisions.*1 file.*decisions\.seed/s),
+    });
+    writeFileSync(lateFile, late);
+    expect(await act("decisions.seed", model, {})).toMatchObject({
+      state: "succeeded",
+      result: { from: SET_A, files: 2, skipped: 0 },
+    });
+    expect((await read(SET_B)).result).toMatchObject({
+      unusable: 0,
+      decisions: expect.arrayContaining([
+        expect.objectContaining({
+          key: ROOM,
+          contested: false,
+          replaces: [(inCopy.result as { sha256: string }).sha256],
+        }),
+        expect.objectContaining({ key: JOIN, replaces: [sha256Hex(late)] }),
+      ]),
+    });
+    expect(await act("decisions.seed", { kind: "host" }, {})).toMatchObject({ state: "failed" });
   } finally {
     retireContext(context);
     await host.close();
