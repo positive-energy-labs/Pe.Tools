@@ -237,15 +237,12 @@
     checkOpening(expected);
     if (expected && RUNTIME.operations[key] === "nothing")
       throw Error(`'${key}' selects its evidence in its request`);
-    const headers = {
-      ...(session && { "x-pe-bridge-session-id": session }),
-      ...(target && { "x-pe-document-key": encodeURIComponent(target) }),
-      ...(expected && {
-        "x-pe-document-fence": encodeURIComponent(JSON.stringify(expected.fence)),
-      }),
+    const headers = expected && {
+      "x-pe-document-fence": encodeURIComponent(JSON.stringify(expected.fence)),
     };
+    const args = { key, request, ...(target && { document: target }) };
     const response = await whenDiscovered(() =>
-      client.response("operation.call", { body: { key, request } }, { headers }),
+      client.response("reads.value", { body: { read: "operation", args } }, { headers }),
     );
     if (response.ok && expected && !pe.sameDocumentAct(openingOf(response), expected))
       throw Error("The document opening changed. Read it again before acting.");
@@ -254,7 +251,7 @@
   pe.read = async (key, request = {}, expectedDocument) => {
     const read = key.replace(/^op:/, "");
     if (Object.hasOwn(RUNTIME.operations, read))
-      return json(await operationRead(read, request, expectedDocument));
+      return (await json(await operationRead(read, request, expectedDocument))).value ?? null;
     if (expectedDocument) throw Error(`'${read}' selects its evidence in its request`);
     const answer = await json(
       await whenDiscovered(() => client.response("reads.value", { body: { read, args: request } })),
@@ -1069,6 +1066,7 @@
     es.onopen = () => {
       retryMs = 1000;
       heard = Date.now();
+      workChanged(null);
       if (streamOpened) catalogChanged();
       streamOpened = true;
     };
@@ -1085,6 +1083,10 @@
     es.addEventListener("catalog", () => {
       heard = Date.now();
       catalogChanged();
+    });
+    es.addEventListener("work", (message) => {
+      heard = Date.now();
+      workChanged(JSON.parse(message.data));
     });
     es.addEventListener("file", (message) => {
       heard = Date.now();
@@ -1104,6 +1106,191 @@
     watchdog = setInterval(() => {
       if (Date.now() - heard > (es.readyState === 1 ? 45000 : 10000)) replace();
     }, 2000);
+  };
+  const workListeners = new Set();
+  const workChanged = (key) => {
+    for (const changed of workListeners) changed(key);
+  };
+  pe.cells = async (render = () => {}) => {
+    const pod = /^page:@([^/]+)\//.exec(pe.page || "")?.[1];
+    if (!pod) throw new Error("pe.cells is for a Page inside a Pod");
+    const subjectOf = (id) =>
+      `UniqueId:${String(id).replace(/[%:~@#/]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
+    const elementOf = (subject) =>
+      /^UniqueId:[^~@#]*$/.test(subject) ? decodeURIComponent(subject.slice(9)) : subject;
+    const view = (route, query) =>
+      whenDiscovered(() => client.response("work.get", { params: { route }, query })).then((r) =>
+        r.status === 404 ? null : json(r),
+      );
+    const held = { work: null, settings: null, drafts: {} };
+    const setting = (name) => held.settings?.declared?.[`${pod}.${name}`]?.home;
+    let running = Promise.resolve();
+    let waiting = null;
+    const load = () =>
+      (waiting ??= running = running
+        .catch(() => {})
+        .then(() => {
+          waiting = null;
+          return read();
+        }));
+    const read = async () => {
+      const settings = await pe.read(
+        "settings.machine",
+        target === null ? {} : { document: target },
+      );
+      const work = target === null ? null : await view(pod, { target });
+      const homes = { user: "user", firm: "firm", project: settings.projectHome };
+      const declares = Object.keys(settings.declared ?? {}).some((name) =>
+        name.startsWith(`${pod}.`),
+      );
+      const drafts = Object.fromEntries(
+        await Promise.all(
+          Object.entries(homes).map(async ([tier, home]) => [
+            tier,
+            declares && home
+              ? await view("settings", { file: `${home}/Settings/${pod}.json` })
+              : null,
+          ]),
+        ),
+      );
+      Object.assign(held, { settings, work, drafts });
+    };
+    let sending = Promise.resolve();
+    const own = new Map();
+    const named = (key) =>
+      key.file ? `${key.file.home}/${key.file.path}` : `${key.route}@${key.target}`;
+    const send = async (changes, label) => {
+      const seen = new Map();
+      const refused = [];
+      const edits = [];
+      for (const { cell, value, at } of changes) {
+        const home = setting(cell);
+        const draft = home ? held.drafts[at ?? "user"] : held.work;
+        if (!draft) {
+          refused.push({
+            cell,
+            at,
+            reason: home
+              ? `No ${at ?? "user"} settings file is open for this Page`
+              : target === null
+                ? "This Page was opened on no model, so it keeps no drafts"
+                : `Nothing declares '${pod}' cells. Check pod.json.`,
+          });
+          continue;
+        }
+        const revision = own.get(named(draft.handle.key)) ?? draft.handle.revision;
+        seen.set(draft, { ...draft.handle, revision });
+        const to = home
+          ? { at: "setting", tier: at ?? "user", owner: pod, path: home.path }
+          : {
+              at: "cell",
+              product: pod,
+              cell,
+              ...(at !== undefined && { subject: subjectOf(at) }),
+            };
+        edits.push({
+          target: to,
+          ...(value == null
+            ? { clear: true }
+            : typeof value === "string"
+              ? { text: value }
+              : { value }),
+        });
+      }
+      if (refused.length) return { ok: false, error: "A cell was refused.", refused };
+      const response = await sendAct(() =>
+        client.response("cells.edit", {
+          body: {
+            product: pod,
+            edits,
+            seen: [...seen.values()],
+            meta: { surface: { kind: "page", id: pe.page }, gestureId: crypto.randomUUID() },
+            ...(label && { label }),
+          },
+        }),
+      );
+      const wire = await response.json().catch(() => null);
+      if (!wire) return fail(response);
+      for (const { key, revision } of wire.drafts ?? []) own.set(named(key), revision);
+      await load();
+      render(cells);
+      if (wire.ok) return { ok: true };
+      return {
+        ok: false,
+        error: wire.error,
+        refused: (wire.cells ?? []).map(({ target: to, reason }) => ({
+          cell: to.cell ?? to.path?.at(-1) ?? to.parameter,
+          at: to.subject ? elementOf(to.subject) : (to.tier ?? to.element),
+          reason,
+        })),
+      };
+    };
+    const cells = {
+      problems: () => held.work?.problems ?? [],
+      get(name, element) {
+        const home = setting(name);
+        if (home) {
+          const saved = held.settings.cells.find((cell) => cell.binding === `${pod}.${name}`);
+          const staged = Object.entries(held.drafts).flatMap(([tier, draft]) => {
+            const edit = draft?.doc?.fields?.[`/${home.path.join("/")}`]?.edit;
+            return edit ? [{ tier, value: edit.value ?? null, by: edit.by }] : [];
+          });
+          return { value: saved?.value, by: saved?.source, ...(staged.length && { staged }) };
+        }
+        const kept = held.work?.doc?.[name];
+        const edit = (element === undefined ? kept : kept?.[subjectOf(element)])?.edit;
+        return edit ? { value: edit.value, by: edit.by } : undefined;
+      },
+      elements(name) {
+        return Object.entries(held.work?.doc?.[name] ?? {}).flatMap(([subject, cell]) =>
+          cell?.edit
+            ? [{ element: elementOf(subject), value: cell.edit.value, by: cell.edit.by }]
+            : [],
+        );
+      },
+      set: (name, value, at) => cells.edit([{ cell: name, value, at }]),
+      edit(changes, label) {
+        const mine = (sending = sending.catch(() => {}).then(() => send(changes, label)));
+        return mine.finally(() => sending === mine && own.clear());
+      },
+      async undo() {
+        const works = [held.work, ...Object.values(held.drafts)].flatMap((draft) =>
+          draft ? [draft.handle.key] : [],
+        );
+        if (!works.length) return { ok: false, error: "This Page keeps no drafts" };
+        const scope = { works };
+        const { undo, refusal } = await pe.read("work.timeline", scope);
+        if (!undo) return { ok: false, error: refusal.undo ?? "You have nothing to undo here" };
+        const [first] = works;
+        const answer = await json(
+          await sendAct(() =>
+            client.response("work.history", {
+              params: { route: first.route },
+              query: first.file
+                ? { file: `${first.file.home}/${first.file.path}` }
+                : { target: first.target },
+              body: { ...scope, direction: "undo", expected: undo },
+            }),
+          ),
+        );
+        await load();
+        render(cells);
+        return { ok: answer.ok !== false, label: undo.label };
+      },
+      refresh: async () => {
+        await load();
+        render(cells);
+      },
+    };
+    await load();
+    setTimeout(() => render(cells));
+    workListeners.add((key) => {
+      const mine = key?.file
+        ? key.file.path === `Settings/${pod}.json`
+        : !key || (key.route === pod && key.target === target);
+      if (mine) cells.refresh().catch(console.error);
+    });
+    return cells;
   };
   let stateMounted = false;
   pe.state = async ({ reduce, base, render = () => {}, describe = () => "", local = [] }) => {

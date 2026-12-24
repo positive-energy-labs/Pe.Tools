@@ -66,7 +66,7 @@ test("settings discovery reads each available tier once, and first save stamps o
   const discover = () =>
     settle(readMachineSettings().pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)));
   const before = await discover();
-  for (const owner of settingOwnerNames) {
+  for (const owner of settingOwnerNames()) {
     if (settingOwner(owner)!.bindings.length)
       for (const tier of ["user", "firm"])
         expect(counts.get(tier + "/Settings/" + owner + ".json")).toBe(1);

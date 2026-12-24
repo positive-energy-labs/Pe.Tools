@@ -512,15 +512,15 @@ export class WorkRoutes extends Context.Service<
     readonly check: (route: string, doc: unknown, prior?: unknown) => Refused | null;
     readonly read: (route: string, doc: unknown) => WorkReading;
     readonly defaults: (route: string) => unknown;
-    readonly register: (
-      route: string,
-      rules: {
-        readonly problems: (doc: unknown) => readonly WorkProblem[];
-        readonly defaults?: () => unknown;
-      },
-    ) => () => void;
+    readonly register: (route: string, rules: WorkRouteRules) => () => void;
+    readonly derive: (lookup: (route: string) => WorkRouteRules | undefined) => void;
   }
 >()("pe/WorkRoutes") {}
+export type WorkRouteRules = {
+  readonly problems: (doc: unknown) => readonly WorkProblem[];
+  readonly defaults?: () => unknown;
+  readonly closed?: string;
+};
 export interface SettingTier {
   readonly home: HomeRef;
   readonly at: ContentAddress;

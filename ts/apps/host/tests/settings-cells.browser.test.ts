@@ -86,7 +86,7 @@ test("Chromium: a setting is typed, staged and saved in the user, project and fi
         );
       if ((await chosen()) !== ownerName) {
         await input.click('select[aria-label="Setting owner"]');
-        await input.press("ArrowDown");
+        await input.press(ownerName[0]!);
         await input.press("Enter");
       }
       await expect

@@ -328,7 +328,33 @@ function workCounts(doc: unknown, paths: readonly Agent.WorkPath[]) {
 export interface RouteWorkspaceRegistration extends Agent.HostWorkRegistration {
   readonly historyDetail?: z.ZodType;
   readonly sheet?: SheetSlotData;
+  readonly closed?: string;
 }
+type Derived = () => readonly RouteWorkspaceRegistration[];
+class Registry extends Map<string, RouteWorkspaceRegistration> {
+  readonly #derived: Derived;
+  constructor(derived: Derived) {
+    super();
+    this.#derived = derived;
+  }
+  override get(route: string) {
+    return super.get(route) ?? this.#derived().find(({ spec }) => spec.route === route);
+  }
+  override has(route: string) {
+    return this.get(route) !== undefined;
+  }
+  override keys() {
+    return [...super.keys(), ...this.#derived().map(({ spec }) => spec.route)].values();
+  }
+  override values() {
+    return [...super.values(), ...this.#derived()].values();
+  }
+}
+const rulesOf = ({ spec, closed }: RouteWorkspaceRegistration) => ({
+  problems: (doc: unknown) => workProblems(spec, doc),
+  defaults: () => spec.schema.safeParse({}).data,
+  closed,
+});
 
 export type StagedDraft = {
   readonly key: WorkKey;
@@ -355,6 +381,7 @@ export type RouteWorkspaceEvent = {
 
 export type RouteWorkspaceOptions = {
   registrations: readonly RouteWorkspaceRegistration[];
+  derived?: Derived;
   workRead: WorkRead["Service"];
   workWrite: CoreWorkWrite["Service"];
   workRoutes: WorkRoutes["Service"];
@@ -373,7 +400,7 @@ export class SaveAsOccupied extends Error {
 }
 
 export class RouteWorkspace {
-  readonly #registry = new Map<string, RouteWorkspaceRegistration>();
+  readonly #registry: Registry;
   #tail = Promise.resolve();
   #lineageBlocked = false;
   readonly #heldLineage = new Map<string, SaveAsOccupied>();
@@ -381,6 +408,12 @@ export class RouteWorkspace {
   private readonly options: RouteWorkspaceOptions;
   constructor(options: RouteWorkspaceOptions) {
     this.options = options;
+    const derived = options.derived ?? (() => []);
+    this.#registry = new Registry(derived);
+    options.workRoutes.derive((route) => {
+      const found = derived().find(({ spec }) => spec.route === route);
+      return found && rulesOf(found);
+    });
     for (const registration of options.registrations) {
       this.register(registration);
     }
@@ -407,10 +440,7 @@ export class RouteWorkspace {
       throw new Error(`route '${route}' cannot bind ${registration.spec.scopeKind} Work`);
     toJsonSchema(registration.spec.schema);
     this.#registry.set(route, registration);
-    const unregister = this.options.workRoutes.register(route, {
-      problems: (doc) => workProblems(registration.spec, doc),
-      defaults: () => registration.spec.schema.safeParse({}).data,
-    });
+    const unregister = this.options.workRoutes.register(route, rulesOf(registration));
     return () => {
       if (this.#registry.get(route) !== registration) return;
       this.#registry.delete(route);
@@ -426,6 +456,10 @@ export class RouteWorkspace {
 
   spec(workRoute: string): RouteStateSpec<z.ZodType> | undefined {
     return this.#registry.get(workRoute)?.spec;
+  }
+
+  closed(workRoute: string): string | undefined {
+    return this.#registry.get(workRoute)?.closed;
   }
 
   sheet(workRoute: string): SheetSlotData | undefined {

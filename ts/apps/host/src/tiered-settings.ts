@@ -88,7 +88,7 @@ const timelineSettingsOwners = (
 ) => {
   const owners = new Set(settingsOwners);
   if (works.some((work) => work.route === "settings"))
-    for (const owner of settingOwnerNames) owners.add(owner);
+    for (const owner of settingOwnerNames()) owners.add(owner);
   return owners;
 };
 const refusedError = (refused: Refused) =>
