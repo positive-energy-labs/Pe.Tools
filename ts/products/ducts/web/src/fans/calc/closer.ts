@@ -36,6 +36,7 @@ export type CloserLink = { says: string; href: string };
 export type Closer = {
   blocker: CalcBlocker;
   link?: CloserLink | null;
+  says?: string;
   verb: string;
   refusal: string | null;
   input: CloserInput | null;
@@ -61,6 +62,7 @@ export type CloserContext = {
   terminalDrop: (Pick<Stated<number>, "value" | "source"> & { ref?: string | null }) | null;
   nameOf: (id: number) => string;
   wait: string | null;
+  settings: CloserLink;
   fix?: (blocker: CalcBlocker) => FanCloser | null;
   terminal?: (elementId: number) => boolean;
   fan?: { unitId: number; name: string } | null;
@@ -151,6 +153,7 @@ function describeBase(blocker: CalcBlocker, typed: number | null, context: Close
     ? cell.target.segment === "terminalDrops" || cell.target.segment === "flows"
     : (context.terminal?.(blocker.elementId) ?? false);
   const pair = healPair(blocker);
+  const says = `${blocker.detail}. ${blocker.closer.note}`;
   const to = candidateId(blocker);
   const toName = to == null ? null : context.nameOf(to);
 
@@ -252,35 +255,31 @@ function describeBase(blocker: CalcBlocker, typed: number | null, context: Close
             input,
           );
     }
+    case "write-target":
+      return { ...base, verb: context.settings.says, refusal: null, link: context.settings, says };
     case "no-flow": {
+      const secondary = {
+        verb: context.settings.says,
+        refusal: null,
+        action: null,
+        link: context.settings,
+      };
       const input: CloserInput = { unit: "cfm", placeholder: null };
-      const receiving = context.receiving?.(blocker);
-      if (receiving)
-        return typed != null
-          ? live(
-              `set ${receiving.name} design flow ${typed} cfm`,
-              { kind: "unitCfm", unitId: receiving.unitId, value: typed },
-              input,
-            )
-          : { ...refuse(`set ${receiving.name} design flow`, "Type the unit's design cfm"), input };
-      if (context.fan && cell?.target.segment === "equipmentFlows")
-        return typed != null
-          ? live(
-              `set ${context.fan.name} design flow ${typed} cfm`,
-              { kind: "unitCfm", unitId: context.fan.unitId, value: typed },
-              input,
-            )
-          : {
-              ...refuse(`set ${context.fan.name} design flow`, "Type the unit's design cfm"),
-              input,
-            };
-      return typed != null
-        ? live(
-            `set flow ${typed} cfm`,
-            { kind: "cfm", elementId: blocker.elementId, value: typed },
-            input,
-          )
-        : { ...refuse("set flow", "Type the cfm"), input };
+      const own =
+        context.receiving?.(blocker) ??
+        (cell?.target.segment === "equipmentFlows" ? context.fan : null);
+      const verb = own ? `set ${own.name} design flow` : "set flow";
+      if (typed == null)
+        return {
+          ...refuse(verb, own ? "Type the unit's design cfm" : "Type the cfm"),
+          input,
+          secondary,
+          says,
+        };
+      const action: CloserAction = own
+        ? { kind: "unitCfm", unitId: own.unitId, value: typed }
+        : { kind: "cfm", elementId: blocker.elementId, value: typed };
+      return { ...live(`${verb} ${typed} cfm`, action, input), secondary, says };
     }
     default:
       if (pair && toName) return live(`accept ruling → ${toName}`, { kind: "rule", pair });

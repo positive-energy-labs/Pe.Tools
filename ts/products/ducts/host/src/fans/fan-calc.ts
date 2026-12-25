@@ -20,7 +20,7 @@ import {
   fanEspValuesSchema,
 } from "@pe/ducts-contract/fans/fans-inputs";
 import { ductsFanCalcSchema } from "@pe/ducts-contract/fans/fan-calc-data";
-import { elementLabeler } from "@pe/ducts-domain/element-label";
+import { elementAddresser } from "@pe/ducts-domain/element-label";
 import { toGrids } from "@pe/ducts-domain/loss-grid";
 import { LOSS_RULES } from "@pe/ducts-domain/loss-rules";
 import { suggestRoster } from "@pe/ducts-domain/roster";
@@ -85,7 +85,7 @@ const modelSchema = z.object({
   titles: z.record(z.string(), z.string()),
   beyond: details[2].shape.beyond,
 });
-type CalcModel = z.infer<typeof modelSchema>;
+type CalcModel = z.infer<typeof modelSchema> & { at: ReturnType<typeof elementAddresser> };
 const tableRequest = {
   ids: [
     ...new Set(
@@ -226,6 +226,7 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
 const calcModel = Effect.fn("Fans.model")(function* (request: DuctsCalcRequest) {
   const { value, inputs, grids, saved, snapshot, ports, walk, walkKey, catalog, versions } =
     yield* price(subject(request));
+  const at = elementAddresser(snapshot);
   let beyond: CalcModel["beyond"] = [];
   if (request.mode === "fan") {
     const units = stoppingUnits(value as Calc).map((unit) => unit.unitId);
@@ -233,8 +234,7 @@ const calcModel = Effect.fn("Fans.model")(function* (request: DuctsCalcRequest) 
     beyond = beyondOf(
       parts.reduce((merged, part) => mergeFar(merged, part), snapshot),
       value as Calc,
-      (unitId) =>
-        ports.find((port) => port.unitId === unitId)?.tag || elementLabeler(snapshot)(unitId),
+      (unitId) => ports.find((port) => port.unitId === unitId)?.tag || at(unitId).label,
     );
   }
   const consumedWorkRevisions = { ducts: saved.revision, fans: saved.fansRevision };
@@ -248,7 +248,7 @@ const calcModel = Effect.fn("Fans.model")(function* (request: DuctsCalcRequest) 
     saved,
     catalog,
   ]);
-  return modelSchema.parse({
+  const model = modelSchema.parse({
     target: request.target,
     mode: request.mode,
     value: engineValue.parse(value),
@@ -264,6 +264,7 @@ const calcModel = Effect.fn("Fans.model")(function* (request: DuctsCalcRequest) 
     titles: titlesOf(grids),
     beyond,
   });
+  return { ...model, at };
 });
 const pathsOf = (value: Calc | Chain): CalcPath[] =>
   "paths" in value ? value.paths : value.path ? [value.path] : [];
@@ -297,6 +298,11 @@ const allBlockers = (value: Calc | Chain) => {
   );
 };
 
+const addressed = <T extends { elementId: number }>({ at }: CalcModel, value: T) => ({
+  ...value,
+  ...at(value.elementId),
+});
+
 function calcReach(value: Calc | Chain): Set<number> {
   return new Set([
     ...value.walkedElementIds,
@@ -312,7 +318,8 @@ function calcReach(value: Calc | Chain): Set<number> {
 function overview(entry: CalcModel): DuctsCalcOverview {
   const paths = pathsOf(entry.value);
   const sheet = "claim" in entry.value ? entry.value : null;
-  const closers = compact(typedClosers(entry.value));
+  const closer = compact(typedClosers(entry.value));
+  const closers = (blocker: Parameters<typeof closer>[0]) => addressed(entry, closer(blocker));
   const side = (name: "supply" | "return") => {
     const ranked = paths
       .map((path, index) => ({ path, index }))
@@ -320,7 +327,7 @@ function overview(entry: CalcModel): DuctsCalcOverview {
     return {
       paths: ranked.slice(0, 5).map(({ path, index }) => ({
         pathId: String(index),
-        end: path.end,
+        end: addressed(entry, path.end),
         knownInWg: path.knownInWg,
         legCount: path.legIds.length,
         blockerIds: path.blockerIds,
@@ -338,7 +345,9 @@ function overview(entry: CalcModel): DuctsCalcOverview {
     ...(sheet
       ? { claim: fanClaimSchema.parse(sheet.claim), espValues: fanEspValuesSchema.parse(sheet.esp) }
       : {}),
-    fan: sheet ? { ...sheet.fan, ratedEspInWg: sheet.esp.rated.value } : null,
+    fan: sheet
+      ? { ...sheet.fan, ...entry.at(sheet.fan.unitId), ratedEspInWg: sheet.esp.rated.value }
+      : null,
     totals: sheet?.totals ?? null,
     paths: { supply, return: ret },
     blockers: entry.value.blockers.map(closers),
@@ -374,20 +383,20 @@ function inputs(entry: CalcModel) {
     kind: "inputs" as const,
     target: entry.target,
     basis: entry.value.basis,
-    inputs: scopeInputs(entry.inputs, calcReach(entry.value)),
+    inputs: scopeInputs(entry.inputs, calcReach(entry.value), entry.at),
     firm: entry.firm,
     ends: [
       ...new Map(
         [
           ...pathsOf(entry.value),
           ...("assumed" in entry.value ? entry.value.assumed.paths : []),
-        ].map((path) => [canonicalRouteInput(path.end), path.end]),
+        ].map((path) => [canonicalRouteInput(path.end), addressed(entry, path.end)]),
       ).values(),
     ],
     fittings: entry.value.fittings,
     tableTitles: entry.titles,
     notes: entry.value.notes,
-    blockers: allBlockers(entry.value),
+    blockers: allBlockers(entry.value).map((blocker) => addressed(entry, blocker)),
   };
 }
 
@@ -397,7 +406,11 @@ function breakdown(entry: CalcModel) {
   const limit = entry.inputs.criteria.velocityLimitFpm,
     limits = { supply: limit.supply.value, return: limit.return.value };
   const result = calcBreakdown(entry.value, { maxFpm: limits });
-  const named = new Set(
+  const named = (side: typeof result.supply) => ({
+    ...side,
+    runs: side.runs.map((run) => ({ ...run, end: addressed(entry, run.end) })),
+  });
+  const legIds = new Set(
     [...result.supply.runs, ...result.return.runs].flatMap((run) => run.legIds),
   );
   return details[3].parse({
@@ -410,8 +423,11 @@ function breakdown(entry: CalcModel) {
       supplySource: `${limit.supply.source}${limit.supply.ref ? `:${limit.supply.ref}` : ""}`,
       returnSource: `${limit.return.source}${limit.return.ref ? `:${limit.return.ref}` : ""}`,
     },
-    ...result,
-    legs: Object.fromEntries([...named].map((id) => [id, entry.value.legs[id]])),
+    supply: named(result.supply),
+    return: named(result.return),
+    legs: Object.fromEntries(
+      [...legIds].map((id) => [id, addressed(entry, entry.value.legs[id]!)]),
+    ),
   });
 }
 
@@ -423,7 +439,7 @@ function legs(entry: CalcModel, pathId: string) {
     target: entry.target,
     basis: entry.value.basis,
     pathId,
-    legs: path.legIds.map((id) => entry.value.legs[id]),
+    legs: path.legIds.map((id) => addressed(entry, entry.value.legs[id]!)),
   });
 }
 

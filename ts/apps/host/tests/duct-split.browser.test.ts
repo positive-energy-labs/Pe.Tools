@@ -115,7 +115,16 @@ test("Chromium: an ignored open end is flagged when its duct is split, a person 
     await press(/^Move to /);
     await quiet("Needs review");
     await says("withdrawn ana@firm");
-    await says("Moved to 8 in duct 990000001");
+    await says("Moved to 8 in duct · #990000001");
+    const rows = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("[data-decision^='open end']")].map(
+          (row) => row.dataset.decision ?? "",
+        ),
+      );
+    await expect
+      .poll(async () => (await rows()).sort(), { timeout: 8_000 })
+      .toEqual(["open end at 8 in duct · #5", "open end at 8 in duct · #990000001"]);
     await expect.poll(ignored, { timeout: 8_000 }).toEqual([SPLIT_END]);
     await shoot("3-moved");
   } catch (error) {

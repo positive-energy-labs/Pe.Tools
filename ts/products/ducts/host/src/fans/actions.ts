@@ -2,11 +2,10 @@ import { Effect } from "effect";
 import { FeedDeps, Refused, RequestIdentity } from "@pe/host-core";
 import { product } from "@pe/ducts-contract/product/fans";
 import { workElementId } from "@pe/ducts-domain/work-subject";
-import { elementLabeler } from "@pe/ducts-domain/element-label";
+import { citeElement, elementAddresser, elementLabeler } from "@pe/ducts-domain/element-label";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 import { ductsPricingData } from "@pe/ducts-contract/duct-systems/ducts-read";
 import { type DuctsApplyInput } from "@pe/ducts-contract/duct-systems/ducts";
-import { type FanClaim } from "@pe/ducts-contract/fans/fans-inputs";
 import { fanCells } from "@pe/ducts-contract/work-cells.neutral";
 import { fanWriteScopeMessage } from "@pe/ducts-contract/fans/fans";
 
@@ -64,20 +63,27 @@ const lossSnapshot = Effect.fn("Fans.lossSnapshot")(function* (
   return snapshot;
 });
 
-function claimRefusal(claim: FanClaim): string | null {
-  if (claim.kind === "complete") return null;
+function claimRefusal(
+  claim: Exclude<DomainClaim, { kind: "complete" }>,
+  blockers: ReturnType<typeof buildCalc>["blockers"],
+  snapshot: BuildCalcInput["snapshot"],
+): string {
+  const at = elementAddresser(snapshot);
+  const cite = (id: number) => citeElement(at(id));
   const held =
     claim.kind === "to-boundary"
       ? claim.boundaries.map(
           (b) =>
-            `${b.verdict} tie-in at element ${b.elementId} connector ${b.connector} into unit ${b.host.unitId}`,
+            `${b.verdict} tie-in at ${cite(b.elementId)} connector ${b.connector} into ${cite(b.host.unitId)}`,
         )
       : [
           ...claim.coverage.map(
             (gap) =>
-              `${gap.kind}${gap.elementId == null ? "" : ` at element ${gap.elementId}`} (${gap.ref})`,
+              `${gap.kind}${gap.elementId == null ? "" : ` at ${cite(gap.elementId)}`} (${gap.ref})`,
           ),
-          ...claim.blockingIds,
+          ...blockers
+            .filter(({ id }) => claim.blockingIds.includes(id))
+            .map(({ elementId, detail }) => `${cite(elementId)}: ${detail}`),
         ];
   return `Nothing is written from a ${claim.kind} fan calc (known ${claim.knownInWg} in-wg): ${held.join("; ") || "no reason was given"}`;
 }
@@ -86,7 +92,10 @@ function fanWriteRequest(input: BuildCalcInput, context: FanWriteContext) {
   const sheet = buildCalc(input),
     claim = sheet.claim;
   if (claim.kind !== "complete")
-    throw productRefusal(claimRefusal(claim) ?? "", "ducts.claim-incomplete");
+    throw productRefusal(
+      claimRefusal(claim, sheet.blockers, input.snapshot),
+      "ducts.claim-incomplete",
+    );
   try {
     ductsPricingData.shape.calcs.element.parse(sheet);
     return { claim, legs: sheet.legs, ...mintWriteRequest(claim, sheet, input, context) };

@@ -1,3 +1,4 @@
+import type { ElementAddress } from "../element-label.ts";
 import { elementSubject } from "../work-subject.ts";
 import {
   collectCriteria,
@@ -625,9 +626,17 @@ const isRole = (v: string | undefined): v is "fan" | "passive" => v === "fan" ||
 export const terminalCfmOf = (inputs: DuctsInputs, elementId: number): number | null =>
   inputs.terminals[String(elementId)]?.cfm.value ?? null;
 
-export function scopeInputs(inputs: DuctsInputs, ids: ReadonlySet<number>): DuctsInputs {
+export function scopeInputs(
+  inputs: DuctsInputs,
+  ids: ReadonlySet<number>,
+  at: (id: number) => ElementAddress,
+): DuctsInputs {
   const within = <T>(record: Readonly<Record<string, T>>) =>
-    Object.fromEntries(Object.entries(record).filter(([id]) => ids.has(Number(id))));
+    Object.fromEntries(
+      Object.entries(record)
+        .filter(([id]) => ids.has(Number(id)))
+        .map(([id, row]) => [id, { ...at(Number(id)), ...row }]),
+    );
   const reaches = (end: string) => ids.has(Number(end.split(":")[0]));
   return {
     ...inputs,

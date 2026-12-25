@@ -37,6 +37,17 @@ export function workLayer(
           : { ...cell, value: value(cell.value), ...(version == null ? {} : { version }) },
       ]),
     );
+  const drops = (segment: typeof staged.terminalDrops | typeof staged.componentDrops) =>
+    cells(
+      Object.fromEntries(
+        Object.entries(segment).map(([key, cell]) => [
+          key,
+          "invalid" in cell ? cell : { ...cell, ref: cell.value.source ?? cell.ref },
+        ]),
+      ),
+      (v) => v.inWg,
+      revisions?.fans,
+    );
   const criteriaMeta =
     revisions?.ducts == null
       ? staged.criteriaMeta
@@ -48,8 +59,8 @@ export function workLayer(
         );
   return {
     flows: stamp(staged.flows, revisions?.fans),
-    terminalDrops: cells(staged.terminalDrops, (v) => v.inWg, revisions?.fans),
-    componentDrops: cells(staged.componentDrops, (v) => v.inWg, revisions?.fans),
+    terminalDrops: drops(staged.terminalDrops),
+    componentDrops: drops(staged.componentDrops),
     ratedEsp: cells(staged.ratedEsp, (v) => v.inWg, revisions?.fans),
     equipmentFlows: stamp(staged.equipmentFlows, revisions?.fans),
     roles: cells(staged.roles, (v) => v.role, revisions?.fans),

@@ -40,6 +40,13 @@ export const elementSubjectRecord = <T extends z.ZodType>(value: T) =>
     error: (issue) => (issue.code === "invalid_key" ? elementSubjectMessage : undefined),
   });
 
+export const elementAddress = {
+  elementId,
+  label: z.string().optional(),
+  subject: elementSubjectSchema.optional(),
+};
+const addressed = z.strictObject(elementAddress).partial().shape;
+
 export type Resolved<T> = ValueResolution<T>;
 const stated = validValueSchema;
 export type Stated<T> = Extract<Resolved<T>, { status: "valid" }>;
@@ -224,18 +231,19 @@ export const endRulingSchema = z.strictObject({
 export const ductsInputsSchema = z.strictObject({
   terminals: z.record(
     z.string(),
-    z.strictObject({ cfm: resolved(nonneg), drop: resolved(nonneg) }),
+    z.strictObject({ ...addressed, cfm: resolved(nonneg), drop: resolved(nonneg) }),
   ),
   units: z.record(
     z.string(),
     z.strictObject({
+      ...addressed,
       kind: resolved(z.enum(DUCT_UNIT_KINDS)),
       role: resolved(unitRole),
       cfm: resolved(nonneg),
       esp: resolved(nonneg),
     }),
   ),
-  components: z.record(z.string(), z.strictObject({ drop: resolved(nonneg) })),
+  components: z.record(z.string(), z.strictObject({ ...addressed, drop: resolved(nonneg) })),
   rulings: z.strictObject({ joins: z.array(joinRulingSchema), ends: z.array(endRulingSchema) }),
   criteria: resolvedCriteria,
   tables: z.record(z.string(), stated(z.string().min(1))),

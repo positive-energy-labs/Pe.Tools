@@ -1,16 +1,11 @@
 import { lazy, Suspense, useMemo, useState, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { cellPatches, type Consumed } from "@pe/host-contracts/agent";
+import { cellPatches, type CellWrite, type Consumed } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
 import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
-import {
-  FAN_DETAIL_LIMIT,
-  fanEditPatches,
-  type FansCalcEdits,
-} from "@pe/ducts-contract/product/fans";
+import { FAN_DETAIL_LIMIT } from "@pe/ducts-contract/product/fans";
 import { useDuctAttention } from "@pe/ducts-web/attention";
-import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { writtenFanValuesSchema } from "@pe/ducts-contract/fans/put-back";
 import { PutBack, putBackOutcome } from "@pe/ducts-web/fans/put-back";
@@ -60,7 +55,6 @@ function FansRoute() {
       work={{
         schema: fansDocumentSchema,
         restoreLabel: "Restore recorded Fans Work",
-        describeEdit: (history) => describeInputHistory(history as never),
       }}
       screen={useFansScreen}
     />
@@ -185,8 +179,14 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
 
   const attention = useDuctAttention(calc.data?.calcSnapshot, selected);
   const displayed = useDisplayedRead(calc);
-  const onEdit = (edits: FansCalcEdits, history?: unknown) =>
-    hvac.patchWork(fanEditPatches(edits), history);
+  const onEdit = async (writes: readonly CellWrite[], label?: string) => {
+    const first = writes[0]?.target;
+    const path = first && "cell" in first ? [first.cell, first.subject ?? ""] : [];
+    const more = writes.length > 1 ? ` and ${writes.length - 1} more` : "";
+    const outcome = await hvac.work.edit(writes, label ?? `${words.label(path)}${more}`);
+    hvac.onWorkOutcome(outcome);
+    return outcome.ok ? null : { message: outcome.cells?.[0]?.reason ?? outcome.error };
+  };
 
   return {
     ...displayed,

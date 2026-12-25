@@ -198,7 +198,7 @@ function TierGroup({
   props: LedgerProps;
 }) {
   const closers: Closer[] = blockers.map((b) => props.closerOf(b, null));
-  const live = closers.filter((c) => c.refusal == null);
+  const live = closers.filter((c) => c.refusal == null && c.action);
   const batch =
     props.busy || props.loading
       ? "Wait for the current read"
@@ -301,8 +301,7 @@ export function Ledger({ props }: { props: LedgerProps }) {
           ws={props.sheet.calcBreakdown}
           editing={{
             inputs: props.inputs,
-            subjectFor: props.subjectFor,
-            changeInputs: props.changeInputs,
+            setFlow: props.setFlow,
             busy: props.busy,
           }}
         />

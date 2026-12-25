@@ -91,7 +91,7 @@ public static class DuctSnapshots {
             List<Element> RawOf(DuctNodeKind kind) => rawNodes.Where(n => n.Kind == kind)
                 .Select(n => doc.GetElement(n.Id.ToElementId())).OfType<Element>().ToList();
             var ungrouped = new Dictionary<long, IReadOnlyList<string>>();
-            return Stamped(new DuctSnapshotData(
+            return Stamped(WithWriteTargets(new DuctSnapshotData(
                 new DuctDocument(doc.Title, readAt, 0, network),
                 DuctCoordinateEncoding.NativeDouble,
                 levels, [], rawNodes, rawSegments, [], rawIssues, [], rawSystems,
@@ -101,8 +101,8 @@ public static class DuctSnapshots {
                 AirflowCandidates(RawOf(DuctNodeKind.Equipment), ungrouped),
                 Walk: walk,
                 Tolerances: tolerances,
-                ParameterCohorts: Cohorts(doc, RawOf(DuctNodeKind.Equipment), slots, readAt), StoreReplacement: replacement,
-                Evidence: Evidence(doc, selector, rawNodes, rawSegments, [], rawIssues)));
+                StoreReplacement: replacement,
+                Evidence: Evidence(doc, selector, rawNodes, rawSegments, [], rawIssues)), doc, RawOf(DuctNodeKind.Equipment)));
         }
 
         List<DuctSegment> segments;
@@ -139,7 +139,7 @@ public static class DuctSnapshots {
             .ToDictionary(n => n.Id, n => (IReadOnlyList<string>)[n.GroupId!]);
         var rootedBy = analysis.Groups.SelectMany(g => g.RootIds.Select(id => (id, g.Id)))
             .GroupBy(x => x.id).ToDictionary(x => x.Key, x => (IReadOnlyList<string>)x.Select(y => y.Id).ToList());
-        return Stamped(new DuctSnapshotData(
+        return Stamped(WithWriteTargets(new DuctSnapshotData(
             new DuctDocument(doc.Title, readAt, 0, network),
             DuctCoordinateEncoding.NativeDouble,
             levels,
@@ -158,8 +158,8 @@ public static class DuctSnapshots {
             AirflowCandidates(equipment, rootedBy),
             Tolerances: tolerances,
             Reach: reach,
-            ParameterCohorts: Cohorts(doc, equipment, slots, readAt), StoreReplacement: replacement,
-            Evidence: Evidence(doc, selector, nodes, segments, systems, issues)));
+            StoreReplacement: replacement,
+            Evidence: Evidence(doc, selector, nodes, segments, systems, issues)), doc, equipment));
     }
 
     private static DuctEvidence Evidence(Document doc, DuctSnapshotSelector? selector, IEnumerable<DuctNode> nodes, IEnumerable<DuctSegment> segments,
@@ -282,13 +282,25 @@ public static class DuctSnapshots {
         return (systems, members.Values.OrderBy(e => e.Id.Value()).ToList(), new DuctReach(uncoveredPeers));
     }
 
-    private static IReadOnlyList<DuctFanParameterCohort> Cohorts(Document doc, IEnumerable<Element> equipment, DuctParameterSlots slots, DateTimeOffset readAt) {
+    private static DuctSnapshotData WithWriteTargets(DuctSnapshotData data, Document doc, IReadOnlyList<Element> equipment) {
+        var slots = data.Slots;
         var members = new Dictionary<ElementId, IList<Element>>();
         IList<Element> MembersOf(FamilySymbol type) =>
             members.TryGetValue(type.Id, out var found) ? found : members[type.Id] = DuctApplier.TypeMembers(doc, type);
-        return equipment.SelectMany(e => new[] { slots.RequiredEsp, slots.FanFlow }.OfType<string>().Distinct()
-            .Select(name => DuctApplier.ParameterCohort(doc, e.Id.Value(), name, readAt.ToString("O"), MembersOf)))
-            .OfType<DuctFanParameterCohort>().GroupBy(c => (c.Parameter, c.Owner)).Select(g => g.First()).ToList();
+        DuctWriteTargetState State(Element e) {
+            if (slots.RequiredEsp is null) return DuctWriteTargetState.Unset;
+            var parameter = DuctApplier.ResolveFanParameter(e, slots.RequiredEsp);
+            var state = DuctApplier.TargetState(parameter, SpecTypeId.HvacPressure);
+            return state == DuctWriteTargetState.Present && parameter!.Element is FamilySymbol type && MembersOf(type).Count > 1
+                ? DuctWriteTargetState.SharedType
+                : state;
+        }
+        return data with {
+            ParameterCohorts = equipment.SelectMany(e => new[] { slots.RequiredEsp, slots.FanFlow }.OfType<string>().Distinct()
+                .Select(name => DuctApplier.ParameterCohort(doc, e.Id.Value(), name, data.Document.ReadAt.ToString("O"), MembersOf)))
+                .OfType<DuctFanParameterCohort>().GroupBy(c => (c.Parameter, c.Owner)).Select(g => g.First()).ToList(),
+            RequiredEspTargets = equipment.Select(e => new DuctWriteTarget(e.Id.Value(), State(e))).ToList()
+        };
     }
 
     private static (List<DuctNode> Nodes, List<DuctSegment> Segments) Selected(Reader r, DuctSnapshotSelector selector) {

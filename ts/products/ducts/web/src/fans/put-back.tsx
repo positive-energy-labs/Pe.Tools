@@ -8,6 +8,8 @@ import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Empty, OutcomeLine, ValueDiff, type Outcome } from "@pe/ui/write";
 
+const nameOf = ({ value: { wrote } }: WrittenFanValue) =>
+  `${wrote.elementLabel} · #${wrote.elementId}`;
 const keyOf = ({ receipt, value: { wrote } }: WrittenFanValue) =>
   `${receipt}:${wrote.uniqueId}:${wrote.parameterId}`;
 
@@ -62,6 +64,19 @@ export function PutBack({
             </Empty>
           ) : (
             <>
+              {rows.map((row) => {
+                const outcome = said[keyOf(row)];
+                return (
+                  outcome?.kind === "refused" && (
+                    <OutcomeLine
+                      key={keyOf(row)}
+                      kind="refused"
+                      text={`Not put back: ${nameOf(row)} · ${row.value.wrote.parameterName}`}
+                      detail={outcome.text}
+                    />
+                  )
+                );
+              })}
               <p>A value goes back only if nobody changed it since.</p>
               {rows.map((row) => {
                 const key = keyOf(row);
@@ -70,7 +85,7 @@ export function PutBack({
                 return (
                   <div key={key} data-put-back={wrote.uniqueId} className="grid gap-1">
                     <span className="font-strong">
-                      {wrote.elementLabel} · {wrote.parameterName}
+                      {nameOf(row)} · {wrote.parameterName}
                     </span>
                     {wrote.scope === "type" && (
                       <span data-tone="caution">On the type: changes every fan of this type.</span>
@@ -89,7 +104,7 @@ export function PutBack({
                     ) : (
                       <span>
                         <Button
-                          label={`Put back ${wrote.elementLabel} ${wrote.parameterName}`}
+                          label={`Put back ${nameOf(row)} ${wrote.parameterName}`}
                           busy={busy !== null}
                           onPress={() => void press(row)}
                         >

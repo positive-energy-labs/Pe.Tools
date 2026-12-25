@@ -21,5 +21,6 @@ export const FAN_BLOCKER_KINDS = [
   "equipment-pairing",
   "backflow",
   "direction-mismatch",
+  "write-target",
 ] as const;
 export type FanBlockerKind = (typeof FAN_BLOCKER_KINDS)[number];
