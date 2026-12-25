@@ -40,6 +40,7 @@ export function gateStages(fast: boolean): Stage[] {
     cwd: resolve(root, "tests/repo-guards"),
     command: ["vp", "test", "run"],
     cpus: 4,
+    summaries: 1,
   };
   const stages: Stage[] = [
     {

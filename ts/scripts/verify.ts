@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { takeLane } from "./lane.ts";
 import { catalogStage, gateStages } from "./gate.ts";
+import { cleanCommit, reportLanding } from "./landing.ts";
 import { modelCheckInputHash, modelCheckRecord } from "./model-check-inputs.ts";
 import { runStages, type Stage } from "./stages.ts";
 
@@ -21,10 +22,15 @@ if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND
   process.exit(wrapped.status ?? 1);
 }
 
-await takeLane("suite");
-
 const TS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = resolve(TS, "..");
+const landing = process.argv.includes("--land");
+const label = landing ? "verify:land" : "verify";
+if (landing) cleanCommit(ROOT);
+
+await takeLane("suite");
+
+const commit = landing ? cleanCommit(ROOT) : "";
 const shell = process.platform === "win32";
 const noRestore = process.argv.includes("--no-restore");
 const sdkSource: [string, ...string[]] = [
@@ -46,13 +52,17 @@ const packages = z
   .array(z.object({ name: z.string(), path: z.string() }))
   .parse(JSON.parse(listed.stdout))
   .filter(({ name }) => name.startsWith("@pe/") && name !== "@pe/repo-guards");
-const hasTestScript = ({ path }: { path: string }) =>
-  Boolean(
-    manifest.parse(JSON.parse(readFileSync(resolve(path, "package.json"), "utf8"))).scripts?.test,
-  );
-const tested = packages.filter(hasTestScript).map(({ name }) => name);
+const testScript = ({ path }: { path: string }) =>
+  manifest.parse(JSON.parse(readFileSync(resolve(path, "package.json"), "utf8"))).scripts?.test;
+const testScripts = new Map(
+  packages.flatMap((entry) => {
+    const script = testScript(entry);
+    return script ? [[entry.name, script] as const] : [];
+  }),
+);
+const tested = [...testScripts.keys()];
 const unrun = packages
-  .filter((entry) => !hasTestScript(entry))
+  .filter(({ name }) => !testScripts.has(name))
   .filter(({ path }) => {
     const files = spawnSync(
       "git",
@@ -67,17 +77,23 @@ if (unrun.length)
   throw new Error(`test files that never run: add a "test" script to ${unrun.join(", ")}`);
 if (!tested.length) throw new Error("no @pe/* package declares a test script");
 
-const testCommand = (name: string): Stage["command"] => [
-  "vp",
-  "run",
-  "--concurrency-limit",
-  "1",
-  "--no-cache",
-  "--filter",
-  name,
-  "--fail-if-no-match",
-  "test",
-];
+const testStage = (name: string, cpus: number): Stage => ({
+  name: `test ${name}`,
+  cwd: TS,
+  command: [
+    "vp",
+    "run",
+    "--concurrency-limit",
+    "1",
+    "--no-cache",
+    "--filter",
+    name,
+    "--fail-if-no-match",
+    "test",
+  ],
+  cpus,
+  summaries: testScripts.get(name)?.split("&&").length,
+});
 
 const modelStage = "TLA+";
 const modelHash = modelCheckInputHash();
@@ -88,19 +104,19 @@ const modelsPassed =
     (!process.env.CI && existsSync(modelRecord)));
 console.log(
   modelsPassed
-    ? `== verify: TLA+ skipped: these inputs passed before, hash ${modelHash.slice(0, 12)} (force with --model-checks)`
-    : `== verify: TLA+ runs: no recorded pass for input hash ${modelHash.slice(0, 12)}`,
+    ? `== ${label}: TLA+ skipped: these inputs passed before, hash ${modelHash.slice(0, 12)} (force with --model-checks)`
+    : `== ${label}: TLA+ runs: no recorded pass for input hash ${modelHash.slice(0, 12)}`,
 );
 
 const stages: Stage[] = [
-  { name: "test @pe/host", cwd: TS, command: testCommand("@pe/host"), cpus: 8 },
-  { name: "test @pe/browser", cwd: TS, command: testCommand("@pe/browser"), cpus: 2 },
-  { name: "browser", cwd: TS, command: ["pnpm", "test:browser:product"], cpus: 2 },
-  { name: "test @pe/host-core", cwd: TS, command: testCommand("@pe/host-core"), cpus: 4 },
+  testStage("@pe/host", 8),
+  testStage("@pe/browser", 2),
+  { name: "product boot smoke", cwd: TS, command: ["pnpm", "test:browser:product"], cpus: 2 },
+  testStage("@pe/host-core", 4),
   ...gateStages(false),
   ...tested
     .filter((name) => !["@pe/host", "@pe/browser", "@pe/host-core"].includes(name))
-    .map((name): Stage => ({ name: `test ${name}`, cwd: TS, command: testCommand(name), cpus: 2 })),
+    .map((name) => testStage(name, 2)),
   {
     name: "node --test @pe/host scripts",
     cwd: resolve(TS, "apps/host"),
@@ -111,6 +127,7 @@ const stages: Stage[] = [
       "scripts/stage-t3-runtime.test.mjs",
     ],
     after: ["test @pe/host"],
+    summaries: 1,
   },
   { name: "SDK wire projection", cwd: TS, command: ["pnpm", "codegen:check"] },
   {
@@ -149,6 +166,7 @@ stages.push(
         "RunConfiguration.TreatNoTestsAsError=true",
       ],
       cpus: 2,
+      summaries: 1,
       after: csharpTests.slice(0, at).map((earlier) => `test ${earlier}`),
     }),
   ),
@@ -161,8 +179,35 @@ if (!modelsPassed)
     cpus: Infinity,
   });
 
+if (landing) {
+  const host = resolve(TS, "apps/host");
+  const builds: Stage[] = [
+    {
+      name: "build @pe/web",
+      cwd: resolve(TS, "apps/web"),
+      command: ["pnpm", "build"],
+      env: { PE_WEB_CHECKOUT_HOST: "1" },
+      cpus: 4,
+    },
+    {
+      name: "build @pe/host plugin",
+      cwd: host,
+      command: ["pnpm", "build:plugin"],
+      after: ["test @pe/host"],
+    },
+  ];
+  stages.push(...builds, {
+    name: "@pe/host browser suite",
+    cwd: host,
+    command: ["pnpm", "test:browser"],
+    cpus: Infinity,
+    needs: builds.map(({ name }) => name),
+    summaries: 1,
+  });
+}
+
 const results = await runStages(
-  "verify",
+  label,
   stages.map((stage) => ({
     ...stage,
     env: { PE_VERIFY: "1", ...stage.env },
@@ -173,6 +218,9 @@ if (results.some(({ name, green }) => name === modelStage && green)) {
   mkdirSync(dirname(modelRecord), { recursive: true });
   writeFileSync(modelRecord, `${new Date().toISOString()}\n`);
 }
-const red = results.filter(({ green }) => !green).map(({ name }) => name);
-console.log(red.length ? `\n== verify: RED: ${red.join(", ")}` : "\n== verify: green");
-process.exitCode = red.length ? 1 : 0;
+if (landing) process.exitCode = reportLanding(ROOT, commit, stages, results) ? 0 : 1;
+else {
+  const red = results.filter(({ green }) => !green).map(({ name }) => name);
+  console.log(red.length ? `\n== verify: RED: ${red.join(", ")}` : "\n== verify: green");
+  process.exitCode = red.length ? 1 : 0;
+}
