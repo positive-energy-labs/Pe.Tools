@@ -241,10 +241,9 @@ export function openWork<TSchema extends z.ZodType>(
         const wire: CellEditResult | null = await response.json().catch(() => null);
         if (wire?.ok) {
           const mine = wire.drafts.find((draft) => workKey(draft.key) === workKey(key));
-          return {
-            result: { ok: true, revision: mine?.revision ?? held.revision },
-            reload: true,
-          };
+          const revision = mine?.revision ?? held.revision;
+          latestHeld = { ...held, revision };
+          return { result: { ok: true, revision }, reload: true };
         }
         const stale = wire?.code === "stale_revision";
         return {
