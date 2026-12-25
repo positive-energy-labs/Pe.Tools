@@ -10,12 +10,11 @@ The model is a copy, saved under its own name and bound to a project folder made
 project's folder. A shared model opens detached with no path, so it is saved before binding to a project folder. The home
 starts as a copy of this machine's and Pe never replaces a person's own Pod of the same name with the shipped one, so this
 checkout's Hydronic and Activity Pods are copied into the run's home. The project folder name includes d.tag so a warm rerun
-does not see the last run's decisions. The pipe's flow is changed by editing a connected flow input or removing a load in
-the copy. The drive keeps the edit only if the same pipe stays in service with a different flow. Bringing the copy to the
-front (OpenAndActivateDocument) and posting Revit
-Undo run last in their own part: without a front window Revit lists no Undo command, and bringing a firm model to the front
-has hung for 10 minutes before, so it gets 3 minutes at the end after every other part has run. When Pe does not list Undo for
-a Pod, the drive posts it by itself, so the last check then says only that a Pod cannot find it.
+does not see the last run's decisions. After the restart, second-model and Undo checks, a nearby fixture's assigned flow or
+fixture units are changed in the copy. If its input is read-only, the drive tries disconnecting one nearby fixture. It keeps
+the edit only if the same pipe stays in the same system with a different measured flow. Undo has its own foreground step and
+a three-minute limit for activation. When Pe does not list Undo for a Pod, the drive posts it by itself and still fails the
+catalog assertion.
 Use a model that is not workshared: Pe never saves a central, so the restart of Revit could not keep this copy's edits.
 Look at ev/hydronic-chosen.png (one pipe one size up, the grid lists the same pipes), ev/hydronic-applied.png
 ("Applied to the model: 1 diameter." and the new size under "In model mm"), ev/hydronic-unflagged.png (opened again, the
@@ -50,22 +49,34 @@ if (system is null || before is not > 0) {
     return;
 }
 var systemId = system.Id;
-var loads = system.Elements.Cast<Element>().OfType<FamilyInstance>().Select(e => e.Id).ToList();
 var equipment = system.BaseEquipment?.Id;
-var connected = loads.Concat(equipment is null ? Array.Empty<ElementId>() : new[] { equipment }).Distinct().ToList();
+var at = (FindPipe().Location as LocationCurve).Curve.Evaluate(0.5, true);
+bool Physical(Connector port) => port.Domain == Domain.DomainPiping &&
+    port.ConnectorType is ConnectorType.End or ConnectorType.Curve;
+var nearby = system.Elements.Cast<Element>().OfType<FamilyInstance>().Where(family => family.Id != equipment)
+    .SelectMany(family => family.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>() ?? Enumerable.Empty<Connector>())
+    .Where(port => Physical(port) && port.IsConnected && port.MEPSystem?.Id == systemId)
+    .OrderBy(port => port.Origin.DistanceTo(at)).Take(8)
+    .Select(port => (Owner: port.Owner.Id, Port: port.Id)).ToList();
+Connector Port(ElementId owner, int port) =>
+    (doc.GetElement(owner) as FamilyInstance)?.MEPModel?.ConnectorManager?.Lookup(port);
 
 bool TryChange(string description, Func<bool> change) {
     using var attempt = new TransactionGroup(doc, description);
     attempt.Start();
     using var transaction = new Transaction(doc, description);
     transaction.Start();
-    if (!change()) {
+    bool edited;
+    try { edited = change(); }
+    catch (Autodesk.Revit.Exceptions.ArgumentException) { edited = false; }
+    catch (Autodesk.Revit.Exceptions.InvalidOperationException) { edited = false; }
+    if (!edited) {
         transaction.RollBack();
         attempt.RollBack();
         return false;
     }
     if (transaction.Commit() == TransactionStatus.Committed &&
-        Flow() is double after && after > 0 && Math.Abs(after - before.Value) > 0.05 &&
+        Flow() is double after && after >= 0 && Math.Abs(after - before.Value) > 0.05 &&
         FindPipe()?.MEPSystem?.Id == systemId) {
         return attempt.Assimilate() == TransactionStatus.Committed;
     }
@@ -74,31 +85,39 @@ bool TryChange(string description, Func<bool> change) {
 }
 
 string EditConnectedLoad() {
-    foreach (var familyId in connected) {
-        var family = doc.GetElement(familyId);
-        foreach (var ownerId in new[] { familyId, family.GetTypeId() }.Distinct()) {
-            var owner = doc.GetElement(ownerId);
-            var parameters = owner.GetOrderedParameters().Where(p => !p.IsReadOnly && p.HasValue &&
-                p.StorageType == StorageType.Double && p.Definition.GetDataType() == SpecTypeId.Flow && p.AsDouble() > 0)
-                .Select(p => new { p.Id, p.Definition.Name }).ToList();
-            foreach (var parameter in parameters) {
-                var edit = $"Set {parameter.Name} on {ownerId}";
-                if (TryChange(edit, () => {
-                    var input = doc.GetElement(ownerId).GetOrderedParameters().Single(p => p.Id == parameter.Id);
-                    return input.Set(input.AsDouble() * 0.75);
-                })) return edit;
-            }
-        }
+    foreach (var pair in nearby) {
+        var fixture = $"fixture {pair.Owner}, port {pair.Port}";
+        var units = $"Increase fixture units on {fixture}";
+        if (TryChange(units, () => {
+            var port = Port(pair.Owner, pair.Port);
+            if (port?.AssignedFixtureUnits is not > 0) return false;
+            port.AssignedFixtureUnits += 20;
+            return true;
+        })) return units;
+        var flow = $"Increase assigned flow on {fixture}";
+        if (TryChange(flow, () => {
+            var port = Port(pair.Owner, pair.Port);
+            if (port?.AssignedFlow is not > 0) return false;
+            port.AssignedFlow *= 1.5;
+            return true;
+        })) return flow;
     }
-    foreach (var load in loads.Where(id => id != equipment)) {
-        var edit = $"Remove one load ({load})";
-        if (TryChange(edit, () => doc.Delete(load).Contains(load))) return edit;
+    foreach (var pair in nearby) {
+        var edit = $"Disconnect fixture {pair.Owner}, port {pair.Port}";
+        if (TryChange(edit, () => {
+            var port = Port(pair.Owner, pair.Port);
+            var peer = port?.AllRefs.Cast<Connector>().FirstOrDefault(other =>
+                Physical(other) && other.Owner.Id != pair.Owner && other.MEPSystem?.Id == systemId);
+            if (peer is null) return false;
+            port.DisconnectFrom(peer);
+            return true;
+        })) return edit;
     }
     return null;
 }
 
 var changed = EditConnectedLoad();
-Result(new { before, after = Flow(), edit = changed, loads = loads.Count, members = connected.Count });
+Result(new { before, after = Flow(), edit = changed, candidates = nearby });
 """
 
 
@@ -176,7 +195,7 @@ with Drive("hydronic") as d:
     def part_review() -> None:
         pipe = {"pipe": state["pipe"]["element"]}
         changed = d.script("change one connected load in the copy", CHANGE_FLOW, state["doc"], input=pipe)
-        d.check("Revit gives the same pipe another positive flow", bool(changed and changed.get("edit")), changed)
+        d.check("Revit gives the same pipe a different flow in its system", bool(changed and changed.get("edit")), changed)
         flow = d.script("independent Revit readback of the pipe flow", FLOW, state["doc"], input=pipe)
         d.check("the new flow survived the transaction", abs(flow - changed["after"]) < 0.001
                 and abs(flow - changed["before"]) > 0.05, {"change": changed, "revit": flow})
@@ -261,10 +280,10 @@ with Drive("hydronic") as d:
     parts = Parts(d)
     parts.run("apply", part_apply)
     parts.run("reopen", part_reopen, "apply")
-    parts.run("review", part_review, "apply")
     parts.run("host-restart", part_host_restart, "apply")
     parts.run("revit-restart", part_revit_restart, "apply")
     parts.run("second-model", part_second_model, "apply")
     parts.run("control-pod", part_control_pod)
     parts.run("undo", part_undo, "apply")
+    parts.run("review", part_review, "apply", "revit-restart")
     parts.finish()
