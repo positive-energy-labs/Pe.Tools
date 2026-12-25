@@ -630,12 +630,14 @@ Result(new { made = true });
     def act(self, name: str, command: str, input: dict, target: dict | None = None, *, refused: str | None = None,
             limit: float = 600) -> dict:
         """Send one action and follow it to its end. `target` is a document() row, a raw target, or the Host.
-        With `refused`, the action must be refused or fail, and its reason must contain that text."""
+        With `refused`, the action must be refused or fail, and its reason must contain that text. A script may also end incomplete."""
         with self.step(name) as row:
             admission, receipt = self.follow(command, input, target, limit)
             row["evidence"] = str(self.keep(name, {"admission": admission, "receipt": receipt}))
             state, why = receipt["state"], reason(receipt.get("body", receipt))[:400]
-            stopped = refused is not None and state in ("refused", "failed") and refused.lower() in why.lower()
+            # A script that failed after it committed an edit ends as incomplete.
+            ends = ("refused", "failed", "incomplete") if command == "scripting.execute" else ("refused", "failed")
+            stopped = refused is not None and state in ends and refused.lower() in why.lower()
             if not (stopped or refused is None and state == "succeeded"):
                 expected = "expected it to succeed" if refused is None else f"expected a refusal that says {refused!r}"
                 raise Failed(f"{command} is still running after {limit:.0f} s" if state == "running"
