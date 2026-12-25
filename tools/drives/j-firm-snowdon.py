@@ -213,25 +213,31 @@ if __name__ == "__main__":
             return {"work": {"key": {"binding": "document", "route": "fans", "target": target},
                              "revision": d.http(f"{label}: new revision", "GET", route + at)["revision"]}}
 
-        # Stage writeIntent for Fan ESP write, plus a terminal Flow edit when a writable terminal exists in the walk
         walk = {"unitId": chosen_fan["unitId"], "portIndex": chosen_fan["portIndex"]}
-        patches = [(["writeIntent", "edit"], {"walk": walk})]
+        terminal_ids = {
+            path["end"]["elementId"]
+            for side in chosen_calc["paths"].values()
+            for path in (side or {}).get("paths") or []
+            if path["end"]["kind"] == "terminal"
+        }
         walk_snap = d.read("read fan walk for writable terminal", "ducts.snapshot.walk",
-                           {"selector": {"kind": "from", "unitId": chosen_fan["unitId"], "candidateBoxIn": 36},
+                           {"selector": {"kind": "from", **walk, "candidateBoxIn": 36},
                             "slots": {k: v for k, v in chosen_params.items() if v}}, doc=doc)
         d.check("ducts.snapshot.walk has zero PE_ text", not pe_leaks(walk_snap), pe_leaks(walk_snap))
         term = next(
             (n for n in walk_snap.get("nodes", [])
-             if n.get("kind") == "terminal" and n.get("uniqueId") and n.get("flowParameter")),
+             if n.get("id") in terminal_ids and n.get("uniqueId") and n.get("flowParameter")),
             None,
         )
-        if term:
-            flow_fact = next((f.get("value") for f in term.get("facts") or [] if f.get("key") == "flow" and isinstance(f.get("value"), (int, float))), None)
-            base_cfm = float(flow_fact) if flow_fact and flow_fact > 0 else 150.0
-            target_cfm = round(base_cfm * 1.1) if round(base_cfm * 1.1) != round(base_cfm) else round(base_cfm) + 10
-            patches.append((["flows", f"UniqueId:{term['uniqueId']}", "edit"], target_cfm))
+        d.check("the selected fan port has a terminal with a Flow parameter", term is not None,
+                {"walk": walk, "terminals": sorted(terminal_ids), "selected": term and term["id"]})
+        flow_fact = next((f.get("value") for f in term.get("facts") or [] if f.get("key") == "flow" and isinstance(f.get("value"), (int, float))), None)
+        base_cfm = float(flow_fact) if flow_fact and flow_fact > 0 else 150.0
+        target_cfm = round(base_cfm * 1.1) if round(base_cfm * 1.1) != round(base_cfm) else round(base_cfm) + 10
 
-        staged = stage("stage non-PE Fan ESP and terminal Flow write", *patches)
+        staged = stage("stage non-PE Fan ESP and terminal Flow write",
+                       (["writeIntent", "edit"], {"walk": walk}),
+                       (["flows", f"UniqueId:{term['uniqueId']}", "edit"], target_cfm))
         plan_receipt = d.act("plan non-PE write", "sheet.plan", staged, doc)
         d.check("sheet.plan receipt has zero PE_ text", not pe_leaks(plan_receipt), pe_leaks(plan_receipt))
 
@@ -248,35 +254,39 @@ if __name__ == "__main__":
 
         written = [row for row in d.act("list written values", "fans.written", {}, doc)["result"]["values"]
                    if row["receipt"] == apply_receipt["id"]]
-        esp_written = next((row for row in written if row["value"]["wrote"].get("parameter") == req_esp), None)
-        d.check("sheet.apply wrote Fan ESP on equipment with zero PE_ text",
-                esp_written is not None and not pe_leaks(written),
+        esp_written = next((row for row in written if row["value"]["wrote"].get("parameter") == req_esp
+                            and row["value"]["wrote"].get("uniqueId") == chosen_fan["uniqueId"]), None)
+        flow_written = next((row for row in written if row["value"]["wrote"].get("parameter") == term["flowParameter"]
+                             and row["value"]["wrote"].get("uniqueId") == term["uniqueId"]), None)
+        d.check("sheet.apply wrote Fan ESP and terminal Flow with zero PE_ text",
+                esp_written is not None and flow_written is not None and not pe_leaks(written),
                 {"written": [r["value"]["wrote"].get("parameter") for r in written], "leaks": pe_leaks(written)})
 
-        for label, row in [("Fan ESP", esp_written), *[("terminal Flow", r) for r in written if r is not esp_written][:1]]:
-            wrote_meta, was_meta = row["value"]["wrote"], row["value"]["was"]
+        put_back_rows = [("Fan ESP", esp_written), ("terminal Flow", flow_written)]
+        for label, row in put_back_rows:
+            wrote_meta = row["value"]["wrote"]
             revit_after = d.script(f"read written {label} back from Revit", READ_PARAM, doc,
                                    input={"uniqueId": wrote_meta["uniqueId"], "parameterId": str(wrote_meta["parameterId"])})
             d.check(f"Revit readback matches written {label}",
                     revit_after["hasValue"] and abs(float(revit_after["raw"]) - float(wrote_meta["rawValue"])) <= 1e-4,
                     {"revit": revit_after, "wrote": wrote_meta})
 
-        put_back_rows = [r for r in [esp_written, *[r for r in written if r is not esp_written][:1]] if r]
         put_back_scope = stage("stage put-back for non-PE writes", (["putBack", "edit"], {"values": [
-            {"receipt": r["receipt"], "uniqueId": r["value"]["wrote"]["uniqueId"], "parameterId": r["value"]["wrote"]["parameterId"]}
-            for r in put_back_rows
+            {"receipt": row["receipt"], "uniqueId": row["value"]["wrote"]["uniqueId"], "parameterId": row["value"]["wrote"]["parameterId"]}
+            for _, row in put_back_rows
         ]}))
         d.act("plan put-back", "fans.plan-put-back", put_back_scope, doc)
         restored = d.act("apply put-back", "fans.put-back", put_back_scope, doc)
         d.check("put-back succeeded for all written values with zero PE_ text",
-                all(v["putBack"] for v in restored["result"]["value"]["values"]) and not pe_leaks(restored), restored)
-
-        esp_wrote, esp_was = esp_written["value"]["wrote"], esp_written["value"]["was"]
-        revit_restored = d.script("read restored Fan ESP back from Revit", READ_PARAM, doc,
-                                  input={"uniqueId": esp_wrote["uniqueId"], "parameterId": str(esp_wrote["parameterId"])})
-        d.check("Revit Fan ESP matches original seeded value after put-back",
-                revit_restored["hasValue"] and abs(float(revit_restored["raw"]) - float(esp_was["rawValue"])) <= 1e-4,
-                {"revit": revit_restored, "was": esp_was})
+                len(restored["result"]["value"]["values"]) == len(put_back_rows)
+                and all(v["putBack"] for v in restored["result"]["value"]["values"]) and not pe_leaks(restored), restored)
+        for label, row in put_back_rows:
+            wrote_meta, was_meta = row["value"]["wrote"], row["value"]["was"]
+            revit_restored = d.script(f"read restored {label} back from Revit", READ_PARAM, doc,
+                                      input={"uniqueId": wrote_meta["uniqueId"], "parameterId": str(wrote_meta["parameterId"])})
+            d.check(f"Revit {label} matches its original value after put-back",
+                    revit_restored["hasValue"] and abs(float(revit_restored["raw"]) - float(was_meta["rawValue"])) <= 1e-4,
+                    {"revit": revit_restored, "was": was_meta})
 
         run_page("verify-ui", fanCode=f"UniqueId:{chosen_fan['uniqueId']}#port:{chosen_fan['portIndex']}",
                  fanMark=chosen_fan.get("mark") or f"#{chosen_fan['unitId']}")
