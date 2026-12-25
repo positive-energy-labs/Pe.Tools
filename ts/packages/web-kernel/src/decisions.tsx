@@ -37,7 +37,7 @@ const valueOf = (decision: Decision) =>
       ]
         .filter(Boolean)
         .join(" ");
-const again = ({ key, label, why, ...decision }: Decision, said: string) => {
+const again = ({ key, why, ...decision }: Decision, label: string, said: string) => {
   const common = { key, label, why: said || why };
   if (decision.kind === "withdrawal") return { ...common, kind: decision.kind };
   const { value, unit, basis, fingerprints, citations } = decision;
@@ -113,7 +113,7 @@ function DecisionRow({
           {standing.contested &&
             act(
               decision.kind === "withdrawal" ? "Keep withdrawn" : `Keep ${valueOf(decision)}`,
-              () => again(decision, why),
+              () => again(decision, label, why),
             )}
         </div>
       ))}
@@ -155,12 +155,14 @@ export function Decisions({
   reading: { problem, decisions, heard, unusable },
   at,
   drafts = [],
+  labelOf,
   review,
   record,
 }: {
   reading: DecisionsReading;
   at: CitedIn;
   drafts?: readonly DecisionDraftRow[];
+  labelOf?: (key: DecisionKey) => string | null | undefined;
   review?: (standing: RecordedStanding) => ReactNode;
   record: (input: RecordInput) => Promise<string | null>;
 }) {
@@ -170,7 +172,11 @@ export function Decisions({
         ? [
             [
               decisionKeyCode(standing.key),
-              { key: standing.key, label: standing.open[0].decision.label, standing },
+              {
+                key: standing.key,
+                label: labelOf?.(standing.key) || standing.open[0].decision.label,
+                standing,
+              },
             ] as const,
           ]
         : [],
@@ -178,7 +184,13 @@ export function Decisions({
   );
   for (const draft of drafts) {
     const code = decisionKeyCode(draft.key);
-    rows.set(code, { ...draft, ...rows.get(code), draft });
+    const existing = rows.get(code);
+    rows.set(code, {
+      ...draft,
+      ...existing,
+      label: existing?.label || labelOf?.(draft.key) || draft.label,
+      draft,
+    });
   }
   return (
     <section aria-label="Team decisions" className="flex flex-col gap-1">
