@@ -169,7 +169,9 @@ with Drive("house-journey") as d:
             {"told": len(told), "counted": sum(map(bool, counted.values()))})
     d.check("Report changes names the rooms that still rest on the first report", set(earlier["acceptedFor"]) == {
         row["subject"] for row in flagged["rooms"] if row["accepted"]}, len(earlier["acceptedFor"]))
-    page("changes", view=changing[1]["view"], room=changing[1]["name"], changes=len(earlier["changes"]))
+    counts = {kind: sum(change["kind"] == kind for change in earlier["changes"])
+              for kind in ("changed", "added", "removed")}
+    page("changes", view=changing[1]["view"], room=changing[1]["name"], changes=counts)
 
     kept, taken = rows[changing[1]["name"]], rows[changing[2]["name"]]
     cfm_key = key("supply-cfm", kept["subject"], "rooms")

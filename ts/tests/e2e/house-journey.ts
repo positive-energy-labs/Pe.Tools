@@ -17,7 +17,7 @@ const LIMIT = Number(process.env.E2E_WAIT_MS ?? 120_000);
 const plan: {
   view: string;
   room: string;
-  changes: number;
+  changes: { changed: number; added: number; removed: number };
   marks: [string, string];
   area: string;
   name: string;
@@ -157,8 +157,22 @@ try {
     });
     if (step === "changes") {
       const SECTION = 'section[aria-label="Report changes"]';
-      await wait("Report changes counts the changed rooms", async () =>
-        (await textOf(SECTION)).includes(`${plan.changes} changed`),
+      await wait("Report changes counts changes, additions and removals", async () => {
+        const counts = (await textOf(SECTION)).match(
+          /\b(\d+) changed, (\d+) added, (\d+) removed\b/,
+        );
+        return (
+          !!counts &&
+          Number(counts[1]) === plan.changes.changed &&
+          Number(counts[2]) === plan.changes.added &&
+          Number(counts[3]) === plan.changes.removed
+        );
+      });
+      await wait(
+        "search for the room in the virtualized report table",
+        async () =>
+          (await input.type(`${SECTION} input[aria-label="Find a changed room"]`, plan.room))
+            .outcome === "done",
       );
       await wait("a changed room is named and flagged", async () =>
         (await textOf(SECTION)).includes(`${plan.room} · needs review`),
