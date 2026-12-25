@@ -35,6 +35,7 @@ import {
   type Sha256,
 } from "../ports.ts";
 import { sameDocumentMark } from "../commands.ts";
+import { sameJson } from "../journal/json.ts";
 import {
   RevitFleet,
   type Attempt,
@@ -594,6 +595,23 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   }
                 }
               }
+              const touch = settled.outcome.kind === "succeeded" ? settled.outcome.touched : null;
+              const { before, after } =
+                (touch?.kind === "wrote" && !touch.record.overlapped && touch.record) || {};
+              const held = before && entry.documents.get(before.basis.fence.openId);
+              const at = (r: number) => held && { ...held.act, source: held.source, revision: r };
+              if (
+                held &&
+                after &&
+                sameJson(before.basis, at(held.changeRevision)) &&
+                sameJson(after.basis, at(after.basis.revision)) &&
+                after.basis.revision > held.changeRevision
+              ) {
+                const moved = { ...held, changeRevision: after.basis.revision };
+                entry.documents.set(held.act.fence.openId, moved);
+                yield* publishEvent({ type: "roster", roster: buildRoster() });
+                yield* publishEvent({ type: "document-changed", document: moved });
+              }
               yield* Deferred.succeed(job.active.done, settled);
               if (Exit.isFailure(exit)) return;
             }
@@ -680,13 +698,16 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     const cachedProjectHome = isFamily ? null : cached?.path;
                     const address = decodeDocumentAddress(row);
                     const isModified = row.stamp?.isModified ?? row.isModified ?? undefined;
+                    const prev = previousDocs.get(row.openId);
+                    const kept = prev && projectHomeKey(prev.act) === homeCacheKey && prev;
+                    const ahead = kept && kept.changeRevision > row.changeRevision && kept;
                     const doc: FleetDocument = {
                       sessionId,
                       act,
                       title: row.title,
                       isActive: row.isActive,
-                      changeRevision: row.changeRevision,
-                      source,
+                      changeRevision: (ahead || row).changeRevision,
+                      source: ahead ? ahead.source : source,
                       ...(isFamily !== undefined ? { isFamilyDocument: isFamily } : {}),
                       ...(address !== null || row.address !== undefined || row.path !== undefined
                         ? { address }
@@ -702,7 +723,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                       ...(isModified !== undefined ? { isModified } : {}),
                       ...(hosts !== undefined ? { hosts } : {}),
                     };
-                    const prev = previousDocs.get(row.openId);
                     entry.documents.set(row.openId, doc);
                     if (
                       frame.event === "DocumentChanged" ||
