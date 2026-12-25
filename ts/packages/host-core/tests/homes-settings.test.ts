@@ -519,6 +519,69 @@ describe("Gate 3: homes, settings and logical paths", () => {
     }),
   );
 
+  effectTest(
+    "I-SPLIT-2: HomeRead.tiers surfaces a SettingTier.problem when sync split Pe.Tools into sibling copies",
+    () =>
+      Effect.gen(function* () {
+        const host = createInMemoryTestLayer({ serviceName: "homes-split-copy" });
+        host.controls.content.registerPointer("\\\\server\\Projects\\P2\\Pe", {
+          label: "P2",
+        });
+        const document = documentKeySchema.parse("doc-split");
+        const baseCtx = yield* Layer.build(host.layer);
+        const baseContent = Context.get(baseCtx, ContentStore);
+        let splitCopies: readonly {
+          readonly at: ContentAddress;
+          readonly names: readonly string[];
+        }[] = [];
+        const splitContent = ContentStore.of({
+          ...baseContent,
+          stores: (under) =>
+            baseContent.stores(under).pipe(
+              Effect.map((result) => ({
+                ...result,
+                folders: [...result.folders, ...splitCopies],
+              })),
+            ),
+        });
+        const readLayer = homeReadLayer({
+          projectPointer: () => Effect.succeed(Option.some("\\\\server\\Projects\\P2\\Pe")),
+        }).pipe(
+          Layer.provideMerge(
+            Layer.succeedContext(Context.add(baseCtx, ContentStore, splitContent)),
+          ),
+        );
+        const ctx = yield* Layer.build(readLayer);
+        const reads = Context.get(ctx, HomeRead);
+        const reading = Effect.provideService(FeedDeps, {
+          record: () => Effect.void,
+          consume: () => Effect.void,
+        });
+
+        const cleanTiers = yield* reads.tiers("fans", document).pipe(reading);
+        const cleanProject = cleanTiers.find((t) => t.home.tier === "project")!;
+        expect(cleanProject.value).toBeNull();
+        expect(cleanProject.problem).toBeNull();
+
+        splitCopies = [
+          {
+            at: { tier: "project", homeId: "store_split_1", relPath: "Settings" },
+            names: ["ducts.json"],
+          },
+        ];
+        const sizingTiers = yield* reads.tiers("sizing", document).pipe(reading);
+        const sizingProject = sizingTiers.find((t) => t.home.tier === "project")!;
+        expect(sizingProject.value).toBeNull();
+        expect(sizingProject.problem).toBeNull();
+
+        const ductsTiers = yield* reads.tiers("ducts", document).pipe(reading);
+        const ductsProject = ductsTiers.find((t) => t.home.tier === "project")!;
+        expect(ductsProject.value).toBeNull();
+        expect(ductsProject.problem).toContain("split");
+        expect(ductsProject.problem).toContain("Settings/ducts.json");
+      }),
+  );
+
   effectTest("two hosts in one process share no home, row or blob", () =>
     Effect.gen(function* () {
       const [a, b] = yield* Effect.all([bootHost("host-a"), bootHost("host-b")], {

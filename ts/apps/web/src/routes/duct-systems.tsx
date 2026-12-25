@@ -37,6 +37,7 @@ import {
 } from "@pe/ducts-web/duct-systems/screen/screen";
 import { Scroll } from "@pe/ui/list";
 import { Loading, Pane, Split } from "@pe/ui/pane";
+import { useShellNavigation } from "#/frame/navigation";
 import { cellWords, proposals, type CellWords } from "#/work/cell-words";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { ReviewList } from "#/work/review-list";
@@ -184,9 +185,13 @@ function useDuctSystemsScreen(
 
   const attention = useDuctAttention(pricing.data?.network ?? network.data ?? undefined, selected);
   const hasSubject = systemSubject.ids.length > 0 || systemSubject.value.kind === "all";
+  const placed = useShellNavigation()?.active;
+  const hydrating = !target && !placed;
+  const pricingPending = hydrating || pricing.reading.state === "reading";
+  const rosterPending = hydrating || roster.reading.state === "reading";
   const design = (
-    <Pane {...region("design")} scroll="auto" busy={pricing.status === "loading"}>
-      {pricing.reading.state !== "reading" && (
+    <Pane {...region("design")} scroll="auto" busy={hydrating || pricing.status === "loading"}>
+      {!pricingPending && (
         <Sheet
           slot={designCalc}
           work={hvac.work}
@@ -219,8 +224,12 @@ function useDuctSystemsScreen(
             sized={{ side: "start", px: 240 }}
             startSide={{ floor: 160 }}
             start={
-              <Pane {...region("e-systems")} scroll="clip" busy={roster.status === "loading"}>
-                {roster.reading.state !== "reading" && (
+              <Pane
+                {...region("e-systems")}
+                scroll="clip"
+                busy={hydrating || roster.status === "loading"}
+              >
+                {!rosterPending && (
                   <SystemsPane pane={pane} roster={roster.reading} systemSearch={systemSearch} />
                 )}
               </Pane>
@@ -236,11 +245,9 @@ function useDuctSystemsScreen(
                     <Pane
                       {...region("e-sidebar")}
                       scroll="clip"
-                      busy={pricing.status === "loading"}
+                      busy={hydrating || pricing.status === "loading"}
                     >
-                      {pricing.reading.state !== "reading" && (
-                        <TreePane pane={pane} treeSearch={treeSearch} />
-                      )}
+                      {!pricingPending && <TreePane pane={pane} treeSearch={treeSearch} />}
                     </Pane>
                   }
                   end={design}
@@ -264,8 +271,14 @@ function useDuctSystemsScreen(
                 sized={{ side: "end", px: 176 }}
                 endSide={{ floor: 120 }}
                 start={
-                  <Pane {...region("e-picture")} head={false} body="flush" scroll="clip">
-                    {pricing.reading.state !== "reading" && (
+                  <Pane
+                    {...region("e-picture")}
+                    head={false}
+                    body="flush"
+                    scroll="clip"
+                    busy={pricingPending}
+                  >
+                    {!pricingPending && (
                       <Suspense fallback={<Loading what="loading 3D duct scene" />}>
                         <NetworkPicture
                           pane={pane}
@@ -289,23 +302,31 @@ function useDuctSystemsScreen(
                 }
                 end={
                   hasSubject ? (
-                    <Pane {...region("e-rules")} scroll="auto" busy={pricing.status === "loading"}>
-                      {pricing.reading.state !== "reading" && <RulesBody pane={pane} />}
+                    <Pane
+                      {...region("e-rules")}
+                      scroll="auto"
+                      busy={hydrating || pricing.status === "loading"}
+                    >
+                      {!pricingPending && <RulesBody pane={pane} />}
                     </Pane>
                   ) : (
                     <Pane
                       {...region("e-rules-all")}
                       scroll="auto"
-                      busy={pricing.status === "loading"}
+                      busy={hydrating || pricing.status === "loading"}
                     >
-                      {pricing.reading.state !== "reading" && <AllRulesBody pane={pane} />}
+                      {!pricingPending && <AllRulesBody pane={pane} />}
                     </Pane>
                   )
                 }
               />
             }
             end={
-              <Pane {...region("e-inbox")} scroll="clip" busy={pricing.status === "loading"}>
+              <Pane
+                {...region("e-inbox")}
+                scroll="clip"
+                busy={hydrating || pricing.status === "loading"}
+              >
                 {reviewing && (
                   <Scroll className="mb-gutter max-h-1/2 flex-none border-b border-line">
                     <ReviewList
@@ -317,9 +338,7 @@ function useDuctSystemsScreen(
                     />
                   </Scroll>
                 )}
-                {pricing.reading.state !== "reading" && (
-                  <InboxBody pane={pane} rulingSearch={rulingSearch} />
-                )}
+                {!pricingPending && <InboxBody pane={pane} rulingSearch={rulingSearch} />}
               </Pane>
             }
           />

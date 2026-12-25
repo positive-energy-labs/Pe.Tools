@@ -244,7 +244,7 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
     ...resolveDesktopHostConfig(),
     stateTree: () => stateTree(host.stateDir),
   });
-  const record = async (person: string, decision: object) => {
+  const record = async (person: string, decision: object, folder = FOLDER) => {
     sawPerson(state, person);
     const id = randomUUID();
     const sent = await rawHttp(`${host.baseUrl}/actions`, {
@@ -259,7 +259,7 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
         key: "decisions.record",
         target: { kind: "host" },
         input: {
-          folder: FOLDER,
+          folder,
           set: SET,
           saw: [],
           decision: {
@@ -386,6 +386,100 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
     expect(await loading()).toBe(true);
     await says("ana@firm");
     await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await page.evaluate(() => {
+      const prev = window.fetch;
+      let foldersCalls = 0;
+      let failReads = false;
+      Reflect.set(window, "__foldersCalls", () => foldersCalls);
+      Reflect.set(window, "__setFailReads", (next: boolean) => (failReads = next));
+      window.fetch = async (...args) => {
+        const body = await new Request(...args).clone().text();
+        if (body.includes('"decisions.folders"')) foldersCalls += 1;
+        if (failReads && body.includes('"decisions.read"')) {
+          return new Response(JSON.stringify({ error: "Temporary read outage" }), {
+            status: 503,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return prev(...args);
+      };
+      return true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(
+      await page.evaluate(() => (Reflect.get(window, "__foldersCalls") as () => number)()),
+    ).toBe(0);
+    await record("ana@firm", {
+      ...role("passive", "Seen without a reload."),
+      key: rulingDecision("roles", elementSubject({ uniqueId: "fixture-live" })),
+      label: "role at FC-9",
+    });
+    await says("Seen without a reload.");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const foldersAfterLive = await page.evaluate(() =>
+      (Reflect.get(window, "__foldersCalls") as () => number)(),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(
+      await page.evaluate(() => (Reflect.get(window, "__foldersCalls") as () => number)()),
+    ).toBe(foldersAfterLive);
+    await page.evaluate(() => {
+      Reflect.set(window, "__keptDecision", document.querySelector("[data-decision]"));
+      (Reflect.get(window, "__setFailReads") as (next: boolean) => void)(true);
+      return true;
+    });
+    await record("ana@firm", {
+      ...role("passive", "Triggers failed refresh."),
+      key: rulingDecision("roles", elementSubject({ uniqueId: "fixture-live-2" })),
+      label: "role at FC-10",
+    });
+    await says("Temporary read outage");
+    expect(await text()).toContain("Seen without a reload.");
+    expect(
+      await page.evaluate(
+        () => document.querySelector("[data-decision]") === Reflect.get(window, "__keptDecision"),
+      ),
+    ).toBe(true);
+    await page.evaluate(() => {
+      (Reflect.get(window, "__setFailReads") as (next: boolean) => void)(false);
+      return true;
+    });
+    await record("ana@firm", {
+      ...role("passive", "Clears refresh error."),
+      key: rulingDecision("roles", elementSubject({ uniqueId: "fixture-live-3" })),
+      label: "role at FC-11",
+    });
+    await says("Clears refresh error.");
+    await expect.poll(text, { timeout: 8_000 }).not.toContain("Temporary read outage");
+    mkdirSync(join(drive, "Other", "Pe.Tools"), { recursive: true });
+    renameSync(join(drive, "Projects"), join(drive, "Away"));
+    await record(
+      "ana@firm",
+      {
+        ...role("passive", "Trigger folder check."),
+        key: rulingDecision("roles", elementSubject({ uniqueId: "fixture-other-1" })),
+        label: "role at FC-12",
+      },
+      "Other",
+    );
+    await says("This folder cannot be reached now, so this may be out of date.");
+    expect(await text()).toContain("Seen without a reload.");
+    expect(
+      await page.evaluate(
+        () => document.querySelector("[data-decision]") === Reflect.get(window, "__keptDecision"),
+      ),
+    ).toBe(true);
+    renameSync(join(drive, "Away"), join(drive, "Projects"));
+    await record(
+      "ana@firm",
+      {
+        ...role("passive", "Recover folder check."),
+        key: rulingDecision("roles", elementSubject({ uniqueId: "fixture-other-2" })),
+        label: "role at FC-13",
+      },
+      "Other",
+    );
+    await expect.poll(text, { timeout: 8_000 }).not.toContain("may be out of date");
     await shoot("4-folder-revit-closed");
     renameSync(join(drive, "Projects"), join(drive, "Away"));
     await go("/settings?section=host");
