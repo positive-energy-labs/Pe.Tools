@@ -242,7 +242,9 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     await waiting(0);
     const drafted = await host.doc(DUCTS);
     await go(ducts);
-    await says("Diagnostics");
+    await says("Choose write scope");
+    await says("0.030");
+    expect(await text()).not.toContain("no flow");
     await waiting(0);
     expect(await text()).not.toContain("Pea proposes");
     await shoot("0-nothing-to-review");
