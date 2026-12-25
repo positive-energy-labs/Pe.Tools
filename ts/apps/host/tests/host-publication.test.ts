@@ -107,6 +107,59 @@ test("the tail delivers startup commits in order, bounds replay and closes strea
   }
 });
 
+test("high-volume reading churn does not evict action receipts while receipts remain bounded on their own budget", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-facts-receipts-"));
+  const db = openPeDb(join(root, "pe.db"));
+  const facts = new HostFacts(() => db, Date.now, undefined, {
+    page: 5,
+    retainFacts: 10,
+  });
+  const read = (key: string) => ({ kind: "reading", key, dep: feedDep.shell }) as const;
+  const insertActionReceipt = (id: string) =>
+    db.transaction("seed-action-receipt", (tx) =>
+      tx
+        .insert(peDbSchema.hostFact)
+        .values({
+          kind: "receipt",
+          runRef: null,
+          payloadJson: JSON.stringify({
+            id,
+            deps: ["shell"],
+            receipt: { id, key: "settings.tiers.write", state: "succeeded" },
+          }),
+          createdMs: Date.now(),
+        })
+        .run(),
+    );
+  try {
+    insertActionReceipt("act-kept");
+    await facts.appendAll(Array.from({ length: 20 }, (_, i) => read(`churn-${i}`)));
+    await facts.flush();
+
+    const afterChurn = db.db.select().from(peDbSchema.hostFact).all();
+    const receiptsAfterChurn = afterChurn.filter((r) => r.kind === "receipt");
+    const readingsAfterChurn = afterChurn.filter((r) => r.kind === "reading");
+    expect(receiptsAfterChurn).toHaveLength(1);
+    expect(JSON.parse(receiptsAfterChurn[0]!.payloadJson)).toMatchObject({ id: "act-kept" });
+    expect(readingsAfterChurn.length).toBeLessThanOrEqual(10);
+
+    for (let i = 0; i < 12; i++) insertActionReceipt(`act-${i}`);
+    facts.publish();
+    await facts.flush();
+
+    const receiptsAfterBudget = db.db
+      .select()
+      .from(peDbSchema.hostFact)
+      .all()
+      .filter((r) => r.kind === "receipt");
+    expect(receiptsAfterBudget.length).toBeLessThanOrEqual(10);
+  } finally {
+    await facts.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 effectTest("export follows only new recognized settlements on the journal feed", () =>
   Effect.gen(function* () {
     const root = mkdtempSync(join(tmpdir(), "pe-actions-"));
