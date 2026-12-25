@@ -13,6 +13,7 @@ import { webClient } from "../../../scripts/web-paths.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { DOC_KEY } from "./action-host.ts";
 import { familiesHost, TYPE } from "./families-model.ts";
+import { holdRequests } from "./held-requests.ts";
 
 const REVIEW = "Review family parameter changes";
 const WAIT = { timeout: 8_000 };
@@ -129,8 +130,27 @@ export async function familiesPage(world: World, name: string) {
       };
     });
 
+  const review = async (step: string) => {
+    const open = () =>
+      page.evaluate(
+        (sentence) =>
+          [...document.querySelectorAll<HTMLElement>(":popover-open")]
+            .map(({ innerText }) => innerText)
+            .find((words) => words.includes(sentence)) ?? "",
+        REVIEW,
+      );
+    await press("Apply families");
+    await expect.poll(open, WAIT).toContain(REVIEW);
+    const lines = (await open()).split("\n").map((line) => line.trim());
+    const shown = lines.filter((line) => line && line !== "cancel" && line !== "apply");
+    seen[`${step}: confirmation`] = shown;
+    await input.shot(join(out, `${name}-${step}.png`));
+    return shown;
+  };
+
   return {
     seen,
+    undoButton,
     text,
     current,
     async accept(what: string) {
@@ -160,6 +180,56 @@ export async function familiesPage(world: World, name: string) {
       const at = routeAddress("pods").link({ member: { kind: "ids", ids } });
       await page.send("Page.navigate", { url: world.host.baseUrl + at });
     },
+    async type(family: string, parameter: string, value: string) {
+      const target = cell(family, parameter);
+      await expect.poll(() => input.click(target), WAIT).toMatchObject({ outcome: "done" });
+      await input.press(value[0]!);
+      if (value.length > 1)
+        await expect
+          .poll(() => input.type(`${target} input`, value.slice(1)), WAIT)
+          .toMatchObject({ outcome: "done" });
+      await input.press("Enter");
+      const key = familyCellKey({ familyName: family, typeName: TYPE, parameter });
+      await expect
+        .poll(async () => (await world.doc()).cells[key]?.edit?.value.value, WAIT)
+        .toBe(value);
+      await current();
+    },
+    async pressesDelete(family: string, parameter: string) {
+      await expect
+        .poll(() => input.click(cell(family, parameter)), WAIT)
+        .toMatchObject({ outcome: "done" });
+      await input.press("Delete");
+      await settled();
+      seen[`${parameter} after Delete`] = await text();
+      await input.shot(join(out, `${name}-${parameter}-deleted.png`));
+    },
+    pressesUndo: () => input.press("Control+Z"),
+    async leavesTheRefusedCell(reason: string) {
+      expect(await text()).toContain(reason);
+      await input.press("Escape");
+      const editors = () =>
+        page.evaluate(() => document.querySelectorAll('[role="gridcell"] input').length);
+      await expect.poll(editors, WAIT).toBe(0);
+      await expect.poll(text, WAIT).not.toContain(reason);
+    },
+    async typesBeforeWorkIsRead(family: string, parameter: string, value: string) {
+      const work = await holdRequests(page, "*/pe/route-state/families*");
+      await page.send("Page.reload");
+      await work.asked();
+      const target = cell(family, parameter);
+      await expect.poll(() => input.click(target), WAIT).toMatchObject({ outcome: "done" });
+      for (const key of [...value, "Enter"]) await input.press(key);
+      const before = await errorsShown();
+      seen["typed, Work not read"] = await text();
+      await input.shot(join(out, `${name}-held.png`));
+      await work.stop();
+      await current();
+      await settled();
+      const after = await errorsShown();
+      seen["typed, Work read since"] = await text();
+      return { before, after };
+    },
     async undo() {
       seen["Undo before"] = await undoButton();
       const pressed = await input.click({ role: "button", name: /^Undo/ });
@@ -173,22 +243,14 @@ export async function familiesPage(world: World, name: string) {
       await page.send("Page.reload");
       await current();
     },
+    async reviews(step: string) {
+      const shown = await review(step);
+      await press("cancel");
+      return shown;
+    },
     async apply(step: string) {
       const before = world.applied.length;
-      const open = () =>
-        page.evaluate(
-          (sentence) =>
-            [...document.querySelectorAll<HTMLElement>(":popover-open")]
-              .map(({ innerText }) => innerText)
-              .find((words) => words.includes(sentence)) ?? "",
-          REVIEW,
-        );
-      await press("Apply families");
-      await expect.poll(open, WAIT).toContain(REVIEW);
-      const lines = (await open()).split("\n").map((line) => line.trim());
-      const shown = lines.filter((line) => line && line !== "cancel" && line !== "apply");
-      seen[`${step}: confirmation`] = shown;
-      await input.shot(join(out, `${name}-${step}.png`));
+      const shown = await review(step);
       await press("apply");
       await expect.poll(() => world.applied.length, WAIT).toBeGreaterThan(before);
       await settled();

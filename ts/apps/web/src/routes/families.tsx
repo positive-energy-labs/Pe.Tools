@@ -40,6 +40,8 @@ function FamiliesRoute() {
   );
 }
 
+const orBlank = (text: string) => (text.trim() ? text : "blank");
+
 function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.schema>): WorkView {
   const { work, readOnly, say: setFailure } = s;
   const { page, patch, document: documentKey, target } = s.place;
@@ -208,7 +210,7 @@ function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.
                       if (!cell.edit) return [];
                       const { familyName, typeName, parameter } = familyCellAddress(key);
                       return [
-                        `${familyName} / ${typeName} / ${parameter}: observed value to ${showFamilyCell(cell.edit.value)}`,
+                        `${familyName} / ${typeName} / ${parameter}: observed value to ${orBlank(showFamilyCell(cell.edit.value))}`,
                       ];
                     }),
               })}
@@ -258,10 +260,11 @@ function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.
                     }
                   : { kind: "clear" },
               );
-              const failure = await s.patchWork(patches, {
-                label: value ? `${label} to ${value.value}` : `Clear ${label}`,
+              const outcome = await work.apply(patches, {
+                label: value ? `${label} to ${orBlank(value.value)}` : `Clear ${label}`,
               });
-              return failure && refuse("not-ready", failure.message);
+              s.onWorkOutcome(outcome);
+              return outcome.ok ? null : refuse("not-ready", outcome.error);
             },
           }}
         />
