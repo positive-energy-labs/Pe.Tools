@@ -42,7 +42,7 @@ internal static class ScriptFileTemplates {
         Read `doc` directly, including on read-only documents. Scripts run synchronously inside Revit and own their transactions.
         - Use `Transact("Rename", () => view.Name = name);` for one edit. Group edits into one undo entry with `TransactGroup("Update", () => { Transact("Rename", rename); Transact("Tag", tag); });` where `rename` and `tag` are actions. An exception escaping the group rolls its work back. Earlier commits outside it can survive failure, Stop or timeout.
         - Stop and timeout are cooperative. Call `ThrowIfCancelled()` in loops and pass `ct` to cancellable APIs. Close every native transaction you open.
-        - Runs are real by default. Preview with `pe.script(key, { expectedDocument, rollback: true })` or add `--rollback` to `pea script execute`. Only the target document's transaction group rolls back. Writes to other documents and files can persist.
+        - Runs are real by default. Preview with `pe.script(key, { expectedDocument, rollback: true })` or add `--rollback` to `pea script execute`. Only the target document's transaction group rolls back. A workshared model must be a detached copy to preview. Writes to other documents and files can persist.
         - Inspect `changes.summary`, `changes.kept`, `changes.otherDocuments`, `failures` and diagnostics even on failure. Missing or null retention is unknown. Read back before claiming a change or retrying.
         """;
 

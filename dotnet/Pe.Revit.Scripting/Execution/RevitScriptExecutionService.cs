@@ -9,6 +9,7 @@ using Pe.Revit.Scripting.References;
 using Pe.Revit.Scripting.Storage;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Product;
+using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.Scripting.Analysis;
 using Pe.Shared.Scripting.Diagnostics;
 using Pe.Shared.Scripting.Execution;
@@ -91,8 +92,9 @@ public sealed class RevitScriptExecutionService(
             framework = RevitRuntimeTargetFramework.Resolve(version);
             RequireTargetLifetime(ui, document);
             ScriptInputBounds.Require(request.Input);
-            if (request.Rollback && document is not { IsReadOnly: false, IsModifiable: false })
-                throw new ArgumentException("A rollback preview requires a writable document without an open transaction.");
+            if (request.Rollback && RehearsalPolicy.ScriptPreviewRefusal(document is { IsWorkshared: true, IsDetached: false },
+                    document?.IsReadOnly ?? true, document?.IsModifiable ?? false) is { } refusal)
+                throw new ArgumentException(refusal);
 
             var inline = !string.IsNullOrWhiteSpace(request.ScriptContent);
             if (inline && (!string.IsNullOrWhiteSpace(request.SourcePath) || request.SourceBundle != null || request.PodDirectory != null))

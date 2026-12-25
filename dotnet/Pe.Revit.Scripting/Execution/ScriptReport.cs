@@ -5,12 +5,14 @@ using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData;
+using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.Scripting.Diagnostics;
 
 namespace Pe.Revit.Scripting.Execution;
 
 internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDiagnostic> diagnostics, Document? document) {
     private readonly string? _title = document?.Title;
+    private readonly bool _attachedToCentral = document is { IsWorkshared: true, IsDetached: false };
     private readonly List<(int Before, ScriptFailure Failure)> _raised = [];
 
     public void OnFailures(object? sender, FailuresProcessingEventArgs args) =>
@@ -69,7 +71,7 @@ internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDi
             var text = kept switch {
                 null => $"Could not confirm the final state of {where}. Observed {counts}.",
                 true when commits.Count != 0 => $"{(failed ? "The script did not finish. " : "")}Committed in {where}: {counts}.",
-                false when rolled => $"Changes rolled back in {where}: {counts}.",
+                false when rolled => $"Changes rolled back in {where}: {counts}.{RehearsalPolicy.RolledBackNote(this._attachedToCentral)}",
                 _ => $"No committed element changes observed in {where}."
             };
             foreach (var failure in output.Failures.Where(f => f.Outcome == ScriptFailureOutcome.RolledBack))

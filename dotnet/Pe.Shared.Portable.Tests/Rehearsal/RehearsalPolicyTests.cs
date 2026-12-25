@@ -18,6 +18,29 @@ public sealed class RehearsalPolicyTests {
     public void Admits_a_writable_standalone_document() =>
         Assert.That(RehearsalPolicy.Refusal(false, false, false, 1), Is.Null);
 
+    [TestCase(true, false, false)]
+    [TestCase(true, true, false)]
+    [TestCase(true, false, true)]
+    public void A_script_preview_on_a_model_attached_to_its_central_says_why_and_where_to_preview(bool attached, bool readOnly, bool modifiable) =>
+        Assert.That(RehearsalPolicy.ScriptPreviewRefusal(attached, readOnly, modifiable),
+            Does.Contain("Nothing ran").And.Contain("reserved for you").And.Contain("instances.open with copy: true").And.Not.Contain("ehears"));
+
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public void A_script_preview_still_needs_a_writable_document_without_an_open_transaction(bool readOnly, bool modifiable) =>
+        Assert.That(RehearsalPolicy.ScriptPreviewRefusal(false, readOnly, modifiable),
+            Is.EqualTo("A rollback preview requires a writable document without an open transaction."));
+
+    [Test]
+    public void A_script_preview_runs_on_a_detached_or_standalone_document() =>
+        Assert.That(RehearsalPolicy.ScriptPreviewRefusal(false, false, false), Is.Null);
+
+    [Test]
+    public void A_rollback_mentions_reservations_only_on_a_model_attached_to_its_central() => Assert.Multiple(() => {
+        Assert.That(RehearsalPolicy.RolledBackNote(true), Does.Contain("may still be reserved for you").And.Contain("synchronize").And.Contain("relinquish"));
+        Assert.That(RehearsalPolicy.RolledBackNote(false), Is.Empty);
+    });
+
     [Test]
     public void Recipe_sha_is_always_computed_canonically_and_refuses_mismatched_caller_hash() {
         var req1 = new RehearsalRunRequest(
