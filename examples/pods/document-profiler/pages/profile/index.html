@@ -24,7 +24,7 @@
   <div id="experiments"></div>
 
   <h2>Note</h2>
-  <textarea data-cell="note" aria-label="Note" rows="4" autocomplete="off" style="width: 100%; box-sizing: border-box" placeholder="What the next reader or Pea should know. Saved when you leave the box."></textarea>
+  <textarea data-cell="note" aria-label="Note" rows="4" autocomplete="off" disabled style="width: 100%; box-sizing: border-box" placeholder="What the next reader or Pea should know. Saved when you leave the box."></textarea>
   <p id="note-by" class="muted"></p>
 </main>
 
@@ -57,7 +57,7 @@ for (const run of RUNS) {
   $(run.experiment ? "experiments" : "censuses").insertAdjacentHTML("beforeend", `
     <h3>${esc(run.title)}</h3>
     <p class="${run.experiment ? "caution" : "muted"}">${esc(run.words)}</p>
-    <p>${run.args.map((a) => `<label>${esc(a)} <input type="number" size="8" autocomplete="off" data-cell="${esc(a)}" data-run="${slot(run)}" placeholder="default"></label> `).join("")}
+    <p>${run.args.map((a) => `<label>${esc(a)} <input type="number" size="8" autocomplete="off" disabled data-cell="${esc(a)}" data-run="${slot(run)}" placeholder="default"></label> `).join("")}
       <button data-run="${slot(run)}">${esc(run.verb)}</button>
       <span id="status-${slot(run)}" class="muted"></span></p>
     <div id="result-${slot(run)}" class="muted">No reading yet.</div>`);
@@ -81,28 +81,25 @@ function draw(run, { rows: r, at }, input, title) {
     (r.rowsListed != null && r.rowsListed < (r.groups ?? r.mechanicalPlans ?? 0) ? `<p class="muted">Listed ${r.rowsListed}; the rest is in the artifact.</p>` : "");
 }
 
-// The limits and the note are the cells pod.json declares. Each box is a field: it keeps the typed text until it is saved.
+// The limits and the note are the cells pod.json declares. Each box is a field: it keeps the typed text until it is saved. It is off until its stored value is shown.
 const boxes = [...document.querySelectorAll("[data-cell]")];
 const fieldOf = (cells, box) => cells.field(box.dataset.cell, undefined, { label: box.ariaLabel ?? box.dataset.cell });
 let undoSays = "";
 const say = (...texts) => { $("kept").textContent = texts.filter(Boolean).join(" "); };
 const showKept = (cells) => {
   for (const box of boxes) {
-    const { text } = fieldOf(cells, box);
-    if (box.value !== (text ?? "")) box.value = text;
+    const field = fieldOf(cells, box);
+    if (box.value !== (field.text ?? "")) box.value = field.text;
+    box.oninput = () => field.type(box.value);
+    box.onkeydown = box.onblur = field.save;
+    box.disabled = false;
   }
   const note = cells.get("note");
   $("note-by").textContent = note?.by === "pea" && document.querySelector("textarea").value === note.value ? "Written by Pea." : "";
   say(undoSays, ...boxes.map((box) => fieldOf(cells, box).says), ...cells.problems().map((p) => p.message));
 };
 const kept = pe.cells(showKept);
-kept.catch((e) => say(e.message));
-// A box can be typed in and left before the kept values arrive, so each step waits for them, in order.
-for (const box of boxes) {
-  const then = (step) => kept.then((cells) => step(fieldOf(cells, box)), () => {});
-  box.oninput = () => then((field) => field.type(box.value));
-  box.onkeydown = box.onblur = (event) => then((field) => field.save(event));
-}
+kept.catch((e) => say("The stored limits and note could not be read, so their boxes are off and readings use the defaults. Reload this Page to try again.", e.message));
 const main = document.querySelector("main");
 $("undo").onclick = async () => {
   try {

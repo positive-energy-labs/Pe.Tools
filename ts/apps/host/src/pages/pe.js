@@ -1469,13 +1469,14 @@
           async save({ type, key, ctrlKey, target: box } = {}) {
             const area = box?.tagName === "TEXTAREA";
             if (type === "keydown" && (key !== "Enter" || (area && !ctrlKey))) return;
-            const leaving = type !== undefined && type !== "keydown";
-            if (text === undefined || sent === text || (leaving && field.says)) return;
+            if (text === undefined || sent === text) return;
+            if (type && type !== "keydown" && field.says) return;
+            const told = clash && type === "keydown" && from;
             const typed = (sent = text);
             const settle = async (again) => {
               if (box?.validity?.badInput) throw Error(`${label} takes a number.`);
               if (now() !== typed) {
-                if (leaving && clash) return;
+                if (clash && from !== told) return;
                 if (now() !== from) {
                   clash = area ? "Ctrl+Enter" : "Enter again";
                   return void (from = now());

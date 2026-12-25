@@ -78,7 +78,7 @@ try {
       await page.send("Page.navigate", {
         url: `${origin}/pages/${pod}--${name}/?target=${encodeURIComponent(target)}`,
       });
-      await wait("the Page opens", box, ({ there }) => there);
+      await wait("the Page opens", `${box}:not(:disabled)`, ({ there }) => there);
     };
 
     await open();

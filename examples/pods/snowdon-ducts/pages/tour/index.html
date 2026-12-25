@@ -52,7 +52,7 @@
   </div>
 
   <h2>Shared note</h2>
-  <textarea id="note" aria-label="Shared note" rows="3" autocomplete="off" style="width:100%" placeholder="Observations the next reader or agent should see. Kept for this model, saved when you leave the box."></textarea>
+  <textarea id="note" aria-label="Shared note" rows="3" autocomplete="off" disabled style="width:100%" placeholder="Observations the next reader or agent should see. Kept for this model, saved when you leave the box."></textarea>
   <div class="row"><button id="undo">Undo my last change</button> <span id="note-by" class="note"></span> <span id="kept" class="caution" role="alert"></span></div>
 </main>
 
@@ -138,22 +138,21 @@ $("experiment").onclick = () => busy("Running experiment", async () => {
   show({ experiment: await read(KEYS.experiment, act) });
 });
 
-// The note is the cell pod.json declares. Its field keeps the typed text until it is saved.
+// The note is the cell pod.json declares. Its field keeps the typed text until it is saved. The box is off until the stored note is shown.
 let undoSays = "";
 const say = (...texts) => { $("kept").textContent = texts.filter(Boolean).join(" "); };
 const showNote = (cells) => {
-  const { text, says } = cells.field("note");
-  if ($("note").value !== (text ?? "")) $("note").value = text;
+  const field = cells.field("note");
+  if ($("note").value !== (field.text ?? "")) $("note").value = field.text;
+  $("note").oninput = () => field.type($("note").value);
+  $("note").onkeydown = $("note").onblur = field.save;
+  $("note").disabled = false;
   const note = cells.get("note");
   $("note-by").textContent = note?.by === "pea" && $("note").value === note.value ? "Written by Pea." : "";
-  say(undoSays, says, ...cells.problems().map((p) => p.message));
+  say(undoSays, field.says, ...cells.problems().map((p) => p.message));
 };
 const kept = pe.cells(showNote);
-kept.catch((e) => say(e.message));
-// The box can be typed in and left before the kept note arrives, so each step waits for it, in order.
-const then = (step) => kept.then((cells) => step(cells.field("note")), () => {});
-$("note").oninput = () => then((field) => field.type($("note").value));
-$("note").onkeydown = $("note").onblur = (event) => then((field) => field.save(event));
+kept.catch((e) => say("The stored note could not be read, so its box is off. Reload this Page to try again.", e.message));
 $("undo").onclick = async () => {
   try {
     const cells = await kept;

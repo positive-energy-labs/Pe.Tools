@@ -52,7 +52,7 @@ const page = `<!doctype html>
 <p><input id="length"> <span id="length-says"></span></p>
 <p><textarea id="note" rows="4"></textarea> <span id="note-says"></span></p>
 <p id="react"></p>
-<button id="away">Away</button>
+<button id="away">Away</button> <button id="save">Save size</button>
 <script type="module">
 await pe.uiReady;
 const { h, createRoot, useState } = pe.ui;
@@ -78,6 +78,7 @@ for (const [id, fieldOf] of Object.entries(shown)) {
   at(id).oninput = () => field.type(at(id).value);
   at(id).onkeydown = at(id).onblur = field.save;
 }
+at("save").onclick = () => shown.size(cells).save();
 function Friction() {
   again = useState()[1];
   const field = cells.field("friction");
@@ -553,36 +554,200 @@ test.each(["cells.set", "a field", "a field refused once"])(
   60_000,
 );
 
-test.each([
-  {
-    pod: "document-profiler",
-    name: "profile",
-    id: "maxElements",
-    box: '[data-cell="maxElements"]',
-    text: "2000",
-    kept: 2000,
-  },
-  { pod: "snowdon-ducts", name: "tour", id: "note", box: "#note", text: "Low", kept: "Low" },
-])(
-  "Chromium: $pod saves what was typed and left before the kept values arrived",
-  async ({ pod, name, id, box, text, kept }) => {
+const SIZE_CLASH = (text: string) =>
+  `Size of Pipe 1 changed to 9 while you were typing. Press Enter again to save ${text}.`;
+
+test("Chromium: a second value sent before the first is refused does not confirm a message nobody saw", async () => {
+  const at = await fieldsPage();
+  const { input, cell, held, hold, letGo, flow, sent, value, says, type, open } = at;
+  try {
+    await open();
+    const size = cell("size");
+    await size.pea(5);
+    await expect.poll(() => value("size")).toBe("5");
+    await type("size", "11");
+    hold(SAVES);
+    await input.press("Enter");
+    await expect.poll(() => held.length).toBe(1);
+    await size.pea(9);
+    await type("size", "8");
+    await input.press("Enter");
+    await letGo();
+    await flow();
+    await expect.poll(() => says("size")).toBe(SIZE_CLASH("8"));
+    await at.idle();
+    expect(await size.stored()).toBe(9);
+    expect(await value("size")).toBe("8");
+    expect(await says("size")).toBe(SIZE_CLASH("8"));
+    expect(sent()).toBe(1);
+    await at.focus("size");
+    await input.press("Enter");
+    await expect.poll(size.stored).toBe(8);
+    await expect.poll(() => says("size")).toBe("");
+  } finally {
+    await at.close();
+  }
+}, 60_000);
+
+test("Chromium: Enter on a message that named 9 does not save over a 10 that came after it", async () => {
+  const at = await fieldsPage();
+  const { input, cell, held, hold, letGo, flow, says, type, open } = at;
+  try {
+    await open();
+    const size = cell("size");
+    await size.pea(5);
+    await expect.poll(() => at.value("size")).toBe("5");
+    await type("size", "7");
+    await size.pea(9);
+    await expect.poll(() => at.inPage(`win.cells.elements("size")[0]?.value`)).toBe(9);
+    await input.press("Enter");
+    await expect.poll(() => says("size")).toBe(SIZE_CLASH("7"));
+    hold(SAVES);
+    await input.press("Enter");
+    await expect.poll(() => held.length).toBe(1);
+    await size.pea(10);
+    await letGo();
+    await flow();
+    await expect.poll(() => says("size")).toMatch(/changed to 10 .* save 7\.$/);
+    expect(await size.stored()).toBe(10);
+  } finally {
+    await at.close();
+  }
+}, 60_000);
+
+test("Chromium: one click on a Save button never confirms the message its own press caused", async () => {
+  const at = await fieldsPage();
+  const { input, inPage, cell, sent, says, type, open, tab } = at;
+  try {
+    await open();
+    const size = cell("size");
+    await size.pea(5);
+    await expect.poll(() => at.value("size")).toBe("5");
+    const spot = await tab.evaluate(() => {
+      const frame = document.querySelector("iframe")!;
+      const outer = frame.getBoundingClientRect();
+      const box = frame.contentDocument!.querySelector("#save")!.getBoundingClientRect();
+      return { x: outer.x + box.x + box.width / 2, y: outer.y + box.y + box.height / 2 };
+    });
+    await inPage(
+      `{ win.clicks = 0; doc.querySelector("#save").addEventListener("click", () => win.clicks++); }`,
+    );
+    const mouse = (kind: "mousePressed" | "mouseReleased") =>
+      tab.send("Input.dispatchMouseEvent", { type: kind, ...spot, button: "left", clickCount: 1 });
+    await type("size", "7");
+    await size.pea(9);
+    await expect.poll(() => inPage(`win.cells.elements("size")[0]?.value`)).toBe(9);
+    await mouse("mousePressed");
+    await expect.poll(() => says("size")).toBe(SIZE_CLASH("7"));
+    await mouse("mouseReleased");
+    await expect.poll(() => inPage("win.clicks")).toBe(1);
+    await at.idle();
+    expect(await size.stored()).toBe(9);
+    expect(await says("size")).toBe(SIZE_CLASH("7"));
+    expect(sent()).toBe(0);
+    await at.focus("size");
+    await input.press("Enter");
+    await expect.poll(size.stored).toBe(7);
+    await at.focus("size");
+    await type("size", "6");
+    await mouse("mousePressed");
+    await mouse("mouseReleased");
+    await expect.poll(size.stored).toBe(6);
+    expect(await says("size")).toBe("");
+  } finally {
+    await at.close();
+  }
+}, 60_000);
+
+test("Chromium: two values typed quickly with Enter each time save in order without a message", async () => {
+  const at = await fieldsPage();
+  const { input, cell, held, hold, flow, sent, value, says, type, open } = at;
+  try {
+    await open();
+    const size = cell("size");
+    await size.pea(5);
+    await expect.poll(() => value("size")).toBe("5");
+    await type("size", "8");
+    hold(SAVES);
+    await input.press("Enter");
+    await expect.poll(() => held.length).toBe(1);
+    await type("size", "9");
+    await input.press("Enter");
+    await flow();
+    await expect.poll(size.stored).toBe(9);
+    await at.idle();
+    expect(sent()).toBe(2);
+    expect(await value("size")).toBe("9");
+    expect(await says("size")).toBe("");
+  } finally {
+    await at.close();
+  }
+}, 60_000);
+
+const early = [
+  { pod: "document-profiler", name: "profile", id: "maxElements", stored: 4000, text: "2000" },
+  { pod: "snowdon-ducts", name: "tour", id: "note", stored: "Pea measured 14", text: "Low" },
+];
+const boxOf = (id: string) => `doc?.querySelector('[data-cell="${id}"], #${id}')`;
+
+test.each(early)(
+  "Chromium: $pod takes no typing before the stored values are shown, so none is saved over unseen",
+  async ({ pod, name, id, stored, text }) => {
     const at = await world(pod, (folder) =>
       cpSync(join(examples, pod), folder, { recursive: true }),
     );
     const { input, inPage, held, hold, flow, sent } = at;
-    const found = `doc?.querySelector('${box}')`;
+    const box = boxOf(id);
+    const type = async () => {
+      await inPage(`{ ${box}.focus(); ${box}.select(); }`);
+      for (const key of text) await input.press(key);
+    };
+    try {
+      const kept = at.cell(id, false);
+      await kept.pea(stored);
+      hold(READS);
+      await at.open(`${pod}--${name}`);
+      await expect.poll(() => held.length, { timeout: 30_000 }).toBeGreaterThan(0);
+      await type();
+      await input.press("Tab");
+      await flow();
+      await expect.poll(() => inPage(`${box}.value`)).toBe(String(stored));
+      await inPage(`win.pe.cells().then(() => null)`);
+      expect(await kept.stored()).toBe(stored);
+      expect(sent()).toBe(0);
+      expect(await inPage(`${box}.disabled`)).toBe(false);
+      await type();
+      await input.press("Tab");
+      await expect.poll(async () => String(await kept.stored())).toBe(text);
+      expect(await inPage(`doc.querySelector("#kept").textContent`)).toBe("");
+    } finally {
+      await at.close();
+    }
+  },
+  60_000,
+);
+
+test.each(early)(
+  "Chromium: $pod says why its boxes stay off when the stored values cannot be read",
+  async ({ pod, name, id }) => {
+    const at = await world(pod, (folder) =>
+      cpSync(join(examples, pod), folder, { recursive: true }),
+    );
+    const { inPage, held, hold, tab } = at;
     try {
       hold(READS);
       await at.open(`${pod}--${name}`);
       await expect.poll(() => held.length, { timeout: 30_000 }).toBeGreaterThan(0);
-      await inPage(`{ ${found}.focus(); }`);
-      for (const key of text) await input.press(key);
-      await input.press("Tab");
-      expect(await inPage(`${found}.value`)).toBe(text);
-      expect(sent()).toBe(0);
-      await flow();
-      await expect.poll(at.cell(id, false).stored).toBe(kept);
-      await expect.poll(() => inPage(`${found}.value`)).toBe(text);
+      await expect
+        .poll(async () => {
+          for (const requestId of held.splice(0))
+            await tab.send("Fetch.failRequest", { requestId, errorReason: "Failed" });
+          return inPage(`doc.querySelector("#kept").textContent`);
+        })
+        .toMatch(/could not be read.*Reload this Page/);
+      expect(await inPage(`${boxOf(id)}.disabled`)).toBe(true);
+      await inPage(`{ doc.querySelector("#kept").scrollIntoView({ block: "center" }); }`);
+      await at.input.shot(join(shots, `${pod}-not-read.png`));
     } finally {
       await at.close();
     }
