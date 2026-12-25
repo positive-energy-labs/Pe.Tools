@@ -176,7 +176,9 @@ Result(new {
 """
 
 LINK_ADD = PLAIN + """
-var anchor = ducts.First(d => !string.IsNullOrWhiteSpace(d.MEPSystem?.Name));
+var anchor = ducts.Where(d => !string.IsNullOrWhiteSpace(d.MEPSystem?.Name))
+    .GroupBy(d => d.MEPSystem.Name).OrderBy(group => group.Count()).ThenBy(group => group.Key)
+    .First().First();
 var mid = (Ends(anchor)[0].Origin + Ends(anchor)[1].Origin) * 0.5;
 var linkPath = Arg<string>("linkPath");
 var source = app.Application.NewProjectDocument(app.Application.DefaultProjectTemplate);
@@ -214,6 +216,7 @@ Transact("Link throwaway model", () => {
     linkTypeId = RevitLinkType.Create(doc, mp, options).ElementId;
     linkInstance = RevitLinkInstance.Create(doc, linkTypeId);
 });
+var center = linkInstance.GetTotalTransform().OfPoint(mid + new XYZ(0, 5, 0));
 Result(new {
     linkTypeId = linkTypeId.Value,
     linkInstanceId = linkInstance.Id.Value,
@@ -221,6 +224,7 @@ Result(new {
     elementId,
     elementUniqueId,
     category = "Structural Framing",
+    center = new[] { center.X, center.Y, center.Z },
     saves,
     system = anchor.MEPSystem.Name
 });
@@ -752,11 +756,12 @@ with ExitStack() as cleanup, Drive(name, needs=needs) as d:
             "cell": "note",
             "subject": f"UniqueId:{linked['elementUniqueId']}@/{linked['linkInstanceUniqueId']}",
         }
+        picture = {"system": linked["system"], "note": note, "linkedElement": linked["elementUniqueId"], "center": linked["center"]}
         j1_page(
             "record a decision on the linked element from the Ducts page",
             local_a,
             "linked-record",
-            {"system": linked["system"], "tag": "part-e-before", "note": note},
+            {**picture, "tag": "part-e-before"},
         )
         before_read = d.act("Host reads the linked decision before reload", "decisions.read", {"key": linked_key}, local_a)["result"]
         d.check(
@@ -794,7 +799,7 @@ with ExitStack() as cleanup, Drive(name, needs=needs) as d:
             "Ducts page still shows the linked element decision after reload",
             local_a,
             "linked-see",
-            {"system": linked["system"], "tag": "part-e-after", "note": note},
+            {**picture, "tag": "part-e-after"},
         )
 
     parts = Parts(d)

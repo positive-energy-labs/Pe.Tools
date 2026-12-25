@@ -17,6 +17,8 @@ export type J1PageSpec = {
   tag: string;
   elementId?: number;
   note?: string;
+  linkedElement?: string;
+  center?: [number, number, number];
 };
 const spec = JSON.parse(readFileSync(join(out, "j1-page.json"), "utf8")) as J1PageSpec;
 
@@ -64,13 +66,33 @@ try {
       async () => (await input.type({ role: "textbox", name }, words)).outcome === "done",
     );
 
+  const linkedMode = mode === "linked-record" || mode === "linked-see";
+  if (linkedMode)
+    assert.ok(
+      spec.center && spec.linkedElement,
+      "the native link read must name the element and its center",
+    );
   const link = routeAddress("duct-systems").link(
-    { system: { kind: "ids", ids: [subjectCode({ keyKind: "system-name", key: spec.system })] } },
+    {
+      system: { kind: "ids", ids: [subjectCode({ keyKind: "system-name", key: spec.system })] },
+      ...(linkedMode && spec.center
+        ? {
+            context: "glass",
+            contextRadiusFt: 8,
+            viewport: {
+              kind: "orbit",
+              projection: "parallel",
+              yaw: 0,
+              elev: 90,
+              zoom: 4,
+              pivot: spec.center,
+            },
+          }
+        : {}),
+    },
     { target: documentKeySchema.parse(key) },
   );
-  await page.send("Page.navigate", {
-    url: origin + link + (mode === "see" || mode === "record" ? "" : "&context=glass"),
-  });
+  await page.send("Page.navigate", { url: origin + link });
 
   if (mode === "record" || mode === "see") {
     assert.ok(spec.elementId != null, "j1-page.json needs elementId for record/see mode");
@@ -92,22 +114,33 @@ try {
     await wait("the 3D canvas is present", async () =>
       Boolean(await input.locate("[data-model-picture] canvas")),
     );
-    let tries = 0;
-    await wait("clicked a linked Structural Framing element", async () => {
+    await press("Read detailed");
+    await wait("the detailed scene has finished reading", () =>
+      page.evaluate(() => {
+        const picture = document.querySelector<HTMLElement>("[data-model-picture]");
+        return (
+          !!picture &&
+          picture.getAttribute("aria-busy") !== "true" &&
+          picture.innerText.includes("Detailed context")
+        );
+      }),
+    );
+    const editor = `Decision about Structural Framing ${spec.linkedElement}`;
+    await wait("clicked the native linked Structural Framing element", async () => {
       const canvas = await input.locate("[data-model-picture] canvas");
       if (!canvas) return false;
       const at = {
-        x: canvas.x + canvas.width * (0.4 + 0.05 * (Math.floor(tries / 10) % 5)),
-        y: canvas.y + canvas.height * (0.25 + 0.05 * (tries++ % 10)),
+        x: canvas.x + canvas.width / 2,
+        y: canvas.y + canvas.height / 2,
         button: "left" as const,
         clickCount: 1,
       };
       await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
       await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
-      return (await bodyText()).includes("Structural Framing in a link");
+      return Boolean(await input.locate({ role: "textbox", name: editor }));
     });
     if (mode === "linked-record") {
-      await type(/^Decision about Structural/, spec.note);
+      await type(editor, spec.note);
       await press(`Record ${spec.note}`);
     }
     await wait(`the linked element shows ${spec.note}`, async () =>
