@@ -192,7 +192,7 @@ class Pricer {
     );
     return [...this.fittings.values()].filter((f) => keys.has(f.key));
   }
-  private healPaths = new Map<string, Map<number, string>>();
+  private healPaths = new Map<string, Map<string, string>>();
   private cause: string | undefined;
   readonly choices: Choices;
   readonly input: PricingInput;
@@ -972,7 +972,7 @@ class Pricer {
     this.legs[extension.id] = extension;
     this.priced.set(extension.id, { p, blockerIds: ids });
     const legs = [extension];
-    const paths = new Map<number, string>();
+    const paths = new Map<string, string>();
     if (proposal.fittingChange) {
       const directions = this.healDirections(w, flows, h);
       for (const d of directions) {
@@ -997,7 +997,7 @@ class Pricer {
         flows.leg.has(legKey(landing, c.index))
           ? [
               {
-                toward: peerTarget(c)?.elementId ?? el.id,
+                toward: this.wayOut(el, c.index),
                 cfm: crossing(w, flows, landing, c.index),
               },
             ]
@@ -1011,41 +1011,48 @@ class Pricer {
         .map((o) => (o === "" ? undefined : Number(o)));
       const each = outs.map((o) => crossing(w, flows, k, o));
       return {
-        toward: w.states[k]!.el.id,
+        toward: String(w.states[k]!.el.id),
         cfm: each.some((v) => v == null) ? null : each.reduce<number>((a, v) => a + v!, 0),
       };
     });
   }
 
-  private towardOf(w: Walk, h: Walk["heals"][number], chain: number[], e: End): number | null {
+  private wayOut(el: Node | Segment, out: number | undefined): string {
+    const port = el.connectors.find((c) => c.index === out);
+    const next = port && peerTarget(port)?.elementId;
+    return next != null && this.g.byId.has(next) ? String(next) : `${el.id}:${out}`;
+  }
+
+  private towardOf(w: Walk, h: Walk["heals"][number], chain: number[], e: End): string | null {
     const at = chain.findIndex(
       (s) => w.states[s]!.parent === h.state && w.states[s]!.via === h.out,
     );
     if (at < 0) return null;
     const kid = w.states[chain[at]!]!;
-    if (h.proposal.kind !== "tap") return kid.el.id;
+    if (h.proposal.kind !== "tap") return String(kid.el.id);
     const out = at + 1 < chain.length ? w.states[chain[at + 1]!]!.via : e.out;
-    const outPort = kid.el.connectors.find((c) => c.index === out);
-    return (outPort && peerTarget(outPort)?.elementId) ?? kid.el.id;
+    return this.wayOut(kid.el, out);
   }
 
   private proposedBranch(
     side: Side,
     h: Walk["heals"][number],
     source: Node | Segment,
-    d: { toward: number; cfm: number | null },
-    directions: readonly { toward: number; cfm: number | null }[],
+    d: { toward: string; cfm: number | null },
+    directions: readonly { toward: string; cfm: number | null }[],
     flowSource: string,
   ): Leg {
     const { proposal } = h;
     const pairText = proposal.pair.join(" to ");
     const straight = proposal.kind === "transition";
     const key = PROPOSED_KEY(this.g.byId, proposal.pair, straight ? "straight" : d.toward);
+    const [toward, towardConnector] = d.toward.split(":").map(Number);
     const proposed: ProposedPath = {
       pair: proposal.pair,
       kind: proposal.kind,
       path: straight ? "straight" : "branch",
-      toward: straight ? null : d.toward,
+      toward: straight ? null : toward!,
+      ...(towardConnector == null ? {} : { towardConnector }),
     };
     const leg: Leg = {
       id: `heal:${proposal.pair.join("|")}:fitting>${d.toward}`,

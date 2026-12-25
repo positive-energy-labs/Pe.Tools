@@ -190,13 +190,14 @@ function describeBase(blocker: CalcBlocker, typed: number | null, context: Close
       if (!row) return refuse(`rule ${blocker.kind}`, blocker.closer.note || "Read inputs detail");
       const choices = priceChoices(row, context.tableTitles);
       const input: CloserInput = { unit: "in-wg", placeholder: null };
-      const toward = row.proposed?.toward;
+      const { toward = null, towardConnector } = row.proposed ?? {};
+      const port = towardConnector == null ? "" : ` port ${towardConnector}`;
       const typedVerb =
         typed == null
           ? null
           : row.proposed
             ? {
-                verb: `set path drop ${typed} in-wg${toward == null ? " (straight)" : ` → ${context.nameOf(toward)}`}`,
+                verb: `set path drop ${typed} in-wg${toward == null ? " (straight)" : ` → ${context.nameOf(toward)}${port}`}`,
                 refusal: context.wait,
                 action: { kind: "pathDrop" as const, key: row.key, value: typed },
               }

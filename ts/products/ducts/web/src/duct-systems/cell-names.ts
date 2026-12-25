@@ -98,7 +98,8 @@ export function ductCells(
     if (head === "component-drop") {
       const [pair = "", toward = "straight"] = rest.split(">");
       const ends = endsOf("proposed", pair);
-      const way = toward === "straight" ? "straight through" : `toward ${nameOf(toward)}`;
+      const way =
+        toward === "straight" ? "straight through" : `toward ${endsOf("way", `way:${toward}`)}`;
       return ends
         ? { label: `${capital(ends)} · Proposed fitting drop ${way}`, kind: drop, current: null }
         : {
