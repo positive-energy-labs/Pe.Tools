@@ -651,9 +651,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   const previousDocs = new Map(entry.documents);
                   const frameLineage = decodeLineageEvents(frame.lineage);
                   if (isSnapshot) {
-                    if (entry.cursor?.incarnationId !== frame.incarnationId) {
-                      entry.projectHomes.clear();
-                    }
                     entry.documents.clear();
                     entry.lineage = [...frameLineage];
                   } else {

@@ -190,3 +190,32 @@ test("E-HOME-1: a page read before project.home.get completes is invalidated on 
     await host.close();
   }
 });
+
+test("a gap in Revit's event numbers keeps the project folder without asking Revit again", async () => {
+  let asked = 0;
+  const host = await bootHost({
+    asksProjectHome: true,
+    exchange: (_session, sent) => {
+      const { requestId = randomUUID(), key, target } = JSON.parse(sent.body || "{}");
+      if (key === "project.home.get") asked++;
+      return jsonReply({
+        requestId,
+        key,
+        verdict: "ok",
+        touched: { kind: "none" },
+        ranOn: target,
+        result: { ...revitAnswers.bound, path: FOLDER, set: SET },
+      });
+    },
+  });
+  const model = async () => (await settle(host.fleet.roster)).documents[0];
+  const bound = { projectHome: FOLDER, projectBinding: { state: "bound", set: SET } };
+  try {
+    await expect.poll(model, { timeout: 5_000 }).toMatchObject(bound);
+    await host.loseEvents(2);
+    expect(await model()).toMatchObject({ changeRevision: 2, ...bound });
+    expect(asked).toBe(1);
+  } finally {
+    await host.close();
+  }
+});
