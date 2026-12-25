@@ -19,7 +19,7 @@ type ReadingRows = NonNullable<ReadingPublication["rows"]>;
 interface Held {
   readonly declaration: ReadingDeclaration;
   readonly withdraw: () => void;
-  readonly rows: Map<DocumentKey, Published>;
+  readonly rows: Map<DocumentKey, Published | "withdrawn">;
 }
 interface Published {
   readonly rows: ReadingRows;
@@ -76,11 +76,14 @@ export function podReadings(
           Effect.fn("PodReadings.read")(function* (subject) {
             const document = subject as DocumentKey;
             const published = rows.get(document);
-            if (!published)
+            if (!published || published === "withdrawn")
               return yield* new Refused({
                 problem: "reading.not-published",
                 status: 409,
-                message: `The Pod '${name.split(".")[0]}' has not published ${name} for this model since Pe started. Open its Page on this model.`,
+                message:
+                  published === "withdrawn"
+                    ? `The Pod '${name.split(".")[0]}' withdrew ${name} after the model changed. Read again on its Page.`
+                    : `The Pod '${name.split(".")[0]}' has not published ${name} for this model since Pe started. Open its Page on this model.`,
               });
             yield* recordFeedDep(feedDep.document(document));
             const { readAt } = published;
@@ -118,14 +121,17 @@ export function podReadings(
       if (problem) return `Nothing was published. ${problem}`;
       const before = reading.rows.get(document);
       const [opening] = openingsOf(document, documents);
-      const next = rows && {
-        rows,
-        readAt:
-          readAt ?? (opening && { fence: opening.act.fence, revision: opening.changeRevision }),
-      };
+      const next = rows
+        ? {
+            rows,
+            readAt:
+              readAt ?? (opening && { fence: opening.act.fence, revision: opening.changeRevision }),
+          }
+        : null;
       if (next) reading.rows.set(document, next);
-      else reading.rows.delete(document);
-      if (JSON.stringify(before ?? null) !== JSON.stringify(next)) changed(name, document);
+      else if (before && before !== "withdrawn") reading.rows.set(document, "withdrawn");
+      if (JSON.stringify(before ?? null) !== JSON.stringify(reading.rows.get(document) ?? null))
+        changed(name, document);
       return null;
     },
   };

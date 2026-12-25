@@ -370,9 +370,43 @@ test("a Pod publishes only names under its own id, and never one an operation or
     expect(await marked()).toBe(false);
   }
   expect(heard.splice(1)).toHaveLength(2);
+  const consume = (doc = model) =>
+    settle(
+      (registry.consume("mep.sizing", doc) as Effect.Effect<any>).pipe(
+        Effect.provideService(RevitRead, {
+          native: () => Effect.die("no native read"),
+          documents: Effect.sync(() => opened),
+        }),
+        Effect.provide(FeedDepsNoopLayer),
+      ),
+    );
+  const neverPublished = documentKeySchema.parse("pod-product-never-published");
+  expect(
+    published.put("mep", { name: "mep.sizing", document: neverPublished, rows: null }, []),
+  ).toBe(null);
+  expect(await consume(neverPublished)).toEqual({
+    ok: false,
+    reason:
+      "The Pod 'mep' has not published mep.sizing for this model since Pe started. Open its Page on this model.",
+  });
+  expect(published.put("mep", { name: "mep.sizing", document: model, rows: null }, opened)).toBe(
+    null,
+  );
+  const withdrawn = await consume();
+  expect(withdrawn.ok).toBe(false);
+  expect(withdrawn.reason).toContain("withdrew");
+  expect(withdrawn.reason).toContain("model changed");
+  expect(withdrawn.reason).not.toContain("has not published");
+  expect(published.put("mep", { name: "mep.sizing", document: model, rows: null }, opened)).toBe(
+    null,
+  );
+  expect(heard).toHaveLength(2);
+  expect(put()).toBe(null);
+  expect(await marked()).toBe(false);
+  expect(heard).toHaveLength(3);
   h.write("mep", {});
   await h.index.refresh();
   published.follow();
-  expect(heard).toHaveLength(2);
+  expect(heard).toHaveLength(4);
   expect(registry.publishes("mep.sizing")).toBe(false);
 });

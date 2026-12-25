@@ -52,9 +52,9 @@ function destination(scope: WorkKey, state: string) {
   if (state === "unreadable") return unlinked("Saved Work is unreadable.");
   if (state !== "ready") return unlinked("This Work's tool is not registered.");
   if (scope.binding === "file")
-    return unlinked(
-      "A file's Work resumes from the file in Settings or Pods, not a document route.",
-    );
+    return scope.route === "settings"
+      ? { url: routeAddress("settings").link(), reason: null }
+      : unlinked("A file's Work resumes from the file in Settings or Pods, not a document route.");
   const route = appRouteByKey(scope.route);
   const page = podPage(scope.route);
   if (page) {
