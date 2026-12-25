@@ -1,6 +1,8 @@
 """Journey J2: write two fan values, change one by hand, put both back. One goes back; the other is refused with both values.
 
-    python tools/drives/j2-fans-put-back.py <alias>            add --keep to leave Revit open and look at Fans > Put back
+    python tools/drives/j2-fans-put-back.py <2026 alias>            add --keep to leave Revit open and look at Fans > Put back
+
+`j2-fans-live.py` does the same through the page, with Pea, for a person to watch.
 """
 import sys, uuid; sys.path.insert(0, "tools")
 from urllib.parse import quote
@@ -18,7 +20,7 @@ Result(new { raw = parameter.AsDouble() });
 """
 
 with Drive("j2-fans-put-back") as d:
-    d.setup("--model", f"{sys.argv[1]}=A.rvt")
+    d.setup("--year", "2026", "--model", f"{next(a for a in sys.argv[1:] if a.endswith('-26'))}=A.rvt")
     doc = d.document()
     target, route = doc["key"], "/pe/route-state/fans"
     at = f"?target={quote(target, safe='')}"

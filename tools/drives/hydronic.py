@@ -3,16 +3,27 @@ what the recorded choice was based on and see the Pod ask for a review. The Pod 
 
     python tools/drives/hydronic.py <alias or path of a model with pipes connected in a piping system>
 
-The model is a copy, bound to a project folder made inside the run, so nothing reaches a real project's folder. The pipe's flow is
-changed by deleting one piece of equipment of its system, in the copy, and letting Revit work the flow out again.
+The model is a copy, saved under its own name and bound to a project folder made inside the run, so nothing reaches a real
+project's folder. The pipe's flow is changed by deleting one piece of equipment of its system, in the copy, and letting Revit work
+the flow out again.
 Look at ev/hydronic-chosen.png (one pipe one size up, the grid lists the same pipes), ev/hydronic-applied.png
-("Applied to the model: 1 diameter." and the new size under "In model mm") and ev/hydronic-flagged.png ("Needs review: Flow was").
+("Applied to the model: 1 diameter." and the new size under "In model mm"), ev/hydronic-unflagged.png (opened again, the row still
+shows the recorded choice and who made it) and ev/hydronic-flagged.png ("Needs review: Flow was").
 """
-import json, sys; sys.path.insert(0, "tools")
+import json, shutil, sys; sys.path.insert(0, "tools")
+from pathlib import Path
 
+import acceptance, clean
 from drive import Drive
 
 DIAMETER = 'Result(doc.GetElement(Arg<string>("pipe")).get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).AsDouble() * 304.8);'
+# A shared model opens detached, and Revit gives a detached model no path, so it cannot be bound to a folder until it is saved.
+SAVE = """var options = new Autodesk.Revit.DB.SaveAsOptions();
+if (doc.IsWorkshared) options.SetWorksharingOptions(new Autodesk.Revit.DB.WorksharingSaveAsOptions { SaveAsCentral = true });
+doc.SaveAs(Arg<string>("path"), options);
+Result(true);"""
+# Revit lists and posts its own commands, Undo included, only for the window in front. A drive opens its model without one.
+ACTIVATE = 'Result(app.OpenAndActivateDocument(Arg<string>("path")).Document.Title);'
 UNLOAD = """using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
 var id = Arg<string>("pipe");
@@ -35,12 +46,23 @@ Result(new { before, after, gone });
 
 with Drive("hydronic") as d:
     d.setup("--web", "--model", f"{sys.argv[1]}=hydronic-copy.rvt")
+    # The home starts as a copy of this machine's, and Pe never replaces a person's own Pod of the same name with the shipped one.
+    pod = Path(acceptance.load(d.run)["home"]) / "Pods" / "hydronic"
+    with d.step("put this checkout's Hydronic Pod in the run's home"):
+        if pod.exists():
+            shutil.rmtree(clean.long(pod), onexc=clean.writable)
+        shutil.copytree(Path("examples/pods/hydronic"), pod)
     shared, project = d.root / "shared", f"Projects/{d.tag}plant"  # a warm rerun must not see the last one's decisions
     for folder in ("Software/Pe.Tools", project):
         (shared / folder).mkdir(parents=True, exist_ok=True)
     d.command("restart the Host on a firm folder of this run", "python", "tools/acceptance.py", "host", d.run,
               env={"PE_TOOLS_SHARED_ROOT": str(shared / "Software/Pe.Tools")}, limit=1200)
     doc = d.document()
+    saved = d.root / "docs" / f"{d.tag}hydronic-saved.rvt"
+    d.script("save the copy under its own name", SAVE, doc, input={"path": str(saved)})
+    doc = d.document(saved.name)
+    d.script("bring the copy to the front in Revit", ACTIVATE, doc, input={"path": str(saved)})
+    doc = d.document(saved.name)
     d.act("bind the copy to the run's project folder", "project.home.set", {"path": project}, doc)
 
     def page(step):

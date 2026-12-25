@@ -51,7 +51,7 @@ A command over its limit is stopped; programs it started can go on until the job
 import copy, json, os, re, shutil, subprocess, sys, time, traceback, uuid
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import acceptance
 
@@ -488,6 +488,29 @@ class Drive:
         return self.sdk(name, "doc", "open", path, "--id", f"acc-{self.run}", "--year", acceptance.load(self.run)["devYear"],
                         "--links", "allow", *args, "--window", "headless", limit=limit)
 
+    def recent(self, *paths) -> None:
+        """List these files or cld:// models as this run's recent models, and wait until the Host does.
+        An isolated home keeps its own list, so this PC's stays as it is. The Host reads it again when an open model changes."""
+        state = acceptance.load(self.run)
+        if not state["home"]:
+            raise Failed("recent() writes the list of an isolated home, and this run has none")
+        year, rows = int(state["devYear"]), []
+        for rank, path in enumerate(map(str, paths), 1):
+            cloud = re.fullmatch(r"cld://([^/]+)/\{([^}]+)\}[^/]*/\{([^}]+)\}([^/]+)\.rvt", path)
+            rows.append({"path": path, "title": unquote(cloud[4]) if cloud else Path(path).stem, "year": year, "savedYear": None if cloud else year,
+                         "rank": rank, "isCloud": bool(cloud), **dict(zip(("region", "projectGuid", "modelGuid"), cloud.groups() if cloud else (None,) * 3))})
+        with self.step("list recent models") as row:
+            row["evidence"] = str(self.keep("recent models", rows))
+            file = Path(state["home"]) / "Revit" / "recents.json"
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps(rows), encoding="utf-8")
+
+    def recent_listed(self, path) -> None:
+        """Wait until the Host lists this recent model."""
+        ask = {"read": "host.resource", "args": {"kind": "sdk", "read": "recents"}}
+        self.until(f"the Host lists {Path(str(path)).name}", lambda: any(
+            row["path"] == str(path) for row in self.request("POST", "/pe/reads/value", ask)["body"]["value"]["result"]["recents"]), 90)
+
     def central(self, name: str, source: str | Path | None = None, *, locals: int = 2, limit: float = 1200) -> dict:
         """Make a central this run owns from a copy of a workshared model, and open locals of it, attached."""
         with self.step(f"copy {name}") as row:
@@ -671,12 +694,14 @@ Result(new { made = true });
     def act(self, name: str, command: str, input: dict, target: dict | None = None, *, refused: str | None = None,
             limit: float = 600) -> dict:
         """Send one action and follow it to its end. `target` is a document() row, a raw target, or the Host.
-        With `refused`, the action must be refused or fail, and its reason must contain that text."""
+        With `refused`, the action must be refused or fail, and its reason must contain that text. A script may also end incomplete."""
         with self.step(name) as row:
             admission, receipt = self.follow(command, input, target, limit)
             row["evidence"] = str(self.keep(name, {"admission": admission, "receipt": receipt}))
             state, why = receipt["state"], reason(receipt.get("body", receipt))[:400]
-            stopped = refused is not None and state in ("refused", "failed") and refused.lower() in why.lower()
+            # A script that failed after it committed an edit ends as incomplete.
+            ends = ("refused", "failed", "incomplete") if command == "scripting.execute" else ("refused", "failed")
+            stopped = refused is not None and state in ends and refused.lower() in why.lower()
             if not (stopped or refused is None and state == "succeeded"):
                 expected = "expected it to succeed" if refused is None else f"expected a refusal that says {refused!r}"
                 raise Failed(f"{command} is still running after {limit:.0f} s" if state == "running"
