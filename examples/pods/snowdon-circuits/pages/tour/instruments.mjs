@@ -128,7 +128,7 @@ function VoltageDrop() {
   const typing = (label, field, shown, set) => ({ 'aria-label': label, value: field?.text ?? shown ?? '',
     onChange: event => field ? api.type(field, event.target.value) : set(event.target.value), onKeyDown: field?.save, onBlur: field?.save });
   const says = field => field?.says && h('span', { role: 'alert', className: 'error' }, field.says);
-  const pick = (key, label, options) => h('label', { className: 'field', key }, h('span', { className: 'muted' }, label), h('select', { 'aria-label': label, value: fieldOf(key)?.text ?? input[key] ?? '', onKeyDown: fieldOf(key)?.save, onChange: event => change(key, event.target.value) },
+  const pick = (key, label, options) => h('label', { className: 'field', key }, h('span', { className: 'muted' }, label), h('select', { 'aria-label': label, value: fieldOf(key)?.text ?? input[key] ?? '', onKeyDown: event => { if (event.key === 'Enter' && fieldOf(key)?.says) event.preventDefault(); fieldOf(key)?.save(event); }, onChange: event => change(key, event.target.value) },
     h('option', { value: '', disabled: true }, 'Unavailable · choose override'), options.map(o => h('option', { key: o.value, value: o.value }, o.label))), says(fieldOf(key)));
   const field = (key, label) => h('label', { className: 'field', key }, h('span', { className: 'muted' }, label), h(Input, { ...typing(label, fieldOf(key), input[key], text => change(key, text)), placeholder: 'Unavailable · enter override', type: 'number', min: 0, step: 'any', className: 'mono' }), says(fieldOf(key)));
   const num = (row, key) => h('span', { className: 'mono' }, fmt(row[key]));

@@ -980,3 +980,90 @@ test("Chromium: a Snowdon Circuits dropdown saves another choice over Pea's only
     await at.close();
   }
 }, 60_000);
+
+test.each(["Enter", "Alt+ArrowDown", "Space"])(
+  "Chromium: with the message showing, %s on a Snowdon Circuits dropdown saves or opens the list, never both",
+  async (opener) => {
+    const at = await circuitsPage();
+    const { input, inPage, cell, held, hold, flow, letGo, answered, tab } = at;
+    const SIZE = `doc?.querySelector('[aria-label="Conductor size"]')`;
+    const press = async (label: string) => {
+      await inPage(`{ doc.querySelector('[aria-label="${label}"]').focus(); }`);
+      await input.press("Enter");
+    };
+    const chosen = () => inPage<string>(`${SIZE}.value`);
+    const says = () =>
+      inPage<string | null>(`${SIZE}.parentElement.querySelector('[role="alert"]')?.textContent`);
+    const pick = async () => {
+      const before = await chosen();
+      await input.press("ArrowDown");
+      await expect.poll(chosen).not.toBe(before);
+      return chosen();
+    };
+    const clash = (text: string) =>
+      `Conductor size changed to 4 while you were typing. Press Enter again to save ${text}.`;
+    try {
+      await at.open("snowdon-circuits--tour");
+      await expect
+        .poll(() => inPage(`!!doc?.querySelector('[aria-label="Panel names"]')`), {
+          timeout: 30_000,
+        })
+        .toBe(true);
+      await inPage(`{ doc.querySelector('[aria-label="Panel names"]').focus(); }`);
+      for (const key of "LP-1") await input.press(key);
+      await press("Read circuits");
+      await expect
+        .poll(() => inPage(`!!doc.querySelector('[aria-label="Select LP-1 circuit 7"]')`))
+        .toBe(true);
+      await press("Select LP-1 circuit 7");
+      const overrides = cell("overrides");
+      await overrides.pea({ size: "12" });
+      await expect.poll(chosen).toBe("12");
+
+      await inPage(`{ ${SIZE}.focus(); }`);
+      hold(READS);
+      await overrides.pea({ size: "4" });
+      await expect.poll(() => held.length).toBeGreaterThan(0);
+      const before = answered();
+      const first = await pick();
+      await expect.poll(answered).toBe(before + 1);
+      await letGo();
+      await flow();
+      await expect.poll(says).toBe(clash(first));
+      expect(await overrides.stored()).toEqual({ size: "4" });
+
+      const edits: unknown[] = [];
+      tab.subscribe(({ method, params }) => {
+        const { request } = params as { request?: { url: string; postData?: string } };
+        if (method === "Network.requestWillBeSent" && request!.url.includes("/pe/cells/edit"))
+          edits.push(JSON.parse(request!.postData ?? "{}").edits?.[0]?.value);
+      });
+      const listOpen = () => inPage<boolean>(`${SIZE}.matches(":open")`);
+      const settled = () => new Promise((done) => setTimeout(done, 700));
+      await input.press(opener === "Space" ? " " : opener);
+      await settled();
+      if (opener === "Enter") {
+        expect(edits).toEqual([{ size: first }]);
+        expect(await overrides.stored()).toEqual({ size: first });
+        expect(await says()).toBe(null);
+        expect(await listOpen()).toBe(false);
+        await input.press("Enter");
+        await expect.poll(listOpen).toBe(true);
+        expect(edits).toHaveLength(1);
+      } else {
+        expect(await listOpen()).toBe(true);
+        await input.press("ArrowDown");
+        await input.press("Enter");
+        await expect.poll(listOpen).toBe(false);
+        await expect.poll(chosen).not.toBe(first);
+        await settled();
+        expect(edits).toEqual([]);
+        expect(await overrides.stored()).toEqual({ size: "4" });
+        expect(await says()).toBe(clash(await chosen()));
+      }
+    } finally {
+      await at.close();
+    }
+  },
+  60_000,
+);
