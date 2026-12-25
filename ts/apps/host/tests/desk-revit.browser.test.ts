@@ -92,3 +92,41 @@ test("Chromium: the Desk's Revit row has the restart and stop buttons, and Setti
     )
     .toBe(SESSION_ID);
 });
+
+test("Chromium: the Desk says which reading failed instead of leaving its lists out", async () => {
+  const failed = (detail: string): SdkReply => ({
+    ...census,
+    exitCode: 4,
+    diagnostics: [{ code: "stand-in", detail }],
+  });
+  const page = await openPage(
+    {
+      "session list": failed("no census"),
+      "doc list --recent": failed("no recents"),
+      doctor: failed("no doctor"),
+    },
+    "/settings?desk=whole",
+  );
+  const desk = () =>
+    page.evaluate(() => document.querySelector<HTMLElement>("[data-desk-whole]")?.innerText ?? "");
+  for (const line of [
+    "Tools couldn’t check for open Revit windows.",
+    "Tools couldn’t check for installed Revit years.",
+    "Tools couldn’t read recent models.",
+  ])
+    await expect.poll(desk).toContain(line);
+  expect(await desk()).not.toContain("Settings can’t connect");
+});
+
+test("Chromium: the Desk says the machine reading failed while a census takes too long, and drops the line when it arrives", async () => {
+  const page = await openPage(
+    { "session list": { ...census, waitMs: 6_000 } },
+    "/settings?desk=whole",
+  );
+  const desk = () =>
+    page.evaluate(() => document.querySelector<HTMLElement>("[data-desk-whole]")?.innerText ?? "");
+  const line = "Settings can’t connect. Check that Tools is running.";
+  await expect.poll(desk).toContain(line);
+  await expect.poll(desk, { timeout: 20_000 }).toContain("Start Revit 2024");
+  expect(await desk()).not.toContain(line);
+}, 60_000);

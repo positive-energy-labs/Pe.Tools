@@ -41,7 +41,7 @@ function Body({
   const table = useRef<HTMLDivElement>(null);
   const line = useShellLine();
   const { face, toggle } = useFace();
-  const { sessions, idle, recents, years } = useDeskReadings();
+  const { sessions, idle, recents, years, failures } = useDeskReadings();
   const launch = useRevitLaunch();
   const { start, setAsk, outcome } = launch;
   useEffect(() => {
@@ -68,6 +68,10 @@ function Body({
       <Scroll className="flex-1">
         <div ref={table} data-desk-whole="">
           {outcome && <OutcomeLine kind={outcome.kind} text={outcome.label} />}
+          {Object.entries(failures).map(
+            ([text, detail]) =>
+              detail && <OutcomeLine key={text} kind="error" {...{ text, detail }} />,
+          )}
           {boards}
           <section aria-label="Revit" data-desk-section="">
             <h2>Revit</h2>
