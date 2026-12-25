@@ -1,6 +1,6 @@
 import type { ActionReceipt } from "@pe/host-contracts/agent";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
-import type { DuctsApply, DuctsPutBack } from "@pe/host-contracts/generated";
+import type { DuctsApply } from "@pe/host-contracts/generated";
 import { latestWritten, type StepCell } from "@pe/host-contracts/put-back";
 import { z } from "zod";
 
@@ -66,17 +66,4 @@ export function putBackLimits(writes: readonly Write[]): string | null {
     stays.size && `Pe cannot put back: ${[...stays].join(", ")}.`,
   ].filter(Boolean);
   return said.length ? said.join(" ") : null;
-}
-
-const shown = (target: Target) => target.displayValue ?? target.rawValue ?? "unset";
-
-export function putBackWords(
-  { was, wrote }: WrittenFanValue["value"],
-  { putBack, reason, current }: DuctsPutBack.Res.Response["values"][number],
-): string {
-  if (putBack) return `Put back to ${shown(was)}.`;
-  if (!current || (current.hasValue === wrote.hasValue && current.rawValue === wrote.rawValue))
-    return `Not put back: ${reason ?? "Revit did not say why"}`;
-  const same = shown(current) === shown(wrote) ? " They differ past the digits shown." : "";
-  return `Not put back. Pe wrote ${shown(wrote)}; Revit now has ${shown(current)}.${same} Nothing was written.`;
 }

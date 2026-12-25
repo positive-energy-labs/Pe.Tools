@@ -5,6 +5,11 @@ export interface WrittenCell {
   readonly was: ParameterTarget;
   readonly wrote: ParameterTarget;
 }
+interface PutBackAnswer {
+  readonly putBack: boolean;
+  readonly reason?: string | null;
+  readonly current?: ParameterTarget | null;
+}
 export interface Written<V extends WrittenCell> {
   readonly receipt: string;
   readonly at: string;
@@ -15,7 +20,7 @@ export type StepCell<V extends WrittenCell> =
   | {
       readonly act: "put-back";
       readonly value: Pick<V, "wrote">;
-      readonly answer: { readonly putBack: boolean } | undefined;
+      readonly answer: PutBackAnswer | undefined;
     };
 interface Receipt<S extends { readonly state: string }> {
   readonly id: string;
@@ -48,4 +53,17 @@ export function latestWritten<S extends { readonly state: string }, V extends Wr
       }
     }
   return [...latest.values()].filter((row) => row !== null);
+}
+
+const shown = (target: ParameterTarget) => target.displayValue ?? target.rawValue ?? "unset";
+
+export function putBackWords(
+  { was, wrote }: WrittenCell,
+  { putBack, reason, current }: PutBackAnswer,
+): string {
+  if (putBack) return `Put back to ${shown(was)}.`;
+  if (!current || (current.hasValue === wrote.hasValue && current.rawValue === wrote.rawValue))
+    return `Not put back: ${reason ?? "Revit did not say why"}`;
+  const same = shown(current) === shown(wrote) ? " They differ past the digits shown." : "";
+  return `Not put back. Pe wrote ${shown(wrote)}; Revit now has ${shown(current)}.${same} Nothing was written.`;
 }
