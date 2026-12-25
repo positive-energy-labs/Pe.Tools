@@ -1,14 +1,16 @@
 """Which elements of a shared model do our family reads leave borrowed? Old code against the temporary-placement guard.
 
-    python tools/drives/family-reads-borrow.py            record what this build leaves borrowed
-    python tools/drives/family-reads-borrow.py --fixed    fail if any of the reads leaves something borrowed
+    python tools/drives/family-reads-borrow.py            on a build without the guard: fail unless each read that places leaves something borrowed
+    python tools/drives/family-reads-borrow.py --fixed    on a build with it: fail if one of them does
 
 The central, its one local and the one family in it are made in this run from Revit's own templates. In the local, each read runs from
 nothing borrowed; then every element's checkout status is counted and the ownership is given back. The first row is not one of our
 reads: it activates the family's type and places an instance, then rolls back. If that leaves nothing borrowed, this drive cannot see
 the fault and fails. Two reads reach the placement only when asked in a certain way: field-options for shared-parameter-names, which
 answers early without a parameter cache, so one is written into the run's home; and families.plan with a condition in its selection.
-The plan by name places nothing: what it leaves borrowed comes from opening the family.
+The plan by name places nothing: what it leaves borrowed comes from opening the family, and does not count against the others.
+Every answer must hold the family, so a read that was refused cannot pass. The family has a parameter of its type, which any read of it
+finds, and one of its instances, which field-options can only name when an instance was placed.
 """
 import json, sys; sys.path.insert(0, "tools")
 from collections import Counter
@@ -32,6 +34,8 @@ using (var edit = new Transaction(family, "Box")) {
     profile.Append(loop);
     family.FamilyCreate.NewExtrusion(true, profile, SketchPlane.Create(family, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero)), 1);
     if (family.FamilyManager.Types.Size == 0) family.FamilyManager.NewType("One");
+    family.FamilyManager.AddParameter("Drive of type", GroupTypeId.Data, SpecTypeId.Length, false);
+    family.FamilyManager.AddParameter("Drive of instance", GroupTypeId.Data, SpecTypeId.Length, true);
     edit.Commit();
 }
 family.SaveAs(Arg<string>("family"));
@@ -54,9 +58,10 @@ using Pe.Shared.StorageRuntime.Json;
 var cache = StorageClient.Default.Global().State().Json<JObject>("parameters-service-cache", StoredPolicy.Discard, "APS parameter cache");
 var path = ((JsonReader<object>)cache).FilePath;
 var inside = Path.GetFullPath(path).StartsWith(Path.GetFullPath(Arg<string>("home")), StringComparison.OrdinalIgnoreCase);
-if (inside && !File.Exists(path)) {
+if (inside) {
     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-    File.WriteAllText(path, "{\\"results\\":[{\\"id\\":\\"drive\\",\\"name\\":\\"Drive parameter\\"}]}");
+    File.WriteAllText(path, new JObject { ["results"] = new JArray(new[] { "Drive of type", "Drive of instance", "Drive of nothing" }
+        .Select(name => new JObject { ["id"] = name, ["name"] = name })) }.ToString());
 }
 Result(new { path, inside });
 """
@@ -105,9 +110,18 @@ with Drive("family-reads-borrow") as d:
     reads = {
         "revit.matrix.loaded-families": ("revit.matrix.loaded-families", {"filter": {"familyNames": [FAMILY]}, "includeTempPlacement": True}),
         "revit.catalog.field-options": ("revit.catalog.field-options", {"key": "shared-parameter-names", "context": {"SelectedFamilyNames": FAMILY}}),
-        "families.plan by condition": ("families.plan", {"specJson": spec(includeByCondition={"FieldName": "Type Comments", "FilterType": 0})}),
+        "families.plan by condition": ("families.plan", {"specJson": spec(includeByCondition={"FieldName": "Drive of type", "FilterType": 0})}),
         "families.plan by name": ("families.plan", {"specJson": spec(), "familyNames": [FAMILY]}),
     }
+
+    def handled(key, body):
+        """Whether the answer shows that the read got as far as our family."""
+        if key == "revit.catalog.field-options":
+            named = {item["value"] for item in body["items"]}
+            print(f"  field-options named {sorted(named)}: an instance was {'' if 'Drive of instance' in named else 'NOT '}placed", flush=True)
+            return "Drive of type" in named and "Drive of nothing" not in named
+        return FAMILY in json.dumps(body["families"]) and "FamilyEditRefused" not in json.dumps(body)
+
     rows = {}
     for name in ("place and roll back", *reads):
         d.script(f"{name}: give everything back", GIVE_BACK, doc)
@@ -118,7 +132,9 @@ with Drive("family-reads-borrow") as d:
             with d.step(name) as row:
                 answer = d.request("POST", "/call", {"key": key, "request": request}, doc=doc, limit=600)
                 row["evidence"] = str(d.keep(name, {"key": key, "request": request, **answer}))
-            said = f"HTTP {answer['status']}" + ("" if answer["status"] == 200 else f": {reason(answer['body'])[:300]}")
+            d.check(f"{name}: the answer holds the family", answer["status"] == 200 and handled(key, answer["body"]),
+                    answer["body"] if answer["status"] == 200 else f"HTTP {answer['status']}: {reason(answer['body'])}")
+            said = "answered with the family"
         else:
             placed = d.script(name, PLACE, doc, input={"family": FAMILY})
             d.check("the family can be placed", placed["placed"], placed)
@@ -129,6 +145,9 @@ with Drive("family-reads-borrow") as d:
               f"{dict(Counter(row['kind'] for row in after['owned']))}; {said}", flush=True)
     d.keep("borrowed", rows, numbered=False)
     d.check("this drive can see a borrowed element", rows["place and roll back"], rows)
-    left = {name: owned for name, owned in rows.items() if name in reads and owned}
+    ids = lambda name: {owned["id"] for owned in rows[name]}
+    left = {name: sorted(ids(name) - ids("families.plan by name")) for name in reads if name != "families.plan by name"}
     if FIXED:
-        d.check("no read leaves an element borrowed", not left, left)
+        d.check("no read leaves more borrowed than opening the family does", not any(left.values()), left)
+    else:
+        d.check("each read that places leaves something borrowed on this build", all(left.values()), left)
