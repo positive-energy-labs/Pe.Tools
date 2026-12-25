@@ -8,7 +8,11 @@ import {
   decisionSubjectSchema,
   type DecisionKey,
 } from "@pe/host-contracts/agent/decision-key";
-import type { DecisionsReading, RecordedStanding } from "@pe/host-contracts/agent/decision";
+import {
+  standsAsPersons,
+  type DecisionsReading,
+  type RecordedStanding,
+} from "@pe/host-contracts/agent/decision";
 import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-code";
 import { pairKey, subjectKey } from "@pe/ducts-contract/finding-key.neutral";
 import type { RoomTerminals } from "@pe/ducts-contract/duct-systems/ducts-read";
@@ -17,7 +21,7 @@ import { elementSubject } from "./work-subject.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 export type RulingSegment = "assumptions" | "roles";
-export type Ruled = "ignore" | "fan" | "passive";
+export type Ruled = "ignore" | "connect" | "fan" | "passive";
 export interface RulingDraft {
   segment: RulingSegment;
   key: string;
@@ -75,13 +79,9 @@ export function decidedRuling({ product, cell, ruling, subject, pair }: Decision
 }
 
 const ruledValue = (segment: RulingSegment, value: unknown): Ruled | null =>
-  segment === "assumptions"
-    ? value === "ignore"
-      ? value
-      : null
-    : value === "fan" || value === "passive"
-      ? value
-      : null;
+  (segment === "assumptions" ? ["ignore", "connect"] : ["fan", "passive"]).includes(value as string)
+    ? (value as Ruled)
+    : null;
 
 export interface RecordedRuling {
   readonly segment: RulingSegment;
@@ -119,8 +119,9 @@ export function withRecorded(
   for (const { segment, key, standing, value } of recordedRulings(reading)) {
     const held = standing.inEffect?.decision;
     if (!value || !held || cells[segment][key]?.edit) continue;
+    if (value === "connect" && !standsAsPersons(standing)) continue;
     const edit = { by: "human", ref: `decision:${held.recordedBy} ${held.recordedAt}` } as const;
-    if (value === "ignore")
+    if (value === "ignore" || value === "connect")
       cells.assumptions[key] = { edit: { ...edit, value: { kind: "verdict", verdict: value } } };
     else cells.roles[key] = { edit: { ...edit, value: { role: value } } };
   }

@@ -92,7 +92,11 @@ test("a unit's role before review is the one a teammate recorded, also while the
     renameSync(host.project, `${host.project}-away`);
     await expect
       .poll(async () => (await host.calc()).rulings)
-      .toEqual({ note: expect.stringContaining("the last rulings"), roles: { [FAN]: "passive" } });
+      .toEqual({
+        note: expect.stringContaining("the last rulings"),
+        roles: { [FAN]: "passive" },
+        saw: {},
+      });
   } finally {
     await host.close();
   }

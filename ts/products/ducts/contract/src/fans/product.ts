@@ -85,6 +85,7 @@ export const fansCalcData = fanCalcSchema.extend({
   rulings: z.object({
     note: z.string().optional(),
     roles: z.record(z.string(), z.enum(DUCT_UNIT_ROLES)),
+    saw: z.record(z.string(), z.array(z.string())).optional(),
   }),
   ductSystemsWork: ductsDocumentSchema,
   ductSystemsRevision: z.number().int().nonnegative(),

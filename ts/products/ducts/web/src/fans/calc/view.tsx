@@ -198,14 +198,13 @@ function TierGroup({
   props: LedgerProps;
 }) {
   const closers: Closer[] = blockers.map((b) => props.closerOf(b, null));
-  const live = closers.filter((c) => c.refusal == null && c.action);
+  const live = closers.filter((c) => c.refusal == null && c.action && c.action.kind !== "rule");
   const batch =
     props.busy || props.loading
       ? "Wait for the current read"
       : live.length > 0
         ? null
         : (closers.find((c) => c.refusal)?.refusal ?? "Nothing to close");
-  const verb = tier === "preview" ? "heal" : "accept";
   const takenNodes = useMemo(
     () => props.taken.map((text) => ({ key: text, item: text })),
     [props.taken],
@@ -222,20 +221,20 @@ function TierGroup({
         <h3 className="text-head" data-tone={tierTone(tier)}>
           {tier} · {count}
         </h3>
-        {tier !== "taken" && blockers.length > 0 && (
+        {tier === "accept" && blockers.length > 0 && (
           <Button
             kind={batch ? "framed" : "commit"}
-            label={`${verb} all ${live.length} ${tier} blockers`}
+            label={`accept all ${live.length} accept blockers`}
             refusal={batch}
-            name={`--pe.fans.${verb}-all`}
+            name="--pe.fans.accept-all"
             act={async () =>
               (await settled(props.closeMany(live))) ?? {
                 kind: "ok",
-                text: `${verb === "heal" ? "healed" : "accepted"} ${live.length}`,
+                text: `accepted ${live.length}`,
               }
             }
           >
-            {verb} all {live.length}
+            accept all {live.length}
             {live.length < blockers.length ? ` of ${blockers.length}` : ""}
           </Button>
         )}

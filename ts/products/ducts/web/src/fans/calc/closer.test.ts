@@ -65,3 +65,64 @@ test("a fitting no table fits keeps its words", () => {
     "No table fits this fitting; type its drop in in-wg",
   );
 });
+
+const gapOf = (gapIn: number, fittingChange = false): CalcBlocker => ({
+  id: "inferred-join:1:1",
+  kind: "inferred-join",
+  elementId: 1,
+  connector: 1,
+  effectInWg: null,
+  detail: "",
+  closer: {
+    kind: "heal",
+    note: "",
+    candidate: { toElementId: 2, toConnector: 0, gapIn, pair: ["1:1", "2:0"] },
+  },
+  proposal: {
+    kind: "join",
+    from: { elementId: 1, connector: 1, point: [0, 0, 0] },
+    to: { elementId: 2, connector: 0, point: [gapIn / 12, 0, 0] },
+    pair: ["1:1", "2:0"],
+    gapIn,
+    fittingChange,
+    risk: "",
+    assumedLegs: [],
+  },
+});
+const joinContext: CloserContext = {
+  terminalDrop: null,
+  nameOf: (id) => `duct ${id}`,
+  wait: null,
+  settings: { says: "", href: "" },
+};
+
+test("a gap up to 6 in is treated as joined in one press, for this calculation only, with its measured gap", () => {
+  const closer = describeCloser(gapOf(3.2), null, joinContext);
+  expect(closer.verb).toBe("Treat as joined");
+  expect(closer.action).toEqual({ kind: "rule", pair: ["1:1", "2:0"] });
+  expect(closer.says).toBe(
+    "for this calculation only, nothing changes in Revit · 3.2 in gap to duct 2, in line",
+  );
+  expect(describeCloser(gapOf(6, true), null, joinContext).says).toBe(
+    "for this calculation only, nothing changes in Revit · 6.0 in gap to duct 2, offset or resized",
+  );
+});
+
+test("a gap over 6 in can only be selected in Revit", () => {
+  const closer = describeCloser(gapOf(35), null, joinContext);
+  expect(closer).toMatchObject({
+    verb: "Select in Revit",
+    action: { kind: "select", ids: [1, 2] },
+    secondary: null,
+    crossing: null,
+  });
+  expect(closer.says).toBe("35.0 in gap to duct 2 is too far to treat as joined; draw it in Revit");
+});
+
+test("no join is worded as a heal", () => {
+  for (const gap of [3.2, 35]) {
+    const closer = describeCloser(gapOf(gap), null, joinContext);
+    const { verb, says, refusal, secondary } = closer;
+    expect(JSON.stringify({ verb, says, refusal, secondary })).not.toMatch(/heal/i);
+  }
+});

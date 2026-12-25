@@ -27,6 +27,7 @@ import { useCommand } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
+import { recordDecision } from "#/work/recorded-decisions";
 import {
   WorkRoute,
   openSet,
@@ -299,6 +300,7 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
                     selected={selected}
                     onSelect={onSelect}
                     onEdit={onEdit}
+                    onRecord={recordDecision(target)}
                   />
                 )}
               </Pane>
