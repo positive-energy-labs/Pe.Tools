@@ -281,6 +281,12 @@ class StandInTest(unittest.TestCase):
                                  "d.check('never', True)", setup=quiet(25), flags=flags)
         self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
         self.assertNotIn("LEFT OPEN", done.stdout)
+        done, calls = self.drive("j = d.root / 'home/Revit/Journals/journal.0001.txt'", "j.parent.mkdir(parents=True)", "j.write_text('last words')",
+                                 "d.check('bad', False)", setup=quiet(25), flags=flags)
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+        self.assertNotIn("LEFT OPEN", done.stdout)
+        kept = self.checkout / ".artifacts/accept" / calls[0][1] / "ev/Revit-journal.0001.txt"
+        self.assertEqual(kept.read_text(), "last words")
 
     def test_any_other_refused_close_fails(self):
         self.drive("d.check('bad', False)")

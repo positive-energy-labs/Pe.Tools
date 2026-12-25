@@ -40,8 +40,8 @@ SDK version, an embedded file. End it with the teardown command it prints. One d
 name of a session in use fails at once and says which drive has it. A drive outside the session that has to set up ends
 every idle run in this checkout, an idle session too, and the session's next drive then starts a new Revit.
 `--when-idle <minutes>` is for a desk a person also uses: the drive starts only when nobody has touched its keyboard or mouse for that
-long. At the first touch after that it lets the current step end, starts no other, and closes this run's Revit, also with --session or
---keep. A step that waits in Python stops at once; a program it runs is left to end, so a setup that has begun can still show Revit.
+long. At the first touch after that it lets the current step end, starts no other, and closes this run's Revit. Any other failure closes it too,
+also with --session or --keep, and its Revit journals stay in the evidence folder. A step that waits in Python stops at once; a program it runs is left to end, so a setup that has begun can still show Revit.
 A pass on a reused Revit says so, in a session too: run the drive once more before landing, on a new Revit.
 `--keep` leaves Revit open after a pass too.
 Commit the drive and send its path to the desk: Windows refuses a command line that carries the script's text.
@@ -209,8 +209,15 @@ class Drive:
             failure = "no step ran"
         elif error is not None:
             failure = str(error) if isinstance(error, Failed) else self.between_steps(error, trace)
-        left = self.opened().get("ready") and (failure or self.keep_open or self.session) and not self.watch["back"]
+        shared = failure and self.watch["minutes"] is not None  # no failed Revit waits on a desk its person comes back to
+        left = self.opened().get("ready") and (failure or self.keep_open or self.session) and not shared
         self.watch["since"] = None  # closing our own Revit is never held back
+        if shared and (self.root / "run.json").is_file() and (home := acceptance.load(self.run).get("home")):
+            for journal in Path(home).rglob("journal*.txt"):  # teardown deletes them
+                try:
+                    shutil.copyfile(journal, self.evidence / f"{journal.parent.parent.name}-{journal.name}")
+                except OSError as error:
+                    print(f"NOT KEPT {journal.name}: {error}", flush=True)
         if left:
             print(f"LEFT OPEN {self.run}: " + (f"the next drive with --session {self.session} takes it over. To end the session: "
                                                if self.session else "fix it and run the same command again. To stop here instead: ") +
