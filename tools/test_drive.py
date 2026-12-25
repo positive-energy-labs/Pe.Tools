@@ -1,10 +1,11 @@
 """drive.py against real processes: it stops at the first failure, says why, and exits 1. No Revit; one real Host."""
-import json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, uuid
+import json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import acceptance
 
+os.environ.setdefault("RestoreConfigFile", "none")  # so a drive under test on Windows does not start itself again
 HEAD = "import sys; sys.path.insert(0, 'tools')\nfrom drive import Drive\nwith Drive(sys.argv[1]) as d:\n"
 
 
@@ -20,6 +21,15 @@ class DriveTest(unittest.TestCase):
     def test_pass(self):
         done, verdict = self.drive("d.command('one', 'python', '-c', 'print(1)')", "d.check('is one', d.steps[0]['exit'] == 0)")
         self.assertEqual((done.returncode, verdict["verdict"], len(verdict["steps"])), (0, "PASS", 2), done.stdout)
+
+    def test_a_job_queue_gets_one_line_per_drive(self):
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.dict(os.environ, JOB_RESULT_FILE=str(Path(folder) / "results")) as env:
+            self.drive("d.check('good', True)")
+            self.drive("d.check('bad', False)")
+            passed, failed = map(json.loads, Path(env["JOB_RESULT_FILE"]).read_text(encoding="utf-8").splitlines())
+        self.assertEqual((passed["verdict"], passed["steps"][0]["name"], passed["reusedRevit"]), ("PASS", "good", False))
+        self.assertEqual((failed["verdict"], failed["steps"][0]["ok"]), ("FAIL", False))
+        self.assertIn("step 1 (bad)", failed["failure"])
 
     def test_stops_at_the_first_failure(self):
         for why, line in {

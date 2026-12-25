@@ -18,7 +18,8 @@
 
 Every step takes a name first and a time limit in seconds (`limit`). Drive prints PASS or FAIL per step and
 stops at the first FAIL with what it did, why it failed, the end of the output and the evidence path.
-Leaving the block writes ev/verdict.json and exits 1 unless all passed. A pass tears down the run it set up.
+Leaving the block writes ev/verdict.json and exits 1 unless all passed. A job queue that sets JOB_RESULT_FILE also gets the
+verdict there, as one more line of JSON per drive. A pass tears down the run it set up.
 Evidence is .artifacts/accept/<run>/ev, one numbered file per step. Do not catch a step's failure.
 To prove a refusal, say what it must mention: d.act(..., refused="unsaved") or d.http(..., status=409).
 Revit 2026 loads only our add-ins and Autodesk's, so it starts faster and no other add-in can interfere. Add
@@ -137,6 +138,9 @@ def seconds_since_input() -> float:
 class Drive:
     def __init__(self, name: str):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        if os.name == "nt" and "RestoreConfigFile" not in os.environ:  # the builds of a drive need the SDK's private feed
+            sys.exit(subprocess.run([sys.executable, str(acceptance.CHECKOUT / "tools/workstation.py"), "with-sdk-source", "--",
+                                     sys.executable, *sys.orig_argv[1:]]).returncode)
         self.keep_open = "--keep" in sys.argv
         if self.keep_open:
             sys.argv.remove("--keep")
@@ -233,6 +237,11 @@ class Drive:
         self.keep(self.verdict, {"verdict": verdict, "failure": failure, "run": self.run, "commit": self.commit, "reused": self.reused,
                               "edited": self.edited, "steps": self.steps}, numbered=False)
         seconds = sum(step["seconds"] for step in self.steps)
+        if results := os.environ.get("JOB_RESULT_FILE"):
+            with open(results, "a", encoding="utf-8") as lines:
+                lines.write(json.dumps({"check": self.given, "run": self.run, "commit": self.commit, "edited": bool(self.edited), "verdict": verdict,
+                                        "failure": failure, "reusedRevit": self.reused, "seconds": round(seconds),
+                                        "steps": [{key: step[key] for key in ("name", "ok", "seconds")} for step in self.steps]}) + "\n")
         print(f"{verdict} {self.run}: {len(self.steps)} steps, {seconds:.0f} s, {self.evidence}"
               + (f"\n  {failure}" if failure else "")
               + ("\n  This pass reused an open Revit. Run it once more before landing"
