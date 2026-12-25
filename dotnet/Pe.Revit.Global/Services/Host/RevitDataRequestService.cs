@@ -931,17 +931,16 @@ internal sealed class RevitDataRequestService {
         var family = document.GetElement(request.FamilyId.ToElementId()) as Family
             ?? throw new InvalidOperationException("Loaded family was not found in the selected project.");
         var diagnostics = new List<(bool IsError, string Message)>();
-        var receipt = document.HandleFamilyCopyFailures(family,
-            () => OwnedTemporaryDocuments.Acquire(RevitUiSession.CurrentUIApplication, tracker, request.AcquisitionId,
-                $"{trackedSource.Key.Value}:{request.FamilyId}", () => {
-                    var editor = document.EditFamily(family);
-                    var tracked = tracker.Track(editor);
-                    var row = PeDocumentIdentity.ReadSnapshot().Documents.SingleOrDefault(row => row.Fence.OpenId == tracked.OpenId);
-                    if (row is not null)
-                        tracked.State(_ => new TemporaryAcquisitionActs())[request.AcquisitionId] =
-                            new(row.Key.Value, ProductOpDispatcher.ProjectFence(row.Fence)!);
-                    return editor;
-                }), diagnostics);
+        var receipt = OwnedTemporaryDocuments.Acquire(RevitUiSession.CurrentUIApplication, tracker, request.AcquisitionId,
+            $"{trackedSource.Key.Value}:{request.FamilyId}", () => {
+                var editor = document.OpenFamilyForEdit(family, diagnostics);
+                var tracked = tracker.Track(editor);
+                var row = PeDocumentIdentity.ReadSnapshot().Documents.SingleOrDefault(row => row.Fence.OpenId == tracked.OpenId);
+                if (row is not null)
+                    tracked.State(_ => new TemporaryAcquisitionActs())[request.AcquisitionId] =
+                        new(row.Key.Value, ProductOpDispatcher.ProjectFence(row.Fence)!);
+                return editor;
+            });
         return TemporaryResult(receipt);
     }
 
@@ -999,7 +998,8 @@ internal sealed class RevitDataRequestService {
                 act = null;
         }
         return new(receipt.AcquisitionId, receipt.Status,
-            act, receipt.RecoveryId, receipt.Detail, receipt.RecordedStatus);
+            act, receipt.RecoveryId, receipt.Status == "failed" ? $"{receipt.Detail} This acquisition stays failed; acquire again with a new acquisitionId." : receipt.Detail,
+            receipt.RecordedStatus);
     }
 
     [Op("family.open", OpSubject.Elements, OpTouches.Metadata, Does = "Open a loaded family from the active project in the Revit family editor and activate it (saves to a scratch .rfa to make activation possible).", Title = "Open Family In Editor", Finds = ["family-editor", "family", "open", "edit-family", "activate"], Cost = OpCost.Mutation)]
