@@ -332,7 +332,7 @@ test("Chromium: a force stop refused because the Revit check failed can be press
   await expect.poll(() => deskText(page)).toContain("The SDK cannot verify one eligible session");
   expect(stops()).toEqual([]);
   await expect.poll(() => blockedVerbs(page)).toEqual([]);
-  expect(await verbsAt(page, SESSION_ID)).toEqual(["force stop"]);
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["force stop"]);
   listing({});
   await press();
   await expect.poll(stops).toEqual([expect.stringContaining("--force")]);
