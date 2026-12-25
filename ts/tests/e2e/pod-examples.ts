@@ -156,12 +156,16 @@ const makeRunner = (pod: PodId, page: BrowserPage, input: ReturnType<typeof gest
   const cellValue = async (cell: string) =>
     JSON.parse(
       await page.evaluate(async (name) => {
-        const win = (document.querySelector("iframe")?.contentWindow ?? window) as Window & {
-          eval(
-            code: string,
-          ): Promise<{ get(id: string): { value: unknown; by: string } | undefined }>;
+        type Cells = {
+          refresh(): Promise<unknown>;
+          get(id: string): { value: unknown; by: string } | undefined;
         };
-        const cells = await win.eval("kept");
+        const framed = (document.querySelector("iframe")?.contentWindow ?? window) as Window & {
+          pe: { cells(): Promise<Cells> };
+          __journeyCells?: Promise<Cells>;
+        };
+        const cells = await (framed.__journeyCells ??= framed.pe.cells());
+        await cells.refresh();
         return JSON.stringify(cells.get(name) ?? null);
       }, cell),
     ) as { value: unknown; by: string } | null;

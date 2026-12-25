@@ -25,7 +25,7 @@ ev/hydronic-activity.png.
 import argparse, json, shutil, sys; sys.path.insert(0, "tools")
 from pathlib import Path
 
-import acceptance, clean
+import acceptance
 from drive import Drive, Failed, own_document, reason, short, text_of
 
 DIAMETER = 'Result(doc.GetElement(Arg<string>("pipe")).get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).AsDouble() * 304.8);'
@@ -59,15 +59,6 @@ if (pipe is not null && system is not null && before is > 0) {
 }
 Result(new { before, after, gone });
 """
-
-
-def install_pod(d: Drive, name: str) -> None:
-    """Put this checkout's copy of an example Pod into the run's isolated home."""
-    pod = Path(acceptance.load(d.run)["home"]) / "Pods" / name
-    with d.step(f"put this checkout's {name} Pod in the run's home"):
-        if pod.exists():
-            shutil.rmtree(clean.long(pod), onexc=clean.writable)
-        shutil.copytree(Path("examples/pods") / name, pod)
 
 
 class Parts:
@@ -106,8 +97,8 @@ alias = options.alias or options.model
 
 with Drive("hydronic") as d:
     d.setup("--web", "--model", f"{alias}=hydronic-copy.rvt")
-    install_pod(d, "hydronic")
-    install_pod(d, "activity")
+    d.install_example_pod("hydronic")
+    d.install_example_pod("activity")
     shared, project = d.root / "shared", f"Projects/{d.tag}plant"
     for folder in ("Software/Pe.Tools", project):
         (shared / folder).mkdir(parents=True, exist_ok=True)
