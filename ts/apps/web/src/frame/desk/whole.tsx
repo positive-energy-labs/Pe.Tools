@@ -6,7 +6,6 @@ import { Scroll } from "@pe/ui/list";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { OpenControlScope } from "#/machine/context";
 import { useLifecycle } from "#/machine/lifecycle";
-import { keyOf } from "#/machine/session";
 import { useDestination } from "#/navigation/state";
 import { HELP_CHORD, useFace } from "../desk";
 import { glyph } from "./desk";
@@ -42,7 +41,7 @@ function Body({
   const table = useRef<HTMLDivElement>(null);
   const line = useShellLine();
   const { face, toggle } = useFace();
-  const { sessions, idle, recents, years } = useDeskReadings();
+  const { sessions, idle, recents, years, failures } = useDeskReadings();
   const launch = useRevitLaunch();
   const { start, setAsk, outcome } = launch;
   useEffect(() => {
@@ -69,6 +68,10 @@ function Body({
       <Scroll className="flex-1">
         <div ref={table} data-desk-whole="">
           {outcome && <OutcomeLine kind={outcome.kind} text={outcome.label} />}
+          {Object.entries(failures).map(
+            ([text, why]) =>
+              why && <OutcomeLine key={text} kind="error" text={text} detail={why} />,
+          )}
           {boards}
           <section aria-label="Revit" data-desk-section="">
             <h2>Revit</h2>
@@ -82,7 +85,7 @@ function Body({
                 <b>{revit.title}</b>
                 <span data-mono="">{revit.label}</span>
                 {sessions.map((session) =>
-                  keyOf(session) === revit.id ? (
+                  session.attachment?.session === revit.id ? (
                     <RevitVerbs key={revit.id} session={session} />
                   ) : null,
                 )}

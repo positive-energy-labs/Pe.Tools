@@ -173,6 +173,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
 ) {
   let rollover = false;
   let knownSessions = new Set<string>();
+  const askMachine = Effect.sync(() => machine?.notify());
   const refresh = (roll: boolean) =>
     Effect.suspend(() => {
       rollover ||= roll;
@@ -214,6 +215,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
           onSuccess: () => {},
           onFailure: (error) => shell.failInventory(String(error)),
         }),
+        Effect.andThen(askMachine),
       );
     });
   yield* refresh(false);

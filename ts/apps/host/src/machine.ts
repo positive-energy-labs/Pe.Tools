@@ -2,18 +2,7 @@ import * as Agent from "@pe/host-contracts/agent";
 import { machineSessionObservationSchema, sdkSchema } from "@pe/host-contracts/decoders";
 import { filesystemPath, windowsPath } from "@pe/host-contracts/node/windows-path";
 import { execHostFile } from "@pe/host-internal/host-child";
-import {
-  Cause,
-  Clock,
-  Context,
-  Deferred,
-  Effect,
-  Layer,
-  Queue,
-  Schedule,
-  Schema,
-  Stream,
-} from "effect";
+import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
 import { readdir } from "node:fs/promises";
 import { z } from "zod";
 import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
@@ -72,7 +61,6 @@ export interface MachineSources {
     UpdateReader["Service"],
     "resumeHandoff" | "respond" | "refuseApply" | "resumeAutomatic" | "handoffPending"
   >;
-  readonly events: RevitFleet["Service"]["events"];
 }
 
 const LEG_DEADLINE_MS = 15_000;
@@ -530,7 +518,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     Queue.offerUnsafe(kick, undefined);
   };
   const start = Effect.fn("MachineOwner.start")(function* (capture: ShellPublication) {
-    yield* Effect.forkScoped(Stream.runForEach(sources.events, () => Effect.sync(notify)));
     const unupdate = sources.update.observe((update) => {
       latest = { ...latest, update };
       lastPublishShell?.(latest);
@@ -610,7 +597,13 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     return { ...machine, revit: { ...machine.revit, sessions } };
   });
 
-  return { start, roster: sources.attachments, current: readRetainedYears, withFreshHoldings };
+  return {
+    start,
+    notify,
+    roster: sources.attachments,
+    current: readRetainedYears,
+    withFreshHoldings,
+  };
 });
 
 export class MachineOwner extends Context.Service<
@@ -794,7 +787,6 @@ export function machineSources(
       });
     }),
     update,
-    events: fleet.events,
   };
 }
 

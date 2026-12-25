@@ -8,7 +8,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
-import { Context, Effect, Exit, Layer, Scope, Stream } from "effect";
+import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,7 +61,6 @@ export async function sdkHost(
   const none = () => Effect.succeed([]);
   const machine = MachineOwner.layer(
     {
-      events: Stream.never,
       host: () => Effect.succeed({} as never),
       peers: none,
       sessions: () => Effect.succeed(read ?? []),

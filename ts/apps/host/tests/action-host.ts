@@ -331,6 +331,11 @@ export async function bootHost(options: {
     await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, 1, "snapshot", true)));
     await expect.poll(documents, { timeout: 5000 }).toEqual([]);
   };
+  const sendFrame = async (change: (frame: { documents: object[] }) => object) => {
+    sseSeq++;
+    const frame = JSON.parse(makeDocFrame(currentFence, 1, "snapshot"));
+    await settle(Queue.offer(sseQueue, JSON.stringify({ ...frame, ...change(frame) })));
+  };
   const setSessions = async (sessions: ReadonlyArray<RevitSessionRef>) => {
     await settle(Queue.offer(rosterQueue, { sessions, complete: true }));
     await expect
@@ -363,6 +368,7 @@ export async function bootHost(options: {
     loseEvents,
     reopenDocument,
     closeDocuments,
+    sendFrame,
     setSessions,
     close: async () => {
       await claimed.handle.release();

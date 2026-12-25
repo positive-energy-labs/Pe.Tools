@@ -1,0 +1,227 @@
+import { openBrowser } from "@pe/browser";
+import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, onTestFinished, test } from "vite-plus/test";
+import { webClient } from "../../../scripts/web-paths.ts";
+import {
+  fakeSdk,
+  openRevit,
+  sessionCensus,
+  type SdkReply,
+} from "../../../tests/isolated-home/fake-sdk.ts";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import {
+  bootHost,
+  DOC_FENCE,
+  DOC_KEY,
+  jsonReply,
+  makeSessionRef,
+  SDK_SESSION_ID,
+  SESSION_ID,
+} from "./action-host.ts";
+
+const { process: revit } = makeSessionRef();
+const session = openRevit(
+  {
+    id: SDK_SESSION_ID,
+    pid: revit.id,
+    processStartUtc: new Date(revit.startUtcUnixMs).toISOString(),
+  },
+  [],
+);
+const census = sessionCensus([session]);
+const working: Record<string, SdkReply> = {
+  "session list": census,
+  "doc list": { result: { state: "ok", documents: [] } },
+  "doc list --recent": { result: { state: "ok", recents: [] } },
+  doctor: { result: { partial: [], revitYears: ["2024"] } },
+};
+
+type Page = Awaited<ReturnType<typeof openPage>>["page"];
+async function openPage(replies: Record<string, SdkReply>, path: string) {
+  const owner = join(webClient, "pe-web-build.json");
+  expect(
+    existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
+    `Run 'PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build' first (${webClient})`,
+  ).toBe(resolveDesktopHostConfig().serviceName);
+  const sdk = fakeSdk(mkdtempSync(join(tmpdir(), "pe-desk-revit-")));
+  sdk.say({ replies: { ...working, ...replies } });
+  const path0 = process.env.PATH;
+  process.env.PATH = sdk.path;
+  onTestFinished(() => void (process.env.PATH = path0));
+  const host = await bootHost({
+    webRoot: webClient,
+    exchange: () => jsonReply({ verdict: "failed", code: "Unavailable", detail: "stand-in" }, 409),
+    revitState: () => ({ kind: "machine" }),
+  });
+  onTestFinished(() => host.close());
+  const browser = await openBrowser({ mode: "headless" });
+  onTestFinished(() => browser.close());
+  const page = await browser.page();
+  await page.send("Page.enable");
+  await page.send("Page.navigate", { url: `${host.baseUrl}${path}` });
+  return { page, host };
+}
+const deskText = (page: Page) =>
+  page.evaluate(() => document.querySelector<HTMLElement>("[data-desk-whole]")?.innerText ?? "");
+const FAILED = "Settings can’t connect. Check that Tools is running.";
+const verbsAt = (page: Page, row: string) =>
+  page.evaluate(
+    (id) =>
+      [...document.querySelectorAll(`[data-desk-revit][data-row="${id}"] button`)].map(
+        (button) => button.ariaLabel,
+      ),
+    row,
+  );
+
+test("Chromium: the Desk's Revit row has the restart and stop buttons, and Settings opens the Desk at that row", async () => {
+  const { page } = await openPage({}, "/settings?desk=whole");
+  const row = () =>
+    page.evaluate(() => {
+      const found = document.querySelector<HTMLElement>("[data-desk-revit]");
+      return {
+        id: found?.dataset.row ?? null,
+        verbs: [...(found?.querySelectorAll("button") ?? [])].map((b) => b.ariaLabel),
+      };
+    });
+  await expect.poll(row).toEqual({ id: SESSION_ID, verbs: ["restart", "stop"] });
+
+  const url = await page.evaluate(() => location.origin);
+  await page.send("Page.navigate", {
+    url: `${url}/settings?section=revit&session=${SDK_SESSION_ID}`,
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const door = [...document.querySelectorAll("button")].find(
+          (b) => b.ariaLabel === "Show the desk" || b.textContent === "Show the desk",
+        );
+        door?.click();
+        return !!door;
+      }),
+    )
+    .toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document.activeElement?.closest<HTMLElement>("[data-desk-revit]")?.dataset.row ?? null,
+      ),
+    )
+    .toBe(SESSION_ID);
+});
+
+test("Chromium: the Desk says which reading failed instead of leaving its lists out", async () => {
+  const failed = (detail: string): SdkReply => ({
+    result: { sessions: [session] },
+    exitCode: 4,
+    diagnostics: [{ code: "stand-in", detail }],
+  });
+  const { page } = await openPage(
+    {
+      "session list": failed("no census"),
+      "doc list --recent": failed("no recents"),
+      doctor: failed("no doctor"),
+    },
+    "/settings?desk=whole",
+  );
+  const desk = () => deskText(page);
+  for (const line of [
+    "Tools couldn’t check for open Revit windows.",
+    "Tools couldn’t check for installed Revit years.",
+    "Tools couldn’t read recent models.",
+  ])
+    await expect.poll(desk).toContain(line);
+  expect(await desk()).not.toContain("Settings can’t connect");
+});
+
+const slow = { "session list": { ...census, waitMs: 6_000 } };
+
+test("Chromium: a first census that takes over two seconds is loading, then the row gets its buttons", async () => {
+  const { page } = await openPage(slow, "/settings?desk=whole");
+  const said = new Set<boolean>();
+  await expect
+    .poll(
+      async () => {
+        said.add(
+          await page.evaluate((text) => !!document.body?.textContent?.includes(text), FAILED),
+        );
+        return verbsAt(page, SESSION_ID);
+      },
+      { timeout: 30_000 },
+    )
+    .toEqual(["restart", "stop"]);
+  expect([...said]).toEqual([false]);
+}, 60_000);
+
+test("Chromium: a census ended by an inventory that cannot commit is a failure on the Desk", async () => {
+  const { page, host } = await openPage(slow, "/settings?desk=whole");
+  await expect.poll(() => deskText(page)).toContain("Revit 2026");
+  expect(await deskText(page)).not.toContain(FAILED);
+  await host.sendFrame(({ documents }) => ({
+    documents,
+    lineage: [
+      {
+        kind: "save-as",
+        lineageId: "lineage-gap",
+        seq: 5,
+        incarnationId: DOC_FENCE.incarnationId,
+        fromKey: DOC_KEY,
+        toKey: `${DOC_KEY}-copy`,
+        fromFence: DOC_FENCE,
+        toFence: { ...DOC_FENCE, keyEpoch: 2 },
+      },
+    ],
+  }));
+  await expect.poll(() => deskText(page)).toContain(FAILED);
+  expect(await page.evaluate(() => document.body.textContent)).toContain(
+    "Could not commit document inventory",
+  );
+}, 60_000);
+
+test("Chromium: with two Revits connected, each Desk row stops its own Revit", async () => {
+  const other = { sessionId: "revit-other-session", id: "sdk-other", pid: revit.id + 1 };
+  const processStartUtc = new Date(revit.startUtcUnixMs + 60_000).toISOString();
+  const { page, host } = await openPage(
+    {
+      "session list": sessionCensus([
+        openRevit({ id: other.id, pid: other.pid, processStartUtc }, []),
+        session,
+      ]),
+    },
+    "/settings?desk=whole",
+  );
+  await host.setSessions([
+    makeSessionRef(),
+    {
+      ...makeSessionRef(),
+      sessionId: other.sessionId,
+      sdkSessionId: other.id,
+      process: { id: other.pid, startUtcUnixMs: Date.parse(processStartUtc), instanceId: "other" },
+    },
+  ]);
+  for (const [row, pid] of [
+    [SESSION_ID, revit.id],
+    [other.sessionId, other.pid],
+  ] as const) {
+    await expect.poll(() => verbsAt(page, row)).toEqual(["restart", "stop"]);
+    await page.evaluate((id) => {
+      const buttons = document.querySelectorAll<HTMLElement>(
+        `[data-desk-revit][data-row="${id}"] button`,
+      );
+      buttons[1]?.click();
+      return null;
+    }, row);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>(":popover-open")]
+            .map((open) => open.innerText)
+            .join(),
+        ),
+      )
+      .toContain(`pid ${pid}`);
+  }
+}, 60_000);

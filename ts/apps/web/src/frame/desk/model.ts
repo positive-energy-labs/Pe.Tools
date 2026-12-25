@@ -19,21 +19,31 @@ import { commandTarget } from "@pe/product-catalog/actions";
 import { sendOnce } from "#/work/use-command";
 import { useShellLine, type ShellLine } from "../line-scope";
 
+const unread = (reading: ReturnType<typeof useResourceReading>) =>
+  reading.state === "failed" && reading.previous === undefined && reading.message;
+
 export function useDeskReadings() {
-  const machine = machineOf(useMachine());
+  const machineReading = useMachine();
+  const { revit, legs } = machineOf(machineReading) ?? {};
   const reading = useResourceReading<Recents>({ kind: "sdk", read: "recents" });
-  const sessions = machine?.revit.sessions ?? [];
+  const sessions = revit?.sessions ?? [];
   const recents = modelRows(sessions, previousOf(reading)?.result?.recents ?? []).filter(
     (row) => row.openIn === null,
   );
   const { revits } = useShellLine();
-  const years = machine?.revit.years ?? [];
+  const years = revit?.years ?? [];
   const idle = years.filter(
     (year) =>
       !revits.some((revit) => revit.year === String(year)) &&
       !sessions.some((session) => session.row.year === year),
   );
-  return { recents, sessions, idle, years };
+  const failures = {
+    "Settings can’t connect. Check that Tools is running.": unread(machineReading),
+    "Tools couldn’t check for open Revit windows.": !revit?.sessions && legs?.sessions?.error,
+    "Tools couldn’t check for installed Revit years.": !revit?.years && legs?.years?.error,
+    "Tools couldn’t read recent models.": unread(reading),
+  };
+  return { recents, sessions, idle, years, failures };
 }
 
 const CLOUD_IDENTITY = /^cld:\/\/[^/]+\/\{[0-9a-f-]{36}\}[^/]+\/\{[0-9a-f-]{36}\}[^/]+$/i;
