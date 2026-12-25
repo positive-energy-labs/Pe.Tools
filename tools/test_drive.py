@@ -34,6 +34,13 @@ class DriveTest(unittest.TestCase):
                 self.assertIn(f"step 2 (bad): {why}", verdict["failure"])
                 self.assertIn("last words", done.stdout)
 
+    def test_long_step_names_that_start_alike_keep_short_files_of_their_own(self):
+        done, verdict = self.drive("d.check('a' * 150 + ' first', True, 'one')", "d.check('a' * 150 + ' second', True, 'two')")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        files = [Path(step["evidence"]) for step in verdict["steps"]]
+        self.assertEqual([file.name for file in files], [f"{step}-{'a' * 80}.json" for step in ("01", "02")])
+        self.assertEqual([file.read_text(encoding="utf-8") for file in files], ["one", "two"])
+
     def test_a_fault_between_steps_and_an_empty_drive_fail(self):
         done, verdict = self.drive("d.check('good', True)", "{'key': 1}['documentKey']")
         self.assertEqual((done.returncode, verdict["failure"]), (1, "after step 1 (good): KeyError: 'documentKey'"))

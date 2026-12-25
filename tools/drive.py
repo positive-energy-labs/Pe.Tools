@@ -293,7 +293,7 @@ class Drive:
                       + (f"\n  output ends:\n{tail(shown.output)}" if shown.output.strip() else ""), flush=True)
 
     def path(self, name: str, suffix: str, step: int | None = None) -> Path:
-        return self.evidence / f"{self.tag}{step or len(self.steps):02d}-{re.sub(r'[^A-Za-z0-9.-]+', '-', name)}{suffix}"
+        return self.evidence / f"{self.tag}{step or len(self.steps):02d}-{re.sub(r'[^A-Za-z0-9.-]+', '-', name)[:80]}{suffix}"  # Windows ends a path at 260
 
     def keep(self, name: str, value, *, numbered: bool = True) -> Path:
         """Save a value as evidence and return its path."""
