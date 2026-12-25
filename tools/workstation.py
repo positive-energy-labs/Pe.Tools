@@ -794,8 +794,8 @@ def setup():
                 )
 
     if not failed:
-        # Every TypeScript check resolves the native catalog projections, ignored build output of C#.
-        failed |= run("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=ROOT / "ts")
+        # Projects the native catalog every TypeScript check resolves, and packs the plugin bundle host tests load.
+        failed |= run("pnpm", "--filter", "@pe/host", "build", cwd=ROOT / "ts")
 
     model = sdk_model()
     if model.is_file() and "MODULE DocFenceContract" in model.read_text(encoding="utf-8"):
