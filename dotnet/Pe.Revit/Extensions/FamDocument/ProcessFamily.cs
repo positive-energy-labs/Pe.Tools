@@ -4,7 +4,7 @@ using Pe.Revit.Tasks;
 namespace Pe.Revit.Extensions.FamDocument;
 
 public sealed class FamilyAlreadyOpenException(string family) : InvalidOperationException(
-    $"'{family}' is open in Revit. Close it there, or release it if Pea holds a temporary copy, then try again.");
+    $"'{family}' is open in Revit. Close it there, or release it if Pe holds a temporary copy, then try again.");
 
 public static class FamilyDocumentProcessFamily {
     public static string LoadFailureText(IEnumerable<string> postedMessages) {

@@ -1002,7 +1002,7 @@ internal sealed class RevitDataRequestService {
             receipt.RecordedStatus);
     }
 
-    [Op("family.open", OpSubject.Elements, OpTouches.Metadata, Does = "Open a loaded family from the active project in the Revit family editor and activate it (saves to a scratch .rfa to make activation possible).", Title = "Open Family In Editor", Finds = ["family-editor", "family", "open", "edit-family", "activate"], Cost = OpCost.Mutation)]
+    [Op("family.open", OpSubject.Elements, OpTouches.Metadata, Does = "Open a loaded family from the active project in the Revit family editor and activate it. A family that is already open is brought forward with its unsaved changes; otherwise a new scratch .rfa is saved and opened. The message says which.", Title = "Open Family In Editor", Finds = ["family-editor", "family", "open", "edit-family", "activate"], Cost = OpCost.Mutation)]
     private FamilyOpenData OpenFamilyCore(FamilyOpenRequest request, ProjectDocument activeDocument, SessionWrite scope) {
         var document = activeDocument.Value;
         var uiApp = RevitUiSession.CurrentUIApplication;
@@ -1033,22 +1033,36 @@ internal sealed class RevitDataRequestService {
         }
 
         var scratchDir = Path.Combine(ProductRuntimeLayout.Current.ScratchPath, "pe-family-editor");
-        _ = Directory.CreateDirectory(scratchDir);
-        var scratchPath = Path.Combine(scratchDir, family.Name + ".rfa");
+        var projectDir = Path.Combine(scratchDir, PeDocumentIdentity.KeyOf(document).Value.GetHashCode().ToString("x8"));
+        var fileName = family.Name + ".rfa";
+        if (uiApp.GetOpenDocuments().FirstOrDefault(open => open.PathName.StartsWith(projectDir, StringComparison.OrdinalIgnoreCase)
+                && open.PathName.EndsWith(Path.DirectorySeparatorChar + fileName, StringComparison.OrdinalIgnoreCase)) is { } scratch)
+            return BringFamilyForward(uiApp, scratch, family.Name);
 
-        if (uiApp.FindOpenDocumentByPath(scratchPath) == null) {
-            var familyDocument = document.EditFamily(family);
-            try {
-                if (File.Exists(scratchPath))
-                    File.Delete(scratchPath);
-                familyDocument.SaveAs(scratchPath);
-            } finally {
-                _ = familyDocument.Close(false);
-            }
+        var (familyDocument, wasOpen) = document.HandleFamilyCopyFailures(family, () => document.EditFamilyOrFindOpen(family), []);
+        if (wasOpen) return BringFamilyForward(uiApp, familyDocument, family.Name);
+        var scratchPath = Path.Combine(projectDir, Guid.NewGuid().ToString("N"), fileName);
+        string? older;
+        try {
+            _ = Directory.CreateDirectory(Path.GetDirectoryName(scratchPath)!);
+            older = Directory.EnumerateFiles(scratchDir, fileName, SearchOption.AllDirectories).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+            familyDocument.SaveAs(scratchPath);
+        } finally {
+            _ = familyDocument.Close(false);
         }
 
         var opened = this.OpenLocalRevitDocument(uiApp, scratchPath);
-        return new FamilyOpenData(family.Name, opened.Title, scratchPath);
+        return new FamilyOpenData(family.Name, opened.Title, scratchPath, $"Opened a new copy of '{family.Name}' from the project."
+            + (older is null ? "" : $" An earlier scratch file of a family with this name is kept at {older}; it may hold an older state or another project's family."));
+    }
+
+    private static FamilyOpenData BringFamilyForward(UIApplication uiApp, Autodesk.Revit.DB.Document open, string familyName) {
+        var why = "it has no file path, which Revit needs for that";
+        if (!open.Equals(uiApp.GetActiveDocument()) && open.PathName.Length > 0)
+            try { why = $"Revit shows '{uiApp.OpenAndActivateDocument(open.PathName).Document.Title}' instead"; } catch (Exception ex) { why = ex.Message; }
+        if (!open.Equals(uiApp.GetActiveDocument()))
+            throw BridgeOperationExceptions.Conflict($"'{familyName}' is already open in Revit as '{open.Title}', but it could not be brought forward: {why}. Its unsaved changes are untouched.");
+        return new FamilyOpenData(familyName, open.Title, open.PathName, $"'{familyName}' was already open. It is in front now, with its unsaved changes.");
     }
 
     private Autodesk.Revit.DB.Document OpenLocalRevitDocument(UIApplication uiApp, string path) {
@@ -1065,10 +1079,6 @@ internal sealed class RevitDataRequestService {
                 ]
             );
         }
-
-        var alreadyOpen = uiApp.FindOpenDocumentByPath(path);
-        if (alreadyOpen != null)
-            return alreadyOpen;
 
         try {
             var modelPath = ModelPathUtils.ConvertUserVisiblePathToModelPath(path);
