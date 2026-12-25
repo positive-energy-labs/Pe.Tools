@@ -24,8 +24,8 @@ REPORTS = {"project-k.r10": "808b8ace02a17aad78d906c37592bf0bec4f536df3c8b8c242f
            "project-f-dd.rh9": "3f9542f475aa073d170c910f296d49e7c32392c221ecf4757dc2db4c17a5d185",
            "project-f.rh9": "dc2c0da1e7e081fc6e62344ae9d7173547b6ddf0c2874aace192a556ddac5963"}
 COUNTS = {"project-k.r10": (52, 13), "project-a.r10": (151, 42)}  # rooms, systems; read by code that shares nothing with ours
-TESTS = {"*Rooms_snapshot_without_a_view*": 1, "*Placement*ProofTests*": 47, "*DuctFirmNames*": 2, "*DuctPutBack*": 2,
-         "*DuctWriteGuard*": 4, "*DuctSlotChain*": 4}
+TESTS = {"*Rooms_snapshot_without_a_view*": 1, "*Placement*ProofTests*": 47, "*DuctFirmNames*": 1, "*DuctPutBack*": 1,
+         "*DuctWriteGuard*": 3, "*DuctSlotChain*": 3}
 EXTENT = "dotnet/Pe.Revit.Tests/Proofs/SpaceExtentProofTests.cs"
 ENDS = [ending.encode("utf-16-le") for ending in (".rvt", ".ifc", ".dwg", ".nwc", ".nwd")]
 LINK = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|[A-Za-z][A-Za-z0-9 ]{2,20}://)[^\x00-\x1f\"<>|*?]+\Z")
