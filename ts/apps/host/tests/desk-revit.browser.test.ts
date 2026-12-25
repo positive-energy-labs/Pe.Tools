@@ -176,6 +176,9 @@ test("Chromium: a census ended by an inventory that cannot commit is a failure o
     ],
   }));
   await expect.poll(() => deskText(page)).toContain(FAILED);
+  expect(await page.evaluate(() => document.body.textContent)).toContain(
+    "Could not commit document inventory",
+  );
 }, 60_000);
 
 test("Chromium: with two Revits connected, each Desk row stops its own Revit", async () => {

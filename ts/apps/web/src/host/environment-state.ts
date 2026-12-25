@@ -14,6 +14,7 @@ import {
   type BridgeSessionListEntry,
   type HostOpResponse,
 } from "@pe/host-contracts/operation-types";
+import { readPeError } from "@pe/host-contracts/pe-api";
 import { deepEqual } from "@tanstack/react-router";
 import { Exit, Schema } from "effect";
 import { explicitPeClient, peClient } from "./pe-client";
@@ -113,19 +114,9 @@ export function createResourceStore(
             { signal },
           );
           if (!response.ok) {
-            const raw = (await response.json().catch(() => null)) as {
-              message?: unknown;
-              error?: unknown;
-              problem?: unknown;
-            } | null;
-            const detail =
-              typeof raw?.message === "string"
-                ? raw.message
-                : typeof raw?.error === "string"
-                  ? raw.error
-                  : `Resource read refused (${response.status})`;
-            const failed = failSnapshot(current, startedSeq, detail);
-            return raw?.problem === "read.unfinished"
+            const { message, details } = await readPeError(response);
+            const failed = failSnapshot(current, startedSeq, message);
+            return (details as { problem?: unknown } | null)?.problem === "read.unfinished"
               ? { ...failed, reading: loadingReading(key, previousOf(current.reading)) }
               : failed;
           }
