@@ -1,3 +1,4 @@
+import { documentLineageEventSchema } from "@pe/host-contracts/agent";
 import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import {
@@ -196,7 +197,12 @@ export const listBridgeSessions = Effect.fnUntraced(function* (
             changeRevision: doc.changeRevision,
             ...(doc.isModified !== undefined ? { isModified: doc.isModified } : {}),
           })),
-          lineage: roster.lineage?.length ? roster.lineage : null,
+          lineage: (() => {
+            const known = roster.lineage?.filter(
+              (ev) => documentLineageEventSchema.safeParse(ev).success,
+            );
+            return known?.length ? known : null;
+          })(),
           processId: session.process.id,
           processStartUtcUnixMs: session.process.startUtcUnixMs ?? null,
           revitVersion: String(session.year),

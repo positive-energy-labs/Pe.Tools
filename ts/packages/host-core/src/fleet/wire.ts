@@ -5,6 +5,7 @@ import {
   documentLineageEventSchema,
   nativeReceiptSchema,
   observedSchema,
+  openFenceSchema,
   sameOpenFence,
   touchedSchema,
   type Address,
@@ -138,6 +139,43 @@ export function decodeDocumentAddress(row: SseDocumentRow): Address | null {
   return addressSchema.safeParse(candidate).data ?? null;
 }
 
+const KNOWN_LINEAGE_KINDS = new Set<string>(documentLineageEventSchema.unwrap().shape.kind.options);
+
+function decodeUnknownLineageEvent(item: unknown): DocumentLineageEvent | null {
+  if (typeof item !== "object" || item === null) return null;
+  const raw = item as Record<string, unknown>;
+  if (
+    typeof raw.lineageId !== "string" ||
+    raw.lineageId.length === 0 ||
+    typeof raw.incarnationId !== "string" ||
+    raw.incarnationId.length === 0 ||
+    typeof raw.seq !== "number" ||
+    !Number.isInteger(raw.seq) ||
+    raw.seq < 0 ||
+    typeof raw.kind !== "string" ||
+    raw.kind.length === 0 ||
+    KNOWN_LINEAGE_KINDS.has(raw.kind)
+  ) {
+    return null;
+  }
+  const fromKey =
+    documentKeySchema.safeParse(raw.fromKey).data ?? ("" as DocumentLineageEvent["fromKey"]);
+  const toKey =
+    documentKeySchema.safeParse(raw.toKey).data ?? ("" as DocumentLineageEvent["toKey"]);
+  const fromFence = openFenceSchema.safeParse(raw.fromFence).data ?? null;
+  const toFence = openFenceSchema.safeParse(raw.toFence).data ?? null;
+  return {
+    lineageId: raw.lineageId,
+    seq: raw.seq,
+    incarnationId: raw.incarnationId,
+    kind: raw.kind as DocumentLineageEvent["kind"],
+    fromKey,
+    toKey,
+    fromFence,
+    toFence,
+  };
+}
+
 export function decodeLineageEvents(
   raw: ReadonlyArray<unknown> | undefined,
 ): ReadonlyArray<DocumentLineageEvent> {
@@ -145,7 +183,12 @@ export function decodeLineageEvents(
   const events: DocumentLineageEvent[] = [];
   for (const item of raw) {
     const parsed = documentLineageEventSchema.safeParse(item);
-    if (parsed.success) events.push(parsed.data);
+    if (parsed.success) {
+      events.push(parsed.data);
+      continue;
+    }
+    const unknown = decodeUnknownLineageEvent(item);
+    if (unknown) events.push(unknown);
   }
   return events;
 }

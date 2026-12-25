@@ -6,6 +6,7 @@ import {
   type Caller,
   type Citation,
   type CitationSource,
+  type DecisionFile,
   type LastPerson,
   regionHasPlace,
   sha256Schema,
@@ -150,7 +151,7 @@ const readSource = Effect.fn("decisions.readSource")(function* (
   };
 });
 
-const cite = Effect.fn("decisions.citeSources")(function* (
+const prepareCitations = Effect.fn("decisions.prepareCitations")(function* (
   place: DecisionPlace,
   sources: readonly CitationSource[],
 ) {
@@ -163,7 +164,14 @@ const cite = Effect.fn("decisions.citeSources")(function* (
       "decision.citation-region",
       `Nothing was recorded. The region cited in ${unplaced.label ?? "a document"} needs a page, or a picture. Pass page, or the picture's image/ mediaType.`,
     );
-  return yield* Effect.forEach(read, (source) =>
+  return read;
+});
+
+const storeCitations = Effect.fn("decisions.storeCitations")(function* (
+  place: DecisionPlace,
+  prepared: readonly Effect.Success<ReturnType<typeof readSource>>[],
+) {
+  return yield* Effect.forEach(prepared, (source) =>
     "bytes" in source
       ? Effect.map(
           citeDocument(place, source.bytes),
@@ -172,6 +180,28 @@ const cite = Effect.fn("decisions.citeSources")(function* (
       : Effect.succeed(source),
   );
 });
+
+const staleRefusal = (
+  standing: { readonly open: readonly DecisionFile[]; readonly replaces: readonly string[] },
+  unusable: number,
+  saw: readonly string[],
+) => {
+  const { open, replaces } = standing;
+  const unseen = open.filter((file) => !saw.includes(file.sha256));
+  return refuse(
+    "decision.stale-view",
+    unseen.length
+      ? `Nothing was recorded. The folder now holds ${unseen.length} open file(s) for this subject and cell that this record did not name: ${unseen
+          .map(
+            ({ sha256, decision: held }) =>
+              `${sha256} (${held.recordedBy}, ${held.recordedAt}, ${held.kind === "value" ? JSON.stringify(held.value) : "withdrawn"})`,
+          )
+          .join(
+            "; ",
+          )}. Recording now would close a value you have not seen. Read it with decisions.read, then record again with saw ${JSON.stringify(replaces)}.`
+      : `Nothing was recorded. saw names a file that is no longer open for this subject and cell.${unusable ? ` ${unusable} file(s) in the folder are not whole yet, so a coworker's decision may still be arriving.` : ""} Record again with saw ${JSON.stringify(replaces)}.`,
+  );
+};
 
 export const openCitationVerb = Effect.fn("decisions.openCitation")(function* (
   named: string,
@@ -223,9 +253,22 @@ export const recordDecisionVerb = Effect.fn("decisions.recordVerb")(function* (
   const proposedBy: Actor = byPerson ? (input.proposedBy ?? person) : { kind: "pea" };
   const accepted = byPerson && proposedBy.kind === "pea" ? { acceptedBy: recordedBy } : {};
   const { decision } = input;
+  const prepared =
+    decision.kind === "value" && decision.citations
+      ? yield* prepareCitations(place, decision.citations)
+      : undefined;
+  if (prepared?.length) {
+    const current = yield* readDecisions(place, decision.key);
+    const before = current.decisions[0]!;
+    if (
+      before.replaces.length !== new Set(input.saw).size ||
+      before.replaces.some((s) => !input.saw.includes(s))
+    )
+      return yield* staleRefusal(before, current.unusable, input.saw);
+  }
   const draft =
     decision.kind === "value"
-      ? { ...decision, citations: decision.citations && (yield* cite(place, decision.citations)) }
+      ? { ...decision, citations: prepared && (yield* storeCitations(place, prepared)) }
       : decision;
   const outcome = yield* recordDecision(
     place,
@@ -234,21 +277,7 @@ export const recordDecisionVerb = Effect.fn("decisions.recordVerb")(function* (
     input.saw,
   );
   if (outcome.recorded) return outcome;
-  const { open, replaces } = outcome.standing;
-  const unseen = open.filter((file) => !input.saw.includes(file.sha256));
-  return yield* refuse(
-    "decision.stale-view",
-    unseen.length
-      ? `Nothing was recorded. The folder now holds ${unseen.length} open file(s) for this subject and cell that this record did not name: ${unseen
-          .map(
-            ({ sha256, decision: held }) =>
-              `${sha256} (${held.recordedBy}, ${held.recordedAt}, ${held.kind === "value" ? JSON.stringify(held.value) : "withdrawn"})`,
-          )
-          .join(
-            "; ",
-          )}. Recording now would close a value you have not seen. Read it with decisions.read, then record again with saw ${JSON.stringify(replaces)}.`
-      : `Nothing was recorded. saw names a file that is no longer open for this subject and cell.${outcome.unusable ? ` ${outcome.unusable} file(s) in the folder are not whole yet, so a coworker's decision may still be arriving.` : ""} Record again with saw ${JSON.stringify(replaces)}.`,
-  );
+  return yield* staleRefusal(outcome.standing, outcome.unusable, input.saw);
 });
 
 const decodeBinding = Schema.decodeUnknownOption(projectBindingSchema);

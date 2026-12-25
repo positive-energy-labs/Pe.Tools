@@ -809,8 +809,10 @@ const fleetAttachments = Effect.fn("machine.attachments")(function* (
       pid: session.process.id,
       processStartUtcUnixMs: session.process.startUtcUnixMs,
       documentIdentity: DOCUMENT_IDENTITY_AUTHORITY,
-      lineage: roster.lineage?.filter((ev) =>
-        docs.some((doc) => doc.act.fence.incarnationId === ev.incarnationId),
+      lineage: roster.lineage?.filter(
+        (ev) =>
+          Agent.documentLineageEventSchema.safeParse(ev).success &&
+          docs.some((doc) => doc.act.fence.incarnationId === ev.incarnationId),
       ),
       documents: docs.map((doc) => ({
         session: session.sessionId,

@@ -174,6 +174,13 @@ const RETAIN_FACTS = 50_000;
 const PAGE = 1_000;
 const floorKey = { ns: "meta", key: "host_fact_floor" };
 const factBodyKind = sql<string>`json_extract(${hostFact.payloadJson}, '$.body.kind')`;
+const isActionReceipt = and(
+  eq(hostFact.kind, "receipt"),
+  or(
+    eq(factBodyKind, "action"),
+    sql`json_extract(${hostFact.payloadJson}, '$.receipt') IS NOT NULL`,
+  ),
+);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CORE_RECEIPT_FALLBACK_UUID = "00000000-0000-4000-8000-000000000000";
@@ -393,21 +400,33 @@ export class HostFacts {
 
   read(after: number, match?: (entry: HostFactEntry) => boolean) {
     const { db } = this.handle;
-    const rows = db
+    const retainFacts = this.retention.retainFacts ?? RETAIN_FACTS;
+    const nonReceipts = db
       .select()
       .from(hostFact)
-      .where(gt(hostFact.seq, after))
+      .where(and(gt(hostFact.seq, after), sql`${hostFact.kind} <> 'receipt'`))
       .orderBy(desc(hostFact.seq))
-      .limit(RETAIN_FACTS + 1)
+      .limit(retainFacts + 1)
       .all();
-    const gap = after < this.floor - 1 || after > this.last || rows.length > RETAIN_FACTS;
-    const entries = rows
-      .slice(0, RETAIN_FACTS)
-      .reverse()
-      .flatMap((row) => {
-        const entry = decode(row);
-        return entry && (!match || match(entry)) ? [entry] : [];
-      });
+    const receipts = db
+      .select()
+      .from(hostFact)
+      .where(and(gt(hostFact.seq, after), eq(hostFact.kind, "receipt")))
+      .orderBy(desc(hostFact.seq))
+      .limit(retainFacts + 1)
+      .all();
+    const gap =
+      after < this.floor - 1 ||
+      after > this.last ||
+      nonReceipts.length > retainFacts ||
+      receipts.length > retainFacts;
+    const rows = [...nonReceipts.slice(0, retainFacts), ...receipts.slice(0, retainFacts)].sort(
+      (a, b) => a.seq - b.seq,
+    );
+    const entries = rows.flatMap((row) => {
+      const entry = decode(row);
+      return entry && (!match || match(entry)) ? [entry] : [];
+    });
     return { gap, entries };
   }
 
@@ -472,20 +491,30 @@ export class HostFacts {
         do {
           deleted = await handle.write("host-fact.retain", (tx) => {
             const cutoff = Math.min(lastSeq(tx) - retainFacts, this.delivered);
-            if (cutoff <= 0) return 0;
+            const receiptCutoff = Math.min(
+              tx
+                .select({ seq: hostFact.seq })
+                .from(hostFact)
+                .where(isActionReceipt)
+                .orderBy(desc(hostFact.seq))
+                .limit(1)
+                .offset(retainFacts)
+                .get()?.seq ?? 0,
+              this.delivered,
+            );
+            const prunable = [
+              ...(cutoff > 0
+                ? [and(lte(hostFact.seq, cutoff), sql`${hostFact.kind} <> 'receipt'`)]
+                : []),
+              ...(receiptCutoff > 0
+                ? [and(lte(hostFact.seq, receiptCutoff), isActionReceipt)]
+                : []),
+            ];
+            if (!prunable.length) return 0;
             const stale = tx
               .select({ seq: hostFact.seq })
               .from(hostFact)
-              .where(
-                and(
-                  lte(hostFact.seq, cutoff),
-                  or(
-                    sql`${hostFact.kind} <> 'receipt'`,
-                    eq(factBodyKind, "action"),
-                    sql`json_extract(${hostFact.payloadJson}, '$.receipt') IS NOT NULL`,
-                  ),
-                ),
-              )
+              .where(or(...prunable))
               .orderBy(hostFact.seq)
               .limit(page);
             const removed = tx
