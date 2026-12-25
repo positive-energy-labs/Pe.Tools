@@ -294,7 +294,6 @@ test("Chromium: a force stop of a Revit that answers again is refused, and the D
   await expect
     .poll(() => deskText(page), { timeout: 20_000 })
     .toContain("Revit answers again, so nothing was stopped.");
-  expect(await blockedVerbs(page)).toEqual(["force stop"]);
   await expect
     .poll(() => verbsAt(page, SESSION_ID), { timeout: 20_000 })
     .toEqual(["restart", "stop"]);
@@ -308,3 +307,34 @@ test("Chromium: a force stop of a Revit that answers again is refused, and the D
     .toEqual(["cancel", "stop, discard edits", "save and stop"]);
   expect(sdk.asked().filter((line) => line.startsWith("session stop"))).toEqual([]);
 }, 90_000);
+
+test("Chromium: a force stop refused because the Revit check failed can be pressed again at once", async () => {
+  const frozen = sessionCensus([{ ...session, bridge: { ...session.bridge, unresponsive: true } }]);
+  const { page, sdk } = await openPage({ "session list": frozen }, "/settings?desk=whole");
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["force stop"]);
+  const press = async () => {
+    expect(await clickIn(page, "[data-desk-verbs]", "force stop")).toBe(true);
+    await expect.poll(() => clickIn(page, ":popover-open", "force stop, discard edits")).toBe(true);
+  };
+  const stops = () => sdk.asked().filter((line) => line.startsWith("session stop"));
+  const listing = (over: Partial<SdkReply>) =>
+    sdk.say({
+      replies: {
+        ...working,
+        "session list": { ...frozen, ...over },
+        "session stop": {
+          result: { id: SDK_SESSION_ID, state: "ok", phase: "stopped", legs: [] },
+        },
+      },
+    });
+  listing({ exitCode: 4, diagnostics: [{ code: "stand-in", detail: "no census" }] });
+  await press();
+  await expect.poll(() => deskText(page)).toContain("The SDK cannot verify one eligible session");
+  expect(stops()).toEqual([]);
+  await expect.poll(() => blockedVerbs(page)).toEqual([]);
+  expect(await verbsAt(page, SESSION_ID)).toEqual(["force stop"]);
+  listing({});
+  await press();
+  await expect.poll(stops).toEqual([expect.stringContaining("--force")]);
+  await expect.poll(() => deskText(page)).toContain("The request ended.");
+}, 60_000);
