@@ -8,6 +8,7 @@ import {
   type writePreviewSchema,
 } from "@pe/host-contracts/agent";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
+import { withStagedAdoption } from "@pe/rooms-contract/takeoffs";
 import { List, Table, useCollection, type Column } from "@pe/ui/list";
 import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
 import { RoomShape } from "./room-shape.tsx";
@@ -47,7 +48,6 @@ function adoptRequest(rows: readonly Row[]) {
     : null;
 }
 
-type AdoptionChoice = Pick<Row, "checked" | "name" | "systemTag">;
 type Reading<T> = {
   readonly data?: T;
   readonly status: string;
@@ -69,7 +69,11 @@ interface TakeoffsScreenProps {
   readonly capture: string;
   readonly onPlans: (views: string[]) => void;
   readonly onCapture: (capture: string) => void;
-  readonly onChoice: (key: string, choice: AdoptionChoice) => void;
+  readonly onChoice: (
+    cell: "adopt" | "adoptName" | "adoptSystemTag",
+    key: string,
+    value: string | boolean,
+  ) => void;
   readonly core: Reading<TakeoffsCoreData>;
   readonly plans: Reading<PlansData>;
   readonly captures: Reading<CapturesData>;
@@ -103,13 +107,14 @@ export function TakeoffsScreen({
   say,
   adopt,
 }: TakeoffsScreenProps) {
-  const rows = core.data?.rows ?? [];
+  const read = core.data?.rows;
+  const rows = useMemo(
+    () => (read && work.doc ? withStagedAdoption(read, work.doc) : (read ?? [])),
+    [read, work.doc],
+  );
   const unreadable = core.data?.unreadable ?? [];
   const levels = plans.data?.levels ?? [];
   const archive = captures.data;
-
-  const choose = (row: Row, patch: Partial<AdoptionChoice>) =>
-    onChoice(row.key, { checked: row.checked, name: row.name, systemTag: row.systemTag, ...patch });
 
   const regions = useCollection({
     nodes: useMemo(() => rows.map((item) => ({ key: item.key, item })), [rows]),
@@ -126,7 +131,7 @@ export function TakeoffsScreen({
           type="checkbox"
           aria-label={`Select ${row.name} in ${row.viewName}`}
           checked={row.checked}
-          onChange={(event) => choose(row, { checked: event.target.checked })}
+          onChange={(event) => onChoice("adopt", row.key, event.target.checked)}
         />
       ),
     },
@@ -139,7 +144,7 @@ export function TakeoffsScreen({
           key={row.name}
           defaultValue={row.name}
           onBlur={(event) =>
-            event.target.value !== row.name && choose(row, { name: event.target.value })
+            event.target.value !== row.name && onChoice("adoptName", row.key, event.target.value)
           }
         />
       ),
@@ -153,7 +158,8 @@ export function TakeoffsScreen({
           defaultValue={row.systemTag}
           placeholder="System tag"
           onBlur={(event) =>
-            event.target.value !== row.systemTag && choose(row, { systemTag: event.target.value })
+            event.target.value !== row.systemTag &&
+            onChoice("adoptSystemTag", row.key, event.target.value)
           }
         />
       ),

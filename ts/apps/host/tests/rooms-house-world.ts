@@ -124,14 +124,19 @@ const roomsExchange =
         { requestId, key, verdict: "failed", code: "Unavailable", detail: key },
         409,
       );
-    return jsonReply({
-      requestId,
-      key,
-      verdict: "ok",
-      touched: { kind: "none" },
-      ranOn: target,
-      result: answer(),
-    });
+    const reply = (result: unknown) =>
+      jsonReply({
+        requestId,
+        key,
+        verdict: "ok",
+        touched: { kind: "none" },
+        ranOn: target,
+        result,
+      });
+    const result = answer();
+    return Effect.isEffect(result)
+      ? Effect.map(result as Effect.Effect<unknown>, reply)
+      : reply(result);
   };
 
 export const reportRow = (
