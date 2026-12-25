@@ -55,6 +55,13 @@ export function generatedJsonSchema(json: object): z.ZodType {
         const { format: _, ...rest } = value;
         return { ...rest, pattern };
       }
+      if (
+        Array.isArray(value?.oneOf) &&
+        value.oneOf.some((b: { type?: unknown }) => b?.type === "null")
+      ) {
+        const { oneOf, ...rest } = value;
+        return { ...rest, anyOf: oneOf };
+      }
       return value;
     }),
   );
