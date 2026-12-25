@@ -97,7 +97,6 @@ with Drive("fans-ready") as d:
     saved.write_text(json.dumps({"model": alias, "commit": d.commit, "airflow": roster["slots"], "activeAirflow": roster["activeSlot"],
                                  "summary": summary, "fans": rows}, indent=2), encoding="utf-8")
     print(f"  {summary['ready']} of {len(rows)} fans can be written. Fans per blocker: {dict(summary['fansPerBlocker'])}\n  report: {saved}")
-    d.check("every fan answered", not unread, unread)
 
     d.serve_pages()
     looks = {}
@@ -107,4 +106,5 @@ with Drive("fans-ready") as d:
     d.keep("fans-look", looks, numbered=False)
     d.command("look at the Fans page", "node", "--import", "jiti/register", "tests/e2e/fans-look.ts", d.origin, target, d.evidence,
               limit=900, cwd="ts")
-    d.check("nothing in the copy changed", (after := d.script("the copy after", OPENED, doc)) == opened, after)
+    d.check("nothing in the copy changed", (after := d.script("the copy after", OPENED, d.document())) == opened, after)
+    d.check("every fan answered", not unread, unread)
