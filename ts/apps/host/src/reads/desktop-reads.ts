@@ -390,7 +390,7 @@ export function makeDesktopReadDefinitions(
       compose: (ref) => readPodHome(composeMember(ref)),
       runs: (args) => readPodHome(listRuns(args)),
     }),
-    ...settingsReads(resourceValue, (document) =>
+    ...settingsReads((document) =>
       runtime.fleet
         ? runtime.fleet.roster.pipe(
             Effect.map(

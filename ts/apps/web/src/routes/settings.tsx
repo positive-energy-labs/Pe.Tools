@@ -1,14 +1,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import type { z } from "zod";
-import {
-  bindFile,
-  fileAddressSchema,
-  settingsRouteState,
-  workKey,
-  type Machine,
-  type Reading,
-} from "@pe/host-contracts/agent";
+import { bindFile, fileAddressSchema, settingsRouteState, workKey } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { hostRead } from "@pe/host-contracts/agent/route";
 import { SETTINGS_SECTIONS } from "#/machine/model";
@@ -16,6 +9,7 @@ import { settingOwner, settingOwnerNames } from "@pe/product-catalog/contracts";
 import { Pane, Split } from "@pe/ui/pane";
 import { Button, Switcher } from "@pe/ui/write";
 import { SettingsBody } from "#/machine/body";
+import { useMachine } from "#/machine/use-machine";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { machine } from "@pe/host-contracts/agent/reads/settings";
 import { settingsSheet } from "@pe/product-catalog/settings-sheet";
@@ -73,13 +67,7 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
 
   const core = useRead<SettingsData>(loaded, document ? { document } : {}, { target });
   const displayed = useDisplayedRead(core);
-  const data = core.data?.machine as Machine | undefined;
-  const reading: Reading<Machine> =
-    core.status === "ready" && data
-      ? { state: "ready", observation: data }
-      : data
-        ? { state: "stale", reason: "disconnected", previous: data }
-        : { state: "absent" };
+  const reading = useMachine();
 
   const tier = core.data?.settings?.[pick.owner]?.find((entry) => entry.tier === pick.tier);
   const saved: SavedFile | null = tier?.home
@@ -161,7 +149,7 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
             title="This machine"
             help="Revit, updates, the host and appearance on this machine"
             scroll="auto"
-            busy={core.status === "loading"}
+            busy={reading.state === "absent"}
           >
             <main aria-label="settings" className="mx-auto w-full max-w-192">
               <SettingsBody

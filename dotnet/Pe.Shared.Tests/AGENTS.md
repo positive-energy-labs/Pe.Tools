@@ -6,7 +6,7 @@ Owns ordinary non-Revit tests for shared contracts, host boundaries, product lay
 
 ## Purpose
 
-`Pe.Shared.Tests` keeps year-neutral and out-of-proc package behavior out of the expensive Revit-backed harness. It must not use `ricaun.RevitTest`, `UIApplication`, live `Document`, Revit transactions, or the attached or fresh proof targets.
+`Pe.Shared.Tests` keeps year-neutral and out-of-proc package behavior out of the expensive Revit-backed harness. It must not use `ricaun.RevitTest`, `UIApplication`, live `Document`, Revit transactions, or the attached or fresh proof targets. It runs on Linux too, so nothing here may need WPF.
 
 ## Validation
 
