@@ -9,7 +9,7 @@ public static class MeasuredUnitReader {
         if (specTypeId == null || specTypeId.Empty())
             return null;
         try {
-            if (!SpecUtils.IsSpec(specTypeId) || !UnitUtils.IsMeasurableSpec(specTypeId))
+            if (!SpecUtils.IsSpec(specTypeId) || !ParameterUnitResolver.HasUnit(specTypeId))
                 return null;
             var options = units?.GetFormatOptions(specTypeId);
             var unit = options?.GetUnitTypeId();

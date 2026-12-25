@@ -232,7 +232,7 @@ public static class ParameterValueApplier {
         }
 
         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var bare)) {
-            if (edit.RawInternal || !isMeasurable)
+            if (edit.RawInternal || !isMeasurable || !ParameterUnitResolver.HasUnit(dataType!))
                 return bare;
 
             throw new InvalidOperationException(
