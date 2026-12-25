@@ -16,7 +16,7 @@ export function HostGroup({
 }: {
   machine: Machine;
   surface: AppSurface;
-  stale: boolean;
+  stale: string | null;
 }) {
   const capability = useSurfaceHost();
   const [said, setSaid] = useState<{ text: string; detail?: string } | null>(null);
@@ -29,11 +29,11 @@ export function HostGroup({
         detail={machine.legs.host?.error ?? undefined}
       />
     );
-  const refusal = stale
-    ? "Settings are out of date. This action is unavailable."
-    : surface !== "tray" || !capability.native
+  const refusal =
+    stale ??
+    (surface !== "tray" || !capability.native
       ? "Use the Tools tray to open a window or quit Tools."
-      : null;
+      : null);
   const run = (verb: "window" | "shutdown") =>
     void hostAdmin(verb).then(
       (detail) =>

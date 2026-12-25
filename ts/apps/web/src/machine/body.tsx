@@ -4,6 +4,7 @@ import { OutcomeLine } from "@pe/ui/write";
 import { useDiagnostics } from "#/host/diagnostics";
 import { attention } from "@pe/host-contracts/agent";
 import { autoOpen, disconnected, hhmm, machineOf, revitState, type GroupKey } from "./model";
+import { staleRefusal } from "./use-machine";
 import { RevitGroup } from "./revit";
 import { OpenControlScope } from "./context";
 import { HomesSettings, HostGroup } from "./host";
@@ -55,7 +56,7 @@ export function SettingsBody({
   const machine = machineOf(reading);
   const gap = reading.state !== "ready";
   const waits = machine ? attention(machine) : [];
-  const refusal = gap ? "Settings are out of date. This action is unavailable." : null;
+  const refusal = staleRefusal(reading);
   const unread = (key: GroupKey, label: string): Group => ({
     key,
     label,
@@ -100,7 +101,7 @@ export function SettingsBody({
             : "Unknown version",
           body: (
             <div className="flex flex-col gap-3">
-              <HostGroup machine={machine} surface={shell} stale={gap} />
+              <HostGroup machine={machine} surface={shell} stale={refusal} />
               <HomesSettings refusal={refusal} />
               <ProjectFolders refusal={refusal} />
               <ApertureCard refusal={refusal} />

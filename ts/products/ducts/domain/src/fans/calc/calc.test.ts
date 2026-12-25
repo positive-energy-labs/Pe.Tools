@@ -618,7 +618,19 @@ it("R-FACE: two walked stubs whose vacant ends face each other propose a join; w
   });
   expect(gaps(apart).sort()).toEqual([keyed("inferred-join:64:1"), keyed("inferred-join:65:1")]);
   expect(apart.assumed.paths.map((p) => p.end.elementId)).toEqual([70, 71]);
-  const input = facing(1.5);
+  const base = facing(1.5);
+  const input = {
+    ...base,
+    snapshot: {
+      ...base.snapshot,
+      issues: base.snapshot.issues.map((i) => ({
+        ...i,
+        ...(i.near && {
+          near: { ...i.near, ports: i.near.ports.map((p) => ({ ...p, gapIn: 4.8 })) },
+        }),
+      })),
+    },
+  };
   const ruled = buildCalc({
     ...input,
     inputs: inputsFor(input.snapshot, {

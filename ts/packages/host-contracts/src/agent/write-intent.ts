@@ -45,7 +45,7 @@ const writeCommandResultSchema = <R extends z.ZodType = z.ZodObject<{}, z.core.$
 type WorkIntentBinding = {
   route: string;
   key: string;
-  derive(work: unknown): unknown;
+  derive(work: unknown, request?: unknown): unknown;
 };
 export const ANY_ROUTE = "*";
 
@@ -65,30 +65,52 @@ export const workAdmissionSchema = z.strictObject({
   readWorks: z.record(z.string(), workHandleSchema).optional(),
 });
 
-const workWriteInputSchema = (route: string, key?: string, authored?: z.ZodType | null) =>
-  z.strictObject(
+type Choosing = { readonly choice?: "request" };
+type InRequest<D> = D extends { readonly choice: "request"; readonly input: z.ZodObject<infer S> }
+  ? S
+  : {};
+const requestChoice = (key: string, { input, choice }: Command & Choosing) => {
+  const shape = choice && input instanceof z.ZodObject ? (input.shape as z.ZodRawShape) : {};
+  const says = `${key} takes { ${Object.keys(shape).join(", ")} } in the request, beside work.`;
+  const error = ({ input }: { input?: unknown }) => (input === undefined ? says : undefined);
+  const named = ([name, field]: [string, any]) => [name, field.clone({ ...field.def, error })];
+  return { says, shape: Object.fromEntries(Object.entries(shape).map(named)) };
+};
+
+const workWriteInputSchema = <D extends Command>(
+  route: string,
+  key: string,
+  source: D,
+  authored: z.ZodType | null,
+) => {
+  const asked = requestChoice(key, source);
+  return z.strictObject(
     {
+      ...(asked.shape as InRequest<D>),
       ...workAdmissionSchema.shape,
       work: route === ANY_ROUTE ? workHandleSchema : workHandleForRoute(route),
     },
     {
       error: (issue) => {
-        if (issue.code !== "unrecognized_keys" || !key) return undefined;
+        if (issue.code !== "unrecognized_keys") return undefined;
+        const unrecognized = `Unrecognized here: ${issue.keys.join(", ")}.`;
+        if ((source as Choosing).choice) return `${asked.says} ${unrecognized}`;
         const work = route === ANY_ROUTE ? "the route's Work" : `route:${route} Work`;
         const fields = authored instanceof z.ZodObject ? Object.keys(authored.shape) : issue.keys;
         const where = authored
           ? `stage writeIntent["${key}"].edit = { "value": { ${fields.join(", ")} } } in ${work}`
           : `stage it in ${work}`;
-        return `${key} takes only { work: { key, revision } }; its input is read from Work. To set it, ${where}, then send the accepted Work revision. Unrecognized here: ${issue.keys.join(", ")}.`;
+        return `${key} takes only { work: { key, revision } }; its input is read from Work. To set it, ${where}, then send the accepted Work revision. ${unrecognized}`;
       },
     },
   );
+};
 
-type IntentEntry<D extends Command> = Omit<D, "input" | "work"> & {
+type IntentEntry<D extends Command> = Omit<D, "input" | "work" | "choice"> & {
   authoredInput: D["input"];
   workIntent: WorkIntentBinding;
-  input: ReturnType<typeof workWriteInputSchema>;
-  work: { route: string; bind: (input: unknown, handle: WorkHandle) => { work: WorkHandle } };
+  input: ReturnType<typeof workWriteInputSchema<D>>;
+  work: { route: string; bind: (input: any, handle: WorkHandle) => any };
 };
 
 type WriteEntry<
@@ -111,25 +133,26 @@ function intentEntry<D extends Command>(
   intent: WorkIntentBinding,
   cell: boolean,
 ): IntentEntry<D> {
-  const { input: _input, work: _work, ...metadata } = source;
+  const { input: _input, work: _work, choice: _choice, ...metadata } = source as D & Choosing;
   return {
     ...metadata,
     authoredInput: source.input as D["input"],
     workIntent: intent,
-    input: workWriteInputSchema(route, intent.key, cell ? source.input : null),
-    work: { route, bind: (_input: unknown, handle: WorkHandle) => ({ work: handle }) },
-  };
+    input: workWriteInputSchema(route, intent.key, source, cell ? source.input : null),
+    work: { route, bind: (input, handle) => ({ ...input, work: handle }) },
+  } as IntentEntry<D>;
 }
 
 function bindIntent(
   route: string,
   key: string,
-  definition: Command,
+  definition: Command & Choosing,
   options: WorkIntentOptions,
 ): WorkIntentBinding {
   const derive =
     options.derive ??
-    ((work: unknown) => {
+    ((work: unknown, request?: unknown) => {
+      if (definition.choice) return definition.input.parse(request);
       const staged = (work as { writeIntent?: Record<string, { edit?: { value: unknown } }> })
         .writeIntent?.[key]?.edit?.value;
       if (staged === undefined && !definition.input.safeParse({}).success)

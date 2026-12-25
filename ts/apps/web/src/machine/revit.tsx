@@ -1,4 +1,4 @@
-import type { Machine, MachineSession } from "@pe/host-contracts/agent";
+import { dialogWords, type Machine, type MachineSession } from "@pe/host-contracts/agent";
 import { Button, OutcomeLine } from "@pe/ui/write";
 import { PidChip, useLifecycle } from "./lifecycle";
 import { SyncDocuments } from "./sync";
@@ -37,7 +37,8 @@ function SessionHealth({ session, refusal }: { session: MachineSession; refusal:
       </div>
       {row.case === "controlled-active" && row.dialogs && (
         <p data-tone="caution">
-          Revit shows a dialog. Respond in that Revit window before running another action.
+          Revit waits on {dialogWords(row.dialogs)}. Answer it in Revit before running another
+          action.
         </p>
       )}
       {phase === "ready" && <SyncDocuments {...{ session, refusal }} />}

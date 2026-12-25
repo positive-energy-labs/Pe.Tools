@@ -1,0 +1,558 @@
+import {
+  attention,
+  dialogWords,
+  type Caller,
+  type CapabilityActOutcome,
+  type Machine,
+} from "@pe/host-contracts/agent";
+import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { ActionResultError } from "@pe/product-catalog/client/actions";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { expect, onTestFinished, test } from "vite-plus/test";
+import { unwrapDoOutcome } from "../../../packages/mcps/src/shared/scripting.ts";
+import {
+  fakeSdk,
+  openRevit,
+  sessionCensus,
+  type SdkReply,
+} from "../../../tests/isolated-home/fake-sdk.ts";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
+import {
+  bootHost,
+  DOC_KEY,
+  jsonReply,
+  makeSessionRef,
+  rawHttp,
+  SDK_SESSION_ID,
+  SESSION_ID,
+} from "./action-host.ts";
+import { settle } from "./effect-test.ts";
+
+const { process: revit } = makeSessionRef();
+const revitInfo = {
+  id: SDK_SESSION_ID,
+  pid: revit.id,
+  processStartUtc: new Date(revit.startUtcUnixMs).toISOString(),
+};
+const TITLE = "Pe drive dialog";
+const TEXT = "Nothing depends on this answer.";
+const HWND = 9001;
+
+const readyRow = openRevit(revitInfo, []);
+const waitingRow = openRevit(revitInfo, [], {
+  bridge: {
+    phase: "dialog-waiting",
+    modal: { class: "#32770", handle: HWND, title: TITLE },
+  },
+});
+const dialogsResult = {
+  detail: null,
+  expectSession: "/receipts/one.json",
+  id: revitInfo.id,
+  lifecycle: null,
+  nativeRequestId: null,
+  phase: "listed",
+  pid: revitInfo.pid,
+  processStartUtc: revitInfo.processStartUtc,
+  recentSessionEvent: null,
+  requestId: null,
+  sessionJournal: "/journal",
+  state: "ok",
+  target: null,
+  windows: [
+    {
+      childTexts: [TEXT],
+      handle: String(HWND),
+      identity: null,
+      modal: true,
+      title: TITLE,
+      windowClass: "#32770",
+    },
+  ],
+};
+const dialogsReply: SdkReply = { result: dialogsResult };
+
+function withLimit<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} did not answer within ${ms}ms`)), ms),
+    ),
+  ]);
+}
+
+async function setupDialogHost(options: {
+  exchange: Parameters<typeof bootHost>[0]["exchange"];
+  initialReplies?: Record<string, SdkReply>;
+}) {
+  const dir = mkdtempSync(join(tmpdir(), "pe-dialog-waiting-"));
+  const sdk = fakeSdk(dir);
+  const say = (replies: Record<string, SdkReply>) =>
+    sdk.say({
+      replies: {
+        "session list": sessionCensus([readyRow]),
+        "doc list": { result: { state: "ok", documents: [] } },
+        "session dialogs": dialogsReply,
+        ...replies,
+      },
+    });
+  say(options.initialReplies ?? {});
+
+  const host = await bootHost({
+    exchange: options.exchange,
+    revitState: () => ({
+      kind: "isolated",
+      recentsFile: join(dir, "recents.json"),
+      sessionFilesRoot: join(dir, "sdk-files"),
+      sdkEnv: {
+        PE_SESSION_FILES_ROOT: join(dir, "sdk-files"),
+        PE_SESSION_REGISTRY_ROOT: join(dir, "sdk-registry"),
+        PATH: sdk.path,
+      },
+    }),
+  });
+  onTestFinished(() => host.close());
+
+  const run = { thread: "thread-1", turn: "turn-1" };
+  await settle(host.runs.open(run, [], false));
+  const peaCaller: Caller = {
+    kind: "pea",
+    context: "t3:thread-1:turn-1",
+    thread: run.thread,
+    run,
+  };
+  const peaCtx = mintContext(peaCaller);
+  const humanCtx = mintContext({ kind: "human", via: "cli" });
+  onTestFinished(() => {
+    retireContext(peaCtx);
+    retireContext(humanCtx);
+  });
+
+  const readMachine = async (): Promise<Machine> => {
+    const res = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+      },
+      body: JSON.stringify({ read: "host.resource", args: { kind: "machine" } }),
+    });
+    return (JSON.parse(res.text) as { value: Machine }).value;
+  };
+
+  await expect.poll(async () => (await readMachine()).revit.sessions?.length).toBeGreaterThan(0);
+
+  const postDo = (
+    ctx: typeof peaCtx,
+    body: Record<string, unknown>,
+    extraHeaders?: Record<string, string>,
+  ) =>
+    rawHttp(`${host.baseUrl}/pe/do`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [HOST_CONTEXT_HEADER]: reveal(ctx),
+        ...extraHeaders,
+      },
+      body: JSON.stringify(body),
+    });
+
+  const sessionListCount = () =>
+    sdk.asked().filter((line) => line.startsWith("session list")).length;
+
+  return { host, sdk, say, peaCtx, humanCtx, readMachine, postDo, sessionListCount };
+}
+
+test("dialog-waiting names title and text on the page, running action, and queued action for Pea and human, then clears and settles", async () => {
+  let releaseFirst = false;
+  let firstRequestId: string | null = null;
+  let sayRef: ((replies: Record<string, SdkReply>) => void) | null = null;
+
+  const { say, peaCtx, humanCtx, readMachine, postDo, sessionListCount } = await setupDialogHost({
+    exchange: (_sessionId, request) => {
+      if (request.method === "POST" && request.path === "/op/run") {
+        const body = JSON.parse(request.body ?? "{}") as { requestId: string; key: string };
+        if (firstRequestId === null) {
+          firstRequestId = body.requestId;
+          sayRef?.({ "session list": sessionCensus([waitingRow]) });
+          return jsonReply({ verdict: "started", requestId: body.requestId, key: body.key });
+        }
+        return jsonReply({
+          verdict: "ok",
+          requestId: body.requestId,
+          key: body.key,
+          result: { status: "Succeeded", output: { second: true } },
+          touched: { kind: "none" },
+        });
+      }
+      if (request.method === "GET" && firstRequestId && request.path.endsWith(firstRequestId)) {
+        if (!releaseFirst) {
+          return jsonReply({
+            verdict: "started",
+            requestId: firstRequestId,
+            key: "scripting.execute",
+          });
+        }
+        return jsonReply({
+          verdict: "ok",
+          requestId: firstRequestId,
+          key: "scripting.execute",
+          result: { status: "Succeeded", output: { first: true } },
+          touched: { kind: "none" },
+        });
+      }
+      return jsonReply({ verdict: "failed", code: "Unavailable", detail: "unexpected" }, 409);
+    },
+  });
+  sayRef = say;
+
+  const runningId = randomUUID();
+  const runningPromise = postDo(peaCtx, {
+    id: runningId,
+    key: "op:scripting.execute",
+    target: { kind: "document", key: DOC_KEY },
+    input: { workspaceKey: "default", scriptContent: "Result(new { first = true });" },
+  });
+
+  const runningRes = await withLimit(runningPromise, 12_000, "running action");
+  expect(runningRes.status, runningRes.text).toBe(200);
+  const runningOutcome = JSON.parse(runningRes.text) as CapabilityActOutcome;
+  expect(runningOutcome).toMatchObject({
+    kind: "refused",
+    code: "capability.pending",
+    actionId: runningId,
+  });
+  if (runningOutcome.kind !== "refused") throw new Error("expected refused");
+  expect(runningOutcome.reason).toContain(TITLE);
+  expect(runningOutcome.reason).toContain(TEXT);
+  expect(runningOutcome.reason).toContain("Answer it in Revit");
+  expect(runningOutcome.reason.toLowerCase()).toMatch(/do not send|don't send/);
+
+  let peaError: unknown;
+  try {
+    unwrapDoOutcome("op:scripting.execute", runningOutcome);
+  } catch (err) {
+    peaError = err;
+  }
+  expect(peaError).toBeInstanceOf(ActionResultError);
+  expect((peaError as ActionResultError).action).toMatchObject({
+    state: "detached",
+    id: runningId,
+    acceptance: "admitted",
+  });
+  expect((peaError as Error).message).toContain(TITLE);
+  expect((peaError as Error).message).toContain(TEXT);
+
+  const machine = await readMachine();
+  const waits = attention(machine);
+  expect(waits.join(" ")).toContain(TITLE);
+  expect(waits.join(" ")).toContain(TEXT);
+
+  const queuedPeaId = randomUUID();
+  const queuedPeaRes = await withLimit(
+    postDo(peaCtx, {
+      id: queuedPeaId,
+      key: "op:scripting.execute",
+      target: { kind: "document", key: DOC_KEY },
+      input: { workspaceKey: "default", scriptContent: "Result(new { second = true });" },
+    }),
+    5_000,
+    "queued Pea action",
+  );
+  const queuedPea = JSON.parse(queuedPeaRes.text) as CapabilityActOutcome;
+  expect(queuedPea).toMatchObject({
+    kind: "refused",
+    code: "capability.pending",
+    actionId: queuedPeaId,
+  });
+  if (queuedPea.kind !== "refused") throw new Error("expected refused");
+  expect(queuedPea.reason).toContain(TITLE);
+  expect(queuedPea.reason).toContain(TEXT);
+  expect(queuedPea.reason.toLowerCase()).toMatch(/do not send|don't send/);
+
+  const queuedHumanId = randomUUID();
+  const queuedHumanRes = await withLimit(
+    postDo(humanCtx, {
+      id: queuedHumanId,
+      key: "op:scripting.execute",
+      target: { kind: "document", key: DOC_KEY },
+      input: { workspaceKey: "default", scriptContent: "Result(new { third = true });" },
+    }),
+    5_000,
+    "queued human action",
+  );
+  const queuedHuman = JSON.parse(queuedHumanRes.text) as CapabilityActOutcome;
+  expect(queuedHuman).toMatchObject({
+    kind: "refused",
+    code: "capability.pending",
+    actionId: queuedHumanId,
+  });
+  if (queuedHuman.kind !== "refused") throw new Error("expected refused");
+  expect(queuedHuman.reason).toContain(TITLE);
+  expect(queuedHuman.reason).toContain(TEXT);
+  expect(queuedHuman.reason.toLowerCase()).not.toMatch(/do not send|don't send/);
+
+  const actionRead = await postDo(peaCtx, { key: "op:action.read", input: { id: runningId } });
+  expect(JSON.parse(actionRead.text)).toMatchObject({
+    kind: "executed",
+    result: { kind: "receipt", receipt: { id: runningId, state: "running" } },
+  });
+
+  releaseFirst = true;
+  say({ "session list": sessionCensus([readyRow]) });
+
+  for (const id of [runningId, queuedPeaId, queuedHumanId]) {
+    await expect
+      .poll(async () => {
+        const r = await postDo(peaCtx, { key: "op:action.read", input: { id } });
+        return (JSON.parse(r.text) as { result?: { receipt?: { state?: string } } }).result?.receipt
+          ?.state;
+      })
+      .toBe("succeeded");
+  }
+
+  await expect
+    .poll(async () => attention(await readMachine()).join(" "), { timeout: 10_000 })
+    .not.toContain(TITLE);
+
+  const countAfterClear = sessionListCount();
+  await delay(4_000);
+  expect(sessionListCount()).toBe(countAfterClear);
+}, 40_000);
+
+test("an action sent through /actions makes the published machine state show the dialog", async () => {
+  let release = false;
+  let reqId: string | null = null;
+  let sayRef: ((replies: Record<string, SdkReply>) => void) | null = null;
+
+  const { host, say, humanCtx, readMachine } = await setupDialogHost({
+    exchange: (_sessionId, request) => {
+      if (request.method === "POST" && request.path === "/op/run") {
+        const body = JSON.parse(request.body ?? "{}") as { requestId: string; key: string };
+        reqId = body.requestId;
+        sayRef?.({ "session list": sessionCensus([waitingRow]) });
+        return jsonReply({ verdict: "started", requestId: body.requestId, key: body.key });
+      }
+      if (request.method === "GET" && reqId && request.path.endsWith(reqId)) {
+        return release
+          ? jsonReply({
+              verdict: "ok",
+              requestId: reqId,
+              key: "scripting.execute",
+              result: { status: "Succeeded", output: { ok: true } },
+              touched: { kind: "none" },
+            })
+          : jsonReply({ verdict: "started", requestId: reqId, key: "scripting.execute" });
+      }
+      return jsonReply({ verdict: "failed", code: "Unavailable", detail: "unexpected" }, 409);
+    },
+  });
+  sayRef = say;
+
+  const admit = await rawHttp(`${host.baseUrl}/actions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      [HOST_CONTEXT_HEADER]: reveal(humanCtx),
+    },
+    body: JSON.stringify({
+      id: randomUUID(),
+      key: "scripting.execute",
+      target: { kind: "document", key: DOC_KEY, fence: host.currentFence() },
+      input: { workspaceKey: "default", scriptContent: "Result(new { ok = true });" },
+    }),
+  });
+  expect(admit.status, admit.text).toBe(202);
+
+  await expect
+    .poll(async () => attention(await readMachine()).join(" "), { timeout: 12_000 })
+    .toContain(`"${TITLE}": "${TEXT}"`);
+
+  release = true;
+  say({ "session list": sessionCensus([readyRow]) });
+  await expect
+    .poll(async () => attention(await readMachine()).join(" "), { timeout: 10_000 })
+    .not.toContain(TITLE);
+}, 30_000);
+
+test("with no running action or a fast action there is no extra session list call", async () => {
+  const { humanCtx, postDo, sessionListCount } = await setupDialogHost({
+    exchange: (_sessionId, request) => {
+      if (request.method === "POST" && request.path === "/op/run") {
+        const body = JSON.parse(request.body ?? "{}") as { requestId: string; key: string };
+        return jsonReply({
+          verdict: "ok",
+          requestId: body.requestId,
+          key: body.key,
+          result: { status: "Succeeded", output: { fast: true } },
+          touched: { kind: "none" },
+        });
+      }
+      return jsonReply({ verdict: "failed", code: "Unavailable", detail: "unexpected" }, 409);
+    },
+  });
+
+  await delay(500);
+  const before = sessionListCount();
+  const fastRes = await postDo(humanCtx, {
+    id: randomUUID(),
+    key: "op:scripting.execute",
+    target: { kind: "document", key: DOC_KEY },
+    input: { workspaceKey: "default", scriptContent: "Result(new { fast = true });" },
+  });
+  expect(fastRes.status).toBe(200);
+  expect(JSON.parse(fastRes.text)).toMatchObject({ kind: "executed" });
+
+  await delay(4_000);
+  expect(sessionListCount()).toBe(before);
+}, 20_000);
+
+test("a dialog in another Revit does not end the wait on this Revit", async () => {
+  const otherPid = revit.id + 1;
+  const otherStart = new Date(revit.startUtcUnixMs + 60_000).toISOString();
+  const otherRow = openRevit({ id: "sdk-other", pid: otherPid, processStartUtc: otherStart }, [], {
+    bridge: {
+      phase: "dialog-waiting",
+      modal: { class: "#32770", handle: 7777, title: "Other Revit Dialog" },
+    },
+  });
+  let startedAt = 0;
+  let reqId: string | null = null;
+
+  const { host, peaCtx, postDo, readMachine } = await setupDialogHost({
+    initialReplies: {
+      "session list": sessionCensus([readyRow, otherRow]),
+      "session dialogs": {
+        result: {
+          ...dialogsResult,
+          id: "sdk-other",
+          pid: otherPid,
+          processStartUtc: otherStart,
+          windows: [
+            {
+              childTexts: ["Dialog in second Revit"],
+              handle: "7777",
+              identity: null,
+              modal: true,
+              title: "Other Revit Dialog",
+              windowClass: "#32770",
+            },
+          ],
+        },
+      },
+    },
+    exchange: (_sessionId, request) => {
+      if (request.method === "POST" && request.path === "/op/run") {
+        const body = JSON.parse(request.body ?? "{}") as { requestId: string; key: string };
+        reqId = body.requestId;
+        startedAt = Date.now();
+        return jsonReply({ verdict: "started", requestId: body.requestId, key: body.key });
+      }
+      if (request.method === "GET" && reqId && request.path.endsWith(reqId)) {
+        if (Date.now() - startedAt < 4_500) {
+          return jsonReply({ verdict: "started", requestId: reqId, key: "scripting.execute" });
+        }
+        return jsonReply({
+          verdict: "ok",
+          requestId: reqId,
+          key: "scripting.execute",
+          result: { status: "Succeeded", output: { mine: true } },
+          touched: { kind: "none" },
+        });
+      }
+      return jsonReply({ verdict: "failed", code: "Unavailable", detail: "unexpected" }, 409);
+    },
+  });
+
+  await host.setSessions([
+    makeSessionRef(),
+    {
+      ...makeSessionRef(),
+      sessionId: "revit-other-session",
+      sdkSessionId: "sdk-other",
+      process: { id: otherPid, startUtcUnixMs: Date.parse(otherStart), instanceId: "other" },
+    },
+  ]);
+
+  await expect
+    .poll(async () => attention(await readMachine()).join(" "), { timeout: 10_000 })
+    .toContain("Other Revit Dialog");
+
+  const res = await withLimit(
+    postDo(peaCtx, {
+      id: randomUUID(),
+      key: "op:scripting.execute",
+      target: { kind: "document", key: DOC_KEY, session: SESSION_ID },
+      input: { workspaceKey: "default", scriptContent: "Result(new { mine = true });" },
+    }),
+    15_000,
+    "action on unaffected Revit",
+  );
+  expect(res.status, res.text).toBe(200);
+  expect(JSON.parse(res.text)).toMatchObject({
+    kind: "executed",
+    result: { kind: "receipt", receipt: { state: "succeeded" } },
+  });
+}, 30_000);
+
+test("a failed session dialogs read still gives the title without inventing text", async () => {
+  let reqId: string | null = null;
+  let release = false;
+  let sayRef: ((replies: Record<string, SdkReply>) => void) | null = null;
+
+  const { say, peaCtx, readMachine, postDo } = await setupDialogHost({
+    exchange: (_sessionId, request) => {
+      if (request.method === "POST" && request.path === "/op/run") {
+        const body = JSON.parse(request.body ?? "{}") as { requestId: string; key: string };
+        reqId = body.requestId;
+        sayRef?.({
+          "session list": sessionCensus([waitingRow]),
+          "session dialogs": {
+            exitCode: 1,
+            diagnostics: [{ code: "dialogs.failed", detail: "unavailable" }],
+            result: { state: "failed", windows: null },
+          },
+        });
+        return jsonReply({ verdict: "started", requestId: body.requestId, key: body.key });
+      }
+      if (request.method === "GET" && reqId && request.path.endsWith(reqId)) {
+        return release
+          ? jsonReply({
+              verdict: "ok",
+              requestId: reqId,
+              key: "scripting.execute",
+              result: { status: "Succeeded", output: { ok: true } },
+              touched: { kind: "none" },
+            })
+          : jsonReply({ verdict: "started", requestId: reqId, key: "scripting.execute" });
+      }
+      return jsonReply({ verdict: "failed", code: "Unavailable", detail: "unexpected" }, 409);
+    },
+  });
+  sayRef = say;
+
+  const res = await withLimit(
+    postDo(peaCtx, {
+      id: randomUUID(),
+      key: "op:scripting.execute",
+      target: { kind: "document", key: DOC_KEY },
+      input: { workspaceKey: "default", scriptContent: "Result(new { ok = true });" },
+    }),
+    12_000,
+    "failed dialogs read",
+  );
+  const outcome = JSON.parse(res.text) as CapabilityActOutcome;
+  expect(outcome).toMatchObject({ kind: "refused", code: "capability.pending" });
+  if (outcome.kind !== "refused") throw new Error("expected refused");
+  expect(outcome.reason).toContain(`Revit waits on "${TITLE}".`);
+  expect(outcome.reason).not.toContain(`"${TITLE}":`);
+  expect(attention(await readMachine()).join(" ")).toContain(`Revit 2026 waits on "${TITLE}"`);
+  expect(dialogWords({ state: "ok", windows: [] })).toBe("a dialog");
+
+  release = true;
+}, 30_000);

@@ -1,13 +1,13 @@
 """Stop, Sync and dialogs in Settings > Revit, on a real workshared local: what each question lists, what each answer does.
 
-    python tools/drives/session-a-stop-sync.py --session a [<workshared 2026 alias>] [--on <title>] [--local <title>] [--stop] [--dialogs | --no-dialogs]
+    python tools/drives/session-a-stop-sync.py --session a [<workshared 2026 alias>] [--on <title>] [--local <title>] [--stop] [--dialogs | --dialog-waiting | --no-dialogs]
 
-`--stop` ends with the page's "save and stop", so the shared Revit is gone after it. `--dialogs` runs only the dialog part and
-`--no-dialogs` leaves it out. `--on` uses the Revit the session left open as it is, with that model.
+`--stop` ends with the page's "save and stop", so the shared Revit is gone after it. `--dialogs` runs only the dialog part,
+`--dialog-waiting` runs only the in-script dialog-waiting checks, and `--no-dialogs` leaves dialogs out. `--on` uses the Revit the session left open as it is, with that model.
 `--local` takes up a local an earlier try left open: saving a second central in one Revit once stopped on "Element Corrupted" (2026-12-24). The last answers name anything the
 SDK did by itself. Nothing outside the run is read or written.
 """
-import json, re, shutil, sqlite3, subprocess, sys, threading, time; sys.path.insert(0, "tools")
+import json, re, shutil, sqlite3, subprocess, sys, threading, time, uuid; sys.path.insert(0, "tools")
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlencode
@@ -45,6 +45,28 @@ once = (_, _) => { revit.DocumentOpening -= once; MessageBoxW(owner, "Nothing de
 revit.DocumentOpening += once;
 Result(new { waiting = true });
 """
+DIALOG_MSGBOX_IN_OP = """using System.Runtime.InteropServices;
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int MessageBoxTimeoutW(IntPtr owner, string text, string title, uint type, ushort lang, uint ms);
+var r = MessageBoxTimeoutW(app.MainWindowHandle, "Nothing depends on this answer.", "Pe drive dialog", 0, 0, 60000);
+Result(new { kind = "MessageBoxTimeoutW", answer = r });
+"""
+TASKDIALOG_GUARD = """using System.Runtime.InteropServices;
+using System.Threading;
+using Autodesk.Revit.UI;
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string? c, string t);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+[DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+var myPid = (uint)Environment.ProcessId;
+using var guard = new Timer(_ => {
+    for (var h = IntPtr.Zero; (h = FindWindowExW(IntPtr.Zero, h, null, "Pe drive dialog")) != IntPtr.Zero; ) {
+        GetWindowThreadProcessId(h, out var p);
+        if (p == myPid) PostMessageW(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+}, null, 60000, Timeout.Infinite);
+try { BODY } finally { guard.Dispose(); }
+"""
+DIALOG_TASK_ID_IN_OP = TASKDIALOG_GUARD.replace("BODY", """var td = new TaskDialog("Pe drive dialog") { Id = "Pe_Drive_Dialog", MainContent = "Nothing depends on this answer." }; Result(new { kind = "TaskDialog(Id)", answer = td.Show().ToString() });""")
+DIALOG_TASK_NO_ID_IN_OP = TASKDIALOG_GUARD.replace("BODY", """var r = TaskDialog.Show("Pe drive dialog", "Nothing depends on this answer."); Result(new { kind = "TaskDialog.Show(no-id)", answer = r.ToString() });""")
 
 
 def answer(what, value):
@@ -52,9 +74,11 @@ def answer(what, value):
 
 
 with Drive("stop-sync", needs="windows") as d:
+    only_waiting = "--dialog-waiting" in sys.argv
+    only_dialogs = "--dialogs" in sys.argv or only_waiting
     if not (ON and d.reused):
         d.setup("--year", "2026", "--model", "snowdon-26=A.rvt")
-    if "--dialogs" not in sys.argv:
+    if not only_dialogs or only_waiting:
         d.serve_pages()
     model, session = d.document(ON, limit=180), f"acc-{d.run}"
     host = {"kind": "sdk-session", "selection": {"id": session}}
@@ -70,7 +94,7 @@ with Drive("stop-sync", needs="windows") as d:
         return {"session": {"selection": {"id": session}, "process": {k: row["process"][k] for k in ("pid", "processStartUtc", "executable")}}}
 
     revit, late = lifetime(), None
-    if "--dialogs" not in sys.argv:
+    if not only_dialogs:
         local = d.document(f"{LOCAL}.rvt") if LOCAL else d.central(f"stop{len(d.steps)}", ALIAS, locals=1)["locals"][0]
         central = Path(local["path"]).with_name(f"{Path(local['path']).stem.removesuffix('-local-1')}.rvt")
         title = Path(local["path"]).stem
@@ -142,7 +166,7 @@ with Drive("stop-sync", needs="windows") as d:
         d.script(name, DIALOG, model)
         return d.until(f"{name}: listed", lambda: windows(f"{name}: windows"), 30)[0]
 
-    if "--no-dialogs" not in sys.argv:
+    if "--no-dialogs" not in sys.argv and not only_waiting:
         first = raised("open a dialog")
         dismiss("dismiss it", first)
         d.check("the dialog closed", not windows("dialogs after"), d.last)
@@ -182,6 +206,67 @@ with Drive("stop-sync", needs="windows") as d:
         d.check("the open ended", opened and opened[0].returncode == 0, opened and (opened[0].stdout + opened[0].stderr)[-1500:])
         d.check("no dialog is left", not windows("dialogs at the end"), d.last)
 
+    def do_script(code, *, page_caller=False, limit=25):
+        action_id = str(uuid.uuid4())
+        body = {"id": action_id, "key": "op:scripting.execute", "target": model["target"],
+                "input": {"workspaceKey": "default", "scriptContent": code, "timeoutSeconds": 90}}
+        headers = {"x-pe-page": "drive"} if page_caller else {}
+        try:
+            res = acceptance.http(acceptance.load(d.run), "cli", "POST", "/pe/do",
+                                  json.dumps(body).encode(), timeout=limit, headers=headers)
+            return action_id, res["body"]
+        except OSError as err:
+            return action_id, {"timedOut": str(err)}
+
+    def action_state(action_id):
+        res = d.request("POST", "/pe/do", {"key": "op:action.read", "input": {"id": action_id}})
+        return ((res.get("body") or {}).get("result") or {}).get("receipt") or res.get("body")
+
+    def poll_windows():
+        query = urlencode({"read": "dialogs", "session": json.dumps({"id": session})})
+        answered = d.request("GET", f"/instances/readings?{query}")["body"]
+        return [w for w in ((answered.get("result") or {}).get("windows") or []) if w["title"] == "Pe drive dialog"]
+
+    def check_in_op_dialog(label, code, *, page_caller):
+        box = []
+        t = threading.Thread(target=lambda: box.append(do_script(code, page_caller=page_caller, limit=20)))
+        t.start()
+        deadline, shown = time.monotonic() + 12, []
+        while t.is_alive() and time.monotonic() < deadline and not shown:
+            shown = poll_windows()
+            if not shown:
+                time.sleep(0.5)
+        if not shown:
+            t.join(25)
+            answer(f"in-op {label}", {"waited": False, "suppressDialogs": page_caller, "reply": box[0][1] if box else None})
+            return
+        time.sleep(6)
+        t.join(15)
+        seen = page(f"{label} page", "census") if acceptance.load(d.run).get("t3Port") else None
+        row = next((r for r in (seen or {}).get("revits", []) if session in r["text"]), None)
+        second_id, second_reply = do_script("Result(new { second = true });", page_caller=page_caller, limit=10)
+        answer(f"in-op {label}", {
+            "waited": True, "suppressDialogs": page_caller,
+            "page": row["text"] if row else None,
+            "runningReply": box[0][1] if box else "still waiting",
+            "queuedReply": second_reply,
+        })
+        if cur := poll_windows():
+            dismiss(f"{label}: dismiss", cur[0])
+        t.join(30)
+        first_id = box[0][0] if box else None
+        if first_id:
+            d.until(f"{label}: first settled", lambda: action_state(first_id).get("state") != "running", 30)
+        d.until(f"{label}: second settled", lambda: action_state(second_id).get("state") != "running", 30)
+        answer(f"in-op {label} settled", {"first": first_id and action_state(first_id).get("state"),
+                                          "second": action_state(second_id).get("state")})
+
+    if "--no-dialogs" not in sys.argv:
+        check_in_op_dialog("human-TaskDialog-Id", DIALOG_TASK_ID_IN_OP, page_caller=False)
+        check_in_op_dialog("page-MessageBoxW", DIALOG_MSGBOX_IN_OP, page_caller=True)
+        check_in_op_dialog("page-TaskDialog-Id", DIALOG_TASK_ID_IN_OP, page_caller=True)
+        check_in_op_dialog("page-TaskDialog-no-Id", DIALOG_TASK_NO_ID_IN_OP, page_caller=True)
+
     if "--stop" in sys.argv:
         d.script("edit once more", EDIT, local, input={"name": f"DRIVE LOCAL ONLY {len(d.steps)}"})
         kept, pid = acceptance.sha256_file(Path(local["path"])), revit["session"]["process"]["pid"]
@@ -198,5 +283,5 @@ with Drive("stop-sync", needs="windows") as d:
                     found += [bool(row) for row in db.execute(f'select * from "{table}"').fetchall()
                               if "last-person" in map(str, row) and any("identity" in str(c) for c in row)]
         d.check("the sign-in is remembered", found, "no identity/last-person row in any pe.db")
-    if "--dialogs" not in sys.argv:
+    if not only_dialogs:
         d.check("the Desk lists recent models", late is None, str(late))

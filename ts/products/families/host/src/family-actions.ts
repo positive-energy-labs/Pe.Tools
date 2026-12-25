@@ -316,17 +316,11 @@ const planLeaf = z.object({
 });
 const plans = z.union([planLeaf, z.object({ kind: z.literal("batch"), items: z.array(planLeaf) })]);
 type Plan = z.infer<typeof planLeaf>;
-type SourceInput = Pick<
-  z.output<(typeof Agent.familyActions)["families.apply"]["input"]>,
-  "source" | "sources" | "familyNames" | "executionOptions"
->;
 
 const draftSources = (doc: Agent.FamiliesRouteDocument): Draft[] => {
   const names = [
     ...new Set(editedEntries(doc.cells).map(([cell]) => Agent.familyCellAddress(cell).familyName)),
   ].sort();
-  if (doc.patch.edit && names.length)
-    throw refused("Stage either a native Family Foundry patch or per-type cells, not both");
   if (doc.patch.edit)
     return [{ source: doc.patch.edit.value, executionOptions: doc.executionOptions }];
   if (!names.length) throw refused("No staged family edits");
@@ -340,19 +334,9 @@ const draftSources = (doc: Agent.FamiliesRouteDocument): Draft[] => {
     executionOptions: doc.executionOptions,
   }));
 };
-const sourcesFor = (input: SourceInput, doc: Agent.FamiliesRouteDocument) =>
+const sourcesFor = (sources: Draft[] | undefined, doc: Agent.FamiliesRouteDocument) =>
   Effect.try({
-    try: () =>
-      input.sources ??
-      (input.source
-        ? [
-            {
-              source: input.source,
-              familyNames: input.familyNames,
-              executionOptions: input.executionOptions,
-            },
-          ]
-        : draftSources(doc)),
+    try: () => sources ?? draftSources(doc),
     catch: (error) => (error instanceof Error ? refused(error.message) : refused(String(error))),
   });
 const selects = (value: unknown): boolean =>
@@ -364,7 +348,7 @@ const selects = (value: unknown): boolean =>
         )
       : typeof value === "string"
         ? value.trim() !== ""
-        : value === true;
+        : Boolean(value);
 const familiesToPlan = (specJson: string, asked: string[] | undefined) => {
   const entry = ([key]: [string, unknown], name: string) => key.toLowerCase() === name;
   const spec: Record<string, unknown> = JSON.parse(specJson);
@@ -412,7 +396,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     return opening;
   });
   const bindPlan = Effect.fn("Families.bindPlan")(function* (
-    input: SourceInput,
+    sources: Draft[] | undefined,
     work: Agent.WorkHandle,
     doc: Agent.FamiliesRouteDocument,
     opening: Opening,
@@ -421,31 +405,31 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     const scope = Agent.stagedFilter(doc);
     if (!scope) return yield* refused("Stage a scope before planning");
     const cells = editedEntries(doc.cells);
+    const edits = cells.length === 1 ? "grid edit" : "grid edits";
     if (doc.patch.edit && cells.length)
       return yield* refused(
-        "Stage either a native Family Foundry patch or per-type cells, not both",
+        `The patch ${doc.patch.edit.value.path} and ${cells.length} ${edits} cannot be written together. Ask Pea to remove the patch or to clear the ${edits}.`,
       );
     const process = yield* productIO("families.process", () => deps.process(opening.target));
-    return yield* Effect.forEach(yield* sourcesFor(input, doc), (draft) =>
+    return yield* Effect.forEach(yield* sourcesFor(sources, doc), (draft) =>
       Effect.gen(function* () {
         const sealed = yield* deps.compose(draft.source, pods);
         const source = yield* productDecode(sealedFamilySource, sealed.source, "families.source");
-        const hasPatch = Agent.isRecord(JSON.parse(sealed.specJson)?.patch);
-        if (!hasPatch && !draft.familyNames)
-          return yield* refused(
-            `${source.root.path} has no patch object, as a family model has none, so name the families it is for: sources: [{ source, familyNames }] in families.apply, or familyNames beside source in families.plan.`,
-          );
-        if (
-          doc.patch.edit &&
-          Agent.canonicalRouteInput(draft.source) !==
-            Agent.canonicalRouteInput(doc.patch.edit.value)
-        )
+        const staged = doc.patch.edit?.value;
+        if (staged && Agent.canonicalRouteInput(draft.source) !== Agent.canonicalRouteInput(staged))
           return yield* refused("Plan the exact native patch source staged in Families Work");
+        const hasPatch = Agent.isRecord(JSON.parse(sealed.specJson)?.patch);
+        if (!hasPatch && (staged || !draft.familyNames))
+          return yield* refused(
+            staged
+              ? `Only a family patch can be staged at patch.edit, a file with a patch object. ${source.root.path} has none.`
+              : `${source.root.path} has no patch object, as a family model has none, so name the families it is for: sources: [{ source, familyNames }] in families.apply, or familyNames beside source in families.plan.`,
+          );
         const generated =
           draft.familyNames?.length === 1
             ? familyStagedPatch(doc.cells, draft.familyNames[0]!)
             : null;
-        const consumed: Plan["sealed"]["consumed"] = doc.patch.edit
+        const consumed: Plan["sealed"]["consumed"] = staged
           ? { key: work.key, route: "families", cells: [], patch: true }
           : generated && Agent.canonicalRouteInput(generated.spec) === unstamped(source)
             ? { key: work.key, route: "families", cells: generated.keys }
@@ -596,7 +580,8 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     const opening = yield* open(ctx.target);
     const work = yield* scopedWork(input.work, opening.act.key);
     const doc = yield* readProductWork(familiesWork.schema, work);
-    const items = yield* bindPlan(input, work, doc, opening, yield* deps.pods(opening.target));
+    const sources = input.source && [{ ...input, source: input.source }];
+    const items = yield* bindPlan(sources, work, doc, opening, yield* deps.pods(opening.target));
     return {
       prepared: {
         ...(input.source ? items[0]! : { kind: "batch" as const, items }),
@@ -732,7 +717,8 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             );
           batch = saved.kind === "batch";
         } else {
-          const items = yield* bindPlan(input, work, doc, opening, pods);
+          const asked = input.sources ?? (input.source && [{ source: input.source }]);
+          const items = yield* bindPlan(asked, work, doc, opening, pods);
           const read = readPlan(opening, by);
           paired = yield* Effect.forEach(items, (item) =>
             preview(ctx.previewId, opening, item, read).pipe(
@@ -797,8 +783,25 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             };
           }),
         );
+        const leftOut = paired.flatMap(({ result }) =>
+          [result.plan].flat().flatMap(({ familyName, refusals }) => {
+            const reason = refusals.map(({ message }) => message).join(" ");
+            return refusals.length ? [{ familyName, reason }] : [];
+          }),
+        );
         const selected = leaves.filter((leaf) => leaf.included);
-        if (!selected.length) return yield* refused("No included family has changes to apply");
+        if (!selected.length) {
+          const unasked = paired.flatMap(({ result: { plan, included } }) =>
+            [plan].flat().filter((entry) => Object.hasOwn(included, String(entry.familyId))),
+          );
+          const why = [
+            ...leftOut.map(({ familyName, reason }) => `${familyName}: ${reason}`),
+            ...unasked.map(({ familyName }) => `${familyName}: not named in include`),
+          ];
+          return yield* refused(
+            `Nothing to write. ${why.join("; ") || "The families already have these values."}`,
+          );
+        }
         if (doc.takenAt) {
           const reading = yield* productIO("families.observation", () =>
             captures.latestFamilies(work.key),
@@ -819,6 +822,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
         return {
           batch,
           leaves: selected,
+          leftOut,
           work,
           takenAt: doc.takenAt,
           by,
@@ -834,6 +838,9 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
         : (p, opening, step) =>
             Effect.gen(function* () {
               const results = [];
+              const leftOut = [...p.leftOut];
+              const written: string[] = [];
+              const failed: string[] = [];
               let source = yield* productIO("families.observation", () =>
                 captures.latestFamilies(p.work.key),
               );
@@ -851,11 +858,30 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
                 const converged = new Set(
                   native.receipts.filter((x) => x.success && x.converged).map((x) => x.familyName),
                 );
-                if (!succeeded.size && !native.diagnostics.some((d) => d.code === "Cancelled"))
-                  return yield* refused(
-                    native.reason ?? "No family was applied",
-                    "family.apply.empty",
+                for (const { success, familyName, error, errors } of native.receipts)
+                  if (!success)
+                    failed.push(
+                      `${familyName} (${error || errors.join(", ") || "no reason given"})`,
+                    );
+                if (!succeeded.size && !native.diagnostics.some((d) => d.code === "Cancelled")) {
+                  const left = leftOut.map((row) => `${row.familyName} (${row.reason})`);
+                  const later = p.leaves
+                    .slice(results.length + 1)
+                    .flatMap(({ request }) => Object.values(request.familyNames));
+                  const says = Object.entries({
+                    Written: written,
+                    "Not started": later,
+                    "Failed or left out": [...left, ...failed],
+                  }).flatMap(([word, names]) =>
+                    names.length ? `${word}: ${names.join(", ")}.` : [],
                   );
+                  if (!native.receipts.length) says.push(native.reason ?? "No family was applied");
+                  return yield* refused(says.join(" "), "family.apply.empty");
+                }
+                written.push(...succeeded);
+                for (const familyName of Object.values(leaf.request.familyNames))
+                  if (!native.receipts.some((row) => row.familyName === familyName))
+                    leftOut.push({ familyName, reason: "stopped before it was written" });
                 const evidence = { kind: "op-attempt" as const, stepId: dispatched.stepId };
                 if (succeeded.size) {
                   yield* cache.invalidateScope(
@@ -922,7 +948,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
                   );
                 results.push({ executionContext: opening.act, native, ...readback });
               }
-              return p.batch ? { results } : results[0];
+              return p.batch ? { results, leftOut } : { ...results[0]!, leftOut };
             }),
     );
 
@@ -1139,12 +1165,11 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
   ) {
     const handle = yield* scopedWork(work);
     const doc = yield* readProductWork(familiesWork.schema, handle);
-    const drafts = yield* sourcesFor({}, doc);
-    const members = drafts.map(({ source }) => ({
-      pod,
-      path: source.path,
-      content: "content" in source ? source.content : "",
-    }));
+    const drafts = yield* sourcesFor(undefined, doc);
+    const members = drafts.flatMap(({ source }) =>
+      "content" in source ? [{ pod, path: source.path, content: source.content }] : [],
+    );
+    if (!members.length) return yield* refused("The staged patch is already a saved Pod file");
     return {
       prepared: { members, by: ctx.by, target: ctx.target },
       footprint: members.map(memberFootprint),

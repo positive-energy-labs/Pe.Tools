@@ -115,6 +115,7 @@ export async function sdkHost(
     dir,
     sdk,
     close,
+    machine: () => Context.get(ctx, MachineOwner).current(),
     run: (key: string, input: object, options: { id?: string; wait?: boolean } = {}) =>
       settle(
         journal

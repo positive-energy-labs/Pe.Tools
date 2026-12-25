@@ -18,12 +18,9 @@ async function opened() {
   await readFamilies(world);
   return {
     ...world,
-    async peaApplies(value: object) {
-      await world.peaStages([
-        { path: ["writeIntent", "families.apply", "edit"], value: { value } },
-      ]);
-      const preview = await world.peaDoes("families.apply.preview");
-      return { preview, applied: await world.peaDoes("families.apply") };
+    async peaApplies(request: object) {
+      const preview = await world.peaDoes("families.apply.preview", request);
+      return { preview, applied: await world.peaDoes("families.apply", request) };
     },
   };
 }
@@ -53,5 +50,24 @@ test.each<[string, object]>([
     expect(JSON.parse(said.preview)).toMatchObject({ ok: true });
     expect(JSON.parse(said.applied)).toMatchObject({ ok: true });
     expect(world.applied).toEqual(written);
+  },
+);
+
+test.each([
+  ["an empty list of names", [], "Name at least one family.", [[]]],
+  [
+    "a name in other capitals",
+    ["supply diffuser"],
+    "Families supply diffuser are outside the reviewed scope",
+    [],
+  ],
+])(
+  "Pea applies a family model for %s, and nothing is written",
+  async (_, familyNames, reason, asked) => {
+    const world = await opened();
+    const refused = await world.peaApplies({ sources: [{ source: familyModel, familyNames }] });
+    expect.soft(world.applied).toEqual([]);
+    expect.soft(world.planned).toEqual(asked);
+    expect(refused.preview).toContain(reason);
   },
 );

@@ -225,6 +225,8 @@ export const decisionsReadingSchema = z.object({
 });
 export type DecisionsReading = z.output<typeof decisionsReadingSchema>;
 export type RecordedStanding = DecisionsReading["decisions"][number];
+export const standsAsPersons = ({ inEffect }: RecordedStanding) =>
+  inEffect?.decision.proposedBy.kind === "person" || inEffect?.decision.acceptedBy !== undefined;
 const laterFirst = (a: DecisionFile, b: DecisionFile) =>
   a.decision.recordedAt === b.decision.recordedAt
     ? a.sha256 < b.sha256

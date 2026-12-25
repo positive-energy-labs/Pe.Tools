@@ -1,7 +1,14 @@
-import type { ControlledActive, DocumentInfo } from "@pe/host-contracts/pe-revit-contract";
+import type { ControlledActive } from "@pe/host-contracts/pe-revit-contract";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "vite-plus/test";
-import { openRevit, sessionCensus, type SdkReply } from "../../../tests/isolated-home/fake-sdk.ts";
+import {
+  openModel,
+  openRevit,
+  sessionCensus,
+  type SdkReply,
+} from "../../../tests/isolated-home/fake-sdk.ts";
 import { classifyRevitCliOpState } from "../src/local/sdk-cli-step.ts";
 import { errorOf, sdkHost } from "./sdk-host.ts";
 
@@ -261,6 +268,7 @@ test("stopping with an edited cloud model says Revit is still open and names the
 
 test("a forced stop whose exit was not confirmed may have run", async () => {
   const h = await host({
+    "session list": sessionCensus([frozenRevit]),
     "session stop": {
       exitCode: 1,
       diagnostics: [
@@ -276,32 +284,7 @@ test("a forced stop whose exit was not confirmed may have run", async () => {
   expect(errorOf(receipt)).toContain("may have run");
 });
 
-const openTower: DocumentInfo = {
-  centralFreshnessAtObservation: null,
-  centralPath: null,
-  changeRevision: 1,
-  fence: { incarnationId: "inc-1", keyEpoch: 1, openId: "open-Tower" },
-  hosts: null,
-  isActive: true,
-  isCloud: false,
-  isDetached: false,
-  isFamily: false,
-  isWorkshared: false,
-  key: "doc-tower" as DocumentInfo["key"],
-  kind: "project",
-  modelGuid: null,
-  observedAtUtc: "2026-12-24T10:00:00.000Z",
-  openId: "open-Tower",
-  path: "/models/Tower.rvt",
-  persistence: null,
-  projectGuid: null,
-  region: null,
-  source: "doc-tower" as DocumentInfo["source"],
-  stamp: { isModified: true, saves: 1 },
-  supportedActions: null,
-  title: "Tower",
-  window: null,
-};
+const openTower = openModel({ title: "Tower" });
 const frozenRevit = openRevit(revit, [openTower], { bridge: { unresponsive: true } });
 const silentRevit: ControlledActive = {
   ...openRevit(revit, []),
@@ -405,10 +388,112 @@ describe("force stopping a Revit that does not answer", () => {
     expect(receipt.consumes.map((item) => item.kind)).toEqual(["incarnation"]);
   });
 
-  test("a Revit that answers keeps its document check", async () => {
-    const answering = openRevit(revit, [openTower]);
-    const h = await host({ "session list": sessionCensus([answering]), "session stop": stopped });
+  const answering = {
+    ...openRevit(revit, [openTower]),
+    observedAtUtc: "2026-12-24T10:01:00.000Z",
+  };
+  const discarded = { unsaved: "discard", force: false };
+  const stuck: SdkReply = {
+    exitCode: 3,
+    diagnostics: [{ code: "session.stop-blocked", detail: "Revit did not exit within 90 seconds" }],
+    result: { id: revit.id, state: "refused", phase: "blocked", legs: [] },
+  };
+
+  test.each(["discard", "keep"])(
+    "refuses once Revit answers again, although the page last read it as silent (%s)",
+    async (unsaved) => {
+      const h = await host(
+        { "session list": sessionCensus([answering]), "session stop": stopped },
+        [frozenRevit],
+      );
+      const seen = (row: unknown) => {
+        const { observedAtUtc, bridge } = row as typeof answering;
+        const silent = "unresponsive" in bridge && bridge.unresponsive;
+        return `${observedAtUtc} ${silent ? "unresponsive" : "answers"}`;
+      };
+      const stored = seen(h.machine().revit.sessions?.[0]?.row);
+      const answer = await h.run("instances.stop", { unsaved, force: true }).then(
+        ({ state }) => state,
+        (error: Error) => error.message,
+      );
+      const lists = h.sdk.asked().filter((line) => line.startsWith("session list"));
+      expect([
+        `stored reading: ${stored}`,
+        `fresh reading: ${seen(answering)} (${lists.join("; ")})`,
+        ...stops(h),
+      ]).toEqual([
+        "stored reading: 2026-12-24T10:00:00.000Z unresponsive",
+        "fresh reading: 2026-12-24T10:01:00.000Z answers (session list --all --json; session list --id sdk-dialog --json)",
+      ]);
+      expect(answer).toContain("Revit answers again");
+      const receipt = await h.run("instances.stop", discarded);
+      expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+      expect(stops(h)).toHaveLength(1);
+      expect(stops(h)[0]).not.toContain("--force");
+    },
+  );
+
+  test.each([
+    ["discard", []],
+    ["keep", [{ name: "save", state: "skipped", detail: "no modified documents" }]],
+  ])("ends a Revit that answers but did not close when asked to (%s)", async (unsaved, legs) => {
+    const h = await host({
+      "session list": sessionCensus([answering]),
+      "session stop": { ...stuck, result: { ...(stuck.result as object), legs } },
+      "session stop --force": stopped,
+    });
+    const asked = await h.run("instances.stop", { unsaved, force: false });
+    expect(errorOf(asked)).toContain("session.stop-blocked");
     const receipt = await h.run("instances.stop", forced);
+    expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+    expect(stops(h).map((line) => line.includes("--force"))).toEqual([false, true]);
+  });
+
+  test("another process's failed stop, or a refused save, does not permit force", async () => {
+    const h = await host({ "session list": sessionCensus([answering]), "session stop": stuck });
+    await h.run("instances.stop", discarded);
+    const process = { ...answering.process, processStartUtc: "2026-12-24T11:00:00.000Z" };
+    const next = { selection: { id: revit.id }, process };
+    const say = (stop: SdkReply) =>
+      h.sdk.say({
+        replies: {
+          "session list": sessionCensus([{ ...answering, process }]),
+          "session stop": stop,
+        },
+      });
+    say(stopped);
+    await expect(h.run("instances.stop", { ...forced, session: next })).rejects.toThrow(
+      "Revit answers again",
+    );
+    say({
+      ...stuck,
+      diagnostics: [{ code: "session.unsaved-unsaveable", detail: "nothing was stopped: Tower" }],
+    });
+    await h.run("instances.stop", { unsaved: "keep", force: false, session: next });
+    await expect(h.run("instances.stop", { ...forced, session: next })).rejects.toThrow(
+      "Revit answers again",
+    );
+    expect(stops(h).some((line) => line.includes("--force"))).toBe(false);
+  });
+
+  test("unreadable receipts refuse a Revit that answers and do not hold back one that is silent", async () => {
+    const h = await host({ "session list": sessionCensus([answering]), "session stop": stuck });
+    await h.run("instances.stop", discarded);
+    const db = new DatabaseSync(join(h.dir, "pe.db"));
+    expect(db.prepare("UPDATE command SET receipt_json = 'null'").run().changes).toBe(1);
+    db.close();
+    await expect(h.run("instances.stop", forced)).rejects.toThrow("Revit answers again");
+    h.sdk.say({
+      replies: { "session list": sessionCensus([frozenRevit]), "session stop": stopped },
+    });
+    const receipt = await h.run("instances.stop", forced);
+    expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+    expect(stops(h).map((line) => line.includes("--force"))).toEqual([false, true]);
+  });
+
+  test("a normal stop that discards keeps its document check", async () => {
+    const h = await host({ "session list": sessionCensus([answering]), "session stop": stopped });
+    const receipt = await h.run("instances.stop", discarded);
     expect(receipt.state, errorOf(receipt)).toBe("succeeded");
     expect(receipt.consumes.find((item) => item.kind === "census")?.expected).toMatchObject([
       { key: "doc-tower" },
@@ -419,7 +504,8 @@ describe("force stopping a Revit that does not answer", () => {
       "session list": sessionCensus([openRevit(revit, [{ ...openTower, fence: null }])]),
       "session stop": stopped,
     });
-    await expect(torn.run("instances.stop", forced)).rejects.toThrow();
+    for (const input of [discarded, forced])
+      await expect(torn.run("instances.stop", input)).rejects.toThrow();
     expect(stops(torn)).toEqual([]);
   });
 });

@@ -145,7 +145,7 @@ export function useLifecycle({
   refusal,
 }: {
   session: MachineSession;
-  refusal?: string | null;
+  refusal: string | null;
 }): { verbs: ReactNode; strip: ReactNode } {
   const [stopOpen, setStopOpen] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);

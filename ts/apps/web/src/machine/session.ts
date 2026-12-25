@@ -4,16 +4,16 @@ import type { ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
 
 type SessionObservation = MachineSession["row"];
 
-export type Phase = "ready" | "booting" | "no add-in" | "unresponsive" | "gone" | "failed";
-
-export const PHASE_TONE: Record<Phase, "caution" | undefined> = {
+export const PHASE_TONE = {
   ready: undefined,
+  dialog: "caution",
   booting: undefined,
   "no add-in": "caution",
   unresponsive: "caution",
   gone: undefined,
   failed: "caution",
-};
+} as const;
+export type Phase = keyof typeof PHASE_TONE;
 
 export function processOf(row: SessionObservation): ProcessIdentity | null {
   switch (row.case) {
@@ -45,7 +45,8 @@ export const custodyOf = (row: SessionObservation) =>
 export function phaseOf(row: SessionObservation): Phase {
   switch (row.case) {
     case "controlled-active":
-      return row.bridge.bridge === "ready" && !row.bridge.unresponsive ? "ready" : "unresponsive";
+      if (row.bridge.bridge !== "ready" || row.bridge.unresponsive) return "unresponsive";
+      return row.dialogs ? "dialog" : "ready";
     case "controlled-pending":
       return "booting";
     case "observed-active":

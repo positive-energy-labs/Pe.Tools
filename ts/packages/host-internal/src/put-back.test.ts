@@ -1,5 +1,10 @@
 import type { ActionReceipt } from "@pe/host-contracts/agent";
-import { latestWritten, type StepCell, type WrittenCell } from "@pe/host-contracts/put-back";
+import {
+  latestWritten,
+  putBackWords,
+  type StepCell,
+  type WrittenCell,
+} from "@pe/host-contracts/put-back";
 import type { StepDispatched } from "@pe/host-core";
 import { Effect } from "effect";
 import { expect, test } from "vite-plus/test";
@@ -134,7 +139,15 @@ test.each<[string, readonly ActionReceipt[], readonly (readonly string[])[]]>([
     [write("w2", [cell("a", "2", "3")], "failed"), write("w1", [cell("a", "1", "2")])],
     [["w1", "a"]],
   ],
-  ["a value that was empty has nothing to go back to", [write("w1", [cell("a", null, "2")])], []],
+  ["a value that was blank is listed", [write("w1", [cell("a", null, "2")])], [["w1", "a"]]],
+  [
+    "a newer write Revit could not read back hides the older one",
+    [
+      receipt("w2", [{ act: "unread", value: cell("a", "2", "2") }]),
+      write("w1", [cell("a", "1", "2")]),
+    ],
+    [],
+  ],
   [
     "a value written again after a put-back is listed again",
     [
@@ -159,6 +172,29 @@ test("a receipt from another computer is refused, and one refusal sends nothing"
   expect(await take(history, "w1", ["a", "never-written"])).toMatchObject({
     failure: { problem: "made-up.put-back-superseded" },
   });
+});
+
+test("a blank value goes back only when Revit said before the write that it can", async () => {
+  const history = (canPutBack?: boolean) => [
+    receipt("w1", [{ act: "write", value: cell("a", null, "2"), canPutBack }]),
+  ];
+  expect(await take(history(true), "w1", ["a"])).toMatchObject({ _tag: "Success" });
+  for (const canPutBack of [false, undefined])
+    expect(await take(history(canPutBack), "w1", ["a"])).toMatchObject({
+      failure: {
+        problem: "made-up.put-back-blank",
+        message: expect.stringContaining("was blank; can't be put back"),
+      },
+    });
+});
+
+test("a put-back claims only what Revit holds afterwards", () => {
+  const value = cell("a", "1", "2");
+  const said = (current: WrittenCell["was"] | null) =>
+    putBackWords(value, { putBack: true, current });
+  expect(said(target("a", "1"))).toBe("Put back to 1.");
+  expect(said(target("a", "1.5"))).toBe("Put back, but Revit kept 1.5 instead of 1.");
+  expect(said(null)).toBe("Put back, but Revit could not read it back.");
 });
 
 test("an unclear answer from Revit is reported as unknown, never as done", async () => {

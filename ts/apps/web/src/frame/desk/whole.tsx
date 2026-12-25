@@ -41,7 +41,7 @@ function Body({
   const table = useRef<HTMLDivElement>(null);
   const line = useShellLine();
   const { face, toggle } = useFace();
-  const { sessions, idle, recents, years, failures } = useDeskReadings();
+  const { sessions, idle, recents, years, failures, refusal } = useDeskReadings();
   const launch = useRevitLaunch();
   const { start, setAsk, outcome } = launch;
   useEffect(() => {
@@ -86,7 +86,7 @@ function Body({
                 <span data-mono="">{revit.label}</span>
                 {sessions.map((session) =>
                   session.attachment?.session === revit.id ? (
-                    <RevitVerbs key={revit.id} session={session} />
+                    <RevitVerbs key={revit.id} {...{ session, refusal }} />
                   ) : null,
                 )}
               </div>
@@ -181,8 +181,8 @@ function WorkCard({ work }: { work: ShellLine["works"][number] }) {
   );
 }
 
-function RevitVerbs({ session }: { session: MachineSession }) {
-  const { verbs, strip } = useLifecycle({ session });
+function RevitVerbs(props: { session: MachineSession; refusal: string | null }) {
+  const { verbs, strip } = useLifecycle(props);
   return (
     <>
       <span className="flex min-w-0 flex-1 justify-end">{strip}</span>

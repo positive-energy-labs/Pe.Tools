@@ -1,5 +1,8 @@
 import { ductElements, linkSearch } from "../identity.ts";
-import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
+import { useRevitSubjectProps, useShowInRevit } from "@pe/web-kernel/revit/element-menu";
+import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
+import type { RecordInput } from "@pe/web-kernel/decisions";
+import { joinDecision } from "@pe/ducts-domain/ruling-review";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 
 import type {
@@ -11,11 +14,11 @@ import type {
   ReadingState,
   SubjectRefCode,
 } from "@pe/host-contracts/agent";
-import { cellTargetId, routeAddress } from "@pe/host-contracts/agent";
+import { cellTargetId, decisionKeyCode, routeAddress } from "@pe/host-contracts/agent";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import type { SubjectKey } from "@pe/web-kernel/attention";
 import { SubjectTextContext } from "@pe/web-kernel/attention";
-import { useMemo, type ReactNode, type RefObject } from "react";
+import { useMemo, useState, type ReactNode, type RefObject } from "react";
 import type { FansCalcData } from "./context.ts";
 import { valueOf, type WorkPatchError } from "../context.ts";
 import { issueOf, issueSubject } from "../cell-focus.ts";
@@ -54,6 +57,7 @@ export interface FansLedgerProps {
   readonly selected: readonly string[];
   readonly onSelect: (id: string) => void;
   readonly onEdit: (writes: readonly CellWrite[], label?: string) => Promise<WorkPatchError>;
+  readonly onRecord: (input: RecordInput) => Promise<string | null>;
 }
 
 export function useCalcData(
@@ -167,8 +171,12 @@ function LedgerContent({
   selected: selectedIds,
   onSelect,
   onEdit,
+  onRecord,
   snapshot,
 }: FansLedgerProps & { snapshot: DuctSnapshot }) {
+  const show = useShowInRevit();
+  const observation = useNativeObservation();
+  const [said, setSaid] = useState<string | null>(null);
   const nativeElement = (id: number) => {
     const e = [...snapshot.nodes, ...snapshot.segments].find((e) => e.id === id);
     if (!e) throw Error(`Element ${id} is unavailable`);
@@ -222,22 +230,19 @@ function LedgerContent({
       fittingOf: (key) => sheet?.inputs?.fittings.find((f) => f.key === key) ?? null,
       tableTitles: sheet?.inputs?.tableTitles ?? {},
     });
-    const labelled = (verb: string) => verb;
     const linkTo = (action: CloserAction | null | undefined): CloserLink | null => {
       if (!action || !DUCTS_FIXES.has(action.kind)) return null;
       const name = nameOf(blocker.elementId);
       const what =
         action.kind === "encounter"
           ? `encounter ${name}`
-          : action.kind === "rule"
-            ? `join ${name}`
-            : action.kind === "cap"
-              ? `end ${name}`
-              : action.kind === "price"
-                ? `assignment ${action.family}`
-                : action.kind === "table"
-                  ? `table ${action.rule}`
-                  : `fitting ${name}`;
+          : action.kind === "cap"
+            ? `end ${name}`
+            : action.kind === "price"
+              ? `assignment ${action.family}`
+              : action.kind === "table"
+                ? `table ${action.rule}`
+                : `fitting ${name}`;
       return {
         says: `Fix in /duct-systems: ${what} ›`,
         href: ductsLink(
@@ -249,45 +254,30 @@ function LedgerContent({
         ),
       };
     };
-    const own = (link: CloserLink | null, action: CloserAction | null) => (link ? null : action);
     const link = closer.link ?? linkTo(closer.action) ?? linkTo(closer.choices?.[0]?.action);
+    const bind = <
+      T extends {
+        link?: CloserLink | null;
+        action: CloserAction | null;
+        refusal: string | null;
+        verb: string;
+      },
+    >(
+      part: T,
+      l = part.link ?? linkTo(part.action),
+    ) => ({
+      ...part,
+      link: l,
+      action: l ? null : part.action,
+      refusal: l ? null : part.refusal,
+      verb: l ? l.says : part.verb,
+    });
     return {
-      ...closer,
-      link,
-      action: own(link, closer.action),
+      ...bind(closer, link),
       input: link ? null : closer.input,
-      refusal: link ? null : closer.refusal,
-      verb: link ? link.says : labelled(closer.verb),
-      secondary:
-        closer.secondary &&
-        (() => {
-          const l = closer.secondary.link ?? linkTo(closer.secondary.action);
-          return {
-            ...closer.secondary,
-            link: l,
-            action: own(l, closer.secondary.action),
-            refusal: l ? null : closer.secondary.refusal,
-            verb: l ? l.says : labelled(closer.secondary.verb),
-          };
-        })(),
-      crossing:
-        closer.crossing &&
-        (() => {
-          const l = linkTo(closer.crossing.action);
-          return {
-            ...closer.crossing,
-            link: l,
-            action: own(l, closer.crossing.action),
-            refusal: l ? null : closer.crossing.refusal,
-            verb: l ? l.says : labelled(closer.crossing.verb),
-          };
-        })(),
-      choices: link
-        ? null
-        : closer.choices?.map((choice) => ({
-            ...choice,
-            verb: labelled(choice.verb),
-          })),
+      secondary: closer.secondary && bind(closer.secondary),
+      crossing: closer.crossing && bind(closer.crossing, linkTo(closer.crossing.action)),
+      choices: link ? null : closer.choices,
     };
   };
   const at = (cell: string, id: number) => ({
@@ -326,13 +316,27 @@ function LedgerContent({
         inputs: state.inputs,
         busy: busy,
         loading: calc.state === "refreshing",
-        error: null,
+        error: said,
         setFlow: (id, cfm) => {
           const target = at("flows", id);
           return onEdit([cfm === null ? { target, clear: true } : { target, value: cfm }]);
         },
         closerOf: closerOf,
-        close: (closer: Closer) => onEdit(writesOf([closer]), closer.verb),
+        close: async (closer: Closer) => {
+          const { action } = closer;
+          if (action?.kind === "select") {
+            const shown = await show(observedElements(observation, [...action.ids]), true);
+            return setSaid(shown.kind === "action" ? null : shown.message);
+          }
+          if (action?.kind !== "rule") return onEdit(writesOf([closer]), closer.verb);
+          const decision = joinDecision(snapshot, action.pair, closer.says);
+          setSaid(
+            await onRecord({
+              decision,
+              saw: [...(value?.rulings.saw?.[decisionKeyCode(decision.key)] ?? [])],
+            }),
+          );
+        },
         closeMany: (closers: readonly Closer[]) => onEdit(writesOf(closers)),
         focusedBlocker: issueOf(selected) || null,
         focusBlocker: (issue: string | null) => {

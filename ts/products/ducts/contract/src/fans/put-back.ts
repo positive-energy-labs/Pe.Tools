@@ -40,7 +40,7 @@ export function* fanStepCells({
 }
 
 export const writtenValues = (newestFirst: readonly ActionReceipt[]): WrittenFanValue[] =>
-  latestWritten(newestFirst, fanStepCells);
+  latestWritten(newestFirst, fanStepCells).filter(({ stays }) => !stays);
 
 const OTHER_WRITES: Readonly<Record<string, string>> = {
   fitting: "stored loss results",

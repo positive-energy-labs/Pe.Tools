@@ -252,7 +252,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           ? undefined
           : yield* selectPreviewReceipt(ctx, previewKey, opening, handle);
         const authored = yield* productTry("domain.refused", () =>
-          contract.writeBoundary.derive(doc),
+          contract.writeBoundary.derive(doc, admission),
         );
         const retirementCells: RetirementCellSpec[] = [];
         const p = yield* prepare({

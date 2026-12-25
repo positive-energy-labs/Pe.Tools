@@ -221,6 +221,21 @@ export function updatePlanRefusal({
   return blockers.length ? "This update is blocked. Check for updates again." : null;
 }
 
+export function dialogWords(
+  dialogs: NonNullable<Extract<MachineSession["row"], { case: "controlled-active" }>["dialogs"]>,
+) {
+  const w = dialogs.windows.find((x) => x.modal) ?? dialogs.windows[0];
+  const body = w ? (w.body?.length ? w.body : w.childTexts) : [];
+  const parts = [
+    w?.title.trim(),
+    body
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(" "),
+  ].filter(Boolean);
+  return parts.length ? parts.map((s) => `"${s}"`).join(": ") : "a dialog";
+}
+
 export function attention(machine: Machine): string[] {
   const out: string[] = [];
   const plan = planWaits(machine);
@@ -231,6 +246,6 @@ export function attention(machine: Machine): string[] {
   }
   for (const session of machine.revit.sessions ?? [])
     if (session.row.case === "controlled-active" && session.row.dialogs)
-      out.push(`Revit ${session.row.year} shows a dialog`);
+      out.push(`Revit ${session.row.year} waits on ${dialogWords(session.row.dialogs)}`);
   return out;
 }

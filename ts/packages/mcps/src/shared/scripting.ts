@@ -72,6 +72,7 @@ export function unwrapDoOutcome(key: string, outcome: CapabilityActOutcome): unk
         id: outcome.actionId,
         key: key.replace(/^op:/, ""),
         acceptance: "admitted",
+        reason: outcome.reason,
       });
     throw Object.assign(Error(outcome.reason), { refusal: outcome });
   }

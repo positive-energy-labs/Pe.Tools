@@ -6,6 +6,7 @@ import {
   checkReading,
   decisionKey,
   decisionKeyCode,
+  standsAsPersons,
   type DecisionsReading,
   type DecisionSubject,
   type InputsCheck,
@@ -133,4 +134,20 @@ export function rulingReviews(
       : { state: "unchanged" };
     return [{ ...review, check }];
   });
+}
+
+export function countedJoins(snapshot: Parameters<typeof ductEnds>[0], held: DecisionsReading) {
+  const moved = new Set(
+    rulingReviews(snapshot, held).flatMap((r) => (r.check.state === "changed" ? [r.ruling] : [])),
+  );
+  const drop = ({ key, inEffect }: RecordedStanding) =>
+    key.ruling === "join" &&
+    inEffect?.decision.kind === "value" &&
+    inEffect.decision.value === "connect" &&
+    moved.has(inEffect.sha256);
+  const decisions = held.decisions.filter((r) => !drop(r));
+  const note = held.decisions.some((r) => drop(r) && standsAsPersons(r))
+    ? "A recorded join stopped counting because an end moved since it was recorded; treat it as joined again or draw it in Revit."
+    : undefined;
+  return { ...held, decisions, note };
 }

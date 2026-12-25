@@ -6,13 +6,14 @@ import {
   openFanCalcSchema,
 } from "@pe/ducts-contract/product/fans";
 import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
-import { subjectOf } from "@pe/host-contracts/agent";
+import { decisionKeyCode, subjectOf } from "@pe/host-contracts/agent";
 import { calcSnapshot } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { mergeSnapshots } from "@pe/ducts-domain/system-reads";
 import { DUCTS_IDS_PER_READ } from "@pe/ducts-contract/reading";
 import { recordedRulings, rulingsNote } from "@pe/ducts-domain/rulings";
 import { calcState } from "@pe/ducts-domain/fans/calc/state";
 import { designLayers, rosterInputsFor } from "../index.ts";
+import { countedJoins } from "../duct-systems/ruling-reviews.ts";
 import { stateCells } from "@pe/host-contracts/agent/slots";
 import { fansDomainSlot } from "@pe/ducts-domain/fans/slots";
 import { Refused } from "@pe/host-core";
@@ -102,6 +103,7 @@ export const fansCalc = defineRead(
     }
     const data = { opened, rows, fans, geometry };
     const snapshot = mergeSnapshots(data.geometry.map((part) => part.body));
+    const moved = snapshot ? countedJoins(snapshot, saved.decisions).note : undefined;
     const payload = {
       open: data.opened[0] ?? null,
       opened: [...data.opened],
@@ -112,10 +114,17 @@ export const fansCalc = defineRead(
       settings: { ducts: settings },
       fans: { ...data.fans, rows: data.rows },
       rulings: {
-        note: rulingsNote(saved.decisions),
+        note: rulingsNote(saved.decisions) ?? moved,
         roles: Object.fromEntries(
           recordedRulings(saved.decisions).flatMap(({ segment, key, value }) =>
-            segment === "roles" && value && value !== "ignore" ? [[key, value]] : [],
+            segment === "roles" && (value === "fan" || value === "passive") ? [[key, value]] : [],
+          ),
+        ),
+        saw: Object.fromEntries(
+          saved.decisions.decisions.flatMap((r) =>
+            r.key.ruling === "join" && r.replaces.length
+              ? [[decisionKeyCode(r.key), [...r.replaces]]]
+              : [],
           ),
         ),
       },
