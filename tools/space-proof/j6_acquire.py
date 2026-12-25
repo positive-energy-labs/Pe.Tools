@@ -1006,7 +1006,7 @@ def run_live(args: argparse.Namespace) -> int:
     if os.name != "nt":
         needs = json.dumps(
             {
-                "capability": "windows-desk",
+                "capability": "windows",
                 "ref": plan["commit"],
                 "argv": [sys.executable, "tools/space-proof/j6_acquire.py", "--run", *sys.argv[2:]],
             }

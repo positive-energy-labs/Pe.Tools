@@ -12,7 +12,7 @@ Spec: crusade living-project-20261217 wave1-rehearse-prep.md §6.2. The NUnit fi
 dotnet/Pe.Revit.Tests/Proofs/Rehearsal and write arm-<name>.json into the folder named by PE_REHEARSE_PROBE_OUT
 (or the pointer file %TEMP%/pe-rehearse-probe.out this script writes, in case pe-revit test does not pass the env on).
 Every live verb tears down in `finally` and then runs `check`; its exit code is the check's. Off Windows each live verb
-prints one NEEDS {"capability":"windows-desk",...} line and exits 5.
+prints one NEEDS {"capability":"windows",...} line and exits 5.
 
 Artifact folder (default .artifacts/rehearse/<run>):
     run.json        {run, verb, commit, dispatched_utc, ended_utc, exit_code, arms: [names]}
@@ -304,7 +304,7 @@ def judge_arm(name: str, arm: dict, bad: Callable[[str, str], None]) -> None:
 
 
 def needs(argv: list[str]) -> int:
-    print("NEEDS " + json.dumps({"capability": "windows-desk", "ref": "HEAD", "argv": argv}), flush=True)
+    print("NEEDS " + json.dumps({"capability": "windows", "ref": "HEAD", "argv": argv}), flush=True)
     return 5
 
 

@@ -378,7 +378,7 @@ def accept(run: str) -> Path:
 
 
 def needs(argv: list[str]) -> int:
-    print("NEEDS " + json.dumps({"capability": "windows-desk", "ref": "HEAD", "argv": argv}), flush=True)
+    print("NEEDS " + json.dumps({"capability": "windows", "ref": "HEAD", "argv": argv}), flush=True)
     return 5
 
 
