@@ -173,16 +173,34 @@ try {
     const typeSetting = async (label: string, words: string) => {
       if (!words) return;
       const selector = `[data-sheet-cell="${label}"] ${VALUE}`;
+      const editor = `${selector} input`;
       await wheelToSetting(page, label);
-      await wait(`focus ${label}`, async () => (await input.click(selector)).outcome === "done");
-      await input.press(words[0]!);
+      const opened = () =>
+        page.evaluate((sel) => !!document.querySelector(`${sel}:not([readonly])`), editor);
+      await wait(`open ${label} for editing`, async () => {
+        if (await opened()) return true;
+        const first = await input.press(words[0]!, { target: selector });
+        return first.outcome === "done" && (await opened());
+      }).catch(async (error) => {
+        const cell = await page.evaluate((sel) => {
+          const at = document.querySelector<HTMLElement>(sel);
+          return {
+            hint: at?.dataset.hint ?? null,
+            focused: document.activeElement?.tagName ?? null,
+          };
+        }, selector);
+        throw new Error(`${label} editor did not open: ${JSON.stringify(cell)}`, { cause: error });
+      });
       if (words.length > 1) {
         await wait(
           `type ${words} into ${label}`,
-          async () => (await input.type(`${selector} input`, words.slice(1))).outcome === "done",
+          async () => (await input.type(editor, words.slice(1))).outcome === "done",
         );
       }
-      await input.press("Enter");
+      await wait(
+        `commit ${label}`,
+        async () => (await input.press("Enter", { target: editor })).outcome === "done",
+      );
       await wait(`${label} staged`, async () =>
         page.evaluate(
           (sel) => document.querySelector<HTMLElement>(sel)?.dataset.staged === "human",
