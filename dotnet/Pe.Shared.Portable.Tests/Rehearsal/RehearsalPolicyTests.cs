@@ -35,11 +35,13 @@ public sealed class RehearsalPolicyTests {
     public void A_script_preview_runs_on_a_detached_or_standalone_document() =>
         Assert.That(RehearsalPolicy.ScriptPreviewRefusal(false, false, false), Is.Null);
 
-    [Test]
-    public void A_rollback_mentions_reservations_only_on_a_model_attached_to_its_central() => Assert.Multiple(() => {
-        Assert.That(RehearsalPolicy.RolledBackNote(true), Does.Contain("may still be reserved for you").And.Contain("synchronize").And.Contain("relinquish"));
-        Assert.That(RehearsalPolicy.RolledBackNote(false), Is.Empty);
-    });
+    [TestCase(true, true, false, true)]
+    [TestCase(true, false, true, true)]
+    [TestCase(true, false, false, false)]
+    [TestCase(false, true, true, false)]
+    public void A_run_mentions_reservations_only_when_attached_to_a_central_and_undone_or_failed(bool attached, bool rolledBack, bool failed, bool said) =>
+        Assert.That(RehearsalPolicy.ReservationNote(attached, rolledBack, failed), Is.EqualTo(said
+            ? " If the script edited elements, they may still be reserved for you until you synchronize with central and relinquish them." : ""));
 
     [Test]
     public void Recipe_sha_is_always_computed_canonically_and_refuses_mismatched_caller_hash() {

@@ -20,8 +20,8 @@ public static class RehearsalPolicy {
             + "Preview in a detached copy: open the file in Revit with Detach from Central, or use instances.open with copy: true and into.start."
         : "A rollback preview requires a writable document without an open transaction.";
 
-    public static string RolledBackNote(bool attachedToCentral) => attachedToCentral
-        ? " Elements the script touched may still be reserved for you until you synchronize with central and relinquish them." : "";
+    public static string ReservationNote(bool attachedToCentral, bool rolledBack, bool failed) => attachedToCentral && (rolledBack || failed)
+        ? " If the script edited elements, they may still be reserved for you until you synchronize with central and relinquish them." : "";
 }
 
 public static class RehearsalIdentityRules {

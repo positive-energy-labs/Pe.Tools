@@ -315,7 +315,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(result.Changes!.Kept, Is.False);
                 Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "OwnedByCurrentUser")));
                 Assert.That(after.OwnedElements, Is.EqualTo(2));
-                Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Contain(RehearsalPolicy.RolledBackNote(true)));
+                Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Contain(RehearsalPolicy.ReservationNote(true, true, true)));
                 Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
                 Assert.That(after.OwnedWorksets, Is.Empty);
                 Assert.That(afterSync.OwnedElements, Is.Zero, "a synchronize that relinquishes gives back whatever the run borrowed");
@@ -349,6 +349,32 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(before.OwnedElements, Is.Zero, "the local starts with nothing reserved");
                 Assert.That(after, Is.EqualTo(before with { OwnedWorksets = after.OwnedWorksets }));
                 Assert.That(after.OwnedWorksets, Is.EqualTo(before.OwnedWorksets));
+            });
+        } finally { CloseLocal(document); }
+    }
+
+    [Test]
+    public void Workshared_transact_that_throws_keeps_its_reservations_and_says_so() {
+        var (document, _, _) = LocalOfCentral("ws-transact");
+        try {
+            var level = new FilteredElementCollector(document).OfClass(typeof(Level)).FirstElementId();
+            var info = document.ProjectInformation.Id;
+            var before = Workshared.Of(document, level, info);
+            var (_, read) = Run(document, "WriteLine(doc!.ProjectInformation.Name);", "workshared-read");
+            var (ran, result) = Run(document, BorrowTwo.Replace("});", Throw + "\n});"), "workshared-transact-throw");
+            var after = Workshared.Of(document, level, info);
+            Row("workshared-transact-throw", new { before, after, touched = ran.Touched, status = result.Status.ToString(), changes = result.Changes, read = read.Changes });
+            Assert.Multiple(() => {
+                Assert.That(read.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded));
+                Assert.That(read.Changes!.Summary, Does.Contain("No committed element changes").And.Not.Contain("reserved"));
+                Assert.That(before.OwnedElements, Is.Zero, "the local starts with nothing reserved");
+                Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
+                Assert.That(Said(result, "runtime", ScriptDiagnosticSeverity.Error).Single(), Does.Contain("PROOF-THROW"));
+                Assert.That(after.Model, Is.EqualTo(before.Model));
+                Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "OwnedByCurrentUser")));
+                Assert.That(result.Changes!.Kept, Is.False);
+                Assert.That(result.Changes.Summary, Does.Contain("No committed element changes").And.EndWith(RehearsalPolicy.ReservationNote(true, false, true)));
+                Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
             });
         } finally { CloseLocal(document); }
     }
