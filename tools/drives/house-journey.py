@@ -19,11 +19,21 @@ USES = ("CFMSupplyActual", "CFMSupplyCooling", "CFMSupplyHeating")
 FIELDS = (*USES, "RegistersCalculated", "VentilationCFM", "PeopleNumber", "LightingWatts", "EquipmentSensible", "EquipmentLatent")
 IMPORTED, CALCULATED = "Imported (RHVAC)", "Calculated (Manual J — not ACCA approved)"
 
-MADE_UP = """import { writeFileSync } from "node:fs";
-import { tables } from "./products/loads/domain/src/made-up-tables.fixture.ts";
-import { house } from "./products/loads/domain/src/two-room-house.fixture.ts";
-for (const [name, value] of Object.entries({ tables, house: { ...house, ventilation: [] } }))
-  writeFileSync(`${process.argv.at(-1)}/${name}.json`, JSON.stringify(value));
+CALC_INPUTS = """import { readFileSync, writeFileSync } from "node:fs";
+import { createJiti } from "jiti";
+const jiti = createJiti(process.cwd() + "/package.json");
+const [out, firm] = process.argv.slice(1);
+const { house } = await jiti.import("./products/loads/domain/src/two-room-house.fixture.ts");
+writeFileSync(`${out}/house.json`, JSON.stringify({ ...house, ventilation: [] }));
+if (firm) {
+  const { Schema } = await jiti.import("effect");
+  const { tablesSchema } = await jiti.import("./products/loads/domain/src/tables.ts");
+  const value = JSON.parse(readFileSync(firm, "utf8").replace(/^\uFEFF/u, ""));
+  if (!Schema.is(tablesSchema)(value)) throw new Error("The firm tables do not match the Manual J input schema");
+} else {
+  const { tables } = await jiti.import("./products/loads/domain/src/made-up-tables.fixture.ts");
+  writeFileSync(`${out}/tables.json`, JSON.stringify(tables));
+}
 """
 CENTRES = """using Autodesk.Revit.DB;
 Result(((Newtonsoft.Json.Linq.JArray)Input["views"]!).Select(id => (ViewPlan)doc.GetElement(id.ToString())).Select(view => {
@@ -53,6 +63,12 @@ with Drive("house-journey") as d:
     asked.add_argument("reports", nargs=2, type=Path)
     asked.add_argument("--tables", type=Path)
     options, _ = asked.parse_known_args()
+    d.check("both report files exist", all(report.is_file() for report in options.reports))
+    made = d.evidence / "made-up"
+    made.mkdir(exist_ok=True)
+    d.command("prepare the calculation inputs", "node", "--input-type=module", "-e", CALC_INPUTS, made,
+              *([options.tables.resolve()] if options.tables else []), cwd="ts")
+    home, tables = made / "house.json", options.tables or made / "tables.json"
     d.command("build the report reader", "python", "tools/workstation.py", "with-sdk-source", "--", "dotnet", "build",
               "dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "-c", "Debug.R25", "-v", "q", limit=1200)
     d.setup("--web", "--model", f"{options.alias}=A.rvt")
@@ -170,10 +186,6 @@ with Drive("house-journey") as d:
     d.check("the two settled rooms left Report changes", set(earlier["acceptedFor"]) - set(rest["acceptedFor"]) == {kept["subject"], taken["subject"]})
 
     # Loads: refused without tables, then the two kinds side by side.
-    made = d.evidence / "made-up"
-    made.mkdir(exist_ok=True)
-    d.command("write the made-up house and tables", "node", "--input-type=module", "-e", MADE_UP, made, cwd="ts")
-    home, tables = made / "house.json", options.tables or made / "tables.json"
     calculate = lambda name, status: d.http(name, "POST", "/call", {"key": "loads.calculated", "request": {"path": str(home)}}, status=status, limit=600)
     refusal = json.dumps(calculate("calculate without tables", 422))
     d.check("the refusal says the firm has no tables", "Manual J tables are not installed for this firm." in refusal, refusal)
