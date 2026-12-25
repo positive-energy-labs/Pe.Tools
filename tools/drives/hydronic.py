@@ -22,7 +22,8 @@ SAVE = """var options = new Autodesk.Revit.DB.SaveAsOptions();
 if (doc.IsWorkshared) options.SetWorksharingOptions(new Autodesk.Revit.DB.WorksharingSaveAsOptions { SaveAsCentral = true });
 doc.SaveAs(Arg<string>("path"), options);
 Result(true);"""
-# Revit lists and posts its own commands, Undo included, only for the window in front. A drive opens its model without one.
+# Without a window in front, Revit listed no Undo command (one run). Bringing the copy to the front has not passed in Revit yet: on a
+# firm model it ran 10 minutes without an end, cause unknown, so it gets 3 minutes.
 ACTIVATE = 'Result(app.OpenAndActivateDocument(Arg<string>("path")).Document.Title);'
 UNLOAD = """using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
@@ -61,7 +62,7 @@ with Drive("hydronic") as d:
     saved = d.root / "docs" / f"{d.tag}hydronic-saved.rvt"
     d.script("save the copy under its own name", SAVE, doc, input={"path": str(saved)})
     doc = d.document(saved.name)
-    d.script("bring the copy to the front in Revit", ACTIVATE, doc, input={"path": str(saved)})
+    d.script("bring the copy to the front in Revit", ACTIVATE, doc, input={"path": str(saved)}, limit=180)
     doc = d.document(saved.name)
     d.act("bind the copy to the run's project folder", "project.home.set", {"path": project}, doc)
 
