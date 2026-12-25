@@ -221,7 +221,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
   yield* refresh(false);
   yield* Effect.forkScoped(
     Stream.runForEach(fleet.events, (event) => {
-      if (event.type === "document-changed") return askMachine;
+      if (event.type === "document-changed") return Effect.void;
       inventoryInput.current = event;
       if (event.type === "session-ended") {
         knownSessions.delete(event.sessionId);
