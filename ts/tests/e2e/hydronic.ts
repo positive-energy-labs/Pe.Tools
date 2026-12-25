@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gestures, openBrowser } from "@pe/browser";
 import { log, until } from "./crossing-page.ts";
 
 const [origin, target, out, step] = process.argv.slice(2);
 assert.ok(
-  origin && target && out && step && /^(apply|record-and-apply|undo)$/.test(step),
-  "usage: hydronic.ts <host origin> <document key> <folder> <apply|record-and-apply|undo>",
+  origin && target && out && step && /^(record-and-apply|undo|unflagged|flagged)$/.test(step),
+  "usage: hydronic.ts <host origin> <document key> <folder> <record-and-apply|undo|unflagged|flagged>",
 );
 
 const browser = await openBrowser({ mode: "headless" });
@@ -68,6 +68,44 @@ try {
     })()`);
     assert.ok(posted.key, `no Revit undo command: ${JSON.stringify(posted)}`);
     log(`PASS posted ${posted.key}`);
+  } else if (step !== "record-and-apply") {
+    const { element, next } = JSON.parse(readFileSync(join(out, "hydronic-pipe.json"), "utf8")) as {
+      element: string;
+      next: number;
+    };
+    const recorded = async () =>
+      (
+        (await inPage(`(await (await win.pe.cells()).recorded("chosen")).values ?? []`)) as {
+          element: string;
+          value: number;
+          review: { state: string; changes?: { field: string }[] } | null;
+        }[]
+      ).find((row) => row.element === element);
+    const state = step === "flagged" ? "changed" : "unchanged";
+    await wait(
+      `the recorded choice is ${state}`,
+      async () => (await recorded())?.review?.state === state,
+    );
+    const kept = await recorded();
+    assert.equal(kept?.value, next, "the recorded diameter moved");
+    if (step === "flagged") {
+      assert.ok(
+        kept.review?.changes?.some(({ field }) => field === "Flow"),
+        `flagged, but not for its flow: ${JSON.stringify(kept.review)}`,
+      );
+      await wait("the Page says what changed", () =>
+        inPage(`[...doc.querySelectorAll("[role=alert]")].some((at) => {
+          if (!at.textContent.includes("Needs review: Flow was")) return false;
+          at.scrollIntoView({ block: "center" });
+          return true;
+        })`),
+      );
+    } else
+      assert.ok(
+        !(await inPage(`doc.querySelector("article").innerText.includes("Needs review")`)),
+        "flagged before anything changed",
+      );
+    await input.shot(join(out, `hydronic-${step}.png`));
   } else {
     const choice = await inPage(`(() => {
       for (const row of doc.querySelectorAll("tbody tr")) {
@@ -94,13 +132,11 @@ try {
       (await chosen()).some(({ value }: { value: number }) => value === choice.next),
     );
     const [{ element }] = await chosen();
-    if (step === "record-and-apply") {
-      await focus(`doc.querySelector("article > label input")`);
-      for (const key of "Hydronic drive") await input.press(key);
-      await focus(button("Record", row));
-      await input.press("Enter");
-      await says("the choice is recorded", `Recorded ${choice.next} mm for ${choice.pipe}`);
-    }
+    await focus(`doc.querySelector("article > label input")`);
+    for (const key of "Hydronic drive") await input.press(key);
+    await focus(button("Record", row));
+    await input.press("Enter");
+    await says("the choice is recorded", `Recorded ${choice.next} mm for ${choice.pipe}`);
     await input.shot(join(out, "hydronic-chosen.png"));
     await focus(button("Apply chosen diameters"));
     await input.press("Enter");
