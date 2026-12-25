@@ -458,7 +458,14 @@ LANE_TS = HERE.parents[2] / 'ts/scripts/lane.ts'
 
 
 class LaneTests(unittest.TestCase):
+    def needs_memory_for(self, jobs):
+        """A lane also waits for free memory, so on a full machine these tests would wait with it, some of them for ever."""
+        room, free = R.HEADROOM + (jobs * R.BUDGETS['build'] + 1) * R.GIB, min(R.capacity())
+        if free < room:
+            self.skipTest(f'{free / R.GIB:.1f} GiB is free; {jobs} job(s) at once need {room / R.GIB:.0f}')
+
     def setUp(self):
+        self.needs_memory_for(1)
         self.temp = tempfile.TemporaryDirectory(prefix="pe-lane-test-", ignore_cleanup_errors=True)
         self.home = Path(self.temp.name).resolve()
         clean = {k: v for k, v in os.environ.items() if not k.startswith('PE_MACHINE_')
@@ -508,6 +515,7 @@ class LaneTests(unittest.TestCase):
                 self.assertIn(f"{R.LANES[kinds[0]]} lane", waited)
 
     def test_the_two_lanes_run_together(self):
+        self.needs_memory_for(2)
         spans, _ = self.intervals('suite', 'build')
         self.assertLess(spans[1][0], spans[0][1])
 
@@ -562,7 +570,8 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(self.done(self.start('node', '--input-type=module', '-e', script))[0].strip(), 'false')
 
     def test_a_child_that_outlives_its_command_does_not_keep_the_lane(self):
-        leave = ('import subprocess,sys; print(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], close_fds=False,'
+        # Elsewhere the child may inherit the lane's lock file. Windows has none, and there it would hold this test's own output pipe open.
+        leave = ('import subprocess,sys; print(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], close_fds=sys.platform == "win32",'
                  'start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)')
         node = (f'import {{ execFileSync }} from "node:child_process"; const {{ takeLane }} = await import({json.dumps(LANE_TS.as_uri())});'
                 f'await takeLane("build"); console.log(execFileSync({json.dumps(sys.executable)}, ["-c", {json.dumps(leave)}], {{ encoding: "utf8" }}))')
