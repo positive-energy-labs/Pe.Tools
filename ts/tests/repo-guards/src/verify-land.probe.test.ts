@@ -91,10 +91,10 @@ test("every suite reports its commit and exact counts, and all green ends green"
   expect(summary).toBe(
     [
       `GREEN  ${commit}  1 checks without test counts: lint`,
-      `GREEN  ${commit}  test @pe/browser: 33 passed, 0 failed, 1 skipped`,
-      `GREEN  ${commit}  node scripts: 10 passed, 0 failed, 1 skipped`,
-      `GREEN  ${commit}  test Portable: 507 passed, 0 failed, 2 skipped`,
-      `GREEN  ${commit}  test @pe/host: 52 passed, 0 failed, 1 skipped`,
+      `GREEN  ${commit}  test @pe/browser: 33 passed, 0 failed, 1 SKIPPED`,
+      `GREEN  ${commit}  node scripts: 10 passed, 0 failed, 1 SKIPPED`,
+      `GREEN  ${commit}  test Portable: 507 passed, 0 failed, 2 SKIPPED`,
+      `GREEN  ${commit}  test @pe/host: 52 passed, 0 failed, 1 SKIPPED`,
       "",
       `== verify:land: GREEN, ${commit} is ready to land`,
       "",
@@ -104,14 +104,14 @@ test("every suite reports its commit and exact counts, and all green ends green"
 });
 
 test.each<[string, string, number, number, string]>([
-  ["a failure", dotnetFailed, 1, 1, "505 passed, 2 failed, 2 skipped; the command failed"],
-  ["a failure behind exit 0", dotnetFailed, 0, 1, "505 passed, 2 failed, 2 skipped"],
+  ["a failure", dotnetFailed, 1, 1, "505 passed, 2 failed, 2 SKIPPED; the command failed"],
+  ["a failure behind exit 0", dotnetFailed, 0, 1, "505 passed, 2 failed, 2 SKIPPED"],
   [
     "a crash after passing tests",
     vitestSkipped,
     1,
     1,
-    "33 passed, 0 failed, 1 skipped; the command failed",
+    "33 passed, 0 failed, 1 SKIPPED; the command failed",
   ],
   ["no summary", "all good\n", 0, 1, "no counts; NO READABLE COUNT: 0 of 1 test summaries found"],
   [
@@ -119,7 +119,7 @@ test.each<[string, string, number, number, string]>([
     vitestSkipped,
     0,
     2,
-    "33 passed, 0 failed, 1 skipped; NO READABLE COUNT: 1 of 2 test summaries found",
+    "33 passed, 0 failed, 1 SKIPPED; NO READABLE COUNT: 1 of 2 test summaries found",
   ],
   [
     "an unknown outcome",
@@ -134,7 +134,7 @@ test.each<[string, string, number, number, string]>([
     vitest("4 skipped (4)"),
     0,
     1,
-    "0 passed, 0 failed, 4 skipped; NO TEST RAN",
+    "0 passed, 0 failed, 4 SKIPPED; NO TEST RAN",
   ],
 ])("%s is red and named", (_, output, code, summaries, text) => {
   const { exit, summary } = land(

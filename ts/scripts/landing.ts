@@ -62,7 +62,8 @@ function judge(suite: Stage, result: StageResult | undefined) {
     runs.some((run) => run.passed + run.failed === 0) && "NO TEST RAN",
     !result.green && "the command failed",
   ].filter((problem) => problem !== false);
-  const counts = `${sum("passed")} passed, ${sum("failed")} failed, ${sum("skipped")} skipped`;
+  const skipped = sum("skipped");
+  const counts = `${sum("passed")} passed, ${sum("failed")} failed, ${skipped} ${skipped ? "SKIPPED" : "skipped"}`;
   return {
     green: !problems.length && !sum("failed"),
     text: [runs.length ? counts : "no counts", ...problems].join("; "),
