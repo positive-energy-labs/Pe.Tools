@@ -610,7 +610,9 @@ def seed_sdk(config, env):
 
 
 def takes_build_lane(command):
-    """Not for anything that may start Revit: it would block every build and stay pinned to the lane's CPUs."""
+    """Only a build. Anything that may start Revit, a drive too, would block every build and stay pinned to the lane's CPUs."""
+    if Path(command[0]).stem.lower() != "dotnet":
+        return False
     if "pe-revit" not in command:
         return True
     verb = next((a for a in command[command.index("pe-revit") + 1:] if a != "--"), "")
