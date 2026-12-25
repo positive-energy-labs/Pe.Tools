@@ -204,7 +204,7 @@ def test_restart_host(tmp: Path) -> None:
     (tmp / "run").mkdir()
     (tmp / "ts/apps/host").mkdir(parents=True)
     state = {"home": str(home), "lane": "dev", "web": False, "sessions": ["acc-t"], "docs": [], "host": None}
-    with patch.multiple(a, run_dir=lambda _: tmp / "run", CHECKOUT=tmp, pid_alive=alive, build_host=lambda *_: None,
+    with patch.multiple(a, run_dir=lambda _: tmp / "run", CHECKOUT=tmp, pid_alive=alive, build_host=lambda *_, **_options: None,
                         host_command=lambda _: [sys.executable, str(program), str(file), str(tmp)]), \
             patch.object(a.subprocess, "Popen", side_effect=start):
         try:
