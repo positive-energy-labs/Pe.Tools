@@ -82,7 +82,7 @@ export function podReadings(
                 status: 409,
                 message:
                   published === "withdrawn"
-                    ? `The Pod '${name.split(".")[0]}' withdrew ${name} after the model changed. Read again on its Page.`
+                    ? `The Pod '${name.split(".")[0]}' withdrew ${name}. Read again on its Page.`
                     : `The Pod '${name.split(".")[0]}' has not published ${name} for this model since Pe started. Open its Page on this model.`,
               });
             yield* recordFeedDep(feedDep.document(document));

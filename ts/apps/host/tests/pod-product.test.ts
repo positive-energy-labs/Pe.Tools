@@ -393,10 +393,10 @@ test("a Pod publishes only names under its own id, and never one an operation or
     null,
   );
   const withdrawn = await consume();
-  expect(withdrawn.ok).toBe(false);
-  expect(withdrawn.reason).toContain("withdrew");
-  expect(withdrawn.reason).toContain("model changed");
-  expect(withdrawn.reason).not.toContain("has not published");
+  expect(withdrawn).toEqual({
+    ok: false,
+    reason: "The Pod 'mep' withdrew mep.sizing. Read again on its Page.",
+  });
   expect(published.put("mep", { name: "mep.sizing", document: model, rows: null }, opened)).toBe(
     null,
   );
