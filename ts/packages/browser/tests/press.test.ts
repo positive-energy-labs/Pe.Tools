@@ -173,6 +173,19 @@ test("a dropped connection leaves a guard that ends by itself", async () => {
     .toBe(PRESSED);
 });
 
+test("two overlapping clicks both press, and leave no guard behind", async () => {
+  const inside = before("mousePressed", async () => {
+    await slide("discard");
+    expect(await gestures(page).click("#discard")).toMatchObject({ outcome: "done" });
+    await page.evaluate(() => delete document.getElementById("column")!.dataset.under);
+  });
+  expect(await gestures(inside).click("#keep")).toMatchObject({ outcome: "done" });
+  expect(await log()).toBe(`${PRESSED}keep;`);
+  expect(await page.evaluate(() => "pePress" in window)).toBe(false);
+  await person("discard");
+  expect(await log()).toBe(`${PRESSED}keep;${PRESSED}`);
+});
+
 test("a finished press leaves the page to the person", async () => {
   expect(await gestures(page).click("#keep")).toMatchObject({ outcome: "done" });
   await person("discard");
