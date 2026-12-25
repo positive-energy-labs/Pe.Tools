@@ -49,7 +49,7 @@
     "./fans/calc": "./src/fans/calc.ts",
     "./fans/mount": "./src/fans/mount.tsx",
     "./fans/picture": "./src/fans/picture.tsx",
-    "./fans/put-back": "./src/fans/put-back.tsx"
+    "./fans/put-back": "./src/fans/put-back.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit",

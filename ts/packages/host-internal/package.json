@@ -11,6 +11,7 @@
     "./refused": "./src/refused.ts",
     "./product": "./src/product.ts",
     "./product-command": "./src/product-command.ts",
+    "./put-back": "./src/put-back.ts",
     "./local-files": "./src/local-files.ts",
     "./kept-captures": "./src/kept-captures.ts",
     "./write-artifact": "./src/write-artifact.ts",

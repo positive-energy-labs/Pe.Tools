@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { cellFor, type workSchema, type Cell } from "@pe/host-contracts/agent/work-schema";
+import { putBackInput } from "@pe/host-contracts/put-back-input";
 import { DUCT_UNIT_ROLES } from "./duct-inputs.ts";
 
 export const cell = cellFor();
@@ -8,18 +9,6 @@ const esp = {
   kind: "object",
   fields: { inWg: { kind: "number", min: 0, unit: "in-wg", digits: 4 } },
 } as const;
-export const putBackInput = z.strictObject({
-  values: z
-    .array(
-      z.strictObject({
-        receipt: z.string(),
-        uniqueId: z.string(),
-        parameterId: z.number().int(),
-      }),
-    )
-    .min(1)
-    .readonly(),
-});
 const drop = { ...esp, metadata: { source: z.string().optional() } };
 export const fanCells = {
   writeIntent: cell(
