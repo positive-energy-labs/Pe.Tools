@@ -53,16 +53,17 @@ with Drive("house-journey") as d:
     asked.add_argument("reports", nargs=2, type=Path)
     asked.add_argument("--tables", type=Path)
     options, _ = asked.parse_known_args()
-    d.setup("--web", "--model", f"{options.alias}=A.rvt")
     d.command("build the report reader", "python", "tools/workstation.py", "with-sdk-source", "--", "dotnet", "build",
-              "dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "-c", "Debug.R25", "-v", "q")
+              "dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "-c", "Debug.R25", "-v", "q", limit=1200)
+    d.setup("--web", "--model", f"{options.alias}=A.rvt")
     shared, project = d.root / "shared", f"Projects/{d.tag}house"  # a warm rerun must not see the last one's decisions
     settings = shared / "Software/Pe.Tools/Settings"
     for folder in (settings, shared / project):
         folder.mkdir(parents=True, exist_ok=True)
     (settings / "loads.json").unlink(missing_ok=True)
     firm = {"PE_TOOLS_SHARED_ROOT": str(shared / "Software/Pe.Tools")}
-    d.command("restart the Host on a firm folder of this run", "python", "tools/acceptance.py", "host", d.run, env=firm, limit=1200)
+    d.command("restart the Host on a firm folder of this run", "python", "tools/acceptance.py", "host", d.run, "--reuse-build",
+              env=firm, limit=1200)
     doc = d.document()
     target = doc["key"]
     d.act("choose the project folder", "project.home.set", {"path": project}, doc)
@@ -193,8 +194,7 @@ with Drive("house-journey") as d:
     # A second PC: its own home, the same shared folder.
     place = {"folder": project, "set": d.read("the model's decision set", "project.home.get", doc=doc)["set"]}
     mine = d.act("this Host reads the decisions", "decisions.read", place)["result"]
-    b = d.peer("b", "--host-only")
-    b.command("restart the second Host on the same firm folder", "python", "tools/acceptance.py", "host", b.run, env=firm, limit=1200)
+    b = d.peer("b", "--host-only", "--web", "--reuse-build", env=firm)
     theirs = b.act("the second Host reads the decisions", "decisions.read", place)["result"]
     d.check("the second Host has the same decisions", theirs == mine and len(json.dumps(theirs)) > 1000)
     sha = revised["source"]["sha256"]

@@ -782,7 +782,7 @@ Result(new { made = true });
             rows.append(self.document(path.name))
         return {"central": str(central), "locals": rows}
 
-    def peer(self, name: str, *args, limit: float = 1800) -> "Drive":
+    def peer(self, name: str, *args, limit: float = 1800, env: dict | None = None) -> "Drive":
         """Set up a second run with its own Host, and return a Drive that calls it and shares these steps."""
         args = [str(arg) for arg in args]
         if "--host-only" not in args:
@@ -794,7 +794,7 @@ Result(new { made = true });
         peer.root = acceptance.run_dir(peer.run)
         self.peers.append(peer.run)
         peer.record(args, ready=False)
-        peer.command(f"setup peer {name}", "python", "tools/acceptance.py", "setup", peer.run, *args, limit=limit)
+        peer.command(f"setup peer {name}", "python", "tools/acceptance.py", "setup", peer.run, *args, limit=limit, env=env)
         peer.record(args, ready=True)
         return peer
 
