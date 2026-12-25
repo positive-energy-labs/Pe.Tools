@@ -47,8 +47,7 @@ class Parts:
 
 with Drive(f"open-review-{YEAR}", needs=None if YEAR == "2026" else "windows") as d:
     d.check("the cloud model is a sandbox", YEAR == "2026" or len(NAMES) == 3 and NAMES[0].startswith("sandbox-"), NAMES)
-    d.setup("--year", YEAR, *(["--all-addins"] if YEAR == "2025" else []), "--model", f"{'snowdon-26' if YEAR == '2026' else NAMES[1]}=A.rvt")
-    d.serve_pages()
+    d.setup("--web", "--year", YEAR, *(["--all-addins"] if YEAR == "2025" else []), "--model", f"{'snowdon-26' if YEAR == '2026' else NAMES[1]}=A.rvt")
     d.document()
     session = drive.own_sessions(d.sessions(), d.run)[0]["sdkSessionId"]
     host = {"kind": "host"}
