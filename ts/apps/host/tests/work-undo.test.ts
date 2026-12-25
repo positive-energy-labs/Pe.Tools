@@ -835,7 +835,13 @@ async function pasted(
   );
   expect(staged, JSON.stringify(staged)).toMatchObject({ ok: true });
   const journal = Context.get(h.ctx, ActionJournal);
-  const write = (work: WorkKey, id = `write-${work.route}`, by = me, fail = false) =>
+  const write = (
+    work: WorkKey,
+    id = `write-${work.route}`,
+    by = me,
+    fail = false,
+    names = ["left"],
+  ) =>
     services(
       journal.execute(
         defineCommand(
@@ -844,10 +850,12 @@ async function pasted(
             bind: () =>
               Effect.gen(function* () {
                 const { doc, revision } = yield* (yield* WorkRead).get(work);
-                const value = schema.parse(doc).rows.a!.left!.edit!;
-                const cells = [
-                  { work, consumedAt: revision, path: cellPath, valueHash: valueHashOf(value) },
-                ];
+                const cells = names.map((name) => ({
+                  work,
+                  consumedAt: revision,
+                  path: ["rows", "a", name, "edit"],
+                  valueHash: valueHashOf(schema.parse(doc).rows.a![name]!.edit!),
+                }));
                 return {
                   prepared: cells,
                   claims: [],
@@ -1154,4 +1162,135 @@ test("a write vouches only for an edit it read, never for the same value drafted
     ["put back", 0, "Paste again", false],
     ["put back", 1, "Paste again", false],
   ]);
+});
+
+const failSave = async (h: Awaited<ReturnType<typeof pasted>>) => {
+  mkdirSync(dirname(h.path), { recursive: true });
+  chmodSync(dirname(h.path), 0o555);
+  expect(await h.save().finally(() => chmodSync(dirname(h.path), 0o755))).toMatchObject({
+    state: "failed",
+  });
+};
+const choose = (h: Awaited<ReturnType<typeof pasted>>, press = "choice") =>
+  h.put(h.me, [cell("choice", 1)], press);
+const applyAll = (h: Awaited<ReturnType<typeof pasted>>, names = ["left", "choice"]) =>
+  h.write(key, "write-all", h.me, false, names);
+
+test("Undo reaches a half-written paste beneath the written choice staged after it, and only its draft moves", async () => {
+  const h = await pasted(["left"], both);
+  try {
+    await choose(h);
+    expect(await applyAll(h)).toMatchObject({ state: "succeeded" });
+    await failSave(h);
+    const written = await h.at(key);
+    const left = "Paste 2 cells (leaves design, already written)";
+    for (const order of [both, both.toReversed()])
+      expect((await h.timeline(order)).undo?.label).toBe(left);
+
+    expect(await h.press("undo", (await h.timeline()).undo!)).toMatchObject({ ok: true });
+    expect(await h.drafted(settingsFile)).toBe(false);
+    const after = await h.timeline();
+    expect(after.undo).toBeNull();
+    expect(after.refusal.undo).toMatch(/^Cannot undo "Edit Work": a write \(write-all\)/);
+
+    expect(await h.press("redo", after.redo!)).toMatchObject({ ok: true });
+    expect(await h.drafted(settingsFile)).toBe(true);
+    expect((await h.timeline()).undo?.label).toBe(left);
+    expect(await h.at(key)).toEqual(written);
+  } finally {
+    await h.close();
+  }
+});
+
+test("the same Work's own draft beneath a written choice undoes, redoes and undoes again", async () => {
+  const h = await pasted(["left"], [key]);
+  try {
+    await choose(h);
+    expect(await applyAll(h, ["choice"])).toMatchObject({ state: "succeeded" });
+    for (let i = 0; i < 2; i++) {
+      const { undo } = await h.timeline();
+      expect(undo?.label).toBe("Paste 2 cells");
+      expect(await h.press("undo", undo!)).toMatchObject({ ok: true });
+      expect(await h.drafted(key)).toBe(false);
+      const { undo: again, redo, refusal } = await h.timeline();
+      expect(again).toBeNull();
+      expect(refusal.undo).toMatch(/already consumed it/);
+      expect(await h.press("redo", redo!)).toMatchObject({ ok: true });
+      expect(await h.drafted(key)).toBe(true);
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("with every step written, Undo still answers for the newest one", async () => {
+  const h = await pasted(["left"], [key]);
+  try {
+    await h.ws.write(key, key.route, h.me, {
+      kind: "apply",
+      press: "choice",
+      label: "Choose the schedule",
+      patches: [cell("choice", 1)],
+      expectedRevision: (await h.at(key)).revision,
+    });
+    expect(await applyAll(h)).toMatchObject({ state: "succeeded" });
+    expect(await h.timeline()).toMatchObject({
+      undo: null,
+      refusal: {
+        undo: 'Cannot undo "Choose the schedule": a write (write-all) already consumed it',
+      },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("Undo never reaches past a choice that is running, unknown, incomplete, half written or edited by someone else", async () => {
+  for (const held of ["running", "unknown", "incomplete", "half", "foreign"] as const) {
+    const h = await pasted(["left"], both);
+    try {
+      const gate = Promise.withResolvers<AttemptOutcome>();
+      const sent = Promise.withResolvers<void>();
+      expect(await h.write(key)).toMatchObject({ state: "succeeded" });
+      await failSave(h);
+      await h.put(
+        h.me,
+        [cell("choice", 1), ...(held === "half" ? [cell("other", 2)] : [])],
+        "choice",
+      );
+      if (held === "running" || held === "unknown") revit = () => (sent.resolve(), gate.promise);
+      const writing = h.write(key, "choose", h.me, held === "incomplete", ["choice"]);
+      if (held === "running" || held === "unknown") await sent.promise;
+      if (held === "unknown")
+        gate.resolve({ kind: "unknown", dispatched: true, message: "Revit did not answer" });
+      if (held !== "running") await writing;
+      if (held === "foreign") await h.put(await h.mint(other), [cell("choice", 9)], "theirs");
+      const { undo, refusal } = await h.timeline();
+      expect({ held, undo, refusal: refusal.undo }).toEqual({
+        held,
+        undo: null,
+        refusal: expect.stringMatching(/a write \(choose\) already consumed it/),
+      });
+      expect(await h.drafted(settingsFile)).toBe(true);
+      gate.resolve({ kind: "succeeded", result: null });
+      await writing;
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("Undo beneath a written choice stops at a paste someone else changed, and never takes their step", async () => {
+  const h = await pasted(["left"], both);
+  try {
+    await choose(h);
+    expect(await applyAll(h)).toMatchObject({ state: "succeeded" });
+    await h.put(await h.mint(other), [cell("left", 500)], "theirs");
+    const { undo, refusal } = await h.timeline();
+    expect(undo).toBeNull();
+    expect(refusal.undo).toMatch(/already consumed it/);
+    expect(await h.drafted(settingsFile)).toBe(true);
+  } finally {
+    await h.close();
+  }
 });
