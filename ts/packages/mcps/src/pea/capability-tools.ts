@@ -122,6 +122,30 @@ const compactRow = ({ key, kind, title, description, needs, effect, input }: Age
   inputs: inputNames(input),
 });
 
+const isBinaryMember = (content: unknown, bytesBase64: unknown) =>
+  typeof bytesBase64 === "string" &&
+  bytesBase64.length > 0 &&
+  (typeof content !== "string" || !content || content.includes("\0") || content.includes("\uFFFD"));
+
+function compactReason(reason: string): string {
+  const parts = [...new Set(reason.split("; ").filter(Boolean))];
+  let out = "";
+  for (const [i, part] of parts.entries()) {
+    const next = out ? `${out}; ${part}` : part;
+    if (next.length + (i < parts.length - 1 ? 16 : 0) <= 240) out = next;
+    else if (out) return `${out} (+${parts.length - i} more)`;
+    else return `${part.slice(0, 220)}...${parts.length > 1 ? ` (+${parts.length - 1} more)` : ""}`;
+  }
+  return out || reason;
+}
+const compactSources = (sources: Agent.CapabilityCatalog["sources"]) =>
+  Object.fromEntries(
+    Object.entries(sources).map(([name, source]) => [
+      name,
+      source.reason ? { ...source, reason: compactReason(source.reason) } : source,
+    ]),
+  );
+
 export const peFind = createTool({
   id: "pe_find",
   description:
@@ -152,7 +176,7 @@ export const peFind = createTool({
         at: catalog.at,
         bridgeSessionId: catalog.bridgeSessionId,
         machine: catalog.machine,
-        sources: catalog.sources,
+        sources: compactSources(catalog.sources),
         source: await peSourceTree(),
         diagnostics: catalog.diagnostics,
         map: capabilityMap(catalog.capabilities),
@@ -167,10 +191,10 @@ export const peFind = createTool({
         ...(r.kind === "document" && { observedAt: documentsObservedAt }),
       })),
       ...(!input.key && {
-        hint: "inputs lists field names only. Call pe_find with its key for a row's full description and its input and output schemas.",
+        hint: "inputs lists field names only. Call pe_find with its key only when a row has inputs whose schema you need; rows with empty inputs can be called directly.",
       }),
       at: catalog.at,
-      sources: catalog.sources,
+      sources: compactSources(catalog.sources),
       diagnostics: catalog.diagnostics,
     };
   },
@@ -358,12 +382,12 @@ async function executeTool(
     const response = await createPeClient(host.baseUrl, fetch).response("contributions.read", {
       query: { key: input.key },
     });
-    const result = await response.json();
+    const { bytesBase64, ...rest } = (await response.json()) as Record<string, unknown>;
     return {
       ok: response.ok,
       key: input.key,
       target: { session: null },
-      result,
+      result: isBinaryMember(rest.content, bytesBase64) ? { ...rest, bytesBase64 } : rest,
     };
   }
   if (!row) return refuse(input.key, unknownCapability(input.key));
@@ -487,12 +511,15 @@ async function dispatch(
   const scopeTarget: ResolvedTarget = { session: null };
   if (linkedCatalog().entries.get(row.key)?.discovery?.key === row.key) {
     const document = row.key === VALUE_READ && keyOnlyDocument(row.key, input.target, catalog);
-    const response = await callCatalogRoute(
-      host.baseUrl,
-      row.key,
-      document ? valueReadInput(row.input, payload, document) : payload,
-      fetch,
-    );
+    const body = document ? valueReadInput(row.input, payload, document) : payload;
+    let response = await callCatalogRoute(host.baseUrl, row.key, body, fetch);
+    for (const delay of row.key === VALUE_READ ? [150, 300, 600] : []) {
+      if (response.status !== 409 || response.headers.get("x-pe-refusal") !== "read.refresh-needed")
+        break;
+      await response.body?.cancel();
+      await new Promise((ok) => setTimeout(ok, delay));
+      response = await callCatalogRoute(host.baseUrl, row.key, body, fetch);
+    }
     const result = await response.json();
     if (response.ok && result.artifact?.url)
       result.artifact.url = new URL(result.artifact.url, host.publicBaseUrl).toString();
@@ -550,7 +577,10 @@ async function dispatch(
         target: scopeTarget,
         result: answer.content,
         source: row.package,
-        bytesBase64: answer.bytesBase64,
+        ...(row.kind === "member" &&
+          isBinaryMember(answer.content, answer.bytesBase64) && {
+            bytesBase64: answer.bytesBase64,
+          }),
       };
     }
     case "route-doc":
@@ -663,6 +693,7 @@ async function dispatch(
           : { query: "", target: scopeTarget };
       if (parsed.member === undefined) {
         const result = peaWorkValue(
+          parsed.route,
           await routeFetch(host, parsed.route, scope.query),
           payload.schema === true,
         );
@@ -745,6 +776,14 @@ async function dispatch(
             }),
           });
           const result = (await response.json()) as Agent.CellEditResult;
+          const names = !result.ok ? Object.keys(productCells(parsed.route) ?? {}) : [];
+          if (
+            !result.ok &&
+            names.length &&
+            (result.hint.includes("Unknown field") ||
+              result.cells.some((cell) => cell.reason.includes("Unknown field")))
+          )
+            result.hint = `${result.hint} Declared cells for route:${parsed.route}: ${names.join(", ")}.`;
           return { ok: result.ok, target: scope.target, result };
         }
         const patches: unknown[] = Array.isArray(payload.patches) ? payload.patches : [];
@@ -779,12 +818,46 @@ async function dispatch(
   }
 }
 
-function peaWorkValue(result: Record<string, unknown>, withSchema = false) {
-  if (withSchema || "isError" in result || !("schema" in result)) return result;
-  const { schema: _, ...work } = result;
+function peaWorkValue(route: string, result: Record<string, unknown>, withSchema = false) {
+  if ("isError" in result) return result;
+  const declared = Object.entries(productCells(route) ?? {});
+  const cells = declared.length
+    ? Object.fromEntries(
+        declared.map(([n, { label, per, domain: d }]) => [
+          n,
+          {
+            label,
+            per,
+            domain: {
+              kind: d.kind,
+              ...("unit" in d && d.unit && { unit: d.unit }),
+              ...("fields" in d && d.fields && { fields: Object.keys(d.fields) }),
+            },
+          },
+        ]),
+      )
+    : undefined;
+  if (withSchema) {
+    const { graph: _, history, ...rest } = result;
+    const h = history as { from?: unknown; acks?: unknown[] } | undefined;
+    return {
+      ...rest,
+      ...(cells && { cells }),
+      ...(Array.isArray(h?.acks) && { history: { from: h.from, count: h.acks.length } }),
+    };
+  }
+  const { schema: _, graph, ...work } = result;
+  const g =
+    cells && graph && typeof graph === "object"
+      ? (({ fields: _f, ...r }) => r)(graph as Record<string, unknown>)
+      : graph;
   return {
     ...work,
-    schemaHint: "Pass input {schema: true} to this read for the Work JSON Schema.",
+    ...(cells && { cells }),
+    ...(g !== undefined && { graph: g }),
+    ...("schema" in result && {
+      schemaHint: "Pass input {schema: true} to this read for the Work JSON Schema.",
+    }),
   };
 }
 
