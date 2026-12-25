@@ -5,6 +5,7 @@ Slice `e2/space-spec`, 2026-12-24, read at `132d34a813`. Promoted here from `eng
 **Status as of 2026-12-25:**
 - **Done (C# foundation):** `e5/space-place` (`trunk.path` exact-centreline contract in §3), `e5/space-solids` (closed solids + flat bend height in §1), `e5/space-extent` (per-obstacle open-shape extent, 588/691 CLEAR and 0 false-CLEAR on `project-f`), and `e5/intent-case` (case-insensitive `PlacementIntent` fields).
 - **Owed:** `e5/space-ducts` (the Ducts routing panel, route decisions, steering controls, and live re-check UI described in §§4–5).
+- **Owed (`E-SPACE-4` — unloaded links, 2026-12-25):** Space keeps refusing (`UNKNOWN`) whenever any Revit link is unloaded (`Replay.cs:165-168`). Do not add an "accept named unloaded links" path while the routing panel is paused; revisit alongside the panel design.
 
 **Promote on landing:** sections 1 to 5 to `docs/features/ducts/LEDGER.md` under "Decided", when `e5/space-ducts` lands. Section 3 is recorded in `docs/features/mep-placement/LEDGER.md` under "Decided".
 
