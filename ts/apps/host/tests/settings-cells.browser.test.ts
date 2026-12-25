@@ -7,6 +7,7 @@ import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { bootHost, DOC_KEY, jsonReply } from "./action-host.ts";
+import { wheelToSetting } from "./settings-grid.ts";
 
 const shots = process.env.PE_SETTINGS_SHOTS ?? join(tmpdir(), "pe-settings-cells");
 const VALUE = '[role="gridcell"][aria-colindex="2"]';
@@ -59,8 +60,12 @@ test("Chromium: a setting is typed, staged and saved in the user, project and fi
       const path = join(root, "Settings", file);
       return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
     };
-    const typeInto = async (label: string, words: string) => {
+    const clickCell = async (label: string) => {
+      await wheelToSetting(page, label);
       await expect.poll(() => input.click(cell(label))).toMatchObject({ outcome: "done" });
+    };
+    const typeInto = async (label: string, words: string) => {
+      await clickCell(label);
       await input.press(words[0]!);
       await expect
         .poll(() => input.type(`${cell(label)} input`, words.slice(1)))
@@ -144,7 +149,7 @@ test("Chromium: a setting is typed, staged and saved in the user, project and fi
       permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
     });
     const paste = async (label: string, block: string) => {
-      await expect.poll(() => input.click(cell(label))).toMatchObject({ outcome: "done" });
+      await clickCell(label);
       await page.evaluate((words) => navigator.clipboard.writeText(words).then(() => true), block);
       await input.press("Control+V");
     };
@@ -175,7 +180,7 @@ test("Chromium: a setting is typed, staged and saved in the user, project and fi
     await input.shot(join(shots, "9-manual-j-tables-saved.png"));
 
     await pick("pea", "user");
-    await expect.poll(() => input.click(cell("Pea in fans"))).toMatchObject({ outcome: "done" });
+    await clickCell("Pea in fans");
     await input.press("Enter");
     await expect
       .poll(() => input.click({ name: /Apply and record/ }))

@@ -150,7 +150,7 @@ it("extends a join on the assumed walk, charges gap friction, and only an accept
   );
 });
 
-it("proposes a duct-body tap and walks on through the landing duct both ways (R-Q4); the proposed tap is a fitting priced per path", () => {
+function tappedMain() {
   const snapshot = fixture();
   snapshot.segments[1] = duct(
     2,
@@ -162,7 +162,11 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
     node(300, "terminal", [port(0, [5, -5, 0], [0, 1, 0], [2, 0])], 50),
     node(400, "terminal", [port(0, [5, 5, 0], [0, -1, 0], [2, 1])], 50),
   );
-  const calcSnapshot2 = withHealth(snapshot);
+  return withHealth(snapshot);
+}
+
+it("proposes a duct-body tap and walks on through the landing duct both ways (R-Q4); the proposed tap is a fitting priced per path", () => {
+  const calcSnapshot2 = tappedMain();
   const input = {
     snapshot: calcSnapshot2,
     roster,
@@ -245,6 +249,51 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
     expect(rows.every((f) => f.lossInWg != null && f.lossInWg > 0)).toBe(true);
   }
 });
+
+it.each([
+  ["leaves the read on one side", [300], false],
+  ["leaves the read on both sides", [300, 400], false],
+  ["is open on both sides", [300, 400], true],
+] as const)(
+  "a proposed tap whose main %s still answers, and each way keeps its own price",
+  (_, gone, vacant) => {
+    const whole = tappedMain();
+    const read = {
+      ...whole,
+      nodes: whole.nodes.filter((n) => !gone.some((id) => id === n.id)),
+      segments: whole.segments.map((s) =>
+        vacant && s.id === 2
+          ? {
+              ...s,
+              connectors: s.connectors.map((c) => ({ ...c, peer: { kind: "vacant" as const } })),
+            }
+          : s,
+      ),
+    };
+    const input = { snapshot: read, roster, fan: { unitId: 100, portIndex: 0 }, grids: {} };
+    const sheet = buildCalc({ ...input, inputs: inputsFor(read) });
+    const proposed = sheet.fittings.filter((f) => f.proposed);
+    expect(proposed).toHaveLength(2);
+    const ways = proposed.map((f) => f.key.slice(f.key.indexOf(">") + 1));
+    expect(ways).toEqual([
+      `${uniqueIdOf(2)}:0`,
+      gone.length === 1 ? uniqueIdOf(400) : `${uniqueIdOf(2)}:1`,
+    ]);
+    expect(
+      sheet.assumed.blockers.filter((b) => b.detail.includes("outside this read")),
+    ).toHaveLength(vacant ? 0 : gone.length);
+    const typed = buildCalc({
+      ...input,
+      inputs: inputsFor(read, {
+        fittingDrops: { [proposed[0]!.key]: 0.02, [proposed[1]!.key]: 0.05 },
+      }),
+    });
+    const tapDrops = typed.assumed.paths
+      .filter((p) => p.side === "supply")
+      .map((p) => typed.assumed.legs[p.legIds.find((id) => id.includes(":fitting>"))!]!.lossInWg);
+    expect(tapDrops.sort()).toEqual([0.02, 0.05]);
+  },
+);
 
 it("occupied mouths require a risky tee, preserve both branches, and cross-air-type proposals are refused unless the person accepts that pair", () => {
   const snapshot = fixture();

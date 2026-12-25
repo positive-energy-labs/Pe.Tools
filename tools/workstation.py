@@ -330,16 +330,15 @@ def wire_git_hooks(root, fix):
     if not common:
         return Wiring("Git hooks", "missing", f"{root} is not a git checkout")
     hooks = os.path.dirname(common).replace("\\", "/") + "/tools/git-hooks"
-    wanted = {"core.hooksPath": hooks, "merge.regen.driver": "true"}
-    wrong = {key: git_text(root, "config", "--local", "--get", key) for key in wanted}
-    wrong = {key: current for key, current in wrong.items() if current != wanted[key]}
-    if not wrong:
+    if fix:
+        subprocess.run(["git", "config", "--local", "--unset-all", "merge.regen.driver"], cwd=root)
+    current = git_text(root, "config", "--local", "--get", "core.hooksPath")
+    if current == hooks:
         return Wiring("Git hooks", "ok", f"core.hooksPath = {hooks}")
-    said = "; ".join(f"{key} was {current or 'unset'}" for key, current in wrong.items())
+    said = f"was {current or 'unset'}"
     if not fix:
-        return Wiring("Git hooks", "missing", f"{said}; want core.hooksPath = {hooks} (run `mise run setup`)")
-    for key in wrong:
-        subprocess.run(["git", "config", "--local", key, wanted[key]], cwd=root, check=True)
+        return Wiring("Git hooks", "missing", f"core.hooksPath {said}; want {hooks} (run `mise run setup`)")
+    subprocess.run(["git", "config", "--local", "core.hooksPath", hooks], cwd=root, check=True)
     return Wiring("Git hooks", "fixed", f"set core.hooksPath = {hooks} ({said})")
 
 
@@ -795,8 +794,8 @@ def setup():
                 )
 
     if not failed:
-        # Every TypeScript check resolves the native catalog projections, ignored build output of C#.
-        failed |= run("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=ROOT / "ts")
+        # Projects the native catalog every TypeScript check resolves, and packs the plugin bundle host tests load.
+        failed |= run("pnpm", "--filter", "@pe/host", "build", cwd=ROOT / "ts")
 
     model = sdk_model()
     if model.is_file() and "MODULE DocFenceContract" in model.read_text(encoding="utf-8"):

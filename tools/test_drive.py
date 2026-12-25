@@ -1,5 +1,5 @@
 """drive.py against real processes: it stops at the first failure, says why, and exits 1. No Revit; one real Host."""
-import json, os, re, shutil, subprocess, sys, tempfile, threading, unittest, uuid
+import json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -112,7 +112,7 @@ class StandInTest(unittest.TestCase):
         self.checkout = Path(folder.name).resolve()
         for name, text in {"tools/acceptance.py": STAND_IN, "ts/a.ts": "1", "dotnet/Pe.Shared.HostContracts/A.cs": "1",
                            "dotnet/Pe.App/A.cs": "1", "dotnet/Pe.Revit.Tests/A.cs": "1", "tools/drives/a.cs": "1",
-                           ".gitignore": ".artifacts\n*.txt\nhost.json\n"}.items():
+                           ".gitignore": ".artifacts\n*.txt\n*.rvt\nhost.json\n"}.items():
             (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
             (self.checkout / name).write_text(text)
         (self.checkout / "source.rvt").write_bytes("Worksharing: Central\r\nFormat: 2026\r\n".encode("utf-16-le"))
@@ -140,12 +140,20 @@ class StandInTest(unittest.TestCase):
         # This process is alive for the whole test, so it is every run's Host and Revit.
         (self.checkout / "host.json").write_text(json.dumps({"pid": os.getpid(), "port": server.server_port}))
 
-    def drive(self, *lines, setup="d.setup('--model', 'source.rvt')", name="x", flags=()):
+    def start(self, *lines, setup="d.setup('--model', 'source.rvt')", name="x", flags=()):
         head = HEAD.replace("with Drive", f"import acceptance, os; from pathlib import Path; acceptance.CHECKOUT = Path({str(self.checkout)!r})\n"
                             + ("" if os.name == "nt" else "acceptance.processes = lambda: [{'ProcessId': int(p)} for p in os.listdir('/proc') if p.isdigit()]\n")
                             + "with Drive")
-        done = subprocess.run([sys.executable, "-c", head + "\n".join("    " + line for line in (setup, *lines)), name, *flags],
-                              cwd=acceptance.CHECKOUT, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        process = subprocess.Popen([sys.executable, "-c", head + "\n".join("    " + line for line in (setup, *lines)), name, *flags],
+                                   cwd=acceptance.CHECKOUT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        self.addCleanup(process.communicate)
+        self.addCleanup(process.kill)
+        return process
+
+    def drive(self, *lines, **given):
+        process = self.start(*lines, **given)
+        done = subprocess.CompletedProcess(process.args, None, *process.communicate(timeout=120))
+        done.returncode = process.returncode
         log = self.checkout / "calls.txt"
         calls = [json.loads(line) for line in log.read_text().splitlines()]
         log.unlink()
@@ -177,6 +185,76 @@ class StandInTest(unittest.TestCase):
         done, calls = self.drive("d.check('good', True)", name="three", setup="d.setup('--year', '2025', '--model', 'source.rvt')", **shared)
         self.assertEqual([c[0] for c in calls], ["teardown", "setup"], done.stdout + done.stderr)
 
+    def test_a_drive_that_stops_at_its_swapped_models_does_not_leave_them_to_the_next(self):
+        shared, other = {"flags": ("--session", "a")}, self.checkout / "other.rvt"
+        other.write_bytes((self.checkout / "source.rvt").read_bytes() + b"other")
+        first = f"d.setup('--model', {str(self.checkout / 'source.rvt') + '=A.rvt'!r})"
+        self.drive("d.check('good', True)", name="one", setup=first, **shared)
+        done, _ = self.drive(f"d.setup('--model', {str(other) + '=A.rvt'!r})", name="two", setup="d.open_model = None", **shared)
+        self.assertIn("NoneType", done.stdout)
+        done, _ = self.drive("d.check('good', True)", name="one", setup=first, **shared)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        opened = next((self.checkout / ".artifacts/accept").glob("a-*")) / "docs/A.rvt"
+        self.assertEqual(opened.read_bytes(), (self.checkout / "source.rvt").read_bytes())
+
+    def hold_open(self, name, **given):
+        """A drive that has set up and stays in its block until `go` exists."""
+        up, go = self.checkout / f"{name}-up.txt", self.checkout / "go.txt"
+        process = self.start(f"Path({str(up)!r}).touch()", f"d.until('go', Path({str(go)!r}).exists, 90)", name=name, **given)
+        return process, up, go
+
+    def wait(self, truth):
+        deadline = time.monotonic() + 60
+        while not truth():
+            self.assertLess(time.monotonic(), deadline, "nothing happened in 60 s")
+            time.sleep(0.05)
+
+    def test_of_two_starts_at_once_on_an_idle_session_one_takes_it(self):
+        shared = {"flags": ("--session", "a")}
+        self.drive("d.check('good', True)", **shared)
+        for _ in range(10):
+            pair = [self.hold_open(name, **shared) for name in ("one", "two")]
+            go = pair[0][2]
+            self.wait(lambda: any(p.poll() is not None for p, *_ in pair) or all(up.exists() for _, up, _ in pair))
+            go.touch()
+            ended = [(p.communicate(timeout=60), p.returncode) for p, *_ in pair]
+            self.assertEqual(sorted(code for _, code in ended), [0, 1], ended)
+            winner = "one" if ended[0][1] == 0 else "two"
+            (_, said), _ = next(end for end in ended if end[1])
+            self.assertRegex(said, f"FAIL session a is in use by drive {winner}, process \\d+. Run this command again")
+            for file in (go, *(up for _, up, _ in pair)):
+                file.unlink(missing_ok=True)
+        self.assertEqual(len(list((self.checkout / ".artifacts/accept").iterdir())), 1)
+
+    def test_a_running_session_is_left_alone_and_an_idle_one_is_ended(self):
+        shared = {"flags": ("--session", "a")}
+        holder, up, go = self.hold_open("one", **shared)
+        self.wait(up.exists)
+        done, calls = self.drive("d.check('never', True)", name="two", **shared)
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup"]), done.stdout + done.stderr)
+        self.assertIn("in use by drive one,", done.stderr)
+        mine = calls[0][1]
+        for name in ("x", "a"):  # a drive that is not in the session but has its name is not in it either
+            done, calls = self.drive("d.check('good', True)", name=name)
+            self.assertEqual((done.returncode, [c[0] for c in calls]), (0, ["setup", "teardown"]), done.stdout + done.stderr)
+            self.assertNotIn(mine, [c[1] for c in calls])
+            self.assertIn(f"leaving {mine} alone: session a is in use by drive one,", done.stdout)
+        go.touch()
+        self.assertEqual((holder.wait(60), holder.poll()), (0, 0))
+        done, calls = self.drive("d.check('good', True)")
+        self.assertEqual([(c[0], c[1] == mine) for c in calls], [("teardown", True), ("setup", False), ("teardown", False)])
+
+    def test_a_killed_drive_gives_its_session_back(self):
+        shared = {"flags": ("--session", "a")}
+        holder, up, _ = self.hold_open("one", **shared)
+        self.wait(up.exists)
+        holder.kill()
+        holder.wait(60)
+        done, calls = self.drive("d.check('good', True)", name="two", **shared)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual([c[0] for c in calls][:2], ["setup", "sdk"])
+        self.assertEqual(len({c[1] for c in calls}), 1)
+
     def test_any_other_refused_close_fails(self):
         self.drive("d.check('bad', False)")
         (self.checkout / "refuse.txt").write_text("doc.busy")
@@ -200,6 +278,37 @@ class StandInTest(unittest.TestCase):
             (self.checkout / file).write_text("2")
             done, calls = self.drive("d.check('bad', False)")
             self.assertEqual(any("--restart" in c for c in calls), restarts, file + done.stdout + done.stderr)
+
+    def test_anything_else_the_revit_build_reads_sets_up_again(self):
+        def edit(name, content):
+            path = self.checkout / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+
+        inputs = ("Directory.Build.props", "global.json", ".config/dotnet-tools.json", "dotnet/Pe.App/Pe.App.csproj", "dotnet/Pe.App/puck.rfa")
+        for name in inputs:
+            edit(name, b"\0one")
+        subprocess.run(["git", "add", "."], cwd=self.checkout, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "inputs"], cwd=self.checkout, check=True)
+        shared = {"flags": ("--session", "a")}
+        self.drive("d.check('good', True)", **shared)
+        for name in (*inputs, "dotnet/Pe.App/2026/new.rfa", "dotnet/Pe.App/2026/new.rfa"):
+            with self.subTest(name):
+                edit(name, uuid.uuid4().bytes + b"\0")
+                done, calls = self.drive("d.check('good', True)", **shared)
+                self.assertEqual((done.returncode, [c[0] for c in calls]), (0, ["teardown", "setup"]), done.stdout + done.stderr)
+        for name in ("dotnet/AGENTS.md", "dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj", "docs/a.json"):
+            with self.subTest(name):
+                edit(name, b"two")
+                self.assertNotIn("setup", [c[0] for c in self.drive("d.check('good', True)", **shared)[1]])
+
+    def test_a_pass_on_a_reused_revit_says_so(self):
+        for flags, how in ((("--session", "a"), ", without --session."), (("--keep",), ", after that teardown.")):
+            with self.subTest(flags):
+                self.assertNotIn("reused an open", self.drive("d.check('good', True)", flags=flags)[0].stdout)
+                self.assertIn(f"This pass reused an open Revit. Run it once more before landing{how}",
+                              self.drive("d.check('good', True)", flags=flags)[0].stdout)
+                self.assertNotIn("reused an open", self.drive("d.check('bad', False)", flags=flags)[0].stdout)
 
     def test_a_peer_has_its_own_host_and_ends_with_the_drive(self):
         lines = ("b = d.peer('b', '--host-only')", "d.read('mine', 'x')", "b.read('theirs', 'x')", "d.check('last', {})")

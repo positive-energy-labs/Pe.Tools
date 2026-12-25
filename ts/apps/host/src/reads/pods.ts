@@ -7,7 +7,7 @@ import {
   type podsRosterValue,
 } from "@pe/host-contracts/agent/reads/pods";
 import { contract } from "@pe/host-contracts/agent/handle";
-import { Readings } from "@pe/host-core/readings";
+import { checkInputs, Readings, type ConsumedReading } from "@pe/host-core/readings";
 import { defineRead, recordFeedDep, type ReadR } from "@pe/host-core/reads";
 import { RequestIdentity, WorkRead, type Refused } from "@pe/host-core";
 import { Effect } from "effect";
@@ -15,8 +15,10 @@ import { z } from "zod";
 import {
   bindFile,
   canonicalRouteInput,
+  decisionSchema,
   documentKeySchema,
   feedDep,
+  inputsCheckSchema,
   parseContributionKey,
   podMemberFile,
   podMemberSchema,
@@ -36,6 +38,15 @@ const reading = contract("readings.value", {
   uses: [],
   subject: "None",
 });
+const review = contract("readings.check", {
+  input: z.object({
+    document: documentKeySchema,
+    bases: z.array(decisionSchema.options[0].shape.basis.unwrap().nullable()),
+  }),
+  data: z.array(inputsCheckSchema.nullable()),
+  uses: [],
+  subject: "None",
+});
 type Result<A> = Effect.Effect<A, Refused, ReadR>;
 type Value = z.output<typeof podsValue>;
 interface PodReads {
@@ -46,7 +57,7 @@ interface PodReads {
   ): Result<NonNullable<Value["composition"]>["result"]>;
   runs(args: { pod: string; path?: string }): Result<{ runs: Value["runs"] }>;
 }
-const answerOf = Effect.fn("Pods.reading")(function* (name: ReadingName, document: DocumentKey) {
+const consume = Effect.fn("Pods.consume")(function* (name: ReadingName, document: DocumentKey) {
   const { caller } = yield* RequestIdentity;
   const pod = caller.kind === "page" && parseContributionKey(caller.page)?.packageId;
   if (pod && !name.startsWith(`${pod}.`)) {
@@ -58,7 +69,10 @@ const answerOf = Effect.fn("Pods.reading")(function* (name: ReadingName, documen
         reason: `pod.json of '${pod}' does not declare that it consumes '${name}'.`,
       };
   }
-  const read = yield* (yield* Readings).consume(name, document);
+  return yield* (yield* Readings).consume(name, document);
+});
+const answerOf = Effect.fn("Pods.reading")(function* (name: ReadingName, document: DocumentKey) {
+  const read = yield* consume(name, document);
   return read.ok
     ? {
         ok: read.ok,
@@ -73,8 +87,31 @@ const answerOf = Effect.fn("Pods.reading")(function* (name: ReadingName, documen
       }
     : read;
 });
+const reviewOf = Effect.fn("Pods.review")(function* ({
+  document,
+  bases,
+}: z.output<typeof review.input>) {
+  const current = new Map<ReadingName, ConsumedReading>();
+  for (const { reading } of bases.flatMap((basis) => basis?.inputs ?? []))
+    if (!current.has(reading)) current.set(reading, yield* consume(reading, document));
+  return bases.map((basis) => {
+    if (!basis) return null;
+    const check = checkInputs(basis, current);
+    const old = basis.inputs.find(({ reading }) => {
+      const read = current.get(reading);
+      return read?.ok && read.modelChanged;
+    });
+    return check.state === "unchanged" && old
+      ? {
+          state: "cant-check" as const,
+          reason: `the model changed after ${old.reading} was read`,
+        }
+      : check;
+  });
+});
 export const podsReads = (pods: PodReads) => [
   defineRead(reading, ({ name, document }) => answerOf(name, document)),
+  defineRead(review, reviewOf),
   defineRead(
     product,
     Effect.fn("Pods.product")(function* ({ pod, document }) {
