@@ -11,7 +11,7 @@ import json, shutil, sys, uuid; sys.path.insert(0, "tools")
 from pathlib import Path
 from urllib.parse import quote
 
-from drive import Drive, Failed, reason
+from drive import Drive
 
 FIELDS = ("CFMSupplyActual", "CFMSupplyCooling", "CFMSupplyHeating")
 
@@ -36,18 +36,7 @@ with Drive("report-to-ducts") as d:
     d.act("choose the project folder", "project.home.set", {"path": project}, doc)
     reports = [Path(shutil.copy(source, d.root / f"{name}{Path(source).suffix}")) for name, source in zip(("first", "revised"), sources, strict=True)]
 
-    def value(name, read, **args):
-        body = {"read": read, "args": {"target": target, **args}}
-
-        def ask():
-            answer = d.request("POST", "/pe/reads/value", body, limit=900)
-            d.keep(name, {"request": body, **answer})
-            if answer["status"] == 409 and "read.refresh-needed" in json.dumps(answer["body"]):  # an input changed while it was read
-                return None
-            if answer["status"] != 200:
-                raise Failed(f"HTTP {answer['status']}: {reason(answer['body'])[:400]}")
-            return answer["body"]
-        return d.until(name, ask, 900)["value"]
+    value = lambda name, read, **args: d.value(name, read, doc, **args)
 
     def draw(terminals):
         """One Pe room round two terminals, through the Rooms command a person uses."""

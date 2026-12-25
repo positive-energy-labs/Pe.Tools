@@ -7,6 +7,7 @@
         d.setup("--web", "--year", "2025", "--all-addins", "--model", MODEL)      acceptance.py setup
         doc = d.document()                                             wait until the Host lists the model
         roster = d.read("roster", "rooms.roster", doc=doc)             one Host read
+        house = d.value("house", "rooms.house", doc)                   what a page shows for one of its reads
         d.act("preview", "rooms.draw.preview", {"work": work}, doc)    one action, followed to its end
         made = d.script("make-duct", 'Result(new { n = 1 });', doc)    C# in Revit; returns the Result(...) value
         d.check("one duct", made["n"] == 1, made)
@@ -525,6 +526,20 @@ Result(new { made = true });
 
     def read(self, name: str, op: str, request: dict | None = None, *, doc: dict | None = None, limit: float = 300):
         return self.http(name, "POST", "/call", {"key": op, "request": request or {}}, doc=doc, limit=limit)
+
+    def value(self, name: str, read: str, doc: dict, *, limit: float = 900, **args):
+        """What a page shows for one of its reads, asked again when an input changed while it was read."""
+        body = {"read": read, "args": {"target": doc["key"], **args}}
+
+        def ask():
+            answer = self.request("POST", "/pe/reads/value", body, limit=limit)
+            self.keep(name, {"request": body, **answer})
+            if answer["status"] == 409 and "read.refresh-needed" in json.dumps(answer["body"]):
+                return None
+            if answer["status"] != 200:
+                raise Failed(f"HTTP {answer['status']}: {reason(answer['body'])[:400]}")
+            return answer["body"]
+        return self.until(name, ask, limit)["value"]
 
     def document(self, name: str | None = None, *, limit: float = 120) -> dict:
         """Wait until the Host lists an open document, by file name, title or key; by default the first model of setup.

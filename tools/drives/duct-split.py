@@ -9,7 +9,7 @@ Look at ev/duct-split-move-needs-review.png and ev/duct-split-stay-needs-review.
 import json, sys, uuid; sys.path.insert(0, "tools")
 from urllib.parse import quote
 
-from drive import Drive, Failed, reason
+from drive import Drive
 
 PLAIN = """using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Mechanical;
@@ -52,17 +52,7 @@ with Drive("duct-split") as d:
     d.act("choose the project folder", "project.home.set", {"path": project}, doc)
 
     def priced(name, system):
-        body = {"read": "ducts.pricing", "args": {"target": target, "system": [system]}}
-
-        def ask():
-            answer = d.request("POST", "/pe/reads/value", body, limit=900)
-            d.keep(name, {"request": body, **answer})
-            if answer["status"] == 409 and "read.refresh-needed" in json.dumps(answer["body"]):  # an input changed while it was read
-                return None
-            if answer["status"] != 200:
-                raise Failed(f"HTTP {answer['status']}: {reason(answer['body'])[:400]}")
-            return answer["body"]
-        return d.until(name, ask, 900)["value"]
+        return d.value(name, "ducts.pricing", doc, system=[system])
 
     def ignored(name, system):
         return set(priced(name, system)["survey"]["effective"]["assumptions"])
