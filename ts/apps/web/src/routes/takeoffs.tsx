@@ -58,8 +58,8 @@ function useTakeoffsScreen(s: WorkSurface<"takeoffs", typeof takeoffsWork.schema
           capture={capture}
           onPlans={(views) => void patch({ views })}
           onCapture={(capture) => void patch({ capture })}
-          onChoice={(key, choice) =>
-            void s.cellAt(["adopt", key]).stage(choice, { label: "Edit adoption choice" })
+          onChoice={(cell, key, value) =>
+            void s.cellAt([cell, key]).stage(value, { label: "Edit adoption choice" })
           }
           core={core}
           plans={plans}

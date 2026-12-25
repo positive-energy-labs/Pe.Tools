@@ -212,28 +212,33 @@ export function receiptDrift(
 }
 
 type Keyed = ReadonlyMap<number, { readonly uniqueId: string }>;
-const keyedAt = (elements: Keyed, id: number) => {
+const keyedAt = (elements: Keyed, id: number, on: string) => {
   const element = elements.get(id);
-  if (!element) throw Error(`Element ${id} is not in this read, so nothing can be ruled on it`);
+  if (!element)
+    throw Error(`Element ${id} is not in this read, so nothing can be ruled on it (${on})`);
   return element;
 };
-const endAt = (elements: Keyed, end: string) => {
+const endAt = (elements: Keyed, end: string, on = end) => {
   const [id, connector] = end.split(":").map(Number);
-  return endOf(keyedAt(elements, id!), connector);
+  return endOf(keyedAt(elements, id!, on), connector);
 };
-export const JOIN_KEY = (elements: Keyed, [a, b]: readonly [string, string]) =>
-  pairKey("join", endAt(elements, a), endAt(elements, b));
+const pairAt = (kind: string, elements: Keyed, [a, b]: readonly [string, string]) => {
+  const on = `${kind} ${a} to ${b}`;
+  return pairKey(kind, endAt(elements, a, on), endAt(elements, b, on));
+};
+export const JOIN_KEY = (elements: Keyed, pair: readonly [string, string]) =>
+  pairAt("join", elements, pair);
 const COMPONENT_DROP = "component-drop:";
 const PROPOSED = "proposed:";
-export const PROPOSED_KEY = (
-  elements: Keyed,
-  [a, b]: readonly [string, string],
-  toward: number | "straight",
-) =>
-  `${pairKey("proposed", endAt(elements, a), endAt(elements, b))}>${toward === "straight" ? toward : keyedAt(elements, toward).uniqueId}`;
+export const PROPOSED_KEY = (elements: Keyed, pair: readonly [string, string], toward: string) =>
+  `${pairAt("proposed", elements, pair)}>${toward === "straight" ? toward : endAt(elements, toward, `proposed ${pair.join(" to ")} toward ${toward}`)}`;
 export const FITTING_DROP_CELL = (key: string) => `${COMPONENT_DROP}${key}`;
 export const END_KEY = (elements: Keyed, end: { elementId: number; connector: number }) =>
-  subjectKey("open-end", keyedAt(elements, end.elementId), end.connector);
+  subjectKey(
+    "open-end",
+    keyedAt(elements, end.elementId, `open-end ${end.elementId}:${end.connector}`),
+    end.connector,
+  );
 
 function familyPlaceholders(snapshot: Pick<CalcSnapshot, "nodes">) {
   const values = new Map<string, (number | null)[]>();

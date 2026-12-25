@@ -1,7 +1,8 @@
 import type { ActionReceipt } from "@pe/host-contracts/agent";
 import type { DuctsApply, DuctsPutBack } from "@pe/host-contracts/generated";
 import { expect, test } from "vite-plus/test";
-import { putBackLimits, putBackWords, writtenValues } from "@pe/ducts-contract/fans/put-back";
+import { putBackLimits, writtenValues } from "@pe/ducts-contract/fans/put-back";
+import { putBackWords } from "@pe/host-contracts/put-back";
 
 type Write = DuctsApply.Res.Response["writes"][number];
 type Value = DuctsPutBack.Req.Request["values"][number];

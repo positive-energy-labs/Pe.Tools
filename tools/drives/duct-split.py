@@ -3,8 +3,7 @@
     python tools/drives/duct-split.py <model alias> --keep
 
 Revit keeps the split duct's end 1 and gives end 0 to the new duct, so both are driven: end 0, where a move must be offered, and end 1,
-where the ruling is still on the right duct and only its length is flagged. Open ends in our models sit on end 1, so end 0 is opened
-by deleting one fitting, in the copy. The project folder is made inside the run. A second Host then reads the same rulings.
+where the ruling is still on the right duct and only its length is flagged. Each end is opened by deleting one fitting, in the copy. The project folder is made inside the run. A second Host then reads the same rulings.
 Look at ev/duct-split-move-needs-review.png and ev/duct-split-stay-needs-review.png.
 """
 import json, sys, uuid; sys.path.insert(0, "tools")
@@ -20,15 +19,13 @@ bool Plain(Duct duct) => Ends(duct) is { Count: 2 } ends && ends[0].Id == 0 && e
 var ducts = new FilteredElementCollector(doc).OfClass(typeof(Duct)).Cast<Duct>().Where(Plain).OrderBy(d => d.Id.Value).ToList();
 """
 OPEN = PLAIN + """
-Element Fitting(Duct duct) => Ends(duct)[0].AllRefs.Cast<Connector>().Select(c => c.Owner)
+var end = Arg<int>("end");
+Element Fitting(Duct duct) => Ends(duct)[end].AllRefs.Cast<Connector>().Select(c => c.Owner)
     .FirstOrDefault(o => o.Id != duct.Id && o.Category?.BuiltInCategory == BuiltInCategory.OST_DuctFitting);
 var skip = Arg<int>("skip");
-var duct = ducts.Where(d => Fitting(d) is not null && Ends(d)[1].IsConnected).Skip(skip).FirstOrDefault();
+var duct = ducts.Where(d => d.UniqueId != Arg<string>("not") && Fitting(d) is not null && Ends(d)[1 - end].IsConnected).Skip(skip).FirstOrDefault();
 if (duct is not null) Transact("Open one duct end", () => { doc.Delete(Fitting(duct).Id); });
 Result(duct is null ? null : new { uniqueId = duct.UniqueId, system = duct.MEPSystem?.Name });
-"""
-FREE = PLAIN + """
-Result(ducts.Where(d => Ends(d)[0].IsConnected && !Ends(d)[1].IsConnected).Select(d => new { uniqueId = d.UniqueId, system = d.MEPSystem?.Name }));
 """
 SPLIT = """using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Mechanical;
@@ -55,7 +52,7 @@ with Drive("duct-split") as d:
     d.act("choose the project folder", "project.home.set", {"path": project}, doc)
 
     def priced(name, system):
-        return d.http(name, "POST", "/pe/reads/value", {"read": "ducts.pricing", "args": {"target": target, "system": [system]}}, limit=900)["value"]
+        return d.value(name, "ducts.pricing", doc, system=[system])
 
     def ignored(name, system):
         return set(priced(name, system)["survey"]["effective"]["assumptions"])
@@ -84,19 +81,23 @@ with Drive("duct-split") as d:
         page(step)
         return finding, moved
 
-    opened = None
-    for skip in range(5):
-        duct = d.script(f"open an end, try {skip + 1}", OPEN, doc, input={"skip": skip})
-        if duct and has_issue(duct, 0):
-            opened = duct
-            break
-    d.check("a duct has an open end 0", opened, opened)
+    def open_end(end, other=""):
+        """A duct whose one end the drive opened, and which Ducts reports as open."""
+        for skip in range(5):
+            duct = d.script(f"open an end {end}, try {skip + 1}", OPEN, doc, input={"skip": skip, "end": end, "not": other})
+            if duct and has_issue(duct, end):
+                break
+        else:
+            duct = None
+        d.check(f"a duct has an open end {end}", duct, duct)
+        return duct
+
+    opened = open_end(0)
     old, new = journey("move", opened, 0)
     now = ignored("ignored after the move", opened["system"])
     d.check("the ruling is on the new duct only", new in now and old not in now, sorted(now))
 
-    free = next((duct for duct in d.script("ducts with an open end 1", FREE, doc) if duct["uniqueId"] != opened["uniqueId"] and has_issue(duct, 1)), None)
-    d.check("a duct has an open end 1", free, free)
+    free = open_end(1, opened["uniqueId"])
     kept, other = journey("stay", free, 1)
     now = ignored("ignored after keeping", free["system"])
     d.check("the ruling stayed on its duct", kept in now and other not in now, sorted(now))

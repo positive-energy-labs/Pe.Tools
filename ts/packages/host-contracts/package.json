@@ -130,6 +130,8 @@
     "./node/service-identity": "./src/node/service-identity.ts",
     "./node/shared-keys": "./src/node/shared-keys.ts",
     "./node/windows-path": "./src/node/windows-path.ts",
+    "./put-back": "./src/put-back.ts",
+    "./put-back-input": "./src/put-back-input.ts",
     "./runtime-owner": "./src/runtime-owner.ts",
     "./storage-types": "./src/storage-types.ts"
   },

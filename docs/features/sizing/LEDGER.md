@@ -1,5 +1,14 @@
 # Equipment sizing
 
+## Sizing workflow is not agreed — prominently owed
+
+- **2026-12-25 — Owner stopped further Sizing UX/product work until designed together (`engineering-20261225`).**
+  - Owner on pre-placement / Place-in-Revit flow: *"still bad. picking and placing should only happen in revit. like how would we made the tool work on an existing project too? It sounds like we're fundamentally misaligned on ux so lets not distract. prominently owe it"*
+  - Owner on real-world equipment placement timing and mistakes: *"yes almost always. tho often family is choesn on accident (you hit ME and forget to choose new fam)"*
+  - **Open question to settle with the owner before any more Sizing work:** starting from a project whose equipment is already placed, what does an engineer open Sizing for, and what does it tell them?
+  - **Input (not a plan):** the withdrawn pre-placement equipment-identity shape (`engineering-20261225` `wave/4-sizing-pre-place-shape.md`) and the parked Sizing write branch (`e4/sizing-write` Commit 2 at `97d00ae0f6`, unmerged). Neither is approved or scheduled; both are reference input only for the design session with the owner.
+  - **What is on `main`:** the initial `/sizing` page (`e4/sizing-core`), which starts from mechanical units already placed in Revit and records unit-match, selection, and load overrides with R19 basis. `J-sizing` in real Revit is owed with the redesign (not failed).
+
 ## Decided
 
 - 2026-12-25: Pe ships no Manual S limits or tables. The firm types its own low and high limits in Settings. A blank limit gives a percentage and no verdict, because a unit that looks approved by a limit nobody set is worse than no answer.
@@ -12,8 +21,14 @@
 - 2026-12-25: The page clears a unit's staged cells after it records them. The host treats a staged value equal to the recorded one as not staged, so a missed clear is harmless.
 - 2026-12-25: A recorded choice cites its cut sheet by file name, page and SHA-256, never by path. Decisions live in the shared project folder, and a local path can hold a user or client name. A typed path is the recorded sheet when its contents have the cited hash, or when it cannot be read and has the cited file name.
 
+## Tried & rejected
+
+- 2026-12-25: Choosing equipment in Pe before Revit placement and driving Revit placement from Pe (`e4/sizing-pre-place` / Place in Revit) — withdrawn before coding by owner ruling above; picking and placing happen only in Revit, and Sizing must work naturally on projects whose equipment is already placed.
+
 ## Owed
 
-- Write recorded values to Revit parameters, with a preview, read-back and put-back. Type parameters are a normal case there.
+- **Sizing workflow redesign with the owner** (see top section) and end-to-end Revit journey `J-sizing` once the workflow is agreed.
+- Write recorded values to Revit parameters, with a preview, read-back and put-back (parked at `e4/sizing-write` Commit 2 `97d00ae0f6`, pending both the Sizing workflow redesign and the shared parameter write/put-back layer). Type parameters are a normal case there.
+- Return-air latent credit (`E-SIZE-R42`): confirm with a firm engineer whether/how return-air latent credit applies in Manual S sizing before adding a setting.
 - Units built as in-place families are not listed, because the loaded-families read leaves them out.
 - The unit list asks Revit for the English category name "Mechanical Equipment", and runs one instance read per family. Neither has been timed or tried on a live model.

@@ -9,13 +9,15 @@ import {
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import { hostOpSafety } from "@pe/host-contracts/generated";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, RcMap } from "effect";
 import { RequestIdentity, type RevitSessionRef } from "../ports.ts";
 import {
   FeedDeps,
   Refused,
   RevitFleet,
   RevitRead,
+  type Attempt,
+  type Dispatched,
   type FleetDocument,
   type FleetRoster,
   type RevitReadArgs,
@@ -106,13 +108,15 @@ export function executionTargetScope(target?: ExecutionTarget): HostSessionScope
   }
 }
 
+type SharedRead = Omit<Attempt, "requestId"> & { version: string; connection?: string };
+
 export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
   fleet: RevitFleet["Service"],
   scope: HostSessionScope,
   key: string,
   input: unknown,
   via: string | null,
-  origin: { caller: string } | { requestId?: string },
+  origin: { caller: string; shared?: RcMap.RcMap<SharedRead, Dispatched> } | { requestId?: string },
 ) {
   const native = "caller" in origin;
   const resolved = resolveRoster(yield* fleet.roster, scope, native ? "native" : "command");
@@ -131,15 +135,14 @@ export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
       ...(via !== null && { via }),
     }),
   );
-  const dispatched = yield* fleet.dispatch({
-    requestId: (!native ? origin.requestId : undefined) ?? crypto.randomUUID(),
-    intentSha,
-    sessionId,
-    key,
-    body,
-    target,
-    via,
-  });
+  const attempt = { intentSha, sessionId, key, body, target, via };
+  const connection = document?.connection;
+  const dispatched = yield* native && origin.shared
+    ? Effect.scoped(RcMap.get(origin.shared, { ...attempt, version, connection }))
+    : fleet.dispatch({
+        requestId: (!native ? origin.requestId : undefined) ?? crypto.randomUUID(),
+        ...attempt,
+      });
   const result = dispatched.outcome;
   if (result.kind !== "succeeded") {
     const message =
@@ -170,6 +173,10 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
   RevitRead,
   Effect.gen(function* () {
     const fleet = yield* RevitFleet;
+    const shared = yield* RcMap.make({
+      lookup: ({ version: _, connection: __, ...attempt }: SharedRead) =>
+        fleet.dispatch({ requestId: crypto.randomUUID(), ...attempt }),
+    });
 
     const documents = Effect.gen(function* () {
       const deps = yield* FeedDeps;
@@ -206,7 +213,7 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
         key,
         args.request,
         args.via,
-        { caller: identity.caller.kind },
+        { caller: identity.caller.kind, ...(args.share && { shared }) },
       );
       return { body: body as NativeReadOutput<K>, version: args.version ?? version };
     });

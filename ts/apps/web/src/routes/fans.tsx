@@ -8,7 +8,7 @@ import { FAN_DETAIL_LIMIT } from "@pe/ducts-contract/product/fans";
 import { useDuctAttention } from "@pe/ducts-web/attention";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { writtenFanValuesSchema } from "@pe/ducts-contract/fans/put-back";
-import { PutBack, putBackOutcome } from "@pe/ducts-web/fans/put-back";
+import { putBackOutcome } from "@pe/ducts-web/fans/put-back";
 import { presentLosses, revitWarnings, withWarnings } from "@pe/ducts-web/reviews";
 import { fansCalc } from "@pe/ducts-web/fans/calc";
 import { fanCells } from "@pe/ducts-web/fans/cell-names";
@@ -19,6 +19,7 @@ import {
 } from "@pe/ducts-web/fans/context";
 import { LedgerBody, RosterBody } from "@pe/ducts-web/fans/mount";
 import { Loading, Pane, Split } from "@pe/ui/pane";
+import { PutBack } from "@pe/web-kernel/put-back";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { cellWords } from "#/work/cell-words";
 import { ReviewList, unreviewedNote } from "#/work/review-list";
@@ -147,6 +148,10 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
   const putBack = target && !hvac.readOnly && (
     <PutBack
       key="put-back"
+      empty="This computer has no written fan values to put back."
+      reach={({ wrote }) =>
+        wrote.scope === "type" ? "On the type: changes every fan of this type." : null
+      }
       list={async () => {
         const outcome = await command.run(handle("fans.written"), target);
         if (outcome.kind !== "done")

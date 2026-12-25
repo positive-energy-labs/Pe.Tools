@@ -43,3 +43,13 @@ test.each(paths)("%s %s says an empty value in words", (cell, key, says) => {
     for (const empty of [null, undefined]) expect(kind.display(empty)).toBe(says);
   }
 });
+
+test("a proposed path that leaves the read is named by its duct's own port", () => {
+  const name = (toward: string) =>
+    ductCells(
+      null,
+      network,
+    )(["assumptions", `component-drop:proposed:fixture-100:0|fixture-4:0>${toward}`]).label;
+  expect(name("fixture-1:1")).toMatch(/toward .*duct.* port 1$/);
+  expect(name("fixture-1")).toMatch(/toward .*duct(?!.* port)/);
+});

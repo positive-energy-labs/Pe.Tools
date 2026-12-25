@@ -12,6 +12,7 @@
     "./host/runtime": "./src/host/runtime.ts",
     "./knobs/knobs": "./src/knobs/knobs.ts",
     "./lib/affine-frame": "./src/lib/affine-frame.ts",
+    "./put-back": "./src/put-back.tsx",
     "./revit/element-menu": "./src/revit/element-menu.tsx",
     "./revit/element-target": "./src/revit/element-target.ts",
     "./revit/observation": "./src/revit/observation.tsx",

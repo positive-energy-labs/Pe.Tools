@@ -38,6 +38,14 @@ class DriveTest(unittest.TestCase):
         done, verdict = self.drive("d.check('good', True)", "{'key': 1}['documentKey']")
         self.assertEqual((done.returncode, verdict["failure"]), (1, "after step 1 (good): KeyError: 'documentKey'"))
         self.assertEqual(self.drive("pass")[1]["failure"], "no step ran")
+        self.assertIn("SystemExit", self.drive("sys.exit(0)")[1]["failure"])
+
+    def test_asking_a_drive_for_help_is_not_a_failure(self):
+        done = subprocess.run([sys.executable, "-c", HEAD + "    import argparse; argparse.ArgumentParser().parse_args()",
+                               f"selftest-{uuid.uuid4().hex[:8]}", "--help"],
+                              cwd=acceptance.CHECKOUT, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.addCleanup(shutil.rmtree, acceptance.run_dir(re.search(r"DRIVE (\S+)", done.stdout)[1]), True)
+        self.assertEqual((done.returncode, "FAIL" in done.stdout, "usage:" in done.stdout), (0, False, True), done.stdout + done.stderr)
 
     def test_a_job_that_forbids_breakaway(self):
         # subprocess.run answers as Windows does in such a job; JobTest meets the real one.
@@ -254,6 +262,25 @@ class StandInTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual([c[0] for c in calls][:2], ["setup", "sdk"])
         self.assertEqual(len({c[1] for c in calls}), 1)
+
+    def test_a_drive_that_waits_for_an_idle_desk_starts_and_stops_with_its_person(self):
+        quiet = lambda minutes: f"import drive; drive.seconds_since_input = lambda: {minutes} * 60; d.setup('--model', 'source.rvt')"
+        flags = ("--when-idle", "20", "--session", "s")
+        done, calls = self.drive("d.check('good', True)", setup=quiet(25), flags=flags)
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (0, ["setup"]), done.stdout + done.stderr)
+        done, calls = self.drive("d.check('never', True)", setup=quiet(3), flags=flags)
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["teardown"]), done.stdout + done.stderr)
+        self.assertIn("the last input was 3.0 minutes ago, so nothing was started", done.stdout)
+        for back in ("d.check('never', True)", "d.until('never', lambda: None)"):
+            with self.subTest(back):
+                done, calls = self.drive("d.check('good', True)", "drive.seconds_since_input = lambda: 0", back, setup=quiet(25), flags=flags)
+                self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+                self.assertIn("a person is using this computer again", done.stdout)
+                self.assertNotIn("LEFT OPEN", done.stdout)
+        done, calls = self.drive("d.check('good', True)", "def unknown(): raise drive.Failed('cannot tell')", "drive.seconds_since_input = unknown",
+                                 "d.check('never', True)", setup=quiet(25), flags=flags)
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+        self.assertNotIn("LEFT OPEN", done.stdout)
 
     def test_any_other_refused_close_fails(self):
         self.drive("d.check('bad', False)")
