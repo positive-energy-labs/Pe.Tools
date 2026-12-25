@@ -192,6 +192,10 @@ function describeBase(blocker: CalcBlocker, typed: number | null, context: Close
       const input: CloserInput = { unit: "in-wg", placeholder: null };
       const { toward = null, towardConnector } = row.proposed ?? {};
       const port = towardConnector == null ? "" : ` port ${towardConnector}`;
+      const refused =
+        blocker.kind === "implausible-loss" && row.table
+          ? `Priced with ${row.table}, but the result was refused as implausible; ${choices.length ? "choose another table or " : ""}type ${row.proposed ? "this path's" : "its"} drop in in-wg`
+          : null;
       const typedVerb =
         typed == null
           ? null
@@ -220,15 +224,17 @@ function describeBase(blocker: CalcBlocker, typed: number | null, context: Close
           action: null,
           secondary: typedVerb,
           choices,
+          ...(refused && { says: refused }),
         };
       return typedVerb
         ? { ...live(typedVerb.verb, typedVerb.action, input) }
         : {
             ...refuse(
               row.proposed ? "set path drop" : "set drop",
-              row.proposed
-                ? "No table prices this path; type its drop in in-wg"
-                : "No table fits this fitting; type its drop in in-wg",
+              refused ??
+                (row.proposed
+                  ? "No table prices this path; type its drop in in-wg"
+                  : "No table fits this fitting; type its drop in in-wg"),
             ),
             input,
           };
