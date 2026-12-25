@@ -296,12 +296,12 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     expect(await stagedTarget()).toBe(9);
     await input.press("Enter");
     await expect.poll(stagedTarget).toBe(7);
+    await expect.poll(said).toBe(quiet);
 
     const typeTarget = async (text: string) => {
       await frame(`{ ${at(TARGET)}.focus(); ${at(TARGET)}.select(); }`);
       for (const key of text) await input.press(key);
     };
-    const alert = await said();
     for (const again of ["7", "8"]) {
       await typeOverUnansweredSave(page, {
         save: async () => {
@@ -313,7 +313,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
         saveAgain: () => input.press("Enter"),
       });
       await expect.poll(stagedTarget).toBe(Number(again));
-      expect(await said()).toBe(alert);
+      expect(await said()).toBe(quiet);
     }
     await cells("cells.set('target', '7')");
 
