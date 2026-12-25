@@ -30,15 +30,19 @@
       "hydronic.pipe-sizing": {
         "fields": {
           "current": { "label": "Diameter in model", "unit": "mm" },
-          "proposed": { "label": "Smallest that fits", "unit": "mm" },
           "sized": { "label": "Sized at", "unit": "mm" },
           "result": { "label": "Result" },
-          "flow": { "label": "Flow", "unit": "L/s", "tolerance": 0.01 },
           "velocity": { "label": "Velocity", "unit": "m/s", "tolerance": 0.01 },
           "friction": { "label": "Friction", "unit": "Pa/m", "tolerance": 1 }
         }
+      },
+      "hydronic.pipe-demand": {
+        "fields": {
+          "flow": { "label": "Flow", "unit": "L/s", "tolerance": 0.01 },
+          "proposed": { "label": "Smallest that fits", "unit": "mm" }
+        }
       }
     },
-    "consumes": ["mep.system.members", "mep.segment.sizes", "hydronic.pipe-sizing"]
+    "consumes": ["mep.system.members", "mep.segment.sizes"]
   }
 }

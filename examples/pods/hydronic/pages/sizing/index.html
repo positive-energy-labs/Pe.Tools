@@ -13,14 +13,14 @@ await pe.uiReady;
 const { h, createRoot, Fragment, Button, HintHost } = pe.ui;
 const root = createRoot(document.getElementById('app'));
 
-const MEMBERS = 'mep.system.members', SEGMENTS = 'mep.segment.sizes', SIZING = 'hydronic.pipe-sizing';
+const MEMBERS = 'mep.system.members', SEGMENTS = 'mep.segment.sizes', SIZING = 'hydronic.pipe-sizing', DEMAND = 'hydronic.pipe-demand';
 const LIMITS = { maxVelocity: 'Max velocity (m/s)', maxFriction: 'Max friction (Pa/m)' };
 const TIERS = { user: 'your setting', firm: 'the firm setting', project: 'the project setting', default: 'the default' };
 
 let cells = null, reading = null, recorded = null, published = null;
 let busy = false, moved = false, written = false;
 let trouble = '', said = '', recordTrouble = '', publishTrouble = '';
-let why = '', receipt = null, saving = Promise.resolve();
+let why = '', receipt = null, saving = Promise.resolve(), sharing = Promise.resolve(), asked = 0, heard = '';
 const typed = {}, refusals = {}, picked = new Map();
 
 const round = (value, places) => value === null ? null : Number(value.toFixed(places));
@@ -60,22 +60,25 @@ function sizing() {
 }
 
 async function publish(rows) {
+  const demand = rows.map(row => ({
+    element: row.uniqueId, label: row.label,
+    values: { flow: { value: round(row.flow, 3), unit: 'L/s' }, proposed: { value: row.candidate, unit: 'mm' } },
+  }));
   const next = rows.map(row => ({
     element: row.uniqueId, label: row.label,
     values: {
-      flow: { value: round(row.flow, 3), unit: 'L/s' },
       current: { value: row.current || null, unit: 'mm' },
-      proposed: { value: row.candidate, unit: 'mm' },
       sized: { value: row.diameter || null, unit: 'mm' },
       velocity: { value: round(row.velocity, 2), unit: 'm/s' },
       friction: { value: round(row.friction, 1), unit: 'Pa/m' },
       result: { value: row.result },
     },
   }));
-  const text = JSON.stringify(next);
+  const text = JSON.stringify([demand, next]);
   if (text === published) return;
   published = text;
-  const answer = await pe.publish(SIZING, next);
+  const answers = await Promise.all([pe.publish(DEMAND, demand), pe.publish(SIZING, next)]);
+  const answer = answers.find(({ ok }) => !ok) ?? answers[0];
   publishTrouble = answer.ok ? '' : 'The grid and other Pods do not have these results: ' + answer.error;
   if (publishTrouble) render(sizing());
 }
@@ -83,7 +86,7 @@ async function publish(rows) {
 function draw() {
   const sheet = sizing();
   render(sheet);
-  if (sheet && !written) publish(sheet.rows);
+  if (sheet && !written) sharing = publish(sheet.rows);
 }
 
 async function take(name, request, expectedDocument) {
@@ -130,7 +133,9 @@ async function press(work) {
 }
 
 async function readRecorded() {
+  const turn = ++asked;
   const answer = await cells.recorded('chosen');
+  if (turn !== asked) return;
   recorded = answer.ok ? new Map(answer.values.map(value => [value.element, value])) : null;
   recordTrouble = !answer.ok ? 'Recorded choices are not available: ' + answer.error
     : answer.unusable > 0 ? answer.unusable + ' recorded choices could not be read. A coworker\'s file may still be arriving; read again in a moment.' : '';
@@ -138,9 +143,12 @@ async function readRecorded() {
 
 async function record(row) {
   if (!why.trim()) return void (said = 'Write a reason first, then record.');
-  const answer = await cells.record('chosen', row.uniqueId, why.trim());
+  await sharing;
+  const demand = await pe.consume(DEMAND);
+  if (!demand.ok) return void (said = 'Not recorded: ' + demand.reason);
+  const answer = await cells.record('chosen', row.uniqueId, { why: why.trim(), from: [demand.rows.find(({ element }) => element === row.uniqueId)] });
   await readRecorded();
-  said = answer.ok ? 'Recorded ' + row.diameter + ' mm for ' + row.label + '.' : 'Not recorded: ' + answer.error;
+  said = answer.ok ? 'Recorded ' + chosenOf(row.uniqueId) + ' mm for ' + row.label + '.' : 'Not recorded: ' + answer.error;
 }
 
 async function keep(cell, value, at) {
@@ -198,7 +206,7 @@ async function apply() {
     return;
   }
   written = true;
-  await pe.withdraw(SIZING);
+  await Promise.all([pe.withdraw(DEMAND), pe.withdraw(SIZING)]);
   try {
     const answer = await pe.script('pages/sizing/Heal.cs', { input: { edits }, expectedDocument: reading.act });
     receipt = answer.rows;
@@ -231,12 +239,22 @@ function Limit(name) {
     refusals[name] && h('p', { role: 'alert' }, refusals[name]));
 }
 
+const amount = ({ value, unit }) => (value ?? 'unknown') + (value !== null && unit ? ' ' + unit : '');
+
+function reviewOf(review) {
+  if (!review) return 'Not checked: it was recorded without the values it was based on.';
+  if (review.state === 'changed') return 'Needs review: ' + review.changes.map(({ field, recorded, current }) => field + ' was ' + amount(recorded) + ', now ' + amount(current)).join('; ') + '.';
+  return review.state === 'cant-check' ? 'Can\'t check if this needs review: ' + review.reason + '.' : null;
+}
+
 function Team(row) {
   const kept = recorded?.get(row.uniqueId);
   if (!kept) return null;
+  const review = reviewOf(kept.review);
   return h(Fragment, null,
     kept.value + ' ' + kept.unit + ' by ' + kept.by + (kept.why ? ': ' + kept.why : '') + (kept.contested ? ' (newest; people recorded different diameters)' : '') + ' ',
-    kept.value !== row.chosen && h(Button, { label: 'Use ' + kept.value + ' mm', busy, onPress: () => keep('chosen', kept.value, row.uniqueId) }));
+    kept.value !== row.chosen && h(Button, { label: 'Use ' + kept.value + ' mm', busy, onPress: () => keep('chosen', kept.value, row.uniqueId) }),
+    review && h('p', kept.review?.state === 'changed' ? { role: 'alert' } : null, review));
 }
 
 function Row(row) {
@@ -309,10 +327,15 @@ function render(sheet) {
 render(null);
 if (pe.doc !== null) {
   cells = await pe.cells(draw);
-  pe.followReading(SIZING, async () => {
-    const mine = await pe.consume(SIZING);
-    if (moved === (mine.modelChanged === true)) return;
-    moved = !moved;
+  pe.followReading(DEMAND, async () => {
+    const mine = await pe.consume(DEMAND);
+    const now = JSON.stringify(mine);
+    if (heard === now) return;
+    heard = now;
+    const was = moved;
+    moved = mine.modelChanged === true;
+    if (recorded?.size) await readRecorded();
+    else if (moved === was) return;
     draw();
   });
   await press(async () => { await read(); await readRecorded(); });
