@@ -3,14 +3,16 @@ enough, and what still stops the rest. Changes nothing in the model.
 
     python tools/drives/fans-reach.py <alias> [--firm <ducts.json>] [--session <name>]
 
-It reads a copy, opened apart from its central, and measures four cases: today; (a) every inferred join accepted; (b) as (a), and each
+It reads a copy, opened apart from its central, and measures these cases: today; further, which reads on as e3/fans-widen does (every
+unread end of a round, skipping what an earlier read brought in, 4 rounds, no joins accepted) and gives reads and seconds per round; (a) every inferred join accepted; (b) as (a), and each
 open end that only continues outside the read is read from there, until nothing new is found; (c) as (b), with the parameter names of
 --firm. That file is read once, at the start, and everything after uses the run's own copy of it. The numbers come from the product's own calculation over the same Revit reads the Host makes.
-Today and (a) are also asked of the Host, with the joins staged in the run's own Work, and must agree. (b) and (c) have no Host answer,
+Seconds count each read once per fan, also when
+another fan made the same read. Today and (a) are also asked of the Host, with the joins staged in the run's own Work, and must agree. (b) and (c) have no Host answer,
 because the product does not read that far yet. A fan counts as writable when its claim is complete and nothing blocks it.
 The report is saved in .private/fans-ready of the main checkout. It holds the names of families and parameters.
 """
-import argparse, json, subprocess, sys, time, uuid; sys.path.insert(0, "tools")
+import argparse, json, statistics, subprocess, sys, time, uuid; sys.path.insert(0, "tools")
 from collections import Counter
 from pathlib import Path
 from urllib.parse import quote
@@ -111,7 +113,7 @@ with Drive("fans-reach") as d:
         if measure.returncode:
             raise Failed(f"exit {measure.returncode}", output=err.read_text(encoding="utf-8", errors="replace"))
     cases = {name: json.loads((d.evidence / f"fans-reach-{name}.json").read_text(encoding="utf-8"))
-             for name in ("today", "a", "b", "c") if (d.evidence / f"fans-reach-{name}.json").is_file()}
+             for name in ("today", "further", "a", "b", "c") if (d.evidence / f"fans-reach-{name}.json").is_file()}
 
     d.check("today and case a were measured", {"today", "a"} <= cases.keys(), broken)
     route, at = "/pe/route-state/duct-systems", f"?target={quote(target, safe='')}"
@@ -138,6 +140,7 @@ with Drive("fans-reach") as d:
             return "join accepted, still open" if blocker["accepted"] else "join that cannot be accepted"
         return "open end, outside the read" if blocker["kind"] == "open-end" and "outside this read" in blocker["says"] else blocker["kind"]
 
+    extra = {}
     for name, case in cases.items():
         rows = case["rows"]
         stops = Counter(kind for row in rows for kind in {why(b) for b in row["blockers"]})
@@ -153,10 +156,18 @@ with Drive("fans-reach") as d:
                      ", ".join(f"{count} {kind}" for kind, count in Counter(why(b) for b in row["blockers"]).items()) or row["claim"])
                   + f"; {grew}{len(more)} more reads, {sum(read['seconds'] for read in more):.1f} s"
                   + (", STOPPED AT THE READ LIMIT" if row["reads"] and row["reads"]["stoppedAtLimit"] else ""), flush=True)
-            if name == "b":
+            if name == "further" and row["error"] is None:
+                extra[f"{row['mark'] or '#' + str(row['unitId'])} port {row['portIndex']}"] = sum(read["seconds"] for read in more)
+                for number in sorted({read["round"] for read in more}):
+                    seconds = [read["seconds"] for read in more if read["round"] == number]
+                    print(f"      round {number}: {len(seconds)} reads, {sum(seconds):.1f} s, {min(seconds):.2f} to {max(seconds):.2f} s each", flush=True)
+            if name in ("further", "b"):
                 for read in more:
                     print(f"      from #{read['id']} ({read['why']}): {read['seconds']} s; walk {read['walkMs']} ms, document "
                           f"{read['documentMs']} ms, {read['elementsReached']} elements, {read['openEnds']} open ends", flush=True)
+    if extra:
+        print(f"  reading further adds, per fan port: median {statistics.median(extra.values()):.1f} s, worst {max(extra.values()):.1f} s; "
+              f"{sum(seconds > 3 for seconds in extra.values())} of {len(extra)} over 3 s", flush=True)
     saved = acceptance.main_checkout() / ".private" / "fans-ready" / f"{args.alias}-reach-{time.strftime('%Y%m%d-%H%M%S')}.json"
     saved.parent.mkdir(parents=True, exist_ok=True)
     saved.write_text(json.dumps({"model": args.alias, "commit": d.commit, "host": asked, "differ": differ, "cases": cases}, indent=2),

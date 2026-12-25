@@ -34,12 +34,13 @@ export type World = {
   tables: Parameters<typeof toGrids>[0];
   read: (ask: Ask) => Promise<Reading>;
 };
+const PRODUCT_ROUNDS = 4;
 const MOST_ROUNDS = 40;
 const MOST_READS = 200;
 
 const outsideOf = (calc: Calc, snapshot: DuctSnapshot) => {
   const elements = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.id, e]));
-  return calc.blockers.flatMap((b) => {
+  return [...calc.blockers, ...calc.assumed.blockers].flatMap((b) => {
     if (b.kind !== "open-end") return [];
     const port = elements.get(b.elementId)?.connectors.find((c) => c.index === b.connector);
     const id =
@@ -51,7 +52,7 @@ const outsideOf = (calc: Calc, snapshot: DuctSnapshot) => {
 
 export async function measure(
   world: World,
-  { accept, widen, settings }: { accept: boolean; widen: boolean; settings: Settings },
+  { accept, rounds, settings }: { accept: boolean; rounds: number; settings: Settings },
 ) {
   const assumptions: Record<string, NonNullable<WorkLayer["assumptions"]>[string]> = {};
   const work: WorkLayer = { assumptions };
@@ -69,17 +70,18 @@ export async function measure(
   const grids = toGrids(world.tables);
   const inputsOf = (snapshot: Capture<DuctSnapshot>) =>
     resolveInputs({ terminalFlow: flow.terminalFlow, snapshot, work, firm });
-  const widened = new Map<string, number[]>();
+  const widened = new Map<string, Map<number, number>>();
 
   const price = async (port: Port, at: string) => {
     const used = new Map<number, object>();
-    const outside = widened.get(at) ?? widened.set(at, []).get(at)!;
+    const outside = widened.get(at) ?? widened.set(at, new Map()).get(at)!;
     const near = async (unitId: number) => {
       const reading = await from(unitId);
       const { walk, document } = reading.body;
       used.set(unitId, {
         id: unitId,
-        why: unitId === port.unitId ? "fan" : outside.includes(unitId) ? "outside" : "join",
+        why: unitId === port.unitId ? "fan" : outside.has(unitId) ? "outside" : "join",
+        round: outside.get(unitId) ?? 0,
         seconds: reading.seconds,
         walkMs: walk?.elapsedMs,
         documentMs: document.elapsedMs,
@@ -91,8 +93,8 @@ export async function measure(
     };
     let first = await near(port.unitId);
     const readElements = first.nodes.length + first.segments.length;
-    for (const id of outside) first = mergeFar(first, await near(id));
-    for (;;) {
+    for (const id of outside.keys()) first = mergeFar(first, await near(id));
+    for (let round = Math.max(0, ...outside.values()) + 1; ; round += 1) {
       const snapshot = await followAcceptedJoins(first, (s) => inputsOf(s).rulings.joins, near);
       const inputs = inputsOf(snapshot);
       const seen = suggestRoster(snapshot, [], rosterInputs(inputs));
@@ -105,21 +107,27 @@ export async function measure(
         fan: { unitId: port.unitId, portIndex: port.portIndex },
         encounterRulings: encounterRulings({ work }),
       });
-      const next = widen && outsideOf(calc, snapshot).find((id) => !outside.includes(id));
-      if (!next || outside.length >= MOST_READS) {
+      const next = rounds
+        ? [...new Set(outsideOf(calc, snapshot))].filter((id) => !outside.has(id))
+        : [];
+      if (!next.length || round > rounds || outside.size >= MOST_READS) {
         return {
           calc,
           snapshot,
           reads: {
             elementsBefore: readElements,
             elementsAfter: snapshot.nodes.length + snapshot.segments.length,
-            stoppedAtLimit: Boolean(next),
+            stoppedAtLimit: next.length > 0,
             each: [...used.values()],
           },
         };
       }
-      outside.push(next);
-      first = mergeFar(first, await near(next));
+      for (const id of next) {
+        const reached = [...first.nodes, ...first.segments].find((e) => e.id === id);
+        if (reached && (reached.reason ?? "walked") === "walked") continue;
+        outside.set(id, round);
+        first = mergeFar(first, await near(id));
+      }
     }
   };
 
@@ -227,10 +235,11 @@ if (import.meta.url === pathToFileURL(process.argv[1]!).href) {
       ]
     : [];
   const cases = {
-    today: { accept: false, widen: false, settings: [] },
-    a: { accept: true, widen: false, settings: [] },
-    b: { accept: true, widen: true, settings: [] },
-    ...(given.parameters ? { c: { accept: true, widen: true, settings: firm } } : {}),
+    today: { accept: false, rounds: 0, settings: [] },
+    further: { accept: false, rounds: PRODUCT_ROUNDS, settings: [] },
+    a: { accept: true, rounds: 0, settings: [] },
+    b: { accept: true, rounds: MOST_ROUNDS, settings: [] },
+    ...(given.parameters ? { c: { accept: true, rounds: MOST_ROUNDS, settings: firm } } : {}),
   };
   for (const [name, options] of Object.entries(cases)) {
     try {
