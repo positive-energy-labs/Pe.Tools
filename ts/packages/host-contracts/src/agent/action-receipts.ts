@@ -395,4 +395,5 @@ export type DetachedAction = {
   id: string;
   key: string;
   acceptance: "admitted" | "unknown";
+  reason?: string;
 };
