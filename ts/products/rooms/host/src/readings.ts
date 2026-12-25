@@ -11,11 +11,7 @@ import {
 } from "@pe/host-core";
 import { readValue, defineRead, recordFeedDeps } from "@pe/host-core/reads";
 import { product, regionCode, takeoffsWork } from "@pe/rooms-contract/product";
-import {
-  stagedAdoptChoices,
-  takeoffCaptureSchema,
-  takeoffCaptureSummarySchema,
-} from "@pe/rooms-contract/takeoffs";
+import { takeoffCaptureSchema, takeoffCaptureSummarySchema } from "@pe/rooms-contract/takeoffs";
 import { readZoneMeta } from "./takeoff-adoption.ts";
 import { roomsCoreReads, planGone, ring } from "./index.ts";
 
@@ -67,7 +63,7 @@ export const readings = {
         });
       const doc = { kind: "document" as const, ...document.act };
       const work = yield* (yield* WorkRead).get(bindWork("takeoffs", target));
-      const choices = stagedAdoptChoices(takeoffsWork.schema.parse(work.doc ?? {}));
+      const staged = takeoffsWork.schema.parse(work.doc ?? {});
       const roster = views.length
         ? yield* revit.native("rooms.roster", { via: null, target: doc, request: {} })
         : null;
@@ -155,11 +151,12 @@ export const readings = {
               typeName: row.typeName,
               sqft: row.sqft,
               adopted,
-              checked: adopted,
-              name: meta?.name || row.typeName || `${row.view} · ${row.elementId}`,
-              systemTag: meta?.systemTag ?? "",
+              checked: staged.adoptChecked[key]?.edit?.value ?? adopted,
+              name:
+                staged.adoptName[key]?.edit?.value ??
+                (meta?.name || row.typeName || `${row.view} · ${row.elementId}`),
+              systemTag: staged.adoptSystemTag[key]?.edit?.value ?? meta?.systemTag ?? "",
               unreadable: row.unreadable ?? null,
-              ...choices[key],
             };
           }),
         ),

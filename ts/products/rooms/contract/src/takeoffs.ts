@@ -356,7 +356,5 @@ export function stagedTakeoffEdits(doc: {
   }
   return Object.fromEntries(edits);
 }
-export const stagedAdoptChoices = <V>(doc: { adopt: StagedCells<V> }) =>
-  Object.fromEntries(stagedOf(doc.adopt));
 export const stagedDecisions = (doc: { decisions: StagedCells<"accept" | "dismiss"> }) =>
   Object.fromEntries(stagedOf(doc.decisions));
