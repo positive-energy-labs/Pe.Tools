@@ -499,6 +499,28 @@ export function InboxBody({
     <p className="p-3 text-ink-2">Choose a system to see its rulings.</p>
   );
 }
+export function decisionLabels(snapshot: Pick<DuctSnapshot, "nodes" | "segments">) {
+  const elements = ductElements(snapshot);
+  const nameOf = subjectNamer(snapshot);
+  const resolve = (decision: DecisionKey) => {
+    const ends = endsOf(decision);
+    const names = ends.flatMap((code) => {
+      const id = elements.idOf(code);
+      return Number.isNaN(id) ? [] : [`${nameOf(id)} · #${id}`];
+    });
+    return { ends, names, prefix: `${decision.ruling?.replace(/[-.]/g, " ") ?? "role"} at` };
+  };
+  return {
+    live: (decision: DecisionKey) => {
+      const { ends, names, prefix } = resolve(decision);
+      return names.length === ends.length ? `${prefix} ${names.join(" and ")}` : undefined;
+    },
+    labelOf: (decision: DecisionKey) => {
+      const { names, prefix } = resolve(decision);
+      return `${prefix} ${names.join(" and ") || "an element outside this read"}`;
+    },
+  };
+}
 function ScopedInbox({
   pane,
   data,
@@ -545,15 +567,7 @@ function ScopedInbox({
     !reading.unusable &&
     !reading.decisions.length &&
     !drafts.length;
-  const elements = ductElements(snapshot);
-  const nameOf = subjectNamer(snapshot);
-  const labelOf = (decision: DecisionKey) => {
-    const names = endsOf(decision).flatMap((code) => {
-      const id = elements.idOf(code);
-      return Number.isNaN(id) ? [] : [`${nameOf(id)} · #${id}`];
-    });
-    return `${decision.ruling?.replace(/[-.]/g, " ") ?? "role"} at ${names.join(" and ") || "an element outside this read"}`;
-  };
+  const { live: liveLabelOf, labelOf } = decisionLabels(snapshot);
   const ends = ductEnds(snapshot);
   const drafted = ({ segment, key, to }: RulingDraft) => {
     const decision = rulingDecision(segment, key);
@@ -585,6 +599,7 @@ function ScopedInbox({
           reading={reading}
           at={{ target: pane.target }}
           drafts={drafts.map(drafted)}
+          labelOf={liveLabelOf}
           review={(standing) => {
             const review = data.rulingReviews.find(
               ({ ruling }) => ruling === standing.inEffect?.sha256,
