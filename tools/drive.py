@@ -710,6 +710,30 @@ class Drive:
         self.until(f"the Host lists {Path(str(path)).name}", lambda: any(
             row["path"] == str(path) for row in self.request("POST", "/pe/reads/value", ask)["body"]["value"]["result"]["recents"]), 90)
 
+    def template_central(self, central: Path, local: Path) -> None:
+        """Create a real Revit central and one local from Revit's template in this run."""
+        folder = central.parent.resolve()
+        self.check("central and local belong to this run", folder.is_relative_to(self.root.resolve() / "docs")
+                   and local.parent.resolve() == folder, {"central": str(central), "local": str(local)})
+        missing = self.script("make a central and a local of it", """using Autodesk.Revit.DB;
+var path = Arg<string>("central");
+var seed = app.Application.NewProjectDocument(app.Application.DefaultProjectTemplate);
+seed.EnableWorksharing("Shared Levels and Grids", "Workset1");
+var save = new SaveAsOptions();
+save.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
+seed.SaveAs(path, save);
+var missing = ExternalFileUtils.GetAllExternalFileReferences(seed)
+    .Select(id => ExternalFileUtils.GetExternalFileReference(seed, id))
+    .Where(file => file.GetLinkedFileStatus() is LinkedFileStatus.NotFound or LinkedFileStatus.Invalid)
+    .Select(file => ModelPathUtils.ConvertModelPathToUserVisiblePath(file.GetAbsolutePath())).Where(file => file != "").ToArray();
+seed.Close(false);
+WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(path), ModelPathUtils.ConvertUserVisiblePathToModelPath(Arg<string>("local")));
+Result(new { missing });
+""", self.document(), input={"central": str(central), "local": str(local)})["missing"]
+        for file in map(Path, missing):
+            self.check(f"the missing {file.name} belongs in this run", file.resolve().is_relative_to(folder), str(file))
+            file.write_text("", encoding="utf-8")
+
     def central(self, name: str, source: str | Path | None = None, *, locals: int = 2, limit: float = 1200) -> dict:
         """Make a central this run owns from a copy of a workshared model, and open locals of it, attached."""
         with self.step(f"copy {name}") as row:
