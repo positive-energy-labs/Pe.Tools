@@ -8,7 +8,9 @@ import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import { bootHost, DOC_KEY, jsonReply, rawHttp } from "./action-host.ts";
+import { importShippedPods } from "../src/installed-pods.ts";
+import { reconcilePackageChanges } from "../src/pod-index.ts";
+import { bootHost, DOC_KEY, jsonReply, rawHttp, SESSION_ID } from "./action-host.ts";
 import { wheelToSetting } from "./settings-grid.ts";
 import { typeOverUnansweredSave } from "./unanswered-save.ts";
 
@@ -448,6 +450,17 @@ test("Chromium: a Pod page catches Pea's edit that arrives while pe.cells is run
     },
   });
   baseUrl = host.baseUrl;
+  const pea = {
+    authorization: "Bearer pea-bearer",
+    "content-type": "application/json",
+    "x-test-pass": "1",
+  };
+  await importShippedPods();
+  await reconcilePackageChanges();
+  await rawHttp(
+    `${host.baseUrl}/pe/capabilities?target=${encodeURIComponent(DOC_KEY)}&session=${encodeURIComponent(SESSION_ID)}`,
+    { headers: pea },
+  );
   const browser = await openBrowser({ mode: "headless" });
   try {
     const page = await browser.page();
@@ -475,11 +488,6 @@ test("Chromium: a Pod page catches Pea's edit that arrives while pe.cells is run
       )
       .toBe(true);
 
-    const pea = {
-      authorization: "Bearer pea-bearer",
-      "content-type": "application/json",
-      "x-test-pass": "1",
-    };
     const state = `settings?file=${encodeURIComponent(`user/Settings/${POD}.json`)}`;
     const work = JSON.parse(
       (await rawHttp(`${host.baseUrl}/pe/route-state/${state}`, { headers: pea })).text,
@@ -509,7 +517,7 @@ test("Chromium: a Pod page catches Pea's edit that arrives while pe.cells is run
             )?.__workHeard ?? 0,
         ),
       )
-      .toBeGreaterThanOrEqual(1);
+      .toBeGreaterThanOrEqual(2);
 
     releaseRead();
 
@@ -524,7 +532,7 @@ test("Chromium: a Pod page catches Pea's edit that arrives while pe.cells is run
               )?.value ?? null
             );
           }),
-        { timeout: 15_000 },
+        { timeout: 10_000 },
       )
       .toBe("9");
   } finally {
