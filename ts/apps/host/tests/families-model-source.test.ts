@@ -55,3 +55,22 @@ test.each<[string, object]>([
     expect(world.applied).toEqual(written);
   },
 );
+
+test.each([
+  ["an empty list of names", [], "Name at least one family.", [[]]],
+  [
+    "a name in other capitals",
+    ["supply diffuser"],
+    "Families supply diffuser are outside the reviewed scope",
+    [],
+  ],
+])(
+  "Pea applies a family model for %s, and nothing is written",
+  async (_, familyNames, reason, asked) => {
+    const world = await opened();
+    const refused = await world.peaApplies({ sources: [{ source: familyModel, familyNames }] });
+    expect.soft(world.applied).toEqual([]);
+    expect.soft(world.planned).toEqual(asked);
+    expect(refused.preview).toContain(reason);
+  },
+);
