@@ -10,8 +10,9 @@ The model is a copy, saved under its own name and bound to a project folder made
 project's folder. A shared model opens detached with no path, so it is saved before binding to a project folder. The home
 starts as a copy of this machine's and Pe never replaces a person's own Pod of the same name with the shipped one, so this
 checkout's Hydronic and Activity Pods are copied into the run's home. The project folder name includes d.tag so a warm rerun
-does not see the last run's decisions. The pipe's flow is changed by deleting one piece of equipment of its system, in the
-copy, and letting Revit work the flow out again. Bringing the copy to the front (OpenAndActivateDocument) and posting Revit
+does not see the last run's decisions. The pipe's flow is changed by editing a connected flow input or removing a load in
+the copy. The drive keeps the edit only if the same pipe stays in service with a different flow. Bringing the copy to the
+front (OpenAndActivateDocument) and posting Revit
 Undo run last in their own part: without a front window Revit lists no Undo command, and bringing a firm model to the front
 has hung for 10 minutes before, so it gets 3 minutes at the end after every other part has run. When Pe does not list Undo for
 a Pod, the drive posts it by itself, so the last check then says only that a Pod cannot find it.
@@ -29,6 +30,7 @@ import acceptance
 from drive import Drive, Failed, own_document, reason, short, text_of
 
 DIAMETER = 'Result(doc.GetElement(Arg<string>("pipe")).get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).AsDouble() * 304.8);'
+FLOW = 'Result(doc.GetElement(Arg<string>("pipe")).get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM).AsDouble() * 28.316846592);'
 SAVE = """var options = new Autodesk.Revit.DB.SaveAsOptions();
 if (doc.IsWorkshared) options.SetWorksharingOptions(new Autodesk.Revit.DB.WorksharingSaveAsOptions { SaveAsCentral = true });
 doc.SaveAs(Arg<string>("path"), options);
@@ -36,28 +38,67 @@ Result(true);"""
 ACTIVATE = 'Result(app.OpenAndActivateDocument(Arg<string>("path")).Document.Title);'
 UNDO = """app.PostCommand(Autodesk.Revit.UI.RevitCommandId.LookupPostableCommandId(Autodesk.Revit.UI.PostableCommand.Undo));
 Result(true);"""
-UNLOAD = """using Autodesk.Revit.DB;
+CHANGE_FLOW = """using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
 var id = Arg<string>("pipe");
-var pipe = doc.GetElement(id) as Pipe;
-double? Flow() => (doc.GetElement(id) as Pipe)?.get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM)?.AsDouble() * 28.316846592;
+Pipe FindPipe() => doc.GetElement(id) as Pipe;
+double? Flow() => FindPipe()?.get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM)?.AsDouble() * 28.316846592;
 var before = Flow();
-var system = pipe?.MEPSystem as PipingSystem;
-string gone = null;
-double? after = null;
-if (pipe is not null && system is not null && before is > 0) {
-    foreach (var load in system.Elements.Cast<Element>().Select(e => e.Id).ToList()) {
-        if (load == pipe.Id) continue;
-        using var change = new Transaction(doc, "Take one load off the system");
-        change.Start();
-        doc.Delete(load);
-        doc.Regenerate();
-        after = Flow();
-        if (after > 0 && Math.Abs(after.Value - before.Value) > 0.05) { change.Commit(); gone = load.ToString(); break; }
-        change.RollBack();
-    }
+var system = FindPipe()?.MEPSystem as PipingSystem;
+if (system is null || before is not > 0) {
+    Result(new { before, after = before, edit = (string)null });
+    return;
 }
-Result(new { before, after, gone });
+var systemId = system.Id;
+var loads = system.Elements.Cast<Element>().OfType<FamilyInstance>().Select(e => e.Id).ToList();
+var equipment = system.BaseEquipment?.Id;
+var connected = loads.Concat(equipment is null ? Array.Empty<ElementId>() : new[] { equipment }).Distinct().ToList();
+
+bool TryChange(string description, Func<bool> change) {
+    using var attempt = new TransactionGroup(doc, description);
+    attempt.Start();
+    using var transaction = new Transaction(doc, description);
+    transaction.Start();
+    if (!change()) {
+        transaction.RollBack();
+        attempt.RollBack();
+        return false;
+    }
+    if (transaction.Commit() == TransactionStatus.Committed &&
+        Flow() is double after && after > 0 && Math.Abs(after - before.Value) > 0.05 &&
+        FindPipe()?.MEPSystem?.Id == systemId) {
+        return attempt.Assimilate() == TransactionStatus.Committed;
+    }
+    attempt.RollBack();
+    return false;
+}
+
+string EditConnectedLoad() {
+    foreach (var familyId in connected) {
+        var family = doc.GetElement(familyId);
+        foreach (var ownerId in new[] { familyId, family.GetTypeId() }.Distinct()) {
+            var owner = doc.GetElement(ownerId);
+            var parameters = owner.GetOrderedParameters().Where(p => !p.IsReadOnly && p.HasValue &&
+                p.StorageType == StorageType.Double && p.Definition.GetDataType() == SpecTypeId.Flow && p.AsDouble() > 0)
+                .Select(p => new { p.Id, p.Definition.Name }).ToList();
+            foreach (var parameter in parameters) {
+                var edit = $"Set {parameter.Name} on {ownerId}";
+                if (TryChange(edit, () => {
+                    var input = doc.GetElement(ownerId).GetOrderedParameters().Single(p => p.Id == parameter.Id);
+                    return input.Set(input.AsDouble() * 0.75);
+                })) return edit;
+            }
+        }
+    }
+    foreach (var load in loads.Where(id => id != equipment)) {
+        var edit = $"Remove one load ({load})";
+        if (TryChange(edit, () => doc.Delete(load).Contains(load))) return edit;
+    }
+    return null;
+}
+
+var changed = EditConnectedLoad();
+Result(new { before, after = Flow(), edit = changed, loads = loads.Count, members = connected.Count });
 """
 
 
@@ -133,8 +174,12 @@ with Drive("hydronic") as d:
         page("unflagged", state["doc"])
 
     def part_review() -> None:
-        changed = d.script("take one load off the pipe's system", UNLOAD, state["doc"], input={"pipe": state["pipe"]["element"]})
-        d.check("Revit gives the pipe another flow", bool(changed and changed.get("gone")), changed)
+        pipe = {"pipe": state["pipe"]["element"]}
+        changed = d.script("change one connected load in the copy", CHANGE_FLOW, state["doc"], input=pipe)
+        d.check("Revit gives the same pipe another positive flow", bool(changed and changed.get("edit")), changed)
+        flow = d.script("independent Revit readback of the pipe flow", FLOW, state["doc"], input=pipe)
+        d.check("the new flow survived the transaction", abs(flow - changed["after"]) < 0.001
+                and abs(flow - changed["before"]) > 0.05, {"change": changed, "revit": flow})
         page("flagged", state["doc"])
 
     def part_host_restart() -> None:
