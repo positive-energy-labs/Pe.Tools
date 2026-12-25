@@ -77,6 +77,13 @@ const unreachable = (place: ReadPlace) => (cause: ContentError) =>
     message: `The project folder ${place.label} cannot be reached from this computer right now (${cause.code}${osCode(cause)}). Pe cannot say what has been decided there; that is not the same as nothing decided.`,
   });
 
+const writeFailed = (place: ReadPlace) => (cause: ContentError) =>
+  new Refused({
+    problem: "decision.folder-unreachable",
+    status: 503,
+    message: `Pe could not save to ${place.label} (${cause.code}${osCode(cause)}).`,
+  });
+
 const fits = (place: DecisionPlace) =>
   place.rootChars + STORE_CHARS < DECISION_PATH_LIMIT
     ? Effect.void
@@ -234,7 +241,7 @@ export const recordDecision = Effect.fn("decisions.record")(function* (
   });
   const sha256 = sha256Hex(bytes);
   yield* put(fileIn(seen.target, `${sha256}.json`), bytes, sha256).pipe(
-    Effect.mapError(unreachable(place)),
+    Effect.mapError(writeFailed(place)),
   );
   const after = yield* foldDecisions(place);
   return {
@@ -252,7 +259,7 @@ export const citeDocument = Effect.fn("decisions.cite")(function* (
   yield* fits(place);
   const sha256 = sha256Hex(bytes);
   const { target } = yield* storesOf(place, BLOBS);
-  yield* put(fileIn(target, sha256), bytes, sha256).pipe(Effect.mapError(unreachable(place)));
+  yield* put(fileIn(target, sha256), bytes, sha256).pipe(Effect.mapError(writeFailed(place)));
   return sha256;
 });
 
@@ -295,7 +302,7 @@ export const seedDecisions = Effect.fn("decisions.seed")(function* (
       skipped++;
       continue;
     }
-    yield* put(fileIn(target, name), bytes, sha256).pipe(Effect.mapError(unreachable(place)));
+    yield* put(fileIn(target, name), bytes, sha256).pipe(Effect.mapError(writeFailed(place)));
     files++;
   }
   return { from, files, skipped };

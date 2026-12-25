@@ -385,7 +385,7 @@ test("Chromium: Hydronic keeps limits and diameters, records one, shares its res
     await new Promise((done) => setTimeout(done, 500));
     expect(await consumed()).toMatchObject({
       ok: false,
-      reason: expect.stringContaining("has not published"),
+      reason: expect.stringContaining("withdrew"),
     });
     await press("Read system");
     await expect
@@ -556,7 +556,7 @@ test("Chromium: a recorded value keeps the rows it was based on and asks for rev
     await inPage(`win.pe.withdraw("${DEMAND}")`);
     await expect
       .poll(async () => (await reviews())[pipeId(0)])
-      .toMatchObject({ state: "cant-check", reason: expect.stringContaining("has not published") });
+      .toMatchObject({ state: "cant-check", reason: expect.stringContaining("withdrew") });
   } finally {
     await colleague.close();
     await pod.close();
