@@ -356,7 +356,7 @@ public sealed partial class ScriptRunProofTests {
     [TestCase(DetachFromCentralOption.DetachAndPreserveWorksets, true, true)]
     [TestCase(DetachFromCentralOption.DetachAndPreserveWorksets, true, false)]
     [TestCase(DetachFromCentralOption.DetachAndDiscardWorksets, false, true)]
-    public void Detached_copy_rolls_back_without_mentioning_reservations(DetachFromCentralOption how, bool workshared, bool rollback) {
+    public void Detached_workshared_copy_rolls_back_without_mentioning_reservations(DetachFromCentralOption how, bool workshared, bool rollback) {
         var (local, dir, central) = LocalOfCentral("ws-detached");
         CloseLocal(local);
         var copy = Path.Combine(dir, "copy.rvt");
