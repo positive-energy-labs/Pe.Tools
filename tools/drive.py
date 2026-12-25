@@ -30,7 +30,7 @@ A failure after setup leaves Revit open. Fix it and run the same command again: 
 Revit when it must), reopens a clean model copy and runs the steps from the top. When only TypeScript changed it restarts
 the Host and keeps Revit; the Host's port can change, so read d.origin again, and reload any page left open. When the setup
 arguments, dotnet/Pe.Shared.HostContracts or ts/pnpm-lock.yaml changed, or Revit will not close its active model, it tears
-down and sets up again by itself. Starting any other drive closes what a failed one left open.
+down and sets up again by itself. Any other drive of the same owner closes what a failed one left open.
 A drive takes over and closes only the runs of its own owner: the thread that queued the job (JOB_THREAD), or whoever starts drives by hand.
 A fleet job that does not know its thread owns only what it started itself. While a run of another owner has its Revit open here, a
 drive that has to set up stops first and names that run, its owner and the teardown command.
@@ -38,8 +38,8 @@ A fleet job that does not know its thread always closes its Revit at the end, al
 nobody could take it over. After a failure the Revit journals stay in the evidence folder.
 A drive in a fleet job ends itself 4 minutes before fleet ends the job, whatever it is waiting for, setup included: it fails, keeps the
 journals and closes its Revit, also with --session or --keep. A setup or restart under way gets 2 of those minutes to finish, because a Revit cut off
-while it starts is not on record yet and teardown will not close it. JOB_ENDS says when the job ends, in unix time. A job that holds
-a Revit seat and has neither JOB_ENDS nor --when-idle refuses to start, and prints the statement that sets it.
+while it starts is not on record yet and teardown will not close it. Fleet says in JOB_ENDS when it ends the job, so a command
+never sets it. A job that holds a Revit seat and has neither JOB_ENDS nor --when-idle refuses to start.
 `d.central(name, source, locals=2)` copies a workshared model (an alias or a path; by default the first model of setup), opens
 the copy detached, saves that as a new central and opens locals of it, attached, so they can synchronize with each other and
 never with the real project. It returns {"central": path, "locals": [document rows]}; pass a row wherever a step takes `doc`.
@@ -364,15 +364,15 @@ class Drive:
             self.watch["asked"] = True  # once: a drive's own key presses count as input too
             if "JOB_ENDS" not in os.environ:
                 with self.step("this job says when it ends"):
-                    raise Failed("this job does not say when fleet ends it, so its Revit could be left open and nothing was started. Make this the "
-                                 "job's first statement, with its --limit in seconds: $env:JOB_ENDS = [DateTimeOffset]::Now.ToUnixTimeSeconds() + <limit>")
+                    raise Failed("fleet did not say when it ends this job (JOB_ENDS), so its Revit could be left open and nothing was started. "
+                                 "An older fleet does not say it: update fleet, then queue the job again")
             try:
                 quiet = seconds_since_input()
             except Failed as unknown:
                 return print(f"starting without knowing whether a person is here: {unknown}", flush=True)
             if quiet < 20 * 60 and not desktop_locked():
                 with self.step("nobody is using this computer"):
-                    raise Failed(f"someone used this PC {quiet / 60:.1f} minutes ago, so nothing was started. On `kp-pc`, queue the job with --when-idle 20")
+                    raise Failed(f"someone used this PC {quiet / 60:.1f} minutes ago, so nothing was started. On a PC that a person also uses, queue the job with --when-idle 20")
         if self.watch["minutes"] is None or self.watch["since"]:
             return
         with self.step(f"nobody has used this computer for {self.watch['minutes']:g} minutes"):
@@ -417,7 +417,7 @@ class Drive:
     @contextmanager
     def step(self, name: str):
         """Time, number and print one step. Any error inside it is that step's failure and ends the drive."""
-        row = {"step": len(self.steps) + 1, "name": name, "ok": False, "evidence": None}
+        row = {"step": len(self.steps) + 1, "name": name, "ok": False, "seconds": 0, "evidence": None}
         self.steps.append(row)
         began = time.monotonic()
         self.asks, self.look_at = None, began + LOOK_EVERY

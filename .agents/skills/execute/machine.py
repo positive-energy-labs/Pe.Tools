@@ -12,7 +12,7 @@ usage: python machine.py admit <kind> [--need <capability>] [--json]   ADMIT, HO
 
 Two lanes, one command each across all checkouts: suite (kinds suite, browser) and build (kinds build, codegen).
        The repo's heavy commands take their lane themselves and say who holds it while they wait: verify, gate, tla,
-       a test run of more than four files, browser journeys, the web build, a C# export, workstation.py with-sdk-source.
+       a test run of more than four files, browser journeys, the web build, a C# export, `dotnet` through workstation.py with-sdk-source.
        Wrap only what is not one of those. A command started inside a lane reuses it.
 
 kinds: light (one package tsc, touched tests, one guard); takes no lane

@@ -476,7 +476,7 @@ class StandInTest(unittest.TestCase):
         unknown = "import drive\n    def unknown(): raise drive.Failed('cannot tell')\n    drive.seconds_since_input = unknown"
         log = self.checkout / "calls.txt"
         for name, seat, input, flags, code, says in (
-            ("input just now", "1", ago(3), (), 1, "so nothing was started. On `kp-pc`, queue the job with --when-idle 20"),
+            ("input just now", "1", ago(3), (), 1, "so nothing was started. On a PC that a person also uses, queue the job with --when-idle 20"),
             ("input just now, then locked", "1", ago(3) + "; drive.desktop_locked = lambda: True", (), 0, "PASS"),
             ("input long ago", "1", ago(25), (), 0, "PASS"),
             ("input unreadable", "1", unknown, (), 0, "starting without knowing whether a person is here: cannot tell"),
@@ -495,10 +495,13 @@ class StandInTest(unittest.TestCase):
     def test_a_drive_closes_its_revit_before_fleet_ends_its_job(self):
         sleep = [sys.executable, "-c", "import time; time.sleep(90)"]
         waits = {"a program of the drive's own": f"import subprocess; subprocess.Popen({sleep!r}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.read()",
-                 "a step": f"d.command('wait', *{sleep!r})", "the setup": None}
+                 "a step's program": f"d.command('wait', *{sleep!r})", "a step": "with d.step('wait'): __import__('time').sleep(90)", "the setup": None}
+        results = self.checkout / "results.txt"
         for name, line in waits.items():
             for flags in ((), ("--session", "a"), ("--keep",)):
-                with self.subTest(name, flags=flags), unittest.mock.patch.dict(os.environ, JOB_REVIT_SEAT="none", JOB_THREAD="crusade-1", JOB_ENDS=str(time.time() + 240 + 4)):
+                with self.subTest(name, flags=flags), unittest.mock.patch.dict(os.environ, JOB_REVIT_SEAT="none", JOB_THREAD="crusade-1", JOB_ENDS=str(time.time() + 240 + 4),
+                                                                                        JOB_RESULT_FILE=str(results)):
+                    results.unlink(missing_ok=True)
                     shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
                     (self.checkout / "slow-setup.txt").touch() if line is None else (self.checkout / "slow-setup.txt").unlink(missing_ok=True)
                     began = time.monotonic()
@@ -510,6 +513,9 @@ class StandInTest(unittest.TestCase):
                     verdict = json.loads(next(self.checkout.glob(".artifacts/accept/*/ev/verdict*.json")).read_text(encoding="utf-8"))
                     self.assertEqual(verdict["verdict"], "FAIL")
                     self.assertIn("fleet ends this job in 4 minutes", verdict["failure"])
+                    self.assertRegex(done.stdout, rf"(?m)^FAIL {calls[0][1]}: \d+ steps", done.stderr)
+                    [row] = map(json.loads, results.read_text(encoding="utf-8").splitlines())
+                    self.assertEqual((row["verdict"], row["failure"]), ("FAIL", verdict["failure"]))
 
     def test_a_job_with_a_revit_seat_says_when_it_ends(self):
         for given, code in (({}, 1), ({"JOB_ENDS": str(time.time() + 900)}, 0)):
@@ -518,7 +524,7 @@ class StandInTest(unittest.TestCase):
                                                                     "d.setup('--model', 'source.rvt')")
                 said, log = "".join(process.communicate(timeout=60)), self.checkout / "calls.txt"
                 self.assertEqual((process.returncode, log.exists()), (code, code == 0), said)
-                self.assertEqual("$env:JOB_ENDS = " in said, code == 1, said)
+                self.assertEqual("fleet did not say when it ends this job" in said, code == 1, said)
 
     def test_any_other_refused_close_fails(self):
         self.drive("d.check('bad', False)")
