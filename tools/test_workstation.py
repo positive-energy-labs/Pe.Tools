@@ -523,7 +523,7 @@ class SavedPathTests(unittest.TestCase):
 
 
 class BuildLaneTests(unittest.TestCase):
-    def test_only_work_that_cannot_start_revit_takes_the_build_lane(self):
+    def test_only_builds_take_the_build_lane(self):
         pe_revit = ["dotnet", "tool", "run", "pe-revit", "--"]
         for command, laned in (
             (["dotnet", "build", "dotnet/Pe.App/Pe.App.csproj"], True),
@@ -531,6 +531,8 @@ class BuildLaneTests(unittest.TestCase):
             ([*pe_revit, "test", "--project", "dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj"], False),
             ([*pe_revit, "test"], False),
             ([*pe_revit, "session", "start", "--project", "Pe.App"], False),
+            (["python", "tools/drives/fans-ready.py"], False),
+            ([sys.executable, "tools/acceptance.py", "setup", "check"], False),
         ):
             with self.subTest(command=command):
                 self.assertEqual(laned, workstation.takes_build_lane(command))

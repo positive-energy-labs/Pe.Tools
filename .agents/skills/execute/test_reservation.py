@@ -575,11 +575,13 @@ class LaneTests(unittest.TestCase):
                  'start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)')
         node = (f'import {{ execFileSync }} from "node:child_process"; const {{ takeLane }} = await import({json.dumps(LANE_TS.as_uri())});'
                 f'await takeLane("build"); console.log(execFileSync({json.dumps(sys.executable)}, ["-c", {json.dumps(leave)}], {{ encoding: "utf8" }}))')
+        laned = (f'import sys; sys.path.insert(0, {str(HERE.parents[2] / "tools")!r}); import workstation;'
+                 'workstation.takes_build_lane = lambda _: True; sys.exit(workstation.main(sys.argv[1:]))')
         ways = {
             'machine.py run': lambda: self.run_kind('build', sys.executable, '-c', leave),
             'lane.ts': lambda: self.start('node', '--input-type=module', '-e', node),
-            'workstation.py': lambda: self.start(sys.executable, str(HERE.parents[2] / 'tools/workstation.py'), 'with-sdk-source', '--',
-                                                 sys.executable, '-c', leave, env={'PE_SDK_FEED': str(self.home)}),
+            'workstation.py': lambda: self.start(sys.executable, '-c', laned, 'with-sdk-source', '--', sys.executable, '-c', leave,
+                                                 env={'PE_SDK_FEED': str(self.home)}),
         }
         for way, start in ways.items():
             with self.subTest(way=way):
