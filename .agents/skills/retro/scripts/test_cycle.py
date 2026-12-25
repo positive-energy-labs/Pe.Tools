@@ -1,16 +1,89 @@
-"""Small deterministic checks for the cycle report's pure decisions."""
-from pathlib import Path
-import tempfile
-import unittest
-from unittest.mock import patch
-
-from cycle import (backlog_counts, branch_rows, format_run_so_far, invented_messages, merged_name, next_n, own_start, parse_ceiling,
-                   pending_requests, read_tip, resolve, row_counts, three_counts, wave_rows)
+"""Deterministic checks for the cycle report, including real temporary git repos (zero mocks)."""
+import contextlib
 import datetime as dt
 import json
-import sqlite3
-from pulse import ESTIMATE, is_prod, is_test, line_verdict
+import os
+from pathlib import Path
 import re
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+
+from cadence import parse_cycle
+import cycle
+from cycle import (backlog_counts, branch_rows, cycles_without_new_valid, evaluate_journey_rows,
+                   format_run_so_far, invented_messages, merged_name, next_n, own_start, parse_ceiling,
+                   parse_journey_rows, parse_route_folders, pending_requests, read_tip, resolve,
+                   row_counts, run_so_far_text, three_counts, wave_rows)
+from pulse import ESTIMATE, is_prod, is_test, line_verdict
+
+
+@contextlib.contextmanager
+def in_dir(path):
+    prev = os.getcwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(prev)
+
+
+class TempGitRepo:
+    """Minimal real git repository helper with deterministic commit timestamps."""
+
+    def __init__(self, root: Path, with_origin: bool = False):
+        self.root = root
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.git('init', '-b', 'main')
+        self.git('config', 'user.name', 'Test User')
+        self.git('config', 'user.email', 'test@example.com')
+        self.git('config', 'commit.gpgsign', 'false')
+        self.origin = None
+        if with_origin:
+            self.origin = root.parent / (root.name + '-origin.git')
+            subprocess.run(['git', 'init', '--bare', '-b', 'main', str(self.origin)],
+                           check=True, capture_output=True, text=True)
+            self.git('remote', 'add', 'origin', str(self.origin))
+
+    def git(self, *args, env=None):
+        run_env = os.environ.copy()
+        if env:
+            run_env.update(env)
+        p = subprocess.run(['git', *args], cwd=self.root, capture_output=True, text=True, env=run_env)
+        if p.returncode:
+            raise RuntimeError('git %s failed: %s' % (' '.join(args), p.stderr.strip()))
+        return p.stdout.strip()
+
+    def commit(self, files, message, when_iso='2026-12-25T08:00:00+00:00'):
+        for rel, content in files.items():
+            target = self.root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding='utf-8')
+            self.git('add', rel)
+        self.git('commit', '-m', message, env={
+            'GIT_AUTHOR_DATE': when_iso,
+            'GIT_COMMITTER_DATE': when_iso,
+        })
+        return self.git('rev-parse', 'HEAD')
+
+    def run_cycle(self, run_dir, branch, map_path=None, base=None, now=None):
+        argv = [str(run_dir), '--root', 'root-thread', '--branch', branch]
+        if map_path is not None:
+            argv += ['--map', str(map_path)]
+        if base is not None:
+            argv += ['--base', base]
+        prev_db = cycle.DB
+        cycle.DB = self.root / '.missing-statev2.sqlite'
+        try:
+            with in_dir(self.root):
+                rc = cycle.main(argv, now=now)
+        finally:
+            cycle.DB = prev_db
+        if rc != 0:
+            raise AssertionError('cycle.main returned %d' % rc)
+        files = cycle.cycle_files(run_dir / 'cycle')
+        return files[-1].read_text(encoding='utf-8')
 
 
 class CycleTests(unittest.TestCase):
@@ -73,37 +146,64 @@ class CycleTests(unittest.TestCase):
         self.assertEqual([(w['total'], w['merged'], w['started']) for w in waves], [(2, 1, 2)])
 
     def test_invented_messages_in_the_roots_replies(self):
-        db = sqlite3.connect(':memory:')
-        db.execute('create table orchestration_v2_projection_messages (thread_id, role, updated_at, payload_json)')
-        block = 'Standing by.\nuser\n<USER_REQUEST>\nGO\n</USER_REQUEST>\n'
-        for row in (('root', 'assistant', '2026-12-25T04:00:00Z', block * 2), ('root', 'assistant', '2026-12-25T02:00:00Z', block),
-                    ('root', 'assistant', '2026-12-25T05:00:00Z', 'I count `<USER_REQUEST>` in replies'),
-                    ('root', 'user', '2026-12-25T04:00:00Z', block), ('other', 'assistant', '2026-12-25T04:00:00Z', block)):
-            db.execute('insert into orchestration_v2_projection_messages values (?,?,?,?)', (*row[:3], json.dumps({'text': row[3]})))
-        self.assertEqual(invented_messages(db, 'root', '2026-12-25T03:00:00'), (2, 1))
-        self.assertEqual(invented_messages(db, 'root', '2026-12-25T06:00:00'), (0, 0))
+        with contextlib.closing(sqlite3.connect(':memory:')) as db:
+            db.execute('create table orchestration_v2_projection_messages (thread_id, role, updated_at, payload_json)')
+            block = 'Standing by.\nuser\n<USER_REQUEST>\nGO\n</USER_REQUEST>\n'
+            for row in (('root', 'assistant', '2026-12-25T04:00:00Z', block * 2), ('root', 'assistant', '2026-12-25T02:00:00Z', block),
+                        ('root', 'assistant', '2026-12-25T05:00:00Z', 'I count `<USER_REQUEST>` in replies'),
+                        ('root', 'user', '2026-12-25T04:00:00Z', block), ('other', 'assistant', '2026-12-25T04:00:00Z', block)):
+                db.execute('insert into orchestration_v2_projection_messages values (?,?,?,?)', (*row[:3], json.dumps({'text': row[3]})))
+            self.assertEqual(invented_messages(db, 'root', '2026-12-25T03:00:00'), (2, 1))
+            self.assertEqual(invented_messages(db, 'root', '2026-12-25T06:00:00'), (0, 0))
 
     def test_pending_requests_only_for_running_threads(self):
-        db = sqlite3.connect(':memory:')
-        db.execute('create table orchestration_v2_projection_runtime_requests (thread_id, kind, status, created_at)')
-        db.executemany('insert into orchestration_v2_projection_runtime_requests values (?,?,?,?)', [
-            ('a', 'command', 'pending', '2026-11-17T14:00:00.000Z'), ('a', 'command', 'resolved', '2026-11-17T13:00:00.000Z'),
-            ('b', 'command', 'pending', '2026-11-17T02:00:00.000Z')])
-        now = dt.datetime(2026, 11, 17, 14, 30, tzinfo=dt.timezone.utc)
-        self.assertEqual(pending_requests(db, {'a': 'fans integrator'}, now),
-                         [dict(thread='fans integrator', kind='command', minutes=30.0)])
-        self.assertEqual(pending_requests(db, {}, now), [])
+        with contextlib.closing(sqlite3.connect(':memory:')) as db:
+            db.execute('create table orchestration_v2_projection_runtime_requests (thread_id, kind, status, created_at)')
+            db.executemany('insert into orchestration_v2_projection_runtime_requests values (?,?,?,?)', [
+                ('a', 'command', 'pending', '2026-11-17T14:00:00.000Z'), ('a', 'command', 'resolved', '2026-11-17T13:00:00.000Z'),
+                ('b', 'command', 'pending', '2026-11-17T02:00:00.000Z')])
+            now = dt.datetime(2026, 11, 17, 14, 30, tzinfo=dt.timezone.utc)
+            self.assertEqual(pending_requests(db, {'a': 'fans integrator'}, now),
+                             [dict(thread='fans integrator', kind='command', minutes=30.0)])
+            self.assertEqual(pending_requests(db, {}, now), [])
 
-    def test_completed_run_uses_latest_prefix(self):
-        with patch('cycle.git', side_effect=['pp/open\nold/open',
-                                            'Merge pp/done\nMerge old/a\nMerge old/b']):
-            rows = branch_rows('tip', 'tip', [])
-        self.assertEqual([r['name'] for r in rows], ['pp/open'])
+    def test_completed_run_uses_latest_prefix_in_real_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TempGitRepo(Path(tmp) / 'repo')
+            repo.commit({'a.ts': 'export const a = 1;\n'}, 'base')
+            for name, fname in (('old/a', 'oa.ts'), ('old/b', 'ob.ts'), ('pp/done', 'pd.ts')):
+                repo.git('checkout', '-b', name)
+                repo.commit({fname: 'export const x = 1;\n'}, name)
+                repo.git('checkout', 'main')
+                repo.git('merge', '--no-ff', name, '-m', "Merge branch '%s'" % name)
+            tip = repo.git('rev-parse', 'HEAD')
+            for name, fname in (('old/open', 'oo.ts'), ('pp/open', 'po.ts')):
+                repo.git('checkout', '-b', name, tip)
+                repo.commit({fname: 'export const y = 1;\n'}, name)
+            repo.git('checkout', 'main')
+            with in_dir(repo.root):
+                rows = branch_rows(tip, tip, [])
+            self.assertEqual([r['name'] for r in rows], ['pp/open'])
 
-    def test_own_start_leaves_out_what_main_brought(self):
-        for fork, common, start in (('fork', 'base', 'fork'), ('base', 'base', 'base'), ('tip', 'base', 'base'), ('older', 'older', 'base')):
-            with self.subTest(fork), patch('cycle.git', side_effect=[fork, common]):
-                self.assertEqual(own_start('base', 'tip'), start)
+    def test_own_start_in_real_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TempGitRepo(Path(tmp) / 'repo', with_origin=True)
+            base = repo.commit({'src/a.ts': 'export const a = 1;\n'}, 'base')
+            repo.git('push', 'origin', 'main')
+            repo.git('checkout', '-b', 'crusade/run')
+            mid = repo.commit({'src/a.ts': 'export const a = 2;\n'}, 'mid')
+            tip = repo.commit({'src/b.ts': 'export const b = 1;\n'}, 'tip')
+            with in_dir(repo.root):
+                self.assertEqual(own_start(base, tip), base)
+            repo.git('checkout', 'main')
+            repo.git('merge', '--ff-only', mid)
+            repo.git('push', 'origin', 'main')
+            with in_dir(repo.root):
+                self.assertEqual(own_start(base, tip), mid)
+            repo.git('merge', '--ff-only', tip)
+            repo.git('push', 'origin', 'main')
+            with in_dir(repo.root):
+                self.assertEqual(own_start(base, tip), base)
 
     def test_ceiling_and_prod_test_split(self):
         self.assertEqual(parse_ceiling('Ceiling: +2600L\n'), 2600)
@@ -123,6 +223,229 @@ class CycleTests(unittest.TestCase):
             format_run_so_far(5000, 1000, 100, 8000, 2.0, 'abcdef123456', ceiling=17000, base_ceiling=2600),
             'production +5000 -1000, moved 6000 (net +4000) | tests +100 -8000 (net -7900) in 2.0 h since abcdef12; ceiling +2600L (OVER CEILING by +1400L) [MAP CEILING CHANGED +2600L -> +17000L]',
         )
+
+    def test_parse_route_folders_and_journey_tables(self):
+        self.assertEqual(
+            parse_route_folders('`ts/apps/host/src/{pe-routes,pod-index}.ts`, `dotnet/Pe.Revit.FamilyFoundry/`'),
+            ['ts/apps/host/src/pe-routes.ts', 'ts/apps/host/src/pod-index.ts', 'dotnet/Pe.Revit.FamilyFoundry/'],
+        )
+        self.assertEqual(
+            parse_route_folders('build/, product.payloads.json, SDK packaging, tools/release-sandbox/'),
+            ['build/', 'product.payloads.json', 'tools/release-sandbox/'],
+        )
+        table = '\n'.join([
+            '## Journey rows',
+            '| Row | Stamp | Observed route folders |',
+            '|---|---|---|',
+            '| J-old | PROVEN at `1234567890ab` | Pe `ts/apps/host/src/{plugin.ts,mcp-route.ts}` |',
+        ])
+        parsed = parse_journey_rows(table)
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]['id'], 'J-old')
+        self.assertEqual(parsed[0]['sha'], '1234567890ab')
+        self.assertEqual(parsed[0]['folders'], ['ts/apps/host/src/plugin.ts', 'ts/apps/host/src/mcp-route.ts'])
+
+    def test_journey_valid_vs_folder_voided_in_real_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TempGitRepo(Path(tmp) / 'repo')
+            base = repo.commit({
+                'ts/products/schedules/src/grid.ts': 'export const g = 1;\n',
+                'ts/products/families/src/load.ts': 'export const f = 1;\n',
+                'ts/apps/host/src/pe-routes.ts': 'export const r = 1;\n',
+                'ts/apps/host/src/pod-index.ts': 'export const p = 1;\n',
+            }, 'base', '2026-12-25T06:00:00+00:00')
+            repo.git('checkout', '-b', 'crusade/demo')
+            proven_sha = repo.commit({
+                'ts/products/schedules/src/grid.ts': 'export const g = 2;\n',
+            }, 'slice-1', '2026-12-25T07:00:00+00:00')
+            tip = repo.commit({
+                'ts/products/schedules/src/grid.ts': 'export const g = 3;\n',
+                'ts/products/families/src/load.test.ts': 'export const t = 1;\n',
+                'ts/products/families/README.md': '# doc\n',
+                'ts/products/families/src/ops.generated.ts': 'export const gen = 1;\n',
+                'ts/apps/host/src/pod-index.ts': 'export const p = 2;\n',
+            }, 'slice-2', '2026-12-25T08:00:00+00:00')
+
+            run_dir = repo.root / '.artifacts' / 'runs' / 'demo'
+            run_dir.mkdir(parents=True)
+            (run_dir / 'base.sha').write_text(base + '\n', encoding='utf-8')
+            (run_dir / 'BACKLOG.md').write_text('', encoding='utf-8')
+            rows_md = '\n'.join([
+                '## Test rows',
+                '| Row | Stamp | SHA |',
+                '|---|---|---|',
+                '| T1 | PROVEN | `%s` |' % tip[:10],
+                '',
+                '## Journey rows',
+                '| Row | Stamp | Route folders | SHA | Observed |',
+                '|---|---|---|---|---|',
+                '| J-sched | PROVEN | `ts/products/schedules/` | `%s` | later note mentions `00000000` |' % proven_sha[:10],
+                '| J-fam | PROVEN | `ts/products/families/` | `%s` | only tests/docs/gen changed |' % proven_sha[:10],
+                '| J-braces | PROVEN | `ts/apps/host/src/{pe-routes,pod-index}.ts` | `%s` | pod-index touched |' % proven_sha[:10],
+                '| J-unscoped-old | PROVEN | — | `%s` | no folders declared |' % proven_sha[:10],
+                '| J-unscoped-tip | PROVEN | — | `%s` | proven right at tip |' % tip[:10],
+                '| J-ghost | PROVEN | `ts/products/families/` | `deadbeef99` | bogus sha |',
+                '| J-open | UNPROVEN | `ts/products/schedules/` | `%s` | not run |' % base[:10],
+            ])
+            (run_dir / 'ROWS.md').write_text(rows_md + '\n', encoding='utf-8')
+
+            with in_dir(repo.root):
+                evaluated = {r['id']: r for r in evaluate_journey_rows(rows_md, tip)}
+            self.assertEqual(evaluated['J-sched']['validity'], 'voided')
+            self.assertEqual(evaluated['J-sched']['changed_files'], ['ts/products/schedules/src/grid.ts'])
+            self.assertEqual(evaluated['J-fam']['validity'], 'valid')
+            self.assertEqual(evaluated['J-braces']['validity'], 'voided')
+            self.assertEqual(evaluated['J-braces']['changed_files'], ['ts/apps/host/src/pod-index.ts'])
+            self.assertEqual(evaluated['J-unscoped-old']['validity'], 'unscoped')
+            self.assertEqual(evaluated['J-unscoped-tip']['validity'], 'valid')
+            self.assertEqual(evaluated['J-ghost']['validity'], 'voided')
+            self.assertIn('unresolvable sha', evaluated['J-ghost']['reason'])
+            self.assertIsNone(evaluated['J-open']['validity'])
+
+            report = repo.run_cycle(run_dir, 'crusade/demo', now=dt.datetime(2026, 12, 25, 8, 30, tzinfo=dt.timezone.utc))
+            self.assertIn('- journey rows: PROVEN 6, FALSIFIED 0, UNPROVEN 1 (valid 2, voided 3, unscoped 1)', report)
+            self.assertIn('  - voided J-sched (`%s`): 1 file changed since %s: ts/products/schedules/src/grid.ts' % (
+                proven_sha[:8], proven_sha[:8]), report)
+            self.assertIn('  - voided J-braces (`%s`): 1 file changed since %s: ts/apps/host/src/pod-index.ts' % (
+                proven_sha[:8], proven_sha[:8]), report)
+            self.assertIn('  - voided J-ghost (`deadbeef`): unresolvable sha deadbeef99', report)
+            self.assertIn('  - unscoped J-unscoped-old (`%s`): no route folders declared' % proven_sha[:8], report)
+            self.assertNotIn('voided J-fam', report)
+
+            parsed = parse_cycle(report)
+            self.assertEqual(parsed['total'], {'PROVEN': 7, 'FALSIFIED': 0, 'UNPROVEN': 1})
+            self.assertEqual(parsed['kinds']['journey'], {'PROVEN': 6, 'FALSIFIED': 0, 'UNPROVEN': 1})
+            self.assertEqual(parsed['kinds']['test'], {'PROVEN': 1, 'FALSIFIED': 0, 'UNPROVEN': 0})
+
+    def test_plateau_sensor_in_real_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TempGitRepo(Path(tmp) / 'repo')
+            base = repo.commit({'ts/products/families/src/load.ts': 'export const f = 1;\n'}, 'base', '2026-12-25T05:00:00+00:00')
+            repo.git('checkout', '-b', 'crusade/plateau')
+            c1 = repo.commit({'ts/products/families/src/load.ts': 'export const f = 2;\n'}, 'c1', '2026-12-25T06:00:00+00:00')
+
+            run_dir = repo.root / '.artifacts' / 'runs' / 'plateau'
+            run_dir.mkdir(parents=True)
+            (run_dir / 'base.sha').write_text(base + '\n', encoding='utf-8')
+            (run_dir / 'BACKLOG.md').write_text('', encoding='utf-8')
+            rows_path = run_dir / 'ROWS.md'
+
+            def write_rows(sha, mtime_dt):
+                rows_path.write_text('\n'.join([
+                    '## Journey rows',
+                    '| Row | Stamp | Route folders | SHA |',
+                    '|---|---|---|---|',
+                    '| J-fam | PROVEN | `ts/products/families/` | `%s` |' % sha[:10],
+                ]) + '\n', encoding='utf-8')
+                ts_val = mtime_dt.timestamp()
+                os.utime(rows_path, (ts_val, ts_val))
+
+            # Cycle 1: valid right at tip c1 -> 0 commits since, no plateau.
+            write_rows(c1, dt.datetime(2026, 12, 25, 6, 15, tzinfo=dt.timezone.utc))
+            r1 = repo.run_cycle(run_dir, 'crusade/plateau', now=dt.datetime(2026, 12, 25, 6, 30, tzinfo=dt.timezone.utc))
+            self.assertIn('ROWS.md age: 0.2 h | newest valid journey: 0.5 h ago (`%s`, J-fam), 0 commits since' % c1[:8], r1)
+            self.assertNotIn('SIGNAL: PLATEAU', r1)
+
+            # Two unrelated commits land after c1; Cycle 2 at +1.5h (1 cycle, <2h) -> no plateau yet.
+            repo.commit({'ts/products/other/src/a.ts': 'export const a = 1;\n'}, 'c2', '2026-12-25T06:45:00+00:00')
+            c3 = repo.commit({'ts/products/other/src/a.ts': 'export const a = 2;\n'}, 'c3', '2026-12-25T07:15:00+00:00')
+            r2 = repo.run_cycle(run_dir, 'crusade/plateau', now=dt.datetime(2026, 12, 25, 7, 30, tzinfo=dt.timezone.utc))
+            self.assertNotIn('SIGNAL: PLATEAU', r2)
+
+            # Cycle 3 at +3.0h (2 cycles without a new valid proof, >=2h, 2 commits since) -> SIGNAL: PLATEAU.
+            r3 = repo.run_cycle(run_dir, 'crusade/plateau', now=dt.datetime(2026, 12, 25, 9, 0, tzinfo=dt.timezone.utc))
+            self.assertIn('ROWS.md age: 2.8 h | newest valid journey: 3.0 h ago (`%s`, J-fam), 2 commits since' % c1[:8], r3)
+            self.assertIn('SIGNAL: PLATEAU — 2 commits since last valid journey proof; no new valid journey proof in 2 cycles / 3.0 h', r3)
+
+            # Cycle 4: new valid proof lands at c3 -> plateau clears immediately.
+            write_rows(c3, dt.datetime(2026, 12, 25, 9, 10, tzinfo=dt.timezone.utc))
+            r4 = repo.run_cycle(run_dir, 'crusade/plateau', now=dt.datetime(2026, 12, 25, 9, 20, tzinfo=dt.timezone.utc))
+            self.assertIn('newest valid journey: 2.1 h ago (`%s`, J-fam), 0 commits since' % c3[:8], r4)
+            self.assertNotIn('SIGNAL: PLATEAU', r4)
+
+            # Commit c4 voids J-fam -> 0 valid proofs; after 2 cycles & >=2h since first run commit, plateau fires again.
+            repo.commit({'ts/products/families/src/load.ts': 'export const f = 3;\n'}, 'c4', '2026-12-25T09:30:00+00:00')
+            r5 = repo.run_cycle(run_dir, 'crusade/plateau', now=dt.datetime(2026, 12, 25, 10, 0, tzinfo=dt.timezone.utc))
+            self.assertIn('(valid 0, voided 1)', r5)
+            self.assertNotIn('SIGNAL: PLATEAU', r5)
+            r6 = repo.run_cycle(run_dir, 'crusade/plateau', now=dt.datetime(2026, 12, 25, 10, 40, tzinfo=dt.timezone.utc))
+            self.assertIn('newest valid journey: none', r6)
+            self.assertIn('SIGNAL: PLATEAU — 4 commits since last valid journey proof; no new valid journey proof in 2 cycles', r6)
+
+    def test_deterministic_prod_lines_when_main_advances_in_real_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TempGitRepo(Path(tmp) / 'repo', with_origin=True)
+            base = repo.commit({
+                'MAP.md': '# Map\nCeiling: +10L\n',
+                'ts/packages/app/src/a.ts': '\n'.join('export const a%d = %d;' % (i, i) for i in range(5)) + '\n',
+            }, 'base', '2026-12-25T06:00:00+00:00')
+            repo.git('push', 'origin', 'main')
+
+            repo.git('checkout', '-b', 'crusade/det')
+            s1 = repo.commit({
+                'ts/packages/app/src/a.ts': '\n'.join('export const a%d = %d;' % (i, i) for i in range(13)) + '\n',
+                'ts/packages/app/src/a.test.ts': '\n'.join('const t%d = %d;' % (i, i) for i in range(5)) + '\n',
+            }, 'slice-1', '2026-12-25T07:00:00+00:00')
+            s2 = repo.commit({
+                'ts/packages/app/src/b.ts': '\n'.join('export const b%d = %d;' % (i, i) for i in range(7)) + '\n',
+            }, 'slice-2', '2026-12-25T08:00:00+00:00')
+
+            run_dir = repo.root / '.artifacts' / 'runs' / 'det'
+            run_dir.mkdir(parents=True)
+            (run_dir / 'base.sha').write_text(base + '\n', encoding='utf-8')
+            (run_dir / 'ROWS.md').write_text('## Journey rows\n| Row | Stamp | Route folders | SHA |\n|---|---|---|---|\n', encoding='utf-8')
+            (run_dir / 'BACKLOG.md').write_text('', encoding='utf-8')
+            map_path = repo.root / 'MAP.md'
+
+            def run_so_far_block(report):
+                return report.split('## Run so far\n\n', 1)[1].split('\n\n## ', 1)[0]
+
+            # Cycle 1: origin/main at base.
+            r1 = repo.run_cycle(run_dir, 'crusade/det', map_path=map_path, now=dt.datetime(2026, 12, 25, 8, 30, tzinfo=dt.timezone.utc))
+            b1 = run_so_far_block(r1)
+            expected_primary = (
+                'production +15 -0, moved 15 (net +15) | tests +5 -0 (net +5) in 2.0 h since %s; '
+                'ceiling +10L (OVER CEILING by +5L)' % base[:8]
+            )
+            self.assertEqual(b1, expected_primary)
+
+            # Advance main and origin/main to s1 (partial landing on main) while crusade/det stays frozen at s2.
+            repo.git('checkout', 'main')
+            repo.git('merge', '--ff-only', s1)
+            repo.git('push', 'origin', 'main')
+            repo.git('checkout', 'crusade/det')
+
+            r2 = repo.run_cycle(run_dir, 'crusade/det', map_path=map_path, now=dt.datetime(2026, 12, 25, 9, 10, tzinfo=dt.timezone.utc))
+            b2 = run_so_far_block(r2).splitlines()
+            self.assertEqual(b2[0], expected_primary)
+            self.assertEqual(
+                b2[1],
+                'vs origin/main (unlanded since %s): production +7 -0, moved 7 (net +7) | tests +0 -0 (net +0)' % s1[:8],
+            )
+
+            # Advance main further with an unrelated commit, then reset origin/main back to base: primary line never flips.
+            repo.git('checkout', 'main')
+            repo.commit({'ts/packages/other/src/z.ts': 'export const z = 1;\n'}, 'other-main', '2026-12-25T09:15:00+00:00')
+            repo.git('push', 'origin', 'main')
+            repo.git('checkout', 'crusade/det')
+
+            r3 = repo.run_cycle(run_dir, 'crusade/det', map_path=map_path, now=dt.datetime(2026, 12, 25, 9, 50, tzinfo=dt.timezone.utc))
+            self.assertEqual(run_so_far_block(r3).splitlines()[0], expected_primary)
+            self.assertEqual(
+                run_so_far_block(r3).splitlines()[1],
+                'vs origin/main (unlanded since %s): production +7 -0, moved 7 (net +7) | tests +0 -0 (net +0)' % s1[:8],
+            )
+
+            with in_dir(repo.root):
+                self.assertEqual(run_so_far_text(base, s2, map_path, map_path.read_text(encoding='utf-8')).splitlines()[0], expected_primary)
+
+    def test_cycles_without_new_valid_transitions(self):
+        self.assertEqual(cycles_without_new_valid([], (0, None), 3), 1)
+        self.assertEqual(cycles_without_new_valid([(0, None)], (0, None), 3), 2)
+        self.assertEqual(cycles_without_new_valid([(1, 'aaaa1111')], (1, 'aaaa1111'), 2), 1)
+        self.assertEqual(cycles_without_new_valid([(1, 'aaaa1111'), (1, 'aaaa1111')], (1, 'aaaa1111'), 2), 2)
+        self.assertEqual(cycles_without_new_valid([(1, 'aaaa1111'), (1, 'aaaa1111')], (2, 'aaaa1111'), 0), 0)
+        self.assertEqual(cycles_without_new_valid([(1, 'aaaa1111'), (1, 'aaaa1111')], (1, 'bbbb2222'), 0), 0)
 
 
 if __name__ == '__main__':

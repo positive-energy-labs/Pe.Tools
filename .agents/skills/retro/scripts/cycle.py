@@ -1,6 +1,7 @@
 """Write the run's cycle report from git, T3 and the run directory. The root reads it and nothing else."""
 import argparse
 import collections
+import contextlib
 import datetime as dt
 import json
 import os
@@ -17,6 +18,12 @@ ROLES = re.compile(r'\b(implementor|driver|purger|integrator)\b', re.I)
 STATES = ('open', 'fixing', 'fixed', 'owed?', 'owed')
 STAMPS = ('PROVEN', 'FALSIFIED', 'UNPROVEN')
 CEILING = re.compile(r'^\W*Ceiling:\s*([+-]?\d+)L\b', re.M)
+NON_VOIDING_PATH = re.compile(
+    r'\.(?:md|mdx|txt)$|(?:^|/)docs/|\.(?:test|spec|guard|journey|gen|generated)\.|'
+    r'(?:^|/)(?:tests?|__tests__|fixtures?|generated)/|Tests?/|'
+    r'(?:^|/)(?:test_[^/]+\.py|[^/]+_test\.py)$'
+)
+SHA_TOKEN = re.compile(r'(?<![0-9a-fA-F])([0-9a-f]{7,64})(?![0-9a-fA-F])')
 
 
 def parse_ceiling(text):
@@ -52,10 +59,43 @@ def format_run_so_far(pa, pd, ta, td, hours, base_sha, ceiling=None, base_ceilin
     return line
 
 
-def own_start(base, tip):
+def own_start(base, tip, main_ref='origin/main'):
     """Where the run's own unlanded work starts: its merge-base with main, once main has moved past the base."""
-    fork = git('merge-base', 'origin/main', tip)
+    fork = git('merge-base', main_ref, tip)
     return fork if fork != tip and git('merge-base', base, fork) == base else base
+
+
+def resolve_main_ref():
+    """Return `origin/main` when present, else `main`, else None."""
+    for ref in ('origin/main', 'main'):
+        try:
+            git('rev-parse', '--verify', ref + '^{commit}')
+            return ref
+        except ValueError:
+            continue
+    return None
+
+
+def run_so_far_text(whole, tip, map_path=None, map_text=''):
+    """Deterministic run delta vs frozen `base.sha`, plus unlanded delta vs main when main has moved past base."""
+    import pulse as pulse_module
+    pa, pd, ta, td = pulse_module.code_lines(whole, tip)
+    hours = (pulse_module.when(tip) - pulse_module.when(whole)).total_seconds() / 3600
+    line = format_run_so_far(pa, pd, ta, td, hours, whole,
+                             ceiling=parse_ceiling(map_text),
+                             base_ceiling=parse_ceiling(base_map_text(whole, map_path)))
+    main_ref = resolve_main_ref()
+    if not main_ref:
+        return line
+    try:
+        fork = own_start(whole, tip, main_ref)
+    except ValueError:
+        return line
+    if fork == whole:
+        return line
+    ua, ud, uta, utd = pulse_module.code_lines(fork, tip)
+    return line + '\nvs %s (unlanded since %s): production +%d -%d, moved %d (net %+d) | tests +%d -%d (net %+d)' % (
+        main_ref, fork[:8], ua, ud, ua + ud, ua - ud, uta, utd, uta - utd)
 
 
 def git(*args):
@@ -134,6 +174,287 @@ def row_kinds(text):
     return {k: row_counts('\n'.join(v)) for k, v in sections.items()}
 
 
+def expand_braces(path):
+    """Expand `{a,b}` path segments in a route-folder specification."""
+    match = re.search(r'\{([^{}]+)\}', path)
+    if not match:
+        return [path]
+    prefix, suffix = path[:match.start()], path[match.end():]
+    out = []
+    for part in match[1].split(','):
+        out.extend(expand_braces(prefix + part.strip() + suffix))
+    return out
+
+
+def parse_route_folders(cell):
+    """Extract repo-relative route folders/files from a `ROWS.md` route-folders cell."""
+    if not cell or not cell.strip():
+        return []
+    backticked = re.findall(r'`([^`]+)`', cell)
+    chunks = backticked if backticked else [cell]
+    folders = []
+    for chunk in chunks:
+        for tok in re.split(r'[,;](?![^{]*\})', chunk):
+            tok = tok.strip().strip('`"\'').lstrip('./')
+            if not tok or ('/' not in tok and '.' not in tok) or re.search(r'\s', tok):
+                continue
+            for expanded in expand_braces(tok):
+                clean = expanded.strip().lstrip('./')
+                if clean and clean not in folders:
+                    folders.append(clean)
+    return folders
+
+
+def path_in_folders(path, folders):
+    """True when `path` is inside any folder prefix or equals an exact file listed in `folders`."""
+    clean = path.lstrip('./')
+    for folder in folders:
+        if folder.endswith('/'):
+            if clean.startswith(folder):
+                return True
+        elif clean == folder or clean.startswith(folder + '/'):
+            return True
+    return False
+
+
+def _split_table_row(line):
+    stripped = line.strip()
+    if stripped.startswith('|'):
+        stripped = stripped[1:]
+    if stripped.endswith('|'):
+        stripped = stripped[:-1]
+    return [c.strip() for c in re.split(r'(?<!\\)\|', stripped)]
+
+
+def _is_separator_row(cells):
+    return bool(cells) and all(re.fullmatch(r':?-{2,}:?', c) for c in cells if c) and any('-' in c for c in cells)
+
+
+def parse_journey_rows(text):
+    """Parse table rows under `## Journey rows` into `{id, stamp, sha, folders}` dicts."""
+    section, in_journey = [], False
+    for line in text.splitlines():
+        heading = re.match(r'#+\s*(test|journey) rows\b', line, re.I)
+        if heading:
+            in_journey = heading[1].lower() == 'journey'
+        elif line.startswith('#'):
+            in_journey = False
+        elif in_journey:
+            section.append(line)
+    table_lines = [l for l in section if l.lstrip().startswith('|')]
+    if not table_lines:
+        return []
+    id_col, stamp_col, sha_col, folders_col, start = 0, None, None, None, 0
+    if len(table_lines) >= 2 and _is_separator_row(_split_table_row(table_lines[1])):
+        headers = [h.lower() for h in _split_table_row(table_lines[0])]
+        for i, h in enumerate(headers):
+            if stamp_col is None and re.search(r'\b(stamp|result|status)\b', h):
+                stamp_col = i
+            if sha_col is None and re.search(r'\b(sha|commit)\b', h):
+                sha_col = i
+            if folders_col is None and re.search(r'\b(folder|folders|route|routes|path|paths|scope)\b', h):
+                folders_col = i
+        start = 2
+    rows = []
+    for line in table_lines[start:]:
+        cells = _split_table_row(line)
+        if _is_separator_row(cells):
+            continue
+        stamp_src = cells[stamp_col] if stamp_col is not None and stamp_col < len(cells) else line
+        match = re.search(r'\b(%s)\b' % '|'.join(STAMPS), stamp_src) or re.search(r'\b(%s)\b' % '|'.join(STAMPS), line)
+        if not match:
+            continue
+        row_id = cells[id_col] if id_col < len(cells) else '?'
+        sha = None
+        if sha_col is not None and sha_col < len(cells):
+            sm = SHA_TOKEN.search(cells[sha_col])
+            sha = sm[1] if sm else None
+        if sha is None and stamp_col is not None and stamp_col < len(cells):
+            sm = SHA_TOKEN.search(cells[stamp_col])
+            sha = sm[1] if sm else None
+        if sha is None and stamp_col is None:
+            sm = re.search(r'\bat\s+`?([0-9a-f]{7,64})`?', line)
+            sha = sm[1] if sm else None
+        folders = parse_route_folders(cells[folders_col]) if folders_col is not None and folders_col < len(cells) else []
+        rows.append(dict(id=row_id, stamp=match[1], sha=sha, folders=folders))
+    return rows
+
+
+def evaluate_journey_rows(text, tip):
+    """Check each PROVEN journey row against `tip` via `git diff --name-only <row-sha>..<tip>`."""
+    import pulse as pulse_module
+    rows = parse_journey_rows(text)
+    if not rows:
+        return []
+    tip_sha = git('rev-parse', '--verify', tip + '^{commit}') if tip and not tip.startswith('unknown:') else None
+    diff_cache = {}
+    results = []
+    for row in rows:
+        entry = dict(row, validity=None, resolved_sha=None, commit_time=None, changed_files=[], reason=None)
+        if row['stamp'] != 'PROVEN':
+            results.append(entry)
+            continue
+        if not tip_sha:
+            entry['validity'] = 'unscoped'
+            entry['reason'] = 'tip unknown'
+            results.append(entry)
+            continue
+        if not row['sha']:
+            entry['validity'] = 'unscoped'
+            entry['reason'] = 'no sha declared'
+            results.append(entry)
+            continue
+        try:
+            row_sha = git('rev-parse', '--verify', row['sha'] + '^{commit}')
+        except ValueError:
+            entry['validity'] = 'voided'
+            entry['reason'] = 'unresolvable sha ' + row['sha']
+            results.append(entry)
+            continue
+        entry['resolved_sha'] = row_sha
+        entry['commit_time'] = pulse_module.when(row_sha)
+        if row_sha == tip_sha:
+            entry['validity'] = 'valid'
+            results.append(entry)
+            continue
+        if not row['folders']:
+            entry['validity'] = 'unscoped'
+            entry['reason'] = 'no route folders declared'
+            results.append(entry)
+            continue
+        if row_sha not in diff_cache:
+            diff_cache[row_sha] = [f for f in git('diff', '--name-only', row_sha + '..' + tip_sha).splitlines() if f]
+        touched = [f for f in diff_cache[row_sha]
+                   if not NON_VOIDING_PATH.search(f) and path_in_folders(f, row['folders'])]
+        if touched:
+            entry['validity'] = 'voided'
+            entry['changed_files'] = touched
+            entry['reason'] = '%d file%s changed since %s' % (len(touched), '' if len(touched) == 1 else 's', row_sha[:8])
+        else:
+            entry['validity'] = 'valid'
+        results.append(entry)
+    return results
+
+
+def journey_staleness(evaluated, whole, tip, now):
+    """Measure age of and commits since the newest valid journey proof (or run start when 0 valid)."""
+    import pulse as pulse_module
+    valid_rows = [r for r in evaluated if r['validity'] == 'valid' and r['resolved_sha']]
+    tip_sha = git('rev-parse', '--verify', tip + '^{commit}') if tip and not tip.startswith('unknown:') else None
+    if valid_rows:
+        newest = max(valid_rows, key=lambda r: r['commit_time'])
+        hours = max((now - newest['commit_time']).total_seconds() / 3600, 0.0)
+        commits = int(git('rev-list', '--count', newest['resolved_sha'] + '..' + tip_sha)) if tip_sha else 0
+        return dict(valid_count=len(valid_rows), newest_sha=newest['resolved_sha'][:8],
+                    newest_id=newest['id'], hours_since_valid=hours, commits_since_valid=commits)
+    whole_sha = git('rev-parse', '--verify', whole + '^{commit}') if whole and not whole.startswith('unknown:') else None
+    if whole_sha and tip_sha:
+        commits = int(git('rev-list', '--count', whole_sha + '..' + tip_sha))
+        if commits > 0:
+            first_iso = git('log', '--reverse', '--format=%cI', whole_sha + '..' + tip_sha).splitlines()[0]
+            since_time = dt.datetime.fromisoformat(first_iso)
+        else:
+            since_time = pulse_module.when(whole_sha)
+        hours = max((now - since_time).total_seconds() / 3600, 0.0)
+        return dict(valid_count=0, newest_sha=None, newest_id=None,
+                    hours_since_valid=hours, commits_since_valid=commits)
+    return dict(valid_count=0, newest_sha=None, newest_id=None,
+                hours_since_valid=None, commits_since_valid=0)
+
+
+def parse_cycle_journey_state(text):
+    """Read `(valid_count, newest_valid_sha)` from a prior cycle report, or None if it has no journey rows."""
+    rows_sec = text.split('## Rows', 1)[1].split('\n## ', 1)[0] if '## Rows' in text else ''
+    jm = re.search(r'^- journey rows: (.+)$', rows_sec, re.M)
+    if not jm:
+        return None
+    vm = re.search(r'\bvalid (\d+)\b', jm[1])
+    if vm:
+        valid = int(vm[1])
+    else:
+        pm = re.search(r'\bPROVEN (\d+)\b', jm[1])
+        valid = int(pm[1]) if pm else 0
+    nm = re.search(r'newest valid journey:.*?\(`([0-9a-f]{7,64})`', rows_sec)
+    newest = nm[1] if nm and valid > 0 else None
+    return (valid, newest)
+
+
+def cycles_without_new_valid(prior_states, current_state, commits_since_valid):
+    """Count consecutive cycles (including current) without a new valid journey proof landing."""
+    states = [s for s in prior_states if s is not None] + [current_state]
+    stale = 0
+    for i in range(len(states) - 1, -1, -1):
+        valid, newest = states[i]
+        if valid > 0:
+            if i == 0:
+                if len(states) == 1 and commits_since_valid > 0:
+                    stale += 1
+                break
+            prev_valid, prev_newest = states[i - 1]
+            if valid > prev_valid or (newest is not None and newest != prev_newest):
+                break
+        stale += 1
+    return stale
+
+
+def format_rows_section(rows_path, whole, tip, now, prior_cycle_texts=()):
+    """Format `## Rows` with valid/voided journey proof checks, `ROWS.md` age, and informational plateau sensor."""
+    text = rows_path.read_text(encoding='utf-8')
+    fmt = lambda found: ', '.join('%s %d' % (k, found[k]) for k in STAMPS)
+    kinds = row_kinds(text)
+    out = [fmt(row_counts(text))]
+    evaluated = []
+    for k, v in sorted(kinds.items()):
+        if k == 'journey':
+            evaluated = evaluate_journey_rows(text, tip)
+            valid_n = sum(1 for r in evaluated if r['validity'] == 'valid')
+            voided_rows = [r for r in evaluated if r['validity'] == 'voided']
+            unscoped_rows = [r for r in evaluated if r['validity'] == 'unscoped']
+            breakdown = 'valid %d, voided %d' % (valid_n, len(voided_rows))
+            if unscoped_rows:
+                breakdown += ', unscoped %d' % len(unscoped_rows)
+            out.append('- journey rows: %s (%s)' % (fmt(v), breakdown))
+            for r in voided_rows:
+                sample = ''
+                if r['changed_files']:
+                    shown = ', '.join(r['changed_files'][:3])
+                    extra = ' (+%d more)' % (len(r['changed_files']) - 3) if len(r['changed_files']) > 3 else ''
+                    sample = ': ' + shown + extra
+                sha_label = '`%s`' % r['sha'][:8] if r['sha'] else 'no sha'
+                out.append('  - voided %s (%s): %s%s' % (r['id'], sha_label, r['reason'], sample))
+            for r in unscoped_rows:
+                sha_label = '`%s`' % r['sha'][:8] if r['sha'] else 'no sha'
+                out.append('  - unscoped %s (%s): %s' % (r['id'], sha_label, r['reason']))
+        else:
+            out.append('- %s rows: %s' % (k, fmt(v)))
+    rows_age_h = max((now.timestamp() - rows_path.stat().st_mtime) / 3600, 0.0)
+    if evaluated:
+        stale_info = journey_staleness(evaluated, whole, tip, now)
+        if stale_info['newest_sha']:
+            out.append('- ROWS.md age: %.1f h | newest valid journey: %.1f h ago (`%s`, %s), %d commit%s since' % (
+                rows_age_h, stale_info['hours_since_valid'], stale_info['newest_sha'], stale_info['newest_id'],
+                stale_info['commits_since_valid'], '' if stale_info['commits_since_valid'] == 1 else 's'))
+        elif stale_info['hours_since_valid'] is not None:
+            out.append('- ROWS.md age: %.1f h | newest valid journey: none (%.1f h without valid proof, %d commit%s since base)' % (
+                rows_age_h, stale_info['hours_since_valid'],
+                stale_info['commits_since_valid'], '' if stale_info['commits_since_valid'] == 1 else 's'))
+        else:
+            out.append('- ROWS.md age: %.1f h | newest valid journey: none' % rows_age_h)
+        prior_states = [parse_cycle_journey_state(t) for t in prior_cycle_texts]
+        current_state = (stale_info['valid_count'], stale_info['newest_sha'])
+        stale_cycles = cycles_without_new_valid(prior_states, current_state, stale_info['commits_since_valid'])
+        if (stale_info['commits_since_valid'] > 0
+                and stale_info['hours_since_valid'] is not None
+                and stale_cycles >= 2
+                and stale_info['hours_since_valid'] >= 2.0):
+            out.append('SIGNAL: PLATEAU — %d commit%s since last valid journey proof; no new valid journey proof in %d cycles / %.1f h' % (
+                stale_info['commits_since_valid'], '' if stale_info['commits_since_valid'] == 1 else 's',
+                stale_cycles, stale_info['hours_since_valid']))
+    else:
+        out.append('- ROWS.md age: %.1f h' % rows_age_h)
+    return '\n'.join(out)
+
+
 def resolve(name, refs):
     """A map may name a slice (`P1-undo`) where git has `crusade/fans-P1-undo`: the one ref ending in it."""
     if name in refs:
@@ -172,7 +493,7 @@ def invented_messages(db, root, since):
 
 
 def invented_warning(root, since):
-    with sqlite3.connect(DB.as_uri() + '?mode=ro', uri=True) as db:
+    with contextlib.closing(sqlite3.connect(DB.as_uri() + '?mode=ro', uri=True)) as db:
         messages, replies = invented_messages(db, root, since)
     return messages and ('**INVENTED MESSAGES: %d in %d of the root\'s own replies since %s. Nobody sent them. Stop, move the root '
                          'to another model, and withdraw every order that rests on one.**' % (messages, replies, since))
@@ -189,7 +510,7 @@ def pending_requests(db, running, now):
 
 def thread_snapshot(root, now):
     # retro's descendant helper excludes manual forks; a cycle needs every descendant.
-    with sqlite3.connect(DB.as_uri() + '?mode=ro', uri=True) as db:
+    with contextlib.closing(sqlite3.connect(DB.as_uri() + '?mode=ro', uri=True)) as db:
         db.execute('BEGIN')
         rows = {t: dict(json.loads(p), title=title) for t, title, p in db.execute(
             'select thread_id, title, payload_json from orchestration_v2_projection_threads')}
@@ -288,7 +609,7 @@ def pulse(previous, tip, map_path):
     return p.stdout.rstrip() or unknown('pulse printed nothing')
 
 
-def main(argv=None):
+def main(argv=None, now=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run_dir', type=Path)
     parser.add_argument('--root', required=True)
@@ -301,7 +622,7 @@ def main(argv=None):
     if not args.base and base_file.exists():
         # merge-base with main drifts once main is merged into the run's branch
         args.base = base_file.read_text(encoding='utf-8').strip()
-    now = dt.datetime.now(dt.timezone.utc)
+    now = now or dt.datetime.now(dt.timezone.utc)
     directory = args.run_dir / 'cycle'
     files = cycle_files(directory)
     tip = optional(lambda: git('rev-parse', '--verify', args.branch + '^{commit}'))
@@ -322,19 +643,7 @@ def main(argv=None):
     lines.append(optional(lambda: git('log', '--first-parent', '--merges', '--reverse', '--format=%h %s', previous + '..' + tip)) or 'none')
     whole = optional(lambda: git('rev-parse', args.base + '^{commit}') if args.base else git('merge-base', args.branch, 'main'))
     map_text = optional(lambda: args.map.read_text(encoding='utf-8')) if args.map else ''
-    def run_so_far():
-        import pulse as pulse_module
-        start = own_start(whole, tip)
-        pa, pd, ta, td = pulse_module.code_lines(start, tip)
-        hours = (pulse_module.when(tip) - pulse_module.when(whole)).total_seconds() / 3600
-        line = format_run_so_far(pa, pd, ta, td, hours, whole,
-                                 ceiling=parse_ceiling(map_text),
-                                 base_ceiling=parse_ceiling(base_map_text(whole, args.map)))
-        if start == whole:
-            return line
-        added, removed, _, _ = pulse_module.code_lines(whole, start)
-        return line + '\nnot counted: production net %+d on main up to %s, which includes this run\'s landed slices' % (added - removed, start[:8])
-    lines += ['', '## Run so far', '', optional(run_so_far)]
+    lines += ['', '## Run so far', '', optional(lambda: run_so_far_text(whole, tip, args.map, map_text))]
     def waves():
         subjects = git('log', '--first-parent', '--merges', '--format=%s', whole + '..' + tip) if whole != tip else ''
         rows = wave_rows(map_text, subjects, git('for-each-ref', '--format=%(refname:short)', 'refs/heads').splitlines())
@@ -342,13 +651,12 @@ def main(argv=None):
         return '\n'.join(['%d of %d explicitly closed' % (sum(r['status'] == 'CLOSED' for r in rows), len(rows))] + [
             '- wave %s: %s; branch hands %d of %d merged, %d started' % (r['n'], r['status'], r['merged'], r['total'], r['started']) for r in rows])
     lines += ['', '## Waves', '', optional(waves) if args.map else 'no map']
-    for title, name, count, order in (('Rows', 'ROWS.md', row_counts, STAMPS), ('Backlog', 'BACKLOG.md', backlog_counts, STATES)):
-        def counted():
-            text = (args.run_dir / name).read_text(encoding='utf-8')
-            fmt = lambda found: ', '.join('%s %d' % (k, found[k]) for k in order)
-            kinds = row_kinds(text) if name == 'ROWS.md' else {}
-            return '\n'.join([fmt(count(text))] + ['- %s rows: %s' % (k, fmt(v)) for k, v in sorted(kinds.items())])
-        lines += ['', '## ' + title, '', optional(counted)]
+    prior_cycle_texts = [p.read_text(encoding='utf-8') for p in files]
+    lines += ['', '## Rows', '', optional(lambda: format_rows_section(args.run_dir / 'ROWS.md', whole, tip, now, prior_cycle_texts))]
+    def counted_backlog():
+        found = backlog_counts((args.run_dir / 'BACKLOG.md').read_text(encoding='utf-8'))
+        return ', '.join('%s %d' % (k, found[k]) for k in STATES)
+    lines += ['', '## Backlog', '', optional(counted_backlog)]
     lines += ['', '## Pulse', '', optional(lambda: pulse(previous, tip, args.map)), '', '## Partners', '']
     snapshot = optional(lambda: thread_snapshot(args.root, now))
     threads, waiting = snapshot if isinstance(snapshot, tuple) else (snapshot, snapshot)
