@@ -199,8 +199,7 @@ options = parser.parse_args()
 reports, summary, commit = options.reports, {}, acceptance.git("rev-parse", "HEAD")
 if options.links:
     out = reports
-    may_open(options.links)
-    sys.exit()
+    sys.exit(not may_open(options.links))
 for name, sha in REPORTS.items():
     if hashlib.sha256((reports / name).read_bytes()).hexdigest() != sha:
         sys.exit(f"{name} is not the report these counts were made from")
