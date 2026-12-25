@@ -13,6 +13,7 @@ import { BridgeWireFields } from "@pe/host-contracts/pe-revit-contract";
 import {
   ActionJournal,
   ContentStore,
+  FeedDeps,
   HeavyReadCache,
   ReadDoor,
   RequestIdentity,
@@ -38,7 +39,7 @@ import { ductsRefresh } from "../action-runtime.ts";
 import { openCoreLayer } from "../../../../../packages/host-core/tests/open-work-routes.ts";
 import { fanRoster, networkCalcsBody } from "../fans/index.ts";
 import { designLayers, ductsCoreReads } from "../index.ts";
-import { walkOwnerKey } from "../walk-owner.ts";
+import { acquireDuctWalk, acquireFreshDuctWalk, walkOwnerKey } from "../walk-owner.ts";
 import { ductSystemsCoreReads } from "./index.ts";
 
 const key = documentKeySchema.parse("ducts-project");
@@ -68,6 +69,7 @@ const boot = Effect.gen(function* () {
     rosters: 0,
     checks: 0,
     refused: false,
+    failed: "",
     tables: 0,
   };
   const events = yield* Queue.bounded<string>(1);
@@ -166,7 +168,10 @@ const boot = Effect.gen(function* () {
             JSON.stringify({
               requestId: envelope[BridgeWireFields.RequestId],
               key: op,
-              verdict: op === "revit.context.document-changes" && model.refused ? "refused" : "ok",
+              verdict:
+                op === model.failed || (op === "revit.context.document-changes" && model.refused)
+                  ? "refused"
+                  : "ok",
               result,
             }),
           ),
@@ -455,6 +460,113 @@ effectTest("ducts.refresh through the action journal clears every retained docum
     yield* network();
     expect(before).toBe(true);
     expect(model.walks).toBe(2);
+    expect(model.rosters).toBe(2);
+  }),
+);
+
+const overlap = Effect.gen(function* () {
+  const { model, ctx, catchUp } = yield* boot;
+  const paused = yield* Deferred.make<void>();
+  const resume = yield* Deferred.make<void>();
+  model.atRoster = Deferred.succeed(paused, undefined).pipe(Effect.andThen(Deferred.await(resume)));
+  const request = { selector: { kind: "roster" as const } };
+  const start = Effect.fnUntraced(function* (fresh = false) {
+    const asked = yield* Deferred.make<void>();
+    const deps: string[] = [];
+    const fiber = yield* (
+      fresh
+        ? acquireFreshDuctWalk({ kind: "document", key, fence }, request)
+        : acquireDuctWalk(key, request)
+    ).pipe(
+      Effect.provideService(FeedDeps, {
+        record: (dep) => {
+          deps.push(dep);
+          return dep === feedDep.document(key) ? Deferred.succeed(asked, undefined) : Effect.void;
+        },
+        consume: () => Effect.void,
+      }),
+      Effect.provideService(RequestIdentity, identity),
+      Effect.provide(ctx),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(asked);
+    yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+    return { fiber, deps };
+  });
+  const first = yield* start();
+  yield* Deferred.await(paused);
+  return { model, catchUp, start, first, resume: Deferred.succeed(resume, undefined) };
+});
+
+effectTest(
+  "two identical walks that overlap read Revit once, and each keeps its own feed deps",
+  () =>
+    Effect.gen(function* () {
+      const { model, start, first, resume } = yield* overlap;
+      const second = yield* start();
+      yield* resume;
+      const [a, b] = [yield* Fiber.join(first.fiber), yield* Fiber.join(second.fiber)];
+      expect(model.rosters).toBe(1);
+      expect(b.body).toEqual(a.body);
+      for (const { deps } of [first, second]) {
+        expect(deps).toContain(feedDep.document(key));
+        expect(deps).toContain(feedDep.inventory);
+      }
+    }),
+);
+
+effectTest("a shared walk outlives the caller that started it, and ends with the last one", () =>
+  Effect.gen(function* () {
+    const { model, start, first, resume } = yield* overlap;
+    const second = yield* start();
+    yield* Fiber.interrupt(first.fiber);
+    const third = yield* start();
+    yield* Fiber.interrupt(second.fiber);
+    yield* Fiber.interrupt(third.fiber);
+    const fourth = yield* start();
+    const fifth = yield* start();
+    yield* Fiber.interrupt(fourth.fiber);
+    yield* resume;
+    expect((yield* Fiber.join(fifth.fiber)).body.nodes.length).toBeGreaterThan(0);
+    expect(model.rosters).toBe(2);
+  }),
+);
+
+effectTest("a walk asked for after a document change never joins one started before it", () =>
+  Effect.gen(function* () {
+    const { model, catchUp, start, first, resume } = yield* overlap;
+    model.current = { ...basis, revision: 2 };
+    yield* catchUp;
+    const second = yield* start();
+    yield* resume;
+    yield* Fiber.join(first.fiber);
+    expect(yield* Fiber.join(second.fiber)).toMatchObject({ basis: { revision: 2 } });
+    expect(model.rosters).toBe(2);
+  }),
+);
+
+effectTest("a fresh walk never joins a shared one", () =>
+  Effect.gen(function* () {
+    const { model, start, first, resume } = yield* overlap;
+    const fresh = yield* start(true);
+    yield* resume;
+    yield* Fiber.join(first.fiber);
+    yield* Fiber.join(fresh.fiber);
+    expect(model.rosters).toBe(2);
+  }),
+);
+
+effectTest("a failed shared walk fails everyone waiting on it, and the next call reads again", () =>
+  Effect.gen(function* () {
+    const { model, start, first, resume } = yield* overlap;
+    const second = yield* start();
+    model.failed = "ducts.snapshot.roster";
+    yield* resume;
+    for (const { fiber } of [first, second])
+      expect(Exit.isFailure(yield* Fiber.await(fiber))).toBe(true);
+    expect(model.rosters).toBe(1);
+    model.failed = "";
+    yield* Fiber.join((yield* start()).fiber);
     expect(model.rosters).toBe(2);
   }),
 );
