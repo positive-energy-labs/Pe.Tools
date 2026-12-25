@@ -49,6 +49,8 @@ public static class PlacementIntent {
         JObject root;
         try { root = JObject.Parse(json); }
         catch (JsonReaderException ex) { throw new PlacementIntentException($"intent JSON is not valid JSON: {ex.Message}"); }
+        try { _ = JObject.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error }); }
+        catch (JsonReaderException ex) { throw new PlacementIntentException($"{ex.Path} is given twice. Keep one."); }
 
         var warnings = new List<string>();
         Known(warnings, root, "intent", "name", "level", "system", "trunk", "branches", "constraints");
@@ -72,8 +74,8 @@ public static class PlacementIntent {
                 Str(trunk, "ductType", "trunk.ductType") ?? "Rectangular Duct: Mitered Elbows / Taps",
                 width, height,
                 path != null ? double.NaN : Num(trunk, "elevationFt", "trunk.elevationFt") ?? 9.0,
-                path != null ? new(path.Points[0][0], path.Points[0][1], null) : Point(trunk, "from"),
-                path != null ? new(path.Points[^1][0], path.Points[^1][1], null) : Point(trunk, "to"),
+                path != null ? new(path.Points[0][0], path.Points[0][1], null) : Point(trunk, "from", warnings),
+                path != null ? new(path.Points[^1][0], path.Points[^1][1], null) : Point(trunk, "to", warnings),
                 path),
             BranchType: Str(branches, "ductType", "branches.ductType") ?? "Round Duct: Taps",
             BranchSizeIn: Num(branches, "sizeIn", "branches.sizeIn") ?? 8.0,
@@ -82,7 +84,7 @@ public static class PlacementIntent {
             ClearanceIn: Num(constraints, "clearanceIn", "constraints.clearanceIn") ?? 2.0,
             MaxBends: (int)(Num(constraints, "maxBends", "constraints.maxBends") ?? 8),
             GridFt: Num(constraints, "gridFt", "constraints.gridFt") ?? 0.5,
-            KeepOut: KeepOut(constraints),
+            KeepOut: KeepOut(constraints, warnings),
             Warnings: warnings);
     }
 
@@ -135,7 +137,7 @@ public static class PlacementIntent {
         return terminals;
     }
 
-    private static IReadOnlyList<PlacementIntentKeepOut> KeepOut(JObject? constraints) {
+    private static IReadOnlyList<PlacementIntentKeepOut> KeepOut(JObject? constraints, List<string> warnings) {
         if (Field(constraints, "keepOut") is not { } token) return [];
         if (token is not JArray array)
             throw new PlacementIntentException("constraints.keepOut must be an array of { name, min:[x,y], max:[x,y] }.");
@@ -143,21 +145,24 @@ public static class PlacementIntent {
             var where = $"constraints.keepOut[{i}]";
             if (value is not JObject box)
                 throw new PlacementIntentException($"{where} must be {{ name, min:[x,y], max:[x,y] }}.");
+            Known(warnings, box, where, "name", "min", "max");
             var (minX, minY) = Pair(box, "min", where);
             var (maxX, maxY) = Pair(box, "max", where);
             return new PlacementIntentKeepOut(Str(box, "name", where + ".name") ?? $"keepOut{i + 1}", minX, minY, maxX, maxY);
         }).ToList();
     }
 
-    private static PlacementIntentPoint Point(JObject trunk, string name) {
+    private static PlacementIntentPoint Point(JObject trunk, string name, List<string> warnings) {
         if (Field(trunk, name) is not { } value)
             throw new PlacementIntentException($"trunk.{name} missing. Use [x,y] in model feet or {{\"element\": <id>}}.");
         if (value is JArray) {
             var (x, y) = Pair(trunk, name, "trunk");
             return new PlacementIntentPoint(x, y, null);
         }
-        if (value is JObject point && Field(point, "element") is { Type: JTokenType.Integer } id && id.Value<long>() > 0)
+        if (value is JObject point && Field(point, "element") is { Type: JTokenType.Integer } id && id.Value<long>() > 0) {
+            Known(warnings, point, $"trunk.{name}", "element");
             return new PlacementIntentPoint(0, 0, id.Value<long>());
+        }
         throw new PlacementIntentException($"trunk.{name} must be [x,y] or {{\"element\": id}}.");
     }
 
