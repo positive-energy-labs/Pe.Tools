@@ -1469,8 +1469,7 @@
           async save({ type, key, ctrlKey, target: box } = {}) {
             const area = box?.tagName === "TEXTAREA";
             if (type === "keydown" && (key !== "Enter" || (area && !ctrlKey))) return;
-            if (text === undefined || sent === text) return;
-            if (type && type !== "keydown" && field.says) return;
+            if (text === undefined || sent === text || (type === "blur" && trouble)) return;
             const told = clash && type === "keydown" && from;
             const typed = (sent = text);
             const settle = async (again) => {

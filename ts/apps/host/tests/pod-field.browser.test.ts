@@ -738,10 +738,20 @@ test.each(early)(
       hold(READS);
       await at.open(`${pod}--${name}`);
       await expect.poll(() => held.length, { timeout: 30_000 }).toBeGreaterThan(0);
+      const answerAll = (method: "Fetch.failRequest" | "Fetch.fulfillRequest", how: object) =>
+        Promise.all(
+          held.splice(0).map((requestId) => tab.send(method, { requestId, ...how } as never)),
+        );
       await expect
         .poll(async () => {
-          for (const requestId of held.splice(0))
-            await tab.send("Fetch.failRequest", { requestId, errorReason: "Failed" });
+          await answerAll("Fetch.failRequest", { errorReason: "Failed" });
+          return inPage(`doc.body.innerText`);
+        })
+        .toContain("waiting for the host connection");
+      expect(await inPage(`${boxOf(id)}.disabled`)).toBe(true);
+      await expect
+        .poll(async () => {
+          await answerAll("Fetch.fulfillRequest", { responseCode: 500 });
           return inPage(`doc.querySelector("#kept").textContent`);
         })
         .toMatch(/could not be read.*Reload this Page/);
