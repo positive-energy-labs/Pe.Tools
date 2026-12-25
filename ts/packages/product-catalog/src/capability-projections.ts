@@ -16,6 +16,7 @@ import { z } from "zod";
 
 import { isReadEffect, type HostOperationDefinition } from "@pe/host-contracts/contracts";
 import type { CapabilitySources, ScriptRevision } from "./capability-rows.ts";
+import { productCells } from "./product-contracts.generated.ts";
 import { isTsOnlyOperationKey } from "./product-operations.generated.ts";
 import type { SkillSnapshot } from "./skill-snapshot.ts";
 
@@ -144,15 +145,45 @@ function routeViewRows(route: RouteViewRoute): Capability[] {
   ];
 }
 
+type CellDomain = {
+  readonly kind: string;
+  readonly unit?: string;
+  readonly fields?: Readonly<Record<string, CellDomain>>;
+};
+const domainUnits = (d: CellDomain): string[] => [
+  ...(d.unit ? [d.unit] : []),
+  ...Object.values(d.fields ?? {}).flatMap(domainUnits),
+];
+
 function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   const scopeHint = "Read the current Work before editing it with its revision.";
   const needs = routeNeeds(spec);
+  const cells = Object.entries(productCells(spec.route) ?? {});
+  const finds = cells.length
+    ? [
+        ...new Set([
+          ...(spec.finds ?? []),
+          "stage",
+          ...cells.flatMap(([n, c]) => [
+            n,
+            ...(c.label ? [c.label] : []),
+            ...domainUnits(c.domain),
+          ]),
+        ]),
+      ]
+    : spec.finds
+      ? [...spec.finds]
+      : undefined;
+  const cellGuide = cells.length
+    ? ` Cells: ${cells.map(([n, c]) => `${n} (${[c.label, ...domainUnits(c.domain), `per ${c.per}`].filter(Boolean).join(", ")})`).join(", ")}. Stage with {edits: [{target: {at: "cell", product: "${spec.route}", cell: "<cell>", subject: "UniqueId:<uniqueId>"}, value}]}.`
+    : "";
   const read: Capability = {
     key: `route:${spec.route}`,
     kind: "route-doc",
     icon: defaultCapabilityIcon("route-doc"),
     title: spec.title,
     description: `Read the ${spec.title} document you co-edit with the user: current doc, revision, handle and host route graph with real field and verb input schemas. Pass input {schema: true} only when you need its JSON Schema. ${spec.description} ${scopeHint}`,
+    ...(finds ? { finds } : {}),
     needs,
     effect: "query",
     mutates: false,
@@ -165,8 +196,8 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     kind: "route-doc",
     icon: defaultCapabilityIcon("route-doc"),
     title: `${spec.title}: edit`,
-    description: `Edit shared Work with expectedRevision from the read. Each cell holds one staged edit; either author may replace it. What Pea stages waits for the person to accept or reject it. Attribution and host evidence are host-owned. Omit value to delete an authored key. To take back your own edit, use route:${spec.route}.history, never a null or cleared value. ${spec.finds?.join(" ") ?? ""} ${scopeHint}`,
-    finds: spec.finds ? [...spec.finds] : undefined,
+    description: `Edit shared Work with expectedRevision from the read. Each cell holds one staged edit; either author may replace it. What Pea stages waits for the person to accept or reject it. Attribution and host evidence are host-owned. Omit value to delete an authored key. To take back your own edit, use route:${spec.route}.history, never a null or cleared value. ${spec.finds?.join(" ") ?? ""} ${scopeHint}${cellGuide}`,
+    finds,
     needs,
     effect: "command",
     mutates: true,
@@ -185,7 +216,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
       { unrepresentable: "any" },
     ) as Record<string, unknown>,
     source: "route registry",
-    rank: 0,
+    rank: 1,
   };
   const history: Capability = {
     key: `route:${spec.route}.history`,
@@ -245,7 +276,7 @@ function packageRows(
         },
         projection: entry.projection,
         source: "packages",
-        rank: 1,
+        rank: reference.kind === "script" ? 1 : 0,
       };
     });
 }
