@@ -81,7 +81,7 @@ const writeFailed = (place: ReadPlace) => (cause: ContentError) =>
   new Refused({
     problem: "decision.folder-unreachable",
     status: 503,
-    message: `Pe could not save the decision in ${place.label} (${cause.code}${osCode(cause)}).`,
+    message: `Pe could not save to ${place.label} (${cause.code}${osCode(cause)}).`,
   });
 
 const fits = (place: DecisionPlace) =>

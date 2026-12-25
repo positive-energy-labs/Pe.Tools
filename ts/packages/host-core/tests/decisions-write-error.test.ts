@@ -78,8 +78,7 @@ describe("decisions write errors", () => {
         expect(Exit.isFailure(recordExit)).toBe(true);
         if (Exit.isFailure(recordExit)) {
           const message = String(recordExit.cause);
-          expect(message).toContain("(denied, EACCES)");
-          expect(message).toContain(place.label);
+          expect(message).toContain(`Pe could not save to ${place.label} (denied, EACCES).`);
           expect(message).not.toContain("cannot say what has been decided");
         }
 
@@ -89,8 +88,7 @@ describe("decisions write errors", () => {
         expect(Exit.isFailure(citeExit)).toBe(true);
         if (Exit.isFailure(citeExit)) {
           const message = String(citeExit.cause);
-          expect(message).toContain("(denied, EACCES)");
-          expect(message).toContain(place.label);
+          expect(message).toContain(`Pe could not save to ${place.label} (denied, EACCES).`);
           expect(message).not.toContain("cannot say what has been decided");
         }
       }),
