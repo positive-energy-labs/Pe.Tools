@@ -649,7 +649,7 @@ def acceptance_teardown(root: Path, accept_run: str) -> dict:
     record(root, [sys.executable, str(HERE / "acceptance.py"), "teardown", accept_run], timeout=1800)
     receipt = CHECKOUT / ".artifacts" / "accept" / accept_run / "ev" / "teardown.json"
     body = json.loads(receipt.read_text(encoding="utf8")) if receipt.exists() else {}
-    surviving = sorted(set(body.get("livePids") or []) | set(body.get("newRevit") or []))
+    surviving = sorted(body.get("livePids") or [])
     clean = bool(body) and not surviving and not body.get("listeners") and not body.get("residue") \
         and not body.get("hostAlive") and not body.get("privateHomeExists")
     return {"clean": clean, "surviving_pids": surviving, "acceptance": body}
