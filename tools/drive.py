@@ -22,6 +22,8 @@ Leaving the block writes ev/verdict.json and exits 1 unless all passed. A job qu
 verdict there, as one more line of JSON per drive. A pass tears down the run it set up.
 Evidence is .artifacts/accept/<run>/ev, one numbered file per step. Do not catch a step's failure.
 To prove a refusal, say what it must mention: d.act(..., refused="unsaved"), d.sdk(..., refused="unsaved") or d.http(..., status=409).
+It prints REFUSED (expected); any other refusal, or a success, is a FAIL. A fault that is on record and that the drive must get past
+goes in `known`: d.act(..., known={"D-28": "doc.background-no-window"}) prints KNOWN FAULT D-28, and the verdict lists it as open.
 Revit 2026 loads only our add-ins and Autodesk's, so it starts faster and no other add-in can interfere. Add
 "--all-addins" to setup only when the check is about another add-in. "--year", "2025" needs it too and loads them all.
 A failure after setup leaves Revit open. Fix it and run the same command again: that hot reloads your C# (or restarts
@@ -245,16 +247,18 @@ class Drive:
             except Failed as stuck:
                 failure = f"{failure}; then teardown: {stuck}" if failure else f"teardown: {stuck}"
         verdict = "FAIL" if failure else "PASS"
+        known = [{"fault": step["known"], "step": step["step"], "name": step["name"]} for step in self.steps if "known" in step]
         self.keep(self.verdict, {"verdict": verdict, "failure": failure, "run": self.run, "commit": self.commit, "reused": self.reused,
-                              "edited": self.edited, "steps": self.steps}, numbered=False)
+                              "edited": self.edited, "knownFaults": known, "steps": self.steps}, numbered=False)
         seconds = sum(step["seconds"] for step in self.steps)
         if results := os.environ.get("JOB_RESULT_FILE"):
             with open(results, "a", encoding="utf-8") as lines:
                 lines.write(json.dumps({"check": self.given, "run": self.run, "commit": self.commit, "edited": bool(self.edited), "verdict": verdict,
-                                        "failure": failure, "reusedRevit": self.reused, "seconds": round(seconds),
+                                        "failure": failure, "knownFaults": known, "reusedRevit": self.reused, "seconds": round(seconds),
                                         "steps": [{key: step[key] for key in ("name", "ok", "seconds")} for step in self.steps]}) + "\n")
         print(f"{verdict} {self.run}: {len(self.steps)} steps, {seconds:.0f} s, {self.evidence}"
               + (f"\n  {short(failure)}" if failure else "")
+              + "".join(f"\n  still open: {row['fault']}, step {row['step']} ({row['name']})" for row in known)
               + ("\n  This pass reused an open Revit. Run it once more before landing"
                  + (", without --session." if self.session else ", after that teardown." if left else ".")
                  if self.reused and not failure else ""), flush=True)
@@ -328,7 +332,8 @@ class Drive:
             raise Failed(f"step {row['step']} ({name}): {shown}", shown.did, shown.output, shown.codes) from None
         finally:
             row["seconds"] = round(time.monotonic() - began, 1)
-            print(f"{'PASS' if row['ok'] else 'FAIL'} {row['step']} {name} {row['seconds']} s", flush=True)
+            said = "FAIL" if not row["ok"] else f"KNOWN FAULT {row['known']}" if "known" in row else "REFUSED (expected)" if row.get("refused") else "PASS"
+            print(f"{said} {row['step']} {name} {row['seconds']} s", flush=True)
             if "failure" in row:
                 print(f"  why: {short(str(shown))}" + (f"\n  did: {short(shown.did)}" if shown.did else "")
                       + (f"\n  evidence: {row['evidence']}" if row["evidence"] else "")
@@ -662,7 +667,7 @@ Result(new { made = true });
             except Failed as said:
                 if refused is None or not said.codes or refused.lower() not in str(said).lower():
                     raise
-                self.last = json.loads(said.output)
+                self.last, row["refused"] = json.loads(said.output), True
                 return self.last
             if refused is not None:
                 raise Failed(f"it succeeded, expected a refusal that says {refused!r}", output=text_of(result))
@@ -730,6 +735,7 @@ Result(new { made = true });
             if answer["status"] != status:
                 raise Failed(f"HTTP {answer['status']}, expected {status}: {reason(answer['body'])}",
                              f"{method} {path} {json.dumps(body)}", text_of(answer["body"]))
+            row["refused"] = status >= 400
             self.last = answer["body"]
             return self.last
 
@@ -772,17 +778,20 @@ Result(new { made = true });
             return self.last
 
     def act(self, name: str, command: str, input: dict, target: dict | None = None, *, refused: str | None = None,
-            limit: float = 600) -> dict:
+            known: dict[str, str] | None = None, limit: float = 600) -> dict:
         """Send one action and follow it to its end. `target` is a document() row, a raw target, or the Host.
-        With `refused`, the action must be refused or fail, and its reason must contain that text. A script may also end incomplete."""
+        With `refused`, the action must be refused or fail, and its reason must contain that text. A script may also end incomplete.
+        `known` names faults on record, each with the text it fails with: such a failure is listed as open and does not end the drive."""
         with self.step(name) as row:
             admission, receipt = self.follow(command, input, target, limit)
             row["evidence"] = str(self.keep(name, {"admission": admission, "receipt": receipt}))
             state, why = receipt["state"], reason(receipt.get("body", receipt))
             # A script that failed after it committed an edit ends as incomplete.
             ends = ("refused", "failed", "incomplete") if command == "scripting.execute" else ("refused", "failed")
-            stopped = refused is not None and state in ends and refused.lower() in why.lower()
-            if not (stopped or refused is None and state == "succeeded"):
+            row["refused"] = refused is not None and state in ends and refused.lower() in why.lower()
+            if fault := next((name for name, text in (known or {}).items() if state in ends and text.lower() in why.lower()), None):
+                row["known"] = fault
+            elif not (row["refused"] or refused is None and state == "succeeded"):
                 expected = "expected it to succeed" if refused is None else f"expected a refusal that says {refused!r}"
                 raise Failed(f"{command} is still running after {limit:.0f} s" if state == "running"
                              else f"{command} {state}, {expected}: {why}",

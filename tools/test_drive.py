@@ -231,11 +231,33 @@ class StandInTest(unittest.TestCase):
                 self.assertIn(self.refusal, json.dumps(answer))
                 self.assertEqual(codes, ["doc.central"] if name == "sdk" else [])
         self.assertIn(self.refusal, next(line for line in lines if line.startswith("WANTED ")))
-        self.assertTrue([line for line in lines if re.match(r"PASS \d+ wanted (act|sdk) ", line)][1:], done.stdout)
+        self.assertTrue([line for line in lines if re.match(r"REFUSED \(expected\) \d+ wanted (act|sdk) ", line)][1:], done.stdout)
         whys = [line for line in lines if line.startswith("  why: ")]
         self.assertEqual(len(whys), 3)
         self.assertLess(max(map(len, whys)), 700)
         self.assertIn(self.refusal, json.loads(next(self.checkout.glob(".artifacts/accept/*/ev/verdict.json")).read_text(encoding="utf-8"))["failure"])
+
+    def test_only_the_refusal_a_drive_names_reads_as_expected(self):
+        (self.checkout / "refuse.txt").write_text("doc.central")
+        close = "'doc', 'close', '--doc', 'one'"
+        for line, said, verdict in (("d.act('x', 'refuse', {}, refused='is a central')", "REFUSED (expected)", "PASS"),
+                                    ("d.act('x', 'refuse', {}, refused='is a local')", "FAIL", "FAIL"),
+                                    ("d.act('x', 'other', {}, refused='is a central')", "FAIL", "FAIL"),
+                                    (f"d.sdk('x', {close}, refused='doc.central')", "REFUSED (expected)", "PASS"),
+                                    (f"d.sdk('x', {close}, refused='doc.local')", "FAIL", "FAIL"),
+                                    ("d.sdk('x', 'doc', 'save', refused='doc.central')", "FAIL", "FAIL"),
+                                    ("d.act('x', 'refuse', {}, known={'D-1': 'is a central'})", "KNOWN FAULT D-1", "PASS"),
+                                    ("d.act('x', 'refuse', {}, known={'D-1': 'is a local'})", "FAIL", "FAIL"),
+                                    ("d.act('x', 'other', {}, known={'D-1': 'is a central'})", "PASS", "PASS")):
+            with self.subTest(line):
+                done, _ = self.drive(line, setup="d.setup('--model', 'source.rvt')", name=f"n{uuid.uuid4().hex[:8]}")
+                self.assertRegex(done.stdout, rf"(?m)^{re.escape(said)} \d+ x \d", done.stderr)
+                self.assertEqual(done.returncode, verdict == "FAIL", done.stdout)
+                run = re.search(r"DRIVE (\S+)", done.stdout)[1]
+                kept = json.loads((self.checkout / ".artifacts/accept" / run / "ev/verdict.json").read_text(encoding="utf-8"))
+                faults = [row["fault"] for row in kept["knownFaults"]]
+                self.assertEqual((kept["verdict"], faults), (verdict, ["D-1"] if said.startswith("KNOWN") else []))
+                self.assertEqual("still open: D-1, step" in done.stdout, bool(faults))
 
     def test_dialogs_that_close_do_not_end_a_wait(self):
         self.dialogs[:] = [str(handle) for handle in range(99)]
