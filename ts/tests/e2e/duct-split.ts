@@ -67,8 +67,8 @@ try {
   if (step === "record") {
     await press("Record ignore");
     await wait("the ruling is recorded and has nothing to review", async () => {
-      const said = await decided();
-      return /\bignore \S/.test(said) && !/Needs review|Can't check/.test(said);
+      const newest = (await decided()).split("open end at ")[1] ?? "";
+      return /\bignore \S/.test(newest) && !/Needs review|Can't check/.test(newest);
     });
     await shoot("recorded");
   } else {
