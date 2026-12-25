@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import acceptance
+import drive
 
 for name in ("JOB_REVIT_SEAT", "JOB_THREAD", "JOB_ENDS"):
     os.environ.pop(name, None)  # these tests may be a queued job themselves
@@ -168,7 +169,8 @@ class StandInTest(unittest.TestCase):
                 rows = [{"key": n, "title": n, "path": n, "openId": n, "fence": {}} for n in ("A.rvt", "hub-local-1.rvt", "hub-local-2.rvt")]
                 answer = ({"state": "failed", "error": {"code": "no", "message": refusal}} if body["key"] == "refuse"
                           else {"state": "running" if body["key"] == "slow" else "succeeded", "result": {"data": {}}} if self.path == "/actions"
-                          else {"sessions": [{"openDocuments": rows}]} if body["key"] == "bridge.sessions.list" else {})
+                          else {"sessions": [*strangers, {"sdkSessionId": f"acc-{self.headers['x-pe-context']}", "openDocuments": rows}][:listed[0]]}
+                          if body["key"] == "bridge.sessions.list" else {})
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(json.dumps(answer).encode())
@@ -187,6 +189,7 @@ class StandInTest(unittest.TestCase):
                 pass
 
         self.dialogs = dialogs = []
+        self.strangers, self.listed = strangers, listed = [], [9]
         server = ThreadingHTTPServer(("127.0.0.1", 0), Host)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -274,6 +277,24 @@ class StandInTest(unittest.TestCase):
                 faults = [row["fault"] for row in kept["knownFaults"]]
                 self.assertEqual((kept["verdict"], faults), (verdict, ["D-1"] if said.startswith("KNOWN") else []))
                 self.assertEqual("still open: D-1, step" in done.stdout, bool(faults))
+
+    def test_a_model_of_the_same_name_in_a_revit_a_person_opened_is_never_taken(self):
+        self.strangers[:] = [{"sdkSessionId": None, "openDocuments": [{"key": "a person's", "title": "A", "path": "C:/work/A.rvt", "openId": "9", "fence": {}}]}]
+        for flags in ((), ("--session", "a"), ("--session", "a")):  # the third takes the second's Revit over
+            with self.subTest(flags=flags):
+                done, _ = self.drive("print('TOOK', d.document()['key'])", flags=flags)
+                self.assertIn("TOOK A.rvt", done.stdout, done.stderr)
+        self.strangers[:] = [{"sdkSessionId": "acc-ours", "openDocuments": [{"key": f"project:file:c:/{folder}/a.rvt", "title": "A", "path": f"C:/{folder}/A.rvt",
+                              "openId": folder, "fence": {}} for folder in ("run", "run/b")]}]
+        done, _ = self.drive("import drive; drive.own_sessions = lambda sessions, run: sessions[:1]", "print('BY KEY', d.document('project:file:c:/run/b/A.rvt', limit=5)['openId'])",
+                             "d.document('A.rvt', limit=1)", name="z")
+        self.assertIn("BY KEY run/b", done.stdout, done.stderr)
+        self.assertIn("2 open documents have that name", done.stdout)
+        self.strangers[:] = [{"sdkSessionId": None, "openDocuments": [{"key": "a person's", "title": "A", "path": "C:/work/A.rvt", "openId": "9", "fence": {}}]}]
+        self.listed[0] = 1
+        done, _ = self.drive("d.document(limit=1)", "d.check('never', True)", name="y")
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertRegex(done.stdout, r"why: .*is not listed.* another session has a document of that name")
 
     def test_dialogs_that_close_do_not_end_a_wait(self):
         self.dialogs[:] = [str(handle) for handle in range(99)]
@@ -635,6 +656,39 @@ class LeftOpenTest(unittest.TestCase):
         _, done, _ = drive("d.check('good', True)", drive=f"other-{name}")
         self.assertIn(f"teardown {abandoned}", done.stdout)
         self.assertFalse(acceptance.pid_alive(acceptance.load(abandoned)["host"]["pid"]))
+
+
+class OwnDocumentTest(unittest.TestCase):
+    """Rows as `bridge.sessions.list` answers them (ts/apps/host/src/local-ops.ts)."""
+
+    def session(self, id, pid, *paths):
+        return {"connected": True, "sessionId": f"revit-{pid}", "sdkSessionId": id, "processId": pid, "revitVersion": "2026", "openDocumentCount": len(paths),
+                "openDocuments": [{"key": f"{pid}:{path}", "title": Path(path).stem, "path": path, "openId": str(pid), "fence": {}, "isActive": True} for path in paths]}
+
+    def test_the_choice(self):
+        ours, renamed = self.session("acc-X-1225-101500", 200, "C:/run/A.rvt"), self.session("acc-x-1225-101500", 300, "C:/run/A.rvt")
+        person, attached = self.session(None, 100, "C:/work/A.rvt"), self.session("acc-x-1225-101501", 101, "C:/other/A.rvt")
+        empty, silent = self.session("acc-x-1225-101500", 200), self.session("acc-x-1225-101500", 200) | {"openDocuments": None}
+        two = self.session("acc-x-1225-101500", 200, "C:/run/A.rvt", "C:/run/b/A.rvt")
+        detached = self.session("acc-x-1225-101500", 200, "C:/run/A.rvt", "A_detached")
+        nameless = {key: value for key, value in person.items() if key != "sdkSessionId"}
+        for name, sessions, pid, says in (
+            ("ours alone", [ours], 200, ""),
+            ("a person's first", [person, attached, ours], 200, ""),
+            ("after a restart", [person, renamed], 300, ""),
+            ("two of that name in ours", [two], None, "2 open documents have that name, ask for one by its key: 200:C:/run/A.rvt (C:/run/A.rvt), 200:C:/run/b/A.rvt (C:/run/b/A.rvt)"),
+            ("one and its detached copy", [detached], None, "2 open documents have that name"),
+            ("ours has nothing open", [person, empty], None, "another session has a document of that name"),
+            ("ours does not say", [silent], None, "has no such document open"),
+            ("ours is not listed", [person, attached], None, "is not listed, so nothing was taken; another session has a document of that name"),
+            ("a row without the field", [nameless], None, "is not listed, so nothing was taken; another session has a document of that name"),
+            ("no session at all", [], None, "is not listed, so nothing was taken"),
+        ):
+            with self.subTest(name):
+                found, why = drive.own_document(sessions, "x-1225-101500", {"a.rvt", "a_detached"})
+                self.assertEqual(found and found["openId"], pid and str(pid))
+                self.assertIn(says, why)
+                self.assertEqual("another session" in why, "another session" in says)
 
 
 class ModelYearTest(unittest.TestCase):
