@@ -1,6 +1,7 @@
 using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
 using Autodesk.Revit.DB.Structure;
+using Newtonsoft.Json.Linq;
 using Pe.App.Host;
 using Pe.Revit.Extensions.FamDocument;
 using Pe.Revit.Loader.Documents;
@@ -140,7 +141,7 @@ public sealed class PlacementBuildProofTests {
         Assert.That(f.Fittings, Is.Empty);
         Assert.That(f.Port(terminalId).IsConnected, Is.False);
 
-        var sideTerminalId = PlaceSideFacingTerminal(f, ui, x: 10, y: 10);
+        var sideTerminalId = PlaceSideFacing(f, ui, BuiltInCategory.OST_DuctTerminal, x: 10, y: 10);
         var sidePort = f.Port(sideTerminalId);
         Assert.That(sidePort.CoordinateSystem.BasisZ.X, Is.GreaterThan(0.99), "connector faces +X");
         var preview = f.Write(() => f.Verbs().StartAt(2, 0).Toward(2, 20).BranchTo(sideTerminalId, stubFt: 1.5).Commit());
@@ -599,6 +600,120 @@ public sealed class PlacementBuildProofTests {
         lookalike("Fresh Automatic Convert + Keep with IntentJson");
     }
 
+    [Test]
+    public void An_exact_path_is_drafted_and_converted_on_its_points_and_reports_both_open_ends(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        const double gap = 2d / 12 + 0.01;
+        double[][] points = [[0, 0, f.Z], [10, 0, f.Z], [10, 10, f.Z]];
+        var equipment = PlaceSideFacing(f, ui, BuiltInCategory.OST_MechanicalEquipment, x: -gap, y: 0);
+        var duct = RealDuct(f, new XYZ(10, 10 + gap, f.Z), new XYZ(10, 15 + gap, f.Z));
+
+        var solved = SolvePath(f, points, equipment, duct);
+        Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted), solved.Report);
+        AssertDraftedOn(f, points);
+        AssertBothEndsOpen(solved.Report);
+
+        var converted = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert, f.Level.Id.Value().ToString(), PlacementBuildMode.Manual, ExpectedGeneration: solved.Generation));
+        Assert.That(converted.State, Is.EqualTo(PlacementBuildState.Converted), converted.Report);
+        AssertBothEndsOpen(converted.Report);
+        var built = f.Real.Select(LineOf).Select(l => (A: l.GetEndPoint(0), B: l.GetEndPoint(1))).ToArray();
+        Console.WriteLine("[built] " + string.Join("; ", built.Select(l => $"{l.A} -> {l.B}")));
+        Assert.That(built, Has.Length.EqualTo(2), "one duct per leg");
+        var legs = Legs(points);
+        foreach (var (a, b) in built)
+            Assert.That(legs.Any(leg => leg.Distance(a) < 0.001 && leg.Distance(b) < 0.001), Is.True, $"{a} -> {b} left the path");
+        foreach (var open in new[] { points[0], points[^1] })
+            Assert.That(built.SelectMany(l => new[] { l.A, l.B }).Min(p => p.DistanceTo(At(open))), Is.LessThan(0.001), "the open end moved");
+        Assert.That(Ports(f.Doc.GetElement(duct.ToElementId())).Concat([f.Port(equipment)]).Any(c => c.IsConnected), Is.False,
+            "Pe never joins an end by itself");
+
+        void AssertBothEndsOpen(string report) {
+            var lines = report.Split('\n').Where(l => l.Contains("Not connected: the duct stops 2.1 in from")).ToArray();
+            Assert.That(lines, Has.Length.EqualTo(2), report);
+            Assert.That(lines[0], Does.Contain(equipment.ToString()).And.Contain("Pe does not connect equipment. Join it in Revit."));
+            Assert.That(lines[1], Does.Contain(duct.ToString()).And.Contain("Join it in Revit.").And.Not.Contain("equipment"));
+            Assert.That(report, Does.Not.Contain("OK (stub range)"));
+        }
+    }
+
+    [Test]
+    public void An_exact_path_keeps_more_bends_than_the_default_limit_and_reports_ends_without_an_element(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var points = Enumerable.Range(0, 12).Select(i => new[] { 5d * ((i + 1) / 2), 5d * (i / 2), f.Z }).ToArray();
+        var solved = SolvePath(f, points);
+        Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted), solved.Report);
+        AssertDraftedOn(f, points);
+        Assert.That(solved.Report, Does.Contain("Not connected: no element was given for path.from")
+            .And.Contain("Not connected: no element was given for path.to"));
+    }
+
+    [Test]
+    public void A_blocked_unconfirmed_or_sloped_path_refuses_and_keeps_the_earlier_draft(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var earlier = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, f.Level.Id.Value().ToString(), PlacementBuildMode.Manual, IntentJson: f.Intent()));
+        Assert.That(earlier.State, Is.EqualTo(PlacementBuildState.Drafted), earlier.Report);
+        Pipe? pipe = null;
+        f.Edit(() => pipe = f.CrossPipe(20, f.Z));
+        var before = f.Snapshot();
+
+        var blocked = Refuses([[0, 20, f.Z], [20, 20, f.Z]], PlacementFailureKind.Collision);
+        Assert.That(blocked.Blocker, Does.Contain(pipe!.Id.Value().ToString()));
+        Assert.That(blocked.Reason, Does.StartWith("This route is blocked by " + blocked.Blocker));
+
+        var diagonal = Refuses([[0, 40, f.Z], [10, 50, f.Z]], PlacementFailureKind.UnresolvedCheck);
+        Assert.That(diagonal.Reason, Does.StartWith("Couldn't confirm this route is clear: "));
+
+        var sloped = Refuses([[0, 40, f.Z], [20, 40, f.Z + 0.5]], PlacementFailureKind.TargetInvalid);
+        Assert.That(sloped.Reason, Does.Contain("one elevation"));
+
+        PlacementBuildOutcome Refuses(double[][] points, PlacementFailureKind kind) {
+            var refused = SolvePath(f, points);
+            Assert.That(refused.State, Is.EqualTo(PlacementBuildState.Refused), refused.Report);
+            Assert.That(refused.FailureKind, Is.EqualTo(kind), refused.Reason);
+            Assert.That((refused.DraftRetained, refused.ResidueCount, refused.Generation), Is.EqualTo((true, 0, earlier.Generation)));
+            Assert.That(f.Snapshot(), Is.EqualTo(before), "the earlier draft is untouched");
+            return refused;
+        }
+    }
+
+    private static PlacementBuildOutcome SolvePath(PlacementFixture f, double[][] points, long? from = null, long? to = null) {
+        var intent = JObject.Parse(f.Intent());
+        var trunk = (JObject)intent["trunk"]!;
+        foreach (var name in new[] { "from", "to", "elevationFt" }) trunk.Remove(name);
+        trunk["path"] = JObject.FromObject(new { points, from, to });
+        return PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, f.Level.Id.Value().ToString(), PlacementBuildMode.Manual, IntentJson: intent.ToString()));
+    }
+
+    private static XYZ At(double[] p) => new(p[0], p[1], p[2]);
+
+    private static Line[] Legs(double[][] points) => points.Zip(points.Skip(1), (a, b) => Line.CreateBound(At(a), At(b))).ToArray();
+
+    private static void AssertDraftedOn(PlacementFixture f, double[][] points) {
+        var drafted = f.Placeholders.OrderBy(Index).Select(LineOf).ToArray();
+        var legs = Legs(points);
+        Assert.That(drafted, Has.Length.EqualTo(legs.Length));
+        for (var i = 0; i < legs.Length; i++)
+            foreach (var end in new[] { 0, 1 })
+                Assert.That(drafted[i].GetEndPoint(end).DistanceTo(legs[i].GetEndPoint(end)), Is.LessThan(1e-9), $"leg {i} end {end}");
+    }
+
+    private static long RealDuct(PlacementFixture f, XYZ from, XYZ to) {
+        var type = long.Parse((string)JObject.Parse(f.Intent())["trunk"]!["ductType"]!);
+        var system = new FilteredElementCollector(f.Doc).OfClass(typeof(MechanicalSystemType)).Cast<MechanicalSystemType>()
+            .First(t => t.SystemClassification == MEPSystemClassification.SupplyAir);
+        long id = 0;
+        f.Edit(() => {
+            var duct = Duct.Create(f.Doc, system.Id, type.ToElementId(), f.Level.Id, from, to);
+            Assert.That(duct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM).Set(1d), Is.True);
+            Assert.That(duct.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM).Set(8d / 12), Is.True);
+            id = duct.Id.Value();
+        });
+        return id;
+    }
+
     private static Action<string> PlantLookalike(PlacementFixture f, out string uid) {
         Duct? made = null;
         f.Edit(() => made = f.ManualPlaceholder(new XYZ(-5, -18, f.Z), new XYZ(5, -18, f.Z)));
@@ -613,11 +728,11 @@ public sealed class PlacementBuildProofTests {
         };
     }
 
-    private static long PlaceSideFacingTerminal(PlacementFixture f, UIApplication ui, double x, double y) {
-        var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_DuctTerminal, "PlacementSideTerminal");
+    private static long PlaceSideFacing(PlacementFixture f, UIApplication ui, BuiltInCategory category, double x, double y) {
+        var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, category, "PlacementSidePort");
         Family loaded;
         try {
-            using (var tx = new Transaction(family, "Side port air terminal")) {
+            using (var tx = new Transaction(family, "Side port")) {
                 tx.Start();
                 var plane = SketchPlane.Create(family, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero));
                 XYZ[] corners = [new(-0.5, -0.5, 0), new(0.5, -0.5, 0), new(0.5, 0.5, 0), new(-0.5, 0.5, 0)];

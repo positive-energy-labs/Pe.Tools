@@ -294,16 +294,162 @@ public sealed class SpaceRouteTests {
     }
 
     [Test]
-    public void OpenFoldedMultiSolidMeshAndFullyEnclosingBodiesNeverClear() {
+    public void OpenMeshesAndFullyEnclosingBodiesNeverClear() {
         var b = new Aabb(10, 2, 3, 14, 5, 7);
         var mesh = Capture(b);
         mesh.Source.Rows[2] = mesh.Source.Rows[2] with { Kind = PrimKind.Mesh };
         Unknown(mesh.Solve(Corridor));
         Unknown(Capture(b, faces => faces[..^1]).Solve(Corridor));
-        Unknown(Capture(b, faces => [..faces, ..Box(new(11,3,4), new(13,4,5), 2)]).Solve(Corridor));
-        static Vec3 Fold(Vec3 v) => v == new Vec3(14,5,7) ? new(11,3,2) : v;
-        Unknown(Capture(b, faces => faces.Select(t => new Triangle3(Fold(t.A), Fold(t.B), Fold(t.C), 2)).ToArray()).Solve(Corridor));
+        Unknown(Capture(b, faces => [..faces, ..Box(new(11,3,4), new(13,4,5), 2)[1..]]).Solve(Corridor));
+        Unknown(Capture(b, faces => [..faces[1..], new(faces[0].A, faces[0].C, faces[0].B, 2)]).Solve(Corridor));
+        Unknown(Capture(b, _ => IBeam(12, 0, 3)[1..]).Solve(Corridor));
         Blocked(Capture(new(-5,-5,-1,45,25,13)).Solve(Corridor));
+    }
+
+    private static Triangle3[] Prism((double U, double V)[] outline, (int A, int B, int C)[] cap, double from, double to,
+        Func<double, double, double, Vec3> at) {
+        Vec3 P(int i, double s) => at(outline[i].U, outline[i].V, s);
+        return [
+            ..cap.Select(t => new Triangle3(P(t.A, from), P(t.C, from), P(t.B, from), 2)),
+            ..cap.Select(t => new Triangle3(P(t.A, to), P(t.B, to), P(t.C, to), 2)),
+            ..Enumerable.Range(0, outline.Length).SelectMany(i => {
+                var j = (i + 1) % outline.Length;
+                return new Triangle3[] { new(P(i, from), P(j, from), P(j, to), 2), new(P(i, from), P(j, to), P(i, to), 2) };
+            })
+        ];
+    }
+
+    private static Triangle3[] IBeam(double x, double y, double z, double length = 25) => Prism(
+        [(-.5, 0), (.5, 0), (.5, .1), (.05, .1), (.05, 1.4), (.5, 1.4), (.5, 1.5), (-.5, 1.5), (-.5, 1.4), (-.05, 1.4), (-.05, .1), (-.5, .1)],
+        [(0, 1, 2), (0, 2, 3), (0, 3, 10), (0, 10, 11), (10, 3, 4), (10, 4, 9), (7, 8, 9), (7, 9, 4), (7, 4, 5), (7, 5, 6)],
+        y, y + length, (u, v, s) => new(x + u, s, z + v));
+
+    private static Triangle3[] Ell(double x, double y, double leg, double thick, double z0, double z1) => Prism(
+        [(0, 0), (leg, 0), (leg, thick), (thick, thick), (thick, leg), (0, leg)],
+        [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5)], z0, z1, (u, v, s) => new(x + u, y + v, s));
+
+    private static Triangle3[] Hollow(Aabb outer, Aabb inner) => [
+        ..Box(new(outer.MinX, outer.MinY, outer.MinZ), new(outer.MaxX, outer.MaxY, outer.MaxZ), 2),
+        ..Box(new(inner.MinX, inner.MinY, inner.MinZ), new(inner.MaxX, inner.MaxY, inner.MaxZ), 2)
+            .Select(t => new Triangle3(t.A, t.C, t.B, 2))
+    ];
+
+    private static readonly SubjectExclusion Body7 = new("doc", Host, "body-7");
+
+    [TestCase("I-beam")]
+    [TestCase("elbow")]
+    [TestCase("hollow insulation")]
+    [TestCase("two solids")]
+    public void AClosedNonConvexSolidBlocksThePathItCrossesAndNoOther(string shape) {
+        Triangle3[] Shape(double lift) => shape switch {
+            "I-beam" => IBeam(15.5, -3, 5.25 + lift),
+            "elbow" => Ell(15, 9, 3, 1, 5.5 + lift, 6.5 + lift),
+            "hollow insulation" => Hollow(new(13, 9, 5 + lift, 18, 11, 7 + lift), new(13.1, 9.1, 5.1 + lift, 17.9, 10.9, 6.9 + lift)),
+            _ => [..Box(new(12, 9, 5 + lift), new(13, 11, 7 + lift), 2), ..Box(new(17, 9, 5 + lift), new(18, 11, 7 + lift), 2)]
+        };
+        var across = Capture(Beam, _ => Shape(0));
+        var hit = across.Solve(Corridor with { CheckPolyline = Straight });
+        Blocked(hit);
+        Assert.That(hit.Advisory.Single().Obstacle, Is.EqualTo(Body7));
+        var around = across.Solve(Corridor);
+        Assert.That(around.Certified.Single().LengthFt, Is.GreaterThan(28), "the search goes around it");
+        var above = Capture(Beam, _ => Shape(3));
+        Assert.That(above.Solve(Corridor).Certified.Single().Polyline, Is.EqualTo(Straight), "one off the path changes nothing");
+    }
+
+    private static IEnumerable<TestCaseData> ThinHits() =>
+        from place in new[] { "bend", "offset leg", "straight run" }
+        from part in new[] { "flange tip", "elbow arm", "web" }
+        from axis in Enumerable.Range(0, 3)
+        where part != "web" || axis == 1 || axis == 0 && place == "bend"
+        select new TestCaseData(place, part, axis);
+
+    [TestCaseSource(nameof(ThinHits))]
+    public void AThinPartThatReachesTheDuctBlocksItWhereverItHitsAndHoweverTheShapeIsTurned(string place, string part, int axis) {
+        Vec3 tip = place switch { "bend" => new(6.6, 14.4, 6), "offset leg" => new(15, 14.4, 6), _ => new(15, 10.4, 6) };
+        Vec3 Turn(double outward, double across, double along) => axis switch {
+            0 => new(tip.X - along, tip.Y + outward, tip.Z + across),
+            1 when part == "web" => new(tip.X - outward, tip.Y + along, tip.Z + across),
+            1 => new(tip.X - across, tip.Y + along, tip.Z + outward),
+            _ => new(tip.X - across, tip.Y + outward, tip.Z + along)
+        };
+        Vec3 Set(Vec3 v) => part switch {
+            "flange tip" => Turn(v.X + .45, v.Z - .05, v.Y - .05),
+            "web" => Turn(v.X, v.Z - .75, v.Y - .05),
+            _ => Turn(2.95 - v.X, v.Y - .05, v.Z - .05)
+        };
+        var solid = (part == "elbow arm" ? Ell(0, 0, 3, .1, 0, 5) : IBeam(0, 0, 0, 5))
+            .Select(t => new Triangle3(Set(t.A), Set(t.B), Set(t.C), 2)).ToArray();
+
+        var duct = place == "straight run"
+            ? new Dictionary<string, Obb> { [place] = Obb.FromSegment(new(2, 10, 6), new(30, 10, 6), 1, 1) }
+            : new Dictionary<string, Obb> {
+                ["first leg"] = Obb.FromSegment(new(7, 10.5, 6), new(7, 13.5, 6), 1, 1),
+                ["bend"] = Obb.FromSegment(new(6.5, 14, 6), new(7.5, 14, 6), 1, 1),
+                ["offset leg"] = Obb.FromSegment(new(7.5, 14, 6), new(23.5, 14, 6), 1, 1)
+            };
+        Assert.That(duct.Where(d => solid.Any(t => Geom.BoxTriangle(d.Value, t, 1, out _) < 0)).Select(d => d.Key),
+            Is.EqualTo(new[] { place }), "its material crosses the duct there and nowhere else");
+        var box = solid.Aggregate(Aabb.Empty, (b, t) => b.Include(t.A).Include(t.B).Include(t.C));
+        Vec3 centre = new((box.MinX + box.MaxX) / 2, (box.MinY + box.MaxY) / 2, (box.MinZ + box.MaxZ) / 2);
+        Assert.That(new[] { new Aabb(6.5, 10, 5.5, 7.5, 14.5, 6.5), new Aabb(6.5, 13.5, 5.5, 24.5, 14.5, 6.5), new Aabb(2, 9.5, 5.5, 30, 10.5, 6.5) }
+            .Any(b => b.Contains(centre)), Is.False, "the shape is centred outside the duct");
+
+        var answer = Capture(Beam, _ => solid).Solve(Corridor with { CheckPolyline = place == "straight run" ? Straight : Offset });
+        Blocked(answer);
+        Assert.That(answer.Advisory.Single().Obstacle, Is.EqualTo(Body7));
+        if (part != "web") Assert.That(answer.Advisory.Single().Reason, Does.StartWith(place == "bend" ? "Bend" : "Segment"));
+    }
+
+    [Test]
+    public void ARouteBuriedInASolidOrSealedInItsVoidIsBlockedThoughItTouchesNoFace() {
+        var buried = Capture(Beam, _ => Ell(-20, -20, 90, 45, -20, 30));
+        var sealedIn = Capture(Beam, _ => Hollow(new(-20, -20, -20, 60, 50, 30), new(-10, -10, -10, 50, 40, 20)));
+        foreach (var read in new[] { buried, sealedIn }) {
+            Blocked(read.Solve(Corridor with { CheckPolyline = Straight }));
+            Blocked(read.Solve(Corridor with { CheckPolyline = Offset }));
+            var searched = read.Solve(Corridor);
+            Blocked(searched);
+            Assert.That(searched.Advisory.Single().Obstacle, Is.EqualTo(Body7));
+        }
+    }
+
+    private const double Duct22 = 22d / 12, Duct10 = 10d / 12;
+
+    private static (Read Read, RouteRequest Request) UnderSlab(double above) {
+        double[][] ports = [[0, 0, 9], [30, 0, 9]];
+        var request = new RouteRequest(CorridorRouter.Around(ports, Duct22, J7Clearance, .5), new(ports[0], [1, 0, 0], .25),
+            new(ports[1], [-1, 0, 0], .25), Duct22, Duct10, J7Clearance, .5, 5);
+        return (Capture(new(14.75, -.25, 0, 15.25, .25, 9 + above), request: request, slabs: false,
+            more: [new(-40, -40, 9 + above, 70, 40, 10 + above)]), request);
+    }
+
+    [Test]
+    public void AFlatBendFitsUnderALowSlabAndStillNeedsTheDuctsOwnHeight() {
+        double[][] sidestep = [[0, 0, 9], [4, 0, 9], [4, 6, 9], [26, 6, 9], [26, 0, 9], [30, 0, 9]];
+        foreach (var above in new[] { 2.0, Duct10 / 2 + J7Clearance + .01 }) {
+            var (read, request) = UnderSlab(above);
+            Assert.That(read.Solve(request with { CheckPolyline = sidestep }).Certified, Has.Count.EqualTo(1));
+            var searched = read.Solve(request).Certified;
+            Assert.That(searched, Is.Not.Empty, $"slab {above} ft above the centreline");
+            Assert.That(searched.All(o => o.Polyline.Length > 2), Is.True, "the column stands on the straight run");
+        }
+        var (tight, low) = UnderSlab(Duct10 / 2 + J7Clearance - .01);
+        Blocked(tight.Solve(low with { CheckPolyline = sidestep }));
+        Assert.That(tight.Solve(low).Certified, Is.Empty);
+    }
+
+    [Test]
+    public void ARisingBendKeepsItsFullTurnRoomUnderTheSlab() {
+        var (read, request) = UnderSlab(2);
+        double[][] dip = [[0, 0, 9], [4, 0, 9], [4, 0, 3], [4, 6, 3]];
+        var rising = read.Solve(request with { To = new(dip[^1], [0, -1, 0], .25), CheckPolyline = dip });
+        Blocked(rising);
+        Assert.That(rising.Advisory.Single().Reason, Does.StartWith("Bend"));
+        var column = Capture(new(6, 1.5, 8.9, 6.1, 1.6, 9.1), request: request, slabs: false);
+        var corner = column.Solve(request with { To = new([4, 10, 9], [0, -1, 0], .25), CheckPolyline = [[0, 0, 9], [4, 0, 9], [4, 10, 9]] });
+        Blocked(corner);
+        Assert.That(corner.Advisory.Single().Reason, Does.StartWith("Bend"), "a flat bend keeps its turn room in its own plane");
     }
 
     [Test]
@@ -529,7 +675,7 @@ public sealed class SpaceRouteTests {
         var bodies = router.Envelope(Offset);
         Assert.That(bodies.Count(b => b.Bend), Is.EqualTo(4));
         Assert.That(bodies.Count(b => !b.Bend), Is.EqualTo(5));
-        Assert.That(bodies.First(b => b.Bend).Box, Is.EqualTo(new double[] { 5, 8, 4, 9, 12, 8 }));
+        Assert.That(bodies.First(b => b.Bend).Box, Is.EqualTo(new double[] { 5, 8, 5.5, 9, 12, 6.5 }));
         Assert.That(bodies.First().Box, Is.EqualTo(new double[] { 2, 9.5, 5.5, 7, 10.5, 6.5 }));
     }
 

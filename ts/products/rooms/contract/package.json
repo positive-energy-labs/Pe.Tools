@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
+    "@pe/loads-contract": "workspace:*",
     "effect": "catalog:",
     "zod": "4.3.6"
   },

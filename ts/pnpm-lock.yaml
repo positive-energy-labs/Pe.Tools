@@ -242,6 +242,9 @@ importers:
         specifier: 'catalog:'
         version: 4.3.6
     devDependencies:
+      '@pe/loads-contract':
+        specifier: workspace:*
+        version: link:../../products/loads/contract
       '@pe/revit-client':
         specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.259.tgz
         version: file:../sdk/pe-revit-client-0.1.0-beta.259.tgz
@@ -921,6 +924,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.0
+      zod:
+        specifier: 'catalog:'
+        version: 4.3.6
     devDependencies:
       '@types/node':
         specifier: ^25.6.2
@@ -965,6 +971,9 @@ importers:
       '@pe/loads-contract':
         specifier: workspace:*
         version: link:../contract
+      '@pe/loads-domain':
+        specifier: workspace:*
+        version: link:../domain
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -984,6 +993,9 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../../packages/host-contracts
+      '@pe/loads-contract':
+        specifier: workspace:*
+        version: link:../../loads/contract
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -1012,6 +1024,9 @@ importers:
       '@pe/host-internal':
         specifier: workspace:*
         version: link:../../../packages/host-internal
+      '@pe/loads-contract':
+        specifier: workspace:*
+        version: link:../../loads/contract
       '@pe/rooms-contract':
         specifier: workspace:*
         version: link:../contract
@@ -1037,6 +1052,9 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../../packages/host-contracts
+      '@pe/loads-contract':
+        specifier: workspace:*
+        version: link:../../loads/contract
       '@pe/rooms-contract':
         specifier: workspace:*
         version: link:../contract

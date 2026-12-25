@@ -70,7 +70,7 @@ import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
 import { syncImpact } from "./sync-impact.ts";
 import { compareSyncOccurrences } from "./sync-store.ts";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
-import { readSettingTiers } from "@pe/host-internal/settings-files";
+import { jsonFiles, readSettingTiers } from "@pe/host-internal/settings-files";
 import { productTry } from "@pe/host-internal/product-command";
 import { checkDocumentKind } from "./gateway-catalog.ts";
 import { targetHomes } from "@pe/host-internal/target-homes";
@@ -94,7 +94,7 @@ import {
   type CommandRuntime,
   type Offer,
 } from "./command-registry.ts";
-import { documentDecisions } from "./decisions-verbs.ts";
+import { citedFile, documentDecisions } from "./decisions-verbs.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { notifyCaptureChanged } from "./feed.ts";
 import { projectReader } from "./fleet-helpers.ts";
@@ -690,9 +690,10 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   const pictures = yield* PictureCaptureStore;
   const captureReads = yield* FiberSet.make();
   const runCallback = yield* FiberSet.runtimePromise(captureReads)();
+  const blobs = yield* DesktopBlobStore;
   const kept = new CaptureKinds({
     db: authorityDb,
-    blobs: yield* DesktopBlobStore,
+    blobs,
     roster: fleet.roster,
     run: runCallback,
   });
@@ -700,7 +701,8 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     CacheDb | ContentStore | LastPerson | RevitFleet
   >();
   const decisions = documentDecisions(decisionServices);
-  const offer: Offer = { cache, captures: { kept }, decisions };
+  const cited = citedFile(decisionServices, blobs);
+  const offer: Offer = { cache, captures: { kept }, decisions, cited, jsonFiles };
   composition.readRuntime.productFile = (name, args, opening) =>
     Effect.gen(function* () {
       const file = productFiles[name];

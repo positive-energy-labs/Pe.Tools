@@ -1,31 +1,99 @@
-import { LOADS_REPORT } from "@pe/loads-contract/imported-report";
+import { feedDep, type DocumentKey } from "@pe/host-contracts/agent";
+import {
+  chosenReport,
+  LOADS_REPORT,
+  LOADS_SYSTEMS,
+  type ImportedLoadReport,
+} from "@pe/loads-contract/imported-report";
+import { chosenHouse, LOADS_CALCULATED } from "@pe/loads-contract/calculated-loads";
 import { product } from "@pe/loads-contract/product";
-import { implement } from "@pe/host-internal/product";
-import { readRhvacFile, rhvacFileName } from "@pe/host-internal/rhvac-file";
-import { Effect } from "effect";
-import { RhvacRunner, type HeavyReadCache } from "@pe/host-core";
-import { importedLoadReport, publishedReport } from "./imported-report.ts";
+import { implement, type HostOffers } from "@pe/host-internal/product";
+import { readRhvacCopy, readRhvacFile, rhvacFileName } from "@pe/host-internal/rhvac-file";
+import { Effect, Option } from "effect";
+import { HomeRead, Refused, RhvacRunner } from "@pe/host-core";
+import type { PublishedReading, ReadingPublisher } from "@pe/host-core/readings";
+import { recordFeedDep } from "@pe/host-core/reads";
+import { calculatedLoads, manualJTables, publishedCalculation } from "./calculated-loads.ts";
+import { importedLoadReport, publishedReport, publishedSystems } from "./imported-report.ts";
 
-const read = (path: string, cache?: HeavyReadCache["Service"]) =>
-  readRhvacFile(path, cache).pipe(
-    Effect.flatMap((file) => importedLoadReport(file, rhvacFileName(path))),
-  );
+type Deps = Pick<HostOffers, "cache" | "rhvac" | "cited" | "jsonFiles">;
 
-export const host = implement(product, {
+const chosenFile = Effect.fn("Loads.chosenFile")(function* (
+  { cited }: Deps,
+  target: DocumentKey,
+  chosen: typeof chosenReport,
+  none: string,
+) {
+  const homes = yield* HomeRead;
+  const { problem, decisions } = yield* homes.decisions(target);
+  const { source } = chosen(decisions);
+  if (!source)
+    return yield* new Refused({
+      problem: "loads.no-report",
+      status: 404,
+      message: problem?.message ?? none,
+    });
+  const home = yield* homes.projectHome(target).pipe(Effect.orElseSucceed(() => Option.none()));
+  if (Option.isSome(home)) yield* recordFeedDep(feedDep.file(home.value.homeId, ".pe/blobs"));
+  return { ...source, copy: cited(target, source.sha256) };
+});
+
+const imported =
+  (publish: (report: ImportedLoadReport) => PublishedReading) =>
+  (deps: Deps): ReadingPublisher =>
+    Effect.fn("Loads.chosenReport")(function* (subject) {
+      const { sha256, fileName, copy } = yield* chosenFile(
+        deps,
+        subject as DocumentKey,
+        chosenReport,
+        "no load report is chosen for this model",
+      );
+      const { rhvac, cache } = deps;
+      const file = yield* readRhvacCopy(sha256, fileName, copy, cache).pipe(
+        rhvac ? Effect.provideService(RhvacRunner, rhvac) : Effect.provide(RhvacRunner.unavailable),
+      );
+      return publish(yield* importedLoadReport(file, fileName));
+    });
+
+const calculated = (deps: Deps): ReadingPublisher =>
+  Effect.fn("Loads.calculated")(function* (subject) {
+    const target = subject as DocumentKey;
+    const tiers = yield* (yield* HomeRead).tiers("loads", target);
+    const tables = yield* manualJTables(
+      deps.jsonFiles.at,
+      tiers.find(({ home }) => home.tier === "firm") ?? {},
+    );
+    const { fileName, copy } = yield* chosenFile(
+      deps,
+      target,
+      chosenHouse,
+      "no Manual J house is chosen for this model",
+    );
+    return publishedCalculation(
+      yield* calculatedLoads(deps.jsonFiles.at, tables, yield* copy, fileName),
+    );
+  });
+
+export const host = implement<typeof product, Deps>(product, {
   readings: {},
   commands: {},
   local: {
-    [LOADS_REPORT]: ({ path }, { cache }) => read(path, cache),
+    [LOADS_REPORT]: ({ path }, { cache }) =>
+      Effect.flatMap(readRhvacFile(path, cache), (file) =>
+        importedLoadReport(file, rhvacFileName(path)),
+      ),
+    [LOADS_CALCULATED]: ({ path }, { jsonFiles }) =>
+      Effect.suspend(() => {
+        const { json, error } = jsonFiles.firmSettings("loads");
+        return Effect.flatMap(
+          manualJTables(jsonFiles.at, { value: json, problem: error }),
+          (tables) => calculatedLoads(jsonFiles.at, tables, path, rhvacFileName(path)),
+        );
+      }),
   },
   publishes: {
-    [LOADS_REPORT]:
-      ({ cache, rhvac }) =>
-      (path) =>
-        read(path, cache).pipe(
-          Effect.map(publishedReport),
-          rhvac
-            ? Effect.provideService(RhvacRunner, rhvac)
-            : Effect.provide(RhvacRunner.unavailable),
-        ),
+    [LOADS_REPORT]: imported(publishedReport),
+    [LOADS_SYSTEMS]: imported(publishedSystems),
+    [LOADS_CALCULATED]: calculated,
   },
 });

@@ -1,4 +1,10 @@
-import type { Emitting, ExecutionTarget, ReadingName } from "@pe/host-contracts/agent";
+import type {
+  DocumentKey,
+  Emitting,
+  ExecutionTarget,
+  ReadingName,
+  SettingTierRead,
+} from "@pe/host-contracts/agent";
 import type {
   FileBody,
   HostBodies,
@@ -44,9 +50,15 @@ type OwedBodies<P extends ProductDeclaration, Bodies> = Undeclared<P> &
     >
   >;
 
+type JsonFile = Pick<SettingTierRead, "sha256" | "json" | "error">;
 export type HostOffer = {
   readonly decisions: DocumentDecisions;
+  readonly cited: (document: DocumentKey, sha256: string) => Effect.Effect<string, Refused>;
   readonly captures: { readonly kept: CaptureKinds };
+  readonly jsonFiles: {
+    readonly firmSettings: (owner: string) => JsonFile;
+    readonly at: (path: string) => JsonFile;
+  };
 };
 export type HostOffers = HostOffer & {
   rhvac?: RhvacRunner["Service"];

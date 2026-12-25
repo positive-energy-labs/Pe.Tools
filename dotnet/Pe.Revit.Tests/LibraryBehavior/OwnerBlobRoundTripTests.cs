@@ -76,6 +76,33 @@ public sealed class OwnerBlobRoundTripTests {
     }
 
     [Test]
+    public void Rooms_snapshot_without_a_view_reads_every_plan_as_the_one_plan_reads_do(UIApplication ui) {
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
+        var document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
+        try {
+            string[] views;
+            using (var tx = new Transaction(document, "Draw a room on each of two plans")) {
+                Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
+                views = [CreateRoomsView(document).UniqueId, CreateRoomsView(document).UniqueId];
+                foreach (var (view, name) in views.Zip(new[] { "Kitchen", "Bedroom" }))
+                    _ = Rooms.Draw(document, new(view, [[[0, 0], [10, 0], [10, 10], [0, 10]]], name));
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+
+            var house = Rooms.Snapshot(document);
+
+            Assert.That(house.Regions.Select(region => (region.View, region.Name)),
+                Is.EquivalentTo(new[] { (views[0], "Kitchen"), (views[1], "Bedroom") }));
+            Assert.That(house.Unreadable, Is.Empty);
+            Assert.That(house.Levels.SelectMany(level => level.Views).Select(view => view.UniqueId), Is.SupersetOf(views));
+            string Json(IEnumerable<RoomsRegion> regions) => JArray.FromObject(regions.OrderBy(region => region.ElementId)).ToString();
+            Assert.That(Json(house.Regions), Is.EqualTo(Json(views.SelectMany(view => Rooms.Snapshot(document, view).Regions))));
+        } finally {
+            RevitFamilyFixtureHarness.CloseDocument(document);
+        }
+    }
+
+    [Test]
     public void Rooms_refuses_replacement_of_a_future_envelope_and_keeps_its_bytes(UIApplication ui) =>
         CheckUnreadableRoomsRecord(ui, newerEnvelope: true);
 

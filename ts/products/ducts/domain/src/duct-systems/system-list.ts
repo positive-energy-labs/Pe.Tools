@@ -3,7 +3,7 @@ import { systemsOf, systemScope } from "../system-scope.ts";
 import type { DuctSnapshot } from "../types.ts";
 
 import { splitOf } from "./loss-split.ts";
-import { markOf } from "../terminal-flows.ts";
+import { markOf } from "../element-label.ts";
 
 export function systemList(
   snapshot: DuctSnapshot,

@@ -282,11 +282,9 @@ export function resolveCriteria(
   });
 }
 
-export function resolveInputs(layers: InputLayers): DuctsInputs {
-  const { snapshot, firm, catalogs } = layers;
-  const work = layers.work ?? {};
-  const run = layers.run ?? {};
-  const pick = <T>(
+const picker =
+  (versions: InputLayers["versions"]) =>
+  <T>(
     values: ValueLayers<T>,
     units: string | null = null,
     valid: (value: T) => boolean = (value) =>
@@ -296,12 +294,47 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
       Object.fromEntries(
         Object.entries(values).map(([source, cell]) => [
           source,
-          { ...cell, version: cell.version ?? layers.versions?.[source as ValueSource] },
+          { ...cell, version: cell.version ?? versions?.[source as ValueSource] },
         ]),
       ),
       units,
       valid,
     );
+
+export function resolveFlow(
+  n: Immutable<Node>,
+  {
+    snapshot,
+    work,
+    run,
+    terminalFlow,
+    versions,
+  }: Pick<InputLayers, "work" | "run" | "terminalFlow" | "versions"> & {
+    snapshot: Immutable<Pick<CalcSnapshot, "slots"> & { store?: StoreLayer | null }>;
+  },
+): Resolved<number> {
+  const cell = n.kind === "terminal" ? "flows" : "equipmentFlows";
+  const slots = terminalFlow
+    ? { ...snapshot.slots, terminalFlow: terminalFlow.slot }
+    : snapshot.slots;
+  const { at, live } = WRITTEN[cell](n, slots, snapshot.store ?? {});
+  const ref = (cell === "flows" && terminalFlow?.ref) || at;
+  const key = elementSubject(n);
+  return picker(versions)(
+    {
+      run: staged(run?.[cell]?.[key]),
+      Work: staged(work?.[cell]?.[key]),
+      model: observed("model", `${n.id}/${ref}`, live),
+    },
+    "cfm",
+  );
+}
+
+export function resolveInputs(layers: InputLayers): DuctsInputs {
+  const { snapshot, firm, catalogs } = layers;
+  const work = layers.work ?? {};
+  const run = layers.run ?? {};
+  const pick = picker(layers.versions);
   const store: StoreLayer = layers.snapshot.store ?? {};
   const slots: Slots = layers.terminalFlow
     ? { ...snapshot.slots, terminalFlow: layers.terminalFlow.slot }
@@ -321,16 +354,7 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
     const id = String(n.id),
       key = elementSubject(n);
     if (n.kind === "terminal") {
-      const flow = WRITTEN.flows(n, slots, store);
-      const flowRef = layers.terminalFlow?.ref ?? flow.at;
-      const cfm = pick(
-        {
-          run: staged(run.flows?.[key]),
-          Work: staged(work.flows?.[key]),
-          model: observed("model", `${id}/${flowRef}`, flow.live),
-        },
-        "cfm",
-      );
+      const cfm = resolveFlow(n, layers);
       const dropCell = criteriaCellOf("terminalDropInWg")!;
       const tables = Object.fromEntries(
         Object.entries(work.catalogs ?? {}).flatMap(([k, c]) =>
@@ -403,15 +427,7 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
         };
         continue;
       }
-      const flow = WRITTEN.equipmentFlows(n, slots, store);
-      const cfm = pick(
-        {
-          run: staged(run.equipmentFlows?.[key]),
-          Work: staged(work.equipmentFlows?.[key]),
-          model: observed("model", `${id}/${flow.at}`, flow.live),
-        },
-        "cfm",
-      );
+      const cfm = resolveFlow(n, layers);
       const esp = pick(
         {
           run: staged(run.ratedEsp?.[key]),

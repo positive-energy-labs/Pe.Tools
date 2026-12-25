@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { z } from "zod";
 import {
   citationUrl,
@@ -15,7 +15,8 @@ import {
 import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
 
 export type RecordInput = z.output<(typeof decisionsCommands)["decisions.record"]["input"]>;
-export interface DecisionDraftRow {
+type RecordedValue = Extract<RecordInput["decision"], { kind: "value" }>;
+export interface DecisionDraftRow extends Pick<RecordedValue, "basis" | "fingerprints"> {
   readonly key: DecisionKey;
   readonly label: string;
   readonly value: string | null;
@@ -60,11 +61,13 @@ function DecisionRow({
   row: { key, label, standing, draft },
   at,
   refusal,
+  review,
   record,
 }: {
   row: Row;
   at: CitedIn;
   refusal: string | null;
+  review: ((standing: RecordedStanding) => ReactNode) | undefined;
   record: (input: RecordInput) => Promise<string | null>;
 }) {
   const [why, setWhy] = useState("");
@@ -114,6 +117,7 @@ function DecisionRow({
             )}
         </div>
       ))}
+      {standing && review?.(standing)}
       {draft && (
         <p>
           <span className="font-strong">{draft.value ?? "withdraw"}</span>{" "}
@@ -134,7 +138,10 @@ function DecisionRow({
             ? act("Record withdrawal", withdraw, draft.by)
             : act(
                 `Record ${draft.value}`,
-                () => ({ kind: "value", key, label, value: draft.value, why }),
+                () => {
+                  const { value, basis, fingerprints } = draft;
+                  return { kind: "value", key, label, value, why, basis, fingerprints };
+                },
                 draft.by,
               ))}
         {canWithdraw && act("Withdraw", withdraw)}
@@ -148,11 +155,13 @@ export function Decisions({
   reading: { problem, decisions, heard, unusable },
   at,
   drafts = [],
+  review,
   record,
 }: {
   reading: DecisionsReading;
   at: CitedIn;
   drafts?: readonly DecisionDraftRow[];
+  review?: (standing: RecordedStanding) => ReactNode;
   record: (input: RecordInput) => Promise<string | null>;
 }) {
   const rows = new Map<string, Row>(
@@ -198,6 +207,7 @@ export function Decisions({
               row={row}
               at={at}
               refusal={problem?.message ?? null}
+              review={review}
               record={record}
             />
           ))}

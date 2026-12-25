@@ -2,26 +2,25 @@ import {
   decisionKey,
   decisionSubjectSchema,
   feedDep,
-  bindWork,
   type DecisionDraft,
   type DecisionFile,
   type DecisionKey,
   type DocumentKey,
   type ReadingName,
 } from "@pe/host-contracts/agent";
-import { defineCommand, HomeRead, RevitRead, WorkRead } from "@pe/host-core";
+import { defineCommand, HomeRead, RevitRead } from "@pe/host-core";
 import { checkInputs, Readings, type ConsumedReading } from "@pe/host-core/readings";
 import type { DocumentDecisions } from "@pe/host-core/decisions";
 import { defineRead, recordFeedDep } from "@pe/host-core/reads";
 import { openProductDocument, productRefusal } from "@pe/host-internal/product-command";
+import { chosenReport, LOADS_REPORT } from "@pe/loads-contract/imported-report";
 import {
-  LOADS_REPORT,
   product,
   regionCode,
   reportPart,
   ROOMS_CFM,
-  roomsWork,
   SUPPLY,
+  supplyDecision,
 } from "@pe/rooms-contract/product";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -34,42 +33,54 @@ type Room = House["rooms"][number];
 type Use = keyof typeof SUPPLY;
 const USES = Object.keys(SUPPLY) as Use[];
 const CALC = "rooms.supply-from-report@1/";
+const KEPT = "rooms.supply-kept@1";
 const matchValue = z.array(reportPart);
 
 const valued = (file: DecisionFile | null | undefined) =>
   file?.decision.kind === "value" ? file.decision : null;
 const inCfm = (value: number | null) => ({ value, unit: "cfm" });
-const roomKey = (cell: "report-match" | "supply-cfm", room: string): DecisionKey =>
-  decisionKey({ product: "rooms", cell, subject: decisionSubjectSchema.parse(room) });
+const matchKey = (room: string): DecisionKey =>
+  decisionKey({
+    product: "rooms",
+    cell: "report-match",
+    subject: decisionSubjectSchema.parse(room),
+  });
 const roomList = Effect.fn("Rooms.roomList")(function* (target: DocumentKey) {
-  const revit = yield* RevitRead;
-  const at = { via: null, target: { kind: "document" as const, key: target } };
-  const { body } = yield* revit.native("rooms.roster", { ...at, request: {} });
-  const unread = new Map<string, string[]>();
-  const rooms: Pick<Room, "subject" | "name" | "level" | "view" | "outer">[] = [];
-  for (const level of body.levels)
-    for (const plan of level.views) {
-      const read = yield* Effect.result(
-        revit.native("rooms.snapshot", { ...at, request: { view: plan.uniqueId } }),
-      );
-      const reasons =
-        read._tag === "Failure"
-          ? [read.failure.message]
-          : (read.success.body.unreadable ?? []).map(({ reason }) => reason);
-      for (const reason of reasons)
-        unread.set(reason, [...(unread.get(reason) ?? []), `${level.name} · ${plan.name}`]);
-      if (read._tag === "Failure") continue;
-      for (const row of read.success.body.regions)
-        if (row.role === "room")
-          rooms.push({
-            subject: regionCode(row.uniqueId),
-            name: row.name,
-            level: level.name,
-            view: plan.uniqueId,
-            outer: ring(row.outer),
-          });
-    }
-  return { rooms, unread: Array.from(unread, ([reason, plans]) => ({ reason, plans })) };
+  const { body } = yield* (yield* RevitRead).native("rooms.snapshot", {
+    via: null,
+    target: { kind: "document", key: target },
+    request: {},
+  });
+  const plans = body.levels.flatMap(({ name: level, views }) =>
+    views.map(({ uniqueId, name }) => ({ uniqueId, level, title: `${level} · ${name}` })),
+  );
+  const titles = new Map(plans.map(({ uniqueId, title }) => [uniqueId, title]));
+  const unread = Array.from(
+    Map.groupBy(body.unreadable ?? [], ({ reason }) => reason),
+    ([reason, rows]) => ({
+      reason,
+      plans: [...new Set(rows.flatMap(({ view }) => (view && titles.get(view)) || []))],
+    }),
+  );
+  const zones = new Map(
+    body.regions.flatMap(({ role, uniqueId, name }) => (role === "zone" ? [[uniqueId, name]] : [])),
+  );
+  const onPlan = Map.groupBy(
+    body.regions.filter(({ role }) => role === "room"),
+    ({ view }) => view,
+  );
+  const rooms = plans.flatMap(({ uniqueId: view, level }) =>
+    (onPlan.get(view) ?? []).map(({ uniqueId, name, zone, sqft, outer }) => ({
+      subject: regionCode(uniqueId),
+      name,
+      level,
+      view,
+      zone: zone ? { subject: regionCode(zone), name: zones.get(zone) ?? "" } : null,
+      area: sqft,
+      outer: ring(outer),
+    })),
+  );
+  return { rooms, unread };
 });
 
 function offerOf(
@@ -106,25 +117,60 @@ function offerOf(
   return { offer, blocked: null };
 }
 
+const inputsOf = (
+  parts: Room["parts"],
+  report: ConsumedReading,
+): NonNullable<Decided["basis"]>["inputs"] =>
+  parts.map(({ id }) => ({
+    reading: LOADS_REPORT,
+    subject: id,
+    values: Object.fromEntries(
+      USES.flatMap((use) => {
+        const value = report.ok && report.rows.get(id)?.values[use];
+        return value ? [[use, value]] : [];
+      }),
+    ),
+  }));
+
+function systemOf(
+  parts: Room["parts"],
+  report: ConsumedReading,
+): Pick<Room, "system" | "noSystem"> {
+  const none = (noSystem: string) => ({ system: null, noSystem });
+  if (!report.ok) return none(report.reason);
+  if (!parts.length) return none("it is not matched to a report room");
+  const systems = new Set<string>();
+  for (const { id, label } of parts) {
+    const row = report.rows.get(id);
+    if (row?.label !== label) return none(`${label} is not in this report under that name`);
+    const system = row.values.System?.value;
+    if (typeof system !== "string") return none(`the report puts ${label} on no single system`);
+    systems.add(system);
+  }
+  const [system] = systems;
+  return systems.size === 1
+    ? { system: decisionSubjectSchema.parse(system), noSystem: null }
+    : none(`its report rooms are on ${systems.size} systems`);
+}
+
 const readHouse = Effect.fn("Rooms.readHouse")(function* (deps: Deps, target: DocumentKey) {
   yield* recordFeedDep(feedDep.receipts(target));
   const { rooms, unread } = yield* roomList(target);
-  const work = yield* (yield* WorkRead).get(bindWork("rooms", target));
-  const path = roomsWork.schema.parse(work.doc ?? {}).report.edit?.value || null;
-  const report: ConsumedReading =
-    path && deps.readings
-      ? yield* deps.readings.consume(LOADS_REPORT, path)
-      : { ok: false, reason: "no load report is chosen on this computer" };
+  const report: ConsumedReading = deps.readings
+    ? yield* deps.readings.consume(LOADS_REPORT, target)
+    : { ok: false, reason: "this host reads no load reports" };
   const current = new Map<ReadingName, ConsumedReading>([[LOADS_REPORT, report]]);
 
   const { problem, decisions, unusable } = yield* (yield* HomeRead).decisions(target);
+  const { source, contested, saw } = chosenReport(decisions);
+  const sha256 = report.ok && report.sha256 === source?.sha256 ? source!.sha256 : null;
   const undecided =
     problem?.message ??
     (unusable
       ? `${unusable} decision file(s) in the project folder cannot be read yet, so this list may be missing some.`
       : null);
   const here = new Set<string>(rooms.map(({ subject }) => subject));
-  const of = (cell: Parameters<typeof roomKey>[0]) =>
+  const of = (cell: "report-match" | "supply-cfm") =>
     new Map(
       decisions.flatMap((entry) =>
         entry.key.product === "rooms" && entry.key.cell === cell
@@ -145,9 +191,11 @@ const readHouse = Effect.fn("Rooms.readHouse")(function* (deps: Deps, target: Do
     unread,
     undecided,
     report: {
-      path,
-      sha256: (report.ok && report.sha256) || null,
-      error: path && !report.ok ? report.reason : null,
+      fileName: source?.fileName ?? null,
+      sha256,
+      error: source && !report.ok ? report.reason : null,
+      contested,
+      saw,
       rooms: report.ok ? Array.from(report.rows, ([id, { label }]) => ({ id, label })) : [],
     },
     rooms: rooms.map((room): Room => {
@@ -160,16 +208,29 @@ const readHouse = Effect.fn("Rooms.readHouse")(function* (deps: Deps, target: Do
         const check = checkInputs(held.basis, current);
         if (check.state !== "unchanged") return check;
         if (!offer) return { state: "cant-check", reason: blocked ?? "it is no longer matched" };
-        const now = offer[held.basis!.calc.slice(CALC.length) as Use] ?? null;
-        if (now === held.value) return check;
-        const change = {
-          label: "The match",
-          field: "supply airflow",
-          recorded: inCfm(Number(held.value)),
-          current: inCfm(now),
+        const offered = held.fingerprints?.[decisionSubjectSchema.parse(room.subject)] ?? {
+          [held.basis!.calc.slice(CALC.length)]: inCfm(Number(held.value)),
         };
-        return { state: "changed", changes: [change] };
+        const changes = Object.entries(offered).flatMap(([field, recorded]) => {
+          const current = inCfm(offer[field as Use] ?? null);
+          return current.value === recorded.value
+            ? []
+            : [{ label: "The match", field, recorded, current }];
+        });
+        return changes.length ? { state: "changed", changes } : check;
       };
+      const reviewed = review();
+      const { key } = supplyDecision(room);
+      const keep =
+        held && offer && sha256 && !cfm?.contested && reviewed?.state !== "unchanged"
+          ? {
+              basis: { inputs: inputsOf(parts, report), covers: [key.subject], calc: KEPT },
+              fingerprints: {
+                [key.subject]: Object.fromEntries(USES.map((use) => [use, inCfm(offer[use])])),
+              },
+              citations: [{ sha256, label: source!.fileName }],
+            }
+          : null;
       return {
         ...room,
         parts,
@@ -192,7 +253,9 @@ const readHouse = Effect.fn("Rooms.readHouse")(function* (deps: Deps, target: Do
         inEffect: cfm?.inEffect?.sha256 ?? null,
         contested: cfm?.contested ?? false,
         cfmSaw: cfm?.replaces ?? [],
-        review: review(),
+        ...systemOf(parts, report),
+        review: reviewed,
+        keep,
       };
     }),
   };
@@ -215,8 +278,11 @@ export const publishRoomsCfm = (deps: Deps) => (target: string) =>
             decision: { value: room.inEffect },
             contested: { value: room.contested },
             review: { value: room.review?.state ?? null },
+            zone: { value: room.zone?.subject ?? null },
+            area: { value: room.area, unit: "ft²" },
+            system: { value: room.system },
           },
-          facts: { outline: room.outer },
+          facts: { outline: room.outer, noSystem: room.noSystem },
         },
       ]),
     ),
@@ -248,8 +314,8 @@ const decide =
           const { target } = yield* openProductDocument(ctx.target);
           const { house, reading } = yield* readHouse(deps, target.key);
           const room = house.rooms.find(({ subject }) => subject === asked.room);
-          const { path, sha256, error } = house.report;
-          if (!room || !path || !sha256)
+          const { fileName, sha256, error } = house.report;
+          if (!room || !fileName || !sha256)
             return yield* productRefusal(
               room
                 ? `The load report cannot be read: ${error ?? "choose one first"}.`
@@ -258,11 +324,16 @@ const decide =
             );
           const decided = of(asked, room, house, reading);
           if (typeof decided === "string") return yield* productRefusal(decided, "rooms.decision");
-          const why = `From the load report ${path.split(/[\\/]/).at(-1)}`;
+          const why = `From the load report ${fileName}`;
           return {
             prepared: [
               {
-                decision: { kind: "value", why, ...decided, citations: [{ path, sha256 }] },
+                decision: {
+                  kind: "value",
+                  why,
+                  ...decided,
+                  citations: [{ sha256, label: fileName }],
+                },
                 saw: asked.saw,
               },
               target,
@@ -283,7 +354,7 @@ export const roomDecisions = {
     "rooms.match",
     commands["rooms.match"].input,
     ({ parts }, room, { report }) => {
-      const key = roomKey("report-match", room.subject);
+      const key = matchKey(room.subject);
       const labels = new Map<string, string>(report.rooms.map(({ id, label }) => [id, label]));
       const gone = parts.find(({ id }) => !labels.has(id));
       if (gone) return `${gone.id} is not a room in this load report.`;
@@ -306,24 +377,14 @@ export const roomDecisions = {
         return `Nothing to accept for ${room.name}: ${room.blocked ?? (room.parts.length ? `the report gives no ${SUPPLY[input.use]} airflow` : "it is not matched to a report room")}.`;
       if (report.sha256 !== input.report || cfm !== input.cfm)
         return `Nothing was recorded. The report or the match changed: ${room.name} is now ${cfm} cfm. Look again, then accept.`;
-      const key = roomKey("supply-cfm", room.subject);
+      const about = supplyDecision(room);
       return {
-        key,
-        label: `Supply airflow for ${room.name}`,
+        ...about,
         value: cfm,
         unit: "cfm",
         basis: {
-          inputs: room.parts.map(({ id }) => ({
-            reading: LOADS_REPORT,
-            subject: id,
-            values: Object.fromEntries(
-              USES.flatMap((use) => {
-                const value = reading.ok && reading.rows.get(id)?.values[use];
-                return value ? [[use, value]] : [];
-              }),
-            ),
-          })),
-          covers: [key.subject],
+          inputs: inputsOf(room.parts, reading),
+          covers: [about.key.subject],
           calc: CALC + input.use,
         },
       };

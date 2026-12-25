@@ -1,8 +1,14 @@
 import { elementSubject } from "./work-subject.ts";
 import type { DuctUnitRole } from "@pe/ducts-contract/fans/fans";
 
-import type { EquipmentFlow } from "./terminal-flows.ts";
+import type { DuctEquipmentFlowSource } from "@pe/ducts-contract/duct-systems/ducts-read";
 import type { DuctSnapshot } from "./types.ts";
+
+export interface EquipmentFlow {
+  cfm: number | null;
+  source: DuctEquipmentFlowSource | null;
+  grilles?: number;
+}
 
 type Role = DuctUnitRole["role"];
 export type UnitRoleWhy = "ruled" | "edit" | "proposed";

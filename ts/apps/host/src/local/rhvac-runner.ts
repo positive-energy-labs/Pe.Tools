@@ -36,7 +36,7 @@ function rhvacScriptDirectory(sourceRoot: string | null): string | null {
     : resolve(sourceRoot, checkoutLayout.dotnet, "Pe.Revit.Takeoff", "Rhvac");
 }
 
-const READABLE = /\.(r10|rh10|rh9)$/i;
+const READABLE = /(\.(r10|rh10|rh9)|[\\/][0-9a-f]{64})$/i;
 const TOOL_PROJECT = "Pe.Rhvac.Tool";
 const TOOL_CONFIGURATION = "Debug.R25";
 const TOOL_REFUSAL_STATUS = { "unreadable-report": 400, "reader-unavailable": 501 };

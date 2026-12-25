@@ -1,5 +1,3 @@
-using System.Numerics;
-
 namespace Pe.Space.Routing;
 
 public sealed partial class CorridorRouter {
@@ -47,7 +45,6 @@ public sealed partial class CorridorRouter {
         }
 
         var indexes = new HashSet<int>();
-        var supportBudget = 200_000;
         foreach (var source in sources) {
             if (!indexes.Add(source.Index) || !placements.TryGetValue(source.Placement, out var observed)
                 || observed.DocumentKey != source.DocumentKey || string.IsNullOrWhiteSpace(source.DocumentKey)
@@ -84,8 +81,7 @@ public sealed partial class CorridorRouter {
                 if (this._self.Contains(subject)) continue;
                 obstacles.Add(new(bounds, subject, null, error, row.Proposal));
                 if (uncertain != null) continue;
-                if (row.Kind != PrimKind.Solid || row.Layer != null || row.Extrusion != null
-                    || !ClosedConvex(run, bounds, ref supportBudget))
+                if (row.Kind != PrimKind.Solid || row.Layer != null || row.Extrusion != null || !Closed(run, bounds))
                     uncertain ??= row.Proposal is { } edit && row.UniqueId.Length == 0 ? $"Unverified solid for proposed {edit}." : $"Unverified solid for {row.UniqueId}.";
                 foreach (var port in new[] { this._from, this._to }) {
                     if (port.Connection != subject) continue;
@@ -103,61 +99,25 @@ public sealed partial class CorridorRouter {
         Frame3.TryFromMatrix(source.ToHost, out var frame) && frame.IsRigid
         && (source.Placement.LinkUniqueId != null || frame.IsIdentity);
 
-    private static bool ClosedConvex<T>(ArraySegment<T> faces, Aabb b, ref int budget) where T : struct, ITriangle {
-        if (faces.Count is < 4 or > 512 || b.MinX >= b.MaxX || b.MinY >= b.MaxY || b.MinZ >= b.MaxZ) return false;
-        var vertices = new HashSet<Vec3>();
-        foreach (var item in faces) {
-            var t = item.AsTriangle();
-            vertices.Add(t.A); vertices.Add(t.B); vertices.Add(t.C);
+    private static bool Closed<T>(ArraySegment<T> faces, Aabb b) where T : struct, ITriangle {
+        if (b.MinX >= b.MaxX || b.MinY >= b.MaxY || b.MinZ >= b.MaxZ) return false;
+        var unpaired = new Dictionary<(Vec3 From, Vec3 To), int>();
+        foreach (var face in faces) {
+            var t = face.AsTriangle();
+            Walk(t.A, t.B);
+            Walk(t.B, t.C);
+            Walk(t.C, t.A);
         }
-        if (faces.Count != 2 * vertices.Count - 4) return false;
-        var centre = vertices.Aggregate(default(Vec3), (sum, v) => sum + v) * (1d / vertices.Count);
-        Dictionary<Vec3, ExactPoint>? points = null;
-        var winding = 0;
-        foreach (var item in faces) {
-            var t = item.AsTriangle();
-            int side;
-            if (t.A.X == t.B.X && t.A.X == t.C.X && (t.A.X == b.MinX || t.A.X == b.MaxX)
-                || t.A.Y == t.B.Y && t.A.Y == t.C.Y && (t.A.Y == b.MinY || t.A.Y == b.MaxY)
-                || t.A.Z == t.B.Z && t.A.Z == t.C.Z && (t.A.Z == b.MinZ || t.A.Z == b.MaxZ)) {
-                side = Math.Sign((t.B - t.A).Cross(t.C - t.A).Dot(centre - t.A));
+        return unpaired.Count == 0;
+
+        void Walk(Vec3 from, Vec3 to) {
+            if (unpaired.TryGetValue((to, from), out var back)) {
+                if (back == 1) unpaired.Remove((to, from));
+                else unpaired[(to, from)] = back - 1;
             } else {
-                budget -= vertices.Count;
-                if (budget < 0) return false;
-                points ??= ExactPoint.Scale(vertices);
-                var a = points[t.A];
-                var normal = (points[t.B] - a).Cross(points[t.C] - a);
-                side = 0;
-                foreach (var p in points.Values) {
-                    var sign = normal.Side(p - a);
-                    if (sign == 0) continue;
-                    if (side != 0 && sign != side) return false;
-                    side = sign;
-                }
-            }
-            if (side == 0 || winding != 0 && side != winding) return false;
-            winding = side;
-        }
-        return ClosedSolid.Classify(faces, centre, PrimKind.Solid, true) == Containment.Inside;
-    }
-
-    private readonly record struct ExactPoint(BigInteger X, BigInteger Y, BigInteger Z) {
-        public static Dictionary<Vec3, ExactPoint> Scale(HashSet<Vec3> vertices) {
-            static int Exponent(double value) => (int)((BitConverter.DoubleToInt64Bits(value) >> 52) & 2047);
-            var scale = vertices.SelectMany(v => v.ToArray()).Where(x => x != 0).Min(x => Math.Max(1, Exponent(x)));
-            return vertices.ToDictionary(p => p, p => new ExactPoint(Units(p.X), Units(p.Y), Units(p.Z)));
-
-            BigInteger Units(double value) {
-                if (value == 0) return BigInteger.Zero;
-                var bits = BitConverter.DoubleToInt64Bits(value);
-                var exponent = Exponent(value);
-                var fraction = bits & ((1L << 52) - 1);
-                var significand = exponent == 0 ? fraction : fraction | (1L << 52);
-                return new BigInteger(bits < 0 ? -significand : significand) << (Math.Max(1, exponent) - scale);
+                unpaired.TryGetValue((from, to), out var same);
+                unpaired[(from, to)] = same + 1;
             }
         }
-        public static ExactPoint operator -(ExactPoint a, ExactPoint b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
-        public ExactPoint Cross(ExactPoint b) => new(this.Y * b.Z - this.Z * b.Y, this.Z * b.X - this.X * b.Z, this.X * b.Y - this.Y * b.X);
-        public int Side(ExactPoint p) => (this.X * p.X + this.Y * p.Y + this.Z * p.Z).Sign;
     }
 }

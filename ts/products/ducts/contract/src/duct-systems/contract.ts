@@ -6,6 +6,7 @@ import {
   ductsPricingData,
   ductsRosterArgs,
   ductsRosterData,
+  roomTerminalsData,
 } from "./ducts-read.ts";
 import { contract } from "@pe/host-contracts/agent/handle";
 import { fanScopeSchema } from "../fan-scope.neutral.ts";
@@ -38,4 +39,9 @@ export const pricing = contract("ducts.pricing", {
   input: scopedNetworkArgs,
   data: ductsPricingData,
   uses: [network, roster, fanRoster, networkCalcs, "ducts.tables"],
+});
+export const roomTerminals = contract("ducts.room-terminals", {
+  input: ductsRosterArgs,
+  data: roomTerminalsData,
+  uses: [roster, "ducts.snapshot.walk", "rooms.roster", "rooms.snapshot"],
 });
