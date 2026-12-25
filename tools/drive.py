@@ -21,7 +21,7 @@ stops at the first FAIL with what it did, why it failed, the end of the output a
 Leaving the block writes ev/verdict.json and exits 1 unless all passed. A job queue that sets JOB_RESULT_FILE also gets the
 verdict there, as one more line of JSON per drive. A pass tears down the run it set up.
 Evidence is .artifacts/accept/<run>/ev, one numbered file per step. Do not catch a step's failure.
-To prove a refusal, say what it must mention: d.act(..., refused="unsaved") or d.http(..., status=409).
+To prove a refusal, say what it must mention: d.act(..., refused="unsaved"), d.sdk(..., refused="unsaved") or d.http(..., status=409).
 Revit 2026 loads only our add-ins and Autodesk's, so it starts faster and no other add-in can interfere. Add
 "--all-addins" to setup only when the check is about another add-in. "--year", "2025" needs it too and loads them all.
 A failure after setup leaves Revit open. Fix it and run the same command again: that hot reloads your C# (or restarts
@@ -65,7 +65,7 @@ LOOK_EVERY = 15  # seconds between two looks for a dialog in Revit
 
 
 class Failed(Exception):
-    """A step's failure: why, what it was doing, and the text to show."""
+    """A step's failure: why, what it was doing, and the answer. All of it is whole; only a printed line is cut."""
 
     def __init__(self, why: str, did: str = "", output: str = "", codes: tuple = ()):
         super().__init__(why)
@@ -78,6 +78,10 @@ def text_of(value) -> str:
 
 def tail(text: str, lines: int = 25) -> str:
     return "\n".join("    " + line[:300] for line in text.strip().splitlines()[-lines:])
+
+
+def short(text: str, limit: int = 600) -> str:
+    return text if len(text) <= limit else f"{text[:limit]} (cut, {len(text)} characters)"
 
 
 def reason(body) -> str:
@@ -250,7 +254,7 @@ class Drive:
                                         "failure": failure, "reusedRevit": self.reused, "seconds": round(seconds),
                                         "steps": [{key: step[key] for key in ("name", "ok", "seconds")} for step in self.steps]}) + "\n")
         print(f"{verdict} {self.run}: {len(self.steps)} steps, {seconds:.0f} s, {self.evidence}"
-              + (f"\n  {failure}" if failure else "")
+              + (f"\n  {short(failure)}" if failure else "")
               + ("\n  This pass reused an open Revit. Run it once more before landing"
                  + (", without --session." if self.session else ", after that teardown." if left else ".")
                  if self.reused and not failure else ""), flush=True)
@@ -321,12 +325,12 @@ class Drive:
         except Exception as error:
             shown = error if isinstance(error, Failed) else Failed(f"{type(error).__name__}: {error}")
             row["failure"] = str(shown)
-            raise Failed(f"step {row['step']} ({name}): {shown}") from None
+            raise Failed(f"step {row['step']} ({name}): {shown}", shown.did, shown.output, shown.codes) from None
         finally:
             row["seconds"] = round(time.monotonic() - began, 1)
             print(f"{'PASS' if row['ok'] else 'FAIL'} {row['step']} {name} {row['seconds']} s", flush=True)
             if "failure" in row:
-                print(f"  why: {shown}" + (f"\n  did: {shown.did[:600]}" if shown.did else "")
+                print(f"  why: {short(str(shown))}" + (f"\n  did: {short(shown.did)}" if shown.did else "")
                       + (f"\n  evidence: {row['evidence']}" if row["evidence"] else "")
                       + (f"\n  output ends:\n{tail(shown.output)}" if shown.output.strip() else ""), flush=True)
 
@@ -649,10 +653,20 @@ Result(new { made = true });
             if left or not receipt["sourceModelsUnchanged"]:
                 raise Failed(f"left behind {left}; source models unchanged: {receipt['sourceModelsUnchanged']}")
 
-    def sdk(self, name: str, *args, limit: float = 600) -> dict:
-        """One pe-revit command against this run's session, through acceptance.py's guards. Returns `result`."""
+    def sdk(self, name: str, *args, refused: str | None = None, limit: float = 600) -> dict:
+        """One pe-revit command against this run's session, through acceptance.py's guards. Returns `result`.
+        With `refused`, it must be refused with a reason that contains that text, and the whole answer is returned."""
         with self.step(name) as row:
-            return self.pe_revit(row, *args, limit=limit)
+            try:
+                result = self.pe_revit(row, *args, limit=limit)
+            except Failed as said:
+                if refused is None or not said.codes or refused.lower() not in str(said).lower():
+                    raise
+                self.last = json.loads(said.output)
+                return self.last
+            if refused is not None:
+                raise Failed(f"it succeeded, expected a refusal that says {refused!r}", output=text_of(result))
+            return result
 
     def pe_revit(self, row: dict, *args, limit: float = 600) -> dict:
         answer = self.path(row["name"], "")
@@ -668,7 +682,7 @@ Result(new { made = true });
         if envelope.get("exitCode") != 0:
             diagnostics = envelope.get("diagnostics") or []
             said = [f"{d.get('code')}: {d.get('detail')}" for d in diagnostics]
-            raise Failed(f"pe-revit exit {envelope.get('exitCode')}: {'; '.join(said)[:600]}", did, text_of(envelope),
+            raise Failed(f"pe-revit exit {envelope.get('exitCode')}: {'; '.join(said)}", did, text_of(envelope),
                          tuple(d.get("code") for d in diagnostics))
         self.last = envelope.get("result") or {}
         return self.last
@@ -714,7 +728,7 @@ Result(new { made = true });
             answer = self.request(method, path, body, doc=doc, limit=limit)
             row["evidence"] = str(self.keep(name, {"request": [method, path, body], **answer}))
             if answer["status"] != status:
-                raise Failed(f"HTTP {answer['status']}, expected {status}: {reason(answer['body'])[:400]}",
+                raise Failed(f"HTTP {answer['status']}, expected {status}: {reason(answer['body'])}",
                              f"{method} {path} {json.dumps(body)}", text_of(answer["body"]))
             self.last = answer["body"]
             return self.last
@@ -732,7 +746,7 @@ Result(new { made = true });
             if answer["status"] == 409 and "read.refresh-needed" in json.dumps(answer["body"]):
                 return None
             if answer["status"] != 200:
-                raise Failed(f"HTTP {answer['status']}: {reason(answer['body'])[:400]}")
+                raise Failed(f"HTTP {answer['status']}: {reason(answer['body'])}", output=text_of(answer["body"]))
             return answer["body"]
         return self.until(name, ask, limit)["value"]
 
@@ -764,7 +778,7 @@ Result(new { made = true });
         with self.step(name) as row:
             admission, receipt = self.follow(command, input, target, limit)
             row["evidence"] = str(self.keep(name, {"admission": admission, "receipt": receipt}))
-            state, why = receipt["state"], reason(receipt.get("body", receipt))[:400]
+            state, why = receipt["state"], reason(receipt.get("body", receipt))
             # A script that failed after it committed an edit ends as incomplete.
             ends = ("refused", "failed", "incomplete") if command == "scripting.execute" else ("refused", "failed")
             stopped = refused is not None and state in ends and refused.lower() in why.lower()

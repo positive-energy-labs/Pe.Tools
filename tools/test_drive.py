@@ -120,7 +120,7 @@ elif verb == "teardown":
 elif verb == "sdk":
     name, action, code = rest[0], rest[2], Path("refuse.txt").read_text() if Path("refuse.txt").exists() else ""
     if action == "list": answer = {"result": {"documents": [{"openId": "one"}]}}
-    elif action == "close" and code: answer = {"exitCode": 1, "diagnostics": [{"code": code, "detail": "refused"}]}
+    elif action == "close" and code: answer = {"exitCode": 1, "diagnostics": [{"code": code, "detail": Path("say.txt").read_text() if Path("say.txt").exists() else "refused"}]}
     elif action == "open": answer = {"result": {"document": {"openId": Path(rest[3]).stem, "centralPath": str(Path(rest[3]).parent / "hub.rvt")}}}
     elif action == "hr": answer = {"result": {"phase": "ready" if "--restart" in rest else "no-change"}}
     else: answer = {"result": {}}
@@ -144,12 +144,14 @@ class StandInTest(unittest.TestCase):
         for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "t"]):
             subprocess.run(["git", *args], cwd=self.checkout, check=True)
         self.asked = asked = []
+        self.refusal = refusal = "The file is a central. " + "x" * 900 + " Use Save As."
 
         class Host(BaseHTTPRequestHandler):
             def do_POST(self):
                 asked.append((self.headers["x-pe-context"], body := json.loads(self.rfile.read(int(self.headers["content-length"])))))
                 rows = [{"key": n, "title": n, "path": n, "openId": n, "fence": {}} for n in ("A.rvt", "hub-local-1.rvt", "hub-local-2.rvt")]
-                answer = ({"state": "running" if body["key"] == "slow" else "succeeded", "result": {"data": {}}} if self.path == "/actions"
+                answer = ({"state": "failed", "error": {"code": "no", "message": refusal}} if body["key"] == "refuse"
+                          else {"state": "running" if body["key"] == "slow" else "succeeded", "result": {"data": {}}} if self.path == "/actions"
                           else {"sessions": [{"openDocuments": rows}]} if body["key"] == "bridge.sessions.list" else {})
                 self.send_response(200)
                 self.end_headers()
@@ -207,6 +209,33 @@ class StandInTest(unittest.TestCase):
         self.assertEqual([c[0] for c in calls], ["teardown", "setup"])
         self.assertIn("setting up again, because its Revit is waiting on the dialog 'Duplicate Types'", done.stdout)
         self.dialogs.clear()
+
+    def test_a_refusal_reaches_the_drive_whole_and_only_its_line_is_cut(self):
+        (self.checkout / "refuse.txt").write_text("doc.central")
+        (self.checkout / "say.txt").write_text(self.refusal)
+        done, _ = self.drive(
+            "from drive import Failed",
+            "close = ('doc', 'close', '--doc', 'one')",
+            "for name, send in {'act': lambda: d.act('act', 'refuse', {}), 'sdk': lambda: d.sdk('sdk', *close)}.items():",
+            "    try: send()",
+            "    except Failed as no: print('CAUGHT', name, json.dumps([str(no), json.loads(no.output), no.codes]))",
+            "d.act('wanted act', 'refuse', {}, refused='Use Save As.')",
+            "print('WANTED', json.dumps(d.sdk('wanted sdk', *close, refused='Use Save As.')))",
+            "d.sdk('last', *close)", setup="import json; d.setup('--model', 'source.rvt')")
+        lines = done.stdout.splitlines()
+        caught = {line.split()[1]: json.loads(line.split(" ", 2)[2]) for line in lines if line.startswith("CAUGHT ")}
+        self.assertEqual(sorted(caught), ["act", "sdk"], done.stdout + done.stderr)
+        for name, (why, answer, codes) in caught.items():
+            with self.subTest(name):
+                self.assertIn(self.refusal, why)
+                self.assertIn(self.refusal, json.dumps(answer))
+                self.assertEqual(codes, ["doc.central"] if name == "sdk" else [])
+        self.assertIn(self.refusal, next(line for line in lines if line.startswith("WANTED ")))
+        self.assertTrue([line for line in lines if re.match(r"PASS \d+ wanted (act|sdk) ", line)][1:], done.stdout)
+        whys = [line for line in lines if line.startswith("  why: ")]
+        self.assertEqual(len(whys), 3)
+        self.assertLess(max(map(len, whys)), 700)
+        self.assertIn(self.refusal, json.loads(next(self.checkout.glob(".artifacts/accept/*/ev/verdict.json")).read_text(encoding="utf-8"))["failure"])
 
     def test_dialogs_that_close_do_not_end_a_wait(self):
         self.dialogs[:] = [str(handle) for handle in range(99)]
