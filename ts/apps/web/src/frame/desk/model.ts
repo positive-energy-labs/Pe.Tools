@@ -6,7 +6,6 @@ import {
   type MachineSession,
   type DocumentKey,
   type Place,
-  type Reading,
 } from "@pe/host-contracts/agent";
 import { useSubjects } from "@pe/web-kernel/shell/subject";
 import { previousOf, useResourceReading } from "#/host/environment-state";
@@ -20,7 +19,7 @@ import { commandTarget } from "@pe/product-catalog/actions";
 import { sendOnce } from "#/work/use-command";
 import { useShellLine, type ShellLine } from "../line-scope";
 
-const unread = (reading: Reading<unknown>) =>
+const unread = (reading: ReturnType<typeof useResourceReading>) =>
   reading.state === "failed" && reading.previous === undefined && reading.message;
 
 export function useDeskReadings() {

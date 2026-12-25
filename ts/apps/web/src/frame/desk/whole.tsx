@@ -69,8 +69,8 @@ function Body({
         <div ref={table} data-desk-whole="">
           {outcome && <OutcomeLine kind={outcome.kind} text={outcome.label} />}
           {Object.entries(failures).map(
-            ([text, detail]) =>
-              detail && <OutcomeLine key={text} kind="error" {...{ text, detail }} />,
+            ([text, why]) =>
+              why && <OutcomeLine key={text} kind="error" text={text} detail={why} />,
           )}
           {boards}
           <section aria-label="Revit" data-desk-section="">

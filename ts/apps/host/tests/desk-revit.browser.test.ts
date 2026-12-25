@@ -95,7 +95,7 @@ test("Chromium: the Desk's Revit row has the restart and stop buttons, and Setti
 
 test("Chromium: the Desk says which reading failed instead of leaving its lists out", async () => {
   const failed = (detail: string): SdkReply => ({
-    ...census,
+    result: { sessions: [session] },
     exitCode: 4,
     diagnostics: [{ code: "stand-in", detail }],
   });
