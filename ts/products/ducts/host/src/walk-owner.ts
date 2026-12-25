@@ -5,6 +5,7 @@ import {
   canonicalRouteInput,
   documentBasisSchema,
   documentChangeSpanSchema,
+  feedDep,
   nativeReadValue,
   sameOpenFence,
   type DocumentBasisRef,
@@ -15,15 +16,15 @@ import {
 import type { DuctsSnapshotWalk } from "@pe/host-contracts/generated";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import {
+  FeedDeps,
   HeavyReadCache,
   RevitRead,
   resolveOpenDocument,
-  type FeedDeps,
   type Refused,
   type RequestIdentity,
 } from "@pe/host-core";
 import { cacheKey, HEAVY_READ_KINDS, jsonCacheCodec } from "@pe/host-core/cache";
-import { Effect, Option } from "effect";
+import { Deferred, Effect, Exit, Option, Scope } from "effect";
 import { z } from "zod";
 
 type Request = DuctsSnapshotWalk.Req.Request;
@@ -55,6 +56,54 @@ export type WalkReading = Omit<NativeValue<"ducts.snapshot.walk">, "body"> &
 
 const CHECK_OP = "revit.context.document-changes";
 const DEFAULT_CANDIDATE_BOX_IN = DUCTS_DEFAULT_CRITERIA.healBoxIn;
+const NOOP_FEED_DEPS = FeedDeps.of({ record: () => Effect.void, consume: () => Effect.void });
+
+type WalkNativeValue = NativeValue<"ducts.snapshot.roster" | "ducts.snapshot.walk">;
+type WalkFlight = {
+  readonly scope: Scope.Closeable;
+  readonly done: Deferred.Deferred<WalkNativeValue, Refused>;
+  refCount: number;
+};
+const activeWalkFlights = new WeakMap<HeavyReadCache["Service"], Map<string, WalkFlight>>();
+
+const joinWalkFlight = <R>(
+  flights: Map<string, WalkFlight>,
+  flightKey: string,
+  run: Effect.Effect<WalkNativeValue, Refused, R>,
+): Effect.Effect<WalkNativeValue, Refused, R> =>
+  Effect.scoped(
+    Effect.acquireRelease(
+      Effect.gen(function* () {
+        const existing = flights.get(flightKey);
+        if (existing) {
+          existing.refCount += 1;
+          return existing;
+        }
+        const created: WalkFlight = {
+          scope: Scope.makeUnsafe(),
+          done: Deferred.makeUnsafe(),
+          refCount: 1,
+        };
+        flights.set(flightKey, created);
+        yield* run.pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (flights.get(flightKey) === created) flights.delete(flightKey);
+              Deferred.doneUnsafe(created.done, exit);
+            }),
+          ),
+          Effect.forkIn(created.scope),
+        );
+        return created;
+      }),
+      (flight) =>
+        Effect.suspend(() => {
+          if (--flight.refCount > 0) return Effect.void;
+          if (flights.get(flightKey) === flight) flights.delete(flightKey);
+          return Scope.close(flight.scope, Exit.void);
+        }),
+    ).pipe(Effect.flatMap((flight) => Deferred.await(flight.done))),
+  );
 
 function isCompleteReading(body: DuctSnapshot, selector: Selector): boolean {
   const { reach, walk } = body;
@@ -229,18 +278,29 @@ export const acquireDuctWalk = Effect.fn("Ducts.acquireWalk")(function* (
       };
     });
 
+  let flights = activeWalkFlights.get(cache);
+  if (!flights) activeWalkFlights.set(cache, (flights = new Map()));
+  const flightKey = canonicalRouteInput([openDoc.sessionId, connection, ownerKey, currentBasis]);
   const entrySchema = retainedWalkEntrySchema(op);
   const codec = jsonCacheCodec((raw) => entrySchema.parse(raw));
-  const held = Option.getOrUndefined(yield* cache.get(entry, codec))?.value;
+  const sameOpening = (basis: DocumentBasisRef) =>
+    basis.key === currentBasis.key &&
+    basis.source === currentBasis.source &&
+    sameOpenFence(basis.fence, currentBasis.fence);
 
-  if (
-    held &&
-    held.reading.version &&
-    held.basis.key === currentBasis.key &&
-    held.basis.source === currentBasis.source &&
-    sameOpenFence(held.basis.fence, currentBasis.fence) &&
-    isCompleteReading(held.reading.body, request.selector)
-  ) {
+  let checkedBasis: string | null = null;
+  while (!flights.has(flightKey)) {
+    const held = Option.getOrUndefined(yield* cache.get(entry, codec))?.value;
+    if (
+      !held ||
+      !held.reading.version ||
+      !sameOpening(held.basis) ||
+      !isCompleteReading(held.reading.body, request.selector)
+    )
+      break;
+    const heldBasis = canonicalRouteInput(held.basis);
+    if (heldBasis === checkedBasis) break;
+    checkedBasis = heldBasis;
     const validated = yield* validateSince(held.basis);
     if (validated) {
       return {
@@ -258,26 +318,33 @@ export const acquireDuctWalk = Effect.fn("Ducts.acquireWalk")(function* (
     }
   }
 
-  const fresh = yield* extract();
-  const decoded = nativeReadValue(op).safeParse(fresh);
-  if (
-    decoded.success &&
-    decoded.data.version &&
-    isCompleteReading(decoded.data.body, request.selector)
-  ) {
-    const settled = yield* validateSince(currentBasis);
-    if (settled) {
-      const settledBasis =
-        settled.after.key === currentBasis.key &&
-        settled.after.source === currentBasis.source &&
-        sameOpenFence(settled.after.fence, currentBasis.fence)
-          ? settled.after
-          : currentBasis;
-      yield* cache
-        .put(entry, codec, { basis: settledBasis, walkOwnerKey: ownerKey, reading: decoded.data })
-        .pipe(Effect.ignore);
-    }
-  }
+  yield* (yield* FeedDeps).record(feedDep.document(key));
+  const fresh = yield* joinWalkFlight(
+    flights,
+    flightKey,
+    Effect.gen(function* () {
+      const extracted = yield* extract();
+      const decoded = nativeReadValue(op).safeParse(extracted);
+      if (
+        decoded.success &&
+        decoded.data.version &&
+        isCompleteReading(decoded.data.body, request.selector)
+      ) {
+        const settled = yield* validateSince(currentBasis);
+        if (settled) {
+          const settledBasis = sameOpening(settled.after) ? settled.after : currentBasis;
+          yield* cache
+            .put(entry, codec, {
+              basis: settledBasis,
+              walkOwnerKey: ownerKey,
+              reading: decoded.data,
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+      return extracted;
+    }).pipe(Effect.provideService(FeedDeps, NOOP_FEED_DEPS)),
+  );
   return {
     ...fresh,
     body: toCapture(fresh.body),

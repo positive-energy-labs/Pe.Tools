@@ -61,6 +61,7 @@ const boot = Effect.gen(function* () {
     projectHome: null as string | null,
     atTables: Effect.void,
     atRoster: Effect.void as Effect.Effect<unknown>,
+    atCheck: (_since: { readonly revision: number }) => Effect.void as Effect.Effect<unknown>,
     current: basis,
     unknown: false,
     unrelated: false,
@@ -145,6 +146,7 @@ const boot = Effect.gen(function* () {
             const { since, domain } = nativeRequestSchema("revit.context.document-changes").parse(
               input,
             );
+            yield* model.atCheck(since);
             const exact =
               !model.unknown && canonicalRouteInput(since) === canonicalRouteInput(model.current);
             const unaffected =
@@ -572,6 +574,134 @@ effectTest("a failed shared walk fails everyone waiting on it, and the next call
     yield* Fiber.join((yield* start()).fiber);
     expect(model.rosters).toBe(2);
   }),
+);
+
+effectTest(
+  "a second walk arriving mid-validateSince before cache.put joins the first without re-extracting",
+  () =>
+    Effect.gen(function* () {
+      const { model, ctx, catchUp } = yield* boot;
+      const request = { selector: { kind: "systems" as const, systemIds: [900] } };
+      const runAs = (caller: "human" | "anonymous") => {
+        const deps: string[] = [];
+        return {
+          deps,
+          effect: acquireDuctWalk(key, request).pipe(
+            Effect.provideService(FeedDeps, {
+              record: (dep) => {
+                deps.push(dep);
+                return Effect.void;
+              },
+              consume: () => Effect.void,
+            }),
+            Effect.provideService(RequestIdentity, {
+              requestId: `walk-${caller}`,
+              caller: { kind: caller, via: "local" },
+              readOnly: false,
+            }),
+            Effect.provide(ctx),
+          ),
+        };
+      };
+
+      yield* runAs("human").effect;
+      expect(model.walks).toBe(1);
+
+      model.current = { ...basis, revision: 2 };
+      yield* catchUp;
+
+      const pausedAtPostValidate = yield* Deferred.make<void>();
+      const resumePostValidate = yield* Deferred.make<void>();
+      model.atCheck = (since) =>
+        since.revision === 2
+          ? Deferred.succeed(pausedAtPostValidate, undefined).pipe(
+              Effect.andThen(Deferred.await(resumePostValidate)),
+            )
+          : Effect.void;
+
+      const human = runAs("human");
+      const first = yield* Effect.forkChild(human.effect);
+      yield* Deferred.await(pausedAtPostValidate);
+      expect(model.walks).toBe(2);
+
+      const anonymous = runAs("anonymous");
+      const second = yield* Effect.forkChild(anonymous.effect);
+      yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+
+      yield* Deferred.succeed(resumePostValidate, undefined);
+      const [r1, r2] = yield* Effect.all([Fiber.join(first), Fiber.join(second)]);
+
+      expect(model.walks).toBe(2);
+      expect(r1.body.systems.map((s) => s.id)).toEqual([900]);
+      expect(r2.body).toEqual(r1.body);
+      expect(r1.basis).toMatchObject({ revision: 2 });
+      expect(r2.basis).toMatchObject({ revision: 2 });
+      for (const deps of [human.deps, anonymous.deps]) {
+        expect(deps).toContain(feedDep.document(key));
+        expect(deps).toContain(feedDep.inventory);
+      }
+
+      model.atCheck = () => Effect.void;
+      const third = yield* runAs("anonymous").effect;
+      expect(model.walks).toBe(2);
+      expect(third.reuse).toMatchObject({ from: { revision: 2 }, verdict: "Unaffected" });
+    }),
+);
+
+effectTest(
+  "a caller paused on stale cache validation reuses the newly populated cache instead of re-extracting",
+  () =>
+    Effect.gen(function* () {
+      const { model, ctx, catchUp } = yield* boot;
+      const request = { selector: { kind: "systems" as const, systemIds: [900] } };
+      const callAs = (caller: "human" | "anonymous", onDocDep: Effect.Effect<void> = Effect.void) =>
+        acquireDuctWalk(key, request).pipe(
+          Effect.provideService(FeedDeps, {
+            record: (dep) => (dep === feedDep.document(key) ? onDocDep : Effect.void),
+            consume: () => Effect.void,
+          }),
+          Effect.provideService(RequestIdentity, {
+            requestId: `stale-${caller}`,
+            caller: { kind: caller, via: "local" },
+            readOnly: false,
+          }),
+          Effect.provide(ctx),
+        );
+
+      yield* callAs("human");
+      expect(model.walks).toBe(1);
+
+      model.current = { ...basis, revision: 2 };
+      yield* catchUp;
+
+      let docDepCalls = 0;
+      const secondPaused = yield* Deferred.make<void>();
+      const resumeSecond = yield* Deferred.make<void>();
+      const second = yield* Effect.forkChild(
+        callAs(
+          "anonymous",
+          Effect.suspend(() => {
+            docDepCalls += 1;
+            return docDepCalls === 1
+              ? Deferred.succeed(secondPaused, undefined).pipe(
+                  Effect.andThen(Deferred.await(resumeSecond)),
+                )
+              : Effect.void;
+          }),
+        ),
+      );
+      yield* Deferred.await(secondPaused);
+
+      const r1 = yield* callAs("human");
+      expect(model.walks).toBe(2);
+      expect(r1.basis).toMatchObject({ revision: 2 });
+
+      yield* Deferred.succeed(resumeSecond, undefined);
+      const r2 = yield* Fiber.join(second);
+      expect(model.walks).toBe(2);
+      expect(r2.body).toEqual(r1.body);
+      expect(r2.reuse).toMatchObject({ from: { revision: 2 }, verdict: "Unaffected" });
+    }),
 );
 
 effectTest("an unrelated edit validates cleanly and reuses the walk with zero re-extraction", () =>
