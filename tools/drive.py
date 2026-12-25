@@ -256,9 +256,12 @@ class Drive:
             print(f"  the last input was {quiet / 60:.1f} minutes ago", flush=True)
 
     def yield_to_person(self) -> None:
-        if self.watch["since"] and seconds_since_input() < time.monotonic() - self.watch["since"]:
-            self.watch["back"] = True
+        if not self.watch["since"]:
+            return
+        self.watch["back"] = True  # until shown otherwise: a remote sign-in makes the reading fail, and that is a person too
+        if seconds_since_input() < time.monotonic() - self.watch["since"]:
             raise Failed("a person is using this computer again, so this drive stops and closes its Revit")
+        self.watch["back"] = False
 
     @contextmanager
     def step(self, name: str):
