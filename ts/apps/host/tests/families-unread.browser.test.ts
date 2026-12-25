@@ -99,7 +99,19 @@ test("Chromium: Families tells a person which families were not read and why, wh
     await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
     await page.evaluate(() => ((document.activeElement as HTMLElement | null)?.blur(), true));
     await expect.poll(hint).toBeNull();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll("[role=tooltip]")].some((tip) => tip.checkVisibility()),
+        ),
+      )
+      .toBe(false);
   };
+  const settledHint = () =>
+    page.evaluate(() => {
+      const tip = document.querySelector<HTMLElement>("[role=tooltip]:popover-open");
+      return tip && { opacity: getComputedStyle(tip).opacity, moving: tip.getAnimations().length };
+    });
   const tabToLine = async () => {
     for (let step = 0; step < 100; step++) {
       await input.press("Tab");
@@ -146,6 +158,10 @@ test("Chromium: Families tells a person which families were not read and why, wh
       if (!cut) continue;
       expect(await input.hover(LINE)).toMatchObject({ outcome: "done" });
       await expect.poll(hint, { message: "hover" }).toEqual({ text, whole: true });
+      await expect
+        .poll(settledHint, { message: "the hint is solid" })
+        .toEqual({ opacity: "1", moving: 0 });
+      await shoot(`${failed}-failed-${width}-open`);
       await leave();
       expect(await tabToLine(), "Tab reaches the line").toBe(true);
       await expect.poll(hint, { message: "keyboard focus" }).toEqual({ text, whole: true });
