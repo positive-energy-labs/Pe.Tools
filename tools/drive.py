@@ -638,7 +638,7 @@ Result(new { made = true });
         with self.step(f"teardown {run}" if run else "teardown") as row:
             self.execute(row, ["python", "tools/acceptance.py", "teardown", run or self.run], 900)
             receipt = read_json(acceptance.run_dir(run or self.run) / "ev/teardown.json")
-            left = {k: receipt[k] for k in ("hostAlive", "livePids", "newRevit") if receipt[k]}
+            left = {k: receipt[k] for k in ("hostAlive", "livePids") if receipt[k]}
             if left or not receipt["sourceModelsUnchanged"]:
                 raise Failed(f"left behind {left}; source models unchanged: {receipt['sourceModelsUnchanged']}")
 

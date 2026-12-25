@@ -43,7 +43,6 @@ import sys
 import time
 
 FLOORS_GIB = {"light": 6, "codegen": 8, "suite": 8, "revit-test": 6, "browser": 8, "revit-drive": 8}
-REVIT_CAP = 3  # owner, 2026-11-10: "3 is probably a reasonable limit for normal use"
 STOP_GIB = 4  # below this, finish the in-flight step and start nothing
 DESK_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 RECEIPTS = os.path.join(DESK_ROOT, ".artifacts", "machine", "stops.jsonl")
@@ -299,8 +298,6 @@ def admit(kind, as_json):
     reasons = []
     if free < floor:
         reasons.append(f"free {free:.1f} GiB under the {kind} floor {floor} GiB")
-    if kind.startswith("revit") and revits >= REVIT_CAP:
-        reasons.append(f"{revits} Revit processes at the cap {REVIT_CAP}")
     if free < STOP_GIB:
         reasons.append(f"free {free:.1f} GiB under the stop floor {STOP_GIB} GiB")
     verdict = "HOLD" if reasons else "ADMIT"

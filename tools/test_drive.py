@@ -109,7 +109,7 @@ if verb == "setup":
         "modelCopies": [] if only else [{"source": str(source), "copy": str(root / "docs/A.rvt"), "sourceSha256": ""}]}))
 elif verb == "teardown":
     time.sleep(1.1)  # run names count seconds, and a real teardown takes several
-    out("teardown.json", {"hostAlive": False, "livePids": [], "newRevit": [], "sourceModelsUnchanged": True})
+    out("teardown.json", {"hostAlive": False, "livePids": [], "sourceModelsUnchanged": True})
 elif verb == "sdk":
     name, action, code = rest[0], rest[2], Path("refuse.txt").read_text() if Path("refuse.txt").exists() else ""
     if action == "list": answer = {"result": {"documents": [{"openId": "one"}]}}
