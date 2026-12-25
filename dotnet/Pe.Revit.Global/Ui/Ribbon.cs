@@ -1,4 +1,5 @@
 using Autodesk.Windows;
+using Autodesk.Windows.ToolBars;
 using Pe.Revit.Global.Lib;
 using Pe.Shared.RevitData;
 using System.Collections;
@@ -15,6 +16,7 @@ public class Ribbon {
         "RibbonFoldPanel",
         "RibbonRowPanel",
         "RibbonSplitButton",
+        "RibbonMenuButton",
         "RibbonChecklistButton",
         "RvtMenuSplitButton",
         "SplitRadioGroup",
@@ -96,22 +98,45 @@ public class Ribbon {
         } : null;
 
     private static IEnumerable<DiscoveredCommand> GetAllCommands(bool includeDisabled, bool includeImages = true) {
-        var commandList = GetFileMenuCommands(includeImages).ToList();
+        var ribbonCommands = new List<DiscoveredCommand>();
+        foreach (var panel in GetAllPanels(includeDisabled))
+            foreach (var item in panel.Source?.Items ?? Enumerable.Empty<RibbonItem>())
+                ProcessRibbonItem(item, panel, ribbonCommands, panel.Enabled, includeDisabled, includeImages);
 
-        foreach (var panel in GetAllPanels(includeDisabled)) {
-            var items = panel.Source?.Items;
-            if (items == null)
-                continue;
-
-            foreach (var item in items)
-                ProcessRibbonItem(item, panel, commandList, panel.Enabled, includeDisabled, includeImages);
-        }
-
-        return commandList
-            .GroupBy(c => c.Id)
-            .Select(g => g.FirstOrDefault(command => command.Enabled) ?? g.First())
-            .ToList();
+        return RibbonCommandCatalog.Merge(
+            GetQuickAccessCommands(includeImages), GetFileMenuCommands(includeImages), ribbonCommands, GetQuickAccessFallbacks(),
+            c => c.Id, c => c.Enabled, (c, fb) => { if (string.IsNullOrWhiteSpace(c.Text)) c.Text = fb.Text; return c; });
     }
+
+    private static IEnumerable<DiscoveredCommand> GetQuickAccessCommands(bool includeImages) {
+        if (ComponentManager.QuickAccessToolBar is not { } qat) return [];
+        var commands = new List<DiscoveredCommand>();
+        Walk(qat.Items);
+        Walk(qat.StandardCommands);
+        return commands;
+
+        void Walk(IEnumerable<RibbonItem?>? items) {
+            foreach (var item in items?.OfType<RibbonItem>() ?? []) {
+                var itemType = item.GetType().Name;
+                var children = GetContainerChildren(item, itemType)?.OfType<RibbonItem>().ToList();
+                if (children is { Count: > 0 }) Walk(children);
+                var id = Commands.MenuCommandId(item.Id ?? "");
+                if (!Commands.IsBuiltinRibbonCommand(id) && item is QuickAccessUndoButton or QuickAccessRedoButton)
+                    id = RevitCommandId.LookupPostableCommandId(item is QuickAccessUndoButton ? PostableCommand.Undo : PostableCommand.Redo)?.Name ?? id;
+                if (!RibbonCommandCatalog.KeepItem(children is { Count: > 0 }, Commands.IsBuiltinRibbonCommand(id))) continue;
+                commands.Add(new DiscoveredCommand {
+                    Id = id, Name = item.Name ?? "", Text = item.Text ?? "", MenuPath = "Quick Access Toolbar",
+                    ItemType = itemType, Enabled = true, Image = includeImages ? ReadImage(item) : null
+                });
+            }
+        }
+    }
+
+    private static IEnumerable<DiscoveredCommand> GetQuickAccessFallbacks() =>
+        new[] { (PostableCommand.Undo, "Undo"), (PostableCommand.Redo, "Redo") }
+            .Select(e => (Id: RevitCommandId.LookupPostableCommandId(e.Item1)?.Name, Title: e.Item2))
+            .Where(e => !string.IsNullOrWhiteSpace(e.Id))
+            .Select(e => new DiscoveredCommand { Id = e.Id!, Name = e.Title, Text = e.Title, MenuPath = "Quick Access Toolbar", Enabled = true });
 
     private static IEnumerable<DiscoveredCommand> GetFileMenuCommands(bool includeImages) {
         var menu = ComponentManager.ApplicationMenu;
@@ -142,18 +167,16 @@ public class Ribbon {
         if (!item.IsVisible || (!includeDisabled && !enabled)) return;
 
         var itemType = item.GetType().Name;
-        var children = GetContainerChildren(item, itemType);
-        if (children is not null) {
-            var hasChildren = false;
-            foreach (var child in children.OfType<RibbonItem>()) {
-                hasChildren = true;
+        var children = GetContainerChildren(item, itemType)?.OfType<RibbonItem>().ToList();
+        if (children is { Count: > 0 })
+            foreach (var child in children)
                 ProcessRibbonItem(child, panel, commandList, enabled, includeDisabled, includeImages);
-            }
-            if (hasChildren) return;
-        }
+
+        var id = Commands.MenuCommandId(item.Id ?? "");
+        if (!RibbonCommandCatalog.KeepItem(children is { Count: > 0 }, Commands.IsBuiltinRibbonCommand(id))) return;
 
         commandList.Add(new DiscoveredCommand {
-            Id = item.Id ?? "",
+            Id = id,
             Name = item.Name ?? "",
             Text = item.Text ?? "",
             ToolTip = item.ToolTip,
