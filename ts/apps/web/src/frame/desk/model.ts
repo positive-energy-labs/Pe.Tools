@@ -13,7 +13,7 @@ import { useOpenOwner, type OpenOutcome } from "#/machine/context";
 import { machineOf } from "#/machine/model";
 import { modelRows, type Recents } from "#/machine/open-model";
 import { executionRefusal, nameOf, pidOf, selectionOf } from "#/machine/session";
-import { useMachine } from "#/machine/use-machine";
+import { staleRefusal, useMachine } from "#/machine/use-machine";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { commandTarget } from "@pe/product-catalog/actions";
 import { sendOnce } from "#/work/use-command";
@@ -43,7 +43,7 @@ export function useDeskReadings() {
     "Tools couldn’t check for installed Revit years.": !revit?.years && legs?.years?.error,
     "Tools couldn’t read recent models.": unread(reading),
   };
-  return { recents, sessions, idle, years, failures };
+  return { recents, sessions, idle, years, failures, refusal: staleRefusal(machineReading) };
 }
 
 const CLOUD_IDENTITY = /^cld:\/\/[^/]+\/\{[0-9a-f-]{36}\}[^/]+\/\{[0-9a-f-]{36}\}[^/]+$/i;

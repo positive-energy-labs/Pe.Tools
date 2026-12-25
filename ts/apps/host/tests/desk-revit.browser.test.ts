@@ -6,6 +6,7 @@ import { expect, onTestFinished, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import {
   fakeSdk,
+  openModel,
   openRevit,
   sessionCensus,
   type SdkReply,
@@ -62,7 +63,7 @@ async function openPage(replies: Record<string, SdkReply>, path: string) {
   const page = await browser.page();
   await page.send("Page.enable");
   await page.send("Page.navigate", { url: `${host.baseUrl}${path}` });
-  return { page, host };
+  return { page, host, sdk };
 }
 const deskText = (page: Page) =>
   page.evaluate(() => document.querySelector<HTMLElement>("[data-desk-whole]")?.innerText ?? "");
@@ -224,4 +225,116 @@ test("Chromium: with two Revits connected, each Desk row stops its own Revit", a
       )
       .toContain(`pid ${pid}`);
   }
+}, 60_000);
+
+const clickIn = (page: Page, scope: string, label: string) =>
+  page.evaluate(
+    (within, name) => {
+      const found = [...document.querySelectorAll<HTMLElement>(`${within} button`)].find(
+        (button) => (button.ariaLabel ?? button.textContent) === name,
+      );
+      found?.click();
+      return !!found;
+    },
+    scope,
+    label,
+  );
+const blockedVerbs = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("[data-desk-verbs] > button, [data-desk-verbs] [aria-pressed]")]
+      .filter((button) => button.ariaDisabled === "true")
+      .map((button) => button.ariaLabel),
+  );
+
+test("Chromium: a Desk row does not stop or restart Revit until an outdated reading is read again", async () => {
+  const { page, host, sdk } = await openPage({}, "/settings?desk=whole");
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
+  await expect.poll(() => blockedVerbs(page)).toEqual([]);
+  sdk.say({ replies: { ...working, ...slow } });
+  await host.setSessions([
+    makeSessionRef(),
+    {
+      ...makeSessionRef(),
+      sessionId: "revit-late-session",
+      sdkSessionId: "sdk-late",
+      process: { id: revit.id + 1, startUtcUnixMs: revit.startUtcUnixMs, instanceId: "late" },
+    },
+  ]);
+  await expect.poll(() => blockedVerbs(page)).toEqual(["restart", "stop"]);
+  await expect.poll(() => blockedVerbs(page), { timeout: 30_000 }).toEqual([]);
+  expect(await verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
+}, 60_000);
+
+test("Chromium: a force stop of a Revit that answers again is refused, and the Desk then offers the ordinary stop", async () => {
+  const process = {
+    id: SDK_SESSION_ID,
+    pid: revit.id,
+    processStartUtc: new Date(revit.startUtcUnixMs).toISOString(),
+  };
+  const open = [openModel({ key: DOC_KEY, fence: DOC_FENCE, openId: DOC_FENCE.openId })];
+  const frozen = openRevit(process, open, { bridge: { unresponsive: true } });
+  const { page, sdk } = await openPage(
+    { "session list": sessionCensus([frozen]) },
+    "/settings?desk=whole",
+  );
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["force stop"]);
+  const answers = sessionCensus([
+    { ...openRevit(process, open), observedAtUtc: "2026-12-24T10:01:00.000Z" },
+  ]);
+  sdk.say({
+    replies: {
+      ...working,
+      "session list": answers,
+      "session list --all": { ...answers, waitMs: 4_000 },
+      "session stop": { result: { id: SDK_SESSION_ID, state: "ok", phase: "stopped", legs: [] } },
+    },
+  });
+  expect(await clickIn(page, "[data-desk-verbs]", "force stop")).toBe(true);
+  await expect.poll(() => clickIn(page, ":popover-open", "force stop, discard edits")).toBe(true);
+  await expect
+    .poll(() => deskText(page), { timeout: 20_000 })
+    .toContain("Revit answers again, so nothing was stopped.");
+  await expect
+    .poll(() => verbsAt(page, SESSION_ID), { timeout: 20_000 })
+    .toEqual(["restart", "stop"]);
+  expect(await clickIn(page, "[data-desk-verbs]", "stop")).toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.querySelectorAll(":popover-open button")].map((b) => b.ariaLabel),
+      ),
+    )
+    .toEqual(["cancel", "stop, discard edits", "save and stop"]);
+  expect(sdk.asked().filter((line) => line.startsWith("session stop"))).toEqual([]);
+}, 90_000);
+
+test("Chromium: a force stop refused because the Revit check failed can be pressed again at once", async () => {
+  const frozen = sessionCensus([{ ...session, bridge: { ...session.bridge, unresponsive: true } }]);
+  const { page, sdk } = await openPage({ "session list": frozen }, "/settings?desk=whole");
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["force stop"]);
+  const press = async () => {
+    expect(await clickIn(page, "[data-desk-verbs]", "force stop")).toBe(true);
+    await expect.poll(() => clickIn(page, ":popover-open", "force stop, discard edits")).toBe(true);
+  };
+  const stops = () => sdk.asked().filter((line) => line.startsWith("session stop"));
+  const listing = (over: Partial<SdkReply>) =>
+    sdk.say({
+      replies: {
+        ...working,
+        "session list": { ...frozen, ...over },
+        "session stop": {
+          result: { id: SDK_SESSION_ID, state: "ok", phase: "stopped", legs: [] },
+        },
+      },
+    });
+  listing({ exitCode: 4, diagnostics: [{ code: "stand-in", detail: "no census" }] });
+  await press();
+  await expect.poll(() => deskText(page)).toContain("The SDK cannot verify one eligible session");
+  expect(stops()).toEqual([]);
+  await expect.poll(() => blockedVerbs(page)).toEqual([]);
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["force stop"]);
+  listing({});
+  await press();
+  await expect.poll(stops).toEqual([expect.stringContaining("--force")]);
+  await expect.poll(() => deskText(page)).toContain("The request ended.");
 }, 60_000);

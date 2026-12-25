@@ -503,6 +503,24 @@ const bindDiscard = Effect.fnUntraced(function* <I>(
   return { ...bound, prepared: { ...bound.prepared, openDocuments } };
 });
 
+const didNotClose = Effect.fnUntraced(function* (ctx: BindContext, process: NativeProcess) {
+  const receipts = yield* ctx.readReceipts({}).pipe(
+    Effect.tapCause((cause) => Effect.logWarning("Stop receipts are unreadable", cause)),
+    Effect.catchCause(() => Effect.succeed([])),
+  );
+  const last = receipts.find(({ key, input }) => {
+    if (key !== "instances.stop") return false;
+    const { force, session } = commands[key].input.safeParse(input).data ?? {};
+    return (
+      force === false &&
+      session?.process.pid === process.pid &&
+      session.process.processStartUtc === process.processStartUtc
+    );
+  });
+  if (!last || last.state === "unknown" || !("error" in last)) return false;
+  return last.error.includes("session.stop-blocked");
+});
+
 const controlledRequest = Effect.fn("Instances.controlledRequest")(function* (
   step: StepRunner,
   key: string,
@@ -1192,7 +1210,14 @@ export function instancesExecutors(
               };
             }
             const discards = input.force && input.unsaved === "discard";
-            return yield* bindDiscard(config, ctx, input, input.session, discards);
+            const bound = yield* bindDiscard(config, ctx, input, input.session, discards);
+            const answers = bound.consumes.some((item) => item.kind === "census");
+            if (!input.force || !answers || (yield* didNotClose(ctx, input.session.process)))
+              return bound;
+            Option.getOrUndefined(yield* Effect.serviceOption(MachineOwner))?.notify();
+            return yield* productRefusal(
+              "Revit answers again, so nothing was stopped. Stop it normally: save first, or discard edits.",
+            );
           }),
         run: (p, step) => {
           if ("gone" in p) {

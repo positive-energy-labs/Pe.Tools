@@ -74,6 +74,34 @@ export function fakeSdk(dir: string) {
   };
 }
 
+export const openModel = (over: Partial<DocumentInfo> = {}): DocumentInfo => ({
+  centralFreshnessAtObservation: null,
+  centralPath: null,
+  changeRevision: 1,
+  fence: { incarnationId: "inc-1", keyEpoch: 1, openId: "open-Tower" },
+  hosts: null,
+  isActive: true,
+  isCloud: false,
+  isDetached: false,
+  isFamily: false,
+  isWorkshared: false,
+  key: "doc-tower" as DocumentInfo["key"],
+  kind: "project",
+  modelGuid: null,
+  observedAtUtc: "2026-12-24T10:00:00.000Z",
+  openId: "open-Tower",
+  path: "/models/Tower.rvt",
+  persistence: null,
+  projectGuid: null,
+  region: null,
+  source: "doc-tower" as DocumentInfo["source"],
+  stamp: { isModified: true, saves: 1 },
+  supportedActions: null,
+  title: "Tower",
+  window: null,
+  ...over,
+});
+
 export const openRevit = (
   world: { readonly id: string; readonly pid: number; readonly processStartUtc: string },
   documents: readonly DocumentInfo[],
