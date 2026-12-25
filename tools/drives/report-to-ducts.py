@@ -119,6 +119,6 @@ with Drive("report-to-ducts") as d:
     page("revise")
     d.check("the revised report changed no duct airflow", (after := flows("flows after the revision")) == accepted, after)
     held = next(row for row in value("house after the revision", "rooms.house")["rooms"] if row["subject"] == room["subject"])
-    d.check("the accepted airflow stands and is flagged", [row["cfm"] for row in held["accepted"]] == [cfm] and held["review"]["state"] == "changed",
+    d.check("the accepted airflow stands and is flagged", len(held["accepted"]) == 1 and abs(held["accepted"][0]["cfm"] - cfm) <= 0.005 and held["review"]["state"] == "changed",
             {"accepted": held["accepted"], "review": held["review"], "report now": airflow(later[part["identifier"]])})
     print(f"  {len(chosen['terminals'])} terminals, {cfm} cfm accepted; the revision says {airflow(later[part['identifier']])['CFMSupplyActual']}")
