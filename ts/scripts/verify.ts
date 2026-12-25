@@ -127,6 +127,30 @@ const stages: Stage[] = [
     ],
   },
 ];
+const csharpTests = ["Pe.Shared.Portable.Tests", "Pe.Shared.Tests"];
+stages.push(
+  ...csharpTests.map(
+    (project, at): Stage => ({
+      name: `test ${project}`,
+      cwd: ROOT,
+      command: [
+        ...(noRestore ? ([] as const) : sdkSource),
+        "dotnet",
+        "test",
+        `dotnet/${project}/${project}.csproj`,
+        "-c",
+        "Debug.R25",
+        ...(noRestore ? ["--no-restore"] : []),
+        "-v:q",
+        "-nologo",
+        "--",
+        "RunConfiguration.TreatNoTestsAsError=true",
+      ],
+      cpus: 2,
+      after: csharpTests.slice(0, at).map((earlier) => `test ${earlier}`),
+    }),
+  ),
+);
 if (!modelsPassed)
   stages.push({
     name: modelStage,

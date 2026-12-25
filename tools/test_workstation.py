@@ -4,6 +4,7 @@ import json
 import ntpath
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -277,6 +278,50 @@ class SdkSourceDisplayTests(unittest.TestCase):
             self.assertIn("github", shown)
 
 
+class GeneratedFileMergeTests(unittest.TestCase):
+    TABLE = "ts/packages/host-contracts/src/agent/generated/command-axes.generated.ts"
+
+    def merge(self, ours, theirs, old_driver=False):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        table = root / self.TABLE
+        table.parent.mkdir(parents=True)
+        shutil.copy(Path(workstation.__file__).parents[1] / ".gitattributes", root)
+        git(root, "init", "-q", "-b", "ours")
+        for key, value in {"user.name": "t", "user.email": "t@example.invalid", "core.hooksPath": ""}.items():
+            git(root, "config", key, value)
+        if old_driver:
+            git(root, "config", "merge.regen.driver", "true")
+
+        def commit(rows):
+            table.write_text("".join(f"{row}\n" for row in rows), encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "--allow-empty", "-m", "rows")
+
+        base = ["a", "b", "c", "d", "e", "f"]
+        commit(base)
+        git(root, "switch", "-q", "-c", "theirs")
+        commit(base + theirs)
+        git(root, "switch", "-q", "ours")
+        commit(ours + base)
+        code = subprocess.run(["git", "merge", "-q", "--no-edit", "theirs"], cwd=root, capture_output=True).returncode
+        unmerged = workstation.git_text(root, "diff", "--name-only", "--diff-filter=U")
+        rows = table.read_text(encoding="utf-8").split()
+        return code, unmerged, [row for row in rows if row not in base]
+
+    def test_both_sides_changed_stops_with_a_conflict(self):
+        for old_driver in (False, True):
+            with self.subTest(old_driver=old_driver):
+                self.assertEqual((1, self.TABLE, ["ours"]), self.merge(["ours"], ["theirs"], old_driver))
+
+    def test_one_side_changed_merges_clean(self):
+        for old_driver in (False, True):
+            with self.subTest(old_driver=old_driver):
+                self.assertEqual((0, "", ["theirs"]), self.merge([], ["theirs"], old_driver))
+                self.assertEqual((0, "", ["ours"]), self.merge(["ours"], [], old_driver))
+
+
 class CloneWiringTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -297,10 +342,11 @@ class CloneWiringTests(unittest.TestCase):
         self.assertEqual("", self.config("core.hooksPath"), "a check must not write")
         self.assertFalse(os.path.lexists(self.root / ".claude/skills"), "a check must not write")
 
+        git(self.root, "config", "merge.regen.driver", "true")
         fixed = {w.check: w for w in workstation.clone_wiring(self.root, fix=True)}
         self.assertEqual({"fixed"}, {w.state for w in fixed.values()})
         self.assertEqual(self.hooks, self.config("core.hooksPath"))
-        self.assertEqual("true", self.config("merge.regen.driver"))
+        self.assertEqual("", self.config("merge.regen.driver"), "setup removes the driver older setups wrote")
         link = self.root / ".claude/skills"
         self.assertTrue(workstation.is_link(link))
         self.assertTrue((link / "demo/SKILL.md").is_file())
