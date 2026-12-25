@@ -59,9 +59,10 @@ export function RevitGroup({
   const desk = useDeskDoor();
   const sessions = machine.revit.sessions;
   const selected = session ? sessions?.filter((entry) => keyOf(entry) === session) : sessions;
+  const bridgeId = session && selected?.[0]?.attachment?.session;
   return (
     <div className="flex flex-col gap-2" aria-label="Revit runtime">
-      {desk && <Button kind="quiet" label="Show the desk" onPress={() => desk.reveal(session)} />}
+      {desk && <Button kind="quiet" label="Show the desk" onPress={() => desk.reveal(bridgeId)} />}
       {sessions === null ? (
         machine.legs.sessions?.error ? (
           <OutcomeLine
