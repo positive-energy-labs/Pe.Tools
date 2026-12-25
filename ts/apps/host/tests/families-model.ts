@@ -29,7 +29,7 @@ const diagnostic = (code: string, path: string, message: string) => ({
   suggestion: null,
 });
 
-export function familyModel() {
+function familyModel() {
   const held: Record<string, Values> = {
     [SUPPLY]: { Model: "SD-20", Manufacturer: "First" },
     [GRILLE]: { Model: "RG-10", Manufacturer: "First" },
