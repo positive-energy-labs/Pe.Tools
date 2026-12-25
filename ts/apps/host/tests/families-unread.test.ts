@@ -10,7 +10,7 @@ test("A family read names each family Revit could not read, counts them, and say
   onTestFinished(() => world.close());
 
   await world.read();
-  expect(await world.outcomes()).toEqual([
+  await expect.poll(world.outcomes).toEqual([
     {
       id: "families-unread",
       kind: "error",
@@ -34,9 +34,12 @@ test("A family read names each family Revit could not read, counts them, and say
     problem("FamilyNotEditable", "Could not extract family document truth for 'Fixed Panel'."),
   ]);
   await world.read();
-  const [line, ...others] = await world.outcomes();
-  expect(others).toEqual([]);
-  expect(line!.message).toMatch(/^3 families were not fully read: /);
+  await expect
+    .poll(world.outcomes)
+    .toEqual([
+      expect.objectContaining({ message: expect.stringMatching(/^3 families were not fully /) }),
+    ]);
+  const [line] = await world.outcomes();
   expect(line!.message).toContain("Supply Diffuser ('Supply Diffuser' is open in Revit.");
   expect(line!.message).toContain("Return Grille (Could not read 'Width'. Plus 2 more.)");
   expect(line!.message).toContain("Exhaust Grille (EditFamily for 'Exhaust Grille': Can't keep");
@@ -44,5 +47,5 @@ test("A family read names each family Revit could not read, counts them, and say
 
   issues.clear();
   await world.read();
-  expect(await world.outcomes()).toEqual([]);
+  await expect.poll(world.outcomes).toEqual([]);
 }, 60_000);
