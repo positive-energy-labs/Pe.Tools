@@ -19,7 +19,7 @@ import {
   type Near,
 } from "../../kernel/inferred-joins.ts";
 import type { Blocker, EndRuling, FanPortRef, HealProposal, PathEnd, Side } from "./types.ts";
-import { proposeHeals, rulingFor } from "./heal.ts";
+import { acceptedJoin, proposeHeals } from "./heal.ts";
 import { elementLabeler } from "../../element-label.ts";
 import { elementSubject } from "../../work-subject.ts";
 
@@ -626,7 +626,9 @@ export function walkFrom(
       .sort(
         (x, y) => x.gapIn - y.gapIn || x.elementId - y.elementId || x.connector - y.connector,
       )[0];
-    const accepted = proposal && rulingFor(proposal.pair, opts.rulings ?? []) === "accept";
+    const accepted = Boolean(
+      proposal && acceptedJoin(proposal.pair, proposal.gapIn, opts.rulings ?? []),
+    );
     const cause = subjectKey(best ? "inferred-join" : "open-end", st.el, c.index);
     const sameAuto = proposal && auto?.pair.every((p) => proposal.pair.includes(p));
     const autoShadowedByExternal = Boolean(

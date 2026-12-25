@@ -106,7 +106,7 @@ function fixture() {
   });
 }
 
-it("extends a join on the assumed walk, charges gap friction, and only an accepted ruling completes known ESP", () => {
+it("extends a join on the assumed walk, charges gap friction, and a rejected ruling drops the proposal", () => {
   const snapshot = fixture();
   const calcSnapshot1 = withHealth(snapshot);
   const input = {
@@ -133,13 +133,6 @@ it("extends a join on the assumed walk, charges gap friction, and only an accept
     8,
   );
   expect(snapshot.segments[0]!.connectors[1]!.peer).toEqual({ kind: "vacant" });
-  const accepted = buildCalc({
-    ...input,
-    inputs: inputsFor(input.snapshot, { rulings: [{ pair: proposal.pair, verdict: "accept" }] }),
-  });
-  expect(accepted.blockers).toEqual([]);
-  expect(accepted.totals.requiredEspInWg).toBeCloseTo(expected, 6);
-  expect(accepted.basis).not.toBe(sheet.basis);
   const rejected = buildCalc({
     ...input,
     inputs: inputsFor(input.snapshot, { rulings: [{ pair: proposal.pair, verdict: "reject" }] }),
@@ -164,6 +157,21 @@ function tappedMain() {
   );
   return withHealth(snapshot);
 }
+const closeGap = <T extends ReturnType<typeof withHealth>>(s: T, gapIn: number): T => ({
+  ...s,
+  issues: s.issues.map((i) => ({
+    ...i,
+    ...(i.near && {
+      near: {
+        ...i.near,
+        ports: i.near.ports.map((p) => (p.gapIn > 6 ? { ...p, gapIn } : p)),
+        bodies: i.near.bodies.map((b) =>
+          b.tapGapIn != null && b.tapGapIn > 6 ? { ...b, tapGapIn: gapIn } : b,
+        ),
+      },
+    }),
+  })),
+});
 
 it("proposes a duct-body tap and walks on through the landing duct both ways (R-Q4); the proposed tap is a fitting priced per path", () => {
   const calcSnapshot2 = tappedMain();
@@ -223,9 +231,11 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
     6,
   );
   expect(priced.totals.requiredEspInWg).toBeNull();
+  const nearTap = closeGap(input.snapshot, 4);
   const accepted = buildCalc({
     ...input,
-    inputs: inputsFor(input.snapshot, {
+    snapshot: nearTap,
+    inputs: inputsFor(nearTap, {
       endCfm: { 300: 50, 400: 50 },
       fittingDrops: {
         [keyed(`proposed:${proposal.pair.join("|")}>300`)]: 0.02,
@@ -325,13 +335,14 @@ it("occupied mouths require a risky tee, preserve both branches, and cross-air-t
     ),
   ).toBe(true);
   for (const c of snapshot.segments[1]!.connectors) c.classification = "ReturnAir";
-  const silent = walkFrom(graphOf(withHealth(snapshot)), snapshot.nodes[0]!, 0, {
+  const cross = closeGap(withHealth(snapshot), 4.8);
+  const silent = walkFrom(graphOf(cross), snapshot.nodes[0]!, 0, {
     roster,
     assumeHeals: true,
   });
   expect(silent.heals).toEqual([]);
   expect([...silent.blockers.values()].some((b) => b.proposal)).toBe(false);
-  const walk = walkFrom(graphOf(withHealth(snapshot)), snapshot.nodes[0]!, 0, {
+  const walk = walkFrom(graphOf(cross), snapshot.nodes[0]!, 0, {
     roster,
     assumeHeals: true,
     rulings: [{ pair: p.pair, verdict: "accept" }],
@@ -469,7 +480,7 @@ it("derived served-terminal flow supplies assumed ESP, preserves missing designe
 it("an accepted pair takes priority over a nearer automatic join", () => {
   const snapshot = fixture();
   snapshot.nodes.push(node(250, "terminal", [port(0, [4.1, 0, 0], [-1, 0, 0], null)], 50));
-  const calcSnapshot5 = withHealth(snapshot);
+  const calcSnapshot5 = closeGap(withHealth(snapshot), 4.8);
   const input = {
     snapshot: calcSnapshot5,
     inputs: inputsFor(calcSnapshot5),

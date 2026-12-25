@@ -3,7 +3,8 @@ import type { decisionsCommands, RecordedStanding } from "@pe/host-contracts/age
 import type { DecisionKey, DecisionSubject } from "@pe/host-contracts/agent/decision-key";
 import type { z } from "zod";
 import { elementLabeler } from "./element-label.ts";
-import { endOfSubject, subjectOfEnd } from "./rulings.ts";
+import { endOfSubject, rulingDecision, subjectOfEnd } from "./rulings.ts";
+import { JOIN_KEY } from "./calc/inputs.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 export const DUCT_ENDS = "ducts.ends";
@@ -67,6 +68,20 @@ export function ductEnds(snapshot: Pick<DuctSnapshot, "nodes" | "segments">) {
       };
     },
   };
+}
+
+export function joinDecision(
+  snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
+  pair: readonly [string, string],
+  why = "",
+) {
+  const byId = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.id, e]));
+  const key = rulingDecision("assumptions", JOIN_KEY(byId, pair));
+  const { read, evidence } = ductEnds(snapshot);
+  const label = `${endsOf(key)
+    .map((e) => read(e)?.label)
+    .join(" and ")} treated as joined`;
+  return { kind: "value" as const, key, label, value: "connect", why, ...evidence(key) };
 }
 
 type Send = (

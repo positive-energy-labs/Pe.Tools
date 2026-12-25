@@ -40,6 +40,9 @@ import { rosterInputs } from "@pe/ducts-domain/roster-inputs";
 import { z } from "zod";
 import { firmLayer, workLayer } from "../ducts-inputs.ts";
 import { acquireDuctWalk } from "../walk-owner.ts";
+import { countedJoins } from "../duct-systems/ruling-reviews.ts";
+import { withRecorded } from "@pe/ducts-domain/rulings";
+import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 
 import { followAcceptedJoins, mergeFar } from "@pe/ducts-domain/calc/joins";
 
@@ -116,8 +119,8 @@ const project = <A>(make: () => A) =>
 const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
   const revit = yield* RevitRead;
   const saved = yield* readValue(designLayers, request.target);
-  const { design } = saved,
-    work = workLayer(design, { ducts: saved.revision, fans: saved.fansRevision });
+  const revs = { ducts: saved.revision, fans: saved.fansRevision };
+  const work = workLayer(saved.design, revs);
   const criteria = resolveCriteria(work, firmLayer(saved.firm, saved.settings));
   const searchBounds = {
     candidateBoxIn: criteria.healBoxIn.value,
@@ -146,10 +149,11 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
   if (!response.version || !tables.version)
     return yield* readFailure("Ducts read did not return an observation version");
   const catalog = yield* readValue(ductsCoreReads.catalogs, { target: request.target });
+  const base = ductsDesign(saved.ducts, saved.fans);
   const layersOf = (snapshot: z.infer<typeof snapshotSchema>) => ({
     terminalFlow: flow.terminalFlow,
     snapshot,
-    work,
+    work: workLayer(withRecorded(base, countedJoins(snapshot, saved.decisions), saved.rooms), revs),
     versions: { Work: saved.revision },
     firm: firmLayer(saved.firm, saved.settings),
     catalogs: catalog.tables,
