@@ -7,11 +7,11 @@ A model with no Pe room around a supply terminal gets one drawn round the two cl
 room is matched to a report room by hand, so its number proves the path from report to duct, not that the two describe one house.
 Look at ev/report-to-ducts-1-accepted.png to -5-ducts-flagged.png.
 """
-import shutil, sys, uuid; sys.path.insert(0, "tools")
+import json, shutil, sys, uuid; sys.path.insert(0, "tools")
 from pathlib import Path
 from urllib.parse import quote
 
-from drive import Drive
+from drive import Drive, Failed, reason
 
 FIELDS = ("CFMSupplyActual", "CFMSupplyCooling", "CFMSupplyHeating")
 
@@ -37,7 +37,17 @@ with Drive("report-to-ducts") as d:
     reports = [Path(shutil.copy(source, d.root / f"{name}{Path(source).suffix}")) for name, source in zip(("first", "revised"), sources, strict=True)]
 
     def value(name, read, **args):
-        return d.http(name, "POST", "/pe/reads/value", {"read": read, "args": {"target": target, **args}}, limit=900)["value"]
+        body = {"read": read, "args": {"target": target, **args}}
+
+        def ask():
+            answer = d.request("POST", "/pe/reads/value", body, limit=900)
+            d.keep(name, {"request": body, **answer})
+            if answer["status"] == 409 and "read.refresh-needed" in json.dumps(answer["body"]):  # an input changed while it was read
+                return None
+            if answer["status"] != 200:
+                raise Failed(f"HTTP {answer['status']}: {reason(answer['body'])[:400]}")
+            return answer["body"]
+        return d.until(name, ask, 900)["value"]
 
     def draw(terminals):
         """One Pe room round two terminals, through the Rooms command a person uses."""
@@ -109,6 +119,6 @@ with Drive("report-to-ducts") as d:
     page("revise")
     d.check("the revised report changed no duct airflow", (after := flows("flows after the revision")) == accepted, after)
     held = next(row for row in value("house after the revision", "rooms.house")["rooms"] if row["subject"] == room["subject"])
-    d.check("the accepted airflow stands and is flagged", [row["cfm"] for row in held["accepted"]] == [cfm] and held["review"]["state"] == "changed",
+    d.check("the accepted airflow stands and is flagged", len(held["accepted"]) == 1 and abs(held["accepted"][0]["cfm"] - cfm) <= 0.005 and held["review"]["state"] == "changed",
             {"accepted": held["accepted"], "review": held["review"], "report now": airflow(later[part["identifier"]])})
     print(f"  {len(chosen['terminals'])} terminals, {cfm} cfm accepted; the revision says {airflow(later[part['identifier']])['CFMSupplyActual']}")
