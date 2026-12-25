@@ -700,6 +700,64 @@ describe("openWork real adapter invariants", () => {
     stop();
   });
 
+  test("a cell edit sent before the last one is read back is taken, and one that would cover someone else's change is refused", async () => {
+    const { client: feedClient, current } = makeFeed();
+    const cells = { revision: 4, sent: [] as number[] };
+    let reads: Promise<void> = Promise.resolve();
+    const pe = createPeClient("", async (_url, init) => {
+      if (init?.method === "GET") {
+        await reads;
+        const { revision } = cells;
+        return Response.json({ doc: { note: `r${revision}` }, revision, seq: 10, problems: [] });
+      }
+      const [seen] = (JSON.parse(String(init?.body)) as { seen: { revision: number }[] }).seen;
+      cells.sent.push(seen!.revision);
+      if (seen!.revision !== cells.revision)
+        return Response.json({
+          ok: false,
+          code: "stale_revision",
+          error: `Its draft moved to r${cells.revision} after you read r${seen!.revision}`,
+        });
+      cells.revision += 1;
+      return Response.json({ ok: true, drafts: [{ key, revision: cells.revision }] });
+    });
+    const work = openWork(key, workSchema, { feed: feedClient, client: pe });
+    const stop = work.start();
+    current().emit("ping", { seq: 1 });
+    await flush();
+    const write = (note: string) =>
+      work.edit([{ target: { at: "cell", product: "rooms", cell: "note" }, value: note }]);
+
+    const readBack = deferred<void>();
+    reads = readBack.promise;
+    expect(await Promise.all([write("a"), write("b")])).toEqual([
+      { ok: true, revision: 5 },
+      { ok: true, revision: 6 },
+    ]);
+    await flush();
+    expect(await write("c")).toEqual({ ok: true, revision: 7 });
+    expect(work.get().value?.revision).toBe(4);
+
+    cells.revision = 8;
+    current().emit("fact", {
+      seq: 11,
+      event: { kind: "work", dep, key: wKey, revision: 8 },
+    });
+    await flush();
+    expect(await write("d")).toMatchObject({
+      ok: false,
+      stale: true,
+      error: "Its draft moved to r8 after you read r7",
+    });
+    expect(cells).toEqual({ revision: 8, sent: [4, 5, 6, 7] });
+
+    readBack.resolve();
+    await flush();
+    expect(work.get().value?.doc).toEqual({ note: "r8" });
+    expect(await write("d")).toEqual({ ok: true, revision: 9 });
+    stop();
+  });
+
   test("P-011: queued edit B uses edit A's accepted revision after stop() while UI snapshot stays frozen with 0 post-stop GETs", async () => {
     const { client: feedClient, current } = makeFeed();
     const writeAGate = deferred<Response>();
