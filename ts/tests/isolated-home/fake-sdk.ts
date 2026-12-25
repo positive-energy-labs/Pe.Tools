@@ -48,7 +48,7 @@ const asked = args.indexOf("--request-id");
 const envelope = {
   binary: { assembly: null, hostExecutable: null, informationalVersion: "0.0.0-test", origin: "checkout", sha256: null },
   command: { commandManifest: null, commandRoot: process.cwd(), commandRule: "checkout", cwd: process.cwd() },
-  contract: { hash: "0".repeat(64), sdkVersion: "0.1.0-beta.259" },
+  contract: { hash: "0".repeat(64), sdkVersion: "0.1.0-beta.260" },
   diagnostics: diagnostics.map((d) => ({ data: null, fix: null, ...d })),
   effect: null, exitCode, guide: "", nextSteps: [], related: [],
   resolved: { buildStamp: "test", how: null, id: revit.id, installedRoot: null, observedAtUtc: revit.observedAtUtc, origin: "checkout", payload: null, pid: revit.process.pid, processStartUtc: revit.process.processStartUtc, sourceRoot: null },
