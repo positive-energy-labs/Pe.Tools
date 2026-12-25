@@ -48,7 +48,7 @@
   },
   "devDependencies": {
     "@pe/loads-contract": "workspace:*",
-    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.259.tgz",
+    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.260.tgz",
     "@types/node": "^25.6.2",
     "@types/ws": "catalog:",
     "tsx": "catalog:",

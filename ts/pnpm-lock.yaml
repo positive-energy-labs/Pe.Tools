@@ -246,8 +246,8 @@ importers:
         specifier: workspace:*
         version: link:../../products/loads/contract
       '@pe/revit-client':
-        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.259.tgz
-        version: file:../sdk/pe-revit-client-0.1.0-beta.259.tgz
+        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.260.tgz
+        version: file:../sdk/pe-revit-client-0.1.0-beta.260.tgz
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.2
@@ -444,8 +444,8 @@ importers:
   packages/host-contracts:
     dependencies:
       '@pe/revit-client':
-        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.259.tgz
-        version: file:../sdk/pe-revit-client-0.1.0-beta.259.tgz
+        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.260.tgz
+        version: file:../sdk/pe-revit-client-0.1.0-beta.260.tgz
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -2307,9 +2307,9 @@ packages:
     resolution: {integrity: sha512-titLmukUt/h8ho7Svlf0xSBjoy2ccZKrXjpXpZCj+v6V4CJccC2KyP45BLSCMx8YIpifMyiDyUptM4+5sruKbQ==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
-  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.259.tgz':
-    resolution: {integrity: sha512-EtkYZPfBuGAl+ZwwzOkg4wVbsdce6YRjJBlcir8QoihUSnQURZVQzhx3X+XMa4rRoBbAb63MgjQXiBd0BLqu2g==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.259.tgz}
-    version: 0.1.0-beta.259
+  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.260.tgz':
+    resolution: {integrity: sha512-1kPgleAsRNxFRmDtA2GWRHNP4acW/8VW7Q1spM2NAKM3qZeQIZ3mt2fe+/EbYy8mdWBJbJlzuIWRV/MIUSkDPQ==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.260.tgz}
+    version: 0.1.0-beta.260
 
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
@@ -5722,7 +5722,7 @@ snapshots:
 
   '@oxlint/plugins@1.68.0': {}
 
-  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.259.tgz': {}
+  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.260.tgz': {}
 
   '@polka/url@1.0.0-next.29': {}
 
