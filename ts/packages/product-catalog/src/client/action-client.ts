@@ -260,7 +260,8 @@ export class ActionResultError extends Error {
         "error" in action
           ? action.error
           : action.state === "detached"
-            ? `this client stopped waiting; the run is not cancelled and its receipt is kept. Read it with action.read { "id": "${action.id}" } (pea host call --key action.read --request-file <json>)`
+            ? (action.reason ??
+              `this client stopped waiting; the run is not cancelled and its receipt is kept. Read it with action.read { "id": "${action.id}" } (pea host call --key action.read --request-file <json>)`)
             : "outcome pending"
       }`,
     );

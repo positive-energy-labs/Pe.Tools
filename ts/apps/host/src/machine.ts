@@ -15,12 +15,14 @@ import {
   decodeVerbEnvelope,
   docListArgv,
   doctorArgv,
+  sessionDialogsArgv,
   sessionListArgv,
   type DocHoldingsListResult,
   type DocListResult,
   type DoctorResult,
   type Envelope,
   type ProcessIdentity,
+  type SessionDialogsResult,
   type SessionObservation as SdkSessionObservation,
 } from "@pe/host-contracts/pe-revit-contract";
 
@@ -600,6 +602,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   return {
     start,
     notify,
+    scanSessions: sources.sessions,
     roster: sources.attachments,
     current: readRetainedYears,
     withFreshHoldings,
@@ -651,7 +654,10 @@ function processOf(row: SessionObservation): ProcessIdentity | null {
 }
 const processKey = (process: ProcessIdentity) => `${process.pid}:${process.processStartUtc}`;
 const bridgeAnswering = (row: SessionObservation) =>
-  (row.case === "controlled-active" && row.bridge.bridge === "ready" && !row.bridge.unresponsive) ||
+  (row.case === "controlled-active" &&
+    row.bridge.bridge === "ready" &&
+    !row.bridge.unresponsive &&
+    !row.dialogs) ||
   (row.case === "observed-active" && row.bridge.bridge === "answering");
 const matches = (
   attachment: AttachmentRead,
@@ -730,9 +736,43 @@ export function machineSources(
             .map((error) => `PID ${error.candidatePid}: ${error.detail}`)
             .join("; ")}`,
         );
-      return yield* parsed(() =>
+      const rows = yield* parsed(() =>
         result.sessions.map((row) => machineSessionObservationSchema.parse(row)),
       );
+      return yield* Effect.forEach(rows, (row): Effect.Effect<SessionObservation> => {
+        if (
+          row.case !== "controlled-active" ||
+          row.dialogs ||
+          row.bridge.bridge !== "ready" ||
+          row.bridge.phase !== "dialog-waiting"
+        )
+          return Effect.succeed(row);
+        const m = row.bridge.modal;
+        const fallback = [
+          {
+            childTexts: [],
+            handle: String(m?.handle ?? ""),
+            identity: null,
+            modal: true,
+            title: m?.title ?? "",
+            windowClass: m?.class ?? "",
+          },
+        ];
+        return sdk<SessionDialogsResult>(config, sessionDialogsArgv({ pid: row.process.pid })).pipe(
+          Effect.map(({ result: d }) =>
+            d.state === "ok" &&
+            d.pid === row.process.pid &&
+            d.processStartUtc === row.process.processStartUtc
+              ? (d.windows ?? []).filter((w) => w.modal)
+              : [],
+          ),
+          Effect.catch(() => Effect.succeed([])),
+          Effect.map((wins) => ({
+            ...row,
+            dialogs: { state: "ok", windows: wins.length ? wins : fallback },
+          })),
+        );
+      });
     }),
     documents: Effect.fn("machine.documents")(function* (process: ProcessIdentity) {
       const envelope = yield* sdk<DocListResult>(config, docListArgv({ pid: process.pid }));

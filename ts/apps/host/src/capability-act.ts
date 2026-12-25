@@ -4,6 +4,7 @@ import {
   actionReceiptSchema,
   canonicalRouteInput,
   capabilityActOutcomeSchema,
+  dialogWords,
   doCapabilityKindOf,
   documentActTargetSchema,
   documentKeySchema,
@@ -31,6 +32,7 @@ import {
   type DocumentKey,
   type ExecutionTarget,
   type JsonValue,
+  type Machine,
 } from "@pe/host-contracts/agent";
 import { Effect, Option } from "effect";
 import { randomUUID } from "node:crypto";
@@ -136,7 +138,11 @@ export function resolveOperationIntent(key: string) {
 function executionOutcome(key: string, raw: unknown): CapabilityActOutcome {
   if (raw && typeof raw === "object" && "state" in raw && raw.state === "detached") {
     const id = "id" in raw && typeof raw.id === "string" ? raw.id : undefined;
-    return actRefusal("capability.pending", `Result unconfirmed. Recover ${id ?? ""}.`, id);
+    const say =
+      "reason" in raw && typeof raw.reason === "string"
+        ? raw.reason
+        : `Result unconfirmed. Recover ${id ?? ""}.`;
+    return actRefusal("capability.pending", say, id);
   }
   const receipt = actionReceiptSchema.safeParse(raw).data;
   if (!key.startsWith("revit:"))
@@ -181,6 +187,7 @@ export type CapabilityActPorts = {
   readonly journal: ActionJournal["Service"];
   readonly runs: RunRegistry["Service"];
   readonly workspace: RouteWorkspace;
+  readonly machine?: () => Machine;
   readonly readInstances: (input: SdkReading) => Effect.Effect<unknown, unknown>;
   readonly pages: (scope: HostSessionScope) => Promise<readonly Capability[]>;
   readonly script: (
@@ -241,11 +248,32 @@ export async function actCapability(
       `Command '(none)' does not declare Internal leaf '${operation}'`,
     );
 
+  const waitDialog = ({ id, target }: ActionReceipt) =>
+    !ports.machine || (target.kind !== "session" && target.kind !== "document")
+      ? Effect.never
+      : Effect.gen(function* () {
+          for (;;) {
+            const s = (ports.machine!().revit.sessions ?? []).find((x) =>
+              target.session
+                ? x.attachment?.session === target.session
+                : target.kind === "document" &&
+                  x.attachment?.documents?.some((d) => d.key === target.key),
+            );
+            if (s?.row.case === "controlled-active" && s.row.dialogs)
+              return {
+                state: "detached" as const,
+                id,
+                reason: `Revit waits on ${dialogWords(s.row.dialogs)}. Answer it in Revit.${caller.kind === "pea" ? " Do not send this action again." : ""} Recover ${id}.`,
+              };
+            yield* Effect.sleep("1 second");
+          }
+        });
+
   const settle = (row: ActionReceipt) =>
     row.state !== "running"
       ? row
       : run(
-          journal.wait(row.id).pipe(
+          Effect.race(journal.wait(row.id), waitDialog(row)).pipe(
             Effect.timeoutOption(Math.max(1, waitBudgetMs(row.key, row.input, options?.timeoutMs))),
             Effect.map((s) =>
               Option.isSome(s) ? s.value : { state: "detached" as const, id: row.id },

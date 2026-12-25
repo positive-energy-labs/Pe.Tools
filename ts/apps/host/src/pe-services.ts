@@ -4,6 +4,7 @@ import {
   sdkReadingSchema,
   shellTimelineArgsSchema,
   type FeedDep,
+  type MachineSession,
 } from "@pe/host-contracts/agent";
 import { outwardSendsKind } from "@pe/host-contracts/node/outward-sends";
 import type { OutwardSend } from "@pe/host-contracts/outward-sends";
@@ -55,7 +56,7 @@ import { openHostCatalog } from "./host-catalog.ts";
 import { openShellState } from "./places.ts";
 
 import { projectHomeKey, type FleetDocument } from "@pe/host-core/fleet";
-import { Context, Effect, FiberSet, Layer, Stream } from "effect";
+import { Clock, Context, Effect, FiberSet, Layer, Schedule, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 import { unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
@@ -530,6 +531,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       journal,
       runs,
       workspace: hostWork.workspace,
+      machine: machine.current,
       readInstances,
       pages: async (scope) => {
         const pointer = scope.documentKey ? await scopedPointer(scope) : null;
@@ -628,6 +630,26 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       changed();
     };
   });
+  const dialogSig = (rows: readonly MachineSession["row"][] | undefined) =>
+    (rows ?? [])
+      .flatMap((r) =>
+        r.case === "controlled-active" && r.dialogs
+          ? [JSON.stringify([r.process.pid, r.dialogs])]
+          : [],
+      )
+      .join("|");
+  yield* Effect.forkScoped(
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const published = dialogSig(machine.current().revit.sessions?.map((s) => s.row));
+      const running = (yield* journal.read({})).some(
+        (r) => r.state === "running" && now - Date.parse(r.startedAt) >= 3_000,
+      );
+      if (!running && !published) return;
+      const rows = yield* machine.scanSessions().pipe(Effect.catch(() => Effect.succeed(null)));
+      if (rows && dialogSig(rows) !== published) machine.notify();
+    }).pipe(Effect.repeat(Schedule.spaced("3 seconds"))),
+  );
   yield* bindShellInventory(
     fleet,
     shell,
