@@ -552,13 +552,7 @@ Result(new { made = true });
         """Send one action and follow it to its end. `target` is a document() row, a raw target, or the Host.
         With `refused`, the action must be refused or fail, and its reason must contain that text."""
         with self.step(name) as row:
-            target = (target or {"kind": "host"}).get("target", target or {"kind": "host"})
-            admission = {"id": str(uuid.uuid4()), "key": command, "target": target, "input": input}
-            answer = self.request("POST", "/actions", admission)
-            receipt = answer["body"] if answer["status"] in (200, 202) else {"state": "refused", **answer}
-            deadline = time.monotonic() + limit
-            while receipt["state"] == "running" and time.monotonic() < deadline:
-                receipt = self.request("GET", f"/actions?id={admission['id']}&wait=10000")["body"][0]
+            admission, receipt = self.follow(command, input, target, limit)
             row["evidence"] = str(self.keep(name, {"admission": admission, "receipt": receipt}))
             state, why = receipt["state"], reason(receipt.get("body", receipt))[:400]
             stopped = refused is not None and state in ("refused", "failed") and refused.lower() in why.lower()
@@ -569,6 +563,17 @@ Result(new { made = true });
                              f"POST /actions {command} {json.dumps(input)}", text_of(receipt))
             self.last = receipt
             return receipt
+
+    def follow(self, command: str, input: dict, target: dict | None = None, limit: float = 600) -> tuple[dict, dict]:
+        """Send one action and wait for its end, whatever that is. Returns what was sent and the receipt; `act` is the step."""
+        target = (target or {"kind": "host"}).get("target", target or {"kind": "host"})
+        admission = {"id": str(uuid.uuid4()), "key": command, "target": target, "input": input}
+        answer = self.request("POST", "/actions", admission)
+        receipt = answer["body"] if answer["status"] in (200, 202) else {"state": "refused", **answer}
+        deadline = time.monotonic() + limit
+        while receipt["state"] == "running" and time.monotonic() < deadline:
+            receipt = self.request("GET", f"/actions?id={admission['id']}&wait=10000")["body"][0]
+        return admission, receipt
 
     def script(self, name: str, source: str | Path, doc: dict, *, input=None, rollback: bool = False,
                limit: float = 600):

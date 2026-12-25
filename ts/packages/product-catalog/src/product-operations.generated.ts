@@ -6,16 +6,18 @@ import { product as product1 } from "@pe/ducts-contract/product";
 import { product as product2 } from "@pe/ducts-contract/product/fans";
 import { product as product3 } from "@pe/loads-contract/product";
 import { product as product4 } from "@pe/rooms-contract/product";
+import { product as product5 } from "@pe/sizing-contract/product";
 // A product key that is also a platform key would replace it in the spread below, so it fails `tsc` here.
 true satisfies keyof typeof product0.local & keyof typeof builtinLocalSchemas extends never ? true : never;
 true satisfies keyof typeof product1.local & keyof typeof builtinLocalSchemas extends never ? true : never;
 true satisfies keyof typeof product2.local & keyof typeof builtinLocalSchemas extends never ? true : never;
 true satisfies keyof typeof product3.local & keyof typeof builtinLocalSchemas extends never ? true : never;
 true satisfies keyof typeof product4.local & keyof typeof builtinLocalSchemas extends never ? true : never;
-export const tsOnlyOperationSchemas: typeof builtinLocalSchemas & typeof product0.local & typeof product1.local & typeof product2.local & typeof product3.local & typeof product4.local = { ...builtinLocalSchemas, ...product0.local, ...product1.local, ...product2.local, ...product3.local, ...product4.local };
+true satisfies keyof typeof product5.local & keyof typeof builtinLocalSchemas extends never ? true : never;
+export const tsOnlyOperationSchemas: typeof builtinLocalSchemas & typeof product0.local & typeof product1.local & typeof product2.local & typeof product3.local & typeof product4.local & typeof product5.local = { ...builtinLocalSchemas, ...product0.local, ...product1.local, ...product2.local, ...product3.local, ...product4.local, ...product5.local };
 /** Every local operation key, the platform's and each product's: this table is their one declaration. */
 export type TsOnlyOperationKey = keyof typeof tsOnlyOperationSchemas;
 export type AnyOperationKey = HostOperationKey | TsOnlyOperationKey;
-export const tsOnlyOperationCatalog: readonly HostLocalCatalogEntry<TsOnlyOperationKey>[] = [...localCatalog(product0.local), ...localCatalog(product1.local), ...localCatalog(product2.local), ...localCatalog(product3.local), ...localCatalog(product4.local), ...builtinLocalCatalog];
+export const tsOnlyOperationCatalog: readonly HostLocalCatalogEntry<TsOnlyOperationKey>[] = [...localCatalog(product0.local), ...localCatalog(product1.local), ...localCatalog(product2.local), ...localCatalog(product3.local), ...localCatalog(product4.local), ...localCatalog(product5.local), ...builtinLocalCatalog];
 export const isTsOnlyOperationKey = (key: string): key is TsOnlyOperationKey => Object.hasOwn(tsOnlyOperationSchemas, key);
 export const isAnyOperationKey = (key: string): key is AnyOperationKey => isHostOperationKey(key) || isTsOnlyOperationKey(key);

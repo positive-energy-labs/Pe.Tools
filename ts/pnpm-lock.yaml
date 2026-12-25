@@ -217,6 +217,12 @@ importers:
       '@pe/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../../products/sizing/contract
+      '@pe/sizing-host':
+        specifier: workspace:*
+        version: link:../../products/sizing/host
       '@posthog/mcp':
         specifier: 0.22.3
         version: 0.22.3(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))(@modelcontextprotocol/server@2.4.0)(posthog-node@5.55.2)
@@ -246,8 +252,8 @@ importers:
         specifier: workspace:*
         version: link:../../products/loads/contract
       '@pe/revit-client':
-        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.259.tgz
-        version: file:../sdk/pe-revit-client-0.1.0-beta.259.tgz
+        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.260.tgz
+        version: file:../sdk/pe-revit-client-0.1.0-beta.260.tgz
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.2
@@ -330,6 +336,12 @@ importers:
       '@pe/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../../products/sizing/contract
+      '@pe/sizing-web':
+        specifier: workspace:*
+        version: link:../../products/sizing/web
       '@pe/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -444,8 +456,8 @@ importers:
   packages/host-contracts:
     dependencies:
       '@pe/revit-client':
-        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.259.tgz
-        version: file:../sdk/pe-revit-client-0.1.0-beta.259.tgz
+        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.260.tgz
+        version: file:../sdk/pe-revit-client-0.1.0-beta.260.tgz
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -597,6 +609,9 @@ importers:
       '@pe/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../../products/sizing/contract
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -1067,6 +1082,118 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.0
+      react:
+        specifier: ^19.2.0
+        version: 19.2.7
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: ^25.6.2
+        version: 25.9.2
+      '@types/react':
+        specifier: ^19.2.10
+        version: 19.2.17
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite-plus:
+        specifier: 'catalog:'
+        version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
+
+  products/sizing/contract:
+    dependencies:
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../../../packages/host-contracts
+      '@pe/loads-contract':
+        specifier: workspace:*
+        version: link:../../loads/contract
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: ^25.6.2
+        version: 25.9.2
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite-plus:
+        specifier: 'catalog:'
+        version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
+
+  products/sizing/domain:
+    dependencies:
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../../../packages/host-contracts
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../contract
+    devDependencies:
+      '@types/node':
+        specifier: ^25.6.2
+        version: 25.9.2
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite-plus:
+        specifier: 'catalog:'
+        version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
+
+  products/sizing/host:
+    dependencies:
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../../../packages/host-contracts
+      '@pe/host-core':
+        specifier: workspace:*
+        version: link:../../../packages/host-core
+      '@pe/host-internal':
+        specifier: workspace:*
+        version: link:../../../packages/host-internal
+      '@pe/loads-contract':
+        specifier: workspace:*
+        version: link:../../loads/contract
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../contract
+      '@pe/sizing-domain':
+        specifier: workspace:*
+        version: link:../domain
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: ^25.6.2
+        version: 25.9.2
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite-plus:
+        specifier: 'catalog:'
+        version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
+
+  products/sizing/web:
+    dependencies:
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../../../packages/host-contracts
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../contract
+      '@pe/ui':
+        specifier: workspace:*
+        version: link:../../../packages/ui
+      '@pe/web-kernel':
+        specifier: workspace:*
+        version: link:../../../packages/web-kernel
       react:
         specifier: ^19.2.0
         version: 19.2.7
@@ -2307,9 +2434,9 @@ packages:
     resolution: {integrity: sha512-titLmukUt/h8ho7Svlf0xSBjoy2ccZKrXjpXpZCj+v6V4CJccC2KyP45BLSCMx8YIpifMyiDyUptM4+5sruKbQ==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
-  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.259.tgz':
-    resolution: {integrity: sha512-EtkYZPfBuGAl+ZwwzOkg4wVbsdce6YRjJBlcir8QoihUSnQURZVQzhx3X+XMa4rRoBbAb63MgjQXiBd0BLqu2g==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.259.tgz}
-    version: 0.1.0-beta.259
+  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.260.tgz':
+    resolution: {integrity: sha512-1kPgleAsRNxFRmDtA2GWRHNP4acW/8VW7Q1spM2NAKM3qZeQIZ3mt2fe+/EbYy8mdWBJbJlzuIWRV/MIUSkDPQ==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.260.tgz}
+    version: 0.1.0-beta.260
 
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
@@ -5722,7 +5849,7 @@ snapshots:
 
   '@oxlint/plugins@1.68.0': {}
 
-  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.259.tgz': {}
+  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.260.tgz': {}
 
   '@polka/url@1.0.0-next.29': {}
 

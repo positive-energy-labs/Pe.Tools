@@ -1,5 +1,6 @@
 import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import type { DuctSnapshot } from "./types.ts";
+import { elementSubject } from "./work-subject.ts";
 
 export const markOf = (node: DuctSnapshot["nodes"][number] | null | undefined) =>
   node?.facts.find((f) => f.key === "mark")?.text ?? null;
@@ -71,3 +72,22 @@ export function elementLabeler(
       : `${label} (${twins.indexOf(element) + 1} of ${twins.length})`;
   };
 }
+
+export interface ElementAddress {
+  readonly elementId: number;
+  readonly label: string;
+  readonly subject?: string;
+}
+export function elementAddresser(snapshot: Parameters<typeof elementLabeler>[0]) {
+  const label = elementLabeler(snapshot);
+  const elements = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.id, e]));
+  return (elementId: number): ElementAddress => {
+    const element = elements.get(elementId);
+    return {
+      elementId,
+      label: label(elementId),
+      ...(element && { subject: elementSubject(element) }),
+    };
+  };
+}
+export const citeElement = ({ label, elementId }: ElementAddress) => `${label} · #${elementId}`;

@@ -550,7 +550,7 @@ function ScopedInbox({
   const labelOf = (decision: DecisionKey) => {
     const names = endsOf(decision).flatMap((code) => {
       const id = elements.idOf(code);
-      return Number.isNaN(id) ? [] : [nameOf(id)];
+      return Number.isNaN(id) ? [] : [`${nameOf(id)} · #${id}`];
     });
     return `${decision.ruling?.replace(/[-.]/g, " ") ?? "role"} at ${names.join(" and ") || "an element outside this read"}`;
   };

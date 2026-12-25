@@ -1,12 +1,11 @@
 import { z } from "zod";
-import { product as declare, type Cell } from "@pe/host-contracts/agent/product";
+import { product as declare } from "@pe/host-contracts/agent/product";
 import { DUCT_UNIT_ROLES } from "../duct-inputs.ts";
 import {
   fanCells,
   fanWrites as writes,
   putBackInput,
   type FansWorkSchema,
-  type SubjectCell,
 } from "../work-cells.neutral.ts";
 export {
   fanWriteSegments,
@@ -22,15 +21,9 @@ import {
   subjectSchema,
   targetSubject,
 } from "@pe/host-contracts/agent/route";
-import {
-  schemaOf,
-  stateCellSchema,
-  type Domain,
-  type DomainValue,
-} from "@pe/host-contracts/agent/slots/sheet";
+import { stateCellSchema } from "@pe/host-contracts/agent/slots/sheet";
 import { workWriteCommands } from "@pe/host-contracts/agent/write-intent";
 import type { Immutable } from "@pe/host-contracts/agent/route-types";
-import type { RouteStatePatch } from "@pe/host-contracts/agent/route-state";
 import { elementSubjectRecord } from "../duct-inputs.ts";
 import { lossSheetNative, product as ducts } from "../product.ts";
 import { admissionPreflight } from "./admission.ts";
@@ -283,51 +276,3 @@ export const product = declare({
   guide: peaGuide,
   preflights: [admissionPreflight((): FansWorkSchema => product.work.schema)],
 });
-type EditableValue<D extends Domain> = D extends {
-  kind: "object";
-  fields: infer F extends Readonly<Record<string, Domain>>;
-}
-  ? DomainValue<{ kind: "object"; fields: F }>
-  : DomainValue<D>;
-type EditShape = {
-  [K in SubjectCell]: z.ZodOptional<
-    ReturnType<
-      typeof elementSubjectRecord<z.ZodType<EditableValue<(typeof fanCells)[K]["domain"]> | null>>
-    >
-  >;
-};
-function editShape(cells: typeof fanCells): EditShape;
-function editShape(cells: Readonly<Record<string, Cell>>): z.ZodRawShape {
-  return Object.fromEntries(
-    Object.entries(cells).flatMap(([name, { per, domain }]) =>
-      per === "subject"
-        ? [
-            [
-              name,
-              elementSubjectRecord(
-                schemaOf(
-                  domain.kind === "object" ? { kind: "object", fields: domain.fields } : domain,
-                ).nullable(),
-              ).optional(),
-            ],
-          ]
-        : [],
-    ),
-  );
-}
-export const fansCalcEditsSchema = z.strictObject({
-  ...editShape(fanCells),
-  refs: z.record(z.string(), elementSubjectRecord(z.string().trim().min(1))).optional(),
-});
-export type FansCalcEdits = z.output<typeof fansCalcEditsSchema>;
-export const fanEditPatches = ({ refs, ...edits }: FansCalcEdits): RouteStatePatch[] =>
-  Object.entries(edits).flatMap(([field, rows]) =>
-    Object.entries(rows ?? {}).map(([key, value]) =>
-      value === null
-        ? { path: [field, key] }
-        : {
-            path: [field, key, "edit"],
-            value: { value, ...(refs?.[field]?.[key] && { ref: refs[field][key] }) },
-          },
-    ),
-  );

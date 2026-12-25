@@ -178,7 +178,8 @@ internal sealed class Partition {
                             budget?.Observe();
                             var row = new PrimRow(0, element.Id.Value(), element.UniqueId, element.Category?.Name ?? "<none>",
                                 tess.IsSolid ? PrimKind.Solid : PrimKind.Mesh, box, ifcTris.Count,
-                                HeightRole: HeightRoles.Of(element.Category?.Id.Value(), element is ImportInstance));
+                                HeightRole: HeightRoles.Of(element.Category?.Id.Value(), element is ImportInstance),
+                                Extent: expectedBox.Union(box));
                             return new SpaceAcquisitionStore.LocalGeometry([row], ifcTris.ToArray(), AcquisitionOutcome.Approximate, AcquisitionReason.None);
                         }
                     }
@@ -216,6 +217,8 @@ internal sealed class Partition {
         if (hostBox is null || acquisition.Outcome == AcquisitionOutcome.Partial) hostBox = this.SceneBounds(element);
         if (hostBox is { } known) this.RecordKnownBounds(element.UniqueId, known);
         if (sessionKey is not null) {
+            foreach (var row in capturedRows)
+                if (row.Extent is { } extent) hostBox = hostBox?.Union(extent) ?? extent;
             var entryKey = acquisition.Outcome == AcquisitionOutcome.Acquired && capturedRows.Length > 0 ? sessionKey : null;
             this.SessionEntries.Add(new SpaceAcquisitionStore.RegionEntry(
                 this.Placement, entryKey, sessionScope, acquisition, element.Id.Value(), element.Category?.Name, hostBox));

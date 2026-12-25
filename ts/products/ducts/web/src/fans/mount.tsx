@@ -1,10 +1,9 @@
-import { workElementId } from "@pe/ducts-domain/work-subject";
 import { ductElements, linkSearch } from "../identity.ts";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 
-import type { FansCalcEdits } from "@pe/ducts-contract/product/fans";
 import type {
+  CellWrite,
   ExecutionTarget,
   Immutable,
   ListSearch,
@@ -12,6 +11,7 @@ import type {
   ReadingState,
   SubjectRefCode,
 } from "@pe/host-contracts/agent";
+import { cellTargetId, routeAddress } from "@pe/host-contracts/agent";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import type { SubjectKey } from "@pe/web-kernel/attention";
 import { SubjectTextContext } from "@pe/web-kernel/attention";
@@ -30,7 +30,6 @@ import {
 } from "./calc/closer.ts";
 import { fittingGroups } from "./calc/fitting-groups.ts";
 import { FittingReadouts } from "./calc/fitting-readouts.tsx";
-import { editLabel, type EditMeta } from "../calc/input-history.neutral.ts";
 import { rosterOrder, stableFanKey, type FanPort } from "./calc/model.ts";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { calcSystems } from "@pe/ducts-domain/calc/scoped-snapshot";
@@ -54,18 +53,16 @@ export interface FansLedgerProps {
   readonly search?: Readonly<Record<string, unknown>>;
   readonly selected: readonly string[];
   readonly onSelect: (id: string) => void;
-  readonly onEdit: (edits: FansCalcEdits, history?: EditMeta) => Promise<WorkPatchError>;
+  readonly onEdit: (writes: readonly CellWrite[], label?: string) => Promise<WorkPatchError>;
 }
 
 export function useCalcData(
   {
     calc,
     selected: selectedIds,
-    onEdit,
   }: {
     readonly calc: ReadingState<FansCalcData>;
     readonly selected: readonly string[];
-    readonly onEdit?: (edits: FansCalcEdits, history?: EditMeta) => Promise<WorkPatchError>;
   },
   snapshot: DuctSnapshot,
 ) {
@@ -75,13 +72,6 @@ export function useCalcData(
   const roster = rosterOrder(value?.rows ?? fans?.rows ?? []);
   const nameOf = useMemo(() => subjectNamer(snapshot), [snapshot]);
   const selected = selectedIds.join(",");
-  const changeInputs = async (
-    edits: FansCalcEdits,
-    history: EditMeta = { label: editLabel(edits, (key) => nameOf(workElementId(snapshot, key))) },
-  ) => {
-    if (!onEdit) return undefined;
-    return onEdit(edits, history).then((result) => result ?? undefined);
-  };
   return {
     snapshot,
     reading: calc,
@@ -94,7 +84,6 @@ export function useCalcData(
     issue: issueOf(selected),
     state: value?.calcView ?? EMPTY_CALC_STATE,
     fanKey: stableFanKey,
-    changeInputs,
     busy: calc.state === "refreshing",
   };
 }
@@ -185,8 +174,8 @@ function LedgerContent({
     if (!e) throw Error(`Element ${id} is unavailable`);
     return e;
   };
-  const { reading, value, sheet, roster, nameOf, selected, changeInputs, busy } = useCalcData(
-    { calc, selected: selectedIds, onEdit },
+  const { reading, value, sheet, roster, nameOf, selected, busy } = useCalcData(
+    { calc, selected: selectedIds },
     snapshot,
   );
   const fan = sheet?.overview.fan;
@@ -204,6 +193,10 @@ function LedgerContent({
       terminal: (id) => Object.hasOwn(state.inputs?.terminals ?? {}, String(id)),
       fix: (blocker) => blocker.typedCloser ?? null,
       nameOf,
+      settings: {
+        says: "Choose a parameter in Settings ›",
+        href: routeAddress("settings").link({}, search),
+      },
       wait: busy
         ? "Wait for the current read"
         : sheet?.inputs && reading.state === "ready"
@@ -257,7 +250,7 @@ function LedgerContent({
       };
     };
     const own = (link: CloserLink | null, action: CloserAction | null) => (link ? null : action);
-    const link = linkTo(closer.action) ?? linkTo(closer.choices?.[0]?.action);
+    const link = closer.link ?? linkTo(closer.action) ?? linkTo(closer.choices?.[0]?.action);
     return {
       ...closer,
       link,
@@ -268,7 +261,7 @@ function LedgerContent({
       secondary:
         closer.secondary &&
         (() => {
-          const l = linkTo(closer.secondary.action);
+          const l = closer.secondary.link ?? linkTo(closer.secondary.action);
           return {
             ...closer.secondary,
             link: l,
@@ -297,47 +290,33 @@ function LedgerContent({
           })),
     };
   };
-  const editsFor = (closers: readonly Closer[]) =>
-    closers.reduce<FansCalcEdits>((edits, closer) => {
-      if (closer.refusal || !closer.action) return edits;
-      const action = closer.action;
-      switch (action.kind) {
-        case "drop": {
-          const segment = action.terminal ? "terminalDrops" : "componentDrops",
-            key = elementSubject(nativeElement(action.elementId));
-          return {
-            ...edits,
-            [segment]: { ...edits[segment], [key]: { inWg: action.value } },
-            ...(action.ref
-              ? {
-                  refs: {
-                    ...edits.refs,
-                    [segment]: { ...edits.refs?.[segment], [key]: action.ref },
-                  },
-                }
-              : {}),
-          };
-        }
-        case "cfm":
-          return {
-            ...edits,
-            flows: {
-              ...edits.flows,
-              [elementSubject(nativeElement(action.elementId))]: action.value,
-            },
-          };
-        case "unitCfm":
-          return {
-            ...edits,
-            equipmentFlows: {
-              ...edits.equipmentFlows,
-              [elementSubject(nativeElement(action.unitId))]: action.value,
-            },
-          };
-        default:
-          return edits;
+  const at = (cell: string, id: number) => ({
+    at: "cell" as const,
+    product: "fans",
+    cell,
+    subject: elementSubject(nativeElement(id)),
+  });
+  const writeOf = ({ action, refusal }: Closer): CellWrite[] => {
+    if (refusal || !action) return [];
+    switch (action.kind) {
+      case "drop": {
+        const cell = action.terminal ? "terminalDrops" : "componentDrops";
+        const value = { inWg: action.value, ...(action.ref && { source: action.ref }) };
+        return [{ target: at(cell, action.elementId), value }];
       }
-    }, {});
+      case "cfm":
+        return [{ target: at("flows", action.elementId), value: action.value }];
+      case "unitCfm":
+        return [{ target: at("equipmentFlows", action.unitId), value: action.value }];
+      default:
+        return [];
+    }
+  };
+  const writesOf = (closers: readonly Closer[]) => [
+    ...new Map(
+      closers.flatMap(writeOf).map((write) => [cellTargetId(write.target), write]),
+    ).values(),
+  ];
   const ownPane = (
     <Ledger
       props={{
@@ -348,11 +327,13 @@ function LedgerContent({
         busy: busy,
         loading: calc.state === "refreshing",
         error: null,
-        changeInputs: changeInputs,
-        subjectFor: (id) => elementSubject(nativeElement(id)),
+        setFlow: (id, cfm) => {
+          const target = at("flows", id);
+          return onEdit([cfm === null ? { target, clear: true } : { target, value: cfm }]);
+        },
         closerOf: closerOf,
-        close: (closer: Closer) => changeInputs(editsFor([closer]), { label: closer.verb }),
-        closeMany: (closers: readonly Closer[]) => changeInputs(editsFor(closers)),
+        close: (closer: Closer) => onEdit(writesOf([closer]), closer.verb),
+        closeMany: (closers: readonly Closer[]) => onEdit(writesOf(closers)),
         focusedBlocker: issueOf(selected) || null,
         focusBlocker: (issue: string | null) => {
           onSelect(issue ? issueSubject(issue) : "");

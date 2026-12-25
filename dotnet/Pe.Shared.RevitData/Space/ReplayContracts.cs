@@ -9,7 +9,7 @@ namespace Pe.Shared.RevitData.Space;
 
 public static class SpaceReplayProtocol {
     public const int SchemaVersion = 1;
-    public const int ChunkFormatVersion = 1;
+    public const int ChunkFormatVersion = 2;
     public const string DefaultRuleVersion = "space-replay/1";
     public const string FrameMagic = "PESR";
     public const string ChunkMagic = "PESG";

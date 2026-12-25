@@ -75,6 +75,7 @@ import { hashCanonical, type Capture } from "../../capture.ts";
 import { elementSubject } from "../../work-subject.ts";
 import { peerTarget } from "../../kernel/inferred-joins.ts";
 import { coverageOf } from "../../calc/coverage.ts";
+import { writeTarget } from "./write-target.ts";
 import { observed, PROPOSED_KEY, sourced, terminalCfmOf } from "../../calc/inputs.ts";
 import type {
   CoverageGap,
@@ -1540,6 +1541,7 @@ function buildCalcPass(
   if (b) markSiblings(swap ? a : b, "return");
   const flowOpts: FlowOptions = {
     terminalFlowNote: input.terminalFlowNote,
+    slots: input.snapshot.slots,
     name: g.name,
     terminalCfm,
     unitCfm: (unitId) => {
@@ -1832,8 +1834,8 @@ function buildCalcPass(
       elementId: u.elementId,
       ref:
         u.reason === "excluded" && u.target
-          ? `${u.elementId}:${u.connector} (excluded peer ${u.target.elementId}:${u.target.connector})`
-          : `${u.elementId}:${u.connector} (${u.reason})`,
+          ? `connector ${u.connector}, excluded peer #${u.target.elementId}:${u.target.connector}`
+          : `connector ${u.connector}, ${u.reason} peer`,
     });
   }
   const deadheads = new Map<string, string>();
@@ -1884,6 +1886,8 @@ function buildCalcPass(
         note: "correct the family's connector direction, or have the mismatch ruled",
       },
     });
+  const target = writeTarget(input.snapshot, unit);
+  const targetId = target && pricer.block(target.blocker);
   const cited = new Set(paths.flatMap((p) => p.blockerIds));
   const backflow = new Set(
     met.filter((m) => m.policy.backflow).map((m) => backflowId(m.encounter)),
@@ -1896,7 +1900,7 @@ function buildCalcPass(
     paths,
     legs: pricer.legs,
     blockingIds: blockers
-      .filter((b) => !backflow.has(b.id) || deadheads.has(b.id))
+      .filter((b) => b.id !== targetId && (!backflow.has(b.id) || deadheads.has(b.id)))
       .map((b) => b.id),
     coverage: coverageOf(input.snapshot, walked),
     gaps,
@@ -1904,7 +1908,7 @@ function buildCalcPass(
     allowanceInWg: allowance,
   });
   const required = claim.kind === "complete" ? claim.requiredEspInWg : null;
-  const blocking = new Set(claim.blockingIds);
+  const blocking = new Set([...claim.blockingIds, ...(target?.stops ? [targetId!] : [])]);
   const unitId = String(unit.id);
   return {
     engineVersion: CALC_ENGINE_VERSION,
@@ -2061,7 +2065,11 @@ export function buildChain(input: BuildChainInput): Chain {
   else {
     const flows = flowsOf(
       w,
-      { terminalCfm: () => null, only: { end: at, cfm: input.flowCfm ?? null, source: "typed" } },
+      {
+        slots: input.snapshot.slots,
+        terminalCfm: () => null,
+        only: { end: at, cfm: input.flowCfm ?? null, source: "typed" },
+      },
       pricer.block,
     );
     path = pricer.paths(w, flows, input.direction, [w.ends[at]!])[0]!;

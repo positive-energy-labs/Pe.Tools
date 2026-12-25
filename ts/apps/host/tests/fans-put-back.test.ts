@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { rulingDecision } from "../../../products/ducts/domain/src/rulings.ts";
 import { fanCells } from "../../../products/ducts/web/src/fans/cell-names.ts";
-import { bootFans, FAN, fanWorld } from "./fans-put-back-world.ts";
+import { peaGuide } from "../../../products/ducts/contract/src/fans/pea/ducts-skill.ts";
+import { DOC_KEY } from "./action-host.ts";
+import { bootFans, FAN, FAN_SCOPE, fanWorld, TERMINAL } from "./fans-put-back-world.ts";
 
 test("two written fan values: the untouched one goes back, the one changed by hand stays and both values come back", async () => {
   const world = fanWorld();
@@ -114,5 +116,140 @@ test("another computer lists nothing and says where the receipt is", async () =>
     expect(world.held["equipment-flow"]).toBe(120);
   } finally {
     await other.close();
+  }
+});
+
+const detailOf = (host: Awaited<ReturnType<typeof bootFans>>, more = {}) =>
+  host
+    .read("fans.calc-detail", { target: DOC_KEY, mode: "fan", ...FAN_SCOPE.walk, ...more })
+    .then((text) => JSON.parse(text).value);
+
+test.each([
+  ["missing", "has no parameter", "Add 'PE_M_Fan_ExternalStaticPressure' to family 'Fan Coil'"],
+  ["read-only", "is read-only", "Remove the formula"],
+] as const)(
+  "a fan whose pressure parameter is %s says so in the calc, and Write says the same",
+  async (state, says, fix) => {
+    const world = fanWorld(null, { target: state });
+    const host = await bootFans(world);
+    try {
+      const sheet = await detailOf(host);
+      expect(sheet.claim.kind).toBe("complete");
+      expect(sheet.totals.requiredEspInWg).toBeGreaterThan(0);
+      const { blockers } = await detailOf(host, {
+        basis: sheet.basis,
+        detail: { kind: "inputs" },
+      });
+      const [blocker] = blockers.filter((b: { kind: string }) => b.kind === "write-target");
+      expect(blocker).toMatchObject({ label: "FC-1", elementId: 100, subject: FAN });
+      expect(blocker.detail).toContain(says);
+      expect(blocker.closer.note).toContain(fix);
+      expect(blocker.closer.note).toContain("in Settings");
+      await host.stageFlow(120);
+      const plan = await host.plan();
+      expect(plan.state).not.toBe("succeeded");
+      expect(plan.error).toContain(fix);
+      expect(world.held.equipment).toBe(0.1);
+    } finally {
+      await host.close();
+    }
+  },
+);
+
+test("every element of a fan calc carries its label, id and subject, and a refusal cites them", async () => {
+  const host = await bootFans(fanWorld(null, { terminals: [40, 41, 42] }));
+  try {
+    const sheet = await detailOf(host);
+    const inputs = await detailOf(host, { basis: sheet.basis, detail: { kind: "inputs" } });
+    const legs = await detailOf(host, { basis: sheet.basis, detail: sheet.next.legs[0] });
+    const shown = [
+      sheet.fan,
+      ...sheet.blockers,
+      ...sheet.paths.supply.paths.map((path: { end: unknown }) => path.end),
+      ...inputs.blockers,
+      ...inputs.ends,
+      ...Object.values(inputs.inputs.terminals),
+      ...Object.values(inputs.inputs.units),
+      ...legs.legs,
+    ];
+    expect(shown.length).toBeGreaterThan(8);
+    for (const row of shown)
+      expect(row).toMatchObject({
+        label: expect.stringMatching(/./),
+        elementId: expect.any(Number),
+        subject: expect.stringMatching(/^UniqueId:/),
+      });
+    await host.stage("Scope", [{ path: ["writeIntent", "edit"], value: { value: FAN_SCOPE } }]);
+    const { error } = await host.plan();
+    expect(error).toMatch(/ · #40: /);
+    expect(error).not.toMatch(/element \d|UniqueId:/);
+  } finally {
+    await host.close();
+  }
+});
+
+test("every row of the Pea cell table is an edit the Host takes", async () => {
+  const host = await bootFans(fanWorld());
+  const subjects: Record<string, string> = {
+    "the terminal's subject": TERMINAL,
+    "the part's subject": TERMINAL,
+    "the unit's subject": FAN,
+    "join:<uniqueId>:<connector>|<uniqueId>:<connector>, lower uniqueId first":
+      "join:fixture-1:0|fixture-3:0",
+    "open-end:<uniqueId>:<connector>": "open-end:fixture-1:0",
+    "component-drop:<fitting key>": "component-drop:proposed:fixture-1:0|fixture-3:0>straight",
+    '["<family>","<type>"]': '["Fan Coil","A"]',
+    "the rule key": "elbow",
+    "the family name": "Own Fitting",
+  };
+  try {
+    const rows = peaGuide.skills[0]!.content.split("\n")
+      .filter((line) => line.startsWith("| ") && !/^\| (To set|---|Project)/.test(line))
+      .map((line) =>
+        line
+          .slice(2, -2)
+          .split(/(?<!\\) \| |(?<=\S) \| /)
+          .map((part) => part.replace("\\|", "|")),
+      );
+    expect(rows).toHaveLength(12);
+    for (const [name, product, cell, subject, value] of rows) {
+      const said = value!.replace(/ or "ignore"$/, "").replace(/<[^>]+>/, "elbow");
+      const target = {
+        at: "cell" as const,
+        product: product!,
+        cell: cell!,
+        subject: subjects[subject!]!,
+      };
+      const answer = await host.edit("pea", [{ target, value: JSON.parse(said) }], name!, product);
+      expect(answer, `${name}: ${JSON.stringify(answer)}`).toMatchObject({ ok: true });
+    }
+  } finally {
+    await host.close();
+  }
+});
+
+test("one edit over several fan cells is one step to undo", async () => {
+  const host = await bootFans(fanWorld());
+  try {
+    const at = (cell: string, subject: string) => ({
+      at: "cell" as const,
+      product: "fans",
+      cell,
+      subject,
+    });
+    const before = await host.work();
+    const edits = [
+      { target: at("terminalDrops", TERMINAL), value: { inWg: 0.03, source: "default" } },
+      { target: at("equipmentFlows", FAN), value: 120 },
+    ];
+    expect(await host.edit("person", edits, "Close all")).toMatchObject({ ok: true });
+    expect((await host.work()).revision).toBe(before.revision + 1);
+    const { undo } = await host.timeline("person");
+    expect(undo).toMatchObject({ label: "Close all" });
+    expect(await host.undo("person", undo)).toMatchObject({ ok: true });
+    const { terminalDrops, equipmentFlows } = await host.doc();
+    expect(JSON.stringify([terminalDrops, equipmentFlows])).not.toMatch(/0\.03|120/);
+  } finally {
+    await host.close();
   }
 });

@@ -35,8 +35,11 @@ public sealed partial class CorridorRouter {
         }
         if (stop != this._waypoints.Length) return Answer($"Missed ordered waypoint {stop}.");
 
+        RouteOption? doubt = null;
         foreach (var port in new[] { this._from, this._to }) {
-            if (port.Connection is { } subject && !obstacles.Any(o => o.Subject == subject && Contact(port, o.Box)))
+            if (port.Connection is { } on && obstacles.Find(o => o.Open && o.Subject == on) is { } open)
+                doubt ??= Answer("Connection is to an element whose solid is not closed.", obstacle: open);
+            else if (port.Connection is { } subject && !obstacles.Any(o => o.Subject == subject && Contact(port, o.Box)))
                 return Answer("Connection must name the exact placed subject at its outward face.");
             if (port.KeepOut is { } k && !obstacles.Any(o => o.KeepOut == k && Contact(port, o.Box)))
                 return Answer("Connection must name the exact planned keep-out at its outward face.");
@@ -58,6 +61,10 @@ public sealed partial class CorridorRouter {
             }
             foreach (var obstacle in obstacles) {
                 if (!reach.Overlaps(obstacle.Box.Expand(obstacle.Error))) continue;
+                if (obstacle.Open) {
+                    doubt ??= Answer($"{part} or its clearance meets the extent of an element whose solid is not closed.", start, obstacle);
+                    continue;
+                }
                 if (!bend && ((start == 0 && this._from.Leaves(obstacle)) || (end == path.Count - 1 && this._to.Leaves(obstacle))))
                     continue;
                 if (!bend && end == path.Count - 1 && this._landing is { } landing && obstacle.Subject == landing.Subject) {
@@ -77,7 +84,7 @@ public sealed partial class CorridorRouter {
                 return Answer($"{part} or its clearance intersects a {reason}.", start, obstacle, RouteVerdict.Blocked);
             }
         }
-        return Answer(null, verdict: RouteVerdict.Clear);
+        return doubt ?? Answer(null, verdict: RouteVerdict.Clear);
     }
 
     private Aabb? Beyond(Aabb b, Vec3 face) {

@@ -29,6 +29,8 @@
     "@pe/rooms-contract": "workspace:*",
     "@pe/rooms-web": "workspace:*",
     "@pe/runtime": "workspace:*",
+    "@pe/sizing-contract": "workspace:*",
+    "@pe/sizing-web": "workspace:*",
     "@pe/ui": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "@tanstack/react-devtools": "0.10.11",
@@ -70,7 +72,9 @@
       "@pe/ducts-web",
       "@pe/loads-contract",
       "@pe/rooms-contract",
-      "@pe/rooms-web"
+      "@pe/rooms-web",
+      "@pe/sizing-contract",
+      "@pe/sizing-web"
     ]
   }
 }

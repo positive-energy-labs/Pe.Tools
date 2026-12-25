@@ -25,6 +25,7 @@ import { Route as PeaRouteImport } from "./routes/pea";
 import { Route as PodsRouteImport } from "./routes/pods";
 import { Route as RoomsRouteImport } from "./routes/rooms";
 import { Route as SettingsRouteImport } from "./routes/settings";
+import { Route as SizingRouteImport } from "./routes/sizing";
 import { Route as TakeoffsRouteImport } from "./routes/takeoffs";
 import { Route as VersionsRouteImport } from "./routes/versions";
 import { Route as DesignSystemRevitRouteImport } from "./routes/design-system_.revit";
@@ -109,6 +110,11 @@ const SettingsRoute = SettingsRouteImport.update({
   path: "/settings",
   getParentRoute: () => rootRouteImport,
 } as any);
+const SizingRoute = SizingRouteImport.update({
+  id: "/sizing",
+  path: "/sizing",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const TakeoffsRoute = TakeoffsRouteImport.update({
   id: "/takeoffs",
   path: "/takeoffs",
@@ -142,6 +148,7 @@ export interface FileRoutesByFullPath {
   "/pods": typeof PodsRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
+  "/sizing": typeof SizingRoute;
   "/takeoffs": typeof TakeoffsRoute;
   "/versions": typeof VersionsRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
@@ -163,6 +170,7 @@ export interface FileRoutesByTo {
   "/pods": typeof PodsRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
+  "/sizing": typeof SizingRoute;
   "/takeoffs": typeof TakeoffsRoute;
   "/versions": typeof VersionsRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
@@ -185,6 +193,7 @@ export interface FileRoutesById {
   "/pods": typeof PodsRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
+  "/sizing": typeof SizingRoute;
   "/takeoffs": typeof TakeoffsRoute;
   "/versions": typeof VersionsRoute;
   "/design-system_/revit": typeof DesignSystemRevitRoute;
@@ -208,6 +217,7 @@ export interface FileRouteTypes {
     | "/pods"
     | "/rooms"
     | "/settings"
+    | "/sizing"
     | "/takeoffs"
     | "/versions"
     | "/design-system/revit";
@@ -229,6 +239,7 @@ export interface FileRouteTypes {
     | "/pods"
     | "/rooms"
     | "/settings"
+    | "/sizing"
     | "/takeoffs"
     | "/versions"
     | "/design-system/revit";
@@ -250,6 +261,7 @@ export interface FileRouteTypes {
     | "/pods"
     | "/rooms"
     | "/settings"
+    | "/sizing"
     | "/takeoffs"
     | "/versions"
     | "/design-system_/revit";
@@ -272,6 +284,7 @@ export interface RootRouteChildren {
   PodsRoute: typeof PodsRoute;
   RoomsRoute: typeof RoomsRoute;
   SettingsRoute: typeof SettingsRoute;
+  SizingRoute: typeof SizingRoute;
   TakeoffsRoute: typeof TakeoffsRoute;
   VersionsRoute: typeof VersionsRoute;
   DesignSystemRevitRoute: typeof DesignSystemRevitRoute;
@@ -391,6 +404,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof SettingsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/sizing": {
+      id: "/sizing";
+      path: "/sizing";
+      fullPath: "/sizing";
+      preLoaderRoute: typeof SizingRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/takeoffs": {
       id: "/takeoffs";
       path: "/takeoffs";
@@ -432,6 +452,7 @@ const rootRouteChildren: RootRouteChildren = {
   PodsRoute: PodsRoute,
   RoomsRoute: RoomsRoute,
   SettingsRoute: SettingsRoute,
+  SizingRoute: SizingRoute,
   TakeoffsRoute: TakeoffsRoute,
   VersionsRoute: VersionsRoute,
   DesignSystemRevitRoute: DesignSystemRevitRoute,

@@ -51,7 +51,7 @@ public static partial class SpaceReplay {
                 for (var r = el.RowStart; r < el.RowStart + el.RowCount; r++) {
                     var row = src.Rows[r];
                     if (row.Kind == PrimKind.Curve2D) continue;
-                    if (includeElement || row.Box.Overlaps(corridor))
+                    if (includeElement || (row.Extent ?? row.Box).Overlaps(corridor))
                         elementRows.Add((row, src.RowTriOffsets[r]));
                 }
                 if (elementRows.Count == 0) continue;

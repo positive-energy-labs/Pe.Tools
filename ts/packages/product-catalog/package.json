@@ -23,6 +23,7 @@
     "@pe/loads-contract": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/runtime": "workspace:*",
+    "@pe/sizing-contract": "workspace:*",
     "effect": "catalog:",
     "zod": "catalog:"
   },
@@ -33,7 +34,8 @@
     "generatedProductDependencies": [
       "@pe/ducts-contract",
       "@pe/loads-contract",
-      "@pe/rooms-contract"
+      "@pe/rooms-contract",
+      "@pe/sizing-contract"
     ]
   }
 }

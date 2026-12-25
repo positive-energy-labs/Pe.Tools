@@ -112,12 +112,19 @@ test.skipIf(process.platform !== "win32")(
       { windowsHide: true },
     );
     const roots = { installedRoot: root, sourceRoot: null, rootPath: root };
-    const read = await settle(
-      rhvacInspectDesktop(roots, { path }).pipe(Effect.provide(NodeServices.layer)),
-    );
-    expect(read).toMatchObject({
-      tables: { Room: { rows: [] }, System: { rows: [{ Number: 1 }] } },
-    });
+    const productHome = process.env.PE_TOOLS_PRODUCT_HOME;
+    delete process.env.PE_TOOLS_PRODUCT_HOME;
+    try {
+      const read = await settle(
+        rhvacInspectDesktop(roots, { path }).pipe(Effect.provide(NodeServices.layer)),
+      );
+      expect(read).toMatchObject({
+        tables: { Room: { rows: [] }, System: { rows: [{ Number: 1 }] } },
+      });
+    } finally {
+      if (productHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
+      else process.env.PE_TOOLS_PRODUCT_HOME = productHome;
+    }
   },
   120_000,
 );

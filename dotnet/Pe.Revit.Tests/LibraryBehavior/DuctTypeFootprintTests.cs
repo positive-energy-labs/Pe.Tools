@@ -114,4 +114,50 @@ public sealed class DuctTypeFootprintTests {
             RevitFamilyFixtureHarness.CloseDocument(project);
         }
     }
+
+    [Test]
+    public void Each_fan_reports_whether_its_static_can_be_written(UIApplication uiApplication) {
+        const string driven = "PE_Test_FormulaStatic", flow = "PE_Test_Flow";
+        var application = uiApplication.Application;
+        var family = RevitFamilyFixtureHarness.CreateFamilyDocument(application, BuiltInCategory.OST_MechanicalEquipment, "PeWriteTargetFan");
+        var project = RevitFamilyFixtureHarness.CreateProjectDocument(application);
+        try {
+            using (var t = new Transaction(family, "Fan statics")) {
+                t.Start();
+                var manager = family.FamilyManager;
+                manager.AddParameter(TypeStatic, GroupTypeId.Mechanical, SpecTypeId.HvacPressure, false);
+                manager.AddParameter(InstanceStatic, GroupTypeId.Mechanical, SpecTypeId.HvacPressure, true);
+                manager.AddParameter(flow, GroupTypeId.Mechanical, SpecTypeId.AirFlow, true);
+                manager.SetFormula(manager.AddParameter(driven, GroupTypeId.Mechanical, SpecTypeId.HvacPressure, true), InstanceStatic);
+                Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            var loaded = family.LoadFamily(project, new DefaultFamilyLoadOptions());
+            var type = (FamilySymbol)project.GetElement(loaded.GetFamilySymbolIds().First());
+            FamilyInstance Place(double x) {
+                using var t = new Transaction(project, "Place a unit");
+                t.Start();
+                type.Activate();
+                var level = new FilteredElementCollector(project).OfClass(typeof(Level)).Cast<Level>().FirstOrDefault() ?? Level.Create(project, 0);
+                var unit = project.Create.NewFamilyInstance(new XYZ(x, 0, 0), type, level, StructuralType.NonStructural);
+                Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
+                return unit;
+            }
+            var one = Place(0);
+            DuctWriteTargetState State(string? parameter) => DuctSnapshots.Snapshot(project, new(RequiredEsp: parameter),
+                new DuctSnapshotSelector(DuctSelectorKind.Ids, [one.Id.Value()])).RequiredEspTargets!.Single(t => t.ElementId == one.Id.Value()).State;
+            Assert.Multiple(() => {
+                Assert.That(State(InstanceStatic), Is.EqualTo(DuctWriteTargetState.Present));
+                Assert.That(State(TypeStatic), Is.EqualTo(DuctWriteTargetState.Present), "a type with one unit writes like an instance");
+                Assert.That(State("No Such Static"), Is.EqualTo(DuctWriteTargetState.Missing));
+                Assert.That(State(flow), Is.EqualTo(DuctWriteTargetState.WrongKind));
+                Assert.That(State(driven), Is.EqualTo(DuctWriteTargetState.ReadOnly));
+                Assert.That(State(""), Is.EqualTo(DuctWriteTargetState.Unset));
+            });
+            Place(10);
+            Assert.That(State(TypeStatic), Is.EqualTo(DuctWriteTargetState.SharedType), "the second unit is outside the read and still counts");
+        } finally {
+            RevitFamilyFixtureHarness.CloseDocument(family);
+            RevitFamilyFixtureHarness.CloseDocument(project);
+        }
+    }
 }
