@@ -114,7 +114,7 @@ def test_isolated_home(tmp: Path) -> None:
     a.owner_files = lambda _: {}
     try:
         try:
-            with patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+            with patch.object(a, "run_command", return_value=0):
                 a.setup("isolated", ["--model", str(model)])
             raise AssertionError("setup did not save custody")
         except Saved:
