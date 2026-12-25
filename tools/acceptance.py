@@ -897,7 +897,7 @@ def setup(run: str, args: list[str]) -> None:
             return
         sys.exit(f"{root} exists; pick a new run name or tear it down and delete it")
     if not installed:
-        build_host(web, t3_dir)
+        build_host(web, t3_dir, reuse="--reuse-build" in args)
     models = [] if host_only else pick_models(args, "2025" if installed else year)
     existing_listeners = listeners()
     listener_pids = {row["pid"] for row in existing_listeners}
