@@ -20,7 +20,7 @@ Keeps the run's code small and its proof honest, with no authorship stake. Delet
 
 - Superseded code, partial renames, dead code + dead tests, or duplicate owners for one capability/path/state/constant.
 - On the surfaces that need review: two sources of truth that can disagree, effects recorded before they are durable, identity keys coarser than the unit of work, or hand-rolled copies of a generated contract.
-- Claimed fixes that do not hold: extra waits instead of root fixes, or tests mocking what they claim to prove.
+- Claimed fixes that do not hold: extra waits instead of root fixes, tests mocking what they claim to prove, or stand-in Revit worlds claiming real Revit write/gate coverage.
 - Deleted tests whose witness has no replacement coverage.
 - On every `driver` branch: weakened assertions, inflated waits, or fixtures bent to mask product bugs.
 
