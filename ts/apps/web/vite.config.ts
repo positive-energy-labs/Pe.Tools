@@ -10,7 +10,7 @@ import {
   readHostCheckout,
 } from "./dev-proxy.ts";
 import { receiptBuildDefines } from "../host/src/build-stamp.ts";
-import { localMaxWorkers } from "../../tests/local-workers.ts";
+import { takeLane } from "../../scripts/lane.ts";
 import { chromiumCss } from "../../tools/chromium-css.ts";
 import { devFrontendPort } from "@pe/host-contracts/node/service-identity";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
@@ -51,9 +51,10 @@ const config = defineConfig(({ mode, command }) => {
     },
     plugins: [
       {
-        name: "pe:browser-node-boundary",
+        name: "pe:web-build",
         apply: "build",
         enforce: "pre",
+        config: () => takeLane("build"),
         resolveId(id, importer) {
           if (this.environment.config.consumer === "client" && isBuiltin(id))
             this.error(`Browser import reaches Node builtin ${id} from ${importer}`);
@@ -145,7 +146,6 @@ const config = defineConfig(({ mode, command }) => {
         fileURLToPath(import.meta.resolve("@pe/web-kernel/test-setup")),
       ],
       testTimeout: 15_000,
-      ...localMaxWorkers(),
       globalSetup: ["../../tests/isolated-home/global-setup.ts"],
     },
   };

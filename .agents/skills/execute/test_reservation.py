@@ -1,4 +1,4 @@
-"""Lightweight real child-process falsifiers (Windows job objects, POSIX suite lock); never use shared reservation state."""
+"""Lightweight real child-process falsifiers (lanes on both platforms, Windows job objects); never use shared reservation state."""
 import json
 import copy
 from contextlib import closing
@@ -40,7 +40,7 @@ def capacity():
             rows = json.loads(saved[0]) if saved else []
     # Same bounded memory pool for baseline and candidate, including measured consumption.
     usage = [R.job_read(r['job']) for r in rows if r['running']]
-    pool = (1024 if mode in ('suite','browser') else 160)*2**20
+    pool = (1024 if mode in ('suite','build') else 160)*2**20
     return min(free, pool-sum(x[1] for x in usage)), min(commit, pool-sum(x[2] for x in usage))
 R.capacity = capacity
 if mode == 'blocked':
@@ -86,7 +86,7 @@ if mode == 'baseline':
     Path(receipt).write_text(json.dumps(dict(setup_s=0,queue_s=0,barrier_s=admitted-started,execution_s=time.monotonic()-admitted,wall_s=time.monotonic()-started,peak_ws_bytes=peak_ws,peak_private_bytes=peak_private,result=p.returncode)))
     sys.exit(p.returncode)
 try:
-    kind = mode if mode in ('suite','browser') else 'codegen'
+    kind = mode if mode in ('suite','build') else 'codegen'
     sys.exit(R.run([kind,'--owns-suite','--home',str(home),'--wait',wait,'--receipt',receipt,'--',sys.executable,child,receipt+'.child']))
 except KeyboardInterrupt:
     sys.exit(130)
@@ -221,7 +221,7 @@ class ReservationTests(unittest.TestCase):
                 if mode == 'report-fail':
                     self.assertIn(b'survivor reading failed', p.stderr.read())
 
-    def test_second_suite_waits_without_blocking_ready_browser(self):
+    def test_second_suite_waits_without_blocking_a_ready_build(self):
         self.child.write_text(CHILD.replace('time.sleep(.6)', '''if 'first-suite' in sys.argv[1]:
     deadline=time.monotonic()+10
     while not Path(sys.argv[1]+'.release').exists() and time.monotonic()<deadline: time.sleep(.01)
@@ -230,11 +230,11 @@ time.sleep(.6)'''))
         until(lambda: Path(str(first_receipt)+'.child').exists())
         second, second_receipt = self.start('second-suite','suite','10')
         until(lambda: len(self.rows()) == 2)
-        browser, browser_receipt = self.start('browser','browser','10')
-        until(lambda: Path(str(browser_receipt)+'.child').exists())
+        build, build_receipt = self.start('build','build','10')
+        until(lambda: Path(str(build_receipt)+'.child').exists())
         self.assertFalse(Path(str(second_receipt)+'.child').exists())
         Path(str(first_receipt)+'.child.release').touch()
-        self.assertEqual([p.wait(timeout=8) for p in (first,second,browser)], [0,0,0])
+        self.assertEqual([p.wait(timeout=8) for p in (first,second,build)], [0,0,0])
         self.assertEqual(self.rows(), [])
 
     def test_cancellation_running_kills_only_own_job_then_recovers(self):
@@ -444,67 +444,189 @@ finally:
         self.assertFalse(marker.exists())
 
 
-class WorkerCapTests(unittest.TestCase):
-    def test_cap_is_half_the_cpus_bounded_by_memory_and_never_under_two(self):
-        self.assertEqual(R.worker_cap(16, 62, env={}), 8)
-        self.assertEqual(R.worker_cap(8, 16, env={}), 4)
-        self.assertEqual(R.worker_cap(8, 8, env={}), 2)
-        self.assertEqual(R.worker_cap(2, 4, env={}), 2)
-        self.assertEqual(R.worker_cap(64, 512, env={}), 32)
-
-    def test_env_override_wins_and_zero_is_uncapped(self):
-        self.assertEqual(R.worker_cap(16, 62, env={"PE_LOCAL_MAX_WORKERS": "3"}), 3)
-        self.assertEqual(R.worker_cap(16, 62, env={"PE_LOCAL_MAX_WORKERS": "0"}), 0)
-        self.assertEqual(R.worker_cap(16, 62, env={"PE_LOCAL_MAX_WORKERS": "lots"}), 8)
-        self.assertEqual(R.worker_cap(16, 62, env={"PE_LOCAL_MAX_WORKERS": "-1"}), 8)
+INTERVAL = ('import json,sys,time; from pathlib import Path; s=time.time(); time.sleep(1); '
+            'Path(sys.argv[1]).write_text(json.dumps([s,time.time()]))')
+CPUS = '''import ctypes as c, os
+if hasattr(os, "sched_getaffinity"):
+    print(len(os.sched_getaffinity(0)))
+else:
+    k, mine, all_ = c.WinDLL("kernel32"), c.c_size_t(), c.c_size_t()
+    k.GetCurrentProcess.restype = c.c_void_p
+    assert k.GetProcessAffinityMask(c.c_void_p(k.GetCurrentProcess()), c.byref(mine), c.byref(all_))
+    print(mine.value.bit_count())'''
+LANE_TS = HERE.parents[2] / 'ts/scripts/lane.ts'
 
 
-@unittest.skipIf(os.name == "nt", "POSIX runner")
-class PosixRunTests(unittest.TestCase):
+class LaneTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="pe-reservation-posix-")
-        self.home = Path(self.temp.name)
+        self.temp = tempfile.TemporaryDirectory(prefix="pe-lane-test-", ignore_cleanup_errors=True)
+        self.home = Path(self.temp.name).resolve()
+        clean = {k: v for k, v in os.environ.items() if not k.startswith('PE_MACHINE_')
+                 and k not in ('GITHUB_ACTIONS', 'PE_HOST_ROLE', 'PE_STAGE_CPUS', 'T3CODE_THREAD_ID', 'PE_LOCAL_MAX_WORKERS')}
+        self.env = {**clean, 'PE_MACHINE_RESERVATION_HOME': str(self.home)}
+        self.children = []
 
     def tearDown(self):
+        for p in self.children:
+            if p.poll() is None:
+                p.kill()
+            p.communicate(timeout=10)
         self.temp.cleanup()
 
-    def machine(self, *args, timeout=20):
-        return subprocess.run([sys.executable, str(HERE / 'machine.py'), 'run', *args], capture_output=True, text=True, timeout=timeout)
+    def start(self, *args, env=None):
+        p = subprocess.Popen(args, env={**self.env, **(env or {})}, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.children.append(p)
+        return p
 
-    def test_light_passthrough_exports_the_cap_and_keeps_argv_literal(self):
-        arguments = ['literal>x', 'a|b', '"quoted"', '$HOME']
-        result = self.machine('light', '--', sys.executable, '-c',
-                              'import json,os,sys; print(json.dumps([os.environ["PE_LOCAL_MAX_WORKERS"], sys.argv[1:]]))', *arguments)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        cap, argv = json.loads(result.stdout)
-        self.assertEqual((int(cap), argv), (R.worker_cap(), arguments))
-        self.assertEqual(self.machine('light', '--', sys.executable, '-c', 'raise SystemExit(7)').returncode, 7)
+    def run_kind(self, kind, *command, env=None, options=()):
+        return self.start(sys.executable, str(HERE / 'machine.py'), 'run', kind, *options, '--', *command, env=env)
 
-    def test_concurrent_suites_serialize_on_the_host_lock(self):
-        child = 'import json,sys,time; from pathlib import Path; s=time.monotonic(); time.sleep(.8); Path(sys.argv[1]).write_text(json.dumps([s,time.monotonic()]))'
-        runs = [subprocess.Popen([sys.executable, str(HERE / 'machine.py'), 'run', 'suite', '--home', str(self.home), '--wait', '10',
-                                  '--', sys.executable, '-c', child, str(self.home / f'{n}.json')], stderr=subprocess.PIPE, text=True)
-                for n in range(2)]
-        for p in runs:
-            _, err = p.communicate(timeout=20)
-            self.assertEqual(p.returncode, 0, err)
-        (a0, a1), (b0, b1) = sorted(json.loads((self.home / f'{n}.json').read_text()) for n in range(2))
-        self.assertLessEqual(a1, b0)
+    def done(self, p, code=0):
+        out, err = p.communicate(timeout=40)
+        self.assertEqual(p.returncode, code, err)
+        return out, err
 
-    def test_a_held_suite_lock_holds_the_second_suite_without_launching(self):
+    def intervals(self, *kinds):
+        runs = [self.run_kind(kind, sys.executable, '-c', INTERVAL, str(self.home / f'{n}.span')) for n, kind in enumerate(kinds)]
+        errors = [self.done(p)[1] for p in runs]
+        return sorted(json.loads((self.home / f'{n}.span').read_text()) for n in range(len(kinds))), errors
+
+    def node_holder(self, lane='build'):
+        script = (f'const {{ takeLane }} = await import({json.dumps(LANE_TS.as_uri())}); await takeLane({json.dumps(lane)});'
+                  'console.log("in"); setTimeout(() => {}, 60_000)')
+        p = self.start('node', '--input-type=module', '-e', script)
+        self.assertEqual(p.stdout.readline().strip(), 'in')
+        return p
+
+    def test_one_lane_runs_one_job_at_a_time_and_says_who_holds_it(self):
+        for kinds in (('suite', 'browser'), ('build', 'codegen')):
+            with self.subTest(kinds=kinds):
+                spans, errors = self.intervals(*kinds)
+                self.assertLessEqual(spans[0][1], spans[1][0])
+                waited = ''.join(errors)
+                self.assertIn(f"{R.LANES[kinds[0]]} lane", waited)
+
+    def test_the_two_lanes_run_together(self):
+        spans, _ = self.intervals('suite', 'build')
+        self.assertLess(spans[1][0], spans[0][1])
+
+    def test_a_nested_command_reuses_the_lane_it_is_in(self):
+        machine = [sys.executable, str(HERE / 'machine.py'), 'run']
+        for inner in ('suite', 'build'):
+            with self.subTest(inner=inner):
+                out, err = self.done(self.run_kind('suite', *machine, inner, '--', sys.executable, '-c', 'print("nested")'))
+                self.assertIn('nested', out)
+                self.assertNotIn('Waiting', err)
+
+    def test_a_killed_holder_frees_the_lane_and_its_waiter_starts(self):
+        holder = self.node_holder()
+        waiter = self.run_kind('build', sys.executable, '-c', 'print("started")')
+        first = waiter.stderr.readline() + waiter.stderr.readline() + waiter.stderr.readline()
+        self.assertIn('Waiting', first)
+        self.assertIn(f'pid {holder.pid}', first)
+        self.assertIn(str(HERE.parents[2]), first)
+        holder.kill()
+        self.assertIn('started', self.done(waiter)[0])
+
+    def test_a_killed_waiter_leaves_the_queue(self):
+        holder = self.node_holder()
+        self.run_kind('build', sys.executable, '-c', 'pass').kill()
+        holder.kill()
+        self.done(self.run_kind('build', sys.executable, '-c', 'pass'))
+
+    @unittest.skipIf(not R.build_cpus(), 'fewer than four cores')
+    def test_only_a_build_is_limited_and_the_limit_reaches_a_grandchild(self):
+        middle = 'import subprocess,sys; sys.exit(subprocess.call([sys.executable, "-c", sys.argv[1]]))'
+        whole = sum(map(len, R.core_threads()))
+        for lane, count in (('suite', whole), ('build', len(R.build_cpus()))):
+            with self.subTest(lane=lane):
+                self.assertEqual(int(self.done(self.run_kind(lane, sys.executable, '-c', middle, CPUS))[0]), count)
+                script = (f'import {{ execFileSync }} from "node:child_process"; const {{ takeLane }} = await import({json.dumps(LANE_TS.as_uri())});'
+                          f'await takeLane({json.dumps(lane)});'
+                          'console.log(execFileSync(process.execPath, ["-p", "os.availableParallelism()"], { encoding: "utf8" }))')
+                self.assertEqual(int(self.done(self.start('node', '--input-type=module', '-e', script))[0]), count)
+
+    @unittest.skipIf(not R.build_cpus(), 'fewer than four cores')
+    def test_gate_plans_for_the_whole_machine_unless_told_otherwise(self):
+        show = 'import os; print(os.environ["PE_STAGE_CPUS"])'
+        self.assertEqual(int(self.done(self.run_kind('build', sys.executable, '-c', show))[0]), sum(map(len, R.core_threads())))
+        self.assertEqual(self.done(self.run_kind('build', sys.executable, '-c', show, env={'PE_STAGE_CPUS': '5'}))[0].strip(), '5')
+
+    def test_a_build_in_a_lane_does_not_hand_its_work_to_a_shared_compiler(self):
+        project = self.home / 'probe.csproj'
+        project.write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>')
+        script = (f'import {{ execFileSync }} from "node:child_process"; const {{ takeLane }} = await import({json.dumps(LANE_TS.as_uri())});'
+                  'await takeLane("build");'
+                  f'console.log(execFileSync("dotnet", ["msbuild", {json.dumps(str(project))}, "-getProperty:UseSharedCompilation"], {{ encoding: "utf8" }}))')
+        self.assertEqual(self.done(self.start('node', '--input-type=module', '-e', script))[0].strip(), 'false')
+
+    def test_a_child_that_outlives_its_command_does_not_keep_the_lane(self):
+        leave = ('import subprocess,sys; print(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], close_fds=False,'
+                 'start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)')
+        node = (f'import {{ execFileSync }} from "node:child_process"; const {{ takeLane }} = await import({json.dumps(LANE_TS.as_uri())});'
+                f'await takeLane("build"); console.log(execFileSync({json.dumps(sys.executable)}, ["-c", {json.dumps(leave)}], {{ encoding: "utf8" }}))')
+        ways = {
+            'machine.py run': lambda: self.run_kind('build', sys.executable, '-c', leave),
+            'lane.ts': lambda: self.start('node', '--input-type=module', '-e', node),
+            'workstation.py': lambda: self.start(sys.executable, str(HERE.parents[2] / 'tools/workstation.py'), 'with-sdk-source', '--',
+                                                 sys.executable, '-c', leave, env={'PE_SDK_FEED': str(self.home)}),
+        }
+        for way, start in ways.items():
+            with self.subTest(way=way):
+                child = int(self.done(start())[0].split()[-1])
+                try:
+                    _, err = self.done(self.run_kind('build', sys.executable, '-c', 'pass', options=('--wait', '5')))
+                    self.assertNotIn('Waiting', err)
+                    if os.name != 'nt':  # there the job object ends what `run` leaves behind
+                        self.assertTrue(R.alive(child))
+                finally:
+                    if R.alive(child):
+                        os.kill(child, 9)
+
+    def test_ci_does_not_queue(self):
+        self.node_holder()
+        _, err = self.done(self.run_kind('build', sys.executable, '-c', 'pass', env={'GITHUB_ACTIONS': 'true'}))
+        self.assertNotIn('Waiting', err)
+
+    def test_an_expired_wait_launches_nothing(self):
+        self.node_holder()
         marker = self.home / 'launched'
-        with R.suite_lock(self.home / 'suite.lock', time.monotonic() + 1):
-            result = self.machine('suite', '--home', str(self.home), '--wait', '0.5', '--', sys.executable, '-c',
-                                  'import sys; from pathlib import Path; Path(sys.argv[1]).touch()', str(marker))
-        self.assertEqual(result.returncode, 3, result.stderr)
-        self.assertIn('another suite holds', result.stderr)
+        _, err = self.done(self.run_kind('build', sys.executable, '-c', 'import sys; from pathlib import Path; Path(sys.argv[1]).touch()',
+                                         str(marker), options=('--wait', '0.5')), 3)
+        self.assertIn('no process launched', err)
         self.assertFalse(marker.exists())
-        self.assertEqual(self.machine('suite', '--home', str(self.home), '--wait', '1', '--', sys.executable, '-c', 'pass').returncode, 0)
 
-    def test_memory_floor_counts_the_kind_budget(self):
-        with patch.object(R, 'capacity', return_value=(R.HEADROOM + 3 * R.GIB,) * 2), patch('builtins.print'):
-            options = type('O', (), {'kind': 'codegen', 'wait': 0, 'home': self.home})()
-            self.assertEqual(R.run_posix(options, [sys.executable, '-c', 'raise SystemExit(9)']), 3)
+    def test_light_work_takes_no_lane_and_gets_the_small_worker_limit(self):
+        self.node_holder()
+        code = 'import json,os,sys; print(json.dumps([os.environ["PE_LOCAL_MAX_WORKERS"], sys.argv[1:]]))'
+        arguments = ['literal>x', 'a|b', '"quoted"', '$HOME']
+        self.assertEqual(json.loads(self.done(self.run_kind('light', sys.executable, '-c', code, *arguments))[0]), [R.LIGHT_WORKERS, arguments])
+        self.done(self.run_kind('light', sys.executable, '-c', 'raise SystemExit(7)'), 7)
+
+    def test_a_build_gets_a_quarter_of_the_whole_cores(self):
+        for count, expected in ((3, []), (4, [3, 7]), (8, [6, 14, 7, 15])):
+            self.assertEqual(R.build_cpus([[n, n + count] for n in range(count)]), expected)
+
+
+@unittest.skipIf(os.name == "nt", "POSIX flock")
+class PosixTests(unittest.TestCase):
+    def test_an_older_checkout_and_this_one_share_the_suite_lock(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as temp, open(Path(temp) / 'suite.lock', 'a') as old:
+            fcntl.flock(old, fcntl.LOCK_EX)
+            env = {**os.environ, 'T3CODE_THREAD_ID': ''}
+            for name in ('PE_MACHINE_LANE', 'GITHUB_ACTIONS', 'PE_HOST_ROLE'):
+                env.pop(name, None)
+            result = subprocess.run([sys.executable, str(HERE / 'machine.py'), 'run', 'suite', '--home', temp, '--wait', '0.5', '--',
+                                     sys.executable, '-c', 'pass'], env=env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 3)
+        self.assertIn('older checkout', result.stderr)
+
+    def test_low_memory_holds_the_command(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(R, 'capacity', return_value=(R.HEADROOM + 3 * R.GIB,) * 2):
+            with self.assertRaisesRegex(TimeoutError, 'free memory'):
+                R.acquire('codegen', Path(temp), time.monotonic(), os.getpid(), ['x'])
 
 
 if __name__ == '__main__':

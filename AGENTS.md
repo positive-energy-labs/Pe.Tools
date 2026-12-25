@@ -58,7 +58,7 @@ So agents are users of everything here. Give APIs, tools and errors the care you
 | Run one TypeScript test, from its package folder | `pnpm --dir ts/apps/host exec vp test run tests/<file>` |
 | Type-check one package | `pnpm --dir ts/apps/host exec tsrs --noEmit --singleThreaded` |
 | Format, then check quickly | `pnpm --dir ts gate --fmt`, then `--fast` |
-| Check all the TypeScript, once before landing | `pnpm --dir ts verify` |
+| Check all the TypeScript and the C# tests that need no Revit, once before landing | `pnpm --dir ts verify` |
 | Regenerate TypeScript after changing a C# operation | `pnpm --dir ts codegen` |
 | Build C# | `python tools/workstation.py with-sdk-source -- dotnet build <csproj> -c Debug.R25` |
 | Test C# that needs no Revit | `python tools/workstation.py with-sdk-source -- dotnet tool run pe-revit -- test --project dotnet/Pe.Shared.Portable.Tests/Pe.Shared.Portable.Tests.csproj` |

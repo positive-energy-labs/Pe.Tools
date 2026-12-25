@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -508,6 +509,38 @@ class SavedPathTests(unittest.TestCase):
         lookup = fake_lookup(SHIM_FILES | {node}, {(node, ("--version",)): "v20.1.0\n"})
         self.assertEqual("ok", rows_of("", f"{SHIMS};D:\\tools", lookup)["node"][0])
         self.assertEqual("block", rows_of(r"D:\tools", SHIMS, lookup)["node"][0])
+
+
+class BuildLaneTests(unittest.TestCase):
+    def test_only_work_that_cannot_start_revit_takes_the_build_lane(self):
+        pe_revit = ["dotnet", "tool", "run", "pe-revit", "--"]
+        for command, laned in (
+            (["dotnet", "build", "dotnet/Pe.App/Pe.App.csproj"], True),
+            ([*pe_revit, "test", "--project", "dotnet/Pe.Shared.Tests/Pe.Shared.Tests.csproj"], True),
+            ([*pe_revit, "test", "--project", "dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj"], False),
+            ([*pe_revit, "test"], False),
+            ([*pe_revit, "session", "start", "--project", "Pe.App"], False),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(laned, workstation.takes_build_lane(command))
+
+
+@unittest.skipIf(os.name == "nt", "POSIX signals")
+class StopTests(unittest.TestCase):
+    def test_sigterm_stops_the_command_it_wraps(self):
+        with tempfile.TemporaryDirectory() as temp:
+            env = {**os.environ, "PE_SDK_FEED": temp, "PE_MACHINE_RESERVATION_HOME": temp}
+            wrapper = subprocess.Popen(
+                [sys.executable, workstation.__file__, "with-sdk-source", "--", sys.executable, "-c",
+                 "import os, signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0));"
+                 "print(os.getpid(), flush=True); time.sleep(60)"],
+                env=env, stdout=subprocess.PIPE, text=True)
+            command = int(next(line for line in wrapper.stdout if line.strip().isdigit()))
+            wrapper.terminate()
+            self.assertEqual(143, wrapper.wait(timeout=10))
+            wrapper.stdout.close()
+            with self.assertRaises(ProcessLookupError):
+                os.kill(command, 0)
 
 
 if __name__ == "__main__":

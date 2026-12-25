@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { takeLane } from "./lane.ts";
 import { catalogStage, gateStages } from "./gate.ts";
 import { modelCheckInputHash, modelCheckRecord } from "./model-check-inputs.ts";
 import { runStages, type Stage } from "./stages.ts";
@@ -20,6 +20,8 @@ if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND
     });
   process.exit(wrapped.status ?? 1);
 }
+
+await takeLane("suite");
 
 const TS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = resolve(TS, "..");
@@ -156,7 +158,7 @@ if (!modelsPassed)
     name: modelStage,
     cwd: TS,
     command: [process.execPath, "tools/kernel-tla/run-tlc.ts"],
-    cpus: availableParallelism(),
+    cpus: Infinity,
   });
 
 const results = await runStages(

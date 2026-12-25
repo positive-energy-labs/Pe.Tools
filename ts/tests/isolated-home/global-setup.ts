@@ -1,6 +1,8 @@
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { TestProject } from "vite-plus/test/node";
+import testLane from "../test-lane.ts";
 
 const memory = "/dev/shm";
 const memoryFloor = 4 * 2 ** 30;
@@ -30,7 +32,7 @@ function running(pid: number) {
   }
 }
 
-export default function isolateProductHome() {
+export function isolateProductHome() {
   const temp = realpathSync.native(tmpdir());
   if (process.platform === "win32") process.env.TEMP = temp;
   const root = mkdtempSync(join(memoryTemp() ?? temp, `pe-test-${process.pid}-`));
@@ -48,4 +50,9 @@ export default function isolateProductHome() {
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {}
   };
+}
+
+export default async function setup(project: TestProject) {
+  await testLane(project);
+  return isolateProductHome();
 }
