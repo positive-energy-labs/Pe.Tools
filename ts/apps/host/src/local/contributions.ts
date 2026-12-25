@@ -39,7 +39,7 @@ import {
   type SdkOpRead,
 } from "./sdk-cli-step.ts";
 
-function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
+export function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
   if (error instanceof RhvacError) return error;
   const status = error instanceof LocalOpError ? error.statusCode : undefined;
   const message =
@@ -48,6 +48,8 @@ function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
       : error instanceof Error
         ? error.message
         : String(error);
+  const refusal = /^REFUSED: .*\S/m.exec(message)?.[0];
+  if (refusal) return new RhvacError({ op, code: "invalid", message: refusal });
   if (status === 501 || /unavailable|32-bit PowerShell not found/i.test(message)) {
     return new RhvacError({ op, code: "unavailable", message });
   }
