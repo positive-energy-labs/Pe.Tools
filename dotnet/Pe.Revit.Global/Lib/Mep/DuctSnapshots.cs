@@ -1,6 +1,7 @@
 using Autodesk.Revit.DB.ExtensibleStorage;
 using Autodesk.Revit.DB.ExternalService;
 using Autodesk.Revit.DB.Mechanical;
+using Pe.Revit.DocumentData.Parameters;
 using Pe.Shared.RevitData.Ducts;
 using System.Globalization;
 using DuctShape = Pe.Shared.RevitData.Ducts.DuctShape;
@@ -286,10 +287,10 @@ public static class DuctSnapshots {
         var slots = data.Slots;
         var members = new Dictionary<ElementId, IList<Element>>();
         IList<Element> MembersOf(FamilySymbol type) =>
-            members.TryGetValue(type.Id, out var found) ? found : members[type.Id] = DuctApplier.TypeMembers(doc, type);
+            members.TryGetValue(type.Id, out var found) ? found : members[type.Id] = ParameterValueApplier.PlacedUnits(type);
         DuctWriteTargetState State(Element e) {
             if (slots.RequiredEsp is null) return DuctWriteTargetState.Unset;
-            var parameter = DuctApplier.ResolveFanParameter(e, slots.RequiredEsp);
+            var parameter = ParameterValueApplier.FindOnUnitOrType(e, slots.RequiredEsp);
             var state = DuctApplier.TargetState(parameter, SpecTypeId.HvacPressure);
             return state == DuctWriteTargetState.Present && parameter!.Element is FamilySymbol type && MembersOf(type).Count > 1
                 ? DuctWriteTargetState.SharedType

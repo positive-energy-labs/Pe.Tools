@@ -30,8 +30,10 @@ public static class ParameterValueApplier {
             return new ParameterValueApplyData(0, request.DryRun, []);
 
         var groups = edits.Select(edit => (IReadOnlyList<ParameterValueEdit>)[edit]).ToList();
-        if (request.DryRun)
-            return new ParameterValueApplyData(0, true, Flatten(ApplyGroups(document, groups, dryRun: true, evidence)));
+        if (request.DryRun) {
+            var read = Flatten(ApplyGroups(document, groups, dryRun: true, evidence));
+            return new ParameterValueApplyData(0, true, read, Reach(document, read));
+        }
 
         using var transaction = DocumentSandbox.BeginCommit(
             document,
@@ -45,7 +47,7 @@ public static class ParameterValueApplier {
         if (written.Any(group => group.Any(result => result.Ok)) && Commit(transaction, commitFailures, warnings) is { } reason)
             written = NotKept(written, reason);
 
-        var results = Flatten(written).ToList();
+        var results = WithKept(document, Flatten(written)).ToList();
         var applied = results.Count(result => result.Ok);
         foreach (var (_, message) in commitFailures)
             results.Add(new ParameterValueEditResult(edits.Count + results.Count, false, message));
@@ -67,6 +69,43 @@ public static class ParameterValueApplier {
         IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> groups, string reason
     ) => groups.Select(group => (IReadOnlyList<ParameterValueEditResult>)group
         .Select(result => result.Ok ? result with { Ok = false, Error = reason } : result).ToList()).ToList();
+
+    internal static IReadOnlyList<ParameterValueEditResult> WithKept(Document document, IReadOnlyList<ParameterValueEditResult> results) =>
+        results.Select(result => result is { Ok: true, Current: { } was } ? result with { Kept = ReadKept(document, was) } : result).ToList();
+
+    private static ParameterTarget? ReadKept(Document document, ParameterTarget was) {
+        try {
+            return document.GetElement(was.UniqueId) is { } element && ExactParameter(element, was.ParameterId) is { } parameter
+                ? ParameterTargets.Read(element, parameter) : null;
+        } catch {
+            return null;
+        }
+    }
+
+    public static Parameter? FindOnUnitOrType(Element element, string name) =>
+        element.LookupParameter(name) ?? element.Document.GetElement(element.GetTypeId())?.LookupParameter(name);
+
+    public static IList<Element> PlacedUnits(FamilySymbol type) =>
+        new FilteredElementCollector(type.Document).OfCategoryId(type.Category.Id)
+            .WherePasses(new FamilyInstanceFilter(type.Document, type.Id)).ToElements();
+
+    private static IReadOnlyList<ParameterTypeReach> Reach(Document document, IReadOnlyList<ParameterValueEditResult> results) =>
+        results.Select(result => result.Current?.UniqueId).OfType<string>().Distinct()
+            .Select(document.GetElement).OfType<ElementType>().Select(ReachOf).ToList();
+
+    private static ParameterTypeReach ReachOf(ElementType type) {
+        var name = string.IsNullOrEmpty(type.FamilyName) ? type.Name : $"{type.FamilyName}: {type.Name}";
+        if (type is not FamilySymbol symbol)
+            return new ParameterTypeReach(type.UniqueId, name, null, "Pe counts placed units only for loadable family types.");
+        try {
+            var units = PlacedUnits(symbol);
+            return units.Count == 0
+                ? new ParameterTypeReach(type.UniqueId, name, null, "Revit listed no placed units of this type.")
+                : new ParameterTypeReach(type.UniqueId, name, units.Select(unit => unit.UniqueId).ToList());
+        } catch (Exception ex) {
+            return new ParameterTypeReach(type.UniqueId, name, null, ex.Message);
+        }
+    }
 
     internal static IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> ApplyGroups(
         Document document,
@@ -102,7 +141,7 @@ public static class ParameterValueApplier {
             var (group, slot, _) = flat[i];
             var answer = answers[i] ?? new ParameterValueEditResult(slot, false, plan.Refusals[i]?.Message,
                 Code: plan.Refusals[i]?.Code, CauseCode: plan.Refusals[i]?.Cause);
-            results[group][slot] = answer with { Index = slot, Current = resolved[i].Current };
+            results[group][slot] = answer with { Index = slot, Current = resolved[i].Current, CanPutBack = resolved[i].CanPutBack };
         }
         return results;
     }
@@ -110,7 +149,7 @@ public static class ParameterValueApplier {
     private static IReadOnlyList<ParameterValueEditResult> Flatten(IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> groups) =>
         groups.SelectMany(group => group).Select((result, index) => result with { Index = index }).ToList();
 
-    private static (Parameter? Parameter, ParameterTarget? Current, string? Refusal) Resolve(
+    private static (Parameter? Parameter, ParameterTarget? Current, bool? CanPutBack, string? Refusal) Resolve(
         Document document, ParameterValueEdit edit, bool dryRun
     ) {
         try {
@@ -118,25 +157,29 @@ public static class ParameterValueApplier {
                 ? document.GetElement(edit.ElementId.ToElementId())
                 : document.GetElement(edit.UniqueId);
             if (element == null)
-                return (null, null, $"Element {(string.IsNullOrEmpty(edit.UniqueId) ? edit.ElementId : edit.UniqueId)} was not found in the active document.");
+                return (null, null, null, $"Element {DescribeElementReference(edit)} was not found in the active document.");
 
             Parameter? parameter;
             if (edit.ParameterId is { } parameterId)
                 parameter = ExactParameter(element, parameterId);
             else if (!dryRun)
-                return (null, null, "A wet run addresses the parameter by exact parameterId; parameterName is dry-run discovery only.");
+                return (null, null, null, "A wet run addresses the parameter by exact parameterId; parameterName is dry-run discovery only.");
             else if (string.IsNullOrWhiteSpace(edit.ParameterName))
-                return (null, null, "Edit requires parameterId, or parameterName on a dry run.");
+                return (null, null, null, "Edit requires parameterId, or parameterName on a dry run.");
             else
-                parameter = element.LookupParameter(edit.ParameterName);
+                parameter = FindOnUnitOrType(element, edit.ParameterName!);
 
             return parameter == null
-                ? (null, null, $"Parameter '{DescribeParameterReference(edit)}' was not found on element {edit.ElementId}.")
-                : (parameter, ParameterTargets.Read(element, parameter, edit.Expected?.ParameterName ?? edit.ParameterName), null);
+                ? (null, null, null, $"Parameter '{DescribeParameterReference(edit)}' was not found on element {DescribeElementReference(edit)}{(edit.ParameterId == null ? " or its type" : "")}.")
+                : (parameter, ParameterTargets.Read(edit.ParameterId == null ? parameter.Element : element, parameter, edit.Expected?.ParameterName ?? edit.ParameterName),
+                    parameter.HasValue || parameter.StorageType == StorageType.String || CanClear(document, parameter), null);
         } catch (Exception ex) {
-            return (null, null, ex.Message);
+            return (null, null, null, ex.Message);
         }
     }
+
+    private static bool CanClear(Document document, Parameter parameter) =>
+        parameter.IsShared && document.GetElement(parameter.Id) is SharedParameterElement shared && shared.ShouldHideWhenNoValue();
 
     private static Parameter? ExactParameter(Element element, long parameterId) {
         if (parameterId < 0) {
@@ -153,12 +196,12 @@ public static class ParameterValueApplier {
         try {
             if (parameter.IsReadOnly)
                 return new ParameterValueEditResult(0, false,
-                    $"Parameter '{parameter.Definition?.Name ?? DescribeParameterReference(edit)}' is read-only on element {edit.ElementId}.");
+                    $"Parameter '{parameter.Definition?.Name ?? DescribeParameterReference(edit)}' is read-only on element {DescribeElementReference(edit)}.");
 
             var (parsedRaw, parsedDisplay, write) = ParseValue(document, parameter, edit);
             if (!dryRun && !write())
                 return new ParameterValueEditResult(0, false,
-                    $"Revit rejected value '{edit.Value}' for parameter '{parameter.Definition?.Name}' on element {edit.ElementId}.",
+                    $"Revit rejected value '{edit.Value}' for parameter '{parameter.Definition?.Name}' on element {DescribeElementReference(edit)}.",
                     parsedRaw, parsedDisplay);
 
             return new ParameterValueEditResult(0, true, null, parsedRaw, parsedDisplay);
@@ -176,6 +219,15 @@ public static class ParameterValueApplier {
         if (parameter.StorageType != StorageType.Double && !string.IsNullOrWhiteSpace(edit.Unit))
             throw new InvalidOperationException(
                 $"Unit '{edit.Unit}' was supplied but parameter '{parameter.Definition?.Name}' has {parameter.StorageType} storage; units apply to Double parameters only.");
+
+        if (edit.Clear) {
+            if (value != null)
+                throw new InvalidOperationException("Clear and value are mutually exclusive; pass one.");
+            return CanClear(document, parameter)
+                ? ("", null, () => !parameter.HasValue || parameter.ClearValue())
+                : throw new InvalidOperationException(
+                    $"Parameter '{parameter.Definition?.Name}' cannot be made blank. Revit clears only a shared parameter that is hidden when it has no value.");
+        }
 
         if (parameter.StorageType == StorageType.String) {
             var stringValue = value ?? string.Empty;
@@ -269,6 +321,9 @@ public static class ParameterValueApplier {
             return null;
         }
     }
+
+    private static string DescribeElementReference(ParameterValueEdit edit) =>
+        string.IsNullOrEmpty(edit.UniqueId) ? edit.ElementId.ToString(CultureInfo.InvariantCulture) : edit.UniqueId!;
 
     private static string DescribeParameterReference(ParameterValueEdit edit) =>
         edit.ParameterId?.ToString(CultureInfo.InvariantCulture) ?? edit.ParameterName ?? "<unspecified>";
