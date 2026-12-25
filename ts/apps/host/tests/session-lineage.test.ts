@@ -12,8 +12,10 @@ import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-me
 import { fakeSdk } from "../../../tests/isolated-home/fake-sdk.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { listBridgeSessions } from "../src/local-ops.ts";
 import { machineSources } from "../src/machine.ts";
 import { openShellState } from "../src/places.ts";
+import { bindShellInventory } from "../src/session-inventory.ts";
 import { settle } from "./effect-test.ts";
 import census from "./fixtures/session-census-lineage.json" with { type: "json" };
 
@@ -137,20 +139,6 @@ test("unknown lineage event kind advances shell watermark and lets a subsequent 
     }),
   );
   const layer = revitFleetLayer.pipe(Layer.provideMerge(Layer.mergeAll(mem.layer, transport)));
-  const fleetRoster = await settle(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fleet = yield* RevitFleet;
-        for (let i = 0; i < 50; i++) {
-          const r = yield* fleet.roster;
-          if (r.documents.length > 0) return r;
-          yield* Effect.sleep("10 millis");
-        }
-        return yield* fleet.roster;
-      }).pipe(Effect.provide(layer)),
-    ),
-  );
-
   const shell = openShellState(stateTree(dir));
   await shell.ingest({
     documents: [{ key: docA, fence: fenceBefore }],
@@ -167,17 +155,26 @@ test("unknown lineage event kind advances shell watermark and lets a subsequent 
   if (opened.kind !== "place-saved") throw Error(`open refused: ${JSON.stringify(opened)}`);
 
   const moved: string[] = [];
-  await shell.ingest(
-    {
-      documents: [{ key: docB, fence: fenceAfter }],
-      sessions: [],
-      lineage: fleetRoster.lineage ?? [],
-    },
-    (moves, finish) => {
-      moved.push(...moves.map((m) => `${m.fromKey}->${m.toKey}`));
-      finish();
-    },
+  const listed = await settle(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fleet = yield* RevitFleet;
+        for (let i = 0; i < 50; i++) {
+          const r = yield* fleet.roster;
+          if (r.documents.length > 0) break;
+          yield* Effect.sleep("10 millis");
+        }
+        const sessions = yield* listBridgeSessions(fleet.roster);
+        yield* bindShellInventory(fleet, shell, {}, async (moves, commit) => {
+          moved.push(...moves.map((m) => `${m.from}->${m.to}`));
+          commit();
+        });
+        return sessions;
+      }).pipe(Effect.provide(layer)),
+    ),
   );
+  expect(listed.sessions[0]?.lineage).toHaveLength(1);
+  expect(listed.sessions[0]?.lineage?.[0]).toMatchObject({ kind: "save-as", seq: 2 });
   expect(moved).toEqual([`${docA}->${docB}`]);
   expect(shell.place(opened.place.id)?.document).toBe(docB);
 });

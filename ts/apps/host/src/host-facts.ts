@@ -400,21 +400,33 @@ export class HostFacts {
 
   read(after: number, match?: (entry: HostFactEntry) => boolean) {
     const { db } = this.handle;
-    const rows = db
+    const retainFacts = this.retention.retainFacts ?? RETAIN_FACTS;
+    const nonReceipts = db
       .select()
       .from(hostFact)
-      .where(gt(hostFact.seq, after))
+      .where(and(gt(hostFact.seq, after), sql`${hostFact.kind} <> 'receipt'`))
       .orderBy(desc(hostFact.seq))
-      .limit(RETAIN_FACTS + 1)
+      .limit(retainFacts + 1)
       .all();
-    const gap = after < this.floor - 1 || after > this.last || rows.length > RETAIN_FACTS;
-    const entries = rows
-      .slice(0, RETAIN_FACTS)
-      .reverse()
-      .flatMap((row) => {
-        const entry = decode(row);
-        return entry && (!match || match(entry)) ? [entry] : [];
-      });
+    const receipts = db
+      .select()
+      .from(hostFact)
+      .where(and(gt(hostFact.seq, after), eq(hostFact.kind, "receipt")))
+      .orderBy(desc(hostFact.seq))
+      .limit(retainFacts + 1)
+      .all();
+    const gap =
+      after < this.floor - 1 ||
+      after > this.last ||
+      nonReceipts.length > retainFacts ||
+      receipts.length > retainFacts;
+    const rows = [...nonReceipts.slice(0, retainFacts), ...receipts.slice(0, retainFacts)].sort(
+      (a, b) => a.seq - b.seq,
+    );
+    const entries = rows.flatMap((row) => {
+      const entry = decode(row);
+      return entry && (!match || match(entry)) ? [entry] : [];
+    });
     return { gap, entries };
   }
 

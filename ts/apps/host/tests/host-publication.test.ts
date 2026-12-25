@@ -124,26 +124,73 @@ test("high-volume reading churn does not evict action receipts while receipts re
           runRef: null,
           payloadJson: JSON.stringify({
             id,
-            deps: ["shell"],
-            receipt: { id, key: "settings.tiers.write", state: "succeeded" },
+            receipt: {
+              id,
+              key: "settings.tiers.write",
+              caller: { kind: "human", via: "cli" },
+              target: { kind: "host" },
+              input: {},
+              startedAt,
+              basis: null,
+              effects: [],
+              consumes: [],
+              prepared: { state: "unprepared" },
+              recovery: [],
+              retirements: "none",
+              state: "succeeded",
+              result: true,
+              steps: [],
+            },
           }),
           createdMs: Date.now(),
         })
         .run(),
     );
+  const keptId = crypto.randomUUID();
   try {
-    insertActionReceipt("act-kept");
-    await facts.appendAll(Array.from({ length: 20 }, (_, i) => read(`churn-${i}`)));
+    insertActionReceipt(keptId);
+    db.transaction("seed-reading-churn", (tx) =>
+      tx
+        .insert(peDbSchema.hostFact)
+        .values(
+          Array.from({ length: 20 }, (_, i) => ({
+            kind: "reading",
+            payloadJson: JSON.stringify(read(`churn-${i}`)),
+            createdMs: Date.now(),
+          })),
+        )
+        .run(),
+    );
+
+    const beforeFlush = facts.read(0);
+    expect(beforeFlush.gap).toBe(true);
+    expect(
+      beforeFlush.entries.filter(
+        (entry) => entry.event.kind === "receipt" && entry.event.receipt.id === keptId,
+      ),
+    ).toHaveLength(1);
+    expect(beforeFlush.entries.filter((entry) => entry.event.kind === "reading")).toHaveLength(10);
+
+    facts.publish();
     await facts.flush();
 
     const afterChurn = db.db.select().from(peDbSchema.hostFact).all();
     const receiptsAfterChurn = afterChurn.filter((r) => r.kind === "receipt");
     const readingsAfterChurn = afterChurn.filter((r) => r.kind === "reading");
     expect(receiptsAfterChurn).toHaveLength(1);
-    expect(JSON.parse(receiptsAfterChurn[0]!.payloadJson)).toMatchObject({ id: "act-kept" });
     expect(readingsAfterChurn.length).toBeLessThanOrEqual(10);
 
-    for (let i = 0; i < 12; i++) insertActionReceipt(`act-${i}`);
+    const readAfterChurn = facts.read(0);
+    expect(
+      readAfterChurn.entries.filter(
+        (entry) => entry.event.kind === "receipt" && entry.event.receipt.id === keptId,
+      ),
+    ).toHaveLength(1);
+    expect(
+      facts.read(0, ({ event }) => event.kind === "receipt").entries.map((e) => e.event),
+    ).toMatchObject([{ kind: "receipt", receipt: { id: keptId } }]);
+
+    for (let i = 0; i < 12; i++) insertActionReceipt(crypto.randomUUID());
     facts.publish();
     await facts.flush();
 
@@ -153,6 +200,7 @@ test("high-volume reading churn does not evict action receipts while receipts re
       .all()
       .filter((r) => r.kind === "receipt");
     expect(receiptsAfterBudget.length).toBeLessThanOrEqual(10);
+    expect(facts.read(0, ({ event }) => event.kind === "receipt").entries).toHaveLength(10);
   } finally {
     await facts.close();
     db.close();
