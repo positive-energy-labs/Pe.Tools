@@ -116,6 +116,16 @@ test.each([
   expect(said.error).toContain("Pump");
 });
 
+test.each([
+  ["names holds an empty text", { names: [""] }],
+  ["names holds a blank text", { names: [" "] }],
+  ["includeNames.Equaling holds an empty text", { includeNames: { Equaling: [""] } }],
+])("a list with one entry selects, whatever the entry: %s", async (_, select) => {
+  const said = await write({ staged: true, select });
+  expect(said).toMatchObject(nothing);
+  expect(said.error).not.toBe("");
+});
+
 test.each([[["Supply Diffuser"]], [7]])("a misspelt selector is refused, %j", async (value) => {
   const said = await write({ staged: true, select: { nmaes: value } });
   expect(said).toMatchObject(nothing);
