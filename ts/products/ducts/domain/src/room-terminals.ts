@@ -11,6 +11,7 @@ import { z } from "zod";
 import { airTypesOf } from "./air-types.ts";
 import { elementLabeler } from "./element-label.ts";
 import type { DuctSnapshot } from "./types.ts";
+import { cfmWords } from "./words.ts";
 import { elementSubject } from "./work-subject.ts";
 
 export const ROOM_FLOW = "rooms:";
@@ -100,7 +101,7 @@ function roomTerminals(
         : []),
       ...(review === "changed"
         ? [
-            `Needs review: the load report changed since ${cfm} cfm was accepted. This airflow was not updated.`,
+            `Needs review: the load report changed since ${cfmWords(cfm)} was accepted. This airflow was not updated.`,
           ]
         : review === "cant-check" && cfm !== null
           ? ["The load report behind this airflow can't be checked here."]

@@ -58,6 +58,9 @@ export const healWords = (response: DuctHealResult) =>
 export const outcomeWords = (response: DuctApplyResult) =>
   countsWord(response.counts, "nothing to write");
 
+export const cfmWords = (cfm: number | null) =>
+  cfm === null ? "—" : `${Math.round(cfm * 10) / 10} cfm`;
+
 export const subjectName = (kind: string, name?: string | null) => name?.trim() || kind;
 export const findingLabel = (singular: string, count: number) =>
   `${singular}${count === 1 ? "" : "s"}`;
