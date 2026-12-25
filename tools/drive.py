@@ -39,6 +39,9 @@ such as the year, sets up again, and so does a change to anything Revit is built
 SDK version, an embedded file. End it with the teardown command it prints. One drive at a time: a second one given the
 name of a session in use fails at once and says which drive has it. A drive outside the session that has to set up ends
 every idle run in this checkout, an idle session too, and the session's next drive then starts a new Revit.
+`--when-idle <minutes>` is for a desk a person also uses: the drive starts only when nobody has touched its keyboard or mouse for that
+long. At the first touch after that it lets the current step end, starts no other, and closes this run's Revit, also with --session or
+--keep. A step that waits in Python stops at once; a program it runs is left to end, so a setup that has begun can still show Revit.
 A pass on a reused Revit says so, in a session too: run the drive once more before landing, on a new Revit.
 `--keep` leaves Revit open after a pass too.
 Commit the drive and send its path to the desk: Windows refuses a command line that carries the script's text.
@@ -110,6 +113,22 @@ def holder(session: str) -> str:
     return (acceptance.CHECKOUT / ".artifacts/drive-sessions" / f"{session}.lock").read_text(encoding="utf-8")
 
 
+def seconds_since_input() -> float:
+    """How long ago a person last used the keyboard or mouse of this Windows desktop."""
+    if os.name != "nt":
+        raise Failed("--when-idle works on Windows only")
+    import ctypes
+    kernel, user = ctypes.WinDLL("kernel32"), ctypes.WinDLL("user32")
+    mine, seen = ctypes.c_uint32(), (ctypes.c_uint32 * 2)(8, 0)  # LASTINPUTINFO: its size, then the tick of the last input
+    kernel.WTSGetActiveConsoleSessionId.restype = kernel.GetTickCount.restype = ctypes.c_uint32
+    # Another session's input is invisible here, so a background session would always look idle.
+    if not kernel.ProcessIdToSessionId(os.getpid(), ctypes.byref(mine)) or mine.value != kernel.WTSGetActiveConsoleSessionId():
+        raise Failed("this drive is not in the desktop session a person uses, so it cannot see whether they are here")
+    if not user.GetLastInputInfo(ctypes.byref(seen)):
+        raise Failed("Windows did not say when it last had input")
+    return ((kernel.GetTickCount() - seen[1]) & 0xFFFFFFFF) / 1000
+
+
 class Drive:
     def __init__(self, name: str):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -120,6 +139,11 @@ class Drive:
         if "--session" in sys.argv:
             at = sys.argv.index("--session")
             _, self.session = sys.argv[at:at + 2]
+            del sys.argv[at:at + 2]
+        self.watch = {"minutes": None, "since": None, "back": False}  # peers share it
+        if "--when-idle" in sys.argv:
+            at = sys.argv.index("--when-idle")
+            self.watch["minutes"] = float(sys.argv[at + 1])
             del sys.argv[at:at + 2]
         self.given = name
         self.name, self.verdict = self.session or name, f"verdict-{name}" if self.session else "verdict"
@@ -185,7 +209,8 @@ class Drive:
             failure = "no step ran"
         elif error is not None:
             failure = str(error) if isinstance(error, Failed) else self.between_steps(error, trace)
-        left = self.opened().get("ready") and (failure or self.keep_open or self.session)
+        left = self.opened().get("ready") and (failure or self.keep_open or self.session) and not self.watch["back"]
+        self.watch["since"] = None  # closing our own Revit is never held back
         if left:
             print(f"LEFT OPEN {self.run}: " + (f"the next drive with --session {self.session} takes it over. To end the session: "
                                                if self.session else "fix it and run the same command again. To stop here instead: ") +
@@ -219,6 +244,22 @@ class Drive:
         print(f"FAIL {after}: {why}\n  at {here and f'{here.filename}:{here.lineno}: {here.line}'}{fields}", flush=True)
         return f"{after}: {why}"
 
+    def wait_for_idle(self) -> None:
+        if self.watch["minutes"] is None or self.watch["since"]:
+            return
+        with self.step(f"nobody has used this computer for {self.watch['minutes']:g} minutes"):
+            self.watch["back"] = True  # until shown otherwise, so a Revit an earlier drive left open is closed
+            quiet = seconds_since_input()
+            if quiet < self.watch["minutes"] * 60:
+                raise Failed(f"the last input was {quiet / 60:.1f} minutes ago, so nothing was started")
+            self.watch.update(since=time.monotonic(), back=False)
+            print(f"  the last input was {quiet / 60:.1f} minutes ago", flush=True)
+
+    def yield_to_person(self) -> None:
+        if self.watch["since"] and seconds_since_input() < time.monotonic() - self.watch["since"]:
+            self.watch["back"] = True
+            raise Failed("a person is using this computer again, so this drive stops and closes its Revit")
+
     @contextmanager
     def step(self, name: str):
         """Time, number and print one step. Any error inside it is that step's failure and ends the drive."""
@@ -226,6 +267,7 @@ class Drive:
         self.steps.append(row)
         began = time.monotonic()
         try:
+            self.yield_to_person()
             yield row
             row["ok"] = True
         except Exception as error:
@@ -264,6 +306,7 @@ class Drive:
     def poll(self, probe, limit: float, showing=lambda: ""):
         deadline = time.monotonic() + limit
         while not (value := probe()):
+            self.yield_to_person()
             if time.monotonic() > deadline:
                 raise Failed(f"still {value!r} after {limit:.0f} s", output=text_of(showing()))
             time.sleep(0.5)
@@ -310,6 +353,7 @@ class Drive:
         return acceptance.env(state) if state["home"] else dict(os.environ)
 
     def setup(self, *args, limit: float = 1800) -> None:
+        self.wait_for_idle()
         args = [str(arg) for arg in args]
         if self.reused:
             why = self.unusable(args) or self.reload(args)
