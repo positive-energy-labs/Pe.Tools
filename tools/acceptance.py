@@ -740,6 +740,10 @@ def admission_refusal(kind: str) -> str | None:
 
 
 def build_host(web: bool, t3_dir, *, reuse: bool = False) -> None:
+    # A pinned checkout can still have workspace links from the previous tip.
+    code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
+    if code:
+        sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
     receipt = CHECKOUT / ".artifacts" / "accept" / "host-build.json"
     commit = git("rev-parse", "HEAD")
     clean = not git("status", "--porcelain")
@@ -757,10 +761,6 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False) -> None:
             print(f"Reusing the acceptance Host build at {commit[:9]}", flush=True)
             return
     receipt.unlink(missing_ok=True)
-    # A pinned checkout can still have workspace links from the previous tip.
-    code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
-    if code:
-        sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
     # Source launches bypass the package build that normally refreshes these ignored projections.
     if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts"):
         sys.exit("Host operation catalog preparation failed before launch.")
