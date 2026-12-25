@@ -194,3 +194,41 @@ test("A cited region is kept on a PDF page or a picture, and anything else is re
     await host.close();
   }
 });
+
+test("A refused stale decision writes zero blobs to .pe/blobs", async () => {
+  const host = await bootRooms({ plans: [] });
+  const blobs = join(host.project, "Pe.Tools", ".pe", "blobs");
+  const blobNames = () => (existsSync(blobs) ? readdirSync(blobs).sort() : []);
+  try {
+    expect(
+      await host.act("decisions.record", {
+        decision: {
+          kind: "value",
+          key,
+          label: "Fan size",
+          value: "E100",
+          why: "Initial ruling.",
+        },
+        saw: [],
+      }),
+    ).toMatchObject({ state: "succeeded" });
+    expect(blobNames()).toEqual([]);
+
+    const stale = await host.act("decisions.record", {
+      decision: {
+        kind: "value",
+        key,
+        label: "Fan size",
+        value: "E200",
+        why: "Stale update with new citation.",
+        citations: [{ text: "evidence that must not be orphaned", label: "calc.txt" }],
+      },
+      saw: [],
+    });
+    expect(stale.state).not.toBe("succeeded");
+    expect(stale.error).toContain("Nothing was recorded");
+    expect(blobNames()).toEqual([]);
+  } finally {
+    await host.close();
+  }
+});

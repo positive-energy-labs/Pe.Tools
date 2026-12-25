@@ -33,6 +33,13 @@ const routes = new Set([
   ...(Object.keys(catalogWorks) as (keyof typeof catalogWorks)[]),
 ]);
 
+const compactSchema = (schema: unknown): unknown =>
+  JSON.parse(
+    JSON.stringify(schema, (key, value) =>
+      key === "$schema" || (key === "additionalProperties" && value === false) ? undefined : value,
+    ),
+  );
+
 export const routeGraphReads = [...routes].map((key) => {
   const page = routeManifest.find((route) => route.key === key);
   const tool = workTools.find(({ spec }) => spec.route === key);
@@ -50,14 +57,18 @@ export const routeGraphReads = [...routes].map((key) => {
         fields: Object.fromEntries(
           (page ? Object.entries(routeAddress(page.key).fields) : []).map(([name, field]) => [
             name,
-            { agent: field.agent, schema: z.toJSONSchema(field.schema, { io: "input" }) },
+            {
+              agent: field.agent,
+              schema: compactSchema(z.toJSONSchema(field.schema, { io: "input" })),
+            },
           ]),
         ),
         verbs: Object.fromEntries(
           entries.map((entry) => {
             const verb = linkedCatalog().entries.get(`command:${entry}`)?.discovery;
             if (!verb) throw Error(`Route ${key}: missing command schema for ${entry}`);
-            return [entry, { entry, ...verb }];
+            const { title: _title, input, ...rest } = verb;
+            return [entry, { ...rest, input: compactSchema(input) }];
           }),
         ),
       })),

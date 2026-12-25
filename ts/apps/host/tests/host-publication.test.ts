@@ -107,6 +107,107 @@ test("the tail delivers startup commits in order, bounds replay and closes strea
   }
 });
 
+test("high-volume reading churn does not evict action receipts while receipts remain bounded on their own budget", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-facts-receipts-"));
+  const db = openPeDb(join(root, "pe.db"));
+  const facts = new HostFacts(() => db, Date.now, undefined, {
+    page: 5,
+    retainFacts: 10,
+  });
+  const read = (key: string) => ({ kind: "reading", key, dep: feedDep.shell }) as const;
+  const insertActionReceipt = (id: string) =>
+    db.transaction("seed-action-receipt", (tx) =>
+      tx
+        .insert(peDbSchema.hostFact)
+        .values({
+          kind: "receipt",
+          runRef: null,
+          payloadJson: JSON.stringify({
+            id,
+            receipt: {
+              id,
+              key: "settings.tiers.write",
+              caller: { kind: "human", via: "cli" },
+              target: { kind: "host" },
+              input: {},
+              startedAt,
+              basis: null,
+              effects: [],
+              consumes: [],
+              prepared: { state: "unprepared" },
+              recovery: [],
+              retirements: "none",
+              state: "succeeded",
+              result: true,
+              steps: [],
+            },
+          }),
+          createdMs: Date.now(),
+        })
+        .run(),
+    );
+  const keptId = crypto.randomUUID();
+  try {
+    insertActionReceipt(keptId);
+    db.transaction("seed-reading-churn", (tx) =>
+      tx
+        .insert(peDbSchema.hostFact)
+        .values(
+          Array.from({ length: 20 }, (_, i) => ({
+            kind: "reading",
+            payloadJson: JSON.stringify(read(`churn-${i}`)),
+            createdMs: Date.now(),
+          })),
+        )
+        .run(),
+    );
+
+    const beforeFlush = facts.read(0);
+    expect(beforeFlush.gap).toBe(true);
+    expect(
+      beforeFlush.entries.filter(
+        (entry) => entry.event.kind === "receipt" && entry.event.receipt.id === keptId,
+      ),
+    ).toHaveLength(1);
+    expect(beforeFlush.entries.filter((entry) => entry.event.kind === "reading")).toHaveLength(10);
+
+    facts.publish();
+    await facts.flush();
+
+    const afterChurn = db.db.select().from(peDbSchema.hostFact).all();
+    const receiptsAfterChurn = afterChurn.filter((r) => r.kind === "receipt");
+    const readingsAfterChurn = afterChurn.filter((r) => r.kind === "reading");
+    expect(receiptsAfterChurn).toHaveLength(1);
+    expect(readingsAfterChurn.length).toBeLessThanOrEqual(10);
+
+    const readAfterChurn = facts.read(0);
+    expect(
+      readAfterChurn.entries.filter(
+        (entry) => entry.event.kind === "receipt" && entry.event.receipt.id === keptId,
+      ),
+    ).toHaveLength(1);
+    expect(
+      facts.read(0, ({ event }) => event.kind === "receipt").entries.map((e) => e.event),
+    ).toMatchObject([{ kind: "receipt", receipt: { id: keptId } }]);
+
+    for (let i = 0; i < 12; i++) insertActionReceipt(crypto.randomUUID());
+    facts.publish();
+    await facts.flush();
+
+    const receiptsAfterBudget = db.db
+      .select()
+      .from(peDbSchema.hostFact)
+      .all()
+      .filter((r) => r.kind === "receipt");
+    expect(receiptsAfterBudget.length).toBeLessThanOrEqual(10);
+    expect(facts.read(0, ({ event }) => event.kind === "receipt").entries).toHaveLength(10);
+  } finally {
+    await facts.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 effectTest("export follows only new recognized settlements on the journal feed", () =>
   Effect.gen(function* () {
     const root = mkdtempSync(join(tmpdir(), "pe-actions-"));

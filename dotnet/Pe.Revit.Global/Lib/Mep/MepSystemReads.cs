@@ -124,5 +124,5 @@ public static class MepSystemReads {
     private static MepReadRefusal? Bound(int value, int maximum, string name) => value < 1 || value > maximum
         ? new("MepBoundInvalid", "$." + name, $"{name} must be from 1 to {maximum}; set {name} within that range.") : null;
     private static MepReadRefusal? RequireCount(int count, int bound, int maximum, string field, string name, string narrow) => count > bound
-        ? new("MepBoundExceeded", "$." + field, $"More than {bound} {name} (requested {field}={bound}). {narrow} Or raise {field} up to {maximum}.") : null;
+        ? new("MepBoundExceeded", "$." + field, $"More than {bound} {name} (requested {field}={bound}). {narrow}" + (bound < maximum ? $" Or raise {field} up to {maximum}." : "")) : null;
 }

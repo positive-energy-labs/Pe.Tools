@@ -54,7 +54,7 @@ import {
 import { FeedDeps } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer, decodeWireJson } from "./in-memory-layer.ts";
-import { sdkOpCancelPath, sdkOpPath } from "../src/fleet/wire.ts";
+import { decodeLineageEvents, sdkOpCancelPath, sdkOpPath } from "../src/fleet/wire.ts";
 
 const DOC_KEY_1 = documentKeySchema.parse("cloud:model-11111111-1111-1111-1111-111111111111");
 const DOC_KEY_2 = documentKeySchema.parse("cloud:model-22222222-2222-2222-2222-222222222222");
@@ -3025,6 +3025,66 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
         const { value, polls } = yield* settle(run, 6);
         expect(value.outcome).toMatchObject({ kind: "unknown", dispatched: true });
         expect(polls).toBeLessThanOrEqual(3);
+      }),
+  );
+
+  effectTest(
+    "decodeLineageEvents preserves unknown future kinds with valid identity/seq and drops malformed events",
+    () =>
+      Effect.sync(() => {
+        const events = decodeLineageEvents([
+          {
+            lineageId: "lin-1",
+            seq: 1,
+            incarnationId: "inc-1",
+            kind: "future-sdk-kind",
+            fromKey: DOC_KEY_1,
+            toKey: DOC_KEY_1,
+            fromFence: null,
+            toFence: null,
+          },
+          {
+            lineageId: "lin-2",
+            seq: 2,
+            incarnationId: "inc-1",
+            kind: "save-as",
+            fromKey: DOC_KEY_1,
+            toKey: DOC_KEY_2,
+            fromFence: { incarnationId: "inc-1", openId: "o-1", keyEpoch: 0 },
+            toFence: { incarnationId: "inc-1", openId: "o-1", keyEpoch: 1 },
+          },
+          {
+            lineageId: "lin-3",
+            seq: 3,
+            incarnationId: "inc-1",
+            kind: "save-as",
+            fromKey: "",
+            toKey: DOC_KEY_2,
+            fromFence: null,
+            toFence: null,
+          },
+          {
+            lineageId: "",
+            seq: 4,
+            incarnationId: "inc-1",
+            kind: "future-sdk-kind",
+          },
+        ]);
+        expect(events).toHaveLength(2);
+        expect(events[0]).toMatchObject({
+          lineageId: "lin-1",
+          seq: 1,
+          incarnationId: "inc-1",
+          kind: "future-sdk-kind",
+        });
+        expect(events[1]).toMatchObject({
+          lineageId: "lin-2",
+          seq: 2,
+          incarnationId: "inc-1",
+          kind: "save-as",
+          fromKey: DOC_KEY_1,
+          toKey: DOC_KEY_2,
+        });
       }),
   );
 });

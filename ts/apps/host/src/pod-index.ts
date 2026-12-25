@@ -57,6 +57,7 @@ export type PackageMember = {
   sha256: string;
   bytes: Uint8Array;
   schema: string | null;
+  mtimeMs: number;
 };
 export type PackageContribution = {
   kind: ContributionKind;
@@ -116,6 +117,9 @@ const DEBRIS = new Set(
   ".state output bin obj node_modules .git .vs .idea .cache cache dist .artifacts".split(" "),
 );
 const ENTRYPOINT_KEYS = new Set(["sourcePath", "name", "description", "icon"]);
+const MANIFEST_KEYS = new Set(
+  "$schema schemaVersion id name version description entrypoints for cells readings".split(" "),
+);
 
 export class PackageDiscoveryExceeded extends Error {
   readonly code = "pod.discovery.exceeded";
@@ -319,6 +323,7 @@ export async function captureDirectory(
           bytes,
           sha256: createHash("sha256").update(bytes).digest("hex"),
           schema,
+          mtimeMs: info.mtimeMs,
         });
       } catch (error) {
         signal?.throwIfAborted();
@@ -379,6 +384,14 @@ async function readPackageDirectory(
   if (!manifest) throw Error("Pod has no admitted pod.json.");
   const value = parseJson(manifest.bytes);
   packageIdSchema.parse(value?.id);
+  const unknownKeys = Object.keys(value).filter((key) => !MANIFEST_KEYS.has(key));
+  if (unknownKeys.length)
+    diagnostics.push({
+      code: "UnknownManifestField",
+      path: "pod.json",
+      message: `Unknown top-level pod.json fields: ${unknownKeys.join(", ")}.`,
+      severity: "warning",
+    });
   const entrypoints = parseEntrypoints(value.entrypoints, members, diagnostics);
   const contributions = members.flatMap((m) => {
     const kind = memberKind(m.path, entrypoints);
@@ -436,19 +449,34 @@ type HomeCache = {
 const homeCache = new Map<string, HomeCache>();
 let cacheEpoch = 0;
 
-async function homeManifests(podsRoot: string): Promise<Record<string, string>> {
+const statMember = (dir: string, rel: string) =>
+  lstat(join(dir, rel)).then(
+    ({ mtimeMs, size }) => `${rel}:${mtimeMs}:${size}`,
+    (error: NodeJS.ErrnoException) => `${rel}:${String(error.code)}`,
+  );
+
+const stampFromMembers = (members: readonly PackageMember[]) =>
+  members.map((m) => `${m.path}:${m.mtimeMs}:${m.bytes.length}`).join("\n");
+
+async function homeManifests(
+  podsRoot: string,
+  known: readonly AdmittedPackage[] = [],
+): Promise<Record<string, string>> {
   const missing = (error: NodeJS.ErrnoException) =>
     error.code === "ENOENT" || error.code === "ENOTDIR" ? [] : Promise.reject(error);
+  const knownByDir = new Map(known.map((p) => [rootKey(p.directory), p]));
   const entries: Dirent[] = await readdir(podsRoot, { withFileTypes: true }).catch(missing);
   const found = await Promise.all(
     entries.map(async (entry) => {
       if (entry.isSymbolicLink()) return [[entry.name, "link"]];
       if (!entry.isDirectory()) return [];
-      return lstat(join(podsRoot, entry.name, "pod.json")).then(
-        ({ mtimeMs, size }) => [[entry.name, `${mtimeMs}:${size}`]],
-        (error: NodeJS.ErrnoException) =>
-          error.code === "ENOENT" ? [] : [[entry.name, String(error.code)]],
-      );
+      const dir = join(podsRoot, entry.name);
+      const manifest = await statMember(dir, "pod.json");
+      if (manifest === "pod.json:ENOENT") return [];
+      const pod = knownByDir.get(rootKey(dir));
+      if (!pod) return [[entry.name, manifest]];
+      const stats = await Promise.all(pod.members.map((m) => statMember(dir, m.path)));
+      return [[entry.name, stats.join("\n")]];
     }),
   );
   return Object.fromEntries(found.flat());
@@ -460,7 +488,7 @@ async function walkPodsHome(
   prev: readonly AdmittedPackage[] = [],
 ): Promise<PackageListing> {
   const priorByDir = new Map(prev.map((p) => [rootKey(p.directory), p]));
-  const manifests = await homeManifests(podsRoot);
+  const manifests = await homeManifests(podsRoot, prev);
   const packages: AdmittedPackage[] = [];
   const unreadable: { folder: string; message: string }[] = [];
   await Promise.all(
@@ -469,10 +497,13 @@ async function walkPodsHome(
       const dir = join(podsRoot, folder);
       try {
         if (manifest === "link") throw Error("Pod folders cannot be links.");
-        packages.push(await readPackageDirectory(dir, folder, signal));
+        const pod = await readPackageDirectory(dir, folder, signal);
+        manifests[folder] = stampFromMembers(pod.members);
+        packages.push(pod);
       } catch (err) {
         signal.throwIfAborted();
         const prior = priorByDir.get(rootKey(dir));
+        if (isIo(err)) manifests[folder] = "";
         if (prior) packages.push({ ...prior, rereadFailure: message(err) });
         else unreadable.push({ folder, message: message(err) });
       }
@@ -821,7 +852,11 @@ export function createPodIndex(
   const catchUp = async () => {
     const live = await Promise.all(
       productPodsRoots().map(
-        async (root) => [rootKey(root), await homeManifests(root).catch(() => undefined)] as const,
+        async (root) =>
+          [
+            rootKey(root),
+            await homeManifests(root, current.packages).catch(() => undefined),
+          ] as const,
       ),
     );
     const behind = () =>

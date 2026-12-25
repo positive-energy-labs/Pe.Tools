@@ -14,7 +14,7 @@ import { productCells, settingOwner, settingOwnerNames } from "@pe/product-catal
 import { settingsSheet } from "@pe/product-catalog/settings-sheet";
 import { RouteWorkspace } from "@pe/runtime";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
@@ -27,6 +27,7 @@ import {
   createPodIndex,
   listPackages,
   podProducts,
+  productPodsRoots,
   stopPackageDiscovery,
 } from "../src/pod-index.ts";
 import { podReadings } from "../src/pod-readings.ts";
@@ -370,9 +371,139 @@ test("a Pod publishes only names under its own id, and never one an operation or
     expect(await marked()).toBe(false);
   }
   expect(heard.splice(1)).toHaveLength(2);
+  const consume = (doc = model) =>
+    settle(
+      (registry.consume("mep.sizing", doc) as Effect.Effect<any>).pipe(
+        Effect.provideService(RevitRead, {
+          native: () => Effect.die("no native read"),
+          documents: Effect.sync(() => opened),
+        }),
+        Effect.provide(FeedDepsNoopLayer),
+      ),
+    );
+  const neverPublished = documentKeySchema.parse("pod-product-never-published");
+  expect(
+    published.put("mep", { name: "mep.sizing", document: neverPublished, rows: null }, []),
+  ).toBe(null);
+  expect(await consume(neverPublished)).toEqual({
+    ok: false,
+    reason:
+      "The Pod 'mep' has not published mep.sizing for this model since Pe started. Open its Page on this model.",
+  });
+  expect(published.put("mep", { name: "mep.sizing", document: model, rows: null }, opened)).toBe(
+    null,
+  );
+  const withdrawn = await consume();
+  expect(withdrawn).toEqual({
+    ok: false,
+    reason: "The Pod 'mep' withdrew mep.sizing. Read again on its Page.",
+  });
+  expect(published.put("mep", { name: "mep.sizing", document: model, rows: null }, opened)).toBe(
+    null,
+  );
+  expect(heard).toHaveLength(2);
+  expect(put()).toBe(null);
+  expect(await marked()).toBe(false);
+  expect(heard).toHaveLength(3);
   h.write("mep", {});
   await h.index.refresh();
   published.follow();
-  expect(heard).toHaveLength(2);
+  expect(heard).toHaveLength(4);
   expect(registry.publishes("mep.sizing")).toBe(false);
 });
+
+test("unknown top-level pod.json fields emit a warning diagnostic", async () => {
+  const h = await open();
+  h.write("typo", {
+    For: { title: "M", probes: [{ elementId: 1, uniqueId: "u" }] },
+    extraKey: true,
+  });
+  h.write("valid-schema", {
+    $schema: "https://example.invalid/pod.schema.json",
+  });
+  await h.index.refresh();
+  const pod = h.index.listing().packages.find((p) => p.id === "typo");
+  expect(pod).toBeDefined();
+  expect(pod!.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        code: "UnknownManifestField",
+        path: "pod.json",
+        severity: "warning",
+        message: expect.stringContaining("For"),
+      }),
+    ]),
+  );
+  expect(pod!.diagnostics.find((d) => d.code === "UnknownManifestField")?.message).toContain(
+    "extraKey",
+  );
+  const valid = h.index.listing().packages.find((p) => p.id === "valid-schema");
+  expect(valid?.diagnostics.filter((d) => d.code === "UnknownManifestField")).toEqual([]);
+});
+
+test("catchUp does not loop-rescan while a known Pod's pod.json stays broken", async () => {
+  const dir = join(productPodsRoots()[0]!, "broken-catchup");
+  mkdirSync(join(dir, "pages", "main"), { recursive: true });
+  writeFileSync(join(dir, "pages", "main", "index.html"), "<!doctype html><h1>ok</h1>");
+  const valid = JSON.stringify({ id: "broken-catchup", name: "Broken Catchup" });
+  writeFileSync(join(dir, "pod.json"), valid);
+  const index = createPodIndex();
+  onTestFinished(async () => {
+    await index.close();
+    rmSync(dir, { recursive: true, force: true });
+    stopPackageDiscovery();
+  });
+  await index.ready;
+  expect(await index.catchUp()).toBe(false);
+
+  writeFileSync(join(dir, "pod.json"), valid.slice(0, -10));
+  expect(await index.catchUp()).toBe(true);
+  expect(
+    index.listing().packages.find((p) => p.id === "broken-catchup")?.rereadFailure,
+  ).toBeTruthy();
+  expect(await index.catchUp()).toBe(false);
+
+  writeFileSync(join(dir, "pod.json"), valid);
+  expect(await index.catchUp()).toBe(true);
+  expect(
+    index.listing().packages.find((p) => p.id === "broken-catchup")?.rereadFailure,
+  ).toBeUndefined();
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "catchUp recovers after a briefly unreadable Pod member file",
+  async () => {
+    const dir = join(productPodsRoots()[0]!, "locked-catchup");
+    const pageFile = join(dir, "pages", "main", "index.html");
+    mkdirSync(join(dir, "pages", "main"), { recursive: true });
+    writeFileSync(pageFile, "<!doctype html><h1>v1</h1>");
+    writeFileSync(join(dir, "pod.json"), JSON.stringify({ id: "locked-catchup", name: "Locked" }));
+    const index = createPodIndex();
+    onTestFinished(async () => {
+      try {
+        chmodSync(pageFile, 0o644);
+      } catch {}
+      await index.close();
+      rmSync(dir, { recursive: true, force: true });
+      stopPackageDiscovery();
+    });
+    await index.ready;
+    expect(await index.catchUp()).toBe(false);
+
+    writeFileSync(pageFile, "<!doctype html><h1>v2-after-unlock</h1>");
+    chmodSync(pageFile, 0o000);
+    expect(await index.catchUp()).toBe(true);
+    expect(
+      index.listing().packages.find((p) => p.id === "locked-catchup")?.rereadFailure,
+    ).toBeTruthy();
+
+    chmodSync(pageFile, 0o644);
+    expect(await index.catchUp()).toBe(true);
+    const recovered = index.listing().packages.find((p) => p.id === "locked-catchup");
+    expect(recovered?.rereadFailure).toBeUndefined();
+    const html = Buffer.from(
+      recovered!.members.find((m) => m.path === "pages/main/index.html")!.bytes,
+    ).toString("utf8");
+    expect(html).toContain("v2-after-unlock");
+  },
+);
