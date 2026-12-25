@@ -936,11 +936,10 @@ def sha256(path: Path) -> str:
 
 def plan() -> int:
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%m%dT%H%M")
-    print(f"""# J1 rehearsal probe · Windows driver plan (verification clone C:\\Users\\kaitp\\source\\verify\\Pe.Tools)
+    print(f"""# J1 rehearsal probe · Windows driver plan (run from the root of the verification clone)
 # PowerShell 7.3+, clean tree at the commit under test, no other Revit running, R25 installed. One drive at a time.
 # Every verb below tears down in `finally` and ends by running `check`; its exit code is the verdict, not the drive's.
 # Chadds model: the main checkout's .artifacts/revit/detached copy ({CHADDS}); pass --model to override.
-cd C:\\Users\\kaitp\\source\\verify\\Pe.Tools
 git fetch; git checkout --detach <SHA>; mise run setup
 
 # 1. Arms 1A, 1B-synthetic, 2, 3, 4: one frozen build, one bundled pe-revit test (temp copies only; NUnit finally
