@@ -8,6 +8,7 @@ import {
   type writePreviewSchema,
 } from "@pe/host-contracts/agent";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
+import { withStagedAdoption } from "@pe/rooms-contract/takeoffs";
 import { List, Table, useCollection, type Column } from "@pe/ui/list";
 import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
 import { RoomShape } from "./room-shape.tsx";
@@ -69,7 +70,7 @@ interface TakeoffsScreenProps {
   readonly onPlans: (views: string[]) => void;
   readonly onCapture: (capture: string) => void;
   readonly onChoice: (
-    cell: "adoptChecked" | "adoptName" | "adoptSystemTag",
+    cell: "adopt" | "adoptName" | "adoptSystemTag",
     key: string,
     value: string | boolean,
   ) => void;
@@ -106,7 +107,11 @@ export function TakeoffsScreen({
   say,
   adopt,
 }: TakeoffsScreenProps) {
-  const rows = core.data?.rows ?? [];
+  const read = core.data?.rows;
+  const rows = useMemo(
+    () => (read && work.doc ? withStagedAdoption(read, work.doc) : (read ?? [])),
+    [read, work.doc],
+  );
   const unreadable = core.data?.unreadable ?? [];
   const levels = plans.data?.levels ?? [];
   const archive = captures.data;
@@ -126,7 +131,7 @@ export function TakeoffsScreen({
           type="checkbox"
           aria-label={`Select ${row.name} in ${row.viewName}`}
           checked={row.checked}
-          onChange={(event) => onChoice("adoptChecked", row.key, event.target.checked)}
+          onChange={(event) => onChoice("adopt", row.key, event.target.checked)}
         />
       ),
     },

@@ -441,7 +441,7 @@ export const product = define({
       "name",
     ),
     edits: cell(value(z.union([z.string(), z.number()])), "name", { label: "Room edits" }),
-    adoptChecked: cell(value(z.boolean()), "name", { label: "Adopt" }),
+    adopt: cell(value(z.boolean()), "name", { label: "Adopt" }),
     adoptName: cell(text, "name", { label: "Region name" }),
     adoptSystemTag: cell(text, "name", { label: "System tag" }),
     decisions: cell(
@@ -460,7 +460,7 @@ export const product = define({
   },
   works: {
     rooms: [...ROOM_FIELDS, "marks"],
-    takeoffs: ["edits", "adoptChecked", "adoptName", "adoptSystemTag", "decisions", "reviewFlags"],
+    takeoffs: ["edits", "adopt", "adoptName", "adoptSystemTag", "decisions", "reviewFlags"],
   },
   captures: { takeoff: takeoffCaptureSchema },
   readings: {

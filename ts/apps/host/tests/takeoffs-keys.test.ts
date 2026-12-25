@@ -52,7 +52,7 @@ test("Takeoffs choices follow each region's UniqueId when Revit renumbers the re
     const before = await rows();
     const south = before.find(({ uniqueId }) => uniqueId === "region-south")!;
     await host.stage("takeoffs", [
-      { path: ["adoptChecked", south.key, "edit"], value: { value: true } },
+      { path: ["adopt", south.key, "edit"], value: { value: true } },
       { path: ["adoptName", south.key, "edit"], value: { value: "Guest wing" } },
       { path: ["adoptSystemTag", south.key, "edit"], value: { value: "S-2" } },
     ]);

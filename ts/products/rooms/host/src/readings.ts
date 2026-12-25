@@ -11,7 +11,11 @@ import {
 } from "@pe/host-core";
 import { readValue, defineRead, recordFeedDeps } from "@pe/host-core/reads";
 import { product, regionCode, takeoffsWork } from "@pe/rooms-contract/product";
-import { takeoffCaptureSchema, takeoffCaptureSummarySchema } from "@pe/rooms-contract/takeoffs";
+import {
+  takeoffCaptureSchema,
+  takeoffCaptureSummarySchema,
+  withStagedAdoption,
+} from "@pe/rooms-contract/takeoffs";
 import { readZoneMeta } from "./takeoff-adoption.ts";
 import { roomsCoreReads, planGone, ring } from "./index.ts";
 
@@ -136,29 +140,29 @@ export const readings = {
         );
       }
       return {
-        rows: candidates.flatMap(({ body, view }) =>
-          body.regions.map((row) => {
-            const adopted = row.role === "zoning-region";
-            const meta = adopted && !row.unreadable ? readZoneMeta(row.blob) : null;
-            const key = regionCode(row.uniqueId);
-            return {
-              key,
-              view,
-              viewName: row.view,
-              elementId: row.elementId,
-              uniqueId: row.uniqueId,
-              loops: row.loops.map(ring),
-              typeName: row.typeName,
-              sqft: row.sqft,
-              adopted,
-              checked: staged.adoptChecked[key]?.edit?.value ?? adopted,
-              name:
-                staged.adoptName[key]?.edit?.value ??
-                (meta?.name || row.typeName || `${row.view} · ${row.elementId}`),
-              systemTag: staged.adoptSystemTag[key]?.edit?.value ?? meta?.systemTag ?? "",
-              unreadable: row.unreadable ?? null,
-            };
-          }),
+        rows: withStagedAdoption(
+          candidates.flatMap(({ body, view }) =>
+            body.regions.map((row) => {
+              const adopted = row.role === "zoning-region";
+              const meta = adopted && !row.unreadable ? readZoneMeta(row.blob) : null;
+              return {
+                key: regionCode(row.uniqueId),
+                view,
+                viewName: row.view,
+                elementId: row.elementId,
+                uniqueId: row.uniqueId,
+                loops: row.loops.map(ring),
+                typeName: row.typeName,
+                sqft: row.sqft,
+                adopted,
+                checked: adopted,
+                name: meta?.name || row.typeName || `${row.view} · ${row.elementId}`,
+                systemTag: meta?.systemTag ?? "",
+                unreadable: row.unreadable ?? null,
+              };
+            }),
+          ),
+          staged,
         ),
         unreadable: (snapshot.unreadable ?? []).map(({ parameter, reason }) => ({
           parameter,

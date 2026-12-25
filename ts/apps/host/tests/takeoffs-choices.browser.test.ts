@@ -13,25 +13,25 @@ const shots =
   process.env.PE_SHOTS ?? join(import.meta.dirname, "../../../../.artifacts/takeoffs-choices");
 const VIEW = "plan-1";
 const MODEL = "C:/models/Hospital.rvt";
-const ORIGIN = "Region";
+const [NORTH, SOUTH] = ["Region North", "Region South"];
+const GRID = `[role=grid][aria-label="Regions on the chosen plans"]`;
 
-test("Chromium: a typed region name survives a system tag or a tick entered while the row is still the old one, and adopt writes the new name", async () => {
+async function openTakeoffs() {
   const owner = JSON.parse(readFileSync(join(webClient, "pe-web-build.json"), "utf8"));
   expect(owner.service, `Build @pe/web for this checkout first (${webClient})`).toBe(
     resolveDesktopHostConfig().serviceName,
   );
   mkdirSync(shots, { recursive: true });
-  let held: PromiseWithResolvers<void> | undefined;
-  let waiting = 0;
+  const revit: { held?: PromiseWithResolvers<void>; waiting: number } = { waiting: 0 };
   const sent: { items: { uniqueId: string; name: string; systemTag: string }[] }[] = [];
-  const regions = ["North", "South"].map((name, index) => ({
+  const regions = [NORTH, SOUTH].map((name, index) => ({
     elementId: 11 + index,
-    typeName: `${ORIGIN} ${name}`,
+    typeName: name,
     view: "Level 1",
     viewUniqueId: VIEW,
     color: "10,20,30",
     sqft: 100 + index,
-    uniqueId: `region-${name.toLowerCase()}`,
+    uniqueId: `region-${index}`,
     blob: "",
     loops: [
       [
@@ -48,9 +48,9 @@ test("Chromium: a typed region name survives a system tag or a tick entered whil
     plans: [{ view: VIEW, level: "Level 1", name: "Level 1", rooms: [] }],
     native: {
       "takeoffs.candidates": () => {
-        const gate = held;
+        const gate = revit.held;
         if (!gate) return { regions };
-        waiting++;
+        revit.waiting++;
         return Effect.promise(() => gate.promise).pipe(Effect.as({ regions }));
       },
       "takeoffs.snapshot": () => ({
@@ -65,17 +65,16 @@ test("Chromium: a typed region name survives a system tag or a tick entered whil
     },
   });
   const browser = await openBrowser({ mode: "headless" });
-  try {
-    const page = await browser.page();
-    await page.send("Page.enable");
-    await page.send("Emulation.setDeviceMetricsOverride", {
-      width: 1600,
-      height: 1000,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await page.send("Page.addScriptToEvaluateOnNewDocument", {
-      source: `{
+  const page = await browser.page();
+  await page.send("Page.enable");
+  await page.send("Emulation.setDeviceMetricsOverride", {
+    width: 1600,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await page.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `{
         const ask = window.fetch;
         window.fetch = async (...args) => {
           const answer = await ask(...args);
@@ -84,97 +83,161 @@ test("Chromium: a typed region name survives a system tag or a tick entered whil
           return answer;
         };
       }`,
-    });
-    const input = gestures(page);
-    const drawn = () =>
-      page.evaluate(() =>
-        [
-          ...document.querySelectorAll(
-            `[role=grid][aria-label="Regions on the chosen plans"] > div > [role=row]`,
-          ),
-        ].map((row) => {
+  });
+  const input = gestures(page);
+  const drawn = () =>
+    page.evaluate(
+      (grid) =>
+        [...document.querySelectorAll(`${grid} > div > [role=row]`)].map((row) => {
           const [tick, name, tag] = [...row.querySelectorAll("input")];
           return { label: name!.ariaLabel, name: name!.value, tag: tag!.value, on: tick!.checked };
         }),
-      );
-    const row = (region: string, name = region, tag = "", on = false) => ({
-      label: `Name of ${region}`,
-      name,
-      tag,
-      on,
-    });
-    const reloaded = async (revision: number) => {
-      await expect
-        .poll(async () => (await host.work("takeoffs")).revision, { timeout: 8_000 })
-        .toBe(revision);
-      await expect
-        .poll(() => page.evaluate(() => Reflect.get(window, "workRevision")), { timeout: 8_000 })
-        .toBe(revision);
-      await page.evaluate(
-        () =>
-          new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-      );
-    };
-    const done = { outcome: "done" };
-    const [north, south] = regions.map(({ typeName }) => typeName) as [string, string];
-
-    await page.send("Page.navigate", {
-      url: host.baseUrl + routeAddress("takeoffs").link({ views: [VIEW] }, { target: DOC_KEY }),
-    });
-    await expect.poll(drawn, { timeout: 15_000 }).toEqual([row(north), row(south)]);
-
-    held = Promise.withResolvers<void>();
-    expect(await input.type({ name: `Name of ${north}` }, " wing")).toMatchObject(done);
-    await input.press("Tab");
-    await reloaded(1);
-    await expect.poll(() => waiting, { timeout: 8_000 }).toBeGreaterThan(0);
-    expect(await input.type({ name: `System tag of ${north}` }, "S-1")).toMatchObject(done);
-    await input.press("Tab");
-    await reloaded(2);
-    expect(await input.type({ name: `Name of ${south}` }, " wing")).toMatchObject(done);
-    await input.press("Tab");
-    await reloaded(3);
-    for (const [index, name] of [north, south].entries()) {
-      expect(await input.click({ name: `Select ${name} in Level 1` })).toMatchObject(done);
-      await reloaded(4 + index);
-    }
-    expect(await drawn()).toEqual([
-      row(north, `${north} wing`, "S-1"),
-      row(south, `${south} wing`),
-    ]);
-
-    held.resolve();
-    held = undefined;
+      GRID,
+    );
+  const reloaded = async (revision: number) => {
     await expect
-      .poll(drawn, { timeout: 8_000 })
-      .toEqual([
-        row(`${north} wing`, `${north} wing`, "S-1", true),
-        row(`${south} wing`, `${south} wing`, "", true),
-      ]);
-    const { rows } = await host.value("takeoffs.adoption", { views: [VIEW] });
-    expect(rows).toMatchObject([
-      { name: `${north} wing`, systemTag: "S-1", checked: true },
-      { name: `${south} wing`, systemTag: "", checked: true },
-    ]);
-    await input.shot(join(shots, "both-edits-kept.png"));
-
-    expect(await input.click({ role: "button", name: "adopt" })).toMatchObject(done);
+      .poll(async () => (await host.work("takeoffs")).revision, { timeout: 8_000 })
+      .toBe(revision);
     await expect
-      .poll(() => input.click({ role: "button", name: "apply" }), { timeout: 8_000 })
+      .poll(() => page.evaluate(() => Reflect.get(window, "workRevision")), { timeout: 8_000 })
+      .toBe(revision);
+    await page.evaluate(
+      () => new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+  };
+  const review = () =>
+    page.evaluate(() => document.querySelector<HTMLElement>(":popover-open")?.innerText ?? "");
+  const press = (name: string) =>
+    expect
+      .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
       .toMatchObject(done);
-    await expect.poll(() => sent.length, { timeout: 8_000 }).toBe(1);
-    expect(sent[0]!.items).toMatchObject([
-      { uniqueId: "region-north", name: `${north} wing`, systemTag: "S-1" },
-      { uniqueId: "region-south", name: `${south} wing`, systemTag: "" },
-    ]);
+  await page.send("Page.navigate", {
+    url: host.baseUrl + routeAddress("takeoffs").link({ views: [VIEW] }, { target: DOC_KEY }),
+  });
+  return { host, browser, input, drawn, reloaded, review, press, revit, sent };
+}
+
+const done = { outcome: "done" };
+const row = (region: string, tag = "", on = false) => ({
+  label: `Name of ${region}`,
+  name: region,
+  tag,
+  on,
+});
+const field = (index: number, label: string) =>
+  `${GRID} > div > [role=row]:nth-child(${index + 1}) input[aria-label^="${label}"]`;
+
+async function withTakeoffs(
+  name: string,
+  drive: (world: Awaited<ReturnType<typeof openTakeoffs>>) => Promise<void>,
+) {
+  const world = await openTakeoffs();
+  try {
+    await expect.poll(world.drawn, { timeout: 15_000 }).toEqual([row(NORTH), row(SOUTH)]);
+    await drive(world);
   } catch (error) {
-    await gestures(await browser.page())
-      .shot(join(shots, "failed.png"))
-      .catch(() => undefined);
+    await world.input.shot(join(shots, `${name}-failed.png`)).catch(() => undefined);
     throw error;
   } finally {
-    held?.resolve();
-    await browser.close();
-    await host.close();
+    world.revit.held?.resolve();
+    await world.browser.close();
+    await world.host.close();
   }
-}, 120_000);
+}
+
+test(
+  "Chromium: a typed region name survives a system tag or a tick entered before Revit answers again, and adopt writes the new name",
+  () =>
+    withTakeoffs("both-edits", async ({ host, input, drawn, reloaded, revit, sent, press }) => {
+      revit.held = Promise.withResolvers<void>();
+      expect(await input.type(field(0, "Name"), " wing")).toMatchObject(done);
+      await input.press("Tab");
+      await reloaded(1);
+      await expect.poll(() => revit.waiting, { timeout: 8_000 }).toBeGreaterThan(0);
+      expect(await input.type(field(0, "System tag"), "S-1")).toMatchObject(done);
+      await input.press("Tab");
+      await reloaded(2);
+      expect(await input.type(field(1, "Name"), " wing")).toMatchObject(done);
+      await input.press("Tab");
+      await reloaded(3);
+      for (const index of [0, 1]) {
+        expect(await input.click(field(index, "Select"))).toMatchObject(done);
+        await reloaded(4 + index);
+      }
+      revit.held.resolve();
+      revit.held = undefined;
+      const kept = [row(`${NORTH} wing`, "S-1", true), row(`${SOUTH} wing`, "", true)];
+      await expect.poll(drawn, { timeout: 8_000 }).toEqual(kept);
+      const { rows } = await host.value("takeoffs.adoption", { views: [VIEW] });
+      expect(rows).toMatchObject([
+        { name: `${NORTH} wing`, systemTag: "S-1", checked: true },
+        { name: `${SOUTH} wing`, systemTag: "", checked: true },
+      ]);
+      expect(await drawn()).toEqual(kept);
+      await input.shot(join(shots, "both-edits-kept.png"));
+
+      await press("adopt");
+      await press("apply");
+      await expect.poll(() => sent.length, { timeout: 8_000 }).toBe(1);
+      expect(sent[0]!.items).toMatchObject([
+        { uniqueId: "region-0", name: `${NORTH} wing`, systemTag: "S-1" },
+        { uniqueId: "region-1", name: `${SOUTH} wing`, systemTag: "" },
+      ]);
+    }),
+  120_000,
+);
+
+test(
+  "Chromium: adopt pressed before Revit answers again reviews and writes the typed name",
+  () =>
+    withTakeoffs(
+      "adopt-early",
+      async ({ host, input, drawn, reloaded, review, revit, sent, press }) => {
+        expect(await input.click(field(0, "Select"))).toMatchObject(done);
+        await reloaded(1);
+        await expect.poll(drawn, { timeout: 8_000 }).toEqual([row(NORTH, "", true), row(SOUTH)]);
+
+        revit.held = Promise.withResolvers<void>();
+        revit.waiting = 0;
+        expect(await input.type(field(0, "Name"), " wing")).toMatchObject(done);
+        await input.press("Tab");
+        await reloaded(2);
+        await expect.poll(() => revit.waiting, { timeout: 8_000 }).toBeGreaterThan(0);
+        await press("adopt");
+        await expect
+          .poll(async () => (await host.work("takeoffs")).revision, { timeout: 8_000 })
+          .toBe(3);
+        revit.held.resolve();
+        revit.held = undefined;
+        await expect.poll(review, { timeout: 8_000 }).toContain("(region-0)");
+        await input.shot(join(shots, "adopt-early.png"));
+        expect(await review()).toContain(`${NORTH} wing (region-0)`);
+        await press("apply");
+        await expect.poll(() => sent.length, { timeout: 8_000 }).toBe(1);
+        expect(sent[0]!.items).toMatchObject([{ uniqueId: "region-0", name: `${NORTH} wing` }]);
+      },
+    ),
+  120_000,
+);
+
+test(
+  "Chromium: typing a region's first name back before Revit answers again keeps the first name",
+  () =>
+    withTakeoffs("name-back", async ({ host, input, drawn, reloaded, revit }) => {
+      revit.held = Promise.withResolvers<void>();
+      expect(await input.type(field(1, "Name"), " b")).toMatchObject(done);
+      await input.press("Tab");
+      await reloaded(1);
+      await expect.poll(() => revit.waiting, { timeout: 8_000 }).toBeGreaterThan(0);
+      await input.press("Backspace", { target: field(1, "Name") });
+      await input.press("Backspace");
+      await input.press("Tab");
+      await expect.poll(drawn).toMatchObject([row(NORTH), { name: SOUTH }]);
+      revit.held.resolve();
+      revit.held = undefined;
+      const { rows } = await host.value("takeoffs.adoption", { views: [VIEW] });
+      expect(rows).toMatchObject([{ name: NORTH }, { name: SOUTH }]);
+      await expect.poll(drawn, { timeout: 8_000 }).toEqual([row(NORTH), row(SOUTH)]);
+    }),
+  120_000,
+);
