@@ -1,6 +1,7 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, parse } from "node:path";
 import type { CdpClient } from "./cdp.ts";
+import { BrowserError } from "./errors.ts";
 import { MISPLACED_NEXT } from "./guide.ts";
 import { isSnapshotRef, resolveRefObjectId } from "./snapshot.ts";
 
@@ -375,7 +376,9 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     await pressing.catch(nothing);
     const ended = page.evaluate(() => (window as Armed).pePress?.end() ?? null).catch(nothing);
     await pressing;
-    await mouse("mouseReleased", p.point);
+    await mouse("mouseReleased", p.point).catch((error) => {
+      if (!(error instanceof BrowserError && error.code === "TargetDetached")) throw error;
+    });
     const heldByDialog = new Promise<null>((done) => setTimeout(done, 250, null).unref());
     const landed = await Promise.race([judged, ended, heldByDialog]);
     if (landed?.stopped) await page.evaluate(() => (window as Armed).pePress?.off() ?? null);
