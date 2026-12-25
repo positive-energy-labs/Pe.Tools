@@ -4,7 +4,8 @@
 
 Every read asks Revit through POST /call, with the airflow parameter and search box the Fans page sends. That door does not use the kept
 walks of the Fans page, so no time here comes from the Host's cache. One read is thrown away first, because the first read of a model is
-slow. --again repeats a fan three more times, to show the spread. These are single reads: a fan that reads on in rounds takes longer.
+slow. The roster read is timed three times. With e3/fans-widen, an edit in Revit while a fan with unread ends is open makes the roster
+read and the fan's own read run twice, so their sum is printed as the cost after an edit. --again repeats a fan three more times, to show the spread. These are single reads: a fan that reads on in rounds takes longer.
 The report is saved in .private/fans-ready of the main checkout.
 """
 import argparse, json, statistics, sys, time; sys.path.insert(0, "tools")
@@ -59,12 +60,17 @@ with Drive("fans-read-times") as d:
     with d.step("one read that does not count"):
         thrown = read(next(iter(fans)))
     print(f"  thrown away: {thrown}", flush=True)
+    with d.step("the roster read, three times"):
+        roster = [native("ducts.snapshot.roster", {"slots": slots, "selector": {"kind": "roster"}})[1] for _ in range(3)]
+    print(f"  roster read: {roster} s", flush=True)
     with d.step("every fan once"):
         rows = [fan(unit) for unit in fans]
     with d.step("some fans again"):
         spread = {unit: [fan(unit) for _ in range(3)] for unit in again}
     for row in rows:
-        print(f"  {row['mark'] or '(no mark)'} #{row['unitId']}: {row['extraSeconds']} s extra", flush=True)
+        print(f"  {row['mark'] or '(no mark)'} #{row['unitId']}: {row['extraSeconds']} s extra"
+              + ("" if "error" in row["own"] else f"; after an edit in Revit, {statistics.median(roster) + row['own']['seconds']:.2f} s more "
+                 f"(roster {statistics.median(roster):.2f} + first walk {row['own']['seconds']:.2f})"), flush=True)
         for one in (row["own"], *row["wider"]):
             print("    " + (f"#{one['id']} FAILED {one['error']}" if "error" in one else
                             f"#{one['id']} {'own' if one is row['own'] else 'wider'}: {one['seconds']} s; document {one['documentMs']} ms, "
@@ -79,7 +85,7 @@ with Drive("fans-read-times") as d:
               flush=True)
     saved = acceptance.main_checkout() / ".private" / "fans-ready" / f"{args.alias}-read-times-{time.strftime('%Y%m%d-%H%M%S')}.json"
     saved.parent.mkdir(parents=True, exist_ok=True)
-    saved.write_text(json.dumps({"model": args.alias, "commit": d.commit, "slots": slots, "thrownAway": thrown, "fans": rows, "again": spread},
+    saved.write_text(json.dumps({"model": args.alias, "commit": d.commit, "slots": slots, "thrownAway": thrown, "rosterSeconds": roster, "fans": rows, "again": spread},
                                 indent=2), encoding="utf-8")
     print(f"  report: {saved}", flush=True)
     d.check("every read answered", len(extras) == len(rows), rows)
