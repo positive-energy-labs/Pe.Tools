@@ -8,6 +8,12 @@
       "entry": [
         "scripts/*.ts",
         "scripts/type-sweep.mjs",
+        "tests/e2e/duct-decisions-j1.ts",
+        "tests/e2e/j-fans-g26.ts",
+        "tests/e2e/j-firm-snowdon.ts",
+        "tests/e2e/j-loads.ts",
+        "tests/e2e/j-rooms.ts",
+        "tests/e2e/j-takeoffs-compare.ts",
         "tools/kernel-tla/run-tlc.ts",
         "tools/kernel-tla/models/TraceWorkCommitReplay.ts"
       ]
