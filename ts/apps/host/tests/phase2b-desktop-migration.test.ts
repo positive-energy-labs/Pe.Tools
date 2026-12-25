@@ -84,7 +84,6 @@ import { settle } from "./effect-test.ts";
 
 const makeTestMachineLayer = (overrides: { attachments?: readonly AttachmentRead[] }) => {
   const sources: MachineSources = {
-    events: Stream.never,
     host: () =>
       Effect.succeed({
         serviceName: "test",

@@ -1,4 +1,4 @@
-import { Effect, Stream } from "effect";
+import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { MachineOwner } from "../src/machine.ts";
 import { effectTest } from "./effect-test.ts";
@@ -153,7 +153,6 @@ effectTest("automatic handoff waits for two minutes without Revit and an idle Pe
   const machine = MachineOwner.layer(
     {
       update,
-      events: Stream.never,
       sessions: empty,
       attachments: empty,
       peers: empty,

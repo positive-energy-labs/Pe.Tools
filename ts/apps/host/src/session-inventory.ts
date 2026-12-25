@@ -173,6 +173,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
 ) {
   let rollover = false;
   let knownSessions = new Set<string>();
+  const askMachine = Effect.sync(() => machine?.notify());
   const refresh = (roll: boolean) =>
     Effect.suspend(() => {
       rollover ||= roll;
@@ -214,12 +215,13 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
           onSuccess: () => {},
           onFailure: (error) => shell.failInventory(String(error)),
         }),
+        Effect.andThen(askMachine),
       );
     });
   yield* refresh(false);
   yield* Effect.forkScoped(
     Stream.runForEach(fleet.events, (event) => {
-      if (event.type === "document-changed") return Effect.void;
+      if (event.type === "document-changed") return askMachine;
       inventoryInput.current = event;
       if (event.type === "session-ended") {
         knownSessions.delete(event.sessionId);
