@@ -1,32 +1,25 @@
 import { useState } from "react";
-import {
-  putBackWords,
-  RECEIPTS_STAY,
-  type WrittenFanValue,
-} from "@pe/ducts-contract/fans/put-back";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { RECEIPTS_STAY, type Written, type WrittenCell } from "@pe/host-contracts/put-back";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Empty, OutcomeLine, ValueDiff, type Outcome } from "@pe/ui/write";
 
-const nameOf = ({ value: { wrote } }: WrittenFanValue) =>
+const nameOf = ({ value: { wrote } }: Written<WrittenCell>) =>
   `${wrote.elementLabel} · #${wrote.elementId}`;
-const keyOf = ({ receipt, value: { wrote } }: WrittenFanValue) =>
+const keyOf = ({ receipt, value: { wrote } }: Written<WrittenCell>) =>
   `${receipt}:${wrote.uniqueId}:${wrote.parameterId}`;
 
-export function putBackOutcome(value: WrittenFanValue["value"], result: unknown): Outcome {
-  const answer = nativeResponseSchema("ducts.put-back").parse((result as { value: unknown }).value)
-    .values[0]!;
-  return { kind: answer.putBack ? "ok" : "refused", text: putBackWords(value, answer) };
-}
-
-export function PutBack({
+export function PutBack<V extends WrittenCell>({
+  empty,
+  reach,
   list,
   putBack,
 }: {
-  readonly list: () => Promise<readonly WrittenFanValue[]>;
-  readonly putBack: (row: WrittenFanValue) => Promise<Outcome>;
+  readonly empty: string;
+  readonly reach: (value: V) => string | null;
+  readonly list: () => Promise<readonly Written<V>[]>;
+  readonly putBack: (row: Written<V>) => Promise<Outcome>;
 }) {
-  const [rows, setRows] = useState<readonly WrittenFanValue[] | null>(null);
+  const [rows, setRows] = useState<readonly Written<V>[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<Readonly<Record<string, Outcome>>>({});
@@ -40,7 +33,7 @@ export function PutBack({
       setFailed(error instanceof Error ? error.message : String(error));
     }
   };
-  const press = async (row: WrittenFanValue) => {
+  const press = async (row: Written<V>) => {
     const key = keyOf(row);
     setBusy(key);
     const outcome = await putBack(row);
@@ -60,7 +53,7 @@ export function PutBack({
             <OutcomeLine kind="busy" text="Reading this computer's receipts" />
           ) : !rows.length ? (
             <Empty story="scope" exit={RECEIPTS_STAY}>
-              This computer has no written fan values to put back.
+              {empty}
             </Empty>
           ) : (
             <>
@@ -81,15 +74,14 @@ export function PutBack({
               {rows.map((row) => {
                 const key = keyOf(row);
                 const { was, wrote } = row.value;
+                const reaches = reach(row.value);
                 const outcome = said[key];
                 return (
                   <div key={key} data-put-back={wrote.uniqueId} className="grid gap-1">
                     <span className="font-strong">
                       {nameOf(row)} · {wrote.parameterName}
                     </span>
-                    {wrote.scope === "type" && (
-                      <span data-tone="caution">On the type: changes every fan of this type.</span>
-                    )}
+                    {reaches && <span data-tone="caution">{reaches}</span>}
                     <span>
                       <ValueDiff from={wrote.displayValue} to={was.displayValue} />
                       <span className="text-ink-2">

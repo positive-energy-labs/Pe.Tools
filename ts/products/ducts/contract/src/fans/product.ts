@@ -1,12 +1,8 @@
 import { z } from "zod";
 import { product as declare } from "@pe/host-contracts/agent/product";
+import { putBackInput } from "@pe/host-contracts/put-back";
 import { DUCT_UNIT_ROLES } from "../duct-inputs.ts";
-import {
-  fanCells,
-  fanWrites as writes,
-  putBackInput,
-  type FansWorkSchema,
-} from "../work-cells.neutral.ts";
+import { fanCells, fanWrites as writes, type FansWorkSchema } from "../work-cells.neutral.ts";
 export {
   fanWriteSegments,
   fanSubjectCells,
