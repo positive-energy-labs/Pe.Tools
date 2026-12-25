@@ -350,6 +350,7 @@ describe("A finished write moves the open document before its stream frame arriv
         yield* Deferred.await(heldWrite.started);
         const heldRead = yield* hold("rooms.snapshot");
         const inFlight = yield* Effect.forkChild(snapshot(true));
+        for (let i = 0; i < 20; i++) yield* Effect.yieldNow;
         yield* heldWrite.release;
         yield* Fiber.join(first);
         yield* Deferred.await(heldRead.started);
