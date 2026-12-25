@@ -1,9 +1,13 @@
 import revitAnswers from "../../../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
+import { ductEnds } from "@pe/ducts-domain/ruling-review";
+import { rulingDecision } from "@pe/ducts-domain/rulings";
 import { snapshot } from "@pe/ducts-domain/test-fixture";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import {
   bindWork,
   canonicalRouteInput,
+  decisionBytes,
+  decisionSchema,
   documentKeySchema,
   feedDep,
 } from "@pe/host-contracts/agent";
@@ -40,6 +44,8 @@ import { ductsRefresh } from "../action-runtime.ts";
 import { openCoreLayer } from "../../../../../packages/host-core/tests/open-work-routes.ts";
 import { fanRoster, networkCalcsBody } from "../fans/index.ts";
 import { designLayers, ductsCoreReads } from "../index.ts";
+import { createHash } from "node:crypto";
+import { NEW_HALF, openDuct, splitDuct } from "../../../domain/src/split.fixture.ts";
 import { acquireDuctWalk, acquireFreshDuctWalk, walkOwnerKey } from "../walk-owner.ts";
 import { ductSystemsCoreReads } from "./index.ts";
 
@@ -68,6 +74,12 @@ const boot = Effect.gen(function* () {
       ...whole,
       systems: systems.filter((s) => ids.includes(s.id)),
     }),
+    byIds: (ids: number[]): DuctSnapshot => ({
+      ...whole,
+      nodes: whole.nodes.filter((n) => ids.includes(n.id)),
+      segments: whole.segments.filter((s) => ids.includes(s.id)),
+    }),
+    idLookups: [] as number[][],
     walks: 0,
     rosters: 0,
     checks: 0,
@@ -124,11 +136,17 @@ const boot = Effect.gen(function* () {
             break;
           case "ducts.snapshot.walk":
             model.walks++;
-            result = model.walk(
-              input.selector.kind === "from"
-                ? []
-                : z.array(z.number()).parse(input.selector.systemIds),
-            );
+            if (input.selector.kind === "ids") {
+              const ids = z.array(z.number()).parse(input.selector.ids);
+              model.idLookups.push(ids);
+              result = model.byIds(ids);
+            } else {
+              result = model.walk(
+                input.selector.kind === "from"
+                  ? []
+                  : z.array(z.number()).parse(input.selector.systemIds),
+              );
+            }
             break;
           case "project.home.get":
             result = model.projectHome
@@ -849,4 +867,95 @@ effectTest("fan plan binds the same project tables and firm layer as the registe
     const closed = yield* Effect.result(bind);
     expect(closed._tag === "Failure" && closed.failure.problem).toBe("target.document-closed");
   }),
+);
+
+effectTest(
+  "pricing fetches external near neighbors to resolve a split ruling without polluting the open network",
+  () =>
+    Effect.gen(function* () {
+      const { ctx, model, memory, catchUp, readProjectHome, pricing } = yield* boot;
+      const store = Context.get(ctx, ContentStore);
+      const project = memory.controls.content.registerPointer("Projects/Ducts");
+      model.projectHome = "Projects/Ducts";
+      model.current = { ...basis, revision: 2 };
+      yield* catchUp;
+      yield* readProjectHome;
+
+      const ruledKey = rulingDecision("assumptions", "open-end:fixture-5:1");
+      const decision = decisionSchema.parse({
+        v: 1,
+        kind: "value",
+        key: ruledKey,
+        label: "open end at 8 in duct · #5",
+        value: "ignore",
+        why: "",
+        recordedBy: "ana@firm",
+        recordedAt: "2026-12-25T12:00:00.000Z",
+        proposedBy: { kind: "person", key: "ana@firm" },
+        replaces: [],
+        ...ductEnds(openDuct).evidence(ruledKey),
+      });
+      const bytes = decisionBytes(decision);
+      const sha = createHash("sha256").update(bytes).digest("hex");
+      yield* store.write(
+        { ...project, relPath: `.pe/decisions/${revitAnswers.bound.set}/${sha}.json` },
+        bytes,
+        { priorSha256: null },
+      );
+
+      const split = splitDuct(openDuct, 5, { keep: 0 });
+      const newHalf = split.segments.find((segment) => segment.id === NEW_HALF)!;
+      const detached: DuctSnapshot = {
+        ...split,
+        segments: split.segments.filter((segment) => segment.id !== NEW_HALF),
+        issues: [
+          {
+            id: "open-end:fixture-5:1",
+            kind: "open-end",
+            elementId: 5,
+            connector: 1,
+            note: "end 1 is open",
+            near: {
+              ports: [{ elementId: NEW_HALF, connector: 1, gapIn: 0, partnerVacant: true }],
+              faces: [],
+              bodies: [{ segmentId: NEW_HALF, gapIn: 0 }],
+            },
+          },
+        ],
+      };
+      model.walk = () => detached;
+      model.byIds = (ids) => ({
+        ...whole,
+        nodes: [],
+        segments: ids.includes(NEW_HALF) ? [newHalf] : [],
+      });
+
+      const priced = yield* pricing;
+      expect(model.idLookups).toEqual([[NEW_HALF]]);
+      const expectedTarget = rulingDecision("assumptions", "open-end:new-half:1");
+      expect(priced.value).toMatchObject({
+        rulingReviews: [
+          {
+            ruling: sha,
+            check: { state: "changed" },
+            rebind: {
+              key: expectedTarget,
+              to: `8 in duct · #${NEW_HALF}`,
+              held: false,
+              saw: [],
+              now: ductEnds(split).evidence(expectedTarget),
+            },
+          },
+        ],
+      });
+      expect(
+        (priced.value as { network: DuctSnapshot }).network.segments.some(
+          (segment) => segment.id === NEW_HALF,
+        ),
+      ).toBe(false);
+
+      const walksAfterFirst = model.walks;
+      yield* pricing;
+      expect(model.walks).toBe(walksAfterFirst);
+    }),
 );

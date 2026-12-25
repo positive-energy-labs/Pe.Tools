@@ -22,7 +22,7 @@ import { DUCTS_IDS_PER_READ } from "@pe/ducts-contract/reading";
 import { Readings } from "@pe/host-core/readings";
 import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
-import { rulingReviews } from "./ruling-reviews.ts";
+import { rebindNeighborIds, rulingReviews } from "./ruling-reviews.ts";
 import { acquireDuctWalk, snapshotProvenance } from "../walk-owner.ts";
 
 const rosterHandle = { ...contracts.roster, data: contracts.roster.data.and(snapshotProvenance) };
@@ -240,6 +240,21 @@ export const ductSystemsCoreReads = {
       });
       const result = pricingWire(pricingValue(snapshot, calcs, design, layers.settings));
       const priced = new Map(result.analysis.systems.map((row) => [row.key, row]));
+      let reviews = rulingReviews(net, layers.decisions);
+      const neighborIds = rebindNeighborIds(net, layers.decisions, reviews);
+      if (neighborIds.length) {
+        const nodes = [];
+        const segments = [];
+        for (let i = 0; i < neighborIds.length; i += DUCTS_IDS_PER_READ) {
+          const { body } = yield* acquireDuctWalk(args.target, {
+            slots: roster.slots,
+            selector: { kind: "ids", ids: neighborIds.slice(i, i + DUCTS_IDS_PER_READ) },
+          });
+          nodes.push(...body.nodes);
+          segments.push(...body.segments);
+        }
+        reviews = rulingReviews(net, layers.decisions, { nodes, segments });
+      }
       const payload = {
         ...result,
         analysis: {
@@ -249,7 +264,7 @@ export const ductSystemsCoreReads = {
         fanRows: fans.rows,
         design: ductsDesign(layers.ducts, layers.fans),
         decisions: layers.decisions,
-        rulingReviews: rulingReviews(net, layers.decisions),
+        rulingReviews: reviews,
         roomTerminals: nameTerminals(layers.rooms, roster),
         network: net,
         ductSystemsWork: layers.ducts,
