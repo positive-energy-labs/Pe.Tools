@@ -174,7 +174,7 @@ export const acquireDuctWalk = Effect.fn("Ducts.acquireWalk")(function* (
   const extract = () =>
     Effect.suspend(() => {
       extractions += 1;
-      return revit.native(op, { via: null, role, target, request });
+      return revit.native(op, { via: null, role, target, request, share: true });
     });
 
   const basisParsed = documentBasisSchema.safeParse({

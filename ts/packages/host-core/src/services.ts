@@ -127,6 +127,7 @@ export class RevitFleet extends Context.Service<
 >()("pe/RevitFleet") {}
 export type RevitReadArgs<K extends CatalogReadKey> = NativeArgs<K> & {
   readonly via: NativeVia<K>;
+  readonly share?: true;
 };
 export class RevitRead extends Context.Service<
   RevitRead,
