@@ -121,7 +121,9 @@ try {
         return (
           !!picture &&
           picture.getAttribute("aria-busy") !== "true" &&
-          picture.innerText.includes("Detailed context")
+          [...document.querySelectorAll<HTMLElement>("[data-docked]")].some((dock) =>
+            dock.innerText.includes("Detailed context"),
+          )
         );
       }),
     );
@@ -135,7 +137,13 @@ try {
         button: "left" as const,
         clickCount: 1,
       };
-      await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
+      await page.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: at.x,
+        y: at.y,
+        button: "none",
+      });
+      await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, buttons: 1 });
       await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
       return Boolean(await input.locate({ role: "textbox", name: editor }));
     });
