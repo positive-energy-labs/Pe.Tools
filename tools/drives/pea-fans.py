@@ -90,10 +90,13 @@ with Drive("pea-fans") as d:
     d.check("four fans can be written, each with a terminal of its own", len(asks) == 4, [port["mark"] for port, _ in asks])
 
     def transcript(message, since):
-        """The conversation that starts with this message. The terminal's number makes the message unique in this run."""
+        """Wait for the provider to finish the conversation that starts with this prompt."""
         for path in (Path.home() / ".claude/projects").glob("*/*.jsonl"):
             if path.stat().st_mtime >= since and message in path.read_text(encoding="utf-8", errors="replace"):
-                if pea_calls.prompts(pea_calls.rows_of(path))[:1] == [message]:
+                rows = pea_calls.rows_of(path)
+                if pea_calls.prompts(rows)[:1] == [message] and any(
+                    row.get("type") == "assistant" and row["message"].get("stop_reason") == "end_turn" for row in rows
+                ):
                     return path
 
     turns = []
@@ -104,7 +107,7 @@ with Drive("pea-fans") as d:
         since = time.time()
         d.command(f"ask {number}", "node", "--import", "jiti/register", "tests/e2e/pea-ask.ts", d.origin, target, d.evidence, name, start, message,
                   *(["Sonnet 5.5"] if model else []), limit=1200, cwd="ts")
-        kept = d.until(f"ask {number} began its own conversation", lambda: transcript(message, since), 30)
+        kept = d.until(f"ask {number} finished its own conversation", lambda: transcript(message, since), 30)
         shutil.copy(kept, d.evidence / f"{name}.jsonl")
         edit, after = held(end), terminal(f"terminal {end['id']} after the ask", end["id"])
         page = json.loads((d.evidence / f"{name}-page.json").read_text(encoding="utf-8"))
