@@ -313,6 +313,14 @@ export async function bootHost(options: {
     await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, revision, event)));
     await waitForOpening(revision);
   };
+  const loseEvents = async (revision: number) => {
+    sseSeq += 2;
+    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, revision, "DocumentChanged")));
+    await expect
+      .poll(async () => (await settle(fleet.roster)).complete, { timeout: 5000 })
+      .toBe(false);
+    await updateDocument("snapshot", revision);
+  };
   const reopenDocument = async (openId: string, keyEpoch: number, revision = 1) => {
     currentFence = { ...currentFence, openId, keyEpoch };
     await updateDocument("snapshot", revision);
@@ -352,6 +360,7 @@ export async function bootHost(options: {
     runs: Context.get(serviceContext, RunRegistry),
     authorityDb: Context.get(serviceContext, AuthorityDb),
     currentFence: () => currentFence,
+    loseEvents,
     reopenDocument,
     closeDocuments,
     setSessions,

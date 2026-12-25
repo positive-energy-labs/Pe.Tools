@@ -2306,16 +2306,18 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const expectedHome = expected === "Success" ? body.path : before;
         expect((yield* fleet.roster).documents[0]!.projectHome).toBe(expectedHome);
 
-        for (const [seq, key, openId, keyEpoch, home] of [
-          [1, opening.key, row.openId, 1, expectedHome],
-          [2, DOC_KEY_2, row.openId, 1, undefined],
-          [3, opening.key, "reopened", 1, undefined],
-          [4, opening.key, row.openId, 2, undefined],
+        const { incarnationId } = opening.fence;
+        for (const [seq, incarnation, key, openId, keyEpoch, home] of [
+          [1, incarnationId, opening.key, row.openId, 1, expectedHome],
+          [2, incarnationId, DOC_KEY_2, row.openId, 1, undefined],
+          [3, incarnationId, opening.key, "reopened", 1, undefined],
+          [4, incarnationId, opening.key, row.openId, 2, undefined],
+          [5, "inc-restarted", opening.key, row.openId, 1, undefined],
         ] as const) {
           yield* Queue.offer(
             frames,
             sseSnapshot(
-              opening.fence.incarnationId,
+              incarnation,
               seq,
               [{ ...row, key, openId, keyEpoch, changeRevision: row.changeRevision + seq }],
               { event: "snapshot" },
