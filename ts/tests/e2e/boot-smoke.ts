@@ -27,6 +27,9 @@ import {
   type ActionResponseRecord,
   type ReadResponseRecord,
 } from "./product-invariants.ts";
+import { takeLane } from "../../scripts/lane.ts";
+
+await takeLane("suite");
 
 const built = process.argv.includes("--built");
 const hostArgs = checkoutHostArgs(built);

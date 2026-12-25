@@ -1,17 +1,24 @@
 """The machine: what holds it, whether a heavy step may start, and a receipted stop.
 
 usage: python machine.py admit <kind> [--need <capability>] [--json]   ADMIT, HOLD, REFUSE or NEEDS; exit 0, 3, 4 or 5
-       python machine.py run <kind> [--wait 60] [--owns-suite] [--here] [--need <capability>] -- <command> [args...]
-           atomic memory admission and CPU-safe local worker cap (PE_LOCAL_MAX_WORKERS) on this host
-           a suite waits for any other suite on this host; leftover job members are stopped on coordinator exit
+       python machine.py run <kind> [--wait <seconds>] [--owns-suite] [--here] [--need <capability>] -- <command> [args...]
+           waits for the kind's lane and memory; a build then runs on a quarter of the cores; --wait gives up, the default does not
+           stop a job with SIGTERM to this coordinator, which stops its command; SIGKILL frees the lane but leaves
+           the command running. Windows stops leftover job members either way
        python machine.py admit suite --owns-suite   a delegated child whose brief names it the owner of a suite says so
        python machine.py who [--all] [--json]     every process this repo's work can attribute, biggest first
        python machine.py stop <pid> [<pid>...]    stop processes `who` marks stoppable; refuses the rest; writes a receipt
        python machine.py prune [--dry]            explicitly stop every editor and bystander app
 
-kinds: light (one package tsc, touched tests, one C# build, a guard)
-       codegen (route-graphs or a multi-package tsc; measured ~2 GiB per run, so the suite floor; children may run it)
-       suite (full vitest or workspace tsc, a whole C# test project)
+Two lanes, one command each across all checkouts: suite (kinds suite, browser) and build (kinds build, codegen).
+       The repo's heavy commands take their lane themselves and say who holds it while they wait: verify, gate, tla,
+       a test run of more than four files, browser journeys, the web build, a C# export, workstation.py with-sdk-source.
+       Wrap only what is not one of those. A command started inside a lane reuses it.
+
+kinds: light (one package tsc, touched tests, one guard); takes no lane
+       build (a C# build or portable C# test project, a web bundle, all guards)
+       codegen (a multi-package tsc; children may run it)
+       suite (full vitest, a workspace-wide check)
        revit-test (pe-revit test, one Revit, no host)                     needs windows-desk
        browser (dev host + web + one Chrome, no Revit)
        revit-drive (one Revit + host + web + Chrome, all cold; a driver whose Revit is already up asks for browser)  needs windows-desk
@@ -42,7 +49,7 @@ import subprocess
 import sys
 import time
 
-FLOORS_GIB = {"light": 6, "codegen": 8, "suite": 8, "revit-test": 6, "browser": 8, "revit-drive": 8}
+FLOORS_GIB = {"light": 6, "codegen": 8, "build": 8, "suite": 8, "revit-test": 6, "browser": 8, "revit-drive": 8}
 STOP_GIB = 4  # below this, finish the in-flight step and start nothing
 DESK_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 RECEIPTS = os.path.join(DESK_ROOT, ".artifacts", "machine", "stops.jsonl")

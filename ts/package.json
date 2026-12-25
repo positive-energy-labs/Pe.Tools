@@ -18,7 +18,7 @@
   "type": "module",
   "scripts": {
     "bundle:ducts-domain": "node products/ducts/domain/scripts/bundle-standalone.ts",
-    "tla": "node tools/kernel-tla/run-tlc.ts",
+    "tla": "python ../.agents/skills/execute/machine.py run suite --owns-suite -- node tools/kernel-tla/run-tlc.ts",
     "test:browser": "vp run --filter @pe/browser test",
     "test:browser:product": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/boot-smoke.ts",
     "test:browser:j5": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/j5-picture.ts",
@@ -45,6 +45,7 @@
     "codegen": "pnpm --fail-if-no-match --filter @pe/host-contracts codegen && node packages/product-catalog/scripts/codegen.ts && node scripts/refresh-command-table.ts",
     "codegen:check": "node packages/host-contracts/scripts/ops-catalog-hash.ts && pnpm --fail-if-no-match --filter @pe/host-contracts codegen:check && node packages/product-catalog/scripts/codegen.ts --check && node scripts/refresh-command-table.ts --check",
     "verify": "node scripts/verify.ts",
+    "verify:land": "node scripts/verify.ts --land",
     "gate": "node scripts/gate.ts",
     "test": "vp run -r test",
     "dev": "vp run --filter @pe/host dev",

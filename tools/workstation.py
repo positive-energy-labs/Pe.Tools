@@ -11,6 +11,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -62,9 +63,14 @@ def resolve_command(args):
     return list(args)
 
 
-def run_command(*args, cwd=ROOT, env=None):
+def run_command(*args, cwd=ROOT, env=None, pass_sigterm=False):
     try:
-        return subprocess.run(resolve_command(args), cwd=cwd, env=env).returncode
+        with subprocess.Popen(resolve_command(args), cwd=cwd, env=env) as child:
+            stopped = []
+            if pass_sigterm:
+                signal.signal(signal.SIGTERM, lambda *_: (stopped.append(True), child.terminate()))
+            code = child.wait()
+            return 143 if stopped else code  # `dotnet msbuild` exits 0 when SIGTERM stops it
     except FileNotFoundError:
         print(f"Missing executable: {args[0]}", file=sys.stderr)
         return 127
@@ -606,14 +612,26 @@ def seed_sdk(config, env):
     )
 
 
+def takes_build_lane(command):
+    """Not for anything that may start Revit: it would block every build and stay pinned to the lane's CPUs."""
+    if "pe-revit" not in command:
+        return True
+    verb = next((a for a in command[command.index("pe-revit") + 1:] if a != "--"), "")
+    return verb == "test" and "--project" in command and not any("Revit.Tests" in a for a in command)
+
+
 def with_sdk_source(command):
     source = resolve_sdk_source()
     if source.kind == "missing":
         print(f"Private NuGet restore unavailable. {source.error}", file=sys.stderr)
         return 1
     print(f"NuGet SDK source: {source.detail}", flush=True)
+    if takes_build_lane(command):
+        sys.path.insert(0, str(ROOT / ".agents/skills/execute"))
+        from reservation import take_lane
+        take_lane("build", command)
     with sdk_restore_environment(source) as (config, env):
-        return seed_sdk(config, env) or run_command(*command, cwd=Path.cwd(), env=env)
+        return seed_sdk(config, env) or run_command(*command, cwd=Path.cwd(), env=env, pass_sigterm=True)
 
 
 def probe_failure_detail(result, wanted):

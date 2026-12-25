@@ -1,6 +1,6 @@
 name: main check
 
-# Runs only when someone starts it, because every run is billed. Check before landing with `pnpm --dir ts verify`.
+# Runs only when someone starts it, because every run is billed. Check before landing with `pnpm --dir ts verify:land`.
 # This file name is a new workflow identity: branches cut before it still carry the retired
 # Compile.yml, whose disabled identity stays inert.
 on:

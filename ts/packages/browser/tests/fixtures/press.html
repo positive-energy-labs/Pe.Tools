@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><title>Pe browser press</title>
+  <style>
+    body {
+      margin: 0;
+    }
+    #column > * {
+      display: block;
+      box-sizing: border-box;
+      width: 300px;
+      height: 60px;
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+    #column > #spacer {
+      height: 120px;
+    }
+    #column[data-under="discard"] > #spacer {
+      height: 180px;
+    }
+    #column[data-under="frame"] > #spacer {
+      height: 240px;
+    }
+    #cover {
+      position: relative;
+    }
+    #cover > * {
+      position: absolute;
+      inset: 0;
+      margin: 0;
+    }
+    #menu {
+      position: fixed;
+      inset: 0;
+      background: white;
+    }
+    #notes {
+      inset: auto 0 0 auto;
+    }
+  </style>
+  <main id="column">
+    <div id="spacer"></div>
+    <iframe id="frame" title="Embedded" src="/press-frame"></iframe>
+    <button id="discard">Discard</button>
+    <button id="keep">Keep</button>
+    <button id="clicked-away">Click away</button>
+    <button id="pressed-away">Press away</button>
+    <button id="opens-menu">Open menu</button>
+    <button id="opens" onclick="window.open('/press')">Open tab</button>
+    <label id="label">Labelled <input id="labelled" type="checkbox" /></label>
+    <div id="cover"><input id="covered" type="radio" /><label for="covered">Covering</label></div>
+    <div id="host"></div>
+    <select id="native">
+      <option>one</option>
+      <option>two</option>
+    </select>
+    <button id="asks-later">Ask later</button>
+    <button id="asks-on-press">Ask on press</button>
+    <button id="alerts" onclick="alert('now')">Alert</button>
+    <button id="follow">Following</button>
+    <button id="twin">Mute</button>
+    <button id="closes" onclick="window.close()">Close tab</button>
+    <a id="leaves" href="/gestures">Leave</a>
+  </main>
+  <div id="notes" popover>Notes</div>
+  <div id="menu" hidden>Menu</div>
+  <output id="log" hidden></output>
+  <script>
+    const at = (id) => document.getElementById(id);
+    const log = (word) => (at("log").textContent += word + ";");
+    for (const type of ["pointerdown", "mousedown", "click"])
+      at("discard").addEventListener(type, () => log(`discard ${type}`));
+    at("keep").addEventListener("click", () => log("keep"));
+    const replace = (event) => {
+      log(event.target.id);
+      event.target.replaceWith(document.createElement("div"));
+    };
+    at("clicked-away").addEventListener("click", replace);
+    at("opens-menu").addEventListener("pointerdown", () => {
+      log("menu");
+      at("menu").hidden = false;
+    });
+    at("asks-later").addEventListener("click", () =>
+      setTimeout(() => log(confirm("later") ? "yes" : "no")),
+    );
+    at("asks-on-press").addEventListener("pointerdown", () => setTimeout(() => confirm("press")));
+    at("follow").addEventListener("pointerenter", () => (at("follow").textContent = "Unfollow"));
+    for (const id of ["follow", "twin"]) at(id).addEventListener("click", () => log(id));
+    at("labelled").addEventListener("change", () => log("labelled"));
+    at("covered").addEventListener("change", () => log("covered"));
+    at("native").addEventListener("mousedown", () => log("native"));
+    at("host").attachShadow({ mode: "open" }).innerHTML =
+      "<button style='width:300px;height:60px'>In shadow</button>";
+    at("host").shadowRoot.firstChild.addEventListener("click", () => log("shadow"));
+    at("pressed-away").addEventListener("pointerdown", replace);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && at("column").dataset.wakes) at("column").dataset.under = "discard";
+    });
+  </script>
+</html>

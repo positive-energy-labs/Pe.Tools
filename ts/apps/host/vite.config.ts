@@ -3,7 +3,6 @@ import type { PackUserConfig } from "vite-plus/pack";
 import { liteParseNativePlugin } from "@pe/mcps/build";
 import { join } from "node:path";
 import { receiptBuildDefines } from "./src/build-stamp.ts";
-import { localMaxWorkers } from "../../tests/local-workers.ts";
 
 const browserTestFiles = ["tests/**/*.browser.test.{ts,tsx}"];
 const hostTestFiles = ["tests/**/*.test.{ts,tsx}"];
@@ -60,6 +59,6 @@ export default defineConfig(({ mode }) => ({
           include: browserTestFiles,
           fileParallelism: false,
         }
-      : { include: hostTestFiles, exclude: browserTestFiles, ...localMaxWorkers() }),
+      : { include: hostTestFiles, exclude: browserTestFiles }),
   },
 }));

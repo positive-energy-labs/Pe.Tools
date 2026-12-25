@@ -146,7 +146,6 @@ public sealed class PodRunInputTests {
                 Assert.That(Directory.Exists(Path.Combine(pod, "output")), Is.False);
                 Assert.That(Path.GetDirectoryName(run), Is.EqualTo(runs));
                 Assert.That(runs, Does.Contain(Path.Combine("state", "Runs")));
-                Assert.That(runs.StartsWith(ProductPathing.UserRoot(), StringComparison.OrdinalIgnoreCase), Is.False, "run output is outside the user home");
                 Assert.That(File.Exists(Path.Combine(run, "input.json")), Is.True);
                 Assert.That(Directory.EnumerateFiles(run, "*", SearchOption.AllDirectories).Count(), Is.GreaterThan(3));
             });

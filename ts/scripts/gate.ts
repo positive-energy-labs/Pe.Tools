@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import tsrs from "tsrs/package.json" with { type: "json" };
+import { takeLane } from "./lane.ts";
 import { runStages, type Stage } from "./stages.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -39,6 +40,7 @@ export function gateStages(fast: boolean): Stage[] {
     cwd: resolve(root, "tests/repo-guards"),
     command: ["vp", "test", "run"],
     cpus: 4,
+    summaries: 1,
   };
   const stages: Stage[] = [
     {
@@ -113,6 +115,7 @@ if (import.meta.main) {
     );
   else if (process.argv.includes("--fmt")) formatChanged();
   else {
+    await takeLane("build");
     const results = await runStages("gate", gateStages(process.argv.includes("--fast")));
     const red = results.filter(({ green }) => !green).map(({ name }) => name);
     console.log(red.length ? `Gate RED: ${red.join(", ")}` : "Gate GREEN");
