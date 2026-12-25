@@ -3,6 +3,7 @@ import { ROOM_FLOW } from "../../room-terminals.ts";
 import type { BuildCalcInput } from "./build.ts";
 import { isCompleteClaim, type CompleteClaim, type DomainClaim } from "./encounters.ts";
 import type { Calc } from "./types.ts";
+import { writeTarget } from "./write-target.ts";
 import { accessoryWrites } from "./accessory-writes.ts";
 
 const MINTED = Symbol("fan write request");
@@ -129,6 +130,8 @@ export function mintWriteRequest(
   const required = slots.requiredEsp;
   let equipment: DuctsApplyInput["equipment"] = [];
   if (required !== "") {
+    const target = writeTarget(snapshot, nodes.get(sheet.fan.unitId)!);
+    if (target?.stops) throw Error(`${target.blocker.detail}. ${target.blocker.closer.note}`);
     const cohort = snapshot.parameterCohorts?.find(
       (c) => c.parameter === required && c.members.some((m) => m.elementId === sheet.fan.unitId),
     );

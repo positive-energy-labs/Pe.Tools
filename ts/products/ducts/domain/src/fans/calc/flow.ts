@@ -1,9 +1,11 @@
 import type { Blocker, FanPortRef } from "./types.ts";
 import { isSegment, lineage, type Walk } from "./walk.ts";
+import { REVIT_FLOW_SLOT } from "../../kernel/terminal-flow.ts";
 import type { AssumedFlow } from "./assumed-flow.ts";
 
 export interface FlowOptions {
   terminalFlowNote?: string;
+  slots: { terminalFlow: string; fanFlow: string };
   terminalCfm: (elementId: number) => number | null;
   unitCfm?: (unitId: number) => { cfm: number; source: string } | null;
   sideStream?: { cfm: number; source: string } | null;
@@ -192,7 +194,7 @@ export function flowsOf(
             : terminal && terminalAt(e) != null
               ? `this shared terminal states ${terminalAt(e)} cfm, less than its siblings draw (${drawOn(i) ?? "unknown"})`
               : terminal
-                ? `this terminal has no design flow: nothing typed, no load, and its airflow slot is empty`
+                ? `this terminal has no design flow: nothing typed, no load, and '${opts.slots.terminalFlow === REVIT_FLOW_SLOT ? "Revit Flow" : opts.slots.terminalFlow}' is empty`
                 : remainder != null && remainder < 0
                   ? "the receiving units' design flows at their ports: their total exceeds this unit's design flow; no nonnegative remainder to split"
                   : fanEnds === 1
@@ -203,8 +205,8 @@ export function flowsOf(
             note: terminal
               ? terminalAt(e) == null && opts.terminalFlowNote
                 ? opts.terminalFlowNote
-                : "type the terminal's cfm, or confirm a better-covered airflow slot in settings"
-              : "type the end shares, or set the unit design-flow parameter",
+                : "type the terminal's cfm, or choose another airflow parameter in Settings"
+              : `type the end shares, or set the unit's '${opts.slots.fanFlow}'`,
           },
         }),
       );
@@ -257,7 +259,7 @@ export function flowsOf(
         detail: "this sibling unit draws from a shared terminal; its design flow is unknown",
         closer: {
           kind: "ruling",
-          note: "set the unit design-flow parameter, or type the unit's flow",
+          note: `set the unit's '${opts.slots.fanFlow}', or type the unit's flow`,
         },
       });
       s.blockerIds.push(id);

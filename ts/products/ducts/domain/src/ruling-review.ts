@@ -35,7 +35,7 @@ export function ductEnds(snapshot: Pick<DuctSnapshot, "nodes" | "segments">) {
     const [uniqueId = "", port] = endOfSubject(code)?.split(":") ?? [];
     const element = byUniqueId.get(uniqueId);
     const at = element && valuesAt(element, port);
-    return at ? { label: `${name(element.id)} ${element.id}`, ...at } : null;
+    return at ? { label: `${name(element.id)} · #${element.id}`, ...at } : null;
   };
   return {
     read,

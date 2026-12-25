@@ -73,9 +73,10 @@ test("Chromium: Fans says what can be put back before Write, puts one value back
     await press("Put back");
     await says("On the type: changes every fan of this type.");
     await shoot("3-list");
-    await press("Put back FC-1 PE_M_Fan_ExternalStaticPressure");
+    await press("Put back FC-1 · #77 PE_M_Fan_ExternalStaticPressure");
     await says("Put back to 0.1 in-wg.");
-    await press("Put back FC-1 Observed flow");
+    await press("Put back FC-1 · #100 Observed flow");
+    await says("Not put back: FC-1 · #100 · Observed flow why A value goes back only");
     await says("Pe wrote 120 CFM; Revit now has 95 CFM. Nothing was written.");
     await shoot("4-one-back-one-refused");
     await page.send("Page.navigate", {

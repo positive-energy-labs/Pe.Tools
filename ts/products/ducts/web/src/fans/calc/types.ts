@@ -1,4 +1,3 @@
-import type { FansCalcEdits } from "@pe/ducts-contract/product/fans";
 import type { ListSearch } from "@pe/host-contracts/agent/list-search";
 import { openFanCalcSchema } from "@pe/ducts-contract/product/fans";
 import type { Immutable } from "@pe/host-contracts/agent";
@@ -22,7 +21,6 @@ export interface RosterProps {
   loading: boolean;
 }
 export interface LedgerProps {
-  subjectFor?: (id: number) => string;
   sheet: OpenCalc | null;
   blockers: readonly CalcBlocker[];
   taken: readonly string[];
@@ -30,7 +28,7 @@ export interface LedgerProps {
   busy: boolean;
   loading: boolean;
   error: string | null;
-  changeInputs: (edits: FansCalcEdits) => void;
+  setFlow: (terminal: number, cfm: number | null) => Promise<unknown>;
   closerOf: (blocker: CalcBlocker, typed: number | null) => Closer;
   close: (closer: Closer) => void;
   closeMany: (closers: readonly Closer[]) => void | Promise<unknown>;

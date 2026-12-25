@@ -526,6 +526,12 @@ public static class DuctApplier {
     internal static Parameter? ResolveFanParameter(Element e, string name) =>
         e.LookupParameter(name) ?? (e as FamilyInstance)?.Symbol?.LookupParameter(name);
 
+    internal static DuctWriteTargetState TargetState(Parameter? p, ForgeTypeId spec) =>
+        p is null ? DuctWriteTargetState.Missing
+        : p.StorageType != StorageType.Double || p.Definition.GetDataType() != spec ? DuctWriteTargetState.WrongKind
+        : p.IsReadOnly ? DuctWriteTargetState.ReadOnly
+        : DuctWriteTargetState.Present;
+
     private static Item EquipmentFlow(Document doc, DuctFlowWrite w, DuctParameterSlots slots) =>
         FanParameter(doc, "equipment-flow", w.Id, w.Cfm, slots.FanFlow, nameof(DuctParameterSlots.FanFlow), SpecTypeId.AirFlow, Cfm, "cfm", "flow");
 
@@ -537,9 +543,10 @@ public static class DuctApplier {
         var item = new Item(id, kind, p is { HasValue: true, StorageType: StorageType.Double } ? $"{Shown(p, unit):0.####} {unitText}" : p is null ? null : "unset") { Element = e, Owner = p?.Element.Id, Parameter = p?.Definition.Name ?? name, Scope = where };
         if (e.Category.ToBuiltInCategory() != BuiltInCategory.OST_MechanicalEquipment) return item.Refuse($"not mechanical equipment ({e.Category?.Name ?? "no category"})");
         if (p is null) return item.Refuse($"neither the instance nor its type has '{name}'");
-        if (p.StorageType != StorageType.Double || p.Definition.GetDataType() != spec)
+        var state = TargetState(p, spec);
+        if (state == DuctWriteTargetState.WrongKind)
             return item.Refuse($"'{name}' on the {where} is not {(spec == SpecTypeId.AirFlow ? "an air flow" : "an HVAC pressure")} parameter");
-        if (p.IsReadOnly) return item.Refuse($"'{name}' on the {where} is read-only (a formula, a reporting parameter or a built-in drives it)");
+        if (state == DuctWriteTargetState.ReadOnly) return item.Refuse($"'{name}' on the {where} is read-only (a formula, a reporting parameter or a built-in drives it)");
         if (!Finite(value) || value < 0) return item.Refuse($"the {noun} must be a finite number of 0 or more");
         var after = $"{where} '{name}' {value:0.####} {unitText}";
         if (p.HasValue && Math.Abs(Shown(p, unit) - value) < 1e-6 * Math.Max(1, Math.Abs(value))) return item.Unchanged(after);
