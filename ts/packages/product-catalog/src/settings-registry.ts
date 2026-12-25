@@ -42,6 +42,8 @@ const platformSettingOwners = {
   },
 } satisfies Record<string, SettingOwner>;
 
+const PEA_PERMISSION =
+  'Only the person can change what Pea may do without asking. Nothing was changed. Ask them to open /settings, set "Setting owner" to pea and the tier to user, change "Pea in <product>", then press "Save pea settings at user".';
 const standing = (product: string) => ({
   name: `pea.standing.${product}`,
   label: `Pea in ${product}`,
@@ -77,7 +79,7 @@ function assemble(products: readonly Declared[]) {
   const declared = [
     platformSettingOwners,
     ...products.map((product) => product.settingOwners),
-    { pea: { bindings: acting, ...settingOwner(acting) } },
+    { pea: { bindings: acting, personOnly: PEA_PERMISSION, ...settingOwner(acting) } },
   ];
   assertUniqueProductKeys("settings owner", declared);
   const owners: Readonly<Record<string, SettingOwner>> = Object.assign({}, ...declared);

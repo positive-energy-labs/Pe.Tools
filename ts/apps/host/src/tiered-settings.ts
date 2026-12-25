@@ -1,5 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
-import { homeWriteRowSchema, type SettingTier } from "@pe/host-contracts/agent";
+import { homeWriteRowSchema, type Caller, type SettingTier } from "@pe/host-contracts/agent";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
 import { desktopProject } from "@pe/host-internal/home-files";
 import { homes, projectHomeAcceptance } from "@pe/host-internal/target-homes";
@@ -39,6 +39,8 @@ const homeWriteOf = (row: HomeWriteRecord): HomeWriteOf | null => {
   const pod = podFile.exec(row.at.relPath);
   return pod ? { kind: "pod", pod: pod[1]!, member: pod[2]! } : null;
 };
+export const personOnlyRefusal = (owner: string, caller: Caller): string | null =>
+  caller.kind === "human" ? null : (settingOwner(owner)?.personOnly ?? null);
 const ownerUndoRefusal = (of: HomeWriteOf): string | null => {
   if (of.kind !== "setting") return null;
   const owner = settingOwner(of.owner);
@@ -172,6 +174,8 @@ export function createHomeWriteTimelineSource(
       const managed = ownerUndoRefusal(of);
       if (managed) throw Error(managed);
       if (of.kind === "setting") {
+        const personOnly = personOnlyRefusal(of.owner, writer.caller);
+        if (personOnly) throw Error(personOnly);
         const undone = await undoHome(services, row.seq, writer);
         if (!undone.ok) throw refusedError(undone.refused);
         return undone.value;
@@ -270,6 +274,8 @@ function prepareSettingWrite(
       status: 422,
       message: `${request.owner} settings are managed through ${owner.managedBy} so derived state stays in sync.`,
     };
+  const personOnly = personOnlyRefusal(request.owner, context.identity.caller);
+  if (personOnly) return { ok: false, status: 403, message: personOnly };
   const seen = new Set<string>();
   for (const { path, value } of changes) {
     if (

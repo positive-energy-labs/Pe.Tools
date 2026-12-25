@@ -4,9 +4,12 @@ import {
   canonicalRouteInput,
   HOME_SETTINGS_FILE,
   settingsCandidate,
+  unreviewed,
+  type Caller,
   type FileAddress,
   type SettingTier,
   type WorkHandle,
+  type WorkKey,
 } from "@pe/host-contracts/agent";
 import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -27,22 +30,30 @@ import type { RouteWorkspace } from "@pe/runtime";
 import { openProject } from "./file-homes.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { resolveRibbonPage } from "./ribbon-settings.ts";
-import { writeSettingTier } from "./tiered-settings.ts";
+import { personOnlyRefusal, writeSettingTier } from "./tiered-settings.ts";
 
 export interface SettingsFileDependencies {
   readonly homesServices?: Context.Context<HomesServices>;
   readonly workspace?: RouteWorkspace;
 }
 
+export const settingsWorkRefusal = (key: WorkKey, caller: Caller) =>
+  key.binding === "file" && key.route === "settings"
+    ? personOnlyRefusal(HOME_SETTINGS_FILE.exec(key.file.path)?.[1] ?? "", caller)
+    : null;
+
 const settingsFileOf = Effect.fn("SettingsFile.resolve")(function* (
   file: FileAddress,
   fleet: Pick<RevitFleet["Service"], "roster">,
+  caller: Caller,
 ) {
   const owner = HOME_SETTINGS_FILE.exec(file.path)?.[1] ?? "";
   if (!settingOwner(owner))
     return yield* productRefusal(
       `${file.path} is not a declared ${productPathNames.homeSettingsDirectoryName}/<owner>.json file`,
     );
+  const personOnly = personOnlyRefusal(owner, caller);
+  if (personOnly) return yield* productRefusal(personOnly);
   if (file.home === "user" || file.home === "firm")
     return { owner, tier: file.home, pointer: null as string | null, expectedHomeId: undefined };
   const project = openProject(file.home, (yield* fleet.roster).documents);
@@ -166,7 +177,7 @@ export function settingsFileExecutors(
         Effect.gen(function* () {
           const handle = yield* fileHandleOf(input.work);
           const doc = yield* readProductWork(tools.settings.work.schema, handle);
-          const at = yield* settingsFileOf(handle.key.file, fleet);
+          const at = yield* settingsFileOf(handle.key.file, fleet, ctx.by.caller);
           const saved = yield* productTry("settings.read", () => settingsFileBytes(at));
           if (input.sha256 !== undefined && input.sha256 !== saved.sha256)
             return yield* productRefusal(
@@ -223,11 +234,15 @@ export function settingsFileExecutors(
             );
           if (canonicalRouteInput(basis.file) !== canonicalRouteInput(handle.key.file))
             return yield* productRefusal("The Work's basis is another file");
-          const at = yield* settingsFileOf(handle.key.file, fleet);
+          const at = yield* settingsFileOf(handle.key.file, fleet, ctx.by.caller);
           const owner = settingOwner(at.owner)!;
           if (owner.managedBy)
             return yield* productRefusal(
               `${at.owner} settings are managed through ${owner.managedBy}; apply them there.`,
+            );
+          if (owner.personOnly && Object.values(doc.fields).some(({ edit }) => unreviewed(edit)))
+            return yield* productRefusal(
+              "Pea staged a change to its own permission, so nothing was saved. Discard the staged edits, then choose the value yourself.",
             );
           const saved = yield* productTry("settings.read", () => settingsFileBytes(at));
           if (saved.sha256 !== basis.sha256)
@@ -286,7 +301,7 @@ export function settingsFileExecutors(
               "homes.unavailable",
               503,
             );
-          const at = yield* settingsFileOf(p.key.file, fleet);
+          const at = yield* settingsFileOf(p.key.file, fleet, p.by.caller);
           const wrote = yield* productIO("settings.write", () =>
             writeSettingTier(p.request, {
               services: deps.homesServices!,

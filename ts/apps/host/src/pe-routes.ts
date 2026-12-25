@@ -438,8 +438,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "homes.put": async ({ request }) => {
+    "homes.put": async ({ request, caller }) => {
       const body = await request.json();
+      if (Object.hasOwn(body, "user") && caller.kind !== "human") {
+        const error =
+          "Only the person can move the user home, because it holds what Pea may do without asking. Nothing was moved. Ask them to change it in Settings › Host.";
+        return json({ error }, 403);
+      }
       try {
         return json(await writeHomesConfig(body));
       } catch (error) {

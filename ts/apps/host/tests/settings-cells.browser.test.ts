@@ -7,6 +7,7 @@ import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { bootHost, DOC_KEY, jsonReply } from "./action-host.ts";
+import { openPeaRun, stageAsOlderPea } from "./pea-staged-permission.ts";
 import { wheelToSetting } from "./settings-grid.ts";
 
 const shots = process.env.PE_SETTINGS_SHOTS ?? join(tmpdir(), "pe-settings-cells");
@@ -37,6 +38,8 @@ test("Chromium: a setting is typed, staged and saved in the user, project and fi
       );
     },
   });
+  await openPeaRun(host);
+  await stageAsOlderPea(host);
   const browser = await openBrowser({ mode: "headless" });
   try {
     const page = await browser.page();
@@ -180,6 +183,16 @@ test("Chromium: a setting is typed, staged and saved in the user, project and fi
     await input.shot(join(shots, "9-manual-j-tables-saved.png"));
 
     await pick("pea", "user");
+    await wheelToSetting(page, "Pea in fans");
+    await expect.poll(() => state("Pea in fans")).toMatchObject({ staged: "pea" });
+    await save("pea", "user");
+    await expect.poll(text).toContain("Pea staged a change to its own permission");
+    expect(saved(homes.user, "pea.json")).toBeNull();
+    await input.shot(join(shots, "10-pea-staged-not-saved.png"));
+    await expect
+      .poll(() => input.click('[aria-label="Discard staged pea user settings"]'))
+      .toMatchObject({ outcome: "done" });
+    await expect.poll(() => state("Pea in fans")).toMatchObject({ staged: null });
     await clickCell("Pea in fans");
     await input.press("Enter");
     await expect
