@@ -38,6 +38,14 @@ class DriveTest(unittest.TestCase):
         done, verdict = self.drive("d.check('good', True)", "{'key': 1}['documentKey']")
         self.assertEqual((done.returncode, verdict["failure"]), (1, "after step 1 (good): KeyError: 'documentKey'"))
         self.assertEqual(self.drive("pass")[1]["failure"], "no step ran")
+        self.assertIn("SystemExit", self.drive("sys.exit(0)")[1]["failure"])
+
+    def test_asking_a_drive_for_help_is_not_a_failure(self):
+        done = subprocess.run([sys.executable, "-c", HEAD + "    import argparse; argparse.ArgumentParser().parse_args()",
+                               f"selftest-{uuid.uuid4().hex[:8]}", "--help"],
+                              cwd=acceptance.CHECKOUT, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.addCleanup(shutil.rmtree, acceptance.run_dir(re.search(r"DRIVE (\S+)", done.stdout)[1]), True)
+        self.assertEqual((done.returncode, "FAIL" in done.stdout, "usage:" in done.stdout), (0, False, True), done.stdout + done.stderr)
 
     def test_a_job_that_forbids_breakaway(self):
         # subprocess.run answers as Windows does in such a job; JobTest meets the real one.
