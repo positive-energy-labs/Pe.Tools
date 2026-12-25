@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { takeLane } from "./lane.ts";
@@ -171,6 +171,20 @@ stages.push(
     }),
   ),
 );
+const pythonTests = execFileSync("git", ["ls-files", "-z", "--", "tools", ".agents", "examples"], {
+  cwd: ROOT,
+  encoding: "utf8",
+})
+  .split("\0")
+  .filter((file) => /(?:^|\/)test_[^/]+\.py$/.test(file) && !file.split("/").includes("eval"))
+  .sort();
+if (!pythonTests.length) throw new Error("no tracked Python test files found");
+for (const file of pythonTests)
+  stages.push({
+    name: `python ${file}`,
+    cwd: dirname(resolve(ROOT, file)),
+    command: ["python", basename(file)],
+  });
 if (!modelsPassed)
   stages.push({
     name: modelStage,
