@@ -87,16 +87,16 @@ public static class PlacementIntent {
     }
 
     private static PlacementIntentPath? ExactPath(JObject trunk, JObject? branches, JObject? constraints, List<string> warnings) {
-        if (AnyCase(trunk, "path") is not { } value) return null;
+        if (Present(trunk, "path") is not { } value) return null;
         if (value is not JObject path)
             throw new PlacementIntentException("trunk.path must be { points:[[x,y,z], ...], from, to }.");
         Known(warnings, path, "trunk.path", "points", "from", "to");
         var replaced = new[] { (trunk, "trunk", "from"), (trunk, "trunk", "to"), (trunk, "trunk", "elevationFt"), (constraints, "constraints", "maxBends") }
-            .Where(f => AnyCase(f.Item1, f.Item3) != null).Select(f => $"{f.Item2}.{f.Item3}").ToList();
-        if (AnyCase(branches, "terminals") is not (null or JArray { Count: 0 })) replaced.Add("branches.terminals");
+            .Where(f => Present(f.Item1, f.Item3) != null).Select(f => $"{f.Item2}.{f.Item3}").ToList();
+        if (Present(branches, "terminals") is not (null or JArray { Count: 0 })) replaced.Add("branches.terminals");
         if (replaced.Count > 0)
             throw new PlacementIntentException($"trunk.path is the whole route, placed exactly as given. Remove {string.Join(", ", replaced)}.");
-        if (AnyCase(path, "points") is not JArray { Count: >= 2 and <= 256 } raw)
+        if (Present(path, "points") is not JArray { Count: >= 2 and <= 256 } raw)
             throw new PlacementIntentException("trunk.path.points must hold 2 to 256 points, each [x, y, z] in host feet.");
         var points = raw.Select((token, i) => token is JArray { Count: 3 } xyz && xyz.All(IsNumber)
                 && xyz.Select(v => (double)v).ToArray() is var p && !p.Any(v => double.IsNaN(v) || double.IsInfinity(v))
@@ -111,7 +111,7 @@ public static class PlacementIntent {
             throw new PlacementIntentException("trunk.path.points visits the same point twice.");
         return new PlacementIntentPath(points, End("from"), End("to"));
 
-        long? End(string name) => AnyCase(path, name) switch {
+        long? End(string name) => Present(path, name) switch {
             null => null,
             JValue { Value: long and > 0 and var id } => id,
             _ => throw new PlacementIntentException($"trunk.path.{name} must be a positive integer element id.")
@@ -119,7 +119,7 @@ public static class PlacementIntent {
     }
 
     private static IReadOnlyList<long> Terminals(JObject? branches) {
-        if (branches == null || !branches.TryGetValue("terminals", out var token)) return [];
+        if (Field(branches, "terminals") is not { } token) return [];
         if (token is not JArray array)
             throw new PlacementIntentException($"branches.terminals must be an array of terminal element ids (got {token.ToString(Formatting.None)}).");
         var terminals = new List<long>(array.Count);
@@ -136,7 +136,7 @@ public static class PlacementIntent {
     }
 
     private static IReadOnlyList<PlacementIntentKeepOut> KeepOut(JObject? constraints) {
-        if (constraints == null || !constraints.TryGetValue("keepOut", out var token)) return [];
+        if (Field(constraints, "keepOut") is not { } token) return [];
         if (token is not JArray array)
             throw new PlacementIntentException("constraints.keepOut must be an array of { name, min:[x,y], max:[x,y] }.");
         return array.Select((value, i) => {
@@ -150,19 +150,19 @@ public static class PlacementIntent {
     }
 
     private static PlacementIntentPoint Point(JObject trunk, string name) {
-        if (!trunk.TryGetValue(name, out var value))
+        if (Field(trunk, name) is not { } value)
             throw new PlacementIntentException($"trunk.{name} missing. Use [x,y] in model feet or {{\"element\": <id>}}.");
         if (value is JArray) {
             var (x, y) = Pair(trunk, name, "trunk");
             return new PlacementIntentPoint(x, y, null);
         }
-        if (value is JObject point && point.TryGetValue("element", out var id) && id.Type == JTokenType.Integer && id.Value<long>() > 0)
+        if (value is JObject point && Field(point, "element") is { Type: JTokenType.Integer } id && id.Value<long>() > 0)
             return new PlacementIntentPoint(0, 0, id.Value<long>());
         throw new PlacementIntentException($"trunk.{name} must be [x,y] or {{\"element\": id}}.");
     }
 
     private static (double, double) Pair(JObject parent, string name, string where) =>
-        parent.TryGetValue(name, out var value) && value is JArray { Count: 2 } xy && xy.All(IsNumber)
+        Field(parent, name) is JArray { Count: 2 } xy && xy.All(IsNumber)
             ? (xy[0].Value<double>(), xy[1].Value<double>())
             : throw new PlacementIntentException($"{where}.{name} must be [x, y] in model feet.");
 
@@ -182,11 +182,14 @@ public static class PlacementIntent {
 
     private static bool IsNumber(JToken value) => value.Type is JTokenType.Integer or JTokenType.Float;
 
-    private static JToken? Present(JObject? obj, string name) =>
-        obj != null && obj.TryGetValue(name, out var value) && value.Type != JTokenType.Null ? value : null;
+    private static JToken? Field(JObject? obj, string name) {
+        var same = obj?.Properties().Where(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray() ?? [];
+        return same.Length < 2 ? same.FirstOrDefault()?.Value
+            : throw new PlacementIntentException($"{string.Join(" and ", same.Select(p => p.Path))} are the same field in different letter case. Keep one.");
+    }
 
-    private static JToken? AnyCase(JObject? obj, string name) =>
-        obj?.GetValue(name, StringComparison.OrdinalIgnoreCase) is { Type: not JTokenType.Null } value ? value : null;
+    private static JToken? Present(JObject? obj, string name) =>
+        Field(obj, name) is { Type: not JTokenType.Null } value ? value : null;
 
     private static JObject? Obj(JObject? obj, string name, string where) => Present(obj, name) switch {
         null => null,

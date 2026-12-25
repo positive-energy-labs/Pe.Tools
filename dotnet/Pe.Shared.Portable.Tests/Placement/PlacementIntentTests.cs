@@ -1,3 +1,5 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Pe.Shared.RevitData.Placement;
 
 namespace Pe.Shared.Portable.Tests.PlacementBuild;
@@ -87,5 +89,62 @@ public sealed class PlacementIntentTests {
             foreach (var end in new[] { "from", "to" })
                 Assert.That(Refused(PathIntent(inPath: $", \"{end}\": {bad}")), Does.Contain($"trunk.path.{end}"), bad);
         Assert.That(PlacementIntent.Decode(PathIntent(inPath: ", \"start\": 7")).Warnings, Has.One.Contains("trunk.path.start"));
+    }
+
+    private const string Routed = """
+        { "name": "case", "level": "Level 2", "system": "Return Air",
+          "trunk": { "ductType": "Trunk Type", "size": "20x10", "elevationFt": 11.5, "from": [1, 2], "to": { "element": 77 } },
+          "branches": { "ductType": "Branch Type", "sizeIn": 6, "terminals": [55, 88], "connect": false },
+          "constraints": { "clearanceIn": 4, "maxBends": 3, "gridFt": 0.25, "keepOut": [{ "name": "shaft", "min": [5, 6], "max": [7, 8] }] } }
+        """;
+
+    private const string Exact = """
+        { "trunk": { "size": "22x10", "path": { "points": [[0, 0, 10], [10, 0, 10]], "from": 123, "to": 456 } } }
+        """;
+
+    private static JToken Renamed(JToken token, Func<JProperty, string> rename) => token switch {
+        JObject obj => new JObject(obj.Properties().Select(p => new JProperty(rename(p), Renamed(p.Value, rename)))),
+        JArray array => new JArray(array.Select(value => Renamed(value, rename))),
+        _ => token.DeepClone()
+    };
+
+    private static string Read(JToken intent) {
+        try { return JsonConvert.SerializeObject(PlacementIntent.Decode(intent.ToString())); }
+        catch (PlacementIntentException ex) { return ex.Message; }
+    }
+
+    [TestCase(Routed)]
+    [TestCase(Exact)]
+    public void Every_field_is_read_in_any_letter_case_alone_and_together(string intent) {
+        var root = JObject.Parse(intent);
+        Assert.That(PlacementIntent.Decode(intent).Warnings, Is.Empty);
+        var documented = Read(root);
+        var lost = root.Descendants().OfType<JProperty>().Select(p => p.Path)
+            .Where(path => Read(Renamed(root, p => p.Path == path ? p.Name.ToUpperInvariant() : p.Name)) != documented);
+        Assert.That(string.Join(" ", lost), Is.Empty, "fields lost when only their letter case changes");
+        Assert.That(Read(Renamed(root, p => p.Name.ToUpperInvariant())), Is.EqualTo(documented));
+        Assert.That(Read(Renamed(root, p => char.ToUpperInvariant(p.Name[0]) + p.Name[1..])), Is.EqualTo(documented));
+    }
+
+    [Test]
+    public void A_field_given_twice_in_different_case_is_refused_naming_both() {
+        foreach (var intent in new[] { Routed, Exact })
+            foreach (var field in JObject.Parse(intent).Descendants().OfType<JProperty>().Select(p => p.Path)) {
+                var twice = JObject.Parse(intent);
+                var first = (JProperty)twice.SelectToken(field)!.Parent!;
+                var second = new JProperty(first.Name.ToUpperInvariant(), first.Value.DeepClone());
+                first.AddAfterSelf(second);
+                Assert.That(Refused(twice.ToString()), Does.Contain(first.Path).And.Contain(second.Path));
+            }
+    }
+
+    [Test]
+    public void An_unknown_field_still_warns_and_a_null_list_is_still_refused_in_any_case() {
+        Assert.That(PlacementIntent.Decode(Routed.Replace("clearanceIn", "clearence")).Warnings, Has.One.Contains("constraints.clearence"));
+        Assert.That(PlacementIntent.Decode("{ \"Trunk\": { \"From\": [0, 0], \"To\": [9, 0], \"Colour\": 1 } }").Warnings, Has.One.Contains("trunk.Colour"));
+        foreach (var name in new[] { "terminals", "Terminals" })
+            Assert.That(Refused(Intent("null").Replace("terminals", name)), Does.Contain("branches.terminals must be an array"));
+        foreach (var name in new[] { "keepOut", "KeepOut" })
+            Assert.That(Refused(Routed.Replace("\"keepOut\": [", $"\"{name}\": null, \"x\": [")), Does.Contain("constraints.keepOut must be an array"));
     }
 }
