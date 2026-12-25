@@ -1,7 +1,6 @@
 """Inspect and prepare a Pe.Tools development checkout across Windows, Linux, WSL, and macOS."""
 import argparse
 import base64
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 import json
 import ntpath
@@ -574,23 +573,21 @@ def write_scratch_nuget_config(destination, feed_key=None, feed_url=None, source
     tree.write(destination, encoding="utf-8", xml_declaration=True)
 
 
-@contextmanager
 def sdk_restore_environment(source):
-    scratch = ROOT / ".artifacts"
-    scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=scratch) as temp:
-        config = Path(temp) / "nuget.config"
-        env = {**os.environ, "MSBUILDDISABLENODEREUSE": "1", "RestoreConfigFile": str(config)}
-        if source.kind == "local":
-            write_scratch_nuget_config(config, "pe-revit-sdk", source.feed)
-        elif source.kind == "github":
-            write_scratch_nuget_config(config, FEED_NAME, source.feed)
-            env[CREDENTIAL_ENV] = (
-                f"Username={source.login};Password={source.token};ValidAuthenticationTypes=Basic"
-            )
-        else:
-            write_scratch_nuget_config(config)
-        yield config, env
+    # Kept, because a Host or Revit that outlives this command restores with it again later. It holds no credential.
+    folder = ROOT / ".artifacts" / "nuget" / source.kind
+    folder.mkdir(parents=True, exist_ok=True)
+    config = folder / "nuget.config"
+    env = {**os.environ, "MSBUILDDISABLENODEREUSE": "1", "RestoreConfigFile": str(config)}
+    feed = {"local": ("pe-revit-sdk", source.feed), "github": (FEED_NAME, source.feed)}.get(source.kind, ())
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        new = Path(temp) / config.name
+        write_scratch_nuget_config(new, *feed)
+        if not config.is_file() or config.read_bytes() != new.read_bytes():
+            os.replace(new, config)  # whole or not at all, since another command may read it now
+    if source.kind == "github":
+        env[CREDENTIAL_ENV] = f"Username={source.login};Password={source.token};ValidAuthenticationTypes=Basic"
+    return config, env
 
 
 def seed_sdk(config, env):
@@ -630,8 +627,8 @@ def with_sdk_source(command):
         sys.path.insert(0, str(ROOT / ".agents/skills/execute"))
         from reservation import take_lane
         take_lane("build", command)
-    with sdk_restore_environment(source) as (config, env):
-        return seed_sdk(config, env) or run_command(*command, cwd=Path.cwd(), env=env, pass_sigterm=True)
+    config, env = sdk_restore_environment(source)
+    return seed_sdk(config, env) or run_command(*command, cwd=Path.cwd(), env=env, pass_sigterm=True)
 
 
 def probe_failure_detail(result, wanted):
@@ -777,39 +774,39 @@ def setup():
         print(f"Setup: private NuGet restore skipped. {source.error}", file=sys.stderr)
         failed = 1
     else:
-        with sdk_restore_environment(source) as (config, env):
-            restore_sdk = seed_sdk(config, env)
-            failed |= restore_sdk
-            failed |= run("dotnet", "tool", "restore", "--configfile", str(config), env=env)
-            if not restore_sdk:
-                failed |= run(
-                    "dotnet",
-                    "restore",
-                    "Pe.Tools.slnx",
-                    "--configfile",
-                    str(config),
-                    "-p:Configuration=Debug.R25",
-                    env=env,
-                )
-                # Restore the configurations that workspace verification and Host tests build after setup.
-                failed |= run(
-                    "dotnet",
-                    "restore",
-                    "dotnet/Pe.App/Pe.App.csproj",
-                    "--configfile",
-                    str(config),
-                    "-p:Configuration=Debug.R24",
-                    env=env,
-                )
-                failed |= run(
-                    "dotnet",
-                    "restore",
-                    "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj",
-                    "--configfile",
-                    str(config),
-                    "-p:Configuration=Release",
-                    env=env,
-                )
+        config, env = sdk_restore_environment(source)
+        restore_sdk = seed_sdk(config, env)
+        failed |= restore_sdk
+        failed |= run("dotnet", "tool", "restore", "--configfile", str(config), env=env)
+        if not restore_sdk:
+            failed |= run(
+                "dotnet",
+                "restore",
+                "Pe.Tools.slnx",
+                "--configfile",
+                str(config),
+                "-p:Configuration=Debug.R25",
+                env=env,
+            )
+            # Restore the configurations that workspace verification and Host tests build after setup.
+            failed |= run(
+                "dotnet",
+                "restore",
+                "dotnet/Pe.App/Pe.App.csproj",
+                "--configfile",
+                str(config),
+                "-p:Configuration=Debug.R24",
+                env=env,
+            )
+            failed |= run(
+                "dotnet",
+                "restore",
+                "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj",
+                "--configfile",
+                str(config),
+                "-p:Configuration=Release",
+                env=env,
+            )
 
     if not failed:
         # Projects the native catalog every TypeScript check resolves, and packs the plugin bundle host tests load.
