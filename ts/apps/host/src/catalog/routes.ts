@@ -31,16 +31,12 @@ const routes = new Set([
   ...(Object.keys(catalogWorks) as (keyof typeof catalogWorks)[]),
 ]);
 
-function compactSchema(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(compactSchema);
-  if (!value || typeof value !== "object") return value;
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (key === "$schema" || (key === "additionalProperties" && entry === false)) continue;
-    out[key] = compactSchema(entry);
-  }
-  return out;
-}
+const compactSchema = (schema: unknown): unknown =>
+  JSON.parse(
+    JSON.stringify(schema, (key, value) =>
+      key === "$schema" || (key === "additionalProperties" && value === false) ? undefined : value,
+    ),
+  );
 
 export const routeGraphReads = [...routes].map((key) => {
   const page = routeManifest.find((route) => route.key === key);
@@ -60,7 +56,7 @@ export const routeGraphReads = [...routes].map((key) => {
           (page ? Object.entries(routeAddress(page.key).fields) : []).map(([name, field]) => [
             name,
             {
-              ...(field.agent ? { agent: field.agent } : {}),
+              agent: field.agent,
               schema: compactSchema(z.toJSONSchema(field.schema, { io: "input" })),
             },
           ]),

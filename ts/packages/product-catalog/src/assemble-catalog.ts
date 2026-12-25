@@ -99,14 +99,13 @@ export function createPeCatalog<const Extra extends HttpReads>(
                         : discovery.description,
                       needs: "nothing",
                       effect: "query",
-                      input: discovery.namedReads
-                        ? compactReadSchema(
-                            z.toJSONSchema(valueReadInput.schema, {
-                              io: "input",
-                              override: compactReadSubschema(valueReadInput.keep),
-                            }),
-                          )
-                        : z.toJSONSchema(discovery.input ?? row.body, { io: "input" }),
+                      input: z.toJSONSchema(
+                        discovery.namedReads ? valueReadInput : (discovery.input ?? row.body),
+                        {
+                          io: "input",
+                          override: discovery.namedReads ? compactNamedReads : undefined,
+                        },
+                      ),
                     },
                   }
                 : {}),
@@ -172,68 +171,41 @@ const handleInWords: NonNullable<Parameters<typeof z.toJSONSchema>[1]>["override
   jsonSchema.description = `${description} Copy handle from that route's pe_read.`;
 };
 
-const READ_SUBSCHEMA_LIMIT = 400;
+const READ_SUBSCHEMA_LIMIT = 1_000;
 
-function compactReadSchema(value: Record<string, unknown>): Record<string, unknown> {
-  const { $schema: _schema, ...rest } = value;
-  return rest;
-}
-
-const compactReadSubschema =
-  (keep: ReadonlySet<unknown>): NonNullable<Parameters<typeof z.toJSONSchema>[1]>["override"] =>
-  ({ zodSchema, jsonSchema }) => {
-    if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
-    if (keep.has(zodSchema) || JSON.stringify(jsonSchema).length <= READ_SUBSCHEMA_LIMIT) return;
-    const { type, description } = jsonSchema;
-    for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
-    if (type !== undefined) jsonSchema.type = type;
-    jsonSchema.description =
-      typeof description === "string"
-        ? description
-        : "Structured input; pass the value from its producing read or operation.";
-  };
-
-function preserveTopArgs(schema: z.ZodType, keep: Set<z.ZodType>) {
-  keep.add(schema);
-  if (schema instanceof z.ZodUnion) {
-    for (const option of schema.options) preserveTopArgs(option as z.ZodType, keep);
-    return;
-  }
-  if (!(schema instanceof z.ZodObject)) return;
-  for (const field of Object.values(schema.shape) as z.ZodType[]) {
-    const inner = field instanceof z.ZodOptional ? (field.unwrap() as z.ZodType) : field;
-    if (!(inner instanceof z.ZodDiscriminatedUnion)) continue;
-    keep.add(field);
-    keep.add(inner);
-    for (const option of inner.options) keep.add(option as z.ZodType);
-  }
-}
+const compactNamedReads: NonNullable<Parameters<typeof z.toJSONSchema>[1]>["override"] = ({
+  jsonSchema,
+  path,
+}) => {
+  if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
+  if (!path.slice(4).includes("properties")) return;
+  if (JSON.stringify(jsonSchema).length <= READ_SUBSCHEMA_LIMIT) return;
+  const {
+    type,
+    description = "Structured input; pass the value from its producing read or operation.",
+  } = jsonSchema;
+  for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
+  Object.assign(jsonSchema, { ...(type && { type }), description });
+};
 
 function namedReadInput(inputs: Readonly<Record<string, z.ZodType>>) {
   const named = Object.entries(inputs);
-  if (!named.length) return { schema: statelessReadRequest, keep: new Set<z.ZodType>() };
-  const keep = new Set<z.ZodType>();
-  const branches = [
-    ...named.map(([read, args]) => {
-      preserveTopArgs(args, keep);
-      const branch = statelessReadRequest.extend({ read: z.literal(read), args });
-      keep.add(branch);
-      return branch;
-    }),
-    statelessReadRequest.extend({
-      read: z
-        .string()
-        .regex(
-          new RegExp(
-            "^(?!(?:" + named.map(([key]) => key.replaceAll(".", "\\.")).join("|") + ")$)",
-          ),
+  return named.length
+    ? z.union([
+        ...named.map(([read, args]) =>
+          statelessReadRequest.extend({ read: z.literal(read), args }),
         ),
-    }),
-  ];
-  keep.add(branches.at(-1)!);
-  const schema = z.union(branches);
-  keep.add(schema);
-  return { schema, keep };
+        statelessReadRequest.extend({
+          read: z
+            .string()
+            .regex(
+              new RegExp(
+                "^(?!(?:" + named.map(([key]) => key.replaceAll(".", "\\.")).join("|") + ")$)",
+              ),
+            ),
+        }),
+      ])
+    : statelessReadRequest;
 }
 
 interface CatalogRow extends CatalogLink {
