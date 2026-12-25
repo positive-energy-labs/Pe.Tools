@@ -7,11 +7,11 @@ A model with no Pe room around a supply terminal gets one drawn round the two cl
 room is matched to a report room by hand, so its number proves the path from report to duct, not that the two describe one house.
 Look at ev/report-to-ducts-1-accepted.png to -5-ducts-flagged.png.
 """
-import shutil, sys, uuid; sys.path.insert(0, "tools")
+import json, shutil, sys, uuid; sys.path.insert(0, "tools")
 from pathlib import Path
 from urllib.parse import quote
 
-from drive import Drive
+from drive import Drive, Failed, reason
 
 FIELDS = ("CFMSupplyActual", "CFMSupplyCooling", "CFMSupplyHeating")
 
@@ -37,7 +37,17 @@ with Drive("report-to-ducts") as d:
     reports = [Path(shutil.copy(source, d.root / f"{name}{Path(source).suffix}")) for name, source in zip(("first", "revised"), sources, strict=True)]
 
     def value(name, read, **args):
-        return d.http(name, "POST", "/pe/reads/value", {"read": read, "args": {"target": target, **args}}, limit=900)["value"]
+        body = {"read": read, "args": {"target": target, **args}}
+
+        def ask():
+            answer = d.request("POST", "/pe/reads/value", body, limit=900)
+            d.keep(name, {"request": body, **answer})
+            if answer["status"] == 409 and "read.refresh-needed" in json.dumps(answer["body"]):  # an input changed while it was read
+                return None
+            if answer["status"] != 200:
+                raise Failed(f"HTTP {answer['status']}: {reason(answer['body'])[:400]}")
+            return answer["body"]
+        return d.until(name, ask, 900)["value"]
 
     def draw(terminals):
         """One Pe room round two terminals, through the Rooms command a person uses."""
