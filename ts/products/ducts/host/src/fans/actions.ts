@@ -132,14 +132,13 @@ function unwrittenReason(
 }
 
 const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPreparation) {
-  let { intent, read, readNative, snapshot, design, doc, fans, firm, appliedAt, flow } = p;
+  let { intent, read, readNative, snapshot, designFor, doc, fans, firm, appliedAt, flow } = p;
 
   const walk = intent.walk;
   if (!walk) return yield* productRefusal(fanWriteScopeMessage);
   const tables = yield* readNative("ducts.tables", { ids: TABLE_IDS });
   const grids = toGrids(tables);
   const catalogs = yield* p.catalogs;
-  const work = workLayer(design);
   const context = yield* Effect.context<RequestIdentity | FeedDeps>();
   const inputOf = Effect.fn("Fans.peerInputs")(function* (
     fan: { unitId: number; portIndex: number },
@@ -150,7 +149,7 @@ const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPr
       snapshot: s,
       firm,
       store: s.store ?? undefined,
-      work,
+      work: workLayer(designFor(s)),
       catalogs: catalogs.tables,
     });
     const walked = yield* Effect.tryPromise({
@@ -165,7 +164,8 @@ const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPr
           ? error
           : productRefusal(error instanceof Error ? error.message : String(error), "fans.join"),
     });
-    const inputs = resolveInputs(layers(walked));
+    const walkedLayers = layers(walked);
+    const inputs = resolveInputs(walkedLayers);
     const roster = suggestRoster(walked, [], {
       kinds: Object.fromEntries(
         Object.entries(inputs.units).flatMap(([id, u]) =>
@@ -187,7 +187,7 @@ const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPr
         roster: [...roster.fans, ...roster.suggestions],
         grids,
         inputs,
-        encounterRulings: encounterRulings({ work }),
+        encounterRulings: encounterRulings({ work: walkedLayers.work }),
       } satisfies BuildCalcInput,
     };
   });

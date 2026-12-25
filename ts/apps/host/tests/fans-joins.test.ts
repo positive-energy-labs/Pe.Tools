@@ -140,3 +140,36 @@ test("a recorded join whose end moved stops counting, Fans says so, and treating
     await host.close();
   }
 });
+
+test("a recorded join whose end moved is ignored by sheet.plan until recorded again", async () => {
+  const moved = gapWalk(3.5, 3.2);
+  const { host, gaps, calc, role } = await boot(moved);
+  try {
+    const recorded = gapWalk(3.2, 3.2);
+    const supplyKey = joinKey(recorded, SUPPLY);
+    writeJoin(host.project, recorded, supplyKey, "person");
+    writeJoin(host.project, recorded, joinKey(recorded, RETURN), "person");
+    await role();
+    await expect.poll(gaps, { timeout: 15_000 }).toEqual([3.5]);
+    expect((await calc()).open.overview.claim.kind).not.toBe("complete");
+
+    await host.stageFlow(120);
+    const refused = await host.plan();
+    expect(refused.state, refused.error).not.toBe("succeeded");
+    expect(refused.error).toContain("ducts.claim-incomplete");
+    expect(refused.error).toContain("3.500 in");
+
+    const saw = (await calc()).rulings.saw?.[decisionKeyCode(supplyKey)] ?? [];
+    expect(saw).toHaveLength(1);
+    const again = await host.act("decisions.record", {
+      decision: joinDecision(moved, SUPPLY, "for this calculation only"),
+      saw,
+    });
+    expect(again, again.error).toMatchObject({ state: "succeeded" });
+    await expect.poll(gaps, { timeout: 15_000 }).toEqual([]);
+    const planned = await host.plan();
+    expect(planned, planned.error).toMatchObject({ state: "succeeded" });
+  } finally {
+    await host.close();
+  }
+});

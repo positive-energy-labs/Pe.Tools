@@ -42,6 +42,7 @@ import { z } from "zod";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
 
 import { firmLayer, workLayer, acquireSnapshotInputs, terminalFlowSlot } from "./ducts-inputs.ts";
+import { countedJoins } from "./duct-systems/ruling-reviews.ts";
 import { ductLayers, type CatalogReading } from "./index.ts";
 import { acquireFreshDuctWalk, type WalkRequest } from "./walk-owner.ts";
 
@@ -72,6 +73,9 @@ export interface DuctActionPreparation {
   snapshot: Capture<DuctSnapshot>;
   decisions: DecisionsReading | null;
   design: import("@pe/ducts-contract/duct-systems/ducts").DuctsDesign;
+  designFor: (
+    snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
+  ) => import("@pe/ducts-contract/duct-systems/ducts").DuctsDesign;
   doc: import("@pe/ducts-contract/system-work").DuctsRouteDocument;
   fans: import("@pe/ducts-contract/fans/fans").FansRouteDocument;
   firm: import("@pe/ducts-contract/duct-inputs").DuctsFirm;
@@ -223,7 +227,9 @@ export function ductActionBody(
                   : { ok: false, reason: "Rooms is not running on this computer" },
               )
             : [];
-          const design = withRecorded(ductsDesign(doc, fans), decisions, rooms);
+          const base = ductsDesign(doc, fans);
+          const designFor = (s: Pick<DuctSnapshot, "nodes" | "segments">) =>
+            withRecorded(base, decisions ? countedJoins(s, decisions) : null, rooms);
           const plan = ctx.preview;
           const result =
             plan?.state === "succeeded" && isRecord(plan.result) ? plan.result : undefined;
@@ -252,7 +258,7 @@ export function ductActionBody(
           };
           const { settings, firm: reading, catalogs } = yield* ductLayers(ctx.act.key);
           const firm = firmLayer(reading, settings);
-          const criteria = resolveCriteria(workLayer(design), firm);
+          const criteria = resolveCriteria(workLayer(base), firm);
           const native = yield* RevitRead;
           const freshWalk = (request: WalkRequest) =>
             acquireFreshDuctWalk(ctx.target, request).pipe(
@@ -298,7 +304,8 @@ export function ductActionBody(
             readNative,
             snapshot,
             decisions,
-            design,
+            design: designFor(snapshot),
+            designFor,
             doc,
             fans,
             firm,
