@@ -430,6 +430,11 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
       Effect.gen(function* () {
         const sealed = yield* deps.compose(draft.source, pods);
         const source = yield* productDecode(sealedFamilySource, sealed.source, "families.source");
+        const hasPatch = Agent.isRecord(JSON.parse(sealed.specJson)?.patch);
+        if (!hasPatch && !draft.familyNames)
+          return yield* refused(
+            `${source.root.path} has no patch object, as a family model has none, so name the families it is for: sources: [{ source, familyNames }] in families.apply, or familyNames beside source in families.plan.`,
+          );
         if (
           doc.patch.edit &&
           Agent.canonicalRouteInput(draft.source) !==

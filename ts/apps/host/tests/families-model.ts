@@ -11,9 +11,14 @@ export const TYPE = "24x24";
 const NAMES = [SUPPLY, GRILLE, EXHAUST];
 export const CATEGORY = "Air Terminals";
 export const PATCHES = "/schemas/settings/FamilyFoundry/patches.json";
+export const MODELS = "/schemas/settings/FamilyFoundry/models.json";
 
 type Values = Record<string, string>;
 type Spec = { select?: Record<string, unknown>; patch: { types: Record<string, Values> } };
+const readSpec = (specJson: string): Spec => {
+  const { $schema, ...spec } = JSON.parse(specJson);
+  return $schema?.toLowerCase().endsWith(MODELS.toLowerCase()) ? { patch: spec } : spec;
+};
 const CRITERIA = [
   "names",
   "includeNames",
@@ -163,7 +168,7 @@ function familyModel() {
     "families.plan": ({ specJson, familyNames }: { specJson: string; familyNames?: string[] }) => {
       if (!familyNames) throw Error("The stand-in does not match families by select");
       planned.push(familyNames);
-      const spec: Spec = JSON.parse(specJson);
+      const spec = readSpec(specJson);
       const unknown = Object.keys(spec.select ?? {}).find(
         (key) => !CRITERIA.some((each) => each.toLowerCase() === key.toLowerCase()),
       );
@@ -208,7 +213,7 @@ function familyModel() {
       };
     },
     "families.apply": ({ specJson, familyNames, expectedPlanHashes }) => {
-      const spec: Spec = JSON.parse(specJson);
+      const spec = readSpec(specJson);
       applied.push({ families: Object.values(familyNames), types: spec.patch.types });
       const receipts = Object.entries<string>(expectedPlanHashes).map(([id, hash]) => {
         const name: string = familyNames[id];
@@ -278,6 +283,10 @@ export async function familiesHost(options: { readonly webRoot?: string } = {}) 
     ...model,
     host,
     peaStages,
+    async peaDoes(key: string, input: object = {}) {
+      const asked = { work: await host.work("families"), ...input };
+      return (await pea.callTool("pe_do", { key: `op:${key}`, ...at, input: asked })).text;
+    },
     run: async (key: string, input: object = {}) =>
       host.act(key, { work: await host.work("families"), ...input }),
     async doc() {
