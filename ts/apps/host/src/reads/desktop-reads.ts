@@ -167,7 +167,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
       const { outcome } = shell.read().Machine;
       if (outcome.kind === "success") return outcome.value;
       return yield* new Refused({
-        problem: "read.resource",
+        problem: shell.machineArrives() ? "read.unfinished" : "read.resource",
         status: 502,
         message: outcome.error,
       });

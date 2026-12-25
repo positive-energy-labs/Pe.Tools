@@ -116,6 +116,7 @@ export function createResourceStore(
             const raw = (await response.json().catch(() => null)) as {
               message?: unknown;
               error?: unknown;
+              problem?: unknown;
             } | null;
             const detail =
               typeof raw?.message === "string"
@@ -123,7 +124,10 @@ export function createResourceStore(
                 : typeof raw?.error === "string"
                   ? raw.error
                   : `Resource read refused (${response.status})`;
-            return failSnapshot(current, startedSeq, detail);
+            const failed = failSnapshot(current, startedSeq, detail);
+            return raw?.problem === "read.unfinished"
+              ? { ...failed, reading: loadingReading(key, previousOf(current.reading)) }
+              : failed;
           }
           const parsed = statelessReadAnswer.parse(await response.json());
           return {

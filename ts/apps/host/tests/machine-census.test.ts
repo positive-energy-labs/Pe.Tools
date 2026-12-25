@@ -81,7 +81,14 @@ async function start(waitMs: number) {
     };
   };
   const censuses = () => sdk.asked().filter((line) => line.startsWith("session list")).length;
-  return { host, shell, censuses };
+  const settled = async () => {
+    let last = -1;
+    await expect
+      .poll(() => last === (last = censuses()), { interval: 1_500, timeout: 9_000 })
+      .toBe(true);
+    return last;
+  };
+  return { host, shell, censuses, settled };
 }
 const soon = { timeout: 12_000 };
 const opened = (key: string, openId: string) => ({
@@ -134,15 +141,8 @@ test("a Save As that waits behind a slow drive read still gets its machine readi
 }, 90_000);
 
 test("a run of inventory changes and an inventory that cannot commit each ask for a bounded number of censuses", async () => {
-  const { host, shell, censuses } = await start(50);
+  const { host, shell, settled } = await start(50);
   await expect.poll(shell, soon).toEqual(opened(DOC_KEY, DOC_FENCE.openId));
-  const settled = async () => {
-    let last = -1;
-    await expect
-      .poll(() => last === (last = censuses()), { interval: 1_500, timeout: 9_000 })
-      .toBe(true);
-    return last;
-  };
   let before = await settled();
   for (let epoch = 2; epoch < 32; epoch++) await host.reopenDocument(`open-b1-${epoch}`, epoch);
   await expect.poll(shell, soon).toEqual(opened(DOC_KEY, "open-b1-31"));
@@ -169,3 +169,11 @@ test("a run of inventory changes and an inventory that cannot commit each ask fo
     .toMatchObject({ revits: expect.stringContaining("Could not commit document inventory") });
   expect((await settled()) - before).toBeLessThanOrEqual(2);
 }, 90_000);
+
+test("an edit inside a document starts a census", async () => {
+  const { host, shell, censuses, settled } = await start(50);
+  await expect.poll(shell, soon).toEqual(opened(DOC_KEY, DOC_FENCE.openId));
+  const before = await settled();
+  await host.emitDocumentChanged(2);
+  await expect.poll(censuses).toBeGreaterThan(before);
+}, 60_000);

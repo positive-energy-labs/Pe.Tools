@@ -51,7 +51,10 @@ effectTest("a failed inventory is answered at once, and a later inventory is awa
     yield* settled;
     expect(waiting.pollUnsafe()).toBeUndefined();
     shell.failInventory("Could not commit document inventory");
-    const failure = { status: 502, message: "Could not commit document inventory" };
+    const failure = {
+      problem: "read.resource",
+      message: "Could not commit document inventory",
+    };
     expect(yield* Fiber.join(waiting)).toMatchObject({ _tag: "Failure", failure });
     expect(yield* read).toMatchObject({ _tag: "Failure", failure });
 
@@ -67,7 +70,7 @@ effectTest("a failed inventory is answered at once, and a later inventory is awa
   }),
 );
 
-effectTest("a census that never arrives is answered with its reason after two seconds", () =>
+effectTest("a census still on its way after two seconds is answered as unfinished", () =>
   Effect.gen(function* () {
     const { read } = start();
     const waiting = yield* Effect.forkChild(read, { startImmediately: true });
@@ -76,7 +79,7 @@ effectTest("a census that never arrives is answered with its reason after two se
     yield* TestClock.adjust("1 millis");
     expect(yield* Fiber.join(waiting)).toMatchObject({
       _tag: "Failure",
-      failure: { status: 502, message: "Machine has not published" },
+      failure: { problem: "read.unfinished", message: "Machine has not published" },
     });
   }),
 );
