@@ -124,6 +124,7 @@ public sealed class DuctTypeFootprintTests {
         try {
             using (var t = new Transaction(family, "Fan statics")) {
                 t.Start();
+                RevitFamilyFixtureHarness.SetCurrentType(family, "Fan");
                 var manager = family.FamilyManager;
                 manager.AddParameter(TypeStatic, GroupTypeId.Mechanical, SpecTypeId.HvacPressure, false);
                 manager.AddParameter(InstanceStatic, GroupTypeId.Mechanical, SpecTypeId.HvacPressure, true);
