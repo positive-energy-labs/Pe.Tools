@@ -141,6 +141,26 @@ def holder(session: str) -> str:
     return (acceptance.CHECKOUT / ".artifacts/drive-sessions" / f"{session}.lock").read_text(encoding="utf-8")
 
 
+def own_sessions(sessions: list[dict], run: str) -> list[dict]:
+    """The rows of this run's own Revit. Its SDK session name outlives a restart and the drive that set it up."""
+    return [row for row in sessions if (row.get("sdkSessionId") or "").lower() == f"acc-{run}".lower()]
+
+
+def own_document(sessions: list[dict], run: str, names: set[str], key: str = "") -> tuple[dict | None, str]:
+    """The document with that key, or else of that name, in this run's own Revit, or None and why. A Host can list a Revit that a person opened too."""
+    match = lambda rows: [doc for row in rows for doc in row["openDocuments"] or [] if names & {
+        doc["title"].lower(), doc["key"].lower(), Path(doc["path"] or "").name.lower()}]
+    own = own_sessions(sessions, run)
+    found = [doc for row in own for doc in row["openDocuments"] or [] if doc["key"].lower() == key] or match(own)
+    if len(found) == 1:
+        return found[0], ""
+    if found:
+        return None, f"{len(found)} open documents have that name, ask for one by its key: " + ", ".join(
+            f"{doc['key']} ({doc['path'] or doc['title']})" for doc in found)
+    why = f"this run's Revit (session acc-{run}) " + ("has no such document open" if own else "is not listed, so nothing was taken")
+    return None, why + ("; another session has a document of that name" if match(sessions) else "")
+
+
 def seconds_since_input() -> float:
     """How long ago a person last used the keyboard or mouse of this Windows desktop."""
     if os.name != "nt":
@@ -459,13 +479,13 @@ class Drive:
         with self.step(name):
             return self.poll(probe, limit)
 
-    def poll(self, probe, limit: float, showing=lambda: ""):
+    def poll(self, probe, limit: float, showing=lambda: "", why=lambda: ""):
         deadline = time.monotonic() + limit
         while not (value := probe()):
             self.yield_to_person()
             self.stop_at_dialog()
             if time.monotonic() > deadline:
-                raise Failed(f"still {value!r} after {limit:.0f} s", output=text_of(showing()))
+                raise Failed(f"{why() or f'still {value!r}'} after {limit:.0f} s", output=text_of(showing()))
             time.sleep(0.5)
         return value
 
@@ -858,23 +878,30 @@ Result(new { made = true });
             return answer["body"]
         return self.until(name, ask, limit)["value"]
 
+    def sessions(self) -> list[dict]:
+        """Every Revit the Host lists, also one that a person opened."""
+        answer = self.request("POST", "/call", {"key": "bridge.sessions.list", "request": {}})
+        if answer["status"] != 200:
+            raise Failed(f"HTTP {answer['status']} from bridge.sessions.list", output=text_of(answer["body"]))
+        return answer["body"]["sessions"]
+
     def document(self, name: str | None = None, *, limit: float = 120) -> dict:
-        """Wait until the Host lists an open document, by file name, title or key; by default the first model of setup.
+        """Wait until the Host lists a document open in this run's own Revit, by file name, title or key; by default the first model of setup.
+        Two of that name are a failure.
         Returns the Host's row (key, fence, openId, path, title) and `target`. Ask again after a restart."""
         wanted = Path(name or acceptance.load(self.run)["docs"][0]).name.lower()
         names = {wanted, f"{Path(wanted).stem}_detached"}  # Revit's title for a copy opened apart from its central
-        listed: list[dict] = []
+        listed, why = [], ""
 
         def find():
-            answer = self.request("POST", "/call", {"key": "bridge.sessions.list", "request": {}})
-            if answer["status"] != 200:
-                raise Failed(f"HTTP {answer['status']} from bridge.sessions.list", output=text_of(answer["body"]))
-            listed[:] = [doc for session in answer["body"]["sessions"] for doc in session["openDocuments"]]
-            return next((doc for doc in listed if names & {
-                doc["title"].lower(), doc["key"].lower(), Path(doc["path"] or "").name.lower()}), None)
+            nonlocal why
+            sessions = self.sessions()
+            listed[:] = [doc["title"] for row in own_sessions(sessions, self.run) for doc in row["openDocuments"] or []]
+            found, why = own_document(sessions, self.run, names, (name or "").lower())
+            return found
 
         with self.step(f"document {wanted}") as row:
-            found = self.poll(find, limit, lambda: {"wanted": wanted, "listed": [doc["title"] for doc in listed]})
+            found = self.poll(find, limit, lambda: {"wanted": wanted, "listed": listed}, lambda: why)
             row["evidence"] = str(self.keep("document", found))
             self.last = found | {"target": {"kind": "document", "key": found["key"], "fence": found["fence"]}}
             return self.last

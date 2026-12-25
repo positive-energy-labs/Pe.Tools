@@ -15,7 +15,7 @@ import json, shutil, socket, subprocess, sys, time; sys.path.insert(0, "tools")
 from pathlib import Path
 
 import acceptance
-from drive import Drive, Failed
+from drive import Drive, Failed, own_sessions
 
 FIXED, OPENINGS = "--fixed" in sys.argv, "--saves" not in sys.argv
 MAKE = """using Autodesk.Revit.DB;
@@ -114,7 +114,7 @@ with Drive("central-writes", needs="windows") as d:
     def anchor():
         """The plain model setup opened. Reset closes every model, so open it again when it is gone."""
         path = acceptance.load(d.run)["docs"][0]
-        d.until("Revit answers", lambda: d.request("POST", "/call", {"key": "bridge.sessions.list"})["body"]["sessions"], 300)
+        d.until("Revit answers", lambda: own_sessions(d.sessions(), d.run), 300)
         if not any(acceptance.same_path(row["path"], path) for row in rows()):
             d.open_model("open the plain model again", path)
         return d.document()
@@ -165,7 +165,7 @@ with Drive("central-writes", needs="windows") as d:
 
     def restarted(old):
         d.until("the restarted Revit answers", lambda: any(row["processId"] != old and row["openDocuments"]
-                for row in d.request("POST", "/call", {"key": "bridge.sessions.list"})["body"]["sessions"]), 300)
+                for row in own_sessions(d.sessions(), d.run)), 300)
 
     def through_a_mapped_drive(then):
         share = f"\\\\{socket.gethostname()}\\{central.drive[0]}$"
