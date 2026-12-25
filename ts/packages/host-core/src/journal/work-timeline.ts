@@ -150,29 +150,28 @@ function pick(candidates: readonly TimelineCandidate[]): TimelineCandidate | nul
     const id = (candidate.plan && candidate.gesture) || candidate;
     steps.set(id, [...(steps.get(id) ?? []), candidate]);
   }
-  let latest: TimelineCandidate | null = null;
-  for (const members of steps.values()) {
+  const offered = [...steps.values()].map((members): TimelineCandidate => {
     const drafts = members.filter((m) => !m.written);
     const taken = drafts.length ? drafts : members;
     const left = drafts.length ? members.flatMap((m) => m.written ?? []) : [];
     const first = taken[0]!;
     const { label } = first.ref;
-    const step: TimelineCandidate =
-      members.length === 1
-        ? first
-        : {
-            ...first,
-            at: Math.max(...taken.map((m) => m.at)),
-            ref: {
-              step: sha256Hex(canonicalJson(taken.map((m) => m.ref))),
-              label: left.length ? `${label} (leaves ${left.join(", ")}, already written)` : label,
-            },
-            refusal: taken.find((m) => m.refusal)?.refusal ?? null,
-            plan: taken.flatMap((m) => m.plan ?? []),
-          };
-    if (step.at > (latest?.at ?? -Infinity)) latest = step;
-  }
-  return latest;
+    return members.length === 1
+      ? first
+      : {
+          ...first,
+          at: Math.max(...taken.map((m) => m.at)),
+          ref: {
+            step: sha256Hex(canonicalJson(taken.map((m) => m.ref))),
+            label: left.length ? `${label} (leaves ${left.join(", ")}, already written)` : label,
+          },
+          refusal: taken.find((m) => m.refusal)?.refusal ?? null,
+          plan: taken.flatMap((m) => m.plan ?? []),
+        };
+  });
+  offered.sort((a, b) => b.at - a.at);
+  const open = offered.find((step) => !step.written);
+  return (open && !open.refusal ? open : offered[0]) ?? null;
 }
 
 const rowTime = (row: Row) => (typeof row.at === "number" ? row.at : Date.parse(row.at) || 0);
@@ -219,13 +218,13 @@ export function projectWorks(
         return [{ receipt, item, retired, unsettled, paths }];
       }),
     );
-    const next = {
-      undo: stack.undo.findLast((g) => g.author === author),
-      redo: stack.redo.findLast((g) => g.author === author),
-    };
-    for (const [group, entries] of displayed) {
+    const undoable = new Set(stack.undo.filter((g) => g.author === author).reverse());
+    const redoable = stack.redo.findLast((g) => g.author === author);
+    let reached = true;
+    for (const group of new Set([...undoable, ...displayed.keys()])) {
       const { members, label, at } = group;
-      const direction = group === next.undo ? "undo" : group === next.redo ? "redo" : null;
+      const direction =
+        reached && undoable.has(group) ? "undo" : group === redoable ? "redo" : null;
       const pending =
         direction === "redo"
           ? members.slice(group.applied)
@@ -304,6 +303,7 @@ export function projectWorks(
             ),
           ),
         );
+      if (direction === "undo" && !written) reached = false;
       if (direction && !barrier && !reason) {
         let projected = doc;
         for (const member of pending) {
@@ -319,7 +319,7 @@ export function projectWorks(
         : reason
           ? { reason }
           : undefined;
-      for (const entry of entries) {
+      for (const entry of displayed.get(group)!) {
         entry.state = !group.applied
           ? "undone"
           : barrier
