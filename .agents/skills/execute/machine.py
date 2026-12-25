@@ -23,7 +23,8 @@ kinds: light (one package tsc, touched tests, one guard); takes no lane
        browser (dev host + web + one Chrome, no Revit)
        revit-drive (one Revit + host + web + Chrome, all cold; a driver whose Revit is already up asks for browser)  needs windows-desk
 
-capabilities: windows-desk (an interactive Windows session that can run Revit), linux.
+capabilities: windows-desk, windows, linux. `windows` is the PC with private files, older Revit years and cloud models; `windows-desk` is any
+       Windows machine with Revit. Either needs an interactive session, and this program cannot tell the two machines apart.
        A host that lacks the capability prints one stdout line and exits 5:
        NEEDS {"capability": "...", "ref": "<HEAD sha>", "argv": [...]}
        That line is the complete cross-host request: replay argv at ref on a host that has the capability.
@@ -55,7 +56,7 @@ DESK_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.p
 RECEIPTS = os.path.join(DESK_ROOT, ".artifacts", "machine", "stops.jsonl")
 NEEDS_EXIT = 5
 KIND_NEEDS = {"revit-test": "windows-desk", "revit-drive": "windows-desk"}
-CAPABILITIES = ("windows-desk", "linux")
+CAPABILITIES = ("windows-desk", "windows", "linux")
 APPLIANCE_KINDS = ("suite", "codegen")  # an appliance host keeps its CPU for interactive work
 
 # kind, stoppable, and the test on (name, command line). First match wins.
@@ -225,7 +226,7 @@ def windows_session_zero():
 
 
 def has_capability(capability):
-    if capability == "windows-desk":
+    if capability in ("windows-desk", "windows"):
         return os.name == "nt" and not windows_session_zero()
     if capability == "linux":
         return sys.platform.startswith("linux")

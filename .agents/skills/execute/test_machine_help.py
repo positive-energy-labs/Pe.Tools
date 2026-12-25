@@ -47,11 +47,12 @@ class NeedsTests(unittest.TestCase):
 
     def test_revit_kinds_on_a_host_without_windows_desk_emit_one_needs_line(self):
         for args in (["admit", "revit-test"], ["revit-drive", "--json"], ["admit", "--need", "windows-desk", "light"],
+                     ["admit", "--need", "windows", "light"],
                      ["run", "revit-test", "--", "pe-revit", "test"]):
             with self.subTest(args=args):
                 code, lines = self.main(*args)
                 self.assertEqual(code, machine.NEEDS_EXIT)
-                self.assertEqual(self.request(lines), {"capability": "windows-desk", "ref": "abc123",
+                self.assertEqual(self.request(lines), {"capability": "windows" if "windows" in args else "windows-desk", "ref": "abc123",
                                                        "argv": ["python", ".agents/skills/execute/machine.py", *args]})
 
     def test_appliance_sends_suite_and_codegen_out_unless_here(self):
