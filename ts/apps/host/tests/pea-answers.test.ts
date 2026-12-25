@@ -88,7 +88,18 @@ test("pe_find answers fit, lead with the matches, and give one row's schemas by 
       anyOf?: {
         properties?: {
           read?: { const?: string };
-          args?: { properties?: Record<string, unknown> };
+          args?: {
+            properties?: Record<
+              string,
+              { oneOf?: { properties?: { kind?: { const?: string } } }[] }
+            >;
+            oneOf?: {
+              properties?: Record<
+                string,
+                { oneOf?: { properties?: { kind?: { const?: string } } }[] }
+              >;
+            }[];
+          };
         };
       }[];
     }
@@ -101,6 +112,16 @@ test("pe_find answers fit, lead with the matches, and give one row's schemas by 
     readBranches?.find((b) => b.properties?.read?.const === "fans.network-calcs")?.properties?.args
       ?.properties,
   ).toHaveProperty("snapshot");
+  const detailKinds = readBranches
+    ?.find((b) => b.properties?.read?.const === "fans.calc-detail")
+    ?.properties?.args?.oneOf?.[0]?.properties?.detail?.oneOf?.map(
+      (o) => o.properties?.kind?.const,
+    );
+  expect(detailKinds).toEqual(expect.arrayContaining(["legs", "elements", "inputs", "worksheet"]));
+  const selectorKinds = readBranches
+    ?.find((b) => b.properties?.read?.const === "ducts.snapshot")
+    ?.properties?.args?.properties?.selector?.oneOf?.map((o) => o.properties?.kind?.const);
+  expect(selectorKinds).toEqual(expect.arrayContaining(["roster", "from"]));
   const [op] = (await find({ key: "op:revit.context.summary" })).found.matches;
   expect(op).toHaveProperty("output.properties");
   const missing = await find({ key: "route:fan.edit" });

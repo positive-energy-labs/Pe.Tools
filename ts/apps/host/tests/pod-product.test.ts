@@ -14,7 +14,7 @@ import { productCells, settingOwner, settingOwnerNames } from "@pe/product-catal
 import { settingsSheet } from "@pe/product-catalog/settings-sheet";
 import { RouteWorkspace } from "@pe/runtime";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
@@ -27,6 +27,7 @@ import {
   createPodIndex,
   listPackages,
   podProducts,
+  productPodsRoots,
   stopPackageDiscovery,
 } from "../src/pod-index.ts";
 import { podReadings } from "../src/pod-readings.ts";
@@ -383,6 +384,9 @@ test("unknown top-level pod.json fields emit a warning diagnostic", async () => 
     For: { title: "M", probes: [{ elementId: 1, uniqueId: "u" }] },
     extraKey: true,
   });
+  h.write("valid-schema", {
+    $schema: "https://example.invalid/pod.schema.json",
+  });
   await h.index.refresh();
   const pod = h.index.listing().packages.find((p) => p.id === "typo");
   expect(pod).toBeDefined();
@@ -399,4 +403,35 @@ test("unknown top-level pod.json fields emit a warning diagnostic", async () => 
   expect(pod!.diagnostics.find((d) => d.code === "UnknownManifestField")?.message).toContain(
     "extraKey",
   );
+  const valid = h.index.listing().packages.find((p) => p.id === "valid-schema");
+  expect(valid?.diagnostics.filter((d) => d.code === "UnknownManifestField")).toEqual([]);
+});
+
+test("catchUp does not loop-rescan while a known Pod's pod.json stays broken", async () => {
+  const dir = join(productPodsRoots()[0]!, "broken-catchup");
+  mkdirSync(join(dir, "pages", "main"), { recursive: true });
+  writeFileSync(join(dir, "pages", "main", "index.html"), "<!doctype html><h1>ok</h1>");
+  const valid = JSON.stringify({ id: "broken-catchup", name: "Broken Catchup" });
+  writeFileSync(join(dir, "pod.json"), valid);
+  const index = createPodIndex();
+  onTestFinished(async () => {
+    await index.close();
+    rmSync(dir, { recursive: true, force: true });
+    stopPackageDiscovery();
+  });
+  await index.ready;
+  expect(await index.catchUp()).toBe(false);
+
+  writeFileSync(join(dir, "pod.json"), valid.slice(0, -10));
+  expect(await index.catchUp()).toBe(true);
+  expect(
+    index.listing().packages.find((p) => p.id === "broken-catchup")?.rereadFailure,
+  ).toBeTruthy();
+  expect(await index.catchUp()).toBe(false);
+
+  writeFileSync(join(dir, "pod.json"), valid);
+  expect(await index.catchUp()).toBe(true);
+  expect(
+    index.listing().packages.find((p) => p.id === "broken-catchup")?.rereadFailure,
+  ).toBeUndefined();
 });

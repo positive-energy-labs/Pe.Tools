@@ -99,17 +99,14 @@ export function createPeCatalog<const Extra extends HttpReads>(
                         : discovery.description,
                       needs: "nothing",
                       effect: "query",
-                      input: z.toJSONSchema(
-                        discovery.namedReads
-                          ? valueReadInput.schema
-                          : (discovery.input ?? row.body),
-                        {
-                          io: "input",
-                          ...(discovery.namedReads
-                            ? { override: compactReadSubschema(valueReadInput.keep) }
-                            : {}),
-                        },
-                      ),
+                      input: discovery.namedReads
+                        ? compactReadSchema(
+                            z.toJSONSchema(valueReadInput.schema, {
+                              io: "input",
+                              override: compactReadSubschema(valueReadInput.keep),
+                            }),
+                          )
+                        : z.toJSONSchema(discovery.input ?? row.body, { io: "input" }),
                     },
                   }
                 : {}),
@@ -177,9 +174,15 @@ const handleInWords: NonNullable<Parameters<typeof z.toJSONSchema>[1]>["override
 
 const READ_SUBSCHEMA_LIMIT = 400;
 
+function compactReadSchema(value: Record<string, unknown>): Record<string, unknown> {
+  const { $schema: _schema, ...rest } = value;
+  return rest;
+}
+
 const compactReadSubschema =
   (keep: ReadonlySet<unknown>): NonNullable<Parameters<typeof z.toJSONSchema>[1]>["override"] =>
   ({ zodSchema, jsonSchema }) => {
+    if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
     if (keep.has(zodSchema) || JSON.stringify(jsonSchema).length <= READ_SUBSCHEMA_LIMIT) return;
     const { type, description } = jsonSchema;
     for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
@@ -192,8 +195,18 @@ const compactReadSubschema =
 
 function preserveTopArgs(schema: z.ZodType, keep: Set<z.ZodType>) {
   keep.add(schema);
-  if (schema instanceof z.ZodUnion)
+  if (schema instanceof z.ZodUnion) {
     for (const option of schema.options) preserveTopArgs(option as z.ZodType, keep);
+    return;
+  }
+  if (!(schema instanceof z.ZodObject)) return;
+  for (const field of Object.values(schema.shape) as z.ZodType[]) {
+    const inner = field instanceof z.ZodOptional ? (field.unwrap() as z.ZodType) : field;
+    if (!(inner instanceof z.ZodDiscriminatedUnion)) continue;
+    keep.add(field);
+    keep.add(inner);
+    for (const option of inner.options) keep.add(option as z.ZodType);
+  }
 }
 
 function namedReadInput(inputs: Readonly<Record<string, z.ZodType>>) {

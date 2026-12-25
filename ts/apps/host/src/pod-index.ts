@@ -57,6 +57,8 @@ export type PackageMember = {
   sha256: string;
   bytes: Uint8Array;
   schema: string | null;
+  mtimeMs: number;
+  size: number;
 };
 export type PackageContribution = {
   kind: ContributionKind;
@@ -117,6 +119,7 @@ const DEBRIS = new Set(
 );
 const ENTRYPOINT_KEYS = new Set(["sourcePath", "name", "description", "icon"]);
 const MANIFEST_KEYS = new Set([
+  "$schema",
   "schemaVersion",
   "id",
   "name",
@@ -330,6 +333,8 @@ export async function captureDirectory(
           bytes,
           sha256: createHash("sha256").update(bytes).digest("hex"),
           schema,
+          mtimeMs: info.mtimeMs,
+          size: info.size,
         });
       } catch (error) {
         signal?.throwIfAborted();
@@ -461,11 +466,20 @@ const statMember = (dir: string, rel: string) =>
     (error: NodeJS.ErrnoException) => `${rel}:${String(error.code)}`,
   );
 
-const podStamp = async (dir: string, manifest: string, members: readonly PackageMember[]) => {
-  const others = members.map((m) => m.path).filter((p) => p !== "pod.json");
-  return others.length
-    ? [manifest, ...(await Promise.all(others.map((p) => statMember(dir, p))))].join("\n")
-    : manifest;
+const podStamp = async (dir: string, manifest: string, members: readonly PackageMember[]) =>
+  [
+    manifest,
+    ...(await Promise.all(
+      members.filter((m) => m.path !== "pod.json").map((m) => statMember(dir, m.path)),
+    )),
+  ].join("\n");
+
+const stampFromMembers = (members: readonly PackageMember[]) => {
+  const manifest = members.find((m) => m.path === "pod.json");
+  return [
+    ...(manifest ? [`pod.json:${manifest.mtimeMs}:${manifest.size}`] : []),
+    ...members.filter((m) => m.path !== "pod.json").map((m) => `${m.path}:${m.mtimeMs}:${m.size}`),
+  ].join("\n");
 };
 
 async function homeManifests(
@@ -510,13 +524,15 @@ async function walkPodsHome(
       try {
         if (manifest === "link") throw Error("Pod folders cannot be links.");
         const pod = await readPackageDirectory(dir, folder, signal);
-        manifests[folder] = await podStamp(dir, manifest, pod.members);
+        manifests[folder] = stampFromMembers(pod.members);
         packages.push(pod);
       } catch (err) {
         signal.throwIfAborted();
         const prior = priorByDir.get(rootKey(dir));
-        if (prior) packages.push({ ...prior, rereadFailure: message(err) });
-        else unreadable.push({ folder, message: message(err) });
+        if (prior) {
+          if (manifest !== "link") manifests[folder] = await podStamp(dir, manifest, prior.members);
+          packages.push({ ...prior, rereadFailure: message(err) });
+        } else unreadable.push({ folder, message: message(err) });
       }
     }),
   );
