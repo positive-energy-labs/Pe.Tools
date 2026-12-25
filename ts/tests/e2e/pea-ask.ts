@@ -5,10 +5,10 @@ import { openBrowser } from "@pe/browser";
 import { routeAddress, subjectRefCodeSchema } from "@pe/host-contracts/agent";
 import { log } from "./crossing-page.ts";
 
-const [origin, target, out, name, start, message] = process.argv.slice(2);
+const [origin, target, out, name, start, message, expectedModel] = process.argv.slice(2);
 assert.ok(
   origin && target && out && name && start && message,
-  "usage: pea-ask.ts <origin> <document key> <folder> <name> <fan subject | duct-systems> <message>",
+  "usage: pea-ask.ts <origin> <document key> <folder> <name> <fan subject | duct-systems> <message> [expected model label]",
 );
 const FANS = /Velocity limit/;
 const browser = await openBrowser({ mode: "headless", viewport: { width: 1920, height: 1080 } });
@@ -31,6 +31,25 @@ try {
     await requireRevit(page, 300_000);
     if (onFans) await page.until(fansShown, "the Fans page", 300_000);
     else assert.ok(!(await fansShown()), "the Fans page is open before Pea was asked");
+    if (expectedModel) {
+      const selected = await page.until(
+        () =>
+          page.evaluate(
+            () =>
+              document
+                .querySelector<HTMLIFrameElement>("[data-t3-embed] iframe")
+                ?.contentDocument?.querySelector("[data-chat-provider-model-picker]")
+                ?.getAttribute("aria-label") ?? null,
+          ),
+        "the Pea composer model",
+        30_000,
+      );
+      assert.ok(
+        selected.includes(expectedModel),
+        `Expected ${expectedModel} before sending; saw ${selected}`,
+      );
+      log(`Pea composer uses ${selected}`);
+    }
     await sendChat(page, message, 600_000);
     const opened = await page
       .until(fansShown, "the Fans page after the turn", 60_000)
