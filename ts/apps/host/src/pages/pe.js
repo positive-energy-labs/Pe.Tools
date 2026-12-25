@@ -1135,6 +1135,7 @@
     return pod;
   };
   const noModel = "This Page was opened on no model";
+  const consumed = new WeakMap();
   pe.consume = async (name, { request = {}, expectedDocument } = {}) => {
     const pod = podOf("pe.consume");
     if (target === null) return { ok: false, reason: noModel };
@@ -1152,10 +1153,11 @@
     }
     const answer = await pe.read("readings.value", { name, document: target });
     if (!answer.ok) return answer;
-    const rows = answer.rows.map(({ subject, ...row }) => ({
-      element: elementOf(subject),
-      ...row,
-    }));
+    const rows = answer.rows.map(({ subject, ...shown }) => {
+      const row = { element: elementOf(subject), ...shown };
+      consumed.set(row, { reading: name, subject, values: structuredClone(row.values) });
+      return row;
+    });
     return { ...answer, rows };
   };
   pe.followReading = (name, listener) => {
@@ -1341,20 +1343,40 @@
           ({ key }) => key.product === pod && key.cell === name && !key.ruling && !key.pair,
         );
         saw.set(name, new Map(mine.map(({ key, replaces }) => [key.subject, replaces])));
-        const values = mine
-          .filter(({ inEffect, contested }) => inEffect || contested)
-          .map(({ key, inEffect, contested }) => ({
-            element: elementOf(key.subject),
-            value: inEffect?.decision.value,
-            unit: inEffect?.decision.unit,
-            by: inEffect?.decision.recordedBy,
-            at: inEffect?.decision.recordedAt,
-            why: inEffect?.decision.why,
-            contested,
-          }));
+        const shown = mine.filter(({ inEffect, contested }) => inEffect || contested);
+        const bases = shown.map(({ inEffect }) => inEffect?.decision.basis ?? null);
+        const reviews = bases.some(Boolean)
+          ? await pe
+              .read("readings.check", { document: target, bases })
+              .catch(({ message }) =>
+                bases.map((basis) => basis && { state: "cant-check", reason: message }),
+              )
+          : bases;
+        const values = shown.map(({ key, inEffect, contested }, i) => ({
+          element: elementOf(key.subject),
+          value: inEffect?.decision.value,
+          unit: inEffect?.decision.unit,
+          by: inEffect?.decision.recordedBy,
+          at: inEffect?.decision.recordedAt,
+          why: inEffect?.decision.why,
+          contested,
+          review: reviews[i],
+        }));
         return { ok: true, values, unusable };
       },
-      async record(name, element, why = "") {
+      async record(name, element, options = "") {
+        const {
+          why = "",
+          from = [],
+          calc = `${pod}.${name}`,
+        } = typeof options === "string" ? { why: options } : options;
+        const inputs = [from].flat().map((row) => consumed.get(row));
+        if (inputs.includes(undefined))
+          return {
+            ok: false,
+            error:
+              "Nothing was recorded. from takes the row objects pe.consume answered, not copies, missing rows or the value of a Revit operation.",
+          };
         await sending.catch(() => {});
         const chosen = cells.get(name, element);
         if (held.product?.cells[name]?.record && !chosen)
@@ -1368,6 +1390,7 @@
             value: chosen.value,
             ...(unit && { unit }),
             why,
+            ...(inputs.length && { basis: { inputs, covers: [subject], calc } }),
           },
           saw: saw.get(name)?.get(subject) ?? [],
           ...(chosen.by === "pea" && { proposedBy: { kind: "pea" } }),
