@@ -38,7 +38,7 @@ export interface SettingsFileDependencies {
 }
 
 export const settingsWorkRefusal = (key: WorkKey, caller: Caller) =>
-  key.binding === "file" && key.route === "settings"
+  key.binding === "file"
     ? personOnlyRefusal(HOME_SETTINGS_FILE.exec(key.file.path)?.[1] ?? "", caller)
     : null;
 

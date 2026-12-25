@@ -8,7 +8,6 @@ import { productIO, productRefusal, productTry } from "@pe/host-internal/product
 import { commands } from "@pe/product-catalog/actions";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
-import { settingsWorkRefusal } from "./settings-file-work.ts";
 
 export const hostAuthoredRefusal = (
   spec: Pick<RouteStateSpec<z.ZodType>, "title" | "authoredThrough"> | undefined,
@@ -28,8 +27,7 @@ export const workStartExecutor = (
         Effect.gen(function* () {
           if (!workspace) return yield* productRefusal("Work storage is unavailable");
           const hostAuthored = hostAuthoredRefusal(workspace.spec(input.key.route));
-          const refusal = hostAuthored ?? settingsWorkRefusal(input.key, ctx.by.caller);
-          if (refusal) return yield* productRefusal(refusal);
+          if (hostAuthored) return yield* productRefusal(hostAuthored);
           yield* productTry("work.invalid", () =>
             workspace.validateSeed(input.key, input.seed, ctx.by),
           );

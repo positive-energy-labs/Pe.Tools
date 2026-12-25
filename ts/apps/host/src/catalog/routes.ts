@@ -3,7 +3,6 @@ import {
   catalogWorks,
   routeAddress,
   type HostWorkRegistration,
-  type RouteWriteAdmission,
 } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { defineRead } from "@pe/host-core/reads";
@@ -20,16 +19,11 @@ const workTools = Object.values(tools).flatMap((tool) =>
     : [],
 );
 
-const settingsAdmission: RouteWriteAdmission = async (_doc, _patches, { scope, caller }) => {
-  const agentHint = settingsWorkRefusal(scope, caller);
-  return agentHint ? { ok: false, kind: "refused", code: "person-only", agentHint } : null;
-};
-
 export function createRouteRegistrations(run: RunAdmission): HostWorkRegistration[] {
   return workTools.map(({ spec, name }) => ({
     spec,
     ...(name === "families" ? { admit: familiesAdmission(run) } : {}),
-    ...(name === "settings" ? { admit: settingsAdmission } : {}),
+    ...(name === "settings" ? { refuses: settingsWorkRefusal } : {}),
   }));
 }
 

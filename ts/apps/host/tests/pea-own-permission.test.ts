@@ -4,6 +4,7 @@ import {
   workQuery,
   type ActionReceipt,
   type Caller,
+  type WorkKey,
 } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
@@ -21,6 +22,7 @@ import {
   permissionFile,
   permissionPointer,
   stageAsOlderPea,
+  takeBackAsOlderPea,
 } from "./pea-staged-permission.ts";
 
 const file = permissionFile;
@@ -84,10 +86,28 @@ async function open() {
       seen: [{ key, revision: (await view()).revision }],
       meta: { surface: { kind: "route", id: "settings" }, gestureId: randomUUID() },
     });
+  const step = async (who: By, direction: "undo" | "redo", work: WorkKey = key) => {
+    const works = [work];
+    const read = await send(who, "/pe/reads/value", { read: "work.timeline", args: { works } });
+    const expected = JSON.parse(read.text).value[direction];
+    expect(expected, `${who} ${direction}: ${read.text}`).not.toBeNull();
+    const query = new URLSearchParams(workQuery(work));
+    return send(who, `/pe/route-state/settings/history?${query}`, { direction, works, expected });
+  };
+  const restoreLast = async (who: By) => {
+    const { revision, history } = JSON.parse((await send(who, route())).text);
+    return send(who, route("/apply"), {
+      kind: "restore",
+      expectedRevision: revision,
+      restoreOf: revision,
+      press: randomUUID(),
+      patches: history.acks.at(-1).inverse,
+    });
+  };
   const path = join(host.userHome, file.path);
   const saved = () =>
     existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")).standing?.fans ?? null) : null;
-  return { host, send, route, view, act, onWork, patch, cells, path, saved };
+  return { host, send, route, view, act, onWork, patch, cells, step, restoreLast, path, saved };
 }
 type Opened = Awaited<ReturnType<typeof open>>;
 const basis = { file, rawContent: "{}", sha256: null };
@@ -100,6 +120,14 @@ const ways: [string, (h: Opened) => Promise<{ text: string } | ActionReceipt>][]
   [
     "a cell edit from a Page the person opened",
     (h) => h.cells("a Page the person opened", { value: "apply" }),
+  ],
+  [
+    "a cell edit that names the field as a plain cell, from a Page the person opened",
+    (h) =>
+      h.cells("a Page the person opened", {
+        target: { at: "cell", product: "settings", cell: "fields", subject: POINTER },
+        value: "apply",
+      }),
   ],
   [
     "a patch on the field",
@@ -264,4 +292,51 @@ test("Pea does not undo its own older save back to a wider permission", async ()
   });
   expect(h.saved()).toBe("stage");
   expect(answer.text).toMatch(REFUSED);
+});
+
+const doors = ["work.history", "work.apply with kind restore"] as const;
+const others = ["a Page the person opened", "pea"] as const;
+test.each(doors.flatMap((door) => others.map((who) => [door, who] as const)))(
+  "through %s, %s does not bring back a permission edit that was taken back",
+  async (door, who) => {
+    const h = await open();
+    if (who === "pea") {
+      await stageAsOlderPea(h.host);
+      await takeBackAsOlderPea(h.host);
+    } else {
+      await h.cells("person", { value: "apply" });
+      expect((await h.step("person", "undo")).status).toBe(200);
+    }
+    const before = await h.view();
+    expect(before.doc.fields[POINTER]?.edit ?? null).toBeNull();
+    const answer = door === "work.history" ? await h.step(who, "redo") : await h.restoreLast(who);
+    expect(await h.view()).toEqual(before);
+    expect(answer.text).toMatch(REFUSED);
+    await h.onWork("person", "settings.apply");
+    expect(h.saved()).toBeNull();
+  },
+);
+
+test("the person undoes and redoes their own permission edit, and a Page still undoes on another settings file", async () => {
+  const h = await open();
+  await h.cells("person", { value: "apply" });
+  expect((await h.step("person", "undo")).status).toBe(200);
+  expect((await h.view()).doc.fields[POINTER]?.edit ?? null).toBeNull();
+  expect((await h.step("person", "redo")).status).toBe(200);
+  expect((await h.view()).doc.fields[POINTER]?.edit).toMatchObject({ value: "apply", by: "human" });
+  expect(JSON.parse((await h.restoreLast("person")).text)).toMatchObject({ ok: true });
+  expect((await h.view()).doc.fields[POINTER]?.edit ?? null).toBeNull();
+
+  const ducts = bindFile({ home: "firm", path: "Settings/ducts.json" });
+  const friction = { at: "setting", tier: "firm", owner: "ducts", path: ["designFriction"] };
+  const staged = await h.send("person", "/pe/cells/edit", {
+    product: "settings",
+    edits: [{ target: friction, value: 0.12 }],
+    seen: [{ key: ducts, revision: 0 }],
+    meta: { surface: { kind: "route", id: "settings" }, gestureId: randomUUID() },
+  });
+  expect(JSON.parse(staged.text)).toMatchObject({ ok: true });
+  const undone = await h.step("a Page the person opened", "undo", ducts);
+  expect(JSON.parse(undone.text)).toMatchObject({ ok: true, revision: 2 });
+  expect(JSON.parse(undone.text).doc.fields["/designFriction"]?.edit ?? null).toBeNull();
 });

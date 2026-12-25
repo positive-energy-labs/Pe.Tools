@@ -41,14 +41,14 @@ const homeWriteOf = (row: HomeWriteRecord): HomeWriteOf | null => {
 };
 export const personOnlyRefusal = (owner: string, caller: Caller): string | null =>
   caller.kind === "human" ? null : (settingOwner(owner)?.personOnly ?? null);
-const ownerUndoRefusal = (of: HomeWriteOf): string | null => {
+const ownerUndoRefusal = (of: HomeWriteOf, caller?: Caller): string | null => {
   if (of.kind !== "setting") return null;
   const owner = settingOwner(of.owner);
   if (!owner) return null;
   if (owner.undoRefusal) return owner.undoRefusal;
   if (owner.managedBy)
     return `${of.owner} settings are managed through ${owner.managedBy} and cannot be undone from Settings.`;
-  return null;
+  return caller ? personOnlyRefusal(of.owner, caller) : null;
 };
 const placeOf = (row: HomeWriteRecord, of: HomeWriteOf) =>
   of.kind === "setting" ? `${of.owner} settings at ${row.at.tier}` : `${of.pod} ${of.member}`;
@@ -171,11 +171,9 @@ export function createHomeWriteTimelineSource(
       const of = row && homeWriteOf(row);
       if (!row || !of || row.undoOfSeq !== null || !author || workAuthor(row.by)?.key !== author)
         throw Error("This home write is no longer available to undo. Re-read the Timeline.");
-      const managed = ownerUndoRefusal(of);
+      const managed = ownerUndoRefusal(of, writer.caller);
       if (managed) throw Error(managed);
       if (of.kind === "setting") {
-        const personOnly = personOnlyRefusal(of.owner, writer.caller);
-        if (personOnly) throw Error(personOnly);
         const undone = await undoHome(services, row.seq, writer);
         if (!undone.ok) throw refusedError(undone.refused);
         return undone.value;
