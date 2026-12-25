@@ -29,10 +29,13 @@ const familyApplyOutcomeSchema = z.object({
   readbackError: z.string().optional(),
 });
 type FamilyApplyOutcome = z.infer<typeof familyApplyOutcomeSchema>;
-export type FamilyApplyResult = FamilyApplyOutcome | { results: FamilyApplyOutcome[] };
+const leftOut = z.array(z.object({ familyName: z.string(), reason: z.string() })).optional();
+export type FamilyApplyResult = (FamilyApplyOutcome | { results: FamilyApplyOutcome[] }) & {
+  leftOut?: z.infer<typeof leftOut>;
+};
 export const familyApplyResultSchema: z.ZodType<FamilyApplyResult> = z.union([
-  familyApplyOutcomeSchema,
-  z.object({ results: z.array(familyApplyOutcomeSchema) }),
+  familyApplyOutcomeSchema.extend({ leftOut }),
+  z.object({ results: z.array(familyApplyOutcomeSchema), leftOut }),
 ]);
 export interface FamilyPlanResult {
   id: string;
@@ -86,10 +89,7 @@ const applyInputSchema = z
     sources: z.array(applySourceSchema).min(1).optional(),
     include: z.union([z.literal("all"), z.array(z.string()).min(1)]).default("all"),
     plan: z.string().min(1).optional(),
-    familyNames: z.array(z.string()).optional(),
-    executionOptions: familyExecutionOptionsSchema.optional(),
   })
-  .strict()
   .refine(
     (input) =>
       [input.source, input.sources, input.plan].filter((value) => value !== undefined).length <= 1,
@@ -156,7 +156,11 @@ export const familyActions = {
         familyNames: z.array(z.string().min(1)).nonempty().optional(),
         executionOptions: familyExecutionOptionsSchema.optional(),
       })
-      .strict(),
+      .strict()
+      .refine(
+        ({ source, familyNames, executionOptions }) => source ?? !(familyNames ?? executionOptions),
+        "familyNames and executionOptions need a source beside them",
+      ),
     result: familyPlanResultSchema,
   },
   "families.apply": {
@@ -164,6 +168,7 @@ export const familyActions = {
     needs: "project-document",
     effect: "command",
     dirties: ["families", "pods"],
+    choice: "request",
     input: applyInputSchema,
     result: familyApplyResultSchema,
   },

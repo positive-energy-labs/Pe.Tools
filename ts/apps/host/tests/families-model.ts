@@ -1,7 +1,12 @@
 import { sha256Hex } from "@pe/host-core";
 import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, onTestFinished } from "vite-plus/test";
+import { runsDirectory } from "../src/settings.ts";
 import { DOC_KEY, SESSION_ID } from "./action-host.ts";
+import { isOpen } from "./families-unread-world.ts";
 import { bootRooms } from "./rooms-house-world.ts";
 
 export const SUPPLY = "Supply Diffuser";
@@ -14,10 +19,57 @@ export const PATCHES = "/schemas/settings/FamilyFoundry/patches.json";
 export const MODELS = "/schemas/settings/FamilyFoundry/models.json";
 
 type Values = Record<string, string>;
+const TEXT = { storageType: "String" };
+const KINDS: Record<string, object> = {
+  Model: TEXT,
+  Manufacturer: TEXT,
+  Quantity: { storageType: "Integer" },
+  Width: {
+    storageType: "Double",
+    displayUnit: {
+      specTypeId: "autodesk.spec.aec:length-2.0.0",
+      typeId: "autodesk.unit.unit:inches-1.0.1",
+      label: "Inches",
+      symbol: null,
+    },
+  },
+};
+type Root = { origin: string; id: string | null; path: string; sha256: string };
+const POD = "firm-patches";
+const save = (path: string, content: string) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+};
 type Spec = { select?: Record<string, unknown>; patch: { types: Record<string, Values> } };
 const readSpec = (specJson: string): Spec => {
   const { $schema, ...spec } = JSON.parse(specJson);
   return $schema?.toLowerCase().endsWith(MODELS.toLowerCase()) ? { patch: spec } : spec;
+};
+const mergeRightWins = (left: any, right: any): any => {
+  const isObject = (value: unknown) =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!isObject(left) || !isObject(right)) return right;
+  const merged = Object.entries(right).map(([key, value]) => [
+    key,
+    key in left ? mergeRightWins(left[key], value) : value,
+  ]);
+  return { ...left, ...Object.fromEntries(merged) };
+};
+const composeIn = (pods: string) => (request: any) => {
+  const { $preset, ...own } = JSON.parse(request.content);
+  const [owner, ...rest] = $preset.slice(1).split("/");
+  const id = owner === "local" ? request.pod : owner;
+  const path = `settings/${rest.join("/")}`;
+  const bytes = readFileSync(join(pods, id, path));
+  const { $schema: _, ...composed } = mergeRightWins(JSON.parse(bytes.toString()), own);
+  if (JSON.stringify(composed).match(/"\$(preset|include)"/))
+    throw Error("The stand-in composes one $preset at the top of a file");
+  return {
+    composed: JSON.stringify(composed),
+    source: request.source,
+    dependencies: [{ id, path, sha256: sha256Hex(bytes), bytesBase64: bytes.toString("base64") }],
+    diagnostics: [],
+  };
 };
 const CRITERIA = [
   "names",
@@ -43,8 +95,11 @@ function familyModel() {
   const ids: Record<string, number> = { [SUPPLY]: 1, [GRILLE]: 2, [EXHAUST]: 3 };
   const planned: string[][] = [];
   const applied: { families: string[]; types: Spec["patch"]["types"] }[] = [];
+  const sources: Root[] = [];
   const failing = new Set<string>();
+  const unconverged = new Set<string>();
   const refusing = new Map<string, string>();
+  const unread = new Set<string>();
   const now = { revision: 1 };
   const nameOf = (id: number) => NAMES.find((name) => ids[name] === id)!;
   const rowOf = (name: string) => ({
@@ -54,14 +109,14 @@ function familyModel() {
     categoryName: CATEGORY,
   });
   const parameters = (name: string) =>
-    Object.entries(held[name]!).map(([parameter, value]) => ({
+    Object.entries(unread.has(name) ? {} : held[name]!).map(([parameter, value]) => ({
       definition: {
         identity: { key: `name:${parameter}`, kind: "NameFallback", name: parameter },
         isInstance: false,
       },
       kind: "FamilyParameter",
       scope: "Family",
-      storageType: "String",
+      ...KINDS[parameter],
       formulaState: "None",
       valuesPerType: { [TYPE]: value },
     }));
@@ -69,8 +124,8 @@ function familyModel() {
     ...rowOf(name),
     versionGuid: null,
     typeNames: [TYPE],
-    issues: [],
-    isPartial: false,
+    issues: unread.has(name) ? [isOpen(name)] : [],
+    isPartial: unread.has(name),
   });
   const planOf = (name: string, { patch }: Spec) => {
     const changes = Object.entries(patch.types).flatMap(([type, values]) => {
@@ -212,8 +267,10 @@ function familyModel() {
         }),
       };
     },
-    "families.apply": ({ specJson, familyNames, expectedPlanHashes }) => {
+    "families.apply": ({ specJson, familyNames, expectedPlanHashes, source }) => {
       const spec = readSpec(specJson);
+      const { origin, id, path, sha256 }: Root = source.root;
+      sources.push({ origin, id, path, sha256 });
       applied.push({ families: Object.values(familyNames), types: spec.patch.types });
       const receipts = Object.entries<string>(expectedPlanHashes).map(([id, hash]) => {
         const name: string = familyNames[id];
@@ -225,42 +282,64 @@ function familyModel() {
               : failing.has(name)
                 ? "The family is locked by another user"
                 : null;
-        if (!error) {
+        const success = !error && !unconverged.has(name);
+        if (success) {
           Object.assign(held[name]!, spec.patch.types[TYPE]);
           ids[name]! += 100;
         }
         return {
           familyId: Number(id),
           familyName: name,
-          success: !error,
-          converged: !error,
+          success,
+          converged: success,
           error,
-          residue: [],
+          residue: error || success ? [] : planOf(name, spec).changes,
           errors: [],
         };
       });
-      const failed = receipts.filter((row) => row.error);
+      const failed = receipts.filter((row) => !row.success);
+      const saved = origin === "SavedMember";
+      if (id)
+        save(
+          join(runsDirectory(id).path, `run-${applied.length}`, "receipt.json"),
+          JSON.stringify({
+            podId: id,
+            memberPath: saved ? path : null,
+            memberSha256: saved ? sha256 : null,
+            origin,
+            operation: "families.apply",
+            planHash: null,
+            outcome: failed.length ? "Failed" : "Succeeded",
+            outputs: [],
+            reason: null,
+          }),
+        );
       return {
         diagnostics: [],
         receipts,
         reason: failed.length
-          ? `${failed.length} of ${receipts.length} families failed; the first, ${failed[0]!.familyName}: ${failed[0]!.error}`
+          ? `${failed.length} of ${receipts.length} families failed; the first, ${failed[0]!.familyName}: ${failed[0]!.error ?? "failed with no message"}`
           : null,
       };
     },
   };
-  return { held, planned, applied, failing, refusing, now, native };
+  return { held, planned, applied, sources, failing, unconverged, refusing, unread, now, native };
 }
 
 export async function familiesHost(options: { readonly webRoot?: string } = {}) {
   const model = familyModel();
+  const pods = { root: "" };
   const host = await bootRooms({
     documentPath: "C:/models/Clinic.rvt",
     plans: [],
-    native: model.native,
+    native: {
+      ...model.native,
+      "pod.member.compose": (request) => composeIn(pods.root)(request),
+    },
     ...options,
   });
   onTestFinished(() => host.close());
+  pods.root = join(host.userHome, "Pods");
   const pea = await host.pea();
   const at = { documentKey: DOC_KEY, session: SESSION_ID };
   const peaStages = async (patches: { path: string[]; value?: unknown }[]) => {
@@ -287,8 +366,31 @@ export async function familiesHost(options: { readonly webRoot?: string } = {}) 
       const asked = { work: await host.work("families"), ...input };
       return (await pea.callTool("pe_do", { key: `op:${key}`, ...at, input: asked })).text;
     },
-    run: async (key: string, input: object = {}) =>
-      host.act(key, { work: await host.work("families"), ...input }),
+    run: async (key: string, input: object = {}, id = randomUUID()) =>
+      host.act(key, { work: await host.work("families"), ...input }, id),
+    savesPodFile(path: string, file: object, id = POD) {
+      const pod = join(pods.root, id);
+      const content = JSON.stringify(file);
+      const about = { schemaVersion: 2, id, name: "Firm patches", version: "1.0.0" };
+      save(join(pod, "pod.json"), JSON.stringify(about));
+      save(join(pod, path), content);
+      return { pod: id, path, sha256: sha256Hex(content) };
+    },
+    storesOldChoice(review: object = {}) {
+      const content = JSON.stringify({
+        $schema: PATCHES,
+        select: { names: [SUPPLY] },
+        patch: { types: { [TYPE]: { Manufacturer: "Acme" } } },
+      });
+      const value = { source: { path: "edit/pea.json", content }, familyNames: [SUPPLY] };
+      using db = new DatabaseSync(host.dbPath);
+      const { changes } = db
+        .prepare(
+          "UPDATE subject SET doc_json = json_set(doc_json, '$.writeIntent', json(?)) WHERE scope_key LIKE 'families/%'",
+        )
+        .run(JSON.stringify({ "families.apply": { edit: { value, by: "pea", ...review } } }));
+      expect(changes).toBe(1);
+    },
     async doc() {
       const read = await pea.callTool("pe_read", { key: "route:families", ...at });
       return (read.parsed.result as { doc: any }).doc;

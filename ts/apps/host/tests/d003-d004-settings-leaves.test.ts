@@ -1219,22 +1219,8 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     );
     expect(familiesRouteState.schema.parse(afterPartial.doc).patch).toEqual(patch);
     const namedPlanId = randomUUID();
-    const reviewed = await settle(
-      writes.put(
-        work,
-        {
-          doc: familiesRouteState.schema.parse({
-            ...familiesRouteState.schema.parse(afterPartial.doc),
-            writeIntent: {
-              "families.apply": { edit: { by: "human", value: { plan: namedPlanId } } },
-            },
-          }),
-          expectedRevision: afterPartial.revision,
-        },
-        by,
-      ),
-    );
-    const namedInput = await readScope(reviewed.revision);
+    const namedInput = await readScope(afterPartial.revision);
+    const namedRequest = { ...namedInput, plan: namedPlanId };
     expect(
       await peaClient.execute("families.plan", namedInput, exactTarget, namedPlanId),
     ).toMatchObject({
@@ -1243,14 +1229,14 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
       result: { sealedPlan: { kind: "batch" } },
     });
     convergedPatch = true;
-    const shared = await peaClient.execute("families.apply.preview", namedInput);
+    const shared = await peaClient.execute("families.apply.preview", namedRequest);
     expect(shared).toMatchObject({
       state: "succeeded",
       caller: planner,
       result: { seal: { caller: planner } },
     });
     const author = { kind: "human", via: "cli" };
-    expect(await client.execute("families.apply", namedInput)).toMatchObject({
+    expect(await client.execute("families.apply", namedRequest)).toMatchObject({
       state: "succeeded",
       caller: author,
       result: { seal: { caller: author } },
