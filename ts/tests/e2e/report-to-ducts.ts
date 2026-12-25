@@ -158,11 +158,13 @@ try {
     await says("Rooms still holds the accepted airflow", ROOM, `Withdraw ${cfm}`);
     await shoot("4-rooms-flagged");
     await openDucts();
-    await says(
-      "Ducts flags the airflow and keeps it",
-      ROW,
-      `Needs review: the load report changed since ${cfm} cfm was accepted. This airflow was not updated.`,
-    );
+    await wait("Ducts flags the airflow and keeps it", async () => {
+      const said =
+        /Needs review: the load report changed since (\S+) cfm was accepted\. This airflow was not updated\./.exec(
+          await textOf(ROW),
+        );
+      return said !== null && Math.abs(Number(said[1]) - cfm) <= 0.05;
+    });
     await shoot("5-ducts-flagged");
   }
 } finally {

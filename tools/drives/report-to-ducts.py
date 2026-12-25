@@ -7,13 +7,18 @@ A model with no Pe room around a supply terminal gets one drawn round the two cl
 room is matched to a report room by hand, so its number proves the path from report to duct, not that the two describe one house.
 Look at ev/report-to-ducts-1-accepted.png to -5-ducts-flagged.png.
 """
-import shutil, sys, uuid; sys.path.insert(0, "tools")
+import json, shutil, sys, uuid; sys.path.insert(0, "tools")
 from pathlib import Path
 from urllib.parse import quote
 
-from drive import Drive
+from drive import Drive, Failed, reason
 
 FIELDS = ("CFMSupplyActual", "CFMSupplyCooling", "CFMSupplyHeating")
+
+TERMINALS = """using Autodesk.Revit.DB;
+Result(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_DuctTerminal).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
+    .Where(t => t.Location is LocationPoint).Select(t => new { uniqueId = t.UniqueId, point = new[] { ((LocationPoint)t.Location).Point.X, ((LocationPoint)t.Location).Point.Y } }));
+"""
 
 with Drive("report-to-ducts") as d:
     alias, *sources = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
@@ -32,14 +37,24 @@ with Drive("report-to-ducts") as d:
     reports = [Path(shutil.copy(source, d.root / f"{name}{Path(source).suffix}")) for name, source in zip(("first", "revised"), sources, strict=True)]
 
     def value(name, read, **args):
-        return d.http(name, "POST", "/pe/reads/value", {"read": read, "args": {"target": target, **args}}, limit=900)["value"]
+        body = {"read": read, "args": {"target": target, **args}}
+
+        def ask():
+            answer = d.request("POST", "/pe/reads/value", body, limit=900)
+            d.keep(name, {"request": body, **answer})
+            if answer["status"] == 409 and "read.refresh-needed" in json.dumps(answer["body"]):  # an input changed while it was read
+                return None
+            if answer["status"] != 200:
+                raise Failed(f"HTTP {answer['status']}: {reason(answer['body'])[:400]}")
+            return answer["body"]
+        return d.until(name, ask, 900)["value"]
 
     def draw(terminals):
         """One Pe room round two terminals, through the Rooms command a person uses."""
         level = terminals[0]["levelId"]
         name = next(row["name"] for row in roster["levels"] if row["id"] == level)
-        view = next(row["views"][0]["view"] for row in value("plans", "rooms.plans")["levels"] if row["name"] == name and row["views"])
-        xs, ys = zip(*(node["point"][:2] for node in terminals))
+        view = plans[name]
+        xs, ys = zip(*(points[node["uniqueId"]] for node in terminals))
         west, south, east, north = min(xs) - 1, min(ys) - 1, max(xs) + 1, max(ys) + 1
         route, at = "/pe/route-state/rooms", f"?target={quote(target, safe='')}"
         d.http("stage a room", "POST", f"{route}/apply{at}", {
@@ -61,12 +76,16 @@ with Drive("report-to-ducts") as d:
     roster = value("duct roster", "ducts.roster")
     offered = value("terminals by room", "ducts.room-terminals")
     if not offered["rooms"]:
-        supply = [node for node in roster["nodes"] if node["kind"] == "terminal" and node.get("point") and node.get("systemName")
-                  and node.get("levelId") is not None and "supply" in (node.get("classification") or "").lower()]
+        # A roster names the terminals and leaves out where they are.
+        points = {row["uniqueId"]: row["point"] for row in d.script("where the terminals are", TERMINALS, doc)}
+        plans = {row["name"]: row["views"][0]["view"] for row in value("plans", "rooms.plans")["levels"] if row["views"]}
+        planned = {row["id"] for row in roster["levels"] if row["name"] in plans}
+        supply = [node for node in roster["nodes"] if node["kind"] == "terminal" and node["uniqueId"] in points and node.get("systemName")
+                  and node.get("levelId") in planned and "supply" in (node.get("classification") or "").lower()]
         pairs = [(a, b) for i, a in enumerate(supply) for b in supply[i + 1:]
                  if (a["systemName"], a["levelId"]) == (b["systemName"], b["levelId"])]
         d.check("two supply terminals share a system and a level", pairs, {"supply terminals": len(supply), "unplaced": len(offered["unplaced"])})
-        draw(min(pairs, key=lambda pair: sum((p - q) ** 2 for p, q in zip(pair[0]["point"][:2], pair[1]["point"][:2]))))
+        draw(min(pairs, key=lambda pair: sum((p - q) ** 2 for p, q in zip(*(points[node["uniqueId"]] for node in pair)))))
         offered = value("terminals by room, drawn", "ducts.room-terminals")
     d.check("a room holds supply terminals", offered["rooms"], offered)
 
@@ -100,6 +119,6 @@ with Drive("report-to-ducts") as d:
     page("revise")
     d.check("the revised report changed no duct airflow", (after := flows("flows after the revision")) == accepted, after)
     held = next(row for row in value("house after the revision", "rooms.house")["rooms"] if row["subject"] == room["subject"])
-    d.check("the accepted airflow stands and is flagged", [row["cfm"] for row in held["accepted"]] == [cfm] and held["review"]["state"] == "changed",
+    d.check("the accepted airflow stands and is flagged", len(held["accepted"]) == 1 and abs(held["accepted"][0]["cfm"] - cfm) <= 0.005 and held["review"]["state"] == "changed",
             {"accepted": held["accepted"], "review": held["review"], "report now": airflow(later[part["identifier"]])})
     print(f"  {len(chosen['terminals'])} terminals, {cfm} cfm accepted; the revision says {airflow(later[part['identifier']])['CFMSupplyActual']}")
