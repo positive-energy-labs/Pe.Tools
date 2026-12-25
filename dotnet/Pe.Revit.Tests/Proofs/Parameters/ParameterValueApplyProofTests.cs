@@ -221,6 +221,47 @@ public sealed class ParameterValueApplyProofTests {
     }
 
     [Test]
+    public void Bare_number_writes_only_unitless_general_specs_and_refuses_unit_bearing_specs(UIApplication uiApplication) {
+        RunWithPlacedInstances(
+            uiApplication,
+            nameof(this.Bare_number_writes_only_unitless_general_specs_and_refuses_unit_bearing_specs),
+            (projectDocument, fixture) => {
+                Parameter Probe(string name) =>
+                    projectDocument.GetElement(fixture.InstanceIds[0].ToElementId()).LookupParameter(name)!;
+                ParameterValueEditResult Write(string name, string value) =>
+                    ApplyReviewed(projectDocument, new ParameterValueEdit(fixture.InstanceIds[0], Probe(name).Id.Value(), Value: value)).Results.Single();
+
+                var (numberName, _) = BareProbes()[0];
+                Assert.That(UnitUtils.GetValidUnits(SpecTypeId.Number).Select(unit => unit.TypeId), Is.EqualTo(new[] { UnitTypeId.General.TypeId }),
+                    "Revit offers only General for Number");
+                Assert.That(UnitUtils.GetValidUnits(BareProbes()[1].Spec).Select(unit => unit.TypeId), Does.Contain(UnitTypeId.Percentage.TypeId), "the percent probe can mean 7 or 7%");
+                foreach (var (value, expected) in new[] { ("7", 7.0), ("0.5", 0.5) }) {
+                    var written = Write(numberName, value);
+                    Assert.That(written.Ok, Is.True, written.Error);
+                    Assert.That(Probe(numberName).AsDouble(), Is.EqualTo(expected), value);
+                }
+
+                foreach (var (name, _) in BareProbes().Skip(1)) {
+                    var before = Probe(name).AsDouble();
+                    var refused = Write(name, "7");
+                    Assert.Multiple(() => {
+                        Assert.That(refused.Ok, Is.False, name);
+                        Assert.That(refused.Error, Does.Contain("ambiguous").And.Contain(name));
+                        Assert.That(Probe(name).AsDouble(), Is.EqualTo(before), name);
+                    });
+                }
+            });
+    }
+
+    private static (string Name, ForgeTypeId Spec)[] BareProbes() => [
+        ("PE Proof Number", SpecTypeId.Number),
+        ("PE Proof Percent", SpecTypeId.Factor),
+        ("PE Proof Slope", SpecTypeId.Slope),
+        ("PE Proof Angle", SpecTypeId.Angle),
+        ("PE Proof Air Flow", SpecTypeId.AirFlow)
+    ];
+
+    [Test]
     public void Invalid_unit_fails_listing_the_specs_valid_vocabulary_and_dryRun_echoes_display(
         UIApplication uiApplication
     ) {
@@ -409,6 +450,9 @@ public sealed class ParameterValueApplyProofTests {
                         SpecTypeId.Boolean.YesNo,
                         GroupTypeId.Data,
                         IsInstance: true));
+                foreach (var (name, spec) in BareProbes())
+                    _ = RevitFamilyFixtureHarness.AddFamilyParameter(familyDocument,
+                        new RevitFamilyFixtureHarness.ParameterDefinitionSpec(name, spec, GroupTypeId.Data, IsInstance: true));
                 _ = transaction.Commit();
             }
 
