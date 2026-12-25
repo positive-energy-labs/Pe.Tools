@@ -13,7 +13,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { expect, test } from "vite-plus/test";
 import { NEW_HALF, openEnd, portOf, splitDuct } from "../../../domain/src/split.fixture.ts";
-import { rulingReviews } from "./ruling-reviews.ts";
+import { rebindNeighborIds, rulingReviews } from "./ruling-reviews.ts";
 
 const captured = raw as unknown as DuctSnapshot;
 const ENDS = captured.segments.flatMap(({ id, connectors }) =>
@@ -201,4 +201,123 @@ test("a unit's role is checked against its ports, not its place", () => {
   });
   expect(review(change({ point: [0, 0, 0] }), role).check.state).toBe("unchanged");
   expect(fieldsOf(review(change({ size: "6x6" }), role))).toEqual(["Size"]);
+});
+
+test("an out-of-snapshot split half passed via candidates resolves rebind without breaking cant-check", () => {
+  const half = split.segments.find((segment) => segment.id === NEW_HALF)!;
+  const openOnly = {
+    ...split,
+    segments: split.segments.filter((segment) => segment.id !== NEW_HALF),
+  };
+  const reading = readingOf(file);
+  expect(rulingReviews(openOnly, reading)[0]).toMatchObject({
+    check: { state: "changed" },
+    rebind: null,
+  });
+
+  const targetKey = openEndAt(split, NEW_HALF, port);
+  const resolved = rulingReviews(openOnly, reading, {
+    nodes: [],
+    segments: [half, openOnly.segments[0]!],
+  })[0]!;
+  expect(resolved.check.state).toBe("changed");
+  expect(resolved.rebind).toEqual({
+    key: targetKey,
+    to: ductEnds(split).read(targetKey.subject)!.label,
+    saw: [],
+    held: false,
+    now: ductEnds(split).evidence(targetKey)!,
+  });
+
+  const unread = { ...network, segments: network.segments.filter((segment) => segment.id !== id) };
+  expect(rulingReviews(unread, reading, { nodes: [], segments: [duct] })[0]).toMatchObject({
+    check: { state: "cant-check" },
+    now: null,
+    rebind: null,
+  });
+
+  const duplicate = { ...half, id: NEW_HALF + 1, uniqueId: "second-half" };
+  expect(
+    rulingReviews(openOnly, reading, { nodes: [], segments: [half, duplicate] })[0]!.rebind,
+  ).toBeNull();
+
+  const other = openOnly.segments.find((segment) => segment.id !== id)!;
+  const otherEnd = `${other.uniqueId}:${other.connectors[0]!.index}`;
+  const pair = rulingDecision("assumptions", `proximity:${duct.uniqueId}:${port}|${otherEnd}`);
+  const pairTarget = rulingDecision("assumptions", `proximity:new-half:${port}|${otherEnd}`);
+  expect(
+    rulingReviews(openOnly, readingOf(ruled(pair, network)), { nodes: [], segments: [half] })[0]!
+      .rebind,
+  ).toMatchObject({
+    key: pairTarget,
+    now: ductEnds(split).evidence(pairTarget),
+  });
+});
+
+test("rebindNeighborIds collects external near ports and bodies only for unresolved moved rulings", () => {
+  const openOnly = {
+    ...split,
+    segments: split.segments.filter((segment) => segment.id !== NEW_HALF),
+  };
+  const inSnapshotId = openOnly.segments.find((segment) => segment.id !== id)!.id;
+  const withIssues: DuctSnapshot = {
+    ...openOnly,
+    issues: [
+      {
+        id: `open-end:${duct.uniqueId}:${port}`,
+        kind: "open-end",
+        elementId: id,
+        connector: port,
+        note: "open end",
+        near: {
+          ports: [
+            { elementId: NEW_HALF, connector: 0, gapIn: 0, partnerVacant: true },
+            { elementId: inSnapshotId, connector: 0, gapIn: 1, partnerVacant: true },
+          ],
+          faces: [],
+          bodies: [
+            { segmentId: NEW_HALF, gapIn: 0 },
+            { segmentId: NEW_HALF + 2, gapIn: 2 },
+          ],
+        },
+      },
+      {
+        id: "open-end:other:0",
+        kind: "open-end",
+        elementId: inSnapshotId,
+        connector: 0,
+        note: "unrelated open end",
+        near: {
+          ports: [{ elementId: NEW_HALF + 9, connector: 0, gapIn: 0, partnerVacant: true }],
+          faces: [],
+          bodies: [],
+        },
+      },
+    ],
+  };
+  const reading = readingOf(file);
+  const unresolved = rulingReviews(withIssues, reading);
+  expect(rebindNeighborIds(withIssues, reading, unresolved)).toEqual([NEW_HALF, NEW_HALF + 2]);
+
+  const resolved = rulingReviews(split, reading);
+  expect(rebindNeighborIds(withIssues, reading, resolved)).toEqual([]);
+
+  const stayed = splitDuct(network, id, { keep: port });
+  const stayedReviews = rulingReviews(stayed, reading);
+  expect(
+    rebindNeighborIds({ ...withIssues, segments: stayed.segments }, reading, stayedReviews),
+  ).toEqual([]);
+
+  const other = openOnly.segments.find((segment) => segment.id !== id)!;
+  const pair = rulingDecision(
+    "assumptions",
+    `proximity:${duct.uniqueId}:${port}|${other.uniqueId}:${other.connectors[0]!.index}`,
+  );
+  const pairReading = readingOf(ruled(pair, network));
+  const pairReviews = rulingReviews(withIssues, pairReading);
+  expect(rebindNeighborIds(withIssues, pairReading, pairReviews)).toEqual([
+    NEW_HALF,
+    NEW_HALF + 2,
+    NEW_HALF + 9,
+  ]);
 });

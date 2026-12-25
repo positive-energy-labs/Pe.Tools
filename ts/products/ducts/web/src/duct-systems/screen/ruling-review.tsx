@@ -31,6 +31,23 @@ function changeWords(changes: Changes) {
     .join("; ");
 }
 
+export function rebindTargetLabel(
+  { key: was }: Pick<RecordedStanding, "key">,
+  { key, to }: Pick<NonNullable<RulingReview["rebind"]>, "key" | "to">,
+  labelOf: (key: DecisionKey) => string,
+) {
+  const prefix = `${key.ruling?.replace(/[-.]/g, " ") ?? "role"} at `;
+  const stayed =
+    key.pair && [key.subject, key.pair].find((end) => end === was.subject || end === was.pair);
+  const kept = stayed ? labelOf({ ...key, subject: stayed, pair: undefined }) : "";
+  const keptName =
+    kept.startsWith(prefix) && !kept.endsWith("an element outside this read")
+      ? kept.slice(prefix.length)
+      : "";
+  if (!keptName) return `${prefix}${to}`;
+  return `${prefix}${key.subject === stayed ? `${keptName} and ${to}` : `${to} and ${keptName}`}`;
+}
+
 export function RulingReviewLine({
   standing,
   review: { check, now, rebind },
@@ -74,9 +91,10 @@ export function RulingReviewLine({
       )}
       <div className="flex flex-wrap gap-1">
         {rebind &&
-          act(rebind.held ? "Withdraw from here" : `Move to ${rebind.to}`, () =>
-            rebindRuling(standing, { from: label, to: labelOf(rebind.key) }, rebind, record),
-          )}
+          act(rebind.held ? "Withdraw from here" : `Move to ${rebind.to}`, () => {
+            const to = rebindTargetLabel(standing, rebind, labelOf);
+            return rebindRuling(standing, { from: label, to }, rebind, record);
+          })}
         {now &&
           !standing.contested &&
           act("Keep here", () => keepRuling(standing, label, now, record))}

@@ -1,6 +1,6 @@
 import type { RulingReview } from "@pe/ducts-contract/duct-systems/ducts-read";
 import { AXES, DUCT_ENDS, ductEnds, endsOf } from "@pe/ducts-domain/ruling-review";
-import { recordedRulings } from "@pe/ducts-domain/rulings";
+import { endOfSubject, recordedRulings } from "@pe/ducts-domain/rulings";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import {
   checkReading,
@@ -27,22 +27,33 @@ const ductEndsReading: ReadingDeclaration = {
   },
 };
 type Changes = Extract<InputsCheck, { state: "changed" }>["changes"];
+type SnapshotElements = Pick<DuctSnapshot, "nodes" | "segments">;
 const cantCheck = (reason: string): InputsCheck => ({ state: "cant-check", reason });
+const mergeById = <T extends { id: number }>(base: readonly T[], extra: readonly T[]) => [
+  ...new Map([...extra, ...base].map((item) => [item.id, item])).values(),
+];
 
 export function rulingReviews(
-  snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
+  snapshot: SnapshotElements,
   reading: DecisionsReading,
+  candidates?: SnapshotElements,
 ): RulingReview[] {
   const ends = ductEnds(snapshot);
+  const pool = candidates
+    ? ductEnds({
+        nodes: mergeById(snapshot.nodes, candidates.nodes),
+        segments: mergeById(snapshot.segments, candidates.segments),
+      })
+    : ends;
   const rulings = recordedRulings(reading);
   const standings = new Map(reading.decisions.map((row) => [decisionKeyCode(row.key), row]));
 
-  let ports: ReturnType<typeof ends.ports> | undefined;
+  let ports: ReturnType<typeof pool.ports> | undefined;
   const endsAt = (recorded: Parameters<typeof checkReading>[1], named: DecisionSubject[]) => {
     const place = Object.fromEntries(
       Object.entries(recorded).filter(([field]) => field === "size" || AXES.includes(field)),
     );
-    ports ??= ends.ports();
+    ports ??= pool.ports();
     return ports.flatMap(({ end, values }) =>
       !named.includes(end) && checkReading(ductEndsReading, place, values).state === "unchanged"
         ? [end]
@@ -65,13 +76,13 @@ export function rulingReviews(
       subject: at.get(key.subject) ?? key.subject,
       ...(key.pair && { pair: at.get(key.pair) ?? key.pair }),
     });
-    const now = ends.evidence(next);
+    const now = pool.evidence(next);
     const there = standings.get(decisionKeyCode(next));
     const held = rulings.find(({ standing }) => standing === there)?.value ?? null;
     if (!now || there?.contested || (held !== null && held !== value)) return null;
     return {
       key: next,
-      to: targets.map((end) => ends.read(end)?.label).join(" and "),
+      to: targets.map((end) => pool.read(end)?.label).join(" and "),
       saw: there?.replaces ?? [],
       held: held !== null,
       now,
@@ -150,4 +161,39 @@ export function countedJoins(snapshot: Parameters<typeof ductEnds>[0], held: Dec
     ? "A recorded join stopped counting because an end moved since it was recorded; treat it as joined again or draw it in Revit."
     : undefined;
   return { ...held, decisions, note };
+}
+
+export function rebindNeighborIds(
+  snapshot: Pick<DuctSnapshot, "nodes" | "segments" | "issues">,
+  reading: DecisionsReading,
+  reviews: readonly RulingReview[],
+): number[] {
+  const unresolved = new Set(
+    reviews.flatMap(({ ruling, rebind, check }) =>
+      !rebind &&
+      check.state === "changed" &&
+      check.changes.some(({ field }) => AXES.includes(field))
+        ? [ruling]
+        : [],
+    ),
+  );
+  if (!unresolved.size) return [];
+  const elements = [...snapshot.nodes, ...snapshot.segments];
+  const present = new Set(elements.map(({ id }) => id));
+  const byUid = new Map(elements.map(({ uniqueId, id }) => [uniqueId, id]));
+  const moved = new Set(
+    reading.decisions.flatMap(({ key, inEffect }) =>
+      inEffect && unresolved.has(inEffect.sha256)
+        ? endsOf(key).map((code) => byUid.get(endOfSubject(code)?.split(":")[0] ?? ""))
+        : [],
+    ),
+  );
+  const external = snapshot.issues
+    .flatMap(({ elementId, near }) =>
+      moved.has(elementId) && near
+        ? [...near.ports.map((p) => p.elementId), ...near.bodies.map((b) => b.segmentId)]
+        : [],
+    )
+    .filter((id) => !present.has(id));
+  return [...new Set(external)].sort((a, b) => a - b);
 }
