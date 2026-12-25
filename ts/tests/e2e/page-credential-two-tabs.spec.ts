@@ -15,6 +15,9 @@ import {
   stopOwned,
   wait,
 } from "./owned-runtime.ts";
+import { takeLane } from "../../scripts/lane.ts";
+
+await takeLane("suite");
 
 const built = process.argv.includes("--built");
 const root = await mkdtemp(join(tmpdir(), "pe-page-two-tabs-"));

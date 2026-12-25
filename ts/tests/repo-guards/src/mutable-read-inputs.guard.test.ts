@@ -6,7 +6,7 @@ import { beforeAll, expect } from "vite-plus/test";
 import { makeDesktopReadDefinitions } from "../../../apps/host/src/reads/desktop-reads.ts";
 import { effectTest } from "../../../packages/host-core/tests/effect-test.ts";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
-import isolateProductHome from "../../isolated-home/global-setup.ts";
+import { isolateProductHome } from "../../isolated-home/global-setup.ts";
 
 beforeAll(isolateProductHome);
 effectTest("reading the Pod roster records the dependency its home watcher publishes", () =>

@@ -13,6 +13,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { takeLane } from "../../../scripts/lane.ts";
 import { sharedCache } from "../../../scripts/shared-cache.ts";
 
 const PACKAGE = resolve(import.meta.dirname, "..");
@@ -94,15 +95,17 @@ function run(label: string, command: string, args: string[]) {
 
 if (import.meta.main) {
   mkdirSync(resolve(PACKAGE, ".cache"), { recursive: true });
+  const source = sourceDigest();
+  const force = process.argv.includes("--force");
+  const shared = join(SHARED, `${source}.json`);
+  // FOOTGUN: The lane comes before the checkout's lock. A lane holder in this checkout may be waiting for that lock.
+  if (force || !existsSync(shared)) await takeLane("build");
   const lock = new DatabaseSync(resolve(PACKAGE, ".cache/ops-catalog.lock"));
   lock.exec("PRAGMA busy_timeout = 1800000; BEGIN EXCLUSIVE");
   const stamp = existsSync(STAMP)
     ? stampSchema.safeParse(JSON.parse(readFileSync(STAMP, "utf8"))).data
     : undefined;
-  const source = sourceDigest();
-  const force = process.argv.includes("--force");
   if (force || !existsSync(CATALOG) || stamp?.source !== source) {
-    const shared = join(SHARED, `${source}.json`);
     if (!force && existsSync(shared)) {
       console.log("ops-catalog: reuse the catalog another checkout exported from the same C#");
       copyFileSync(shared, CATALOG);

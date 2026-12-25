@@ -10,11 +10,14 @@ export interface Stage {
   env?: NodeJS.ProcessEnv;
   cpus?: number;
   after?: string[];
+  needs?: string[];
+  summaries?: number;
 }
 export interface StageResult {
   name: string;
   green: boolean;
   seconds: number;
+  output: string;
 }
 
 const localBin = resolve(import.meta.dirname, "../node_modules/.bin");
@@ -32,8 +35,8 @@ function stopTree(pid: number) {
 export async function runStages(label: string, stages: readonly Stage[]): Promise<StageResult[]> {
   const names = new Set(stages.map(({ name }) => name));
   if (names.size !== stages.length) throw new Error(`${label}: stage names must be unique`);
-  for (const { name, after } of stages)
-    for (const other of after ?? [])
+  for (const { name, after, needs } of stages)
+    for (const other of [...(after ?? []), ...(needs ?? [])])
       if (!names.has(other)) throw new Error(`${label}: ${name} waits for unknown stage ${other}`);
   const total = Number(process.env.PE_STAGE_CPUS) || availableParallelism();
   const workerCap = Number(process.env.PE_LOCAL_MAX_WORKERS) || total;
@@ -43,9 +46,14 @@ export async function runStages(label: string, stages: readonly Stage[]): Promis
   const done = new Set<string>();
   const running = new Map<string, { pid: number | undefined; cpus: number }>();
   let free = total;
+  const removeLogs = () => rmSync(logs, { recursive: true, force: true, maxRetries: 3 });
   const stop = () => {
     for (const { pid } of running.values()) if (pid) stopTree(pid);
-    process.exit(130);
+    try {
+      removeLogs();
+    } finally {
+      process.exit(130);
+    }
   };
   process.once("SIGINT", stop).once("SIGTERM", stop);
   try {
@@ -79,9 +87,10 @@ export async function runStages(label: string, stages: readonly Stage[]): Promis
           running.delete(stage.name);
           done.add(stage.name);
           const seconds = (Date.now() - started) / 1000;
-          results.push({ name: stage.name, green, seconds });
+          const output = readFileSync(file, "utf8");
+          results.push({ name: stage.name, green, seconds, output });
           process.stdout.write(
-            `\n== ${label}: ${stage.name} (${stage.command.join(" ")})\n${readFileSync(file, "utf8")}== ${label}: ${stage.name} ${green ? "GREEN" : "RED"} in ${seconds.toFixed(1)}s${detail}\n`,
+            `\n== ${label}: ${stage.name} (${stage.command.join(" ")})\n${output}== ${label}: ${stage.name} ${green ? "GREEN" : "RED"} in ${seconds.toFixed(1)}s${detail}\n`,
           );
           next();
         };
@@ -90,11 +99,14 @@ export async function runStages(label: string, stages: readonly Stage[]): Promis
           settle(code === 0, code === 0 ? "" : ` (exit ${code ?? signal})`),
         );
       };
+      const passed = (name: string) =>
+        results.some((result) => result.name === name && result.green);
       const next = () => {
         const red = results.some(({ green }) => !green);
         if (!(process.env.CI && red))
           for (const stage of [...waiting]) {
             if (stage.after?.some((name) => !done.has(name))) continue;
+            if (stage.needs?.some((name) => !passed(name))) continue;
             if (Math.min(stage.cpus ?? 1, total) > free) continue;
             waiting.splice(waiting.indexOf(stage), 1);
             start(stage);
@@ -105,11 +117,11 @@ export async function runStages(label: string, stages: readonly Stage[]): Promis
     });
   } finally {
     process.removeListener("SIGINT", stop).removeListener("SIGTERM", stop);
-    rmSync(logs, { recursive: true, force: true, maxRetries: 3 });
+    removeLogs();
   }
   if (waiting.length)
     console.log(
-      `\n== ${label}: CI stops at the first red; not run: ${waiting.map(({ name }) => name).join(", ")}`,
+      `\n== ${label}: not run after a red stage: ${waiting.map(({ name }) => name).join(", ")}`,
     );
   return results;
 }

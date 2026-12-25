@@ -36,7 +36,7 @@ After a write, read the result back through a different path. Call a failure old
 - `pnpm --dir ts --filter @pe/pea pea browser guide` is the manual for driving a real browser headlessly. Preview tools are for showing the user a page.
 - Extend a journey that exists: `ts/products/<product>/web/journeys/` or `ts/tests/e2e/`.
 - `pnpm --dir ts dev` serves the checkout and prints its URLs. The host's receipt, with its port, is under the checkout's `.artifacts/pe-tools/state/service/`.
-- Let the test configs choose worker counts.
+- Let the test configs choose worker counts, and let heavy commands queue. A "Waiting" message names the holder; run a long wait in the background instead of retrying. `python .agents/skills/execute/machine.py --help` lists what queues.
 - Do not move `main` in the owner's checkout while their dev session runs there.
 
 ## Windows and installers
