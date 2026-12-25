@@ -20,6 +20,13 @@ public sealed class FamilyProjectIdentityTests {
     [TearDown]
     public void GuardOpenDocuments() => RevitFamilyFixtureHarness.CloseLeftoverDocuments(this._ui.Application, this._before);
 
+    private static byte[] ReadShared(string path) {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        return copy.ToArray();
+    }
+
     [Test]
     public void Project_plan_and_capture_ignore_modified_same_name_external_editor() {
         const string parameterName = "Identity Probe";
@@ -42,7 +49,7 @@ public sealed class FamilyProjectIdentityTests {
             editor.SaveAs(path);
             editor.Close(false);
             editor = null;
-            var originalBytes = File.ReadAllBytes(path);
+            var originalBytes = ReadShared(path);
             project = RevitFamilyFixtureHarness.CreateProjectDocument(application);
             var family = RevitFamilyFixtureHarness.LoadFamilyIntoProject(application, project, path);
             var id = family.Id.Value();
@@ -77,7 +84,7 @@ public sealed class FamilyProjectIdentityTests {
             Assert.That(application.Documents.Cast<Document>(), Is.EquivalentTo(open), "Readers must close only their own EditFamily copies.");
             Assert.That(editor.IsValidObject && editor.IsModified, Is.True);
             Assert.That(editor.FamilyManager.CurrentType.AsDouble(editor.FamilyManager.get_Parameter(parameterName)), Is.EqualTo(7.0));
-            Assert.That(File.ReadAllBytes(path), Is.EqualTo(originalBytes), "No reader may save the external editor.");
+            Assert.That(ReadShared(path), Is.EqualTo(originalBytes), "No reader may save the external editor.");
             var symbol = (FamilySymbol)project.GetElement(family.GetFamilySymbolIds().Single());
             Assert.That(symbol.LookupParameter(parameterName).AsDouble(), Is.EqualTo(3.0), "No reader may load editor changes into the project.");
 
