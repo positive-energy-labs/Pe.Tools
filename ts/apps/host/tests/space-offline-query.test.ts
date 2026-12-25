@@ -813,6 +813,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           expect(got.provenance.observationId).toBe(emptyId);
           expect(got.answer.certified[0].verdict).toBe("CLEAR");
         }
+        expect(wire.count() - settled, "held asks never ask a connected Revit").toBe(0);
         const covered = await viaHttp({
           documentKey: DOC,
           question: { kind: "route", route: emptyRoute },
@@ -827,7 +828,10 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           question: { kind: "route", route: emptyRoute },
         });
         expect(podLive).toEqual(covered);
-        expect(wire.count() - settled, "covered or held asks never ask a connected Revit").toBe(0);
+        expect(
+          wire.keys().slice(settled),
+          "each live ask over a damaged chunk reads the model once, and this Revit returns no capture",
+        ).toEqual(["revit.detail.space-scene", "revit.detail.space-scene"]);
       } finally {
         await offline.close();
       }

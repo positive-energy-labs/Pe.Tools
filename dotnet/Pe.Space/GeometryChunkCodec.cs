@@ -56,6 +56,8 @@ public static class SpaceGeometryChunkCodec {
             declaredTriangles += row.Triangles;
             if (row.Kind == PrimKind.Curve2D) hasCurves = true;
             if (!IsFiniteBox(row.Box)) throw new ArgumentException("Row bounds must be finite.", nameof(localRows));
+            if (row.Extent is { } extent && !IsExtentOf(extent, row.Box))
+                throw new ArgumentException("Row extent must be finite and contain its bounds.", nameof(localRows));
         }
         if (declaredTriangles != localTriangles.Count)
             throw new ArgumentException($"Row triangle sum ({declaredTriangles}) does not match triangle buffer length ({localTriangles.Count}).", nameof(localTriangles));
@@ -75,8 +77,7 @@ public static class SpaceGeometryChunkCodec {
                 WriteString(w, row.Category);
                 w.Write((byte)row.Kind);
                 w.Write((byte)row.HeightRole);
-                w.Write(row.Box.MinX); w.Write(row.Box.MinY); w.Write(row.Box.MinZ);
-                w.Write(row.Box.MaxX); w.Write(row.Box.MaxY); w.Write(row.Box.MaxZ);
+                WriteBox(w, row.Box);
                 w.Write(row.Triangles);
                 WriteNullableString(w, row.Layer);
                 if (row.Extrusion is { } ext) {
@@ -91,6 +92,8 @@ public static class SpaceGeometryChunkCodec {
                 } else {
                     w.Write((byte)0);
                 }
+                w.Write(row.Extent is not null);
+                if (row.Extent is { } extent) WriteBox(w, extent);
             }
 
             foreach (var tri in localTriangles) {
@@ -206,7 +209,7 @@ public static class SpaceGeometryChunkCodec {
                 }
                 var kind = (PrimKind)kindByte;
                 var heightRole = (HeightRole)r.ReadByte();
-                var box = new Aabb(r.ReadDouble(), r.ReadDouble(), r.ReadDouble(), r.ReadDouble(), r.ReadDouble(), r.ReadDouble());
+                var box = ReadBox(r);
                 if (!IsFiniteBox(box)) { error = $"Non-finite row bounds in chunk row {i}."; return false; }
                 var rowTris = r.ReadInt32();
                 if (rowTris < 0) { error = $"Negative triangle count in chunk row {i}."; return false; }
@@ -229,8 +232,12 @@ public static class SpaceGeometryChunkCodec {
                     error = $"Invalid extrusion flag {hasExt} in chunk row {i}.";
                     return false;
                 }
+                var hasExtent = r.ReadByte();
+                if (hasExtent > 1) { error = $"Invalid extent flag {hasExtent} in chunk row {i}."; return false; }
+                Aabb? extent = hasExtent == 1 ? ReadBox(r) : null;
+                if (extent is { } e && !IsExtentOf(e, box)) { error = $"Invalid row extent in chunk row {i}."; return false; }
                 if (kind == PrimKind.Curve2D) hasCurves = true;
-                rows[i] = new PrimRow(0, elementId, uniqueId, category, kind, box, rowTris, layer, extrusion, heightRole);
+                rows[i] = new PrimRow(0, elementId, uniqueId, category, kind, box, rowTris, layer, extrusion, heightRole, extent);
             }
 
             if (declaredTris != triCount) {
@@ -297,6 +304,16 @@ public static class SpaceGeometryChunkCodec {
     private static bool IsFiniteBox(Aabb b) =>
         b == Aabb.Empty || (IsFinite(b.MinX) && IsFinite(b.MinY) && IsFinite(b.MinZ)
             && IsFinite(b.MaxX) && IsFinite(b.MaxY) && IsFinite(b.MaxZ));
+
+    private static bool IsExtentOf(Aabb extent, Aabb box) =>
+        BoxCoverage.IsValid(extent) && (box == Aabb.Empty || extent.Contains(box));
+
+    private static void WriteBox(BinaryWriter w, Aabb b) {
+        w.Write(b.MinX); w.Write(b.MinY); w.Write(b.MinZ);
+        w.Write(b.MaxX); w.Write(b.MaxY); w.Write(b.MaxZ);
+    }
+    private static Aabb ReadBox(BinaryReader r) =>
+        new(r.ReadDouble(), r.ReadDouble(), r.ReadDouble(), r.ReadDouble(), r.ReadDouble(), r.ReadDouble());
 
     private static void WriteDouble3(BinaryWriter w, Vec3 v) { w.Write(v.X); w.Write(v.Y); w.Write(v.Z); }
     private static void WriteFloat3(BinaryWriter w, Vec3 v) { w.Write((float)v.X); w.Write((float)v.Y); w.Write((float)v.Z); }

@@ -1,7 +1,7 @@
 namespace Pe.Space.Routing;
 
 public sealed partial class CorridorRouter {
-    private sealed record Obstacle(Aabb Box, SubjectExclusion? Subject, int? KeepOut, double Error, string? Proposal = null);
+    private sealed record Obstacle(Aabb Box, SubjectExclusion? Subject, int? KeepOut, double Error, string? Proposal = null, bool Open = false);
 
     private string? ReadObstacles<T>(SpatialEvidence evidence, IReadOnlyList<RouteSource<T>> sources,
         List<Obstacle> obstacles, CancellationToken cancellation) where T : struct, ITriangle {
@@ -73,16 +73,24 @@ public sealed partial class CorridorRouter {
                     packed |= t.Packed;
                 }
                 var values = new[] { bounds.MinX, bounds.MinY, bounds.MinZ, bounds.MaxX, bounds.MaxY, bounds.MaxZ };
-                if (!values.All(Valid) || bounds != row.Box) return "Invalid model bounds.";
+                if (!values.All(Valid) || bounds != row.Box || (row.Extent is { } whole && !whole.Contains(bounds)))
+                    return "Invalid model bounds.";
+                var self = this._self.Contains(subject);
+                var open = uncertain == null && !self
+                    && (row.Kind != PrimKind.Solid || row.Layer != null || row.Extrusion != null || !Closed(run, bounds));
+                if (open && row.Extent is { } e) {
+                    bounds = e;
+                    values = [e.MinX, e.MinY, e.MinZ, e.MaxX, e.MaxY, e.MaxZ];
+                }
                 var magnitude = values.Max(Math.Abs);
                 if (packed && source.Kind != SourceKind.Host)
                     magnitude = (2 * Math.Sqrt(3) * magnitude + translation) * 1.00001;
-                var error = Math.Max(1, magnitude) * (packed ? 1.0 / (1 << 23) : 1e-14);
-                if (this._self.Contains(subject)) continue;
-                obstacles.Add(new(bounds, subject, null, error, row.Proposal));
-                if (uncertain != null) continue;
-                if (row.Kind != PrimKind.Solid || row.Layer != null || row.Extrusion != null || !Closed(run, bounds))
-                    uncertain ??= row.Proposal is { } edit && row.UniqueId.Length == 0 ? $"Unverified solid for proposed {edit}." : $"Unverified solid for {row.UniqueId}.";
+                var error = Math.Max(1, magnitude) * (packed || open ? 1.0 / (1 << 23) : 1e-14);
+                if (self) continue;
+                obstacles.Add(new(bounds, subject, null, error, row.Proposal, open));
+                if (uncertain != null || (open && row.Extent != null)) continue;
+                if (open)
+                    uncertain = row.Proposal is { } edit && row.UniqueId.Length == 0 ? $"Unverified solid for proposed {edit}." : $"Unverified solid for {row.UniqueId}.";
                 foreach (var port in new[] { this._from, this._to }) {
                     if (port.Connection != subject) continue;
                     if (packed || !run.Any(t => Geom.PointTriangle(port.Point, t.AsTriangle()) == 0))

@@ -218,6 +218,22 @@ public sealed class SpaceGeometryTests {
         Assert.That(Math.Abs(box.MinX - replayed.Rows[0].Box.MinX), Is.LessThan(1e-5));
     }
 
+    [TestCase(PlacementPrecision.Double)]
+    [TestCase(PlacementPrecision.PackedFloat32)]
+    public void ARowsExtentIsPlacedWithItsLink(PlacementPrecision precision) {
+        var (c, s) = (Math.Cos(Math.PI / 6), Math.Sin(Math.PI / 6));
+        var frame = new Frame3(new(100, 50, 3), new(c, s, 0), new(-s, c, 0), Vec3.UnitZ);
+        var solid = Box(default, new(2, 2, 1));
+        var row = new PrimRow(0, 1, "u1", "Generic Models", PrimKind.Solid, new(0, 0, 0, 2, 2, 1), solid.Length, Extent: new(0, 0, 0, 10, 4, 5));
+        var placed = frame.PlaceRows([row, row with { Extent = null }], [..solid, ..solid], 1, precision).Rows;
+        var extent = placed[0].Extent!.Value;
+        double[] expected = [100 - 4 * s, 50, 3, 100 + 10 * c, 50 + 10 * s + 4 * c, 8];
+        Assert.That(new[] { extent.MinX, extent.MinY, extent.MinZ, extent.MaxX, extent.MaxY, extent.MaxZ }, Is.EqualTo(expected).Within(1e-9));
+        Assert.That(extent.Contains(placed[0].Box), Is.True);
+        Assert.That(placed[0].Box, Is.EqualTo(placed[1].Box), "the extent never widens the triangle bounds");
+        Assert.That(placed[1].Extent, Is.Null);
+    }
+
     [Test]
     public void LargeCoordinatesPreserveSubFloatOffsetsInTheIndexAndDistance() {
         const double x = 100_000.0001;

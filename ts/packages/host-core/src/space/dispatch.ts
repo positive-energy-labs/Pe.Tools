@@ -282,10 +282,13 @@ const askLive = Effect.fn("Space.askLive")(function* (
   let repaired = false;
   for (let round = 0; round < MAX_ACQUISITION_ROUNDS; round++) {
     if (current.status === "answered") return current;
-    const conflict =
-      current.gap?.kind === "invalid-snapshot" && !repaired
+    const corrupt = current.gap?.kind === "corrupt-chunk";
+    const replaceable = corrupt
+      ? current.provenance?.observationIds.filter((id) => !acquired.has(id))
+      : current.gap?.kind === "invalid-snapshot" && !repaired
         ? z.array(z.string()).min(2).safeParse(current.gap.conflictingObservationIds).data
         : undefined;
+    const conflict = replaceable?.length ? replaceable : undefined;
     if (conflict && !conflict.every((id) => current.provenance?.observationIds.includes(id)))
       return current;
     const plan = conflict ? yield* planSpaceWithoutEvidence(input, basis) : current;
@@ -294,7 +297,7 @@ const askLive = Effect.fn("Space.askLive")(function* (
     const key = canonicalRouteInput(capture);
     if (!conflict && attempted.has(key)) return current;
     attempted.add(key);
-    if (conflict) repaired = true;
+    if (conflict && !corrupt) repaired = true;
     const id = yield* acquire(
       state,
       capture,
@@ -302,6 +305,7 @@ const askLive = Effect.fn("Space.askLive")(function* (
       input.question.kind === "scene" ? round : null,
     );
     if (id) acquired.add(id);
+    else if (corrupt) return current;
     current = yield* ask(false);
     if (id && current.status === "answered") yield* confirmLiveSources(yield* RevitFleet, state);
   }
