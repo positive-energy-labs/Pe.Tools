@@ -27,7 +27,7 @@ const HELP = {
     "help SESSION [Domain[.method]] [--schema]",
     "events SESSION --target TARGET --method Domain[.event]... [--duration-ms N]",
     "SESSION snapshot --target TARGET|--url URL [--from LINE]",
-    "SESSION click|type|press|shot --target TARGET [--ref @e1 | --name TEXT [--role R] [--within CSS] | --selector CSS] [--text T] [--key K] [--out FILE] (exit 2 when blocked or mismatch)",
+    "SESSION click|type|press|shot --target TARGET [--ref @e1 | --name TEXT [--role R] [--within CSS] | --selector CSS] [--text T] [--key K] [--out FILE] (exit 2 when blocked, mismatch or misplaced)",
     "SESSION download --target TARGET [--dir DIR] [--timeout-ms N] [--click-ref @e1 | --click-name TEXT | --click-selector CSS | --url URL]",
     "SESSION Domain.method --target TARGET|--browser [--params-file FILE|--params-stdin]",
   ],
@@ -351,7 +351,7 @@ export async function runBrowserCli(
                   const res = await gestures(page).click(target);
                   if (res.outcome !== "done") {
                     throw new BrowserError("GestureBlocked", `Download click ${res.outcome}`, {
-                      outcome: "not-sent",
+                      outcome: res.outcome === "misplaced" ? "unknown" : "not-sent",
                       data: res,
                     });
                   }
