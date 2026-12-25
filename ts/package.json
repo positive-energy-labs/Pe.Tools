@@ -36,7 +36,6 @@
     "test:browser:open-review-live": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/open-review-live.ts",
     "test:browser:circuit-override": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/circuit-override.ts",
     "test:browser:duct-decision": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/duct-decision.ts",
-    "test:browser:fans-put-back-live": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/fans-put-back-live.ts",
     "test:browser:fans-review-live": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/fans-review-live.ts",
     "test:browser:project-folder-list": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/project-folder-list.ts",
     "test:browser:revit-settings-page": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/revit-settings-page.ts",
