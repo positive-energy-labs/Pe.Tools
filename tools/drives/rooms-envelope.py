@@ -18,7 +18,7 @@ from drive import Drive
 MEMORY = "var p = System.Diagnostics.Process.GetCurrentProcess(); Result(new { now = p.WorkingSet64 >> 20, peak = p.PeakWorkingSet64 >> 20 });"
 CLOSE = "app.Application.Documents.Cast<Document>().First(d => !d.IsLinked && (Path.GetFileName(d.PathName) == Arg<string>(\"name\") || d.Title.StartsWith(Path.GetFileNameWithoutExtension(Arg<string>(\"name\"))))).Close(false); Result(true);"
 
-with Drive("rooms-envelope") as d:
+with Drive("rooms-envelope", needs="windows") as d:
     plan = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     folder = Path(plan["folder"])
     folder.mkdir(parents=True, exist_ok=True)

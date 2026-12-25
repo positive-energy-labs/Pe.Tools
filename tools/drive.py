@@ -34,6 +34,12 @@ down and sets up again by itself. Starting any other drive closes what a failed 
 A drive takes over and closes only the runs of its own owner: the thread that queued the job (JOB_THREAD), or whoever starts drives by hand.
 A fleet job that does not know its thread owns only what it started itself. While a run of another owner has its Revit open here, a
 drive that has to set up stops first and names that run, its owner and the teardown command.
+A fleet job that does not know its thread always closes its Revit at the end, also after a failure and with --session or --keep, since
+nobody could take it over. After a failure the Revit journals stay in the evidence folder.
+A drive in a fleet job ends itself 4 minutes before fleet ends the job, whatever it is waiting for, setup included: it fails, keeps the
+journals and closes its Revit, also with --session or --keep. A setup or restart under way gets 2 of those minutes to finish, because a Revit cut off
+while it starts is not on record yet and teardown will not close it. JOB_ENDS says when the job ends, in unix time. A job that holds
+a Revit seat and has neither JOB_ENDS nor --when-idle refuses to start, and prints the statement that sets it.
 `d.central(name, source, locals=2)` copies a workshared model (an alias or a path; by default the first model of setup), opens
 the copy detached, saves that as a new central and opens locals of it, attached, so they can synchronize with each other and
 never with the real project. It returns {"central": path, "locals": [document rows]}; pass a row wherever a step takes `doc`.
@@ -62,7 +68,7 @@ dialog's words and buttons instead of using up its limit. The next run then sets
 A command over its limit is stopped; programs it started can go on until the job ends, since the SDK owns Revit.
 """
 
-import copy, json, os, re, shutil, subprocess, sys, time, traceback, uuid
+import copy, json, os, re, shutil, subprocess, sys, threading, time, traceback, uuid
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import quote, unquote, urlencode
@@ -71,6 +77,9 @@ import acceptance
 
 PE_REVIT = ["dotnet", "tool", "run", "pe-revit", "--"]
 LOOK_EVERY = 15  # seconds between two looks for a dialog in Revit
+TO_CLOSE = 240  # seconds a drive keeps for its own end before fleet ends its job
+TO_LAUNCH = 120  # seconds of those that a setup or restart under way may still take
+NO_THREAD = "a fleet job without a thread"
 
 
 class Failed(Exception):
@@ -177,14 +186,16 @@ class Drive:
             at = sys.argv.index("--session")
             _, self.session = sys.argv[at:at + 2]
             del sys.argv[at:at + 2]
-        self.watch = {"minutes": None, "since": None, "back": False, "asked": False}  # peers share it
+        self.watch = {"minutes": None, "since": None, "back": False, "asked": False,  # peers share it
+                      "ending": threading.Lock(), "late": None, "running": None}
         if "--when-idle" in sys.argv:
             at = sys.argv.index("--when-idle")
             self.watch["minutes"] = float(sys.argv[at + 1])
             del sys.argv[at:at + 2]
         if "JOB_REVIT_SEAT" in os.environ:  # fleet sets it for every queued job, but may not say which thread queued it
-            os.environ.setdefault("JOB_THREAD", f"a fleet job without a thread ({uuid.uuid4().hex[:8]})")  # drives this one starts get it too
+            os.environ.setdefault("JOB_THREAD", f"{NO_THREAD} ({uuid.uuid4().hex[:8]})")  # drives this one starts get it too
         self.given, self.owner = name, os.environ.get("JOB_THREAD")
+        self.alone = (self.owner or "").startswith(NO_THREAD)
         self.name, self.verdict = self.session or name, f"verdict-{name}" if self.session else "verdict"
         self.steps: list[dict] = []
         self.peers: list[str] = []
@@ -247,9 +258,47 @@ class Drive:
         self.commit = acceptance.git("rev-parse", "HEAD")
         self.edited = acceptance.git("status", "--porcelain").splitlines()
         print(f"DRIVE {self.run} at {self.commit[:9]}{' with local edits' if self.edited else ''}", flush=True)
+        if ends := os.environ.get("JOB_ENDS"):
+            timer = threading.Timer(max(0, float(ends) - TO_CLOSE - time.time()), self.out_of_time, [float(ends)])
+            timer.daemon = True
+            timer.start()
         return self
 
     def __exit__(self, kind, error, trace):
+        self.watch["ending"].acquire()  # never returns once the time is up: out_of_time ends the process
+        self.end(error, trace)
+
+    def out_of_time(self, ends: float) -> None:
+        """End the drive from its own thread, since the drive's may wait in a read that nothing can interrupt."""
+        if not self.watch["ending"].acquire(blocking=False):
+            return  # it is ending already
+        try:
+            self.watch["late"] = threading.get_ident()
+            at = f"step {len(self.steps)} ({self.steps[-1]['name']})" if self.steps else "the first step"
+            why = f"fleet ends this job in {max(0, ends - time.time()) / 60:.0f} minutes, so the drive ended itself at {at}"
+            print(f"OUT OF TIME: {why}", flush=True)
+            if self.watch["running"]:
+                process, own = self.watch["running"]
+                try:
+                    process.wait(TO_LAUNCH if own else 0)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+            self.end(Failed(why), None)
+        except SystemExit:
+            pass
+        except BaseException:
+            traceback.print_exc()
+        finally:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(1)
+
+    def park_if_late(self) -> None:
+        """Hold the drive's own thread still while out_of_time closes everything."""
+        if self.watch["late"] not in (None, threading.get_ident()):
+            threading.Event().wait()
+
+    def end(self, error, trace) -> None:
         if isinstance(error, SystemExit) and not error.code and not self.steps and {"-h", "--help"} & set(sys.argv[1:]):
             return  # only the help was asked for; any other end before the first step is a drive that proved nothing
         failure = None
@@ -257,8 +306,12 @@ class Drive:
             failure = "no step ran"
         elif error is not None:
             failure = str(error) if isinstance(error, Failed) else self.between_steps(error, trace)
-        shared = failure and self.watch["minutes"] is not None  # no failed Revit waits on a desk its person comes back to
-        left = self.opened().get("ready") and (failure or self.keep_open or self.session) and not shared
+        # No failed Revit waits on a desk its person comes back to, in a job that is over, or for an owner nobody knows.
+        shared = failure and (self.watch["minutes"] is not None or self.watch["late"] or self.alone)
+        wanted = self.opened().get("ready") and (failure or self.keep_open or self.session)
+        left = wanted and not shared and not self.alone
+        if wanted and self.alone:
+            print(f"CLOSING {self.run}: fleet did not say which thread queued this job (JOB_THREAD), so nobody could take its Revit over", flush=True)
         self.watch["since"] = None  # closing our own Revit is never held back
         if shared and (self.root / "run.json").is_file() and (home := acceptance.load(self.run).get("home")):
             for journal in Path(home).rglob("journal*.txt"):  # teardown deletes them
@@ -309,6 +362,10 @@ class Drive:
     def wait_for_idle(self) -> None:
         if self.watch["minutes"] is None and not self.watch["asked"] and os.environ.get("JOB_REVIT_SEAT", "none") != "none":
             self.watch["asked"] = True  # once: a drive's own key presses count as input too
+            if "JOB_ENDS" not in os.environ:
+                with self.step("this job says when it ends"):
+                    raise Failed("this job does not say when fleet ends it, so its Revit could be left open and nothing was started. Make this the "
+                                 "job's first statement, with its --limit in seconds: $env:JOB_ENDS = [DateTimeOffset]::Now.ToUnixTimeSeconds() + <limit>")
             try:
                 quiet = seconds_since_input()
             except Failed as unknown:
@@ -327,6 +384,7 @@ class Drive:
             print(f"  the last input was {quiet / 60:.1f} minutes ago", flush=True)
 
     def yield_to_person(self) -> None:
+        self.park_if_late()
         if not self.watch["since"]:
             return
         self.watch["back"] = True  # until shown otherwise: a remote sign-in makes the reading fail, and that is a person too
@@ -419,6 +477,7 @@ class Drive:
             return self.execute(row, [str(a) for a in argv], limit, cwd, env, codes)
 
     def execute(self, row: dict, argv: list[str], limit: float, cwd=None, env=None, codes=(0,)) -> str:
+        self.park_if_late()
         out, err = self.path(row["name"], ".out"), self.path(row["name"], ".err")
         did = subprocess.list2cmdline(argv)
         variables = self.environment() | (env or {})
@@ -442,6 +501,7 @@ class Drive:
             # These start, restart or stop Revit, and answer its dialogs themselves.
             own = "tools/acceptance.py" in argv and {"setup", "host", "teardown", "hr"} & set(argv)
             deadline = time.monotonic() + limit
+            self.watch["running"] = process, own
             try:
                 while (code := self.ended(process, deadline)) is None:
                     if time.monotonic() >= deadline:
@@ -452,6 +512,7 @@ class Drive:
                 if process.poll() is None:
                     process.kill()
                     process.wait()
+                self.watch["running"] = None
         row["exit"] = code
         if code not in codes:
             raise Failed(f"exit {code}", did, said())

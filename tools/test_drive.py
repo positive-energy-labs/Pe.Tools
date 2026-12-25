@@ -5,7 +5,7 @@ from pathlib import Path
 
 import acceptance
 
-for name in ("JOB_REVIT_SEAT", "JOB_THREAD"):
+for name in ("JOB_REVIT_SEAT", "JOB_THREAD", "JOB_ENDS"):
     os.environ.pop(name, None)  # these tests may be a queued job themselves
 os.environ.setdefault("RestoreConfigFile", "none")  # so a drive under test on Windows does not start itself again
 HEAD = "import sys; sys.path.insert(0, 'tools')\nfrom drive import Drive\nwith Drive(sys.argv[1]) as d:\n"
@@ -124,6 +124,7 @@ if verb == "setup":
     (root / "run.json").write_text(json.dumps({"lane": "dev", "home": str(home), "commit": head, "hostOnly": only, "devYear": "2026",
         "host": {"pid": host["pid"]}, "revitPids": [host["pid"]], "docs": ["A.rvt"],
         "modelCopies": [] if only else [{"source": str(source), "copy": str(root / "docs/A.rvt"), "sourceSha256": ""}]}))
+    if Path("slow-setup.txt").exists(): time.sleep(float(Path("slow-setup.txt").read_text() or 90))
 elif verb == "teardown":
     time.sleep(1.1)  # run names count seconds, and a real teardown takes several
     out("teardown.json", {"hostAlive": False, "livePids": [], "sourceModelsUnchanged": True})
@@ -376,7 +377,7 @@ class StandInTest(unittest.TestCase):
         return process.returncode, calls, said
 
     def leaves_other_owners_alone(self, *kept_and_next):
-        for (keeper, whose), (other, _) in ((ONE, TWO), (BY_HAND, TWO), (JOB, JOB), (JOB, BY_HAND), (BY_HAND, JOB)):
+        for (keeper, whose), (other, _) in ((ONE, TWO), (BY_HAND, TWO), (BY_HAND, JOB)):
             for kept, following in kept_and_next:
                 with self.subTest(keeper=whose, other=other, kept=kept, following=following):
                     shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
@@ -411,6 +412,28 @@ class StandInTest(unittest.TestCase):
                 self.assertEqual((code, calls[0], [c[0] for c in calls]), (0, ["teardown", run], ["teardown", "setup", "teardown"]), said)
         code, _, said = self.owned(JOB[0], "d.check('a drive this one starts has its owner', d.owner and os.environ['JOB_THREAD'] == d.owner)")
         self.assertEqual(code, 0, said)
+
+    def test_a_job_without_a_thread_closes_its_revit_so_the_next_job_sets_up(self):
+        journal = "j = d.root / 'home/Revit/Journals/journal.0001.txt'; j.parent.mkdir(parents=True); j.write_text('last words')"
+        for flags in ((), ("--session", "a"), ("--keep",)):
+            for good in (False, True):
+                with self.subTest(flags=flags, good=good):
+                    shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
+                    for _ in range(2):
+                        code, calls, said = self.owned(JOB[0], journal, f"d.check('it', {good})", flags=flags)
+                        self.assertEqual((code, [c[0] for c in calls]), (0 if good else 1, ["setup", "teardown"]), said)
+                        self.assertNotIn("LEFT OPEN", said)
+                        self.assertEqual(f"CLOSING {calls[0][1]}: fleet did not say which thread" in said, not good or bool(flags), said)
+                        kept = self.checkout / ".artifacts/accept" / calls[0][1] / "ev/Revit-journal.0001.txt"
+                        self.assertEqual(kept.is_file(), not good)
+
+    def test_a_setup_that_ends_in_time_is_not_cut_off_by_the_end_of_its_job(self):
+        (self.checkout / "slow-setup.txt").write_text("8")
+        with unittest.mock.patch.dict(os.environ, JOB_REVIT_SEAT="none", JOB_THREAD="crusade-1", JOB_ENDS=str(time.time() + 240 + 4)):
+            done, calls = self.drive("print('WENT ON')")
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+        self.assertRegex(done.stdout, r"(?m)^PASS 1 setup ")
+        self.assertNotIn("LEFT OPEN", done.stdout)
 
     def test_a_killed_drive_gives_its_session_back(self):
         shared = {"flags": ("--session", "a")}
@@ -461,13 +484,41 @@ class StandInTest(unittest.TestCase):
             ("a job without a Revit seat", "none", ago(3), (), 0, "PASS"),
             ("not a queued job", None, ago(3), (), 0, "PASS"),
         ):
-            with self.subTest(name), unittest.mock.patch.dict(os.environ, {"JOB_REVIT_SEAT": seat} if seat else {}):
+            with self.subTest(name), unittest.mock.patch.dict(os.environ, {"JOB_REVIT_SEAT": seat, "JOB_ENDS": str(time.time() + 900)} if seat else {}):
                 process = self.start("d.check('good', True)", setup=input + "\n    d.setup('--model', 'source.rvt')", flags=flags)
                 out = "".join(process.communicate(timeout=120))
                 self.assertEqual((process.returncode, log.exists()), (code, code == 0), out)
                 self.assertIn(says, out)
                 self.assertEqual("without knowing" in out, name == "input unreadable")
                 log.unlink(missing_ok=True)
+
+    def test_a_drive_closes_its_revit_before_fleet_ends_its_job(self):
+        sleep = [sys.executable, "-c", "import time; time.sleep(90)"]
+        waits = {"a program of the drive's own": f"import subprocess; subprocess.Popen({sleep!r}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.read()",
+                 "a step": f"d.command('wait', *{sleep!r})", "the setup": None}
+        for name, line in waits.items():
+            for flags in ((), ("--session", "a"), ("--keep",)):
+                with self.subTest(name, flags=flags), unittest.mock.patch.dict(os.environ, JOB_REVIT_SEAT="none", JOB_THREAD="crusade-1", JOB_ENDS=str(time.time() + 240 + 4)):
+                    shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
+                    (self.checkout / "slow-setup.txt").touch() if line is None else (self.checkout / "slow-setup.txt").unlink(missing_ok=True)
+                    began = time.monotonic()
+                    done, calls = self.drive(line or "d.check('never', True)", "d.check('never', True)", flags=flags,
+                                             setup="import drive; drive.TO_LAUNCH = 2; d.setup('--model', 'source.rvt')")
+                    self.assertLess(time.monotonic() - began, 30)
+                    self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+                    self.assertNotIn("LEFT OPEN", done.stdout)
+                    verdict = json.loads(next(self.checkout.glob(".artifacts/accept/*/ev/verdict*.json")).read_text(encoding="utf-8"))
+                    self.assertEqual(verdict["verdict"], "FAIL")
+                    self.assertIn("fleet ends this job in 4 minutes", verdict["failure"])
+
+    def test_a_job_with_a_revit_seat_says_when_it_ends(self):
+        for given, code in (({}, 1), ({"JOB_ENDS": str(time.time() + 900)}, 0)):
+            with self.subTest(given), unittest.mock.patch.dict(os.environ, given, JOB_REVIT_SEAT="1"):
+                process = self.start("d.check('good', True)", setup="import drive; drive.desktop_locked = lambda: True; drive.seconds_since_input = lambda: 0; "
+                                                                    "d.setup('--model', 'source.rvt')")
+                said, log = "".join(process.communicate(timeout=60)), self.checkout / "calls.txt"
+                self.assertEqual((process.returncode, log.exists()), (code, code == 0), said)
+                self.assertEqual("$env:JOB_ENDS = " in said, code == 1, said)
 
     def test_any_other_refused_close_fails(self):
         self.drive("d.check('bad', False)")

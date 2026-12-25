@@ -12,7 +12,7 @@ from pathlib import Path
 
 from drive import Drive
 
-with Drive("load-geometry-look") as d:
+with Drive("load-geometry-look", needs="windows") as d:
     plan = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     folder = Path(plan["folder"])
     folder.mkdir(parents=True, exist_ok=True)
