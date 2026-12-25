@@ -152,6 +152,7 @@ async function probeResolvedElement(this: Element | null, mode: Mode): Promise<P
       event.preventDefault();
       event.stopImmediatePropagation();
     };
+    (window as Armed).pePress?.off();
     types.forEach((type) => addEventListener(type, guard, true));
     const end = () => {
       const under = deepHit(at);
@@ -375,7 +376,7 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     const ended = page.evaluate(() => (window as Armed).pePress?.end() ?? null).catch(nothing);
     await pressing;
     await mouse("mouseReleased", p.point);
-    const heldByDialog = new Promise<null>((done) => setTimeout(done, 250, null));
+    const heldByDialog = new Promise<null>((done) => setTimeout(done, 250, null).unref());
     const landed = await Promise.race([judged, ended, heldByDialog]);
     if (landed?.stopped) await page.evaluate(() => (window as Armed).pePress?.off() ?? null);
     if (landed?.stopped) return blocked({ ...p, reason: "covered", hit: landed.hit });
