@@ -31,6 +31,9 @@ Revit when it must), reopens a clean model copy and runs the steps from the top.
 the Host and keeps Revit; the Host's port can change, so read d.origin again, and reload any page left open. When the setup
 arguments, dotnet/Pe.Shared.HostContracts or ts/pnpm-lock.yaml changed, or Revit will not close its active model, it tears
 down and sets up again by itself. Starting any other drive closes what a failed one left open.
+A drive takes over and closes only the runs of its own owner: the thread that queued the job (JOB_THREAD), or whoever starts drives by hand.
+A fleet job that does not know its thread owns only what it started itself. While a run of another owner has its Revit open here, a
+drive that has to set up stops first and names that run, its owner and the teardown command.
 `d.central(name, source, locals=2)` copies a workshared model (an alias or a path; by default the first model of setup), opens
 the copy detached, saves that as a new central and opens locals of it, attached, so they can synchronize with each other and
 never with the real project. It returns {"central": path, "locals": [document rows]}; pass a row wherever a step takes `doc`.
@@ -43,7 +46,7 @@ next drive given the same name takes it over with clean copies of its own models
 such as the year, sets up again, and so does a change to anything Revit is built from that is not C#: a project file, the
 SDK version, an embedded file. End it with the teardown command it prints. One drive at a time: a second one given the
 name of a session in use fails at once and says which drive has it. A drive outside the session that has to set up ends
-every idle run in this checkout, an idle session too, and the session's next drive then starts a new Revit.
+every idle run of its owner in this checkout, an idle session too, and the session's next drive then starts a new Revit.
 `--when-idle <minutes>` is for a desk a person also uses: the drive starts only when nobody has touched its keyboard or mouse for that
 long. At the first touch after that it lets the current step end, starts no other, and closes this run's Revit. Any other failure closes it too,
 also with --session or --keep, and its Revit journals stay in the evidence folder. A step that waits in Python stops at once; a program it runs is left to end, so a setup that has begun can still show Revit.
@@ -60,7 +63,7 @@ A command over its limit is stopped; programs it started can go on until the job
 """
 
 import copy, json, os, re, shutil, subprocess, sys, time, traceback, uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import quote, unquote, urlencode
 
@@ -179,7 +182,9 @@ class Drive:
             at = sys.argv.index("--when-idle")
             self.watch["minutes"] = float(sys.argv[at + 1])
             del sys.argv[at:at + 2]
-        self.given = name
+        if "JOB_REVIT_SEAT" in os.environ:  # fleet sets it for every queued job, but may not say which thread queued it
+            os.environ.setdefault("JOB_THREAD", f"a fleet job without a thread ({uuid.uuid4().hex[:8]})")  # drives this one starts get it too
+        self.given, self.owner = name, os.environ.get("JOB_THREAD")
         self.name, self.verdict = self.session or name, f"verdict-{name}" if self.session else "verdict"
         self.steps: list[dict] = []
         self.peers: list[str] = []
@@ -201,14 +206,22 @@ class Drive:
 
     def end_idle_runs(self) -> None:
         for run in self.left_open():
-            session = read_json(acceptance.run_dir(run) / "ev/open.json").get("session")
-            if session in (None, self.session):
-                self.teardown(run)
-            elif lock := hold(session, self.given):
-                with lock:
-                    self.teardown(run)
-            else:
+            row = read_json(acceptance.run_dir(run) / "ev/open.json")
+            session, owner = row.get("session"), row.get("owner")
+            lock = nullcontext() if session in (None, self.session) else hold(session, self.given)
+            if not lock:
                 print(f"  leaving {run} alone: session {session} is in use by {holder(session)}", flush=True)
+                continue
+            with lock:
+                if owner == self.owner:
+                    self.teardown(run)
+                    continue
+                whose = f"it belongs to {owner or 'a drive started by hand'}"
+                if set(acceptance.load(run).get("revitPids", [])) & set(acceptance.revit_pids()):
+                    with self.step("no Revit of another owner is open here"):
+                        raise Failed(f"{run} still has its Revit open and {whose}, so nothing was set up. "
+                                     f"If its owner is done with it: python tools/acceptance.py teardown {run}")
+                print(f"  leaving {run} alone: {whose}, and its Revit is gone", flush=True)
 
     def opened(self) -> dict:
         record = self.evidence / "open.json"
@@ -217,14 +230,14 @@ class Drive:
     def record(self, args: list[str], ready: bool) -> None:
         (self.root / "ev").mkdir(parents=True, exist_ok=True)
         (self.root / "ev/open.json").write_text(json.dumps(
-            {"drive": self.name, "session": self.session, "args": args, "ready": ready, "driver": os.getpid()}), encoding="utf-8")
+            {"drive": self.name, "session": self.session, "owner": self.owner, "args": args, "ready": ready, "driver": os.getpid()}), encoding="utf-8")
 
     def __enter__(self):
         if self.session and not (lock := hold(self.session, self.given)):
             sys.exit(f"FAIL session {self.session} is in use by {holder(self.session)}. Run this command again when that drive has ended.")
         self.lock = lock if self.session else None
         mine = [run for run in self.left_open() if (row := read_json(acceptance.run_dir(run) / "ev/open.json"))["drive"] == self.name
-                and row.get("session") == self.session]
+                and (row.get("session"), row.get("owner")) == (self.session, self.owner)]
         self.reused = bool(mine)
         self.tag = f"{time.strftime('%H%M%S')}-" if mine else ""
         self.use(mine[-1] if mine else f"{self.name}-{time.strftime('%m%d-%H%M%S')}")

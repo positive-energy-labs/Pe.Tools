@@ -5,7 +5,8 @@ from pathlib import Path
 
 import acceptance
 
-os.environ.pop("JOB_REVIT_SEAT", None)  # these tests may be a queued job themselves
+for name in ("JOB_REVIT_SEAT", "JOB_THREAD"):
+    os.environ.pop(name, None)  # these tests may be a queued job themselves
 os.environ.setdefault("RestoreConfigFile", "none")  # so a drive under test on Windows does not start itself again
 HEAD = "import sys; sys.path.insert(0, 'tools')\nfrom drive import Drive\nwith Drive(sys.argv[1]) as d:\n"
 
@@ -135,6 +136,11 @@ elif verb == "sdk":
     else: answer = {"result": {}}
     out(name + ".json", {"exitCode": 0, **answer})
 """
+
+
+# Who starts a drive: the variables fleet gives its job, and what a refusal calls it. A queued job always has a seat, "none" without a Revit claim.
+ONE, TWO = [({"JOB_REVIT_SEAT": "none", "JOB_THREAD": thread}, thread) for thread in ("crusade-1", "crusade-2")]
+JOB, BY_HAND = ({"JOB_REVIT_SEAT": "none"}, "a fleet job without a thread"), ({}, "a drive started by hand")
 
 
 class StandInTest(unittest.TestCase):
@@ -357,6 +363,54 @@ class StandInTest(unittest.TestCase):
         self.assertEqual((holder.wait(60), holder.poll()), (0, 0))
         done, calls = self.drive("d.check('good', True)")
         self.assertEqual([(c[0], c[1] == mine) for c in calls], [("teardown", True), ("setup", False), ("teardown", False)])
+
+    def owned(self, owner, *lines, revit=True, **given):
+        """One drive started by `owner`, given as fleet's variables. The runs' own Revit is this process; process 1 is a Revit that no run
+        here started, such as the owner's."""
+        setup = f"acceptance.revit_pids = lambda: {[os.getpid(), 1] if revit else [1]}; d.setup('--model', 'source.rvt')"
+        with unittest.mock.patch.dict(os.environ, owner):
+            process = self.start(*lines, setup=setup, **given)
+        said, log = "".join(process.communicate(timeout=120)), self.checkout / "calls.txt"
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        log.unlink(missing_ok=True)
+        return process.returncode, calls, said
+
+    def leaves_other_owners_alone(self, *kept_and_next):
+        for (keeper, whose), (other, _) in ((ONE, TWO), (BY_HAND, TWO), (JOB, JOB), (JOB, BY_HAND), (BY_HAND, JOB)):
+            for kept, following in kept_and_next:
+                with self.subTest(keeper=whose, other=other, kept=kept, following=following):
+                    shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
+                    code, calls, said = self.owned(keeper, "d.check('bad', False)", **kept)
+                    self.assertEqual((code, [c[0] for c in calls]), (1, ["setup"]), said)
+                    run = calls[0][1]
+                    if kept == following:
+                        time.sleep(1.1)  # run names count seconds
+                    code, calls, said = self.owned(other, "d.check('never', True)", **following)
+                    self.assertEqual((code, calls), (1, []), said)
+                    for part in (run, whose, f"python tools/acceptance.py teardown {run}"):
+                        self.assertIn(part, said)
+                    code, calls, said = self.owned(other, "d.check('good', True)", revit=False, **following)
+                    self.assertEqual((code, calls[0][0], run in [c[1] for c in calls]), (0, "setup", False), said)
+                    self.assertIn(f"leaving {run} alone", said)
+
+    def test_a_drive_leaves_another_owners_run_alone(self):
+        self.leaves_other_owners_alone(({"name": "x"}, {"name": "x"}), ({"name": "x"}, {"name": "y"}))
+
+    def test_a_drive_leaves_another_owners_session_alone(self):
+        session = {"flags": ("--session", "a")}
+        self.leaves_other_owners_alone((session, session), (session, {"name": "y"}))
+
+    def test_a_drive_takes_over_and_ends_the_runs_of_its_own_owner(self):
+        for owner, whose in (ONE, BY_HAND):
+            with self.subTest(whose):
+                shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
+                run = self.owned(owner, "d.check('bad', False)", name="x")[1][0][1]
+                code, calls, said = self.owned(owner, "d.check('bad', False)", name="x")
+                self.assertEqual((code, {c[0] for c in calls}, {c[1] for c in calls}), (1, {"sdk"}, {run}), said)
+                code, calls, said = self.owned(owner, "d.check('good', True)", name="y")
+                self.assertEqual((code, calls[0], [c[0] for c in calls]), (0, ["teardown", run], ["teardown", "setup", "teardown"]), said)
+        code, _, said = self.owned(JOB[0], "d.check('a drive this one starts has its owner', d.owner and os.environ['JOB_THREAD'] == d.owner)")
+        self.assertEqual(code, 0, said)
 
     def test_a_killed_drive_gives_its_session_back(self):
         shared = {"flags": ("--session", "a")}

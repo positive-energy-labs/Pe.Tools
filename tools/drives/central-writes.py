@@ -72,7 +72,7 @@ def windows(command):
     return subprocess.run(["pwsh", "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=60)
 
 
-with Drive("central-writes") as d:
+with Drive("central-writes", needs="windows") as d:
     d.setup("--year", "2026", "--model", "snowdon-26=A.rvt")
     d.serve_pages()
     d.document()
