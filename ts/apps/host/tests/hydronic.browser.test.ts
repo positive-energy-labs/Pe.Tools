@@ -215,8 +215,10 @@ test("Chromium: Hydronic keeps limits and diameters, records one, shares its res
   try {
     await open();
     await expect.poll(grid).toHaveLength(4);
-    expect((await grid())[1]!.slice(0, 4)).toEqual(["Pipe Types 101", "25", "25", "Too small"]);
-    expect((await grid())[1]![7]).toBe("40");
+    await expect
+      .poll(async () => (await grid())[1]?.slice(0, 4))
+      .toEqual(["Pipe Types 101", "25", "25", "Too small"]);
+    await expect.poll(async () => (await grid())[1]?.[7]).toBe("40");
 
     expect(await valueOf(pod.LIMIT(2))).toBe("500");
     expect(await text()).toContain("From the firm setting");
