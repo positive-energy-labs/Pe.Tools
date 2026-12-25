@@ -139,14 +139,8 @@ const factFeedLayer = Layer.effectDiscard(
     let sessions = new Set<string>();
     let lastComplete: boolean | undefined;
     let rosterInitialized = false;
-    const rowSignature = (doc: FleetDocument) =>
-      [
-        openStamp(doc),
-        doc.isActive,
-        doc.title,
-        doc.projectHome ?? "",
-        JSON.stringify(doc.projectBinding ?? null),
-      ].join("\0");
+    const projectSignature = ({ projectHome, projectBinding }: FleetDocument) =>
+      JSON.stringify([projectHome ?? null, projectBinding ?? null]);
     const fleetDeps = (event: FleetEvent): ReadonlyArray<FeedDep> => {
       if (event.type === "document-changed") {
         const moved = new Set<FeedDep>([feedDep.inventory]);
@@ -172,7 +166,9 @@ const factFeedLayer = Layer.effectDiscard(
       for (const [key, before] of opens) {
         const now = next.get(key);
         if (!now || openStamp(now) !== openStamp(before)) touch(before);
-        else if (rowSignature(now) !== rowSignature(before)) metadataChanged = true;
+        else if (projectSignature(now) !== projectSignature(before)) touch(now);
+        else if (now.title !== before.title || now.isActive !== before.isActive)
+          metadataChanged = true;
       }
       for (const [key, now] of next) {
         const before = opens.get(key);

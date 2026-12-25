@@ -772,7 +772,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
   );
 
   effectTest(
-    "P-082 (FL2/FL4/FL5): metadata-only roster changes (title/isActive/projectHome), document-changed, and session-set changes each invalidate inventory",
+    "P-082 (FL2/FL4/FL5): title, isActive, projectHome, document-changed and session-set changes each invalidate inventory; only projectHome and document-changed invalidate the document",
     () =>
       Effect.gen(function* () {
         const makeSession = (sessionId: string): RevitSessionRef => ({
@@ -907,7 +907,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           const afterHomeDoc = { ...afterActiveDoc, projectHome: "/projects/b" };
           yield* mem.controls.revit.pushEvent(s1.sessionId, frame(4, afterHomeDoc));
           expect(yield* waitUntilMoved(clock, beforeHome, feedDep.inventory)).toBe(true);
-          expect(yield* clock.moved(beforeHome, [feedDep.document(DOC_A)])).toBe(false);
+          expect(yield* clock.moved(beforeHome, [feedDep.document(DOC_A)])).toBe(true);
 
           const beforeChange = yield* clock.last;
           const afterChangeDoc = { ...afterHomeDoc, changeRevision: 2 };

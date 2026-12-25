@@ -6,10 +6,10 @@ import { ductsDesign, ductsDocumentSchema } from "@pe/ducts-contract/system-work
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { product } from "@pe/ducts-contract/product";
 import { fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
-import { bindWork, documentKeySchema, feedDep, type DocumentKey } from "@pe/host-contracts/agent";
+import { bindWork, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { HomeRead, RevitRead, WorkRead } from "@pe/host-core";
 import { Readings } from "@pe/host-core/readings";
-import { defineRead, recordFeedDep } from "@pe/host-core/reads";
+import { defineRead } from "@pe/host-core/reads";
 import { toSettingTierReads } from "@pe/host-internal/product-command";
 import { Effect } from "effect";
 import { readDuctCatalogs, type CatalogReading } from "./catalog-reader.ts";
@@ -40,7 +40,6 @@ export {
 };
 
 const ductHomes = Effect.fn("Ducts.homes")(function* (target: DocumentKey | null) {
-  if (target) yield* recordFeedDep(feedDep.inventory);
   const homes = yield* HomeRead;
   const tiers = yield* homes.tiers("ducts", target);
   return { tiers, catalogs: readDuctCatalogs(homes, tiers) };

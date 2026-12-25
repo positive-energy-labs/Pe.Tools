@@ -13,6 +13,7 @@ import { BridgeWireFields } from "@pe/host-contracts/pe-revit-contract";
 import {
   ActionJournal,
   ContentStore,
+  FactClock,
   FeedDeps,
   HeavyReadCache,
   ReadDoor,
@@ -55,6 +56,8 @@ const boot = Effect.gen(function* () {
   const systems = [...snapshot.systems, { ...snapshot.systems[0]!, id: 901, name: "RA" }];
   const memory = createInMemoryTestLayer();
   const model = {
+    title: "Ducts",
+    asksProjectHome: false,
     projectHome: null as string | null,
     atTables: Effect.void,
     atRoster: Effect.void as Effect.Effect<unknown>,
@@ -83,11 +86,11 @@ const boot = Effect.gen(function* () {
         documents: [
           {
             key,
-            projectHome: model.projectHome,
+            ...(model.asksProjectHome ? {} : { projectHome: model.projectHome }),
             source: model.current.source,
             fence: model.current.fence,
             openId: fence.openId,
-            title: "Ducts",
+            title: model.title,
             isActive: true,
             changeRevision: model.current.revision,
           },
@@ -619,6 +622,58 @@ effectTest("walkOwnerKey normalizes default search bounds and excludes engineeri
     expect(sysBare).toBe(sysExplicit);
     expect(sysWider).not.toBe(sysBare);
   }),
+);
+
+effectTest(
+  "duct catalogs refresh when Revit answers that there is no project folder and when one arrives, and stay put when the same folder is repeated or the title changes",
+  () =>
+    Effect.gen(function* () {
+      const { ctx, model, memory, catchUp, readProjectHome } = yield* boot;
+      const project = memory.controls.content.registerPointer("Projects/Fans");
+      const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+      const store = Context.get(ctx, ContentStore);
+      for (const [name, value] of [
+        ["catalog.json", price],
+        ["lbp.pdf", "PDF"],
+      ] as const)
+        yield* store.write({ ...project, relPath: `Catalogs/price/${name}` }, encode(value), {
+          priorSha256: null,
+        });
+      const clock = Context.get(ctx, FactClock);
+      const movedSince = (seq: number, deps: Parameters<typeof clock.moved>[1]) =>
+        Effect.repeat(Effect.andThen(Effect.yieldNow, clock.moved(seq, deps)), {
+          until: Boolean,
+          times: 80,
+        });
+      const catalogs = Context.get(ctx, ReadDoor)
+        .value({ read: ductsCoreReads.catalogs.key, args: { target: key } })
+        .pipe(Effect.provideService(RequestIdentity, identity));
+      const tables = (value: unknown) => ductsCoreReads.catalogs.output.parse(value).tables;
+
+      model.asksProjectHome = true;
+      const beforeAnswer = yield* clock.last;
+      const held = yield* catalogs;
+      expect(tables(held.value)).toEqual({});
+      expect(held.deps).toContain(feedDep.document(key));
+      expect(held.deps).not.toContain(feedDep.inventory);
+
+      yield* readProjectHome;
+      expect(yield* movedSince(beforeAnswer, [feedDep.document(key)])).toBe(true);
+
+      const beforeBound = yield* clock.last;
+      model.projectHome = "Projects/Fans";
+      yield* readProjectHome;
+      expect(yield* movedSince(beforeBound, held.deps)).toBe(true);
+      const { value, deps } = yield* catalogs;
+      expect(tables(value)["price-lbp-15a"]?.home.tier).toBe("project");
+
+      const beforeRepeat = yield* clock.last;
+      yield* readProjectHome;
+      model.title = "Ducts renamed";
+      yield* catchUp;
+      expect(yield* movedSince(beforeRepeat, [feedDep.inventory])).toBe(true);
+      expect(yield* clock.moved(beforeRepeat, deps)).toBe(false);
+    }),
 );
 
 effectTest("fan plan binds the same project tables and firm layer as the registered read", () =>
