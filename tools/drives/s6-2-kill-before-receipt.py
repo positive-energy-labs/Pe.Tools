@@ -9,26 +9,28 @@ from drive import Drive
 
 KILL = 'Transact("Edit before kill", () => doc.ProjectInformation.Name = "__pe_killed__"); System.Diagnostics.Process.GetCurrentProcess().Kill();'
 EDIT = """
-var wall = new FilteredElementCollector(doc).OfClass(typeof(Wall)).FirstElementId();
-var uniqueId = doc.GetElement(wall).UniqueId;
-Transact("Delete one wall", () => doc.Delete(wall));
+var one = new FilteredElementCollector(doc).WhereElementIsNotElementType()
+    .WherePasses(new ElementMulticategoryFilter(new[] { BuiltInCategory.OST_Walls, BuiltInCategory.OST_DuctCurves })).FirstElement();
+if (one is null) throw new InvalidOperationException("The model needs a wall or a duct to delete.");
+var uniqueId = one.UniqueId;
+Transact("Delete one element", () => doc.Delete(one.Id));
 Result(new { uniqueId });
 """
 
 with Drive("s6-2-kill") as d:
-    d.setup("--model", f"{sys.argv[1]}=A.rvt")
+    d.setup("--year", "2026", "--model", f"{sys.argv[1]}=A.rvt")
     doc = d.document()
 
     def run(name, code):
         return {"id": str(uuid.uuid4()), "key": "scripting.execute", "target": doc.get("target", doc), "input": {
             "workspaceKey": "default", "scriptContent": code, "sourceName": f"{name}.cs", "timeoutSeconds": 60, "rollback": False}}
 
-    receipt = d.act("delete one wall", "scripting.execute", run("delete", EDIT)["input"], doc)
+    receipt = d.act("delete one wall or duct", "scripting.execute", run("delete", EDIT)["input"], doc)
     gone = receipt["result"]["data"]["uniqueId"]
     record = next(step["touched"]["record"] for step in receipt["steps"] if step.get("touched", {}).get("kind") == "wrote")
     d.keep("record", record)
     named = [element["uniqueId"] for element in record["deleted"]["elements"]]
-    d.check("the deleted wall is named by UniqueId, or counted unknown and never guessed",
+    d.check("the deleted element is named by UniqueId, or counted unknown and never guessed",
             gone in named or record["deleted"]["unknown"] >= 1, record["deleted"])
     d.check("the record names the model state before and after", record["before"] and record["after"]
             and record["before"]["basis"]["revision"] < record["after"]["basis"]["revision"], record)

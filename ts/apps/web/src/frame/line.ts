@@ -12,7 +12,7 @@ export type LineEvent =
   | { kind: "slot"; slot: SlotName; refusal: string | null }
   | { kind: "walk"; slot: SlotName }
   | { kind: "close"; slot: SlotName }
-  | { kind: "address" }
+  | { kind: "address"; from: LineState }
   | { kind: "find-close" }
   | { kind: "find-open"; text?: string };
 
@@ -31,7 +31,7 @@ export function line(state: LineState, event: LineEvent): LineState {
     case "close":
       return state.picker === event.slot ? LINE_START : state;
     case "address":
-      return LINE_START;
+      return state === event.from ? LINE_START : state;
   }
 }
 

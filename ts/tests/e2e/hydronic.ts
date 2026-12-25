@@ -28,13 +28,19 @@ try {
         run,
       ),
     );
-  const said = () => inPage(`doc?.querySelector("article")?.innerText.slice(0, 900) ?? ""`);
+  const said = () =>
+    inPage(`(() => {
+      const whole = doc?.querySelector("article");
+      if (!whole) return "";
+      const listed = [...whole.querySelectorAll("select")].map((select) => select.innerText).filter(Boolean);
+      return listed.reduce((text, names) => text.replace(names, ""), whole.innerText);
+    })()`);
   const wait = async (what: string, ok: () => Promise<boolean>) => {
     try {
       await until(what, ok, Number(process.env.E2E_WAIT_MS ?? 300_000));
     } catch (error) {
       await input.shot(join(out, "hydronic-failed.png"));
-      throw new Error(`${what}. The Page says: ${await said()}`, { cause: error });
+      throw new Error(`${what}. The Page says: ${(await said()).slice(0, 900)}`, { cause: error });
     }
     log(`PASS ${what}`);
   };
@@ -60,9 +66,9 @@ try {
 
   if (step === "undo") {
     const posted = await inPage(`(async () => {
-      const { capabilities } = await win.pe.find("undo", { kind: "revit" });
+      const { capabilities, sources } = await win.pe.find("undo", { kind: "revit" });
       const undo = capabilities.find(({ key }) => /undo/i.test(key));
-      if (!undo) return { found: capabilities.map(({ key }) => key) };
+      if (!undo) return { found: capabilities.map(({ key }) => key), sources };
       await win.pe.do(undo.key);
       return { key: undo.key };
     })()`);
@@ -105,6 +111,7 @@ try {
         !(await inPage(`doc.querySelector("article").innerText.includes("Needs review")`)),
         "flagged before anything changed",
       );
+    await says(`the recorded ${next} mm is shown again`, `${next} mm by `);
     await input.shot(join(out, `hydronic-${step}.png`));
   } else {
     const choice = await inPage(`(() => {
@@ -127,11 +134,21 @@ try {
       `[...${row}.querySelector("select").options].findIndex((option) => Number(option.value) === ${choice.next})`,
     );
     for (let at = 0; at < steps; at++) await input.press("ArrowDown");
-    const chosen = () => inPage(`(await win.pe.cells()).elements("chosen")`);
+    const chosen = () =>
+      inPage(
+        `win.pe.cells().then((cells) => cells.elements("chosen"), (error) => { if (/changed while reading/.test(error.message)) return []; throw error; })`,
+      );
     await wait(`${choice.pipe} is chosen at ${choice.next} mm`, async () =>
       (await chosen()).some(({ value }: { value: number }) => value === choice.next),
     );
+    await wait(`the grid shows ${choice.next} mm`, () =>
+      page.evaluate(
+        (size) => new RegExp(`(^|\\s)${size}(\\s|$)`).test(document.body.innerText),
+        String(choice.next).replace(".", "\\."),
+      ),
+    );
     const [{ element }] = await chosen();
+    assert.ok(element, "the choice cannot be read once the grid has settled");
     await focus(`doc.querySelector("article > label input")`);
     for (const key of "Hydronic drive") await input.press(key);
     await focus(button("Record", row));
