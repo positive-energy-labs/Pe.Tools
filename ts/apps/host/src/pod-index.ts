@@ -116,6 +116,17 @@ const DEBRIS = new Set(
   ".state output bin obj node_modules .git .vs .idea .cache cache dist .artifacts".split(" "),
 );
 const ENTRYPOINT_KEYS = new Set(["sourcePath", "name", "description", "icon"]);
+const MANIFEST_KEYS = new Set([
+  "schemaVersion",
+  "id",
+  "name",
+  "version",
+  "description",
+  "entrypoints",
+  "for",
+  "cells",
+  "readings",
+]);
 
 export class PackageDiscoveryExceeded extends Error {
   readonly code = "pod.discovery.exceeded";
@@ -379,6 +390,14 @@ async function readPackageDirectory(
   if (!manifest) throw Error("Pod has no admitted pod.json.");
   const value = parseJson(manifest.bytes);
   packageIdSchema.parse(value?.id);
+  const unknownKeys = Object.keys(value).filter((key) => !MANIFEST_KEYS.has(key));
+  if (unknownKeys.length)
+    diagnostics.push({
+      code: "UnknownManifestField",
+      path: "pod.json",
+      message: `Unknown top-level pod.json ${unknownKeys.length === 1 ? "field" : "fields"}: ${unknownKeys.join(", ")}.`,
+      severity: "warning",
+    });
   const entrypoints = parseEntrypoints(value.entrypoints, members, diagnostics);
   const contributions = members.flatMap((m) => {
     const kind = memberKind(m.path, entrypoints);
@@ -436,19 +455,40 @@ type HomeCache = {
 const homeCache = new Map<string, HomeCache>();
 let cacheEpoch = 0;
 
-async function homeManifests(podsRoot: string): Promise<Record<string, string>> {
+const statMember = (dir: string, rel: string) =>
+  lstat(join(dir, rel)).then(
+    ({ mtimeMs, size }) => `${rel}:${mtimeMs}:${size}`,
+    (error: NodeJS.ErrnoException) => `${rel}:${String(error.code)}`,
+  );
+
+const podStamp = async (dir: string, manifest: string, members: readonly PackageMember[]) => {
+  const others = members.map((m) => m.path).filter((p) => p !== "pod.json");
+  return others.length
+    ? [manifest, ...(await Promise.all(others.map((p) => statMember(dir, p))))].join("\n")
+    : manifest;
+};
+
+async function homeManifests(
+  podsRoot: string,
+  known: readonly AdmittedPackage[] = [],
+): Promise<Record<string, string>> {
   const missing = (error: NodeJS.ErrnoException) =>
     error.code === "ENOENT" || error.code === "ENOTDIR" ? [] : Promise.reject(error);
+  const knownByDir = new Map(known.map((p) => [rootKey(p.directory), p]));
   const entries: Dirent[] = await readdir(podsRoot, { withFileTypes: true }).catch(missing);
   const found = await Promise.all(
     entries.map(async (entry) => {
       if (entry.isSymbolicLink()) return [[entry.name, "link"]];
       if (!entry.isDirectory()) return [];
-      return lstat(join(podsRoot, entry.name, "pod.json")).then(
-        ({ mtimeMs, size }) => [[entry.name, `${mtimeMs}:${size}`]],
+      const dir = join(podsRoot, entry.name);
+      const manifest = await lstat(join(dir, "pod.json")).then(
+        ({ mtimeMs, size }) => `pod.json:${mtimeMs}:${size}`,
         (error: NodeJS.ErrnoException) =>
-          error.code === "ENOENT" ? [] : [[entry.name, String(error.code)]],
+          error.code === "ENOENT" ? undefined : String(error.code),
       );
+      if (manifest === undefined) return [];
+      const pod = knownByDir.get(rootKey(dir));
+      return [[entry.name, pod ? await podStamp(dir, manifest, pod.members) : manifest]];
     }),
   );
   return Object.fromEntries(found.flat());
@@ -469,7 +509,9 @@ async function walkPodsHome(
       const dir = join(podsRoot, folder);
       try {
         if (manifest === "link") throw Error("Pod folders cannot be links.");
-        packages.push(await readPackageDirectory(dir, folder, signal));
+        const pod = await readPackageDirectory(dir, folder, signal);
+        manifests[folder] = await podStamp(dir, manifest, pod.members);
+        packages.push(pod);
       } catch (err) {
         signal.throwIfAborted();
         const prior = priorByDir.get(rootKey(dir));
@@ -821,7 +863,11 @@ export function createPodIndex(
   const catchUp = async () => {
     const live = await Promise.all(
       productPodsRoots().map(
-        async (root) => [rootKey(root), await homeManifests(root).catch(() => undefined)] as const,
+        async (root) =>
+          [
+            rootKey(root),
+            await homeManifests(root, current.packages).catch(() => undefined),
+          ] as const,
       ),
     );
     const behind = () =>

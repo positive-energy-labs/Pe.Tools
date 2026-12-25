@@ -376,3 +376,27 @@ test("a Pod publishes only names under its own id, and never one an operation or
   expect(heard).toHaveLength(2);
   expect(registry.publishes("mep.sizing")).toBe(false);
 });
+
+test("unknown top-level pod.json fields emit a warning diagnostic", async () => {
+  const h = await open();
+  h.write("typo", {
+    For: { title: "M", probes: [{ elementId: 1, uniqueId: "u" }] },
+    extraKey: true,
+  });
+  await h.index.refresh();
+  const pod = h.index.listing().packages.find((p) => p.id === "typo");
+  expect(pod).toBeDefined();
+  expect(pod!.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        code: "UnknownManifestField",
+        path: "pod.json",
+        severity: "warning",
+        message: expect.stringContaining("For"),
+      }),
+    ]),
+  );
+  expect(pod!.diagnostics.find((d) => d.code === "UnknownManifestField")?.message).toContain(
+    "extraKey",
+  );
+});
