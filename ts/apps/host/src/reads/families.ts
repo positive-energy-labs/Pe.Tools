@@ -54,6 +54,15 @@ function familiesValue({ work, catalog, observation, receipts }: ViewInputs) {
   const families = observation?.result.families ?? [];
   const { rows, params } = matrixModel(families);
   const pivot = buildPivot(rows, params, families);
+  const unread = families.flatMap((family) => {
+    const [first, ...more] = family.issues.filter(
+      (issue) => issue.severity === "Error" && issue.code !== "FamilyNotEditable",
+    );
+    const rest = more.length ? ` Plus ${more.length} more.` : "";
+    return first ? `${family.familyName} (${first.message}${rest})` : [];
+  });
+  const count = unread.length === 1 ? "1 family was" : `${unread.length} families were`;
+  const message = `${count} not fully read: ${unread.join("; ")}`;
   return {
     familiesWork: work,
     catalog: {
@@ -68,20 +77,23 @@ function familiesValue({ work, catalog, observation, receipts }: ViewInputs) {
     ...splitRows(rows),
     params,
     ...pivot,
-    outcomes: receipts
-      .filter((r) => r.key === "families.apply")
-      .map((r) => {
-        const outcome = applyOutcome(
-          actionReceiptSchema.parse(r),
-          work.scope.edit?.value.familyNames ?? [],
-        );
-        const tally = r.state === "succeeded" ? applyTally(actionReceiptSchema.parse(r)) : null;
-        return {
-          id: r.id,
-          kind: outcome ? ("error" as const) : ("advisory" as const),
-          message: outcome?.message ?? `${tally?.converged ?? 0} families converged`,
-        };
-      }),
+    outcomes: [
+      ...(unread.length ? [{ id: "families-unread", kind: "error" as const, message }] : []),
+      ...receipts
+        .filter((r) => r.key === "families.apply")
+        .map((r) => {
+          const outcome = applyOutcome(
+            actionReceiptSchema.parse(r),
+            work.scope.edit?.value.familyNames ?? [],
+          );
+          const tally = r.state === "succeeded" ? applyTally(actionReceiptSchema.parse(r)) : null;
+          return {
+            id: r.id,
+            kind: outcome ? ("error" as const) : ("advisory" as const),
+            message: outcome?.message ?? `${tally?.converged ?? 0} families converged`,
+          };
+        }),
+    ],
     activeReadId: (() => {
       const running = receipts
         .filter((r) => r.key === "families.read" && ["running", "waiting"].includes(r.state))
