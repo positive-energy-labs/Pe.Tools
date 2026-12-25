@@ -277,6 +277,10 @@ class StandInTest(unittest.TestCase):
                 self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
                 self.assertIn("a person is using this computer again", done.stdout)
                 self.assertNotIn("LEFT OPEN", done.stdout)
+        done, calls = self.drive("d.check('good', True)", "def unknown(): raise drive.Failed('cannot tell')", "drive.seconds_since_input = unknown",
+                                 "d.check('never', True)", setup=quiet(25), flags=flags)
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+        self.assertNotIn("LEFT OPEN", done.stdout)
 
     def test_any_other_refused_close_fails(self):
         self.drive("d.check('bad', False)")
