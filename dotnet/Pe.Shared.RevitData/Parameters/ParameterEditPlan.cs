@@ -95,7 +95,7 @@ public static class ParameterEditPlan {
 
     private static (long, long) Key(ParameterTarget target) => (target.ElementId, target.ParameterId);
 
-    private static (string?, string?, bool) Payload(ParameterValueEdit edit) => (edit.Value, edit.Unit, edit.RawInternal);
+    private static (string?, string?, bool, bool) Payload(ParameterValueEdit edit) => (edit.Value, edit.Unit, edit.RawInternal, edit.Clear);
 
     private sealed class UnionFind {
         private readonly Dictionary<int, int> parent = [];

@@ -362,6 +362,27 @@ public sealed class ScheduleCellBindingProofTests {
             }, groupedRows: true);
     }
 
+    [Test]
+    public void Shared_write_f_reports_what_revit_kept_for_every_element_of_a_grouped_cell(UIApplication uiApplication) {
+        RunWithBoundSchedule(uiApplication, "Grouped Kept Proof",
+            nameof(this.Shared_write_f_reports_what_revit_kept_for_every_element_of_a_grouped_cell),
+            includeCombinedAndCount: false,
+            (projectDocument, fixture, entry) => {
+                var row = BoundDataRows(entry).Single();
+                var mark = BindingFor(entry, row, "Mark");
+                var leaves = projectDocument.ApplyReviewedScheduleCells(new ScheduleCellApplyRequest(
+                    entry.ScheduleId, entry.ScheduleUniqueId, [new(row.RowNumber, mark.ColumnNumber, mark, "PE-GROUP")]))
+                    .Results.Single().ParameterResults;
+                Assert.Multiple(() => {
+                    Assert.That(leaves.Select(leaf => leaf.Kept!.UniqueId), Is.EquivalentTo(
+                        fixture.InstanceIds.Select(id => projectDocument.GetElement(id.ToElementId()).UniqueId)));
+                    Assert.That(leaves.Select(leaf => leaf.Kept!.RawValue), Is.All.EqualTo("PE-GROUP"));
+                    Assert.That(leaves.Select(leaf => leaf.Current!.RawValue), Is.EquivalentTo(new[] { MarkA, MarkB }));
+                    Assert.That(leaves.Select(leaf => leaf.CanPutBack), Is.All.True);
+                });
+            }, groupedRows: true);
+    }
+
     private static void SetMarks(Document document, BindingFixture fixture, string value) {
         using var transaction = new Transaction(document, "Set marks");
         _ = transaction.Start();

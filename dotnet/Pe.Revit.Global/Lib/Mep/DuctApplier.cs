@@ -485,7 +485,7 @@ public static class DuctApplier {
             if (owner is not FamilySymbol type)
                 reason = $"'{owner?.Name ?? set.Key.ToString(CultureInfo.InvariantCulture)}' owns the parameter and is not a family type; a write there moves elements this Work does not name";
             else {
-                var members = new FilteredElementCollector(doc).WherePasses(new FamilyInstanceFilter(doc, type.Id)).ToElements();
+                var members = ParameterValueApplier.PlacedUnits(type);
                 var unnamed = members.Where(m => !value.ContainsKey(m.Id.Value())).ToList();
                 if (unnamed.Count > 0)
                     reason = $"type '{type.FamilyName}: {type.Name}' holds this parameter for {members.Count} units; the request names {set.Count()} and would also move {string.Join(", ", unnamed.Select(Unit))}. Stage every unit of the type with one value, or give the family an instance parameter";
@@ -505,26 +505,20 @@ public static class DuctApplier {
     public static DuctFanParameterCohort? ParameterCohort(Document doc, long elementId, string name, string basis, Func<FamilySymbol, IList<Element>>? membersOf = null) {
         var e = doc.GetElement(elementId.ToElementId());
         if (e is null) return null;
-        var p = ResolveFanParameter(e, name);
+        var p = ParameterValueApplier.FindOnUnitOrType(e, name);
         if (p is null) return null;
         var owner = p.Element;
         var instance = owner.Id == e.Id;
         var members = instance ? new List<Element> { e }
-            : owner is FamilySymbol type ? (membersOf ?? (t => TypeMembers(doc, t)))(type) : new List<Element>();
+            : owner is FamilySymbol type ? (membersOf ?? ParameterValueApplier.PlacedUnits)(type) : new List<Element>();
         return new DuctFanParameterCohort(p.Definition.Name,
             new DuctParameterOwner(instance ? DuctParameterOwnerKind.Instance : DuctParameterOwnerKind.Type, owner.Id.Value()),
             members.OrderBy(m => m.Id.Value()).Select(m => new DuctParameterMember(m.Id.Value(), m.UniqueId)).ToList(),
             basis, members.Count > 0 && members.Any(m => m.Id == e.Id));
     }
 
-    internal static IList<Element> TypeMembers(Document doc, FamilySymbol type) =>
-        new FilteredElementCollector(doc).OfCategoryId(type.Category.Id).WherePasses(new FamilyInstanceFilter(doc, type.Id)).ToElements();
-
     private static Item Equipment(Document doc, DuctEquipmentWrite w, DuctParameterSlots slots) =>
         FanParameter(doc, "equipment", w.Id, w.ExternalStaticInWg, slots.RequiredEsp!, nameof(DuctParameterSlots.RequiredEsp), SpecTypeId.HvacPressure, InWg, "in-wg", "static");
-
-    internal static Parameter? ResolveFanParameter(Element e, string name) =>
-        e.LookupParameter(name) ?? (e as FamilyInstance)?.Symbol?.LookupParameter(name);
 
     internal static DuctWriteTargetState TargetState(Parameter? p, ForgeTypeId spec) =>
         p is null ? DuctWriteTargetState.Missing
@@ -538,7 +532,7 @@ public static class DuctApplier {
     private static Item FanParameter(Document doc, string kind, long id, double value, string name, string slot, ForgeTypeId spec, ForgeTypeId unit, string unitText, string noun) {
         var e = doc.GetElement(id.ToElementId());
         if (e is null) return new Item(id, kind, null).Refuse($"element {id} is not in the document");
-        var p = ResolveFanParameter(e, name);
+        var p = ParameterValueApplier.FindOnUnitOrType(e, name);
         var where = p is null || p.Element.Id == e.Id ? "instance" : "type";
         var item = new Item(id, kind, p is { HasValue: true, StorageType: StorageType.Double } ? $"{Shown(p, unit):0.####} {unitText}" : p is null ? null : "unset") { Element = e, Owner = p?.Element.Id, Parameter = p?.Definition.Name ?? name, Scope = where };
         if (e.Category.ToBuiltInCategory() != BuiltInCategory.OST_MechanicalEquipment) return item.Refuse($"not mechanical equipment ({e.Category?.Name ?? "no category"})");

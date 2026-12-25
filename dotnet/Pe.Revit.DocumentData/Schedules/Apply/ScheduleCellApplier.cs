@@ -33,13 +33,15 @@ public static class ScheduleCellApplier {
         var result = ApplyCore(document, schedule, request, cancellationToken);
         if (result.AppliedParameterWrites == 0) return result;
         var commitFailures = new List<(bool IsError, string Message)>();
-        if (ParameterValueApplier.Commit(transaction, commitFailures) is { } reason)
-            result = result with {
+        result = ParameterValueApplier.Commit(transaction, commitFailures) is { } reason
+            ? result with {
                 AppliedCells = 0, AppliedParameterWrites = 0,
                 Results = result.Results.Select(cell => cell.Ok ? cell with {
                     Ok = false, Error = reason, ParameterResults = ParameterValueApplier.NotKept([cell.ParameterResults], reason)[0]
                 } : cell).ToList()
-            };
+            }
+            : result with { Results = result.Results.Select(cell => cell with {
+                ParameterResults = ParameterValueApplier.WithKept(document, cell.ParameterResults) }).ToList() };
         return result with { Diagnostics = result.Diagnostics.Concat(commitFailures.Select(failure =>
             new RevitDataIssue("ScheduleCellApplyCommitFailure", failure.IsError ? RevitDataIssueSeverity.Error : RevitDataIssueSeverity.Warning,
                 failure.Message))).ToList() };

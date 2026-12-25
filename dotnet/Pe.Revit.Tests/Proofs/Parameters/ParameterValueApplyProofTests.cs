@@ -403,6 +403,180 @@ public sealed class ParameterValueApplyProofTests {
             });
     }
 
+    [Test]
+    public void Shared_write_a_reports_what_revit_holds_when_it_shows_the_value_differently(UIApplication uiApplication) {
+        RunWithPlacedInstances(uiApplication, "SharedWriteA", (doc, fixture) => {
+            var length = doc.GetElement(fixture.InstanceIds[0].ToElementId()).LookupParameter(LengthParameterName)!.Id.Value();
+            const string sent = "1.2345678901234567";
+            var results = ApplyReviewed(doc,
+                new ParameterValueEdit(fixture.InstanceIds[0], length, Value: sent, RawInternal: true),
+                new ParameterValueEdit(fixture.InstanceIds[0], MarkParameterId, Value: "PE  SPACED ")).Results;
+            foreach (var result in results)
+                TestContext.WriteLine($"sent {result.ParsedRaw}; kept raw '{result.Kept?.RawValue}', shown '{result.Kept?.DisplayValue}'");
+            Assert.Multiple(() => {
+                foreach (var result in results) Assert.That(result.Kept, Is.EqualTo(Live(doc, result.Kept!)), result.Error);
+                Assert.That(double.Parse(results[0].Kept!.RawValue!, System.Globalization.CultureInfo.InvariantCulture),
+                    Is.EqualTo(double.Parse(sent, System.Globalization.CultureInfo.InvariantCulture)).Within(1e-12));
+                Assert.That(results[0].Kept!.DisplayValue, Is.Not.EqualTo(results[0].Kept!.RawValue), "Revit shows a rounded length");
+                Assert.That(results[0].Current!.RawValue, Is.EqualTo("0"), "current stays the value before the write");
+            });
+        });
+    }
+
+    [Test]
+    public void Shared_write_b_keeps_the_value_an_updater_set_during_the_commit(UIApplication uiApplication) {
+        RunWithPlacedInstances(uiApplication, "SharedWriteB", (doc, fixture) => {
+            var updater = new MarkUpdater(uiApplication.ActiveAddInId);
+            UpdaterRegistry.RegisterUpdater(updater, doc, true);
+            try {
+                UpdaterRegistry.AddTrigger(updater.GetUpdaterId(), doc, new ElementCategoryFilter(BuiltInCategory.OST_MechanicalEquipment),
+                    Element.GetChangeTypeParameter(new ElementId(BuiltInParameter.ALL_MODEL_MARK)));
+                var result = ApplyReviewed(doc, new ParameterValueEdit(fixture.InstanceIds[0], MarkParameterId, Value: "PE-SENT")).Results.Single();
+                Assert.Multiple(() => {
+                    Assert.That(result.Ok, Is.True, result.Error);
+                    Assert.That((result.Current!.RawValue, result.ParsedRaw, result.Kept!.RawValue), Is.EqualTo((MarkA, "PE-SENT", MarkUpdater.Kept)));
+                    Assert.That(ReadInstanceMark(doc, fixture.InstanceIds[0]), Is.EqualTo(MarkUpdater.Kept));
+                });
+            } finally {
+                UpdaterRegistry.UnregisterUpdater(updater.GetUpdaterId(), doc);
+            }
+        });
+    }
+
+    [Test]
+    public void Shared_write_c_put_back_refuses_a_value_changed_since_and_names_both(UIApplication uiApplication) {
+        RunWithPlacedInstances(uiApplication, "SharedWriteC", (doc, fixture) => {
+            var written = ApplyReviewed(doc, new ParameterValueEdit(fixture.InstanceIds[0], MarkParameterId, Value: "PE-WROTE")).Results.Single();
+            Commit(doc, () => _ = doc.GetElement(fixture.InstanceIds[0].ToElementId()).get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.Set("PE-LATER"));
+            var back = PutBack(doc, written);
+            Assert.Multiple(() => {
+                Assert.That(back.Ok, Is.False);
+                Assert.That(back.Code, Is.EqualTo(EditRefusalCode.TargetEvidenceStale));
+                Assert.That(back.Error, Does.Contain("'PE-WROTE'").And.Contain("'PE-LATER'"));
+                Assert.That(back.Kept, Is.Null, "nothing was written");
+                Assert.That(ReadInstanceMark(doc, fixture.InstanceIds[0]), Is.EqualTo("PE-LATER"));
+            });
+        });
+    }
+
+    [Test]
+    public void Shared_write_d_puts_blank_text_back_as_empty_text(UIApplication uiApplication) {
+        RunWithPlacedInstances(uiApplication, "SharedWriteD", (doc, fixture) => {
+            var text = BindShared(doc, "PE Proof Text", SpecTypeId.String.Text, hideWhenNoValue: false);
+            var edit = new ParameterValueEdit(fixture.InstanceIds[0], ParameterName: "PE Proof Text", Value: "PE-FILLED");
+            var plan = ParameterValueApplier.Apply(doc, new ParameterValueApplyRequest([edit], DryRun: true)).Results.Single();
+            Assert.That(plan.Current!.HasValue, Is.False, "Fixture precondition: a new shared text parameter has no value.");
+            Assert.That(plan.CanPutBack, Is.True);
+            var written = ApplyReviewed(doc, edit with { ParameterId = text, ParameterName = null }).Results.Single();
+            var back = PutBack(doc, written);
+            TestContext.WriteLine($"after put-back: HasValue {back.Kept?.HasValue}, raw {(back.Kept?.RawValue is { } raw ? $"'{raw}'" : "null")}");
+            Assert.Multiple(() => {
+                Assert.That(back.Ok, Is.True, back.Error);
+                Assert.That(back.Kept!.RawValue ?? "", Is.Empty);
+            });
+        });
+    }
+
+    [Test]
+    public void Shared_write_e_finds_a_type_parameter_by_name_from_a_unit_and_counts_its_units(UIApplication uiApplication) {
+        RunWithPlacedInstances(uiApplication, "SharedWriteE", (doc, fixture) => {
+            var units = fixture.InstanceIds.Select(id => doc.GetElement(id.ToElementId()).UniqueId).ToList();
+            var symbol = doc.GetElement(fixture.SymbolId.ToElementId());
+            ParameterValueEdit Ask(string unit, string name, string value) => new(0, ParameterName: name, Value: value, UniqueId: unit);
+            var plan = ParameterValueApplier.Apply(doc, new ParameterValueApplyRequest(
+                [Ask(units[0], "Type Comments", "TC-NEW"), Ask(units[1], "Type Comments", "TC-NEW"), Ask(units[0], "Mark", "PE-UNIT")], DryRun: true));
+            var differing = ParameterValueApplier.Apply(doc, new ParameterValueApplyRequest(
+                [Ask(units[0], "Type Comments", "TC-ONE"), Ask(units[1], "Type Comments", "TC-TWO")], DryRun: true));
+            var exact = ParameterValueApplier.Apply(doc, new ParameterValueApplyRequest(
+                [new ParameterValueEdit(0, TypeCommentsParameterId, Value: "TC-NEW", UniqueId: units[0])], DryRun: true)).Results.Single();
+            Assert.Multiple(() => {
+                Assert.That(plan.Results.Select(result => result.Ok), Is.All.True);
+                Assert.That(plan.Results.Select(result => result.Current!.UniqueId), Is.EqualTo(new[] { symbol.UniqueId, symbol.UniqueId, units[0] }));
+                var type = plan.Types!.Single();
+                Assert.That((type.UniqueId, type.Uncounted), Is.EqualTo((symbol.UniqueId, (string?)null)));
+                Assert.That(type.PlacedUniqueIds, Is.EquivalentTo(units));
+                Assert.That(differing.Results.Select(result => result.Code), Is.All.EqualTo(EditRefusalCode.AliasConflict));
+                Assert.That(exact.Ok, Is.False, "an exact id still means exactly the element given");
+            });
+            var target = plan.Results[0].Current!;
+            var written = ParameterValueApplier.Apply(doc, new ParameterValueApplyRequest(
+                [new ParameterValueEdit(target.ElementId, target.ParameterId, Value: "TC-NEW", Expected: target, UniqueId: target.UniqueId)]));
+            Assert.That(written.Results.Single().Kept!.RawValue, Is.EqualTo("TC-NEW"), written.Results.Single().Error);
+            Assert.That(written.Types, Is.Null);
+        });
+    }
+
+    [Test]
+    public void Shared_write_g_clears_a_blank_number_only_when_revit_can(UIApplication uiApplication) {
+        RunWithPlacedInstances(uiApplication, "SharedWriteG", (doc, fixture) => {
+            var hidden = BindShared(doc, "PE Proof Hidden", SpecTypeId.Number, hideWhenNoValue: true);
+            var plain = BindShared(doc, "PE Proof Plain", SpecTypeId.Number, hideWhenNoValue: false);
+            var edits = new[] { hidden, plain }.Select(id => new ParameterValueEdit(fixture.InstanceIds[0], id, Value: "7")).ToArray();
+            var plan = ParameterValueApplier.Apply(doc, new ParameterValueApplyRequest(edits, DryRun: true)).Results;
+            Assert.That(plan.Select(result => result.Current!.HasValue), Is.All.False, "Fixture precondition: new shared numbers have no value.");
+            Assert.That(plan.Select(result => result.CanPutBack), Is.EqualTo(new bool?[] { true, false }));
+            var written = ApplyReviewed(doc, edits).Results;
+            var empty = ApplyReviewed(doc, new ParameterValueEdit(fixture.InstanceIds[0], hidden, Value: "")).Results.Single();
+            var back = written.Select(result => PutBack(doc, result)).ToList();
+            Assert.Multiple(() => {
+                Assert.That(written.Select(result => result.Kept!.RawValue), Is.All.EqualTo("7"));
+                Assert.That(empty.Error, Does.Contain("A value is required"), "an empty value never clears");
+                Assert.That(back[0].Ok, Is.True, back[0].Error);
+                Assert.That(back[0].Kept!.HasValue, Is.False);
+                Assert.That(back[1].Ok, Is.False);
+                Assert.That(back[1].Error, Does.Contain("cannot be made blank"));
+                Assert.That(Live(doc, written[1].Kept!).RawValue, Is.EqualTo("7"));
+            });
+        });
+    }
+
+    private static ParameterValueEditResult PutBack(Document doc, ParameterValueEditResult written) {
+        var (was, wrote) = (written.Current!, written.Kept!);
+        var clear = !was.HasValue && was.StorageType != RequestedParameterStorageType.String;
+        return ParameterValueApplier.Apply(doc, new ParameterValueApplyRequest([
+            new ParameterValueEdit(wrote.ElementId, wrote.ParameterId, Value: clear ? null : was.RawValue ?? "", RawInternal: !clear,
+                Expected: wrote, UniqueId: wrote.UniqueId, Clear: clear)
+        ])).Results.Single();
+    }
+
+    private static ParameterTarget Live(Document doc, ParameterTarget target) {
+        var element = doc.GetElement(target.UniqueId);
+        return ParameterTargets.Read(element, target.ParameterId < 0
+            ? element.get_Parameter((BuiltInParameter)target.ParameterId)
+            : element.Parameters.Cast<Parameter>().Single(parameter => parameter.Id.Value() == target.ParameterId));
+    }
+
+    private static long BindShared(Document doc, string name, ForgeTypeId spec, bool hideWhenNoValue) {
+        using var file = new TempSharedParamFile(doc);
+        var definition = (ExternalDefinition)file.TempGroup.Definitions.Create(
+            new ExternalDefinitionCreationOptions(name, spec) { GUID = Guid.NewGuid(), HideWhenNoValue = hideWhenNoValue });
+        _ = RevitFamilyFixtureHarness.AddOrUpdateProjectParameterBinding(
+            doc, definition, true, GroupTypeId.Data, BuiltInCategory.OST_MechanicalEquipment);
+        return SharedParameterElement.Lookup(doc, definition.GUID).Id.Value();
+    }
+
+    private static void Commit(Document doc, Action write) {
+        using var transaction = new Transaction(doc, "Shared write proof");
+        _ = transaction.Start();
+        write();
+        Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
+    }
+
+    private sealed class MarkUpdater(AddInId addIn) : IUpdater {
+        public const string Kept = "PE-UPDATER";
+        private readonly UpdaterId _id = new(addIn, Guid.NewGuid());
+
+        public void Execute(UpdaterData data) {
+            foreach (var id in data.GetModifiedElementIds())
+                _ = data.GetDocument().GetElement(id).get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.Set(Kept);
+        }
+
+        public UpdaterId GetUpdaterId() => this._id;
+        public ChangePriority GetChangePriority() => ChangePriority.Annotations;
+        public string GetUpdaterName() => "Pe mark proof updater";
+        public string GetAdditionalInformation() => "Replaces every changed mark.";
+    }
+
     private static ParameterValueApplyData ApplyReviewed(Document projectDocument, params ParameterValueEdit[] edits) {
         var read = ParameterValueApplier.Apply(projectDocument, new ParameterValueApplyRequest(edits, DryRun: true));
         return ParameterValueApplier.Apply(projectDocument, new ParameterValueApplyRequest(

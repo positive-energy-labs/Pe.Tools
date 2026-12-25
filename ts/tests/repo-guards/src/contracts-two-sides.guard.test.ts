@@ -229,7 +229,7 @@ const toolingOnly = [
 
 const awaitingConsumers = {
   reason:
-    "Crusade foundations-20261224 settled these contracts before the slices that consume them. Crusade engineering-20261225 moved putBackWords here before Sizing's write uses it. An entry is stale once every export under it has two sides.",
+    "Crusade foundations-20261224 settled these contracts before the slices that consume them. Crusade engineering-20261225 moved putBackWords here before Sizing's write uses it, and WAS_BLANK before Schedules' put-back does. An entry is stale once every export under it has two sides.",
   prefixes: [
     "agent/cell-kind.ts#",
     "agent/decision-key.ts#",
@@ -237,6 +237,7 @@ const awaitingConsumers = {
     "agent/product.ts#StoredWork",
     "agent/reading-handle.ts#",
     "put-back.ts#putBackWords",
+    "put-back.ts#WAS_BLANK",
   ],
 } as const;
 

@@ -8,9 +8,13 @@ import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contr
 import type { WrittenFanValue } from "@pe/ducts-contract/fans/put-back";
 import { expect } from "vite-plus/test";
 import { mintContext, retireContext } from "../src/page-identity.ts";
+import { writer, type Command } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { Effect } from "effect";
 import { settle } from "./effect-test.ts";
 import {
   bindWork,
+  executionTargetSchema,
   subjectCode,
   uniqueIdSchema,
   WORK_TIMELINE_READ,
@@ -167,7 +171,11 @@ function walkOf({ target, terminals }: FanModel) {
   };
 }
 
-export function fanWorld(set: string | null = null, model: FanModel = {}) {
+export function fanWorld(
+  set: string | null = null,
+  model: FanModel = {},
+  native: Readonly<Record<string, (body: any) => unknown>> = {},
+) {
   const walk = (model.walk ?? walkOf(model)) as ReturnType<typeof walkOf>;
   const units = { equipment: "in-wg", "equipment-flow": "CFM" } as const;
   type Kind = keyof typeof units;
@@ -266,6 +274,7 @@ export function fanWorld(set: string | null = null, model: FanModel = {}) {
       "ducts.apply.plan": () => apply(body, true),
       "ducts.apply": () => apply(body, false),
       "ducts.put-back": () => putBack(body),
+      ...Object.fromEntries(Object.entries(native).map(([key, run]) => [key, () => run(body)])),
     };
     const answer = answers[key];
     if (!answer)
@@ -278,7 +287,7 @@ export function fanWorld(set: string | null = null, model: FanModel = {}) {
       key,
       verdict: "ok",
       ranOn: target,
-      ...(["ducts.apply", "ducts.put-back"].includes(key) && {
+      ...(["ducts.apply", "ducts.put-back", ...Object.keys(native)].includes(key) && {
         touched: wrote(["Edit"], { modified: [1] }),
       }),
       result: answer(),
@@ -406,6 +415,22 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
     capture: async () =>
       JSON.parse((await post("/pe/history", { kind: "captured", document: DOC_KEY })).text),
     stageFlow,
+    journal: host.journal,
+    workHandle: work,
+    async run<I, P>(command: Command<I, P>, input: I) {
+      const by = await settle(
+        writer({
+          requestId: randomUUID(),
+          caller: { kind: "human", via: "local" },
+          readOnly: false,
+        }).pipe(Effect.provideContext(host.services)),
+      );
+      return settle(
+        host.journal
+          .execute(command, input, by, { target: executionTargetSchema.parse(target), wait: true })
+          .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provideContext(host.services)),
+      );
+    },
     project: join(host.isolatedRoot, "shared-drive", FOLDER),
     firm: join(host.isolatedRoot, "shared-drive", "Software", "Pe.Tools"),
     read: async (read: string, args: object, by: By = "pea") =>

@@ -35,4 +35,12 @@ public sealed class ParameterEditPlanTests {
         Assert.That(plan.Refusals[0]!.Code, Is.EqualTo(EditRefusalCode.TargetEvidenceStale));
         Assert.That(plan.Refusals[0]!.Message, Does.Contain(Wrote.RawValue!).And.Contain(raw ?? "now null"));
     }
+
+    [Test]
+    public void Clearing_a_parameter_conflicts_with_writing_it() {
+        var clear = new ParameterValueEdit(Wrote.ElementId, Wrote.ParameterId, Expected: Wrote, UniqueId: Wrote.UniqueId, Clear: true);
+        var plan = ParameterEditPlan.Build([new(0, clear, Wrote), new(1, clear with { Clear = false }, Wrote)], ParameterEditPlan.Evidence.Required);
+        Assert.That(plan.Writes, Is.Empty);
+        Assert.That(plan.Refusals.Select(refusal => refusal!.Code), Is.All.EqualTo(EditRefusalCode.AliasConflict));
+    }
 }
