@@ -81,7 +81,7 @@ def stack(pid):
     return len(pages)
 
 
-with Drive("j2-live") as d:
+with Drive("j2-live", needs="windows") as d:
     title = next((sys.argv[at + 1] for at, arg in enumerate(sys.argv) if arg == "--on"), "A.rvt")
     setup = ["--year", "2026", "--model", "snowdon-26=A.rvt", "--foreground"]
     # Revit will not close its only model, so a clean copy would cost a new start. The open one is good enough to watch.

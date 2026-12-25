@@ -5,7 +5,7 @@ from drive import PE_REVIT, Drive
 RUNS = [("2025", "PlacementDraftProofTests"), ("2025", "PlacementClearanceProofTests"),
         ("2026", "LoadedFamiliesReadTests"), ("2026", "OneEditTwoDomainsProofTests")]
 
-with Drive("placement-tests") as d:
+with Drive("placement-tests", needs=None if sys.argv[1:] == ["2026"] else "windows") as d:
     runs = [(year, name) for year, name in RUNS if year in (sys.argv[1:] or [year])]
     d.command("sessions before", *PE_REVIT, "session", "list", "--json")
     for year, name in runs:

@@ -13,7 +13,7 @@ int Of(BuiltInCategory c) => new FilteredElementCollector(doc).OfCategory(c).Whe
 Result(new { shared = doc.IsWorkshared, ducts = Of(BuiltInCategory.OST_DuctCurves), equipment = Of(BuiltInCategory.OST_MechanicalEquipment) });
 """
 
-with Drive("standalone-model") as d:
+with Drive("standalone-model", needs="windows") as d:
     alias = sys.argv[1]
     entry = acceptance.local_models(acceptance.model_catalog())[alias]
     source = Path(entry["path"]["value"])

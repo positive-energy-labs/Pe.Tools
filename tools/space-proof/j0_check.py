@@ -370,7 +370,7 @@ def timings(commands: list[dict], stamps: dict, wfile: dict, pic: dict, pea: dic
             "pictureSettledMs": picture_ms, "peaWallMs": pea_ms, "peaNativeMs": dig(pea, "response.result.data.ms")}
 
 
-# ── Live verbs (windows-desk) ───────────────────────────────────────────────────────────────────
+# ── Live verbs (windows) ───────────────────────────────────────────────────────────────────
 
 
 def accept(run: str) -> Path:
@@ -378,7 +378,7 @@ def accept(run: str) -> Path:
 
 
 def needs(argv: list[str]) -> int:
-    print("NEEDS " + json.dumps({"capability": "windows-desk", "ref": "HEAD", "argv": argv}), flush=True)
+    print("NEEDS " + json.dumps({"capability": "windows", "ref": "HEAD", "argv": argv}), flush=True)
     return 5
 
 

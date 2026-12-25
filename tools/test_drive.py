@@ -5,6 +5,8 @@ from pathlib import Path
 
 import acceptance
 
+for name in ("JOB_REVIT_SEAT", "JOB_THREAD", "JOB_ENDS"):
+    os.environ.pop(name, None)  # these tests may be a queued job themselves
 os.environ.setdefault("RestoreConfigFile", "none")  # so a drive under test on Windows does not start itself again
 HEAD = "import sys; sys.path.insert(0, 'tools')\nfrom drive import Drive\nwith Drive(sys.argv[1]) as d:\n"
 
@@ -56,6 +58,14 @@ class DriveTest(unittest.TestCase):
         self.assertEqual((done.returncode, verdict["failure"]), (1, "after step 1 (good): KeyError: 'documentKey'"))
         self.assertEqual(self.drive("pass")[1]["failure"], "no step ran")
         self.assertIn("SystemExit", self.drive("sys.exit(0)")[1]["failure"])
+
+    @unittest.skipIf(os.name == "nt", "Windows runs the drive")
+    def test_a_drive_for_one_windows_pc_asks_for_it_elsewhere(self):
+        given = ["tools/drives/open-review.py", "--year", "2025", "sandbox-a", "b", "c"]
+        done = subprocess.run([sys.executable, *given], cwd=acceptance.CHECKOUT, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (5, ""), done.stdout)
+        self.assertEqual(json.loads(done.stdout.removeprefix("NEEDS ")),
+                         {"capability": "windows", "ref": acceptance.git("rev-parse", "HEAD"), "argv": ["python", *given]})
 
     def test_asking_a_drive_for_help_is_not_a_failure(self):
         done = subprocess.run([sys.executable, "-c", HEAD + "    import argparse; argparse.ArgumentParser().parse_args()",
@@ -114,18 +124,24 @@ if verb == "setup":
     (root / "run.json").write_text(json.dumps({"lane": "dev", "home": str(home), "commit": head, "hostOnly": only, "devYear": "2026",
         "host": {"pid": host["pid"]}, "revitPids": [host["pid"]], "docs": ["A.rvt"],
         "modelCopies": [] if only else [{"source": str(source), "copy": str(root / "docs/A.rvt"), "sourceSha256": ""}]}))
+    if Path("slow-setup.txt").exists(): time.sleep(float(Path("slow-setup.txt").read_text() or 90))
 elif verb == "teardown":
     time.sleep(1.1)  # run names count seconds, and a real teardown takes several
     out("teardown.json", {"hostAlive": False, "livePids": [], "sourceModelsUnchanged": True})
 elif verb == "sdk":
     name, action, code = rest[0], rest[2], Path("refuse.txt").read_text() if Path("refuse.txt").exists() else ""
     if action == "list": answer = {"result": {"documents": [{"openId": "one"}]}}
-    elif action == "close" and code: answer = {"exitCode": 1, "diagnostics": [{"code": code, "detail": "refused"}]}
+    elif action == "close" and code: answer = {"exitCode": 1, "diagnostics": [{"code": code, "detail": Path("say.txt").read_text() if Path("say.txt").exists() else "refused"}]}
     elif action == "open": answer = {"result": {"document": {"openId": Path(rest[3]).stem, "centralPath": str(Path(rest[3]).parent / "hub.rvt")}}}
     elif action == "hr": answer = {"result": {"phase": "ready" if "--restart" in rest else "no-change"}}
     else: answer = {"result": {}}
     out(name + ".json", {"exitCode": 0, **answer})
 """
+
+
+# Who starts a drive: the variables fleet gives its job, and what a refusal calls it. A queued job always has a seat, "none" without a Revit claim.
+ONE, TWO = [({"JOB_REVIT_SEAT": "none", "JOB_THREAD": thread}, thread) for thread in ("crusade-1", "crusade-2")]
+JOB, BY_HAND = ({"JOB_REVIT_SEAT": "none"}, "a fleet job without a thread"), ({}, "a drive started by hand")
 
 
 class StandInTest(unittest.TestCase):
@@ -144,12 +160,14 @@ class StandInTest(unittest.TestCase):
         for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "t"]):
             subprocess.run(["git", *args], cwd=self.checkout, check=True)
         self.asked = asked = []
+        self.refusal = refusal = "The file is a central. " + "x" * 900 + " Use Save As."
 
         class Host(BaseHTTPRequestHandler):
             def do_POST(self):
                 asked.append((self.headers["x-pe-context"], body := json.loads(self.rfile.read(int(self.headers["content-length"])))))
                 rows = [{"key": n, "title": n, "path": n, "openId": n, "fence": {}} for n in ("A.rvt", "hub-local-1.rvt", "hub-local-2.rvt")]
-                answer = ({"state": "running" if body["key"] == "slow" else "succeeded", "result": {"data": {}}} if self.path == "/actions"
+                answer = ({"state": "failed", "error": {"code": "no", "message": refusal}} if body["key"] == "refuse"
+                          else {"state": "running" if body["key"] == "slow" else "succeeded", "result": {"data": {}}} if self.path == "/actions"
                           else {"sessions": [{"openDocuments": rows}]} if body["key"] == "bridge.sessions.list" else {})
                 self.send_response(200)
                 self.end_headers()
@@ -207,6 +225,55 @@ class StandInTest(unittest.TestCase):
         self.assertEqual([c[0] for c in calls], ["teardown", "setup"])
         self.assertIn("setting up again, because its Revit is waiting on the dialog 'Duplicate Types'", done.stdout)
         self.dialogs.clear()
+
+    def test_a_refusal_reaches_the_drive_whole_and_only_its_line_is_cut(self):
+        (self.checkout / "refuse.txt").write_text("doc.central")
+        (self.checkout / "say.txt").write_text(self.refusal)
+        done, _ = self.drive(
+            "from drive import Failed",
+            "close = ('doc', 'close', '--doc', 'one')",
+            "for name, send in {'act': lambda: d.act('act', 'refuse', {}), 'sdk': lambda: d.sdk('sdk', *close)}.items():",
+            "    try: send()",
+            "    except Failed as no: print('CAUGHT', name, json.dumps([str(no), json.loads(no.output), no.codes]))",
+            "d.act('wanted act', 'refuse', {}, refused='Use Save As.')",
+            "print('WANTED', json.dumps(d.sdk('wanted sdk', *close, refused='Use Save As.')))",
+            "d.sdk('last', *close)", setup="import json; d.setup('--model', 'source.rvt')")
+        lines = done.stdout.splitlines()
+        caught = {line.split()[1]: json.loads(line.split(" ", 2)[2]) for line in lines if line.startswith("CAUGHT ")}
+        self.assertEqual(sorted(caught), ["act", "sdk"], done.stdout + done.stderr)
+        for name, (why, answer, codes) in caught.items():
+            with self.subTest(name):
+                self.assertIn(self.refusal, why)
+                self.assertIn(self.refusal, json.dumps(answer))
+                self.assertEqual(codes, ["doc.central"] if name == "sdk" else [])
+        self.assertIn(self.refusal, next(line for line in lines if line.startswith("WANTED ")))
+        self.assertTrue([line for line in lines if re.match(r"REFUSED \(expected\) \d+ wanted (act|sdk) ", line)][1:], done.stdout)
+        whys = [line for line in lines if line.startswith("  why: ")]
+        self.assertEqual(len(whys), 3)
+        self.assertLess(max(map(len, whys)), 700)
+        self.assertIn(self.refusal, json.loads(next(self.checkout.glob(".artifacts/accept/*/ev/verdict.json")).read_text(encoding="utf-8"))["failure"])
+
+    def test_only_the_refusal_a_drive_names_reads_as_expected(self):
+        (self.checkout / "refuse.txt").write_text("doc.central")
+        close = "'doc', 'close', '--doc', 'one'"
+        for line, said, verdict in (("d.act('x', 'refuse', {}, refused='is a central')", "REFUSED (expected)", "PASS"),
+                                    ("d.act('x', 'refuse', {}, refused='is a local')", "FAIL", "FAIL"),
+                                    ("d.act('x', 'other', {}, refused='is a central')", "FAIL", "FAIL"),
+                                    (f"d.sdk('x', {close}, refused='doc.central')", "REFUSED (expected)", "PASS"),
+                                    (f"d.sdk('x', {close}, refused='doc.local')", "FAIL", "FAIL"),
+                                    ("d.sdk('x', 'doc', 'save', refused='doc.central')", "FAIL", "FAIL"),
+                                    ("d.act('x', 'refuse', {}, known={'D-1': 'is a central'})", "KNOWN FAULT D-1", "PASS"),
+                                    ("d.act('x', 'refuse', {}, known={'D-1': 'is a local'})", "FAIL", "FAIL"),
+                                    ("d.act('x', 'other', {}, known={'D-1': 'is a central'})", "PASS", "PASS")):
+            with self.subTest(line):
+                done, _ = self.drive(line, setup="d.setup('--model', 'source.rvt')", name=f"n{uuid.uuid4().hex[:8]}")
+                self.assertRegex(done.stdout, rf"(?m)^{re.escape(said)} \d+ x \d", done.stderr)
+                self.assertEqual(done.returncode, verdict == "FAIL", done.stdout)
+                run = re.search(r"DRIVE (\S+)", done.stdout)[1]
+                kept = json.loads((self.checkout / ".artifacts/accept" / run / "ev/verdict.json").read_text(encoding="utf-8"))
+                faults = [row["fault"] for row in kept["knownFaults"]]
+                self.assertEqual((kept["verdict"], faults), (verdict, ["D-1"] if said.startswith("KNOWN") else []))
+                self.assertEqual("still open: D-1, step" in done.stdout, bool(faults))
 
     def test_dialogs_that_close_do_not_end_a_wait(self):
         self.dialogs[:] = [str(handle) for handle in range(99)]
@@ -298,6 +365,76 @@ class StandInTest(unittest.TestCase):
         done, calls = self.drive("d.check('good', True)")
         self.assertEqual([(c[0], c[1] == mine) for c in calls], [("teardown", True), ("setup", False), ("teardown", False)])
 
+    def owned(self, owner, *lines, revit=True, **given):
+        """One drive started by `owner`, given as fleet's variables. The runs' own Revit is this process; process 1 is a Revit that no run
+        here started, such as the owner's."""
+        setup = f"acceptance.revit_pids = lambda: {[os.getpid(), 1] if revit else [1]}; d.setup('--model', 'source.rvt')"
+        with unittest.mock.patch.dict(os.environ, owner):
+            process = self.start(*lines, setup=setup, **given)
+        said, log = "".join(process.communicate(timeout=120)), self.checkout / "calls.txt"
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        log.unlink(missing_ok=True)
+        return process.returncode, calls, said
+
+    def leaves_other_owners_alone(self, *kept_and_next):
+        for (keeper, whose), (other, _) in ((ONE, TWO), (BY_HAND, TWO), (BY_HAND, JOB)):
+            for kept, following in kept_and_next:
+                with self.subTest(keeper=whose, other=other, kept=kept, following=following):
+                    shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
+                    code, calls, said = self.owned(keeper, "d.check('bad', False)", **kept)
+                    self.assertEqual((code, [c[0] for c in calls]), (1, ["setup"]), said)
+                    run = calls[0][1]
+                    if kept == following:
+                        time.sleep(1.1)  # run names count seconds
+                    code, calls, said = self.owned(other, "d.check('never', True)", **following)
+                    self.assertEqual((code, calls), (1, []), said)
+                    for part in (run, whose, f"python tools/acceptance.py teardown {run}"):
+                        self.assertIn(part, said)
+                    code, calls, said = self.owned(other, "d.check('good', True)", revit=False, **following)
+                    self.assertEqual((code, calls[0][0], run in [c[1] for c in calls]), (0, "setup", False), said)
+                    self.assertIn(f"leaving {run} alone", said)
+
+    def test_a_drive_leaves_another_owners_run_alone(self):
+        self.leaves_other_owners_alone(({"name": "x"}, {"name": "x"}), ({"name": "x"}, {"name": "y"}))
+
+    def test_a_drive_leaves_another_owners_session_alone(self):
+        session = {"flags": ("--session", "a")}
+        self.leaves_other_owners_alone((session, session), (session, {"name": "y"}))
+
+    def test_a_drive_takes_over_and_ends_the_runs_of_its_own_owner(self):
+        for owner, whose in (ONE, BY_HAND):
+            with self.subTest(whose):
+                shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
+                run = self.owned(owner, "d.check('bad', False)", name="x")[1][0][1]
+                code, calls, said = self.owned(owner, "d.check('bad', False)", name="x")
+                self.assertEqual((code, {c[0] for c in calls}, {c[1] for c in calls}), (1, {"sdk"}, {run}), said)
+                code, calls, said = self.owned(owner, "d.check('good', True)", name="y")
+                self.assertEqual((code, calls[0], [c[0] for c in calls]), (0, ["teardown", run], ["teardown", "setup", "teardown"]), said)
+        code, _, said = self.owned(JOB[0], "d.check('a drive this one starts has its owner', d.owner and os.environ['JOB_THREAD'] == d.owner)")
+        self.assertEqual(code, 0, said)
+
+    def test_a_job_without_a_thread_closes_its_revit_so_the_next_job_sets_up(self):
+        journal = "j = d.root / 'home/Revit/Journals/journal.0001.txt'; j.parent.mkdir(parents=True); j.write_text('last words')"
+        for flags in ((), ("--session", "a"), ("--keep",)):
+            for good in (False, True):
+                with self.subTest(flags=flags, good=good):
+                    shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
+                    for _ in range(2):
+                        code, calls, said = self.owned(JOB[0], journal, f"d.check('it', {good})", flags=flags)
+                        self.assertEqual((code, [c[0] for c in calls]), (0 if good else 1, ["setup", "teardown"]), said)
+                        self.assertNotIn("LEFT OPEN", said)
+                        self.assertEqual(f"CLOSING {calls[0][1]}: fleet did not say which thread" in said, not good or bool(flags), said)
+                        kept = self.checkout / ".artifacts/accept" / calls[0][1] / "ev/Revit-journal.0001.txt"
+                        self.assertEqual(kept.is_file(), not good)
+
+    def test_a_setup_that_ends_in_time_is_not_cut_off_by_the_end_of_its_job(self):
+        (self.checkout / "slow-setup.txt").write_text("8")
+        with unittest.mock.patch.dict(os.environ, JOB_REVIT_SEAT="none", JOB_THREAD="crusade-1", JOB_ENDS=str(time.time() + 240 + 4)):
+            done, calls = self.drive("print('WENT ON')")
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+        self.assertRegex(done.stdout, r"(?m)^PASS 1 setup ")
+        self.assertNotIn("LEFT OPEN", done.stdout)
+
     def test_a_killed_drive_gives_its_session_back(self):
         shared = {"flags": ("--session", "a")}
         holder, up, _ = self.hold_open("one", **shared)
@@ -333,6 +470,61 @@ class StandInTest(unittest.TestCase):
         self.assertNotIn("LEFT OPEN", done.stdout)
         kept = self.checkout / ".artifacts/accept" / calls[0][1] / "ev/Revit-journal.0001.txt"
         self.assertEqual(kept.read_text(), "last words")
+
+    def test_a_queued_revit_job_without_the_idle_flag_leaves_a_person_alone(self):
+        ago = lambda minutes: f"import drive; drive.seconds_since_input = lambda: {minutes} * 60; drive.desktop_locked = lambda: False"
+        unknown = "import drive\n    def unknown(): raise drive.Failed('cannot tell')\n    drive.seconds_since_input = unknown"
+        log = self.checkout / "calls.txt"
+        for name, seat, input, flags, code, says in (
+            ("input just now", "1", ago(3), (), 1, "so nothing was started. On a PC that a person also uses, queue the job with --when-idle 20"),
+            ("input just now, then locked", "1", ago(3) + "; drive.desktop_locked = lambda: True", (), 0, "PASS"),
+            ("input long ago", "1", ago(25), (), 0, "PASS"),
+            ("input unreadable", "1", unknown, (), 0, "starting without knowing whether a person is here: cannot tell"),
+            ("flag present", "1", ago(3), ("--when-idle", "2"), 0, "the last input was 3.0 minutes ago\n"),
+            ("a job without a Revit seat", "none", ago(3), (), 0, "PASS"),
+            ("not a queued job", None, ago(3), (), 0, "PASS"),
+        ):
+            with self.subTest(name), unittest.mock.patch.dict(os.environ, {"JOB_REVIT_SEAT": seat, "JOB_ENDS": str(time.time() + 900)} if seat else {}):
+                process = self.start("d.check('good', True)", setup=input + "\n    d.setup('--model', 'source.rvt')", flags=flags)
+                out = "".join(process.communicate(timeout=120))
+                self.assertEqual((process.returncode, log.exists()), (code, code == 0), out)
+                self.assertIn(says, out)
+                self.assertEqual("without knowing" in out, name == "input unreadable")
+                log.unlink(missing_ok=True)
+
+    def test_a_drive_closes_its_revit_before_fleet_ends_its_job(self):
+        sleep = [sys.executable, "-c", "import time; time.sleep(90)"]
+        waits = {"a program of the drive's own": f"import subprocess; subprocess.Popen({sleep!r}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.read()",
+                 "a step's program": f"d.command('wait', *{sleep!r})", "a step": "with d.step('wait'): __import__('time').sleep(90)", "the setup": None}
+        results = self.checkout / "results.txt"
+        for name, line in waits.items():
+            for flags in ((), ("--session", "a"), ("--keep",)):
+                with self.subTest(name, flags=flags), unittest.mock.patch.dict(os.environ, JOB_REVIT_SEAT="none", JOB_THREAD="crusade-1", JOB_ENDS=str(time.time() + 240 + 4),
+                                                                                        JOB_RESULT_FILE=str(results)):
+                    results.unlink(missing_ok=True)
+                    shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
+                    (self.checkout / "slow-setup.txt").touch() if line is None else (self.checkout / "slow-setup.txt").unlink(missing_ok=True)
+                    began = time.monotonic()
+                    done, calls = self.drive(line or "d.check('never', True)", "d.check('never', True)", flags=flags,
+                                             setup="import drive; drive.TO_LAUNCH = 2; d.setup('--model', 'source.rvt')")
+                    self.assertLess(time.monotonic() - began, 30)
+                    self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+                    self.assertNotIn("LEFT OPEN", done.stdout)
+                    verdict = json.loads(next(self.checkout.glob(".artifacts/accept/*/ev/verdict*.json")).read_text(encoding="utf-8"))
+                    self.assertEqual(verdict["verdict"], "FAIL")
+                    self.assertIn("fleet ends this job in 4 minutes", verdict["failure"])
+                    self.assertRegex(done.stdout, rf"(?m)^FAIL {calls[0][1]}: \d+ steps", done.stderr)
+                    [row] = map(json.loads, results.read_text(encoding="utf-8").splitlines())
+                    self.assertEqual((row["verdict"], row["failure"]), ("FAIL", verdict["failure"]))
+
+    def test_a_job_with_a_revit_seat_says_when_it_ends(self):
+        for given, code in (({}, 1), ({"JOB_ENDS": str(time.time() + 900)}, 0)):
+            with self.subTest(given), unittest.mock.patch.dict(os.environ, given, JOB_REVIT_SEAT="1"):
+                process = self.start("d.check('good', True)", setup="import drive; drive.desktop_locked = lambda: True; drive.seconds_since_input = lambda: 0; "
+                                                                    "d.setup('--model', 'source.rvt')")
+                said, log = "".join(process.communicate(timeout=60)), self.checkout / "calls.txt"
+                self.assertEqual((process.returncode, log.exists()), (code, code == 0), said)
+                self.assertEqual("fleet did not say when it ends this job" in said, code == 1, said)
 
     def test_any_other_refused_close_fails(self):
         self.drive("d.check('bad', False)")

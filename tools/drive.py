@@ -21,14 +21,25 @@ stops at the first FAIL with what it did, why it failed, the end of the output a
 Leaving the block writes ev/verdict.json and exits 1 unless all passed. A job queue that sets JOB_RESULT_FILE also gets the
 verdict there, as one more line of JSON per drive. A pass tears down the run it set up.
 Evidence is .artifacts/accept/<run>/ev, one numbered file per step. Do not catch a step's failure.
-To prove a refusal, say what it must mention: d.act(..., refused="unsaved") or d.http(..., status=409).
+To prove a refusal, say what it must mention: d.act(..., refused="unsaved"), d.sdk(..., refused="unsaved") or d.http(..., status=409).
+It prints REFUSED (expected); any other refusal, or a success, is a FAIL. A fault that is on record and that the drive must get past
+goes in `known`: d.act(..., known={"D-28": "doc.background-no-window"}) prints KNOWN FAULT D-28, and the verdict lists it as open.
 Revit 2026 loads only our add-ins and Autodesk's, so it starts faster and no other add-in can interfere. Add
 "--all-addins" to setup only when the check is about another add-in. "--year", "2025" needs it too and loads them all.
 A failure after setup leaves Revit open. Fix it and run the same command again: that hot reloads your C# (or restarts
 Revit when it must), reopens a clean model copy and runs the steps from the top. When only TypeScript changed it restarts
 the Host and keeps Revit; the Host's port can change, so read d.origin again, and reload any page left open. When the setup
 arguments, dotnet/Pe.Shared.HostContracts or ts/pnpm-lock.yaml changed, or Revit will not close its active model, it tears
-down and sets up again by itself. Starting any other drive closes what a failed one left open.
+down and sets up again by itself. Any other drive of the same owner closes what a failed one left open.
+A drive takes over and closes only the runs of its own owner: the thread that queued the job (JOB_THREAD), or whoever starts drives by hand.
+A fleet job that does not know its thread owns only what it started itself. While a run of another owner has its Revit open here, a
+drive that has to set up stops first and names that run, its owner and the teardown command.
+A fleet job that does not know its thread always closes its Revit at the end, also after a failure and with --session or --keep, since
+nobody could take it over. After a failure the Revit journals stay in the evidence folder.
+A drive in a fleet job ends itself 4 minutes before fleet ends the job, whatever it is waiting for, setup included: it fails, keeps the
+journals and closes its Revit, also with --session or --keep. A setup or restart under way gets 2 of those minutes to finish, because a Revit cut off
+while it starts is not on record yet and teardown will not close it. Fleet says in JOB_ENDS when it ends the job, so a command
+never sets it. A job that holds a Revit seat and has neither JOB_ENDS nor --when-idle refuses to start.
 `d.central(name, source, locals=2)` copies a workshared model (an alias or a path; by default the first model of setup), opens
 the copy detached, saves that as a new central and opens locals of it, attached, so they can synchronize with each other and
 never with the real project. It returns {"central": path, "locals": [document rows]}; pass a row wherever a step takes `doc`.
@@ -41,10 +52,14 @@ next drive given the same name takes it over with clean copies of its own models
 such as the year, sets up again, and so does a change to anything Revit is built from that is not C#: a project file, the
 SDK version, an embedded file. End it with the teardown command it prints. One drive at a time: a second one given the
 name of a session in use fails at once and says which drive has it. A drive outside the session that has to set up ends
-every idle run in this checkout, an idle session too, and the session's next drive then starts a new Revit.
+every idle run of its owner in this checkout, an idle session too, and the session's next drive then starts a new Revit.
 `--when-idle <minutes>` is for a desk a person also uses: the drive starts only when nobody has touched its keyboard or mouse for that
 long. At the first touch after that it lets the current step end, starts no other, and closes this run's Revit. Any other failure closes it too,
 also with --session or --keep, and its Revit journals stay in the evidence folder. A step that waits in Python stops at once; a program it runs is left to end, so a setup that has begun can still show Revit.
+A queued job that holds a Revit seat but lacks the flag refuses to start when the last input is less than 20 minutes old
+and the desktop is not locked.
+`Drive(name, needs="windows")` is for a drive that only the PC with private files, older Revit years and cloud models can run: started
+on Linux it asks for that PC and exits 5. It cannot tell two Windows PCs apart.
 A pass on a reused Revit says so, in a session too: run the drive once more before landing, on a new Revit.
 `--keep` leaves Revit open after a pass too.
 Commit the drive and send its path to the desk: Windows refuses a command line that carries the script's text.
@@ -53,8 +68,8 @@ dialog's words and buttons instead of using up its limit. The next run then sets
 A command over its limit is stopped; programs it started can go on until the job ends, since the SDK owns Revit.
 """
 
-import copy, json, os, re, shutil, subprocess, sys, time, traceback, uuid
-from contextlib import contextmanager
+import copy, json, os, re, shutil, subprocess, sys, threading, time, traceback, uuid
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import quote, unquote, urlencode
 
@@ -62,10 +77,13 @@ import acceptance
 
 PE_REVIT = ["dotnet", "tool", "run", "pe-revit", "--"]
 LOOK_EVERY = 15  # seconds between two looks for a dialog in Revit
+TO_CLOSE = 240  # seconds a drive keeps for its own end before fleet ends its job
+TO_LAUNCH = 120  # seconds of those that a setup or restart under way may still take
+NO_THREAD = "a fleet job without a thread"
 
 
 class Failed(Exception):
-    """A step's failure: why, what it was doing, and the text to show."""
+    """A step's failure: why, what it was doing, and the answer. All of it is whole; only a printed line is cut."""
 
     def __init__(self, why: str, did: str = "", output: str = "", codes: tuple = ()):
         super().__init__(why)
@@ -78,6 +96,10 @@ def text_of(value) -> str:
 
 def tail(text: str, lines: int = 25) -> str:
     return "\n".join("    " + line[:300] for line in text.strip().splitlines()[-lines:])
+
+
+def short(text: str, limit: int = 600) -> str:
+    return text if len(text) <= limit else f"{text[:limit]} (cut, {len(text)} characters)"
 
 
 def reason(body) -> str:
@@ -135,9 +157,24 @@ def seconds_since_input() -> float:
     return ((kernel.GetTickCount() - seen[1]) & 0xFFFFFFFF) / 1000
 
 
+def desktop_locked() -> bool:
+    """Whether this Windows session shows its lock screen, by the session's own record: 0 is locked, 1 is not."""
+    import ctypes
+    wts, buffer, size = ctypes.WinDLL("wtsapi32"), ctypes.c_void_p(), ctypes.c_uint32()
+    if not wts.WTSQuerySessionInformationW(None, -1, 25, ctypes.byref(buffer), ctypes.byref(size)):  # this session, WTSSessionInfoEx
+        return False
+    flags = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_uint32))[4]  # level, padding, session id, state, flags
+    wts.WTSFreeMemory(buffer)
+    return flags == 0
+
+
 class Drive:
-    def __init__(self, name: str):
+    def __init__(self, name: str, needs: str | None = None):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        if needs and os.name != "nt":
+            script = Path(sys.argv[0]).resolve().relative_to(acceptance.CHECKOUT).as_posix()
+            print("NEEDS " + json.dumps({"capability": needs, "ref": acceptance.git("rev-parse", "HEAD"), "argv": ["python", script, *sys.argv[1:]]}), flush=True)
+            sys.exit(5)
         if os.name == "nt" and "RestoreConfigFile" not in os.environ:  # the builds of a drive need the SDK's private feed
             sys.exit(subprocess.run([sys.executable, str(acceptance.CHECKOUT / "tools/workstation.py"), "with-sdk-source", "--",
                                      sys.executable, *sys.orig_argv[1:]]).returncode)
@@ -149,12 +186,16 @@ class Drive:
             at = sys.argv.index("--session")
             _, self.session = sys.argv[at:at + 2]
             del sys.argv[at:at + 2]
-        self.watch = {"minutes": None, "since": None, "back": False}  # peers share it
+        self.watch = {"minutes": None, "since": None, "back": False, "asked": False,  # peers share it
+                      "ending": threading.Lock(), "late": None, "running": None}
         if "--when-idle" in sys.argv:
             at = sys.argv.index("--when-idle")
             self.watch["minutes"] = float(sys.argv[at + 1])
             del sys.argv[at:at + 2]
-        self.given = name
+        if "JOB_REVIT_SEAT" in os.environ:  # fleet sets it for every queued job, but may not say which thread queued it
+            os.environ.setdefault("JOB_THREAD", f"{NO_THREAD} ({uuid.uuid4().hex[:8]})")  # drives this one starts get it too
+        self.given, self.owner = name, os.environ.get("JOB_THREAD")
+        self.alone = (self.owner or "").startswith(NO_THREAD)
         self.name, self.verdict = self.session or name, f"verdict-{name}" if self.session else "verdict"
         self.steps: list[dict] = []
         self.peers: list[str] = []
@@ -176,14 +217,22 @@ class Drive:
 
     def end_idle_runs(self) -> None:
         for run in self.left_open():
-            session = read_json(acceptance.run_dir(run) / "ev/open.json").get("session")
-            if session in (None, self.session):
-                self.teardown(run)
-            elif lock := hold(session, self.given):
-                with lock:
-                    self.teardown(run)
-            else:
+            row = read_json(acceptance.run_dir(run) / "ev/open.json")
+            session, owner = row.get("session"), row.get("owner")
+            lock = nullcontext() if session in (None, self.session) else hold(session, self.given)
+            if not lock:
                 print(f"  leaving {run} alone: session {session} is in use by {holder(session)}", flush=True)
+                continue
+            with lock:
+                if owner == self.owner:
+                    self.teardown(run)
+                    continue
+                whose = f"it belongs to {owner or 'a drive started by hand'}"
+                if set(acceptance.load(run).get("revitPids", [])) & set(acceptance.revit_pids()):
+                    with self.step("no Revit of another owner is open here"):
+                        raise Failed(f"{run} still has its Revit open and {whose}, so nothing was set up. "
+                                     f"If its owner is done with it: python tools/acceptance.py teardown {run}")
+                print(f"  leaving {run} alone: {whose}, and its Revit is gone", flush=True)
 
     def opened(self) -> dict:
         record = self.evidence / "open.json"
@@ -192,14 +241,14 @@ class Drive:
     def record(self, args: list[str], ready: bool) -> None:
         (self.root / "ev").mkdir(parents=True, exist_ok=True)
         (self.root / "ev/open.json").write_text(json.dumps(
-            {"drive": self.name, "session": self.session, "args": args, "ready": ready, "driver": os.getpid()}), encoding="utf-8")
+            {"drive": self.name, "session": self.session, "owner": self.owner, "args": args, "ready": ready, "driver": os.getpid()}), encoding="utf-8")
 
     def __enter__(self):
         if self.session and not (lock := hold(self.session, self.given)):
             sys.exit(f"FAIL session {self.session} is in use by {holder(self.session)}. Run this command again when that drive has ended.")
         self.lock = lock if self.session else None
         mine = [run for run in self.left_open() if (row := read_json(acceptance.run_dir(run) / "ev/open.json"))["drive"] == self.name
-                and row.get("session") == self.session]
+                and (row.get("session"), row.get("owner")) == (self.session, self.owner)]
         self.reused = bool(mine)
         self.tag = f"{time.strftime('%H%M%S')}-" if mine else ""
         self.use(mine[-1] if mine else f"{self.name}-{time.strftime('%m%d-%H%M%S')}")
@@ -209,9 +258,47 @@ class Drive:
         self.commit = acceptance.git("rev-parse", "HEAD")
         self.edited = acceptance.git("status", "--porcelain").splitlines()
         print(f"DRIVE {self.run} at {self.commit[:9]}{' with local edits' if self.edited else ''}", flush=True)
+        if ends := os.environ.get("JOB_ENDS"):
+            timer = threading.Timer(max(0, float(ends) - TO_CLOSE - time.time()), self.out_of_time, [float(ends)])
+            timer.daemon = True
+            timer.start()
         return self
 
     def __exit__(self, kind, error, trace):
+        self.watch["ending"].acquire()  # never returns once the time is up: out_of_time ends the process
+        self.end(error, trace)
+
+    def out_of_time(self, ends: float) -> None:
+        """End the drive from its own thread, since the drive's may wait in a read that nothing can interrupt."""
+        if not self.watch["ending"].acquire(blocking=False):
+            return  # it is ending already
+        try:
+            self.watch["late"] = threading.get_ident()
+            at = f"step {len(self.steps)} ({self.steps[-1]['name']})" if self.steps else "the first step"
+            why = f"fleet ends this job in {max(0, ends - time.time()) / 60:.0f} minutes, so the drive ended itself at {at}"
+            print(f"OUT OF TIME: {why}", flush=True)
+            if self.watch["running"]:
+                process, own = self.watch["running"]
+                try:
+                    process.wait(TO_LAUNCH if own else 0)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+            self.end(Failed(why), None)
+        except SystemExit:
+            pass
+        except BaseException:
+            traceback.print_exc()
+        finally:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(1)
+
+    def park_if_late(self) -> None:
+        """Hold the drive's own thread still while out_of_time closes everything."""
+        if self.watch["late"] not in (None, threading.get_ident()):
+            threading.Event().wait()
+
+    def end(self, error, trace) -> None:
         if isinstance(error, SystemExit) and not error.code and not self.steps and {"-h", "--help"} & set(sys.argv[1:]):
             return  # only the help was asked for; any other end before the first step is a drive that proved nothing
         failure = None
@@ -219,8 +306,12 @@ class Drive:
             failure = "no step ran"
         elif error is not None:
             failure = str(error) if isinstance(error, Failed) else self.between_steps(error, trace)
-        shared = failure and self.watch["minutes"] is not None  # no failed Revit waits on a desk its person comes back to
-        left = self.opened().get("ready") and (failure or self.keep_open or self.session) and not shared
+        # No failed Revit waits on a desk its person comes back to, in a job that is over, or for an owner nobody knows.
+        shared = failure and (self.watch["minutes"] is not None or self.watch["late"] or self.alone)
+        wanted = self.opened().get("ready") and (failure or self.keep_open or self.session)
+        left = wanted and not shared and not self.alone
+        if wanted and self.alone:
+            print(f"CLOSING {self.run}: fleet did not say which thread queued this job (JOB_THREAD), so nobody could take its Revit over", flush=True)
         self.watch["since"] = None  # closing our own Revit is never held back
         if shared and (self.root / "run.json").is_file() and (home := acceptance.load(self.run).get("home")):
             for journal in Path(home).rglob("journal*.txt"):  # teardown deletes them
@@ -241,16 +332,18 @@ class Drive:
             except Failed as stuck:
                 failure = f"{failure}; then teardown: {stuck}" if failure else f"teardown: {stuck}"
         verdict = "FAIL" if failure else "PASS"
+        known = [{"fault": step["known"], "step": step["step"], "name": step["name"]} for step in self.steps if "known" in step]
         self.keep(self.verdict, {"verdict": verdict, "failure": failure, "run": self.run, "commit": self.commit, "reused": self.reused,
-                              "edited": self.edited, "steps": self.steps}, numbered=False)
+                              "edited": self.edited, "knownFaults": known, "steps": self.steps}, numbered=False)
         seconds = sum(step["seconds"] for step in self.steps)
         if results := os.environ.get("JOB_RESULT_FILE"):
             with open(results, "a", encoding="utf-8") as lines:
                 lines.write(json.dumps({"check": self.given, "run": self.run, "commit": self.commit, "edited": bool(self.edited), "verdict": verdict,
-                                        "failure": failure, "reusedRevit": self.reused, "seconds": round(seconds),
+                                        "failure": failure, "knownFaults": known, "reusedRevit": self.reused, "seconds": round(seconds),
                                         "steps": [{key: step[key] for key in ("name", "ok", "seconds")} for step in self.steps]}) + "\n")
         print(f"{verdict} {self.run}: {len(self.steps)} steps, {seconds:.0f} s, {self.evidence}"
-              + (f"\n  {failure}" if failure else "")
+              + (f"\n  {short(failure)}" if failure else "")
+              + "".join(f"\n  still open: {row['fault']}, step {row['step']} ({row['name']})" for row in known)
               + ("\n  This pass reused an open Revit. Run it once more before landing"
                  + (", without --session." if self.session else ", after that teardown." if left else ".")
                  if self.reused and not failure else ""), flush=True)
@@ -267,6 +360,19 @@ class Drive:
         return f"{after}: {why}"
 
     def wait_for_idle(self) -> None:
+        if self.watch["minutes"] is None and not self.watch["asked"] and os.environ.get("JOB_REVIT_SEAT", "none") != "none":
+            self.watch["asked"] = True  # once: a drive's own key presses count as input too
+            if "JOB_ENDS" not in os.environ:
+                with self.step("this job says when it ends"):
+                    raise Failed("fleet did not say when it ends this job (JOB_ENDS), so its Revit could be left open and nothing was started. "
+                                 "An older fleet does not say it: update fleet, then queue the job again")
+            try:
+                quiet = seconds_since_input()
+            except Failed as unknown:
+                return print(f"starting without knowing whether a person is here: {unknown}", flush=True)
+            if quiet < 20 * 60 and not desktop_locked():
+                with self.step("nobody is using this computer"):
+                    raise Failed(f"someone used this PC {quiet / 60:.1f} minutes ago, so nothing was started. On a PC that a person also uses, queue the job with --when-idle 20")
         if self.watch["minutes"] is None or self.watch["since"]:
             return
         with self.step(f"nobody has used this computer for {self.watch['minutes']:g} minutes"):
@@ -278,6 +384,7 @@ class Drive:
             print(f"  the last input was {quiet / 60:.1f} minutes ago", flush=True)
 
     def yield_to_person(self) -> None:
+        self.park_if_late()
         if not self.watch["since"]:
             return
         self.watch["back"] = True  # until shown otherwise: a remote sign-in makes the reading fail, and that is a person too
@@ -310,7 +417,7 @@ class Drive:
     @contextmanager
     def step(self, name: str):
         """Time, number and print one step. Any error inside it is that step's failure and ends the drive."""
-        row = {"step": len(self.steps) + 1, "name": name, "ok": False, "evidence": None}
+        row = {"step": len(self.steps) + 1, "name": name, "ok": False, "seconds": 0, "evidence": None}
         self.steps.append(row)
         began = time.monotonic()
         self.asks, self.look_at = None, began + LOOK_EVERY
@@ -321,12 +428,13 @@ class Drive:
         except Exception as error:
             shown = error if isinstance(error, Failed) else Failed(f"{type(error).__name__}: {error}")
             row["failure"] = str(shown)
-            raise Failed(f"step {row['step']} ({name}): {shown}") from None
+            raise Failed(f"step {row['step']} ({name}): {shown}", shown.did, shown.output, shown.codes) from None
         finally:
             row["seconds"] = round(time.monotonic() - began, 1)
-            print(f"{'PASS' if row['ok'] else 'FAIL'} {row['step']} {name} {row['seconds']} s", flush=True)
+            said = "FAIL" if not row["ok"] else f"KNOWN FAULT {row['known']}" if "known" in row else "REFUSED (expected)" if row.get("refused") else "PASS"
+            print(f"{said} {row['step']} {name} {row['seconds']} s", flush=True)
             if "failure" in row:
-                print(f"  why: {shown}" + (f"\n  did: {shown.did[:600]}" if shown.did else "")
+                print(f"  why: {short(str(shown))}" + (f"\n  did: {short(shown.did)}" if shown.did else "")
                       + (f"\n  evidence: {row['evidence']}" if row["evidence"] else "")
                       + (f"\n  output ends:\n{tail(shown.output)}" if shown.output.strip() else ""), flush=True)
 
@@ -369,6 +477,7 @@ class Drive:
             return self.execute(row, [str(a) for a in argv], limit, cwd, env, codes)
 
     def execute(self, row: dict, argv: list[str], limit: float, cwd=None, env=None, codes=(0,)) -> str:
+        self.park_if_late()
         out, err = self.path(row["name"], ".out"), self.path(row["name"], ".err")
         did = subprocess.list2cmdline(argv)
         variables = self.environment() | (env or {})
@@ -392,6 +501,7 @@ class Drive:
             # These start, restart or stop Revit, and answer its dialogs themselves.
             own = "tools/acceptance.py" in argv and {"setup", "host", "teardown", "hr"} & set(argv)
             deadline = time.monotonic() + limit
+            self.watch["running"] = process, own
             try:
                 while (code := self.ended(process, deadline)) is None:
                     if time.monotonic() >= deadline:
@@ -402,6 +512,7 @@ class Drive:
                 if process.poll() is None:
                     process.kill()
                     process.wait()
+                self.watch["running"] = None
         row["exit"] = code
         if code not in codes:
             raise Failed(f"exit {code}", did, said())
@@ -649,10 +760,20 @@ Result(new { made = true });
             if left or not receipt["sourceModelsUnchanged"]:
                 raise Failed(f"left behind {left}; source models unchanged: {receipt['sourceModelsUnchanged']}")
 
-    def sdk(self, name: str, *args, limit: float = 600) -> dict:
-        """One pe-revit command against this run's session, through acceptance.py's guards. Returns `result`."""
+    def sdk(self, name: str, *args, refused: str | None = None, limit: float = 600) -> dict:
+        """One pe-revit command against this run's session, through acceptance.py's guards. Returns `result`.
+        With `refused`, it must be refused with a reason that contains that text, and the whole answer is returned."""
         with self.step(name) as row:
-            return self.pe_revit(row, *args, limit=limit)
+            try:
+                result = self.pe_revit(row, *args, limit=limit)
+            except Failed as said:
+                if refused is None or not said.codes or refused.lower() not in str(said).lower():
+                    raise
+                self.last, row["refused"] = json.loads(said.output), True
+                return self.last
+            if refused is not None:
+                raise Failed(f"it succeeded, expected a refusal that says {refused!r}", output=text_of(result))
+            return result
 
     def pe_revit(self, row: dict, *args, limit: float = 600) -> dict:
         answer = self.path(row["name"], "")
@@ -668,7 +789,7 @@ Result(new { made = true });
         if envelope.get("exitCode") != 0:
             diagnostics = envelope.get("diagnostics") or []
             said = [f"{d.get('code')}: {d.get('detail')}" for d in diagnostics]
-            raise Failed(f"pe-revit exit {envelope.get('exitCode')}: {'; '.join(said)[:600]}", did, text_of(envelope),
+            raise Failed(f"pe-revit exit {envelope.get('exitCode')}: {'; '.join(said)}", did, text_of(envelope),
                          tuple(d.get("code") for d in diagnostics))
         self.last = envelope.get("result") or {}
         return self.last
@@ -714,8 +835,9 @@ Result(new { made = true });
             answer = self.request(method, path, body, doc=doc, limit=limit)
             row["evidence"] = str(self.keep(name, {"request": [method, path, body], **answer}))
             if answer["status"] != status:
-                raise Failed(f"HTTP {answer['status']}, expected {status}: {reason(answer['body'])[:400]}",
+                raise Failed(f"HTTP {answer['status']}, expected {status}: {reason(answer['body'])}",
                              f"{method} {path} {json.dumps(body)}", text_of(answer["body"]))
+            row["refused"] = status >= 400
             self.last = answer["body"]
             return self.last
 
@@ -732,7 +854,7 @@ Result(new { made = true });
             if answer["status"] == 409 and "read.refresh-needed" in json.dumps(answer["body"]):
                 return None
             if answer["status"] != 200:
-                raise Failed(f"HTTP {answer['status']}: {reason(answer['body'])[:400]}")
+                raise Failed(f"HTTP {answer['status']}: {reason(answer['body'])}", output=text_of(answer["body"]))
             return answer["body"]
         return self.until(name, ask, limit)["value"]
 
@@ -758,17 +880,20 @@ Result(new { made = true });
             return self.last
 
     def act(self, name: str, command: str, input: dict, target: dict | None = None, *, refused: str | None = None,
-            limit: float = 600) -> dict:
+            known: dict[str, str] | None = None, limit: float = 600) -> dict:
         """Send one action and follow it to its end. `target` is a document() row, a raw target, or the Host.
-        With `refused`, the action must be refused or fail, and its reason must contain that text. A script may also end incomplete."""
+        With `refused`, the action must be refused or fail, and its reason must contain that text. A script may also end incomplete.
+        `known` names faults on record, each with the text it fails with: such a failure is listed as open and does not end the drive."""
         with self.step(name) as row:
             admission, receipt = self.follow(command, input, target, limit)
             row["evidence"] = str(self.keep(name, {"admission": admission, "receipt": receipt}))
-            state, why = receipt["state"], reason(receipt.get("body", receipt))[:400]
+            state, why = receipt["state"], reason(receipt.get("body", receipt))
             # A script that failed after it committed an edit ends as incomplete.
             ends = ("refused", "failed", "incomplete") if command == "scripting.execute" else ("refused", "failed")
-            stopped = refused is not None and state in ends and refused.lower() in why.lower()
-            if not (stopped or refused is None and state == "succeeded"):
+            row["refused"] = refused is not None and state in ends and refused.lower() in why.lower()
+            if fault := next((name for name, text in (known or {}).items() if state in ends and text.lower() in why.lower()), None):
+                row["known"] = fault
+            elif not (row["refused"] or refused is None and state == "succeeded"):
                 expected = "expected it to succeed" if refused is None else f"expected a refusal that says {refused!r}"
                 raise Failed(f"{command} is still running after {limit:.0f} s" if state == "running"
                              else f"{command} {state}, {expected}: {why}",
