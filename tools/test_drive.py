@@ -44,6 +44,13 @@ class DriveTest(unittest.TestCase):
                 self.assertIn(f"step 2 (bad): {why}", verdict["failure"])
                 self.assertIn("last words", done.stdout)
 
+    def test_long_step_names_that_start_alike_keep_short_files_of_their_own(self):
+        done, verdict = self.drive("d.check('a' * 150 + ' first', True, 'one')", "d.check('a' * 150 + ' second', True, 'two')")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        files = [Path(step["evidence"]) for step in verdict["steps"]]
+        self.assertEqual([file.name for file in files], [f"{step}-{'a' * 80}.json" for step in ("01", "02")])
+        self.assertEqual([file.read_text(encoding="utf-8") for file in files], ["one", "two"])
+
     def test_a_fault_between_steps_and_an_empty_drive_fail(self):
         done, verdict = self.drive("d.check('good', True)", "{'key': 1}['documentKey']")
         self.assertEqual((done.returncode, verdict["failure"]), (1, "after step 1 (good): KeyError: 'documentKey'"))
@@ -320,6 +327,12 @@ class StandInTest(unittest.TestCase):
                                  "d.check('never', True)", setup=quiet(25), flags=flags)
         self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
         self.assertNotIn("LEFT OPEN", done.stdout)
+        done, calls = self.drive("j = d.root / 'home/Revit/Journals/journal.0001.txt'", "j.parent.mkdir(parents=True)", "j.write_text('last words')",
+                                 "d.check('bad', False)", setup=quiet(25), flags=flags)
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+        self.assertNotIn("LEFT OPEN", done.stdout)
+        kept = self.checkout / ".artifacts/accept" / calls[0][1] / "ev/Revit-journal.0001.txt"
+        self.assertEqual(kept.read_text(), "last words")
 
     def test_any_other_refused_close_fails(self):
         self.drive("d.check('bad', False)")
