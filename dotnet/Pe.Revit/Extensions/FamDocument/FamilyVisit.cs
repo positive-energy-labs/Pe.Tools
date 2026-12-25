@@ -7,7 +7,8 @@ public enum FamilyVisitRefusal {
     None,
     ProjectIsModifiable,
     DocumentIsFamily,
-    FamilyNotEditable
+    FamilyNotEditable,
+    FamilyAlreadyOpen
 }
 
 public sealed class FamilyVisitOptions {
@@ -107,7 +108,9 @@ public static class FamilyVisit {
 
         var familyName = family.Name;
         var opened = new List<(bool IsError, string Message)>();
-        var famDoc = new FamilyDocument(project.OpenFamilyForEdit(family, opened));
+        FamilyDocument famDoc;
+        try { famDoc = new FamilyDocument(project.OpenFamilyForEdit(family, opened)); }
+        catch (FamilyAlreadyOpenException open) { return Refused(FamilyVisitRefusal.FamilyAlreadyOpen, open.Message); }
         var scope = new FamilyVisitScope(famDoc, options);
         scope.Diagnostics.AddRange(opened.Select(d => (OpenEdit, d.IsError, d.Message)));
         try {

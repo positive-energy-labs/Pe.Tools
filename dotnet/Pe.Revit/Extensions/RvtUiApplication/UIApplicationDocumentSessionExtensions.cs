@@ -18,13 +18,4 @@ public static class UIApplicationDocumentSessionExtensions {
 
     public static IEnumerable<Document> GetOpenDocuments(this UIApplication uiApp) =>
         uiApp?.Application.Documents.Cast<Document>() ?? [];
-
-    public static Document? FindOpenDocumentByPath(this UIApplication uiApp, string documentPath) {
-        if (uiApp == null || string.IsNullOrWhiteSpace(documentPath))
-            return null;
-
-        return uiApp.GetOpenDocuments().FirstOrDefault(doc =>
-            string.Equals(doc.GetDocumentPath(), documentPath, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(doc.PathName, documentPath, StringComparison.OrdinalIgnoreCase));
-    }
 }

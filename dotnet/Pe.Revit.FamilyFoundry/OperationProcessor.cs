@@ -133,6 +133,7 @@ public class OperationProcessor(
                     }
                 }, visitOptions, famDoc => famDoc.SaveToPaths(d => GetSavePaths(d, saveOpts, outputFolderPath)));
 
+                if (!result.Ran) context.LoadFailureText = result.Message;
                 if (!result.Ran)
                     throw new InvalidOperationException($"{result.Refusal}: {result.Message}");
                 if (result.Diagnostics.Count > 0)

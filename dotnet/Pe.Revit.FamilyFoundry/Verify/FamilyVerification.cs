@@ -1,5 +1,6 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
+using Pe.Revit.Extensions.FamDocument;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
@@ -237,9 +238,8 @@ public static class FamilyVerification {
                 loaded.Name = "Verification_" + Guid.NewGuid().ToString("N");
                 if (transaction.Commit() != TransactionStatus.Committed) throw Bad("$", "LoadedReadRefused", "Cannot inspect a separate loaded family copy.");
             }
-            var before = project.Application.Documents.Cast<Document>().ToList();
-            var copy = project.EditFamily(loaded);
-            if (before.Any(document => document.Equals(copy))) throw Bad("$", "LoadedReadAliased", "Revit returned a pre-existing family document instead of a scratch copy.");
+            var (copy, wasOpen) = project.EditFamilyOrFindOpen(loaded);
+            if (wasOpen) throw Bad("$", "LoadedReadAliased", "Revit returned a pre-existing family document instead of a scratch copy.");
             try { return NestedDefinitions(copy); }
             finally { copy.Close(false); }
         } finally { group.RollBack(); }

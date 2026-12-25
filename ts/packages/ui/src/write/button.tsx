@@ -81,7 +81,7 @@ export function OutcomeLine(
     <output
       {...{ role: p.kind === "error" ? "alert" : "status", "data-outcome": p.kind }}
       {...{ "data-tone": tone[p.kind], "aria-busy": p.kind === "busy" || undefined }}
-      className="inline-flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1"
+      className="inline-flex max-h-fit min-w-0 flex-1 flex-wrap items-baseline gap-x-1"
     >
       {p.by === "pea" && <span data-tone="pea">pea</span>}
       <span

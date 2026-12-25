@@ -58,7 +58,7 @@ public sealed record FamilySnapshotRecord(
 [Description(
     "Open a loaded family from the active project in the family editor and activate it.\n" +
     "EditFamily documents have no path and cannot be activated directly, so the family is\n" +
-    "saved to a scratch .rfa and reopened by path (the proven activation workaround).\n            ")]
+    "saved to a new scratch .rfa and opened by path. A family that is already open is brought forward instead.")]
 public sealed record FamilyOpenRequest(
     long? FamilyId = null,
     string? FamilyName = null
@@ -67,7 +67,8 @@ public sealed record FamilyOpenRequest(
 public sealed record FamilyOpenData(
     string FamilyName,
     string DocumentTitle,
-    string? SavedPath
+    string? SavedPath,
+    string Message
 );
 
 [Description("Caller retains this UUID before submission; reuse it to recover, never open twice.")]

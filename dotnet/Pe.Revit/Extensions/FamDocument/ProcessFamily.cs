@@ -3,6 +3,9 @@ using Pe.Revit.Tasks;
 
 namespace Pe.Revit.Extensions.FamDocument;
 
+public sealed class FamilyAlreadyOpenException(string family) : InvalidOperationException(
+    $"'{family}' is open in Revit. Close it there, or release it if Pe holds a temporary copy, then try again.");
+
 public static class FamilyDocumentProcessFamily {
     public static string LoadFailureText(IEnumerable<string> postedMessages) {
         var messages = postedMessages.Distinct(StringComparer.Ordinal).ToList();
@@ -29,8 +32,16 @@ public static class FamilyDocumentProcessFamily {
         }
     }
 
-    public static Document OpenFamilyForEdit(this Document source, Family family, ICollection<(bool IsError, string Message)> diagnostics) =>
-        source.HandleFamilyCopyFailures(family, () => source.EditFamily(family), diagnostics);
+    public static Document OpenFamilyForEdit(this Document source, Family family, ICollection<(bool IsError, string Message)> diagnostics) {
+        var (document, wasOpen) = source.HandleFamilyCopyFailures(family, () => source.EditFamilyOrFindOpen(family), diagnostics);
+        return wasOpen ? throw new FamilyAlreadyOpenException(family.Name) : document;
+    }
+
+    public static (Document Document, bool WasOpen) EditFamilyOrFindOpen(this Document source, Family family) {
+        var open = source.Application.Documents.Cast<Document>().ToList();
+        var document = source.EditFamily(family);
+        return (document, open.Any(document.Equals));
+    }
 
     public static T HandleFamilyCopyFailures<T>(this Document source, Family family, Func<T> open,
         ICollection<(bool IsError, string Message)> diagnostics) {
