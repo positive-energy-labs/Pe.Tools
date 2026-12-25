@@ -4,7 +4,7 @@
     from drive import Drive
 
     with Drive("rooms") as d:                                          the run name gets the time added
-        d.setup("--web", "--year", "2025", "--all-addins", "--model", MODEL)      acceptance.py setup
+        d.setup("--web", "--model", MODEL)                             acceptance.py setup, in Revit 2026
         doc = d.document()                                             wait until the Host lists the model
         roster = d.read("roster", "rooms.roster", doc=doc)             one Host read
         house = d.value("house", "rooms.house", doc)                   what a page shows for one of its reads
@@ -21,6 +21,8 @@ stops at the first FAIL with what it did, why it failed, the end of the output a
 Leaving the block writes ev/verdict.json and exits 1 unless all passed. A pass tears down the run it set up.
 Evidence is .artifacts/accept/<run>/ev, one numbered file per step. Do not catch a step's failure.
 To prove a refusal, say what it must mention: d.act(..., refused="unsaved") or d.http(..., status=409).
+Revit 2026 loads only our add-ins and Autodesk's, so it starts faster and no other add-in can interfere. Add
+"--all-addins" to setup only when the check is about another add-in. "--year", "2025" needs it too and loads them all.
 A failure after setup leaves Revit open. Fix it and run the same command again: that hot reloads your C# (or restarts
 Revit when it must), reopens a clean model copy and runs the steps from the top. When only TypeScript changed it restarts
 the Host and keeps Revit; the Host's port can change, so read d.origin again, and reload any page left open. When the setup

@@ -27,7 +27,7 @@ After a write, read the result back through a different path. Call a failure old
 - **A failed drive leaves Revit open.** Fix it and run the same command again: it reloads your code, reopens a clean model and repeats the check, usually in under two minutes. A pass closes Revit. If that pass reused an open Revit, run it once more before landing.
 - **Repeating Revit tests while you fix? Keep one Revit open.** Run `session start --id <name> --year 2026 --background` once. After each edit run `test --attach --id <name>`: about 20 seconds a round against a minute for a fresh run. It hot reloads your edit first, or refuses and says what to do. It cannot see that a new static field stays empty, so restart after adding one. Finish with one fresh run.
 - **One `--match` pattern per run.** Choose one that covers everything you need, because each fresh run starts another Revit.
-- **Use 2026** unless the test needs 2025. It starts without third-party add-ins.
+- **Use 2026** unless the test needs 2025. `pe-revit` starts it with only our add-ins and Autodesk's, which is faster and keeps other add-ins from interfering. This is what `--quarantine` used to do; that flag is gone. Pass `--all-addins` only when another add-in is part of the check. Revit 2025 and older still load everything. A user who starts Revit, from Pe.Tools or Windows, gets all of their add-ins.
 - Drive disposable copies, never a user's open model. Do not open a `.rvt` by double-click or file association: it lands in whichever Revit is already running.
 - Raw `dotnet test` on a Revit project bypasses all of this.
 
