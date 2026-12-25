@@ -108,6 +108,7 @@ export const fanWalk = {
 export interface FanModel {
   readonly target?: "missing" | "wrong-kind" | "read-only" | "shared-type" | "unset";
   readonly terminals?: readonly number[];
+  readonly walk?: object;
 }
 function walkOf({ target, terminals }: FanModel) {
   const branched = terminals && {
@@ -167,7 +168,7 @@ function walkOf({ target, terminals }: FanModel) {
 }
 
 export function fanWorld(set: string | null = null, model: FanModel = {}) {
-  const walk = walkOf(model);
+  const walk = (model.walk ?? walkOf(model)) as ReturnType<typeof walkOf>;
   const units = { equipment: "in-wg", "equipment-flow": "CFM" } as const;
   type Kind = keyof typeof units;
   const held: Record<Kind, number | null> = { equipment: 0.1, "equipment-flow": 80 };
@@ -417,6 +418,7 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
     },
     plan: async () => act("sheet.plan", await work()),
     baseUrl: host.baseUrl,
+    stateDir: host.stateDir,
     act,
     async putBack(rows: readonly WrittenFanValue[]) {
       await stage("Put back", [

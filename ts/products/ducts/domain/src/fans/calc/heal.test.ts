@@ -639,3 +639,25 @@ it("assumed flow borrows a receiving unit's flow only through its intake, never 
   expect(units("out").get("300:0")).toBeUndefined();
   expect(units("in", "erv").get("300:0")).toBeUndefined();
 });
+
+it("a join ruled over 6 in does not count: the calculation leaves that gap open", () => {
+  const snapshot = withHealth(fixture());
+  const input = {
+    snapshot,
+    inputs: inputsFor(snapshot),
+    roster,
+    fan: { unitId: 100, portIndex: 0 },
+    grids: {},
+    assumeServedFlow: false,
+  };
+  const proposal = buildCalc(input).blockers.find((b) => b.proposal)!.proposal!;
+  expect(proposal.gapIn).toBe(12);
+  const ruled = buildCalc({
+    ...input,
+    inputs: inputsFor(snapshot, { rulings: [{ pair: proposal.pair, verdict: "accept" }] }),
+  });
+  expect(ruled.totals.requiredEspInWg).toBeNull();
+  expect(ruled.blockers.find((b) => b.kind === "inferred-join")?.proposal?.pair).toEqual(
+    proposal.pair,
+  );
+});
