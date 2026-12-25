@@ -369,3 +369,167 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     await host.close();
   }
 }, 120_000);
+
+test("Chromium: a Pod page catches Pea's edit that arrives while pe.cells is running its first read", async () => {
+  const owner = join(webClient, "pe-web-build.json");
+  expect(
+    existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
+    `Run 'PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build' first (${webClient})`,
+  ).toBe(resolveDesktopHostConfig().serviceName);
+  const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-pod-cells-first-read-"));
+  const pods = join(isolatedRoot, "user-home", "Pods");
+  mkdirSync(pods, { recursive: true });
+  cpSync(join(repoRoot, "examples", "pods", POD), join(pods, POD), { recursive: true });
+
+  let markHeld!: () => void;
+  const readHeld = new Promise<void>((done) => {
+    markHeld = done;
+  });
+  let releaseRead!: () => void;
+  const released = new Promise<void>((done) => {
+    releaseRead = done;
+  });
+  let held = false;
+  let baseUrl = "";
+
+  const host = await bootHost({
+    isolatedRoot,
+    webRoot: webClient,
+    mcpSessions: new Map([
+      [
+        "pea-bearer",
+        {
+          thread: "thr-cells",
+          turn: "turn-cells",
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "owner" as const,
+        },
+      ],
+    ]),
+    exchange: (_session, request) => {
+      const { requestId = randomUUID(), key } = JSON.parse(request.body || "{}");
+      return jsonReply(
+        { requestId, key, verdict: "failed", code: "Unavailable", detail: key },
+        409,
+      );
+    },
+    onRequest: (req, res) => {
+      const url = req.url ?? "";
+      if (
+        held ||
+        req.method !== "GET" ||
+        !url.startsWith("/pe/route-state/settings") ||
+        !url.includes("user") ||
+        req.headers["x-test-pass"] === "1"
+      )
+        return false;
+      held = true;
+      const forwardHeaders: Record<string, string> = { "x-test-pass": "1" };
+      for (const [key, value] of Object.entries(req.headers)) {
+        if (key.toLowerCase() === "accept-encoding") continue;
+        if (typeof value === "string") forwardHeaders[key] = value;
+        else if (Array.isArray(value)) forwardHeaders[key] = value.join(", ");
+      }
+      void (async () => {
+        const reply = await rawHttp(`${baseUrl}${url}`, { headers: forwardHeaders });
+        markHeld();
+        await released;
+        if (res.writableEnded || res.destroyed) return;
+        const outHeaders: Record<string, string> = {};
+        for (const [key, value] of Object.entries(reply.headers)) {
+          if (key.toLowerCase() !== "transfer-encoding") outHeaders[key] = value;
+        }
+        outHeaders["content-length"] = String(Buffer.byteLength(reply.text, "utf8"));
+        res.writeHead(reply.status, outHeaders);
+        res.end(reply.text);
+      })();
+      return true;
+    },
+  });
+  baseUrl = host.baseUrl;
+  const browser = await openBrowser({ mode: "headless" });
+  try {
+    const page = await browser.page();
+    await page.send("Page.enable");
+    await page.send("Page.navigate", { url: `${host.baseUrl}${tour(DOC_KEY)}` });
+    await readHeld;
+
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const framed = document.querySelector("iframe")?.contentWindow as
+              | (Window & { pe?: { events?: EventSource }; __workHeard?: number })
+              | undefined;
+            if (!framed?.pe?.events || framed.pe.events.readyState !== 1) return false;
+            if (framed.__workHeard === undefined) {
+              framed.__workHeard = 0;
+              framed.pe.events.addEventListener("work", () => {
+                framed.__workHeard = (framed.__workHeard ?? 0) + 1;
+              });
+            }
+            return true;
+          }),
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+
+    const pea = {
+      authorization: "Bearer pea-bearer",
+      "content-type": "application/json",
+      "x-test-pass": "1",
+    };
+    const state = `settings?file=${encodeURIComponent(`user/Settings/${POD}.json`)}`;
+    const work = JSON.parse(
+      (await rawHttp(`${host.baseUrl}/pe/route-state/${state}`, { headers: pea })).text,
+    );
+    const staged = await rawHttp(`${host.baseUrl}/pe/cells/edit`, {
+      method: "POST",
+      headers: pea,
+      body: JSON.stringify({
+        product: POD,
+        edits: [
+          { target: { at: "setting", tier: "user", owner: POD, path: ["target"] }, value: 9 },
+        ],
+        seen: [work.handle],
+        meta: { surface: { kind: "route", id: POD }, gestureId: randomUUID() },
+      }),
+    });
+    expect(JSON.parse(staged.text)).toMatchObject({ ok: true });
+
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (
+              document.querySelector("iframe")?.contentWindow as
+                | (Window & { __workHeard?: number })
+                | undefined
+            )?.__workHeard ?? 0,
+        ),
+      )
+      .toBeGreaterThanOrEqual(1);
+
+    releaseRead();
+
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const framed = document.querySelector("iframe")?.contentWindow;
+            return (
+              framed?.document.querySelector<HTMLInputElement>(
+                '[aria-label="Design target percent"]',
+              )?.value ?? null
+            );
+          }),
+        { timeout: 15_000 },
+      )
+      .toBe("9");
+  } finally {
+    releaseRead();
+    await browser.close();
+    await host.close();
+  }
+}, 60_000);

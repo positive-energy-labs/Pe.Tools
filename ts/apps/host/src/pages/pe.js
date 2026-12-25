@@ -1469,15 +1469,16 @@
         render(cells);
       },
     };
-    await load();
-    setTimeout(() => render(cells));
+    const first = load();
     workListeners.add((key) => {
       const mine = key?.file
         ? key.file.path === `Settings/${pod}.json`
         : !key || (key.route === pod && key.target === target);
-      if (mine) cells.refresh().catch(console.error);
+      if (mine) first.then(() => cells.refresh()).catch(console.error);
     });
-    pe.followCatalog(() => void cells.refresh().catch(console.error));
+    pe.followCatalog(() => void first.then(() => cells.refresh()).catch(console.error));
+    await first;
+    setTimeout(() => render(cells));
     return cells;
   };
   if (pe.slug && typeof EventSource === "function") follow();
