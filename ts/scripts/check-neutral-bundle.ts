@@ -24,6 +24,7 @@ const NEUTRAL_TARGETS = [
   "products/ducts/host/src/fans/product.ts",
   "products/rooms/host/src/index.ts",
   "products/rooms/host/src/product.ts",
+  "products/sizing/host/src/product.ts",
 ] as const;
 
 const vitePlus = createRequire(import.meta.url).resolve("vite-plus/package.json");

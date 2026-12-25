@@ -4,6 +4,7 @@ import { product as product1 } from "@pe/ducts-contract/product";
 import { product as product2 } from "@pe/ducts-contract/product/fans";
 import { product as product3 } from "@pe/loads-contract/product";
 import { product as product4 } from "@pe/rooms-contract/product";
-const products = [product0, product1, product2, product3, product4] as const;
+import { product as product5 } from "@pe/sizing-contract/product";
+const products = [product0, product1, product2, product3, product4, product5] as const;
 export const productGuides = products.map(product => product.guide);
 export const productAdmissionPreflights = products.flatMap(product => product.preflights);

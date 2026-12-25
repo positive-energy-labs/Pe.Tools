@@ -238,6 +238,18 @@ internal static class PeRoutes {
         }
     }
 
+    internal static class Sizing {
+        public const string Path = "/sizing";
+        internal static class Keys {
+            public const string ThreadSearch = "threadSearch";
+            public const string ThreadSort = "threadSort";
+            public const string Unit = "unit";
+            public const string UnitSearch = "unitSearch";
+            public const string UnitSort = "unitSort";
+            public const string Selected = "selected";
+        }
+    }
+
     internal static class Takeoffs {
         public const string Path = "/takeoffs";
         internal static class Keys {

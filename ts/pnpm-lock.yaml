@@ -217,6 +217,12 @@ importers:
       '@pe/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../../products/sizing/contract
+      '@pe/sizing-host':
+        specifier: workspace:*
+        version: link:../../products/sizing/host
       '@posthog/mcp':
         specifier: 0.22.3
         version: 0.22.3(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))(@modelcontextprotocol/server@2.4.0)(posthog-node@5.55.2)
@@ -330,6 +336,12 @@ importers:
       '@pe/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../../products/sizing/contract
+      '@pe/sizing-web':
+        specifier: workspace:*
+        version: link:../../products/sizing/web
       '@pe/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -597,6 +609,9 @@ importers:
       '@pe/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../../products/sizing/contract
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -1067,6 +1082,118 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.0
+      react:
+        specifier: ^19.2.0
+        version: 19.2.7
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: ^25.6.2
+        version: 25.9.2
+      '@types/react':
+        specifier: ^19.2.10
+        version: 19.2.17
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite-plus:
+        specifier: 'catalog:'
+        version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
+
+  products/sizing/contract:
+    dependencies:
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../../../packages/host-contracts
+      '@pe/loads-contract':
+        specifier: workspace:*
+        version: link:../../loads/contract
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: ^25.6.2
+        version: 25.9.2
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite-plus:
+        specifier: 'catalog:'
+        version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
+
+  products/sizing/domain:
+    dependencies:
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../../../packages/host-contracts
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../contract
+    devDependencies:
+      '@types/node':
+        specifier: ^25.6.2
+        version: 25.9.2
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite-plus:
+        specifier: 'catalog:'
+        version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
+
+  products/sizing/host:
+    dependencies:
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../../../packages/host-contracts
+      '@pe/host-core':
+        specifier: workspace:*
+        version: link:../../../packages/host-core
+      '@pe/host-internal':
+        specifier: workspace:*
+        version: link:../../../packages/host-internal
+      '@pe/loads-contract':
+        specifier: workspace:*
+        version: link:../../loads/contract
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../contract
+      '@pe/sizing-domain':
+        specifier: workspace:*
+        version: link:../domain
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: ^25.6.2
+        version: 25.9.2
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite-plus:
+        specifier: 'catalog:'
+        version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
+
+  products/sizing/web:
+    dependencies:
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../../../packages/host-contracts
+      '@pe/sizing-contract':
+        specifier: workspace:*
+        version: link:../contract
+      '@pe/ui':
+        specifier: workspace:*
+        version: link:../../../packages/ui
+      '@pe/web-kernel':
+        specifier: workspace:*
+        version: link:../../../packages/web-kernel
       react:
         specifier: ^19.2.0
         version: 19.2.7
