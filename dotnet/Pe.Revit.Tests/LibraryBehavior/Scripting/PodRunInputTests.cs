@@ -131,8 +131,7 @@ public sealed class PodRunInputTests {
         Dictionary<string, string> Snapshot() => Directory.EnumerateFileSystemEntries(pod, "*", SearchOption.AllDirectories)
             .ToDictionary(path => Path.GetRelativePath(pod, path), path => File.Exists(path) ? Convert.ToHexString(File.ReadAllBytes(path)) : "<dir>");
         var before = Snapshot();
-        var runs = Path.Combine(ProductRuntimeLayout.For(ProductRuntimeLayout.Current.Lane, ProductRuntimeLayout.Current.OwnerRoot,
-            Environment.GetEnvironmentVariable(ProductPathNames.ProductHomeVariable)).State.RunsPath, source.Root.Id!);
+        var runs = Path.Combine(ProductRuntimeLayout.Current.State.RunsPath, source.Root.Id!);
         Document? document = null;
         try {
             document = NewTwoTypeFamily(ui.Application, "Run writer proof");
@@ -145,7 +144,7 @@ public sealed class PodRunInputTests {
                 Assert.That(result.Receipts.Single().Success, Is.True);
                 Assert.That(Snapshot(), Is.EqualTo(before), "the pod is byte-identical after the run");
                 Assert.That(Directory.Exists(Path.Combine(pod, "output")), Is.False);
-                Assert.That(Path.GetDirectoryName(run), Is.EqualTo(runs), "run output lands under resolved machine state");
+                Assert.That(Path.GetDirectoryName(run), Is.EqualTo(runs));
                 Assert.That(runs, Does.Contain(Path.Combine("state", "Runs")));
                 Assert.That(File.Exists(Path.Combine(run, "input.json")), Is.True);
                 Assert.That(Directory.EnumerateFiles(run, "*", SearchOption.AllDirectories).Count(), Is.GreaterThan(3));
