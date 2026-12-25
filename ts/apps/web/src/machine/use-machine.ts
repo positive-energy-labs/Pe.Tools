@@ -14,6 +14,9 @@ export function useMachineSlice<S>(select: (reading: Reading<Machine>) => S): S 
   return useResourceSlice<Machine, S>({ kind: "machine" }, select);
 }
 
+export const staleRefusal = (reading: Reading<Machine>) =>
+  reading.state === "ready" ? null : "Settings are out of date. This action is unavailable.";
+
 export function useUpdateConsent(reading: Reading<Machine>) {
   const machine = machineOf(reading);
   const { surface } = useSurfaceHost();

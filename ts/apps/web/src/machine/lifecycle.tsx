@@ -145,33 +145,35 @@ export function useLifecycle({
   refusal,
 }: {
   session: MachineSession;
-  refusal?: string | null;
+  refusal: string | null;
 }): { verbs: ReactNode; strip: ReactNode } {
   const [stopOpen, setStopOpen] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
   const [outcome, setOutcome] = useState<{
     kind: OpenOutcome["kind"] | "error";
     detail: string;
+    readAt: string;
   } | null>(null);
   const row = session.row;
   const phase = phaseOf(row);
-  const blocked = refusal ?? executionRefusal(row);
+  const force = phase === "unresponsive";
+  const refused = force && outcome?.kind === "refused" && outcome.readAt === row.observedAtUtc;
+  const blocked = refusal ?? (refused ? outcome.detail : executionRefusal(row));
   const owner = useOpenOwner();
   const busy = owner.busy() !== null;
   const run = async (command: Command, policy: Policy) => {
     try {
       const { input } = lifecycleRequest(command, session, policy);
       const result = await owner.control(command, { request: input, refusal: blocked }).run();
-      setOutcome({ kind: result.kind, detail: result.label });
+      setOutcome({ kind: result.kind, detail: result.label, readAt: row.observedAtUtc });
     } catch (caught) {
-      setOutcome({ kind: "error", detail: String(caught) });
+      setOutcome({ kind: "error", detail: String(caught), readAt: row.observedAtUtc });
     } finally {
       if (command === "stop") setStopOpen(false);
       else setRestartOpen(false);
     }
   };
   const selector = selectorWords(row);
-  const force = phase === "unresponsive";
   const pid = pidOf(row);
   const stakes = <Stakes session={session} />;
   const cloudEdited = (session.documents ?? [])
