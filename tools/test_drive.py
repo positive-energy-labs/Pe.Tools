@@ -6,7 +6,7 @@ from pathlib import Path
 import acceptance
 import drive
 
-for name in ("JOB_REVIT_SEAT", "JOB_THREAD", "JOB_ENDS"):
+for name in ("JOB_REVIT_SEAT", "JOB_THREAD", "JOB_ENDS", "JOB_RESULT_FILE"):
     os.environ.pop(name, None)  # these tests may be a queued job themselves
 os.environ.setdefault("RestoreConfigFile", "none")  # so a drive under test on Windows does not start itself again
 HEAD = "import sys; sys.path.insert(0, 'tools')\nfrom drive import Drive\nwith Drive(sys.argv[1]) as d:\n"
