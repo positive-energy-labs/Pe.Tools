@@ -315,7 +315,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(result.Changes!.Kept, Is.False);
                 Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "OwnedByCurrentUser")));
                 Assert.That(after.OwnedElements, Is.EqualTo(2));
-                Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Contain(RehearsalPolicy.ReservationNote(true, true, true)));
+                Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Contain(RehearsalPolicy.ReservationNote(true, false, true, true)));
                 Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
                 Assert.That(after.OwnedWorksets, Is.Empty);
                 Assert.That(afterSync.OwnedElements, Is.Zero, "a synchronize that relinquishes gives back whatever the run borrowed");
@@ -373,7 +373,36 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(after.Model, Is.EqualTo(before.Model));
                 Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "OwnedByCurrentUser")));
                 Assert.That(result.Changes!.Kept, Is.False);
-                Assert.That(result.Changes.Summary, Does.Contain("No committed element changes").And.EndWith(RehearsalPolicy.ReservationNote(true, false, true)));
+                Assert.That(result.Changes.Summary, Does.Contain("No committed element changes").And.EndWith(RehearsalPolicy.ReservationNote(true, false, true, false)));
+                Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
+            });
+        } finally { CloseLocal(document); }
+    }
+
+    [Test]
+    public void Workshared_run_that_throws_after_a_commit_keeps_it_and_mentions_reservations() {
+        var (document, _, _) = LocalOfCentral("ws-partial");
+        try {
+            var level = new FilteredElementCollector(document).OfClass(typeof(Level)).FirstElementId();
+            var info = document.ProjectInformation.Id;
+            var before = Workshared.Of(document, level, info);
+            var levelName = document.GetElement(level).Name;
+            var (ran, result) = Run(document, """
+                Transact("WS kept", () => doc!.ProjectInformation.Name = "__ws_kept__");
+                Transact("WS undone", () => {
+                    new FilteredElementCollector(doc!).OfClass(typeof(Level)).FirstElement().Name = "__ws_level__";
+                """ + Throw + "\n});", "workshared-partial");
+            var after = Workshared.Of(document, level, info);
+            Row("workshared-partial", new { before, after, touched = ran.Touched, status = result.Status.ToString(), changes = result.Changes });
+            Assert.Multiple(() => {
+                Assert.That(before.OwnedElements, Is.Zero, "the local starts with nothing reserved");
+                Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
+                Assert.That(document.ProjectInformation.Name, Is.EqualTo("__ws_kept__"));
+                Assert.That(document.GetElement(level).Name, Is.EqualTo(levelName));
+                Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "OwnedByCurrentUser")));
+                Assert.That(result.Changes!.Kept, Is.True);
+                Assert.That(result.Changes.Transactions, Is.EqualTo(new[] { "WS kept" }));
+                Assert.That(result.Changes.Summary, Does.Contain("The script did not finish").And.EndWith(RehearsalPolicy.ReservationNote(true, true, true, false)));
                 Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
             });
         } finally { CloseLocal(document); }

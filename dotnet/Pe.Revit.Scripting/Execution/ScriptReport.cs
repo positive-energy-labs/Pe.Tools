@@ -67,17 +67,18 @@ internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDi
         var group = commits.Select(c => c.UndoGroup).Distinct().ToList() is [var single] ? single : null;
         var undo = kept == true ? group?.Name ?? (names.Count == 1 ? names[0] : null) : null;
         var ungrouped = kept == true && undo == null && names.Count > 1 ? "No single undo entry was observed." : null;
-        var reserved = RehearsalPolicy.ReservationNote(this._attachedToCentral, rolled, failed);
+        var undone = target.Any(change => change.RolledBack) || output.Failures.Any(f => f.Outcome == ScriptFailureOutcome.RolledBack);
         var summary = (output.Changes = window.Receipt([.. commits, .. foreign], kept, counts => {
             var text = kept switch {
                 null => $"Could not confirm the final state of {where}. Observed {counts}.",
                 true when commits.Count != 0 => $"{(failed ? "The script did not finish. " : "")}Committed in {where}: {counts}.",
-                false when rolled => $"Changes rolled back in {where}: {counts}.{reserved}",
-                _ => $"No committed element changes observed in {where}.{reserved}"
+                false when rolled => $"Changes rolled back in {where}: {counts}.",
+                _ => $"No committed element changes observed in {where}."
             };
             foreach (var failure in output.Failures.Where(f => f.Outcome == ScriptFailureOutcome.RolledBack))
                 text += $" Revit rolled back '{failure.Transaction}': {failure.Message}";
-            return window.Overlapped ? text + " Another operation overlapped this run." : text;
+            if (window.Overlapped) text += " Another operation overlapped this run.";
+            return text + RehearsalPolicy.ReservationNote(this._attachedToCentral, kept, failed, undone);
         }, undo, ungrouped)).Summary;
         if (window.RecoveryUncertain)
             diagnostics.Add(ScriptDiagnosticFactory.Error("transaction", summary));

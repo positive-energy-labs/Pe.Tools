@@ -38,7 +38,7 @@ public record ExecuteRevitScriptRequest(
     JObject? Input = null,
     [property: Description("Answer Revit dialogs during unattended execution.")]
     bool SuppressDialogs = true,
-    [property: Description("Preview changes in a rollback group on the writable target document only. Changes to other documents and files can persist.")]
+    [property: Description("Preview changes in a rollback group on the writable target document only. A workshared model must be a detached copy. Changes to other documents and files can persist.")]
     bool Rollback = false,
     string? PodDirectory = null
 );

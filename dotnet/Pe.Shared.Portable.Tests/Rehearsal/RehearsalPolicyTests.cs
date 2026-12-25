@@ -35,12 +35,15 @@ public sealed class RehearsalPolicyTests {
     public void A_script_preview_runs_on_a_detached_or_standalone_document() =>
         Assert.That(RehearsalPolicy.ScriptPreviewRefusal(false, false, false), Is.Null);
 
-    [TestCase(true, true, false, true)]
-    [TestCase(true, false, true, true)]
-    [TestCase(true, false, false, false)]
-    [TestCase(false, true, true, false)]
-    public void A_run_mentions_reservations_only_when_attached_to_a_central_and_undone_or_failed(bool attached, bool rolledBack, bool failed, bool said) =>
-        Assert.That(RehearsalPolicy.ReservationNote(attached, rolledBack, failed), Is.EqualTo(said
+    [TestCase(true, false, false, true, true, TestName = "Reservations: rolled back whole")]
+    [TestCase(true, false, true, false, true, TestName = "Reservations: failed with nothing committed")]
+    [TestCase(true, true, true, false, true, TestName = "Reservations: failed after a commit that stayed")]
+    [TestCase(true, null, false, false, true, TestName = "Reservations: final state unknown")]
+    [TestCase(true, true, false, true, true, TestName = "Reservations: finished although Revit rolled a transaction back")]
+    [TestCase(true, true, false, false, false, TestName = "Reservations: every commit held")]
+    [TestCase(false, null, true, true, false, TestName = "Reservations: no central")]
+    public void A_run_mentions_reservations_when_attached_to_a_central_and_something_may_be_undone(bool attached, bool? kept, bool failed, bool rolledBack, bool said) =>
+        Assert.That(RehearsalPolicy.ReservationNote(attached, kept, failed, rolledBack), Is.EqualTo(said
             ? " If the script edited elements, they may still be reserved for you until you synchronize with central and relinquish them." : ""));
 
     [Test]
