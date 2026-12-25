@@ -7,37 +7,35 @@ import { stepResult } from "./product-command.ts";
 import { takeWritten } from "./put-back.ts";
 import { runEffect } from "./tests/effect-test.ts";
 
-type Target = WrittenCell["wrote"] & { readonly rawValue: string | null };
-interface Value extends WrittenCell {
-  readonly was: Target;
-  readonly wrote: Target;
-}
 type Model = Record<string, string | null>;
-const target = (uniqueId: string, rawValue: string | null): Target => ({
+const target = (uniqueId: string, rawValue: string | null): WrittenCell["wrote"] => ({
   elementId: 7,
   uniqueId,
   parameterId: 901,
   parameterName: "Made-up value",
+  storageType: "Double",
+  isReadOnly: false,
   hasValue: rawValue !== null,
   rawValue,
 });
-const cell = (uniqueId: string, was: string | null, wrote: string): Value => ({
+const cell = (uniqueId: string, was: string | null, wrote: string): WrittenCell => ({
   was: target(uniqueId, was),
   wrote: target(uniqueId, wrote),
 });
-const receipt = (id: string, cells: readonly StepCell<Value>[], state = "succeeded") =>
+const receipt = (id: string, cells: readonly StepCell<WrittenCell>[], state = "succeeded") =>
   ({
     id,
     startedAt: "2026-12-24T14:00:00Z",
     steps: [{ key: "made-up", state, input: null, result: cells }],
   }) as unknown as ActionReceipt;
-const write = (id: string, cells: readonly Value[], state?: string) =>
+const write = (id: string, cells: readonly WrittenCell[], state?: string) =>
   receipt(
     id,
     cells.map((value) => ({ act: "write", value })),
     state,
   );
-const cellsOf = (step: { readonly result: unknown }) => step.result as readonly StepCell<Value>[];
+const cellsOf = (step: { readonly result: unknown }) =>
+  step.result as readonly StepCell<WrittenCell>[];
 const listed = (receipts: readonly ActionReceipt[]) =>
   latestWritten(receipts, cellsOf).map(({ receipt, value }) => [receipt, value.wrote.uniqueId]);
 const take = (receipts: readonly ActionReceipt[], receipt: string, ids: readonly string[]) =>
@@ -52,7 +50,7 @@ const take = (receipts: readonly ActionReceipt[], receipt: string, ids: readonly
     ),
   );
 
-const restoreIn = (model: Model, { was, wrote }: Value) => {
+const restoreIn = (model: Model, { was, wrote }: WrittenCell) => {
   const putBack = model[wrote.uniqueId] === wrote.rawValue;
   if (putBack) model[wrote.uniqueId] = was.rawValue;
   return { putBack, current: target(wrote.uniqueId, model[wrote.uniqueId]!) };

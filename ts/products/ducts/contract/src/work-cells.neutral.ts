@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { cellFor, type workSchema, type Cell } from "@pe/host-contracts/agent/work-schema";
-import { putBackInput } from "@pe/host-contracts/put-back";
+import { putBackInput } from "@pe/host-contracts/put-back-input";
 import { DUCT_UNIT_ROLES } from "./duct-inputs.ts";
 
 export const cell = cellFor();

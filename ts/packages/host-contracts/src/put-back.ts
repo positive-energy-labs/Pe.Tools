@@ -1,18 +1,9 @@
-import { z } from "zod";
+import type { RevitApplyParameterValues } from "../generated/host-ops.generated.ts";
 
-interface WrittenTarget {
-  readonly elementId: number;
-  readonly uniqueId: string;
-  readonly elementLabel?: string | null;
-  readonly parameterId: number;
-  readonly parameterName?: string | null;
-  readonly scope?: string | null;
-  readonly hasValue: boolean;
-  readonly displayValue?: string | null;
-}
+type ParameterTarget = RevitApplyParameterValues.Res.ParameterTarget;
 export interface WrittenCell {
-  readonly was: WrittenTarget;
-  readonly wrote: WrittenTarget;
+  readonly was: ParameterTarget;
+  readonly wrote: ParameterTarget;
 }
 export interface Written<V extends WrittenCell> {
   readonly receipt: string;
@@ -31,19 +22,6 @@ interface Receipt<S extends { readonly state: string }> {
   readonly startedAt: string;
   readonly steps: readonly S[];
 }
-
-export const putBackInput = z.strictObject({
-  values: z
-    .array(
-      z.strictObject({
-        receipt: z.string(),
-        uniqueId: z.string(),
-        parameterId: z.number().int(),
-      }),
-    )
-    .min(1)
-    .readonly(),
-});
 
 export const RECEIPTS_STAY =
   "Receipts stay on the computer that wrote them, so values written from another computer can only be put back there.";

@@ -1,10 +1,10 @@
 import {
   latestWritten,
-  putBackInput,
   RECEIPTS_STAY,
   type StepCell,
   type WrittenCell,
 } from "@pe/host-contracts/put-back";
+import { putBackInput } from "@pe/host-contracts/put-back-input";
 import type { ActionReceipt } from "@pe/host-contracts/agent";
 import type { Refused, RetirementCellSpec, StepDispatched, StepRunner } from "@pe/host-core";
 import { Effect } from "effect";
