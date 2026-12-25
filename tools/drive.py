@@ -47,7 +47,7 @@ A command over its limit is stopped; programs it started can go on until the job
 import copy, json, os, re, shutil, subprocess, sys, time, traceback, uuid
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import acceptance
 
@@ -438,6 +438,29 @@ class Drive:
         return self.sdk(name, "doc", "open", path, "--id", f"acc-{self.run}", "--year", acceptance.load(self.run)["devYear"],
                         "--links", "allow", *args, "--window", "headless", limit=limit)
 
+    def recent(self, *paths) -> None:
+        """List these files or cld:// models as this run's recent models, and wait until the Host does.
+        An isolated home keeps its own list, so this PC's stays as it is. The Host reads it again when an open model changes."""
+        state = acceptance.load(self.run)
+        if not state["home"]:
+            raise Failed("recent() writes the list of an isolated home, and this run has none")
+        year, rows = int(state["devYear"]), []
+        for rank, path in enumerate(map(str, paths), 1):
+            cloud = re.fullmatch(r"cld://([^/]+)/\{([^}]+)\}[^/]*/\{([^}]+)\}([^/]+)\.rvt", path)
+            rows.append({"path": path, "title": unquote(cloud[4]) if cloud else Path(path).stem, "year": year, "savedYear": None if cloud else year,
+                         "rank": rank, "isCloud": bool(cloud), **dict(zip(("region", "projectGuid", "modelGuid"), cloud.groups() if cloud else (None,) * 3))})
+        with self.step("list recent models") as row:
+            row["evidence"] = str(self.keep("recent models", rows))
+            file = Path(state["home"]) / "Revit" / "recents.json"
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps(rows), encoding="utf-8")
+
+    def recent_listed(self, path) -> None:
+        """Wait until the Host lists this recent model."""
+        ask = {"read": "host.resource", "args": {"kind": "sdk", "read": "recents"}}
+        self.until(f"the Host lists {Path(str(path)).name}", lambda: any(
+            row["path"] == str(path) for row in self.request("POST", "/pe/reads/value", ask)["body"]["value"]["result"]["recents"]), 90)
+
     def central(self, name: str, source: str | Path | None = None, *, locals: int = 2, limit: float = 1200) -> dict:
         """Make a central this run owns from a copy of a workshared model, and open locals of it, attached."""
         with self.step(f"copy {name}") as row:
@@ -552,6 +575,11 @@ Result(new { made = true });
     @property
     def origin(self) -> str:
         return f"http://127.0.0.1:{acceptance.service(acceptance.load(self.run))['port']}"
+
+    def serve_pages(self) -> None:
+        """Make this run's Host serve its pages. A kept Revit stays open; a Host that serves them already is left alone."""
+        if not acceptance.load(self.run).get("t3Port"):
+            self.command("serve the pages", "python", "tools/acceptance.py", "host", self.run, "--web", limit=1200)
 
     def request(self, method: str, path: str, body=None, *, doc: dict | None = None, limit: float = 300) -> dict:
         """One Host request as {status, body}. The port, the token and the document header are filled in."""

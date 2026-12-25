@@ -4,7 +4,7 @@
     python tools/acceptance.py models                                   the models this machine has, by alias
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
-    python tools/acceptance.py host <run>                               new Host on this checkout's TypeScript; Revit stays open
+    python tools/acceptance.py host <run> [--web]                       new Host on this checkout's TypeScript; Revit stays open. --web starts serving pages
     python tools/acceptance.py census <run> [label]
     python tools/acceptance.py teardown <run>
     python tools/acceptance.py run <run> -- <command...>
@@ -791,13 +791,19 @@ def stop_host(run: str, state: dict, svc: dict) -> None:
         time.sleep(1)
 
 
-def restart_host(run: str) -> None:
-    """Replace this run's Host and keep its Revit, home and web port. Revit and the Host find each other again
+def free_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def restart_host(run: str, web: bool = False) -> None:
+    """Replace this run's Host and keep its Revit, home and web port. `web` makes a Host that served no pages serve them. Revit and the Host find each other again
     through that home: Revit reads the service file on every call, and the Host reads the SDK's session registry."""
     state = load(run)
     if state.get("lane") == "installed":
         sys.exit("Only a dev run can restart its Host")
-    build_host(state["web"], state.get("t3Dir"))  # first, so a build error leaves the old Host serving
+    build_host(bool(web or state["web"]), state.get("t3Dir"))  # first, so a build error leaves the old Host serving
     old, svc = state["host"] or {}, service(state)
     if svc and svc["pid"] == old.get("pid") and pid_alive(svc["pid"]):
         stop_host(run, state, svc)
@@ -809,6 +815,8 @@ def restart_host(run: str) -> None:
     if (stale := service(state)) and stale["pid"] == old.get("pid"):
         Path(stale["file"]).unlink()  # or the wait for the new Host would adopt the old one's file
     state["host"] = None
+    if web and not state.get("t3Port"):
+        state["t3Port"] = free_port()
     launch_host(run, state)
 
 
@@ -920,9 +928,7 @@ def setup(run: str, args: list[str]) -> None:
         state["serviceBefore"] = service(state)
         state["unrelatedServicesBefore"] = owner_files([str(LOCAL / "state" / "service")])
     if web:
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            state["t3Port"] = listener.getsockname()[1]
+        state["t3Port"] = free_port()
     state["t3Dir"] = str(t3_dir) if t3_dir else None
     if not installed and not host_only:
         state["devYear"] = year
@@ -1304,7 +1310,9 @@ def main(argv: list[str]) -> None:
         if verb == "setup":
             setup(run, rest)
         elif verb == "host":
-            restart_host(run)
+            if set(rest) - {"--web"}:
+                sys.exit("Usage: acceptance.py host <run> [--web]")
+            restart_host(run, "--web" in rest)
         elif verb == "call":
             who, method, path = rest[:3]
             body = Path(rest[3]).read_bytes() if len(rest) > 3 and rest[3] != "--out" else None
