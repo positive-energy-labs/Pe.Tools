@@ -217,6 +217,47 @@ test("a press that leaves the page or closes the tab is done and leaves no guard
     .toBe(false);
 });
 
+test.each([
+  ["while the release is on its way", false],
+  ["before the release is sent", true],
+])("a press that closes its own tab %s is done", async (_, waits) => {
+  expect(await gestures(page).click("#opens")).toMatchObject({ outcome: "done" });
+  const others = async () =>
+    (await browser.targets()).filter(
+      ({ id, url }) => id !== page.targetId && url === `${server.url}/press`,
+    );
+  await expect.poll(others).toHaveLength(1);
+  const closing = await browser.page({ targetId: (await others())[0]!.id });
+  await ready(closing, "/press");
+  await closing.evaluate(() => {
+    document.getElementById("keep")!.addEventListener("pointerdown", () => window.close());
+    return true;
+  });
+  const gone = () => expect.poll(others).toHaveLength(0);
+  const pressing = waits ? before("mouseReleased", gone, closing) : closing;
+  expect(await gestures(pressing).click("#keep")).toMatchObject({ outcome: "done" });
+  await gone();
+});
+
+test("a press whose browser is lost before the release fails", async () => {
+  const lost = await openBrowser({ mode: "headless", direct: true });
+  try {
+    const last = await lost.page({ create: true, url: `${server.url}/press` });
+    await ready(last, "/press");
+    const dying = before(
+      "mouseReleased",
+      async () => process.kill(lost.info.pid!, "SIGKILL"),
+      last,
+    );
+    await expect(gestures(dying).click("#keep")).rejects.toMatchObject({
+      message: expect.stringMatching(/^CDP (transport disconnected|client is closed)$/),
+      method: "Input.dispatchMouseEvent",
+    });
+  } finally {
+    await lost.close();
+  }
+});
+
 test("a stopped press still closes an open popover", async () => {
   const open = () =>
     page.evaluate(() => document.getElementById("notes")!.matches(":popover-open"));
