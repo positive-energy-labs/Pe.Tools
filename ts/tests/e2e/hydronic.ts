@@ -31,7 +31,7 @@ try {
   const said = () => inPage(`doc?.querySelector("article")?.innerText.slice(0, 900) ?? ""`);
   const wait = async (what: string, ok: () => Promise<boolean>) => {
     try {
-      await until(what, ok, 300_000);
+      await until(what, ok, Number(process.env.E2E_WAIT_MS ?? 300_000));
     } catch (error) {
       await input.shot(join(out, "hydronic-failed.png"));
       throw new Error(`${what}. The Page says: ${await said()}`, { cause: error });
