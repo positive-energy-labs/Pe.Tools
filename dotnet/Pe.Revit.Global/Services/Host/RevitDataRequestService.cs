@@ -1039,7 +1039,7 @@ internal sealed class RevitDataRequestService {
                 && open.PathName.EndsWith(Path.DirectorySeparatorChar + fileName, StringComparison.OrdinalIgnoreCase)) is { } scratch)
             return BringFamilyForward(uiApp, scratch, family.Name);
 
-        var (familyDocument, wasOpen) = document.HandleFamilyCopyFailures(family, () => document.EditFamilyOrFindOpen(family), []);
+        var (familyDocument, wasOpen) = document.EditFamilyOrFindOpen(family);
         if (wasOpen) return BringFamilyForward(uiApp, familyDocument, family.Name);
         var scratchPath = Path.Combine(projectDir, Guid.NewGuid().ToString("N"), fileName);
         string? older;
