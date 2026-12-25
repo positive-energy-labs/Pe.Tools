@@ -164,7 +164,7 @@ const old = (minute: number, ducts: Capture["ducts"]): Capture => ({
 });
 
 describe("stored geometry in the first chunk format", () => {
-  test.each([
+  test.each<[string, Capture[]]>([
     ["one capture", [old(1, { "duct-a": BESIDE_ROUTE })]],
     ["two captures", [old(1, { "duct-a": BESIDE_ROUTE }), old(2, { "duct-b": ALSO_BESIDE })]],
   ])(
@@ -199,7 +199,7 @@ describe("stored geometry in the first chunk format", () => {
     "a picture that reaches a second old capture only after the first repair is repaired again",
     () =>
       withModel(
-        (read) =>
+        (read): Capture =>
           read === 1
             ? {
                 formatVersion: 2,
