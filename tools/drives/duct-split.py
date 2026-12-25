@@ -46,7 +46,7 @@ with Drive("duct-split") as d:
     for folder in ("Software/Pe.Tools", project):
         (shared / folder).mkdir(parents=True, exist_ok=True)
     firm = {"PE_TOOLS_SHARED_ROOT": str(shared / "Software/Pe.Tools")}
-    d.command("restart the Host on a firm folder of this run", "python", "tools/acceptance.py", "host", d.run, env=firm, limit=1200)
+    d.command("restart the Host on a firm folder of this run", "python", "tools/acceptance.py", "host", d.run, "--reuse-build", env=firm, limit=1200)
     doc = d.document()
     target, route, at = doc["key"], "/pe/route-state/duct-systems", f"?target={quote(doc['key'], safe='')}"
     d.act("choose the project folder", "project.home.set", {"path": project}, doc)
@@ -106,7 +106,7 @@ with Drive("duct-split") as d:
     place = {"folder": project, "set": home["set"]}
     mine = d.act("this Host reads the rulings", "decisions.read", place)["result"]
     b = d.peer("b", "--host-only")
-    b.command("restart the second Host on the same firm folder", "python", "tools/acceptance.py", "host", b.run, env=firm, limit=1200)
+    b.command("restart the second Host on the same firm folder", "python", "tools/acceptance.py", "host", b.run, "--reuse-build", env=firm, limit=1200)
     theirs = b.act("the second Host reads the rulings", "decisions.read", place)["result"]
     said = json.dumps(theirs)
     d.check("the second Host has the same rulings, moved and kept", theirs == mine and all(

@@ -4,7 +4,7 @@
     python tools/acceptance.py models                                   the models this machine has, by alias
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
-    python tools/acceptance.py host <run> [--web]                       new Host on this checkout's TypeScript; Revit stays open. --web starts serving pages
+    python tools/acceptance.py host <run> [--web] [--reuse-build]        replace the Host while Revit stays open. --reuse-build keeps matching checkout assets
     python tools/acceptance.py census <run> [label]
     python tools/acceptance.py teardown <run>
     python tools/acceptance.py run <run> -- <command...>
@@ -739,7 +739,24 @@ def admission_refusal(kind: str) -> str | None:
     return None
 
 
-def build_host(web: bool, t3_dir) -> None:
+def build_host(web: bool, t3_dir, *, reuse: bool = False) -> None:
+    receipt = CHECKOUT / ".artifacts" / "accept" / "host-build.json"
+    commit = git("rev-parse", "HEAD")
+    clean = not git("status", "--porcelain")
+    identity = {"commit": commit, "web": web, "t3Dir": str(t3_dir or os.environ.get("T3CODE_PE_DIR") or "")}
+    paths = ["packages/ui/dist/pe-ui.css", "packages/ui/dist/pe-ui.js"]
+    if web:
+        paths.extend(["apps/host/dist/pe-plugin.mjs", "apps/web/dist/client/pe-web-build.json"])
+
+    def fingerprints() -> dict[str, str]:
+        return {path: sha256_file(file) for path in paths if (file := CHECKOUT / "ts" / path).is_file()}
+
+    if reuse and clean and receipt.is_file():
+        built = fingerprints()
+        if len(built) == len(paths) and receipt.read_text(encoding="utf-8") == json.dumps(identity | {"assets": built}):
+            print(f"Reusing the acceptance Host build at {commit[:9]}", flush=True)
+            return
+    receipt.unlink(missing_ok=True)
     # A pinned checkout can still have workspace links from the previous tip.
     code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
     if code:
@@ -758,6 +775,11 @@ def build_host(web: bool, t3_dir) -> None:
         if run_command("pnpm", "--filter", "@pe/web", "build", cwd=CHECKOUT / "ts",
                        env=os.environ | {"PE_WEB_CHECKOUT_HOST": "1"}):
             sys.exit("Pe web build failed; setup did not acquire resources.")
+    if clean and git("rev-parse", "HEAD") == commit and not git("status", "--porcelain"):
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        pending = receipt.with_suffix(f".{os.getpid()}.tmp")
+        pending.write_text(json.dumps(identity | {"assets": fingerprints()}), encoding="utf-8")
+        pending.replace(receipt)
 
 
 def host_command(state: dict) -> list[str]:
@@ -795,13 +817,13 @@ def free_port() -> int:
         return listener.getsockname()[1]
 
 
-def restart_host(run: str, web: bool = False) -> None:
+def restart_host(run: str, web: bool = False, *, reuse_build: bool = False) -> None:
     """Replace this run's Host and keep its Revit, home and web port. `web` makes a Host that served no pages serve them. Revit and the Host find each other again
     through that home: Revit reads the service file on every call, and the Host reads the SDK's session registry."""
     state = load(run)
     if state.get("lane") == "installed":
         sys.exit("Only a dev run can restart its Host")
-    build_host(bool(web or state["web"]), state.get("t3Dir"))  # first, so a build error leaves the old Host serving
+    build_host(bool(web or state["web"]), state.get("t3Dir"), reuse=reuse_build)
     old, svc = state["host"] or {}, service(state)
     if svc and svc["pid"] == old.get("pid") and pid_alive(svc["pid"]):
         stop_host(run, state, svc)
@@ -1297,9 +1319,9 @@ def main(argv: list[str]) -> None:
         if verb == "setup":
             setup(run, rest)
         elif verb == "host":
-            if set(rest) - {"--web"}:
-                sys.exit("Usage: acceptance.py host <run> [--web]")
-            restart_host(run, "--web" in rest)
+            if set(rest) - {"--web", "--reuse-build"}:
+                sys.exit("Usage: acceptance.py host <run> [--web] [--reuse-build]")
+            restart_host(run, "--web" in rest, reuse_build="--reuse-build" in rest)
         elif verb == "call":
             who, method, path = rest[:3]
             body = Path(rest[3]).read_bytes() if len(rest) > 3 and rest[3] != "--out" else None

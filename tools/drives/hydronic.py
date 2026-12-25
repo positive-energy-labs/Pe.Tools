@@ -103,7 +103,7 @@ with Drive("hydronic") as d:
     for folder in ("Software/Pe.Tools", project):
         (shared / folder).mkdir(parents=True, exist_ok=True)
     firm = {"PE_TOOLS_SHARED_ROOT": str(shared / "Software/Pe.Tools")}
-    d.command("restart the Host on a firm folder of this run", "python", "tools/acceptance.py", "host", d.run,
+    d.command("restart the Host on a firm folder of this run", "python", "tools/acceptance.py", "host", d.run, "--reuse-build",
               env=firm, limit=1200)
     doc = d.document()
     saved = d.root / "docs" / f"{d.tag}hydronic-saved.rvt"
@@ -138,7 +138,7 @@ with Drive("hydronic") as d:
         page("flagged", state["doc"])
 
     def part_host_restart() -> None:
-        d.command("restart the Host", "python", "tools/acceptance.py", "host", d.run, env=firm, limit=1200)
+        d.command("restart the Host", "python", "tools/acceptance.py", "host", d.run, "--reuse-build", env=firm, limit=1200)
         state["doc"] = d.document(saved.name)
         page("after-host-restart", state["doc"])
 
