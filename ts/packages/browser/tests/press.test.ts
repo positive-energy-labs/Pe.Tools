@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, afterEach, expect, test } from "vite-plus/test";
 import {
   attachBrowser,
@@ -325,4 +328,36 @@ test("a dialog a frame opens just after the press stays the caller's to answer",
   await page.send("Page.handleJavaScriptDialog", { accept: true });
   await click;
   expect(first).toMatchObject({ outcome: "done" });
+});
+
+test("a download whose click went nowhere or elsewhere fails at once with the click's answer", async () => {
+  const downloadDir = await mkdtemp(join(tmpdir(), "pe-download-click-"));
+  const options = { downloadDir, timeoutMs: 2_000 };
+  try {
+    const moving = before("mousePressed", () => slide("frame"));
+    await expect(
+      page.download(() => gestures(moving).click("#keep"), options),
+    ).rejects.toMatchObject({
+      code: "GestureBlocked",
+      message: expect.stringMatching(/misplaced.*iframe/),
+      outcome: "unknown",
+      data: { outcome: "misplaced", next: MISPLACED_NEXT },
+    });
+    await page.evaluate(() => {
+      document.body.innerHTML = `<div style="position:relative;width:300px;height:60px">
+        <a id="file" href="/download" style="display:block;height:60px">File</a>
+        <div id="tip" style="position:absolute;inset:0">Covering tip</div></div>`;
+      return true;
+    });
+    await expect(page.download(() => gestures(page).click("#file"), options)).rejects.toMatchObject(
+      {
+        code: "GestureBlocked",
+        message: 'Download click blocked (covered), hit div#tip "Covering tip"',
+        outcome: "not-sent",
+        data: { outcome: "blocked", reason: "covered" },
+      },
+    );
+  } finally {
+    await rm(downloadDir, { recursive: true, force: true });
+  }
 });
