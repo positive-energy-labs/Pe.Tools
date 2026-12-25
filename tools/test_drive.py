@@ -1,10 +1,11 @@
 """drive.py against real processes: it stops at the first failure, says why, and exits 1. No Revit; one real Host."""
-import json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, uuid
+import json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import acceptance
 
+os.environ.setdefault("RestoreConfigFile", "none")  # so a drive under test on Windows does not start itself again
 HEAD = "import sys; sys.path.insert(0, 'tools')\nfrom drive import Drive\nwith Drive(sys.argv[1]) as d:\n"
 
 
@@ -20,6 +21,15 @@ class DriveTest(unittest.TestCase):
     def test_pass(self):
         done, verdict = self.drive("d.command('one', 'python', '-c', 'print(1)')", "d.check('is one', d.steps[0]['exit'] == 0)")
         self.assertEqual((done.returncode, verdict["verdict"], len(verdict["steps"])), (0, "PASS", 2), done.stdout)
+
+    def test_a_job_queue_gets_one_line_per_drive(self):
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.dict(os.environ, JOB_RESULT_FILE=str(Path(folder) / "results")) as env:
+            self.drive("d.check('good', True)")
+            self.drive("d.check('bad', False)")
+            passed, failed = map(json.loads, Path(env["JOB_RESULT_FILE"]).read_text(encoding="utf-8").splitlines())
+        self.assertEqual((passed["verdict"], passed["steps"][0]["name"], passed["reusedRevit"]), ("PASS", "good", False))
+        self.assertEqual((failed["verdict"], failed["steps"][0]["ok"]), ("FAIL", False))
+        self.assertIn("step 1 (bad)", failed["failure"])
 
     def test_stops_at_the_first_failure(self):
         for why, line in {
@@ -48,16 +58,16 @@ class DriveTest(unittest.TestCase):
         self.assertEqual((done.returncode, "FAIL" in done.stdout, "usage:" in done.stdout), (0, False, True), done.stdout + done.stderr)
 
     def test_a_job_that_forbids_breakaway(self):
-        # subprocess.run answers as Windows does in such a job; JobTest meets the real one.
-        refuse = ("import subprocess", "real, subprocess.CREATE_BREAKAWAY_FROM_JOB = subprocess.run, 7",
-                  "def run(*a, creationflags=0, **k):",
+        # subprocess.Popen answers as Windows does in such a job; JobTest meets the real one.
+        refuse = ("import subprocess", "real, subprocess.CREATE_BREAKAWAY_FROM_JOB = subprocess.Popen, 7",
+                  "def start(*a, creationflags=0, **k):",
                   "    if creationflags == 7 or always: raise PermissionError(5, 'Access is denied')",
                   "    return real(*a, creationflags=creationflags, **k)")
         call = "d.command('help', 'python', 'tools/acceptance.py', '--help')"
-        done, verdict = self.drive("always = False", *refuse, "subprocess.run = run", call)
+        done, verdict = self.drive("always = False", *refuse, "subprocess.Popen = start", call)
         self.assertEqual((done.returncode, verdict["steps"][-1].get("exit")), (0, 0), done.stdout)
         self.assertIn("Revit will not outlive this shell", done.stdout)
-        done, verdict = self.drive("always = True", *refuse, "subprocess.run = run", "d.command('other', 'python', '-c', '1')")
+        done, verdict = self.drive("always = True", *refuse, "subprocess.Popen = start", "d.command('other', 'python', '-c', '1')")
         self.assertIn("PermissionError", verdict["failure"])
         self.assertNotIn("outlive", done.stdout)
 
@@ -99,7 +109,7 @@ if verb == "setup":
         "modelCopies": [] if only else [{"source": str(source), "copy": str(root / "docs/A.rvt"), "sourceSha256": ""}]}))
 elif verb == "teardown":
     time.sleep(1.1)  # run names count seconds, and a real teardown takes several
-    out("teardown.json", {"hostAlive": False, "livePids": [], "newRevit": [], "sourceModelsUnchanged": True})
+    out("teardown.json", {"hostAlive": False, "livePids": [], "sourceModelsUnchanged": True})
 elif verb == "sdk":
     name, action, code = rest[0], rest[2], Path("refuse.txt").read_text() if Path("refuse.txt").exists() else ""
     if action == "list": answer = {"result": {"documents": [{"openId": "one"}]}}
@@ -132,15 +142,26 @@ class StandInTest(unittest.TestCase):
             def do_POST(self):
                 asked.append((self.headers["x-pe-context"], body := json.loads(self.rfile.read(int(self.headers["content-length"])))))
                 rows = [{"key": n, "title": n, "path": n, "openId": n, "fence": {}} for n in ("A.rvt", "hub-local-1.rvt", "hub-local-2.rvt")]
-                answer = ({"state": "succeeded", "result": {"data": {}}} if self.path == "/actions"
+                answer = ({"state": "running" if body["key"] == "slow" else "succeeded", "result": {"data": {}}} if self.path == "/actions"
                           else {"sessions": [{"openDocuments": rows}]} if body["key"] == "bridge.sessions.list" else {})
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(json.dumps(answer).encode())
 
+            def do_GET(self):
+                window = {"title": "Duplicate Types", "modal": True, "childTexts": ["Types already exist."], "buttons": [{"name": "OK"}]}
+                shown = [window | {"handle": handle} for handle in dialogs[:1]]
+                if len(dialogs) > 1:
+                    del dialogs[0]
+                body = [{"state": "running"}] if self.path.startswith("/actions") else {"result": {"windows": shown}}
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(body).encode())
+
             def log_message(self, *_):
                 pass
 
+        self.dialogs = dialogs = []
         server = ThreadingHTTPServer(("127.0.0.1", 0), Host)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -166,6 +187,24 @@ class StandInTest(unittest.TestCase):
         calls = [json.loads(line) for line in log.read_text().splitlines()]
         log.unlink()
         return done, calls
+
+    def test_a_dialog_ends_every_kind_of_wait_and_the_next_run_sets_up_again(self):
+        soon = "import drive; drive.LOOK_EVERY = 0.5"
+        for wait in ("d.until('wait', lambda: False, 30)", "d.act('wait', 'slow', {})", "d.command('wait', 'python', '-c', 'import time; time.sleep(30)')"):
+            with self.subTest(wait):
+                self.dialogs[:] = ["7"]
+                done, calls = self.drive(soon, wait)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn("(wait): Revit is waiting on the dialog 'Duplicate Types', with buttons ['OK']", done.stdout)
+                self.assertIn("Types already exist.", done.stdout)
+        self.assertEqual([c[0] for c in calls], ["teardown", "setup"])
+        self.assertIn("setting up again, because its Revit is waiting on the dialog 'Duplicate Types'", done.stdout)
+        self.dialogs.clear()
+
+    def test_dialogs_that_close_do_not_end_a_wait(self):
+        self.dialogs[:] = [str(handle) for handle in range(99)]
+        done, _ = self.drive("import drive; drive.LOOK_EVERY = 0.2", "d.command('wait', 'python', '-c', 'import time; time.sleep(2)')")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_a_refused_close_of_the_active_model_sets_up_again(self):
         self.drive("d.check('bad', False)")

@@ -42,7 +42,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
-import acceptance_seat as seat
+import acceptance_custody as custody
 from clean import writable
 from workstation import WORKSPACE_INSTALL, run_command
 
@@ -311,13 +311,6 @@ def may_launch(args: list[str]) -> bool:
             or family == "test" and "--attach" not in args)
 
 
-def requires_seat(args: list[str]) -> bool:
-    family, action = sdk_verb(args)
-    # An explicit older start still records custody; it does not contend for the Revit 2026 mutex.
-    return not ((family == "start" or (family, action) == ("session", "start"))
-                and value_list(args, "--year") in (["2023"], ["2024"], ["2025"]))
-
-
 def process_key(process: dict) -> tuple[int, str] | None:
     pid, start = process.get("pid"), process.get("processStartUtc")
     if isinstance(pid, int) and pid > 0 and isinstance(start, str) and start:
@@ -328,11 +321,11 @@ def process_key(process: dict) -> tuple[int, str] | None:
 
 def revit_identities(pids: set[int] | None = None) -> list[dict]:
     return [identity for pid in (revit_pids() if pids is None else pids)
-            if (identity := seat.identity(pid)) and Path(identity["image"]).name.lower() == "revit.exe"]
+            if (identity := custody.identity(pid)) and Path(identity["image"]).name.lower() == "revit.exe"]
 
 
 def launch_record(run: str) -> Path:
-    return seat.seat_folder(run_dir(run)) / "launch.json"
+    return run_dir(run) / "ev" / "launch.json"
 
 
 @contextmanager
@@ -342,24 +335,23 @@ def launch_custody(run: str, name: str, args: list[str]):
         return
     root = run_dir(run)
     path = launch_record(run)
-    with seat.transition(root):
+    with custody.transition(root):
         if (root / "ev" / "teardown.json").exists():
             sys.exit("This acceptance run has ended. Set up a new run before launching Revit.")
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
-            seat.publish(path, {"owned": []})
-        journal = seat.read(path)
+            custody.publish(path, {"owned": []})
+        journal = custody.read(path)
         if journal.get("pending"):
             sys.exit("An acceptance launch is unresolved. Verify its outcome through teardown before launching again.")
-        if requires_seat(args):
-            seat.reserve(root, run)
         journal["pending"] = {
             "answer": name,
             "requestId": next(iter(value_list(args, "--request-id")), None),
+            "session": next(iter(value_list(args, "--id")), None),
             "before": revit_identities(),
             "detachable": sdk_verb(args) == ("update", "apply") or bool(value_list(args, "--deadline")),
         }
-        seat.publish(path, journal)
+        custody.publish(path, journal)
         yield journal
 
 
@@ -395,7 +387,7 @@ def record_launch(run: str, args: list[str], journal: dict, envelope: dict, exit
                        # A refused hot reload launched nothing: the SDK names the Revit that was already there.
                        or result.get("phase") == "restart-required" and key in before):
         journal.pop("pending")
-    seat.publish(launch_record(run), journal)
+    custody.publish(launch_record(run), journal)
 
 
 def launch_census(run: str, journal: dict, name: str) -> tuple[list[dict], set[tuple[int, str]]] | None:
@@ -421,7 +413,7 @@ def launch_census(run: str, journal: dict, name: str) -> tuple[list[dict], set[t
 
 
 def launches_are_clear(run: str, journal: dict) -> bool:
-    census = launch_census(run, journal, "seat-stop-census")
+    census = launch_census(run, journal, "stop-census")
     if census is None:
         return False
     rows, live = census
@@ -433,9 +425,13 @@ def launches_are_clear(run: str, journal: dict) -> bool:
     if pending["detachable"] or not pending.get("returned"):
         return False
     before = {process_key(row) for row in pending["before"]}
+    # Another run may start its own Revit meanwhile. The SDK names that session, so it is not this launch.
+    others = [row for row in rows if pending.get("session") and row.get("id")
+              and row["id"].lower() != pending["session"].lower()]
+    before |= {key for row in others if (key := process_key(session_process(row)))}
     return not live - before and not any(
         row.get("case") == "controlled-pending" and process_key(session_process(row)) not in before
-        for row in rows
+        for row in rows if row not in others
     )
 
 
@@ -1069,12 +1065,10 @@ def census(run: str, label: str = "census") -> None:
 
 def teardown(run: str) -> None:
     root = run_dir(run)
-    with seat.transition(root):
+    with custody.transition(root):
         terminal = root / "ev" / "teardown.json"
         if terminal.is_file():
-            if seat.reserved(root):
-                seat.release(root)
-            print(json.dumps(seat.read(terminal)))
+            print(json.dumps(custody.read(terminal)))
             return
         teardown_owned(run)
 
@@ -1082,19 +1076,18 @@ def teardown(run: str) -> None:
 def teardown_owned(run: str) -> None:
     state = load(run)
     root = run_dir(run)
-    owns_seat = seat.reserved(root)
     path = launch_record(run)
-    if not path.is_file() and (owns_seat or state["sessions"]):
+    if not path.is_file() and state["sessions"]:
         sys.exit("This run has no launch identity record. Use the original acceptance checkout to finish teardown.")
-    journal = seat.read(path) if path.is_file() else {"owned": []}
+    journal = custody.read(path) if path.is_file() else {"owned": []}
     custody_clear = not (journal["owned"] or journal.get("pending"))
     sessions_stopped = []
     browser_pids, browser_ports = set(), set()
     try:
         if not custody_clear:
-            census_before = launch_census(run, journal, "seat-before-stop-census")
+            census_before = launch_census(run, journal, "before-stop-census")
             if census_before is None:
-                sys.exit("Could not verify acceptance launch identities. The seat and home are preserved.")
+                sys.exit("Could not verify acceptance launch identities. The home is preserved.")
             rows, live = census_before
             owned = {(row["id"].lower(), process_key(row), row["receiptPath"]) for row in journal["owned"]}
             targets = [
@@ -1122,7 +1115,7 @@ def teardown_owned(run: str) -> None:
         if not custody_clear:
             custody_clear = launches_are_clear(run, journal)
             if not custody_clear:
-                sys.exit("The SDK could not confirm all acceptance Revit sessions stopped. The seat and home are preserved.")
+                sys.exit("The SDK could not confirm all acceptance Revit sessions stopped. The home is preserved.")
         browser_pids, browser_ports = browser_targets(state)
         svc = service(state)
         # A Host that already died (its driver dropped mid-run) leaves its service file behind; there is nothing to shut
@@ -1136,36 +1129,30 @@ def teardown_owned(run: str) -> None:
     finally:
         if custody_clear:
             try:
-                try:
-                    post_pids, post_ports = browser_targets(state)
-                    browser_pids |= post_pids
-                    browser_ports |= post_ports
-                    # Owned browsers and --web Vite children close asynchronously after
-                    # browser.close() / host shutdown; wait up to 30 s (matching host
-                    # shutdown) so fast runs do not race teardown_receipt while genuinely leaked
-                    # processes still fail past the bound.
-                    checkout_key = str(Path(state.get("checkout", CHECKOUT))).lower()
-                    host_info = state.get("host") or {}
-                    tracked_pids = browser_pids | {host_info.get("launcher"), host_info.get("pid")} - {None}
-                    deadline = time.time() + 30
-                    while time.time() < deadline:
-                        active = processes()
-                        live = {p["ProcessId"] for p in active}
-                        has_tracked = bool(live & tracked_pids)
-                        # Our own seat keeper runs from this checkout too, and is released only after this wait.
-                        has_residue = any(checkout_key in (p.get("CommandLine") or "").lower() for p in active
-                                          if "acceptance_seat.py" not in (p.get("CommandLine") or ""))
-                        if not has_tracked and not has_residue:
-                            break
-                        time.sleep(0.5)
-                finally:
-                    try:
-                        clean_home(state)
-                    finally:
-                        teardown_receipt(run, load(run), sessions_stopped, browser_pids, browser_ports)
+                post_pids, post_ports = browser_targets(state)
+                browser_pids |= post_pids
+                browser_ports |= post_ports
+                # Owned browsers and --web Vite children close asynchronously after
+                # browser.close() / host shutdown; wait up to 30 s (matching host
+                # shutdown) so fast runs do not race teardown_receipt while genuinely leaked
+                # processes still fail past the bound.
+                checkout_key = str(Path(state.get("checkout", CHECKOUT))).lower()
+                host_info = state.get("host") or {}
+                tracked_pids = browser_pids | {host_info.get("launcher"), host_info.get("pid")} - {None}
+                deadline = time.time() + 30
+                while time.time() < deadline:
+                    active = processes()
+                    live = {p["ProcessId"] for p in active}
+                    has_tracked = bool(live & tracked_pids)
+                    has_residue = any(checkout_key in (p.get("CommandLine") or "").lower() for p in active)
+                    if not has_tracked and not has_residue:
+                        break
+                    time.sleep(0.5)
             finally:
-                if owns_seat:
-                    seat.release(root)
+                try:
+                    clean_home(state)
+                finally:
+                    teardown_receipt(run, load(run), sessions_stopped, browser_pids, browser_ports)
 
 
 def browser_targets(state: dict) -> tuple[set[int], set[int]]:
@@ -1190,15 +1177,13 @@ def teardown_receipt(run: str, state: dict, sessions_stopped: list[str],
     ports = browser_ports | {host.get("port"), web_port}
     active = processes()
     live_pids = {p["ProcessId"] for p in active}
-    residue_rows = [p for p in active if str(checkout).lower() in (p.get("CommandLine") or "").lower()
-                    and "acceptance_seat.py" not in p["CommandLine"]]  # released right after this receipt
+    residue_rows = [p for p in active if str(checkout).lower() in (p.get("CommandLine") or "").lower()]
     if residue_rows:
         for row in residue_rows:
             log(run, f"teardown residue pid={row['ProcessId']} name={row.get('Name')} cmd={row.get('CommandLine')}")
     receipt = {"run": run, "lane": state.get("lane"), "commit": state.get("commit"),
                "sessionsStopped": sessions_stopped, "hostPid": host.get("pid"),
                "hostAlive": host.get("pid") in live_pids,
-               "newRevit": [p["ProcessId"] for p in active if is_revit(p) and p["ProcessId"] not in state["revitBefore"]],
                "residue": [p["ProcessId"] for p in residue_rows],
                "livePids": sorted(live_pids & pids),
                "listeners": [row for row in listeners() if row["pid"] in pids or row["port"] in ports],

@@ -4,7 +4,7 @@
     from drive import Drive
 
     with Drive("rooms") as d:                                          the run name gets the time added
-        d.setup("--web", "--year", "2025", "--all-addins", "--model", MODEL)      acceptance.py setup
+        d.setup("--web", "--model", MODEL)                             acceptance.py setup, in Revit 2026
         doc = d.document()                                             wait until the Host lists the model
         roster = d.read("roster", "rooms.roster", doc=doc)             one Host read
         house = d.value("house", "rooms.house", doc)                   what a page shows for one of its reads
@@ -18,9 +18,12 @@
 
 Every step takes a name first and a time limit in seconds (`limit`). Drive prints PASS or FAIL per step and
 stops at the first FAIL with what it did, why it failed, the end of the output and the evidence path.
-Leaving the block writes ev/verdict.json and exits 1 unless all passed. A pass tears down the run it set up.
+Leaving the block writes ev/verdict.json and exits 1 unless all passed. A job queue that sets JOB_RESULT_FILE also gets the
+verdict there, as one more line of JSON per drive. A pass tears down the run it set up.
 Evidence is .artifacts/accept/<run>/ev, one numbered file per step. Do not catch a step's failure.
 To prove a refusal, say what it must mention: d.act(..., refused="unsaved") or d.http(..., status=409).
+Revit 2026 loads only our add-ins and Autodesk's, so it starts faster and no other add-in can interfere. Add
+"--all-addins" to setup only when the check is about another add-in. "--year", "2025" needs it too and loads them all.
 A failure after setup leaves Revit open. Fix it and run the same command again: that hot reloads your C# (or restarts
 Revit when it must), reopens a clean model copy and runs the steps from the top. When only TypeScript changed it restarts
 the Host and keeps Revit; the Host's port can change, so read d.origin again, and reload any page left open. When the setup
@@ -45,17 +48,20 @@ long. At the first touch after that it lets the current step end, starts no othe
 A pass on a reused Revit says so, in a session too: run the drive once more before landing, on a new Revit.
 `--keep` leaves Revit open after a pass too.
 Commit the drive and send its path to the desk: Windows refuses a command line that carries the script's text.
+When Revit shows the same dialog for 15 seconds while a step waits for an action, a program or `until`, the step fails with the
+dialog's words and buttons instead of using up its limit. The next run then sets up a new Revit.
 A command over its limit is stopped; programs it started can go on until the job ends, since the SDK owns Revit.
 """
 
 import copy, json, os, re, shutil, subprocess, sys, time, traceback, uuid
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlencode
 
 import acceptance
 
 PE_REVIT = ["dotnet", "tool", "run", "pe-revit", "--"]
+LOOK_EVERY = 15  # seconds between two looks for a dialog in Revit
 
 
 class Failed(Exception):
@@ -132,6 +138,9 @@ def seconds_since_input() -> float:
 class Drive:
     def __init__(self, name: str):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        if os.name == "nt" and "RestoreConfigFile" not in os.environ:  # the builds of a drive need the SDK's private feed
+            sys.exit(subprocess.run([sys.executable, str(acceptance.CHECKOUT / "tools/workstation.py"), "with-sdk-source", "--",
+                                     sys.executable, *sys.orig_argv[1:]]).returncode)
         self.keep_open = "--keep" in sys.argv
         if self.keep_open:
             sys.argv.remove("--keep")
@@ -149,7 +158,8 @@ class Drive:
         self.name, self.verdict = self.session or name, f"verdict-{name}" if self.session else "verdict"
         self.steps: list[dict] = []
         self.peers: list[str] = []
-        self.last = None
+        self.last = self.asks = None
+        self.look_at = 0.0
 
     def use(self, run: str) -> None:
         self.run, self.root = run, acceptance.run_dir(run)
@@ -227,6 +237,11 @@ class Drive:
         self.keep(self.verdict, {"verdict": verdict, "failure": failure, "run": self.run, "commit": self.commit, "reused": self.reused,
                               "edited": self.edited, "steps": self.steps}, numbered=False)
         seconds = sum(step["seconds"] for step in self.steps)
+        if results := os.environ.get("JOB_RESULT_FILE"):
+            with open(results, "a", encoding="utf-8") as lines:
+                lines.write(json.dumps({"check": self.given, "run": self.run, "commit": self.commit, "edited": bool(self.edited), "verdict": verdict,
+                                        "failure": failure, "reusedRevit": self.reused, "seconds": round(seconds),
+                                        "steps": [{key: step[key] for key in ("name", "ok", "seconds")} for step in self.steps]}) + "\n")
         print(f"{verdict} {self.run}: {len(self.steps)} steps, {seconds:.0f} s, {self.evidence}"
               + (f"\n  {failure}" if failure else "")
               + ("\n  This pass reused an open Revit. Run it once more before landing"
@@ -263,12 +278,35 @@ class Drive:
             raise Failed("a person is using this computer again, so this drive stops and closes its Revit")
         self.watch["back"] = False
 
+    def dialog(self) -> dict | None:
+        """The window this run's Revit waits on. The Host reads it without Revit's help, so it answers while Revit cannot."""
+        if not self.opened().get("ready") or acceptance.load(self.run).get("hostOnly"):
+            return None
+        query = urlencode({"read": "dialogs", "session": json.dumps({"id": f"acc-{self.run}"})})
+        try:
+            answer = self.request("GET", f"/instances/readings?{query}", limit=LOOK_EVERY)["body"]
+        except Failed:
+            return None  # without its Host the step has a failure of its own to report
+        return next((w for w in (answer.get("result") or {}).get("windows") or [] if w["modal"]), None)
+
+    def stop_at_dialog(self) -> None:
+        """Fail the waiting step once two looks in a row find the same dialog."""
+        if time.monotonic() < self.look_at:
+            return
+        before, self.asks = self.asks, self.dialog()
+        self.look_at = time.monotonic() + LOOK_EVERY
+        if before and self.asks and before["handle"] == self.asks["handle"]:
+            buttons = [button["name"] for button in self.asks.get("buttons") or []]
+            raise Failed(f"Revit is waiting on the dialog {self.asks['title']!r}, with buttons {buttons}",
+                         output="\n".join(self.asks.get("body") or self.asks["childTexts"]))
+
     @contextmanager
     def step(self, name: str):
         """Time, number and print one step. Any error inside it is that step's failure and ends the drive."""
         row = {"step": len(self.steps) + 1, "name": name, "ok": False, "evidence": None}
         self.steps.append(row)
         began = time.monotonic()
+        self.asks, self.look_at = None, began + LOOK_EVERY
         try:
             self.yield_to_person()
             yield row
@@ -310,6 +348,7 @@ class Drive:
         deadline = time.monotonic() + limit
         while not (value := probe()):
             self.yield_to_person()
+            self.stop_at_dialog()
             if time.monotonic() > deadline:
                 raise Failed(f"still {value!r} after {limit:.0f} s", output=text_of(showing()))
             time.sleep(0.5)
@@ -332,24 +371,42 @@ class Drive:
         row.update(evidence=str(out), argv=argv)
         said = lambda: "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (out, err))
         with out.open("wb") as stdout, err.open("wb") as stderr:
-            run = lambda flags: subprocess.run([program, *argv[1:]], creationflags=flags, cwd=cwd or acceptance.CHECKOUT, env=variables,
-                                               timeout=limit, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr).returncode
+            start = lambda flags: subprocess.Popen([program, *argv[1:]], creationflags=flags, cwd=cwd or acceptance.CHECKOUT,
+                                                   env=variables, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
             # A remote job ends everything it started, and a run left open needs its Host, seat and reloader next time.
             outlive = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0) if "tools/acceptance.py" in argv else 0
             try:
-                try:
-                    code = run(outlive)
-                except PermissionError:
-                    if not outlive:
-                        raise
-                    print("  this job forbids breakaway, so Revit will not outlive this shell", flush=True)
-                    code = run(0)
-            except subprocess.TimeoutExpired:
-                raise Failed(f"stopped at its limit of {limit:.0f} s", did, said()) from None
+                process = start(outlive)
+            except PermissionError:
+                if not outlive:
+                    raise
+                print("  this job forbids breakaway, so Revit will not outlive this shell", flush=True)
+                process = start(0)
+            # These start, restart or stop Revit, and answer its dialogs themselves.
+            own = "tools/acceptance.py" in argv and {"setup", "host", "teardown", "hr"} & set(argv)
+            deadline = time.monotonic() + limit
+            try:
+                while (code := self.ended(process, deadline)) is None:
+                    if time.monotonic() >= deadline:
+                        raise Failed(f"stopped at its limit of {limit:.0f} s", did, said())
+                    if not own:
+                        self.stop_at_dialog()
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
         row["exit"] = code
         if code not in codes:
             raise Failed(f"exit {code}", did, said())
         return out.read_text(encoding="utf-8-sig", errors="replace")
+
+    @staticmethod
+    def ended(process: subprocess.Popen, deadline: float) -> int | None:
+        """The program's exit code, or None when it still runs a second from now or at the deadline."""
+        try:
+            return process.wait(max(0, min(1, deadline - time.monotonic())))
+        except subprocess.TimeoutExpired:
+            return None
 
     def environment(self) -> dict:
         state = acceptance.load(self.run) if (self.root / "run.json").is_file() else {"lane": "dev", "home": None}
@@ -383,6 +440,8 @@ class Drive:
             return "its Host has ended"
         if not state.get("hostOnly") and not any(map(acceptance.pid_alive, state.get("revitPids", []))):
             return "its Revit has ended"
+        if asks := self.dialog():
+            return f"its Revit is waiting on the dialog {asks['title']!r}"
         started = self.host_started_from()
         now = self.host_code(started["base"])
         # Revit loaded these contracts too, and new packages cannot replace files the running Host holds.
@@ -579,7 +638,7 @@ Result(new { made = true });
         with self.step(f"teardown {run}" if run else "teardown") as row:
             self.execute(row, ["python", "tools/acceptance.py", "teardown", run or self.run], 900)
             receipt = read_json(acceptance.run_dir(run or self.run) / "ev/teardown.json")
-            left = {k: receipt[k] for k in ("hostAlive", "livePids", "newRevit") if receipt[k]}
+            left = {k: receipt[k] for k in ("hostAlive", "livePids") if receipt[k]}
             if left or not receipt["sourceModelsUnchanged"]:
                 raise Failed(f"left behind {left}; source models unchanged: {receipt['sourceModelsUnchanged']}")
 
@@ -719,6 +778,8 @@ Result(new { made = true });
         deadline = time.monotonic() + limit
         while receipt["state"] == "running" and time.monotonic() < deadline:
             receipt = self.request("GET", f"/actions?id={admission['id']}&wait=10000")["body"][0]
+            if receipt["state"] == "running":
+                self.stop_at_dialog()
         return admission, receipt
 
     def script(self, name: str, source: str | Path, doc: dict, *, input=None, rollback: bool = False,
