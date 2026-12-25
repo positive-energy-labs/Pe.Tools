@@ -172,6 +172,7 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     const says = () => inFrame<string>(page, `win.document.querySelector("#says").textContent`);
     const field = (name: string) =>
       `win.document.querySelector('[aria-label="Diameter of ${name} in inches"]')`;
+    const note = (name: string) => inFrame<string>(page, `${field(name)}.nextSibling.textContent`);
     const shown = (name: string) => inFrame<string>(page, `${field(name)}?.value ?? null`);
     const grid = () =>
       page.evaluate(() =>
@@ -266,10 +267,11 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     await expect.poll(async () => (await grid())[2]?.[3]).toBe("");
     expect(await shown("Pipe 2")).toBe("");
     await typeOver("4", "-", "1");
-    await expect.poll(says).toMatch(/0/);
+    await expect.poll(() => note("Pipe 2")).toMatch(/0/);
     await expect.poll(async () => (await grid())[2]?.[3]).toBe("4");
     await input.shot(join(shots, "2-typed-both-sides-1600.png"));
-    await inFrame(page, `{ ${field("Pipe 2")}.value = "4"; }`);
+    await typeInPipe2("4", "Enter");
+    await expect.poll(() => note("Pipe 2")).toBe("");
 
     await expect
       .poll(() => input.click({ role: "button", name: /^Undo Edit/ }))
@@ -285,7 +287,7 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     expect(files()).toEqual([]);
     await pressRecord("Pipe 2");
     await expect.poll(says).toBe("Nothing is chosen for this element yet");
-    await inFrame(page, `{ ${field("Pipe 2")}.focus(); ${field("Pipe 2")}.value = "-1"; }`);
+    await typeInPipe2("-", "1");
     await inFrame(page, `{ ${field("Pipe 1")}.focus(); }`);
     await pressRecord("Pipe 1");
     await expect.poll(() => files().length).toBe(1);
@@ -302,7 +304,7 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     await expect
       .poll(() => inFrame(page, `win.document.querySelector("#pipes").textContent`))
       .toContain("3 in by ana@firm");
-    await expect.poll(says).toMatch(/0/);
+    await expect.poll(() => note("Pipe 2")).toMatch(/0/);
 
     await inFrame(page, `{ win.mine = await win.pe.cells(); }`);
     const mine = (run: string) => inFrame<any>(page, `win.mine.${run}`);
@@ -322,7 +324,9 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     await expect.poll(async () => (await mine(`get("chosen", "${P1}")`))?.value).toBe(5);
     await expect.poll(async () => (await consume()).rows[0].values.velocity.value).toBeLessThan(1);
     await input.press("Enter");
-    await expect.poll(says).toMatch(/^This changed to 5 while you were typing\./);
+    await expect
+      .poll(() => note("Pipe 1"))
+      .toBe("Diameter of Pipe 1 changed to 5 while you were typing. Press Enter again to save 9.");
     const stale = await mine(`record("chosen", "${P1}")`);
     expect(stale).toMatchObject({
       ok: false,

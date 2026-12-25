@@ -1313,6 +1313,11 @@
         })),
       };
     };
+    const inOrder = (run) => {
+      const mine = (sending = sending.catch(() => {}).then(() => run()));
+      return mine.finally(() => sending === mine && own.clear());
+    };
+    const fields = new Map();
     const saw = new Map();
     const team = async (name, key, input) => {
       const cell = held.product?.cells[name];
@@ -1436,11 +1441,68 @@
         );
       },
       set: (name, value, at) => cells.edit([{ cell: name, value, at }]),
-      edit(changes, label) {
-        const mine = (sending = sending.catch(() => {}).then(() => send(changes, label)));
-        return mine.finally(() => sending === mine && own.clear());
+      edit: (changes, label) => inOrder(() => send(changes, label)),
+      field(name, at, { part, label = held.product?.cells[name]?.label ?? name } = {}) {
+        const id = JSON.stringify([name, at, part]);
+        if (fields.has(id)) return fields.get(id);
+        const kept = () => {
+          const cell = cells.get(name, at);
+          return cell?.staged?.find((e) => e.tier === (at ?? "user") && e.value !== null) ?? cell;
+        };
+        const now = () => String((part ? kept()?.value?.[part] : kept()?.value) ?? "");
+        let text, from, clash, trouble, sent;
+        const field = {
+          get text() {
+            return text ?? (now() || null);
+          },
+          get says() {
+            if (!clash) return trouble ?? "";
+            return `${label} ${from ? `changed to ${from}` : "was cleared"} while you were typing. Press ${clash} to ${text ? `save ${text}` : "clear it"}.`;
+          },
+          type(next) {
+            const before = field.says;
+            if (text === undefined) from = now();
+            text = next;
+            trouble = undefined;
+            if (field.says !== before) render(cells);
+          },
+          async save({ type, key, ctrlKey, repeat, target: box } = {}) {
+            const area = box?.tagName === "TEXTAREA";
+            if (type === "keydown" && (key !== "Enter" || repeat || (area && !ctrlKey))) return;
+            if (text === undefined || sent === text || (type === "blur" && trouble)) return;
+            const told = clash && type === "keydown" && from;
+            const typed = (sent = text);
+            const settle = async (again) => {
+              if (box?.validity?.badInput) throw Error(`${label} takes a number.`);
+              if (now() !== typed) {
+                if (clash && from !== told) return;
+                if (now() !== from) {
+                  clash = area ? "Ctrl+Enter" : "Enter again";
+                  return void (from = now());
+                }
+                if (again) own.clear();
+                const value = part ? { ...kept()?.value, [part]: typed || undefined } : typed;
+                const answer = await send([{ cell: name, value: value || null, at }]);
+                if (!answer.ok) {
+                  await load();
+                  if (!again || now() !== from) return settle(true);
+                  throw Error(answer.refused?.[0]?.reason ?? answer.error);
+                }
+              }
+              clash = trouble = undefined;
+              from = kept()?.by === "pea" ? typed : now();
+              if (text === typed) text = undefined;
+            };
+            await inOrder(settle).catch((e) => text === typed && (trouble = e.message));
+            if (sent === typed) sent = undefined;
+            render(cells);
+          },
+        };
+        fields.set(id, field);
+        return field;
       },
       async undo() {
+        await sending.catch(() => {});
         const works = [held.work, ...Object.values(held.drafts)].flatMap((draft) =>
           draft ? [draft.handle.key] : [],
         );
