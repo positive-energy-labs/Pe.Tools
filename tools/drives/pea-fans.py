@@ -1,6 +1,6 @@
 """Journey J-pea-fans: live Pea stages one airflow, four times, and each turn's tool calls are counted. Nothing is written to Revit.
 
-    python tools/drives/pea-fans.py --keep
+    python tools/drives/pea-fans.py [--sonnet claude-sonnet-5-5] [--keep]
 
 Asks 1 to 3 use the words of the 48-call run of 2026-12-24, with the Fans page open, so their counts compare with it. Ask 4 names only
 the diffuser and starts on Duct systems, so its count does not compare; it shows whether Pea finds the document and opens Fans itself.
@@ -8,11 +8,11 @@ Every ask gets its own fan and terminal of a sample copy prepared by `j2-demo-mo
 One turn proves little about a model, so all counts are printed. The drive fails on a wrong edit, a pe_find spill or more than 8 calls,
 after every ask has run. Look at ev/pea-fans-*.png, and at ev/pea-fans.json for every call.
 """
-import json, shutil, sys, time; sys.path.insert(0, "tools")
+import argparse, json, shutil, sys, time; sys.path.insert(0, "tools")
 from pathlib import Path
 from urllib.parse import quote
 
-import pea_calls
+import acceptance, pea_calls
 from drive import Drive
 
 MOST_CALLS = 8
@@ -24,8 +24,42 @@ TERMINAL = """var terminal = doc.GetElement(new Autodesk.Revit.DB.ElementId(long
 Result(new { uniqueId = terminal.UniqueId, flow = terminal.LookupParameter("PE_M_Grd_AirFlow")?.AsDouble() });
 """
 
+
+def pin_sonnet(d, model):
+    state = acceptance.load(d.run)
+    d.check("the Pea run has an isolated home", state["productHomeIsolated"])
+    settings = Path(state["home"]).parent / "t3" / "userdata" / "settings.json"
+
+    def available():
+        if not settings.is_file():
+            return None
+        config = json.loads(settings.read_text(encoding="utf-8-sig"))
+        for instance, provider in config.get("providerInstances", {}).items():
+            if (provider.get("driver") == "claudeAgent" and provider.get("enabled", True)
+                    and model in provider.get("config", {}).get("customModels", [])):
+                return config, {"instanceId": instance, "model": model}
+
+    config, selected = d.until(f"the isolated Pea runtime offers {model}", available, 45)
+    fields = "defaultModelSelection", "textGenerationModelSelection"
+    for field in fields:
+        config[field] = selected
+    pending = settings.with_suffix(".driver.tmp")
+    pending.write_text(json.dumps(config), encoding="utf-8")
+    pending.replace(settings)
+    d.command("restart the isolated Host with Sonnet selected", "python", "tools/acceptance.py", "host", d.run,
+              "--reuse-build", limit=1200)
+    active = json.loads(settings.read_text(encoding="utf-8-sig"))
+    d.check("Sonnet is selected for Pea and text generation", all(
+        all((active.get(field) or {}).get(key) == value for key, value in selected.items()) for field in fields), selected)
+
+
 with Drive("pea-fans") as d:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--sonnet", choices=["claude-sonnet-5-5"], help="Pin Sonnet in the disposable Pea home")
+    model = parser.parse_args().sonnet
     d.setup("--web", "--model", "snowdon-26=A.rvt")
+    if model:
+        pin_sonnet(d, model)
     doc = d.document()
     target, at = doc["key"], f"/pe/route-state/fans?target={quote(doc['key'], safe='')}"
     d.script("give the terminals an airflow", Path(__file__).with_name("j2-demo-model.cs"), doc, input={"watch": ""})
@@ -69,7 +103,7 @@ with Drive("pea-fans") as d:
         start = "duct-systems" if own else f"UniqueId:{port['uniqueId']}#port:{port['portIndex']}"
         since = time.time()
         d.command(f"ask {number}", "node", "--import", "jiti/register", "tests/e2e/pea-ask.ts", d.origin, target, d.evidence, name, start, message,
-                  limit=1200, cwd="ts")
+                  *(["Sonnet 5.5"] if model else []), limit=1200, cwd="ts")
         kept = d.until(f"ask {number} began its own conversation", lambda: transcript(message, since), 30)
         shutil.copy(kept, d.evidence / f"{name}.jsonl")
         edit, after = held(end), terminal(f"terminal {end['id']} after the ask", end["id"])
