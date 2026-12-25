@@ -30,6 +30,8 @@ const pages = [
     third: "3500",
     peas: 4000,
     kept: Number,
+    key: "Enter",
+    clash: "maxElements changed to 4000 while you were typing. Press Enter again to save 3000.",
   },
   {
     pod: "snowdon-ducts",
@@ -41,12 +43,29 @@ const pages = [
     third: "Level 2 return reads high",
     peas: "Pea measured 14 fittings",
     kept: String,
+    key: "Ctrl+Enter",
+    clash:
+      "Shared note changed to Pea measured 14 fittings while you were typing. Press Ctrl+Enter to save Level 2 return is fine.",
+  },
+  {
+    pod: "document-profiler",
+    page: "profile",
+    cell: "note",
+    box: '[data-cell="note"]',
+    first: "Level 2 is slow",
+    second: "Level 3 is slow",
+    third: "Level 4 is slow",
+    peas: "Pea found 40 links",
+    kept: String,
+    key: "Ctrl+Enter",
+    clash:
+      "Note changed to Pea found 40 links while you were typing. Press Ctrl+Enter to save Level 3 is slow.",
   },
 ];
 
 test.each(pages)(
-  "Chromium: $pod opens with no model, keeps a typed $cell for one model over a reload, undoes only the person's own and shows Pea's",
-  async ({ pod, page: name, cell, box, first, second, third, peas, kept }) => {
+  "Chromium: $pod $cell: opens with no model, keeps a typed value for one model over a reload, undoes only the person's own and shows Pea's",
+  async ({ pod, page: name, cell, box, first, second, third, peas, kept, key: saves, clash }) => {
     const owner = join(webClient, "pe-web-build.json");
     expect(
       existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
@@ -197,11 +216,15 @@ test.each(pages)(
       await expect.poll(pageHolds).toMatchObject({ value: peas });
       expect(await value()).toBe(second);
       await leave();
-      await expect.poll(said).toMatch(/while you were typing/);
+      await expect.poll(said).toBe(clash);
       expect(await stored()).toMatchObject({ value: peas });
       expect(await value()).toBe(second);
-      await input.shot(join(shots, `${pod}-3-pea-changed-it.png`));
+      await input.shot(join(shots, `${pod}-${cell}-3-pea-changed-it.png`));
+      await focus(box);
       await leave();
+      expect(await stored()).toMatchObject({ value: peas });
+      await focus(box);
+      await input.press(saves);
       await expect.poll(stored).toMatchObject({ value: kept(second), by: "human" });
 
       await undo();

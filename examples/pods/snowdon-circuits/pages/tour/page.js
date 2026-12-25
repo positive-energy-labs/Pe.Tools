@@ -14,7 +14,7 @@ const said = async outcome => {
 };
 const view = () => {
   const target = cells.get('target');
-  const kept = target.staged?.[0].value ?? target.value;
+  const kept = target.staged?.find(({ tier }) => tier === 'user')?.value ?? target.value;
   return {
     ...local,
     target: String(kept),
@@ -24,11 +24,10 @@ const view = () => {
 const cells = await pe.cells(() => redraw(view()));
 const fire = event => {
   const row = local.reading?.rows.find(row => row.id === event.id);
-  const kept = row && (cells.get('overrides', row.uniqueId)?.value || {});
-  if (['override', 'clear-overrides'].includes(event.type) || (event.type === 'set' && event.key === 'target')) local = { ...local, proposal: null };
-  if (event.type === 'override') return said(cells.set('overrides', { ...kept, [event.key]: event.value }, row.uniqueId));
-  if (event.type === 'clear-overrides') return said(cells.set('overrides', null, row.uniqueId));
-  if (event.type === 'set' && event.key === 'target') return said(cells.set('target', event.value));
+  if (event.type === 'clear-overrides') {
+    local = { ...local, proposal: null };
+    return said(cells.set('overrides', null, row.uniqueId));
+  }
   const next = circuitReduce(local, event);
   if (next === local) return false;
   local = next;
@@ -37,6 +36,12 @@ const fire = event => {
 };
 const Page = createInstruments({
   ui: pe.ui, sources,
+  field: (name, label, row, part) => cells.field(name, row?.uniqueId, { label, part }),
+  type: (field, text) => {
+    local = { ...local, proposal: null };
+    field.type(text);
+    redraw(view());
+  },
   getState: view,
   useState: () => {
     const [state, setState] = useState(view());

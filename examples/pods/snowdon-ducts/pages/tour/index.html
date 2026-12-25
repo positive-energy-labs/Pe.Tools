@@ -138,47 +138,29 @@ $("experiment").onclick = () => busy("Running experiment", async () => {
   show({ experiment: await read(KEYS.experiment, act) });
 });
 
-// The note is the cell pod.json declares. While someone types, the box keeps their text until it is saved.
-let from = "";
-let saving;
-const say = (text) => { $("kept").textContent = text; };
-const keptNote = (cells) => cells.get("note")?.value ?? "";
+// The note is the cell pod.json declares. Its field keeps the typed text until it is saved.
+let undoSays = "";
+const say = (...texts) => { $("kept").textContent = texts.filter(Boolean).join(" "); };
 const showNote = (cells) => {
-  if (!saving && $("note").value === from) $("note").value = from = keptNote(cells);
+  const { text, says } = cells.field("note");
+  if ($("note").value !== (text ?? "")) $("note").value = text;
   const note = cells.get("note");
   $("note-by").textContent = note?.by === "pea" && $("note").value === note.value ? "Written by Pea." : "";
-  if (cells.problems().length) say(cells.problems().map((p) => p.message).join(" "));
+  say(undoSays, says, ...cells.problems().map((p) => p.message));
 };
 const kept = pe.cells(showNote);
-kept.catch((e) => say(e.message));
-const save = async () => {
-  const value = $("note").value;
-  if (value === from) return;
-  const cells = await kept;
-  if (keptNote(cells) !== from && !saving) {
-    from = keptNote(cells);
-    $("note").focus();
-    return say(`This changed to "${from}" while you were typing. Leave the box again to save yours.`);
-  }
-  say("");
-  from = value;
-  const mine = saving = cells.set("note", value || null).catch((e) => ({ ok: false, error: e.message }));
-  const answer = await mine;
-  if (saving === mine) {
-    saving = null;
-    from = keptNote(cells);
-    if (answer.ok && $("note").value === value) $("note").value = from;
-    showNote(cells);
-  }
-  if (!answer.ok) say(answer.refused?.map((r) => r.reason).join(" ") || answer.error);
-};
-$("note").onblur = () => save().catch((e) => say(e.message));
+kept.then((cells) => {
+  const field = cells.field("note");
+  $("note").oninput = () => field.type($("note").value);
+  $("note").onkeydown = $("note").onblur = field.save;
+  if ($("note").value) field.type($("note").value);
+}).catch((e) => say(e.message));
 $("undo").onclick = async () => {
   try {
     const cells = await kept;
-    await saving;
     const answer = await cells.undo();
-    say(answer.ok ? "" : answer.error);
+    undoSays = answer.ok ? "" : answer.error;
+    showNote(cells);
   } catch (e) { say(e.message); }
 };
 

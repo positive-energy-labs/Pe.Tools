@@ -53,27 +53,6 @@ export const podExample = {
     const inches = chosenOf(pipe), { value } = pipe.flowCubicFeetPerSecond;
     return inches === null || value === null ? null : Number((value / (Math.PI * (inches / 24) ** 2)).toFixed(2));
   };
-  const words = (value) => (value === null ? "" : String(value));
-
-  async function save(pipe, input) {
-    const text = input.value;
-    if (text === input.dataset.was) return;
-    const now = words(chosenOf(pipe));
-    if (now !== input.dataset.was && !input.saving) {
-      input.dataset.was = now;
-      return says("This changed to " + (now || "nothing") + " while you were typing. Press Enter to save " + (text || "nothing") + ".");
-    }
-    says("");
-    input.dataset.was = text;
-    const saving = input.saving = cells.set("chosen", text.trim() || null, pipe.uniqueId)
-      .catch((error) => ({ ok: false, error: error.message }));
-    const answer = await saving;
-    if (!answer.ok) says(answer.refused?.[0]?.reason ?? answer.error);
-    if (input.saving !== saving) return;
-    input.saving = null;
-    input.dataset.was = words(chosenOf(pipe));
-    if (answer.ok && input.value === text) input.value = input.dataset.was;
-  }
 
   async function record(pipe) {
     says("");
@@ -85,19 +64,18 @@ export const podExample = {
   function rowOf(pipe) {
     const row = document.createElement("tr");
     const [name, choice, team, act] = [0, 1, 2, 3].map(() => row.insertCell());
-    const input = document.createElement("input");
-    const button = document.createElement("button");
+    const [input, note, button] = ["input", "span", "button"].map((tag) => document.createElement(tag));
+    const field = cells.field("chosen", pipe.uniqueId, { label: "Diameter of " + pipe.name });
     name.textContent = pipe.name;
     input.setAttribute("aria-label", "Diameter of " + pipe.name + " in inches");
-    input.dataset.was = "";
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter") save(pipe, input); });
-    input.addEventListener("blur", () => save(pipe, input));
+    input.oninput = () => field.type(input.value);
+    input.onkeydown = input.onblur = field.save;
     button.textContent = "Record " + pipe.name;
     button.addEventListener("click", () => record(pipe));
-    choice.append(input);
+    choice.append(input, note);
     act.append(button);
     at("pipes").append(row);
-    return { row, input, team };
+    return { row, input, note, field, team };
   }
 
   function draw() {
@@ -108,9 +86,9 @@ export const podExample = {
     if (!pipes) return;
     for (const pipe of pipes) {
       if (!rows.has(pipe.uniqueId)) rows.set(pipe.uniqueId, rowOf(pipe));
-      const { input, team } = rows.get(pipe.uniqueId);
-      const now = words(chosenOf(pipe));
-      if (!input.saving && (input.value === input.dataset.was || input.value === now)) input.value = input.dataset.was = now;
+      const { input, note, field, team } = rows.get(pipe.uniqueId);
+      if (input.value !== (field.text ?? "")) input.value = field.text;
+      note.textContent = field.says;
       const kept = recorded.find(({ element }) => element === pipe.uniqueId);
       team.textContent = !kept ? "" : kept.contested ? "People disagree" : kept.value + " " + kept.unit + " by " + kept.by;
     }
@@ -224,11 +202,11 @@ Use pe_do({kind: "page", slug, title, html}) for a new scratch Page. Send a comp
 await pe.target() returns { title, kind } or null. pe.doc is the document key or null.
 pe.sameDocumentAct(first, second) compares the key and full fence. Before using retained input, compare its saved act with await pe.documentAct() when the Page needs to explain whether the opening changed.
 
-A Page inside a Pod keeps the values people and you choose in the cells its pod.json declares: const cells = await pe.cells(render). render(cells) runs after every load and edit. cells.get(name) answers a setting as { value, by, staged? } (by is the tier or default it came from; staged lists unsaved tier drafts); cells.get(name, uniqueId) answers one element's value of a per-element cell as { value, by } or undefined, and cells.elements(name) lists every { element, value, by }. cells.set(name, value, at) and cells.edit([{ cell, value, at }, ...], label) stage values: at is the element's UniqueId for a per-element cell and the tier (user, firm, project; user when left out) for a setting; null clears. They answer { ok: true } or { ok: false, error, refused: [{ cell, at, reason }] }; show each reason beside its cell and never retry it silently. Save a typed value when the person is done (Enter or leaving the field), not on each key: keep the typed text in the Page until then, and if the value under it changed meanwhile, say so and let them save again instead of saving over it. A Page's own edits are sent in order and never refuse each other. cells.undo() takes back this person's own last step and nobody else's. cells.problems() lists what stops the Page from keeping values, and cells.refresh() reads again. Pass UniqueIds and plain values only: the drafts are per model, saved by the host, shown in History, and a setting staged from a Page is saved in Settings like any other.
+A Page inside a Pod keeps the values people and you choose in the cells its pod.json declares: const cells = await pe.cells(render). render(cells) runs after every load and edit. cells.get(name) answers a setting as { value, by, staged? } (by is the tier or default it came from; staged lists unsaved tier drafts); cells.get(name, uniqueId) answers one element's value of a per-element cell as { value, by } or undefined, and cells.elements(name) lists every { element, value, by }. cells.set(name, value, at) and cells.edit([{ cell, value, at }, ...], label) stage values: at is the element's UniqueId for a per-element cell and the tier (user, firm, project; user when left out) for a setting; null clears. They answer { ok: true } or { ok: false, error, refused: [{ cell, at, reason }] }; show each reason beside its cell and never retry it silently. Give every field a person types in to const field = cells.field(name, at, { label, part }); never write your own saving code for one. It answers the same object each time and keeps the typed text. Show field.text (the unsaved text, else the stored value, null when nothing is stored) and field.says (this field's message, "" when there is none) in every render, call field.type(text) on each input event, and pass both the keydown and the blur event to field.save. Enter or leaving the field saves. If you or someone else changed the value meanwhile, says names the new value, nothing is saved over it, and only Enter saves (Ctrl+Enter in a textarea). label names the field in that message and is the cell's label when left out; part names one key of an object cell. field.save() with no event saves at once, for a button. In plain HTML: input.oninput = () => field.type(input.value); input.onkeydown = input.onblur = field.save. In React, pass value: field.text ?? "", onKeyDown: field.save, onBlur: field.save, and an onChange that calls field.type(event.target.value) and redraws. When you edit a Page that saves typed values by hand, offer to move it to cells.field. A Page's own edits are sent in order and never refuse each other. cells.undo() takes back this person's own last step and nobody else's. cells.problems() lists what stops the Page from keeping values, and cells.refresh() reads again. Pass UniqueIds and plain values only: the drafts are per model, saved by the host, shown in History, and a setting staged from a Page is saved in Settings like any other.
 
 What those calls answer: staged is a list of { tier, value, by }, the user's first, with value null for a clear that is waiting; take the entry with tier "user" for this person's own edit. by is "default", "user", "firm" or "project" on a setting, and "human" or "pea" on a work value and in staged. A staged setting survives a restart, but nothing else uses it until it is saved in Settings. Typed text is accepted for a number cell and a refusal says why it is not a number; get answers a number. A work cell without per takes no at: cells.set(name, value), cells.get(name). cells.problems() is a list of { path, message }.
 
-pe.ui holds h (React's createElement), Fragment, useState, useEffect, createRoot, Button, Input, Switcher, Code, ArtifactFrame and HintHost. Button takes label, onPress, busy and refusal: a refusal text stops the press and is shown as its reason, so render one HintHost. With thousands of rows, do not redraw on each key: leave the typed text in the input (defaultValue) and save when the person is done.
+pe.ui holds h (React's createElement), Fragment, useState, useEffect, createRoot, Button, Input, Switcher, Code, ArtifactFrame and HintHost. Button takes label, onPress, busy and refusal: a refusal text stops the press and is shown as its reason, so render one HintHost. With thousands of rows, do not redraw on each key: leave the typed text in the input (defaultValue) and give each key to field.type without redrawing.
 
 Recording shares a chosen value with the team. A draft stays on this computer; a recorded value is a file in the project folder that coworkers read. Only a per-element cell declared with "record": true can be recorded. await cells.recorded(name) reads the folder and answers { ok: true, values, unusable } or { ok: false, error }. values lists { element, value, unit, by, at, why, contested, review }; contested is true when people recorded different values and value is then the newest. unusable above 0 means a coworker's file may still be arriving. Nothing tells the Page when a coworker records, so read again before you rely on it. await cells.record(name, uniqueId, why) records the value chosen for that element now, with the cell's label and unit from pod.json, and answers { ok: true } or { ok: false, error }. When the choice rests on readings, pass { why, from: [row, ...], calc? } in place of why, so people learn when it needs another look. from takes the row objects pe.consume answered in this Page, not copies; anything else is refused, and a Revit operation's value has no rows to pass. Every value of those rows is kept as it was read, so when your Pod publishes the rows itself, base the choice on a reading that holds only what it rests on, not the choice's own result. calc is your name for the calculation, such as "pipe-sizes.velocity@2"; it is kept in the file and not compared. review is null for a value recorded without from. Otherwise it is { state: "unchanged" }, { state: "changed", changes: [{ label, field, recorded, current }] } with recorded and current as { value, unit }, or { state: "cant-check", reason } when a reading is unavailable, older than the model or no longer in consumes. Show the last two beside the value. For a review that stays current, call cells.recorded again from pe.followReading of each reading used. It is checked against what your last cells.recorded(name) read, so call that first and show who recorded what. If a coworker has recorded something you have not read, nothing is written and error says what it is: call cells.recorded again, show it, and let the person decide. It is also refused when the cell is not marked, when nothing is chosen, when the model has no project folder, and when this computer has never seen an Autodesk sign-in. A recorded value never changes what cells.get answers: to use one, set it. Record only when a person presses something that says so. cells.undo() does not take back a recorded value.
 

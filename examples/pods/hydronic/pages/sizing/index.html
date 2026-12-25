@@ -21,7 +21,7 @@ let cells = null, reading = null, recorded = null, published = null;
 let busy = false, moved = false, written = false;
 let trouble = '', said = '', recordTrouble = '', publishTrouble = '';
 let why = '', receipt = null, saving = Promise.resolve(), sharing = Promise.resolve(), asked = 0, heard = '';
-const typed = {}, refusals = {}, picked = new Map();
+const refusals = {}, picked = new Map();
 
 const round = (value, places) => value === null ? null : Number(value.toFixed(places));
 const plain = text => text.replace(/^(\d{3}[^:]*: |script:\S+ \w+: Script execution \w+: )/, '');
@@ -168,27 +168,6 @@ async function pick(uniqueId, value) {
   draw();
 }
 
-async function saveLimit(name) {
-  const draft = typed[name];
-  if (!draft) return;
-  const now = String(limitOf(name).value ?? '');
-  if (draft.text === now) {
-    delete typed[name];
-    refusals[name] = '';
-    return draw();
-  }
-  if (draft.was !== now) {
-    draft.was = now;
-    refusals[name] = 'This changed to ' + (now || 'nothing') + ' while you were typing. Press Enter here again to save ' + (draft.text || 'nothing') + '.';
-    return draw();
-  }
-  if (await keep(name, draft.text.trim() || null)) {
-    if (typed[name] === draft) delete typed[name];
-    else typed[name].was = String(limitOf(name).value ?? '');
-    draw();
-  }
-}
-
 const editsOf = rows => rows.filter(row => row.chosen !== null && row.chosen !== row.current)
   .map(row => ({ uniqueId: row.uniqueId, expected: row.current, diameter: row.chosen }));
 
@@ -226,17 +205,17 @@ function applyRefusal(rows) {
 
 function Limit(name) {
   const { value, from } = limitOf(name);
-  const now = String(value ?? '');
+  const field = cells.field(name, 'user', { label: LIMITS[name] });
+  const save = event => { saving = Promise.all([saving, field.save(event)]); };
   return h('div', { key: name },
     h('label', null, LIMITS[name] + ' ', h('input', {
-      inputMode: 'decimal', size: 8, defaultValue: now,
-      ref: input => { if (input && !typed[name]) input.value = now; },
-      onInput: event => { typed[name] = { text: event.target.value, was: typed[name]?.was ?? now }; },
-      onKeyDown: event => { if (event.key === 'Enter') event.target.blur(); },
-      onBlur: () => { saving = saving.then(() => saveLimit(name)); },
+      inputMode: 'decimal', size: 8, defaultValue: field.text ?? '',
+      ref: input => { if (input && input.value !== (field.text ?? '')) input.value = field.text; },
+      onInput: event => field.type(event.target.value),
+      onKeyDown: save, onBlur: save,
     })),
     ' ' + (value === null ? 'Not set' : 'From ' + from),
-    refusals[name] && h('p', { role: 'alert' }, refusals[name]));
+    field.says && h('p', { role: 'alert' }, field.says));
 }
 
 const amount = ({ value, unit }) => (value ?? 'unknown') + (value !== null && unit ? ' ' + unit : '');
