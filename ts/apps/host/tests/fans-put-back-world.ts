@@ -34,7 +34,12 @@ import {
 type Target = DuctsPutBack.Req.Request["values"][number]["wrote"];
 type Write = DuctsApply.Res.Response["writes"][number];
 
-const [unit, terminal, back] = [snapshot.nodes[0]!, snapshot.nodes[2]!, snapshot.nodes[3]!];
+const [unit, branch, terminal, back] = [
+  snapshot.nodes[0]!,
+  snapshot.nodes[1]!,
+  snapshot.nodes[2]!,
+  snapshot.nodes[3]!,
+];
 export const FAN = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse(unit.uniqueId) });
 export const TERMINAL = subjectCode({
   keyKind: "UniqueId",
@@ -105,42 +110,43 @@ export interface FanModel {
   readonly terminals?: readonly number[];
 }
 function walkOf({ target, terminals }: FanModel) {
-  const flowless = terminals && {
-    nodes: fanWalk.nodes.flatMap((node): unknown[] =>
-      node.id === unit.id
-        ? [
-            {
-              ...node,
-              connectors: [
-                ...terminals.map((id, index) => ({ ...port(id), index })),
-                { ...node.connectors[1]!, index: terminals.length },
-              ],
-            },
-          ]
-        : node.id === terminal.id
-          ? terminals.map((id, index) => ({
-              ...node,
-              id,
-              uniqueId: `${node.uniqueId}-${id}`,
-              facts: [],
-              terminalDrop: { writable: true, catalogDropInWg: -1 },
-              connectors: [
-                {
-                  ...node.connectors[0]!,
-                  flowCfm: null,
-                  peer: {
-                    kind: "element" as const,
-                    target: { elementId: unit.id, connector: index },
+  const branched = terminals && {
+    nodes: [
+      ...fanWalk.nodes.flatMap((node): unknown[] =>
+        node.id === unit.id
+          ? [{ ...node, connectors: [port(branch.id), node.connectors[1]!] }]
+          : node.id === terminal.id
+            ? terminals.map((id, index) => ({
+                ...node,
+                id,
+                uniqueId: `${node.uniqueId}-${id}`,
+                facts: [],
+                terminalDrop: { writable: true, catalogDropInWg: -1 },
+                connectors: [
+                  {
+                    ...node.connectors[0]!,
+                    flowCfm: index === 0 ? null : 50,
+                    peer: {
+                      kind: "element" as const,
+                      target: { elementId: branch.id, connector: index + 1 },
+                    },
                   },
-                },
-              ],
-            }))
-          : [node],
-    ),
+                ],
+              }))
+            : [node],
+      ),
+      {
+        ...branch,
+        connectors: [
+          { ...port(unit.id), direction: "in" as const },
+          ...terminals.map((id, index) => ({ ...port(id), index: index + 1 })),
+        ],
+      },
+    ],
   };
   return {
     ...fanWalk,
-    ...flowless,
+    ...branched,
     ...(terminals && {
       systems: fanWalk.systems.map((system) => ({
         ...system,
@@ -149,7 +155,10 @@ function walkOf({ target, terminals }: FanModel) {
       })),
       store: storeOf({
         terminals: Object.fromEntries(
-          terminals.map((id) => [`${terminal.uniqueId}-${id}`, { inWg: 0.05, appliedAt: "" }]),
+          terminals.map((id) => [
+            `${terminal.uniqueId}-${id}`,
+            { inWg: 0.05, appliedAt: "2026-12-01T09:00:00Z" },
+          ]),
         ),
       }),
     }),

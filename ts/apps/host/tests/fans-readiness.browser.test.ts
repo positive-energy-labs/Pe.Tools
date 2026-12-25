@@ -17,7 +17,7 @@ test("Chromium: a fan says before Write why its pressure cannot be written, wher
     `Run 'PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build' first (${webClient})`,
   ).toBe(resolveDesktopHostConfig().serviceName);
   mkdirSync(shots, { recursive: true });
-  const world = fanWorld(null, { target: "missing", terminals: [40, 41] });
+  const world = fanWorld(null, { target: "missing", terminals: [40, 41, 42] });
   const host = await bootFans(world, webClient);
   const browser = await openBrowser({ mode: "headless" });
   let failed: (() => Promise<void>) | undefined;

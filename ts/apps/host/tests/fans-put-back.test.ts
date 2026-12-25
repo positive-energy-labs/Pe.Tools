@@ -157,7 +157,7 @@ test.each([
 );
 
 test("every element of a fan calc carries its label, id and subject, and a refusal cites them", async () => {
-  const host = await bootFans(fanWorld(null, { terminals: [40, 41] }));
+  const host = await bootFans(fanWorld(null, { terminals: [40, 41, 42] }));
   try {
     const sheet = await detailOf(host);
     const inputs = await detailOf(host, { basis: sheet.basis, detail: { kind: "inputs" } });
