@@ -1,6 +1,7 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, parse } from "node:path";
 import type { CdpClient } from "./cdp.ts";
+import { MISPLACED_NEXT } from "./guide.ts";
 import { isSnapshotRef, resolveRefObjectId } from "./snapshot.ts";
 
 export type GestureTarget = string | { role?: string; name: string | RegExp; within?: string };
@@ -14,7 +15,8 @@ export type BlockedReason = "disabled" | "covered" | "absent" | "offscreen" | "f
 export type GestureResult =
   | { outcome: "done"; rect: GestureRect | null; url: string; file?: string }
   | { outcome: "blocked"; reason: BlockedReason; hit?: string; url: string }
-  | { outcome: "mismatch"; wanted: string; got: string; url: string };
+  | { outcome: "mismatch"; wanted: string; got: string; url: string }
+  | { outcome: "misplaced"; wanted: string; hit: string; next: string; url: string };
 export interface GestureOptions {
   trace?: string;
   shots?: boolean;
@@ -29,7 +31,7 @@ interface Wire {
   flags: string;
   within: string | null;
 }
-type Mode = "press" | "hover" | "locate" | "focus" | "value";
+type Mode = "press" | "arm" | "hover" | "locate" | "focus" | "value";
 type Point = { x: number; y: number };
 interface Probe {
   url: string;
@@ -38,7 +40,11 @@ interface Probe {
   rect: GestureRect | null;
   value: string | null;
   point?: Point;
+  objectId?: string;
 }
+type Landed = { hit: string; stopped: boolean } | null;
+type Guard = { judged: Promise<Landed>; end(): Promise<Landed>; off(): void };
+type Armed = Window & { pePress?: Guard };
 
 async function probeResolvedElement(this: Element | null, mode: Mode): Promise<Probe> {
   const url = location.href;
@@ -85,12 +91,16 @@ async function probeResolvedElement(this: Element | null, mode: Mode): Promise<P
   }
   const box = (r: DOMRect) => ({ x: r.x, y: r.y, width: r.width, height: r.height });
   if (mode === "locate") return out(null, box(el.getBoundingClientRect()));
-  if (mode === "press" && (el.matches(":disabled") || el.closest('[aria-disabled="true"]')))
+  if (mode !== "hover" && (el.matches(":disabled") || el.closest('[aria-disabled="true"]')))
     return out("disabled", box(el.getBoundingClientRect()));
   el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   let r = el.getBoundingClientRect();
   if (document.visibilityState === "visible") {
-    for (let frame = 0; frame < 20; frame++) {
+    const turns = performance.getEntriesByType("visibility-state");
+    let moved = performance.now();
+    const woke = turns.length > 49 || (turns.length > 1 && moved - turns.at(-1)!.startTime < 250);
+    const quiet = woke && mode === "arm" ? 250 : 0;
+    for (let frame = 0; frame < (quiet ? 90 : 20); frame++) {
       await new Promise((done) => {
         const timer = setTimeout(done, 50);
         requestAnimationFrame(() => {
@@ -103,7 +113,8 @@ async function probeResolvedElement(this: Element | null, mode: Mode): Promise<P
         (k) => Math.abs(next[k] - r[k]) < 0.5,
       );
       r = next;
-      if (still) break;
+      if (!still) moved = performance.now();
+      else if (performance.now() - moved >= quiet) break;
     }
   }
   if (!el.isConnected || !shown(el)) return out("absent");
@@ -112,19 +123,54 @@ async function probeResolvedElement(this: Element | null, mode: Mode): Promise<P
     y: rect.y + rect.height / 2,
   });
   const point = center(r);
-  const reaches = (node: Element | null) => node !== null && (node === el || el.contains(node));
+  const own = [el, ...((el as HTMLInputElement).labels ?? [])];
+  const reaches = (node: Node | null): boolean =>
+    !!node &&
+    (own.some((e) => e.contains(node)) || reaches((node.getRootNode() as ShadowRoot).host ?? null));
+  const describe = (hit: Element) => {
+    const label = (hit.ariaLabel ?? (hit as HTMLElement).innerText ?? "").trim().slice(0, 80);
+    return `${hit.tagName.toLowerCase()}${hit.id ? `#${hit.id}` : ""}${label ? ` "${label}"` : ""}`;
+  };
+  const armed = (at: Point): Probe => {
+    if (mode !== "arm") return { ...out(null, box(r)), point: at };
+    const types = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const;
+    const expires = performance.now() + 2000;
+    let judge!: (landed: Landed) => void;
+    const judged = new Promise<Landed>((done) => (judge = done));
+    let stopping = false;
+    const off = () => {
+      judge(null);
+      types.forEach((type) => removeEventListener(type, guard, true));
+      delete (window as Armed).pePress;
+    };
+    const guard = (event: MouseEvent) => {
+      if (performance.now() > expires) return off();
+      if (!event.isTrusted || Math.hypot(event.clientX - at.x, event.clientY - at.y) > 1.5) return;
+      const node = event.composedPath()[0] as Element;
+      if (!(stopping ||= !reaches(node))) return off();
+      judge({ hit: describe(node), stopped: true });
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    types.forEach((type) => addEventListener(type, guard, true));
+    const end = () => {
+      const under = deepHit(at);
+      const intoFrame = under?.matches("iframe, frame, object, embed") && !reaches(under);
+      if (intoFrame) judge({ hit: describe(under!), stopped: false });
+      if (!stopping) off();
+      return judged;
+    };
+    (window as Armed).pePress = { judged, end, off };
+    return { ...out(null, box(r)), point: at };
+  };
   const top = deepHit(point);
-  if (reaches(top)) return { ...out(null, box(r)), point };
+  if (reaches(top)) return armed(point);
   for (const fragment of el.getClientRects()) {
     const candidate = center(fragment);
-    if (reaches(deepHit(candidate))) return { ...out(null, box(r)), point: candidate };
+    if (reaches(deepHit(candidate))) return armed(candidate);
   }
   if (!top) return out("offscreen", box(r));
-  const id = top.id ? `#${top.id}` : "";
-  const label = (top.getAttribute("aria-label") ?? (top as HTMLElement).innerText ?? "")
-    .trim()
-    .slice(0, 80);
-  return out("covered", box(r), `${top.tagName.toLowerCase()}${id}${label ? ` "${label}"` : ""}`);
+  return out("covered", box(r), describe(top));
 }
 
 function locateTargetElement(spec: Wire): HTMLElement | null {
@@ -213,6 +259,7 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
   let serial = 0;
 
   const runOnObjectId = async (objectId: string, mode: Mode): Promise<Probe> => {
+    let held = false;
     try {
       const response = await page.send("Runtime.callFunctionOn", {
         objectId,
@@ -230,9 +277,11 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
           value: null,
         };
       }
-      return response.result.value as Probe;
+      const probe = response.result.value as Probe;
+      held = mode === "press" && !probe.reason;
+      return held ? { ...probe, objectId } : probe;
     } finally {
-      await page.send("Runtime.releaseObject", { objectId }).catch(() => undefined);
+      if (!held) await page.send("Runtime.releaseObject", { objectId }).catch(() => undefined);
     }
   };
 
@@ -312,12 +361,27 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     gesture: "click" | "hover",
     target: GestureTarget,
   ): Promise<GestureResult> => {
-    const p = await run(target, gesture === "click" ? "press" : "hover");
+    let p = await run(target, gesture === "click" ? "press" : "hover");
     if (p.reason || !p.rect || !p.point) return blocked(p);
     await mouse("mouseMoved", p.point);
-    if (gesture === "click") {
-      await mouse("mousePressed", p.point);
-      await mouse("mouseReleased", p.point);
+    if (gesture === "hover") return { outcome: "done", rect: p.rect, url: p.url };
+    p = await runOnObjectId(p.objectId!, "arm");
+    if (p.reason === "absent") p = await run(target, "arm");
+    if (p.reason || !p.rect || !p.point) return blocked(p);
+    const nothing = () => null;
+    const judged = page.evaluate(() => (window as Armed).pePress!.judged).catch(nothing);
+    const pressing = mouse("mousePressed", p.point);
+    await pressing.catch(nothing);
+    const ended = page.evaluate(() => (window as Armed).pePress?.end() ?? null).catch(nothing);
+    await pressing;
+    await mouse("mouseReleased", p.point);
+    const heldByDialog = new Promise<null>((done) => setTimeout(done, 250, null));
+    const landed = await Promise.race([judged, ended, heldByDialog]);
+    if (landed?.stopped) await page.evaluate(() => (window as Armed).pePress?.off() ?? null);
+    if (landed?.stopped) return blocked({ ...p, reason: "covered", hit: landed.hit });
+    if (landed) {
+      const wanted = describeTarget(target);
+      return { outcome: "misplaced", wanted, hit: landed.hit, next: MISPLACED_NEXT, url: p.url };
     }
     return { outcome: "done", rect: p.rect, url: p.url };
   };

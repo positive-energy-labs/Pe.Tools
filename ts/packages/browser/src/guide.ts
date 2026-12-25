@@ -1,3 +1,6 @@
+export const MISPLACED_NEXT =
+  "The press happened, but it reached something else. Take a fresh snapshot first, and do not press again until you have seen what changed.";
+
 const browserSkillName = "use-browser";
 
 export function renderBrowserGuide(command: "pe-browser" | "pea browser" = "pe-browser"): string {
@@ -52,7 +55,7 @@ Every \`attach\` or \`launch\` returns a new session ID. Keep using the ID you w
    ${command} SESSION press --target TARGET --key Enter
    ${command} SESSION shot --target TARGET --out page.png
    \`\`\`
-   Every gesture re-locates the element, scrolls it into view, checks disabled/covered/offscreen, and verifies typed text. Exit code \`2\` means \`blocked\` or \`mismatch\`—inspect the JSON before retrying.
+   Every gesture re-locates the element, scrolls it into view, checks disabled/covered/offscreen, and verifies typed text. Exit code \`2\` means \`blocked\`, \`mismatch\` or \`misplaced\`—inspect the JSON before retrying. \`blocked\`: no control reacted, but an open popover may have closed. \`misplaced\`: ${MISPLACED_NEXT}
 4. **Download files deterministically:**
    \`\`\`
    ${command} SESSION download --target TARGET --click-ref @e1 --dir "C:\\Users\\...\\Downloads"
