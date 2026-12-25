@@ -81,8 +81,10 @@ equals the assembly `Name` and clones its code fields, overriding only geometry/
   LONGBINARY update mangles adjacent LONGCHARs (observed live).
 - Target edits by `Identifier`, never `Number` (they diverge). `Number` is Jet-reserved in `UPDATE` —
   write `[Number]`.
-- **Blob regeneration compacts ordinals** — zero placeholder rows are dropped, so glass/door wall refs
-  renumber to compacted 1..N. Projection-stable only for rooms without padding.
+- **Updates patch cells, they do not regenerate a room.** Only cells whose modeled value changed are
+  written, so padding rows, wall references, overhangs, shading and temperature differences stay.
+  Adding, removing or retyping rows rebuilds that category from the assembly's first row in the file,
+  so it is refused (`REFUSED:` room, category, columns) when the room holds other values.
 - **Delete refs:** only `TabularManualDDuctsize` references rooms (`RoomIdentifier` +
   `ReturnRunoutRoomIdentifiers` comma-list). Delete refuses if a duct-sizing row references the room.
   `Results`/`System` hold aggregates that just go stale until RHVAC recalculates.
