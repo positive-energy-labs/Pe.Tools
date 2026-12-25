@@ -320,13 +320,15 @@ test("Listing decision files while the project folder disappears is refused, nev
   ).pipe(Effect.map(({ folders }) => folders.flatMap((folder) => folder.names)));
   const [here, away] = [join(drive, "Projects"), join(drive, "Away")];
   const read = new Set<string>();
+  const list = async () => {
+    const listed = await run(names);
+    read.add(listed._tag === "Success" ? listed.success.join() || "empty" : "refused");
+  };
   for (let round = 0; round < 60; round++) {
+    await list();
     let gone = false;
     const moved = promisify(execFile)("mv", [here, away]).then(() => (gone = true));
-    while (!gone) {
-      const listed = await run(names);
-      read.add(listed._tag === "Success" ? listed.success.join() || "empty" : "refused");
-    }
+    while (!gone) await list();
     await moved;
     renameSync(away, here);
   }
