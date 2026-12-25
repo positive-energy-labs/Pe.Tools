@@ -5,7 +5,7 @@ enough, and what still stops the rest. Changes nothing in the model.
 
 It reads a copy, opened apart from its central, and measures four cases: today; (a) every inferred join accepted; (b) as (a), and each
 open end that only continues outside the read is read from there, until nothing new is found; (c) as (b), with the parameter names of
---firm, which is only read. The numbers come from the product's own calculation over the same Revit reads the Host makes.
+--firm. That file is read once, at the start, and everything after uses the run's own copy of it. The numbers come from the product's own calculation over the same Revit reads the Host makes.
 Today and (a) are also asked of the Host, with the joins staged in the run's own Work, and must agree. (b) and (c) have no Host answer,
 because the product does not read that far yet. A fan counts as writable when its claim is complete and nothing blocks it.
 The report is saved in .private/fans-ready of the main checkout. It holds the names of families and parameters.
@@ -26,14 +26,19 @@ with Drive("fans-reach") as d:
     ask.add_argument("alias")
     ask.add_argument("--firm", type=Path)
     args = ask.parse_args()
-    parameters = None
+    firm = None
     if args.firm:
         try:
-            parameters = json.loads(args.firm.read_text(encoding="utf-8-sig")).get("parameters") or {}
-            print(f"  the firm file names {len(parameters)} parameters", flush=True)
-        except (OSError, ValueError) as error:
+            firm = args.firm.read_bytes()  # the only time the firm's folder is touched
+        except OSError as error:
             print(f"  the firm file could not be read, so case c is left out: {type(error).__name__}", flush=True)
     d.setup("--year", "2026", "--model", f"{args.alias}=A.rvt")
+    parameters = None
+    if firm is not None:
+        copy = d.root / "firm-ducts.json"
+        copy.write_bytes(firm)
+        parameters = json.loads(copy.read_text(encoding="utf-8-sig")).get("parameters") or {}
+        print(f"  the firm file names {len(parameters)} parameters", flush=True)
     doc = d.document()
     target = doc["key"]
     opened = d.script("how the copy opened", OPENED, doc)
