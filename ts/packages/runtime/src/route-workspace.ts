@@ -642,6 +642,8 @@ export class RouteWorkspace {
             alone.length ? alone : draft.cells.map(({ target }) => ({ target, reason })),
           );
         };
+        const refusal = registration.refuses?.(draft.key, writer.caller);
+        if (refusal) return named(refusal, refusal);
         if (!applied.ok)
           return named("A cell does not take its value. Nothing was staged.", applied.hint);
         const parsed = usable(
@@ -710,6 +712,8 @@ export class RouteWorkspace {
       );
     const registration = this.#registry.get(route);
     if (!registration) return unknownRoute(route);
+    const refusal = registration.refuses?.(scope, writer.caller);
+    if (refusal) return refuse("refused", refusal, refusal);
 
     let meta = input.meta;
     if (meta !== undefined) {
@@ -900,6 +904,10 @@ export class RouteWorkspace {
       if (next.refusal) return refuse("refused", next.refusal, "Re-read the Timeline.");
       if ("homeWrite" in next.ref && undoHome) return undoHome(next.ref);
       if (!next.plan) throw Error("Missing Work step");
+      for (const { key } of next.plan) {
+        const refusal = this.#registry.get(key.route)?.refuses?.(key, writer.caller);
+        if (refusal) return refuse("refused", refusal, refusal);
+      }
       const outcome = await this.options.run(
         Effect.result(
           this.options.workWrite.undoAll(
@@ -926,6 +934,8 @@ export class RouteWorkspace {
     if (!author) throw Error("Work needs an identified writer");
     const registration = this.#registry.get(scope.route);
     if (!registration) throw Error(`Unknown Work route ${scope.route}`);
+    const refusal = registration.refuses?.(scope, writer.caller);
+    if (refusal) throw Error(refusal);
     checkInput([], seed, "seed");
     return registration.spec.schema.parse(
       stampChanges(seed, undefined, {

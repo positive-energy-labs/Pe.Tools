@@ -1,5 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
-import { homeWriteRowSchema, type SettingTier } from "@pe/host-contracts/agent";
+import { homeWriteRowSchema, type Caller, type SettingTier } from "@pe/host-contracts/agent";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
 import { desktopProject } from "@pe/host-internal/home-files";
 import { homes, projectHomeAcceptance } from "@pe/host-internal/target-homes";
@@ -39,14 +39,16 @@ const homeWriteOf = (row: HomeWriteRecord): HomeWriteOf | null => {
   const pod = podFile.exec(row.at.relPath);
   return pod ? { kind: "pod", pod: pod[1]!, member: pod[2]! } : null;
 };
-const ownerUndoRefusal = (of: HomeWriteOf): string | null => {
+export const personOnlyRefusal = (owner: string, caller: Caller): string | null =>
+  caller.kind === "human" ? null : (settingOwner(owner)?.personOnly ?? null);
+const ownerUndoRefusal = (of: HomeWriteOf, caller?: Caller): string | null => {
   if (of.kind !== "setting") return null;
   const owner = settingOwner(of.owner);
   if (!owner) return null;
   if (owner.undoRefusal) return owner.undoRefusal;
   if (owner.managedBy)
     return `${of.owner} settings are managed through ${owner.managedBy} and cannot be undone from Settings.`;
-  return null;
+  return caller ? personOnlyRefusal(of.owner, caller) : null;
 };
 const placeOf = (row: HomeWriteRecord, of: HomeWriteOf) =>
   of.kind === "setting" ? `${of.owner} settings at ${row.at.tier}` : `${of.pod} ${of.member}`;
@@ -169,7 +171,7 @@ export function createHomeWriteTimelineSource(
       const of = row && homeWriteOf(row);
       if (!row || !of || row.undoOfSeq !== null || !author || workAuthor(row.by)?.key !== author)
         throw Error("This home write is no longer available to undo. Re-read the Timeline.");
-      const managed = ownerUndoRefusal(of);
+      const managed = ownerUndoRefusal(of, writer.caller);
       if (managed) throw Error(managed);
       if (of.kind === "setting") {
         const undone = await undoHome(services, row.seq, writer);
@@ -270,6 +272,8 @@ function prepareSettingWrite(
       status: 422,
       message: `${request.owner} settings are managed through ${owner.managedBy} so derived state stays in sync.`,
     };
+  const personOnly = personOnlyRefusal(request.owner, context.identity.caller);
+  if (personOnly) return { ok: false, status: 403, message: personOnly };
   const seen = new Set<string>();
   for (const { path, value } of changes) {
     if (

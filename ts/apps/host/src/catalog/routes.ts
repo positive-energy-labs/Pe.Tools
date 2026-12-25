@@ -10,6 +10,7 @@ import { tools } from "@pe/product-catalog/actions";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { Effect } from "effect";
 import { z } from "zod";
+import { settingsWorkRefusal } from "../settings-file-work.ts";
 import { familiesAdmission, type RunAdmission } from "./families-admission.ts";
 
 const workTools = Object.values(tools).flatMap((tool) =>
@@ -22,6 +23,7 @@ export function createRouteRegistrations(run: RunAdmission): HostWorkRegistratio
   return workTools.map(({ spec, name }) => ({
     spec,
     ...(name === "families" ? { admit: familiesAdmission(run) } : {}),
+    ...(name === "settings" ? { refuses: settingsWorkRefusal } : {}),
   }));
 }
 

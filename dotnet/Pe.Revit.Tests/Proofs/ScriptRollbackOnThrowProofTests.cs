@@ -2,6 +2,7 @@ using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Loader;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Scripting;
+using Pe.Shared.RevitData.Rehearsal;
 
 namespace Pe.Revit.Tests;
 
@@ -267,18 +268,9 @@ public sealed partial class ScriptRunProofTests {
 
     [Test]
     public void B_workshared_run_that_throws_is_rolled_back_and_synchronize_sends_nothing() {
-        var dir = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("ws");
-        string central = Path.Combine(dir, "central.rvt"), local = Path.Combine(dir, "local.rvt"), second = Path.Combine(dir, "second.rvt");
-        var seed = RevitFamilyFixtureHarness.CreateProjectDocument(_ui.Application);
-        seed.EnableWorksharing("Shared Levels and Grids", "Workset1");
-        var save = new SaveAsOptions { OverwriteExistingFile = true, MaximumBackups = 1 };
-        save.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
-        seed.SaveAs(central, save);
-        _ = seed.Close(false);
-        WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(central), ModelPathUtils.ConvertUserVisiblePathToModelPath(local));
-        var document = _ui.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(local), new OpenOptions());
+        var (document, dir, central) = LocalOfCentral("ws");
+        var second = Path.Combine(dir, "second.rvt");
         try {
-            WorksharingUtils.RelinquishOwnership(document, new RelinquishOptions(true), new TransactWithCentralOptions());
             var level = new FilteredElementCollector(document).OfClass(typeof(Level)).FirstElementId();
             var info = document.ProjectInformation.Id;
             var before = Workshared.Of(document, level, info);
@@ -323,13 +315,147 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(result.Changes!.Kept, Is.False);
                 Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "OwnedByCurrentUser")));
                 Assert.That(after.OwnedElements, Is.EqualTo(2));
+                Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Contain(RehearsalPolicy.ReservationNote(true, false, true, true)));
+                Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
                 Assert.That(after.OwnedWorksets, Is.Empty);
                 Assert.That(afterSync.OwnedElements, Is.Zero, "a synchronize that relinquishes gives back whatever the run borrowed");
             });
-        } finally {
-            try { WorksharingUtils.RelinquishOwnership(document, new RelinquishOptions(true), new TransactWithCentralOptions()); } catch { }
-            _ = document.Close(false);
-        }
+        } finally { CloseLocal(document); }
+    }
+
+    private const string BorrowTwo = """
+        Transact("WS borrow", () => {
+            doc!.ProjectInformation.Name = "__ws_modified__";
+            new FilteredElementCollector(doc).OfClass(typeof(Level)).FirstElement().Name = "__ws_level__";
+        });
+        WriteLine("borrowed");
+        """;
+
+    [Test]
+    public void Workshared_preview_is_refused_before_the_script_runs_and_reserves_nothing() {
+        var (document, _, _) = LocalOfCentral("ws-preview");
+        try {
+            var level = new FilteredElementCollector(document).OfClass(typeof(Level)).FirstElementId();
+            var before = Workshared.Of(document, level, document.ProjectInformation.Id);
+            var (ran, result) = Run(document, BorrowTwo, "workshared-preview", rollback: true);
+            var after = Workshared.Of(document, level, document.ProjectInformation.Id);
+            Row("workshared-preview", new { before, after, touched = ran.Touched, status = result.Status.ToString(), said = result.Diagnostics.Select(d => d.Message) });
+            Assert.Multiple(() => {
+                Assert.That((document.IsWorkshared, document.IsDetached), Is.EqualTo((true, false)));
+                Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Rejected));
+                Assert.That(result.Diagnostics.Select(d => d.Message), Has.Some.EqualTo(RehearsalPolicy.ScriptPreviewRefusal(true, false, false)));
+                Assert.That(result.Output, Does.Not.Contain("borrowed"));
+                Assert.That(result.Changes, Is.Null);
+                Assert.That(before.OwnedElements, Is.Zero, "the local starts with nothing reserved");
+                Assert.That(after, Is.EqualTo(before with { OwnedWorksets = after.OwnedWorksets }));
+                Assert.That(after.OwnedWorksets, Is.EqualTo(before.OwnedWorksets));
+            });
+        } finally { CloseLocal(document); }
+    }
+
+    [Test]
+    public void Workshared_transact_that_throws_leaves_nothing_reserved_and_keeps_the_cautious_note() {
+        var (document, _, _) = LocalOfCentral("ws-transact");
+        try {
+            var level = new FilteredElementCollector(document).OfClass(typeof(Level)).FirstElementId();
+            var info = document.ProjectInformation.Id;
+            var before = Workshared.Of(document, level, info);
+            var (_, read) = Run(document, "WriteLine(doc!.ProjectInformation.Name);", "workshared-read");
+            var (ran, result) = Run(document, BorrowTwo.Replace("});", Throw + "\n});"), "workshared-transact-throw");
+            var after = Workshared.Of(document, level, info);
+            Row("workshared-transact-throw", new { before, after, touched = ran.Touched, status = result.Status.ToString(), changes = result.Changes, read = read.Changes });
+            Assert.Multiple(() => {
+                Assert.That(read.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded));
+                Assert.That(read.Changes!.Summary, Does.Contain("No committed element changes").And.Not.Contain("reserved"));
+                Assert.That(before.OwnedElements, Is.Zero, "the local starts with nothing reserved");
+                Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
+                Assert.That(Said(result, "runtime", ScriptDiagnosticSeverity.Error).Single(), Does.Contain("PROOF-THROW"));
+                Assert.That(after.Model, Is.EqualTo(before.Model));
+                Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("NotOwned", "NotOwned")));
+                Assert.That(result.Changes!.Kept, Is.False);
+                Assert.That(result.Changes.Summary, Does.Contain("No committed element changes").And.EndWith(RehearsalPolicy.ReservationNote(true, false, true, false)));
+                Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
+            });
+        } finally { CloseLocal(document); }
+    }
+
+    [Test]
+    public void Workshared_run_that_throws_after_a_commit_keeps_it_and_mentions_reservations() {
+        var (document, _, _) = LocalOfCentral("ws-partial");
+        try {
+            var level = new FilteredElementCollector(document).OfClass(typeof(Level)).FirstElementId();
+            var info = document.ProjectInformation.Id;
+            var before = Workshared.Of(document, level, info);
+            var levelName = document.GetElement(level).Name;
+            var (ran, result) = Run(document, """
+                Transact("WS kept", () => doc!.ProjectInformation.Name = "__ws_kept__");
+                Transact("WS undone", () => {
+                    new FilteredElementCollector(doc!).OfClass(typeof(Level)).FirstElement().Name = "__ws_level__";
+                """ + Throw + "\n});", "workshared-partial");
+            var after = Workshared.Of(document, level, info);
+            Row("workshared-partial", new { before, after, touched = ran.Touched, status = result.Status.ToString(), changes = result.Changes });
+            Assert.Multiple(() => {
+                Assert.That(before.OwnedElements, Is.Zero, "the local starts with nothing reserved");
+                Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
+                Assert.That(document.ProjectInformation.Name, Is.EqualTo("__ws_kept__"));
+                Assert.That(document.GetElement(level).Name, Is.EqualTo(levelName));
+                Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "NotOwned")));
+                Assert.That(result.Changes!.Kept, Is.True);
+                Assert.That(result.Changes.Transactions, Is.EqualTo(new[] { "WS kept" }));
+                Assert.That(result.Changes.Summary, Does.Contain("The script did not finish").And.EndWith(RehearsalPolicy.ReservationNote(true, true, true, false)));
+                Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
+            });
+        } finally { CloseLocal(document); }
+    }
+
+    [TestCase(DetachFromCentralOption.DetachAndPreserveWorksets, true, true)]
+    [TestCase(DetachFromCentralOption.DetachAndPreserveWorksets, true, false)]
+    [TestCase(DetachFromCentralOption.DetachAndDiscardWorksets, false, true)]
+    public void Detached_workshared_copy_rolls_back_without_mentioning_reservations(DetachFromCentralOption how, bool workshared, bool rollback) {
+        var (local, dir, central) = LocalOfCentral("ws-detached");
+        CloseLocal(local);
+        var copy = Path.Combine(dir, "copy.rvt");
+        File.Copy(central, copy);
+        using var options = new OpenOptions { DetachFromCentralOption = how };
+        var document = _ui.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(copy), options);
+        try {
+            var project = document.ProjectInformation.Name;
+            var level = new FilteredElementCollector(document).OfClass(typeof(Level)).FirstElement();
+            var name = level.Name;
+            var (ran, result) = Run(document, rollback ? BorrowTwo : Group(BorrowTwo + Throw), "detached", rollback: rollback);
+            Row($"detached {how} rollback={rollback}", new { document.IsWorkshared, document.IsDetached, touched = ran.Touched, status = result.Status.ToString(), result.Output, changes = result.Changes });
+            Assert.Multiple(() => {
+                Assert.That(document.IsWorkshared, Is.EqualTo(workshared));
+                if (workshared) Assert.That(document.IsDetached, Is.True, "a preserved copy still reports worksharing, so only IsDetached tells it apart");
+                Assert.That(result.Status, Is.EqualTo(rollback ? ScriptExecutionStatus.Succeeded : ScriptExecutionStatus.RuntimeFailed),
+                    string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+                Assert.That(result.Output, Does.Contain("borrowed"));
+                Assert.That((document.ProjectInformation.Name, level.Name), Is.EqualTo((project, name)));
+                Assert.That(ran.Touched, Is.InstanceOf<Touched.RolledBack>());
+                Assert.That(result.Changes!.Kept, Is.False);
+                Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Not.Contain("reserved"));
+            });
+        } finally { _ = document.Close(false); }
+    }
+
+    private static (Document Local, string Directory, string Central) LocalOfCentral(string name) {
+        var dir = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(name);
+        string central = Path.Combine(dir, "central.rvt"), local = Path.Combine(dir, "local.rvt");
+        var seed = RevitFamilyFixtureHarness.CreateProjectDocument(_ui.Application);
+        seed.EnableWorksharing("Shared Levels and Grids", "Workset1");
+        var save = new SaveAsOptions { OverwriteExistingFile = true, MaximumBackups = 1 };
+        save.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
+        seed.SaveAs(central, save);
+        _ = seed.Close(false);
+        WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(central), ModelPathUtils.ConvertUserVisiblePathToModelPath(local));
+        var document = _ui.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(local), new OpenOptions());
+        WorksharingUtils.RelinquishOwnership(document, new RelinquishOptions(true), new TransactWithCentralOptions());
+        return (document, dir, central);
+    }
+
+    private static void CloseLocal(Document document) {
+        try { WorksharingUtils.RelinquishOwnership(document, new RelinquishOptions(true), new TransactWithCentralOptions()); } catch { }
+        _ = document.Close(false);
     }
 
     private sealed record Workshared(string Model, string InfoCheckout, string LevelCheckout, int OwnedElements, List<string> OwnedWorksets, bool IsModified) {
