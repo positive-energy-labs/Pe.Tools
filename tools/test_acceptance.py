@@ -2,6 +2,7 @@
 
 import hashlib, json, os, shutil, stat, subprocess, sys, tempfile, textwrap
 import unittest
+from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -265,16 +266,45 @@ def fixture_process(argv, *args, **kwargs):
     return real_popen(argv, *args, **kwargs)
 
 
-with tempfile.TemporaryDirectory() as t, \
-        patch.object(a.subprocess, "Popen", side_effect=fixture_process), \
-        patch.object(a, "require_setup_admission"), \
-        patch.object(a, "owner_home", return_value=Path(t)), \
-        patch.object(a, "listeners", return_value=[]), \
-        patch.multiple(a, sdk=no_runtime, dev_session=no_runtime, setup_installed=no_runtime,
-                       installed_identity=no_runtime, processes=no_runtime, revit_pids=no_runtime):
-    for test in (test_help, test_pod_build_skip, test_pick_models, test_copy_hashed, test_isolated_home, test_host_wait, test_restart_host, test_teardown_home):
-        test(Path(tempfile.mkdtemp(dir=t)))
-print("ok")
+class SetupTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        self.tmp = Path(tempfile.mkdtemp(dir=root))
+        stack.enter_context(patch.object(a.subprocess, "Popen", side_effect=fixture_process))
+        stack.enter_context(patch.object(a, "require_setup_admission"))
+        stack.enter_context(patch.object(a, "owner_home", return_value=root))
+        stack.enter_context(patch.object(a, "listeners", return_value=[]))
+        stack.enter_context(patch.multiple(
+            a, sdk=no_runtime, dev_session=no_runtime, setup_installed=no_runtime,
+            installed_identity=no_runtime, processes=no_runtime, revit_pids=no_runtime,
+        ))
+
+    @unittest.skipUnless(os.name == "nt", "acceptance.main requires Windows")
+    def test_help(self):
+        test_help(self.tmp)
+
+    def test_pod_build_skip(self):
+        test_pod_build_skip(self.tmp)
+
+    def test_pick_models(self):
+        test_pick_models(self.tmp)
+
+    def test_copy_hashed(self):
+        test_copy_hashed(self.tmp)
+
+    def test_isolated_home(self):
+        test_isolated_home(self.tmp)
+
+    def test_host_wait(self):
+        test_host_wait(self.tmp)
+
+    def test_restart_host(self):
+        test_restart_host(self.tmp)
+
+    def test_teardown_home(self):
+        test_teardown_home(self.tmp)
 
 
 class CustodyTests(unittest.TestCase):
@@ -288,6 +318,7 @@ class CustodyTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    @unittest.skipUnless(os.name == "nt", "acceptance.main requires Windows")
     def test_commands_append_with_output_and_exit_status(self):
         a.save("drive", {"checkout": str(self.root), "home": str(self.root)})
         sdk = ["dotnet", "tool", "run", "pe-revit", "--", "version", "--json"]
@@ -318,6 +349,7 @@ class CustodyTests(unittest.TestCase):
             self.assertTrue(Path(row["cwd"]).is_absolute())
             self.assertLessEqual(datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"]))
 
+    @unittest.skipUnless(os.name == "nt", "acceptance.main requires Windows")
     def test_teardown_records_observed_stops_and_post_cleanup_residue(self):
         with tempfile.TemporaryDirectory(prefix="pe-accept-") as directory:
             home = Path(directory) / "Pe.Tools"
@@ -738,4 +770,4 @@ class Acquired(Exception):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(verbosity=2)

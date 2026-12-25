@@ -131,6 +131,7 @@ class AdmissionTests(unittest.TestCase):
             adopt.assert_called_once()
             session.assert_called_once()
 
+    @unittest.skipUnless(sys.platform == "win32", "acceptance.main requires Windows")
     def test_help_bypasses_admission_and_sdk_help_is_forwarded(self):
         with ExitStack() as stack:
             barriers(stack)
@@ -143,6 +144,7 @@ class AdmissionTests(unittest.TestCase):
             sdk.assert_called_once_with("guard", "guide", ["session", "--help"])
             command.assert_not_called()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell pipeline and acceptance.main")
     def test_outer_shell_pipeline_cannot_bypass_internal_hold(self):
         script = str(Path(__file__).resolve()).replace("'", "''")
         python = sys.executable.replace("'", "''")

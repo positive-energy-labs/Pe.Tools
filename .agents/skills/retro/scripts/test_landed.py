@@ -108,7 +108,7 @@ check("retro.cost: '?' tokens without selected model -> None (gap, never zero)",
 db = sqlite3.connect(":memory:")
 db.execute("create table orchestration_v2_projection_messages (thread_id, role, payload_json)")
 db.execute("create table orchestration_v2_projection_runs (thread_id, requested_at, completed_at)")
-db.execute("create table orchestration_v2_projection_threads (payload_json)")
+db.execute("create table orchestration_v2_projection_threads (thread_id, title, payload_json)")
 def owner_n(by, src):
     db.execute("delete from orchestration_v2_projection_messages")
     db.execute("insert into orchestration_v2_projection_messages values ('t', 'user', ?)", (json.dumps(dict(createdBy=by, creationSource=src)),))
