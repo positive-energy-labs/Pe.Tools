@@ -82,7 +82,7 @@ type ReviewPatch = {
 };
 type DraftPatch = RouteStatePatch | ReviewPatch;
 
-function reviewed(stored: unknown, { path, review }: ReviewPatch, by: Agent.WorkAuthor) {
+function reviewed(stored: unknown, { path, review }: ReviewPatch, by: Agent.Author) {
   if (by === "pea") throw Error("Only a person reviews what Pea staged");
   const held = path.reduce<unknown>(
     (at, key) => (isRecord(at) && Object.hasOwn(at, key) ? at[key] : undefined),
@@ -95,7 +95,7 @@ function reviewed(stored: unknown, { path, review }: ReviewPatch, by: Agent.Work
 }
 
 type Stamps = {
-  readonly by: Agent.WorkAuthor;
+  readonly by: Agent.Author;
   readonly base: number;
   readonly at: string;
   readonly gesture?: string;
@@ -653,7 +653,7 @@ export class RouteWorkspace {
           patches.filter((patch) => !("review" in patch)),
           {
             scope: draft.key,
-            by,
+            caller: writer.caller,
             prior: envelope.doc,
           },
         );
@@ -776,7 +776,7 @@ export class RouteWorkspace {
       );
       const refusal = await registration.admit?.(parsed, patches, {
         scope,
-        by,
+        caller: writer.caller,
         prior: envelope.doc,
       });
       if (refusal) return refusal;

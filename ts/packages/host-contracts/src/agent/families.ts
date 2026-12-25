@@ -81,6 +81,7 @@ export const familyCatalogRequest = (scope: AppliedFilter) => ({
 });
 
 export type FamiliesRefusalCode =
+  | "person-only"
   | "unknown-family"
   | "no-scope"
   | "unknown-family-type"

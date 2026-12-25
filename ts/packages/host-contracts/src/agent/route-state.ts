@@ -25,7 +25,7 @@ export interface RouteStateSpec<TSchema extends z.ZodType> {
 export type RouteWriteAdmission = (
   doc: unknown,
   patches: readonly RouteStatePatch[],
-  ctx: { scope: WorkKey; by: import("./route-doc.ts").WorkAuthor; prior: unknown },
+  ctx: { scope: WorkKey; caller: import("./caller.ts").Caller; prior: unknown },
 ) => Promise<import("./families.ts").FamiliesRefusal | null>;
 
 const workRouteSchema = z
