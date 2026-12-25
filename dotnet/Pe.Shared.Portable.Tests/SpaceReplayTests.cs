@@ -364,6 +364,17 @@ public sealed class SpaceReplayTests {
         Assert.Throws<ArgumentException>(() => EncodeOpenBox(box, box with { MaxX = double.PositiveInfinity }));
         Assert.Throws<ArgumentException>(() => EncodeOpenBox(box, box with { MaxX = 13 }));
 
+        var whole = EncodeOpenBox(box, box.Expand(1));
+        var at = whole.Bytes.AsSpan().IndexOf([.. BitConverter.GetBytes(11.0), .. BitConverter.GetBytes(1.0), .. BitConverter.GetBytes(4.0)]);
+        Assert.That(at, Is.GreaterThan(0), "the extent is stored as written");
+        foreach (var (offset, damage) in new (int, byte[])[] { (at, BitConverter.GetBytes(13.0)), (at, BitConverter.GetBytes(double.NaN)), (at - 1, [2]) }) {
+            var bytes = whole.Bytes.ToArray();
+            damage.CopyTo(bytes, offset);
+            var damaged = whole.Ref with { Sha256 = SpaceGeometryChunkCodec.ComputeSha256Hex(bytes) };
+            Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(bytes, damaged, out _, out var reason), Is.False);
+            Assert.That(reason, Does.Contain("extent"));
+        }
+
         var current = EncodeOpenBox(box, null);
         var old = current.Bytes.ToArray();
         old[4] = 1;
