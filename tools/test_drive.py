@@ -263,6 +263,21 @@ class StandInTest(unittest.TestCase):
         self.assertEqual([c[0] for c in calls][:2], ["setup", "sdk"])
         self.assertEqual(len({c[1] for c in calls}), 1)
 
+    def test_a_drive_that_waits_for_an_idle_desk_starts_and_stops_with_its_person(self):
+        quiet = lambda minutes: f"import drive; drive.seconds_since_input = lambda: {minutes} * 60; d.setup('--model', 'source.rvt')"
+        flags = ("--when-idle", "20", "--session", "s")
+        done, calls = self.drive("d.check('good', True)", setup=quiet(25), flags=flags)
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (0, ["setup"]), done.stdout + done.stderr)
+        done, calls = self.drive("d.check('never', True)", setup=quiet(3), flags=flags)
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["teardown"]), done.stdout + done.stderr)
+        self.assertIn("the last input was 3.0 minutes ago, so nothing was started", done.stdout)
+        for back in ("d.check('never', True)", "d.until('never', lambda: None)"):
+            with self.subTest(back):
+                done, calls = self.drive("d.check('good', True)", "drive.seconds_since_input = lambda: 0", back, setup=quiet(25), flags=flags)
+                self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+                self.assertIn("a person is using this computer again", done.stdout)
+                self.assertNotIn("LEFT OPEN", done.stdout)
+
     def test_any_other_refused_close_fails(self):
         self.drive("d.check('bad', False)")
         (self.checkout / "refuse.txt").write_text("doc.busy")
