@@ -659,17 +659,6 @@ with Drive("ducts-decisions", needs=None if REHEARSED or ALIAS.startswith("snowd
                 "review": renumbered_review,
             },
         )
-        j1_page(
-            "Ducts page on local B shows the ruling on the renumbered duct",
-            local_b,
-            "see",
-            {
-                "system": after["system"],
-                "tag": "part-c-renumbered",
-                "markers": [f"#{after['elementId']}", f"#{before['elementId']}"],
-            },
-        )
-
         reload_local("reload local A to see the renumbered duct", local_a)
         post_a = priced("local A Ducts pricing after reload", local_a, after["system"])
         d.check(
@@ -680,6 +669,12 @@ with Drive("ducts-decisions", needs=None if REHEARSED or ALIAS.startswith("snowd
                 for seg in post_a["network"]["segments"]
             ),
             sorted(post_a["survey"]["effective"]["assumptions"]),
+        )
+        j1_page(
+            "Ducts page on local B shows the ruling on the renumbered duct",
+            local_b,
+            "see",
+            {"system": after["system"], "tag": "part-c-renumbered", "elementId": after["elementId"]},
         )
 
     def part_d():
