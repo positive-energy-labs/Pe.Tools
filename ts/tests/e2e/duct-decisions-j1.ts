@@ -16,7 +16,6 @@ export type J1PageSpec = {
   system: string;
   tag: string;
   elementId?: number;
-  markers?: string[];
   note?: string;
 };
 const spec = JSON.parse(readFileSync(join(out, "j1-page.json"), "utf8")) as J1PageSpec;
@@ -74,15 +73,15 @@ try {
   });
 
   if (mode === "record" || mode === "see") {
-    const markers = spec.markers ?? (spec.elementId != null ? [`#${spec.elementId}`] : []);
-    assert.ok(markers.length > 0, "j1-page.json needs elementId or markers for record/see mode");
+    assert.ok(spec.elementId != null, "j1-page.json needs elementId for record/see mode");
+    const marker = new RegExp(`#${spec.elementId}(?!\\d)`);
     if (mode === "record") await press("Record ignore");
-    await wait(`Team decisions shows ignore on ${markers.join(" or ")}`, async () => {
+    await wait(`Team decisions shows ignore on #${spec.elementId}`, async () => {
       const rulings = await decisionRows();
       return rulings.some(
         (said) =>
           said.includes("open end at ") &&
-          markers.some((marker) => said.includes(marker)) &&
+          marker.test(said) &&
           /\bignore \S/.test(said) &&
           !/Needs review|Can't check/.test(said),
       );
