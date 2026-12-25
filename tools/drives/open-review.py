@@ -3,8 +3,9 @@
     python tools/drives/open-review.py [<workshared 2026 alias>] [--session <name>]
     python tools/drives/open-review.py --year 2025 <sandbox cloud alias> <small 2025 alias> <2026 alias> [--session <name>]
 
-The first opens a throwaway local file attached, checks it when asked for again while open, and opens it detached, each as its own part
-that opens and closes its document. Opening its central is central-writes.py's subject. The second opens a sandbox cloud model, keeping
+The first makes a local of a central from Revit's template, or from the workshared model named, then opens it attached,
+checks it when asked for again while open, and opens it detached. Opening its central is central-writes.py's subject.
+The second opens a sandbox cloud model, keeping
 its unsynced work and synchronizing nothing, and asks Revit 2025 for a file saved by 2026.
 ANSWER lines carry what the page said. The files are listed as recent models in the run's own home, so this does not show that Revit itself
 lists a file there.
@@ -129,10 +130,20 @@ with Drive(f"open-review-{YEAR}", needs=None if YEAR == "2026" else "windows") a
         return said
 
     def file_cases():
-        made = d.central(f"open{len(d.steps)}", NAMES[0] if NAMES else "project-f-26", locals=1)
-        local, central = Path(made["locals"][0]["path"]), Path(made["central"])
+        name = f"open{len(d.steps)}"
+        if NAMES:
+            made = d.central(name, NAMES[0], locals=1)
+            local, central = Path(made["locals"][0]["path"]), Path(made["central"])
+            opened = made["locals"][0]
+        else:
+            folder = d.root / "docs" / f"{d.tag}{name}"
+            folder.mkdir()
+            central, local = folder / "central.rvt", folder / "local.rvt"
+            d.template_central(central, local)
+            d.open_model("open the local for setup", local)
+            opened = d.document(local.name)
         d.recent(local, central)
-        close("close the local the setup opened", made["locals"][0])
+        close("close the local the setup opened", opened)
         d.recent_listed(local)
         d.recent_listed(central)
         before = {"local": acceptance.sha256_file(local), "central": acceptance.sha256_file(central)}

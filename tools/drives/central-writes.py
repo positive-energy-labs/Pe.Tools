@@ -18,20 +18,6 @@ import acceptance
 from drive import Drive, Failed, own_sessions
 
 FIXED, OPENINGS = "--fixed" in sys.argv, "--saves" not in sys.argv
-MAKE = """using Autodesk.Revit.DB;
-var path = Arg<string>("central");
-var seed = app.Application.NewProjectDocument(app.Application.DefaultProjectTemplate);
-seed.EnableWorksharing("Shared Levels and Grids", "Workset1");
-var save = new SaveAsOptions();
-save.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
-seed.SaveAs(path, save);
-var missing = ExternalFileUtils.GetAllExternalFileReferences(seed)
-    .Select(id => ExternalFileUtils.GetExternalFileReference(seed, id))
-    .Where(file => file.GetLinkedFileStatus() is LinkedFileStatus.NotFound or LinkedFileStatus.Invalid)
-    .Select(file => ModelPathUtils.ConvertModelPathToUserVisiblePath(file.GetAbsolutePath())).Where(file => file != "").ToArray();
-seed.Close(false);
-WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(path), ModelPathUtils.ConvertUserVisiblePathToModelPath(Arg<string>("local")));
-Result(new { missing });"""
 NEW_LOCAL = """using Autodesk.Revit.DB;
 WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(Arg<string>("central")), ModelPathUtils.ConvertUserVisiblePathToModelPath(Arg<string>("local")));
 Result(true);"""
@@ -81,10 +67,7 @@ with Drive("central-writes", needs="windows") as d:
     folder = d.root / "docs" / f"{d.tag}writes"
     folder.mkdir()
     central, first_local = folder / f"writes{len(d.steps)}.rvt", folder / f"writes{len(d.steps)}-local.rvt"
-    missing = d.script("make a central and a local of it", MAKE, d.document(), input={"central": str(central), "local": str(first_local)})["missing"]
-    for file in map(Path, missing):
-        d.check(f"the missing {file.name} belongs in this run", file.is_relative_to(folder), str(file))
-        file.write_text("", encoding="utf-8")
+    d.template_central(central, first_local)
     d.open_model("open the local", first_local)
     local = d.document(first_local.name)
     print("ANSWER SDK in this Revit", json.dumps(d.script("the SDK this Revit runs", SDK, local)), flush=True)
