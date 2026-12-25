@@ -73,7 +73,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import quote, unquote, urlencode
 
-import acceptance
+import acceptance, clean
 
 PE_REVIT = ["dotnet", "tool", "run", "pe-revit", "--"]
 LOOK_EVERY = 15  # seconds between two looks for a dialog in Revit
@@ -839,6 +839,18 @@ Result(new { made = true });
         """Make this run's Host serve its pages. A kept Revit stays open; a Host that serves them already is left alone."""
         if not acceptance.load(self.run).get("t3Port"):
             self.command("serve the pages", "python", "tools/acceptance.py", "host", self.run, "--web", limit=1200)
+
+    def install_example_pod(self, name: str) -> None:
+        """Use the checkout's example Pod in the isolated run home."""
+        with self.step(f"put this checkout's {name} Pod in the run's home"):
+            state = acceptance.load(self.run)
+            if not state["productHomeIsolated"]:
+                raise Failed("install_example_pod requires an isolated checkout home")
+            pod = Path(state["home"]) / "Pods" / name
+            if pod.exists():
+                clean.purge(pod)
+            examples = acceptance.CHECKOUT / "examples" / "pods"
+            shutil.copytree(examples / name, pod, ignore=acceptance.pod_build_skip(examples))
 
     def request(self, method: str, path: str, body=None, *, doc: dict | None = None, limit: float = 300) -> dict:
         """One Host request as {status, body}. The port, the token and the document header are filled in."""

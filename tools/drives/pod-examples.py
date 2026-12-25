@@ -1,22 +1,16 @@
 """The document-profiler, snowdon-ducts, and snowdon-circuits Pages on a real model.
 
-    python tools/drives/pod-examples.py <alias or path of a model> [--foreground]
+    python tools/drives/pod-examples.py <alias or path of a model> [--circuits-model <alias or path>] [--foreground]
 
 Two buttons show elements in Revit's window: "show" of snowdon-ducts and the row of snowdon-circuits. Without `--foreground` the model has
 no window, so the Page must say that Revit refused; with it Revit takes the screen, and they must work. Each Pod runs as its own part so one failure never stops the other two. Look at the pictures in ev/:
 document-profiler and snowdon-ducts run their reads, keep a typed value over a reload, and undo it;
 snowdon-circuits types an override quickly on a real circuit, checks it is saved whole, and undoes it once.
 """
-import sys; sys.path.insert(0, "tools")
+import argparse, sys; sys.path.insert(0, "tools")
 
 from drive import Drive, Failed, short
 
-NAMES = [a for before, a in zip(sys.argv, sys.argv[1:]) if not a.startswith("--") and before not in ("--session", "--when-idle")]
-if not NAMES or not NAMES[0].strip():
-    sys.exit("usage: python tools/drives/pod-examples.py <alias or path of a model> [--foreground]")
-
-MODEL, FOREGROUND = NAMES[0], "--foreground" in sys.argv[1:]
-WINDOW = {} if FOREGROUND else {"E2E_WINDOWLESS": "1"}
 PANELS_SCRIPT = """using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Electrical;
 Result(new FilteredElementCollector(doc).OfClass(typeof(ElectricalSystem)).Cast<ElectricalSystem>()
@@ -60,8 +54,23 @@ class Parts:
             raise Failed("\n  ".join(f"part {name}: {why}" for name, why in failed.items()))
 
 
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("model", help="Revit 2026 model alias or path")
+parser.add_argument("--circuits-model", help="Separate model with electrical circuits, when the first has none")
+parser.add_argument("--foreground", action="store_true")
+parser.add_argument("--keep", action="store_true", help="Leave Revit open after a pass")
+parser.add_argument("--session", help="Share an open Revit session by name")
+parser.add_argument("--when-idle", type=float, help="Wait for this many idle minutes before starting")
+options = parser.parse_args()
+window = {} if options.foreground else {"E2E_WINDOWLESS": "1"}
+
 with Drive("pod-examples") as d:
-    d.setup("--year", "2026", *(["--foreground"] if FOREGROUND else []), "--model", f"{MODEL}=A.rvt")
+    models = ["--model", f"{options.model}=A.rvt"]
+    if options.circuits_model:
+        models.extend(["--model", f"{options.circuits_model}=circuits-copy.rvt"])
+    d.setup("--year", "2026", *(["--foreground"] if options.foreground else []), *models)
+    for pod in ("document-profiler", "snowdon-ducts", "snowdon-circuits"):
+        d.install_example_pod(pod)
     d.serve_pages()
     doc = d.document()
 
@@ -76,14 +85,15 @@ with Drive("pod-examples") as d:
             doc["key"],
             str(d.evidence),
             pod,
-            env=WINDOW,
+            env=window,
             limit=1200,
             cwd="ts",
         )
         echo(out)
 
     def run_circuits() -> None:
-        panels = d.script("panels with circuits", PANELS_SCRIPT, doc)
+        circuits = d.document("circuits-copy.rvt") if options.circuits_model else doc
+        panels = d.script("panels with circuits", PANELS_SCRIPT, circuits)
         print(f"ANSWER circuits {panels}", flush=True)
         valid = [
             row
@@ -102,10 +112,10 @@ with Drive("pod-examples") as d:
             "jiti/register",
             "tests/e2e/circuit-override.ts",
             d.origin,
-            doc["key"],
+            circuits["key"],
             valid[0]["name"],
             str(d.evidence),
-            env=WINDOW,
+            env=window,
             limit=600,
             cwd="ts",
         )
