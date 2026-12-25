@@ -354,7 +354,7 @@ public sealed partial class ScriptRunProofTests {
     }
 
     [Test]
-    public void Workshared_transact_that_throws_keeps_its_reservations_and_says_so() {
+    public void Workshared_transact_that_throws_leaves_nothing_reserved_and_keeps_the_cautious_note() {
         var (document, _, _) = LocalOfCentral("ws-transact");
         try {
             var level = new FilteredElementCollector(document).OfClass(typeof(Level)).FirstElementId();
@@ -371,7 +371,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
                 Assert.That(Said(result, "runtime", ScriptDiagnosticSeverity.Error).Single(), Does.Contain("PROOF-THROW"));
                 Assert.That(after.Model, Is.EqualTo(before.Model));
-                Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "OwnedByCurrentUser")));
+                Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("NotOwned", "NotOwned")));
                 Assert.That(result.Changes!.Kept, Is.False);
                 Assert.That(result.Changes.Summary, Does.Contain("No committed element changes").And.EndWith(RehearsalPolicy.ReservationNote(true, false, true, false)));
                 Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
@@ -399,7 +399,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
                 Assert.That(document.ProjectInformation.Name, Is.EqualTo("__ws_kept__"));
                 Assert.That(document.GetElement(level).Name, Is.EqualTo(levelName));
-                Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "OwnedByCurrentUser")));
+                Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "NotOwned")));
                 Assert.That(result.Changes!.Kept, Is.True);
                 Assert.That(result.Changes.Transactions, Is.EqualTo(new[] { "WS kept" }));
                 Assert.That(result.Changes.Summary, Does.Contain("The script did not finish").And.EndWith(RehearsalPolicy.ReservationNote(true, true, true, false)));
