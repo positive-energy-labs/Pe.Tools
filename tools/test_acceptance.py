@@ -383,7 +383,7 @@ class CustodyTests(unittest.TestCase):
                 patch.object(a, "require_setup_admission"), patch.object(a, "git", return_value="head"), \
                 patch.object(a, "processes", return_value=owner), \
                 patch.object(a, "listeners", return_value=sockets), \
-                patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+                patch.object(a, "run_command", return_value=0), \
                 patch.object(a.subprocess, "Popen", side_effect=Acquired):
             with self.assertRaises(Acquired):
                 a.setup("drive", ["--host-only"])
