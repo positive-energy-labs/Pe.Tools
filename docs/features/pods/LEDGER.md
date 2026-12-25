@@ -84,6 +84,7 @@ Rebuilt 2026-11-15 as current truth at main 05f17a36, at the end of the pod-page
   - Row 8, Pea writes a tool, is PROVEN on the dev lane only (`<run>drive/f2/C1/`).
 
 - 2026-11-16, the owner said, “i want to make it for engineers now. its a demo, but to hae impact it needs to be usable.” The MEP editing demo must support real work by engineers.
+- 2026-12-25: A typed field on a Page is `cells.field` in [pe.js](../../../ts/apps/host/src/pages/pe.js), not code each Page writes. Five Pages had their own copy, and each could lose the person's text or save over Pea's value, because the Host refuses on the revision of the whole draft and a Page cannot tell from the refusal alone whether its own value moved. The field compares its own value: changed means a message and only an explicit key saves (Enter, or Ctrl+Enter in a textarea, where Enter is a new line); unchanged means one more send, then the Host's reason. Pods people already built keep their own code.
 
 ## Tried & rejected
 
