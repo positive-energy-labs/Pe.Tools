@@ -225,6 +225,7 @@ class StandInTest(unittest.TestCase):
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
                 self.assertIn("(wait): Revit is waiting on the dialog 'Duplicate Types', with buttons ['OK']", done.stdout)
                 self.assertIn("Types already exist.", done.stdout)
+                self.assertIn("session dialogs --id acc-", done.stdout)
         self.assertEqual([c[0] for c in calls], ["teardown", "setup"])
         self.assertIn("setting up again, because its Revit is waiting on the dialog 'Duplicate Types'", done.stdout)
         self.dialogs.clear()

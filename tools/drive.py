@@ -431,8 +431,10 @@ class Drive:
         self.look_at = time.monotonic() + LOOK_EVERY
         if before and self.asks and before["handle"] == self.asks["handle"]:
             buttons = [button["name"] for button in self.asks.get("buttons") or []]
+            how = (f"Read it again: dotnet tool run pe-revit -- session dialogs --id acc-{self.run} --json. "
+                   "This drive's next run starts a clean Revit. To press a button instead: pe-revit guide session.")
             raise Failed(f"Revit is waiting on the dialog {self.asks['title']!r}, with buttons {buttons}",
-                         output="\n".join(self.asks.get("body") or self.asks["childTexts"]))
+                         output="\n".join([*(self.asks.get("body") or self.asks["childTexts"]), how]))
 
     @contextmanager
     def step(self, name: str):
