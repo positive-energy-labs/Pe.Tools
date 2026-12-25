@@ -50,33 +50,32 @@ const waitingRow = openRevit(revitInfo, [], {
     modal: { class: "#32770", handle: HWND, title: TITLE },
   },
 });
-const dialogsReply: SdkReply = {
-  result: {
-    detail: null,
-    expectSession: "/receipts/one.json",
-    id: revitInfo.id,
-    lifecycle: null,
-    nativeRequestId: null,
-    phase: "listed",
-    pid: revitInfo.pid,
-    processStartUtc: revitInfo.processStartUtc,
-    recentSessionEvent: null,
-    requestId: null,
-    sessionJournal: "/journal",
-    state: "ok",
-    target: null,
-    windows: [
-      {
-        childTexts: [TEXT],
-        handle: String(HWND),
-        identity: null,
-        modal: true,
-        title: TITLE,
-        windowClass: "#32770",
-      },
-    ],
-  },
+const dialogsResult = {
+  detail: null,
+  expectSession: "/receipts/one.json",
+  id: revitInfo.id,
+  lifecycle: null,
+  nativeRequestId: null,
+  phase: "listed",
+  pid: revitInfo.pid,
+  processStartUtc: revitInfo.processStartUtc,
+  recentSessionEvent: null,
+  requestId: null,
+  sessionJournal: "/journal",
+  state: "ok",
+  target: null,
+  windows: [
+    {
+      childTexts: [TEXT],
+      handle: String(HWND),
+      identity: null,
+      modal: true,
+      title: TITLE,
+      windowClass: "#32770",
+    },
+  ],
 };
+const dialogsReply: SdkReply = { result: dialogsResult };
 
 function withLimit<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
@@ -430,7 +429,7 @@ test("a dialog in another Revit does not end the wait on this Revit", async () =
       "session list": sessionCensus([readyRow, otherRow]),
       "session dialogs": {
         result: {
-          ...dialogsReply.result,
+          ...dialogsResult,
           id: "sdk-other",
           pid: otherPid,
           processStartUtc: otherStart,

@@ -739,7 +739,7 @@ export function machineSources(
       const rows = yield* parsed(() =>
         result.sessions.map((row) => machineSessionObservationSchema.parse(row)),
       );
-      return yield* Effect.forEach(rows, (row) => {
+      return yield* Effect.forEach(rows, (row): Effect.Effect<SessionObservation> => {
         if (
           row.case !== "controlled-active" ||
           row.dialogs ||
