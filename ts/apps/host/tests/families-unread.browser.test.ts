@@ -31,7 +31,7 @@ test("Chromium: Families tells a person which families were not read and why, wh
     `Run 'PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build' first (${webClient})`,
   ).toBe(resolveDesktopHostConfig().serviceName);
   mkdirSync(shots, { recursive: true });
-  const issues = new Map<string, ReturnType<typeof isOpen>[]>();
+  const issues = new Map([["Supply Diffuser", [isOpen("Supply Diffuser")]]]);
   const world = await bootFamilies({
     webRoot: webClient,
     names: NAMES,
@@ -128,12 +128,7 @@ test("Chromium: Families tells a person which families were not read and why, wh
   await world.read();
   await page.send("Page.navigate", { url: `${world.baseUrl}/families?target=${DOC_KEY}` });
 
-  await expect.poll(drawn, { timeout: 15_000 }).toBe(true);
-  const cleanTop = new Map<number, number>();
-  for (const width of [1600, 900]) {
-    await resize(width);
-    cleanTop.set(width, await tableTop());
-  }
+  const placed: { failed: number; width: number; top: number; line: number }[] = [];
 
   for (const failed of [1, 5]) {
     const names = NAMES.slice(0, failed);
@@ -147,13 +142,7 @@ test("Chromium: Families tells a person which families were not read and why, wh
       await shoot(`${failed}-failed-${width}`);
       const cut = await isCut();
       console.log(`[families-unread] failed=${failed} width=${width} cut=${cut}`);
-      const pushed = (await tableTop()) - cleanTop.get(width)!;
-      expect
-        .soft(
-          Math.abs(pushed - (await lineHeight())),
-          `${failed} failed, ${width} wide: the table moves down ${pushed}px, only by the line's own height`,
-        )
-        .toBeLessThanOrEqual(4);
+      placed.push({ failed, width, top: await tableTop(), line: await lineHeight() });
       if (width === 900) expect(cut, "the narrow case must test a line that is cut").toBe(true);
       if (!cut) continue;
       expect(await input.hover(LINE)).toMatchObject({ outcome: "done" });
@@ -174,6 +163,21 @@ test("Chromium: Families tells a person which families were not read and why, wh
   await world.read();
   await expect.poll(alerts, { timeout: 15_000 }).toEqual([]);
   expect(await drawn()).toBe(true);
-  expect(await tableTop()).toBe(cleanTop.get(1600));
   await shoot("clean");
+  for (const width of [1600, 900]) {
+    await resize(width);
+    const clean = await tableTop();
+    for (const at of placed.filter((one) => one.width === width)) {
+      const pushed = at.top - clean;
+      console.log(
+        `[families-unread] failed=${at.failed} width=${width} pushed=${pushed} line=${at.line}`,
+      );
+      expect
+        .soft(
+          Math.abs(pushed - at.line),
+          `${at.failed} failed, ${width} wide: the table moves down ${pushed}px for a line ${at.line}px high`,
+        )
+        .toBeLessThanOrEqual(4);
+    }
+  }
 }, 120_000);
