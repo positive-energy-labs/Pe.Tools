@@ -1,5 +1,8 @@
 import { gestures, openBrowser } from "@pe/browser";
+import { feedDep } from "@pe/host-contracts/agent";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
+import { FactClock } from "@pe/host-core";
+import { Context } from "effect";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -556,6 +559,54 @@ test("Chromium: a recorded value keeps the rows it was based on and asks for rev
       .toMatchObject({ state: "cant-check", reason: expect.stringContaining("has not published") });
   } finally {
     await colleague.close();
+    await pod.close();
+  }
+}, 120_000);
+
+test("Chromium: a Page gets its cells and is told of every save while the model keeps changing under its reads", async () => {
+  const pod = await hydronic({ pipes: 3 });
+  const { at, page, inPage, text } = pod;
+  const facts = Context.get(at.host.services, FactClock);
+  const settingsReads = new Set<string>();
+  let refused = 0;
+  page.subscribe(({ method, params }) => {
+    const { requestId, request, response } = params as any;
+    if (method === "Network.requestWillBeSent" && request.postData?.includes("settings.machine"))
+      settingsReads.add(requestId);
+    if (method === "Network.responseReceived" && settingsReads.has(requestId))
+      refused += Number(response.status === 409);
+  });
+  let changing: ReturnType<typeof setInterval> | undefined;
+  const change = () => {
+    refused = 0;
+    changing = setInterval(() => facts.commitSync(feedDep.document(DOC_KEY)), 1);
+  };
+  try {
+    await page.send("Network.enable");
+    change();
+    await pod.go("hydronic--sizing", DOC_KEY);
+    await expect.poll(() => refused, { timeout: 20_000 }).toBeGreaterThan(0);
+    clearInterval(changing);
+    await expect.poll(text, { timeout: 20_000 }).toContain("From the firm setting");
+
+    change();
+    await inPage(`{ win.pe.cells().then((cells) => { win.mine = cells; }); }`);
+    await expect.poll(() => refused).toBeGreaterThan(0);
+    clearInterval(changing);
+    await expect.poll(() => inPage(`!!win.mine`), { timeout: 20_000 }).toBe(true);
+
+    change();
+    for (const mm of [32, 40, 50])
+      expect(
+        await inPage(
+          `({ answer: await win.mine.set("chosen", ${mm}, "${pipeId(0)}"), shown: win.mine.get("chosen", "${pipeId(0)}") })`,
+        ),
+      ).toEqual({ answer: { ok: true }, shown: { value: mm, by: "human" } });
+    expect(await inPage(`win.mine.undo()`)).toMatchObject({ ok: true });
+    expect(await inPage(`win.mine.get("chosen", "${pipeId(0)}").value`)).toBe(40);
+    await expect.poll(() => refused).toBeGreaterThan(0);
+  } finally {
+    clearInterval(changing);
     await pod.close();
   }
 }, 120_000);

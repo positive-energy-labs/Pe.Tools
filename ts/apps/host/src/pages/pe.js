@@ -97,8 +97,13 @@
                   .catch(() => null)
               : null;
           const expiry = late?.error && typeof late.error === "object" ? late.error : late;
-          if (expiry?.code !== "pod.discovery.exceeded" || stopped) return r;
-          message = `waiting for the Pods folder: ${expiry.message}`;
+          const moved =
+            r.headers.get("x-pe-refusal") === "read.refresh-needed" &&
+            tries < DISCOVERY_WAITS.length;
+          if ((expiry?.code !== "pod.discovery.exceeded" && !moved) || stopped) return r;
+          message = moved
+            ? "reading again: the values changed while they were read"
+            : `waiting for the Pods folder: ${expiry.message}`;
         }
         if (!pending) {
           pending = true;
@@ -1199,21 +1204,19 @@
       );
     const held = { work: null, settings: null, product: null, drafts: {} };
     const setting = (name) => held.settings?.declared?.[`${pod}.${name}`]?.home;
-    let running = Promise.resolve();
-    let waiting = null;
-    const load = () =>
-      (waiting ??= running = running
-        .catch(() => {})
-        .then(() => {
-          waiting = null;
-          return read();
-        }));
-    const read = async () => {
-      const settings = await pe.read(
-        "settings.machine",
-        target === null ? {} : { document: target },
-      );
-      const product = await pe.read("pods.product", { pod });
+    const inTurn = (run) => {
+      let running = Promise.resolve();
+      let waiting = null;
+      return () =>
+        (waiting ??= running = running
+          .catch(() => {})
+          .then(() => {
+            waiting = null;
+            return run();
+          }));
+    };
+    const loadDrafts = inTurn(async () => {
+      const { settings } = held;
       const work = target === null ? null : await view(pod, { target });
       const homes = { user: "user", firm: "firm", project: settings.projectHome };
       const declares = Object.keys(settings.declared ?? {}).some((name) =>
@@ -1229,8 +1232,17 @@
           ]),
         ),
       );
-      Object.assign(held, { settings, product, work, drafts });
-    };
+      Object.assign(held, { work, drafts });
+    });
+    const load = inTurn(async () => {
+      const settings = await pe.read(
+        "settings.machine",
+        target === null ? {} : { document: target },
+      );
+      const product = await pe.read("pods.product", { pod });
+      Object.assign(held, { settings, product });
+      await loadDrafts();
+    });
     let sending = Promise.resolve();
     const own = new Map();
     const named = (key) =>
@@ -1288,7 +1300,7 @@
       const wire = await response.json().catch(() => null);
       if (!wire) return fail(response);
       for (const { key, revision } of wire.drafts ?? []) own.set(named(key), revision);
-      await load();
+      await loadDrafts();
       render(cells);
       if (wire.ok) return { ok: true };
       return {
@@ -1448,7 +1460,7 @@
             }),
           ),
         );
-        await load();
+        await loadDrafts();
         render(cells);
         return { ok: answer.ok !== false, label: undo.label };
       },
