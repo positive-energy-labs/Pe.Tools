@@ -52,6 +52,12 @@ def format_run_so_far(pa, pd, ta, td, hours, base_sha, ceiling=None, base_ceilin
     return line
 
 
+def own_start(base, tip):
+    """Where the run's own unlanded work starts: its merge-base with main, once main has moved past the base."""
+    fork = git('merge-base', 'origin/main', tip)
+    return fork if fork != tip and git('merge-base', base, fork) == base else base
+
+
 def git(*args):
     p = subprocess.run(['git', *args], capture_output=True, text=True,
                        encoding='utf-8', errors='replace', timeout=60)
@@ -155,6 +161,21 @@ def wave_rows(map_text, merged_subjects, refs):
         rows.append(dict(n=n, total=len(branches), merged=len(merged), started=len(started),
                          status=statuses.get(n, 'UNKNOWN')))
     return rows
+
+
+def invented_messages(db, root, since):
+    """Incoming messages the root wrote into its own replies since `since`: (messages, replies). T3 never stores one there."""
+    counts = [len(re.findall(r'^\s*<USER_REQUEST>\s*$', json.loads(p).get('text') or '', re.M)) for p, in db.execute(
+        "select payload_json from orchestration_v2_projection_messages where thread_id=? and role='assistant' "
+        "and updated_at>=? and instr(payload_json, '<USER_REQUEST>')", (root, since))]
+    return sum(counts), sum(c > 0 for c in counts)
+
+
+def invented_warning(root, since):
+    with sqlite3.connect(DB.as_uri() + '?mode=ro', uri=True) as db:
+        messages, replies = invented_messages(db, root, since)
+    return messages and ('**INVENTED MESSAGES: %d in %d of the root\'s own replies since %s. Nobody sent them. Stop, move the root '
+                         'to another model, and withdraw every order that rests on one.**' % (messages, replies, since))
 
 
 def pending_requests(db, running, now):
@@ -292,7 +313,9 @@ def main(argv=None):
             return 0
     n = next_n(directory)
     subject = optional(lambda: git('log', '-1', '--format=%s', tip))
-    lines = ['# Cycle %d' % n, '', 'UTC: ' + now.strftime('%Y-%m-%d %H:%M:%S %Z'),
+    since = re.search(r'^UTC: (\S+) (\S+)', files[-1].read_text(encoding='utf-8'), re.M) if files else None
+    warning = optional(lambda: invented_warning(args.root, '%sT%s' % since.groups() if since else ''))
+    lines = ['# Cycle %d' % n, ''] + ([warning, ''] if warning else []) + ['UTC: ' + now.strftime('%Y-%m-%d %H:%M:%S %Z'),
              'Local: ' + now.astimezone().strftime('%Y-%m-%d %H:%M:%S %Z (%z)'),
              'Branch: ' + args.branch, 'Tip: `%s` (%s) %s' % (tip, tip[:8], subject),
              'Previous tip: ' + previous, '', '## Merged since the last cycle', '']
@@ -301,11 +324,16 @@ def main(argv=None):
     map_text = optional(lambda: args.map.read_text(encoding='utf-8')) if args.map else ''
     def run_so_far():
         import pulse as pulse_module
-        pa, pd, ta, td = pulse_module.code_lines(whole, tip)
+        start = own_start(whole, tip)
+        pa, pd, ta, td = pulse_module.code_lines(start, tip)
         hours = (pulse_module.when(tip) - pulse_module.when(whole)).total_seconds() / 3600
-        return format_run_so_far(pa, pd, ta, td, hours, whole,
+        line = format_run_so_far(pa, pd, ta, td, hours, whole,
                                  ceiling=parse_ceiling(map_text),
                                  base_ceiling=parse_ceiling(base_map_text(whole, args.map)))
+        if start == whole:
+            return line
+        added, removed, _, _ = pulse_module.code_lines(whole, start)
+        return line + '\nnot counted: production net %+d on main up to %s, which includes this run\'s landed slices' % (added - removed, start[:8])
     lines += ['', '## Run so far', '', optional(run_so_far)]
     def waves():
         subjects = git('log', '--first-parent', '--merges', '--format=%s', whole + '..' + tip) if whole != tip else ''

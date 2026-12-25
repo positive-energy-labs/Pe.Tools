@@ -4,9 +4,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from cycle import (backlog_counts, branch_rows, format_run_so_far, merged_name, next_n, parse_ceiling,
+from cycle import (backlog_counts, branch_rows, format_run_so_far, invented_messages, merged_name, next_n, own_start, parse_ceiling,
                    pending_requests, read_tip, resolve, row_counts, three_counts, wave_rows)
 import datetime as dt
+import json
 import sqlite3
 from pulse import ESTIMATE, is_prod, is_test, line_verdict
 import re
@@ -71,6 +72,17 @@ class CycleTests(unittest.TestCase):
         waves = wave_rows('Wave: 1 P1-read P1-undo then P1-new   blockers: none (plan check)\n', subjects, refs)
         self.assertEqual([(w['total'], w['merged'], w['started']) for w in waves], [(2, 1, 2)])
 
+    def test_invented_messages_in_the_roots_replies(self):
+        db = sqlite3.connect(':memory:')
+        db.execute('create table orchestration_v2_projection_messages (thread_id, role, updated_at, payload_json)')
+        block = 'Standing by.\nuser\n<USER_REQUEST>\nGO\n</USER_REQUEST>\n'
+        for row in (('root', 'assistant', '2026-12-25T04:00:00Z', block * 2), ('root', 'assistant', '2026-12-25T02:00:00Z', block),
+                    ('root', 'assistant', '2026-12-25T05:00:00Z', 'I count `<USER_REQUEST>` in replies'),
+                    ('root', 'user', '2026-12-25T04:00:00Z', block), ('other', 'assistant', '2026-12-25T04:00:00Z', block)):
+            db.execute('insert into orchestration_v2_projection_messages values (?,?,?,?)', (*row[:3], json.dumps({'text': row[3]})))
+        self.assertEqual(invented_messages(db, 'root', '2026-12-25T03:00:00'), (2, 1))
+        self.assertEqual(invented_messages(db, 'root', '2026-12-25T06:00:00'), (0, 0))
+
     def test_pending_requests_only_for_running_threads(self):
         db = sqlite3.connect(':memory:')
         db.execute('create table orchestration_v2_projection_runtime_requests (thread_id, kind, status, created_at)')
@@ -87,6 +99,11 @@ class CycleTests(unittest.TestCase):
                                             'Merge pp/done\nMerge old/a\nMerge old/b']):
             rows = branch_rows('tip', 'tip', [])
         self.assertEqual([r['name'] for r in rows], ['pp/open'])
+
+    def test_own_start_leaves_out_what_main_brought(self):
+        for fork, common, start in (('fork', 'base', 'fork'), ('base', 'base', 'base'), ('tip', 'base', 'base'), ('older', 'older', 'base')):
+            with self.subTest(fork), patch('cycle.git', side_effect=[fork, common]):
+                self.assertEqual(own_start('base', 'tip'), start)
 
     def test_ceiling_and_prod_test_split(self):
         self.assertEqual(parse_ceiling('Ceiling: +2600L\n'), 2600)
