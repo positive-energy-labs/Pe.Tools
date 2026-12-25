@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
-import { decisionFoldersSchema } from "@pe/host-contracts/agent";
+import { decisionFoldersSchema, type DecisionSetId } from "@pe/host-contracts/agent";
 import { Button, Input, OutcomeLine } from "@pe/ui/write";
-import { RecordedDecisions } from "#/work/recorded-decisions";
+import { onDecisionsMoved, RecordedDecisions } from "#/work/recorded-decisions";
 import { sendOnce } from "#/work/use-command";
 
 const HOST = { kind: "host" } as const;
 
 export function ProjectFolders({ refusal }: { refusal: string | null }) {
   const [folders, setFolders] = useState<z.output<typeof decisionFoldersSchema>>();
+  const known = useRef<Record<string, readonly DecisionSetId[]>>({});
   const [path, setPath] = useState("");
   const [error, setError] = useState<string | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -17,13 +18,17 @@ export function ProjectFolders({ refusal }: { refusal: string | null }) {
       const outcome = await sendOnce("decisions.folders", HOST, input);
       if (outcome.kind !== "done")
         return setError(outcome.kind === "failed" ? outcome.error : "It is still running.");
-      setFolders(decisionFoldersSchema.parse(outcome.result));
+      const next = decisionFoldersSchema.parse(outcome.result);
+      for (const { folder, sets } of next) if (sets) known.current[folder] = sets;
+      setFolders(next);
       setPath((typed) => (typed.trim() === input.open ? "" : typed));
       setError(null);
     });
   };
   useEffect(() => {
-    if (!refusal) ask({});
+    if (refusal) return;
+    ask({});
+    return onDecisionsMoved(() => ask({}));
   }, [refusal]);
   return (
     <section className="flex flex-col gap-2" aria-label="Project folders">
@@ -59,17 +64,19 @@ export function ProjectFolders({ refusal }: { refusal: string | null }) {
               onPress={() => ask({ forget: folder })}
             />
           </div>
-          {sets === null && (
-            <p role="status" data-tone="caution">
-              This folder cannot be reached now, so what was decided is not known.
-            </p>
-          )}
           {sets?.length === 0 && (
             <p className="text-ink-2">No model has recorded a decision in this folder yet.</p>
           )}
-          {sets?.map((set) => (
+          {(sets ?? known.current[folder])?.map((set) => (
             <RecordedDecisions key={set} target={HOST} folder={folder} set={set} />
           ))}
+          {sets === null && (
+            <p role="status" data-tone="caution">
+              {known.current[folder]?.length
+                ? "This folder cannot be reached now, so this may be out of date."
+                : "This folder cannot be reached now, so what was decided is not known."}
+            </p>
+          )}
         </div>
       ))}
     </section>

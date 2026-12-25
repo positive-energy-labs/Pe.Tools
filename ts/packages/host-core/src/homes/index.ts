@@ -582,6 +582,20 @@ const makeHomeRead = (options: HomeReadOptions) =>
         return yield* content.locate(pointer.value).pipe(Effect.mapError(fromContent(null)));
       });
 
+    const splitProjectSettingsProblem = (home: HomeRef, owner: string) =>
+      home.tier !== "project"
+        ? Effect.succeed<string | null>(null)
+        : content
+            .stores({ tier: home.tier, homeId: home.homeId, relPath: SETTINGS_DIRECTORY })
+            .pipe(
+              Effect.map(({ folders }) =>
+                folders.some(({ names }) => names.includes(`${owner}.json`))
+                  ? `Sync split the project folder's Pe.Tools directory into sibling copies, and ${SETTINGS_DIRECTORY}/${owner}.json is in a split copy rather than the primary folder. Merge the duplicate Pe.Tools folders.`
+                  : null,
+              ),
+              Effect.orElseSucceed(() => null),
+            );
+
     const tiers = (owner: string, document: DocumentKey | null) =>
       Effect.gen(function* () {
         if (!settingOwner.test(owner))
@@ -606,7 +620,10 @@ const makeHomeRead = (options: HomeReadOptions) =>
               const { sha256, bytes } = read.success.value;
               return { home, at, sha256, ...decodeSetting(bytes) };
             }
-            const problem = read._tag === "Failure" ? read.failure.message : null;
+            const problem =
+              read._tag === "Failure"
+                ? read.failure.message
+                : yield* splitProjectSettingsProblem(home, owner);
             return { home, at, sha256: null, value: null, problem } satisfies SettingTier;
           }),
         );
