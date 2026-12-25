@@ -175,12 +175,15 @@ try {
       const selector = `[data-sheet-cell="${label}"] ${VALUE}`;
       const editor = `${selector} input`;
       await wheelToSetting(page, label);
-      const opened = () =>
-        page.evaluate((sel) => !!document.querySelector(`${sel}:not([readonly])`), editor);
+      const draft = () =>
+        page.evaluate((sel) => {
+          const field = document.querySelector<HTMLInputElement>(sel);
+          return field && !field.readOnly && document.activeElement === field ? field.value : null;
+        }, editor);
       await wait(`open ${label} for editing`, async () => {
-        if (await opened()) return true;
+        if ((await draft()) !== null) return true;
         const first = await input.press(words[0]!, { target: selector });
-        return first.outcome === "done" && (await opened());
+        return first.outcome === "done" && (await draft()) !== null;
       }).catch(async (error) => {
         const cell = await page.evaluate((sel) => {
           const at = document.querySelector<HTMLElement>(sel);
@@ -191,16 +194,10 @@ try {
         }, selector);
         throw new Error(`${label} editor did not open: ${JSON.stringify(cell)}`, { cause: error });
       });
-      if (words.length > 1) {
-        await wait(
-          `type ${words} into ${label}`,
-          async () => (await input.type(editor, words.slice(1))).outcome === "done",
-        );
-      }
-      await wait(
-        `commit ${label}`,
-        async () => (await input.press("Enter", { target: editor })).outcome === "done",
-      );
+      assert.equal(await draft(), words[0], `${label} begins with the first keystroke`);
+      if (words.length > 1) await page.send("Input.insertText", { text: words.slice(1) });
+      await wait(`type ${words} into ${label}`, async () => (await draft()) === words);
+      await input.press("Enter");
       await wait(`${label} staged`, async () =>
         page.evaluate(
           (sel) => document.querySelector<HTMLElement>(sel)?.dataset.staged === "human",
