@@ -13,11 +13,23 @@ from urllib.parse import quote
 import acceptance
 from drive import Drive, Failed, reason
 
+OPENED = """using Autodesk.Revit.DB;
+Result(new {
+    detached = doc.IsDetached, workshared = doc.IsWorkshared, modified = doc.IsModified,
+    links = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkType)).Cast<RevitLinkType>()
+        .Select(link => new { status = link.GetLinkedFileStatus().ToString(), loaded = RevitLinkType.IsLoaded(doc, link.Id) })
+});
+"""
+
 alias = sys.argv[1]
 with Drive("fans-ready") as d:
     d.setup("--year", "2026", "--model", f"{alias}=A.rvt")
     doc = d.document()
     target = doc["key"]
+    opened = d.script("how the copy opened", OPENED, doc)
+    d.check("the copy is apart from its central", opened["detached"] or not opened["workshared"], opened)
+    print(f"  {sum(link['loaded'] for link in opened['links'])} of {len(opened['links'])} Revit links are loaded: "
+          f"{dict(Counter(link['status'] for link in opened['links']))}", flush=True)
     route, at = "/pe/route-state/fans", f"?target={quote(target, safe='')}"
 
     def ask(method, path, body=None):
@@ -86,3 +98,13 @@ with Drive("fans-ready") as d:
                                  "summary": summary, "fans": rows}, indent=2), encoding="utf-8")
     print(f"  {summary['ready']} of {len(rows)} fans can be written. Fans per blocker: {dict(summary['fansPerBlocker'])}\n  report: {saved}")
     d.check("every fan answered", not unread, unread)
+
+    d.serve_pages()
+    looks = {}
+    for row, port in zip(rows, ports):  # one fan for each kind of blocker, and one that is ready
+        for kind in [blocker["kind"] for blocker in row["blockers"]] or ["ready" if row["ready"] else "no-plan"]:
+            looks.setdefault(kind, f"UniqueId:{port['uniqueId']}#port:{port['portIndex']}")
+    d.keep("fans-look", looks, numbered=False)
+    d.command("look at the Fans page", "node", "--import", "jiti/register", "tests/e2e/fans-look.ts", d.origin, target, d.evidence,
+              limit=900, cwd="ts")
+    d.check("nothing in the copy changed", (after := d.script("the copy after", OPENED, doc)) == opened, after)
