@@ -163,7 +163,7 @@ try {
         /Needs review: the load report changed since (\S+) cfm was accepted\. This airflow was not updated\./.exec(
           await textOf(ROW),
         );
-      return said !== null && Math.abs(Number(said[1]) - cfm) <= 0.05;
+      return said !== null && Number(said[1]) === cfm;
     });
     await shoot("5-ducts-flagged");
   }
