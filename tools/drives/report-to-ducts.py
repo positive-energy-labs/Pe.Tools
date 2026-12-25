@@ -15,6 +15,11 @@ from drive import Drive
 
 FIELDS = ("CFMSupplyActual", "CFMSupplyCooling", "CFMSupplyHeating")
 
+TERMINALS = """using Autodesk.Revit.DB;
+Result(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_DuctTerminal).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
+    .Where(t => t.Location is LocationPoint).Select(t => new { uniqueId = t.UniqueId, point = new[] { ((LocationPoint)t.Location).Point.X, ((LocationPoint)t.Location).Point.Y } }));
+"""
+
 with Drive("report-to-ducts") as d:
     alias, *sources = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
     d.setup("--web", "--model", f"{alias}=A.rvt")
@@ -38,8 +43,8 @@ with Drive("report-to-ducts") as d:
         """One Pe room round two terminals, through the Rooms command a person uses."""
         level = terminals[0]["levelId"]
         name = next(row["name"] for row in roster["levels"] if row["id"] == level)
-        view = next(row["views"][0]["view"] for row in value("plans", "rooms.plans")["levels"] if row["name"] == name and row["views"])
-        xs, ys = zip(*(node["point"][:2] for node in terminals))
+        view = plans[name]
+        xs, ys = zip(*(points[node["uniqueId"]] for node in terminals))
         west, south, east, north = min(xs) - 1, min(ys) - 1, max(xs) + 1, max(ys) + 1
         route, at = "/pe/route-state/rooms", f"?target={quote(target, safe='')}"
         d.http("stage a room", "POST", f"{route}/apply{at}", {
@@ -61,12 +66,16 @@ with Drive("report-to-ducts") as d:
     roster = value("duct roster", "ducts.roster")
     offered = value("terminals by room", "ducts.room-terminals")
     if not offered["rooms"]:
-        supply = [node for node in roster["nodes"] if node["kind"] == "terminal" and node.get("point") and node.get("systemName")
-                  and node.get("levelId") is not None and "supply" in (node.get("classification") or "").lower()]
+        # A roster names the terminals and leaves out where they are.
+        points = {row["uniqueId"]: row["point"] for row in d.script("where the terminals are", TERMINALS, doc)}
+        plans = {row["name"]: row["views"][0]["view"] for row in value("plans", "rooms.plans")["levels"] if row["views"]}
+        planned = {row["id"] for row in roster["levels"] if row["name"] in plans}
+        supply = [node for node in roster["nodes"] if node["kind"] == "terminal" and node["uniqueId"] in points and node.get("systemName")
+                  and node.get("levelId") in planned and "supply" in (node.get("classification") or "").lower()]
         pairs = [(a, b) for i, a in enumerate(supply) for b in supply[i + 1:]
                  if (a["systemName"], a["levelId"]) == (b["systemName"], b["levelId"])]
         d.check("two supply terminals share a system and a level", pairs, {"supply terminals": len(supply), "unplaced": len(offered["unplaced"])})
-        draw(min(pairs, key=lambda pair: sum((p - q) ** 2 for p, q in zip(pair[0]["point"][:2], pair[1]["point"][:2]))))
+        draw(min(pairs, key=lambda pair: sum((p - q) ** 2 for p, q in zip(*(points[node["uniqueId"]] for node in pair)))))
         offered = value("terminals by room, drawn", "ducts.room-terminals")
     d.check("a room holds supply terminals", offered["rooms"], offered)
 
