@@ -345,7 +345,7 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
     await shoot("1-contested");
     await press("Keep passive");
     await expect.poll(text, { timeout: 8_000 }).not.toContain("people disagree");
-    await press("Withdraw", "[data-decision='role at FC-1']");
+    await press("Withdraw", "[data-decision='role at FC-1 · #100']");
     await says("withdrawn ana@firm");
     await shoot("2-closed-then-withdrawn");
 
