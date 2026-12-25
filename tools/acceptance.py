@@ -747,6 +747,8 @@ def build_host(web: bool, t3_dir) -> None:
     # Source launches bypass the package build that normally refreshes these ignored projections.
     if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts"):
         sys.exit("Host operation catalog preparation failed before launch.")
+    if run_command("pnpm", "--filter", "@pe/ui", "build", cwd=CHECKOUT / "ts"):
+        sys.exit("Page UI build failed; setup did not acquire resources.")
     if not t3_dir and not os.environ.get("T3CODE_PE_DIR"):
         if run_command("node", "scripts/stage-t3-runtime.mjs", "--cache", cwd=CHECKOUT / "ts" / "apps" / "host"):
             sys.exit("Pinned T3 runtime preparation failed; setup did not acquire resources.")
