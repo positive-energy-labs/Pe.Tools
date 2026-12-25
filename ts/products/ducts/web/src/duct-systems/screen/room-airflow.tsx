@@ -1,13 +1,12 @@
 import type { RoomTerminals } from "@pe/ducts-contract/duct-systems/ducts-read";
 import { roomTerminalsKey } from "@pe/ducts-domain/room-terminals";
+import { cfmWords } from "@pe/ducts-domain/words";
 import { Scroll } from "@pe/ui/list";
 import { Button, Cell, OutcomeLine } from "@pe/ui/write";
 import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import type { RecordInput } from "@pe/web-kernel/decisions";
 import { useState } from "react";
 import type { DuctsPaneProps } from "../context.ts";
-
-const cfm = (value: number | null) => (value === null ? "—" : `${Math.round(value * 10) / 10} cfm`);
 
 function RoomRow({
   row,
@@ -39,7 +38,7 @@ function RoomRow({
       <p>
         {row.label}
         <span className="text-ink-2">
-          {row.level && ` · ${row.level}`} · {cfm(row.cfm)}
+          {row.level && ` · ${row.level}`} · {cfmWords(row.cfm)}
         </span>
       </p>
       {row.blocked && <OutcomeLine kind="refused" text={`Not priced: ${row.blocked}`} />}
@@ -78,7 +77,7 @@ function RoomRow({
               }}
             />
           </span>
-          <span className="w-20 text-right font-mono">{cfm(flow)}</span>
+          <span className="w-20 text-right font-mono">{cfmWords(flow)}</span>
         </div>
       ))}
       <div>

@@ -231,6 +231,16 @@ test("a terminal gone from the model is named and its share stays its own", () =
   expect(flowOf(reading, rooms, 1).value).toBe(40);
 });
 
+test("a changed report's note rounds the accepted airflow as the row does and leaves its value alone", () => {
+  const rooms = reads(row("Kitchen", 418.67, 0, { review: { value: "changed" } }));
+  const [kitchen] = roomRows(recorded([["Kitchen", PAIR]]), rooms);
+  expect(kitchen!.notes).toEqual([
+    "Needs review: the load report changed since 418.7 cfm was accepted. This airflow was not updated.",
+  ]);
+  expect(kitchen!.cfm).toBe(418.67);
+  expect(kitchen!.terminals.map(({ cfm }) => cfm)).toEqual([209.335, 209.335]);
+});
+
 test("a room with no accepted airflow says so and keeps the Revit value", () => {
   const rooms = reads(row("Kitchen", null, 0));
   const reading = recorded([["Kitchen", PAIR]]);

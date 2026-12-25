@@ -147,4 +147,20 @@ public sealed class PlacementIntentTests {
         foreach (var name in new[] { "keepOut", "KeepOut" })
             Assert.That(Refused(Routed.Replace("\"keepOut\": [", $"\"{name}\": null, \"x\": [")), Does.Contain("constraints.keepOut must be an array"));
     }
+
+    [TestCase("\"level\": \"Level 2\"", "\"level\": \"Level 1\", \"level\": \"Level 2\"", "level")]
+    [TestCase("\"size\": \"20x10\"", "\"size\": \"20x10\", \"size\": \"30x10\"", "trunk.size")]
+    [TestCase("\"max\": [7, 8]", "\"max\": [7, 8], \"max\": [9, 9]", "constraints.keepOut[0].max")]
+    public void A_field_given_twice_in_the_same_case_is_refused_by_name(string once, string twice, string field) =>
+        Assert.That(Refused(Routed.Replace(once, twice)), Does.Contain(field).And.Contain("twice").And.Not.Contain("not valid JSON"));
+
+    [Test]
+    public void An_unknown_field_in_a_keep_out_box_or_an_element_point_warns() {
+        Assert.That(PlacementIntent.Decode(Routed.Replace("\"max\": [7, 8]", "\"max\": [7, 8], \"height\": 3")).Warnings,
+            Is.EqualTo(new[] { "constraints.keepOut[0].height: unknown field ignored (known: name,min,max)" }));
+        var ends = Routed.Replace("\"from\": [1, 2]", "\"from\": { \"element\": 76, \"port\": 1 }").Replace("\"element\": 77", "\"element\": 77, \"side\": 2");
+        Assert.That(PlacementIntent.Decode(ends).Warnings, Is.EqualTo(new[] {
+            "trunk.from.port: unknown field ignored (known: element)", "trunk.to.side: unknown field ignored (known: element)" }));
+        Assert.That(PlacementIntent.Decode(Routed).Warnings, Is.Empty);
+    }
 }
