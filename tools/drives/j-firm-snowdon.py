@@ -254,13 +254,13 @@ if __name__ == "__main__":
 
         written = [row for row in d.act("list written values", "fans.written", {}, doc)["result"]["values"]
                    if row["receipt"] == apply_receipt["id"]]
-        esp_written = next((row for row in written if row["value"]["wrote"].get("parameter") == req_esp
+        esp_written = next((row for row in written if row["value"]["wrote"].get("parameterName") == req_esp
                             and row["value"]["wrote"].get("uniqueId") == chosen_fan["uniqueId"]), None)
-        flow_written = next((row for row in written if row["value"]["wrote"].get("parameter") == term["flowParameter"]
+        flow_written = next((row for row in written if row["value"]["wrote"].get("parameterName") == term["flowParameter"]
                              and row["value"]["wrote"].get("uniqueId") == term["uniqueId"]), None)
         d.check("sheet.apply wrote Fan ESP and terminal Flow with zero PE_ text",
                 esp_written is not None and flow_written is not None and not pe_leaks(written),
-                {"written": [r["value"]["wrote"].get("parameter") for r in written], "leaks": pe_leaks(written)})
+                {"written": [r["value"]["wrote"].get("parameterName") for r in written], "leaks": pe_leaks(written)})
 
         put_back_rows = [("Fan ESP", esp_written), ("terminal Flow", flow_written)]
         for label, row in put_back_rows:
