@@ -178,6 +178,8 @@ class Drive:
         return self
 
     def __exit__(self, kind, error, trace):
+        if isinstance(error, SystemExit) and not error.code and not self.steps and {"-h", "--help"} & set(sys.argv[1:]):
+            return  # only the help was asked for; any other end before the first step is a drive that proved nothing
         failure = None
         if error is None and not self.steps:
             failure = "no step ran"
