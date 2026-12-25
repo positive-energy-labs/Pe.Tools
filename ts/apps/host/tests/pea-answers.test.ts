@@ -80,6 +80,48 @@ test("pe_find answers fit, lead with the matches, and give one row's schemas by 
     description: expect.stringContaining("expectedRevision"),
     input: { properties: { edits: { type: "array" } } },
   });
+  const readsValue = await find({ key: READ });
+  expect(readsValue.found.spilled, readsValue.text.slice(0, 300)).toBeUndefined();
+  expect(readsValue.text.length).toBeLessThan(20_000);
+  const readBranches = (
+    readsValue.found.matches[0]?.input as {
+      anyOf?: {
+        properties?: {
+          read?: { const?: string };
+          args?: {
+            properties?: Record<
+              string,
+              { oneOf?: { properties?: { kind?: { const?: string } } }[] }
+            >;
+            oneOf?: {
+              properties?: Record<
+                string,
+                { oneOf?: { properties?: { kind?: { const?: string } } }[] }
+              >;
+            }[];
+          };
+        };
+      }[];
+    }
+  ).anyOf;
+  expect(
+    readBranches?.find((b) => b.properties?.read?.const === "fans.roster")?.properties?.args
+      ?.properties,
+  ).toHaveProperty("target");
+  expect(
+    readBranches?.find((b) => b.properties?.read?.const === "fans.network-calcs")?.properties?.args
+      ?.properties,
+  ).toHaveProperty("snapshot");
+  const detailKinds = readBranches
+    ?.find((b) => b.properties?.read?.const === "fans.calc-detail")
+    ?.properties?.args?.oneOf?.[0]?.properties?.detail?.oneOf?.map(
+      (o) => o.properties?.kind?.const,
+    );
+  expect(detailKinds).toEqual(expect.arrayContaining(["legs", "elements", "inputs", "worksheet"]));
+  const selectorKinds = readBranches
+    ?.find((b) => b.properties?.read?.const === "ducts.snapshot")
+    ?.properties?.args?.properties?.selector?.oneOf?.map((o) => o.properties?.kind?.const);
+  expect(selectorKinds).toEqual(expect.arrayContaining(["roster", "from"]));
   const [op] = (await find({ key: "op:revit.context.summary" })).found.matches;
   expect(op).toHaveProperty("output.properties");
   const missing = await find({ key: "route:fan.edit" });
@@ -189,4 +231,16 @@ test("an edited, half-written, added or removed Pod shows in the next read", asy
   renameSync(join(pods, "hydro"), join(pods, "..", "hydro-gone"));
   expect(await cells("hydro")).toContain("Unknown capability 'route:hydro'");
   expect(await cells("steam")).toContain("length");
+
+  const pageFile = join(pods, "steam", "pages", "main", "index.html");
+  mkdirSync(join(pods, "steam", "pages", "main"), { recursive: true });
+  writeFileSync(pageFile, "<!doctype html><title>Before Page</title><h1>before</h1>");
+  write("steam", manifest("steam", "length", "flow"));
+  const findPage = () => pea.callTool("pe_find", { key: "page:@steam/pages/main" });
+  expect((await findPage()).text).toContain("Before Page");
+  writeFileSync(pageFile, "<!doctype html><title>After Page Edit</title><h1>after-page-edit</h1>");
+  expect((await findPage()).text).toContain("After Page Edit");
+  expect((await pea.callTool("pe_read", { key: "page:@steam/pages/main" })).text).toContain(
+    "<h1>after-page-edit</h1>",
+  );
 }, 60_000);

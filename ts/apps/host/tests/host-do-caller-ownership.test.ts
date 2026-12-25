@@ -665,7 +665,7 @@ describe("Host action ownership", () => {
         ok: true,
         result: { revision: 2, peaMay: "stage" },
       });
-      expect(sheet.text.length).toBeLessThan(15_000);
+      expect(sheet.text.length).toBeLessThan(13_500);
       const file = await pea.callTool("pe_read", {
         key: "route:settings",
         file: "firm/Settings/ducts.json",

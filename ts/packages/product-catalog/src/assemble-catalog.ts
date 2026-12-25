@@ -101,7 +101,10 @@ export function createPeCatalog<const Extra extends HttpReads>(
                       effect: "query",
                       input: z.toJSONSchema(
                         discovery.namedReads ? valueReadInput : (discovery.input ?? row.body),
-                        { io: "input" },
+                        {
+                          io: "input",
+                          override: discovery.namedReads ? compactNamedReads : undefined,
+                        },
                       ),
                     },
                   }
@@ -166,6 +169,23 @@ const handleInWords: NonNullable<Parameters<typeof z.toJSONSchema>[1]>["override
   for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
   jsonSchema.type = "object";
   jsonSchema.description = `${description} Copy handle from that route's pe_read.`;
+};
+
+const READ_SUBSCHEMA_LIMIT = 1_000;
+
+const compactNamedReads: NonNullable<Parameters<typeof z.toJSONSchema>[1]>["override"] = ({
+  jsonSchema,
+  path,
+}) => {
+  if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
+  if (!path.slice(4).includes("properties")) return;
+  if (JSON.stringify(jsonSchema).length <= READ_SUBSCHEMA_LIMIT) return;
+  const {
+    type,
+    description = "Structured input; pass the value from its producing read or operation.",
+  } = jsonSchema;
+  for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
+  Object.assign(jsonSchema, { ...(type && { type }), description });
 };
 
 function namedReadInput(inputs: Readonly<Record<string, z.ZodType>>) {
