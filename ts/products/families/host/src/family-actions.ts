@@ -355,6 +355,35 @@ const sourcesFor = (input: SourceInput, doc: Agent.FamiliesRouteDocument) =>
         : draftSources(doc)),
     catch: (error) => (error instanceof Error ? refused(error.message) : refused(String(error))),
   });
+const selects = (value: unknown): boolean =>
+  Array.isArray(value)
+    ? value.length > 0
+    : value !== null && typeof value === "object"
+      ? Object.entries(value).some(
+          ([key, each]) => key.toLowerCase() !== "filtertype" && selects(each),
+        )
+      : typeof value === "string"
+        ? value.trim() !== ""
+        : value === true;
+const familiesToPlan = (specJson: string, asked: string[] | undefined) => {
+  const entry = ([key]: [string, unknown], name: string) => key.toLowerCase() === name;
+  const spec: Record<string, unknown> = JSON.parse(specJson);
+  const select = Object.entries(spec).find((each) => entry(each, "select"))?.[1] ?? {};
+  const active = Object.entries(select).filter(([, value]) => selects(value));
+  const named = active.find((each) => entry(each, "names"))?.[1];
+  const names = Array.isArray(named) ? [...new Set<string>(named)] : undefined;
+  const others = active.filter((each) => !entry(each, "names")).map(([key]) => `select.${key}`);
+  const beyond = names ? (asked ?? []).filter((name) => !names.includes(name)) : [];
+  if (beyond.length)
+    throw refused(
+      `familyNames asks for ${beyond.join(", ")}, which the patch's select.names leaves out`,
+    );
+  if (!asked && others.length)
+    throw refused(
+      `This patch selects families by ${others.join(", ")}, which cannot be applied here. Name each family instead: only select.names in a staged patch, or familyNames beside a source.`,
+    );
+  return asked ?? names;
+};
 const scopedWork = (handle: Agent.WorkHandle | undefined, target?: Agent.DocumentKey) =>
   handle &&
   (!target || Agent.workKey(handle.key) === Agent.workKey(Agent.bindWork("families", target)))
@@ -495,6 +524,9 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     read: PlanRead,
   ) {
     yield* verifyOpening(opening);
+    const familyNames = yield* productTry("domain.refused", () =>
+      familiesToPlan(prepared.sealed.specJson, prepared.planned.familyNames),
+    );
     const catalog = yield* productDecode(
       nativeResponseSchema("revit.catalog.loaded-families"),
       yield* read(
@@ -506,7 +538,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     const problem = Agent.familyCatalogProblem(catalog);
     if (problem) return yield* refused(problem.message);
     const resolved = [...new Set(catalog.families.map((x) => x.familyName))];
-    const outside = prepared.planned.familyNames?.filter((name) => !resolved.includes(name)) ?? [];
+    const outside = familyNames?.filter((name) => !resolved.includes(name)) ?? [];
     if (outside.length)
       return yield* refused(`Families ${outside.join(", ")} are outside the reviewed scope`);
     const result = yield* productDecode(
@@ -514,7 +546,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
       yield* read("families.plan", {
         specJson: prepared.sealed.specJson,
         executionOptions: prepared.sealed.executionOptions,
-        familyNames: prepared.planned.familyNames ?? resolved,
+        familyNames: familyNames ?? resolved,
       }),
       "families.plan",
     );
