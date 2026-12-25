@@ -436,37 +436,40 @@ test("catchUp does not loop-rescan while a known Pod's pod.json stays broken", a
   ).toBeUndefined();
 });
 
-test("catchUp recovers after a briefly unreadable Pod member file", async () => {
-  const dir = join(productPodsRoots()[0]!, "locked-catchup");
-  const pageFile = join(dir, "pages", "main", "index.html");
-  mkdirSync(join(dir, "pages", "main"), { recursive: true });
-  writeFileSync(pageFile, "<!doctype html><h1>v1</h1>");
-  writeFileSync(join(dir, "pod.json"), JSON.stringify({ id: "locked-catchup", name: "Locked" }));
-  const index = createPodIndex();
-  onTestFinished(async () => {
-    try {
-      chmodSync(pageFile, 0o644);
-    } catch {}
-    await index.close();
-    rmSync(dir, { recursive: true, force: true });
-    stopPackageDiscovery();
-  });
-  await index.ready;
-  expect(await index.catchUp()).toBe(false);
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "catchUp recovers after a briefly unreadable Pod member file",
+  async () => {
+    const dir = join(productPodsRoots()[0]!, "locked-catchup");
+    const pageFile = join(dir, "pages", "main", "index.html");
+    mkdirSync(join(dir, "pages", "main"), { recursive: true });
+    writeFileSync(pageFile, "<!doctype html><h1>v1</h1>");
+    writeFileSync(join(dir, "pod.json"), JSON.stringify({ id: "locked-catchup", name: "Locked" }));
+    const index = createPodIndex();
+    onTestFinished(async () => {
+      try {
+        chmodSync(pageFile, 0o644);
+      } catch {}
+      await index.close();
+      rmSync(dir, { recursive: true, force: true });
+      stopPackageDiscovery();
+    });
+    await index.ready;
+    expect(await index.catchUp()).toBe(false);
 
-  writeFileSync(pageFile, "<!doctype html><h1>v2-after-unlock</h1>");
-  chmodSync(pageFile, 0o000);
-  expect(await index.catchUp()).toBe(true);
-  expect(
-    index.listing().packages.find((p) => p.id === "locked-catchup")?.rereadFailure,
-  ).toBeTruthy();
+    writeFileSync(pageFile, "<!doctype html><h1>v2-after-unlock</h1>");
+    chmodSync(pageFile, 0o000);
+    expect(await index.catchUp()).toBe(true);
+    expect(
+      index.listing().packages.find((p) => p.id === "locked-catchup")?.rereadFailure,
+    ).toBeTruthy();
 
-  chmodSync(pageFile, 0o644);
-  expect(await index.catchUp()).toBe(true);
-  const recovered = index.listing().packages.find((p) => p.id === "locked-catchup");
-  expect(recovered?.rereadFailure).toBeUndefined();
-  const html = Buffer.from(
-    recovered!.members.find((m) => m.path === "pages/main/index.html")!.bytes,
-  ).toString("utf8");
-  expect(html).toContain("v2-after-unlock");
-});
+    chmodSync(pageFile, 0o644);
+    expect(await index.catchUp()).toBe(true);
+    const recovered = index.listing().packages.find((p) => p.id === "locked-catchup");
+    expect(recovered?.rereadFailure).toBeUndefined();
+    const html = Buffer.from(
+      recovered!.members.find((m) => m.path === "pages/main/index.html")!.bytes,
+    ).toString("utf8");
+    expect(html).toContain("v2-after-unlock");
+  },
+);
