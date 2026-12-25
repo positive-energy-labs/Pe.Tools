@@ -1,10 +1,11 @@
 """Which fans of a model can take their required static pressure, and why the others cannot. Changes nothing in the model.
 
-    python tools/drives/fans-ready.py <alias> [--look <element id>] [--session <name>]
+    python tools/drives/fans-ready.py <alias> [--look <element id>] [--find <element id>,<element id>] [--session <name>]
 
 It reads a copy, opened apart from its central, and asks for Write's plan only: a plan is Revit's own check and writes nothing.
 A fan that cannot be read is reported and the rest are still read. Parameter names are the built-in defaults, because a run has
 its own empty settings. --look also saves what that element is, what its connectors join, and what those neighbours join, and prints none of the names.
+--find also says which of those elements each unit's own read holds, and the reason it gives for each.
 The report is printed, and saved as .private/fans-ready/<alias>-<time>.json in the main checkout.
 """
 import argparse, json, sys, time, uuid; sys.path.insert(0, "tools")
@@ -46,6 +47,7 @@ Result(new { found = element != null, element = element == null ? null : Describ
 args = argparse.ArgumentParser()
 args.add_argument("alias")
 args.add_argument("--look", type=int)
+args.add_argument("--find", type=lambda ids: [int(id) for id in ids.split(",")], default=[])
 args, _ = args.parse_known_args()
 alias = args.alias
 with Drive("fans-ready") as d:
@@ -107,6 +109,14 @@ with Drive("fans-ready") as d:
     roster = d.http("fan roster", "POST", "/pe/reads/value", {"read": "fans.roster", "args": {"target": target}}, limit=600)["value"]
     ports = roster["rows"]
     d.check("the model has fans", ports, roster)
+    for unit, mark in {port["unitId"]: port["mark"] for port in ports}.items() if args.find else ():
+        answer = d.request("POST", "/call", {"key": "ducts.snapshot.walk", "request": {
+            "selector": {"kind": "from", "unitId": unit, "candidateBoxIn": 36}}}, doc=doc, limit=600)
+        if answer["status"] != 200:
+            print(f"  {mark} #{unit}: its read could not be searched: {reason(answer['body'])}", flush=True)
+            continue
+        reasons = {element["id"]: element.get("reason") for element in answer["body"]["nodes"] + answer["body"]["segments"]}
+        print(f"  {mark} #{unit} reads: " + ", ".join(f"{id} {reasons.get(id, 'NOT IN THE READ')}" for id in args.find), flush=True)
     rows = []
     for number, port in enumerate(ports, 1):
         row = {key: port.get(key) for key in ("mark", "unitId", "portIndex", "kind", "side")} | {
