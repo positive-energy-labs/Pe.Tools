@@ -96,14 +96,13 @@ const showKept = (cells) => {
   say(undoSays, ...boxes.map((box) => fieldOf(cells, box).says), ...cells.problems().map((p) => p.message));
 };
 const kept = pe.cells(showKept);
-kept.then((cells) => {
-  for (const box of boxes) {
-    const field = fieldOf(cells, box);
-    box.oninput = () => field.type(box.value);
-    box.onkeydown = box.onblur = field.save;
-    if (box.value) field.type(box.value);
-  }
-}).catch((e) => say(e.message));
+kept.catch((e) => say(e.message));
+// A box can be typed in and left before the kept values arrive, so each step waits for them, in order.
+for (const box of boxes) {
+  const then = (step) => kept.then((cells) => step(fieldOf(cells, box)), () => {});
+  box.oninput = () => then((field) => field.type(box.value));
+  box.onkeydown = box.onblur = (event) => then((field) => field.save(event));
+}
 const main = document.querySelector("main");
 $("undo").onclick = async () => {
   try {

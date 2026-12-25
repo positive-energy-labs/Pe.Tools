@@ -516,6 +516,80 @@ test("Chromium: a cleared value is named in words and closing the Page on a clas
   }
 }, 120_000);
 
+test.each(["cells.set", "a field", "a field refused once"])(
+  "Chromium: undo waits for a save of %s that is still being sent",
+  async (through) => {
+    const at = await fieldsPage();
+    const { input, inPage, cell, held, hold, letGo, flow, type, open } = at;
+    try {
+      await open();
+      const size = cell("size");
+      const set = (value: number) => `win.cells.set("size", ${value}, "${P1}")`;
+      for (const value of [1, 2]) expect(await inPage(set(value))).toEqual({ ok: true });
+      hold(SAVES);
+      if (through === "cells.set") await inPage(`{ win.third = ${set(3)}; }`);
+      else {
+        await type("size", "3");
+        await input.press("Enter");
+      }
+      await expect.poll(() => held.length).toBe(1);
+      await inPage(`{ win.cells.undo().then((answer) => { win.undone = answer; }); }`);
+      if (through === "a field refused once") {
+        await cell("other").pea(21);
+        await letGo();
+        await expect.poll(() => held.length).toBe(1);
+        expect(await inPage("win.undone")).toBe(null);
+      }
+      await new Promise((done) => setTimeout(done, 500));
+      await flow();
+      await expect.poll(() => inPage("win.undone")).toMatchObject({ ok: true });
+      await inPage("win.cells.refresh()");
+      expect(await size.stored()).toBe(2);
+      await expect.poll(() => at.value("size")).toBe("2");
+    } finally {
+      await at.close();
+    }
+  },
+  60_000,
+);
+
+test.each([
+  {
+    pod: "document-profiler",
+    name: "profile",
+    id: "maxElements",
+    box: '[data-cell="maxElements"]',
+    text: "2000",
+    kept: 2000,
+  },
+  { pod: "snowdon-ducts", name: "tour", id: "note", box: "#note", text: "Low", kept: "Low" },
+])(
+  "Chromium: $pod saves what was typed and left before the kept values arrived",
+  async ({ pod, name, id, box, text, kept }) => {
+    const at = await world(pod, (folder) =>
+      cpSync(join(examples, pod), folder, { recursive: true }),
+    );
+    const { input, inPage, held, hold, flow, sent } = at;
+    const found = `doc?.querySelector('${box}')`;
+    try {
+      hold(READS);
+      await at.open(`${pod}--${name}`);
+      await expect.poll(() => held.length, { timeout: 30_000 }).toBeGreaterThan(0);
+      await inPage(`{ ${found}.focus(); }`);
+      for (const key of text) await input.press(key);
+      await input.press("Tab");
+      expect(await inPage(`${found}.value`)).toBe(text);
+      expect(sent()).toBe(0);
+      await flow();
+      await expect.poll(at.cell(id, false).stored).toBe(kept);
+      await expect.poll(() => inPage(`${found}.value`)).toBe(text);
+    } finally {
+      await at.close();
+    }
+  },
+  60_000,
+);
+
 const circuit = {
   circuitId: 91,
   circuitUniqueId: P1,

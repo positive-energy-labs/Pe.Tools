@@ -149,12 +149,11 @@ const showNote = (cells) => {
   say(undoSays, says, ...cells.problems().map((p) => p.message));
 };
 const kept = pe.cells(showNote);
-kept.then((cells) => {
-  const field = cells.field("note");
-  $("note").oninput = () => field.type($("note").value);
-  $("note").onkeydown = $("note").onblur = field.save;
-  if ($("note").value) field.type($("note").value);
-}).catch((e) => say(e.message));
+kept.catch((e) => say(e.message));
+// The box can be typed in and left before the kept note arrives, so each step waits for it, in order.
+const then = (step) => kept.then((cells) => step(cells.field("note")), () => {});
+$("note").oninput = () => then((field) => field.type($("note").value));
+$("note").onkeydown = $("note").onblur = (event) => then((field) => field.save(event));
 $("undo").onclick = async () => {
   try {
     const cells = await kept;

@@ -68,8 +68,20 @@ function harness(initial, reducer, options = {}) {
     writeTheme: (theme) => themes.push(theme),
   };
   const target = { title: "Model copy", kind: "project" };
+  const typed = {};
   const api = {
     ui,
+    field: (name, label, row, part) => ({
+      name,
+      text: typed[name] ?? (name === "target" ? state.target : (state.overrides[row.id]?.[part] ?? null)),
+      says: "",
+      save: async () => {
+        state = reducer(state, { type: "set", key: name, value: typed[name] });
+      },
+    }),
+    type: (field, text) => {
+      typed[field.name] = text;
+    },
     sources: {},
     getState: () => state,
     useState: () => ({
@@ -150,6 +162,7 @@ test("generated hosted Page executes the shared instruments with its pe.cells ad
   const h = harness(route.initial, route.reducer);
   let mounted;
   const sets = [];
+  let typed;
   const source = await readFile(new URL("../pages/tour/index.html", import.meta.url), "utf8");
   const sources = /<script id="page-source" type="application\/json">([\s\S]*?)<\/script>/.exec(
     source,
@@ -180,10 +193,14 @@ test("generated hosted Page executes the shared instruments with its pe.cells ad
       },
       cells: async () => ({
         get: (name) => (name === "target" ? { value: 3, by: "default" } : undefined),
-        set: async (...change) => {
-          sets.push(change);
-          return { ok: true };
-        },
+        field: (name) => ({
+          text: "3",
+          says: "",
+          type: (text) => {
+            typed = text;
+          },
+          save: () => sets.push([name, typed]),
+        }),
       }),
     },
   };
@@ -195,7 +212,8 @@ test("generated hosted Page executes the shared instruments with its pe.cells ad
   assert.ok(button(mounted, "Read circuits"));
   assert.equal(button(mounted, "Export snapshot"), undefined);
   const target = all(mounted).find((node) => node.props["aria-label"] === "Design target percent");
-  await target.props.onBlur({ target: { value: "4" } });
+  target.props.onChange({ target: { value: "4" } });
+  target.props.onBlur();
   assert.deepEqual(sets, [["target", "4"]]);
   assert.equal(window.pageState.state.v, 1);
 });
@@ -232,7 +250,8 @@ test("the live Page keeps real reading identity when adjusting design target", a
   assert.equal(button(tree, "Export snapshot"), undefined);
   assert.ok(button(tree, "Read circuits"));
   const target = all(tree).find((node) => node.props["aria-label"] === "Design target percent");
-  await target.props.onBlur({ target: { value: "4" } });
+  target.props.onChange({ target: { value: "4" } });
+  await target.props.onBlur();
   assert.equal(live.state().target, "4");
   assert.deepEqual(live.state().reading, reading);
   assert.equal(live.state().selectedId, 91);

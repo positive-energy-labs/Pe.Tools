@@ -265,7 +265,9 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     const stagedTarget = async () =>
       (await cells<{ staged?: { value: number }[] }>("cells.get('target')")).staged?.[0]?.value;
     const said = () =>
-      frame<string | null>(`win.document.querySelector('[role="alert"]')?.textContent`);
+      frame<string>(
+        `[...win.document.querySelectorAll('[role="alert"]')].map((each) => each.textContent).join("|")`,
+      );
     const quiet = await said();
     await frame(`{ ${at(TARGET)}.focus(); ${at(TARGET)}.select(); }`);
     for (const key of "12.5") await input.press(key);
@@ -285,7 +287,9 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     );
     await expect.poll(stagedTarget).toBe(9);
     await input.press("Enter");
-    await expect.poll(said).toMatch(/changed to 9 while you were typing/);
+    await expect
+      .poll(said)
+      .toContain("Design target changed to 9 while you were typing. Press Enter again to save 7.");
     expect(await frame(`${at(TARGET)}.value`)).toBe("7");
     expect(await stagedTarget()).toBe(9);
     await input.press("Enter");
