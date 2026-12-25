@@ -314,7 +314,7 @@ def check(root: Path, model: str) -> dict[str, Any]:
     else:
         if not set(run.get("sessions") or ["?"]) <= set(teardown.get("sessionsStopped") or []):
             p.append(f"leftover helper: sessions {run.get('sessions')} not all stopped ({teardown.get('sessionsStopped')})")
-        for key in ("newRevit", "livePids", "listeners", "residue"):
+        for key in ("livePids", "listeners", "residue"):
             if teardown.get(key):
                 p.append(f"leftover helper: teardown {key} {teardown[key]}")
         if teardown.get("hostAlive") or teardown.get("privateHomeExists"):
@@ -500,7 +500,7 @@ def good_run(root: Path) -> None:
                                                         {"placement": {"hostDocumentKey": "doc-chadds", "linkUniqueId": "arch"}, "toHost": identity, "availability": "loaded"}]},
                                "searched": {"docs": 3, "categories": 2, "candidates": 40, "examined": 12, "skipped": 28},
                                "source": [1, 0], "elementId": [4242, 4242], "box": [0, 0, 0, 1, 1, 1, *[v + 0.02 for v in box]], "ms": 812.5}}}},
-        "ev/teardown.json": {"run": "j0", "sessionsStopped": ["acc-j0"], "hostAlive": False, "newRevit": [], "residue": [],
+        "ev/teardown.json": {"run": "j0", "sessionsStopped": ["acc-j0"], "hostAlive": False, "residue": [],
                              "livePids": [], "listeners": [], "privateHomeExists": False},
     }
     scene = lambda focus, elements: {"requestId": f"s{focus}-{elements}", "operation": "revit.detail.space-scene", "document": "doc-chadds",  # noqa: E731

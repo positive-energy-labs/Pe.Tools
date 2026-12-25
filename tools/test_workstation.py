@@ -134,6 +134,17 @@ class WorkstationTests(unittest.TestCase):
             self.assertEqual(workstation.FEED, keys[workstation.FEED_NAME])
             self.assertNotIn("pe-revit-sdk", keys)
 
+    def test_the_nuget_config_outlives_the_command(self):
+        # A kept Revit restores with it again on its next restart (2026-12-25).
+        show = "import os; print(os.environ['RestoreConfigFile'])"
+        done = [subprocess.run([sys.executable, "tools/workstation.py", "with-sdk-source", "--", sys.executable, "-c", show],
+                               cwd=workstation.ROOT, capture_output=True, text=True) for _ in range(2)]
+        paths = {run.stdout.strip().splitlines()[-1] for run in done if run.returncode == 0}
+        if not paths:
+            self.skipTest(done[0].stderr)
+        self.assertEqual(len(paths), 1)
+        self.assertNotIn("Password", Path(paths.pop()).read_text(encoding="utf-8"))
+
     def test_doctor_json_exits_zero_without_revit_on_portable_windows(self):
         def fake_probe(*args, **_kwargs):
             responses = {
