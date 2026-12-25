@@ -2,7 +2,9 @@
 
     python tools/drives/ducts-decisions.py [<workshared mechanical 2026 alias, default project-f-26>] [--keep]
 
-All files live inside the run's folder; nothing on the firm's shared drive or the source model is modified.
+By default all files live inside the run's folder. Pass --drive-scratch=<existing scratch folder> for
+the single-PC Google Drive check. It runs a-two-locals with a new temporary project on Drive and keeps
+a copy of the decision as evidence. Revit works on local copies in both modes.
 Each piece runs as its own d.part so a failure in one does not stop the others:
 
   a-two-locals:
@@ -53,8 +55,10 @@ Each piece runs as its own d.part so a failure in one does not stop the others:
     3D picture; decisions.read failing to return the linked decision; Reload failing or dropping the
     link's UniqueId; or the decision vanishing from decisions.read or the Ducts page after reload.
 """
-import json, os, sys, uuid; sys.path.insert(0, "tools")
+import hashlib, json, os, sys, uuid; sys.path.insert(0, "tools")
+from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
 import acceptance
@@ -64,6 +68,7 @@ ALIAS = next(
     (arg for before, arg in zip(sys.argv, sys.argv[1:]) if not arg.startswith("--") and before not in ("--session", "--when-idle")),
     "project-f-26",
 )
+DRIVE_SCRATCH = next((arg.partition("=")[2] for arg in sys.argv if arg.startswith("--drive-scratch=")), None)
 
 
 class Parts:
@@ -267,10 +272,18 @@ Result(new {
 
 REHEARSED = bool(os.environ.get("PE_REHEARSAL"))
 
-with Drive("ducts-decisions", needs=None if REHEARSED or ALIAS.startswith("snowdon-") else "windows") as d:
+needs = "windows" if DRIVE_SCRATCH is not None or (not REHEARSED and not ALIAS.startswith("snowdon-")) else None
+name = "ducts-decisions" if DRIVE_SCRATCH is None else "ducts-decisions-drive"
+with ExitStack() as cleanup, Drive(name, needs=needs) as d:
+    if DRIVE_SCRATCH is not None:
+        scratch = Path(DRIVE_SCRATCH)
+        d.check("use the existing Google Drive scratch", scratch.is_dir() and scratch.name == "_spike-drive-20261224")
+        shared = Path(cleanup.enter_context(TemporaryDirectory(prefix="j1-", dir=scratch)))
+        project = "Projects/j1"
+    else:
+        shared = Path(os.environ["PE_TOOLS_SHARED_ROOT"]).parents[1] if REHEARSED else d.root / "shared"
+        project = f"Projects/{d.tag}j1"
     d.setup("--web", "--year", "2026", "--model", "snowdon-26=A.rvt")
-    shared = Path(os.environ["PE_TOOLS_SHARED_ROOT"]).parents[1] if REHEARSED else d.root / "shared"
-    project = f"Projects/{d.tag}j1"
     for folder in ("Software/Pe.Tools", project):
         (shared / folder).mkdir(parents=True, exist_ok=True)
     d.command(
@@ -280,6 +293,7 @@ with Drive("ducts-decisions", needs=None if REHEARSED or ALIAS.startswith("snowd
         "host",
         d.run,
         "--web",
+        "--reuse-build",
         env={"PE_TOOLS_SHARED_ROOT": str(shared / "Software/Pe.Tools")},
         limit=1200,
     )
@@ -434,6 +448,18 @@ with Drive("ducts-decisions", needs=None if REHEARSED or ALIAS.startswith("snowd
             "see",
             {"system": duct["system"], "tag": "part-a-local-b", "elementId": duct["elementId"]},
         )
+        if DRIVE_SCRATCH is not None:
+            store = shared / project / "Pe.Tools/.pe/decisions" / stamped["set"]
+            files = list(store.glob("*.json"))
+            d.check("Google Drive contains one decision file", len(files) == 1, [file.name for file in files])
+            file, = files
+            data = file.read_bytes()
+            decision = json.loads(data)
+            d.keep("drive-decision", {"file": file.name, "bytes": len(data), "decision": decision}, numbered=False)
+            d.check("the Drive file holds the ruling read by local B",
+                    hashlib.sha256(data).hexdigest() == file.stem
+                    and decision["key"]["subject"] == f"UniqueId:{duct['uniqueId']}#port:0"
+                    and decision["value"] == "ignore", file.name)
 
     def part_b():
         """Save As a new central asks moved-or-copy, seeds the copy's set, and isolates later decisions both ways."""
@@ -773,8 +799,9 @@ with Drive("ducts-decisions", needs=None if REHEARSED or ALIAS.startswith("snowd
 
     parts = Parts(d)
     parts.run("a-two-locals", part_a)
-    parts.run("b-save-as-copy", part_b)
-    parts.run("c-renumbering-by-sync", part_c)
-    parts.run("d-split", part_d)
-    parts.run("e-linked-element", part_e)
+    if DRIVE_SCRATCH is None:
+        parts.run("b-save-as-copy", part_b)
+        parts.run("c-renumbering-by-sync", part_c)
+        parts.run("d-split", part_d)
+        parts.run("e-linked-element", part_e)
     parts.finish()
