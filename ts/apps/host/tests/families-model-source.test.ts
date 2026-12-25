@@ -18,12 +18,9 @@ async function opened() {
   await readFamilies(world);
   return {
     ...world,
-    async peaApplies(value: object) {
-      await world.peaStages([
-        { path: ["writeIntent", "families.apply", "edit"], value: { value } },
-      ]);
-      const preview = await world.peaDoes("families.apply.preview");
-      return { preview, applied: await world.peaDoes("families.apply") };
+    async peaApplies(request: object) {
+      const preview = await world.peaDoes("families.apply.preview", request);
+      return { preview, applied: await world.peaDoes("families.apply", request) };
     },
   };
 }

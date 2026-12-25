@@ -12,10 +12,10 @@ import {
 } from "./families-model.ts";
 
 const ALL = [EXHAUST, GRILLE, SUPPLY];
-const source = (select?: object) => ({
+const source = (select?: object, schema: string | null = PATCHES) => ({
   path: "edit/pea.json",
   content: JSON.stringify({
-    $schema: PATCHES,
+    ...(schema && { $schema: schema }),
     ...(select && { select }),
     patch: { types: { [TYPE]: { Manufacturer: "Acme" } } },
   }),
@@ -35,25 +35,25 @@ const CRITERIA = {
   placedOnly: true,
 };
 
-async function write(patch: { select?: object; familyNames?: string[]; staged?: boolean }) {
+async function write(patch: {
+  select?: object;
+  familyNames?: string[];
+  staged?: boolean;
+  schema?: null;
+}) {
   const world = await familiesHost();
   await readFamilies(world);
-  await world.peaStages([
-    patch.staged
-      ? { path: ["patch", "edit"], value: { value: source(patch.select) } }
-      : {
-          path: ["writeIntent", "families.apply", "edit"],
-          value: {
-            value: {
-              source: source(patch.select),
-              ...(patch.familyNames && { familyNames: patch.familyNames }),
-            },
-          },
-        },
-  ]);
-  const preview = await world.run("families.apply.preview");
+  if (patch.staged)
+    await world.peaStages([{ path: ["patch", "edit"], value: { value: source(patch.select) } }]);
+  const { familyNames } = patch;
+  const asked = source(patch.select, patch.schema);
+  const named = familyNames ? { sources: [{ source: asked, familyNames }] } : { source: asked };
+  const request = patch.staged ? {} : named;
+  const preview = await world.run("families.apply.preview", request);
   const applied =
-    preview.state === "succeeded" ? await world.run("families.apply") : { state: "not sent" };
+    preview.state === "succeeded"
+      ? await world.run("families.apply", request)
+      : { state: "not sent" };
   return {
     error: preview.error,
     applied: applied.state,
@@ -130,6 +130,12 @@ test.each([[["Supply Diffuser"]], [7]])("a misspelt selector is refused, %j", as
   const said = await write({ staged: true, select: { nmaes: value } });
   expect(said).toMatchObject(nothing);
   expect(said.error).toContain("nmaes");
+});
+
+test("placedOnly as a number selects too, in a source without $schema", async () => {
+  const said = await write({ select: { placedOnly: 1 }, schema: null });
+  expect(said).toMatchObject(nothing);
+  expect(said.error).toContain("select.placedOnly");
 });
 
 test("familyNames may narrow select.names", async () => {
