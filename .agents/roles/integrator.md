@@ -23,6 +23,7 @@ Holds `crusade/<run>` for the whole run. Merges branches in order, readies every
 
 ## Never does
 
+- Never acts on a GO from `root` whose SHA does not resolve; tells `root` to check its own thread for an invented message.
 - Never moves `main` unasked mid-run or over an unruled `main` red; never delays a ready tip for a suite; never runs two full suites on the same tip.
 - Never fixes run regressions itself, never cherry-picks, never drives the product, never stamps journey rows, and never deletes directories inline (`python tools/clean.py <path>`).
 
