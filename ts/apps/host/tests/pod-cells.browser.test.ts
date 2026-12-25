@@ -9,6 +9,7 @@ import { webClient } from "../../../scripts/web-paths.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { bootHost, DOC_KEY, jsonReply, rawHttp } from "./action-host.ts";
+import { wheelToSetting } from "./settings-grid.ts";
 import { typeOverUnansweredSave } from "./unanswered-save.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
@@ -225,6 +226,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
         { timeout: 30_000, interval: 500 },
       )
       .toBe(POD);
+    await wheelToSetting(settings, "Voltage drop design target");
     await expect.poll(() => elsewhere.click(SETTING)).toMatchObject({ outcome: "done" });
     await elsewhere.press("5");
     await elsewhere.press("Enter");
@@ -338,7 +340,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
           document.querySelector<HTMLSelectElement>('select[aria-label="Setting owner"]')?.value ??
           null,
       );
-    expect(await owners()).toEqual(["ducts", "loads", "hydronic", POD, "pea"]);
+    expect(await owners()).toEqual(["ducts", "loads", "sizing", "hydronic", POD, "pea"]);
     await expect
       .poll(
         async () => {
@@ -358,6 +360,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
         );
         return at && { text: at.innerText.trim(), staged: at.dataset.staged ?? null };
       });
+    await wheelToSetting(page, "Voltage drop design target");
     await expect.poll(target, { timeout: 30_000 }).toMatchObject({ staged: "human" });
     expect((await target())?.text).toContain("7");
     await input.shot(join(shots, "1-pod-setting-in-settings.png"));
