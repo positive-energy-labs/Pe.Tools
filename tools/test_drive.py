@@ -5,6 +5,7 @@ from pathlib import Path
 
 import acceptance
 
+os.environ.pop("JOB_REVIT_SEAT", None)  # these tests may be a queued job themselves
 os.environ.setdefault("RestoreConfigFile", "none")  # so a drive under test on Windows does not start itself again
 HEAD = "import sys; sys.path.insert(0, 'tools')\nfrom drive import Drive\nwith Drive(sys.argv[1]) as d:\n"
 
@@ -384,6 +385,27 @@ class StandInTest(unittest.TestCase):
         self.assertNotIn("LEFT OPEN", done.stdout)
         kept = self.checkout / ".artifacts/accept" / calls[0][1] / "ev/Revit-journal.0001.txt"
         self.assertEqual(kept.read_text(), "last words")
+
+    def test_a_queued_revit_job_without_the_idle_flag_leaves_a_person_alone(self):
+        ago = lambda minutes: f"import drive; drive.seconds_since_input = lambda: {minutes} * 60; drive.desktop_locked = lambda: False"
+        unknown = "import drive\n    def unknown(): raise drive.Failed('cannot tell')\n    drive.seconds_since_input = unknown"
+        log = self.checkout / "calls.txt"
+        for name, seat, input, flags, code, says in (
+            ("input just now", "1", ago(3), (), 1, "so nothing was started; queue this job with --when-idle 20"),
+            ("input just now, then locked", "1", ago(3) + "; drive.desktop_locked = lambda: True", (), 0, "PASS"),
+            ("input long ago", "1", ago(25), (), 0, "PASS"),
+            ("input unreadable", "1", unknown, (), 0, "starting without knowing whether a person is here: cannot tell"),
+            ("flag present", "1", ago(3), ("--when-idle", "2"), 0, "the last input was 3.0 minutes ago\n"),
+            ("a job without a Revit seat", "none", ago(3), (), 0, "PASS"),
+            ("not a queued job", None, ago(3), (), 0, "PASS"),
+        ):
+            with self.subTest(name), unittest.mock.patch.dict(os.environ, {"JOB_REVIT_SEAT": seat} if seat else {}):
+                process = self.start("d.check('good', True)", setup=input + "\n    d.setup('--model', 'source.rvt')", flags=flags)
+                out = "".join(process.communicate(timeout=120))
+                self.assertEqual((process.returncode, log.exists()), (code, code == 0), out)
+                self.assertIn(says, out)
+                self.assertEqual("without knowing" in out, name == "input unreadable")
+                log.unlink(missing_ok=True)
 
     def test_any_other_refused_close_fails(self):
         self.drive("d.check('bad', False)")

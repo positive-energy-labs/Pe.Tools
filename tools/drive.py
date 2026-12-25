@@ -47,6 +47,8 @@ every idle run in this checkout, an idle session too, and the session's next dri
 `--when-idle <minutes>` is for a desk a person also uses: the drive starts only when nobody has touched its keyboard or mouse for that
 long. At the first touch after that it lets the current step end, starts no other, and closes this run's Revit. Any other failure closes it too,
 also with --session or --keep, and its Revit journals stay in the evidence folder. A step that waits in Python stops at once; a program it runs is left to end, so a setup that has begun can still show Revit.
+A queued job that holds a Revit seat but lacks the flag refuses to start when the last input is less than 20 minutes old
+and the desktop is not locked.
 A pass on a reused Revit says so, in a session too: run the drive once more before landing, on a new Revit.
 `--keep` leaves Revit open after a pass too.
 Commit the drive and send its path to the desk: Windows refuses a command line that carries the script's text.
@@ -141,6 +143,17 @@ def seconds_since_input() -> float:
     return ((kernel.GetTickCount() - seen[1]) & 0xFFFFFFFF) / 1000
 
 
+def desktop_locked() -> bool:
+    """Whether this Windows session shows its lock screen, by the session's own record: 0 is locked, 1 is not."""
+    import ctypes
+    wts, buffer, size = ctypes.WinDLL("wtsapi32"), ctypes.c_void_p(), ctypes.c_uint32()
+    if not wts.WTSQuerySessionInformationW(None, -1, 25, ctypes.byref(buffer), ctypes.byref(size)):  # this session, WTSSessionInfoEx
+        return False
+    flags = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_uint32))[4]  # level, padding, session id, state, flags
+    wts.WTSFreeMemory(buffer)
+    return flags == 0
+
+
 class Drive:
     def __init__(self, name: str):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -155,7 +168,7 @@ class Drive:
             at = sys.argv.index("--session")
             _, self.session = sys.argv[at:at + 2]
             del sys.argv[at:at + 2]
-        self.watch = {"minutes": None, "since": None, "back": False}  # peers share it
+        self.watch = {"minutes": None, "since": None, "back": False, "asked": False}  # peers share it
         if "--when-idle" in sys.argv:
             at = sys.argv.index("--when-idle")
             self.watch["minutes"] = float(sys.argv[at + 1])
@@ -275,6 +288,15 @@ class Drive:
         return f"{after}: {why}"
 
     def wait_for_idle(self) -> None:
+        if self.watch["minutes"] is None and not self.watch["asked"] and os.environ.get("JOB_REVIT_SEAT", "none") != "none":
+            self.watch["asked"] = True  # once: a drive's own key presses count as input too
+            try:
+                quiet = seconds_since_input()
+            except Failed as unknown:
+                return print(f"starting without knowing whether a person is here: {unknown}", flush=True)
+            if quiet < 20 * 60 and not desktop_locked():
+                with self.step("nobody is using this computer"):
+                    raise Failed(f"the last input was {quiet / 60:.1f} minutes ago, so nothing was started; queue this job with --when-idle 20")
         if self.watch["minutes"] is None or self.watch["since"]:
             return
         with self.step(f"nobody has used this computer for {self.watch['minutes']:g} minutes"):
