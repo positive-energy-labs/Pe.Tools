@@ -35,6 +35,7 @@ import {
 } from "./discover.ts";
 import { captureDownload, type DownloadOptions, type DownloadResult } from "./download.ts";
 import { BrowserError } from "./errors.ts";
+import type { GestureResult } from "./gestures.ts";
 import { evaluator, type Evaluation } from "./evaluate.ts";
 import { getBrowserEndpoint } from "./protocol.ts";
 import {
@@ -153,7 +154,7 @@ export interface BrowserPage extends Evaluation {
   bringToFront(): Promise<void>;
   snapshot(options?: SnapshotOptions): Promise<SnapshotResult>;
   download(
-    trigger?: () => Promise<unknown>,
+    trigger?: () => Promise<GestureResult | void>,
     options?: Partial<DownloadOptions>,
   ): Promise<DownloadResult>;
   release(): Promise<void>;

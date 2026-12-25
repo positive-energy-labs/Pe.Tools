@@ -348,13 +348,7 @@ export async function runBrowserCli(
                     : clickSelector
                       ? clickSelector
                       : { name: clickName! };
-                  const res = await gestures(page).click(target);
-                  if (res.outcome !== "done") {
-                    throw new BrowserError("GestureBlocked", `Download click ${res.outcome}`, {
-                      outcome: res.outcome === "misplaced" ? "unknown" : "not-sent",
-                      data: res,
-                    });
-                  }
+                  return gestures(page).click(target);
                 }
               : url
                 ? async () => {
