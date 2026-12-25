@@ -4,8 +4,8 @@
 
 Every read asks Revit through POST /call, with the airflow parameter and search box the Fans page sends. That door does not use the kept
 walks of the Fans page, so no time here comes from the Host's cache. One read is thrown away first, because the first read of a model is
-slow. The roster read is timed three times. With e3/fans-widen, an edit in Revit while a fan with unread ends is open makes the roster
-read and the fan's own read run twice, so their sum is printed as the cost after an edit. --again repeats a fan three more times, to show the spread. These are single reads: a fan that reads on in rounds takes longer.
+slow. The roster read is timed three times. Without e3/walk-once, an edit in Revit can make the roster read and the fan's own read run
+twice, so their sum is printed as the time that change saves. --again repeats a fan three more times, to show the spread. These are single reads: a fan that reads on in rounds takes longer.
 The report is saved in .private/fans-ready of the main checkout.
 """
 import argparse, json, statistics, sys, time; sys.path.insert(0, "tools")
@@ -69,7 +69,7 @@ with Drive("fans-read-times") as d:
         spread = {unit: [fan(unit) for _ in range(3)] for unit in again}
     for row in rows:
         print(f"  {row['mark'] or '(no mark)'} #{row['unitId']}: {row['extraSeconds']} s extra"
-              + ("" if "error" in row["own"] else f"; after an edit in Revit, {statistics.median(roster) + row['own']['seconds']:.2f} s more "
+              + ("" if "error" in row["own"] else f"; e3/walk-once saves up to {statistics.median(roster) + row['own']['seconds']:.2f} s after an edit "
                  f"(roster {statistics.median(roster):.2f} + first walk {row['own']['seconds']:.2f})"), flush=True)
         for one in (row["own"], *row["wider"]):
             print("    " + (f"#{one['id']} FAILED {one['error']}" if "error" in one else
