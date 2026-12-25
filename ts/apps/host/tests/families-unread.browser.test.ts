@@ -31,7 +31,7 @@ test("Chromium: Families tells a person which families were not read and why, wh
     `Run 'PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build' first (${webClient})`,
   ).toBe(resolveDesktopHostConfig().serviceName);
   mkdirSync(shots, { recursive: true });
-  const issues = new Map([["Supply Diffuser", [isOpen("Supply Diffuser")]]]);
+  const issues = new Map<string, ReturnType<typeof isOpen>[]>();
   const world = await bootFamilies({
     webRoot: webClient,
     names: NAMES,
@@ -65,6 +65,17 @@ test("Chromium: Families tells a person which families were not read and why, wh
   const drawn = () =>
     page.evaluate(() => document.querySelector('section[data-teach="families"]') !== null);
 
+  const tableTop = () =>
+    page.evaluate(
+      () =>
+        document.querySelector('section[data-teach="families"] .pe-grid')!.getBoundingClientRect()
+          .top,
+    );
+  const lineHeight = () =>
+    page.evaluate(
+      (selector) => document.querySelector(selector)!.getBoundingClientRect().height,
+      LINE,
+    );
   const isCut = () =>
     page.evaluate((selector) => {
       const line = document.querySelector<HTMLElement>(selector)!;
@@ -105,6 +116,13 @@ test("Chromium: Families tells a person which families were not read and why, wh
   await world.read();
   await page.send("Page.navigate", { url: `${world.baseUrl}/families?target=${DOC_KEY}` });
 
+  await expect.poll(drawn, { timeout: 15_000 }).toBe(true);
+  const cleanTop = new Map<number, number>();
+  for (const width of [1600, 900]) {
+    await resize(width);
+    cleanTop.set(width, await tableTop());
+  }
+
   for (const failed of [1, 5]) {
     const names = NAMES.slice(0, failed);
     for (const name of names) issues.set(name, [isOpen(name)]);
@@ -117,6 +135,13 @@ test("Chromium: Families tells a person which families were not read and why, wh
       await shoot(`${failed}-failed-${width}`);
       const cut = await isCut();
       console.log(`[families-unread] failed=${failed} width=${width} cut=${cut}`);
+      const pushed = (await tableTop()) - cleanTop.get(width)!;
+      expect
+        .soft(
+          Math.abs(pushed - (await lineHeight())),
+          `${failed} failed, ${width} wide: the table moves down ${pushed}px, only by the line's own height`,
+        )
+        .toBeLessThanOrEqual(4);
       if (width === 900) expect(cut, "the narrow case must test a line that is cut").toBe(true);
       if (!cut) continue;
       expect(await input.hover(LINE)).toMatchObject({ outcome: "done" });
@@ -133,5 +158,6 @@ test("Chromium: Families tells a person which families were not read and why, wh
   await world.read();
   await expect.poll(alerts, { timeout: 15_000 }).toEqual([]);
   expect(await drawn()).toBe(true);
+  expect(await tableTop()).toBe(cleanTop.get(1600));
   await shoot("clean");
 }, 120_000);
