@@ -1466,9 +1466,9 @@
             trouble = undefined;
             if (field.says !== before) render(cells);
           },
-          async save({ type, key, ctrlKey, target: box } = {}) {
+          async save({ type, key, ctrlKey, repeat, target: box } = {}) {
             const area = box?.tagName === "TEXTAREA";
-            if (type === "keydown" && (key !== "Enter" || (area && !ctrlKey))) return;
+            if (type === "keydown" && (key !== "Enter" || repeat || (area && !ctrlKey))) return;
             if (text === undefined || sent === text || (type === "blur" && trouble)) return;
             const told = clash && type === "keydown" && from;
             const typed = (sent = text);

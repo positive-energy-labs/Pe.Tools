@@ -659,6 +659,45 @@ test("Chromium: one click on a Save button never confirms the message its own pr
   }
 }, 60_000);
 
+test("Chromium: Enter held down across the refusal does not confirm the message", async () => {
+  const at = await fieldsPage();
+  const { input, cell, held, hold, letGo, flow, sent, value, says, type, open, tab } = at;
+  const enter = (kind: "keyDown" | "keyUp", autoRepeat = false) =>
+    tab.send("Input.dispatchKeyEvent", {
+      type: kind,
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      ...(kind === "keyDown" && { text: "\r", autoRepeat }),
+    });
+  try {
+    await open();
+    const size = cell("size");
+    await size.pea(5);
+    await expect.poll(() => value("size")).toBe("5");
+    await type("size", "7");
+    hold(SAVES);
+    await enter("keyDown");
+    await expect.poll(() => held.length).toBe(1);
+    await size.pea(9);
+    for (let again = 0; again < 3; again++) await enter("keyDown", true);
+    await letGo();
+    await flow();
+    await expect.poll(() => says("size")).toBe(SIZE_CLASH("7"));
+    for (let again = 0; again < 5; again++) await enter("keyDown", true);
+    await at.idle();
+    expect(await size.stored()).toBe(9);
+    expect(await says("size")).toBe(SIZE_CLASH("7"));
+    expect(sent()).toBe(1);
+    await enter("keyUp");
+    await input.press("Enter");
+    await expect.poll(size.stored).toBe(7);
+    await expect.poll(() => says("size")).toBe("");
+  } finally {
+    await at.close();
+  }
+}, 60_000);
+
 test("Chromium: two values typed quickly with Enter each time save in order without a message", async () => {
   const at = await fieldsPage();
   const { input, cell, held, hold, flow, sent, value, says, type, open } = at;
@@ -778,8 +817,8 @@ const circuit = {
 };
 const measured = { circuitId: 91, amps: 10, voltage: 120, length: 200, material: "Copper" };
 
-test("Chromium: Snowdon Circuits keeps a typed target and a selected circuit's typed length when Pea changes them first", async () => {
-  const at = await world(
+const circuitsPage = () =>
+  world(
     "snowdon-circuits",
     (folder) => cpSync(join(examples, "snowdon-circuits"), folder, { recursive: true }),
     {
@@ -800,6 +839,9 @@ test("Chromium: Snowdon Circuits keeps a typed target and a selected circuit's t
       },
     },
   );
+
+test("Chromium: Snowdon Circuits keeps a typed target and a selected circuit's typed length when Pea changes them first", async () => {
+  const at = await circuitsPage();
   const { input, inPage, setting, cell, held, hold, letGo, flow, answered } = at;
   const TARGET = "Design target percent";
   const LENGTH = "One-way length · ft";
@@ -875,3 +917,66 @@ test("Chromium: Snowdon Circuits keeps a typed target and a selected circuit's t
     await at.close();
   }
 }, 120_000);
+
+test("Chromium: a Snowdon Circuits dropdown saves another choice over Pea's only on Enter", async () => {
+  const at = await circuitsPage();
+  const { input, inPage, cell, held, hold, flow, letGo, sent, answered } = at;
+  const SIZE = `doc?.querySelector('[aria-label="Conductor size"]')`;
+  const press = async (label: string) => {
+    await inPage(`{ doc.querySelector('[aria-label="${label}"]').focus(); }`);
+    await input.press("Enter");
+  };
+  const chosen = () => inPage<string>(`${SIZE}.value`);
+  const says = () =>
+    inPage<string | null>(`${SIZE}.parentElement.querySelector('[role="alert"]')?.textContent`);
+  const pick = async () => {
+    const before = await chosen();
+    await input.press("ArrowDown");
+    await expect.poll(chosen).not.toBe(before);
+    return chosen();
+  };
+  const clash = (text: string) =>
+    `Conductor size changed to 4 while you were typing. Press Enter again to save ${text}.`;
+  try {
+    await at.open("snowdon-circuits--tour");
+    await expect
+      .poll(() => inPage(`!!doc?.querySelector('[aria-label="Panel names"]')`), { timeout: 30_000 })
+      .toBe(true);
+    await inPage(`{ doc.querySelector('[aria-label="Panel names"]').focus(); }`);
+    for (const key of "LP-1") await input.press(key);
+    await press("Read circuits");
+    await expect
+      .poll(() => inPage(`!!doc.querySelector('[aria-label="Select LP-1 circuit 7"]')`))
+      .toBe(true);
+    await press("Select LP-1 circuit 7");
+    const overrides = cell("overrides");
+    await overrides.pea({ size: "12" });
+    await expect.poll(chosen).toBe("12");
+
+    await inPage(`{ ${SIZE}.focus(); }`);
+    hold(READS);
+    await overrides.pea({ size: "4" });
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    const before = answered();
+    const first = await pick();
+    await expect.poll(answered).toBe(before + 1);
+    await letGo();
+    await flow();
+    await expect.poll(says).toBe(clash(first));
+    expect(await overrides.stored()).toEqual({ size: "4" });
+
+    const quiet = sent();
+    const second = await pick();
+    await expect.poll(says).toBe(clash(second));
+    await inPage(`new Promise((done) => setTimeout(done, 500))`);
+    expect(await overrides.stored()).toEqual({ size: "4" });
+    expect(sent()).toBe(quiet);
+
+    await input.press("Enter");
+    await expect.poll(overrides.stored).toEqual({ size: second });
+    await expect.poll(says).toBe(null);
+    expect(await chosen()).toBe(second);
+  } finally {
+    await at.close();
+  }
+}, 60_000);
