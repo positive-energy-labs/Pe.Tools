@@ -196,6 +196,7 @@ parser.add_argument("--fans")
 parser.add_argument("--house", action="store_true")
 parser.add_argument("--links")
 options = parser.parse_args()
+look = Drive("look", needs="windows")
 reports, summary, commit = options.reports, {}, acceptance.git("rev-parse", "HEAD")
 if options.links:
     out = reports
@@ -203,7 +204,7 @@ if options.links:
 for name, sha in REPORTS.items():
     if hashlib.sha256((reports / name).read_bytes()).hexdigest() != sha:
         sys.exit(f"{name} is not the report these counts were made from")
-left = {run: json.loads((acceptance.run_dir(run) / "ev/open.json").read_text(encoding="utf-8"))["drive"] for run in Drive("look").left_open()}
+left = {run: json.loads((acceptance.run_dir(run) / "ev/open.json").read_text(encoding="utf-8"))["drive"] for run in look.left_open()}
 if others := [run for run, owner in left.items() if owner != SESSION]:
     sys.exit(f"Another drive left {', '.join(others)} open in this checkout. A setup here would end it, and it is not ours to end.")
 if left and options.only != "revit":

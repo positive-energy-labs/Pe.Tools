@@ -24,7 +24,7 @@ Result(new { first, mean = rounds.Average(), median = rounds[100], p95 = rounds[
     elements = new FilteredElementCollector(doc).WhereElementIsNotElementType().GetElementCount() });
 """
 
-with Drive("version-cost") as d:
+with Drive("version-cost", needs=None if ALIAS.startswith("snowdon-") else "windows") as d:
     d.setup("--year", "2026", "--model", "snowdon-26=A.rvt")
     print("ANSWER version cost snowdon-26 " + json.dumps(d.script("cost on the sample model", COST, d.document())), flush=True)
     source = Path(acceptance.pick_models(["--model", ALIAS], "2026")[0][0])

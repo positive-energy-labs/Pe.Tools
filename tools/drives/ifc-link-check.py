@@ -20,7 +20,7 @@ def listing(folder: Path) -> dict:
             for root, folders, files in os.walk(folder, onerror=unreadable) for path in (os.path.join(root, name) for name in folders + files)}
 
 
-with Drive("ifc-link-check") as d:
+with Drive("ifc-link-check", needs="windows") as d:
     alias, private = sys.argv[1], Path(sys.argv[2])
     links = json.loads((private / f"links-{alias}.json").read_text(encoding="utf-8"))["links"]
     folders = {Path(link).parent for link in links if link.lower().endswith(".ifc") and Path(link).is_file()}

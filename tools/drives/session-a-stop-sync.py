@@ -51,7 +51,7 @@ def answer(what, value):
     print(f"ANSWER {what} {json.dumps(value)}", flush=True)
 
 
-with Drive("stop-sync") as d:
+with Drive("stop-sync", needs=None if "--dialogs" in sys.argv or ALIAS.startswith("snowdon-") else "windows") as d:
     if not (ON and d.reused):
         d.setup("--year", "2026", "--model", "snowdon-26=A.rvt")
     if "--dialogs" not in sys.argv:

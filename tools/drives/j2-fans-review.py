@@ -15,7 +15,7 @@ option = lambda name, default: next((sys.argv[at + 1] for at, arg in enumerate(s
 UNIT = option("--unit", "HRU108A")
 READ = """Result(doc.GetElement(Arg<string>("uniqueId")).LookupParameter("PE_M_Grd_AirFlow").AsValueString());"""
 
-with Drive("j2-live") as d:
+with Drive("j2-live", needs="windows") as d:
     shared = d.root / "shared"
     for folder in ("Software/Pe.Tools", "Projects/j2"):
         (shared / folder).mkdir(parents=True, exist_ok=True)

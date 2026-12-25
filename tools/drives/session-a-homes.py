@@ -24,7 +24,7 @@ def windows(command):
     return subprocess.run(["pwsh", "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=60)
 
 
-with Drive("homes") as d:
+with Drive("homes", needs=None if ALIAS.startswith("snowdon-") else "windows") as d:
     d.setup("--year", "2026", "--model", "snowdon-26=A.rvt")
     model = d.document()
     answer("blank-cells", d.script("blank Mark cells", Path(__file__).with_name("blank-schedule-cells.cs"), model))

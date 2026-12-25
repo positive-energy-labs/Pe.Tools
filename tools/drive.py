@@ -49,6 +49,8 @@ long. At the first touch after that it lets the current step end, starts no othe
 also with --session or --keep, and its Revit journals stay in the evidence folder. A step that waits in Python stops at once; a program it runs is left to end, so a setup that has begun can still show Revit.
 A queued job that holds a Revit seat but lacks the flag refuses to start when the last input is less than 20 minutes old
 and the desktop is not locked.
+`Drive(name, needs="windows")` is for a drive that only the PC with private files, older Revit years and cloud models can run: started
+on Linux it asks for that PC and exits 5. It cannot tell two Windows PCs apart.
 A pass on a reused Revit says so, in a session too: run the drive once more before landing, on a new Revit.
 `--keep` leaves Revit open after a pass too.
 Commit the drive and send its path to the desk: Windows refuses a command line that carries the script's text.
@@ -155,8 +157,12 @@ def desktop_locked() -> bool:
 
 
 class Drive:
-    def __init__(self, name: str):
+    def __init__(self, name: str, needs: str | None = None):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        if needs and os.name != "nt":
+            script = Path(sys.argv[0]).resolve().relative_to(acceptance.CHECKOUT).as_posix()
+            print("NEEDS " + json.dumps({"capability": needs, "ref": acceptance.git("rev-parse", "HEAD"), "argv": ["python", script, *sys.argv[1:]]}), flush=True)
+            sys.exit(5)
         if os.name == "nt" and "RestoreConfigFile" not in os.environ:  # the builds of a drive need the SDK's private feed
             sys.exit(subprocess.run([sys.executable, str(acceptance.CHECKOUT / "tools/workstation.py"), "with-sdk-source", "--",
                                      sys.executable, *sys.orig_argv[1:]]).returncode)
@@ -296,7 +302,7 @@ class Drive:
                 return print(f"starting without knowing whether a person is here: {unknown}", flush=True)
             if quiet < 20 * 60 and not desktop_locked():
                 with self.step("nobody is using this computer"):
-                    raise Failed(f"the last input was {quiet / 60:.1f} minutes ago, so nothing was started; queue this job with --when-idle 20")
+                    raise Failed(f"someone used this PC {quiet / 60:.1f} minutes ago, so nothing was started. On `kp-pc`, queue the job with --when-idle 20")
         if self.watch["minutes"] is None or self.watch["since"]:
             return
         with self.step(f"nobody has used this computer for {self.watch['minutes']:g} minutes"):
