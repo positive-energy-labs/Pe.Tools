@@ -328,10 +328,10 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     await go(ducts);
     await press(/^Undo /);
     await expect
-      .poll(async () => (await host.doc(DUCTS)).rules["elbow-1d-le10"].edit.acceptedBy, {
+      .poll(async () => (await host.doc(DUCTS)).rules["elbow-1d-le10"], {
         timeout: 8_000,
       })
-      .toBeUndefined();
+      .toEqual(proposed.rules["elbow-1d-le10"]);
     expect(firstReads).not.toEqual([]);
     expect(await items()).toEqual([]);
     await page.send("Fetch.disable");

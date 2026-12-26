@@ -1,4 +1,5 @@
 import { gestures, openBrowser } from "@pe/browser";
+import type { CellLike } from "@pe/host-contracts/agent";
 import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -175,18 +176,22 @@ async function world(
     expect(JSON.parse(staged.text)).toMatchObject({ ok: true });
   };
   const subject = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse(P1) });
+  const values = (read: () => Promise<CellLike | undefined>) => ({
+    stored: async () => (await read())?.edit?.value ?? null,
+    proposed: async () => (await read())?.suggestion?.value ?? null,
+  });
   const setting = (name: string) => ({
     pea: (value: unknown) =>
       peaSets(settingsFile, { at: "setting", tier: "user", owner: pod, path: [name] }, value),
-    stored: async () => (await work(settingsFile)).doc.fields[`/${name}`]?.edit?.value ?? null,
+    ...values(async () => (await work(settingsFile)).doc.fields[`/${name}`]),
   });
   const cell = (name: string, per = true) => ({
     pea: (value: unknown) =>
       peaSets(modelWork, { at: "cell", product: pod, cell: name, ...(per && { subject }) }, value),
-    stored: async () => {
+    ...values(async () => {
       const kept = (await work(modelWork)).doc[name];
-      return (per ? kept?.[subject] : kept)?.edit?.value ?? null;
-    },
+      return per ? kept?.[subject] : kept;
+    }),
   });
 
   const held: string[] = [];
@@ -314,17 +319,18 @@ test.each(["limit", "friction", "size", "length"])(
         id: "length",
         label: "Length",
         pea: (value: number) => length.pea({ length: String(value) }),
-        stored: async () => {
-          const kept = (await length.stored()) as { length?: string } | null;
-          return kept?.length === undefined ? null : Number(kept.length);
-        },
+        stored: async () => Number(((await length.stored()) as { length: string } | null)?.length),
+        proposed: async () =>
+          Number(((await length.proposed()) as { length: string } | null)?.length),
         beside: async (value: unknown) =>
           amps(String(value), ((await length.stored()) as { length?: string } | null)?.length),
       },
     ];
     try {
       await open();
-      const { id, label, pea, stored, beside } = kinds.find((kind) => kind.id === wanted)!;
+      const { id, label, pea, stored, proposed, beside } = kinds.find(
+        (kind) => kind.id === wanted,
+      )!;
       const other = id === "limit" ? "size" : "limit";
       const message = `${label} changed to 9 while you were typing. Press Enter again to save 7.`;
 
@@ -340,7 +346,7 @@ test.each(["limit", "friction", "size", "length"])(
       await flow();
       await expect.poll(() => says(id)).toBe(message);
       expect(await value(id)).toBe("7");
-      expect(await stored()).toBe(9);
+      expect(await proposed()).toBe(9);
 
       await type(other, "3");
       expect(await value(id)).toBe("7");
@@ -353,7 +359,7 @@ test.each(["limit", "friction", "size", "length"])(
       await focus(id);
       await away();
       await idle();
-      expect(await stored()).toBe(9);
+      expect(await proposed()).toBe(9);
       expect(await value(id)).toBe("7");
       expect(sent()).toBe(quiet);
       await focus(id);
@@ -379,7 +385,7 @@ test.each(["limit", "friction", "size", "length"])(
         .poll(() => says(id))
         .toBe(`${label} changed to 9 while you were typing. Press Enter again to save 6.`);
       expect(await value(id)).toBe("6");
-      expect(await stored()).toBe(9);
+      expect(await proposed()).toBe(9);
       await input.press("Enter");
       await expect.poll(stored).toBe(6);
 
@@ -410,6 +416,10 @@ test.each(["limit", "friction", "size", "length"])(
       await expect.poll(() => value(id)).toBe("2");
       expect(await says(id)).toBe("");
 
+      if (id === "length")
+        expect(await inPage(`win.cells.set("run", { length: "2", amps: "30" }, "${P1}")`)).toEqual({
+          ok: true,
+        });
       await type(id, "8");
       hold(SAVES);
       const twice = sent();
@@ -427,10 +437,16 @@ test.each(["limit", "friction", "size", "length"])(
       await away();
       await idle();
       expect(sent()).toBe(twice + 2);
+      if (id === "length")
+        expect(await inPage(`win.cells.get("run", "${P1}")`)).toEqual({
+          value: { length: "2", amps: "30" },
+          by: "human",
+          suggestion: { value: { length: "2", amps: "32" }, by: "pea" },
+        });
       await focus(id);
       await input.press("Enter");
       await expect.poll(stored).toBe(8);
-      if (id === "length") expect(await length.stored()).toEqual({ length: "8", amps: "32" });
+      if (id === "length") expect(await length.stored()).toEqual({ length: "8", amps: "30" });
     } finally {
       await at.close();
     }
@@ -453,7 +469,9 @@ test("Chromium: in a textarea Enter is a new line and Ctrl+Enter saves after the
     await expect.poll(note.stored).toBe("Low\nx");
     await type("note", "Mine");
     await note.pea("Pea measured 14 fittings");
-    await expect.poll(() => inPage(`win.cells.get("note").value`)).toBe("Pea measured 14 fittings");
+    await expect
+      .poll(() => inPage(`win.cells.get("note").suggestion.value`))
+      .toBe("Pea measured 14 fittings");
     await away();
     await expect
       .poll(() => says("note"))
@@ -471,7 +489,7 @@ test("Chromium: in a textarea Enter is a new line and Ctrl+Enter saves after the
     await expect.poll(() => says("note")).toMatch(/to save Mine\ny\.$/);
     await away();
     await idle();
-    expect(await note.stored()).toBe("Pea measured 14 fittings");
+    expect(await note.proposed()).toBe("Pea measured 14 fittings");
     await focus("note");
     await input.press("Ctrl+Enter");
     await expect.poll(note.stored).toBe("Mine\ny");
@@ -489,6 +507,7 @@ test("Chromium: a cleared value is named in words and closing the Page on a clas
     const size = cell("size");
     await size.pea(5);
     await expect.poll(() => value("size")).toBe("5");
+    expect(await says("size")).toBe("Pea proposes 5 for Size of Pipe 1.");
     await type("size", "7");
     await size.pea(null);
     await expect.poll(() => inPage(`win.cells.elements("size").length`)).toBe(0);
@@ -500,7 +519,7 @@ test("Chromium: a cleared value is named in words and closing the Page on a clas
     await expect.poll(size.stored).toBe(7);
     await type("size", "");
     await size.pea(9);
-    await expect.poll(() => inPage(`win.cells.elements("size")[0]?.value`)).toBe(9);
+    await expect.poll(() => inPage(`win.cells.elements("size")[0]?.suggestion?.value`)).toBe(9);
     await input.press("Enter");
     await expect
       .poll(() => says("size"))
@@ -510,7 +529,7 @@ test("Chromium: a cleared value is named in words and closing the Page on a clas
     await tab.send("Page.navigate", { url: "about:blank" });
     await open();
     await expect.poll(() => value("size")).toBe("9");
-    expect(await size.stored()).toBe(9);
+    expect(await size.proposed()).toBe(9);
     expect(sent()).toBe(closing);
   } finally {
     await at.close();
@@ -576,7 +595,7 @@ test("Chromium: a second value sent before the first is refused does not confirm
     await flow();
     await expect.poll(() => says("size")).toBe(SIZE_CLASH("8"));
     await at.idle();
-    expect(await size.stored()).toBe(9);
+    expect(await size.proposed()).toBe(9);
     expect(await value("size")).toBe("8");
     expect(await says("size")).toBe(SIZE_CLASH("8"));
     expect(sent()).toBe(1);
@@ -599,7 +618,7 @@ test("Chromium: Enter on a message that named 9 does not save over a 10 that cam
     await expect.poll(() => at.value("size")).toBe("5");
     await type("size", "7");
     await size.pea(9);
-    await expect.poll(() => at.inPage(`win.cells.elements("size")[0]?.value`)).toBe(9);
+    await expect.poll(() => at.inPage(`win.cells.elements("size")[0]?.suggestion?.value`)).toBe(9);
     await input.press("Enter");
     await expect.poll(() => says("size")).toBe(SIZE_CLASH("7"));
     hold(SAVES);
@@ -609,7 +628,7 @@ test("Chromium: Enter on a message that named 9 does not save over a 10 that cam
     await letGo();
     await flow();
     await expect.poll(() => says("size")).toMatch(/changed to 10 .* save 7\.$/);
-    expect(await size.stored()).toBe(10);
+    expect(await size.proposed()).toBe(10);
   } finally {
     await at.close();
   }
@@ -636,13 +655,13 @@ test("Chromium: one click on a Save button never confirms the message its own pr
       tab.send("Input.dispatchMouseEvent", { type: kind, ...spot, button: "left", clickCount: 1 });
     await type("size", "7");
     await size.pea(9);
-    await expect.poll(() => inPage(`win.cells.elements("size")[0]?.value`)).toBe(9);
+    await expect.poll(() => inPage(`win.cells.elements("size")[0]?.suggestion?.value`)).toBe(9);
     await mouse("mousePressed");
     await expect.poll(() => says("size")).toBe(SIZE_CLASH("7"));
     await mouse("mouseReleased");
     await expect.poll(() => inPage("win.clicks")).toBe(1);
     await at.idle();
-    expect(await size.stored()).toBe(9);
+    expect(await size.proposed()).toBe(9);
     expect(await says("size")).toBe(SIZE_CLASH("7"));
     expect(sent()).toBe(0);
     await at.focus("size");
@@ -686,7 +705,7 @@ test("Chromium: Enter held down across the refusal does not confirm the message"
     await expect.poll(() => says("size")).toBe(SIZE_CLASH("7"));
     for (let again = 0; again < 5; again++) await enter("keyDown", true);
     await at.idle();
-    expect(await size.stored()).toBe(9);
+    expect(await size.proposed()).toBe(9);
     expect(await says("size")).toBe(SIZE_CLASH("7"));
     expect(sent()).toBe(1);
     await enter("keyUp");
@@ -752,7 +771,7 @@ test.each(early)(
       await flow();
       await expect.poll(() => inPage(`${box}.value`)).toBe(String(stored));
       await inPage(`win.pe.cells().then(() => null)`);
-      expect(await kept.stored()).toBe(stored);
+      expect(await kept.proposed()).toBe(stored);
       expect(sent()).toBe(0);
       expect(await inPage(`${box}.disabled`)).toBe(false);
       await type();
@@ -887,9 +906,14 @@ test("Chromium: Snowdon Circuits keeps a typed target and a selected circuit's t
     expect(await alerts()).toContain(clash);
     await inPage(`${box(TARGET)}.scrollIntoView({ block: "center" })`);
     await input.shot(join(shots, "snowdon-circuits-clash.png"));
-    expect(await target.stored()).toBe(9);
+    expect(await target.proposed()).toBe(9);
 
     await enterBeforePageReads(() => overrides.pea({ amps: "20" }));
+    await expect.poll(overrides.stored).toEqual({ length: "120" });
+    await expect.poll(() => inPage(`win.pageState.state.overrides[91]`)).toEqual({ length: "120" });
+    await expect.poll(() => value("Apparent load · A")).toBe("10");
+    await type("Apparent load · A", "20");
+    await input.press("Enter");
     await expect.poll(overrides.stored).toEqual({ amps: "20", length: "120" });
     await expect
       .poll(() => inPage(`win.pageState.state.overrides[91]`))
@@ -963,13 +987,13 @@ test("Chromium: a Snowdon Circuits dropdown saves another choice over Pea's only
     await letGo();
     await flow();
     await expect.poll(says).toBe(clash(first));
-    expect(await overrides.stored()).toEqual({ size: "4" });
+    expect(await overrides.proposed()).toEqual({ size: "4" });
 
     const quiet = sent();
     const second = await pick();
     await expect.poll(says).toBe(clash(second));
     await inPage(`new Promise((done) => setTimeout(done, 500))`);
-    expect(await overrides.stored()).toEqual({ size: "4" });
+    expect(await overrides.proposed()).toEqual({ size: "4" });
     expect(sent()).toBe(quiet);
 
     await input.press("Enter");
@@ -1030,7 +1054,7 @@ test.each(["Enter", "Alt+ArrowDown", "Space"])(
       await letGo();
       await flow();
       await expect.poll(says).toBe(clash(first));
-      expect(await overrides.stored()).toEqual({ size: "4" });
+      expect(await overrides.proposed()).toEqual({ size: "4" });
 
       const edits: unknown[] = [];
       tab.subscribe(({ method, params }) => {
@@ -1058,7 +1082,7 @@ test.each(["Enter", "Alt+ArrowDown", "Space"])(
         await expect.poll(chosen).not.toBe(first);
         await settled();
         expect(edits).toEqual([]);
-        expect(await overrides.stored()).toEqual({ size: "4" });
+        expect(await overrides.proposed()).toEqual({ size: "4" });
         expect(await says()).toBe(clash(await chosen()));
       }
     } finally {

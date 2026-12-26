@@ -37,7 +37,7 @@ test("Chromium: stage 450 CFM on a loaded fan type in /families, preview 1 write
     by: "human",
     value: { value: "450", unit: "autodesk.unit.unit:cubicFeetPerMinute-1.0.1" },
   });
-  expect(shared.doc.targets[unrelatedKey]?.edit).toMatchObject({
+  expect(shared.doc.targets[unrelatedKey]?.suggestion).toMatchObject({
     by: "pea",
     value: "M-9",
   });
@@ -60,11 +60,16 @@ test("Chromium: stage 450 CFM on a loaded fan type in /families, preview 1 write
 
   const after = await world.paramWork();
   expect(after.doc.targets[fanKey]?.edit).toBeUndefined();
-  expect(after.doc.targets[unrelatedKey]?.edit).toMatchObject({ value: "M-9" });
+  expect(after.doc.targets[unrelatedKey]).toEqual(shared.doc.targets[unrelatedKey]);
 
   await page.reload();
   await page.shows(FAN, "Flow", "450 CFM");
-  expect(stagedParamsIn((await world.paramWork()).doc)).toEqual([[unrelatedKey, "M-9"]]);
+  const reopened = (await world.paramWork()).doc;
+  expect(stagedParamsIn(reopened)).toEqual([]);
+  expect(reopened.targets[unrelatedKey]).toMatchObject({
+    edit: null,
+    suggestion: { by: "pea", value: "M-9" },
+  });
 }, 120_000);
 
 test("Chromium: Pea stages 450 CFM into parameterValuesWork(doc) -> /families shows the exact same draft, applies it, and Put back restores 500 CFM", async () => {
@@ -80,10 +85,18 @@ test("Chromium: Pea stages 450 CFM into parameterValuesWork(doc) -> /families sh
     { target: { at: "parameter", canonical: fanCanonical }, text: "450 CFM" },
   ]);
   await page.current();
-  await page.shows(FAN, "Flow", "450 CFM");
+  await page.shows(FAN, "Flow", "500 CFM");
+  expect((await world.paramWork()).doc.targets[fanKey]).toMatchObject({
+    edit: null,
+    suggestion: { by: "pea", value: { value: "450" } },
+  });
   expect(await page.text()).toContain("Pea proposes");
 
   await page.accept("Pea's airflow");
+  await page.shows(FAN, "Flow", "450 CFM");
+  const accepted = (await world.paramWork()).doc.targets[fanKey];
+  expect(accepted?.edit).toMatchObject({ by: "pea", acceptedBy: "human", value: { value: "450" } });
+  expect(accepted?.suggestion).toBeUndefined();
   const { shown } = await page.writeParameters("pea-airflow");
   expect(shown.join("\n")).toContain("1 write affecting 6 placed instances");
   expect(world.held[FAN]!.Flow).toBe("450");
