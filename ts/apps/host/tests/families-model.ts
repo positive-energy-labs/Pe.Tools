@@ -115,7 +115,10 @@ const diagnostic = (code: string, path: string, message: string) => ({
   suggestion: null,
 });
 
-function familyModel(extra?: { readonly includeFan?: boolean }) {
+function familyModel(extra?: {
+  readonly includeFan?: boolean;
+  readonly projectBound?: readonly string[];
+}) {
   const familyNames = extra?.includeFan ? [...NAMES, FAN] : [...NAMES];
   const held: Record<string, Values> = {
     [SUPPLY]: { Model: "SD-20", Manufacturer: "First" },
@@ -217,8 +220,10 @@ function familyModel(extra?: { readonly includeFan?: boolean }) {
           isInstance: false,
           dataTypeId: kind.specTypeId ?? null,
         },
-        kind: "FamilyParameter",
-        scope: "Family",
+        kind: extra?.projectBound?.includes(parameter)
+          ? "ProjectSharedParameter"
+          : "FamilyParameter",
+        scope: extra?.projectBound?.includes(parameter) ? "ProjectBindingOnly" : "Family",
         storageType: kind.storageType,
         ...(kind.displayUnit ? { displayUnit: kind.displayUnit } : {}),
         formulaState: "None",
@@ -520,9 +525,16 @@ function familyModel(extra?: { readonly includeFan?: boolean }) {
 }
 
 export async function familiesHost(
-  options: { readonly webRoot?: string; readonly includeFan?: boolean } = {},
+  options: {
+    readonly webRoot?: string;
+    readonly includeFan?: boolean;
+    readonly projectBound?: readonly string[];
+  } = {},
 ) {
-  const model = familyModel({ includeFan: options.includeFan });
+  const model = familyModel({
+    includeFan: options.includeFan,
+    projectBound: options.projectBound,
+  });
   const pods = { root: "" };
   const host = await bootRooms({
     documentPath: "C:/models/Clinic.rvt",
