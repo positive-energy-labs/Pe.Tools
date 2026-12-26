@@ -1,8 +1,7 @@
 import {
   canonicalTargetKey,
-  canonicalTargetSchema,
   scheduleGridSnapshotSchema,
-  targetsStageRequestSchema,
+  type ParameterValuesDoc,
   type CanonicalTarget,
   type TargetResolution,
   type ViewCell,
@@ -13,31 +12,6 @@ type ScheduleGridSnapshot = z.infer<typeof scheduleGridSnapshotSchema>;
 type ScheduleCellBinding = ScheduleGridSnapshot["rows"][number]["bindings"][number];
 export type TargetOccurrence = Extract<TargetResolution, { kind: "target" }>["occurrences"][number];
 type TargetRefusalCode = Extract<TargetResolution, { kind: "refused" }>["code"];
-
-const parameterValueSchema = targetsStageRequestSchema.shape.value.unwrap();
-export type ParameterValue = z.infer<typeof parameterValueSchema>;
-
-export const parameterValuesDocSchema = z
-  .strictObject({
-    targets: z.record(
-      z.string(),
-      z.strictObject({
-        target: canonicalTargetSchema,
-        name: z.string().nullable(),
-        value: parameterValueSchema,
-      }),
-    ),
-  })
-  .superRefine((doc, ctx) => {
-    for (const [key, entry] of Object.entries(doc.targets))
-      if (key !== canonicalTargetKey(entry.target))
-        ctx.addIssue({
-          code: "custom",
-          path: ["targets", key],
-          message: "A staged value is keyed by its canonical target",
-        });
-  });
-export type ParameterValuesDoc = z.infer<typeof parameterValuesDocSchema>;
 
 export interface ScheduleView {
   readonly reading: string;
@@ -68,8 +42,8 @@ export function ownerOf(binding: ScheduleCellBinding): Owned {
   if (binding.parameterId == null)
     return refused("parameter-missing", "The cell names no parameter");
   if (!binding.isEditable) return refused("read-only", "The cell is not editable");
-  const owners = [...new Set(binding.targets.map((t) => t.uniqueId ?? null))];
-  if (owners.length === 0 || owners.includes(null))
+  const owners = [...new Set(binding.targets.map((t) => t.uniqueId))];
+  if (owners.length === 0 || owners.includes(""))
     return refused("no-target", "The reading kept no stable owner for this cell");
   const type = binding.isTypeParameter;
   if (owners.length > 1 || binding.hasMixedValues)
@@ -160,9 +134,9 @@ export function stagedAt(
   row: number,
   column: number,
   work: ParameterValuesDoc | null,
-): ParameterValue | null {
+) {
   const found = cellAt(view, row, column);
   const owned = found ? ownerOf(found.binding) : null;
   if (!owned || owned.kind !== "target" || !work) return null;
-  return work.targets[canonicalTargetKey(owned.target)]?.value ?? null;
+  return work.targets[canonicalTargetKey(owned.target)]?.edit?.value ?? null;
 }

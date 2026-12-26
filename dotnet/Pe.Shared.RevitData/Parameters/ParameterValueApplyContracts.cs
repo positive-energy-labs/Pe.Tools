@@ -10,7 +10,9 @@ namespace Pe.Shared.RevitData;
 public sealed record ParameterValueApplyRequest(
     IReadOnlyList<ParameterValueEdit> Edits,
     bool DryRun = false,
-    string? TransactionName = null
+    string? TransactionName = null,
+    string? ExpectedDocumentKey = null,
+    bool Atomic = false
 );
 
 public sealed record ParameterValueEdit(
@@ -30,7 +32,8 @@ public sealed record ParameterValueApplyData(
     bool DryRun,
     IReadOnlyList<ParameterValueEditResult> Results,
     [property: Description("Dry run only: each type an edit targets, once, with the placed units a write to it changes.")]
-    IReadOnlyList<ParameterTypeReach>? Types = null
+    IReadOnlyList<ParameterTypeReach>? Types = null,
+    string? DocumentKey = null
 );
 
 public sealed record ParameterTypeReach(
@@ -38,7 +41,9 @@ public sealed record ParameterTypeReach(
     string Name,
     [property: Description("Null when the units could not be counted; Uncounted says why.")]
     IReadOnlyList<string>? PlacedUniqueIds,
-    string? Uncounted = null
+    string? Uncounted = null,
+    [property: Description("Zero means no placed units. Null means the count is unknown, with the reason in Uncounted.")]
+    int? AffectedCount = null
 );
 
 public sealed record ParameterValueEditResult(

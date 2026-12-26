@@ -17,6 +17,11 @@ public sealed record ParameterTarget(
     [property: JsonProperty(Required = Required.Always)] bool HasValue,
     [property: JsonProperty(Required = Required.AllowNull, NullValueHandling = NullValueHandling.Include)] string? RawValue,
     string? ElementLabel = null,
-    string? Scope = null,
-    string? DisplayValue = null
+    [property: System.ComponentModel.DataAnnotations.RegularExpression("^(instance|type)$")] string? Scope = null,
+    string? DisplayValue = null,
+    ParameterIdentity? Identity = null,
+    string? SpecTypeId = null,
+    MeasuredDisplayUnit? DisplayUnit = null,
+    string? ReadOnlyReason = null,
+    string? DocumentKey = null
 );

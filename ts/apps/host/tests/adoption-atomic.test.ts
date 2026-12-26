@@ -38,7 +38,13 @@ test("a failed adoption record rolls back Work, then retry publishes both once",
       scope: "instance",
     };
     const doc = {
-      targets: { [canonicalTargetKey(target)]: { target, name: "Comments", value: "Review" } },
+      targets: {
+        [canonicalTargetKey(target)]: {
+          target,
+          name: "Comments",
+          edit: { value: "Review", by: "human" },
+        },
+      },
     };
     const revised = await host.http(
       path + "/work",

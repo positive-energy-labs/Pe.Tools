@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { OpRequestOf } from "../../operation-types.ts";
 import { authorSchema, type Author } from "../author.ts";
+import { cellEditVersion, unreviewed } from "../draft.ts";
 import type { native } from "../handle.ts";
 import { canonicalRouteInput } from "../route-doc.ts";
 import {
@@ -235,6 +236,7 @@ export const stateCellSchema = z.strictObject({
     .strictObject({
       by: authorSchema,
       acceptedBy: authorSchema.optional(),
+      expectedVersion: z.string().optional(),
       value: z.unknown(),
       at: z.string().nullable(),
     })
@@ -267,9 +269,12 @@ const stagedEditSchema = z.object({
 });
 const stagedEdit = (held: unknown) => {
   const edit = (held as { edit?: unknown } | null | undefined)?.edit;
-  if (typeof edit !== "object" || edit === null || !Object.hasOwn(edit, "value")) return undefined;
+  if (typeof edit !== "object" || edit === null || !("value" in edit)) return undefined;
   const parsed = stagedEditSchema.safeParse(edit);
-  return parsed.success ? parsed.data : undefined;
+  if (!parsed.success) return undefined;
+  return unreviewed(parsed.data)
+    ? { ...parsed.data, expectedVersion: cellEditVersion(edit) }
+    : parsed.data;
 };
 const settingTiers = (read: unknown, owner: string) =>
   (read as { settings?: Record<string, readonly SettingTierRead[]> } | undefined)?.settings?.[

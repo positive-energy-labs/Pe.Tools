@@ -83,6 +83,7 @@ export type Change = Rung & {
   gesture?: string;
   prior?: Omit<Change, "prior">;
 };
+export const cellEditVersion = (edit: Change): string => canonicalRouteInput(edit);
 export const unreviewed = <E extends Pick<Change, "by" | "acceptedBy">>(
   edit: E | null | undefined,
 ): edit is E & { by: "pea" } => edit?.by === "pea" && edit.acceptedBy === undefined;

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { RevitDetailParameterValues } from "../../generated/host-ops.generated.ts";
+import { nativeResponseDefinitionSchema } from "../native-schemas.ts";
 
 export const measuredValueSchema = z.object({
   value: z.string(),
@@ -52,19 +54,11 @@ const scheduleColumnSchema = z.object({
     .nullish(),
 });
 
-const scheduleCellBindingTargetSchema = z.object({
-  elementId: z.number().int(),
-  parameterId: z.number().int(),
-  parameterName: z.string().nullish(),
-  storageType: z.string(),
-  isReadOnly: z.boolean(),
-  hasValue: z.boolean(),
-  rawValue: z.string().nullable(),
-  elementLabel: z.string().nullish(),
-  uniqueId: z.string().nullish(),
-  scope: z.string().nullish(),
-  displayValue: z.string().nullish(),
-});
+export const parameterTargetSchema =
+  nativeResponseDefinitionSchema<RevitDetailParameterValues.Res.ParameterTarget>(
+    "revit.detail.parameter-values",
+    "ParameterTarget",
+  );
 
 const scheduleCellBindingSchema = z.object({
   columnNumber: z.number().int(),
@@ -78,7 +72,7 @@ const scheduleCellBindingSchema = z.object({
   isEditable: z.boolean().default(false),
   blocker: z.string().default("None"),
   hasMixedValues: z.boolean().default(false),
-  targets: z.array(scheduleCellBindingTargetSchema),
+  targets: z.array(parameterTargetSchema),
   displayUnit: measuredDisplayUnitSchema.nullish(),
 });
 

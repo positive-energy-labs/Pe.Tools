@@ -1,6 +1,8 @@
 import {
   canonicalTargetKey,
   parameterValuesWork,
+  parameterValuesDocSchema,
+  type targetsStageRequestSchema,
   spacePinSchema,
   PARAMETER_VALUES_ROUTE,
   SPACE_PROPOSALS_ROUTE,
@@ -25,7 +27,6 @@ import { readKv } from "../space/observations.ts";
 import type { FactClock } from "../reads/fact-clock.ts";
 import { makeMovedFacts } from "../reads/reading-facts.ts";
 import { feedDep } from "@pe/host-contracts/agent/feed";
-import { parameterValuesDocSchema, type ParameterValue } from "../selection/targets.ts";
 import { mergeAdoption, type AdoptionResolution, type MergedConflict } from "./adoption.ts";
 import {
   between,
@@ -76,7 +77,11 @@ export type ReviseInput = {
   | { readonly expectedDocument: DocumentKey; readonly parameters: ReadonlyArray<StagedValue> }
   | { readonly expectedDocument?: DocumentKey; readonly parameters?: undefined }
 );
-type StagedValue = { target: CanonicalTarget; name: string | null; value: ParameterValue | null };
+type StagedValue = {
+  target: CanonicalTarget;
+  name: string | null;
+  value: z.infer<typeof targetsStageRequestSchema>["value"];
+};
 export type AdoptResult =
   | z.infer<typeof adoptedSchema>
   | {
@@ -368,7 +373,12 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       );
       for (const { target, name, value } of input.parameters) {
         if (value === null) delete doc.targets[canonicalTargetKey(target)];
-        else doc.targets[canonicalTargetKey(target)] = { target, name, value };
+        else
+          doc.targets[canonicalTargetKey(target)] = {
+            target,
+            name,
+            edit: { value, by: workAuthor(by.caller)?.by },
+          };
       }
       next.set(workAddress(key), { key, doc });
     }

@@ -49,8 +49,8 @@ export function latestWritten<R extends Receipt, V extends WrittenCell>(
       if (step.state !== "succeeded") continue;
       for (const cell of cellsOf(step as Succeeded<R>, receipt)) {
         if (cell.act === "put-back" && !cell.answer?.putBack) continue;
-        const { uniqueId, parameterId } = cell.value.wrote;
-        const key = `${uniqueId}:${parameterId}`;
+        const { documentKey, uniqueId, parameterId, scope } = cell.value.wrote;
+        const key = JSON.stringify([documentKey, uniqueId, parameterId, scope]);
         if (!latest.has(key))
           latest.set(
             key,

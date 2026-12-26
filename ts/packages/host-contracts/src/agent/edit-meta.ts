@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { canonicalTargetKey, canonicalTargetSchema } from "./canonical-target.ts";
 import { actorSchema, personKeySchema } from "./decision-key.ts";
 import { uniqueIdSchema } from "./subject-code.ts";
 import { SETTING_TIERS } from "./tiered-setting.ts";
 
-export const cellTargetSchema = z.discriminatedUnion("at", [
+export const cellTargetSchema = z.union([
+  z.strictObject({ at: z.literal("parameter"), canonical: canonicalTargetSchema }),
   z.strictObject({
     at: z.literal("parameter"),
     element: uniqueIdSchema,
@@ -24,13 +26,15 @@ export const cellTargetSchema = z.discriminatedUnion("at", [
 ]);
 export type CellTarget = z.output<typeof cellTargetSchema>;
 export const cellTargetId = (target: CellTarget): string =>
-  JSON.stringify(
-    target.at === "parameter"
-      ? [target.at, target.element, target.parameter]
-      : target.at === "setting"
-        ? [target.at, target.tier, target.owner, ...target.path]
-        : [target.at, target.product, target.cell, ...(target.subject ? [target.subject] : [])],
-  );
+  "canonical" in target
+    ? canonicalTargetKey(target.canonical)
+    : JSON.stringify(
+        target.at === "parameter"
+          ? [target.at, target.element, target.parameter]
+          : target.at === "setting"
+            ? [target.at, target.tier, target.owner, ...target.path]
+            : [target.at, target.product, target.cell, ...(target.subject ? [target.subject] : [])],
+      );
 
 export const editMetaSchema = z.strictObject({
   proposedBy: actorSchema,

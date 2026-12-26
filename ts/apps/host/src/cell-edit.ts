@@ -67,13 +67,15 @@ const taken = (
   domain: TextDomain | undefined,
   accepts: (value: unknown) => boolean,
 ): Taken =>
-  "clear" in edit
-    ? { clear: true }
-    : "text" in edit
-      ? readCellText(domain, edit.text, accepts)
-      : edit.value === null || accepts(edit.value)
-        ? edit
-        : { refusal: `${JSON.stringify(edit.value)} is not a value this cell takes` };
+  "drop" in edit
+    ? { refusal: "This editor cannot drop a shared draft" }
+    : "clear" in edit
+      ? { clear: true }
+      : "text" in edit
+        ? readCellText(domain, edit.text, accepts)
+        : edit.value === null || accepts(edit.value)
+          ? edit
+          : { refusal: `${JSON.stringify(edit.value)} is not a value this cell takes` };
 
 export interface CellEditDeps {
   readonly workspace: RouteWorkspace;
@@ -212,7 +214,12 @@ export function cellEditor(deps: CellEditDeps) {
       let reason: string | null = null;
       if (was !== undefined) {
         if (was !== said.get(id)) reason = "One cell was given two different values";
-      } else if (target.at === "setting") reason = await setting(edit, target);
+      } else if (request.into?.kind === "alternative")
+        reason = "This editor cannot stage into an alternative";
+      else if ("canonical" in target) reason = "This editor cannot stage a resolved parameter";
+      else if ("review" in edit && edit.expectedVersion !== undefined)
+        reason = "This editor cannot verify a suggestion version";
+      else if (target.at === "setting") reason = await setting(edit, target);
       else if (target.at === "cell")
         reason = inDraft(edit, target.product, target.cell, target.subject);
       else {

@@ -9,6 +9,7 @@ import {
   targetsResolveRequestSchema,
   targetsStageRequestSchema,
   type DocumentKey,
+  type ParameterValuesDoc,
   type TargetResolution,
   type ViewCell,
 } from "@pe/host-contracts/agent";
@@ -19,6 +20,7 @@ import {
   RunRegistry,
   WorkWrite,
   writer,
+  workAuthor,
 } from "@pe/host-core";
 import { DesignAlternatives, type ReadingEvidence } from "@pe/host-core/history";
 import {
@@ -180,7 +182,19 @@ export const alternativeRoutes = HttpRouter.use((router) =>
             .pipe(Effect.mapError(asInvalid));
           return HttpServerResponse.jsonUnsafe({ resolution, revision: revised.revision });
         }
-        const entry = input.value === null ? {} : { value: { target, name, value: input.value } };
+        const author = workAuthor(by.caller);
+        if (!author)
+          return conflict("target.author", "Staging needs a Work author", { resolution });
+        const entry =
+          input.value === null
+            ? {}
+            : {
+                value: {
+                  target,
+                  name,
+                  edit: { value: input.value, by: author.by },
+                } satisfies ParameterValuesDoc["targets"][string],
+              };
         const written = yield* workWrite
           .put(
             parameterValuesWork(input.document),

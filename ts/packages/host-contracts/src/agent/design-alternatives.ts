@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { workPathSchema } from "./command.ts";
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
-import { canonicalRouteInput } from "./route-doc.ts";
+import { canonicalTargetKey, canonicalTargetSchema } from "./canonical-target.ts";
+import { draftCellSchema } from "./draft.ts";
 import { bindWork, workKeySchema } from "./route-state.ts";
-import { measuredValueSchema } from "./schedule-grid-data.ts";
+import { measuredValueSchema, parameterTargetSchema } from "./schedule-grid-data.ts";
 
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 
@@ -13,23 +14,47 @@ export const PARAMETER_VALUES_ROUTE = "parameter-values";
 export const parameterValuesWork = (document: DocumentKey) =>
   bindWork(PARAMETER_VALUES_ROUTE, document);
 
-export const canonicalTargetSchema = z
-  .strictObject({
-    ownerKind: z.enum(["element", "element-type"]),
-    stableTargetId: z.string().min(1),
-    parameterId: z.int(),
-    scope: z.enum(["instance", "type"]),
-  })
-  .refine((t) => (t.ownerKind === "element-type") === (t.scope === "type"), {
-    message: "A type parameter is owned by its type; an instance parameter by its element",
-    path: ["scope"],
-  });
-export type CanonicalTarget = z.infer<typeof canonicalTargetSchema>;
-
-export const canonicalTargetKey = (target: CanonicalTarget): string =>
-  canonicalRouteInput([target.ownerKind, target.stableTargetId, target.parameterId, target.scope]);
+export {
+  canonicalTargetKey,
+  canonicalTargetSchema,
+  type CanonicalTarget,
+} from "./canonical-target.ts";
 
 const parameterValueSchema = z.union([z.string(), measuredValueSchema.strict()]);
+
+export const parameterValuesDocSchema = z
+  .strictObject({
+    targets: z.record(
+      z.string(),
+      draftCellSchema(parameterValueSchema, { deletable: true })
+        .safeExtend({
+          target: canonicalTargetSchema,
+          name: z.string().nullable(),
+          observed: parameterTargetSchema.optional(),
+        })
+        .refine(
+          ({ target, observed }) =>
+            !observed ||
+            (observed.uniqueId === target.stableTargetId &&
+              observed.parameterId === target.parameterId &&
+              (observed.scope == null || observed.scope === target.scope)),
+          {
+            path: ["observed"],
+            message: "The observation must describe the staged parameter owner",
+          },
+        ),
+    ),
+  })
+  .superRefine((doc, ctx) => {
+    for (const [key, entry] of Object.entries(doc.targets))
+      if (key !== canonicalTargetKey(entry.target))
+        ctx.addIssue({
+          code: "custom",
+          path: ["targets", key],
+          message: "A staged value is keyed by its canonical target",
+        });
+  });
+export type ParameterValuesDoc = z.infer<typeof parameterValuesDocSchema>;
 
 const viewCellSchema = z.strictObject({
   reading: sha256Schema,
