@@ -119,8 +119,11 @@ public sealed class ScheduleCellBindingProofTests {
             _ = reveal.Start();
             _ = AddSchedulableField(schedule, "Mark");
             Assert.That(reveal.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            schedule.RefreshData();
+            var body = schedule.GetTableData().GetSectionData(SectionType.Body);
+            Assert.That(body.NumberOfColumns, Is.EqualTo(3));
             for (var i = 0; i < rows.Count; i++)
-                Assert.That(schedule.GetCellText(SectionType.Body, rows[i].RowNumber, 2),
+                Assert.That(schedule.GetCellText(SectionType.Body, rows[i].RowNumber, body.LastColumnNumber),
                     Is.EqualTo(doc.GetElement(targets[i].UniqueId).get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.AsString()));
         });
     }
