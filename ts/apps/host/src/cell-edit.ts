@@ -459,8 +459,9 @@ export function cellEditor(deps: CellEditDeps) {
         return null;
       }
       const bound = sheet?.bindings[cell];
-      const domain = bound?.domain ?? productCells(product)?.[cell]?.domain;
-      const shape = bound ? schemaOfData(bound.domain) : domain && schemaOf(domain);
+      const declared = bound ? undefined : productCells(product)?.[cell]?.domain;
+      const domain = bound?.domain ?? declared;
+      const shape = bound ? schemaOfData(bound.domain) : declared && schemaOf(declared);
       const value = taken(edit, domain, (c) => shape?.safeParse(c).success ?? true);
       if ("refusal" in value) return value.refusal;
       const staged = "value" in value ? value.value : null;
