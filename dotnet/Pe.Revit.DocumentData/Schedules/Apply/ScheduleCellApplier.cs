@@ -28,7 +28,7 @@ public static class ScheduleCellApplier {
         using var transaction = DocumentSandbox.BeginCommit(document,
             string.IsNullOrWhiteSpace(request.TransactionName) ? "Pe Apply Reviewed Schedule Cells" : request.TransactionName!,
             DocumentTx.RejectErrors,
-            edits.SelectMany(edit => edit.ExpectedBinding.Targets ?? []).Select(target => target.ElementId.ToElementId()));
+            edits.SelectMany(edit => edit.ExpectedBinding.Targets ?? []).Select(target => document.GetElement(target.UniqueId)?.Id).OfType<ElementId>());
 
         var result = ApplyCore(document, schedule, request, cancellationToken);
         if (result.AppliedParameterWrites == 0) return result;
@@ -83,8 +83,8 @@ public static class ScheduleCellApplier {
             var refused = cell.Error == null ? leaves.FirstOrDefault(leaf => !leaf.Ok) : null;
             return new ScheduleCellEditResult(cell.Index, cell.Edit.RowNumber, cell.Edit.ColumnNumber,
                 cell.Error == null && leaves.Count != 0 && leaves.All(leaf => leaf.Ok),
-                cell.Error ?? refused?.Error,
-                cell.Current, leaves, cell.Error == StaleCell ? EditRefusalCode.TargetEvidenceStale : refused?.Code, refused?.CauseCode);
+                cell.Error?.Message ?? refused?.Error,
+                cell.Current, leaves, cell.Error?.Code ?? refused?.Code, refused?.CauseCode);
         }).ToList();
         var appliedWrites = request.DryRun ? 0 : groups.Zip(answers, (edits, leaves) => edits.Zip(leaves, (edit, leaf) => (edit, leaf)))
             .SelectMany(pairs => pairs).Where(pair => pair.leaf.Ok)
@@ -93,22 +93,16 @@ public static class ScheduleCellApplier {
         return new ScheduleCellApplyData(appliedCells, appliedWrites, request.DryRun, results, issues);
     }
 
-    private const string StaleCell = "Reviewed schedule cell evidence is stale.";
-
-    private static string? ValidateCell(ScheduleCellBinding expected, ScheduleCellBinding? current) {
+    private static ParameterEditPlan.Refusal? ValidateCell(ScheduleCellBinding expected, ScheduleCellBinding? current) {
         if (current == null)
-            return "Requested schedule cell is unavailable.";
-        if (expected.Blocker != ScheduleCellBindingBlocker.None)
-            return SameCell(expected, current)
-                ? current.Targets.FirstOrDefault(target => target.IsReadOnly)?.ReadOnlyReason
-                    ?? $"Schedule cell is unavailable for mutation ({current.Blocker})."
-                : StaleCell;
-        if (expected.Targets == null || expected.Targets.Count == 0)
-            return "Reviewed binding is missing canonical target evidence.";
+            return new(EditRefusalCode.TargetUnresolved, "Requested schedule cell is unavailable.");
+        if (expected.Blocker == ScheduleCellBindingBlocker.None && (expected.Targets == null || expected.Targets.Count == 0))
+            return new(EditRefusalCode.TargetEvidenceMissing, "Reviewed binding is missing canonical target evidence.");
         if (!SameCell(expected, current))
-            return StaleCell;
+            return new(EditRefusalCode.TargetEvidenceStale, "Reviewed schedule cell evidence is stale.");
         if (current.Blocker != ScheduleCellBindingBlocker.None || current.Targets.Count == 0)
-            return $"Schedule cell is unavailable for mutation ({current.Blocker}).";
+            return new(EditRefusalCode.ReadOnly, current.Targets.FirstOrDefault(target => target.IsReadOnly)?.ReadOnlyReason
+                ?? $"Schedule cell is unavailable for mutation ({current.Blocker}).");
         return null;
     }
 

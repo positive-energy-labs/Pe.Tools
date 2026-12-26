@@ -85,15 +85,16 @@ public sealed class ScheduleCellBindingProofTests {
     [Test]
     public void Identically_rounded_flows_resolve_to_independent_owners(UIApplication uiApplication) {
         RunWithBoundSchedule(uiApplication, "Rounded Flow", "RoundedFlow", false, (doc, fixture, before) => {
+            var flowId = Guid.NewGuid();
             var definition = RevitFamilyFixtureHarness.CreateSharedParameterDefinition(doc,
-                new SharedDefinitionSpec("PE Flow", SpecTypeId.AirFlow, "Schedules", "Flow proof", Guid.NewGuid()));
+                new SharedDefinitionSpec("PE Flow", SpecTypeId.AirFlow, "Schedules", "Flow proof", flowId));
             _ = RevitFamilyFixtureHarness.AddOrUpdateProjectParameterBinding(doc, definition, true, GroupTypeId.Data, BuiltInCategory.OST_MechanicalEquipment);
             var schedule = (ViewSchedule)doc.GetElement(before.ScheduleUniqueId);
             var fans = fixture.InstanceIds.Select(id => doc.GetElement(id.ToElementId())).ToList();
             using (var tx = new Transaction(doc, "Two visually equal flows")) {
                 _ = tx.Start();
                 for (var i = 0; i < fans.Count; i++)
-                    _ = fans[i].get_Parameter(definition.GUID)!.Set(UnitUtils.ConvertToInternalUnits(500.01 + i * 0.01, UnitTypeId.CubicFeetPerMinute));
+                    _ = fans[i].get_Parameter(flowId)!.Set(UnitUtils.ConvertToInternalUnits(500.01 + i * 0.01, UnitTypeId.CubicFeetPerMinute));
                 schedule.Definition.RemoveField(0);
                 AddSchedulableField(schedule, "PE Flow").SetFormatOptions(new FormatOptions(UnitTypeId.CubicFeetPerMinute) { Accuracy = 1 });
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
@@ -110,10 +111,17 @@ public sealed class ScheduleCellBindingProofTests {
                 [new(rows[0].RowNumber, cell.ColumnNumber, cell, "450", "CFM")]));
             Assert.That(result.AppliedParameterWrites, Is.EqualTo(1), result.Results.Single().Error);
             foreach (var fan in fans) {
-                var value = UnitUtils.ConvertFromInternalUnits(fan.get_Parameter(definition.GUID)!.AsDouble(), UnitTypeId.CubicFeetPerMinute);
+                var value = UnitUtils.ConvertFromInternalUnits(fan.get_Parameter(flowId)!.AsDouble(), UnitTypeId.CubicFeetPerMinute);
                 Assert.That(value, Is.EqualTo(fan.UniqueId == targets[0].UniqueId ? 450 : 500.01 + fans.IndexOf(fan) * 0.01).Within(1e-8));
             }
             Assert.That(schedule.Definition.GetFieldCount(), Is.EqualTo(2));
+            using var reveal = new Transaction(doc, "Verify the native row order");
+            _ = reveal.Start();
+            _ = AddSchedulableField(schedule, "Mark");
+            Assert.That(reveal.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            for (var i = 0; i < rows.Count; i++)
+                Assert.That(schedule.GetCellText(SectionType.Body, rows[i].RowNumber, 2),
+                    Is.EqualTo(doc.GetElement(targets[i].UniqueId).get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.AsString()));
         });
     }
 
@@ -289,7 +297,7 @@ public sealed class ScheduleCellBindingProofTests {
                     entry.ScheduleId, entry.ScheduleUniqueId,
                     [new(rows[0].RowNumber, mark.ColumnNumber, missing, "NOPE")]));
                 Assert.That(missingResult.Results.Single().Error, Does.Contain("missing canonical target evidence"));
-                Assert.That(missingResult.Results.Single().Code, Is.Null, "only stale cell evidence carries a cell-level code");
+                Assert.That(missingResult.Results.Single().Code, Is.EqualTo(EditRefusalCode.TargetEvidenceMissing));
 
                 var wrongParameterId = typeA.Targets.Single().ParameterId;
                 var invalidExactId = mark with {
@@ -461,6 +469,7 @@ public sealed class ScheduleCellBindingProofTests {
                 Assert.Multiple(() => {
                     Assert.That(result.Results.Select(cell => cell.Ok), Is.EqualTo(new[] { false, true }));
                     Assert.That(result.Results[0].Error, Does.Contain("itemized schedule"));
+                    Assert.That(result.Results[0].Code, Is.EqualTo(EditRefusalCode.ReadOnly));
                     Assert.That(Marks(projectDocument, fixture), Is.All.EqualTo("PE-TWIN"));
                     Assert.That(projectDocument.GetElement(fixture.SymbolId.ToElementId())
                         .get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!.AsString(), Is.EqualTo("TC-TWIN"));
