@@ -7,7 +7,7 @@ import {
   type DocumentKey,
   type ExecutionTarget,
 } from "@pe/host-contracts/agent";
-import { handle, type CommandRef } from "@pe/host-contracts/agent/handle";
+import { handle, type CommandHandle } from "@pe/host-contracts/agent/handle";
 import { putBackWords, type Written, type WrittenCell } from "@pe/host-contracts/put-back";
 import type { GridCellEdit } from "@pe/ui/grid";
 import type { Outcome } from "@pe/ui/write";
@@ -77,8 +77,8 @@ export function WorkPutBack<V extends WrittenCell = WrittenCell>(p: {
   readOnly?: string | null;
   empty: string;
   typeReach: string;
-  written?: CommandRef;
-  putBack?: CommandRef;
+  written?: CommandHandle;
+  putBack?: CommandHandle;
   parse?: (raw: unknown) => readonly Written<V>[];
   formatOutcome?: (value: V, result: unknown) => Outcome;
   onDone?: () => void;

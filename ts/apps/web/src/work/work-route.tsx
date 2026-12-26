@@ -129,6 +129,7 @@ export function openSet<V extends OpenSet>(
   { multiple = true, max }: { readonly multiple?: boolean; readonly max?: number } = {},
 ) {
   const ids = value.kind === "ids" ? value.ids : [];
+  const has = (id: unknown) => ids.some((item) => item === id);
   const codes = (given: readonly unknown[]) =>
     given.flatMap((id) => subjectRefCodeSchema.safeParse(id).data ?? []);
   const set = (given: readonly unknown[]) => {
@@ -140,12 +141,10 @@ export function openSet<V extends OpenSet>(
     clear: () => set([]),
     toggle: (id) =>
       multiple
-        ? set(ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id])
+        ? set(has(id) ? ids.filter((item) => item !== id) : [...ids, id])
         : set(ids[0] === id ? [] : [id]),
     toggleRefusal: (id) =>
-      max !== undefined && !ids.includes(id) && ids.length >= max
-        ? `At most ${max} open at once`
-        : null,
+      max !== undefined && !has(id) && ids.length >= max ? `At most ${max} open at once` : null,
     add: (more) => set(multiple ? [...ids, ...more] : codes(more).slice(-1)),
     remove: (id) => set(ids.filter((item) => item !== id)),
     select: (picked) => set(multiple ? picked : picked.slice(0, 1)),
