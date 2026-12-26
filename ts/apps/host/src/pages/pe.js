@@ -1469,6 +1469,14 @@
         return { ok: false, error: failure.message };
       }
     };
+    const visible = (cell) => {
+      const { edit, suggestion } = cell ?? {};
+      if (!edit && !suggestion) return;
+      return {
+        ...(edit && { value: edit.value ?? null, by: edit.by }),
+        ...(suggestion && { suggestion: { value: suggestion.value ?? null, by: suggestion.by } }),
+      };
+    };
     const cells = {
       async recorded(name) {
         if (target !== null) {
@@ -1522,7 +1530,7 @@
           };
         await sending.catch(() => {});
         const chosen = cells.get(name, element);
-        if (held.product?.cells[name]?.record && !chosen)
+        if (held.product?.cells[name]?.record && !chosen?.by)
           return { ok: false, error: "Nothing is chosen for this element yet" };
         const subject = subjectOf(element);
         const { result, ...answer } = await team(name, "decisions.record", ({ label, unit }) => ({
@@ -1550,21 +1558,19 @@
         if (home) {
           const saved = held.settings.cells.find((cell) => cell.binding === `${pod}.${name}`);
           const staged = Object.entries(held.drafts).flatMap(([tier, draft]) => {
-            const edit = draft?.doc?.fields?.[`/${home.path.join("/")}`]?.edit;
-            return edit ? [{ tier, value: edit.value ?? null, by: edit.by }] : [];
+            const cell = visible(draft?.doc?.fields?.[`/${home.path.join("/")}`]);
+            return cell ? [{ tier, ...cell }] : [];
           });
           return { value: saved?.value, by: saved?.source, ...(staged.length && { staged }) };
         }
         const kept = held.work?.doc?.[name];
-        const edit = (element === undefined ? kept : kept?.[subjectOf(element)])?.edit;
-        return edit ? { value: edit.value, by: edit.by } : undefined;
+        return visible(element === undefined ? kept : kept?.[subjectOf(element)]);
       },
       elements(name) {
-        return Object.entries(held.work?.doc?.[name] ?? {}).flatMap(([subject, cell]) =>
-          cell?.edit
-            ? [{ element: elementOf(subject), value: cell.edit.value, by: cell.edit.by }]
-            : [],
-        );
+        return Object.entries(held.work?.doc?.[name] ?? {}).flatMap(([subject, cell]) => {
+          const shown = visible(cell);
+          return shown ? [{ element: elementOf(subject), ...shown }] : [];
+        });
       },
       set: (name, value, at) => cells.edit([{ cell: name, value, at }]),
       edit: (changes, label) => inOrder(() => send(changes, label)),
@@ -1573,16 +1579,34 @@
         if (fields.has(id)) return fields.get(id);
         const kept = () => {
           const cell = cells.get(name, at);
-          return cell?.staged?.find((e) => e.tier === (at ?? "user") && e.value !== null) ?? cell;
+          return (
+            cell?.staged?.find(
+              (e) => e.tier === (at ?? "user") && (e.suggestion || e.value !== null),
+            ) ?? cell
+          );
         };
-        const now = () => String((part ? kept()?.value?.[part] : kept()?.value) ?? "");
+        const now = () => {
+          const cell = kept();
+          const value = (cell?.suggestion ?? cell)?.value;
+          return String((part ? value?.[part] : value) ?? "");
+        };
         let text, from, clash, trouble, sent;
         const field = {
+          get suggestion() {
+            return kept()?.suggestion;
+          },
           get text() {
             return text ?? (now() || null);
           },
           get says() {
-            if (!clash) return trouble ?? "";
+            if (!clash) {
+              if (text !== undefined || !field.suggestion) return trouble ?? "";
+              const proposed = now();
+              if (part && !proposed && !kept()?.value?.[part]) return "";
+              return proposed
+                ? `Pea proposes ${proposed} for ${label}.`
+                : `Pea proposes clearing ${label}.`;
+            }
             return `${label} ${from ? `changed to ${from}` : "was cleared"} while you were typing. Press ${clash} to ${text ? `save ${text}` : "clear it"}.`;
           },
           type(next) {
@@ -1616,7 +1640,7 @@
                 }
               }
               clash = trouble = undefined;
-              from = kept()?.by === "pea" ? typed : now();
+              from = field.suggestion ? typed : now();
               if (text === typed) text = undefined;
             };
             await inOrder(settle).catch((e) => text === typed && (trouble = e.message));

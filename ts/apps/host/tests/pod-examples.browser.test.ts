@@ -1,4 +1,5 @@
 import { gestures, openBrowser } from "@pe/browser";
+import type { CellLike } from "@pe/host-contracts/agent";
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,7 +153,8 @@ test.each(pages)(
               headers: { authorization: "Bearer pea-bearer" },
             })
           ).text,
-        ) as { revision: number; doc: Record<string, { edit?: { value: unknown; by: string } }> };
+        ) as { revision: number; doc: Record<string, CellLike> };
+      const proposed = async () => (await work(DOC_KEY)).doc[cell]?.suggestion;
       const stored = async (target: string = DOC_KEY) => (await work(target)).doc[cell]?.edit;
 
       await open();
@@ -212,23 +214,25 @@ test.each(pages)(
         input: { edits: [{ target: { at: "cell", product: pod, cell }, value: peas }] },
       });
       expect(edited.parsed, edited.text).toMatchObject({ ok: true, result: { ok: true } });
-      await expect.poll(stored).toMatchObject({ value: peas, by: "pea" });
-      await expect.poll(pageHolds).toMatchObject({ value: peas });
+      await expect.poll(proposed).toMatchObject({ value: peas, by: "pea" });
+      await expect
+        .poll(pageHolds)
+        .toMatchObject({ value: kept(third), by: "human", suggestion: { value: peas, by: "pea" } });
       expect(await value()).toBe(second);
       await leave();
       await expect.poll(said).toBe(clash);
-      expect(await stored()).toMatchObject({ value: peas });
+      expect(await proposed()).toMatchObject({ value: peas });
       expect(await value()).toBe(second);
       await input.shot(join(shots, `${pod}-${cell}-3-pea-changed-it.png`));
       await focus(box);
       await leave();
-      expect(await stored()).toMatchObject({ value: peas });
+      expect(await proposed()).toMatchObject({ value: peas });
       await focus(box);
       await input.press(saves);
       await expect.poll(stored).toMatchObject({ value: kept(second), by: "human" });
 
       await undo();
-      await expect.poll(stored).toMatchObject({ value: peas, by: "pea" });
+      await expect.poll(proposed).toMatchObject({ value: peas, by: "pea" });
       await expect.poll(value).toBe(String(peas));
       expect(await stored("doc-another-model")).toBeUndefined();
     } finally {

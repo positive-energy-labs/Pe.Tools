@@ -237,26 +237,24 @@
           return map;
         }, [snapshot]);
 
-        const activeEdits = useMemo(
-          () =>
-            Object.entries(snapshot?.doc?.targets ?? {}).filter(([, entry]) =>
-              Boolean(entry?.edit),
-            ),
-          [snapshot],
-        );
-
-        const peaProposals = useMemo(
-          () =>
-            activeEdits.filter(
-              ([, entry]) => entry.edit?.by === "pea" && !entry.edit?.acceptedBy,
-            ),
-          [activeEdits],
-        );
-
         const dataRows = useMemo(
           () => (schedule?.rows ?? []).filter((row) => row.kind === "Data"),
           [schedule],
         );
+
+        const scheduled = useMemo(() => {
+          const keys = new Map();
+          for (const row of dataRows) {
+            for (const binding of row.bindings ?? []) {
+              const target = bindingTargetOf(binding);
+              const staged = target && stagedByTarget.get(targetKeyOf(target));
+              if (staged) keys.set(staged.workKey, staged.entry);
+            }
+          }
+          return [...keys];
+        }, [dataRows, stagedByTarget]);
+        const activeEdits = scheduled.filter(([, entry]) => entry.edit);
+        const peaProposals = scheduled.filter(([, entry]) => entry.suggestion);
 
         const columns = useMemo(() => {
           if (!schedule) return [];
@@ -472,7 +470,7 @@
         const handlePreview = useCallback(async () => {
           setBusy(true);
           try {
-            const nextPlan = await params.plan();
+            const nextPlan = await params.plan({ targets: activeEdits.map(([key]) => key) });
             setPlan(nextPlan);
             setPutBackPlan(null);
             const count = nextPlan.writes?.length ?? 0;
@@ -492,7 +490,7 @@
           } finally {
             setBusy(false);
           }
-        }, [params]);
+        }, [params, activeEdits]);
 
         const handleApply = useCallback(async () => {
           if (!plan) return;
@@ -553,7 +551,7 @@
               const res = await params.edit(
                 peaProposals.map(([, entry]) => ({
                   target: entry.target,
-                  expectedVersion: cellEditVersion(entry.edit),
+                  expectedVersion: cellEditVersion(entry.suggestion),
                   review: decision,
                 })),
                 `${decision === "accept" ? "Accept" : "Reject"} Pea proposals`,
