@@ -369,10 +369,10 @@ createRoot(document.getElementById("root")!).render(<App />);
 `;
 
 async function openHarness() {
-  const webRoot = resolve(import.meta.dirname, "../../web");
-  const virtualEntry = resolve(webRoot, "__grid_interaction_harness__.tsx");
+  const harnessRoot = resolve(import.meta.dirname, "../../../packages/web-kernel");
+  const virtualEntry = resolve(harnessRoot, "__grid_interaction_harness__.tsx");
   const server = await createServer({
-    root: webRoot,
+    root: harnessRoot,
     configFile: false,
     logLevel: "error",
     define: {
