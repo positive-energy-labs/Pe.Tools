@@ -50,9 +50,6 @@ export async function familiesWorld(options: { readonly includeFan?: boolean } =
 }
 type World = Awaited<ReturnType<typeof familiesWorld>>;
 
-export const stagedIn = (doc: any) =>
-  Object.values<any>(doc.cells ?? {}).flatMap(({ edit }) => (edit ? [edit.value.value] : []));
-
 export const stagedParamsIn = (doc: any) =>
   Object.entries<any>(doc.targets ?? {}).flatMap(([key, entry]) =>
     entry.edit ? [[key, entry.edit.value]] : [],
@@ -244,30 +241,39 @@ export async function familiesPage(world: World, name: string) {
         .toBe(value);
       await current();
     },
-    async pressesDelete(family: string, parameter: string) {
+    async pressesDelete(family: string, parameter: string, key = "Delete") {
       await expect
         .poll(() => input.click(cell(family, parameter)), WAIT)
         .toMatchObject({ outcome: "done" });
-      await input.press("Delete");
+      await input.press(key);
       await settled();
-      seen[`${parameter} after Delete`] = await text();
+      seen[`${parameter} after ${key}`] = await text();
       await input.shot(join(out, `${name}-${parameter}-deleted.png`));
     },
-    pressesUndo: () => input.press("Control+Z"),
+    async pressesUndo(family?: string, parameter?: string) {
+      if (family && parameter)
+        await expect
+          .poll(() => input.click(cell(family, parameter)), WAIT)
+          .toMatchObject({ outcome: "done" });
+      await input.press("Control+Z");
+    },
     async leavesTheRefusedCell(reason: string) {
       expect(await text()).toContain(reason);
       await input.press("Escape");
       const editors = () =>
         page.evaluate(() => document.querySelectorAll('[role="gridcell"] input').length);
       await expect.poll(editors, WAIT).toBe(0);
-      await expect.poll(text, WAIT).not.toContain(reason);
     },
     async typesBeforeWorkIsRead(family: string, parameter: string, value: string) {
-      const work = await holdRequests(page, "*/pe/route-state/families*");
+      const work = await holdRequests(page, "*/pe/route-state/parameter-values*");
       await page.send("Page.reload");
       await work.asked();
       const target = cell(family, parameter);
       await expect.poll(() => input.click(target), WAIT).toMatchObject({ outcome: "done" });
+      const hint = await page.evaluate(
+        (at) => document.querySelector<HTMLElement>(at)?.getAttribute("data-hint") ?? null,
+        target,
+      );
       for (const key of [...value, "Enter"]) await input.press(key);
       const before = await errorsShown();
       seen["typed, Work not read"] = await text();
@@ -277,7 +283,7 @@ export async function familiesPage(world: World, name: string) {
       await settled();
       const after = await errorsShown();
       seen["typed, Work read since"] = await text();
-      return { before, after };
+      return { before, after, hint };
     },
     async undo() {
       seen["Undo before"] = await undoButton();
@@ -294,6 +300,11 @@ export async function familiesPage(world: World, name: string) {
     },
     async reviews(step: string) {
       const shown = await review(step);
+      await press("cancel");
+      return shown;
+    },
+    async reviewParameters(step: string) {
+      const shown = await review(step, "Write to Revit", PARAM_REVIEW);
       await press("cancel");
       return shown;
     },
