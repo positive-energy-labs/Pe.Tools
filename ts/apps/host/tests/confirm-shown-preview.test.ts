@@ -9,7 +9,7 @@ import { computeWriteSeal, sealDiff } from "@pe/host-core";
 import { PeaCliCommands } from "@pe/mcps";
 import { regionCode } from "@pe/rooms-contract/product";
 import { randomUUID } from "node:crypto";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { DOC_FENCE, DOC_KEY, rawHttp, SESSION_ID } from "./action-host.ts";
 import { bootNames, BOTH, HALL, KITCHEN } from "./confirm-shown-preview-world.ts";
@@ -36,8 +36,12 @@ const byCommandLine = async (host: Host): Promise<Sender> => {
   return async (key, input) => {
     const caller = mintContext({ kind: "human", via: "cli" });
     const said: string[] = [];
-    vi.stubEnv(HOST_CONTEXT_VARIABLE, reveal(caller));
-    const log = vi.spyOn(console, "log").mockImplementation((line) => void said.push(String(line)));
+    const previousContext = process.env[HOST_CONTEXT_VARIABLE];
+    const originalLog = console.log;
+    process.env[HOST_CONTEXT_VARIABLE] = reveal(caller);
+    console.log = (...args: unknown[]) => {
+      said.push(args.map(String).join(" "));
+    };
     try {
       await cli.hostCommand().subCommands!.call!.run!({
         values: { host: host.baseUrl, key, documentKey: DOC_KEY, request: JSON.stringify(input) },
@@ -45,8 +49,9 @@ const byCommandLine = async (host: Host): Promise<Sender> => {
     } catch (error) {
       said.push(error instanceof Error ? error.message : String(error));
     } finally {
-      log.mockRestore();
-      vi.unstubAllEnvs();
+      console.log = originalLog;
+      if (previousContext === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
+      else process.env[HOST_CONTEXT_VARIABLE] = previousContext;
       retireContext(caller);
     }
     return said.at(-1) ?? "";
