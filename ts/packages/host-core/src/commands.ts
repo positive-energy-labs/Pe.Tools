@@ -9,9 +9,9 @@ import {
   workKey,
   writePreviewSchema,
 } from "@pe/host-contracts/agent";
-import { canonicalJson, sameJson } from "./journal/json.ts";
+import { canonicalJson, overlaps, sameJson, setAt, valueAt } from "./journal/json.ts";
 import type * as S from "./services.ts";
-import { Refused, RevitRead } from "./services.ts";
+import { FeedDeps, Refused, RevitRead, WorkRead } from "./services.ts";
 import { sha256Hex } from "./sha256.ts";
 
 type WriteSeal = z.infer<typeof writeSealSchema>;
@@ -47,6 +47,53 @@ export function defineCommand<I, P = unknown>(
 
 const uniq = <T>(xs: ReadonlyArray<T>): T[] =>
   [...new Set(xs.map((v) => canonicalJson(v)))].sort().map((v) => JSON.parse(v) as T);
+
+export const consumedWorkSubset = Effect.fn("Command.consumedWorkSubset")(function* (
+  handle: A.WorkHandle,
+  doc: unknown,
+  paths: readonly A.WorkPath[],
+  liveRevision: number,
+) {
+  const read = yield* WorkRead;
+  const deps = yield* FeedDeps;
+  if (handle.revision !== liveRevision) {
+    const history = yield* read.history(handle.key);
+    if (
+      handle.revision > liveRevision ||
+      (history[0]?.base ?? liveRevision) > handle.revision ||
+      history.some(
+        ({ revision, record }) =>
+          revision > handle.revision &&
+          record.changes.some((change) => paths.some((path) => overlaps(change.path, path))),
+      )
+    )
+      return yield* refuse(
+        "preview.stale",
+        "A reviewed cell changed. Plan the current Work again.",
+      );
+  }
+  const expected = paths.reduce<unknown>((subset, path) => {
+    const cell = path.at(-1) === "edit" ? path.slice(0, -1) : path;
+    return setAt(subset, cell, valueAt(doc, cell));
+  }, {});
+  const cells = paths.map((path) => ({
+    work: handle.key,
+    path,
+    consumedAt: handle.revision,
+    valueHash: valueHashOf(valueAt(doc, path)),
+  }));
+  const probe = { handle, paths: paths.map((path) => [...path]) };
+  return {
+    consumed: { kind: "work" as const, probe, expected: z.json().parse(expected) },
+    cells,
+    matching: read.get(handle.key).pipe(
+      Effect.provideService(FeedDeps, deps),
+      Effect.map((live) =>
+        cells.map((cell) => valueHashOf(valueAt(live.doc, cell.path)) === cell.valueHash),
+      ),
+    ),
+  };
+});
 
 export function computeWriteSeal(a: {
   caller: WriteSeal["caller"];
@@ -165,7 +212,6 @@ export const selectPreviewReceipt = Effect.fn("Command.selectPreviewReceipt")(fu
       (r.target.session && r.target.session !== sessionId)
     )
       return false;
-    if (previewRef) return true;
     const handle = workHandleSchema.safeParse(r.input.work).data;
     return handle && workKey(handle.key) === workKey(work.key);
   });

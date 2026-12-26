@@ -219,7 +219,7 @@ async function openCellEditHarness() {
 }
 
 describe("Wave 0 shared-editing baseline witnesses", () => {
-  test.fails("W0-1: staging a type parameter on an instance row must send current.uniqueId on revit.apply.parameter-values", async () => {
+  test("W0-1: staging a type parameter on an instance row must send current.uniqueId on revit.apply.parameter-values", async () => {
     const instanceUid = uniqueIdSchema.parse("inst-fan-1");
     const subj = subjectCode({ keyKind: "UniqueId", key: instanceUid });
     let appliedEdits: RevitApplyParameterValues.Req.ParameterValueEdit[] = [];
@@ -312,10 +312,16 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     const apply = await h.runCmd("sheet.apply", handle, plan.id);
     expect(apply.state).toBe("succeeded");
     expect(appliedEdits).toHaveLength(1);
-    expect(appliedEdits[0]?.uniqueId).toBe("type-1");
+    expect(appliedEdits[0]).toMatchObject({
+      uniqueId: "type-1",
+      elementId: 200,
+      parameterId: -1001,
+      expected: { uniqueId: "type-1" },
+    });
+    expect(appliedEdits[0]).not.toHaveProperty("parameterName");
   });
 
-  test.fails("W0-2: partial failure in revit.apply.parameter-values retires only ok:true edits and keeps failed edits staged", async () => {
+  test("W0-2: partial failure in revit.apply.parameter-values retires only ok:true edits and keeps failed edits staged", async () => {
     const subjA = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse("inst-a") });
     const subjB = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse("inst-b") });
 
@@ -389,7 +395,7 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     expect(rows?.[subjB]?.edit?.value).toBe(550);
   });
 
-  test.fails("W0-3a: sheet.plan surfaces hidden type reach (types) from revit.detail.parameter-values", async () => {
+  test("W0-3a: sheet.plan surfaces hidden type reach (types) from revit.detail.parameter-values", async () => {
     const subj = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse("fan-1") });
     const reach = [
       {
@@ -437,7 +443,7 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     expect(result?.types).toEqual(reach);
   });
 
-  test.fails("W0-3b: applying Target A succeeds while an unrelated staged draft Target B stays untouched", async () => {
+  test("W0-3b: applying Target A succeeds while an unrelated staged draft Target B stays untouched", async () => {
     const subjA = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse("fan-a") });
     const subjB = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse("fan-b") });
 
@@ -503,7 +509,7 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     expect(rows?.[subjB]?.edit?.value).toBe(750);
   });
 
-  test.fails("W0-4a: put-back partial failure keeps the staged putBack restoration cell instead of retiring it", async () => {
+  test("W0-4a: put-back partial failure keeps the staged putBack restoration cell instead of retiring it", async () => {
     const world = fanWorld();
     const host = await bootFans(world);
     onTestFinished(() => host.close());
@@ -512,8 +518,9 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     const values = await host.written();
     expect(values).toHaveLength(2);
     world.held["equipment-flow"] = 95;
-
+    expect(world.live["equipment-flow"]).toBe(120);
     const result = await host.putBack(values);
+    expect(world.live["equipment-flow"]).toBe(95);
     expect(result.state, result.error).toBe("succeeded");
     expect(result.result.value.values).toMatchObject([{ putBack: true }, { putBack: false }]);
 
@@ -521,7 +528,7 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     expect(docAfter.putBack?.edit).toBeDefined();
   });
 
-  test.fails("W0-4b: put-back preview invokes a live Revit check against the current parameter value", async () => {
+  test("W0-4b: put-back preview invokes a live Revit check against the current parameter value", async () => {
     const world = fanWorld();
     const liveCalls: string[] = [];
     let tracking = false;
@@ -540,7 +547,7 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
 
     await host.write(120);
     const values = await host.written();
-    world.held["equipment-flow"] = 95;
+    world.live["equipment-flow"] = 95;
 
     await host.stage("Put back", [
       {
@@ -558,10 +565,11 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     ]);
 
     tracking = true;
-    await host.act("fans.plan-put-back", await host.workHandle());
+    const plan = await host.act("fans.plan-put-back", await host.workHandle());
     tracking = false;
 
-    expect(liveCalls.length).toBeGreaterThan(0);
+    expect(liveCalls).toContain("revit.detail.parameter-values");
+    expect(plan.error).toContain("The written value changed");
   });
 
   test.fails("W0-5a: cellEditor routes { at: 'parameter' } without a product binding into shared parameter-values Work", async () => {
@@ -629,7 +637,7 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     expect(dropParsed.success).toBe(true);
   });
 
-  test.fails("W0-6: work-timeline allows undoing step 2's unretired draft after a mixed gesture's receipt finishes incomplete", () => {
+  test("W0-6: work-timeline allows undoing step 2's unretired draft after a mixed gesture's receipt finishes incomplete", () => {
     const caller = { kind: "human" as const, via: "local" as const };
     const author = workAuthor(caller)!.key;
     const docKey = documentKeySchema.parse("w0-j5-doc");

@@ -206,15 +206,20 @@ export function projectWorks(
           });
         }
         const retired =
-          receipt.state === "succeeded" && Array.isArray(receipt.retirements)
+          (receipt.state === "succeeded" || receipt.state === "incomplete") &&
+          Array.isArray(receipt.retirements)
             ? receipt.retirements.flatMap((r) => (sameReceiptWork(r.work, key) ? r.paths : []))
             : [];
-        const unsettled = ["running", "unknown", "incomplete"].includes(receipt.state);
+        const unsettled = ["running", "unknown"].includes(receipt.state);
         const writing = (unsettled && receipt.boundRetirement?.cells) || [];
-        const paths = [
-          ...item.probe.paths,
-          ...writing.flatMap((cell) => (sameReceiptWork(cell.work, key) ? [cell.path] : [])),
-        ];
+        const paths =
+          receipt.state === "incomplete" ||
+          (receipt.state === "succeeded" && Array.isArray(receipt.retirements))
+            ? retired
+            : [
+                ...item.probe.paths,
+                ...writing.flatMap((cell) => (sameReceiptWork(cell.work, key) ? [cell.path] : [])),
+              ];
         return [{ receipt, item, retired, unsettled, paths }];
       }),
     );
@@ -246,7 +251,11 @@ export function projectWorks(
           .flatMap((e) => e.record.changes)
           .filter((c) => paths.some((p) => overlaps(c.path, p)));
         if (!matching.length) continue;
-        if (unsettled || (receipt.state === "succeeded" && receipt.effects.length))
+        if (
+          unsettled ||
+          receipt.state === "incomplete" ||
+          (receipt.state === "succeeded" && receipt.effects.length)
+        )
           barriers.push(receipt.id);
         if (
           landed ||
@@ -291,7 +300,15 @@ export function projectWorks(
         !!barrier &&
         !reason &&
         !editedLater &&
-        barriers.every((id) => receipts.some((r) => r.id === id && r.state === "succeeded")) &&
+        barriers.every((id) =>
+          consumed.some(
+            ({ receipt, item, retired }) =>
+              receipt.id === id &&
+              (receipt.state === "succeeded" ||
+                (receipt.state === "incomplete" &&
+                  retired.some((path) => item.probe.paths.some((p) => overlaps(path, p))))),
+          ),
+        ) &&
         pending.every((e) =>
           e.record.changes.every((c) =>
             consumed.some(
