@@ -217,6 +217,7 @@ test("a Pod uses the built Page UI and shared document Work through write and re
     await run(`window.plan = await p.plan({targets:[${JSON.stringify(typeId)}]})`),
   ).toMatchObject({
     previewOnly: true,
+    previewRef: expect.any(String),
     writes: [{ uniqueId: type.stableTargetId }],
   });
   expect(values.get(10)).toBe("A");
@@ -229,6 +230,7 @@ test("a Pod uses the built Page UI and shared document Work through write and re
   });
   expect(await run("window.restore = await p.planPutBack(written)")).toMatchObject({
     previewOnly: true,
+    previewRef: expect.any(String),
   });
   expect(await run("p.putBack(restore)")).toMatchObject({ value: { values: [{ putBack: true }] } });
   expect(values.get(10)).toBe("A");
@@ -255,11 +257,11 @@ test("a Pod uses the built Page UI and shared document Work through write and re
   });
   expect(JSON.parse(proposed.text)).toMatchObject({ ok: true });
   await expect
-    .poll(() => run("Object.values(p.targets).every(row => row.edit?.by === 'pea')"))
+    .poll(() => run("Object.values(p.targets).every(row => row.suggestion?.by === 'pea')"))
     .toBe(true);
   expect(
-    await run(`p.edit(Object.values(p.targets).map(({target, edit}) => ({
-    target, expectedVersion: pe.ui.cellEditVersion(edit), review: target.scope === "type" ? "accept" : "reject",
+    await run(`p.edit(Object.values(p.targets).map(({target, suggestion}) => ({
+    target, expectedVersion: pe.ui.cellEditVersion(suggestion), review: target.scope === "type" ? "accept" : "reject",
   })))`),
   ).toMatchObject({ ok: true });
   expect(stored().targets[typeId].edit).toMatchObject({
@@ -289,7 +291,7 @@ test("a Pod uses the built Page UI and shared document Work through write and re
   expect(
     await run(`{
     const { decisions } = await p.evidence();
-    const [citation] = decisions[0].inEffect.decision.citations;
+    const [citation] = decisions[0].waiting.decision.citations;
     const response = await fetch(p.citationUrl(citation));
     return response.text();
   }`),

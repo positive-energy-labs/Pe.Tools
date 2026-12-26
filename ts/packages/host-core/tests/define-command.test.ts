@@ -358,7 +358,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
               pair.apply,
               { work: { key: familiesWork, revision: seeded.revision } },
               by,
-              { id: "apply-2", target: docTarget },
+              { id: "apply-2", previewRef: "prev-1", target: docTarget },
             ),
           ),
         );
@@ -433,7 +433,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
           pair.apply,
           { work: { key: familiesWork, revision: seeded.revision } },
           by,
-          { id: "su-apply-1", target: docTarget },
+          { id: "su-apply-1", previewRef: "su-prev", target: docTarget },
         ),
       );
       expect(first.state).toBe("succeeded");
@@ -449,7 +449,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
             pair.apply,
             { work: { key: familiesWork, revision: seeded.revision } },
             by,
-            { id: "su-apply-2", target: docTarget },
+            { id: "su-apply-2", previewRef: "su-prev", target: docTarget },
           ),
         ),
       );
@@ -458,7 +458,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
   );
 
   effectTest(
-    "The latest matching plan governs implicit Apply across authors, including stale, refused and failed plans",
+    "Apply requires the exact receipt across authors, including stale, refused and failed plans",
     () =>
       Effect.gen(function* () {
         const host = yield* bootHost("latest-plan");
@@ -489,7 +489,8 @@ describe("defineCommand: bound edits and partial retirement", () => {
             }),
           );
           expect(newer.state).toBe(outcome === "failed" ? "failed" : "succeeded");
-          expect(yield* refusal(apply("implicit-" + outcome))).toBe(
+          expect(yield* refusal(apply("implicit-" + outcome))).toBe("preview.missing");
+          expect(yield* refusal(apply("named-" + outcome, newer.id))).toBe(
             outcome === "refused" ? "batch.empty" : "preview.stale",
           );
           expect(yield* journal.read({ id: "implicit-" + outcome })).toEqual([]);
@@ -607,7 +608,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
             pair.apply,
             { work: { key: familiesWork, revision: seeded.revision } },
             by,
-            { id: "ne-apply", target: docTarget, wait: false },
+            { id: "ne-apply", previewRef: "ne-prev", target: docTarget, wait: false },
           ),
         );
         yield* Deferred.await(holdA.started);
@@ -675,7 +676,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
             pair.apply,
             { work: { key: familiesWork, revision: seeded.revision } },
             by,
-            { id: "pc-apply", target: docTarget, wait: false },
+            { id: "pc-apply", previewRef: "pc-prev", target: docTarget, wait: false },
           ),
         );
         yield* Deferred.await(pause.reached);
@@ -750,7 +751,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
               pair.apply,
               { work: { key: familiesWork, revision: seeded.revision } },
               by,
-              { id: "cr-apply", target: docTarget, wait: false },
+              { id: "cr-apply", previewRef: "cr-prev", target: docTarget, wait: false },
             ),
           );
           yield* Deferred.await(pause.reached);
@@ -820,7 +821,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
             pair.apply,
             { work: { key: familiesWork, revision: seeded.revision } },
             by,
-            { id: "sb-apply", target: docTarget, wait: false },
+            { id: "sb-apply", previewRef: "sb-prev", target: docTarget, wait: false },
           ),
         );
         yield* Deferred.await(pause.reached);
@@ -889,7 +890,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
             pairA.apply,
             { work: { key: familiesWork, revision: seedA.revision } },
             by,
-            { id: "a-apply", target: docTarget },
+            { id: "a-apply", previewRef: "shared-prev-id", target: docTarget },
           ),
         );
         expect(doneA.state).toBe("succeeded");
@@ -918,7 +919,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
             pairB.apply,
             { work: { key: familiesWork, revision: seedB.revision } },
             by,
-            { id: "b-apply-2", target: docTarget },
+            { id: "b-apply-2", previewRef: "shared-prev-id", target: docTarget },
           ),
         );
         expect(doneB.state).toBe("incomplete");
@@ -1564,7 +1565,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
             pairFail.apply,
             { work: { key: familiesWork, revision: seedFail.revision } },
             by,
-            { id: "f3-apply", target: docTarget },
+            { id: "f3-apply", previewRef: "f3-prev", target: docTarget },
           ),
         );
         expect(failRes.state).toBe("incomplete");
@@ -1596,7 +1597,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
             pairMid.apply,
             { work: { key: familiesWork, revision: seedMid.revision } },
             by,
-            { id: "cm-apply", target: docTarget, wait: false },
+            { id: "cm-apply", previewRef: "cm-prev", target: docTarget, wait: false },
           ),
         );
         yield* Deferred.await(pauseMid.reached);
@@ -1643,7 +1644,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
             pairG13.apply,
             { work: { key: familiesWork, revision: seedG13.revision } },
             by,
-            { id: "g13-apply", target: docTarget, wait: false },
+            { id: "g13-apply", previewRef: "g13-prev", target: docTarget, wait: false },
           ),
         );
         yield* Deferred.await(pauseG13.reached);

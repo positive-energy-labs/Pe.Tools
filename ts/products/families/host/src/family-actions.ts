@@ -1092,7 +1092,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
         catch: (error) => refused(error instanceof Error ? error.message : String(error)),
       }),
     );
-    const reference = ctx.previewRef ?? ctx.admissionId;
+    const reference = ctx.admissionId;
     const pods = yield* deps.pods(opening.target);
     const directory = yield* deps.runDirectory(input.pod, pods);
     return {

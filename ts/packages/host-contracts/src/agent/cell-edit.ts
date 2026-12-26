@@ -18,6 +18,7 @@ const cellWriteSchema = z.union([
 ]);
 export type CellWrite = z.output<typeof cellWriteSchema>;
 export const cellEditRequestSchema = z.strictObject({
+  asked: z.literal(true).optional(),
   product: z.string().min(1).optional(),
   into: z
     .discriminatedUnion("kind", [

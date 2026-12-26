@@ -167,7 +167,7 @@ async function headless() {
     read: () => call("pe_read", route),
     settings: () => call("pe_read", "route:settings"),
     edit: (edits: object[], revision: number, seen: WorkHandle[] = [], refused = false) =>
-      call("pe_do", route + ".edit", { edits, seen }, revision, refused),
+      call("pe_do", route + ".edit", { asked: true, edits, seen }, revision, refused),
     sheet: (name: string, input: object = {}, refused = false) =>
       call(
         ["apply", "put-back"].includes(name) ? "pe_do" : "pe_read",
@@ -194,6 +194,7 @@ test("Pea discovers, corrects and writes one type, reopens SQLite and restores o
     ...["plan", "apply", "written", "plan-put-back", "put-back"].map((name) => "op:sheet." + name),
   ])
     expect(await h.call("pe_find", capability)).toMatchObject([{ key: capability }]);
+  expect(JSON.stringify(await h.call("pe_find", "op:sheet.apply"))).toContain("previewRef");
   expect((await h.read()).handle).toEqual({ key, revision: 0 });
   await h.edit(
     [
@@ -219,7 +220,7 @@ test("Pea discovers, corrects and writes one type, reopens SQLite and restores o
     types: [{ affectedCount: 6 }],
     writes: [{ uniqueId: canonical.stableTargetId }],
   });
-  const applied = await h.sheet("apply", input);
+  const applied = await h.sheet("apply", { ...input, previewRef: plan.id });
   expect(h.model.writes).toHaveLength(1);
   expect(h.model.raw).toBe("450");
   expect(h.sql(key.route).targets[id].edit).toBeUndefined();
@@ -232,18 +233,20 @@ test("Pea discovers, corrects and writes one type, reopens SQLite and restores o
   await h.call(
     "pe_do",
     route + ".edit",
-    { patches: [{ path: ["putBack", "edit"], value: { value: { values } } }] },
+    { asked: true, patches: [{ path: ["putBack", "edit"], value: { value: { values } } }] },
     (await h.read()).revision,
   );
   const restore = { work: (await h.read()).handle };
-  await h.sheet("plan-put-back", restore);
+  const before = await h.sheet("plan-put-back", restore);
   h.model.raw = "467";
-  expect(JSON.stringify(await h.sheet("put-back", restore, true))).toContain("changed");
+  expect(
+    JSON.stringify(await h.sheet("put-back", { ...restore, previewRef: before.id }, true)),
+  ).toContain("changed");
   expect(h.model.raw).toBe("467");
   expect(h.model.writes).toHaveLength(1);
   h.model.raw = "450";
-  await h.sheet("plan-put-back", restore);
-  await h.sheet("put-back", restore);
+  const next = await h.sheet("plan-put-back", restore);
+  await h.sheet("put-back", { ...restore, previewRef: next.id });
   expect(h.model.raw).toBe("500");
   expect((await h.sheet("written")).result.values).toEqual([]);
   expect(h.sql(key.route).putBack.edit).toBeUndefined();
@@ -308,14 +311,14 @@ test("J5 mixed paste refuses stale, locked and invalid cells, retains the failed
   expect(h.sql("settings").fields["/designFriction"].edit.gesture).toBe(
     h.sql(key.route).targets[id].edit.gesture,
   );
-  await h.sheet("plan", input);
+  const locked = await h.sheet("plan", input);
   h.model.locked = true;
-  await h.sheet("apply", input, true);
+  await h.sheet("apply", { ...input, previewRef: locked.id }, true);
   expect(h.model.writes).toHaveLength(0);
   h.model.locked = false;
-  await h.sheet("plan", input);
+  const planned = await h.sheet("plan", input);
   h.model.race = true;
-  const failed = await h.sheet("apply", input, true);
+  const failed = await h.sheet("apply", { ...input, previewRef: planned.id }, true);
   expect(failed.result).toMatchObject({
     state: "incomplete",
     result: { parameters: { applied: 1 }, settings: { ok: false, error: expect.any(String) } },
@@ -354,8 +357,8 @@ test("mixed apply saves only the selected firm fields and retires the confirmed 
   );
   const settings = { work: (await h.settings()).handle, fields: ["/designFriction"] };
   const input = { work: (await h.read()).handle, settings, targets: [id] };
-  await h.sheet("plan", input);
-  expect(await h.sheet("apply", input)).toMatchObject({
+  const planned = await h.sheet("plan", input);
+  expect(await h.sheet("apply", { ...input, previewRef: planned.id })).toMatchObject({
     state: "succeeded",
     result: { parameters: { applied: 1 }, settings: { ok: true } },
   });
@@ -405,7 +408,9 @@ test("the built Pea plugin discovers, stages and reads back shared Work without 
   expect(read.parsed, read.text).toMatchObject({
     ok: true,
     result: {
-      doc: { targets: { [id]: { edit: { by: "pea", value: { value: "410", unit: "CFM" } } } } },
+      doc: {
+        targets: { [id]: { suggestion: { by: "pea", value: { value: "410", unit: "CFM" } } } },
+      },
     },
   });
 }, 60000);

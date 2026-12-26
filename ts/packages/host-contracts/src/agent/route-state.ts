@@ -157,6 +157,7 @@ const historyMetaRefusalCodes = ["invalid_meta", "meta_too_large"] as const;
 export type HistoryMetaRefusalCode = (typeof historyMetaRefusalCodes)[number];
 
 export const workWriteSchema = z.object({
+  asked: z.literal(true).optional(),
   causalParent: z.string().min(1).optional(),
   label: z.string().trim().min(1).optional(),
   meta: historyMetaSchema.optional(),

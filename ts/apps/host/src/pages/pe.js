@@ -404,7 +404,7 @@
     const row = await act(key, input, expectedDocument);
     if (row.state !== "succeeded")
       throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
-    return row.result;
+    return row.result?.previewOnly ? { ...row.result, previewRef: row.id } : row.result;
   };
 
   const scriptKey = (path) => {
@@ -1277,7 +1277,11 @@
       input,
     });
     const apply = async (command, plan) => {
-      const result = await pe.do(command, plan.input, plan.seal.documentMark);
+      const result = await pe.do(
+        command,
+        { ...plan.input, previewRef: plan.previewRef },
+        plan.seal.documentMark,
+      );
       await refresh();
       return result;
     };

@@ -217,7 +217,12 @@ const runInputSchema = z.object({
       "File Work address <home>/<path>, for a route whose Work is one file (route:pods, route:settings). Pods: pod:<id>/<member path> from op:pod.list. Settings: user, firm or project:<id>, then Settings/<owner>.json.",
     ),
   key: z.string().min(1).describe("A capability key from pe_find."),
-  input: z.unknown().optional().describe("Matches the row's input schema."),
+  input: z
+    .unknown()
+    .optional()
+    .describe(
+      "Matches the row's input schema. Pass asked: true only for explicitly requested named edits. For writes with a plan, pass its receipt id as previewRef.",
+    ),
   documentKey: Agent.documentKeySchema
     .optional()
     .describe("Required for document capabilities. Use the key returned by pe_find."),
@@ -765,6 +770,7 @@ async function dispatch(
             body: Agent.cellEditRequestSchema.parse({
               product: parsed.route,
               edits: payload.edits,
+              asked: payload.asked,
               into: payload.into,
               seen: [
                 { key, revision: input.expectedRevision },
@@ -808,6 +814,7 @@ async function dispatch(
           );
         const res = await routeFetch(host, parsed.route, scope.query, {
           patches,
+          asked: payload.asked,
           expectedRevision: input.expectedRevision,
           press: null,
           kind: "apply",

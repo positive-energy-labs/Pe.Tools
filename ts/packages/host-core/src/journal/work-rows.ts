@@ -174,6 +174,7 @@ function changesBetween(
 ): Change[] {
   const atomic =
     path.at(-1) === "edit" ||
+    path.at(-1) === "suggestion" ||
     (path.length === 2 && (path[0] === "excluded" || path[0] === "findings"));
   if (
     !atomic &&

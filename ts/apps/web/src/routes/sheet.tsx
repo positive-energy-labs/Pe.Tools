@@ -24,14 +24,15 @@ import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const PTR = "/designFriction";
 const FIRM_TGT = { at: "setting", tier: "firm", owner: "ducts", path: ["designFriction"] } as const;
-const works = {
+const works = (showFirm: boolean) => ({
   settings: {
     route: "settings" as const,
     schema: A.settingsRouteState.schema,
     restoreLabel: "Restore Settings",
-    bind: () => ({ file: { home: "firm" as const, path: "Settings/ducts.json" } }),
+    bind: () =>
+      showFirm ? { file: { home: "firm" as const, path: "Settings/ducts.json" } } : null,
   },
-};
+});
 type Snap = ReturnType<typeof A.scheduleGridSnapshotSchema.parse>;
 type Target = Snap["rows"][number]["bindings"][number]["targets"][number];
 type GridRow = { kind: "s"; id: string; row: Snap["rows"][number] } | { kind: "f"; id: string };
@@ -73,17 +74,27 @@ export const Route = createFileRoute("/sheet")({
 const sheetWork = parameterValuesWorkSpec("Restore Sheet");
 
 export function SheetRoute() {
-  return <WorkRoute route="schedules" work={sheetWork} works={works} screen={useSheetScreen} />;
+  const [showFirm, show] = useState(false);
+  return (
+    <WorkRoute
+      route="schedules"
+      work={sheetWork}
+      works={works(showFirm)}
+      screen={(s) => useSheetScreen(s, showFirm, () => show(!showFirm))}
+    />
+  );
 }
 
 function useSheetScreen(
-  s: WorkSurface<"schedules", typeof A.parameterValuesDocSchema, typeof works>,
+  s: WorkSurface<"schedules", typeof A.parameterValuesDocSchema, ReturnType<typeof works>>,
+  showFirm: boolean,
+  toggle: () => void,
 ): WorkView {
   const { page, patch, target, document } = s.place;
   const gridRef = useRef<G.GridHandle>(null);
   const [st, setSt] = useState(EMPTY);
   const [filter, setFilter] = useState("");
-  const [showFirm, setShowFirm] = useState(false);
+
   const [tick, setTick] = useState(0);
   const staging = useGridStaging(s.onWorkOutcome, s.say);
   const [activeRow, setActiveRow] = useState<string | null>(null);
@@ -117,26 +128,34 @@ function useSheetScreen(
     ? data.filter((r) => terms.some((t) => r.values.join(" ").toLowerCase().includes(t)))
     : data;
   const sw = s.works.settings;
-  const firmEdit = sw.doc?.fields?.[PTR]?.edit ?? null;
-  const firmOn = showFirm || firmEdit !== null;
+  const firm = showFirm ? sw.doc?.fields?.[PTR] : null;
+  const firmEdit = firm?.edit;
+  const firmScope = { fields: { [PTR]: firm } };
   const setCol = `${data[0]?.bindings.find((b) => b.isEditable)?.columnNumber ?? cols[1]?.key ?? ""}`;
   const rows: GridRow[] = [
     ...visible.map((row) => ({ kind: "s" as const, id: `row:${row.rowNumber}`, row })),
-    ...(firmOn ? [{ kind: "f" as const, id: `setting:${PTR}` }] : []),
+    ...(showFirm ? [{ kind: "f" as const, id: `setting:${PTR}` }] : []),
   ];
   const targets = s.work.doc?.targets ?? {};
-  const visTargets = [
+  const visibleKeys = [
     ...new Set(
       visible.flatMap((r) =>
         r.bindings.flatMap((b) => {
-          const c = b.targets.length === 1 ? canon(b.targets[0]) : null;
+          const c =
+            cols.some((col) => col.key === String(b.columnNumber)) && b.targets.length === 1
+              ? canon(b.targets[0])
+              : null;
           const k = c ? A.canonicalTargetKey(c) : "";
-          return k && targets[k]?.edit ? [k] : [];
+          return k && targets[k] ? [k] : [];
         }),
       ),
     ),
   ];
-  const excluded = Object.values(targets).filter((e) => e.edit != null).length - visTargets.length;
+  const visTargets = visibleKeys.filter((k) => targets[k]?.edit);
+  const scope = { targets: Object.fromEntries(visibleKeys.map((k) => [k, targets[k]])) };
+  const excluded =
+    Object.values(targets).filter((e) => e.edit != null || e.suggestion).length -
+    visibleKeys.filter((k) => targets[k]?.edit || targets[k]?.suggestion).length;
   const words = cellWords(A.PARAMETER_VALUES_ROUTE);
   const cellOf = (row: GridRow, col: string): [G.GridCellData, A.CellWrite["target"]?, Target?] => {
     if (row.kind === "f") {
@@ -189,7 +208,7 @@ function useSheetScreen(
     const n = (ts ?? []).reduce((a, t) => a + (t.affectedCount ?? 0), 0);
     const head = `${ws.length} ${ws.length === 1 ? "write" : "writes"}${n ? ` affecting ${n} placed elements` : ""}`;
     return {
-      sentence: [unreviewedNote(s.work.doc), head, excluded > 0 && `${excluded} unrelated excluded`]
+      sentence: [unreviewedNote(scope), head, excluded > 0 && `${excluded} unrelated excluded`]
         .filter(Boolean)
         .join(" · "),
       rows: [
@@ -236,12 +255,7 @@ function useSheetScreen(
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
-          <Button
-            kind="quiet"
-            label="Firm setting"
-            pressed={firmOn}
-            onPress={() => setShowFirm((v) => !v)}
-          />
+          <Button kind="quiet" label="Firm setting" pressed={showFirm} onPress={toggle} />
           <span className="font-mono text-small text-ink-2">{`${visible.length}/${data.length}`}</span>
         </div>
         {empty ? (
@@ -272,11 +286,22 @@ function useSheetScreen(
     <Pane id="evidence" title="Review & evidence" scroll="auto">
       <ReviewList
         work={s.work}
+        scope={scope}
         words={words}
         current={cur}
         readOnly={s.readOnly}
         onOutcome={s.onWorkOutcome}
       />
+      {firm?.suggestion && (
+        <ReviewList
+          work={sw}
+          scope={firmScope}
+          words={cellWords("settings")}
+          current={() => undefined}
+          readOnly={s.readOnly}
+          onOutcome={s.onWorkOutcome}
+        />
+      )}
       {target && document && (
         <RecordedDecisions
           key={document}
@@ -298,7 +323,12 @@ function useSheetScreen(
         label="Write to Revit"
         target={target}
         work={s.work}
-        refusal={s.writeRefusal ?? (!visTargets.length ? "Nothing staged in view" : null)}
+        refusal={
+          s.writeRefusal ??
+          unreviewedNote(scope) ??
+          unreviewedNote(firmScope, " in Firm settings") ??
+          (!visTargets.length ? "Nothing staged in view" : null)
+        }
         prepare={async () => ({
           work: { key: s.work.key, revision: s.work.revision },
           targets: visTargets,

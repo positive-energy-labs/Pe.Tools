@@ -214,7 +214,12 @@ export function useCommand(submit: SubmitCommand = submitAction) {
       if (outcome.kind !== "done") return settle(outcome);
       const preview = writePreviewSchema.safeParse(outcome.result);
       return preview.success
-        ? settle(outcome, { command, target, input, preview: preview.data })
+        ? settle(outcome, {
+            command,
+            target,
+            input: { ...input, previewRef: outcome.id },
+            preview: preview.data,
+          })
         : settle({ kind: "failed", id: outcome.id, error: "The plan is not a write preview" });
     },
     [send],

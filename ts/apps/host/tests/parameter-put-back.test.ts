@@ -154,7 +154,10 @@ async function boot(held: Record<string, Held>) {
   const putBack = async (values: Parameters<typeof planBack>[0]) => {
     const plan = await planBack(values);
     expect(plan.state).toBe("succeeded");
-    return host.run(puttingBack("fans.put-back"), await host.workHandle());
+    return host.run(puttingBack("fans.put-back"), {
+      ...(await host.workHandle()),
+      previewRef: plan.id,
+    });
   };
   return { ...world, written, putBack, planBack };
 }

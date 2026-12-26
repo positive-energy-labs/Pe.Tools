@@ -50,10 +50,13 @@ async function reviewed() {
         })),
       ),
     async apply(request: object = {}) {
-      const preview = await world.run("families.apply.preview", request);
+      const previewRef = crypto.randomUUID();
+      const preview = await world.run("families.apply.preview", request, previewRef);
       if (preview.state === "refused")
         return { state: "refused", error: JSON.parse(preview.error).error.message as string };
-      return preview.state === "succeeded" ? world.run("families.apply", request) : preview;
+      return preview.state === "succeeded"
+        ? world.run("families.apply", { ...request, previewRef })
+        : preview;
     },
   };
 }
@@ -99,12 +102,15 @@ const MODEL = ["cells", familyCellKey({ familyName: SUPPLY, typeName: TYPE, para
 test.each([
   ["the patch", ["patch", "edit"], { Model: "SD-24" }],
   ["a person's grid edit", [...MODEL, "edit"], { Manufacturer: "Acme" }],
-])("Pea removes %s and Apply writes what is left", async (_, path, left) => {
+])("Only the author removes %s and Apply writes what is left", async (_, path, left) => {
   const world = await reviewed();
   await world.peaStages([{ path: ["patch", "edit"], value: { value: source([SUPPLY]) } }]);
   await world.edits({ [SUPPLY]: "SD-24" });
   expect(await world.apply()).not.toMatchObject({ state: "succeeded" });
-  await world.peaStages([{ path }]);
+  if (path[0] === "cells") {
+    await expect(world.peaStages([{ path }])).rejects.toThrow();
+    await world.host.stage("families", [{ path }]);
+  } else await world.peaStages([{ path }]);
   expect(await world.apply()).toEqual({ state: "succeeded", error: "" });
   expect(world.applied).toEqual([{ families: [SUPPLY], types: { [TYPE]: left } }]);
 });

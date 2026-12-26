@@ -120,10 +120,11 @@ async function open(dir = folder()) {
     );
   };
   const view = async () => (await ws.view(key, key.route))!;
-  const put = async (by: Writer, patches: RouteStatePatch[], press = "same") => {
+  const put = async (by: Writer, patches: RouteStatePatch[], press = "same", asked?: true) => {
     const result = await ws.write(key, key.route, by, {
       kind: "apply",
       press,
+      asked,
       patches,
       expectedRevision: (await view()).revision,
     });
@@ -269,7 +270,11 @@ test("two people, two threads, two threads acting through Pages and equally labe
       const { write } = await h.put(by, [cell(String(i), i)]);
       expect(write.author).toBe(ids[i]);
       expect(write.by).toBe(authors[i]!.by);
-      expect(write.patches[0]?.value).toMatchObject({ by: write.by, base: i, value: i });
+      expect(write.patches.find((p) => p.value != null)?.value).toMatchObject({
+        by: write.by,
+        base: i,
+        value: i,
+      });
     }
     const before = await Promise.all(first.map(h.read));
     const steps = before.map((t) => t.undo && "step" in t.undo && t.undo.step);
@@ -308,7 +313,9 @@ test("two people, two threads, two threads acting through Pages and equally labe
       expect(await h.step(by, "redo", redo[i]!.redo!)).toMatchObject({ ok: true });
     }
     const doc = schema.parse((await h.view()).doc);
-    expect(Object.values(doc.rows.a!).map((c) => c.edit?.by)).toEqual(authors.map((a) => a.by));
+    expect(Object.values(doc.rows.a!).map((c) => (c.edit ?? c.suggestion)?.by)).toEqual(
+      authors.map((a) => a.by),
+    );
     await expect(
       h.mint({
         kind: "external-mcp",
@@ -494,7 +501,7 @@ test("a foreign action arriving after selection blocks the recorded inverse unti
     const me = await h.mint(thread("review", "first")),
       them = await h.mint(other);
     const journal = Context.get(h.ctx, ActionJournal);
-    const first = await h.put(me, [cell("left", 1)]);
+    const first = await h.put(me, [cell("left", 1)], "authorized", true);
     const expected = (await h.read(me)).undo!;
     const begin = async (
       id: string,

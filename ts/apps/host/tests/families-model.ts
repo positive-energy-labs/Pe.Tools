@@ -550,13 +550,13 @@ export async function familiesHost(
   pods.root = join(host.userHome, "Pods");
   const pea = await host.pea();
   const at = { documentKey: DOC_KEY, session: SESSION_ID };
-  const peaStages = async (patches: { path: string[]; value?: unknown }[]) => {
+  const peaStages = async (patches: { path: string[]; value?: unknown }[], asked = true) => {
     const { revision: expectedRevision } = await host.work("families");
     const said = await pea.callTool("pe_do", {
       key: "route:families.edit",
       ...at,
       expectedRevision,
-      input: { patches },
+      input: { patches, ...(asked && { asked: true }) },
     });
     expect(said.parsed, said.text).toMatchObject({ ok: true });
   };

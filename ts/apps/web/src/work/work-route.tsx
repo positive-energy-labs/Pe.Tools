@@ -185,7 +185,11 @@ function stripWorkStamps(value: unknown, parentKey?: string): unknown {
   if (!value || typeof value !== "object") return value;
   const out: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value))
-    if (key !== "invalid" && !(parentKey === "edit" && HOST_STAMPS.some((s) => s === key)))
+    if (
+      key !== "invalid" &&
+      key !== "suggestion" &&
+      !(parentKey === "edit" && HOST_STAMPS.some((s) => s === key))
+    )
       out[key] = stripWorkStamps(child, key);
   return out;
 }
@@ -266,7 +270,7 @@ export async function restoreRecordedWorks(
 }
 
 function unusedValue(words: CellWords, { path, stored }: WorkProblem) {
-  const edit = path.indexOf("edit");
+  const edit = path.findIndex((key) => key === "edit" || key === "suggestion");
   const cell = edit < 0 ? path : path.slice(0, edit);
   const value = z.object({ value: z.unknown() }).safeParse(stored).data?.value ?? stored;
   return `${words.label(cell)}: the stored value ${sayValue(value)} is not one it takes now, so it is not used. Type a new value or undo the edit that stored it.`;

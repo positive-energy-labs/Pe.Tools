@@ -3,7 +3,6 @@ import {
   canonicalTargetSchema,
   isRecord,
   measuredValueSchema,
-  unreviewed,
   type CanonicalTarget,
   type Change,
 } from "@pe/host-contracts/agent";
@@ -126,13 +125,14 @@ interface Field {
   readonly path: Path;
   readonly value: unknown;
   readonly edit?: Change;
+  readonly suggestion?: Change;
   readonly parameterName?: string;
   readonly target?: CanonicalTarget;
 }
 function fieldsOf(node: unknown, path: Path = []): Field[] {
   if (node === undefined) return [];
   if (!isRecord(node) || (path.length && !Object.keys(node).length)) return [{ path, value: node }];
-  if (path.length && Object.hasOwn(node, "edit")) {
+  if (path.length && ("edit" in node || "suggestion" in node)) {
     const edit = (node.edit ?? undefined) as Change | undefined;
     const target = canonicalTargetSchema.safeParse(node.target).data;
     const observedName =
@@ -146,6 +146,7 @@ function fieldsOf(node: unknown, path: Path = []): Field[] {
         path,
         value: edit?.delete ? "cleared" : edit?.value,
         ...(edit && { edit }),
+        ...(isRecord(node.suggestion) && { suggestion: node.suggestion as Change }),
         ...(parameterName && { parameterName }),
         ...(target && { target }),
       },
@@ -209,18 +210,20 @@ export function workRows(words: CellWords, left: unknown, right: unknown) {
 
 export interface Proposal {
   readonly path: readonly [string, ...string[]];
-  readonly edit: Change;
+  readonly suggestion: Change;
+  readonly edit?: Change;
   readonly target?: CanonicalTarget;
   readonly parameterName?: string;
 }
 export function proposals(doc: unknown): readonly (readonly Proposal[])[] {
   const groups = new Map<string, Proposal[]>();
-  for (const { path, edit, target, parameterName } of fieldsOf(doc))
-    if (unreviewed(edit)) {
-      const id = edit.gesture ?? edit.at ?? "";
+  for (const { path, edit, suggestion, target, parameterName } of fieldsOf(doc))
+    if (suggestion) {
+      const id = suggestion.gesture ?? suggestion.at ?? "";
       const proposal: Proposal = {
         path: path.map(String) as [string, ...string[]],
         edit,
+        suggestion,
         ...(target && { target }),
         ...(parameterName && { parameterName }),
       };

@@ -685,7 +685,7 @@ describe("Sheet atomic locked-cell refusal and clear vs drop intent", () => {
 });
 
 describe("ReviewList exact expectedVersion and parameter-values copy", () => {
-  test("reviewWrites attaches exact cellEditVersion(edit) for parameter-values, settings, and product cells", () => {
+  test("reviewWrites attaches exact cellEditVersion(suggestion) for parameter-values, settings, and product cells", () => {
     const paramEdit: Change = {
       value: {
         value: "450",
@@ -702,7 +702,7 @@ describe("ReviewList exact expectedVersion and parameter-values copy", () => {
         [FAN_TYPE_KEY]: {
           target: FAN_TYPE_TARGET,
           name: "Airflow",
-          edit: paramEdit,
+          suggestion: paramEdit,
         },
       },
     };
@@ -728,7 +728,7 @@ describe("ReviewList exact expectedVersion and parameter-values copy", () => {
     ]);
 
     const settingEdit: Change = { value: 2.5, by: "pea", at: "2026-12-26T00:01:00.000Z", base: 4 };
-    const [settingGroup] = proposals({ fields: { "/defaultEsp": { edit: settingEdit } } });
+    const [settingGroup] = proposals({ fields: { "/defaultEsp": { suggestion: settingEdit } } });
     expect(reviewWrites(SETTINGS_KEY, settingGroup!, "accept")).toEqual([
       {
         target: { at: "setting", tier: "firm", owner: "fans", path: ["defaultEsp"] },
@@ -740,7 +740,7 @@ describe("ReviewList exact expectedVersion and parameter-values copy", () => {
     const fansKey = bindWork("fans", DOC_A);
     const fanEdit: Change = { value: 420, by: "pea", at: "2026-12-26T00:02:00.000Z", base: 1 };
     const [fanGroup] = proposals({
-      equipmentFlows: { [`UniqueId:${INST_UID}`]: { edit: fanEdit } },
+      equipmentFlows: { [`UniqueId:${INST_UID}`]: { suggestion: fanEdit } },
     });
     expect(reviewWrites(fansKey, fanGroup!, "accept")).toEqual([
       {

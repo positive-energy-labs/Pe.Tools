@@ -49,10 +49,11 @@ async function write(patch: {
   const asked = source(patch.select, patch.schema);
   const named = familyNames ? { sources: [{ source: asked, familyNames }] } : { source: asked };
   const request = patch.staged ? {} : named;
-  const preview = await world.run("families.apply.preview", request);
+  const previewRef = crypto.randomUUID();
+  const preview = await world.run("families.apply.preview", request, previewRef);
   const applied =
     preview.state === "succeeded"
-      ? await world.run("families.apply", request)
+      ? await world.run("families.apply", { ...request, previewRef })
       : { state: "not sent" };
   return {
     error: preview.error,
@@ -165,8 +166,15 @@ test("a grid edit writes its own family", async () => {
       value: { value: { value: `${familyName} 2`, storageType: "String" } },
     })),
   );
-  expect(await world.run("families.apply.preview")).toEqual({ state: "succeeded", error: "" });
-  expect(await world.run("families.apply")).toEqual({ state: "succeeded", error: "" });
+  const previewRef = crypto.randomUUID();
+  expect(await world.run("families.apply.preview", {}, previewRef)).toEqual({
+    state: "succeeded",
+    error: "",
+  });
+  expect(await world.run("families.apply", { previewRef })).toEqual({
+    state: "succeeded",
+    error: "",
+  });
   expect(world.applied).toEqual(
     [GRILLE, SUPPLY].map((family) => ({
       families: [family],

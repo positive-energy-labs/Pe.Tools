@@ -31,8 +31,8 @@ export const workCell = (
   product: string,
   path: readonly [string, ...string[]],
 ): Extract<CellTarget, { at: "cell" }> =>
-  path.length === 1
-    ? { at: "cell", product, cell: path[0] }
+  path.length === 1 || path.at(-1) === ""
+    ? { at: "cell", product, cell: path.join(".") }
     : { at: "cell", product, cell: path.slice(0, -1).join("."), subject: path.at(-1)! };
 
 export function workCellAt(

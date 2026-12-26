@@ -30,6 +30,8 @@ import type {
 } from "@pe/host-contracts/agent";
 import {
   documentChangeSpanSchema,
+  suggestionsWaiting,
+  isRecord,
   normalizePersistedReceipt,
   retainedAttempt,
   workKeySchema,
@@ -82,7 +84,7 @@ import {
 import { FactClock } from "../reads/fact-clock.ts";
 import { workInput } from "../selection/inputs.ts";
 import { sha256Hex } from "../sha256.ts";
-import { canonicalJson, sameJson, valueAt, workAddress } from "./json.ts";
+import { canonicalJson, sameJson, valueAt, workAddress, overlaps } from "./json.ts";
 import { projectWorks } from "./work-timeline.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
 import {
@@ -597,6 +599,31 @@ function remark(db: CoreDb, draft: Draft, ran: boolean) {
 
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, status, message });
+function workRefusal(db: CoreDb, draft: Draft) {
+  if (!draft.effects.length && !draft.previewRef) return null;
+  for (const item of draft.consumes) {
+    if (item.kind !== "work") continue;
+    const { handle, paths } = item.probe;
+    const live = readWork(db, handle.key);
+    const scope = paths.map((path) => (path.at(-1) === "edit" ? path.slice(0, -1) : path));
+    const cells = scope.length ? scope.map((path) => valueAt(live.doc, path)) : live.doc;
+    if (suggestionsWaiting(cells))
+      return refuse(
+        "work.suggestions-waiting",
+        `Review Pea’s values in ${handle.key.route} before writing.`,
+      );
+    if (live.revision === handle.revision) continue;
+    const history = workHistory(db, live);
+    const changed = history.some(
+      ({ revision, record }) =>
+        revision > handle.revision &&
+        record.changes.some((change) => scope.some((path) => overlaps(change.path, path))),
+    );
+    if (!scope.length || (history[0]?.base ?? live.revision) > handle.revision || changed)
+      return refuse("preview.stale", "Work changed during planning. Plan again.");
+  }
+  return null;
+}
 const maxHomeWriteSeq = (db: CoreDb) =>
   Number(
     db
@@ -1488,13 +1515,17 @@ export const makeJournal = () =>
         const prior = yield* recoverIntent(id, intentSha, caller, options);
         if (prior) return yield* answer(prior);
 
+        const requested =
+          isRecord(input) && typeof input.previewRef === "string"
+            ? input.previewRef
+            : options?.previewRef;
         const bound = yield* cmd
           .bind(input, {
             by,
             requestId: by.requestId,
             admissionId: id,
             ...(options?.target !== undefined ? { target: options.target } : {}),
-            ...(options?.previewRef !== undefined ? { previewRef: options.previewRef } : {}),
+            previewRef: requested,
             incarnation: db.incarnation,
             readReceipts: read,
           })
@@ -1540,7 +1571,10 @@ export const makeJournal = () =>
               .tx("journal.execute", (tx) => {
                 const replay = replayOf(tx, id, intentSha, caller);
                 if (replay) return replay;
-                const refused = book.refusal(caller, "admit") ?? claimConflict(tx, draft.claims);
+                const refused =
+                  book.refusal(caller, "admit") ??
+                  claimConflict(tx, draft.claims) ??
+                  workRefusal(tx, draft);
                 if (refused) return { kind: "refused" as const, refused };
                 if (cells.data.length) {
                   draft.boundRetirement = {

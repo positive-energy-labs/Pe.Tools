@@ -20,7 +20,13 @@ async function opened() {
     ...world,
     async peaApplies(request: object) {
       const preview = await world.peaDoes("families.apply.preview", request);
-      return { preview, applied: await world.peaDoes("families.apply", request) };
+      return {
+        preview,
+        applied: await world.peaDoes("families.apply", {
+          ...request,
+          previewRef: JSON.parse(preview).result?.id,
+        }),
+      };
     },
   };
 }
