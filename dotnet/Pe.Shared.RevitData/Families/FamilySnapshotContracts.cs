@@ -3,6 +3,17 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Shared.RevitData.Families;
 
+public sealed record LoadedFamilyCellSnapshot(
+    long ParameterId,
+    string? RawValue,
+    bool IsReadOnly,
+    bool HasValue,
+    string? DisplayValue = null,
+    MeasuredDisplayUnit? DisplayUnit = null,
+    string? SpecTypeId = null,
+    ParameterIdentity? Identity = null
+);
+
 [Description(
     "Canonical family/parameter record language shared by DocumentData collection, FamilyFoundry\n" +
     "capture, and the matrix wire. Serialization-clean: built on\n" +
@@ -17,7 +28,8 @@ public sealed record FamilyParameterSnapshot(
     string? Formula,
     IReadOnlyDictionary<string, string?> ValuesPerType,
     ExcludedParameterReason? ExcludedReason = null,
-    MeasuredDisplayUnit? DisplayUnit = null
+    MeasuredDisplayUnit? DisplayUnit = null,
+    IReadOnlyDictionary<string, LoadedFamilyCellSnapshot>? CellsByTypeUniqueId = null
 );
 
 [Description(
@@ -53,7 +65,8 @@ public sealed record FamilySnapshotRecord(
     IReadOnlyList<RevitDataIssue> Issues,
     bool IsPartial,
     int PlacedInstanceCount,
-    IReadOnlyList<string>? ScheduleNames = null
+    IReadOnlyList<string>? ScheduleNames = null,
+    IReadOnlyList<LoadedFamilyTypeEntry>? Types = null
 );
 [Description(
     "Open a loaded family from the active project in the family editor and activate it.\n" +

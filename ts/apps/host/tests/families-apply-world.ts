@@ -1,7 +1,9 @@
 import { gestures, openBrowser } from "@pe/browser";
 import {
+  canonicalTargetKey,
   cellPatches,
   familyCellKey,
+  parameterValuesWork,
   routeAddress,
   subjectCode,
   type PodMember,
@@ -16,13 +18,14 @@ import { familiesHost, TYPE } from "./families-model.ts";
 import { holdRequests } from "./held-requests.ts";
 
 const REVIEW = "Review family parameter changes";
+const PARAM_REVIEW = "Review loaded family type parameter changes";
 const WAIT = { timeout: 8_000 };
 
 const out =
   process.env.PE_SHOTS ?? join(import.meta.dirname, "../../../../.artifacts/families-apply");
 
-export async function familiesWorld() {
-  const model = await familiesHost({ webRoot: webClient });
+export async function familiesWorld(options: { readonly includeFan?: boolean } = {}) {
+  const model = await familiesHost({ webRoot: webClient, includeFan: options.includeFan });
   return {
     ...model,
     editsInOneStep: (edits: readonly (readonly [string, string, string])[]) =>
@@ -48,7 +51,12 @@ export async function familiesWorld() {
 type World = Awaited<ReturnType<typeof familiesWorld>>;
 
 export const stagedIn = (doc: any) =>
-  Object.values<any>(doc.cells).flatMap(({ edit }) => (edit ? [edit.value.value] : []));
+  Object.values<any>(doc.cells ?? {}).flatMap(({ edit }) => (edit ? [edit.value.value] : []));
+
+export const stagedParamsIn = (doc: any) =>
+  Object.entries<any>(doc.targets ?? {}).flatMap(([key, entry]) =>
+    entry.edit ? [[key, entry.edit.value]] : [],
+  );
 
 export async function familiesPage(world: World, name: string) {
   const owner = join(webClient, "pe-web-build.json");
@@ -95,12 +103,13 @@ export async function familiesPage(world: World, name: string) {
       .toBe(value);
   const current = async () => {
     const { revision } = await world.host.work("families");
+    const { revision: paramRev } = await world.paramWork();
     await expect
       .poll(
         () => page.evaluate(() => document.querySelector("[data-revision]")?.textContent ?? null),
         WAIT,
       )
-      .toBe(`r${revision}`);
+      .toBe(`r${revision} · r${paramRev}`);
   };
   const waiting = () => page.evaluate(() => document.querySelectorAll("[data-review-item]").length);
   await page.send("Page.navigate", {
@@ -130,17 +139,17 @@ export async function familiesPage(world: World, name: string) {
       };
     });
 
-  const review = async (step: string) => {
+  const review = async (step: string, buttonLabel = "Apply families", sentence = REVIEW) => {
     const open = () =>
       page.evaluate(
-        (sentence) =>
+        (expected) =>
           [...document.querySelectorAll<HTMLElement>(":popover-open")]
             .map(({ innerText }) => innerText)
-            .find((words) => words.includes(sentence)) ?? "",
-        REVIEW,
+            .find((words) => words.includes(expected)) ?? "",
+        sentence,
       );
-    await press("Apply families");
-    await expect.poll(open, WAIT).toContain(REVIEW);
+    await press(buttonLabel);
+    await expect.poll(open, WAIT).toContain(sentence);
     const lines = (await open()).split("\n").map((line) => line.trim());
     const shown = lines.filter((line) => line && line !== "cancel" && line !== "apply");
     seen[`${step}: confirmation`] = shown;
@@ -153,6 +162,46 @@ export async function familiesPage(world: World, name: string) {
     undoButton,
     text,
     current,
+    shows,
+    press,
+    async typeParameter(family: string, parameter: string, value: string) {
+      const target = cell(family, parameter);
+      await expect.poll(() => input.click(target), WAIT).toMatchObject({ outcome: "done" });
+      await input.press(value[0]!);
+      if (value.length > 1)
+        await expect
+          .poll(() => input.type(`${target} input`, value.slice(1)), WAIT)
+          .toMatchObject({ outcome: "done" });
+      await input.press("Enter");
+      const key = canonicalTargetKey({
+        ownerKind: "element-type",
+        stableTargetId: world.typeUidOf(family),
+        parameterId: world.paramIdOf(parameter),
+        scope: "type",
+      });
+      await expect
+        .poll(async () => (await world.paramWork()).doc.targets[key]?.edit, WAIT)
+        .toBeTruthy();
+      await current();
+      return key;
+    },
+    async writeParameters(step: string) {
+      const before = world.parameterWrites.length;
+      const shown = await review(step, "Write to Revit", PARAM_REVIEW);
+      await press("apply");
+      await expect.poll(() => world.parameterWrites.length, WAIT).toBeGreaterThan(before);
+      await settled();
+      await current();
+      const errors = await errorsShown();
+      seen[`${step}: param errors`] = errors;
+      return { shown, errors, sent: world.parameterWrites.slice(before) };
+    },
+    async putBackFirst(labelMatch: RegExp) {
+      await press("Put back");
+      await press(labelMatch);
+      await settled();
+    },
+    paramWorkKey: () => parameterValuesWork(DOC_KEY),
     async accept(what: string) {
       await current();
       const offered = await waiting();

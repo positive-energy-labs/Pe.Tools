@@ -20,15 +20,3 @@ export const routeViewSetSchema = z.strictObject({
   place: z.uuid(),
   patch: z.record(z.string().max(128), jsonValue),
 });
-
-const routeViewRefusalCodes = [
-  "not-ready",
-  "no-target",
-  "busy",
-  "stale-revision",
-  "conflict",
-  "partial",
-  "unknown",
-  "failed",
-] as const;
-export type RouteViewRefusalCode = (typeof routeViewRefusalCodes)[number];

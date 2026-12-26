@@ -6,6 +6,20 @@ using Pe.Shared.RevitData.Families;
 namespace Pe.Revit.DocumentData.Families.Loaded.Collectors;
 
 internal static class LoadedFamiliesCollectorSupport {
+    public static (Dictionary<long, int> ByFamily, Dictionary<long, int> BySymbol) GetPlacedInstanceCounts(Document doc) {
+        var byFamily = new Dictionary<long, int>();
+        var bySymbol = new Dictionary<long, int>();
+        foreach (var instance in new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()) {
+            var symbol = instance.Symbol;
+            if (symbol?.Family == null) continue;
+            var familyId = symbol.Family.Id.Value();
+            var symbolId = symbol.Id.Value();
+            byFamily[familyId] = byFamily.TryGetValue(familyId, out var fc) ? fc + 1 : 1;
+            bySymbol[symbolId] = bySymbol.TryGetValue(symbolId, out var sc) ? sc + 1 : 1;
+        }
+        return (byFamily, bySymbol);
+    }
+
     public static IEnumerable<CollectedLoadedFamilyRecord> ApplyFilter(
         IEnumerable<CollectedLoadedFamilyRecord> families,
         LoadedFamiliesFilter? filter
@@ -27,7 +41,12 @@ internal static class LoadedFamiliesCollectorSupport {
             CategoryName = record.CategoryName,
             PlacedInstanceCount = record.PlacedInstanceCount,
             Types = record.Types
-                .Select(type => new CollectedLoadedFamilyTypeRecord(type.TypeName, type.TypeId))
+                .Select(type => new CollectedLoadedFamilyTypeRecord(
+                    type.TypeName,
+                    type.TypeId,
+                    type.TypeUniqueId,
+                    type.PlacedInstanceCount
+                ))
                 .OrderBy(type => type.TypeName, StringComparer.Ordinal)
                 .ToList(),
             Parameters = record.Parameters
@@ -128,6 +147,10 @@ internal static class LoadedFamiliesCollectorSupport {
             FormulaState = CollectedFormulaState.Unknown,
             Formula = null,
             ValuesByType = new Dictionary<string, string?>(parameter.ValuesByType, StringComparer.Ordinal),
+            CellsByTypeUniqueId = new Dictionary<string, LoadedFamilyCellSnapshot>(
+                parameter.CellsByTypeUniqueId,
+                StringComparer.Ordinal
+            ),
             ExcludedReason = null
         };
     }
