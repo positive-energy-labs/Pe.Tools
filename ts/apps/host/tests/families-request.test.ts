@@ -54,9 +54,11 @@ async function reviewed() {
       const preview = await world.run("families.apply.preview", request, previewRef);
       if (preview.state === "refused")
         return { state: "refused", error: JSON.parse(preview.error).error.message as string };
-      return preview.state === "succeeded"
-        ? world.run("families.apply", { ...request, previewRef })
-        : preview;
+      const { state, error } =
+        preview.state === "succeeded"
+          ? await world.run("families.apply", { ...request, previewRef })
+          : preview;
+      return { state, error };
     },
   };
 }

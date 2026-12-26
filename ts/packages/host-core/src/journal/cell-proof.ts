@@ -1,8 +1,8 @@
-import type { CellProof, TargetOutcome } from "@pe/host-contracts/agent";
+import type { ActionReceipt, CellProof } from "@pe/host-contracts/agent";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { z } from "zod";
 
-type Verdict = TargetOutcome["state"];
+type Verdict = NonNullable<ActionReceipt["targets"]>[number]["state"];
 const verdict = (ok?: boolean): Verdict => (ok == null ? "unknown" : ok ? "committed" : "refused");
 const apply = "revit.apply.parameter-values";
 export function parameterVerdicts(input: unknown, answer: unknown): Verdict[] {
