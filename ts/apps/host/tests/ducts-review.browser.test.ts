@@ -232,7 +232,7 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     await go(ducts);
     await waiting(2);
     expect((await items()).toSorted()).toEqual([
-      "Flex Duct Round · Flex roughness not read → removed",
+      "Flex Duct Round · Flex roughness not read → cleared",
       "Old Flex · Flex roughness no roughness set → 0.004 ft Replaces your draft",
     ]);
     await shoot("8-deletes");
