@@ -47,6 +47,7 @@ import {
   isLocalConnection,
   type T3McpSession,
   type T3PluginAuthResult,
+  type T3PluginMcpClientAuthResult,
   type T3RunLifecycleEvent,
 } from "./local/plugin-types.ts";
 import { normalizePePath, signInNext } from "./pe-path.ts";
@@ -127,6 +128,7 @@ export interface T3PluginHost {
     handler: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean,
   ) => void;
   authenticateRequest: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
+  authenticateMcpClient?: (req: IncomingMessage) => Promise<T3PluginMcpClientAuthResult>;
   registerAgent: (agent: {
     readonly instructions: string;
     readonly claudeAutoCompactThreshold: number;
@@ -198,6 +200,8 @@ const PE_HTTP_EXACT_PATHS = new Set([
   "/manifest.webmanifest",
   "/favicon.ico",
   "/robots.txt",
+  "/connect-agent",
+  "/.well-known/oauth-protected-resource/pe/mcp",
 ]);
 
 const PE_HTTP_PREFIXES = [
@@ -384,6 +388,11 @@ export default async function registerPePlugin(
           principalVerifier: {
             port: () => activePort(),
             authenticateRequest: (req) => host.authenticateRequest(req),
+            ...(host.authenticateMcpClient
+              ? {
+                  authenticateMcpClient: (req: IncomingMessage) => host.authenticateMcpClient!(req),
+                }
+              : {}),
             resolveMcpSession: (bearer) => host.resolveMcpSession(bearer),
             onRunLifecycle: host.onRunLifecycle,
           },
@@ -567,6 +576,15 @@ export default async function registerPePlugin(
     }
     if (pathname === "/pe/browser" || pathname?.startsWith("/pe/browser/")) {
       browserRelay.handleHttp(req, res, port);
+      return true;
+    }
+    if (pathname === "/connect-agent" && (req.method === "GET" || req.method === "HEAD")) {
+      const search = new URL(req.url!, "http://pe.invalid").search;
+      res.writeHead(302, {
+        location: `/_t3/connect-agent${search}`,
+        "cache-control": "no-store",
+      });
+      res.end();
       return true;
     }
     if (pathname === PE_SIGN_IN_PATH) {

@@ -57,6 +57,18 @@ export const identify: (
         );
       }
 
+      case "mcp-client":
+        return identity(
+          requestId,
+          {
+            kind: "external-mcp",
+            context: `t3:mcp:${verified.device}`,
+            label: verified.label,
+            device: verified.device,
+          },
+          verified.readOnly,
+        );
+
       case "agent": {
         if (verified.initiator === "guest")
           return yield* refused("auth.guest", 403, "Guest Share turns have no Pe access.");

@@ -8,11 +8,47 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@pe/mcps/server";
 import { Effect, Option } from "effect";
-import { HttpEffect, HttpRouter, HttpServer } from "effect/http";
+import { HttpEffect, HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { randomUUID } from "node:crypto";
 import { requireHostMount } from "./command-registry.ts";
 import { instrumentHostMcp } from "./mcp-analytics.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
+
+export const PE_MCP_PROTECTED_RESOURCE_PATH = `/.well-known/oauth-protected-resource${PE_MCP_PATH}`;
+
+const firstHeaderValue = (value: string | undefined): string | undefined =>
+  value?.split(",", 1)[0]?.trim() || undefined;
+
+export function requestPublicOrigin(
+  headers: Readonly<Record<string, string | undefined>>,
+  port: number,
+  directLoopback: boolean,
+): string {
+  if (!directLoopback) {
+    const rawHost = firstHeaderValue(headers["x-forwarded-host"] ?? headers.host);
+    const rawProto = firstHeaderValue(headers["x-forwarded-proto"])?.toLowerCase();
+    const proto = rawProto === "http" || rawProto === "https" ? rawProto : "https";
+    if (rawHost && !/[\s/@\\]/.test(rawHost)) {
+      try {
+        return new URL(`${proto}://${rawHost}`).origin;
+      } catch {}
+    }
+  }
+  return `http://127.0.0.1:${port}`;
+}
+
+function webRequestPublicOrigin(request: Request, fallbackPort: number): string {
+  const headers: Record<string, string | undefined> = {};
+  request.headers.forEach((value, key) => {
+    headers[key.toLowerCase()] = value;
+  });
+  const directLoopback =
+    !headers["x-forwarded-proto"] &&
+    !headers["x-forwarded-host"] &&
+    !headers["x-forwarded-for"] &&
+    !headers["tailscale-user-login"];
+  return requestPublicOrigin(headers, fallbackPort, directLoopback);
+}
 
 const supported = (version: unknown) =>
   typeof version === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(version);
@@ -84,7 +120,7 @@ const callIdentity = (
 
 function createMcpDoor(
   inProc: InProcDoor,
-  publicBaseUrl: () => string,
+  fallbackPort: () => number,
   telemetry: ReceiptExporter | undefined,
 ) {
   const sessions = new Map<string, Session>();
@@ -93,6 +129,7 @@ function createMcpDoor(
   };
   return {
     async fetch(request: Request, identity: RequestIdentityValue): Promise<Response> {
+      const publicOrigin = webRequestPublicOrigin(request, fallbackPort());
       if (request.headers.has("origin") || request.headers.has("sec-fetch-site"))
         return error(403, "A browser cannot open or use an MCP session.");
       const protocol = request.headers.get("mcp-protocol-version");
@@ -132,20 +169,32 @@ function createMcpDoor(
         )
           return error(400, "Unsupported MCP protocol version.");
         const t3 = t3ThreadOf(identity.caller) !== undefined;
+        const pairedMcp =
+          identity.caller.kind === "external-mcp" && identity.caller.device !== undefined;
         if (!t3 && identity.caller.kind === "human" && identity.readOnly)
           return error(403, "A client session reads Pe; it cannot open an MCP session.");
-        if (!t3 && identity.caller.kind !== "human" && identity.caller.kind !== "anonymous")
+        if (
+          !t3 &&
+          !pairedMcp &&
+          identity.caller.kind !== "human" &&
+          identity.caller.kind !== "anonymous"
+        )
           return error(403, `A ${identity.caller.kind} caller cannot open an MCP session.`);
         const info = (body.params as { clientInfo?: { name?: unknown } }).clientInfo;
-        const openerDevice = identity.caller.kind === "human" ? identity.caller.device : undefined;
+        const openerDevice =
+          identity.caller.kind === "human" || identity.caller.kind === "external-mcp"
+            ? identity.caller.device
+            : undefined;
         const external: Session["external"] = t3
           ? undefined
-          : Object.freeze({
-              kind: "external-mcp",
-              context: randomUUID(),
-              label: typeof info?.name === "string" ? info.name : "MCP client",
-              ...(openerDevice !== undefined ? { device: openerDevice } : {}),
-            });
+          : pairedMcp
+            ? identity.caller
+            : Object.freeze({
+                kind: "external-mcp",
+                context: randomUUID(),
+                label: typeof info?.name === "string" ? info.name : "MCP client",
+                ...(openerDevice !== undefined ? { device: openerDevice } : {}),
+              });
         const externalReadOnly = !openerDevice || identity.readOnly;
         const hops: Session["hops"] = new Map();
         let opened: Session | undefined;
@@ -158,7 +207,7 @@ function createMcpDoor(
             return inProcessToolHost({
               handle: inProcHandler(inProc, callerIdentity),
               caller: callerIdentity.caller,
-              publicBaseUrl: publicBaseUrl(),
+              publicBaseUrl: publicOrigin,
               signal,
             });
           },
@@ -218,10 +267,33 @@ export const mcpRoute = (inProc: InProcDoor) =>
     Effect.gen(function* () {
       const telemetry = Option.getOrUndefined(yield* Effect.serviceOption(ReceiptExport));
       const server = Option.getOrUndefined(yield* Effect.serviceOption(HttpServer.HttpServer));
-      const publicBaseUrl = () =>
-        `http://127.0.0.1:${server && server.address._tag !== "UnixPathAddress" ? server.address.port : 0}`;
-      const door = createMcpDoor(inProc, publicBaseUrl, telemetry);
+      const fallbackPort = () =>
+        server && server.address._tag !== "UnixPathAddress" ? server.address.port : 0;
+      const door = createMcpDoor(inProc, fallbackPort, telemetry);
       yield* Effect.addFinalizer(() => Effect.promise(() => door.close()));
+      yield* router.add(
+        ...requireHostMount("GET", PE_MCP_PROTECTED_RESOURCE_PATH, "Reading").address,
+        (req) => {
+          const directLoopback =
+            !req.headers["x-forwarded-proto"] &&
+            !req.headers["x-forwarded-host"] &&
+            !req.headers["x-forwarded-for"] &&
+            !req.headers["tailscale-user-login"];
+          const origin = requestPublicOrigin(req.headers, fallbackPort(), directLoopback);
+          return Effect.succeed(
+            HttpServerResponse.jsonUnsafe(
+              {
+                resource: `${origin}${PE_MCP_PATH}`,
+                authorization_servers: [origin],
+                scopes_supported: ["orchestration:read", "orchestration:operate"],
+                bearer_methods_supported: ["header"],
+                resource_name: "Pe.Tools",
+              },
+              { headers: { "cache-control": "no-store" } },
+            ),
+          );
+        },
+      );
       yield* router.add(...requireHostMount("*", PE_MCP_PATH, "Command").address, () =>
         Effect.gen(function* () {
           const identity = yield* RequestIdentity;
