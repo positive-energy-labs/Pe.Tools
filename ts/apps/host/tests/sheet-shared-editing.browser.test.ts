@@ -78,6 +78,7 @@ function createSheetWorld() {
     scope: "type",
     storageType: "Double",
     isReadOnly: false,
+    readOnlyReason: null as string | null,
     hasValue: true,
     rawValue: model.pumpRaw,
     displayValue: `${model.pumpRaw} GPM`,
@@ -369,13 +370,24 @@ async function openSheetHost(world: ReturnType<typeof createSheetWorld>) {
       )
       .toBe(true);
   };
-  return { host, pea, page, input, cellState, paste, setFilter };
+  const paramWork = async () => {
+    const read = await pea.callTool("pe_read", {
+      key: "route:parameter-values",
+      documentKey: DOC_KEY,
+    });
+    return read.parsed.result as {
+      doc: { targets: Record<string, { edit?: { acceptedBy?: string; value?: unknown } }> };
+      handle: { key: unknown };
+    };
+  };
+  return { host, pea, page, input, cellState, paste, setFilter, paramWork };
 }
 
 test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hidden reach excluding unrelated drafts, applies, reopens with EvidenceViewer citation + discrepancy, and conditionally puts back", async () => {
   assertWebBuilt();
   const world = createSheetWorld();
-  const { host, pea, page, input, cellState, paste, setFilter } = await openSheetHost(world);
+  const { host, pea, page, input, cellState, paste, setFilter, paramWork } =
+    await openSheetHost(world);
   const bodyText = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
 
   await page.send("Page.navigate", { url: `${host.baseUrl}/sheet?target=${DOC_KEY}` });
@@ -406,13 +418,7 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
     .poll(() => input.click({ role: "button", name: /^Accept .*Flow/ }))
     .toMatchObject({ outcome: "done" });
   await expect
-    .poll(async () => {
-      const read = await pea.callTool("pe_read", {
-        key: "route:parameter-values",
-        documentKey: DOC_KEY,
-      });
-      return read.parsed.result.doc.targets[FAN_KEY].edit.acceptedBy;
-    })
+    .poll(async () => (await paramWork()).doc.targets[FAN_KEY]?.edit?.acceptedBy)
     .toBe("human");
 
   await expect.poll(() => input.click('[data-grid-cell="0:1"]')).toMatchObject({ outcome: "done" });
@@ -435,12 +441,9 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
   expect(world.model.pumpRaw).toBe("60");
   await expect.poll(() => cellState("0:1")).toMatchObject({ value: "450 CFM", staged: null });
 
-  const afterApply = await pea.callTool("pe_read", {
-    key: "route:parameter-values",
-    documentKey: DOC_KEY,
-  });
-  expect(afterApply.parsed.result.doc.targets[FAN_KEY]?.edit).toBeUndefined();
-  expect(afterApply.parsed.result.doc.targets[PUMP_KEY]?.edit?.value).toMatchObject({
+  const afterApply = await paramWork();
+  expect(afterApply.doc.targets[FAN_KEY]?.edit).toBeUndefined();
+  expect(afterApply.doc.targets[PUMP_KEY]?.edit?.value).toMatchObject({
     value: "80",
     unit: "GPM",
   });
@@ -565,7 +568,7 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
 test("Chromium: J5 mixed paste rejects stale cell, blocks locked member write, keeps partial receipt on file failure, and Undo removes only firm setting draft", async () => {
   assertWebBuilt();
   const world = createSheetWorld();
-  const { host, pea, page, input, cellState, paste, setFilter } = await openSheetHost(world);
+  const { host, page, input, cellState, paste, setFilter, paramWork } = await openSheetHost(world);
   const bodyText = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
 
   await page.send("Page.navigate", { url: `${host.baseUrl}/sheet?target=${DOC_KEY}` });
@@ -585,11 +588,8 @@ test("Chromium: J5 mixed paste rejects stale cell, blocks locked member write, k
   expect(await bodyText()).toContain("observed parameter changed");
   expect((await cellState("0:1"))?.staged).toBeNull();
   expect((await cellState("1:1"))?.staged).toBeNull();
-  const staleCheck = await pea.callTool("pe_read", {
-    key: "route:parameter-values",
-    documentKey: DOC_KEY,
-  });
-  expect(staleCheck.parsed.result.doc.targets).toEqual({});
+  const staleCheck = await paramWork();
+  expect(staleCheck.doc.targets).toEqual({});
 
   world.model.raw = "500";
   await input.press("Escape");
@@ -635,10 +635,7 @@ test("Chromium: J5 mixed paste rejects stale cell, blocks locked member write, k
   await expect.poll(() => cellState("1:1")).toMatchObject({ staged: null });
   expect(world.model.raw).toBe("450");
   expect(JSON.parse(readFileSync(world.model.firmFile, "utf8"))).toEqual({ designFriction: 0.22 });
-  const afterUndo = await pea.callTool("pe_read", {
-    key: "route:parameter-values",
-    documentKey: DOC_KEY,
-  });
-  expect(afterUndo.parsed.result.doc.targets[FAN_KEY]?.edit).toBeUndefined();
-  expect(afterUndo.parsed.result.handle.key).toEqual(parameterValuesWork(DOC_KEY));
+  const afterUndo = await paramWork();
+  expect(afterUndo.doc.targets[FAN_KEY]?.edit).toBeUndefined();
+  expect(afterUndo.handle.key).toEqual(parameterValuesWork(DOC_KEY));
 }, 120_000);

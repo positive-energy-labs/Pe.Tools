@@ -38,7 +38,11 @@ const PARAM_IDS: Record<string, number> = {
 };
 const KINDS: Record<
   string,
-  { storageType: string; displayUnit?: typeof CFM_UNIT; specTypeId?: string }
+  {
+    storageType: string;
+    displayUnit?: Omit<typeof CFM_UNIT, "symbol"> & { symbol: string | null };
+    specTypeId?: string;
+  }
 > = {
   Model: TEXT,
   Manufacturer: TEXT,
