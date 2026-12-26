@@ -939,4 +939,101 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         }).pipe(Effect.provide(fullLayer));
       }),
   );
+
+  effectTest("attaches live document act fence to ranOn without adding inventory dep", () =>
+    Effect.gen(function* () {
+      const def = defineRead({
+        key: "test.doc.live-fence",
+        input: z.object({
+          target: z.object({ kind: z.literal("document"), key: documentKeySchema }),
+        }),
+        run: ({ target }) => Effect.succeed({ ok: target.key }),
+      });
+      const mem = createInMemoryTestLayer();
+      const fullLayer = openCoreLayer({ reads: [def] }).pipe(Layer.provideMerge(mem.layer));
+      const fence = { incarnationId: "inc-live", openId: "open-live", keyEpoch: 3 };
+      const s1 = {
+        sessionId: "session-live-fence",
+        process: {
+          id: 1002,
+          startUtcUnixMs: 1_700_000_000_000,
+          instanceId: "inst-session-live-fence",
+        },
+        year: 2026,
+        sdkSessionId: "sdk-session-live-fence",
+        buildStamp: "test",
+        selector: {
+          lane: "dev" as const,
+          serviceName: "test",
+          sourceRoot: null,
+          installedRoot: null,
+        },
+      };
+
+      yield* Effect.gen(function* () {
+        const door = yield* ReadDoor;
+        const fleet = yield* RevitFleet;
+        const clock = yield* FactClock;
+
+        yield* mem.controls.revit.setRoster({ sessions: [s1], complete: true });
+        for (let i = 0; i < 40; i++) {
+          if ((yield* fleet.roster).sessions.length === 1) break;
+          yield* Effect.yieldNow;
+        }
+
+        const beforeOpen = yield* withCaller(
+          HUMAN_LOCAL,
+          "live-fence-closed",
+          door.value({
+            read: "test.doc.live-fence",
+            args: { target: { kind: "document", key: DOC_A } },
+          }),
+        );
+        expect(beforeOpen.ranOn).toEqual({ kind: "live", capturing: false });
+        expect(beforeOpen.deps).not.toContain(feedDep.inventory);
+
+        const seqBefore = yield* clock.last;
+        yield* mem.controls.revit.pushEvent(
+          s1.sessionId,
+          JSON.stringify({
+            event: "snapshot",
+            incarnationId: fence.incarnationId,
+            seq: 1,
+            documents: [
+              {
+                openId: fence.openId,
+                key: DOC_A,
+                source: DOC_A,
+                fence,
+                title: "Live.rvt",
+                isActive: true,
+                isFamilyDocument: false,
+                projectHome: "/projects/live",
+                changeRevision: 1,
+              },
+            ],
+          }),
+        );
+        for (let i = 0; i < 80; i++) {
+          if (yield* clock.moved(seqBefore, [feedDep.inventory])) break;
+          yield* Effect.yieldNow;
+        }
+
+        const whileOpen = yield* withCaller(
+          HUMAN_LOCAL,
+          "live-fence-open",
+          door.value({
+            read: "test.doc.live-fence",
+            args: { target: { kind: "document", key: DOC_A } },
+          }),
+        );
+        expect(whileOpen.ranOn).toEqual({
+          kind: "live",
+          capturing: false,
+          document: { key: DOC_A, fence },
+        });
+        expect(whileOpen.deps).not.toContain(feedDep.inventory);
+      }).pipe(Effect.provide(fullLayer));
+    }),
+  );
 });

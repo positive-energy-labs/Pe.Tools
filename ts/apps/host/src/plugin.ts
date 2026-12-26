@@ -20,6 +20,7 @@ import { readManifestPin, t3ArchiveRevision } from "../scripts/t3-runtime-pin.mj
 import {
   bindT3ProviderInstances,
   refreshApertureOnStart,
+  type T3McpServers,
   type T3ProviderInstances,
 } from "./aperture-gateway.ts";
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
@@ -140,6 +141,7 @@ export interface T3PluginHost {
   onShutdown: (cb: () => void | Promise<void>) => void;
   requestShutdown: () => void;
   providerInstances: T3ProviderInstances;
+  readonly mcpServers?: T3McpServers;
 }
 
 const requiredHostMethods = [
@@ -598,7 +600,7 @@ export default async function registerPePlugin(
     return true;
   });
 
-  const unbindAperture = bindT3ProviderInstances(host.providerInstances);
+  const unbindAperture = bindT3ProviderInstances(host.providerInstances, host.mcpServers);
   host.onListening(({ port }) => {
     boundPort = port;
     activePort = () => port;

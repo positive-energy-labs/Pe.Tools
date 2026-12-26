@@ -66,6 +66,7 @@ internal static class Host {
         command.RedirectStandardInput = true;
         command.WorkingDirectory = host;
         command.EnvironmentVariables["PE_LANE"] = "installed";
+        command.EnvironmentVariables["T3CODE_TELEMETRY_ENABLED"] = "false";
         command.EnvironmentVariables["T3CODE_PLUGIN_ENTRY"] = Path.Combine(host, "pe-plugin.mjs");
         command.EnvironmentVariables["PE_TOOLS_WEB_DIST"] = Path.Combine(host, "web", "client");
         return command;

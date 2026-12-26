@@ -170,6 +170,7 @@ const env = {
   T3_BOOT_SERVICE_UNIT: undefined,
   T3_SERVICE_LAUNCHER_CONTEXT: undefined,
   T3CODE_HOME: baseDir,
+  T3CODE_TELEMETRY_ENABLED: "false",
   T3CODE_PLUGIN_ENTRY: inputs.plugin.path,
   PE_TOOLS_WEB_DIST: source ? undefined : inputs.web.path,
   PE_DEV_FRONTEND: frontend ? "1" : undefined,
