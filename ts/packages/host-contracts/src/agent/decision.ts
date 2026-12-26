@@ -1,11 +1,15 @@
 import { z } from "zod";
+import { HOST_RUNTIME_SERVICE_QUERY } from "../contracts/product.ts";
 import type { Command } from "./command.ts";
 import {
   actorSchema,
+  decisionKey,
   decisionKeySchema,
   decisionSetIdSchema,
+  decisionSubject,
   decisionSubjectSchema,
   personKeySchema,
+  type DecisionKey,
 } from "./decision-key.ts";
 import { readingNameSchema, readingValueSchema } from "./reading-handle.ts";
 import { documentKeySchema } from "./document-key.ts";
@@ -15,7 +19,7 @@ import { canonicalRouteInput } from "./route-doc.ts";
 export const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 const fraction = z.number().min(0).max(1);
 const ROUNDING = 1e-9;
-const regionSchema = z
+export const regionSchema = z
   .strictObject({
     left: fraction,
     top: fraction,
@@ -29,6 +33,11 @@ const regionSchema = z
   .describe(
     "The rectangle that backs up the value, as fractions (0 to 1) of the page or picture as displayed, from its top left corner. Needs page, or a picture.",
   );
+export type CitationRegion = z.output<typeof regionSchema>;
+export interface CellAnchor {
+  readonly rowId: string;
+  readonly columnKey: string;
+}
 const described = {
   label: z.string().min(1).optional(),
   page: z.number().int().positive().optional(),
@@ -167,6 +176,7 @@ export const CITATIONS_PATH = "/pe/citations";
 export const citationPlaceSchema = z.strictObject({
   ...place,
   document: documentKeySchema.optional(),
+  [HOST_RUNTIME_SERVICE_QUERY]: z.string().min(1).optional(),
 });
 export interface CitedIn {
   readonly folder?: string | undefined;
@@ -205,6 +215,108 @@ export function readDecision(
   }
 }
 
+const sourceRevisionValueSchema = z.strictObject({
+  label: z.string().min(1),
+  sha256: sha256Schema.optional(),
+  supersedes: sha256Schema.optional(),
+  revisedValue: z.json().optional(),
+  unit: z.string().min(1).optional(),
+  supports: z.string().min(1).optional(),
+});
+const sourceRevisionSchema = z.strictObject({
+  label: z.string().min(1),
+  sha256: sha256Schema,
+  supersedes: sha256Schema.optional(),
+  page: z.number().int().positive().optional(),
+  region: regionSchema.optional(),
+  mediaType: z
+    .string()
+    .regex(/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/)
+    .optional(),
+  supports: z.string().min(1).optional(),
+  revisedValue: z.json().optional(),
+  unit: z.string().min(1).optional(),
+  recordedAt: z.string().optional(),
+  recordedBy: z.string().optional(),
+  why: z.string().optional(),
+  citation: citationSchema.optional(),
+});
+export type SourceRevision = z.output<typeof sourceRevisionSchema>;
+export type DiscrepancyKind = "sourceChanged" | "contradicted" | "drift";
+export interface CitationDiscrepancy {
+  readonly kind: DiscrepancyKind;
+  readonly cited: Citation;
+  readonly revised: SourceRevision;
+  readonly citedBasis: string;
+  readonly revisedBasis: string;
+  readonly summary: string;
+}
+
+const SOURCE_REVISION_PRODUCT = "evidence";
+const SOURCE_REVISION_CELL = "source";
+
+export const sourceRevisionKey = (label: string): DecisionKey =>
+  decisionKey({
+    product: SOURCE_REVISION_PRODUCT,
+    cell: SOURCE_REVISION_CELL,
+    subject: decisionSubject({ keyKind: "name", key: [label] }),
+  });
+
+export const isSourceRevisionKey = (key: DecisionKey): boolean =>
+  key.product === SOURCE_REVISION_PRODUCT && key.cell === SOURCE_REVISION_CELL;
+
+export function sourceRevisionRecord(input: {
+  readonly label: string;
+  readonly path?: string;
+  readonly text?: string;
+  readonly sha256?: string;
+  readonly supersedes?: string;
+  readonly page?: number;
+  readonly region?: CitationRegion;
+  readonly mediaType?: string;
+  readonly supports?: string;
+  readonly revisedValue?: z.input<typeof sourceRevisionValueSchema>["revisedValue"];
+  readonly unit?: string;
+  readonly why?: string;
+}): Extract<
+  z.input<(typeof decisionsCommands)["decisions.record"]["input"]>["decision"],
+  { kind: "value" }
+> {
+  const described = {
+    label: input.label,
+    ...(input.page !== undefined && { page: input.page }),
+    ...(input.region !== undefined && { region: input.region }),
+    ...(input.mediaType !== undefined && { mediaType: input.mediaType }),
+    ...(input.supports !== undefined && { supports: input.supports }),
+  };
+  const citation: CitationSource =
+    input.path !== undefined
+      ? {
+          path: input.path,
+          ...(input.sha256 !== undefined && { sha256: input.sha256 }),
+          ...described,
+        }
+      : input.text !== undefined
+        ? { text: input.text, ...described }
+        : { sha256: sha256Schema.parse(input.sha256), ...described };
+  return {
+    kind: "value",
+    key: sourceRevisionKey(input.label),
+    label: input.label,
+    value: {
+      label: input.label,
+      ...(input.sha256 !== undefined && { sha256: input.sha256 }),
+      ...(input.supersedes !== undefined && { supersedes: input.supersedes }),
+      ...(input.revisedValue !== undefined && { revisedValue: input.revisedValue }),
+      ...(input.unit !== undefined && { unit: input.unit }),
+      ...(input.supports !== undefined && { supports: input.supports }),
+    },
+    ...(input.unit !== undefined && { unit: input.unit }),
+    why: input.why ?? `Revised source ${input.label}`,
+    citations: [citation],
+  };
+}
+
 const decisionFileSchema = z.object({ sha256: sha256Schema, decision: decisionSchema });
 export type DecisionFile = Readonly<z.output<typeof decisionFileSchema>>;
 export const decisionsReadingSchema = z.object({
@@ -222,9 +334,119 @@ export const decisionsReadingSchema = z.object({
   ),
   heard: z.array(z.object({ person: personKeySchema, lastRecordedAt: z.string() })),
   unusable: z.number(),
+  sourceRevisions: z.array(sourceRevisionSchema).optional(),
 });
 export type DecisionsReading = z.output<typeof decisionsReadingSchema>;
 export type RecordedStanding = DecisionsReading["decisions"][number];
+
+const formatValue = (value: unknown, unit?: string) =>
+  [typeof value === "string" ? value : JSON.stringify(value), unit].filter(Boolean).join(" ");
+
+const sameValue = (a: unknown, aUnit: string | undefined, b: unknown, bUnit: string | undefined) =>
+  canonicalRouteInput([a, aUnit ?? null]) === canonicalRouteInput([b, bUnit ?? null]);
+
+export function sourceRevisionsOf(
+  decisions: readonly RecordedStanding[],
+  extra: readonly SourceRevision[] = [],
+): readonly SourceRevision[] {
+  const byLabel = new Map<string, SourceRevision>();
+  for (const entry of decisions) {
+    if (!isSourceRevisionKey(entry.key)) continue;
+    const active = entry.inEffect?.decision;
+    if (active?.kind !== "value") continue;
+    const parsed = sourceRevisionValueSchema.safeParse(active.value);
+    const citation = active.citations?.[0];
+    const sha256 = citation?.sha256 ?? (parsed.success ? parsed.data.sha256 : undefined);
+    if (!sha256) continue;
+    const label = parsed.success ? parsed.data.label : (citation?.label ?? active.label);
+    byLabel.set(label, {
+      label,
+      sha256,
+      ...(parsed.success && parsed.data.supersedes ? { supersedes: parsed.data.supersedes } : {}),
+      ...(citation?.page !== undefined ? { page: citation.page } : {}),
+      ...(citation?.region !== undefined ? { region: citation.region } : {}),
+      ...(citation?.mediaType !== undefined ? { mediaType: citation.mediaType } : {}),
+      ...(parsed.success && parsed.data.supports !== undefined
+        ? { supports: parsed.data.supports }
+        : citation?.supports !== undefined
+          ? { supports: citation.supports }
+          : {}),
+      ...(parsed.success && parsed.data.revisedValue !== undefined
+        ? { revisedValue: parsed.data.revisedValue }
+        : {}),
+      ...(parsed.success && parsed.data.unit !== undefined
+        ? { unit: parsed.data.unit }
+        : active.unit !== undefined
+          ? { unit: active.unit }
+          : {}),
+      recordedAt: active.recordedAt,
+      recordedBy: active.recordedBy,
+      why: active.why,
+      ...(citation ? { citation } : {}),
+    });
+  }
+  for (const revision of extra) byLabel.set(revision.label, revision);
+  return [...byLabel.values()];
+}
+
+export function detectCitationDiscrepancies(
+  decision: Extract<Decision, { kind: "value" }>,
+  revisions: readonly SourceRevision[],
+): readonly CitationDiscrepancy[] {
+  if (!decision.citations?.length || !revisions.length) return [];
+  const discrepancies: CitationDiscrepancy[] = [];
+  for (const cited of decision.citations) {
+    const revised = revisions.find(
+      (candidate) =>
+        candidate.supersedes === cited.sha256 ||
+        (cited.label !== undefined && candidate.label === cited.label),
+    );
+    if (!revised) continue;
+    const hashChanged = revised.sha256 !== cited.sha256;
+    const valueDiffers =
+      revised.revisedValue !== undefined &&
+      !sameValue(
+        decision.value,
+        decision.unit,
+        revised.revisedValue,
+        revised.unit ?? decision.unit,
+      );
+    const supportsDiffers =
+      revised.supports !== undefined &&
+      cited.supports !== undefined &&
+      revised.supports !== cited.supports;
+    if (!hashChanged && !valueDiffers && !supportsDiffers) continue;
+    const kind: DiscrepancyKind = hashChanged
+      ? valueDiffers || supportsDiffers
+        ? "contradicted"
+        : "sourceChanged"
+      : "drift";
+    const citedBasis = [
+      formatValue(decision.value, decision.unit),
+      cited.supports,
+      `${cited.label ?? "document"}${cited.page ? ` p.${cited.page}` : ""} (${cited.sha256.slice(0, 8)})`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const revisedBasis = [
+      revised.revisedValue !== undefined
+        ? formatValue(revised.revisedValue, revised.unit ?? decision.unit)
+        : undefined,
+      revised.supports,
+      `${revised.label}${revised.page ? ` p.${revised.page}` : ""} (${revised.sha256.slice(0, 8)})`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const summary =
+      kind === "contradicted"
+        ? `Cited source ${revised.label} was revised and disagrees with the recorded value. Model and staged work unchanged.`
+        : kind === "drift"
+          ? `Revised basis for ${revised.label} disagrees with the recorded value. Model and staged work unchanged.`
+          : `Cited source ${revised.label} was revised to a new file. Model and staged work unchanged.`;
+    discrepancies.push({ kind, cited, revised, citedBasis, revisedBasis, summary });
+  }
+  return discrepancies;
+}
 export const standsAsPersons = ({ inEffect }: RecordedStanding) =>
   inEffect?.decision.proposedBy.kind === "person" || inEffect?.decision.acceptedBy !== undefined;
 const laterFirst = (a: DecisionFile, b: DecisionFile) =>
