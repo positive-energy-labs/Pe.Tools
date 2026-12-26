@@ -3,7 +3,10 @@ import { expect, test } from "vite-plus/test";
 import { familiesPage, familiesWorld, stagedParamsIn } from "./families-apply-world.ts";
 import { FAN, FAN_TYPE, PATCHES, SUPPLY, TYPE } from "./families-model.ts";
 
-async function readFamilies(name: string, options: { readonly includeFan?: boolean } = {}) {
+async function readFamilies(
+  name: string,
+  options: { readonly includeFan?: boolean; readonly projectBound?: readonly string[] } = {},
+) {
   const world = await familiesWorld(options);
   const page = await familiesPage(world, name);
   await page.read();
@@ -102,6 +105,21 @@ test("Chromium: Undo removes a staged parameter draft from parameterValuesWork(d
   await page.undo();
   expect((await world.paramWork()).doc.targets[fanKey]?.edit).toBeUndefined();
   await page.shows(FAN, "Flow", "500 CFM");
+}, 120_000);
+
+test("Chromium: project-bound Type parameter (ProjectBindingOnly) is editable and writable in /families", async () => {
+  const { world, page } = await readFamilies("project-bound-type-edit", {
+    includeFan: true,
+    projectBound: ["Flow"],
+  });
+  await page.shows(FAN, "Flow", "500 CFM");
+  await page.typeParameter(FAN, "Flow", "450 CFM");
+  await page.shows(FAN, "Flow", "450 CFM");
+  const { shown, errors, sent } = await page.writeParameters("project-bound-flow");
+  expect(errors).toEqual([]);
+  expect(shown.join("\n")).toContain(`${FAN} / ${FAN_TYPE} / Flow: 500 CFM to 450 CFM`);
+  expect(sent).toHaveLength(1);
+  expect(world.held[FAN]!.Flow).toBe("450");
 }, 120_000);
 
 test("Chromium: Apply names and writes a staged Foundry patch, and clears it", async () => {

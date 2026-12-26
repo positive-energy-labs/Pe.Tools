@@ -41,6 +41,12 @@ const PUMP_TYPE = {
 const FAN_KEY = canonicalTargetKey(FAN_TYPE);
 const PUMP_KEY = canonicalTargetKey(PUMP_TYPE);
 
+const CFM_UNIT = {
+  specTypeId: "autodesk.spec.aec.hvac:airFlow-2.0.0",
+  typeId: "autodesk.unit.unit:cubicFeetPerMinute-1.0.1",
+  symbol: "CFM",
+};
+
 type NativeApply = RevitApplyParameterValues.Req.Request;
 
 function createSheetWorld() {
@@ -66,7 +72,7 @@ function createSheetWorld() {
     hasValue: true,
     rawValue: model.raw,
     displayValue: `${model.raw} CFM`,
-    displayUnit: { specTypeId: "airflow", typeId: "CFM", symbol: "CFM" },
+    displayUnit: CFM_UNIT,
   });
   const pumpTarget = () => ({
     documentKey: DOC_KEY,
@@ -206,7 +212,7 @@ function createSheetWorld() {
                   isEditable: !model.locked,
                   blocker: model.locked ? "ReadOnly" : "None",
                   targets: [fanTarget()],
-                  displayUnit: { specTypeId: "airflow", typeId: "CFM", symbol: "CFM" },
+                  displayUnit: CFM_UNIT,
                 },
               ],
             })),
@@ -430,6 +436,7 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
     .poll(() => input.click({ role: "button", name: "Write to Revit" }))
     .toMatchObject({ outcome: "done" });
   await expect.poll(bodyText).toContain("1 write affecting 6 placed elements");
+  expect(await bodyText()).toContain("Flow: 500 CFM → 450 CFM");
   expect(await bodyText()).toContain("1 unrelated excluded");
   expect(await bodyText()).toContain("EF (type): affects 6 placed");
 

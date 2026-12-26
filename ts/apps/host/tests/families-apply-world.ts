@@ -24,8 +24,14 @@ const WAIT = { timeout: 8_000 };
 const out =
   process.env.PE_SHOTS ?? join(import.meta.dirname, "../../../../.artifacts/families-apply");
 
-export async function familiesWorld(options: { readonly includeFan?: boolean } = {}) {
-  const model = await familiesHost({ webRoot: webClient, includeFan: options.includeFan });
+export async function familiesWorld(
+  options: { readonly includeFan?: boolean; readonly projectBound?: readonly string[] } = {},
+) {
+  const model = await familiesHost({
+    webRoot: webClient,
+    includeFan: options.includeFan,
+    projectBound: options.projectBound,
+  });
   return {
     ...model,
     editsInOneStep: (edits: readonly (readonly [string, string, string])[]) =>

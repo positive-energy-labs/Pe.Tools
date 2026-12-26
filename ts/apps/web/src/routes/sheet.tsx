@@ -42,8 +42,11 @@ const canon = (t?: Target): A.CanonicalTarget | null => {
   const ownerKind = t.scope === "type" ? "element-type" : "element";
   return { ownerKind, stableTargetId: t.uniqueId, parameterId: t.parameterId, scope: t.scope };
 };
-const valOf = (e: { value?: unknown; delete?: true } | null | undefined, base: string) =>
-  e?.delete ? "" : e ? formatParameterValue(e.value) : base;
+const valOf = (
+  e: { value?: unknown; delete?: true } | null | undefined,
+  base: string,
+  du?: Parameters<typeof formatParameterValue>[1],
+) => (e?.delete ? "" : e ? formatParameterValue(e.value, du) : base);
 const readSched = async (key: string, target: A.ExecutionTarget, input = {}) => {
   const doc = target.kind === "document" ? encodeURIComponent(target.key) : null;
   const headers = doc ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: doc } : undefined;
@@ -151,7 +154,11 @@ function useSheetScreen(
     const edit = c ? targets[A.canonicalTargetKey(c)]?.edit : undefined;
     const lock = lockOf(b, s.readOnly);
     const idx = snap?.columns.findIndex((x) => x.columnNumber === n) ?? -1;
-    const value = valOf(edit, b?.displayValue ?? row.row.values[idx] ?? "");
+    const value = valOf(
+      edit,
+      b?.displayValue ?? row.row.values[idx] ?? "",
+      b?.displayUnit ?? t?.displayUnit,
+    );
     const tgt = !lock && c ? ({ at: "parameter", canonical: c } as const) : undefined;
     return [{ value, stagedBy: edit?.by, editable: !lock, lockReason: lock ?? undefined }, tgt, t];
   };
@@ -188,7 +195,16 @@ function useSheetScreen(
       rows: [
         ...ws.map(
           (w, i) =>
-            `${w.parameter}: ${bs[i]?.displayValue ?? bs[i]?.rawValue ?? "unset"} → ${w.clear ? "cleared" : `${w.value ?? ""}`}`,
+            `${w.parameter}: ${bs[i]?.displayValue ?? bs[i]?.rawValue ?? "unset"} → ${
+              w.clear
+                ? "cleared"
+                : w.unit
+                  ? formatParameterValue(
+                      { value: String(w.value), unit: w.unit },
+                      bs[i]?.displayUnit,
+                    )
+                  : `${w.value ?? ""}`
+            }`,
         ),
         ...(ts ?? []).map(
           (t) => `${t.name ?? t.uniqueId} (type): affects ${t.affectedCount ?? "?"} placed`,

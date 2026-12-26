@@ -189,8 +189,8 @@ function useFamiliesScreen(
         ? "Reading Parameter Values Work…"
         : !scope || scope === "Unresolved"
           ? "Parameter absent from this family"
-          : param.isInstance || scope === "ProjectBindingOnly"
-            ? "Edit instance or project-bound values in Sheet"
+          : param.isInstance
+            ? "Edit instance values in Sheet"
             : type.formulas[param.key] === "Present"
               ? "Driven by a formula inside the family"
               : !type.typeUniqueId || !cell
