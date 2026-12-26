@@ -108,7 +108,12 @@ test("a gesture distinguishes dropping, clearing and reviewing an exact suggesti
 });
 
 test("sheet selects the same keys for plan and apply and preserves zero versus unknown reach", () => {
-  for (const command of Object.values(sheetCommands)) {
+  expect(sheetCommands["sheet.written"].input.parse({})).toEqual({});
+  for (const command of [sheetCommands["sheet.plan-put-back"], sheetCommands["sheet.put-back"]]) {
+    expect(command.input.parse({ work })).toEqual({ work });
+    expect(command.input.safeParse({ work, targets: [key] }).success).toBe(false);
+  }
+  for (const command of [sheetCommands["sheet.plan"], sheetCommands["sheet.apply"]]) {
     expect(command.input.parse({ work, targets: [key] }).targets).toEqual([key]);
     expect(command.input.safeParse({ work, targets: [] }).success).toBe(false);
     expect(command.input.parse({ work })).toEqual({ work });

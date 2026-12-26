@@ -1,5 +1,6 @@
 import {
   canonicalTargetSchema,
+  HOST_STAMPS,
   jsonValue,
   PARAMETER_VALUES_ROUTE,
   type adoptionConflictsSchema,
@@ -44,6 +45,15 @@ const unslot = (value: AdoptionSlot): unknown =>
 const same = (a: unknown, b: unknown) =>
   (a === undefined) === (b === undefined) && canonicalJson(a) === canonicalJson(b);
 
+const intent = (value: unknown) => {
+  const edit = valueAt(value, ["edit"]);
+  return edit && typeof edit === "object"
+    ? Object.fromEntries(
+        Object.entries(edit).filter(([key]) => !HOST_STAMPS.some((stamp) => stamp === key)),
+      )
+    : null;
+};
+
 const targetsOf = (doc: unknown): Record<string, unknown> => {
   const targets = valueAt(doc, ["targets"]);
   return targets && typeof targets === "object" && !Array.isArray(targets)
@@ -57,7 +67,7 @@ const unitsOf = (key: WorkKey, base: unknown, chosen: unknown): WorkPath[] => {
   const after = targetsOf(chosen);
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .sort()
-    .filter((target) => !same(before[target], after[target]))
+    .filter((target) => !same(intent(before[target]), intent(after[target])))
     .map((target) => ["targets", target]);
 };
 
@@ -92,8 +102,9 @@ export function mergeAdoption(
       const b = valueAt(base, path);
       const c = valueAt(chosen, path);
       const l = valueAt(current.doc, path);
-      if (same(l, b)) next = setAt(next, path, c);
-      else if (same(l, c)) continue;
+      const comparable = key.route === PARAMETER_VALUES_ROUTE ? intent : (value: unknown) => value;
+      if (same(comparable(l), comparable(c))) continue;
+      if (same(comparable(l), comparable(b))) next = setAt(next, path, c);
       else {
         const resolved = resolutionFor(resolutions, key, path);
         if (resolved && same(unslot(resolved.current), l)) {

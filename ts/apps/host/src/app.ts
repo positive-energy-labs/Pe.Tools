@@ -1,3 +1,4 @@
+import { parameterReader } from "./cell-edit.ts";
 import { podProducts } from "./pod-index.ts";
 import { NodeHttpClient, NodeHttpServerRequest, NodeServices } from "@effect/platform-node";
 import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
@@ -34,6 +35,7 @@ import {
   type InProcDoor,
   type RequestIdentityValue,
 } from "@pe/host-core";
+import { DesignAlternatives } from "@pe/host-core/history";
 import { cacheKv } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { createRouteRegistrations } from "./catalog/routes.ts";
@@ -783,6 +785,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       const workspace = new RouteWorkspace({
         registrations,
         derived: () => podProducts().map(({ product, closed }) => ({ spec: product.work, closed })),
+        alternatives: yield* DesignAlternatives,
         workRead: yield* WorkRead,
         workWrite: yield* WorkWrite,
         workRoutes: yield* WorkRoutes,
@@ -799,7 +802,12 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         return () => stops.forEach((stop) => stop());
       });
       const pointers = threadPointerPort();
-      const hostWork: HostWork = { workspace, registrations, pointers };
+      const hostWork: HostWork = {
+        workspace,
+        registrations,
+        pointers,
+        parameters: parameterReader(runCallback),
+      };
 
       const { routes: callRoutes, owners: callOwners } = yield* makeCallRoute({
         origin: baseUrl,
@@ -835,7 +843,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         opsCatalogRoute(spa),
         capturesRoute,
         ...(revit ? [revitWindowCaptureRoute] : []),
-        historyRoutes(history),
+        historyRoutes(history, hostWork),
         feedRoute(facts),
         adminShutdownRoute,
         adminWindowRoute(inProcProxy),

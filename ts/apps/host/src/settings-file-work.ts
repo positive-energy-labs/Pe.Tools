@@ -142,6 +142,7 @@ const parseJsonObject = (text: () => string) => {
 export function settingsFileExecutors(
   fleet: Pick<RevitFleet["Service"], "roster">,
   deps: SettingsFileDependencies = {},
+  fields?: readonly string[],
 ) {
   const publishSettings = (
     key: Extract<WorkHandle["key"], { binding: "file" }>,
@@ -226,7 +227,19 @@ export function settingsFileExecutors(
       bind: (input, ctx) =>
         Effect.gen(function* () {
           const handle = yield* fileHandleOf(input.work);
-          const doc = yield* readProductWork(tools.settings.work.schema, handle);
+          const live = yield* readProductWork(tools.settings.work.schema, handle);
+          if (
+            fields &&
+            (new Set(fields).size !== fields.length ||
+              fields.some((field) => !live.fields[field]?.edit))
+          )
+            return yield* productRefusal("Choose each staged setting once and plan again.");
+          const doc = fields
+            ? {
+                ...live,
+                fields: Object.fromEntries(fields.map((field) => [field, live.fields[field]!])),
+              }
+            : live;
           const { basis } = doc;
           if (!basis)
             return yield* productRefusal(
@@ -287,7 +300,11 @@ export function settingsFileExecutors(
             },
             claims: [],
             consumes: [
-              consumedWork(handle, doc),
+              consumedWork(
+                handle,
+                doc,
+                fields?.map((field) => ["fields", field, "edit"]),
+              ),
               { kind: "file" as const, probe: { path: saved.path }, expected: basis.sha256 },
             ],
             footprint: [{ kind: "file" as const, path: saved.path }],

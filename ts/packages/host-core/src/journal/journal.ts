@@ -1341,7 +1341,7 @@ export const makeJournal = () =>
                 state: landed ? "incomplete" : cancelled ? "cancelled" : "failed",
                 error: failure.message,
                 status: cancelled ? CANCELLED : failure.status,
-                ...(landed ? { result: null } : { notDispatched: true }),
+                ...(landed ? { result: failure.result ?? null } : { notDispatched: true }),
               });
               if (draft.retirements === "undecided") draft.retirements = [];
             }

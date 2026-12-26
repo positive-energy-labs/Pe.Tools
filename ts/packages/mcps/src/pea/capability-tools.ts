@@ -755,6 +755,7 @@ async function dispatch(
             direction,
             input.expectedRevision,
             scope.target,
+            z.array(Agent.workKeySchema).default([]).parse(payload.works),
           );
           return { ok: !("isError" in res), target: scope.target, result: res };
         }
@@ -764,6 +765,7 @@ async function dispatch(
             body: Agent.cellEditRequestSchema.parse({
               product: parsed.route,
               edits: payload.edits,
+              into: payload.into,
               seen: [
                 { key, revision: input.expectedRevision },
                 ...(Array.isArray(payload.seen) ? payload.seen : []),
@@ -788,9 +790,11 @@ async function dispatch(
         }
         const patches: unknown[] = Array.isArray(payload.patches) ? payload.patches : [];
         const declared =
-          parsed.route === Agent.settingsRouteState.route
-            ? [["fields"]]
-            : Object.keys(productCells(parsed.route) ?? {}).map((cell) => cell.split("."));
+          parsed.route === Agent.PARAMETER_VALUES_ROUTE
+            ? [["targets"]]
+            : parsed.route === Agent.settingsRouteState.route
+              ? [["fields"]]
+              : Object.keys(productCells(parsed.route) ?? {}).map((cell) => cell.split("."));
         const onCell = patches
           .map((patch) => (patch as { path?: unknown }).path)
           .find(
@@ -947,6 +951,7 @@ async function timelineStep(
   direction: "undo" | "redo",
   expectedRevision: number,
   target: ResolvedTarget,
+  related: Agent.WorkKey[],
 ): Promise<Record<string, unknown>> {
   const view = await routeFetch(host, route, queryString);
   const key = Agent.workHandleSchema.safeParse(view.handle).data?.key;
@@ -960,7 +965,7 @@ async function timelineStep(
       ? ((await valueOnce(host, place, { target: target.documentKey }).catch(() => null))?.works ??
         [])
       : [];
-  const works = [...new Map([key, ...read].map((m) => [Agent.workKey(m), m])).values()];
+  const works = [...new Map([key, ...read, ...related].map((m) => [Agent.workKey(m), m])).values()];
   const { status, value } = await valueOnce(host, Agent.WORK_TIMELINE_READ, { works });
   const timeline = Agent.workTimelineSchema.safeParse(value).data;
   if (!timeline) throw Error(`The Timeline for route:${route} could not be read (${status}).`);

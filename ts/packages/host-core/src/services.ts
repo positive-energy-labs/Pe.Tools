@@ -60,6 +60,7 @@ export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   message: Schema.String,
   status: Schema.Number,
   mayHaveRun: Schema.optionalKey(Schema.Literal(true)),
+  result: Schema.optionalKey(Schema.Unknown),
 }) {}
 
 export const provesNeverSent = (

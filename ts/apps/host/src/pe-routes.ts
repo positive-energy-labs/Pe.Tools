@@ -7,7 +7,7 @@ import {
   type DeclaredPeRoute,
   type ParsedPeInput,
 } from "@pe/host-contracts/pe-api";
-import { cellEditor } from "./cell-edit.ts";
+import { cellEditor, type CellEditDeps } from "./cell-edit.ts";
 import { readTier } from "@pe/host-internal/settings-files";
 import { peaStanding } from "@pe/product-catalog/contracts";
 import { fileHomes, type FileHomes } from "./file-homes.ts";
@@ -146,12 +146,14 @@ type RequestContext = Context.Context<RequestIdentity | RunRegistry>;
 const callerThread = (caller: Agent.Caller) => (caller.kind === "pea" ? caller.thread : null);
 
 export interface HostWork {
+  parameters?: CellEditDeps["parameters"];
   workspace: RouteWorkspace;
   registrations: readonly RouteWorkspaceRegistration[];
   pointers: ThreadPointerPort;
 }
 
 interface PeRoutesOptions {
+  parameters?: CellEditDeps["parameters"];
   shell: ShellState;
   timeline: ReturnType<typeof hostTimeline>;
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
@@ -297,6 +299,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const homes = fileHomes(openDocuments, undefined, options.projectFolders);
 
   const editCells = cellEditor({
+    parameters: options.parameters,
     workspace: work,
     documents: openDocuments,
     admit: homes.admit,
@@ -846,6 +849,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
     },
 
     "work.apply": runWorkWrite(({ scope, route, writer, recorded }, write) => {
+      if (
+        route === Agent.PARAMETER_VALUES_ROUTE &&
+        !recorded &&
+        write.kind === "apply" &&
+        write.patches.some(({ path }) => path[0] !== "putBack")
+      )
+        throw Error("Stage parameters through cells.edit with the current Work handle.");
       const hostAuthored = hostAuthoredRefusal(work.spec(route));
       if (hostAuthored) throw Error(hostAuthored);
       return work.write(scope, route, writer, write, recorded);

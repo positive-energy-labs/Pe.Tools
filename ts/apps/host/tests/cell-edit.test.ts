@@ -2,6 +2,10 @@ import {
   bindFile,
   bindWork,
   cellTargetId,
+  cellEditVersion,
+  canonicalTargetKey,
+  parameterValuesWork,
+  parameterValuesDocSchema,
   documentKeySchema,
   draftCellSchema,
   settingsRouteState,
@@ -67,7 +71,12 @@ const plantSchema = z
     "Low is above high",
   );
 const local = (cell: string): CellTarget => ({ at: "cell", product: "plant", cell });
-const parameter: CellTarget = { at: "parameter", element: type, parameter: "Flow" };
+const parameter: CellTarget = {
+  at: "cell",
+  product: "plant",
+  cell: "flows",
+  subject: subjectCode({ keyKind: "UniqueId", key: type }),
+};
 const friction: CellTarget = {
   at: "setting",
   tier: "firm",
@@ -411,9 +420,8 @@ test("measured text typed, pasted or sent by Pea is read once, and a unit is nev
   const h = await open();
   for (const text of ["450", " 450 ", "4.5e2"])
     expect(readCellText(flow, text, () => true)).toEqual({ value: 450 });
-  expect(readCellText(flow, "450 L/s", () => true)).toEqual({
-    refusal: expect.stringContaining("no Revit read it for this edit; type the number in CFM"),
-  });
+  expect(readCellText(flow, "450 CFM", () => true)).toEqual({ value: 450 });
+  expect(readCellText(flow, "450 mm", () => true)).toHaveProperty("refusal");
   expect(readCellText(flow, "", () => true)).toEqual({ clear: true });
   await h.edit(h.request([{ target: local("note"), text: "450" }], await h.seen()), h.by);
   expect((await h.plant()).note.edit?.value).toBe(450);
@@ -507,14 +515,23 @@ test("a setting in the user, project and firm file is staged the same way, basis
 });
 
 const other = uniqueIdSchema.parse("11111111-2222-3333-4444-555555555555-0000abce");
-const second: CellTarget = { ...parameter, element: other };
+const second: CellTarget = {
+  ...parameter,
+  subject: subjectCode({ keyKind: "UniqueId", key: other }),
+};
 const note = local("note");
 const rowOf = (key: typeof type) => subjectCode({ keyKind: "UniqueId", key });
 
 async function proposed() {
   const h = await open();
   const send = async (by: typeof h.by, edits: CellEditRequest["edits"], id: string) => {
-    const answer = await h.edit(h.request(edits, await h.seen(), id), by);
+    const current = await h.plant();
+    const reviewed = edits.map((edit) => {
+      if (!("review" in edit) || edit.target.at !== "cell") return edit;
+      const held = edit.target.subject ? current.flows[edit.target.subject] : current.note;
+      return { ...edit, expectedVersion: cellEditVersion(held!.edit!) };
+    });
+    const answer = await h.edit(h.request(reviewed, await h.seen(), id), by);
     expect(answer, JSON.stringify(answer)).toMatchObject({ ok: true });
   };
   await send(h.by, [{ target: parameter, value: 100 }], "typed");
@@ -658,4 +675,70 @@ test("a restored checkpoint keeps who proposed and who accepted", async () => {
   expect(restored).toMatchObject({ ok: true });
   expect(await h.edits()).toEqual(kept);
   expect(await h.waiting()).toBe(2);
+});
+
+test("shared parameter aliases normalize lengths, reject conflicts and review only the exact suggestion", async () => {
+  const h = await open();
+  const key = parameterValuesWork(document);
+  const canonical = {
+    ownerKind: "element-type",
+    stableTargetId: type,
+    parameterId: 11,
+    scope: "type",
+  } as const;
+  const target = { at: "parameter", canonical } as const;
+  const observed = {
+    elementId: 1,
+    uniqueId: type,
+    parameterId: 11,
+    scope: "type",
+    storageType: "Double" as const,
+    isReadOnly: false,
+    hasValue: true,
+    rawValue: "1",
+    displayUnit: { specTypeId: "length", symbol: "in" },
+  };
+  const read = async () =>
+    parameterValuesDocSchema.parse((await h.workspace.view(key, key.route))!.doc).targets[
+      canonicalTargetKey(canonical)
+    ]?.edit;
+  const send = async (edits: CellEditRequest["edits"], by = h.by) =>
+    h.edit(
+      h.request(
+        edits,
+        [{ key, revision: (await h.workspace.view(key, key.route))!.revision }],
+        crypto.randomUUID(),
+      ),
+      by,
+    );
+  expect(
+    await send(
+      ["2' 6\"", "30 in", "762 mm"].map((text) => ({ target, observed, text })),
+      h.pea,
+    ),
+  ).toMatchObject({ ok: true });
+  const first = (await read())!;
+  expect(first).toMatchObject({ value: { value: "30", unit: "in" }, by: "pea" });
+  expect(await send(["31 in", "30 in"].map((text) => ({ target, observed, text })))).toMatchObject({
+    ok: false,
+    cells: [{ target }],
+  });
+  expect(await send([{ target, observed, text: "450 CFM" }])).toMatchObject({
+    ok: false,
+    cells: [{ target }],
+  });
+  expect(await send([{ target, observed, text: "31 in" }], h.pea)).toMatchObject({ ok: true });
+  const latest = (await read())!;
+  for (const review of ["accept", "reject"] as const) {
+    for (const expectedVersion of [undefined, cellEditVersion(first)])
+      expect(await send([{ target, review, expectedVersion }])).toMatchObject({
+        ok: false,
+        cells: [{ target, reason: expect.stringContaining("suggestion changed") }],
+      });
+  }
+  expect(await read()).toEqual(latest);
+  expect(
+    await send([{ target, review: "accept", expectedVersion: cellEditVersion(latest) }]),
+  ).toMatchObject({ ok: true });
+  expect(await read()).toMatchObject({ by: "pea", acceptedBy: "human" });
 });

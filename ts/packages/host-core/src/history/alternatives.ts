@@ -1,14 +1,8 @@
 import {
-  canonicalTargetKey,
-  parameterValuesWork,
-  parameterValuesDocSchema,
-  type targetsStageRequestSchema,
   spacePinSchema,
-  PARAMETER_VALUES_ROUTE,
   SPACE_PROPOSALS_ROUTE,
   type adoptedSchema,
   type alternativeViewSchema,
-  type CanonicalTarget,
   type DocumentKey,
   type WorkKey,
 } from "@pe/host-contracts/agent";
@@ -21,7 +15,6 @@ import { proposalsSchema, validateProposals } from "../selection/proposals.ts";
 import { workAuthor } from "../identity.ts";
 import { workAddress } from "../journal/json.ts";
 import { readWork } from "../journal/work-rows.ts";
-import { schemaProblems } from "../journal/work-problems.ts";
 import { workContentBytes } from "../selection/inputs.ts";
 import { readKv } from "../space/observations.ts";
 import type { FactClock } from "../reads/fact-clock.ts";
@@ -73,14 +66,7 @@ export type ReviseInput = {
   readonly expectedRevision: number;
   readonly work?: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>;
   readonly readings?: ReadonlyArray<ReadingEvidence>;
-} & (
-  | { readonly expectedDocument: DocumentKey; readonly parameters: ReadonlyArray<StagedValue> }
-  | { readonly expectedDocument?: DocumentKey; readonly parameters?: undefined }
-);
-type StagedValue = {
-  target: CanonicalTarget;
-  name: string | null;
-  value: z.infer<typeof targetsStageRequestSchema>["value"];
+  readonly expectedDocument?: DocumentKey;
 };
 export type AdoptResult =
   | z.infer<typeof adoptedSchema>
@@ -124,7 +110,6 @@ const unavailable = () =>
 
 const authorKey = ({ caller }: Writer) => workAuthor(caller)?.key ?? caller.kind;
 const sameWork = (a: WorkKey, b: WorkKey) => workAddress(a) === workAddress(b);
-const emptyParameters: { targets: Record<string, unknown> } = { targets: {} };
 
 export const makeDesignAlternatives = Effect.gen(function* () {
   const authority = yield* AuthorityDb;
@@ -135,15 +120,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
   const movedFacts = yield* makeMovedFacts;
   const moved = (tx: CoreDb, document: DocumentKey, atMs: number) =>
     movedFacts(tx, [feedDep.document(document)], atMs);
-
-  yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      routes.register(PARAMETER_VALUES_ROUTE, {
-        problems: (doc) => schemaProblems(parameterValuesDocSchema, doc),
-      }),
-    ),
-    (release) => Effect.sync(release),
-  );
 
   const read = <A>(f: (db: CoreDb) => Sync<A>) =>
     authority.read(f).pipe(Effect.mapError(unavailable));
@@ -331,7 +307,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
     by: Writer,
   ) {
     const head = yield* loadHead(id);
-    const claimed = input.expectedDocument ?? (input.parameters ? null : head.document);
+    const claimed = input.expectedDocument ?? head.document;
     if (claimed !== head.document)
       return yield* refused(
         "selection.document-mismatch",
@@ -363,23 +339,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
           409,
           `Work ${workAddress(key)} is not Work of ${head.document}`,
         );
-      next.set(workAddress(key), { key, doc });
-    }
-    if (input.parameters?.length) {
-      const key = parameterValuesWork(head.document);
-      const doc = structuredClone(
-        (next.get(workAddress(key))?.doc as { targets: Record<string, unknown> } | undefined) ??
-          emptyParameters,
-      );
-      for (const { target, name, value } of input.parameters) {
-        if (value === null) delete doc.targets[canonicalTargetKey(target)];
-        else
-          doc.targets[canonicalTargetKey(target)] = {
-            target,
-            name,
-            edit: { value, by: workAuthor(by.caller)?.by },
-          };
-      }
       next.set(workAddress(key), { key, doc });
     }
     const work: Revision["work"] = [];

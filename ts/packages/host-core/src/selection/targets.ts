@@ -42,6 +42,20 @@ export function ownerOf(binding: ScheduleCellBinding): Owned {
   if (binding.parameterId == null)
     return refused("parameter-missing", "The cell names no parameter");
   if (!binding.isEditable) return refused("read-only", "The cell is not editable");
+  const locked = binding.targets.find((member) => member.isReadOnly || member.readOnlyReason);
+  if (locked)
+    return refused(
+      "read-only",
+      locked.readOnlyReason ?? `Parameter on ${locked.uniqueId} is read-only`,
+    );
+  if (
+    binding.targets.some(
+      (member) =>
+        member.parameterId !== binding.parameterId ||
+        (member.scope != null && member.scope !== (binding.isTypeParameter ? "type" : "instance")),
+    )
+  )
+    return refused("no-target", "The cell and its member disagree on the parameter owner");
   const owners = [...new Set(binding.targets.map((t) => t.uniqueId))];
   if (owners.length === 0 || owners.includes(""))
     return refused("no-target", "The reading kept no stable owner for this cell");
