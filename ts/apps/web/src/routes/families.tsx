@@ -1,51 +1,28 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import {
-  authorLabel,
-  canonicalTargetKey,
-  familiesRouteState,
-  familyCellAddress,
-  PARAMETER_VALUES_ROUTE,
-  type CanonicalTarget,
-  type CellWrite,
-  type DocumentKey,
-} from "@pe/host-contracts/agent";
+import { familiesRouteState, familyCellAddress } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { hostRead } from "@pe/host-contracts/agent/route";
 import {
   view as viewContract,
+  type PivotRow,
+  type PivotFamily,
   type LoadedFamilyCell,
   type ParamColumn,
-  type PivotFamily,
-  type PivotRow,
   type TypeRow,
 } from "@pe/host-contracts/agent/reads/families";
 import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
-import {
-  Grid,
-  type GridBand,
-  type GridCellData,
-  type GridCellEdit,
-  type GridColumn,
-  type GridRefusal,
-} from "@pe/ui/grid";
+import { Grid, type GridBand, type GridColumn } from "@pe/ui/grid";
 import { Menu, useCollection } from "@pe/ui/list";
 import { Pane } from "@pe/ui/pane";
 import { Button, Empty, OutcomeLine, press } from "@pe/ui/write";
 import { useMention } from "@pe/web-kernel/attention";
 import { revitFamily } from "@pe/web-kernel/revit/element-target";
-import { cellWords } from "#/work/cell-words";
+
 import { ReviewedCommandButton } from "#/work/command-button";
-import {
-  formatParameterValue,
-  parameterValuesWorkSpec,
-  parameterWrite,
-  WorkPutBack,
-  type ParameterPlan,
-} from "#/work/parameter-work";
-import { ReviewList } from "#/work/review-list";
-import { Choices, useGridStaging } from "#/work/sheet";
+import { parameterValuesWorkSpec, useParameterWork } from "#/work/parameter-work";
+import { Choices } from "#/work/sheet";
 import { useCommand } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
@@ -56,6 +33,16 @@ const YES_NO = [
   { key: "Yes", label: "Yes", value: "Yes" },
   { key: "No", label: "No", value: "No" },
 ] as const;
+const familyHead = (f: PivotFamily) => (
+  <span
+    tabIndex={0}
+    data-hint={`${f.name} · ${f.placed} placed`}
+    {...revitFamily(f)}
+    className="caps"
+  >
+    {f.name}
+  </span>
+);
 const familiesWorks = {
   parameters: parameterValuesWorkSpec("Restore recorded Parameter Values Work"),
 } as const;
@@ -72,44 +59,21 @@ function FamiliesRoute() {
   );
 }
 
-const canonicalOf = (t: TypeRow, c: LoadedFamilyCell): CanonicalTarget => ({
-  ownerKind: "element-type",
-  stableTargetId: t.typeUniqueId,
-  parameterId: c.parameterId,
-  scope: c.scope,
-});
-const observedOf = (
-  doc: DocumentKey | null,
-  t: TypeRow,
-  p: ParamColumn,
-  cell: LoadedFamilyCell,
-) => ({
-  ...cell,
-  documentKey: doc ?? null,
-  elementId: t.typeId,
-  uniqueId: t.typeUniqueId,
-  parameterName: p.name,
-  storageType: t.storageTypes[p.key] ?? "String",
-  elementLabel: `${t.familyName} ${t.typeName}`,
-  displayValue: cell.displayValue ?? t.values[p.key] ?? "unset",
-});
-
 function useFamiliesScreen(
   s: WorkSurface<"families", typeof familiesRouteState.schema, typeof familiesWorks>,
 ): WorkView {
-  const { work, readOnly, say: setFailure } = s;
+  const { work, say: setFailure } = s;
   const parametersWork = s.works.parameters;
   const { page, patch, document: documentKey, target } = s.place;
   const mention = useMention();
   const [scoping, setScoping] = useState(false);
-  const staging = useGridStaging(s.onWorkOutcome, setFailure);
   const core = useRead<FamiliesViewData>(view, target ? {} : null, { target });
   const readCmd = useCommand();
   const stopCmd = useCommand();
 
   const data = core.data;
   const shown = data?.observation;
-  const { rows, typeAt, typeByUid, paramByKey, visibleUids } = useMemo(() => {
+  const { rows, typeAt, typeByUid, paramByKey } = useMemo(() => {
     const joined: TypeRow[] = data
       ? data.rows.map((r) => ({ ...data.facts[r.familyId]!, ...r }))
       : [];
@@ -117,12 +81,11 @@ function useFamiliesScreen(
       rows: joined,
       typeAt: new Map(joined.map((r) => [r.key, r])),
       typeByUid: new Map(joined.filter((r) => r.typeUniqueId).map((r) => [r.typeUniqueId, r])),
-      paramByKey: new Map((data?.params ?? []).map((p) => [p.key, p])),
-      visibleUids: new Set(joined.map((r) => r.typeUniqueId).filter(Boolean)),
+      paramByKey: new Map<string, ParamColumn>((data?.params ?? []).map((p) => [p.key, p])),
     };
   }, [data]);
   const pivotRows: readonly PivotRow[] = data?.pivotRows ?? [];
-  const pivotFamilies: readonly PivotFamily[] = data?.pivotFamilies ?? [];
+
   const filter = work.doc?.scope.edit?.value ?? {
     categoryNames: [],
     familyNames: [],
@@ -164,44 +127,6 @@ function useFamiliesScreen(
   });
   const scopeWords = [...filter.categoryNames, ...filter.familyNames].join(", ") || "all loaded";
 
-  const stagedTargets = parametersWork.doc?.targets ?? {};
-  const scopedStagedKeys = Object.entries(stagedTargets).flatMap(([k, e]) =>
-    e.edit && e.target.scope === "type" && visibleUids.has(e.target.stableTargetId) ? [k] : [],
-  );
-  const hasFoundryWork = Boolean(work.doc?.patch.edit);
-  const paramWords = useMemo(
-    () =>
-      cellWords(PARAMETER_VALUES_ROUTE, (id) => {
-        const t = typeByUid.get(id);
-        return t ? `${t.familyName} · ${t.typeName}` : null;
-      }),
-    [typeByUid],
-  );
-  const rowLock = (type: TypeRow, param: ParamColumn): string | null => {
-    const scope = type.scopes[param.key];
-    const cell = type.cells[param.key];
-    const st = type.storageTypes[param.key];
-    return (
-      readOnly ??
-      data?.editRefusal ??
-      (parametersWork.doc === undefined
-        ? "Reading Parameter Values Work…"
-        : !scope || scope === "Unresolved"
-          ? "Parameter absent from this family"
-          : cell?.scope === "instance"
-            ? "Edit instance values in Sheet"
-            : type.formulas[param.key] === "Present"
-              ? "Driven by a formula inside the family"
-              : !type.typeUniqueId || !cell
-                ? "Read these families again to load type identity"
-                : cell.isReadOnly
-                  ? "Parameter is read-only in Revit"
-                  : st === "ElementId" || !st || st === "None"
-                    ? "Parameter cannot be edited by text"
-                    : (cell.displayUnit?.refusal ?? null))
-    );
-  };
-
   const columns = useMemo<readonly GridColumn<PivotRow>[]>(
     () => [
       { key: "parameter", label: "parameter", width: 260, pinned: true, editable: false },
@@ -224,113 +149,85 @@ function useFamiliesScreen(
     [rows, mention],
   );
   const bands = useMemo<readonly GridBand[]>(() => {
+    const types = Map.groupBy(rows, (r) => r.familyUniqueId);
+    const bands: GridBand[] = [];
     let from = 1;
-    return pivotFamilies.flatMap((f): GridBand[] => {
-      const count = rows.filter((r) => r.familyUniqueId === f.familyUniqueId).length;
+    for (const f of data?.pivotFamilies ?? []) {
+      const key = f.familyUniqueId;
+      const count = types.get(key)?.length;
+      if (!count) continue;
+      bands.push({ key, from, to: from + count - 1, node: familyHead(f) });
       from += count;
-      return count
-        ? [
-            {
-              key: f.familyUniqueId,
-              from: from - count,
-              to: from - 1,
-              node: (
-                <span
-                  tabIndex={0}
-                  data-hint={`${f.name} · ${f.placed} placed`}
-                  {...revitFamily(f)}
-                  className="caps"
-                >
-                  {f.name}
-                </span>
-              ),
-            },
-          ]
-        : [];
-    });
-  }, [pivotFamilies, rows]);
-
-  const cellOf = (row: PivotRow, column: GridColumn<PivotRow>): GridCellData => {
-    const type = typeAt.get(column.key);
-    const param = paramByKey.get(row.key);
-    if (!type || !param)
-      return {
-        value: row.name,
-        hint: `${row.kind} · ${row.families} families · ${row.filled}/${row.present} filled`,
-        editable: false,
-      };
-    const scope = type.scopes[row.key];
-    if (!scope || scope === "Unresolved")
-      return { value: "∅", hint: "parameter absent from this type", editable: false };
-    const cell = type.cells[row.key];
-    const staged =
-      cell?.scope === "type" && type.typeUniqueId
-        ? stagedTargets[canonicalTargetKey(canonicalOf(type, cell))]?.edit
-        : undefined;
-    const lock = rowLock(type, param);
-    const value = staged
-      ? staged.delete || staged.value === undefined
-        ? ""
-        : formatParameterValue(
-            staged.value,
-            cell?.displayUnit ?? type.displayUnits?.[row.key] ?? param.displayUnit,
-          )
-      : (cell?.displayValue ?? type.values[row.key] ?? "");
-    const yesNo = type.yesNos?.[row.key] ?? param.yesNo;
-    return {
-      value,
-      stagedBy: staged ? (staged.by ?? "human") : undefined,
-      editable: !lock,
-      lockReason: lock ?? undefined,
-      hint: staged
-        ? `${staged.delete ? "Cleared" : "Staged"} by ${authorLabel[staged.by ?? "human"]}`
-        : (lock ?? `${type.familyName} · ${type.typeName} (${type.placedInstanceCount} placed)`),
-      pick:
-        yesNo && !lock
-          ? (choose) => (
-              <Choices label={`${param.name} (Yes/No)`} choices={YES_NO} choose={choose} />
-            )
-          : undefined,
-    };
-  };
-
-  const commit = async (edits: readonly GridCellEdit[]) => {
-    const refused: Omit<GridRefusal, "id">[] = [];
-    const sent: { readonly edit: GridCellEdit; readonly write: CellWrite }[] = [];
-    for (const edit of edits) {
-      const type = typeAt.get(edit.columnKey);
-      const param = paramByKey.get(edit.rowId);
-      if (!type || !param) continue;
-      const lock = (edit.locked && edit.lockReason) || rowLock(type, param);
-      if (lock) {
-        refused.push({
-          rowId: edit.rowId,
-          columnKey: edit.columnKey,
-          text: edit.value,
-          reason: lock,
-        });
-        continue;
-      }
-      const cell = type.cells[edit.rowId]!;
-      sent.push({
-        edit,
-        write: parameterWrite(
-          { at: "parameter", canonical: canonicalOf(type, cell) },
-          edit,
-          observedOf(documentKey, type, param, cell),
-        ),
-      });
     }
-    if (refused.length) return staging.refuse(refused);
-    if (!sent.length) return;
-    const first = sent[0]!;
-    const t = typeAt.get(first.edit.columnKey)!;
-    const label =
-      sent.length === 1
-        ? `${t.familyName} / ${t.typeName} / ${paramByKey.get(first.edit.rowId)!.name}`
-        : `Edit ${sent.length} family type cells`;
-    await staging.stage(parametersWork, sent, label);
-  };
+    return bands;
+  }, [data, rows]);
+
+  const table = useParameterWork<PivotRow>(
+    parametersWork,
+    s,
+    {
+      rows: pivotRows,
+      columns,
+      getRowId: (r) => r.key,
+      nameOf: (id) => {
+        const t = typeByUid.get(id);
+        return t ? `${t.familyName} / ${t.typeName}` : null;
+      },
+      bind: (row, column) => {
+        const type = typeAt.get(column.key);
+        const param = paramByKey.get(row.key);
+        if (!type || !param)
+          return {
+            value: row.name,
+            hint: `${row.kind} · ${row.families} families · ${row.filled}/${row.present} filled`,
+            editable: false,
+          };
+        const scope = type.scopes[row.key];
+        if (!scope || scope === "Unresolved")
+          return { value: "∅", lockReason: "Parameter absent from this type" };
+        const cell: LoadedFamilyCell | undefined = type.cells[row.key];
+        const storageType = type.storageTypes[row.key];
+        const value = cell?.displayValue ?? type.values[row.key] ?? "";
+        if (cell?.scope === "instance")
+          return { value, lockReason: "Edit instance values in Sheet" };
+        if (!cell || !type.typeUniqueId)
+          return { value, lockReason: "Read these families again to load type identity" };
+        if (!storageType || storageType === "None" || storageType === "ElementId")
+          return { value, lockReason: "Parameter cannot be edited by text" };
+        const lock =
+          data?.editRefusal ??
+          (!parametersWork.doc
+            ? "Reading Parameter Values Work…"
+            : type.formulas[row.key] === "Present"
+              ? "Driven by a formula inside the family"
+              : undefined);
+        const yesNo = type.yesNos?.[row.key] ?? param.yesNo;
+        return {
+          value,
+          observed: {
+            ...cell,
+            storageType,
+            documentKey,
+            elementId: type.typeId,
+            uniqueId: type.typeUniqueId,
+            parameterName: param.name,
+            elementLabel: `${type.familyName} ${type.typeName}`,
+            displayUnit: cell.displayUnit ?? type.displayUnits?.[row.key] ?? param.displayUnit,
+          },
+          lockReason: lock,
+          label: `${type.familyName} / ${type.typeName} / ${param.name}`,
+          hint: `${type.familyName} · ${type.typeName} (${type.placedInstanceCount} placed)`,
+          pick:
+            yesNo && !lock
+              ? (choose) => (
+                  <Choices label={`${param.name} (Yes/No)`} choices={YES_NO} choose={choose} />
+                )
+              : undefined,
+        };
+      },
+    },
+    "--pe.families.write",
+  );
 
   const landed = useMemo(() => {
     if (!page.focus) return null;
@@ -364,46 +261,7 @@ function useFamiliesScreen(
     if (out.kind === "failed") setFailure(out.error);
   };
 
-  const presentPreview = (raw: unknown) => {
-    const { writes = [], before = [], types } = raw as ParameterPlan;
-    return {
-      sentence: "Review loaded family type parameter changes",
-      rows: [
-        ...writes.map((w, i) => {
-          const cur = before[i];
-          const t = w.uniqueId ? typeByUid.get(w.uniqueId) : undefined;
-          const who = t
-            ? `${t.familyName} / ${t.typeName}`
-            : (cur?.elementLabel ?? w.uniqueId ?? "");
-          const to = w.clear
-            ? "blank"
-            : w.unit
-              ? formatParameterValue({ value: String(w.value), unit: w.unit }, cur?.displayUnit)
-              : String(w.value).trim() || "blank";
-          return `${who} / ${w.parameter}: ${cur?.displayValue ?? cur?.rawValue ?? "unset"} to ${to}`;
-        }),
-        ...(types ?? []).map((t) => {
-          const n = writes.filter((w) => w.uniqueId === t.uniqueId).length;
-          const ws = n === 1 ? "1 write" : `${n} writes`;
-          const name = t.name ?? t.uniqueId;
-          return t.affectedCount == null
-            ? `${ws} on ${name}: affected instances unknown (${t.uncounted ?? "uncounted"})`
-            : `${ws} affecting ${t.affectedCount} ${t.affectedCount === 1 ? "placed instance" : "placed instances"} (${name})`;
-        }),
-      ],
-    };
-  };
-
   const patchVal = work.doc?.patch.edit?.value;
-  const foundryRows = () =>
-    patchVal
-      ? [
-          "pod" in patchVal && patchVal.pod
-            ? `Patch ${patchVal.pod}:${patchVal.path}`
-            : `Patch ${patchVal.path}`,
-        ]
-      : [];
-
   const writeRefusal = s.writeRefusal;
   const status = s.statusOf(core, "Loading Families…");
   return {
@@ -412,29 +270,7 @@ function useFamiliesScreen(
       ...status,
       says: status.says ?? (core.status === "loading" ? "Refreshing Families…" : null),
     },
-    verbs: [
-      <ReviewedCommandButton
-        key="write-parameters"
-        name="--pe.families.write"
-        command={handle("sheet.apply")}
-        label="Write to Revit"
-        target={target}
-        work={parametersWork}
-        refusal={
-          writeRefusal ?? (!scopedStagedKeys.length ? "Stage a type parameter edit first" : null)
-        }
-        prepare={async () => ({ targets: scopedStagedKeys }) as Record<string, unknown>}
-        present={presentPreview}
-      />,
-      <WorkPutBack
-        key="put-back"
-        work={parametersWork}
-        target={target}
-        readOnly={readOnly}
-        empty="This computer has no written parameter values to put back."
-        typeReach="On the type: changes every placed instance of this type."
-      />,
-    ],
+    verbs: table.verbs,
     panes: (
       <Pane
         id="families"
@@ -471,7 +307,7 @@ function useFamiliesScreen(
             >
               Stop
             </Button>
-            {hasFoundryWork && (
+            {patchVal && (
               <ReviewedCommandButton
                 name="--pe.families.apply"
                 command={handle("families.apply")}
@@ -481,7 +317,9 @@ function useFamiliesScreen(
                 refusal={writeRefusal}
                 present={() => ({
                   sentence: "Review family parameter changes",
-                  rows: foundryRows(),
+                  rows: [
+                    `Patch ${"pod" in patchVal && patchVal.pod ? patchVal.pod + ":" : ""}${patchVal.path}`,
+                  ],
                 })}
               />
             )}
@@ -504,30 +342,15 @@ function useFamiliesScreen(
         {(data?.outcomes ?? []).map((o) => (
           <OutcomeLine key={o.id} kind={o.kind} text={o.message} />
         ))}
-        <ReviewList
-          work={parametersWork}
-          words={paramWords}
-          current={([, id]) => {
-            const o = typeof id === "string" ? stagedTargets[id]?.observed : undefined;
-            return o?.displayValue ?? o?.rawValue;
-          }}
-          readOnly={readOnly}
-          onOutcome={s.onWorkOutcome}
-        />
+        {table.review}
         <div className="flex min-h-0 flex-1 flex-col" data-revit-scope="null">
           <Grid
             ariaLabel="parameters × family types"
             className="min-h-0 flex-1"
             headerHeight={26}
-            columns={columns}
+            {...table.grid}
             bands={bands}
-            rows={pivotRows}
-            getRowId={(row) => row.key}
-            getCell={cellOf}
-            onCommit={commit}
             onUndo={() => void press("--pe.work.undo", "human")}
-            onRefusal={staging.onRefusal}
-            refusal={staging.refusal}
             landed={landed}
             rowAttrs={(row) => ({ "data-subject": row.key })}
             empty={

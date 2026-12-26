@@ -1,25 +1,14 @@
 import type { ReactNode } from "react";
 import { writePreviewSchema, type ExecutionTarget, type WorkKey } from "@pe/host-contracts/agent";
 import type { z } from "zod";
+import { targetOutcome } from "@pe/ui/parameters";
 import { Button, type CommandName, type Outcome } from "@pe/ui/write";
 import { useCommand, type CommandOutcome, type CommandRef } from "./use-command";
 
-export function said(o: CommandOutcome): Outcome | null {
+export function said(o: CommandOutcome): Outcome {
   if (o.kind === "detached")
     return { kind: "advisory", text: "Outcome unknown. Check the receipt before writing again." };
-  const rows = o.targets ?? [];
-  const detail = rows
-    .map(({ path, state }) => [path.filter((p) => p !== "edit").join(" / "), state].join(" · "))
-    .join("\n");
-  const summary = [...new Set(rows.map((r) => r.state))]
-    .map((state) => `${rows.filter((r) => r.state === state).length} ${state}`)
-    .join(" · ");
-  const error = o.kind === "failed" ? o.error : null;
-  return {
-    kind: error ? "error" : rows.some((r) => r.state !== "committed") ? "refused" : "ok",
-    text: [error, summary].filter(Boolean).join(" · ") || "Completed",
-    detail,
-  };
+  return targetOutcome(o.targets, o.kind === "failed" ? o.error : undefined);
 }
 
 interface PlannedWork {
@@ -33,7 +22,7 @@ export function ReviewedCommandButton(p: {
   readonly target: ExecutionTarget | null;
   readonly work: PlannedWork;
   readonly refusal?: string | null;
-  readonly prepare?: () => Promise<{ readonly work?: PlannedWork }>;
+  readonly prepare?: () => Promise<Record<string, unknown>>;
   readonly present?: (preview: z.infer<typeof writePreviewSchema>) => {
     readonly sentence: string | null;
     readonly rows: readonly ReactNode[];
@@ -56,10 +45,8 @@ export function ReviewedCommandButton(p: {
       plan={async () => {
         if (!p.work.key) return { kind: "advisory", text: "Choose a document first" };
         const work = { key: p.work.key, revision: p.work.revision };
-        const input: { work: PlannedWork } = { work, ...(await p.prepare?.()) };
-        const planned = await cmd.plan(p.command, p.target!, input);
-        if (planned.kind !== "done")
-          return said(planned) ?? { kind: "advisory", text: "This tab stopped waiting" };
+        const planned = await cmd.plan(p.command, p.target!, { work, ...(await p.prepare?.()) });
+        if (planned.kind !== "done") return said(planned);
         const preview = writePreviewSchema.parse(planned.result);
         const shown = p.present?.(preview);
         return {

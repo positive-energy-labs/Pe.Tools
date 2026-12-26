@@ -2,7 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { familiesPage, familiesWorld } from "./families-apply-world.ts";
 import { SUPPLY, TYPE } from "./families-model.ts";
 
-const row = (value: string) => `${SUPPLY} / ${TYPE} / Model: SD-20 to ${value}`;
+const row = (value: string) => `${SUPPLY} / ${TYPE} / Model: SD-20 → ${value}`;
 const stagedValues = (doc: {
   readonly targets?: Record<
     string,

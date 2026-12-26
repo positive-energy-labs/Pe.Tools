@@ -1,4 +1,6 @@
-import { type Author, type CellTarget, type JsonValue } from "@pe/host-contracts/agent";
+import { type Author, type JsonValue } from "@pe/host-contracts/agent";
+import { workCell } from "@pe/ui/parameters";
+export { workCell } from "@pe/ui/parameters";
 import type { z } from "zod";
 import type { Outcome } from "@pe/ui/write";
 import type { WorkDoor, WorkOutcome } from "./use-work";
@@ -26,14 +28,6 @@ function readAt(doc: unknown, path: readonly string[]): Record<string, unknown> 
   }
   return cursor && typeof cursor === "object" ? (cursor as Record<string, unknown>) : {};
 }
-
-export const workCell = (
-  product: string,
-  path: readonly [string, ...string[]],
-): Extract<CellTarget, { at: "cell" }> =>
-  path.length === 1 || path.at(-1) === ""
-    ? { at: "cell", product, cell: path.join(".") }
-    : { at: "cell", product, cell: path.slice(0, -1).join("."), subject: path.at(-1)! };
 
 export function workCellAt(
   work: WorkDoor,

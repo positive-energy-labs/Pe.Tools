@@ -1263,9 +1263,17 @@
       if (!key || (key.route === route && key.target === target)) refresh().catch(console.error);
     };
     const stage = async (edits, label, seen) => {
-      const answer = await editCells(edits, [seen], label);
+      const answer = await editCells(edits, [seen], label).catch((e) => ({
+        ok: false,
+        error: String(e),
+      }));
       await refresh();
-      return { ...answer, refused: answer.cells ?? [] };
+      return {
+        ...answer,
+        refused: answer.cells ?? [],
+        revision: draft.handle.revision,
+        stale: answer.code === "stale_revision",
+      };
     };
     const edit = (changes, label, seen = draft.handle) =>
       stage(
@@ -1281,15 +1289,117 @@
       input,
     });
     const apply = async (command, plan) => {
-      const result = await pe.do(
-        command,
-        { ...plan.input, previewRef: plan.previewRef },
-        plan.seal.documentMark,
-      );
-      await refresh();
-      return result;
+      try {
+        return await pe.do(
+          command,
+          { ...plan.input, previewRef: plan.previewRef },
+          plan.seal.documentMark,
+        );
+      } finally {
+        await refresh().catch(console.error);
+      }
     };
+    function Table({ ariaLabel, height = 220, onDone, ...grid }) {
+      const {
+        h,
+        useEffect,
+        useState,
+        useSyncExternalStore,
+        Button,
+        Grid,
+        PutBackList,
+        OutcomeLine,
+      } = pe.ui;
+      const snapshot = useSyncExternalStore(parameters.subscribe, parameters.getSnapshot);
+      const [name] = useState(() => `--pe.parameters.write-${crypto.randomUUID()}`);
+      const [history, setHistory] = useState();
+      const [written, setWritten] = useState();
+      const [outcome, setOutcome] = useState();
+      const report = (r) =>
+        setOutcome(r.ok ? null : { kind: "refused", text: r.cells?.[0]?.reason ?? r.error });
+      const fail = (e) => setOutcome(pe.ui.targetOutcome(e.targets, String(e)));
+      const table = pe.ui.useParameterTable(parameters, grid, report);
+      useEffect(() => {
+        let live = true;
+        const read = async () => {
+          const [timeline, receipts] = await Promise.all([
+            parameters.timeline(),
+            parameters.written(),
+          ]);
+          if (!live) return;
+          setHistory(timeline);
+          setWritten(receipts.values);
+        };
+        read().catch((e) => live && fail(e));
+        return () => {
+          live = false;
+        };
+      }, [snapshot]);
+      const move = (dir) => parameters[dir]().then(report, fail);
+      const confirm = async (plan, rows) => {
+        try {
+          const r = await (rows ? parameters.putBack(plan) : parameters.apply(plan));
+          return rows ? pe.ui.restored(rows, r, r.targets) : pe.ui.targetOutcome(r.targets);
+        } catch (e) {
+          return pe.ui.targetOutcome(e.targets, String(e));
+        } finally {
+          onDone?.();
+        }
+      };
+      return h(
+        pe.ui.Fragment,
+        null,
+        h(
+          "div",
+          { className: "flex flex-wrap items-center gap-gutter" },
+          h(
+            "span",
+            { "data-work-rev": parameters.revision },
+            `rev ${parameters.revision} · ${table.targets.length} staged`,
+          ),
+          ...["undo", "redo"].map((dir) =>
+            h(Button, {
+              key: dir,
+              "data-action": dir,
+              label: dir === "undo" ? "Undo" : "Redo",
+              kind: "quiet",
+              refusal: history?.[dir] ? null : (history?.refusal[dir] ?? "No history"),
+              onPress: () => move(dir),
+            }),
+          ),
+          outcome && h(OutcomeLine, outcome),
+          h(Button, {
+            name,
+            label: "Preview",
+            "data-action": "preview",
+            refusal: table.refusal,
+            plan: async () => {
+              setOutcome(null);
+              const plan = await parameters.plan({ targets: table.targets });
+              return { ...table.present(plan), apply: () => confirm(plan) };
+            },
+          }),
+        ),
+        h(Grid, { ...table.grid, ariaLabel, height, onUndo: () => move("undo") }),
+        table.review,
+        written &&
+          h(PutBackList, {
+            rows: written,
+            all: true,
+            empty: "No confirmed writes yet.",
+            plan: async (values) => {
+              const plan = await parameters.planPutBack({ values });
+              return async () => {
+                const result = await confirm(plan, values);
+                setOutcome(result);
+                return result;
+              };
+            },
+          }),
+      );
+    }
     const parameters = {
+      Table,
       get handle() {
         return draft.handle;
       },
@@ -1298,6 +1408,9 @@
       },
       get revision() {
         return draft.handle.revision;
+      },
+      get doc() {
+        return draft.doc;
       },
       get targets() {
         return draft.doc.targets;
@@ -1317,7 +1430,10 @@
       timeline: () => timeline([draft.handle.key]),
       undo: () => step([draft.handle.key], "undo", refresh),
       redo: () => step([draft.handle.key], "redo", refresh),
-      plan: (input = {}) => preview("sheet.plan", { work: draft.handle, ...input }),
+      plan: ({ targets } = {}) => {
+        if (!Array.isArray(targets)) throw Error("Choose the visible parameter targets first");
+        return preview("sheet.plan", { work: draft.handle, targets });
+      },
       apply: (plan) => apply("sheet.apply", plan),
       written: (input) => pe.do("sheet.written", input),
       async planPutBack({ values: selected }) {

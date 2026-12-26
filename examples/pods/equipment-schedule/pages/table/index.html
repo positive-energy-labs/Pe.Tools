@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="pe-needs" content="document" />
     <title>Equipment Schedule</title>
     <script src="/pages/pe.js"></script>
     <style>
@@ -33,37 +34,6 @@
         margin: 0;
         font-size: 14px;
       }
-      .eq-meta {
-        opacity: 0.75;
-        font-size: 12px;
-      }
-      .eq-panels {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-        gap: 10px;
-      }
-      .eq-panel {
-        border: 1px solid var(--line, #d4d4d8);
-        border-radius: 6px;
-        padding: 10px;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-      }
-      .eq-panel h2 {
-        margin: 0;
-        font-size: 12px;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        opacity: 0.75;
-      }
-      .eq-list {
-        margin: 0;
-        padding-left: 16px;
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-      }
       .eq-citation-box {
         margin: 4px 0 0;
         padding: 6px 8px;
@@ -78,49 +48,19 @@
   <body>
     <div id="root"></div>
     <script type="module">
-      const ui = await pe.uiReady;
       const {
         h,
-        Fragment,
-        useCallback,
         useEffect,
         useMemo,
         useState,
-        useSyncExternalStore,
         createRoot,
         Button,
         Empty,
-        Grid,
         OutcomeLine,
         Switcher,
-        cellEditVersion,
-        gridRefusalOf,
-      } = ui;
-
-      const targetKeyOf = (t) =>
-        `${t.ownerKind}|${t.scope}|${t.stableTargetId}|${t.parameterId}`;
-
-      const bindingTargetOf = (binding) => {
-        const primary = binding?.targets?.[0];
-        if (!binding || !primary || !primary.uniqueId || primary.parameterId == null) return null;
-        return {
-          ownerKind: binding.isTypeParameter ? "element-type" : "element",
-          scope: binding.isTypeParameter ? "type" : "instance",
-          stableTargetId: primary.uniqueId,
-          parameterId: primary.parameterId,
-        };
-      };
-
-      const formatValue = (v, unitSymbol) => {
-        if (v == null) return "";
-        if (typeof v === "object") {
-          if (v.displayValue != null) return String(v.displayValue);
-          if (v.text != null) return unitSymbol ? `${v.text} ${unitSymbol}` : String(v.text);
-          if (v.rawValue != null) return String(v.rawValue);
-          if (v.value != null) return unitSymbol ? `${v.value} ${unitSymbol}` : String(v.value);
-        }
-        return String(v);
-      };
+        HintHost,
+        scheduleCell,
+      } = await pe.uiReady;
 
       const fetchSchedule = async (requestedName) => {
         const catalog = await pe
@@ -152,106 +92,35 @@
       };
 
       function App({ params }) {
-        const snapshot = useSyncExternalStore(params.subscribe, params.getSnapshot);
-        const querySchedule = useMemo(
-          () => new URLSearchParams(location.search).get("schedule"),
-          [],
+        const [scheduleName, setScheduleName] = useState(
+          new URLSearchParams(location.search).get("schedule"),
         );
-        const [scheduleName, setScheduleName] = useState(querySchedule);
         const [catalog, setCatalog] = useState([]);
         const [schedule, setSchedule] = useState(null);
-        const [timeline, setTimeline] = useState(null);
-        const [plan, setPlan] = useState(null);
-        const [written, setWritten] = useState([]);
-        const [putBackPlan, setPutBackPlan] = useState(null);
         const [decisions, setDecisions] = useState([]);
-        const [citationTexts, setCitationTexts] = useState({});
-        const [refusal, setRefusal] = useState(null);
-        const [outcome, setOutcome] = useState({ kind: "advisory", text: "Ready" });
-        const [busy, setBusy] = useState(false);
-
-        const reloadSidePanels = useCallback(async () => {
-          const [tl, rec, ev] = await Promise.all([
-            params.timeline().catch(() => null),
-            params.written().catch(() => ({ values: [] })),
-            params.evidence().catch(() => ({ decisions: [] })),
-          ]);
-          setTimeline(tl);
-          setWritten(rec?.values ?? []);
-          const standing = (ev?.decisions ?? []).filter((d) => d.inEffect);
-          setDecisions(standing);
-          const cites = standing.flatMap((d) => d.inEffect?.decision?.citations ?? []);
-          if (cites.length > 0) {
-            const loaded = await Promise.all(
-              cites.map(async (c) => {
-                if (!c.sha256) return [null, null];
-                try {
-                  const res = await fetch(params.citationUrl(c));
-                  if (!res.ok) return [c.sha256, null];
-                  return [c.sha256, await res.text()];
-                } catch {
-                  return [c.sha256, null];
-                }
-              }),
-            );
-            setCitationTexts(
-              Object.fromEntries(loaded.filter(([k, v]) => k && v !== null)),
-            );
-          } else {
-            setCitationTexts({});
-          }
-        }, [params]);
-
-        const reloadSchedule = useCallback(
-          async (nameOverride) => {
-            const { entries, schedule: loaded } = await fetchSchedule(
-              nameOverride ?? scheduleName,
-            );
-            setCatalog(entries);
-            setSchedule(loaded);
-            if (loaded && !scheduleName) setScheduleName(loaded.scheduleName);
-          },
-          [scheduleName],
-        );
-
+        const [error, setError] = useState(null);
+        const [version, setVersion] = useState(0);
+        const refresh = () => setVersion((n) => n + 1);
         useEffect(() => {
-          let active = true;
-          Promise.all([reloadSchedule(querySchedule), reloadSidePanels()])
-            .then(() => active && setOutcome({ kind: "advisory", text: "Loaded schedule" }))
-            .catch((err) => active && setOutcome({ kind: "error", text: err.message }));
+          let live = true;
+          fetchSchedule(scheduleName)
+            .then(({ entries, schedule }) => {
+              if (!live) return;
+              setCatalog(entries);
+              setSchedule(schedule);
+              setError(null);
+            })
+            .catch((e) => live && setError(e.message));
+          params
+            .evidence()
+            .then(({ decisions }) => {
+              if (live) setDecisions(decisions.flatMap((d) => d.inEffect?.decision ?? []));
+            })
+            .catch((e) => live && setError(e.message));
           return () => {
-            active = false;
+            live = false;
           };
-        }, [querySchedule, reloadSchedule, reloadSidePanels]);
-
-        useEffect(() => {
-          params.timeline().then(setTimeline).catch(() => {});
-        }, [params, snapshot]);
-
-        const stagedByTarget = useMemo(() => {
-          const map = new Map();
-          for (const [workKey, entry] of Object.entries(snapshot?.doc?.targets ?? {})) {
-            if (!entry?.target) continue;
-            map.set(targetKeyOf(entry.target), { workKey, entry });
-          }
-          return map;
-        }, [snapshot]);
-
-        const activeEdits = useMemo(
-          () =>
-            Object.entries(snapshot?.doc?.targets ?? {}).filter(([, entry]) =>
-              Boolean(entry?.edit),
-            ),
-          [snapshot],
-        );
-
-        const peaProposals = useMemo(
-          () =>
-            activeEdits.filter(
-              ([, entry]) => entry.edit?.by === "pea" && !entry.edit?.acceptedBy,
-            ),
-          [activeEdits],
-        );
+        }, [params, scheduleName, version]);
 
         const dataRows = useMemo(
           () => (schedule?.rows ?? []).filter((row) => row.kind === "Data"),
@@ -264,8 +133,7 @@
             const sample = dataRows
               .map((row) => row.bindings?.find((b) => b.columnNumber === col.columnNumber))
               .find(Boolean);
-            const numeric =
-              sample?.storageType === "Double" || sample?.storageType === "Integer";
+            const numeric = sample?.storageType === "Double" || sample?.storageType === "Integer";
             const unit = sample?.displayUnit?.symbol || sample?.displayUnit?.label || undefined;
             const scopeTag = sample ? (sample.isTypeParameter ? " (Type)" : "") : "";
             return {
@@ -279,297 +147,6 @@
           });
         }, [schedule, dataRows]);
 
-        const getRowId = useCallback((row) => `row-${row.rowNumber}`, []);
-
-        const bindingFor = useCallback(
-          (row, columnKey) => {
-            const colNum = Number(columnKey);
-            return row.bindings?.find((b) => b.columnNumber === colNum) ?? null;
-          },
-          [],
-        );
-
-        const getCell = useCallback(
-          (row, col) => {
-            const binding = bindingFor(row, col.key);
-            const primary = binding?.targets?.[0] ?? null;
-            const canonical = bindingTargetOf(binding);
-            const staged = canonical ? stagedByTarget.get(targetKeyOf(canonical)) : null;
-            const colIdx = schedule
-              ? schedule.columns.findIndex((c) => String(c.columnNumber) === col.key)
-              : -1;
-            const liveValue =
-              binding?.displayValue ??
-              binding?.rawValue ??
-              (colIdx >= 0 ? row.values[colIdx] : "") ??
-              "";
-            const editable = Boolean(
-              binding &&
-                binding.isEditable &&
-                primary &&
-                !primary.isReadOnly &&
-                binding.blocker === "None",
-            );
-            const lockReason = !editable
-              ? primary?.readOnlyReason ||
-                (binding?.blocker && binding.blocker !== "None"
-                  ? `${col.label}: ${binding.blocker}`
-                  : `${col.label} is read-only`)
-              : undefined;
-            const edit = staged?.entry?.edit ?? null;
-            const unitSymbol = binding?.displayUnit?.symbol || binding?.displayUnit?.label || "";
-            return {
-              value: edit
-                ? edit.delete
-                  ? ""
-                  : formatValue(edit.value, unitSymbol)
-                : String(liveValue),
-              stagedBy: edit ? edit.by : undefined,
-              editable,
-              lockReason,
-              hint: !editable
-                ? lockReason
-                : `${binding.isTypeParameter ? "Type" : "Instance"} parameter`,
-            };
-          },
-          [bindingFor, stagedByTarget, schedule],
-        );
-
-        const handleCommit = useCallback(
-          async (edits) => {
-            if (!edits.length) return;
-            const rowById = new Map(dataRows.map((row) => [getRowId(row), row]));
-            const localRefused = [];
-            const changes = [];
-            const byTargetKey = new Map();
-            for (const edit of edits) {
-              const row = rowById.get(edit.rowId);
-              const binding = row ? bindingFor(row, edit.columnKey) : null;
-              const canonical = bindingTargetOf(binding);
-              const primary = binding?.targets?.[0] ?? null;
-              if (!canonical || !binding?.isEditable || primary?.isReadOnly) {
-                localRefused.push({
-                  rowId: edit.rowId,
-                  columnKey: edit.columnKey,
-                  text: edit.value,
-                  reason: primary?.readOnlyReason || "Cell is read-only",
-                });
-                continue;
-              }
-              byTargetKey.set(targetKeyOf(canonical), {
-                rowId: edit.rowId,
-                columnKey: edit.columnKey,
-                text: edit.value,
-              });
-              if (edit.intent === "drop") {
-                changes.push({ target: canonical, drop: true });
-              } else if (edit.intent === "clear") {
-                changes.push({ target: canonical, clear: true });
-              } else {
-                changes.push({
-                  target: canonical,
-                  text: edit.value,
-                });
-              }
-            }
-            if (localRefused.length > 0) {
-              const r = gridRefusalOf(localRefused);
-              setRefusal(r);
-              setOutcome({ kind: "refused", text: r.reason });
-              return;
-            }
-            setBusy(true);
-            try {
-              const label =
-                changes.length === 1
-                  ? `Edit ${schedule?.scheduleName ?? "equipment"}`
-                  : `Edit ${changes.length} cells`;
-              const answer = await params.edit(changes, label);
-              if (!answer.ok) {
-                const mapped = (answer.refused ?? []).map((item, idx) => {
-                  const canon = item.target?.canonical;
-                  const loc =
-                    (canon ? byTargetKey.get(targetKeyOf(canon)) : null) ??
-                    edits[idx] ??
-                    edits[0];
-                  return {
-                    rowId: loc.rowId,
-                    columnKey: loc.columnKey,
-                    text: loc.text ?? loc.value ?? "",
-                    reason: item.reason || answer.error || "Edit refused",
-                  };
-                });
-                const r = gridRefusalOf(
-                  mapped.length
-                    ? mapped
-                    : [
-                        {
-                          rowId: edits[0].rowId,
-                          columnKey: edits[0].columnKey,
-                          text: edits[0].value,
-                          reason: answer.error || "Edit refused",
-                        },
-                      ],
-                );
-                setRefusal(r);
-                setOutcome({ kind: "refused", text: r.reason });
-                return;
-              }
-              setRefusal(null);
-              setPlan(null);
-              setOutcome({ kind: "ok", text: `Staged ${changes.length} change(s)` });
-            } catch (err) {
-              setOutcome({ kind: "error", text: err.message });
-            } finally {
-              setBusy(false);
-            }
-          },
-          [dataRows, getRowId, bindingFor, params, schedule],
-        );
-
-        const handleGridRefusal = useCallback((gridRefusal) => {
-          setRefusal(gridRefusal);
-          setOutcome({
-            kind: "refused",
-            text: `Refused ${gridRefusal.rowId} col ${gridRefusal.columnKey}: ${gridRefusal.reason}`,
-          });
-        }, []);
-
-        const handleUndo = useCallback(async () => {
-          setBusy(true);
-          try {
-            const res = await params.undo();
-            setPlan(null);
-            setRefusal(null);
-            setTimeline(await params.timeline().catch(() => null));
-            setOutcome(
-              res.ok
-                ? { kind: "ok", text: `Undid ${res.label ?? "edit"}` }
-                : { kind: "refused", text: res.error ?? "Nothing to undo" },
-            );
-          } finally {
-            setBusy(false);
-          }
-        }, [params]);
-
-        const handleRedo = useCallback(async () => {
-          setBusy(true);
-          try {
-            const res = await params.redo();
-            setPlan(null);
-            setRefusal(null);
-            setTimeline(await params.timeline().catch(() => null));
-            setOutcome(
-              res.ok
-                ? { kind: "ok", text: `Redid ${res.label ?? "edit"}` }
-                : { kind: "refused", text: res.error ?? "Nothing to redo" },
-            );
-          } finally {
-            setBusy(false);
-          }
-        }, [params]);
-
-        const handlePreview = useCallback(async () => {
-          setBusy(true);
-          try {
-            const nextPlan = await params.plan();
-            setPlan(nextPlan);
-            setPutBackPlan(null);
-            const count = nextPlan.writes?.length ?? 0;
-            const affected = (nextPlan.types ?? []).reduce(
-              (sum, t) => sum + (typeof t.affectedCount === "number" ? t.affectedCount : 0),
-              0,
-            );
-            setOutcome({
-              kind: "ok",
-              text:
-                affected > 0
-                  ? `Preview: ${count} write(s), ${affected} placed unit(s) affected`
-                  : `Preview: ${count} write(s)`,
-            });
-          } catch (err) {
-            setOutcome({ kind: "error", text: err.message });
-          } finally {
-            setBusy(false);
-          }
-        }, [params]);
-
-        const handleApply = useCallback(async () => {
-          if (!plan) return;
-          setBusy(true);
-          try {
-            const result = await params.apply(plan);
-            setPlan(null);
-            setRefusal(null);
-            await Promise.all([reloadSchedule(), reloadSidePanels()]);
-            const appliedCount = result?.applied ?? result?.writes?.length ?? 0;
-            setOutcome({ kind: "ok", text: `Applied ${appliedCount} write(s)` });
-          } catch (err) {
-            setOutcome({ kind: "error", text: err.message });
-          } finally {
-            setBusy(false);
-          }
-        }, [plan, params, reloadSchedule, reloadSidePanels]);
-
-        const handlePlanPutBack = useCallback(
-          async (values) => {
-            setBusy(true);
-            try {
-              const restore = await params.planPutBack({ values });
-              setPutBackPlan(restore);
-              setOutcome({
-                kind: "ok",
-                text: `Put-back preview ready for ${values.length} receipt(s)`,
-              });
-            } catch (err) {
-              setOutcome({ kind: "error", text: err.message });
-            } finally {
-              setBusy(false);
-            }
-          },
-          [params],
-        );
-
-        const handleConfirmPutBack = useCallback(async () => {
-          if (!putBackPlan) return;
-          setBusy(true);
-          try {
-            await params.putBack(putBackPlan);
-            setPutBackPlan(null);
-            await Promise.all([reloadSchedule(), reloadSidePanels()]);
-            setOutcome({ kind: "ok", text: "Put back written values" });
-          } catch (err) {
-            setOutcome({ kind: "error", text: err.message });
-          } finally {
-            setBusy(false);
-          }
-        }, [putBackPlan, params, reloadSchedule, reloadSidePanels]);
-
-        const handleReviewPea = useCallback(
-          async (decision) => {
-            if (!peaProposals.length) return;
-            setBusy(true);
-            try {
-              const res = await params.edit(
-                peaProposals.map(([, entry]) => ({
-                  target: entry.target,
-                  expectedVersion: cellEditVersion(entry.edit),
-                  review: decision,
-                })),
-                `${decision === "accept" ? "Accept" : "Reject"} Pea proposals`,
-              );
-              setOutcome(
-                res.ok
-                  ? { kind: "ok", text: `${decision === "accept" ? "Accepted" : "Rejected"} ${peaProposals.length} proposal(s)` }
-                  : { kind: "refused", text: res.error || "Review refused" },
-              );
-            } finally {
-              setBusy(false);
-            }
-          },
-          [peaProposals, params],
-        );
-
         return h(
           "div",
           { className: "eq-shell" },
@@ -577,97 +154,27 @@
             "div",
             { className: "eq-bar" },
             h("h1", { className: "eq-title" }, schedule?.scheduleName ?? "Equipment Schedule"),
-            h(
-              "span",
-              { className: "eq-meta", "data-work-rev": String(snapshot?.handle?.revision ?? 0) },
-              `rev ${snapshot?.handle?.revision ?? 0} · ${activeEdits.length} staged`,
-            ),
             catalog.length > 1
               ? h(Switcher, {
                   label: "Schedule",
                   value: schedule?.scheduleName ?? "",
                   options: catalog.map((e) => ({ value: e.name, label: e.name })),
-                  onChange: (next) => {
-                    setScheduleName(next);
-                    setPlan(null);
-                    setRefusal(null);
-                    void reloadSchedule(next);
-                  },
+                  onChange: setScheduleName,
                 })
               : null,
-            h(Button, {
-              label: "Undo",
-              kind: "quiet",
-              "data-action": "undo",
-              busy,
-              refusal: timeline?.undo ? null : timeline?.refusal?.undo ?? "Nothing to undo",
-              onPress: () => void handleUndo(),
-            }),
-            h(Button, {
-              label: "Redo",
-              kind: "quiet",
-              "data-action": "redo",
-              busy,
-              refusal: timeline?.redo ? null : timeline?.refusal?.redo ?? "Nothing to redo",
-              onPress: () => void handleRedo(),
-            }),
-            h(Button, {
-              label: "Preview",
-              kind: "framed",
-              "data-action": "preview",
-              busy,
-              refusal: activeEdits.length ? null : "Stage an edit first",
-              onPress: () => void handlePreview(),
-            }),
-            h(Button, {
-              label: "Apply",
-              kind: "commit",
-              "data-action": "apply",
-              busy,
-              refusal: plan ? null : "Preview before applying",
-              onPress: () => void handleApply(),
-            }),
-            peaProposals.length > 0
-              ? h(
-                  Fragment,
-                  null,
-                  h(Button, {
-                    label: "Accept Pea",
-                    kind: "framed",
-                    "data-action": "accept-pea",
-                    busy,
-                    onPress: () => void handleReviewPea("accept"),
-                  }),
-                  h(Button, {
-                    label: "Reject Pea",
-                    kind: "quiet",
-                    "data-action": "reject-pea",
-                    busy,
-                    onPress: () => void handleReviewPea("reject"),
-                  }),
-                )
-              : null,
-            h(Button, {
-              label: "Refresh",
-              kind: "quiet",
-              "data-action": "refresh",
-              busy,
-              onPress: () => void Promise.all([reloadSchedule(), reloadSidePanels()]),
-            }),
-            h(OutcomeLine, outcome),
+            h(Button, { label: "Refresh", kind: "quiet", onPress: refresh }),
+            error && h(OutcomeLine, { kind: "error", text: error }),
           ),
+          h(HintHost),
           schedule
-            ? h(Grid, {
-                ariaLabel: schedule.scheduleName,
+            ? h(params.Table, {
+                key: schedule.scheduleName,
                 columns,
                 rows: dataRows,
-                getRowId,
-                getCell,
-                onCommit: handleCommit,
-                onUndo: handleUndo,
-                onRefusal: handleGridRefusal,
-                refusal,
-                height: 220,
+                getRowId: (row) => String(row.rowNumber),
+                bind: scheduleCell,
+                ariaLabel: schedule.scheduleName,
+                onDone: refresh,
               })
             : h(
                 Empty,
@@ -675,133 +182,51 @@
                 "No equipment schedule loaded.",
               ),
           h(
-            "div",
-            { className: "eq-panels" },
-            plan
-              ? h(
-                  "section",
-                  { className: "eq-panel", "data-panel": "plan" },
-                  h("h2", null, "Apply preview"),
-                  (plan.types ?? []).length > 0
-                    ? h(
-                        "div",
-                        { "data-type-impact": "" },
-                        (plan.types ?? []).map((t) =>
-                          h(
-                            "div",
-                            { key: t.uniqueId, "data-affected-count": String(t.affectedCount ?? "") },
-                            `${t.name}: ${t.affectedCount ?? "unknown"} placed unit(s) affected`,
-                          ),
-                        ),
-                      )
-                    : null,
-                  h(
-                    "ul",
-                    { className: "eq-list" },
-                    (plan.writes ?? []).map((w, i) =>
-                      h(
-                        "li",
-                        { key: `${w.uniqueId}-${w.parameterId}-${i}` },
-                        `${w.elementLabel || w.uniqueId} · ${w.parameterName || w.parameterId} (${w.scope || "param"}): ${formatValue(w.was ?? w.before)} -> ${formatValue(w.next ?? w.after ?? w.value)}`,
-                      ),
-                    ),
-                  ),
-                )
-              : null,
-            h(
-              "section",
-              { className: "eq-panel", "data-panel": "receipts" },
-              h("h2", null, `Written receipts (${written.length})`),
-              written.length === 0
-                ? h("div", { className: "eq-meta" }, "No confirmed writes yet.")
-                : h(
-                    Fragment,
-                    null,
-                    h(
-                      "ul",
-                      { className: "eq-list" },
-                      written.map((item, i) =>
-                        h(
-                          "li",
-                          {
-                            key: `${item.receipt}-${i}`,
-                            "data-receipt": item.receipt,
-                          },
-                          `${item.value?.wrote?.parameterName || item.value?.wrote?.parameterId}: ${formatValue(item.value?.was)} -> ${formatValue(item.value?.wrote)}`,
-                        ),
-                      ),
-                    ),
-                    h(
-                      "div",
-                      { className: "eq-bar" },
-                      h(Button, {
-                        label: "Put back",
-                        kind: "framed",
-                        "data-action": "put-back",
-                        busy,
-                        onPress: () => void handlePlanPutBack(written),
-                      }),
-                      putBackPlan
-                        ? h(Button, {
-                            label: "Confirm put-back",
-                            kind: "commit",
-                            "data-action": "confirm-put-back",
-                            busy,
-                            onPress: () => void handleConfirmPutBack(),
-                          })
-                        : null,
-                    ),
-                  ),
-            ),
-            h(
-              "section",
-              { className: "eq-panel", "data-panel": "evidence" },
-              h("h2", null, `Evidence (${decisions.length})`),
-              decisions.length === 0
-                ? h("div", { className: "eq-meta" }, "No recorded decisions.")
-                : h(
-                    "ul",
-                    { className: "eq-list" },
-                    decisions.map((item, i) => {
-                      const d = item.inEffect.decision;
-                      return h(
-                        "li",
-                        { key: d.key?.subject ? `${d.key.cell}-${d.key.subject}` : String(i), "data-decision": d.label },
-                        h("div", null, `${d.label}: ${String(d.value ?? "")} — ${d.why ?? ""}`),
-                        ...(d.citations ?? []).map((c, ci) =>
-                          h(
-                            "div",
-                            { key: c.sha256 || String(ci) },
-                            h(
-                              "a",
-                              {
-                                href: params.citationUrl(c),
-                                target: "_blank",
-                                rel: "noreferrer",
-                                "data-citation-link": "",
-                              },
-                              c.label || "Citation",
-                            ),
-                            c.sha256 && citationTexts[c.sha256]
-                              ? h(
-                                  "pre",
-                                  { className: "eq-citation-box", "data-citation-text": "" },
-                                  citationTexts[c.sha256],
-                                )
-                              : null,
-                          ),
-                        ),
-                      );
-                    }),
-                  ),
+            "section",
+            { "data-panel": "evidence" },
+            h("h2", null, `Evidence (${decisions.length})`),
+            ...decisions.map((d) =>
+              h(
+                "div",
+                { key: JSON.stringify(d.key), "data-decision": d.label },
+                h("div", null, `${d.label}: ${d.value ?? ""} — ${d.why ?? ""}`),
+                ...(d.citations ?? []).map((c) => h(Citation, { key: c.sha256, citation: c, params })),
+              ),
             ),
           ),
         );
       }
 
-      const params = await pe.parameters();
-      window.addEventListener("pagehide", () => params.dispose(), { once: true });
-      createRoot(document.getElementById("root")).render(h(App, { params }));
+      function Citation({ citation, params }) {
+        const [text, setText] = useState(null);
+        const href = params.citationUrl(citation);
+        useEffect(() => {
+          fetch(href)
+            .then((r) => (r.ok && r.headers.get("content-type")?.startsWith("text/") ? r.text() : null))
+            .then(setText)
+            .catch(() => setText(null));
+        }, [href]);
+        return h(
+          "div",
+          null,
+          h(
+            "a",
+            { href, target: "_blank", rel: "noreferrer", "data-citation-link": "" },
+            citation.label || "Citation",
+            citation.page && `, page ${citation.page}`,
+          ),
+          text && h("pre", { className: "eq-citation-box", "data-citation-text": "" }, text),
+        );
+      }
+
+      const root = createRoot(document.getElementById("root"));
+      try {
+        const params = await pe.parameters();
+        window.addEventListener("pagehide", () => params.dispose(), { once: true });
+        root.render(h(App, { params }));
+      } catch (error) {
+        root.render(h(OutcomeLine, { kind: "error", text: error.message }));
+      }
     </script>
   </body>
 </html>

@@ -635,6 +635,9 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
   await expect
     .poll(() => input.click({ role: "button", name: /Put back EF .* Flow/ }))
     .toMatchObject({ outcome: "done" });
+  await expect
+    .poll(() => input.click({ role: "button", name: "Confirm put-back" }))
+    .toMatchObject({ outcome: "done" });
   await expect.poll(() => world.model.raw).toBe("500");
   await expect.poll(bodyText).toContain("Put back to 500 CFM.");
 }, 120_000);
