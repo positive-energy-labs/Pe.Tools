@@ -250,6 +250,42 @@ test("remote Mode 2 /pe/mcp OAuth discovery, connect-agent redirect, R/W vs read
     expect(revoked.headers.get("www-authenticate")).toBe(
       `Bearer resource_metadata="${REMOTE_ORIGIN}/.well-known/oauth-protected-resource/pe/mcp"`,
     );
+
+    const localInit = await fetch(`${base}/pe/mcp`, {
+      method: "POST",
+      headers: MCP_HEADERS,
+      body: initBody("Local Claude Code"),
+    });
+    expect(localInit.status).toBe(200);
+    const localSessionId = localInit.headers.get("mcp-session-id")!;
+    const localWrite = await fetch(`${base}/pe/mcp`, {
+      method: "POST",
+      headers: {
+        ...MCP_HEADERS,
+        "mcp-session-id": localSessionId,
+        "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: {
+          name: "pe_do",
+          arguments: {
+            key: "op:agent.feedback",
+            input: {
+              kind: "note",
+              summary: "unpaired localhost write proof",
+              detail: "localhost external mcp writes without pairing",
+            },
+          },
+        },
+      }),
+    });
+    expect(localWrite.status).toBe(200);
+    const localWriteText = JSON.stringify(await parseMcpJson(localWrite));
+    expect(localWriteText).not.toContain("auth.read-only");
+    expect(localWriteText).not.toContain("device.unpaired");
   } finally {
     await harness.closeAll();
     rmSync(root, { recursive: true, force: true });

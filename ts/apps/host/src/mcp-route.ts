@@ -9,7 +9,7 @@ import {
 } from "@pe/mcps/server";
 import { Effect, Option } from "effect";
 import { HttpEffect, HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { requireHostMount } from "./command-registry.ts";
 import { instrumentHostMcp } from "./mcp-analytics.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
@@ -108,7 +108,7 @@ const callIdentity = (
     return Object.freeze({
       requestId: randomUUID(),
       caller: session.external,
-      readOnly: session.externalReadOnly || hop.readOnly,
+      readOnly: session.externalReadOnly || (hop.caller.kind !== "anonymous" && hop.readOnly),
     });
   const caller = hop.caller;
   const named =
@@ -181,10 +181,15 @@ function createMcpDoor(
         )
           return error(403, `A ${identity.caller.kind} caller cannot open an MCP session.`);
         const info = (body.params as { clientInfo?: { name?: unknown } }).clientInfo;
+        const clientLabel =
+          typeof info?.name === "string" && info.name.trim() ? info.name : "MCP client";
+        const localUnpaired = identity.caller.kind === "anonymous";
         const openerDevice =
           identity.caller.kind === "human" || identity.caller.kind === "external-mcp"
             ? identity.caller.device
-            : undefined;
+            : localUnpaired
+              ? createHash("sha256").update(`pe:local-mcp:${clientLabel}`).digest("hex")
+              : undefined;
         const external: Session["external"] = t3
           ? undefined
           : pairedMcp
@@ -192,10 +197,10 @@ function createMcpDoor(
             : Object.freeze({
                 kind: "external-mcp",
                 context: randomUUID(),
-                label: typeof info?.name === "string" ? info.name : "MCP client",
+                label: clientLabel,
                 ...(openerDevice !== undefined ? { device: openerDevice } : {}),
               });
-        const externalReadOnly = !openerDevice || identity.readOnly;
+        const externalReadOnly = localUnpaired ? false : !openerDevice || identity.readOnly;
         const hops: Session["hops"] = new Map();
         let opened: Session | undefined;
         const server = await createPeaMcpServer({
