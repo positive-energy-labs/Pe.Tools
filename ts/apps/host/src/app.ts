@@ -882,7 +882,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       const { door: inProc, httpApp } = yield* makeSharedInProcDoor(innerRoutes);
       liveInProc = inProc;
       return Layer.mergeAll(
-        mcpRoute(inProc),
+        mcpRoute(inProc, port),
         HttpRouter.add("*", "/", httpApp),
         HttpRouter.add("*", "/*", httpApp),
       );

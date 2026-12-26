@@ -34,7 +34,14 @@ export function requestPublicOrigin(
       } catch {}
     }
   }
-  return `http://127.0.0.1:${port}`;
+  if (port > 0) return `http://127.0.0.1:${port}`;
+  const localHost = firstHeaderValue(headers.host);
+  if (localHost && !/[\s/@\\]/.test(localHost)) {
+    try {
+      return new URL(`http://${localHost}`).origin;
+    } catch {}
+  }
+  return "http://127.0.0.1:0";
 }
 
 function webRequestPublicOrigin(request: Request, fallbackPort: number): string {
@@ -267,13 +274,14 @@ function createMcpDoor(
   };
 }
 
-export const mcpRoute = (inProc: InProcDoor) =>
+export const mcpRoute = (inProc: InProcDoor, boundPort?: () => number) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
       const telemetry = Option.getOrUndefined(yield* Effect.serviceOption(ReceiptExport));
       const server = Option.getOrUndefined(yield* Effect.serviceOption(HttpServer.HttpServer));
       const fallbackPort = () =>
-        server && server.address._tag !== "UnixPathAddress" ? server.address.port : 0;
+        boundPort?.() ||
+        (server && server.address._tag !== "UnixPathAddress" ? server.address.port : 0);
       const door = createMcpDoor(inProc, fallbackPort, telemetry);
       yield* Effect.addFinalizer(() => Effect.promise(() => door.close()));
       yield* router.add(
