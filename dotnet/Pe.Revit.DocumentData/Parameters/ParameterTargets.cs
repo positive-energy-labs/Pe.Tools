@@ -1,17 +1,33 @@
+using Pe.Revit.Loader.Documents;
 using Pe.Shared.RevitData;
 using System.Globalization;
 
 namespace Pe.Revit.DocumentData.Parameters;
 
 public static class ParameterTargets {
-    public static ParameterTarget Read(Element source, Parameter parameter, string? fallbackName = null) =>
-        new(source.Id.Value(), source.UniqueId, parameter.Id.Value(),
+    public static ParameterTarget Read(Element source, Parameter parameter, string? fallbackName = null) {
+        var spec = parameter.Definition?.GetDataType();
+        var reason = Locked(source, parameter)
+            ? $"Element {source.Id.Value()} is in group {source.GroupId.Value()} and '{parameter.Definition?.Name}' cannot vary between groups."
+            : parameter.IsReadOnly ? $"Parameter '{parameter.Definition?.Name}' is read-only on element {source.Id.Value()}." : null;
+        return new(source.Id.Value(), source.UniqueId, parameter.Id.Value(),
             SafeName(parameter) ?? fallbackName,
-            StorageOf(parameter.StorageType), parameter.IsReadOnly, parameter.HasValue, RawValue(parameter),
+            StorageOf(parameter.StorageType), reason != null, parameter.HasValue, RawValue(parameter),
             ReviewLabel(source), source is ElementType ? "type" : "instance",
             parameter.HasValue
                 ? parameter.StorageType == StorageType.String ? parameter.AsString() : parameter.AsValueString() ?? RawValue(parameter)
-                : "unset");
+                : "unset",
+            ParameterIdentityFactory.FromParameter(parameter), spec?.TypeId,
+            MeasuredUnitReader.Read(source.Document.GetUnits(), spec), reason,
+            PeDocumentIdentity.TryGetKey(source.Document, out var key) ? key.Value : null);
+    }
+
+    internal static bool Locked(Element source, Parameter parameter) =>
+        source.GroupId != ElementId.InvalidElementId &&
+        parameter.Definition is InternalDefinition { VariesAcrossGroups: false } definition &&
+        (definition.BuiltInParameter == BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS ||
+            definition.BuiltInParameter == BuiltInParameter.INVALID && source.Document.ParameterBindings.Contains(definition)) &&
+        source.Document.GetElement(source.GroupId) is Group group && group.GroupType.Groups.Size > 1;
 
     private static string ReviewLabel(Element source) {
         string? Text(Parameter? p) => p is { HasValue: true, StorageType: StorageType.String } ? p.AsString() : null;

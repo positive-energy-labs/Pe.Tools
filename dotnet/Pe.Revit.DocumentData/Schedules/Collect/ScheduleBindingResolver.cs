@@ -17,16 +17,18 @@ internal static class ScheduleBindingResolver {
         Document doc,
         IReadOnlyList<BindingColumn> columns,
         IReadOnlyList<Element> boundElements,
-        ScheduleParameterResolutionCache resolutionCache
+        ScheduleParameterResolutionCache resolutionCache,
+        bool ambiguous
     ) => columns
-        .Select(column => ResolveCell(doc, column, boundElements, resolutionCache))
+        .Select(column => ResolveCell(doc, column, boundElements, resolutionCache, ambiguous))
         .ToList();
 
     private static ScheduleCellBinding ResolveCell(
         Document doc,
         BindingColumn column,
         IReadOnlyList<Element> boundElements,
-        ScheduleParameterResolutionCache resolutionCache
+        ScheduleParameterResolutionCache resolutionCache,
+        bool ambiguous
     ) {
         var blocker = ClassifyBlocker(column.Field);
         if (blocker != ScheduleCellBindingBlocker.None)
@@ -36,8 +38,9 @@ internal static class ScheduleBindingResolver {
         var resolved = new List<(Element Source, Parameter Parameter)>();
         foreach (var element in boundElements) {
             foreach (var source in ScheduleCollectorSupport.CollectParameterSourceElements(doc, element)) {
+                if (column.Field.FieldType == ScheduleFieldType.ElementType && source is not ElementType) continue;
                 var parameter = resolutionCache.Resolve(source, parameterId, column.FieldName);
-                if (parameter == null)
+                if (parameter == null || parameter.Id != parameterId)
                     continue;
 
                 resolved.Add((source, parameter));
@@ -45,14 +48,19 @@ internal static class ScheduleBindingResolver {
             }
         }
 
-        if (resolved.Count == 0)
+        if (resolved.Count != boundElements.Count)
             return Blocked(column.ColumnNumber, ScheduleCellBindingBlocker.ParameterNotFound);
 
         var targets = resolved.Select(item => ParameterTargets.Read(item.Source, item.Parameter, column.FieldName))
             .Distinct().OrderBy(item => item.ElementId).ThenBy(item => item.ParameterId).ToList();
         var first = resolved[0].Parameter;
         var rawValues = targets.Select(item => item.RawValue).ToList();
-        var isReadOnly = targets.All(item => item.IsReadOnly);
+        if (ambiguous && targets.Count > 1)
+            targets = targets.Select(target => target with {
+                IsReadOnly = true,
+                ReadOnlyReason = $"This itemized schedule cannot distinguish {boundElements.Count} possible owners. Add a unique column."
+            }).ToList();
+        var isReadOnly = targets.Any(item => item.IsReadOnly);
         return new ScheduleCellBinding(
             column.ColumnNumber,
             targets.Select(item => item.ElementId).Distinct().ToList(),
