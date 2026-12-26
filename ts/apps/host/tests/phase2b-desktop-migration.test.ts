@@ -1128,6 +1128,16 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       sheet: draftSheet,
     };
 
+    const current = {
+      elementId: 101,
+      uniqueId: "elem-mark-1",
+      parameterId: 202,
+      parameterName: "Mark",
+      storageType: "String",
+      isReadOnly: false,
+      hasValue: true,
+      rawValue: "OLD",
+    };
     let planMalformed = false;
     const transportLayer = await makeTestTransportLayer({
       sessionId: "revit-sheet",
@@ -1141,6 +1151,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
           ? (JSON.parse(req.body) as {
               requestId?: string;
               key?: string;
+              body?: { edits: { value: string }[] };
             })
           : {};
         if (parsed.key === "revit.detail.parameter-values") {
@@ -1153,16 +1164,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
                   {
                     index: 0,
                     ok: true,
-                    current: {
-                      elementId: 101,
-                      uniqueId: "elem-mark-1",
-                      parameterId: 202,
-                      parameterName: "Mark",
-                      storageType: "String",
-                      isReadOnly: false,
-                      hasValue: true,
-                      rawValue: "OLD",
-                    },
+                    current,
                   },
                 ],
               };
@@ -1180,7 +1182,18 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
             requestId: parsed.requestId ?? "req-apply",
             key: parsed.key ?? "revit.apply.parameter-values",
             verdict: "ok",
-            result: { applied: 1 },
+            result: {
+              applied: 1,
+              dryRun: false,
+              results: [
+                {
+                  index: 0,
+                  ok: true,
+                  current,
+                  kept: { ...current, rawValue: parsed.body?.edits[0]?.value },
+                },
+              ],
+            },
           }),
         );
       },

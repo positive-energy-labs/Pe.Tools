@@ -510,31 +510,17 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
   });
 
   test("W0-4a: put-back partial failure keeps the staged putBack restoration cell instead of retiring it", async () => {
-    const world = fanWorld(
-      null,
-      {},
-      {
-        "revit.detail.parameter-values": ({ edits }: RevitApplyParameterValues.Req.Request) => ({
-          applied: 0,
-          dryRun: true,
-          results: edits.map(({ expected }, index) => ({ index, ok: true, current: expected })),
-        }),
-      },
-    );
-    const host = await bootFans({
-      ...world,
-      exchange: (session, request) => {
-        if (JSON.parse(request.body || "{}").key === "ducts.put-back")
-          world.held["equipment-flow"] = 95;
-        return world.exchange(session, request);
-      },
-    });
+    const world = fanWorld();
+    const host = await bootFans(world);
     onTestFinished(() => host.close());
 
     await host.write(120);
     const values = await host.written();
     expect(values).toHaveLength(2);
+    world.held["equipment-flow"] = 95;
+    expect(world.live["equipment-flow"]).toBe(120);
     const result = await host.putBack(values);
+    expect(world.live["equipment-flow"]).toBe(95);
     expect(result.state, result.error).toBe("succeeded");
     expect(result.result.value.values).toMatchObject([{ putBack: true }, { putBack: false }]);
 
@@ -543,24 +529,7 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
   });
 
   test("W0-4b: put-back preview invokes a live Revit check against the current parameter value", async () => {
-    const world = fanWorld(
-      null,
-      {},
-      {
-        "revit.detail.parameter-values": ({ edits }: RevitApplyParameterValues.Req.Request) => ({
-          applied: 0,
-          dryRun: true,
-          results: edits.map(({ expected }, index) => ({
-            index,
-            ok: true,
-            current:
-              index === 1
-                ? { ...expected, rawValue: String(world.held["equipment-flow"]) }
-                : expected,
-          })),
-        }),
-      },
-    );
+    const world = fanWorld();
     const liveCalls: string[] = [];
     let tracking = false;
     const wrappedWorld = {
@@ -578,7 +547,7 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
 
     await host.write(120);
     const values = await host.written();
-    world.held["equipment-flow"] = 95;
+    world.live["equipment-flow"] = 95;
 
     await host.stage("Put back", [
       {

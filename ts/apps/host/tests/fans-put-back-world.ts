@@ -2,7 +2,11 @@ import revitAnswers from "../../../packages/host-core/tests/project-home-answers
 import { calc } from "@pe/ducts-contract/product/fans";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { DuctsApply, DuctsPutBack } from "@pe/host-contracts/generated";
+import type {
+  DuctsApply,
+  DuctsPutBack,
+  RevitDetailParameterValues,
+} from "@pe/host-contracts/generated";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import type { WrittenFanValue } from "@pe/ducts-contract/fans/put-back";
@@ -179,7 +183,20 @@ export function fanWorld(
   const walk = (model.walk ?? walkOf(model)) as ReturnType<typeof walkOf>;
   const units = { equipment: "in-wg", "equipment-flow": "CFM" } as const;
   type Kind = keyof typeof units;
-  const held: Record<Kind, number | null> = { equipment: 0.1, "equipment-flow": 80 };
+  const live: Record<Kind, number | null> = { equipment: 0.1, "equipment-flow": 80 };
+  let flowAtPutBack: number | null | undefined;
+  const held = {
+    get equipment() {
+      return live.equipment;
+    },
+    get "equipment-flow"() {
+      return live["equipment-flow"];
+    },
+    set "equipment-flow"(value: number | null) {
+      if (flowAtPutBack === undefined) live["equipment-flow"] = value;
+      else flowAtPutBack = value;
+    },
+  };
   const read = (kind: Kind): Target => ({
     elementId: kind === "equipment" ? 77 : unit.id,
     uniqueId: kind === "equipment" ? "fixture-type-77" : unit.uniqueId,
@@ -187,11 +204,11 @@ export function fanWorld(
     parameterName: kind === "equipment" ? ESP : FLOW,
     storageType: "Double",
     isReadOnly: false,
-    hasValue: held[kind] !== null,
-    rawValue: held[kind] === null ? null : String(held[kind]),
+    hasValue: live[kind] !== null,
+    rawValue: live[kind] === null ? null : String(live[kind]),
     elementLabel: "FC-1",
     scope: kind === "equipment" ? "type" : "instance",
-    displayValue: held[kind] === null ? "unset" : `${held[kind]} ${units[kind]}`,
+    displayValue: live[kind] === null ? "unset" : `${live[kind]} ${units[kind]}`,
   });
   const apply = (request: DuctsApply.Req.Request, preview: boolean): DuctsApply.Res.Response => {
     const asked: [Kind, number][] = [
@@ -200,7 +217,10 @@ export function fanWorld(
     ];
     const writes = asked.map(([kind, value]): Write => {
       const was = read(kind);
-      if (!preview) held[kind] = value;
+      if (!preview) {
+        live[kind] = value;
+        if (kind === "equipment-flow") flowAtPutBack = value;
+      }
       const after = `${value} ${units[kind]}`;
       return {
         id: unit.id,
@@ -248,12 +268,41 @@ export function fanWorld(
       ...(!preview && { warnings: ["Elements have duplicate 'Mark' values. (element 100, 4)"] }),
     };
   };
+  const detail = ({
+    edits,
+  }: RevitDetailParameterValues.Req.Request): RevitDetailParameterValues.Res.Response => {
+    const targets = [read("equipment"), read("equipment-flow")];
+    const results = edits.map(({ uniqueId, parameterId }, index) => {
+      const current = targets.find((t) => t.uniqueId === uniqueId && t.parameterId === parameterId);
+      return current ? { index, ok: true, current } : { index, ok: false, error: "Owner deleted" };
+    });
+    return {
+      applied: 0,
+      dryRun: true,
+      documentKey: DOC_KEY,
+      results,
+      types: results.some((r) => r.current?.scope === "type")
+        ? [
+            {
+              uniqueId: targets[0]!.uniqueId,
+              name: "Fan Coil",
+              affectedCount: 1,
+              placedUniqueIds: [unit.uniqueId],
+            },
+          ]
+        : [],
+    };
+  };
   const putBack = ({ values }: DuctsPutBack.Req.Request): DuctsPutBack.Res.Response => ({
     values: values.map(({ kind, was, wrote }) => {
+      if (kind === "equipment-flow" && flowAtPutBack !== undefined) {
+        live[kind] = flowAtPutBack;
+        flowAtPutBack = undefined;
+      }
       const current = read(kind as Kind);
       if (current.rawValue !== wrote.rawValue)
         return { putBack: false, reason: "Expected target evidence is stale", current };
-      held[kind as Kind] = Number(was.rawValue);
+      live[kind as Kind] = Number(was.rawValue);
       return { putBack: true, current: read(kind as Kind) };
     }),
   });
@@ -273,6 +322,7 @@ export function fanWorld(
       "ducts.tables": () => ({ folder: "/ashrae", tables: {}, missing: [], unsupported: {} }),
       "ducts.apply.plan": () => apply(body, true),
       "ducts.apply": () => apply(body, false),
+      "revit.detail.parameter-values": () => detail(body),
       "ducts.put-back": () => putBack(body),
       ...Object.fromEntries(Object.entries(native).map(([key, run]) => [key, () => run(body)])),
     };
@@ -295,6 +345,7 @@ export function fanWorld(
   };
   return {
     held,
+    live,
     exchange,
   };
 }
