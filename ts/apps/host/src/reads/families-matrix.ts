@@ -1,4 +1,5 @@
 import { familyCellValueSchema } from "@pe/host-contracts/agent";
+import { loadedFamilyCellSchema } from "@pe/host-contracts/agent/reads/families";
 import type {
   LoadedFamilyCell,
   TypeValues,
@@ -87,7 +88,7 @@ export function matrixModel(
         const key = param.definition.identity.key;
         const snap = type.typeUniqueId ? param.cellsByTypeUniqueId?.[type.typeUniqueId] : undefined;
         const kept =
-          snap && type.typeUniqueId
+          snap?.scope === "type" && type.typeUniqueId
             ? keptTargets?.get(keptCellKey(type.typeUniqueId, snap.parameterId))
             : undefined;
         const src = kept ?? snap;
@@ -103,8 +104,9 @@ export function matrixModel(
         if (snap && src) {
           cells[key] = {
             parameterId: snap.parameterId,
+            scope: loadedFamilyCellSchema.shape.scope.parse(snap.scope),
             rawValue: src.rawValue ?? null,
-            isReadOnly: src.isReadOnly,
+            isReadOnly: snap.scope === "instance" || src.isReadOnly,
             hasValue: src.hasValue,
             displayValue: src.displayValue ?? null,
             displayUnit,

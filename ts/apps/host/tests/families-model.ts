@@ -231,6 +231,7 @@ function familyModel(extra?: {
         cellsByTypeUniqueId: {
           [typeUidOf(name)]: {
             parameterId: PARAM_IDS[parameter] ?? 500,
+            scope: "type",
             rawValue: value,
             isReadOnly: false,
             hasValue: value !== "",

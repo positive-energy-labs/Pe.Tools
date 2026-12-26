@@ -76,7 +76,7 @@ const canonicalOf = (t: TypeRow, c: LoadedFamilyCell): CanonicalTarget => ({
   ownerKind: "element-type",
   stableTargetId: t.typeUniqueId,
   parameterId: c.parameterId,
-  scope: "type",
+  scope: c.scope,
 });
 const observedOf = (
   doc: DocumentKey | null,
@@ -91,7 +91,6 @@ const observedOf = (
   parameterName: p.name,
   storageType: t.storageTypes[p.key] ?? "String",
   elementLabel: `${t.familyName} ${t.typeName}`,
-  scope: "type" as const,
   displayValue: cell.displayValue ?? t.values[p.key] ?? "unset",
 });
 
@@ -189,7 +188,7 @@ function useFamiliesScreen(
         ? "Reading Parameter Values Work…"
         : !scope || scope === "Unresolved"
           ? "Parameter absent from this family"
-          : param.isInstance
+          : cell?.scope === "instance"
             ? "Edit instance values in Sheet"
             : type.formulas[param.key] === "Present"
               ? "Driven by a formula inside the family"
@@ -265,7 +264,7 @@ function useFamiliesScreen(
       return { value: "∅", hint: "parameter absent from this type", editable: false };
     const cell = type.cells[row.key];
     const staged =
-      !param.isInstance && type.typeUniqueId && cell
+      cell?.scope === "type" && type.typeUniqueId
         ? stagedTargets[canonicalTargetKey(canonicalOf(type, cell))]?.edit
         : undefined;
     const lock = rowLock(type, param);

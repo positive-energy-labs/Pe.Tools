@@ -43,6 +43,7 @@ const scheduleCellBindingSchema = z.object({
   displayValue: z.string().nullish(),
   isTypeParameter: z.boolean().default(false),
   isEditable: z.boolean().default(false),
+  blockerReason: z.string().nullish(),
   blocker: z.string().default("None"),
   hasMixedValues: z.boolean().default(false),
   targets: z.array(parameterTargetSchema),

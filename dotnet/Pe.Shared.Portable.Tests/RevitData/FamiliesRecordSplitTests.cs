@@ -81,6 +81,7 @@ public sealed class FamiliesRecordSplitTests {
         );
         var matrixCell = new LoadedFamilyCellSnapshot(
             ParameterId: 901,
+            Scope: "type",
             RawValue: "2",
             IsReadOnly: false,
             HasValue: true,

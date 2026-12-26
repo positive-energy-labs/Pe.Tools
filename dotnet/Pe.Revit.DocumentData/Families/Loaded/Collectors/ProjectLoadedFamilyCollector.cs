@@ -149,6 +149,7 @@ public static class ProjectLoadedFamilyCollector {
             collected.ValuesByType[symbol.Name] = displayValue;
             collected.CellsByTypeUniqueId[symbol.UniqueId] = new LoadedFamilyCellSnapshot(
                 parameter.Id.Value(),
+                isInstance ? "instance" : "type",
                 GetRawValue(parameter),
                 parameter.IsReadOnly,
                 parameter.HasValue,
