@@ -12,7 +12,7 @@ import {
   type WorkWriteAck,
 } from "@pe/host-contracts/agent/route-state";
 import type { SheetSlotData } from "@pe/host-contracts/agent/slots";
-import type { DesignAlternatives, ReadingEvidence } from "@pe/host-core/history";
+import type { DesignAlternatives } from "@pe/host-core/history";
 import { workAuthor, type Writer } from "@pe/host-core/identity";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import type {
@@ -586,7 +586,7 @@ export class RouteWorkspace {
     drafts: readonly StagedDraft[],
     writer: Writer,
     gesture: { readonly id: string; readonly label?: string },
-    alternative?: { id: string; readings?: readonly ReadingEvidence[] },
+    alternative?: { id: string },
   ): Promise<Agent.CellEditResult> {
     const no = (
       error: string,
@@ -715,7 +715,6 @@ export class RouteWorkspace {
                 expectedDocument: branch.document,
                 expectedRevision: branch.revision,
                 work: puts.map(({ key, update }) => ({ key, doc: update.doc })),
-                readings: alternative.readings,
               },
               writer,
             ),

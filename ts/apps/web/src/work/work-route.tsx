@@ -38,13 +38,13 @@ import { SituationBand, TimelineButtons } from "./situation-band";
 import type { ReadResult } from "./use-read";
 import { useWorkTimeline } from "./use-timeline";
 import {
+  typedWorkHandle,
   useWorks,
   type BoundWorkHandle,
   type CellEditOptions,
   type WorkBinding,
   type WorkOutcome,
   type WorkSetEntrySpec,
-  type useWork,
 } from "./use-work";
 
 type Place<R extends RouteKey> = ReturnType<typeof usePlace<R>>;
@@ -70,7 +70,7 @@ export interface WorkSurface<
   W extends RouteWorksMap<R> = Readonly<Record<string, RouteWork<R, Doc>>>,
 > {
   readonly place: Place<R>;
-  readonly work: ReturnType<typeof useWork<S>>;
+  readonly work: BoundWorkHandle<z.output<S>>;
   readonly works: BoundWorkMap<W>;
   readonly workState: ReadingState<z.output<S>>;
   readonly readOnly: string | null;
@@ -126,10 +126,8 @@ type OpenSet =
 export function openSet<V extends OpenSet>(
   value: V,
   write: (next: { kind: "all" } | { kind: "ids"; ids: SubjectRefCode[] }) => unknown,
-  options: { readonly multiple?: boolean; readonly max?: number } = {},
+  { multiple = true, max }: { readonly multiple?: boolean; readonly max?: number } = {},
 ) {
-  const multiple = options.multiple !== false;
-  const { max } = options;
   const ids = value.kind === "ids" ? value.ids : [];
   const codes = (given: readonly unknown[]) =>
     given.flatMap((id) => subjectRefCodeSchema.safeParse(id).data ?? []);
@@ -140,12 +138,12 @@ export function openSet<V extends OpenSet>(
   const door: AdmittedSubject = {
     all: () => void (multiple && write({ kind: "all" })),
     clear: () => set([]),
-    toggle: (id) => {
-      if (!multiple) return set(ids[0] === id ? [] : [id]);
-      set(ids.some((item) => item === id) ? ids.filter((item) => item !== id) : [...ids, id]);
-    },
+    toggle: (id) =>
+      multiple
+        ? set(ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id])
+        : set(ids[0] === id ? [] : [id]),
     toggleRefusal: (id) =>
-      max !== undefined && !ids.some((item) => item === id) && ids.length >= max
+      max !== undefined && !ids.includes(id) && ids.length >= max
         ? `At most ${max} open at once`
         : null,
     add: (more) => set(multiple ? [...ids, ...more] : codes(more).slice(-1)),
@@ -187,11 +185,9 @@ function stripWorkStamps(value: unknown, parentKey?: string): unknown {
   if (Array.isArray(value)) return value.map((item) => stripWorkStamps(item));
   if (!value || typeof value !== "object") return value;
   const out: Record<string, unknown> = {};
-  for (const [key, child] of Object.entries(value)) {
-    if (key === "invalid") continue;
-    if (parentKey === "edit" && HOST_STAMPS.some((stamp) => stamp === key)) continue;
-    out[key] = stripWorkStamps(child, key);
-  }
+  for (const [key, child] of Object.entries(value))
+    if (key !== "invalid" && !(parentKey === "edit" && HOST_STAMPS.some((s) => s === key)))
+      out[key] = stripWorkStamps(child, key);
   return out;
 }
 
@@ -206,12 +202,9 @@ export function restorePatches(saved: Record<string, unknown>, live: unknown): R
       patches.push({ path: [key], value: json.data satisfies JsonValue });
     }
   }
-  if (live && typeof live === "object" && !Array.isArray(live)) {
-    for (const key of Object.keys(live)) {
-      if (OBSERVED_WORK_KEYS.has(key) || written.has(key)) continue;
-      patches.push({ path: [key] });
-    }
-  }
+  if (live && typeof live === "object" && !Array.isArray(live))
+    for (const key of Object.keys(live))
+      if (!OBSERVED_WORK_KEYS.has(key) && !written.has(key)) patches.push({ path: [key] });
   return patches;
 }
 
@@ -232,21 +225,15 @@ export function resolveRestorableWorks(
     snapshot.work.map((entry) => [workKey(entry.handle.key), entry] as const),
   );
   const seen = new Set<string>();
-  const matched: {
-    readonly target: RestorableWork;
-    readonly saved: HistorySnapshot["work"][number];
-  }[] = [];
-  for (const target of bound) {
-    if (!target.key) continue;
-    if (target.key.binding === "document" && target.key.target !== document) continue;
+  return bound.flatMap((target) => {
+    if (!target.key || (target.key.binding === "document" && target.key.target !== document))
+      return [];
     const address = workKey(target.key);
-    if (seen.has(address)) continue;
-    const saved = savedByAddress.get(address);
-    if (!saved) continue;
+    const saved = !seen.has(address) ? savedByAddress.get(address) : undefined;
+    if (!saved) return [];
     seen.add(address);
-    matched.push({ target, saved });
-  }
-  return matched;
+    return [{ target, saved }];
+  });
 }
 
 export async function restoreRecordedWorks(
@@ -254,28 +241,19 @@ export async function restoreRecordedWorks(
   bound: readonly RestorableWork[],
   snapshot: HistorySnapshot,
 ): Promise<string | null> {
-  if (!document || snapshot.point.document !== document) {
+  if (!document || snapshot.point.document !== document)
     return "Cannot restore: checkpoint belongs to a different document";
-  }
   const activeBound = bound.filter(
     (item) => item.key && (item.key.binding !== "document" || item.key.target === document),
   );
-  if (!activeBound.length) {
+  if (!activeBound.length)
     return "Cannot restore: live Work binding does not match this checkpoint";
-  }
   const matched = resolveRestorableWorks(document, activeBound, snapshot);
-  if (!matched.length) {
-    return "Cannot restore: checkpoint holds no Work for this view and document";
-  }
-  const validated: {
-    readonly target: RestorableWork;
-    readonly data: Record<string, unknown>;
-  }[] = [];
+  if (!matched.length) return "Cannot restore: checkpoint holds no Work for this view and document";
+  const validated = [];
   for (const { target, saved } of matched) {
     const parsed = target.schema.safeParse(saved.doc);
-    if (!parsed.success) {
-      return "Cannot restore: recorded Work does not match the current schema";
-    }
+    if (!parsed.success) return "Cannot restore: recorded Work does not match the current schema";
     validated.push({ target, data: parsed.data });
   }
   for (const { target, data } of validated) {
@@ -336,38 +314,31 @@ function Owner<R extends RouteKey, S extends Doc, W extends RouteWorksMap<R>>({
   const [notice, say] = useState<string | null>(null);
   const onWorkOutcome = (outcome: WorkOutcome) => say(outcome.ok ? null : outcome.error);
   const { document } = place;
-
-  const primarySpec: WorkSetEntrySpec = {
-    name: "__primary__",
-    binding: !tool ? null : tool.bind ? tool.bind(place.page, document) : place.workBinding,
-    route: tool?.route ?? route,
-    schema: tool?.schema ?? noWork,
-  };
   const extraEntries = Object.entries(extraTools ?? {});
-  const extraSpecs: WorkSetEntrySpec[] = extraEntries.map(([name, item]) => ({
-    name,
-    binding: item.bind ? item.bind(place.page, document) : place.workBinding,
-    route: item.route ?? route,
-    schema: item.schema,
-  }));
-  const allSpecs = tool
-    ? [primarySpec, ...extraSpecs]
-    : extraSpecs.length
-      ? extraSpecs
-      : [primarySpec];
+  const declared = [...(tool ? ([["__primary__", tool]] as const) : []), ...extraEntries];
+  const allSpecs: WorkSetEntrySpec[] = declared.length
+    ? declared.map(([name, item]) => ({
+        name,
+        binding: item.bind ? item.bind(place.page, document) : place.workBinding,
+        route: item.route ?? route,
+        schema: item.schema,
+      }))
+    : [{ name: "__primary__", binding: null, route, schema: noWork }];
   const workSet = useWorks(allSpecs, {
     product: tool?.route ?? allSpecs[0]?.route ?? route,
     surface: route,
   });
-  const primaryWork = tool ? workSet.byName["__primary__"]! : workSet.entries[0]!;
+  const primaryWork = typedWorkHandle<z.output<S>>(
+    tool ? workSet.byName["__primary__"]! : workSet.entries[0]!,
+  );
   const namedWorks = Object.fromEntries(
     extraEntries.map(([name]) => [name, workSet.byName[name]!]),
-  ) as unknown as BoundWorkMap<W>;
+  ) as BoundWorkMap<W>;
   const readOnly = recorded ? "Recorded snapshot is read-only" : null;
 
   const surface: WorkSurface<R, S, W> = {
     place,
-    work: primaryWork as unknown as ReturnType<typeof useWork<S>>,
+    work: primaryWork,
     works: namedWorks,
     readOnly,
     writeRefusal: readOnly ?? (place.target ? null : "Open a Revit project document"),
@@ -381,7 +352,13 @@ function Owner<R extends RouteKey, S extends Doc, W extends RouteWorksMap<R>>({
         ? { state: "reading" }
         : readOnly
           ? { state: "refused", reason: readOnly }
-          : { state: "ready", value: primaryWork.doc as never },
+          : {
+              state: "ready",
+              value: primaryWork.doc as Extract<
+                ReadingState<z.output<S>>,
+                { state: "ready" }
+              >["value"],
+            },
     patchWork: async (patches, history) => {
       if (readOnly) return { code: "refused", message: readOnly };
       const meta = z.json().safeParse(history).data;
@@ -389,8 +366,8 @@ function Owner<R extends RouteKey, S extends Doc, W extends RouteWorksMap<R>>({
         (history === undefined ? undefined : tool?.describeEdit?.(history)?.label) ??
         z.object({ label: z.string() }).safeParse(history).data?.label;
       const outcome = await primaryWork.apply(patches, {
-        ...(label ? { label } : {}),
-        ...(meta !== undefined && history !== undefined ? { meta } : {}),
+        ...(label && { label }),
+        ...(meta !== undefined && history !== undefined && { meta }),
       });
       onWorkOutcome(outcome);
       return outcome.ok
@@ -401,14 +378,11 @@ function Owner<R extends RouteKey, S extends Doc, W extends RouteWorksMap<R>>({
     statusOf: (primary, loading) => {
       const workError = workSet.entries.find((entry) => entry.error)?.error ?? null;
       const workLoading = workSet.entries.some((entry) => entry.loading);
+      const detail = notice ?? workError ?? primary.error ?? null;
       return {
-        says:
-          notice ??
-          workError ??
-          primary.error ??
-          (primary.status === "loading" && !primary.data ? loading : null),
-        blocked: Boolean(notice || workError || primary.error),
-        detail: notice ?? workError ?? primary.error ?? null,
+        says: detail ?? (primary.status === "loading" && !primary.data ? loading : null),
+        blocked: Boolean(detail),
+        detail,
         readiness:
           workError || primary.error
             ? "blocked"
@@ -420,17 +394,14 @@ function Owner<R extends RouteKey, S extends Doc, W extends RouteWorksMap<R>>({
   };
   const view = screen(surface);
 
-  const timelineWorks = useMemo(() => {
-    const out: WorkKey[] = [];
-    const seen = new Set<string>();
-    for (const key of [...workSet.keys, ...(view.works ?? [])]) {
-      const address = workKey(key);
-      if (seen.has(address)) continue;
-      seen.add(address);
-      out.push(key);
-    }
-    return out;
-  }, [workSet.keys, view.works]);
+  const timelineWorks = useMemo(
+    () => [
+      ...new Map(
+        [...workSet.keys, ...(view.works ?? [])].map((key) => [workKey(key), key] as const),
+      ).values(),
+    ],
+    [workSet.keys, view.works],
+  );
   const timeline = useWorkTimeline({
     works: timelineWorks,
     document,
@@ -450,34 +421,21 @@ function Owner<R extends RouteKey, S extends Doc, W extends RouteWorksMap<R>>({
     { enabled: steps },
   );
 
-  const restorable: RestorableWork[] = [
-    ...(tool
-      ? [
-          {
-            key: primaryWork.key,
-            schema: tool.schema,
-            restoreLabel: tool.restoreLabel,
-            restore: primaryWork.restore,
-          },
-        ]
-      : []),
-    ...extraEntries.map(([name, item]) => {
-      const entry = workSet.byName[name]!;
-      return {
-        key: entry.key,
-        schema: item.schema,
-        restoreLabel: item.restoreLabel,
-        restore: entry.restore,
-      };
-    }),
-  ];
+  const restorable: RestorableWork[] = declared.map(([name, item]) => {
+    const entry = workSet.byName[name]!;
+    return {
+      key: entry.key,
+      schema: item.schema,
+      restoreLabel: item.restoreLabel,
+      restore: entry.restore,
+    };
+  });
 
   const restore = async (snapshot: HistorySnapshot) => {
     const failure = await restoreRecordedWorks(document, restorable, snapshot);
     if (failure) say(failure);
   };
-  const hasDocumentWork = restorable.some((item) => item.key?.binding === "document");
-  const points = hasDocumentWork && document && (
+  const points = restorable.some((item) => item.key?.binding === "document") && document && (
     <RecordedPoints
       document={document}
       route={route}
@@ -508,34 +466,36 @@ function Owner<R extends RouteKey, S extends Doc, W extends RouteWorksMap<R>>({
 
   const doc = document ?? `${route}:unbound`;
   const { selected = [], members, references = [] } = view.attention ?? {};
-  const selectedAtom = useMemo(
-    () => Atom.make<ReadonlySet<SubjectKey>>(() => new Set(selected)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selected.join(",")],
+  const selectedKey = selected.join("\0");
+  const selectedRef = useRef<{ key: string; atom: Atom.Atom<ReadonlySet<SubjectKey>> } | null>(
+    null,
   );
+  if (selectedRef.current?.key !== selectedKey)
+    selectedRef.current = {
+      key: selectedKey,
+      atom: Atom.make<ReadonlySet<SubjectKey>>(() => new Set(selected)),
+    };
   const pairs = references.map((r) => `${r.elementId}=${r.uniqueId ?? ""}`).join();
-  const elements = useMemo(
-    () => elementIndex(references),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pairs],
+  const elementsRef = useRef<{ pairs: string; index: ReturnType<typeof elementIndex> } | null>(
+    null,
   );
+  if (elementsRef.current?.pairs !== pairs)
+    elementsRef.current = { pairs, index: elementIndex(references) };
   const observation = {
     scope: observationOf({ document, ranOn: view.ranOn, stale: view.stale }),
-    ...(view.attention ? { references } : {}),
+    ...(view.attention && { references }),
   };
   const { status } = view;
   const revisions = workSet.entries
     .filter((entry) => entry.key && entry.revision !== undefined)
     .map((entry) => `r${entry.revision}`);
-  const allProblems = workSet.entries.flatMap((entry) =>
-    entry.problems.map((problem) => ({
-      words:
-        entry === primaryWork
-          ? (view.words ?? cellWords(entry.key?.route ?? route))
-          : cellWords(entry.key?.route ?? route),
-      problem,
-    })),
-  );
+  const allProblems = workSet.entries.flatMap((entry) => {
+    const words =
+      entry === primaryWork
+        ? (view.words ?? cellWords(entry.key?.route ?? route))
+        : cellWords(entry.key?.route ?? route);
+    return entry.problems.map((problem) => ({ words, problem }));
+  });
 
   return (
     <SubjectDoor.Provider value={view.subject ?? null}>
@@ -586,8 +546,8 @@ function Owner<R extends RouteKey, S extends Doc, W extends RouteWorksMap<R>>({
               ))}
             </div>
           )}
-          <ElementIndexContext value={elements}>
-            <AttentionScope doc={doc} selected={selectedAtom} members={members}>
+          <ElementIndexContext value={elementsRef.current.index}>
+            <AttentionScope doc={doc} selected={selectedRef.current.atom} members={members}>
               <NativeObservationScope value={observation}>
                 <div className="flex size-full min-h-0 min-w-0 flex-1 flex-col">{view.panes}</div>
               </NativeObservationScope>

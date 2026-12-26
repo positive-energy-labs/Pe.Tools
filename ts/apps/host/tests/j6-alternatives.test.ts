@@ -136,26 +136,25 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     const a = await fork("Layout A");
     const b = await fork("Layout B");
     const c = await fork("Layout C");
-    const staged = await post(host, "/pe/targets/stage", {
-      document: DOC,
-      cell: { reading: grid, row: 1, column: 1 },
-      value: "6.1 A",
-      into: { kind: "alternative", alternativeId: b.alternativeId, expectedRevision: 0 },
-    });
-    expect(staged.revision).toBe(1);
-    const refusedStage = await post(
-      host,
-      "/pe/targets/stage",
-      {
-        document: DOC,
-        cell: { reading: grid, row: 1, column: 3 },
-        value: "AHU-9",
-        into: { kind: "live", expectedRevision: 0 },
-      },
-      409,
+    const stageCell = (
+      canonical: CanonicalTarget,
+      value: string,
+      into: { kind: "live" } | { kind: "alternative"; id: string },
+      revision: number,
+    ) =>
+      post(host, "/pe/cells/edit", {
+        into,
+        edits: [{ target: { at: "parameter", canonical }, value }],
+        seen: [{ key: parameterValuesWork(DOC), revision }],
+        meta: { gestureId: crypto.randomUUID(), surface: { kind: "route", id: "sheet" } },
+      });
+    const staged = await stageCell(
+      target,
+      "6.1 A",
+      { kind: "alternative", id: b.alternativeId },
+      0,
     );
-    expect(refusedStage.error.code).toBe("target.refused");
-    expect(refusedStage.error.details.resolution.code).toBe("grouped-varies");
+    expect(staged).toMatchObject({ ok: true, drafts: [{ revision: 1 }] });
     await room("Mech 101 (temp)", 1);
 
     await host.close();
@@ -190,13 +189,21 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
 
     const equipmentAgain = await read(host, equipmentView.scheduleId);
     const live = async (row: number, column: number, value: string) => {
-      const rows = liveRows(host).find((r) => r.kind === "parameter-values");
-      return post(host, "/pe/targets/stage", {
+      const { resolutions } = await post(host, "/pe/targets/resolve", {
         document: DOC,
-        cell: { reading: equipmentAgain, row, column },
-        value,
-        into: { kind: "live", expectedRevision: rows?.revision ?? 0 },
+        cells: [{ reading: equipmentAgain, row, column }],
       });
+      const [resolution] = resolutions;
+      expect(resolution.kind).toBe("target");
+      const rows = liveRows(host).find((r) => r.kind === "parameter-values");
+      const edited = await stageCell(
+        resolution.target as CanonicalTarget,
+        value,
+        { kind: "live" },
+        rows?.revision ?? 0,
+      );
+      expect(edited.ok).toBe(true);
+      return { resolution, revision: edited.drafts[0].revision };
     };
     const hand = await live(4, 1, "5.5 A");
     expect(canonicalTargetKey(hand.resolution.target)).toBe(canonicalTargetKey(target));
@@ -279,18 +286,18 @@ test("J6 stage: a reading of one document never writes into another document's a
     });
     const before = durableRows(host);
 
-    const { error } = await post(
-      host,
-      "/pe/targets/stage",
-      {
-        document: DOC,
-        cell: { reading: grid, row: 1, column: 1 },
-        value: "6.1 A",
-        into: { kind: "alternative", alternativeId: y.alternativeId, expectedRevision: 0 },
-      },
-      409,
-    );
-    expect(error.details.cells[0].reason).toContain("another document");
+    const { resolutions } = await post(host, "/pe/targets/resolve", {
+      document: DOC,
+      cells: [{ reading: grid, row: 1, column: 1 }],
+    });
+    const refused = await post(host, "/pe/cells/edit", {
+      into: { kind: "alternative", id: y.alternativeId },
+      edits: [{ target: { at: "parameter", canonical: resolutions[0].target }, value: "6.1 A" }],
+      seen: [{ key: parameterValuesWork(DOC), revision: 0 }],
+      meta: { gestureId: crypto.randomUUID(), surface: { kind: "route", id: "sheet" } },
+    });
+    expect(refused.ok).toBe(false);
+    expect(refused.cells[0].reason).toContain("another document");
     expect(durableRows(host)).toEqual(before);
     const yAfter = await get(host, `/pe/alternatives/${y.alternativeId}`);
     expect(yAfter).toEqual(y);

@@ -25,13 +25,15 @@ export interface CellWords {
   readonly kind: (path: Path) => CellKind;
 }
 
+const UNIT_RE = /^autodesk\.unit\.unit:([^-]+)-[\d.]+$/;
 const unitLabel = (unit: string): string => {
-  const name = /^autodesk\.unit\.unit:([^-]+)-[\d.]+$/.exec(unit)?.[1];
-  if (!name) return unit;
-  return name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
+  const name = UNIT_RE.exec(unit)?.[1];
+  return name
+    ? name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase())
+    : unit;
 };
 
-const parameterValueKind: CellKind = {
+export const parameterValueKind: CellKind = {
   display: (value) => {
     if (value === null || value === undefined || value === "") return "blank";
     const measured = measuredValueSchema.safeParse(value);
@@ -47,9 +49,9 @@ const parameterValueKind: CellKind = {
 
 function parseCanonicalTargetKey(key: string): CanonicalTarget | null {
   try {
-    const parsed: unknown = JSON.parse(key);
-    if (!Array.isArray(parsed) || parsed.length !== 4) return null;
-    const [ownerKind, stableTargetId, parameterId, scope] = parsed;
+    const p: unknown = JSON.parse(key);
+    if (!Array.isArray(p) || p.length !== 4) return null;
+    const [ownerKind, stableTargetId, parameterId, scope] = p;
     return (
       canonicalTargetSchema.safeParse({ ownerKind, stableTargetId, parameterId, scope }).data ??
       null
@@ -59,20 +61,17 @@ function parseCanonicalTargetKey(key: string): CanonicalTarget | null {
   }
 }
 
-function targetSubjectLabel(stableTargetId: string, nameOf: NameOf): string {
-  const uniqueCode = `UniqueId:${stableTargetId}`;
-  const named = nameOf(stableTargetId) ?? nameOf(uniqueCode);
-  if (named) return named;
-  return decode(uniqueCode).ok ? subjectName(uniqueCode) : stableTargetId;
-}
-
 function parameterTargetLabel(
   target: CanonicalTarget,
   nameOf: NameOf,
   parameterName?: string | null,
   extra: readonly string[] = [],
 ): string {
-  const subject = targetSubjectLabel(target.stableTargetId, nameOf);
+  const code = `UniqueId:${target.stableTargetId}`;
+  const subject =
+    nameOf(target.stableTargetId) ??
+    nameOf(code) ??
+    (decode(code).ok ? subjectName(code) : target.stableTargetId);
   const param = parameterName
     ? `${parameterName} (${target.scope})`
     : `${target.scope} parameter ${target.parameterId}`;
@@ -80,30 +79,33 @@ function parameterTargetLabel(
 }
 
 export function cellWords(route: string, nameOf: NameOf = () => null): CellWords {
+  const formatParts = (parts: Path, tail: readonly string[]) => {
+    const mapped = parts.map((p) => {
+      const code = String(p);
+      return decode(code).ok ? (nameOf(code) ?? subjectName(code)) : spaced(code);
+    });
+    const [first = "", ...more] = [...mapped, ...tail].filter(Boolean);
+    return [first.charAt(0).toUpperCase() + first.slice(1), ...more].join(" · ");
+  };
   if (route === PARAMETER_VALUES_ROUTE) {
     return {
       kind: () => parameterValueKind,
       label: (path, row = []) => {
-        if (path.length === 0 || (path.length === 1 && path[0] === "targets")) {
+        if (!path.length || (path.length === 1 && path[0] === "targets"))
           return ["Parameter values", ...row].filter(Boolean).join(" · ");
-        }
         const [head, rawKey, ...rest] = path;
-        if (head === "targets" && rawKey !== undefined) {
-          const target = parseCanonicalTargetKey(String(rawKey));
-          if (target) {
-            const [named, ...more] = row;
-            return parameterTargetLabel(target, nameOf, named, [
-              ...rest.map((part) => spaced(String(part))),
-              ...more,
-            ]);
-          }
+        const target =
+          head === "targets" && rawKey !== undefined
+            ? parseCanonicalTargetKey(String(rawKey))
+            : null;
+        if (target) {
+          const [named, ...more] = row;
+          return parameterTargetLabel(target, nameOf, named, [
+            ...rest.map((p) => spaced(String(p))),
+            ...more,
+          ]);
         }
-        const parts = path.map((part) => {
-          const code = String(part);
-          return decode(code).ok ? (nameOf(code) ?? subjectName(code)) : spaced(code);
-        });
-        const [first = "Parameter values", ...more] = [...parts, ...row].filter(Boolean);
-        return [first.charAt(0).toUpperCase() + first.slice(1), ...more].join(" · ");
+        return formatParts(path, row) || "Parameter values";
       },
     };
   }
@@ -112,13 +114,10 @@ export function cellWords(route: string, nameOf: NameOf = () => null): CellWords
     kind: (path) => cellOf(path)?.kind ?? plainKind,
     label: (path, row = []) => {
       const [head, ...rest] = path[0] === "fields" && path.length > 1 ? path.slice(1) : path;
-      const parts = rest.map((part) => {
-        const code = String(part);
-        return decode(code).ok ? (nameOf(code) ?? subjectName(code)) : spaced(code);
-      });
-      const cell = cellOf(path)?.label ?? spaced(String(head ?? "This tool"));
-      const [first = "", ...more] = [...parts, cell, ...row].filter(Boolean);
-      return [first.charAt(0).toUpperCase() + first.slice(1), ...more].join(" · ");
+      return formatParts(rest, [
+        cellOf(path)?.label ?? spaced(String(head ?? "This tool")),
+        ...row,
+      ]);
     },
   };
 }
