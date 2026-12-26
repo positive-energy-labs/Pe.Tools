@@ -12,6 +12,7 @@ import {
   type WorkWriteAck,
 } from "@pe/host-contracts/agent/route-state";
 import type { SheetSlotData } from "@pe/host-contracts/agent/slots";
+import type { DesignAlternatives, ReadingEvidence } from "@pe/host-core/history";
 import { workAuthor, type Writer } from "@pe/host-core/identity";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import type {
@@ -79,10 +80,15 @@ function checkInput(
 type ReviewPatch = {
   readonly path: RouteStatePatch["path"];
   readonly review: "accept" | "reject";
+  readonly expectedVersion?: string;
 };
 type DraftPatch = RouteStatePatch | ReviewPatch;
 
-function reviewed(stored: unknown, { path, review }: ReviewPatch, by: Agent.WorkAuthor) {
+function reviewed(
+  stored: unknown,
+  { path, review, expectedVersion }: ReviewPatch,
+  by: Agent.WorkAuthor,
+) {
   if (by === "pea") throw Error("Only a person reviews what Pea staged");
   const held = path.reduce<unknown>(
     (at, key) => (isRecord(at) && Object.hasOwn(at, key) ? at[key] : undefined),
@@ -90,6 +96,10 @@ function reviewed(stored: unknown, { path, review }: ReviewPatch, by: Agent.Work
   );
   const edit = isRecord(held) ? (held as Agent.Change) : null;
   if (!Agent.unreviewed(edit)) throw Error("Pea has nothing here waiting for review");
+  if (expectedVersion !== Agent.cellEditVersion(edit))
+    throw Error(
+      "The suggestion changed. Read the current edit and send its exact expectedVersion.",
+    );
   const { prior = null, ...proposed } = edit;
   return { path, value: review === "accept" ? { ...proposed, acceptedBy: by } : prior };
 }
@@ -382,6 +392,7 @@ export type RouteWorkspaceEvent = {
 export type RouteWorkspaceOptions = {
   registrations: readonly RouteWorkspaceRegistration[];
   derived?: Derived;
+  alternatives?: DesignAlternatives["Service"];
   workRead: WorkRead["Service"];
   workWrite: CoreWorkWrite["Service"];
   workRoutes: WorkRoutes["Service"];
@@ -575,6 +586,7 @@ export class RouteWorkspace {
     drafts: readonly StagedDraft[],
     writer: Writer,
     gesture: { readonly id: string; readonly label?: string },
+    alternative?: { id: string; readings?: readonly ReadingEvidence[] },
   ): Promise<Agent.CellEditResult> {
     const no = (
       error: string,
@@ -592,10 +604,33 @@ export class RouteWorkspace {
     const by = workAuthor(writer.caller)?.by;
     if (!by) return Promise.resolve(no("Work needs an identified writer", []));
     return this.#serialized(async () => {
+      const alternatives = this.options.alternatives;
+      const failed = (reason: string) =>
+        no(
+          reason,
+          drafts.flatMap(({ cells }) => cells.map(({ target }) => ({ target, reason }))),
+        );
+      if (alternative && !alternatives) return failed("Alternative storage is unavailable");
+      const loaded =
+        alternative &&
+        alternatives &&
+        (await this.options.run(Effect.result(alternatives.get(alternative.id))));
+      if (loaded?._tag === "Failure") return failed(loaded.failure.message);
+      const branch = loaded?.success;
       const held = [];
       for (const draft of drafts) {
         const registration = this.#registry.get(draft.key.route);
-        const envelope = registration && (await this.#load(draft.key, registration.spec));
+        if (branch && (draft.key.binding !== "document" || draft.key.target !== branch.document))
+          return failed("The alternative is of another document");
+        const doc =
+          branch &&
+          (branch.docs.find(({ key }) => Agent.workKey(key) === Agent.workKey(draft.key))?.doc ??
+            this.options.workRoutes.defaults(draft.key.route));
+        const envelope =
+          registration &&
+          (branch
+            ? { revision: branch.revision, stored: doc, doc, problems: [] }
+            : await this.#load(draft.key, registration.spec));
         if (!envelope)
           return no(
             `No Work is registered for '${draft.key.route}'`,
@@ -670,6 +705,28 @@ export class RouteWorkspace {
             label: gesture.label,
           },
         });
+      }
+      if (branch && alternatives && alternative) {
+        const revised = await this.options.run(
+          Effect.result(
+            alternatives.revise(
+              alternative.id,
+              {
+                expectedDocument: branch.document,
+                expectedRevision: branch.revision,
+                work: puts.map(({ key, update }) => ({ key, doc: update.doc })),
+                readings: alternative.readings,
+              },
+              writer,
+            ),
+          ),
+        );
+        if (revised._tag === "Failure") return failed(revised.failure.message);
+        return {
+          ok: true,
+          gestureId: gesture.id,
+          drafts: puts.map(({ key }) => Agent.workHandle(key, revised.success.revision)),
+        };
       }
       const outcome = await this.options.run(
         Effect.result(this.options.workWrite.putAll(puts, writer)),

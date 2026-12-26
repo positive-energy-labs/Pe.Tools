@@ -4,6 +4,7 @@ import {
   PARAMETER_VALUES_ROUTE,
   parameterValuesDocSchema,
   type ParameterValuesDoc,
+  type Consumed,
   type Tool,
 } from "@pe/host-contracts/agent";
 import { SHEET_COMMANDS, type SheetSlotData } from "@pe/host-contracts/agent/slots";
@@ -40,8 +41,14 @@ import {
   stepResult,
   type ProductDocumentMark,
 } from "@pe/host-internal/product-command";
-import type { RouteWorkspace } from "@pe/runtime";
-import { planParameterValues } from "@pe/host-internal/put-back";
+import { settingsFileExecutors, type SettingsFileDependencies } from "../settings-file-work.ts";
+import { latestWritten } from "@pe/host-contracts/put-back";
+import {
+  planParameterValues,
+  putBackParameterValues,
+  putBackWrite,
+  writtenCells,
+} from "@pe/host-internal/put-back";
 import { fleetCurrentDocumentEffect } from "../fleet-helpers.ts";
 
 export function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodType {
@@ -174,7 +181,7 @@ const pathOf = (write: SheetWrite, draft: boolean) => [
   ...(draft ? ["edit"] : []),
 ];
 
-type SheetDependencies = { workspace?: RouteWorkspace };
+type SheetDependencies = SettingsFileDependencies;
 
 function parameterExecutor(
   fleet: RevitFleet["Service"],
@@ -183,6 +190,7 @@ function parameterExecutor(
   mark?: ProductDocumentMark,
 ): CoreCommand<any, any> {
   const contract = commands[key];
+  const settings = settingsFileExecutors(fleet, deps)["settings.apply"];
   const previewOnly = key === SHEET_COMMANDS.plan;
   return defineCommand(
     { key, input: contract.input },
@@ -235,6 +243,20 @@ function parameterExecutor(
             const doc = yield* productDecode(workSpec.schema, live.doc, "work.invalid");
             all = yield* productTry("sheet.invalid", () => sheetWrites(sheet, doc));
           }
+          if (
+            admission.settings &&
+            (!shared ||
+              admission.settings.work.key.binding !== "file" ||
+              admission.settings.work.key.file.home !== "firm")
+          )
+            return yield* productRefusal(
+              "Only shared parameter Work can include a firm settings file.",
+            );
+          const file =
+            admission.settings &&
+            (yield* settingsFileExecutors(fleet, deps, admission.settings.fields)[
+              "settings.apply"
+            ].bind(commands["settings.apply"].input.parse({ work: admission.settings.work }), ctx));
           const draft = shared || !!sheet?.draft;
           const targets = admission.targets;
           const reviewed = prior && new Set(prior.paths.map((path) => JSON.stringify(path)));
@@ -291,10 +313,23 @@ function parameterExecutor(
               expected: current,
             });
           }
-          const request: RevitApplyParameterValues.Req.Request = { edits, expectedDocumentKey };
+          const request: RevitApplyParameterValues.Req.Request = {
+            edits,
+            expectedDocumentKey,
+            ...(file && { atomic: true }),
+          };
+          const consumed = [subset.consumed, ...(file?.consumes ?? [])].filter(
+            (item): item is Exclude<Consumed, { kind: "document-mark" }> =>
+              item.kind !== "document-mark",
+          );
           const retirementCells = !previewOnly && draft ? subset.cells : [];
           yield* verifyDocumentMark(opening, mark);
-          const input = { work: reviewedWork, readWorks: admission.readWorks, cells: subset.cells };
+          const input = {
+            work: reviewedWork,
+            readWorks: admission.readWorks,
+            cells: subset.cells,
+            ...(file && { settings: file.prepared.request }),
+          };
           const seal = computeWriteSeal({
             caller: ctx.by.caller,
             request,
@@ -303,7 +338,7 @@ function parameterExecutor(
             incarnation: { target: opening.target, host: ctx.incarnation },
             documentMark: opening.mark,
             evidence,
-            consumed: [subset.consumed],
+            consumed,
           });
           const changed = selected ? sealDiff(selected.seal, seal) : [];
           if (changed.length)
@@ -314,6 +349,7 @@ function parameterExecutor(
           return {
             prepared: {
               opening,
+              file,
               writes,
               matching: subset.matching,
               derivedRequest: request,
@@ -323,12 +359,16 @@ function parameterExecutor(
               previewOnly,
               retirementCells,
             },
-            retirementCells,
+            retirementCells: previewOnly
+              ? []
+              : [...retirementCells, ...(file?.retirementCells ?? [])],
             target: opening.target,
             previewRef: selected?.preview.id,
             claims: [],
-            consumes: [subset.consumed, ...sealedMarkProbe(seal.documentMark)],
-            footprint: previewOnly ? [] : [{ kind: "document" as const, key: opening.act.key }],
+            consumes: [...consumed, ...sealedMarkProbe(seal.documentMark)],
+            footprint: previewOnly
+              ? []
+              : [{ kind: "document" as const, key: opening.act.key }, ...(file?.footprint ?? [])],
           };
         }),
       run: (p, step) =>
@@ -369,7 +409,27 @@ function parameterExecutor(
             );
           });
           yield* step.retire(committed, { kind: "op-attempt", stepId: dispatched.stepId });
-          return { result: workWriteEnvelope(p, body) };
+          if (!p.file) return { result: workWriteEnvelope(p, body) };
+          const partial = (error: string) =>
+            new Refused({
+              problem: "sheet.incomplete",
+              status: 409,
+              message: error,
+              result: workWriteEnvelope(p, { parameters: body, settings: { ok: false, error } }),
+            });
+          if (committed.length !== p.retirementCells.length)
+            return yield* partial(
+              "Revit did not confirm every reviewed parameter. Settings were not written.",
+            );
+          const saved = yield* settings
+            .run(p.file.prepared, step)
+            .pipe(Effect.mapError((failure) => partial(failure.message)));
+          return {
+            result: workWriteEnvelope(p, {
+              parameters: body,
+              settings: { ok: true, file: saved.result },
+            }),
+          };
         }),
     },
   );
@@ -380,7 +440,41 @@ export function sheetExecutors(
   deps: SheetDependencies,
   mark?: ProductDocumentMark,
 ): Record<string, CoreCommand<any, any>> {
-  return Object.fromEntries(
-    Object.values(SHEET_COMMANDS).map((key) => [key, parameterExecutor(fleet, deps, key, mark)]),
-  );
+  const cellsOf = writtenCells({ write: SHEET_COMMANDS.apply, putBack: "sheet.put-back" });
+  const restore = (key: "sheet.plan-put-back" | "sheet.put-back") =>
+    putBackWrite({
+      contract: { key, ...commands[key] },
+      work: {
+        route: PARAMETER_VALUES_ROUTE,
+        schema: parameterValuesDocSchema,
+        editable: [["putBack"]],
+      },
+      mark,
+      cellsOf,
+      ...(key === "sheet.put-back" && {
+        restore: {
+          send: putBackParameterValues("Pe Restore Parameter Values"),
+          settled: () => Effect.void,
+        },
+      }),
+    });
+  return {
+    ...Object.fromEntries(
+      Object.values(SHEET_COMMANDS).map((key) => [key, parameterExecutor(fleet, deps, key, mark)]),
+    ),
+    "sheet.written": defineCommand(
+      { key: "sheet.written", input: commands["sheet.written"].input },
+      {
+        bind: (_, ctx) =>
+          Effect.gen(function* () {
+            const { target, act } = yield* openProductDocument(ctx.target);
+            const prepared = latestWritten(yield* ctx.readReceipts({ document: act.key }), cellsOf);
+            return { prepared, target, footprint: [], claims: [], consumes: [] };
+          }),
+        run: (values) => Effect.succeed({ result: { values } }),
+      },
+    ),
+    "sheet.plan-put-back": restore("sheet.plan-put-back"),
+    "sheet.put-back": restore("sheet.put-back"),
+  };
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { putBackInput } from "../put-back-input.ts";
 import { workPathSchema } from "./command.ts";
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 import { canonicalTargetKey, canonicalTargetSchema } from "./canonical-target.ts";
@@ -24,26 +25,29 @@ const parameterValueSchema = z.union([z.string(), measuredValueSchema.strict()])
 
 export const parameterValuesDocSchema = z
   .strictObject({
-    targets: z.record(
-      z.string(),
-      draftCellSchema(parameterValueSchema, { deletable: true })
-        .safeExtend({
-          target: canonicalTargetSchema,
-          name: z.string().nullable(),
-          observed: parameterTargetSchema.optional(),
-        })
-        .refine(
-          ({ target, observed }) =>
-            !observed ||
-            (observed.uniqueId === target.stableTargetId &&
-              observed.parameterId === target.parameterId &&
-              (observed.scope == null || observed.scope === target.scope)),
-          {
-            path: ["observed"],
-            message: "The observation must describe the staged parameter owner",
-          },
-        ),
-    ),
+    putBack: draftCellSchema(putBackInput).optional(),
+    targets: z
+      .record(
+        z.string(),
+        draftCellSchema(parameterValueSchema, { deletable: true })
+          .safeExtend({
+            target: canonicalTargetSchema,
+            name: z.string().nullable(),
+            observed: parameterTargetSchema.optional(),
+          })
+          .refine(
+            ({ target, observed }) =>
+              !observed ||
+              (observed.uniqueId === target.stableTargetId &&
+                observed.parameterId === target.parameterId &&
+                (observed.scope == null || observed.scope === target.scope)),
+            {
+              path: ["observed"],
+              message: "The observation must describe the staged parameter owner",
+            },
+          ),
+      )
+      .default({}),
   })
   .superRefine((doc, ctx) => {
     for (const [key, entry] of Object.entries(doc.targets))

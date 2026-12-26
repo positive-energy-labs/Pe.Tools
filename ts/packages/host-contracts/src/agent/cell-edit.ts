@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { workHandleSchema } from "./command.ts";
 import { cellTargetSchema, editMetaSchema, type CellTarget } from "./edit-meta.ts";
+import { parameterTargetSchema } from "./schedule-grid-data.ts";
 import type { RouteRefusal } from "./route-doc.ts";
 
+const observed = parameterTargetSchema.optional();
 const cellWriteSchema = z.union([
-  z.strictObject({ target: cellTargetSchema, text: z.string() }),
-  z.strictObject({ target: cellTargetSchema, value: z.json() }),
-  z.strictObject({ target: cellTargetSchema, clear: z.literal(true) }),
+  z.strictObject({ target: cellTargetSchema, observed, text: z.string() }),
+  z.strictObject({ target: cellTargetSchema, observed, value: z.json() }),
+  z.strictObject({ target: cellTargetSchema, observed, clear: z.literal(true) }),
   z.strictObject({ target: cellTargetSchema, drop: z.literal(true) }),
   z.strictObject({
     target: cellTargetSchema,

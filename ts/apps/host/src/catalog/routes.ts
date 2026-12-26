@@ -1,4 +1,7 @@
 import {
+  PARAMETER_VALUES_ROUTE,
+  parameterValuesDocSchema,
+  builtinCommands,
   catalogWorkCommands,
   catalogWorks,
   routeAddress,
@@ -13,11 +16,31 @@ import { z } from "zod";
 import { settingsWorkRefusal } from "../settings-file-work.ts";
 import { familiesAdmission, type RunAdmission } from "./families-admission.ts";
 
-const workTools = Object.values(tools).flatMap((tool) =>
-  "work" in tool && tool.work
-    ? [{ spec: tool.work, name: tool.name, commands: tool.commands }]
-    : [],
-);
+const parameters = {
+  route: PARAMETER_VALUES_ROUTE,
+  title: "Parameter values",
+  scopeKind: "document",
+  description:
+    "Shared type and instance edits. Use sheet.plan and sheet.apply with the Work handle and canonical targets. Read sheet.written for put-back.",
+  schema: parameterValuesDocSchema,
+  editable: [["targets", "*"], ["putBack"]],
+  finds: ["stage", "parameter", "sheet", "family type"],
+} as const;
+
+const workTools = [
+  {
+    spec: parameters,
+    name: parameters.route,
+    commands: Object.fromEntries(
+      Object.entries(builtinCommands).filter(([key]) => key.startsWith("sheet.")),
+    ),
+  },
+  ...Object.values(tools).flatMap((tool) =>
+    "work" in tool && tool.work
+      ? [{ spec: tool.work, name: tool.name, commands: tool.commands }]
+      : [],
+  ),
+];
 
 export function createRouteRegistrations(run: RunAdmission): HostWorkRegistration[] {
   return workTools.map(({ spec, name }) => ({

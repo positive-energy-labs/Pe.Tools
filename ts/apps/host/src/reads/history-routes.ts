@@ -1,3 +1,4 @@
+import type { CellEditDeps } from "../cell-edit.ts";
 import {
   canonicalRouteInput,
   historyBindingSchema,
@@ -175,7 +176,7 @@ const decodeOrBadRequest = <T>(
   return Effect.succeed(parsed.data);
 };
 
-export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
+export const historyRoutes = (history?: CheckpointHistory["Service"], cells?: CellEditDeps) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
       const requireHistory = (): Effect.Effect<CheckpointHistory["Service"], InvalidRead> =>
@@ -276,4 +277,8 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
         }),
       );
     }),
-  ).pipe(Layer.merge(alternativeRoutes), Layer.merge(buildRoutes), Layer.provide(httpProblems));
+  ).pipe(
+    Layer.merge(alternativeRoutes(cells)),
+    Layer.merge(buildRoutes),
+    Layer.provide(httpProblems),
+  );

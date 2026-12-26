@@ -484,6 +484,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const routes = createPeRoutes({
     shell,
     timeline,
+    parameters: hostWork.parameters,
     runRouteEffect,
     workspace: hostWork.workspace,
     openCitation: (...cited) => runPort(openCitation(decisionServices)(...cited)),

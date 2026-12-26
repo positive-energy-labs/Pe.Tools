@@ -50,6 +50,22 @@ const boot = (stateRoot: string) =>
     fence: FENCE,
     sessions: true,
     reply: (key, body) => {
+      if (key === "revit.detail.parameter-values") {
+        const owners = [groupedSchedule, equipmentView].flatMap((s) =>
+          s.rows.flatMap((row) => row.bindings.flatMap((b) => b.targets)),
+        );
+        const { edits } = body as { edits: { uniqueId: string; parameterId: number }[] };
+        return {
+          applied: 0,
+          dryRun: true,
+          documentKey: DOC,
+          results: edits.map(({ uniqueId, parameterId }, index) => ({
+            index,
+            ok: true,
+            current: owners.find((o) => o.uniqueId === uniqueId && o.parameterId === parameterId),
+          })),
+        };
+      }
       if (key !== "revit.detail.schedules") return null;
       const ids = (body as { query?: { scheduleIds?: number[] } }).query?.scheduleIds ?? [];
       const snapshot = ids[0] === groupedSchedule.scheduleId ? groupedSchedule : equipmentView;
@@ -274,7 +290,7 @@ test("J6 stage: a reading of one document never writes into another document's a
       },
       409,
     );
-    expect(error.details).toMatchObject({ problem: "selection.document-mismatch", status: 409 });
+    expect(error.details.cells[0].reason).toContain("another document");
     expect(durableRows(host)).toEqual(before);
     const yAfter = await get(host, `/pe/alternatives/${y.alternativeId}`);
     expect(yAfter).toEqual(y);
@@ -358,3 +374,65 @@ test("owner-preland-6: HTTP and Timeline report adopted-with-skips", async () =>
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a shared alternative remains isolated, announces adoption once, and ignores stamp-only differences", async () => {
+  const stateRoot = mkdtempSync(join(tmpdir(), "pe-shared-alt-"));
+  const host = await bootSpaceHost({
+    stateRoot,
+    doc: DOC,
+    fence: FENCE,
+    sessions: false,
+    reply: () => null,
+  });
+  const key = parameterValuesWork(DOC);
+  const events: number[] = [];
+  const stop = host.readRuntime.workspace!.subscribe((event) => {
+    if (event.route === key.route) events.push(event.revision);
+  });
+  try {
+    const point = await post(host, "/pe/history", { kind: "captured", document: DOC });
+    const { alternativeId } = await post(host, "/pe/alternatives", {
+      document: DOC,
+      point: point.id,
+      name: "Option",
+    });
+    const canonical: CanonicalTarget = {
+      ownerKind: "element",
+      stableTargetId: "fan-1",
+      parameterId: 112,
+      scope: "instance",
+    };
+    const stage = (revision: number, gestureId: string, alternative: boolean) =>
+      post(host, "/pe/cells/edit", {
+        into: alternative ? { kind: "alternative", id: alternativeId } : { kind: "live" },
+        edits: [{ target: { at: "parameter", canonical }, value: "EF-1" }],
+        seen: [{ key, revision }],
+        meta: { gestureId, surface: { kind: "route", id: "sheet" } },
+      });
+    expect(await stage(0, "alternative", true)).toMatchObject({
+      ok: true,
+      drafts: [{ key, revision: 1 }],
+    });
+    expect(events).toEqual([]);
+    expect(liveRows(host)).toEqual([]);
+    const adopt = () =>
+      post(host, `/pe/alternatives/${alternativeId}/adopt`, { expectedRevision: 1 });
+    expect(await adopt()).toMatchObject({ kind: "adopted" });
+    await expect.poll(() => events).toEqual([1]);
+    expect(liveDoc(host, key.route).targets[canonicalTargetKey(canonical)]?.edit).toMatchObject({
+      value: "EF-1",
+      by: "human",
+      gesture: "alternative",
+    });
+    expect(await stage(1, "live", false)).toMatchObject({ ok: true });
+    expect(await adopt()).toMatchObject({ kind: "nothing-to-adopt" });
+    expect(new Set(events)).toEqual(new Set([1, 2]));
+    expect(liveDoc(host, key.route).targets[canonicalTargetKey(canonical)]?.edit).toMatchObject({
+      gesture: "live",
+    });
+  } finally {
+    stop();
+    await host.close();
+    rmSync(stateRoot, { recursive: true, force: true });
+  }
+}, 60000);

@@ -3,7 +3,7 @@ import {
   bindWork,
   cellEditRequestSchema,
   documentKeySchema,
-  draftCellSchema,
+  parameterValuesDocSchema,
   parameterValuesWork,
   uniqueIdSchema,
   type ActionReceipt,
@@ -133,21 +133,20 @@ async function bootSheetHarness(exchange: ExchangeFn) {
 
 async function openCellEditHarness() {
   const document = documentKeySchema.parse("w0-cell-edit");
-  const product = bindWork("plant", document);
+  const product = parameterValuesWork(document);
   const typeUid = uniqueIdSchema.parse("11111111-2222-3333-4444-555555555555-0000abcd");
-  const flow = { kind: "number", unit: "CFM" } as const;
-  const plantSheet = {
-    draft: true,
-    bindings: {
-      flows: { home: { at: "parameter", parameter: "Flow" }, domain: flow, per: "subject" },
-    },
-  } as const;
-  const plantSchema = z.strictObject({
-    flows: z
-      .record(z.string(), draftCellSchema(z.number().positive(), { deletable: true }))
-      .default({}),
-  });
-
+  const observed = {
+    elementId: 42,
+    uniqueId: typeUid,
+    parameterId: 901,
+    scope: "type",
+    parameterName: "Flow",
+    hasValue: true,
+    rawValue: "500",
+    storageType: "Double" as const,
+    isReadOnly: false,
+    displayUnit: { specTypeId: "airflow", symbol: "CFM" },
+  };
   const previous = process.env.PE_TOOLS_SHARED_ROOT;
   const firm = join(
     mkdtempSync(join(process.env.PE_TOOLS_PRODUCT_HOME!, "..", "firm-w0-")),
@@ -179,16 +178,6 @@ async function openCellEditHarness() {
   const workspace = new RouteWorkspace({
     registrations: [
       ...createRouteRegistrations((effect) => settle(effect.pipe(Effect.provide(ctx)))),
-      {
-        spec: {
-          route: "plant",
-          title: "Plant",
-          description: "Plant",
-          scopeKind: "document",
-          schema: plantSchema,
-        },
-        sheet: plantSheet as never,
-      },
     ],
     workRead: Context.get(ctx, WorkRead),
     workWrite: Context.get(ctx, WorkWrite),
@@ -210,12 +199,15 @@ async function openCellEditHarness() {
     admit: async () => null,
     closed: () => null,
   });
-  const plant = async () => plantSchema.parse((await workspace.view(product, "plant"))?.doc ?? {});
+  const staged = async () =>
+    Object.values(
+      parameterValuesDocSchema.parse((await workspace.view(product, product.route))?.doc).targets,
+    )[0]?.edit;
   const seenPlant = async (): Promise<WorkHandle[]> => [
-    { key: product, revision: (await workspace.view(product, "plant"))?.revision ?? 0 },
+    { key: product, revision: (await workspace.view(product, product.route))?.revision ?? 0 },
   ];
 
-  return { document, product, typeUid, workspace, edit, by, plant, seenPlant };
+  return { document, product, typeUid, workspace, edit, by, staged, observed, seenPlant };
 }
 
 describe("Wave 0 shared-editing baseline witnesses", () => {
@@ -572,13 +564,13 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     expect(plan.error).toContain("The written value changed");
   });
 
-  test.fails("W0-5a: cellEditor routes { at: 'parameter' } without a product binding into shared parameter-values Work", async () => {
+  test("W0-5a: cellEditor routes { at: 'parameter' } without a product binding into shared parameter-values Work", async () => {
     const h = await openCellEditHarness();
     const sharedKey = parameterValuesWork(h.document);
     expect(h.workspace.spec("parameter-values")).toBeDefined();
     const target: CellTarget = { at: "parameter", element: h.typeUid, parameter: "Flow" };
     const req: CellEditRequest = {
-      edits: [{ target, value: 450 }],
+      edits: [{ target, observed: h.observed, value: 450 }],
       seen: [{ key: sharedKey, revision: 0 }],
       meta: { surface: { kind: "route", id: "sheet" }, gestureId: "g-w0-5a" },
     };
@@ -586,30 +578,28 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     expect(result).toMatchObject({ ok: true });
   });
 
-  test.fails("W0-5b: cellEditor accepts unit-bearing text like '450 CFM' on a measured number cell", async () => {
+  test("W0-5b: cellEditor accepts unit-bearing text like '450 CFM' on a measured number cell", async () => {
     const h = await openCellEditHarness();
     const target: CellTarget = { at: "parameter", element: h.typeUid, parameter: "Flow" };
     const req: CellEditRequest = {
       product: "plant",
-      edits: [{ target, text: "450 CFM" }],
+      edits: [{ target, observed: h.observed, text: "450 CFM" }],
       seen: await h.seenPlant(),
       meta: { surface: { kind: "route", id: "plant" }, gestureId: "g-w0-5b" },
     };
     const result = await h.edit(req, h.by);
     expect(result).toMatchObject({ ok: true });
-    const row = subjectCode({ keyKind: "UniqueId", key: h.typeUid });
-    expect((await h.plant()).flows[row]?.edit?.value).toBe(450);
+    expect((await h.staged())?.value).toEqual({ value: "450", unit: "CFM" });
   });
 
-  test.fails("W0-5c: cellEditor distinguishes { clear: true } (stage a clear-in-Revit edit) from dropping the draft", async () => {
+  test("W0-5c: cellEditor distinguishes { clear: true } (stage a clear-in-Revit edit) from dropping the draft", async () => {
     const h = await openCellEditHarness();
     const target: CellTarget = { at: "parameter", element: h.typeUid, parameter: "Flow" };
-    const row = subjectCode({ keyKind: "UniqueId", key: h.typeUid });
 
     const first = await h.edit(
       {
         product: "plant",
-        edits: [{ target, value: 450 }],
+        edits: [{ target, observed: h.observed, value: 450 }],
         seen: await h.seenPlant(),
         meta: { surface: { kind: "route", id: "plant" }, gestureId: "g-w0-5c-stage" },
       },
@@ -620,21 +610,36 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     const cleared = await h.edit(
       {
         product: "plant",
-        edits: [{ target, clear: true }],
+        edits: [{ target, observed: h.observed, clear: true }],
         seen: await h.seenPlant(),
         meta: { surface: { kind: "route", id: "plant" }, gestureId: "g-w0-5c-clear" },
       },
       h.by,
     );
     expect(cleared).toMatchObject({ ok: true });
-    expect((await h.plant()).flows[row]?.edit).toMatchObject({ delete: true });
+    expect(await h.staged()).toMatchObject({ delete: true });
     const dropParsed = cellEditRequestSchema.safeParse({
       product: "plant",
-      edits: [{ target, drop: true }],
+      edits: [
+        {
+          target: {
+            at: "parameter",
+            canonical: {
+              ownerKind: "element-type",
+              stableTargetId: h.typeUid,
+              scope: "type",
+              parameterId: 901,
+            },
+          },
+          drop: true,
+        },
+      ],
       seen: await h.seenPlant(),
       meta: { surface: { kind: "route", id: "plant" }, gestureId: "g-w0-5c-drop" },
     });
     expect(dropParsed.success).toBe(true);
+    expect(await h.edit(dropParsed.data!, h.by)).toMatchObject({ ok: true });
+    expect(await h.staged()).toBeNull();
   });
 
   test("W0-6: work-timeline allows undoing step 2's unretired draft after a mixed gesture's receipt finishes incomplete", () => {
