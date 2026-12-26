@@ -19,6 +19,58 @@ public sealed class ScheduleCellBindingProofTests {
     private const string TypeComment = "TC-1";
 
     [Test]
+    public void Sparse_itemized_rows_distinguish_missing_family_parameters_and_blank_marks(UIApplication uiApplication) {
+        const string field = "PE Fan Code";
+        const string mark = "W0-GRP-1";
+        RunWithBoundSchedule(uiApplication, "Sparse Equipment", "SparseEquipment", false, (doc, fixture, before) => {
+            var codeId = Guid.NewGuid();
+            var family = RevitFamilyFixtureHarness.CreateFamilyDocument(doc.Application,
+                BuiltInCategory.OST_MechanicalEquipment, FamilyName + "WithCode");
+            try {
+                using (var tx = new Transaction(family, "Add code to one family")) {
+                    _ = tx.Start();
+                    _ = RevitFamilyFixtureHarness.EnsureFamilyType(family, "Primary");
+                    _ = RevitFamilyFixtureHarness.AddSharedFamilyParameter(family,
+                        new SharedDefinitionSpec(field, SpecTypeId.String.Text, Guid: codeId));
+                    Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+                }
+                var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("SparseEquipment");
+                var path = RevitFamilyFixtureHarness.SaveDocumentCopy(family, output, "fan-with-code");
+                var loaded = RevitFamilyFixtureHarness.LoadFamilyIntoProject(doc.Application, doc, path);
+                var symbol = (FamilySymbol)doc.GetElement(loaded!.GetFamilySymbolIds().First());
+                var blank = (FamilyInstance)doc.GetElement(fixture.InstanceIds[0].ToElementId());
+                var marked = doc.GetElement(fixture.InstanceIds[1].ToElementId());
+                FamilyInstance coded;
+                using (var tx = new Transaction(doc, "Show missing codes and blank marks")) {
+                    _ = tx.Start();
+                    if (!symbol.IsActive)
+                        symbol.Activate();
+                    _ = symbol.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!.Set(TypeComment);
+                    coded = doc.Create.NewFamilyInstance(new XYZ(20, 0, 0), symbol, (Level)doc.GetElement(blank.LevelId),
+                        StructuralType.NonStructural);
+                    _ = coded.get_Parameter(codeId)!.Set("F1");
+                    _ = coded.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.Set("");
+                    _ = blank.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.Set("");
+                    _ = marked.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.Set(mark);
+                    _ = AddSchedulableField((ViewSchedule)doc.GetElement(before.ScheduleUniqueId), field);
+                    Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+                }
+                Assert.That(blank.get_Parameter(codeId), Is.Null);
+                var entry = CollectEntry(doc, before.ScheduleId);
+                var rows = BoundDataRows(entry);
+                Assert.That(rows, Has.Count.EqualTo(3));
+                foreach (var (owner, expectedMark, code) in new[] { (coded, "", "F1"), (blank, "", ""), (marked, mark, "") }) {
+                    var row = rows.Single(item => item.Values.SequenceEqual(new[] { expectedMark, TypeComment, code }));
+                    Assert.That(row.SubjectIds, Is.EqualTo(new[] { owner.Id.Value() }));
+                    Assert.That(BindingFor(entry, row, "Mark").Targets.Single().UniqueId, Is.EqualTo(owner.UniqueId));
+                }
+            } finally {
+                RevitFamilyFixtureHarness.CloseDocument(family);
+            }
+        });
+    }
+
+    [Test]
     public void Blank_marks_distinguish_owners_and_type_bindings_preview_full_reach(UIApplication uiApplication) {
         RunWithBoundSchedule(uiApplication, "Blank Marks", "BlankMarks", false, (doc, fixture, before) => {
             var blank = doc.GetElement(fixture.InstanceIds[1].ToElementId());

@@ -253,7 +253,6 @@ public static class ScheduleQueryCollector {
                     () => CollectColumnContexts(doc, schedule, bodySection),
                     out columnContextsMs
                 );
-            var contextByColumnNumber = contexts.ToDictionary(context => context.Column.ColumnNumber);
             var comparableContexts = contexts
                 .Where(context => context.IsComparable)
                 .ToList();
@@ -267,7 +266,7 @@ public static class ScheduleQueryCollector {
             var collectedRows = bodySection == null
                 ? []
                 : Measure(
-                    () => CollectRows(schedule, bodySection, contexts, contextByColumnNumber, subjectContexts),
+                    () => CollectRows(schedule, bodySection, contexts, subjectContexts),
                     out rowsMs
                 );
             if (VerifyMembership(schedule, collectedRows, subjectElements, issues)) {
@@ -596,7 +595,7 @@ public static class ScheduleQueryCollector {
                     return null;
 
                 var parameterSources = ScheduleCollectorSupport.CollectParameterSourceElements(doc, element);
-                var valuesByColumn = new Dictionary<int, SubjectComparableValue>();
+                var valuesByColumn = new Dictionary<int, ScheduleCollectorSupport.ComparableFieldValue>();
                 foreach (var context in contexts) {
                     var comparableValue = ScheduleCollectorSupport.ReadFieldComparableValue(
                         doc,
@@ -609,10 +608,9 @@ public static class ScheduleQueryCollector {
                         resolutionCache
                     );
                     if (comparableValue.TextValues.Count == 0 && comparableValue.RawDoubleValue == null)
-                        comparableValue.TextValues.Add(string.Empty);
+                        continue;
 
-                    valuesByColumn[context.Column.ColumnNumber] =
-                        new SubjectComparableValue(comparableValue.TextValues, comparableValue.RawDoubleValue);
+                    valuesByColumn[context.Column.ColumnNumber] = comparableValue;
                 }
 
                 return new SubjectContext(subject, valuesByColumn);
@@ -626,9 +624,9 @@ public static class ScheduleQueryCollector {
         ViewSchedule schedule,
         TableSectionData bodySection,
         IReadOnlyList<ColumnContext> contexts,
-        IReadOnlyDictionary<int, ColumnContext> contextByColumnNumber,
         IReadOnlyList<SubjectContext> subjectContexts
     ) {
+        var subjectValueColumns = subjectContexts.SelectMany(subject => subject.ValuesByColumn.Keys).ToHashSet();
         var rows = new List<CollectedRow>();
         var skippingLeadingHeaderRows = true;
 
@@ -649,10 +647,7 @@ public static class ScheduleQueryCollector {
             }
 
             var rowKind = ClassifyRowKind(bodySection, contexts, rowNumber);
-            var binding = BindRow(values, contexts, contextByColumnNumber, subjectContexts, rowKind, schedule.Definition.IsItemized);
-            var mismatchIssues = binding.ResolutionStatus == ScheduleRenderedRowSubjectResolutionStatus.Unbound
-                ? ExplainRowMismatch(rowNumber, values, contexts, contextByColumnNumber, subjectContexts)
-                : null;
+            var binding = BindRow(rowNumber, values, contexts, subjectValueColumns, subjectContexts, rowKind, schedule.Definition.IsItemized);
             rows.Add(new CollectedRow(
                 new ScheduleRenderedRow(
                     rowNumber,
@@ -662,7 +657,7 @@ public static class ScheduleQueryCollector {
                     binding.ResolutionStatus,
                     binding.ResolutionReason,
                     binding.SubjectIds,
-                    mismatchIssues
+                    binding.Issues
                 ),
                 binding.ResolutionStatus
             ));
@@ -745,37 +740,22 @@ public static class ScheduleQueryCollector {
 
     private static List<ScheduleRenderedCellIssue> ExplainRowMismatch(
         int rowNumber,
-        IReadOnlyList<string> values,
-        IReadOnlyList<ColumnContext> contexts,
-        IReadOnlyDictionary<int, ColumnContext> contextByColumnNumber,
+        IReadOnlyList<ComparableRowValue> comparableValues,
         IReadOnlyList<SubjectContext> subjectContexts
     ) {
         const int maxIssuesPerRow = 5;
         const int maxSampleTexts = 3;
         var issues = new List<ScheduleRenderedCellIssue>();
 
-        for (var i = 0; i < contexts.Count && i < values.Count && issues.Count < maxIssuesPerRow; i++) {
-            var context = contexts[i];
-            var normalizedValue = ScheduleCollectorSupport.NormalizeCellText(values[i]);
-            if (!context.IsComparable
-                || string.IsNullOrWhiteSpace(normalizedValue)
-                || context.MultipleValueTexts.Contains(normalizedValue))
+        foreach (var value in comparableValues) {
+            if (issues.Count == maxIssuesPerRow)
+                break;
+            if (subjectContexts.Any(subject => MatchesComparableValue(value, subject)))
                 continue;
 
-            var subjectsWithColumn = subjectContexts
-                .Where(subject => subject.ValuesByColumn.ContainsKey(context.Column.ColumnNumber))
-                .ToList();
-            if (subjectsWithColumn.Count == 0)
-                continue;
-
-            var rowValue = new ComparableRowValue(context.Column.ColumnNumber, normalizedValue, true);
-            var matchCount = subjectsWithColumn.Count(subject =>
-                MatchesComparableValue(contextByColumnNumber, rowValue, subject.ValuesByColumn[context.Column.ColumnNumber]));
-            if (matchCount != 0)
-                continue;
-
-            var samples = subjectsWithColumn
-                .SelectMany(subject => subject.ValuesByColumn[context.Column.ColumnNumber].TextValues)
+            var context = value.Context;
+            var samples = subjectContexts
+                .SelectMany(subject => subject.ValuesByColumn.GetValueOrDefault(context.Column.ColumnNumber)?.TextValues ?? [])
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Take(maxSampleTexts)
                 .ToList();
@@ -785,7 +765,7 @@ public static class ScheduleQueryCollector {
                 context.Column.FieldName,
                 context.Column.HeaderText,
                 "RowBindingColumnMismatch",
-                $"cell='{normalizedValue}' matched 0 of {subjectsWithColumn.Count} subject(s); subject texts: [{string.Join(" | ", samples)}]"
+                $"cell='{value.Value}' matched 0 of {subjectContexts.Count} subject(s); subject texts: [{string.Join(" | ", samples)}]"
             ));
         }
 
@@ -793,9 +773,10 @@ public static class ScheduleQueryCollector {
     }
 
     private static RowBindingResult BindRow(
+        int rowNumber,
         IReadOnlyList<string> values,
         IReadOnlyList<ColumnContext> contexts,
-        IReadOnlyDictionary<int, ColumnContext> contextByColumnNumber,
+        HashSet<int> subjectValueColumns,
         IReadOnlyList<SubjectContext> subjectContexts,
         ScheduleRenderedRowKind rowKind,
         bool itemized
@@ -827,21 +808,11 @@ public static class ScheduleQueryCollector {
             );
         }
 
-        var subjectValueColumns = subjectContexts
-            .SelectMany(subject => subject.ValuesByColumn.Keys)
-            .ToHashSet();
         var comparableValues = values
-            .Select((value, index) => {
-                var normalizedValue = ScheduleCollectorSupport.NormalizeCellText(value);
-                return new ComparableRowValue(
-                    contexts[index].Column.ColumnNumber,
-                    normalizedValue,
-                    contexts[index].IsComparable
-                    && subjectValueColumns.Contains(contexts[index].Column.ColumnNumber)
-                    && (normalizedValue.Length == 0 ? itemized : !contexts[index].MultipleValueTexts.Contains(normalizedValue))
-                );
-            })
-            .Where(value => value.IsComparable)
+            .Select((value, index) => new ComparableRowValue(contexts[index], ScheduleCollectorSupport.NormalizeCellText(value)))
+            .Where(value => value.Context.IsComparable
+                && subjectValueColumns.Contains(value.Context.Column.ColumnNumber)
+                && (value.Value.Length == 0 ? itemized : !value.Context.MultipleValueTexts.Contains(value.Value)))
             .ToList();
         if (comparableValues.Count == 0) {
             return new RowBindingResult(
@@ -853,10 +824,7 @@ public static class ScheduleQueryCollector {
         }
 
         var matchedSubjectIds = subjectContexts
-            .Where(subject =>
-                comparableValues.All(value =>
-                    subject.ValuesByColumn.TryGetValue(value.ColumnNumber, out var subjectValue)
-                    && MatchesComparableValue(contextByColumnNumber, value, subjectValue)))
+            .Where(subject => comparableValues.All(value => MatchesComparableValue(value, subject)))
             .Select(subject => subject.Subject.SubjectId)
             .Distinct()
             .ToList();
@@ -866,7 +834,8 @@ public static class ScheduleQueryCollector {
                 ScheduleRenderedRowBindingKind.None,
                 ScheduleRenderedRowSubjectResolutionStatus.Unbound,
                 ScheduleRenderedRowSubjectResolutionReason.HeuristicMismatch,
-                []
+                [],
+                ExplainRowMismatch(rowNumber, comparableValues, subjectContexts)
             ),
             1 => new RowBindingResult(
                 ScheduleRenderedRowBindingKind.SingleSubject,
@@ -959,20 +928,14 @@ public static class ScheduleQueryCollector {
         );
     }
 
-    private static bool MatchesComparableValue(
-        IReadOnlyDictionary<int, ColumnContext> contextByColumnNumber,
-        ComparableRowValue rowValue,
-        SubjectComparableValue subjectValue
-    ) {
-        if (subjectValue.TextValues.Contains(rowValue.Value))
-            return true;
+    private static bool MatchesComparableValue(ComparableRowValue rowValue, SubjectContext subject) {
+        var subjectValue = subject.ValuesByColumn.GetValueOrDefault(rowValue.Context.Column.ColumnNumber);
+        if (rowValue.Value.Length == 0)
+            return subjectValue == null || (subjectValue.TextValues.Count == 0 && subjectValue.RawDoubleValue == null);
 
-        if (!contextByColumnNumber.TryGetValue(rowValue.ColumnNumber, out var context)
-            || subjectValue.RawDoubleValue == null)
-            return false;
-
-        return TryParseRowDouble(context, rowValue.Value, out var parsedValue)
-               && NearlyEquals(parsedValue, subjectValue.RawDoubleValue.Value);
+        return subjectValue != null && (subjectValue.TextValues.Contains(rowValue.Value)
+            || subjectValue.RawDoubleValue is double raw && TryParseRowDouble(rowValue.Context, rowValue.Value, out var parsed)
+            && NearlyEquals(parsed, raw));
     }
 
     private static bool TryParseRowDouble(
@@ -1049,20 +1012,17 @@ public static class ScheduleQueryCollector {
 
     private sealed record SubjectContext(
         ScheduleRenderedSubject Subject,
-        Dictionary<int, SubjectComparableValue> ValuesByColumn
+        Dictionary<int, ScheduleCollectorSupport.ComparableFieldValue> ValuesByColumn
     );
 
-    private sealed record ComparableRowValue(
-        int ColumnNumber,
-        string Value,
-        bool IsComparable
-    );
+    private sealed record ComparableRowValue(ColumnContext Context, string Value);
 
     private sealed record RowBindingResult(
         ScheduleRenderedRowBindingKind BindingKind,
         ScheduleRenderedRowSubjectResolutionStatus ResolutionStatus,
         ScheduleRenderedRowSubjectResolutionReason ResolutionReason,
-        List<long> SubjectIds
+        List<long> SubjectIds,
+        List<ScheduleRenderedCellIssue>? Issues = null
     );
 
     private sealed record CollectedRow(
@@ -1077,10 +1037,5 @@ public static class ScheduleQueryCollector {
         int BindableRowCount,
         int BoundRowCount,
         int UnboundRowCount
-    );
-
-    private sealed record SubjectComparableValue(
-        HashSet<string> TextValues,
-        double? RawDoubleValue
     );
 }
