@@ -1,3 +1,4 @@
+using Pe.Revit.Loader.Documents;
 using Pe.Revit.Parameters;
 using Pe.Shared.RevitData.Families;
 using Pe.Revit.Failures;
@@ -26,13 +27,13 @@ public static class ParameterValueApplier {
             throw new ArgumentException(
                 $"Edit count {edits.Count} exceeds the {ParameterValueApplyBounds.MaxEditsPerCall}-edit cap per call. Split the batch and retry.",
                 nameof(request));
+        var key = PeDocumentIdentity.TryGetKey(document, out var identity) ? identity.Value : null;
         if (edits.Count == 0)
-            return new ParameterValueApplyData(0, request.DryRun, []);
-
+            return new ParameterValueApplyData(0, request.DryRun, [], DocumentKey: key);
         var groups = edits.Select(edit => (IReadOnlyList<ParameterValueEdit>)[edit]).ToList();
         if (request.DryRun) {
-            var read = Flatten(ApplyGroups(document, groups, dryRun: true, evidence));
-            return new ParameterValueApplyData(0, true, read, Reach(document, read));
+            var read = Flatten(ApplyGroups(document, groups, dryRun: true, evidence, request.Atomic, request.ExpectedDocumentKey));
+            return new ParameterValueApplyData(0, true, read, Reach(document, read), key);
         }
 
         using var transaction = DocumentSandbox.BeginCommit(
@@ -42,7 +43,7 @@ public static class ParameterValueApplier {
             edits.Select(edit => string.IsNullOrEmpty(edit.UniqueId) ? edit.ElementId.ToElementId() : document.GetElement(edit.UniqueId)?.Id)
                 .OfType<ElementId>());
 
-        var written = ApplyGroups(document, groups, dryRun: false, evidence);
+        var written = ApplyGroups(document, groups, dryRun: false, evidence, request.Atomic, request.ExpectedDocumentKey);
         var commitFailures = new List<(bool IsError, string Message)>();
         if (written.Any(group => group.Any(result => result.Ok)) && Commit(transaction, commitFailures, warnings) is { } reason)
             written = NotKept(written, reason);
@@ -50,9 +51,9 @@ public static class ParameterValueApplier {
         var results = WithKept(document, Flatten(written)).ToList();
         var applied = results.Count(result => result.Ok);
         foreach (var (_, message) in commitFailures)
-            results.Add(new ParameterValueEditResult(edits.Count + results.Count, false, message));
+            results.Add(new ParameterValueEditResult(edits.Count + results.Count, false, message, Code: EditRefusalCode.RevitRejected));
 
-        return new ParameterValueApplyData(applied, false, results);
+        return new ParameterValueApplyData(applied, false, results, DocumentKey: key);
     }
 
     internal static string? Commit(DocumentTx transaction, ICollection<(bool IsError, string Message)> diagnostics, List<string>? warnings = null) {
@@ -68,7 +69,7 @@ public static class ParameterValueApplier {
     internal static IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> NotKept(
         IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> groups, string reason
     ) => groups.Select(group => (IReadOnlyList<ParameterValueEditResult>)group
-        .Select(result => result.Ok ? result with { Ok = false, Error = reason } : result).ToList()).ToList();
+        .Select(result => result.Ok ? result with { Ok = false, Error = reason, Code = EditRefusalCode.RevitRejected } : result).ToList()).ToList();
 
     internal static IReadOnlyList<ParameterValueEditResult> WithKept(Document document, IReadOnlyList<ParameterValueEditResult> results) =>
         results.Select(result => result is { Ok: true, Current: { } was } ? result with { Kept = ReadKept(document, was) } : result).ToList();
@@ -82,12 +83,20 @@ public static class ParameterValueApplier {
         }
     }
 
-    public static Parameter? FindOnUnitOrType(Element element, string name) =>
-        element.LookupParameter(name) ?? element.Document.GetElement(element.GetTypeId())?.LookupParameter(name);
+    public static Parameter? FindOnUnitOrType(Element element, string name) {
+        var type = element.Document.GetElement(element.GetTypeId());
+        var matches = element.GetParameters(name).Concat(type?.GetParameters(name) ?? []).ToList();
+        if (matches.Count > 1)
+            throw new Refused(EditRefusalCode.AmbiguousParameterName,
+                $"'{name}' matches {matches.Count} parameters on element {element.Id.Value()} and its type. Specify the owner and parameterId.");
+        return matches.SingleOrDefault();
+    }
 
-    public static IList<Element> PlacedUnits(FamilySymbol type) =>
-        new FilteredElementCollector(type.Document).OfCategoryId(type.Category.Id)
-            .WherePasses(new FamilyInstanceFilter(type.Document, type.Id)).ToElements();
+    public static IList<Element> PlacedUnits(FamilySymbol type) {
+        var collector = new FilteredElementCollector(type.Document);
+        if (type.Category is { } category) collector.OfCategoryId(category.Id);
+        return collector.WherePasses(new FamilyInstanceFilter(type.Document, type.Id)).ToElements();
+    }
 
     private static IReadOnlyList<ParameterTypeReach> Reach(Document document, IReadOnlyList<ParameterValueEditResult> results) =>
         results.Select(result => result.Current?.UniqueId).OfType<string>().Distinct()
@@ -99,9 +108,7 @@ public static class ParameterValueApplier {
             return new ParameterTypeReach(type.UniqueId, name, null, "Pe counts placed units only for loadable family types.");
         try {
             var units = PlacedUnits(symbol);
-            return units.Count == 0
-                ? new ParameterTypeReach(type.UniqueId, name, null, "Revit listed no placed units of this type.")
-                : new ParameterTypeReach(type.UniqueId, name, units.Select(unit => unit.UniqueId).ToList());
+            return new ParameterTypeReach(type.UniqueId, name, units.Select(unit => unit.UniqueId).ToList(), AffectedCount: units.Count);
         } catch (Exception ex) {
             return new ParameterTypeReach(type.UniqueId, name, null, ex.Message);
         }
@@ -111,70 +118,116 @@ public static class ParameterValueApplier {
         Document document,
         IReadOnlyList<IReadOnlyList<ParameterValueEdit>> groups,
         bool dryRun,
-        ParameterEditPlan.Evidence evidence
+        ParameterEditPlan.Evidence evidence,
+        bool atomic = false,
+        string? expectedKey = null
     ) {
+        if (expectedKey != null && (!PeDocumentIdentity.TryGetKey(document, out var key) || key.Value != expectedKey))
+            return groups.Select(group => (IReadOnlyList<ParameterValueEditResult>)group.Select((_, index) =>
+                new ParameterValueEditResult(index, false, $"Active document does not match expected document '{expectedKey}'.",
+                    Code: EditRefusalCode.DocumentMismatch)).ToList()).ToList();
         var flat = groups.SelectMany((group, g) => group.Select((edit, k) => (Group: g, Slot: k, Edit: edit))).ToList();
         var resolved = flat.Select(item => Resolve(document, item.Edit, dryRun)).ToList();
         var plan = ParameterEditPlan.Build(
-            flat.Select((item, i) => new ParameterEditPlan.Edit(item.Group, item.Edit, resolved[i].Current, resolved[i].Refusal)).ToList(),
+            flat.Select((item, i) => new ParameterEditPlan.Edit(item.Group,
+                item.Edit with { Value = resolved[i].Result.ParsedRaw, Unit = null, RawInternal = false },
+                resolved[i].Result.Current, resolved[i].Result.Error)).ToList(),
             evidence);
         if (plan.Writes.Count > ParameterValueApplyBounds.MaxEditsPerCall)
             throw new ArgumentException(
                 $"Coalesced native write count {plan.Writes.Count} exceeds the {ParameterValueApplyBounds.MaxEditsPerCall}-write cap.");
 
-        var answers = new ParameterValueEditResult?[flat.Count];
-        foreach (var component in plan.Writes.GroupBy(write => write.Component).Select(writes => writes.ToList())) {
-            using var together = dryRun || component.Count == 1 ? null : new SubTransaction(document);
-            _ = together?.Start();
-            var done = component.Select(write => Write(document, resolved[write.Edit].Parameter!, flat[write.Edit].Edit, dryRun)).ToList();
-            var cause = done.FirstOrDefault(result => !result.Ok)?.Error;
-            if (cause is null && together is not null && together.Commit() != TransactionStatus.Committed)
-                cause = "Revit did not keep the group's sub-transaction.";
-            else if (cause is not null) _ = together?.RollBack();
-            for (var k = 0; k < component.Count; k++)
-                foreach (var i in component[k].Edits)
-                    answers[i] = cause is null || !done[k].Ok ? done[k]
-                        : done[k] with { Ok = false, Error = ParameterEditPlan.GroupRefused + cause, Code = EditRefusalCode.AdmissionGroupRefused };
+        var answers = resolved.Select((item, i) => item.Result.Ok && plan.Refusals[i] is { } refusal
+            ? item.Result with { Ok = false, Error = refusal.Message, Code = refusal.Code, CauseCode = refusal.Cause }
+            : item.Result).ToArray();
+        var blocked = atomic ? answers.FirstOrDefault(answer => !answer.Ok) : null;
+        if (blocked != null) {
+            for (var i = 0; i < answers.Length; i++)
+                if (answers[i].Ok) answers[i] = GroupRefusal(answers[i], blocked);
+        } else if (!dryRun) {
+            foreach (var component in plan.Writes.GroupBy(write => atomic ? 0 : write.Component)) {
+                using var together = atomic || component.Count() == 1 ? null : new SubTransaction(document);
+                _ = together?.Start();
+                ParameterValueEditResult? cause = null;
+                foreach (var write in component) {
+                    var item = resolved[write.Edit];
+                    try {
+                        if (item.Write!()) continue;
+                        throw new InvalidOperationException($"Revit rejected the value for '{item.Result.Current!.ParameterName}' on element {item.Result.Current.ElementId}.");
+                    } catch (Exception ex) {
+                        cause = item.Result with { Ok = false, Error = ex.Message, Code = EditRefusalCode.RevitRejected };
+                        foreach (var i in write.Edits) answers[i] = cause;
+                        break;
+                    }
+                }
+                if (cause == null && together != null && together.Commit() != TransactionStatus.Committed)
+                    cause = new(0, false, "Revit did not keep the group's sub-transaction.", Code: EditRefusalCode.RevitRejected);
+                else if (cause != null) _ = together?.RollBack();
+                if (cause != null)
+                    foreach (var i in component.SelectMany(write => write.Edits))
+                        if (answers[i].Ok) answers[i] = GroupRefusal(answers[i], cause);
+            }
         }
         var results = groups.Select(group => new ParameterValueEditResult[group.Count]).ToArray();
         for (var i = 0; i < flat.Count; i++) {
             var (group, slot, _) = flat[i];
-            var answer = answers[i] ?? new ParameterValueEditResult(slot, false, plan.Refusals[i]?.Message,
-                Code: plan.Refusals[i]?.Code, CauseCode: plan.Refusals[i]?.Cause);
-            results[group][slot] = answer with { Index = slot, Current = resolved[i].Current, CanPutBack = resolved[i].CanPutBack };
+            results[group][slot] = answers[i] with { Index = slot };
         }
         return results;
     }
 
+    private static ParameterValueEditResult GroupRefusal(ParameterValueEditResult result, ParameterValueEditResult cause) =>
+        result with { Ok = false, Error = ParameterEditPlan.GroupRefused + cause.Error, Code = EditRefusalCode.AdmissionGroupRefused, CauseCode = cause.Code };
+
     private static IReadOnlyList<ParameterValueEditResult> Flatten(IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> groups) =>
         groups.SelectMany(group => group).Select((result, index) => result with { Index = index }).ToList();
 
-    private static (Parameter? Parameter, ParameterTarget? Current, bool? CanPutBack, string? Refusal) Resolve(
-        Document document, ParameterValueEdit edit, bool dryRun
-    ) {
+    private sealed class Refused(EditRefusalCode code, string message) : InvalidOperationException(message) {
+        public EditRefusalCode Code { get; } = code;
+    }
+
+    private sealed record Resolved(ParameterValueEditResult Result, Func<bool>? Write = null);
+
+    private static Resolved Resolve(Document document, ParameterValueEdit edit, bool dryRun) {
+        ParameterTarget? current = null;
+        bool? canPutBack = null;
+        Resolved Reject(string message, EditRefusalCode code = EditRefusalCode.TargetUnresolved) =>
+            new(new(0, false, message, Current: current, Code: code, CanPutBack: canPutBack));
         try {
             var element = string.IsNullOrEmpty(edit.UniqueId)
                 ? document.GetElement(edit.ElementId.ToElementId())
                 : document.GetElement(edit.UniqueId);
             if (element == null)
-                return (null, null, null, $"Element {DescribeElementReference(edit)} was not found in the active document.");
+                return Reject($"Element {DescribeElementReference(edit)} was not found in the active document.");
+            if (edit.ElementId != 0 && element.Id.Value() != edit.ElementId)
+                return Reject($"ElementId {edit.ElementId} and UniqueId '{edit.UniqueId}' point to different elements.",
+                    EditRefusalCode.ElementReferenceMismatch);
 
             Parameter? parameter;
             if (edit.ParameterId is { } parameterId)
                 parameter = ExactParameter(element, parameterId);
             else if (!dryRun)
-                return (null, null, null, "A wet run addresses the parameter by exact parameterId; parameterName is dry-run discovery only.");
+                return Reject("A wet run addresses the parameter by exact parameterId; parameterName is dry-run discovery only.");
             else if (string.IsNullOrWhiteSpace(edit.ParameterName))
-                return (null, null, null, "Edit requires parameterId, or parameterName on a dry run.");
+                return Reject("Edit requires parameterId, or parameterName on a dry run.");
             else
                 parameter = FindOnUnitOrType(element, edit.ParameterName!);
+            if (parameter == null)
+                return Reject($"Parameter '{DescribeParameterReference(edit)}' was not found on element {DescribeElementReference(edit)}{(edit.ParameterId == null ? " or its type" : "")}.");
 
-            return parameter == null
-                ? (null, null, null, $"Parameter '{DescribeParameterReference(edit)}' was not found on element {DescribeElementReference(edit)}{(edit.ParameterId == null ? " or its type" : "")}.")
-                : (parameter, ParameterTargets.Read(edit.ParameterId == null ? parameter.Element : element, parameter, edit.Expected?.ParameterName ?? edit.ParameterName),
-                    parameter.HasValue || parameter.StorageType == StorageType.String || CanClear(document, parameter), null);
+            var owner = parameter.Element;
+            current = ParameterTargets.Read(owner, parameter, edit.Expected?.ParameterName ?? edit.ParameterName);
+            if (edit.Expected?.DocumentKey is { } key && current.DocumentKey != key)
+                return Reject($"Target belongs to another document '{key}'.", EditRefusalCode.DocumentMismatch);
+            if (current.ReadOnlyReason is { } reason)
+                return Reject(reason, ParameterTargets.Locked(owner, parameter) ? EditRefusalCode.LockedGroup : EditRefusalCode.ReadOnly);
+            canPutBack = parameter.HasValue || parameter.StorageType == StorageType.String || CanClear(document, parameter);
+            var (raw, display, write) = ParseValue(document, parameter, edit);
+            return new(new(0, true, ParsedRaw: raw, ParsedDisplay: display, Current: current, CanPutBack: canPutBack), write);
+        } catch (Refused ex) {
+            return Reject(ex.Message, ex.Code);
         } catch (Exception ex) {
-            return (null, null, null, ex.Message);
+            return Reject(ex.Message, current == null ? EditRefusalCode.TargetUnresolved : EditRefusalCode.InvalidValue);
         }
     }
 
@@ -192,24 +245,6 @@ public static class ParameterValueApplier {
         return element.Parameters.Cast<Parameter>().FirstOrDefault(parameter => parameter.Id.Value() == parameterId);
     }
 
-    private static ParameterValueEditResult Write(Document document, Parameter parameter, ParameterValueEdit edit, bool dryRun) {
-        try {
-            if (parameter.IsReadOnly)
-                return new ParameterValueEditResult(0, false,
-                    $"Parameter '{parameter.Definition?.Name ?? DescribeParameterReference(edit)}' is read-only on element {DescribeElementReference(edit)}.");
-
-            var (parsedRaw, parsedDisplay, write) = ParseValue(document, parameter, edit);
-            if (!dryRun && !write())
-                return new ParameterValueEditResult(0, false,
-                    $"Revit rejected value '{edit.Value}' for parameter '{parameter.Definition?.Name}' on element {DescribeElementReference(edit)}.",
-                    parsedRaw, parsedDisplay);
-
-            return new ParameterValueEditResult(0, true, null, parsedRaw, parsedDisplay);
-        } catch (Exception ex) {
-            return new ParameterValueEditResult(0, false, ex.Message);
-        }
-    }
-
     private static (string ParsedRaw, string? ParsedDisplay, Func<bool> Write) ParseValue(
         Document document,
         Parameter parameter,
@@ -217,7 +252,7 @@ public static class ParameterValueApplier {
     ) {
         var value = edit.Value;
         if (parameter.StorageType != StorageType.Double && !string.IsNullOrWhiteSpace(edit.Unit))
-            throw new InvalidOperationException(
+            throw new Refused(EditRefusalCode.InvalidUnit,
                 $"Unit '{edit.Unit}' was supplied but parameter '{parameter.Definition?.Name}' has {parameter.StorageType} storage; units apply to Double parameters only.");
 
         if (edit.Clear) {
@@ -225,7 +260,7 @@ public static class ParameterValueApplier {
                 throw new InvalidOperationException("Clear and value are mutually exclusive; pass one.");
             return CanClear(document, parameter)
                 ? ("", null, () => !parameter.HasValue || parameter.ClearValue())
-                : throw new InvalidOperationException(
+                : throw new Refused(EditRefusalCode.CannotClear,
                     $"Parameter '{parameter.Definition?.Name}' cannot be made blank. Revit clears only a shared parameter that is hidden when it has no value.");
         }
 
@@ -240,11 +275,13 @@ public static class ParameterValueApplier {
 
         switch (parameter.StorageType) {
             case StorageType.Integer: {
-                var intValue = ParseInteger(parameter, value);
+                var intValue = ParseInteger(parameter, value!);
                 return (intValue.ToString(CultureInfo.InvariantCulture), null, () => parameter.Set(intValue));
             }
             case StorageType.Double: {
-                var doubleValue = ParseDouble(document, parameter, edit, value);
+                var doubleValue = ParseDouble(document, parameter, edit, value!);
+                if (double.IsNaN(doubleValue) || double.IsInfinity(doubleValue))
+                    throw new InvalidOperationException("A finite number is required.");
                 return (
                     doubleValue.ToString("G17", CultureInfo.InvariantCulture),
                     FormatDisplayEcho(document, parameter, doubleValue),
@@ -276,18 +313,23 @@ public static class ParameterValueApplier {
 
         if (!string.IsNullOrWhiteSpace(edit.Unit)) {
             if (edit.RawInternal)
-                throw new InvalidOperationException("Unit and rawInternal are mutually exclusive; pass one.");
+                throw new Refused(EditRefusalCode.InvalidUnit, "Unit and rawInternal are mutually exclusive; pass one.");
             if (!isMeasurable)
-                throw new InvalidOperationException(
+                throw new Refused(EditRefusalCode.InvalidUnit,
                     $"Unit '{edit.Unit}' was supplied but parameter '{parameter.Definition?.Name}' has no measurable spec; omit unit.");
-            return UnitValueResolver.ToInternal(value, edit.Unit!, dataType!);
+            try { return UnitValueResolver.ToInternal(value, edit.Unit!, dataType!); }
+            catch (InvalidOperationException) {
+                try { _ = ParameterUnitResolver.Resolve(edit.Unit!, dataType!); }
+                catch (InvalidOperationException ex) { throw new Refused(EditRefusalCode.InvalidUnit, ex.Message); }
+                throw;
+            }
         }
 
         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var bare)) {
             if (edit.RawInternal || !isMeasurable || !ParameterUnitResolver.HasUnit(dataType!))
                 return bare;
 
-            throw new InvalidOperationException(
+            throw new Refused(EditRefusalCode.AmbiguousBareNumber,
                 $"Bare numeric value '{value}' is ambiguous for measurable parameter '{parameter.Definition?.Name}'. Pass unit (e.g. unit: \"CFM\"), or rawInternal: true if the value is already in internal units.");
         }
 

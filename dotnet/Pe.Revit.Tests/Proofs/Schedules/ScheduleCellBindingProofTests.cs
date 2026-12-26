@@ -8,9 +8,6 @@ using Pe.Revit.DocumentData.Schedules.Apply;
 using Pe.Revit.DocumentData.Schedules.Collect;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Schedules;
-using Pe.Shared.RevitData.Serialization;
-using Newtonsoft.Json;
-using System.IO;
 
 namespace Pe.Revit.Tests;
 
@@ -20,6 +17,102 @@ public sealed class ScheduleCellBindingProofTests {
     private const string MarkA = "PE-A";
     private const string MarkB = "PE-B";
     private const string TypeComment = "TC-1";
+
+    [Test]
+    public void Identical_room_rows_have_distinct_owners_and_write_to_the_reviewed_room(UIApplication uiApplication) {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        try {
+            ViewSchedule schedule;
+            var rooms = new List<Autodesk.Revit.DB.Architecture.Room>();
+            using (var tx = new Transaction(doc, "Two rooms with identical labels")) {
+                _ = tx.Start();
+                foreach (var number in new[] { "102", "101" }) {
+                    var room = doc.Create.NewRoom(doc.Phases.get_Item(doc.Phases.Size - 1));
+                    room.Number = number;
+                    room.Name = "Office";
+                    rooms.Add(room);
+                }
+                schedule = ViewSchedule.CreateSchedule(doc, BuiltInCategory.OST_Rooms.ToElementId());
+                schedule.Definition.IsItemized = true;
+                _ = AddSchedulableField(schedule, "Name");
+                var numberField = AddSchedulableField(schedule, "Number");
+                numberField.IsHidden = true;
+                schedule.Definition.AddSortGroupField(new ScheduleSortGroupField(numberField.FieldId));
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            var entry = CollectEntry(doc, schedule.Id.Value());
+            var rows = BoundDataRows(entry);
+            Assert.That(rows, Has.Count.EqualTo(2));
+            Assert.That(rows[0].Values, Is.EqualTo(rows[1].Values));
+            var names = rows.Select(row => BindingFor(entry, row, "Name")).ToList();
+            Assert.That(names.Select(binding => binding.Targets.Single().UniqueId), Is.EqualTo(rooms.AsEnumerable().Reverse().Select(room => room.UniqueId)));
+            var write = doc.ApplyReviewedScheduleCells(new(entry.ScheduleId, entry.ScheduleUniqueId,
+                rows.Select((row, i) => new ScheduleCellEdit(row.RowNumber, names[i].ColumnNumber, names[i], $"Office {i + 1}")).ToList()));
+            Assert.That(write.AppliedParameterWrites, Is.EqualTo(2), string.Join(" / ", write.Results.Select(r => r.Error)));
+            Assert.That(rooms.Select(room => room.get_Parameter(BuiltInParameter.ROOM_NAME)!.AsString()), Is.EqualTo(new[] { "Office 2", "Office 1" }));
+            Assert.That(schedule.Definition.GetField(1).IsHidden, Is.True);
+            TestContext.WriteLine($"Identical room rows edited {write.AppliedParameterWrites}/{rooms.Count}.");
+        } finally {
+            RevitFamilyFixtureHarness.CloseDocument(doc);
+        }
+    }
+
+    [Test]
+    public void Identically_rounded_flows_resolve_to_independent_owners(UIApplication uiApplication) {
+        RunWithBoundSchedule(uiApplication, "Rounded Flow", "RoundedFlow", false, (doc, fixture, before) => {
+            var definition = RevitFamilyFixtureHarness.CreateSharedParameterDefinition(doc,
+                new SharedDefinitionSpec("PE Flow", SpecTypeId.AirFlow, "Schedules", "Flow proof", Guid.NewGuid()));
+            _ = RevitFamilyFixtureHarness.AddOrUpdateProjectParameterBinding(doc, definition, true, GroupTypeId.Data, BuiltInCategory.OST_MechanicalEquipment);
+            var schedule = (ViewSchedule)doc.GetElement(before.ScheduleUniqueId);
+            var fans = fixture.InstanceIds.Select(id => doc.GetElement(id.ToElementId())).ToList();
+            using (var tx = new Transaction(doc, "Two visually equal flows")) {
+                _ = tx.Start();
+                for (var i = 0; i < fans.Count; i++)
+                    _ = fans[i].get_Parameter(definition.GUID)!.Set(UnitUtils.ConvertToInternalUnits(500.01 + i * 0.01, UnitTypeId.CubicFeetPerMinute));
+                schedule.Definition.RemoveField(0);
+                AddSchedulableField(schedule, "PE Flow").SetFormatOptions(new FormatOptions(UnitTypeId.CubicFeetPerMinute) { Accuracy = 1 });
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            var entry = CollectEntry(doc, before.ScheduleId);
+            var rows = BoundDataRows(entry);
+            Assert.That(rows, Has.Count.EqualTo(2));
+            Assert.That(rows[0].Values, Is.EqualTo(rows[1].Values));
+            var targets = rows.Select(row => BindingFor(entry, row, "PE Flow").Targets.Single()).ToList();
+            Assert.That(targets.Select(target => target.UniqueId), Is.EquivalentTo(fans.Select(fan => fan.UniqueId)));
+            Assert.That(targets.Select(target => target.RawValue).Distinct().Count(), Is.EqualTo(2));
+            var cell = BindingFor(entry, rows[0], "PE Flow");
+            var result = doc.ApplyReviewedScheduleCells(new(entry.ScheduleId, entry.ScheduleUniqueId,
+                [new(rows[0].RowNumber, cell.ColumnNumber, cell, "450", "CFM")]));
+            Assert.That(result.AppliedParameterWrites, Is.EqualTo(1), result.Results.Single().Error);
+            foreach (var fan in fans) {
+                var value = UnitUtils.ConvertFromInternalUnits(fan.get_Parameter(definition.GUID)!.AsDouble(), UnitTypeId.CubicFeetPerMinute);
+                Assert.That(value, Is.EqualTo(fan.UniqueId == targets[0].UniqueId ? 450 : 500.01 + fans.IndexOf(fan) * 0.01).Within(1e-8));
+            }
+            Assert.That(schedule.Definition.GetFieldCount(), Is.EqualTo(2));
+        });
+    }
+
+    [Test]
+    public void A_locked_member_blocks_the_whole_grouped_cell_and_names_the_member(UIApplication uiApplication) {
+        RunWithBoundSchedule(uiApplication, "Mixed Lock", "MixedLock", false, (doc, fixture, before) => {
+            using (var tx = new Transaction(doc, "Lock two fans")) {
+                _ = tx.Start();
+                _ = doc.Create.NewGroup(fixture.InstanceIds.Take(2).Select(id => id.ToElementId()).ToList());
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            var entry = CollectEntry(doc, before.ScheduleId);
+            var row = BoundDataRows(entry).Single();
+            var mark = BindingFor(entry, row, "Mark");
+            Assert.That(mark.Targets.Count(target => target.IsReadOnly), Is.EqualTo(2));
+            Assert.That(mark.IsEditable, Is.False);
+            Assert.That(mark.Blocker, Is.EqualTo(ScheduleCellBindingBlocker.ReadOnlyParameter));
+            var result = doc.ApplyReviewedScheduleCells(new(entry.ScheduleId, entry.ScheduleUniqueId,
+                [new(row.RowNumber, mark.ColumnNumber, mark, "Must not write")]));
+            Assert.That(result.AppliedParameterWrites, Is.Zero);
+            Assert.That(result.Results.Single().Error, Does.Contain(fixture.InstanceIds[0].ToString()));
+            Assert.That(Marks(doc, fixture), Is.EqualTo(new[] { MarkA, MarkB, "PE-003" }));
+        }, instanceCount: 3, groupedRows: true);
+    }
 
     [Test]
     public void Schedule_cell_bindings_expose_type_parameter_fanout_through_the_shared_type_element(
@@ -329,6 +422,7 @@ public sealed class ScheduleCellBindingProofTests {
                 var mark = BindingFor(twins, row, "Mark");
                 var type = BindingFor(twins, row, "Type Comments");
                 Assert.That(mark.Targets, Has.Count.EqualTo(2), "the row must match both instances");
+                Assert.That(mark.IsEditable, Is.False);
                 var result = projectDocument.ApplyReviewedScheduleCells(new ScheduleCellApplyRequest(
                     entry.ScheduleId, entry.ScheduleUniqueId, [
                         new(row.RowNumber, mark.ColumnNumber, mark, "MUST-NOT-WRITE"),
