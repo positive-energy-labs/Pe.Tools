@@ -195,7 +195,8 @@ function useFamiliesScreen(
     typeof v === "object" &&
     "value" in v &&
     "unit" in v &&
-    du?.typeId === v.unit &&
+    du &&
+    du.typeId === v.unit &&
     (du.symbol || du.label)
       ? `${String(v.value)} ${du.symbol || du.label}`
       : valueDisplay(v);
