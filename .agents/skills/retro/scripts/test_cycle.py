@@ -1,6 +1,7 @@
 """Deterministic checks for the cycle report, including real temporary git repos (zero mocks)."""
 import contextlib
 import datetime as dt
+import io
 import json
 import os
 from pathlib import Path
@@ -495,6 +496,109 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(cycles_without_new_valid([(1, 'aaaa1111'), (1, 'aaaa1111')], (1, 'aaaa1111'), 2), 2)
         self.assertEqual(cycles_without_new_valid([(1, 'aaaa1111'), (1, 'aaaa1111')], (2, 'aaaa1111'), 0), 0)
         self.assertEqual(cycles_without_new_valid([(1, 'aaaa1111'), (1, 'aaaa1111')], (1, 'bbbb2222'), 0), 0)
+
+    def test_init_scaffolds_idempotently_and_parses_cleanly_in_real_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TempGitRepo(Path(tmp) / 'repo')
+            base = repo.commit({'ts/apps/host/src/app.ts': 'export const app = 1;\n'}, 'base', '2026-12-25T06:00:00+00:00')
+            repo.git('checkout', '-b', 'crusade/init-demo')
+            tip = repo.commit({'ts/apps/host/src/app.ts': 'export const app = 2;\n'}, 'tip', '2026-12-25T07:00:00+00:00')
+
+            run_dir = repo.root / '.artifacts' / 'runs' / 'init-demo'
+            buf = io.StringIO()
+            with in_dir(repo.root), contextlib.redirect_stdout(buf):
+                rc = cycle.main(['--init', str(run_dir), '--base', base])
+            self.assertEqual(rc, 0)
+            self.assertTrue((run_dir / 'last-read').is_dir())
+            for name in ('base.sha', 'MAP.md', 'BACKLOG.md', 'ROWS.md', 'OWNER-QUEUE.md'):
+                self.assertTrue((run_dir / name).is_file(), name)
+            self.assertEqual((run_dir / 'base.sha').read_text(encoding='utf-8').strip(), base)
+            self.assertRegex((run_dir / 'base.sha').read_text(encoding='utf-8').strip(), r'^[0-9a-f]{40}$')
+
+            # Normal cycle run right after --init produces zero parse errors in Waves/Rows/Backlog/Run so far.
+            report = repo.run_cycle(run_dir, 'crusade/init-demo', map_path=run_dir / 'MAP.md',
+                                    now=dt.datetime(2026, 12, 25, 7, 30, tzinfo=dt.timezone.utc))
+            for heading in ('## Run so far', '## Waves', '## Rows', '## Backlog'):
+                section = report.split(heading + '\n\n', 1)[1].split('\n\n## ', 1)[0]
+                self.assertNotIn('unknown:', section, heading)
+            self.assertIn('- wave 1: ACTIVE; branch hands 0 of 0 merged, 0 started', report)
+            self.assertIn('- journey rows: PROVEN 0, FALSIFIED 0, UNPROVEN 0 (valid 0, voided 0)', report)
+            self.assertIn('open 0, fixing 0, fixed 0, owed? 0, owed 0', report)
+
+            # Adding a journey row using the seeded ROWS.md table headers parses out of the box.
+            rows_path = run_dir / 'ROWS.md'
+            rows_path.write_text(
+                rows_path.read_text(encoding='utf-8')
+                + '| J-host | PROVEN | `%s` | desktop | `ts/apps/host/` | smoke ok |\n' % tip[:10],
+                encoding='utf-8',
+            )
+            report2 = repo.run_cycle(run_dir, 'crusade/init-demo', map_path=run_dir / 'MAP.md',
+                                     now=dt.datetime(2026, 12, 25, 7, 45, tzinfo=dt.timezone.utc))
+            self.assertIn('- journey rows: PROVEN 1, FALSIFIED 0, UNPROVEN 0 (valid 1, voided 0)', report2)
+
+            # Re-running --init without --force preserves existing files.
+            custom_map = '# Custom Map\nWave: 1 crusade/init-demo-a\nWave-Status: 1 ACTIVE\n'
+            (run_dir / 'MAP.md').write_text(custom_map, encoding='utf-8')
+            buf = io.StringIO()
+            with in_dir(repo.root), contextlib.redirect_stdout(buf):
+                rc = cycle.main(['--init', str(run_dir), '--base', tip])
+            self.assertEqual(rc, 0)
+            self.assertEqual((run_dir / 'MAP.md').read_text(encoding='utf-8'), custom_map)
+            self.assertEqual((run_dir / 'base.sha').read_text(encoding='utf-8').strip(), base)
+
+            # Re-running --init with --force overwrites existing files.
+            buf = io.StringIO()
+            with in_dir(repo.root), contextlib.redirect_stdout(buf):
+                rc = cycle.main(['--init', str(run_dir), '--base', tip, '--force'])
+            self.assertEqual(rc, 0)
+            self.assertEqual((run_dir / 'base.sha').read_text(encoding='utf-8').strip(), tip)
+            self.assertNotEqual((run_dir / 'MAP.md').read_text(encoding='utf-8'), custom_map)
+
+    def test_check_driver_branch_in_real_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TempGitRepo(Path(tmp) / 'repo')
+            repo.commit({
+                'ts/apps/host/src/app.ts': 'export const app = 1;\n',
+                'dotnet/Pe.Revit.FamilyFoundry/Foo.cs': 'class Foo {}\n',
+            }, 'base', '2026-12-25T06:00:00+00:00')
+
+            # Integration branch touches production code.
+            repo.git('checkout', '-b', 'crusade/run')
+            repo.commit({'ts/apps/host/src/app.ts': 'export const app = 2;\n'}, 'integration-prod', '2026-12-25T06:30:00+00:00')
+
+            # Clean driver branch forked from integration branch: only tests, drives, docs, fixtures.
+            repo.git('checkout', '-b', 'crusade/run-driver-clean', 'crusade/run')
+            repo.commit({
+                'ts/apps/host/src/app.test.ts': 'export const t = 1;\n',
+                'dotnet/Pe.Shared.Portable.Tests/FooTests.cs': 'class FooTests {}\n',
+                'tools/drives/smoke.py': 'print("ok")\n',
+                'docs/notes.md': '# notes\n',
+                'ts/apps/host/fixtures/sample.ts': 'export const s = 1;\n',
+            }, 'driver-only-non-prod', '2026-12-25T07:00:00+00:00')
+
+            buf = io.StringIO()
+            with in_dir(repo.root), contextlib.redirect_stdout(buf):
+                rc = cycle.main(['--check-driver-branch', 'crusade/run-driver-clean', '--base', 'crusade/run'])
+            self.assertEqual(rc, 0)
+            self.assertIn('OK:', buf.getvalue())
+            self.assertIn('0 production files', buf.getvalue())
+
+            # Dirty driver branch forked from main: touches TS and C# production files plus a test file.
+            repo.git('checkout', '-b', 'crusade/run-driver-dirty', 'main')
+            repo.commit({
+                'ts/apps/host/src/app.ts': 'export const app = 99;\n',
+                'dotnet/Pe.Revit.FamilyFoundry/Foo.cs': 'class Foo { int x; }\n',
+                'ts/apps/host/src/app.test.ts': 'export const t = 2;\n',
+            }, 'driver-touched-prod', '2026-12-25T07:15:00+00:00')
+
+            buf = io.StringIO()
+            with in_dir(repo.root), contextlib.redirect_stdout(buf):
+                rc = cycle.main(['--check-driver-branch', 'crusade/run-driver-dirty'])
+            self.assertEqual(rc, 1)
+            out = buf.getvalue()
+            self.assertIn('ts/apps/host/src/app.ts', out)
+            self.assertIn('dotnet/Pe.Revit.FamilyFoundry/Foo.cs', out)
+            self.assertNotIn('app.test.ts', out)
 
 
 if __name__ == '__main__':

@@ -25,6 +25,99 @@ NON_VOIDING_PATH = re.compile(
 )
 SHA_TOKEN = re.compile(r'(?<![0-9a-fA-F])([0-9a-f]{7,64})(?![0-9a-fA-F])')
 
+INIT_TEMPLATES = {
+    'MAP.md': '\n'.join([
+        '# Run Map',
+        '',
+        'Wave: 1 (list slice branches here)',
+        'Wave-Status: 1 ACTIVE',
+        '# Ceiling: +0L',
+        '',
+        '## Slices',
+        '',
+        '<!-- Estimate: <branch> <hours>h [<lines>L [+|-|0]] -->',
+        '',
+        '## Journeys',
+        '',
+    ]),
+    'BACKLOG.md': '\n'.join([
+        '# Backlog',
+        '',
+        'Format: `- [open|fixing|fixed|owed?|owed] <id> <role> <sha> <loc>: <evidence>`',
+        '',
+    ]),
+    'ROWS.md': '\n'.join([
+        '# Rows',
+        '',
+        'Stamps: `PROVEN`, `FALSIFIED`, `UNPROVEN`.',
+        '',
+        '## Test rows',
+        '',
+        '| Row | Status | SHA | Lane | Observed |',
+        '|---|---|---|---|---|',
+        '',
+        '## Journey rows',
+        '',
+        '| Row | Status | SHA | Lane | Route folders | Observed |',
+        '|---|---|---|---|---|---|',
+        '',
+    ]),
+    'OWNER-QUEUE.md': '\n'.join([
+        '# Owner Queue',
+        '',
+        '## Decisions',
+        '',
+        '| Decision | Default taken | Cost of waiting | Time to answer |',
+        '|---|---|---|---|',
+        '',
+        '## Ready to land',
+        '',
+    ]),
+}
+
+
+def init_run_dir(run_dir, base=None, force=False):
+    """Seed a self-documenting run directory without clobbering existing files unless `force`."""
+    base_sha = git('rev-parse', '--verify', (base or 'HEAD') + '^{commit}')
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / 'last-read').mkdir(parents=True, exist_ok=True)
+    files = {'base.sha': base_sha + '\n', **INIT_TEMPLATES}
+    created, skipped = [], []
+    for name, content in files.items():
+        target = run_dir / name
+        if target.exists() and not force:
+            skipped.append(name)
+            continue
+        target.write_text(content, encoding='utf-8', newline='\n')
+        created.append(name)
+    parts = ['initialized %s (base %s)' % (run_dir, base_sha[:8])]
+    if created:
+        parts.append('wrote: ' + ', '.join(created))
+    if skipped:
+        parts.append('kept: ' + ', '.join(skipped))
+    print('; '.join(parts))
+    return 0
+
+
+def check_driver_branch(branch, base=None):
+    """Fail if `<branch>` touches any production file relative to its merge-base with `<base>`."""
+    import pulse as pulse_module
+    branch_sha = git('rev-parse', '--verify', branch + '^{commit}')
+    base_ref = base or resolve_main_ref() or 'HEAD'
+    git('rev-parse', '--verify', base_ref + '^{commit}')
+    merge_base = git('merge-base', base_ref, branch_sha)
+    changed = [p for p in git('diff', '--name-only', merge_base + '..' + branch_sha).splitlines() if p]
+    offending = [p for p in changed if pulse_module.is_prod(p)]
+    if not offending:
+        print('OK: %s touches 0 production files (%d non-production changed since %s)' % (
+            branch, len(changed), merge_base[:8]))
+        return 0
+    print('FAIL: %s touches %d production file%s since %s:' % (
+        branch, len(offending), '' if len(offending) == 1 else 's', merge_base[:8]))
+    for path in offending:
+        print('  ' + path)
+    return 1
+
 
 def parse_ceiling(text):
     """Map net-production ceiling (`Ceiling: +2600L`, `Ceiling: 0L`, `Ceiling: -2000L`), or None."""
@@ -614,13 +707,25 @@ def pulse(previous, tip, map_path):
 
 def main(argv=None, now=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('run_dir', type=Path)
-    parser.add_argument('--root', required=True)
-    parser.add_argument('--branch', required=True)
+    parser.add_argument('run_dir', nargs='?', type=Path)
+    parser.add_argument('--init', action='store_true', help='Seed a self-documenting run directory')
+    parser.add_argument('--force', action='store_true', help='Overwrite existing files during --init')
+    parser.add_argument('--check-driver-branch', metavar='REF',
+                        help='Verify a driver branch touches zero production files')
+    parser.add_argument('--root')
+    parser.add_argument('--branch')
     parser.add_argument('--map', type=Path)
     parser.add_argument('--base')
     parser.add_argument('--if-older-than', type=float)
     args = parser.parse_args(argv)
+    if args.init:
+        if args.run_dir is None:
+            parser.error('run_dir is required with --init')
+        return init_run_dir(args.run_dir, base=args.base, force=args.force)
+    if args.check_driver_branch:
+        return check_driver_branch(args.check_driver_branch, base=args.base)
+    if args.run_dir is None or not args.root or not args.branch:
+        parser.error('run_dir, --root, and --branch are required unless using --init or --check-driver-branch')
     base_file = args.run_dir / 'base.sha'
     if not args.base and base_file.exists():
         # merge-base with main drifts once main is merged into the run's branch

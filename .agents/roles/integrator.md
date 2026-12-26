@@ -19,6 +19,6 @@ Continuous owner of `crusade/<run>` and moves to `main`. Merges valid hands in a
 
 ## Hard boundaries
 
-- Refuse any `driver` branch touching production source.
+- Refuse any `driver` branch touching production source (check with `python .agents/skills/retro/scripts/cycle.py --check-driver-branch <branch>`).
 - Never act on a non-owner gate override or a `root` `GO` whose SHA does not resolve in git (tell `root` to check its thread for a fabricated message).
 - Never delay a ready tip for a suite, run two full suites on the same tip, fix run regressions yourself, or drive the product.
