@@ -1,21 +1,13 @@
-import { useMemo, useState, type ReactNode } from "react";
-import type { z } from "zod";
-import { z as schema } from "zod";
+import { useMemo, type ReactNode } from "react";
+import { z } from "zod";
 import { authorLabel, type Author, type DocumentKey } from "@pe/host-contracts/agent";
 import type { podProductSchema } from "@pe/host-contracts/agent/reads/pods";
 import { decode, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
 import { useMention } from "@pe/web-kernel/attention";
-import {
-  Grid,
-  gridRefusalOf,
-  type GridCellData,
-  type GridCellEdit,
-  type GridColumn,
-  type GridRefusal,
-} from "@pe/ui/grid";
+import { Grid, type GridCellData, type GridCellEdit, type GridColumn } from "@pe/ui/grid";
 import { Empty } from "@pe/ui/write";
 import { workCell } from "#/work/cell-handle";
-import { Choices, stageGridEdits } from "#/work/sheet";
+import { Choices, textOf, useGridStaging } from "#/work/sheet";
 import { TimelineButtons } from "#/work/situation-band";
 import { useWork } from "#/work/use-work";
 import { useWorkTimeline } from "#/work/use-timeline";
@@ -30,9 +22,7 @@ interface Row {
 }
 type Column = GridColumn<Row> & { readonly cell?: Cell; readonly name?: string };
 
-const anyWork = schema.record(schema.string(), schema.unknown());
-const textOf = (value: unknown) =>
-  value == null ? "" : typeof value === "string" ? value : JSON.stringify(value);
+const anyWork = z.record(z.string(), z.unknown());
 const elementCells = (declared: Product) =>
   Object.entries(declared.cells).filter(([, { per }]) => per === "subject");
 export const hasGrid = (declared: Product) =>
@@ -56,22 +46,18 @@ function rowsOf(declared: Product, doc: Record<string, unknown> | undefined): Ro
   return [...rows.values()];
 }
 
-export function PodGrid({
-  pod,
-  target,
-  declared,
-  pane,
-}: {
+export function PodGrid(p: {
   pod: string;
   target: DocumentKey;
   declared: Product;
   pane: (actions: ReactNode, body: ReactNode) => ReactNode;
 }): ReactNode {
+  const { pod, target, declared, pane } = p;
   const mention = useMention();
   const work = useWork({ target }, { route: pod, schema: anyWork });
   const works = useMemo(() => (work.key ? [work.key] : []), [work.key]);
   const { owner } = useWorkTimeline({ works, document: target, route: pod, work });
-  const [refusal, setRefusal] = useState<GridRefusal | null>(null);
+  const staging = useGridStaging();
   const columns: Column[] = [
     { key: "label", label: "element", width: 168, editable: false, pinned: true },
     ...Object.entries(declared.publishes).flatMap(([name, { fields }]) =>
@@ -102,10 +88,8 @@ export function PodGrid({
   const choicesOf = ({ choices = [] }: Cell) =>
     choices.map((value) => ({ key: textOf(value), value, label: String(value) }));
 
-  const cellOf = (row: Row, column: Column): GridCellData => {
-    const { cell, name } = column;
-    if (!cell || !name)
-      return { value: column.key === "label" ? row.label : (row.read[column.key] ?? "") };
+  const cellOf = (row: Row, { key, cell, name }: Column): GridCellData => {
+    if (!cell || !name) return { value: key === "label" ? row.label : (row.read[key] ?? "") };
     const edit = (work.doc?.[name] as Drafts | undefined)?.[row.id]?.edit;
     const lock =
       work.error ??
@@ -136,12 +120,11 @@ export function PodGrid({
       ];
     });
     if (!sent.length) return;
-    const [first] = sent;
     const label =
       sent.length > 1
         ? `Edit ${sent.length} cells`
-        : `Edit ${columns.find(({ key }) => key === first!.edit.columnKey)!.label}`;
-    setRefusal(gridRefusalOf(await stageGridEdits(work, sent, label)));
+        : `Edit ${columns.find(({ key }) => key === sent[0]!.edit.columnKey)!.label}`;
+    await staging.stage(work, sent, label);
   };
 
   return pane(
@@ -162,7 +145,7 @@ export function PodGrid({
           getRowId={(row) => row.id}
           getCell={cellOf}
           onCommit={commit}
-          refusal={refusal}
+          refusal={staging.refusal}
           rowAttrs={(row) => ({
             "data-subject": undefined,
             ...mention(subjectRefCodeSchema.safeParse(row.id).data),

@@ -49,8 +49,6 @@ import {
   alternativeWorkRequestSchema,
   targetsResolveRequestSchema,
   targetsResolveResultSchema,
-  targetsStageRequestSchema,
-  targetsStageResultSchema,
 } from "./design-alternatives.ts";
 import { citationPlaceSchema, CITATIONS_PATH } from "./decision.ts";
 import { familiesObservationSchema, familiesObservationSummarySchema } from "./families.ts";
@@ -469,13 +467,6 @@ export const httpRoutes = {
     targetsResolveRequestSchema,
     targetsResolveResultSchema,
     axes("Document", "Read", "Bounded"),
-  ),
-  "targets.stage": history(
-    "POST",
-    "/pe/targets/stage",
-    targetsStageRequestSchema,
-    targetsStageResultSchema,
-    axes("Document", "SessionWrite", "Bounded"),
   ),
   "decisions.citation": pe(
     "GET",

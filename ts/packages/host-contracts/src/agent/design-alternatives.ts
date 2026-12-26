@@ -119,25 +119,6 @@ export const targetsResolveResultSchema = z.strictObject({
   resolutions: z.array(targetResolutionSchema),
 });
 
-const stageIntoSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("live"), expectedRevision: z.int().nonnegative() }),
-  z.strictObject({
-    kind: z.literal("alternative"),
-    alternativeId: z.uuid(),
-    expectedRevision: z.int().nonnegative(),
-  }),
-]);
-export const targetsStageRequestSchema = z.strictObject({
-  document: documentKeySchema,
-  cell: viewCellSchema,
-  value: parameterValueSchema.nullable(),
-  into: stageIntoSchema,
-});
-export const targetsStageResultSchema = z.strictObject({
-  resolution: targetMatchSchema,
-  revision: z.int().nonnegative(),
-});
-
 const workContentSchema = z.strictObject({
   key: workKeySchema,
   sha256: sha256Schema,

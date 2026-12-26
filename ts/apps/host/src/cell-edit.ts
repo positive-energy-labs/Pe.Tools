@@ -23,7 +23,6 @@ import type {
   RevitDetailParameterValues,
   RevitResolveUnitValue,
 } from "@pe/host-contracts/generated";
-import type { ReadingEvidence } from "@pe/host-core/history";
 import { RequestIdentity, RevitRead, RevitFleet, type Writer } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { Effect } from "effect";
@@ -64,7 +63,7 @@ export function readCellText(
   if (domain?.kind === "number") {
     const number = domain.unit && measured(typed, domain.unit);
     if (number) return { value: Number(number.value) };
-    return PLAIN_NUMBER.test(typed) && Number.isFinite(Number(typed))
+    return isPlainNumber(typed)
       ? { value: Number(typed) }
       : {
           refusal: `"${typed}" is not a plain number. A value with a unit is read by Revit, and no Revit read it for this edit; type the number${domain.unit ? ` in ${domain.unit}` : ""}.`,
@@ -105,11 +104,6 @@ type ParameterReads = {
     request: RevitResolveUnitValue.Req.Request,
   ) => Promise<RevitResolveUnitValue.Res.Response>;
 };
-type ParameterInput = {
-  observed?: Observation;
-  name?: string | null;
-  readings?: readonly ReadingEvidence[];
-};
 
 const units: Record<string, [string, number]> = {
   in: ["in", 1],
@@ -129,6 +123,7 @@ const units: Record<string, [string, number]> = {
   "in-wg": ["Pa", 249.08891],
 };
 const normalizedNumber = (value: number) => String(Number(value.toPrecision(15)));
+const isPlainNumber = (text: string) => PLAIN_NUMBER.test(text) && Number.isFinite(Number(text));
 function measured(text: string, into?: string) {
   const feet = /^([+-]?)(\d+)\s*'\s*(\d+(?:\.\d+)?)\s*"$/.exec(text);
   const input = feet
@@ -160,12 +155,7 @@ async function parameterValue(
   const text = typed ? `${typed.value} ${typed.unit}` : String(input).trim();
   const display = observed?.displayUnit;
   if (display?.refusal) throw Error(display.refusal);
-  if (
-    typed &&
-    typed.unit === display?.typeId &&
-    PLAIN_NUMBER.test(typed.value) &&
-    Number.isFinite(Number(typed.value))
-  )
+  if (typed && typed.unit === display?.typeId && isPlainNumber(typed.value))
     return { value: { value: normalizedNumber(Number(typed.value)), unit: typed.unit } };
   if (reads && display?.typeId) {
     const unit = display.typeId;
@@ -178,24 +168,19 @@ async function parameterValue(
   if (
     !reads &&
     observed?.storageType === "Integer" &&
-    (!PLAIN_NUMBER.test(text) || !Number.isInteger(Number(text)))
+    (!isPlainNumber(text) || !Number.isInteger(Number(text)))
   )
     throw Error(`Cannot read "${text}" as an integer`);
   const value = measured(text, unit);
   if (value) return { value };
-  if (PLAIN_NUMBER.test(text) && Number.isFinite(Number(text)))
+  if (isPlainNumber(text))
     return { value: unit ? { value: normalizedNumber(Number(text)), unit } : String(Number(text)) };
   if (observed && !reads && observed.storageType !== "ElementId")
     throw Error(`Cannot read "${text}" as ${unit ?? observed.storageType}`);
   if (!observed && "text" in edit)
     throw Error("Read the parameter before entering text without a known unit");
   if (typed) {
-    if (
-      !typed.unit.trim() ||
-      !PLAIN_NUMBER.test(typed.value) ||
-      !Number.isFinite(Number(typed.value))
-    )
-      throw Error("Use a number and a unit");
+    if (!typed.unit.trim() || !isPlainNumber(typed.value)) throw Error("Use a number and a unit");
     return { value: { value: normalizedNumber(Number(typed.value)), unit: typed.unit } };
   }
   return { value: text };
@@ -218,37 +203,29 @@ export function parameterReader(run: RunAdmission): NonNullable<CellEditDeps["pa
     const revitRead = await run(RevitRead);
     const parsed = new Map<string, RevitResolveUnitValue.Res.Response>();
     const target = { kind: "document" as const, ...open[0]!.act, session: open[0]!.sessionId };
+    const provide = <A, E, R>(effect: Effect.Effect<{ readonly body: A }, E, R>) =>
+      effect.pipe(
+        Effect.provide(FeedDepsNoopLayer),
+        Effect.provideService(RequestIdentity, writer),
+        Effect.map(({ body }) => body),
+      );
     return {
       detail: (edits) =>
         run(
-          revitRead
-            .native("revit.detail.parameter-values", {
+          provide(
+            revitRead.native("revit.detail.parameter-values", {
               request: { edits, expectedDocumentKey: document },
               target,
               via: "sheet.plan",
-            })
-            .pipe(
-              Effect.provide(FeedDepsNoopLayer),
-              Effect.provideService(RequestIdentity, writer),
-              Effect.map(({ body }) => body),
-            ),
+            }),
+          ),
         ),
       parse: async (request) => {
         const key = canonicalRouteInput(request);
         const prior = parsed.get(key);
         if (prior) return prior;
         const result = await run(
-          revitRead
-            .native("revit.resolve.unit-value", {
-              request,
-              target,
-              via: null,
-            })
-            .pipe(
-              Effect.provide(FeedDepsNoopLayer),
-              Effect.provideService(RequestIdentity, writer),
-              Effect.map(({ body }) => body),
-            ),
+          provide(revitRead.native("revit.resolve.unit-value", { request, target, via: null })),
         );
         parsed.set(key, result);
         return result;
@@ -267,6 +244,15 @@ type Put = (
   id?: string,
 ) => boolean;
 
+const OBS_FIELDS = [
+  "rawValue",
+  "hasValue",
+  "storageType",
+  "uniqueId",
+  "parameterId",
+  "scope",
+] as const;
+
 function checkObservation(
   document: DocumentKey,
   current: Observation,
@@ -279,12 +265,7 @@ function checkObservation(
   if (
     expected &&
     ((expected.documentKey != null && expected.documentKey !== document) ||
-      current.rawValue !== expected.rawValue ||
-      current.hasValue !== expected.hasValue ||
-      current.storageType !== expected.storageType ||
-      current.uniqueId !== expected.uniqueId ||
-      current.parameterId !== expected.parameterId ||
-      current.scope !== expected.scope ||
+      OBS_FIELDS.some((k) => current[k] !== expected[k]) ||
       current.identity?.key !== expected.identity?.key)
   )
     throw Error("The observed parameter changed. Read it again.");
@@ -326,7 +307,6 @@ async function stageParameters(
   writer: Writer,
   put: Put,
   refused: CellRefusal[],
-  retained?: ParameterInput,
 ) {
   const parameters = request.edits.filter(
     (edit): edit is ParameterWrite => edit.target.at === "parameter",
@@ -363,6 +343,7 @@ async function stageParameters(
       })),
     );
     const checks: { target: CellTarget; edit: Edit }[] = [];
+    const IGNORABLE_CODES = ["invalid-value", "invalid-unit", "ambiguous-bare-number"];
     let cursor = 0;
     for (const edit of parameters) {
       const { target } = edit;
@@ -374,39 +355,36 @@ async function stageParameters(
           index >= 0 &&
           (result?.index !== index ||
             !result.current ||
-            (result.code &&
-              !["invalid-value", "invalid-unit", "ambiguous-bare-number"].includes(result.code)))
+            (result.code && !IGNORABLE_CODES.includes(result.code)))
         )
           throw Error(result?.error ?? "Revit could not resolve the owner");
-        const expected = retained?.observed ?? ("observed" in edit ? edit.observed : undefined);
+        const expected = "observed" in edit ? edit.observed : undefined;
         const current = result?.current ?? expected;
         if (current) checkObservation(document, current, expected);
         const canonical = owner(target, current, !!result);
         const id = canonicalTargetKey(canonical);
         const path = ["targets", id];
         if ("review" in edit || "drop" in edit) {
-          put(
-            held,
-            target,
-            {
-              path: [...path, "edit"],
-              ...("review" in edit
-                ? { review: edit.review, expectedVersion: edit.expectedVersion }
-                : { value: null }),
-            },
-            undefined,
-            id,
-          );
+          const patch =
+            "review" in edit
+              ? { review: edit.review, expectedVersion: edit.expectedVersion }
+              : { value: null };
+          put(held, target, { path: [...path, "edit"], ...patch }, undefined, id);
           continue;
         }
         const rung = await parameterValue(edit, current, reads);
         const value = {
           target: canonical,
-          name: current?.parameterName ?? retained?.name ?? null,
+          name: current?.parameterName ?? null,
           ...(current && { observed: current }),
           edit: rung,
         };
         if (!put(held, target, { path, value }, undefined, id)) continue;
+        const delta = rung.delete
+          ? { clear: true }
+          : typeof rung.value === "object"
+            ? rung.value
+            : { value: rung.value };
         checks.push({
           target,
           edit: {
@@ -414,11 +392,7 @@ async function stageParameters(
             uniqueId: canonical.stableTargetId,
             parameterId: canonical.parameterId,
             expected: current,
-            ...(rung.delete
-              ? { clear: true }
-              : typeof rung.value === "object"
-                ? rung.value
-                : { value: rung.value }),
+            ...delta,
           },
         });
       } catch (error) {
@@ -426,8 +400,7 @@ async function stageParameters(
       }
     }
     if (refused.length) return;
-    const checked = await detail(checks.map(({ edit }) => edit));
-    for (const [index, result] of checked?.entries() ?? []) {
+    for (const [index, result] of (await detail(checks.map(({ edit }) => edit)))?.entries() ?? []) {
       const { target, edit } = checks[index]!;
       try {
         if (!result.ok || result.index !== index || !result.current)
@@ -443,11 +416,7 @@ async function stageParameters(
 }
 
 export function cellEditor(deps: CellEditDeps) {
-  return async (
-    request: CellEditRequest,
-    writer: Writer,
-    retained?: ParameterInput,
-  ): Promise<CellEditResult> => {
+  return async (request: CellEditRequest, writer: Writer): Promise<CellEditResult> => {
     const refused: CellRefusal[] = [];
     const drafts = new Map<string, { -readonly [K in keyof StagedDraft]: StagedDraft[K] }>();
     const said = new Map<string, string>();
@@ -490,22 +459,16 @@ export function cellEditor(deps: CellEditDeps) {
         return null;
       }
       const bound = sheet?.bindings[cell];
-      const own = bound ? undefined : productCells(product)?.[cell];
-      const shape = bound ? schemaOfData(bound.domain) : own && schemaOf(own.domain);
-      const value = taken(
-        edit,
-        bound?.domain ?? own?.domain,
-        (candidate) => shape?.safeParse(candidate).success ?? true,
-      );
+      const domain = bound?.domain ?? productCells(product)?.[cell]?.domain;
+      const shape = bound ? schemaOfData(bound.domain) : domain && schemaOf(domain);
+      const value = taken(edit, domain, (c) => shape?.safeParse(c).success ?? true);
       if ("refusal" in value) return value.refusal;
       const staged = "value" in value ? value.value : null;
-      put(
-        held,
-        edit.target,
+      const patch =
         sheet && !sheet.draft
           ? { path, value: staged }
-          : { path: [...path, "edit"], value: staged === null ? null : { value: staged } },
-      );
+          : { path: [...path, "edit"], value: staged === null ? null : { value: staged } };
+      put(held, edit.target, patch);
       return null;
     };
     const setting = async (edit: CellWrite, target: Extract<CellTarget, { at: "setting" }>) => {
@@ -529,11 +492,11 @@ export function cellEditor(deps: CellEditDeps) {
       const key =
         target.tier === "project"
           ? seen(
-              (held) =>
-                held.binding === "file" &&
-                held.route === "settings" &&
-                held.file.path === path &&
-                held.file.home.startsWith("project:"),
+              (h) =>
+                h.binding === "file" &&
+                h.route === "settings" &&
+                h.file.path === path &&
+                h.file.home.startsWith("project:"),
             )?.key
           : bindFile({ home: target.tier, path });
       if (key?.binding !== "file") return "Open the project and read its settings file first";
@@ -554,39 +517,36 @@ export function cellEditor(deps: CellEditDeps) {
         });
         const read = { file: key.file, rawContent: saved.rawContent ?? "{}", sha256: saved.sha256 };
         basis = (stored) => {
-          const { basis: held, fields = {} } = stored as {
+          const { basis: prior, fields = {} } = stored as {
             basis?: unknown;
             fields?: Record<string, { edit?: unknown } | undefined>;
           };
-          return held && Object.values(fields).some((field) => field?.edit != null)
-            ? undefined
-            : read;
+          return prior && Object.values(fields).some((f) => f?.edit != null) ? undefined : read;
         };
       } catch (error) {
         return message(error);
       }
+      const patch =
+        "review" in value
+          ? { review: value.review, expectedVersion: value.expectedVersion }
+          : {
+              value:
+                "drop" in value
+                  ? null
+                  : "clear" in value
+                    ? { delete: true }
+                    : { value: value.value },
+            };
       put(
         held,
         target,
-        {
-          path: ["fields", settingsFieldPointer([...target.path]), "edit"],
-          ...("review" in value
-            ? { review: value.review, expectedVersion: value.expectedVersion }
-            : {
-                value:
-                  "drop" in value
-                    ? null
-                    : "clear" in value
-                      ? { delete: true }
-                      : { value: value.value },
-              }),
-        },
+        { path: ["fields", settingsFieldPointer([...target.path]), "edit"], ...patch },
         basis,
       );
       return null;
     };
     const into = request.into?.kind === "alternative" ? request.into : undefined;
-    await stageParameters(request, deps, writer, put, refused, retained);
+    await stageParameters(request, deps, writer, put, refused);
     for (const edit of request.edits) {
       const { target } = edit;
       if (target.at === "parameter") continue;
@@ -613,7 +573,7 @@ export function cellEditor(deps: CellEditDeps) {
         id: request.meta.gestureId,
         label: request.label ?? `Edit ${said.size === 1 ? "1 cell" : `${said.size} cells`}`,
       },
-      into && { id: into.id, readings: retained?.readings },
+      into && { id: into.id },
     );
   };
 }

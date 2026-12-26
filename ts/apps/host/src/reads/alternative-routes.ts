@@ -1,13 +1,10 @@
-import { cellEditor, type CellEditDeps } from "../cell-edit.ts";
 import {
   adoptionConflictsSchema,
   alternativeAdoptRequestSchema,
   alternativeForkRequestSchema,
   alternativeWorkRequestSchema,
   documentKeySchema,
-  parameterValuesWork,
   targetsResolveRequestSchema,
-  targetsStageRequestSchema,
   type DocumentKey,
   type TargetResolution,
   type ViewCell,
@@ -28,7 +25,7 @@ import { z } from "zod";
 import { requireHostMount } from "../command-registry.ts";
 import { makeScheduleHeavyStore } from "../heavy-read-stores.ts";
 import { InvalidRead } from "../http-problems.ts";
-import { scheduleReadingSchema, type ScheduleReading } from "./schedule-data.ts";
+import { scheduleReadingSchema } from "./schedule-data.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -63,12 +60,7 @@ const queryOf = (request: HttpServerRequest.HttpServerRequest) =>
 const conflict = (code: string, message: string, details: object) =>
   HttpServerResponse.jsonUnsafe({ error: { code, message, details } }, { status: 409 });
 
-const readingBytes = (reading: ScheduleReading): ReadingEvidence => ({
-  id: reading.id,
-  bytes: encoder.encode(JSON.stringify(reading)),
-});
-
-export const alternativeRoutes = (cells?: CellEditDeps) =>
+export const alternativeRoutes = () =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
       const alternatives = yield* DesignAlternatives;
@@ -104,18 +96,14 @@ export const alternativeRoutes = (cells?: CellEditDeps) =>
           ? yield* alternatives.readings(alternativeId).pipe(Effect.orElseSucceed(() => []))
           : [];
         const views: ScheduleView[] = [];
-        const readings: ScheduleReading[] = [];
         const foreign = new Set<string>();
         for (const id of new Set(ids)) {
           const reading = yield* readingOf(id, kept);
           if (!reading) continue;
           if (reading.document !== document) foreign.add(id);
-          else {
-            views.push({ reading: id, snapshot: reading.snapshot });
-            readings.push(reading);
-          }
+          else views.push({ reading: id, snapshot: reading.snapshot });
         }
-        return { views, readings, foreign };
+        return { views, foreign };
       });
 
       const resolve = (cell: ViewCell, views: ReadonlyArray<ScheduleView>, foreign: Set<string>) =>
@@ -139,53 +127,6 @@ export const alternativeRoutes = (cells?: CellEditDeps) =>
           );
           return HttpServerResponse.jsonUnsafe({
             resolutions: input.cells.map((cell) => resolve(cell, views, foreign)),
-          });
-        }),
-      );
-
-      const stageMount = requireHostMount("POST", "/pe/targets/stage", "Act");
-      yield* router.add(stageMount.method, stageMount.path, (request) =>
-        Effect.gen(function* () {
-          const by = yield* live(request);
-          const input = yield* jsonBody(request, targetsStageRequestSchema);
-          const into = input.into;
-          const { views, readings, foreign } = yield* viewsOf(
-            input.document,
-            [input.cell.reading],
-            into.kind === "alternative" ? into.alternativeId : null,
-          );
-          const resolution = resolve(input.cell, views, foreign);
-          if (resolution.kind === "refused")
-            return conflict("target.refused", resolution.message, { resolution });
-          if (!cells) return conflict("target.unavailable", "Work is unavailable", { resolution });
-          const target = { at: "parameter", canonical: resolution.target } as const;
-          const observed = views[0]?.snapshot.rows
-            .find((row) => row.rowNumber === input.cell.row)
-            ?.bindings.find((cell) => cell.columnNumber === input.cell.column)?.targets[0];
-          const written = yield* Effect.promise(() =>
-            cellEditor(cells)(
-              {
-                into:
-                  into.kind === "alternative"
-                    ? { kind: "alternative", id: into.alternativeId }
-                    : into,
-                edits: [
-                  input.value === null ? { target, drop: true } : { target, value: input.value },
-                ],
-                seen: [
-                  { key: parameterValuesWork(input.document), revision: into.expectedRevision },
-                ],
-                meta: { gestureId: by.requestId, surface: { kind: "route", id: "sheet" } },
-              },
-              by,
-              { observed, name: resolution.name, readings: readings.map(readingBytes) },
-            ),
-          );
-          if (!written.ok)
-            return conflict("target.refused", written.error, { resolution, cells: written.cells });
-          return HttpServerResponse.jsonUnsafe({
-            resolution,
-            revision: written.drafts[0]!.revision,
           });
         }),
       );
@@ -225,7 +166,7 @@ export const alternativeRoutes = (cells?: CellEditDeps) =>
                 status: 409,
                 problem: "alternative.evidence",
               });
-            kept.push(readingBytes(reading));
+            kept.push({ id: reading.id, bytes: encoder.encode(JSON.stringify(reading)) });
           }
           const forked = yield* alternatives
             .fork({ ...input, readings: kept }, by)

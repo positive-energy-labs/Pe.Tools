@@ -843,7 +843,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         opsCatalogRoute(spa),
         capturesRoute,
         ...(revit ? [revitWindowCaptureRoute] : []),
-        historyRoutes(history, hostWork),
+        historyRoutes(history),
         feedRoute(facts),
         adminShutdownRoute,
         adminWindowRoute(inProcProxy),
