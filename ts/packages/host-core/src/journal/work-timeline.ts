@@ -213,8 +213,8 @@ export function projectWorks(
         const unsettled = ["running", "unknown"].includes(receipt.state);
         const writing = (unsettled && receipt.boundRetirement?.cells) || [];
         const paths =
-          receipt.state === "incomplete" ||
-          (receipt.state === "succeeded" && Array.isArray(receipt.retirements))
+          (receipt.state === "incomplete" || receipt.state === "succeeded") &&
+          Array.isArray(receipt.retirements)
             ? retired
             : [
                 ...item.probe.paths,
