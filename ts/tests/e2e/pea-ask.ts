@@ -11,6 +11,15 @@ assert.ok(
   "usage: pea-ask.ts <origin> <document key> <folder> <name> <fan subject | duct-systems> <message> [expected model label]",
 );
 const FANS = /Velocity limit/;
+const normalizeModel = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[\s-]+/g, " ")
+    .trim();
+const matchesModel = (selected: string, expected: string) => {
+  const escaped = normalizeModel(expected).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|\\b)${escaped}(?:$|\\s*[,·(])`).test(normalizeModel(selected));
+};
 const browser = await openBrowser({ mode: "headless", viewport: { width: 1920, height: 1080 } });
 process.env.CDP_PORT = new URL(browser.info.endpoint).port;
 process.env.E2E_WEB = origin;
@@ -45,7 +54,7 @@ try {
         30_000,
       );
       assert.ok(
-        selected.includes(expectedModel),
+        matchesModel(selected, expectedModel),
         `Expected ${expectedModel} before sending; saw ${selected}`,
       );
       log(`Pea composer uses ${selected}`);
