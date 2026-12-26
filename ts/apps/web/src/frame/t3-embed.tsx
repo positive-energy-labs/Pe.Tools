@@ -43,8 +43,10 @@ export const fromEmbed = z.discriminatedUnion("type", [
 ]);
 
 type ToEmbed =
-  | { type: "pe:theme"; mode: "dark" | "light" }
+  | { type: "pe:theme"; mode: "dark" | "light"; service?: string }
   | { type: "pe:select-thread"; environmentId: string; threadId: string };
+
+const runtimeService: string | undefined = import.meta.env.PE_RUNTIME_SERVICE || undefined;
 
 type ShownOpen = ShellRuns["delivery"]["shown"][string];
 const lastOpen = (threadId: string | null): ShownOpen | undefined =>
@@ -141,7 +143,11 @@ export function T3Embed() {
     if (!message) return;
     if (message.type === "pe:ready") {
       ready.current = true;
-      post({ type: "pe:theme", mode: scheme });
+      post({
+        type: "pe:theme",
+        mode: scheme,
+        ...(runtimeService ? { service: runtimeService } : {}),
+      });
       if (thread) sendThread(thread);
     } else if (message.type === "pe:thread") {
       following.current = { thread: message.threadId, open: lastOpen(message.threadId) };
@@ -180,7 +186,15 @@ export function T3Embed() {
   useEffect(() => {
     if (thread) sendThread(thread);
   }, [thread]);
-  useEffect(() => post({ type: "pe:theme", mode: scheme }), [scheme]);
+  useEffect(
+    () =>
+      post({
+        type: "pe:theme",
+        mode: scheme,
+        ...(runtimeService ? { service: runtimeService } : {}),
+      }),
+    [scheme],
+  );
 
   useEffect(() => {
     const pane = frame.current;
