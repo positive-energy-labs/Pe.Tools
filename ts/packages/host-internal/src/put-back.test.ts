@@ -206,3 +206,17 @@ test("an unclear answer from Revit is reported as unknown, never as done", async
     failure: { problem: "step.unknown", message: "Revit stopped answering.", status: 503 },
   });
 });
+
+test("recovered steps, including an incomplete command, supersede only the proved put-backs", () => {
+  const past = write("before", [cell("a", "1", "2"), cell("b", "3", "4")]);
+  const late = receipt("restore", [
+    { act: "put-back", value: cell("a", "1", "2"), answer: { putBack: true } },
+    { act: "put-back", value: cell("b", "3", "4"), answer: { putBack: false } },
+  ]);
+  expect(
+    listed([
+      { ...late, state: "incomplete", result: null, error: "interrupted", status: 503 },
+      past,
+    ]),
+  ).toEqual([["before", "b"]]);
+});

@@ -775,12 +775,17 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             return {
               request,
               included: Object.keys(hashes).length > 0,
-              cells: (consumed?.cells ?? []).map((cell) => ({
-                family: Agent.familyCellAddress(cell).familyName,
-                edit: ctx.bindEdit(["cells", cell]),
-              })),
-              patchNames,
-              patch: patchNames.length ? ctx.bindEdit(["patch"]) : undefined,
+              cells: [
+                ...(consumed?.cells ?? []).flatMap((cell) =>
+                  ctx.bindEdit(["cells", cell], {
+                    families: [Agent.familyCellAddress(cell).familyName],
+                    converged: false,
+                  }),
+                ),
+                ...(patchNames.length
+                  ? ctx.bindEdit(["patch"], { families: patchNames, converged: true })
+                  : []),
+              ],
             };
           }),
         );
@@ -847,7 +852,13 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
               );
               for (const leaf of p.leaves) {
                 yield* rebind(leaf.request.source, yield* deps.pods(opening.target));
-                const dispatched = yield* model(opening, step)("families.apply", leaf.request);
+                const dispatched = yield* step.native({
+                  key: "families.apply",
+                  body: leaf.request,
+                  cells: leaf.cells,
+                  sessionId: opening.sessionId,
+                  target: opening.act,
+                });
                 const native = yield* productDecode(
                   nativeResponseSchema("families.apply"),
                   yield* stepResult(dispatched),
@@ -855,9 +866,6 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
                 );
                 const succeeded = new Set(
                   native.receipts.filter((x) => x.success).map((x) => x.familyName),
-                );
-                const converged = new Set(
-                  native.receipts.filter((x) => x.success && x.converged).map((x) => x.familyName),
                 );
                 for (const { success, familyName, error, errors } of native.receipts)
                   if (!success)
@@ -883,22 +891,10 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
                 for (const familyName of Object.values(leaf.request.familyNames))
                   if (!native.receipts.some((row) => row.familyName === familyName))
                     leftOut.push({ familyName, reason: "stopped before it was written" });
-                const evidence = { kind: "op-attempt" as const, stepId: dispatched.stepId };
                 if (succeeded.size) {
                   yield* cache.invalidateScope(
                     Agent.workKey(p.work.key),
                     HEAVY_READ_KINDS.loadedFamilies,
-                  );
-                  yield* step.retire(
-                    [
-                      ...leaf.cells.flatMap(({ family, edit }) =>
-                        edit && succeeded.has(family) ? [edit] : [],
-                      ),
-                      ...(leaf.patch && leaf.patchNames.every((name) => converged.has(name))
-                        ? [leaf.patch]
-                        : []),
-                    ],
-                    evidence,
                   );
                 }
                 let readback: { readback?: { id: string }; readbackError?: string } = {};

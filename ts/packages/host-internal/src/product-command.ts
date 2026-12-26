@@ -218,7 +218,10 @@ type ProductWriteContext<D> = BindContext &
     readonly readWorks?: Record<string, WorkHandle>;
     readonly preview?: import("@pe/host-contracts/agent").ActionReceipt;
     readonly previewId: string;
-    readonly bindEdit: (path: WorkPath) => RetirementCellSpec | undefined;
+    readonly bindEdit: (
+      path: WorkPath,
+      proof: NonNullable<RetirementCellSpec["proof"]>,
+    ) => RetirementCellSpec[];
   };
 type WorkAdmission = z.output<typeof workAdmissionSchema>;
 type ProductPrepared = {
@@ -273,11 +276,12 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           readWorks: admission.readWorks,
           preview: selected?.preview,
           previewId: selected?.preview.id ?? ctx.admissionId,
-          bindEdit: (path) => {
-            if (previewOnly) return;
-            const cell = editCell(handle, doc, path);
-            if (cell) retirementCells.push(cell);
-            return cell;
+          bindEdit: (path, proof) => {
+            const cell = !previewOnly && editCell(handle, doc, path);
+            if (!cell) return [];
+            const bound = { ...cell, proof };
+            retirementCells.push(bound);
+            return [bound];
           },
         });
         const consumes = [consumedWork(handle, doc, paths, work.editable), ...(p.consumes ?? [])];

@@ -403,7 +403,11 @@
     }
     const row = await act(key, input, expectedDocument);
     if (row.state !== "succeeded")
-      throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
+      throw Object.assign(
+        new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim()),
+        { actionId: row.id, targets: row.targets, state: row.state },
+      );
+    if (row.targets) return { ...row.result, targets: row.targets, actionId: row.id };
     return row.result?.previewOnly ? { ...row.result, previewRef: row.id } : row.result;
   };
 

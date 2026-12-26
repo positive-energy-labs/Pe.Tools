@@ -91,7 +91,7 @@ async function pressRoomsApplyAfterASecondPreview(second: SecondCaller, hallRetu
       written: host.written(),
       staged: await host.staged(),
     };
-    if (seen.said === "written") expect(applied?.previewRef).toBe(shown!.id);
+    if (seen.said?.includes("committed")) expect(applied?.previewRef).toBe(shown!.id);
     return seen;
   } finally {
     await browser.close();
@@ -165,7 +165,7 @@ async function pressFansApplyAfterASecondPreview(
       said: await writeOutcome(page),
       held: { ...host.held },
     };
-    if (seen.said === "written") expect(applied?.previewRef).toBe(shown!.id);
+    if (seen.said?.includes("committed")) expect(applied?.previewRef).toBe(shown!.id);
     return seen;
   } finally {
     await browser.close();
@@ -179,7 +179,7 @@ test.for(["Pea", "tab"] as const)(
   async (second) => {
     expect(await pressRoomsApplyAfterASecondPreview(second, false)).toEqual({
       previews: { shown: [KITCHEN], second: [KITCHEN] },
-      said: "written",
+      said: expect.stringMatching(/1 refused.*1 committed|1 committed.*1 refused/),
       written: [[KITCHEN]],
       staged: [regionCode(HALL)],
     });
@@ -208,7 +208,7 @@ test.for(["Pea", "tab"] as const)(
       sameCells: true,
       sameBefore: true,
       sameAfter: true,
-      said: "written",
+      said: expect.stringContaining("1 committed"),
     });
     expect(seen.held["equipment-flow"]).toBe(120);
     expect(seen.held.equipment).toBe(Number.parseFloat(seen.equipmentAfter.shown));

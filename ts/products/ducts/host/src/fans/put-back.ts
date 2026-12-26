@@ -30,9 +30,10 @@ export const putBackFans =
       cellsOf: fanStepCells,
       ...(key === "fans.put-back" && {
         restore: {
-          send: (body, opening, step) =>
+          send: (body, opening, step, cells) =>
             step.native({
               key: "ducts.put-back",
+              cells,
               body,
               sessionId: opening.sessionId,
               target: opening.act,

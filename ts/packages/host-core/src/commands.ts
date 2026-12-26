@@ -11,7 +11,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { canonicalJson, overlaps, sameJson, setAt, valueAt } from "./journal/json.ts";
 import type * as S from "./services.ts";
-import { FeedDeps, Refused, RevitRead, WorkRead } from "./services.ts";
+import { Refused, RevitRead, WorkRead } from "./services.ts";
 import { sha256Hex } from "./sha256.ts";
 
 type WriteSeal = z.infer<typeof writeSealSchema>;
@@ -55,7 +55,6 @@ export const consumedWorkSubset = Effect.fn("Command.consumedWorkSubset")(functi
   liveRevision: number,
 ) {
   const read = yield* WorkRead;
-  const deps = yield* FeedDeps;
   if (handle.revision !== liveRevision) {
     const history = yield* read.history(handle.key);
     if (
@@ -86,12 +85,6 @@ export const consumedWorkSubset = Effect.fn("Command.consumedWorkSubset")(functi
   return {
     consumed: { kind: "work" as const, probe, expected: z.json().parse(expected) },
     cells,
-    matching: read.get(handle.key).pipe(
-      Effect.provideService(FeedDeps, deps),
-      Effect.map((live) =>
-        cells.map((cell) => valueHashOf(valueAt(live.doc, cell.path)) === cell.valueHash),
-      ),
-    ),
   };
 });
 

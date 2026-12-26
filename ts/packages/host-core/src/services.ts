@@ -151,6 +151,7 @@ export interface RetirementCellSpec {
   readonly path: WorkPath;
   readonly valueHash: Sha256;
   readonly stepId?: string;
+  readonly proof?: import("@pe/host-contracts/agent").CellProof;
 }
 export interface BindContext {
   readonly by: Writer;
@@ -181,12 +182,14 @@ export interface StepRunner {
     readonly target: DocumentActTarget | null;
     readonly requestId?: string;
     readonly via?: string | null;
+    readonly cells?: readonly RetirementCellSpec[];
   }) => Effect.Effect<StepDispatched, Refused>;
   readonly contributed: (step: {
     readonly kind: string;
     readonly key: string;
     readonly input: unknown;
     readonly requestId?: string;
+    readonly cells?: readonly RetirementCellSpec[];
   }) => Effect.Effect<StepDispatched, Refused>;
   readonly retire: (
     cells: readonly RetirementCellSpec[],
@@ -453,7 +456,7 @@ export type WorkPut = (
 export interface WorkRetirement {
   readonly consumedAt: number;
   readonly paths: ReadonlyArray<WorkPath>;
-  readonly valueHashes?: ReadonlyArray<Sha256 | undefined>;
+  readonly valueHashes: ReadonlyArray<Sha256>;
   readonly receiptId: string;
 }
 export interface WorkMove {

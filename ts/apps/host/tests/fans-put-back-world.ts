@@ -353,9 +353,14 @@ export function fanWorld(
 
 const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
 
-export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: string) {
+export async function bootFans(
+  world: ReturnType<typeof fanWorld>,
+  webRoot?: string,
+  isolatedRoot?: string,
+) {
   const host = await bootHost({
     exchange: world.exchange,
+    isolatedRoot,
     asksProjectHome: true,
     ...(webRoot && { webRoot }),
   });

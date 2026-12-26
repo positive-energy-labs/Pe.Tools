@@ -528,6 +528,8 @@ function familyModel(extra?: {
 export async function familiesHost(
   options: {
     readonly webRoot?: string;
+    readonly transport?: Parameters<typeof bootRooms>[0]["transport"];
+    readonly isolatedRoot?: string;
     readonly includeFan?: boolean;
     readonly projectBound?: readonly string[];
   } = {},
@@ -546,7 +548,7 @@ export async function familiesHost(
     },
     ...options,
   });
-  onTestFinished(() => host.close());
+  if (!options.transport) onTestFinished(() => host.close());
   pods.root = join(host.userHome, "Pods");
   const pea = await host.pea();
   const at = { documentKey: DOC_KEY, session: SESSION_ID };
@@ -560,12 +562,15 @@ export async function familiesHost(
     });
     expect(said.parsed, said.text).toMatchObject({ ok: true });
   };
-  await peaStages([
-    {
-      path: ["scope", "edit"],
-      value: { value: { categoryNames: [CATEGORY], familyNames: [], placementScope: "AllLoaded" } },
-    },
-  ]);
+  if (!options.isolatedRoot)
+    await peaStages([
+      {
+        path: ["scope", "edit"],
+        value: {
+          value: { categoryNames: [CATEGORY], familyNames: [], placementScope: "AllLoaded" },
+        },
+      },
+    ]);
   return {
     ...model,
     host,

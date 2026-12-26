@@ -59,7 +59,8 @@ const readSched = async (key: string, target: A.ExecutionTarget, input = {}) => 
 const lockOf = (b: Snap["rows"][number]["bindings"][number] | undefined, ro: string | null) => {
   if (ro || !b) return ro ?? "No binding";
   const t = b.targets.length === 1 ? b.targets[0] : undefined;
-  if (!b.isEditable || b.blocker !== "None") return t?.readOnlyReason ?? b.blocker;
+  if (!b.isEditable || b.blocker !== "None")
+    return b.blockerReason ?? t?.readOnlyReason ?? b.blocker;
   if (!t || !canon(t)) return b.hasMixedValues ? "Mixed values" : "No owner";
   return t.isReadOnly || t.readOnlyReason ? (t.readOnlyReason ?? "Read-only") : null;
 };
