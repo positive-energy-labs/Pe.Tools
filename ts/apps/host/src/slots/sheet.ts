@@ -143,6 +143,11 @@ function parameterExecutor(
     {
       bind: (admission, ctx) =>
         Effect.gen(function* () {
+          if (admission.targets)
+            return yield* productRefusal(
+              "This sheet cannot write a target subset",
+              "sheet.subset-unsupported",
+            );
           const opening = yield* openProductDocument(ctx.target);
           const handle = admission.work;
           const route = handle.key.route;

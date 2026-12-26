@@ -4,6 +4,7 @@ import {
   parameterValuesWork,
   spacePinInputSchema,
   SPACE_PROPOSALS_ROUTE,
+  type ParameterValuesDoc,
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
@@ -24,12 +25,7 @@ import { DesignAlternatives, type AlternativeView } from "../src/history/index.t
 import { saveSpacePin } from "../src/space/index.ts";
 import { SpaceRunner, SpaceStagingInbox } from "../src/contributions.ts";
 import { FeedDeps } from "../src/services.ts";
-import {
-  resolveCell,
-  stagedAt,
-  type ParameterValuesDoc,
-  type ScheduleView,
-} from "../src/selection/index.ts";
+import { resolveCell, stagedAt, type ScheduleView } from "../src/selection/index.ts";
 import { effectTest } from "./effect-test.ts";
 import {
   createInMemoryTestLayer,
@@ -284,7 +280,10 @@ effectTest(
             values,
             {
               patches: [
-                { path: ["targets", canonicalTargetKey(target)], value: { target, name, value } },
+                {
+                  path: ["targets", canonicalTargetKey(target)],
+                  value: { target, name, edit: { value, by: "human" } },
+                },
               ],
               expectedRevision: revision,
             },
@@ -315,8 +314,8 @@ effectTest(
         path: ["targets", canonicalTargetKey(fromGrid.target)],
         target: fromGrid.target,
         base: { kind: "absent" },
-        chosen: { kind: "value", value: { value: "6.1 A" } },
-        current: { kind: "value", value: { value: "5.5 A" } },
+        chosen: { kind: "value", value: { edit: { value: "6.1 A" } } },
+        current: { kind: "value", value: { edit: { value: "5.5 A" } } },
       });
       expect(yield* run(liveSnapshot)).toEqual(before);
 

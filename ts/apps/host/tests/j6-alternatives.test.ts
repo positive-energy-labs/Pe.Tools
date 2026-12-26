@@ -40,7 +40,7 @@ const durableRows = (host: { dbPath: string }) => ({
 });
 const liveDoc = (host: { dbPath: string }, kind: string) =>
   JSON.parse(liveRows(host).find((row) => row.kind === kind)!.json) as {
-    targets: Record<string, { value: unknown }>;
+    targets: Record<string, { edit: { value: unknown } }>;
   };
 
 const boot = (stateRoot: string) =>
@@ -204,8 +204,8 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     expect(conflict).toMatchObject({
       target,
       base: { kind: "absent" },
-      chosen: { kind: "value", value: { value: "6.1 A" } },
-      current: { kind: "value", value: { value: "5.5 A" } },
+      chosen: { kind: "value", value: { edit: { value: "6.1 A" } } },
+      current: { kind: "value", value: { edit: { value: "5.5 A" } } },
       affected: [...SVZ24_INSTANCES].sort((x, y) => x - y),
     });
     expect(new Set(conflict.occurrences.map((o: { reading: string }) => o.reading))).toEqual(
@@ -226,8 +226,8 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     );
     expect(adopted.kind).toBe("adopted");
     const values = liveDoc(host, "parameter-values").targets;
-    expect(values[canonicalTargetKey(target)]?.value).toBe("6.1 A");
-    expect(Object.values(values).map((v) => v.value)).toContain("check belt");
+    expect(values[canonicalTargetKey(target)]?.edit.value).toBe("6.1 A");
+    expect(Object.values(values).map((v) => v.edit.value)).toContain("check belt");
     expect(host.wire.count()).toBe(wire);
     const takeoffs = liveRows(host).find((r) => r.kind === "takeoffs")!;
     expect(takeoffs).toEqual(before.find((r) => r.kind === "takeoffs"));
@@ -311,7 +311,13 @@ test("owner-preland-6: HTTP and Timeline report adopted-with-skips", async () =>
       scope: "instance",
     };
     const doc = {
-      targets: { [canonicalTargetKey(target)]: { target, name: "Comments", value: "Review" } },
+      targets: {
+        [canonicalTargetKey(target)]: {
+          target,
+          name: "Comments",
+          edit: { value: "Review", by: "human" },
+        },
+      },
     };
     const skipped = [{ id: PIPE.id, reason: "spatial-proposal" }];
     await post(host, path + "/work", {

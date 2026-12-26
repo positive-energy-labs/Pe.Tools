@@ -13,12 +13,12 @@ const typeTarget = (elementId: number, uniqueId: string, parameterId: number, ra
   elementId,
   parameterId,
   parameterName: null,
-  storageType: "String",
+  storageType: "String" as const,
   isReadOnly: false,
   hasValue: true,
   rawValue: raw,
   uniqueId,
-  scope: "Type",
+  scope: "type",
   displayValue: raw,
 });
 
@@ -65,7 +65,7 @@ const instanceCell = (
   hasMixedValues: mixed,
   targets: elements.map((id) => ({
     ...typeTarget(id, `e-${id}`, parameterId, value),
-    scope: "Instance",
+    scope: "instance",
   })),
 });
 
