@@ -1193,28 +1193,158 @@
   };
   pe.publish = (name, rows) => publish(name, [...rows]);
   pe.withdraw = (name) => publish(name, null);
+  const view = (route, query) =>
+    whenDiscovered(() => client.response("work.get", { params: { route }, query })).then((r) =>
+      r.status === 404 ? null : json(r),
+    );
+  const inTurn = (run) => {
+    let running = Promise.resolve();
+    let waiting = null;
+    return () =>
+      (waiting ??= running = running
+        .catch(() => {})
+        .then(() => {
+          waiting = null;
+          return run();
+        }));
+  };
+  const editCells = (edits, seen, label, product) =>
+    sendAct(() =>
+      client.response("cells.edit", {
+        body: {
+          product,
+          edits,
+          seen,
+          meta: { surface: { kind: "page", id: pe.page }, gestureId: crypto.randomUUID() },
+          ...(label && { label }),
+        },
+      }),
+    ).then(json);
+  const timeline = (works) => pe.read("work.timeline", { works });
+  const step = async (works, direction, refresh) => {
+    const [first] = works;
+    if (!first) return { ok: false, error: "This Page keeps no drafts" };
+    const history = await timeline(works);
+    const expected = history[direction];
+    if (!expected)
+      return {
+        ok: false,
+        error: history.refusal[direction] ?? `You have nothing to ${direction} here`,
+      };
+    const answer = await sendAct(() =>
+      client.response("work.history", {
+        params: { route: first.route },
+        query: first.file
+          ? { file: `${first.file.home}/${first.file.path}` }
+          : { target: first.target },
+        body: { works, direction, expected },
+      }),
+    ).then(json);
+    await refresh();
+    return { ...answer, ok: answer.ok !== false, label: expected.label };
+  };
+  pe.parameters = async ({ onChange } = {}) => {
+    if (target === null) throw Error(noModel);
+    const route = "parameter-values";
+    const listeners = new Set(onChange ? [onChange] : []);
+    let draft;
+    const refresh = inTurn(async () => {
+      const next = await view(route, { target });
+      if (!next) throw Error("Parameter Work is unavailable");
+      if (draft?.handle.revision === next.handle.revision) return;
+      draft = next;
+      for (const listener of listeners) listener(parameters);
+    });
+    const changed = (key) => {
+      if (!key || (key.route === route && key.target === target)) refresh().catch(console.error);
+    };
+    const stage = async (edits, label, seen) => {
+      const answer = await editCells(edits, [seen], label);
+      await refresh();
+      return { ...answer, refused: answer.cells ?? [] };
+    };
+    const edit = (changes, label, seen = draft.handle) =>
+      stage(
+        changes.map(({ target: owner, ...write }) => ({
+          ...write,
+          target: { ...(owner.ownerKind ? { canonical: owner } : owner), at: "parameter" },
+        })),
+        label,
+        seen,
+      );
+    const preview = async (command, input) => ({
+      ...(await pe.do(command, input)),
+      input,
+    });
+    const apply = async (command, plan) => {
+      const result = await pe.do(command, plan.input, plan.seal.documentMark);
+      await refresh();
+      return result;
+    };
+    const parameters = {
+      get handle() {
+        return draft.handle;
+      },
+      get key() {
+        return draft.handle.key;
+      },
+      get revision() {
+        return draft.handle.revision;
+      },
+      get targets() {
+        return draft.doc.targets;
+      },
+      getSnapshot: () => draft,
+      refresh,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      dispose() {
+        workListeners.delete(changed);
+        listeners.clear();
+      },
+      edit,
+      stage: edit,
+      timeline: () => timeline([draft.handle.key]),
+      undo: () => step([draft.handle.key], "undo", refresh),
+      redo: () => step([draft.handle.key], "redo", refresh),
+      plan: (input = {}) => preview("sheet.plan", { work: draft.handle, ...input }),
+      apply: (plan) => apply("sheet.apply", plan),
+      written: (input) => pe.do("sheet.written", input),
+      async planPutBack({ values: selected }) {
+        const values = selected.map(({ receipt, value, ...target }) => {
+          const { uniqueId, parameterId } = value?.wrote ?? target;
+          return { receipt, uniqueId, parameterId };
+        });
+        const to = { at: "cell", product: route, cell: "putBack" };
+        const staged = await stage([{ target: to, value: { values } }], "Put back", draft.handle);
+        if (!staged.ok) throw Object.assign(Error(staged.error), staged);
+        return preview("sheet.plan-put-back", { work: staged.drafts[0] });
+      },
+      putBack: (plan) => apply("sheet.put-back", plan),
+      evidence: (input) => pe.do("decisions.read", input),
+      citationUrl: ({ sha256, page }) =>
+        streamUrl(
+          client.url("decisions.citation", { params: { sha256 }, query: { document: target } }),
+        ) + (page ? `#page=${page}` : ""),
+    };
+    workListeners.add(changed);
+    try {
+      await refresh();
+      return parameters;
+    } catch (error) {
+      parameters.dispose();
+      throw error;
+    }
+  };
   pe.cells = async (render = () => {}) => {
     const pod = podOf(
       "pe.cells",
       `A scratch Page stores nothing. For a diagram or an explainer that is right: keep the choice in a variable while the Page is open. If this is a tool, or must remember a choice after a reload, it takes two steps. 1. Run op:pod.promote with { page: "${pe.slug}", id: "<pod-id>" }, which moves it into a new Pod. 2. Declare each value under cells in that Pod's pod.json, then call pe.cells in its Page. Promotion alone declares no cells.`,
     );
-    const view = (route, query) =>
-      whenDiscovered(() => client.response("work.get", { params: { route }, query })).then((r) =>
-        r.status === 404 ? null : json(r),
-      );
     const held = { work: null, settings: null, product: null, drafts: {} };
     const setting = (name) => held.settings?.declared?.[`${pod}.${name}`]?.home;
-    const inTurn = (run) => {
-      let running = Promise.resolve();
-      let waiting = null;
-      return () =>
-        (waiting ??= running = running
-          .catch(() => {})
-          .then(() => {
-            waiting = null;
-            return run();
-          }));
-    };
     const loadDrafts = inTurn(async () => {
       const { settings } = held;
       const work = target === null ? null : await view(pod, { target });
@@ -1286,19 +1416,7 @@
         });
       }
       if (refused.length) return { ok: false, error: "A cell was refused.", refused };
-      const response = await sendAct(() =>
-        client.response("cells.edit", {
-          body: {
-            product: pod,
-            edits,
-            seen: [...seen.values()],
-            meta: { surface: { kind: "page", id: pe.page }, gestureId: crypto.randomUUID() },
-            ...(label && { label }),
-          },
-        }),
-      );
-      const wire = await response.json().catch(() => null);
-      if (!wire) return fail(response);
+      const wire = await editCells(edits, [...seen.values()], label, pod);
       for (const { key, revision } of wire.drafts ?? []) own.set(named(key), revision);
       await loadDrafts();
       render(cells);
@@ -1506,25 +1624,10 @@
         const works = [held.work, ...Object.values(held.drafts)].flatMap((draft) =>
           draft ? [draft.handle.key] : [],
         );
-        if (!works.length) return { ok: false, error: "This Page keeps no drafts" };
-        const scope = { works };
-        const { undo, refusal } = await pe.read("work.timeline", scope);
-        if (!undo) return { ok: false, error: refusal.undo ?? "You have nothing to undo here" };
-        const [first] = works;
-        const answer = await json(
-          await sendAct(() =>
-            client.response("work.history", {
-              params: { route: first.route },
-              query: first.file
-                ? { file: `${first.file.home}/${first.file.path}` }
-                : { target: first.target },
-              body: { ...scope, direction: "undo", expected: undo },
-            }),
-          ),
-        );
-        await loadDrafts();
-        render(cells);
-        return { ok: answer.ok !== false, label: undo.label };
+        return step(works, "undo", async () => {
+          await loadDrafts();
+          render(cells);
+        });
       },
       refresh: async () => {
         await load();
