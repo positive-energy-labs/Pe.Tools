@@ -20,6 +20,7 @@ import {
   type JsonValue,
   type RouteStatePatch,
   type RouteStateWriteResult,
+  type WorkHandle,
   type WorkKey,
   type WorkProblem,
 } from "@pe/host-contracts/agent";
@@ -28,12 +29,33 @@ import { feed, type FeedClient } from "./feed";
 import { createLiveRead, mountable } from "./live-read";
 import type { CommandOutcome } from "./use-command";
 
-export type WorkBinding = { readonly target: DocumentKey } | { readonly file: FileAddress } | null;
+export type WorkBinding =
+  | WorkKey
+  | { readonly target: DocumentKey }
+  | { readonly file: FileAddress }
+  | null;
+
+export function resolveWorkKey(binding: WorkBinding, route: string): WorkKey | null {
+  if (binding === null) return null;
+  if ("binding" in binding) return binding;
+  return "target" in binding ? bindWork(route, binding.target) : bindFile(binding.file);
+}
 
 export interface WorkTool<TSchema extends z.ZodType = z.ZodType> {
   readonly route: string;
   readonly schema: TSchema;
 }
+
+export interface CellEditOptions {
+  readonly seen?: readonly WorkHandle[];
+  readonly product?: string;
+  readonly surface?: string;
+  readonly into?: CellEditRequest["into"];
+}
+
+export type RestorePatches =
+  | readonly RouteStatePatch[]
+  | ((liveDoc: unknown) => readonly RouteStatePatch[]);
 
 export type WorkOutcome =
   | { readonly ok: true; readonly revision: number }
@@ -56,10 +78,15 @@ export interface WorkDoor {
   readonly revision: number | undefined;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly bound?: readonly { readonly key: WorkKey; readonly doc: unknown }[];
   readonly apply: (patches: readonly RouteStatePatch[], edit?: WorkEdit) => Promise<WorkOutcome>;
-  readonly edit: (edits: readonly CellWrite[], label?: string) => Promise<WorkOutcome>;
+  readonly edit: (
+    edits: readonly CellWrite[],
+    label?: string,
+    options?: CellEditOptions,
+  ) => Promise<WorkOutcome>;
   readonly restore: (
-    patches: readonly RouteStatePatch[],
+    patches: RestorePatches,
     edit: Omit<WorkEdit, "kind"> & { readonly pointId: string },
   ) => Promise<WorkOutcome>;
   readonly step: (request: WorkStepRequest) => Promise<string | null>;
@@ -115,6 +142,95 @@ export async function submitStep(client: WorkPorts["client"], key: WorkKey, body
   return answer.ok
     ? { result: null, answer }
     : { result: refusalText(answer), reload: "code" in answer && answer.code === "stale_revision" };
+}
+
+interface DraftUpdate {
+  readonly revision?: number;
+  readonly reload?: boolean;
+}
+
+interface EditParticipant {
+  readonly key: WorkKey;
+  readonly handle: () => WorkHandle | null;
+  readonly holdEdit: <R>(run: () => Promise<{ readonly result: R } & DraftUpdate>) => Promise<R>;
+}
+
+async function editWorks(
+  works: readonly EditParticipant[],
+  edits: readonly CellWrite[],
+  options: CellEditOptions & { readonly label?: string; readonly surface: string },
+  client: WorkPorts["client"],
+): Promise<WorkOutcome> {
+  const unique = new Map<string, EditParticipant>();
+  for (const item of works) unique.set(workKey(item.key), item);
+  const ordered = [...unique.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, item]) => item);
+  const primaryAddress = works[0] ? workKey(works[0].key) : null;
+  const updates = new Map<string, DraftUpdate>();
+  const runInside = (index: number): Promise<WorkOutcome> => {
+    const current = ordered[index];
+    if (!current) {
+      return (async () => {
+        const seenMap = new Map<string, WorkHandle>();
+        for (const item of works) {
+          const held = item.handle();
+          if (held) seenMap.set(workKey(held.key), held);
+        }
+        for (const extra of options.seen ?? []) {
+          const address = workKey(extra.key);
+          if (!seenMap.has(address)) seenMap.set(address, extra);
+        }
+        const seen = [...seenMap.values()];
+        if (!seen.length) {
+          return { ok: false, stale: false, error: "Work is not loaded" };
+        }
+        const response = await client.response("cells.edit", {
+          body: {
+            ...(options.product && { product: options.product }),
+            ...(options.into && { into: options.into }),
+            edits: [...edits],
+            seen,
+            meta: {
+              surface: { kind: "route", id: options.surface },
+              gestureId: crypto.randomUUID(),
+            },
+            ...(options.label && { label: options.label }),
+          } satisfies CellEditRequest,
+        });
+        const wire: CellEditResult | null = await response.json().catch(() => null);
+        if (wire?.ok) {
+          for (const draft of wire.drafts) {
+            updates.set(workKey(draft.key), { revision: draft.revision, reload: true });
+          }
+          const primary = primaryAddress ? updates.get(primaryAddress)?.revision : undefined;
+          const fallback =
+            wire.drafts[0]?.revision ??
+            (primaryAddress ? seenMap.get(primaryAddress)?.revision : undefined) ??
+            seen[0]!.revision;
+          return { ok: true, revision: primary ?? fallback };
+        }
+        const stale = wire?.code === "stale_revision";
+        if (stale) {
+          for (const handle of seen) {
+            updates.set(workKey(handle.key), { reload: true });
+          }
+        }
+        return {
+          ok: false,
+          stale,
+          error: wire?.error ?? `The edit was refused (${response.status})`,
+          cells: wire?.cells ?? [],
+        };
+      })();
+    }
+    const address = workKey(current.key);
+    return current.holdEdit(async () => {
+      const result = await runInside(index + 1);
+      return { result, ...updates.get(address) };
+    });
+  };
+  return runInside(0);
 }
 
 export function openWork<TSchema extends z.ZodType>(
@@ -203,12 +319,26 @@ export function openWork<TSchema extends z.ZodType>(
   };
 
   const unloaded = { result: { ok: false as const, stale: false, error: "Work is not loaded" } };
+  const participant: EditParticipant = {
+    key,
+    handle: () => (latestHeld ? { key, revision: latestHeld.revision } : null),
+    holdEdit: (run) =>
+      write(async (held) => {
+        const answer = await run();
+        if (answer.revision !== undefined && held) {
+          latestHeld = { ...held, revision: answer.revision };
+        }
+        return { result: answer.result, reload: answer.reload };
+      }),
+  };
 
   return {
     key,
     get: engine.get,
     subscribe: engine.subscribe,
     start: engine.start,
+    handle: participant.handle,
+    holdEdit: participant.holdEdit,
     apply: (patches: readonly RouteStatePatch[], edit: WorkEdit = {}) =>
       write<WorkOutcome>(async (held) => {
         if (!held) return unloaded;
@@ -223,41 +353,20 @@ export function openWork<TSchema extends z.ZodType>(
         });
         return adopt(held, await writeResult(response));
       }),
-    edit: (edits: readonly CellWrite[], label?: string) =>
-      write<WorkOutcome>(async (held) => {
-        if (!held) return unloaded;
-        const response = await client.response("cells.edit", {
-          body: {
-            product: key.route,
-            edits: [...edits],
-            seen: [{ key, revision: held.revision }],
-            meta: {
-              surface: { kind: "route", id: key.route },
-              gestureId: crypto.randomUUID(),
-            },
-            ...(label && { label }),
-          } satisfies CellEditRequest,
-        });
-        const wire: CellEditResult | null = await response.json().catch(() => null);
-        if (wire?.ok) {
-          const mine = wire.drafts.find((draft) => workKey(draft.key) === workKey(key));
-          const revision = mine?.revision ?? held.revision;
-          latestHeld = { ...held, revision };
-          return { result: { ok: true, revision }, reload: true };
-        }
-        const stale = wire?.code === "stale_revision";
-        return {
-          result: {
-            ok: false,
-            stale,
-            error: wire?.error ?? `The edit was refused (${response.status})`,
-            cells: wire?.cells ?? [],
-          },
-          reload: stale,
-        };
-      }),
+    edit: (edits: readonly CellWrite[], label?: string, options?: CellEditOptions) =>
+      editWorks(
+        [participant],
+        edits,
+        {
+          ...options,
+          product: options?.product ?? key.route,
+          surface: options?.surface ?? key.route,
+          ...(label && { label }),
+        },
+        client,
+      ),
     restore: (
-      patches: readonly RouteStatePatch[],
+      patches: RestorePatches,
       { pointId, ...edit }: Omit<WorkEdit, "kind"> & { readonly pointId: string },
     ) =>
       write<WorkOutcome>(async () => {
@@ -274,6 +383,7 @@ export function openWork<TSchema extends z.ZodType>(
           };
         }
         const live = viewSchema.parse(await liveRes.json());
+        const resolvedPatches = typeof patches === "function" ? patches(live.doc) : patches;
         const response = await client.response(
           "work.apply",
           {
@@ -281,7 +391,7 @@ export function openWork<TSchema extends z.ZodType>(
             body: {
               ...edit,
               kind: "apply",
-              patches: [...patches],
+              patches: [...resolvedPatches],
               expectedRevision: live.revision,
               press: crypto.randomUUID(),
             },
@@ -336,17 +446,195 @@ const closedWork = {
   save: (send: () => Promise<CommandOutcome>) => send(),
 };
 
+export interface WorkSetEntrySpec<TSchema extends z.ZodType = z.ZodType> {
+  readonly name: string;
+  readonly binding: WorkBinding;
+  readonly route: string;
+  readonly schema: TSchema;
+}
+
+type OpenedWork = ReturnType<typeof openWork<z.ZodType>>;
+type WorkSetSnapshot = Readonly<Record<string, WorkState<unknown>>>;
+
+export function openWorkSet(
+  entries: readonly {
+    readonly name: string;
+    readonly key: WorkKey | null;
+    readonly schema: z.ZodType;
+  }[],
+  options: { readonly product?: string; readonly surface: string },
+  ports: WorkPorts,
+) {
+  const byAddress = new Map<string, OpenedWork>();
+  const byName = new Map<string, OpenedWork | null>();
+  for (const entry of entries) {
+    if (!entry.key) {
+      byName.set(entry.name, null);
+      continue;
+    }
+    const address = workKey(entry.key);
+    let opened = byAddress.get(address);
+    if (!opened) {
+      opened = openWork(entry.key, entry.schema, ports);
+      byAddress.set(address, opened);
+    }
+    byName.set(entry.name, opened);
+  }
+  const openedList = [...byAddress.values()];
+  const buildSnapshot = (): WorkSetSnapshot => {
+    const out: Record<string, WorkState<unknown>> = {};
+    for (const entry of entries) {
+      const opened = byName.get(entry.name);
+      out[entry.name] = opened ? opened.get() : closedSnapshot;
+    }
+    return out;
+  };
+  let snapshot = buildSnapshot();
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    snapshot = buildSnapshot();
+    for (const listener of listeners) listener();
+  };
+  return {
+    get: () => snapshot,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    start: () => {
+      const cleanups = openedList.map((item) => {
+        const unsub = item.subscribe(notify);
+        const stop = item.start();
+        return () => {
+          stop();
+          unsub();
+        };
+      });
+      notify();
+      return () => {
+        for (const cleanup of cleanups) cleanup();
+      };
+    },
+    of: (name: string) => byName.get(name) ?? null,
+    seen: (): WorkHandle[] =>
+      openedList.flatMap((item) => {
+        const held = item.handle();
+        return held ? [held] : [];
+      }),
+    edit: (edits: readonly CellWrite[], label?: string, editOptions?: CellEditOptions) => {
+      if (!openedList.length) return closedOutcome();
+      return editWorks(
+        openedList,
+        edits,
+        {
+          ...editOptions,
+          product: editOptions?.product ?? options.product,
+          surface: editOptions?.surface ?? options.surface,
+          ...(label && { label }),
+        },
+        ports.client,
+      );
+    },
+  };
+}
+
+export interface BoundWorkHandle<TDoc = unknown> extends WorkDoor {
+  readonly name: string;
+  readonly doc: TDoc | undefined;
+  readonly problems: readonly WorkProblem[];
+  readonly seq: number | undefined;
+  readonly save: (
+    send: () => Promise<CommandOutcome>,
+    landed: (doc: TDoc) => void,
+  ) => Promise<CommandOutcome>;
+}
+
+export function useWorks(
+  specs: readonly WorkSetEntrySpec[],
+  options: { readonly product?: string; readonly surface: string },
+  ports: WorkPorts = { feed, client: peClient },
+) {
+  const resolved = specs.map((spec) => ({
+    name: spec.name,
+    key: resolveWorkKey(spec.binding, spec.route),
+    schema: spec.schema,
+  }));
+  const signature = resolved
+    .map((entry) => `${entry.name}=${entry.key ? workKey(entry.key) : ""}`)
+    .join("|");
+  const initialSnapshot = useMemo<WorkSetSnapshot>(() => {
+    const out: Record<string, WorkState<unknown>> = {};
+    for (const entry of resolved) out[entry.name] = entry.key ? loadingSnapshot : closedSnapshot;
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature]);
+  const mounted = useMemo(() => {
+    const captured = resolved;
+    const set = mountable<WorkSetSnapshot, ReturnType<typeof openWorkSet>>(initialSnapshot, () =>
+      openWorkSet(captured, options, ports),
+    );
+    const live = () => set.current();
+    const edit: WorkDoor["edit"] = (edits, label, editOptions) =>
+      live()?.edit(edits, label, editOptions) ?? closedOutcome();
+    const of = (name: string) => live()?.of(name) ?? null;
+    return { set, edit, of, resolved: captured };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature, options.product, options.surface, ports.feed, ports.client]);
+  useEffect(() => mounted.set.mount(), [mounted]);
+  const snapshots = useSyncExternalStore(mounted.set.subscribe, mounted.set.get, mounted.set.get);
+
+  const bound = useMemo(() => {
+    const out: { readonly key: WorkKey; readonly doc: unknown }[] = [];
+    const seen = new Set<string>();
+    for (const entry of mounted.resolved) {
+      if (!entry.key) continue;
+      const address = workKey(entry.key);
+      if (seen.has(address)) continue;
+      seen.add(address);
+      out.push({ key: entry.key, doc: snapshots[entry.name]?.value?.doc });
+    }
+    return out;
+  }, [mounted, snapshots]);
+
+  const keys = useMemo(() => bound.map((entry) => entry.key), [bound]);
+
+  const entries: BoundWorkHandle[] = mounted.resolved.map((entry) => {
+    const state = snapshots[entry.name] ?? closedSnapshot;
+    return {
+      name: entry.name,
+      key: entry.key,
+      doc: state.value?.doc,
+      problems: state.value?.problems ?? [],
+      revision: state.value?.revision,
+      seq: state.value?.seq,
+      loading: state.loading,
+      error: state.error,
+      bound,
+      apply: (patches, edit) => mounted.of(entry.name)?.apply(patches, edit) ?? closedOutcome(),
+      edit: mounted.edit,
+      restore: (patches, edit) => mounted.of(entry.name)?.restore(patches, edit) ?? closedOutcome(),
+      step: (request) =>
+        mounted.of(entry.name)?.step(request) ?? Promise.resolve("No Work is open"),
+      save: (send, landed) => {
+        const live = mounted.of(entry.name);
+        return live ? live.save(send, landed) : send();
+      },
+    };
+  });
+
+  const byName = Object.fromEntries(entries.map((entry) => [entry.name, entry])) as Readonly<
+    Record<string, BoundWorkHandle>
+  >;
+
+  return { entries, byName, keys, bound, edit: mounted.edit };
+}
+
 export function useWork<TSchema extends z.ZodType>(
   binding: WorkBinding,
   tool: WorkTool<TSchema>,
   ports: WorkPorts = { feed, client: peClient },
 ) {
-  const key =
-    binding === null
-      ? null
-      : "target" in binding
-        ? bindWork(tool.route, binding.target)
-        : bindFile(binding.file);
+  const key = resolveWorkKey(binding, tool.route);
   const address = key && workKey(key);
   const work = useMemo(() => {
     if (!key) return closedWork;
@@ -359,9 +647,9 @@ export function useWork<TSchema extends z.ZodType>(
     return {
       key: capturedKey,
       ...mounted,
-      apply: ((p, e) => live().apply(p, e)) satisfies WorkDoor["apply"],
-      edit: ((edits, label) => live().edit(edits, label)) satisfies WorkDoor["edit"],
-      restore: ((p, e) => live().restore(p, e)) satisfies WorkDoor["restore"],
+      apply: ((p, e) => live().apply(p, e)) as WorkDoor["apply"],
+      edit: ((edits, label, options) => live().edit(edits, label, options)) as WorkDoor["edit"],
+      restore: ((p, e) => live().restore(p, e)) as WorkDoor["restore"],
       step: (request: WorkStepRequest) => live().step(request),
       save: (send: () => Promise<CommandOutcome>, landed: (doc: z.infer<TSchema>) => void) =>
         live().save(send, landed),

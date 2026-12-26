@@ -20,6 +20,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  PARAMETER_VALUES_ROUTE,
   routeAddress,
   routeOf,
   SHELL_TIMELINE_READ,
@@ -57,7 +58,11 @@ function timelinePositions(events: readonly ShellTimelineEvent[], now: number, w
   return offsets;
 }
 
-function timelineDestination(target: ShellTimelineTarget, document: DocumentKey, pathname: string) {
+export function timelineDestination(
+  target: ShellTimelineTarget,
+  document: DocumentKey,
+  pathname: string,
+) {
   switch (target.kind) {
     case "run":
       return routeAddress("ops").link({ actionId: target.id }, { target: document });
@@ -71,7 +76,12 @@ function timelineDestination(target: ShellTimelineTarget, document: DocumentKey,
     case "sync":
       return null;
     case "work": {
-      const route = routeOf(target.work.route);
+      const route =
+        target.work.route === PARAMETER_VALUES_ROUTE
+          ? pathname === routeAddress("schedules").path
+            ? "schedules"
+            : "families"
+          : routeOf(target.work.route);
       const carry =
         target.work.binding === "document"
           ? { target: target.work.target, work: undefined }
@@ -130,6 +140,29 @@ function detailOf(event: ShellTimelineEvent, previousSync: string | null, pathna
   return null;
 }
 
+export function timelineMarkLabel(event: ShellTimelineEvent, crowded: boolean) {
+  const [, kind] = glyphs[event.kind];
+  const target = event.target;
+  const workPart =
+    target?.kind === "work"
+      ? target.work.route === PARAMETER_VALUES_ROUTE &&
+        !event.label.toLowerCase().includes("parameter values")
+        ? `Parameter values r${target.revision}`
+        : `r${target.revision}`
+      : null;
+  return [
+    kind,
+    event.label === kind ? null : event.label,
+    workPart,
+    actorLabel(event.actor),
+    activityTime(event.at),
+    event.detail,
+    crowded ? "Spaced for access" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function Mark({
   event,
   offset,
@@ -146,17 +179,7 @@ function Mark({
   const pathname = browserAddress().pathname;
   const destination = target && timelineDestination(target, event.scope.document, pathname);
   const detail = detailOf(event, previousSync, pathname);
-  const label = [
-    kind,
-    event.label === kind ? null : event.label,
-    target?.kind === "work" ? `r${target.revision}` : null,
-    actorLabel(event.actor),
-    activityTime(event.at),
-    event.detail,
-    crowded ? "Spaced for access" : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const label = timelineMarkLabel(event, crowded);
   const content = <Glyph aria-hidden size={14} />;
   return (
     <span

@@ -9,7 +9,7 @@ import {
   type JsonValue,
   type SettingTier,
 } from "@pe/host-contracts/agent";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   servedCells,
   type EnumChoice,
@@ -21,9 +21,11 @@ import { useMention } from "@pe/web-kernel/attention";
 import {
   Grid,
   gridRefusalOf,
+  type GridActiveCell,
   type GridCellData,
   type GridCellEdit,
   type GridColumn,
+  type GridHandle,
   type GridRefusal,
 } from "@pe/ui/grid";
 import { List, useCollection } from "@pe/ui/list";
@@ -39,11 +41,17 @@ export interface SheetProps {
   readonly settingLock?: string;
   readonly setting?: { readonly tier: SettingTier; readonly owner: string };
   readonly onWorkOutcome?: (outcome: WorkOutcome) => void;
+  readonly onUndo?: () => void | Promise<void>;
 }
 
 type Choice = EnumChoice & { key: string };
-type Staged = { readonly value?: unknown; readonly by?: Author; readonly acceptedBy?: Author };
-interface Row {
+type Staged = {
+  readonly value?: unknown;
+  readonly delete?: true;
+  readonly by?: Author;
+  readonly acceptedBy?: Author;
+};
+export interface SheetRow {
   readonly id: string;
   readonly cell: StateCellData;
   readonly label: string;
@@ -57,7 +65,7 @@ interface Row {
 const keyOf = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
 const textOf = (value: unknown) => (value == null ? "" : keyOf(value));
 
-function drawRow(slot: SheetSlot, cell: StateCellData, read: unknown): Row {
+function drawRow(slot: SheetSlot, cell: StateCellData, read: unknown): SheetRow {
   const b = slot.bindings[cell.binding]!;
   const layer = read === undefined ? undefined : b.model?.(read, cell.row);
   const fields = b.domain.kind === "object" ? Object.entries(b.domain.fields) : [];
@@ -83,7 +91,7 @@ function drawRow(slot: SheetSlot, cell: StateCellData, read: unknown): Row {
   };
 }
 
-const cellText = (row: Row, value: unknown) =>
+const cellText = (row: SheetRow, value: unknown) =>
   textOf(row.field && typeof value === "object" && value ? Reflect.get(value, row.field) : value);
 const elementOf = (code: string) => {
   const ref = decode(code);
@@ -93,13 +101,92 @@ const elementOf = (code: string) => {
     ? ref.value.key
     : null;
 };
-const writeOf = (row: Row, target: CellTarget, text: string): CellWrite => {
-  const choice = row.choices.find((c) => c.key === text);
-  if (!choice) return { target, text };
+const writeOf = (row: SheetRow, target: CellTarget, edit: GridCellEdit): CellWrite => {
+  if (edit.intent === "drop-draft") return { target, drop: true };
+  if (edit.intent === "clear") return { target, clear: true };
+  const choice = row.choices.find((c) => c.key === edit.value);
+  if (!choice) return { target, text: edit.value };
   const value = (row.field ? { [row.field]: choice.value } : choice.value) as JsonValue;
   return { target, value };
 };
-const sourceWords = ({ cell, ref }: Row, model: string) => {
+const gestureLabel = (sent: readonly { readonly edit: GridCellEdit; readonly row: SheetRow }[]) => {
+  if (sent.every(({ edit }) => edit.intent === "drop-draft")) {
+    return sent.length === 1
+      ? `Drop draft for ${sent[0]!.row.label}`
+      : `Drop ${sent.length} drafts`;
+  }
+  if (sent.every(({ edit }) => edit.intent === "clear")) {
+    return sent.length === 1 ? `Clear ${sent[0]!.row.label}` : `Clear ${sent.length} cells`;
+  }
+  return sent.length === 1 ? `Edit ${sent[0]!.row.label}` : `Edit ${sent.length} cells`;
+};
+
+export function planSheetCommit(
+  rows: readonly SheetRow[],
+  edits: readonly GridCellEdit[],
+  resolve: {
+    readonly targetOf: (row: SheetRow) => CellTarget | null;
+    readonly lockOf: (row: SheetRow) => string | null;
+    readonly settingLock: string;
+    readonly closed: string | null;
+  },
+):
+  | {
+      readonly ok: true;
+      readonly label: string;
+      readonly sent: readonly {
+        readonly edit: GridCellEdit;
+        readonly row: SheetRow;
+        readonly write: CellWrite;
+      }[];
+    }
+  | { readonly ok: false; readonly refused: readonly Omit<GridRefusal, "id">[] } {
+  const refused: Omit<GridRefusal, "id">[] = [];
+  const sent: { readonly edit: GridCellEdit; readonly row: SheetRow; readonly write: CellWrite }[] =
+    [];
+  for (const edit of edits) {
+    const row = rows.find((candidate) => candidate.id === edit.rowId);
+    if (!row) {
+      refused.push({
+        rowId: edit.rowId,
+        columnKey: edit.columnKey,
+        text: edit.value,
+        reason: edit.lockReason ?? "Cell is no longer on this sheet",
+      });
+      continue;
+    }
+    const lock = edit.locked
+      ? (edit.lockReason ?? resolve.lockOf(row) ?? "Cell is read-only")
+      : resolve.lockOf(row);
+    if (lock) {
+      refused.push({
+        rowId: edit.rowId,
+        columnKey: edit.columnKey,
+        text: edit.value,
+        reason: lock,
+      });
+      continue;
+    }
+    const target = resolve.targetOf(row);
+    if (!target) {
+      refused.push({
+        rowId: edit.rowId,
+        columnKey: edit.columnKey,
+        text: edit.value,
+        reason:
+          row.cell.home.at === "setting"
+            ? resolve.settingLock
+            : (resolve.closed ?? "Cell cannot be edited"),
+      });
+      continue;
+    }
+    sent.push({ edit, row, write: writeOf(row, target, edit) });
+  }
+  if (refused.length > 0) return { ok: false, refused };
+  return { ok: true, sent, label: gestureLabel(sent) };
+}
+
+const sourceWords = ({ cell, ref }: SheetRow, model: string) => {
   const home = ref?.replace(/^work:([^/]+)\/.*$/, "in /$1");
   const from = (words: string) => (home ? `${words} ${home}` : words);
   const differs = cell.drift.stagedDiffersFromModel === true;
@@ -112,7 +199,7 @@ const sourceWords = ({ cell, ref }: Row, model: string) => {
     .join(" · ");
 };
 
-const COLUMNS: readonly GridColumn<Row>[] = [
+const COLUMNS: readonly GridColumn<SheetRow>[] = [
   { key: "cell", label: "cell", width: 144, editable: false },
   {
     key: "value",
@@ -169,6 +256,26 @@ export function Choices(p: {
   );
 }
 
+function settingsDocOf(
+  work: WorkDoor | null,
+  setting: SheetProps["setting"],
+  owner: string,
+): unknown {
+  if (!work) return undefined;
+  const boundSetting =
+    setting &&
+    work.bound?.find(
+      ({ key }) =>
+        key.binding === "file" &&
+        key.route === "settings" &&
+        key.file.path === `Settings/${owner}.json` &&
+        (setting.tier === "project"
+          ? key.file.home.startsWith("project:")
+          : key.file.home === setting.tier),
+    );
+  return boundSetting ? boundSetting.doc : work.doc;
+}
+
 export function Sheet({
   slot,
   work,
@@ -178,10 +285,13 @@ export function Sheet({
   settingLock = "Saved at its home. Change it in Settings",
   setting,
   onWorkOutcome,
+  onUndo,
 }: SheetProps) {
   const mention = useMention();
+  const gridRef = useRef<GridHandle>(null);
   const [typedOnly, setTypedOnly] = useState(false);
   const [refusal, setRefusal] = useState<GridRefusal | null>(null);
+  const [active, setActive] = useState<GridActiveCell<SheetRow> | null>(null);
 
   const served = useMemo(() => servedCells(read) ?? [], [read]);
   const all = served
@@ -193,7 +303,7 @@ export function Sheet({
   const empty = slot.empty?.(read ?? null);
   const said = read !== undefined ? slot.note?.(read) : null;
 
-  const targetOf = ({ cell }: Row): CellTarget | null => {
+  const targetOf = ({ cell }: SheetRow): CellTarget | null => {
     const { home, binding, row: subject } = cell;
     if (home.at === "setting")
       return setting && home.owner === setting.owner && home.tiers.includes(setting.tier)
@@ -215,16 +325,17 @@ export function Sheet({
     (!work
       ? "Work is unavailable"
       : (work.error ?? (work.doc === undefined ? "Reading Work…" : null)));
-  const lockOf = (row: Row) =>
+  const lockOf = (row: SheetRow) =>
     row.refusal ?? (targetOf(row) ? closed : row.cell.home.at === "setting" ? settingLock : closed);
-  const stagedSetting = ({ cell: { home } }: Row) => {
+  const stagedSetting = ({ cell: { home } }: SheetRow) => {
     if (home.at !== "setting" || home.owner !== setting?.owner) return undefined;
-    const fields = (work?.doc as { fields?: Record<string, { edit?: Staged | null }> } | undefined)
+    const doc = settingsDocOf(work, setting, home.owner);
+    const fields = (doc as { fields?: Record<string, { edit?: Staged | null }> } | undefined)
       ?.fields;
     return fields?.[settingsFieldPointer([...home.path])]?.edit ?? undefined;
   };
 
-  const cellOf = (row: Row, column: GridColumn<Row>): GridCellData => {
+  const cellOf = (row: SheetRow, column: GridColumn<SheetRow>): GridCellData => {
     const { cell } = row;
     const model = cellText(row, cell.model);
     if (column.key === "cell") return { value: row.label };
@@ -240,14 +351,16 @@ export function Sheet({
     const staged = stagedSetting(row);
     const edit = staged ?? cell.pending;
     const by = edit?.by;
+    const cleared = Boolean(staged?.delete);
     return {
-      value: cellText(row, staged ? staged.value : cell.value),
+      value: cleared ? "" : cellText(row, staged ? staged.value : cell.value),
       stagedBy: by,
       editable: !lock,
+      lockReason: lock ?? undefined,
       hint:
         lock ??
         (by &&
-          `Staged by ${authorLabel[by]}${unreviewed(edit) ? ", not reviewed" : edit?.acceptedBy ? ", accepted" : ""}`),
+          `${cleared ? "Cleared" : "Staged"} by ${authorLabel[by]}${unreviewed(edit) ? ", not reviewed" : edit?.acceptedBy ? ", accepted" : ""} · Delete drops draft, Shift+Delete clears value`),
       drift:
         cell.drift.modelDrift === true
           ? { value: model || "blank", ...(cell.home.at === "store" ? { holder: "Store" } : {}) }
@@ -259,32 +372,27 @@ export function Sheet({
   };
 
   const commit = async (edits: readonly GridCellEdit[]) => {
-    const refused: Omit<GridRefusal, "id">[] = [];
-    const no = (edit: GridCellEdit, reason: string) =>
-      refused.push({ rowId: edit.rowId, columnKey: edit.columnKey, text: edit.value, reason });
-    const sent = edits.flatMap((edit) => {
-      const row = all.find((candidate) => candidate.id === edit.rowId);
-      const target = row && targetOf(row);
-      if (!row || !target) return [];
-      const lock = lockOf(row);
-      if (lock) no(edit, lock);
-      return lock ? [] : [{ edit, row, write: writeOf(row, target, edit.value) }];
-    });
-    if (work && sent.length)
-      refused.push(
-        ...(await stageGridEdits(
-          work,
-          sent,
-          sent.length === 1 ? `Edit ${sent[0]!.row.label}` : `Edit ${sent.length} cells`,
-          onWorkOutcome,
-        )),
-      );
+    const planned = planSheetCommit(all, edits, { targetOf, lockOf, settingLock, closed });
+    if (!planned.ok) {
+      const next = gridRefusalOf(planned.refused);
+      setRefusal(next);
+      if (next) onWorkOutcome?.({ ok: false, stale: false, error: next.reason });
+      return;
+    }
+    if (!work || !planned.sent.length) return;
+    const refused = await stageGridEdits(work, planned.sent, planned.label, onWorkOutcome);
     setRefusal(
       (was) =>
         gridRefusalOf(refused) ??
         (was && edits.some((edit) => edit.rowId === was.rowId) ? null : was),
     );
   };
+
+  const activeRow = active?.column.key === "value" ? active.row : null;
+  const activeLock = activeRow ? lockOf(activeRow) : null;
+  const activeStaged = activeRow
+    ? Boolean(stagedSetting(activeRow) ?? activeRow.cell.pending)
+    : false;
 
   const note = said ? (
     <p role="note" className="min-w-0 text-ink-2" data-sheet-note="">
@@ -311,14 +419,36 @@ export function Sheet({
         </p>
       ) : null}
       {note}
-      <Button
-        kind="quiet"
-        pressed={typedOnly}
-        label={typedOnly ? "Show every cell" : "Show typed cells only"}
-        onPress={() => setTypedOnly(!typedOnly)}
-      >
-        typed only ({typed.length})
-      </Button>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button
+          kind="quiet"
+          pressed={typedOnly}
+          label={typedOnly ? "Show every cell" : "Show typed cells only"}
+          onPress={() => setTypedOnly(!typedOnly)}
+        >
+          typed only ({typed.length})
+        </Button>
+        {activeRow && (
+          <>
+            <Button
+              kind="quiet"
+              label={`Drop draft for ${activeRow.label}`}
+              refusal={activeLock ?? (activeStaged ? null : "No draft staged on this cell")}
+              onPress={() => gridRef.current?.clearSelection("drop-draft")}
+            >
+              Drop draft
+            </Button>
+            <Button
+              kind="quiet"
+              label={`Clear value for ${activeRow.label}`}
+              refusal={activeLock}
+              onPress={() => gridRef.current?.clearSelection("clear")}
+            >
+              Clear value
+            </Button>
+          </>
+        )}
+      </div>
       {!all.length ? (
         <Empty story="scope" exit="Open a subject to list its cells">
           Nothing on this sheet yet
@@ -329,6 +459,7 @@ export function Sheet({
         </Empty>
       ) : (
         <Grid
+          ref={gridRef}
           ariaLabel="Sheet cells"
           className="w-full"
           height={`min(${30 + shown.length * 24}px, 70dvh)`}
@@ -337,6 +468,12 @@ export function Sheet({
           getRowId={(row) => row.id}
           getCell={cellOf}
           onCommit={commit}
+          onUndo={onUndo}
+          onRefusal={(next) => {
+            setRefusal(next);
+            onWorkOutcome?.({ ok: false, stale: false, error: next.reason });
+          }}
+          onActiveCellChange={setActive}
           refusal={refusal}
           rowAttrs={({ cell, label }) => ({
             "data-subject": undefined,

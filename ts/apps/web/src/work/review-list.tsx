@@ -1,4 +1,13 @@
 import { useState } from "react";
+import {
+  HOME_SETTINGS_FILE,
+  PARAMETER_VALUES_ROUTE,
+  cellEditVersion,
+  type CellTarget,
+  type CellWrite,
+  type SettingTier,
+  type WorkKey,
+} from "@pe/host-contracts/agent";
 import { diffCell } from "@pe/host-contracts/agent/cell-kind";
 import { Button, ValueDiff } from "@pe/ui/write";
 import { workCell } from "./cell-handle";
@@ -6,6 +15,47 @@ import { proposals, type CellWords, type Proposal } from "./cell-words";
 import type { WorkDoor, WorkOutcome } from "./use-work";
 
 const count = (n: number) => `${n} ${n === 1 ? "value" : "values"}`;
+
+function settingTargetOf(key: WorkKey, path: Proposal["path"]): CellTarget | null {
+  if (key.binding !== "file" || key.route !== "settings") return null;
+  if (path[0] !== "fields" || path.length < 2) return null;
+  const owner = HOME_SETTINGS_FILE.exec(key.file.path)?.[1];
+  if (!owner) return null;
+  const tier: SettingTier | null =
+    key.file.home === "user" || key.file.home === "firm"
+      ? key.file.home
+      : key.file.home.startsWith("project:")
+        ? "project"
+        : null;
+  if (!tier) return null;
+  const pointer = path[1]!;
+  const segments = pointer
+    .replace(/^\//, "")
+    .split("/")
+    .filter(Boolean)
+    .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"));
+  if (!segments.length) return null;
+  return { at: "setting", tier, owner, path: segments };
+}
+
+export function reviewTarget(key: WorkKey, item: Proposal): CellTarget {
+  if (key.route === PARAMETER_VALUES_ROUTE && item.target) {
+    return { at: "parameter", canonical: item.target };
+  }
+  return settingTargetOf(key, item.path) ?? workCell(key.route, item.path);
+}
+
+export function reviewWrites(
+  key: WorkKey,
+  items: readonly Proposal[],
+  review: "accept" | "reject",
+): CellWrite[] {
+  return items.map((item) => ({
+    target: reviewTarget(key, item),
+    review,
+    expectedVersion: cellEditVersion(item.edit),
+  }));
+}
 
 export function unreviewedNote(doc: unknown, where = ""): string | null {
   const waiting = proposals(doc).flat().length;
@@ -41,12 +91,7 @@ export function ReviewList({
           busy={busy}
           onPress={async () => {
             setBusy(true);
-            onOutcome(
-              await work.edit(
-                items.map(({ path }) => ({ target: workCell(key.route, path), review })),
-                `${verb} ${name}`,
-              ),
-            );
+            onOutcome(await work.edit(reviewWrites(key, items, review), `${verb} ${name}`));
             setBusy(false);
           }}
         >
@@ -68,8 +113,10 @@ export function ReviewList({
               {items.length > 1 && verdicts(items, `all ${count(items.length)}`, " all")}
             </div>
             <ul className="grid gap-1">
-              {items.map(({ path, edit }) => {
+              {items.map((item) => {
+                const { path, edit, parameterName } = item;
                 const kind = words.kind(path);
+                const label = words.label(path, parameterName ? [parameterName] : []);
                 const { prior } = edit;
                 const before = prior ? (prior.delete ? null : prior.value) : current(path);
                 const after = edit.delete ? undefined : edit.value;
@@ -84,14 +131,14 @@ export function ReviewList({
                     className="flex flex-wrap items-baseline gap-1"
                   >
                     <span className="grid flex-1">
-                      <span className="font-strong">{words.label(path)}</span>
+                      <span className="font-strong">{label}</span>
                       {changes.length === 0 && <span>Already {kind.display(after)}</span>}
                       {changes.map((change) => (
                         <span key={change.path.join()} data-review-change>
                           {change.path.length > 0 && `${change.path.join(" · ")}: `}
                           <ValueDiff
                             from={change.before ?? (before === undefined ? "not read" : "none")}
-                            to={change.after ?? "removed"}
+                            to={change.after ?? (edit.delete ? "cleared" : "removed")}
                           />
                         </span>
                       ))}
@@ -103,7 +150,7 @@ export function ReviewList({
                         </span>
                       )}
                     </span>
-                    {verdicts([{ path, edit }], words.label(path))}
+                    {verdicts([item], label)}
                   </li>
                 );
               })}
