@@ -20,6 +20,8 @@ const doc1: DocumentActTarget = { key: local1, fence: basis(1).fence };
 const doc2: DocumentActTarget = { key: local2, fence: basis(2).fence };
 
 const makeAuthorityDb = (db: CoreDb): AuthorityDb["Service"] => ({
+  incarnation: "test-incarnation",
+  fence: Effect.succeed({ open: true as const, discardedAt: null }),
   read: (run) => Effect.sync(() => run(db)),
   tx: (_name, run) => Effect.sync(() => run(db)),
 });
@@ -30,16 +32,19 @@ const emptyJournal = {
 
 const fakeNative =
   (
-    byKey: Readonly<Record<string, ReadonlyArray<{ elementId: number; name: string }>>>,
+    byKey: Readonly<
+      Record<string, ReadonlyArray<{ elementId: number; name: string; effectiveIdentity?: string }>>
+    >,
   ): TurnElementNamesNativeRead<never, never> =>
   (_op, req, target) => {
-    const requested = req.query.kind === "ElementReferences" ? req.query.elementIds : [];
+    const requested = req.query?.kind === "ElementReferences" ? (req.query.elementIds ?? []) : [];
     const entries = (byKey[target.key] ?? [])
       .filter((entry) => requested.includes(entry.elementId))
       .map((entry) => ({
         elementId: entry.elementId,
         elementUniqueId: `uid-${entry.elementId}`,
         name: entry.name,
+        ...(entry.effectiveIdentity ? { effectiveIdentity: entry.effectiveIdentity } : {}),
       }));
     return Effect.succeed({
       target: { ranOn: target },
@@ -75,7 +80,7 @@ effectTest("resolves element names from turn receipt, thread fallback, and live 
 
     const native = fakeNative({
       [doc1.key]: [
-        { elementId: 4831355, name: "IU-5" },
+        { elementId: 4831355, name: "PVA-A12AA7", effectiveIdentity: "IU-5" },
         { elementId: 5000001, name: "Shared-A" },
       ],
       [doc2.key]: [{ elementId: 5000001, name: "Shared-B" }],

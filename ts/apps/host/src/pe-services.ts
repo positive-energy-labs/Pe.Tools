@@ -512,7 +512,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
                 target: { kind: "document", key: target.key, fence: target.fence },
               })
               .pipe(
-                Effect.map((value) => ({ value, target: { ranOn: target } })),
+                Effect.map((answer) => ({ value: answer.body, target: { ranOn: target } })),
                 Effect.provide(FeedDepsNoopLayer),
               ),
           () => fleet.roster.pipe(Effect.map((roster) => roster.documents.map((doc) => doc.act))),

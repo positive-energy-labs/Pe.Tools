@@ -44,6 +44,7 @@ const nativeNamesSchema = z.object({
         elementId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
         elementUniqueId: z.string().min(1).max(TURN_ELEMENT_UNIQUE_ID_MAX_LENGTH),
         name: z.string().max(TURN_ELEMENT_NAME_MAX_LENGTH),
+        effectiveIdentity: z.string().max(TURN_ELEMENT_NAME_MAX_LENGTH).optional(),
       }),
     )
     .max(TURN_ELEMENT_NAMES_LIMIT),
@@ -114,17 +115,18 @@ const readTurnElementNames = Effect.fn("TurnElementNames.resolve")(function* <E,
             .map((entry) => ({ ...entry, target: batch!.target })),
         );
         const hit = hits[0];
+        const label = hit?.effectiveIdentity?.trim() || hit?.name.trim() || "";
         entries.set(
           elementId,
           hits.length > 1
             ? { state: "ambiguous", elementId }
-            : hit && hit.name.trim()
+            : hit && label
               ? {
                   state: "resolved",
                   elementId,
                   target: hit.target,
                   uniqueId: hit.elementUniqueId,
-                  name: hit.name.trim(),
+                  name: label,
                 }
               : { state: "unresolved", elementId, reason: "missing" },
         );
