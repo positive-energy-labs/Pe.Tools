@@ -4,7 +4,7 @@ import { projectWorks } from "../src/journal/work-timeline.ts";
 
 const DOC = "doc:rvt-1" as DocumentKey;
 const WORK: WorkKey = { binding: "document", route: "families", target: DOC };
-const CALLER = { kind: "human" as const, id: "user-1", sessionId: "session-1" };
+const CALLER = { kind: "human" as const, via: "local" as const, login: "user-1" };
 const AUTHOR = "human:user-1";
 
 function makeWork() {
@@ -72,6 +72,7 @@ describe("projectWorks incomplete receipt barriers", () => {
     expect(
       editRows.every(
         (r) =>
+          r.kind === "edit" &&
           r.state === "blocked" &&
           r.blockedBy !== undefined &&
           "receipt" in r.blockedBy &&
@@ -88,6 +89,7 @@ describe("projectWorks incomplete receipt barriers", () => {
     expect(
       editRows.every(
         (r) =>
+          r.kind === "edit" &&
           r.state === "blocked" &&
           r.blockedBy !== undefined &&
           "receipt" in r.blockedBy &&
@@ -99,7 +101,7 @@ describe("projectWorks incomplete receipt barriers", () => {
   it("only barriers retired paths when incomplete receipt has array retirements", () => {
     const result = projectWorks(
       [makeWork()],
-      [makeIncompleteReceipt([{ work: WORK, paths: [["a"]] }])],
+      [makeIncompleteReceipt([{ work: WORK, route: WORK.route, paths: [["a"]] }])],
       AUTHOR,
     );
     expect(result.undo?.refusal).toBeNull();
