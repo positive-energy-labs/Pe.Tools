@@ -90,7 +90,7 @@ interface PumpParamState {
   readOnlyReason?: string;
 }
 
-function createPumpWorld() {
+function createPumpWorld(partial = false) {
   const params = new Map<string, PumpParamState>();
   const put = (entry: PumpParamState) => {
     params.set(`${entry.uniqueId}:${entry.parameterId}`, entry);
@@ -498,11 +498,13 @@ function createPumpWorld() {
         applyCalls++;
         return {
           dryRun: false,
-          applied: edits.length,
+          applied: partial ? edits.length - 1 : edits.length,
           documentKey: DOC_KEY,
           results: edits.map(({ uniqueId, parameterId, value, expected }, index) => {
             const current = observe(uniqueId!, parameterId!);
             expect(expected?.rawValue).toBe(current.rawValue);
+            if (partial && parameterId === PARAM_MARK)
+              return { index, ok: false, current, error: "Locked" };
             const entry = getEntry(uniqueId!, parameterId!);
             const rawNext = String(value ?? "").trim();
             entry.value = entry.unit
@@ -512,7 +514,10 @@ function createPumpWorld() {
               index,
               ok: true,
               current,
-              kept: observe(uniqueId!, parameterId!),
+              kept:
+                partial && parameterId === PARAM_DESIGN_FLOW
+                  ? null
+                  : observe(uniqueId!, parameterId!),
               canPutBack: true,
             };
           }),
@@ -855,11 +860,14 @@ test("replaceable-view proof: removing the built-in Sheet route still lets equip
     };
 
     const planRow = await act("sheet.plan", {
+      targets: [canonicalTargetKey(TARGET_P1_COMMENTS)],
       work: { key: workKey, revision: revAfterComment },
     });
     expect(planRow.state, JSON.stringify(planRow)).toBe("succeeded");
 
     const applyRow = await act("sheet.apply", {
+      previewRef: planRow.id,
+      targets: [canonicalTargetKey(TARGET_P1_COMMENTS)],
       work: { key: workKey, revision: revAfterComment },
     });
     expect(applyRow.state, JSON.stringify(applyRow)).toBe("succeeded");
@@ -895,31 +903,34 @@ test("replaceable-view proof: removing the built-in Sheet route still lets equip
       authorization: "Bearer pea-bearer",
       "content-type": "application/json",
     });
+    const decision = {
+      kind: "value",
+      key: decisionKey({
+        product: "equipment-schedule",
+        cell: "DesignHead",
+        subject: `UniqueId:${PUMP_TYPE_CHW}`,
+      }),
+      label: "Design Head",
+      value: "52 ft",
+      why: "Hydraulic calculation updated for coil pressure drop",
+      citations: [
+        {
+          text: "Pump Curve Sheet M-601: 125 GPM @ 52 ft head",
+          label: "Sheet M-601",
+        },
+      ],
+    };
     const recorded = await pea.callTool("pe_do", {
       key: "op:decisions.record",
       documentKey: DOC_KEY,
-      input: {
-        decision: {
-          kind: "value",
-          key: decisionKey({
-            product: "equipment-schedule",
-            cell: "DesignHead",
-            subject: `UniqueId:${PUMP_TYPE_CHW}`,
-          }),
-          label: "Design Head",
-          value: "52 ft",
-          why: "Hydraulic calculation updated for coil pressure drop",
-          citations: [
-            {
-              text: "Pump Curve Sheet M-601: 125 GPM @ 52 ft head",
-              label: "Sheet M-601",
-            },
-          ],
-        },
-        saw: [],
-      },
+      input: { decision, saw: [] },
     });
     expect(recorded.parsed, recorded.text).toMatchObject({ ok: true });
+    const [proposal] = (await act("decisions.read", { key: decision.key })).result.decisions;
+    expect(proposal.waiting.decision.value).toBe("52 ft");
+    expect(await act("decisions.record", { decision, saw: proposal.replaces })).toMatchObject({
+      state: "succeeded",
+    });
   } finally {
     retireContext(humanCtx);
     await hostA.close();
@@ -987,4 +998,52 @@ test("replaceable-view proof: removing the built-in Sheet route still lets equip
   await clickReady(page, input, '[data-action="put-back"]');
   await clickReady(page, input, '[data-action="confirm-put-back"]');
   await expect.poll(() => world.getValue(PUMP_1, PARAM_COMMENTS)).toBe("Primary CHW");
+});
+
+test("pe.parameters returns each committed, refused and unread target", async () => {
+  const world = createPumpWorld(true);
+  const host = await bootHost({
+    exchange: world.exchange,
+    asksProjectHome: true,
+    setupHomes: setupEquipmentPodHomes,
+  });
+  onTestFinished(() => host.close());
+  const browser = await openBrowser({ mode: "headless" });
+  onTestFinished(() => browser.close());
+  const page = await browser.page();
+  await page.send("Page.navigate", {
+    url: `${host.baseUrl}/pages/equipment-schedule--table/?target=${DOC_KEY}&session=${SESSION_ID}&surface=revit-strip`,
+  });
+  await expect
+    .poll(() => page.evaluate(() => Boolean(document.querySelector('[data-grid-cell="0:1"]'))))
+    .toBe(true);
+  const edits = [
+    { target: TARGET_P1_COMMENTS, text: "Note" },
+    { target: TARGET_P2_MARK, text: "P-2B" },
+    { target: TARGET_CHW_FLOW, text: "125" },
+  ];
+  const result = await page.send("Runtime.evaluate", {
+    expression: `(async()=>{
+      const work=await pe.parameters();
+      try{
+        const staged=await work.stage(${JSON.stringify(edits)},"Write three targets");
+        if(!staged.ok)return staged;
+        const plan=await work.plan({targets:${JSON.stringify(edits.map((e) => canonicalTargetKey(e.target)))}});
+        return (await work.apply(plan)).targets;
+      }finally{work.dispose()}
+    })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  expect(result.result.value, result.result.description).toEqual(
+    expect.arrayContaining(
+      edits.map(({ target }, index) => ({
+        path: ["targets", canonicalTargetKey(target), "edit"],
+        state: ["committed", "refused", "unknown"][index],
+      })),
+    ),
+  );
+  expect(world.getValue(PUMP_1, PARAM_COMMENTS)).toBe("Note");
+  expect(world.getValue(PUMP_2, PARAM_MARK)).toBe("P-2");
+  expect(world.getApplyCalls()).toBe(1);
 });

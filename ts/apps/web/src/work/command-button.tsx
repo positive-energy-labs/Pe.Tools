@@ -4,12 +4,23 @@ import type { z } from "zod";
 import { Button, type CommandName, type Outcome } from "@pe/ui/write";
 import { useCommand, type CommandOutcome, type CommandRef } from "./use-command";
 
-export const said = (o: CommandOutcome): Outcome | null =>
-  o.kind === "done"
-    ? { kind: "ok", text: "written" }
-    : o.kind === "failed"
-      ? { kind: "error", text: o.error }
-      : null;
+export function said(o: CommandOutcome): Outcome | null {
+  if (o.kind === "detached")
+    return { kind: "advisory", text: "Outcome unknown. Check the receipt before writing again." };
+  const rows = o.targets ?? [];
+  const detail = rows
+    .map(({ path, state }) => [path.filter((p) => p !== "edit").join(" / "), state].join(" · "))
+    .join("\n");
+  const summary = [...new Set(rows.map((r) => r.state))]
+    .map((state) => `${rows.filter((r) => r.state === state).length} ${state}`)
+    .join(" · ");
+  const error = o.kind === "failed" ? o.error : null;
+  return {
+    kind: error ? "error" : rows.some((r) => r.state !== "committed") ? "refused" : "ok",
+    text: [error, summary].filter(Boolean).join(" · ") || "Completed",
+    detail,
+  };
+}
 
 interface PlannedWork {
   readonly key: WorkKey | null;

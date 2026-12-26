@@ -9,7 +9,7 @@ import { putBackInput } from "@pe/host-contracts/put-back-input";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { RevitDetailParameterValues } from "@pe/host-contracts/generated";
 import type { ActionReceipt } from "@pe/host-contracts/agent";
-import { RevitRead } from "@pe/host-core";
+import { RevitRead, parameterVerdicts } from "@pe/host-core";
 import type { Refused, RetirementCellSpec, StepDispatched, StepRunner } from "@pe/host-core";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -24,7 +24,7 @@ import {
 type Opening = Effect.Success<ReturnType<typeof openProductDocument>>;
 type Prepared<V> = {
   readonly request: { readonly values: readonly V[] };
-  readonly staged: RetirementCellSpec | undefined;
+  readonly staged: RetirementCellSpec[];
 };
 const MOST_AT_ONCE = 500;
 type WriteArgs<D> = Parameters<typeof productWorkWrite<D, Prepared<unknown>>>;
@@ -85,7 +85,6 @@ const restoreEdits = (values: readonly WrittenCell[]) =>
   }));
 
 const DETAIL = "revit.detail.parameter-values";
-const putBackAnswers = z.object({ values: z.array(z.object({ putBack: z.boolean() })) });
 
 export const planParameterValues = Effect.fn("Product.planParameterValues")(function* (
   target: Opening["target"],
@@ -163,6 +162,7 @@ export const putBackWrite = <D, V extends WrittenCell>({
       request: Prepared<V>["request"],
       opening: Opening,
       step: StepRunner,
+      cells: RetirementCellSpec[],
     ) => Effect.Effect<StepDispatched, Refused>;
     readonly settled: (opening: Opening) => Effect.Effect<unknown>;
   };
@@ -181,17 +181,14 @@ export const putBackWrite = <D, V extends WrittenCell>({
       const receipts = yield* ctx.readReceipts({ document: ctx.act.key });
       const values = yield* takeWritten(work.route, receipts, cellsOf, asked.values);
       const evidence = yield* planParameterValues(ctx.target, contract.key, restoreEdits(values));
-      return { request: { values }, evidence, staged: ctx.bindEdit(["putBack"]) };
+      return { request: { values }, evidence, staged: ctx.bindEdit(["putBack"], "put-back") };
     }),
     restore &&
       (({ request, staged }, opening, step) =>
         Effect.gen(function* () {
-          const answer = yield* restore.send(request, opening, step);
+          const answer = yield* restore.send(request, opening, step, staged);
           const value = yield* stepResult(answer);
           yield* restore.settled(opening);
-          const { values } = yield* productDecode(putBackAnswers, value, "native.result");
-          if (staged && values.length === request.values.length && values.every((v) => v.putBack))
-            yield* step.retire([staged], { kind: "op-attempt", stepId: answer.stepId });
           return { value };
         })),
   );
@@ -215,9 +212,9 @@ export const writtenCells = (commands: {
         : [];
     for (const { ok, current: was, kept: wrote, canPutBack } of results) {
       if (!ok || !was) continue;
-      if (putBack) yield { act: "put-back", value: { wrote: was }, answer: { putBack: true } };
-      else if (wrote) yield { act: "write", value: { was, wrote }, canPutBack };
-      else yield { act: "unread", value: { wrote: was } };
+      if (!wrote) yield { act: "unread", value: { wrote: was } };
+      else if (putBack) yield { act: "put-back", value: { wrote: was }, answer: { putBack: true } };
+      else yield { act: "write", value: { was, wrote }, canPutBack };
     }
   };
 
@@ -227,11 +224,12 @@ export const putBackParameterValues =
     { values }: Prepared<WrittenCell>["request"],
     { sessionId, act }: Pick<Opening, "sessionId" | "act">,
     step: StepRunner,
+    cells: RetirementCellSpec[],
   ): Effect.Effect<StepDispatched, Refused> =>
     Effect.gen(function* () {
       const edits = restoreEdits(values);
       const body = { edits, transactionName, expectedDocumentKey: act.key };
-      const sent = yield* step.native({ key: APPLY, body, sessionId, target: act });
+      const sent = yield* step.native({ key: APPLY, body, sessionId, target: act, cells });
       if (sent.outcome.kind !== "succeeded") return sent;
       const schema = nativeResponseSchema(APPLY);
       const { results, dryRun, documentKey } = yield* productDecode(
@@ -241,9 +239,10 @@ export const putBackParameterValues =
       );
       if (dryRun || (documentKey != null && documentKey !== act.key))
         return yield* productRefusal("Revit did not confirm the write document.", "document.stale");
+      const states = parameterVerdicts(body, sent.outcome.result);
       const answers = values.map((value, index) => {
         const result = results[index];
-        const ok = result?.index === index && result.ok;
+        const ok = states[index] === "committed";
         const { error, current, kept } = result ?? {};
         const now = (ok ? kept : current) ?? null;
         return { ...value, putBack: ok, reason: error ?? null, current: now };

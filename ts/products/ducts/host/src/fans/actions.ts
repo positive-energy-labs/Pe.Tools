@@ -33,7 +33,6 @@ import { workLayer } from "../ducts-inputs.ts";
 
 import {
   scopeApplyRequest,
-  appliedCellPaths,
   fanApplyRows,
   fanWriteCells,
   type FanApplyRows,
@@ -282,13 +281,12 @@ export const fanLosses = ductActionBody(
       key: "ducts.apply",
       native: "ducts.apply.plan",
       refusePlan: (value) => lossPlanRefusal((value as DuctsApply.Res.Response).writes),
-      retires: (input, value, subjects, cells) =>
-        appliedCellPaths(
-          input as unknown as DuctsApplyInput,
-          value as DuctsApply.Res.Response,
-          subjects,
-          cells,
-        ),
+      proof: ([field, subject], subjects, input) => {
+        const row = fanApplyRows.find((r) => r.cell === field);
+        const id = Number(subjects[String(subject)]);
+        if (row && (input as unknown as DuctsApplyInput)[row.rows].some((r) => r.id === id))
+          return { kind: row.kind, id };
+      },
     },
   },
   product.tool,

@@ -204,6 +204,7 @@ export async function bootRooms(options: {
   readonly person?: string;
   readonly refusal?: () => string | null;
   readonly isolatedRoot?: string;
+  readonly transport?: (base: ExchangeFn) => ExchangeFn;
   readonly webRoot?: string;
   readonly runner?: Layer.Layer<RhvacRunner>;
   readonly native?: Native;
@@ -212,7 +213,9 @@ export async function bootRooms(options: {
   const person = options.person ?? "ana@firm";
   const asked: { key: string; body: unknown }[] = [];
   const host = await bootHost({
-    exchange: roomsExchange(options.plans, asked, person, options.native),
+    exchange: (options.transport ?? ((base) => base))(
+      roomsExchange(options.plans, asked, person, options.native),
+    ),
     rhvacRunner: options.runner ?? fileRunner(options.refusal),
     mcpSessions: new Map([["pea-bearer", PEA]]),
     ...(options.isolatedRoot && { isolatedRoot: options.isolatedRoot }),
@@ -280,9 +283,10 @@ export async function bootRooms(options: {
   const act = async (key: string, input: object, id: string = randomUUID()) => {
     const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
     const sent = await post("/actions", { id, key, target, input });
-    if (sent.status !== 202 && sent.status !== 200) return { state: "refused", error: sent.text };
+    if (sent.status !== 202 && sent.status !== 200)
+      return { id, state: "refused", error: sent.text };
     const receipt = (await settle(host.journal.wait(id))) as { state: string; error?: string };
-    return { state: receipt.state, error: receipt.error ?? "" };
+    return { id, state: receipt.state, error: receipt.error ?? "" };
   };
   return {
     ...host,

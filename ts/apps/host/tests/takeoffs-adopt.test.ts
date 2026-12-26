@@ -42,6 +42,9 @@ test("Takeoffs adopts the accepted name and rejects the suggested tag. Neither c
     expect(await user.act("person", "takeoffs.adopt", { previewRef: plan.id })).toMatchObject({
       state: "succeeded",
     });
+    const after = await host.doc("takeoffs");
+    expect(after.adoptName[key]?.edit).toBeUndefined();
+    expect(after.adopt[key]?.edit).toBeUndefined();
     expect(sent).toMatchObject([{ items: [{ name: "Pea lobby", systemTag: "" }] }]);
   } finally {
     await host.close();

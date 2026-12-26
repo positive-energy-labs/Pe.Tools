@@ -47,6 +47,7 @@ interface Prepared {
 }
 interface Options {
   readonly retire?: boolean;
+  readonly proof?: boolean;
   readonly perFamily?: boolean;
   readonly recover?: boolean;
   readonly refuseFirst?: boolean;
@@ -88,6 +89,7 @@ const makeCommand = (key: string, options: Options = {}) => {
             for (const path of cells("a", "b", "c")) {
               edits.push({
                 work: familiesWork,
+                ...(options.proof && { proof: "success" as const }),
                 consumedAt: revision,
                 path,
                 valueHash: valueHashOf(valueAt(doc, path)),
@@ -121,6 +123,7 @@ const makeCommand = (key: string, options: Options = {}) => {
               body: { n: prepared.input.n ?? 0 },
               target: { key: DOC, fence },
               requestId: rid,
+              cells: options.proof ? prepared.edits : [],
             });
             const swallowed = options.swallowed;
             const sent = swallowed
@@ -142,7 +145,7 @@ const makeCommand = (key: string, options: Options = {}) => {
             stepId = sent.stepId;
           }
           if (options.interruptAfter) return yield* Effect.interrupt;
-          if (stepId && !options.swallowed)
+          if (stepId && !options.swallowed && !options.proof)
             yield* step.retire(confirmations(prepared.edits, result), {
               kind: "op-attempt",
               stepId,
@@ -416,7 +419,7 @@ describe("ActionJournal.execute on in-process hosts", () => {
         const host = yield* bootHost("host-a");
         const journal = Context.get(host.ctx, ActionJournal);
         yield* seedWork(host);
-        const { command, calls } = makeCommand("parked", { retire: true });
+        const { command, calls } = makeCommand("parked", { retire: true, proof: true });
         host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
         const parked = yield* execute(host, command, { rids: ["park-1"] }, { id: "park-1" });
 
@@ -431,8 +434,8 @@ describe("ActionJournal.execute on in-process hosts", () => {
         yield* journal.reconcile();
         const settled = yield* journal.wait("park-1");
         expect(settled.state).toBe("succeeded");
-        expect(settled.retirements).toEqual([]);
-        expect(yield* workDoc(host)).toEqual({ cells: { a: 1, b: 2, c: 3 } });
+        expect(settled.retirements).toMatchObject([{ paths: cells("a", "b", "c") }]);
+        expect(yield* workDoc(host)).toEqual({ cells: {} });
         expect(host.reads).toEqual(["park-1"]);
         expect(host.sent).toEqual(["park-1"]);
         expect(host.controls.revit.executionCount(SESSION, "park-1")).toBe(1);
@@ -486,7 +489,7 @@ describe("ActionJournal.execute on in-process hosts", () => {
       const db = Context.get(host.ctx, AuthorityDb);
       const { command: commandRow } = peDbSchema;
       yield* seedWork(host);
-      const { command } = makeCommand("parked", { retire: true });
+      const { command } = makeCommand("parked", { retire: true, proof: true });
       const id = "historical-retirement";
       host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
       expect(yield* execute(host, command, { rids: [id] }, { id })).toMatchObject({
@@ -974,7 +977,7 @@ describe("ActionJournal.execute on in-process hosts", () => {
           reached: yield* Deferred.make<void>(),
           resume: yield* Deferred.make<void>(),
         };
-        const { command } = makeCommand("long", { retire: true, pause });
+        const { command } = makeCommand("long", { retire: true, pause, proof: true });
         booted.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
         yield* execute(booted, command, { rids: ["long-1"] }, { id: "long", wait: false });
         yield* Deferred.await(pause.reached);
@@ -985,12 +988,12 @@ describe("ActionJournal.execute on in-process hosts", () => {
         const after = (yield* as(host, human)(journal.read({ id: "long" })))[0]!;
         expect(after.steps[0]).toMatchObject({ state: "succeeded" });
         expect(after).toMatchObject({
-          state: "unknown",
-          retirements: "unrecorded",
+          state: "incomplete",
+          retirements: [{ paths: cells("a", "b", "c") }],
           error: expect.stringContaining("stopped before this command finished"),
         });
         expect((yield* attempts(host, "long"))[0]).toMatchObject({ state: "succeeded" });
-        expect(yield* workDoc(host)).toEqual({ cells: { a: 1, b: 2, c: 3 } });
+        expect(yield* workDoc(host)).toEqual({ cells: {} });
         expect(host.controls.revit.executionCount(SESSION, "long-1")).toBe(1);
       }),
   );

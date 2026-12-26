@@ -209,3 +209,16 @@ test("a second preview between the two steps of Put back does not change what go
     await host.close();
   }
 });
+
+test("Pea gets the refused and committed room targets on the same receipt", async () => {
+  const { applied } = await planThenApply(byPea, "with-id");
+  expect(JSON.parse(applied)).toMatchObject({
+    ok: false,
+    result: {
+      targets: expect.arrayContaining([
+        { path: ["name", regionCode(KITCHEN), "edit"], state: "committed" },
+        { path: ["name", regionCode(HALL), "edit"], state: "refused" },
+      ]),
+    },
+  });
+});

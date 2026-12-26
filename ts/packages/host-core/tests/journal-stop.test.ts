@@ -370,10 +370,8 @@ describe("journal + Stop on two in-process hosts", () => {
           {
             work: familiesWork,
             route: "families",
-            paths: [
-              ["cells", "A"],
-              ["cells", "C"],
-            ],
+            paths: [["cells", "A"]],
+            changed: [["cells", "C"]],
           },
         ]);
 

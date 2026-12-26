@@ -138,6 +138,7 @@ const retirement = z.strictObject({
   work: workKeySchema,
   route: z.string().min(1),
   paths: z.array(workPathSchema),
+  changed: z.array(workPathSchema).optional(),
 });
 const actionRetirementsSchema = z.array(retirement);
 const retirementState = z.union([
@@ -152,6 +153,21 @@ export const writeEvidenceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("op-attempt"), stepId: z.string().min(1) }),
   z.strictObject({ kind: z.literal("home-write"), seq: posInt, sha256: hexSha.nullable() }),
 ]);
+const cellProof = z.union([
+  z.literal(["success", "heal", "put-back", "refused"]),
+  z.strictObject({ parameter: nonNeg }),
+  z.strictObject({ families: z.array(z.string()).min(1), converged: z.boolean() }),
+  z.strictObject({ kind: z.string(), id: z.number().optional() }),
+  z.strictObject({ uniqueId: z.string(), field: z.string(), value: z.json() }),
+  z.strictObject({ adopted: z.string() }),
+  z.strictObject({ updated: nonNeg }),
+]);
+export type CellProof = z.infer<typeof cellProof>;
+const targetOutcome = z.strictObject({
+  path: workPathSchema,
+  state: z.enum(["committed", "refused", "unknown"]),
+});
+export type TargetOutcome = z.infer<typeof targetOutcome>;
 const boundRetirementOf = <W extends z.ZodType>(work: W) =>
   z.strictObject({
     mode: z.enum(["tokens", "legacy-plan"]),
@@ -159,6 +175,7 @@ const boundRetirementOf = <W extends z.ZodType>(work: W) =>
     cells: z.array(
       z.strictObject({
         stepId: z.string().min(1).optional(),
+        proof: cellProof.optional(),
         work,
         consumedAt: nonNeg,
         path: workPathSchema,
@@ -173,6 +190,7 @@ const boundRetirement = boundRetirementOf(workKeySchema);
 
 const actionAttempt = z.object({
   retirements: retirementState,
+  targets: z.array(targetOutcome).optional(),
   snapshots: z.array(timelineSnapshotSchema).optional(),
   emitted: z.array(captureRefSchema).optional(),
   previewRef: z.string().min(1).optional(),

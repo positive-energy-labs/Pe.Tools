@@ -7,6 +7,7 @@ import { product } from "@pe/ducts-contract/product/fans";
 import { Effect } from "effect";
 import { afterEach, expect, test } from "vite-plus/test";
 import { DOC_KEY } from "./action-host.ts";
+import { lossyTransport } from "./late-reply.ts";
 import { settle } from "./effect-test.ts";
 import { bootFans, fanWorld } from "./fans-put-back-world.ts";
 
@@ -135,9 +136,15 @@ const puttingBack = (key: "fans.plan-put-back" | "fans.put-back") =>
     }),
   });
 
-async function boot(held: Record<string, Held>) {
+async function boot(held: Record<string, Held>, loss?: ReturnType<typeof lossyTransport>) {
   const world = parameterWorld(held);
-  host = await bootFans(fanWorld(null, {}, world.native));
+  const model = fanWorld(null, {}, world.native);
+  const revit = loss ? { ...model, exchange: loss.wrap(model.exchange) } : model;
+  host = await bootFans(revit);
+  const restart = async () => {
+    await host.close();
+    host = await bootFans(revit, undefined, host.root);
+  };
   const written = async () => {
     const receipts = await settle(host.journal.read({ document: DOC_KEY }));
     return latestWritten(receipts, cellsOf);
@@ -159,7 +166,7 @@ async function boot(held: Record<string, Held>) {
       previewRef: plan.id,
     });
   };
-  return { ...world, written, putBack, planBack };
+  return { ...world, written, putBack, planBack, restart };
 }
 
 test("values written by a schedule cell and by name go back one by one, and only where nobody changed them", async () => {
@@ -213,6 +220,12 @@ test("values written by a schedule cell and by name go back one by one, and only
 
   const done = await world.putBack(["mark", "note", "hidden", "drop"].map(named));
   expect(done).toMatchObject({ state: "succeeded", retirements: [] });
+  expect(done.targets?.map((t) => t.state)).toEqual([
+    "refused",
+    "committed",
+    "committed",
+    "committed",
+  ]);
   expect((await host.doc()).putBack.edit).toBeDefined();
   expect(world.sent.at(-1)!.map(({ value, clear }) => value ?? { clear })).toEqual([
     "M-1",
@@ -271,3 +284,23 @@ test("put-back reads the live owner and rejects drift, deletion and duplicate se
   expect(world.sent).toHaveLength(1);
   expect(await world.written()).toHaveLength(1);
 });
+
+for (const unread of [false, true])
+  test(`recovered parameter put-back retires only with readback, unread=${unread}`, async () => {
+    const loss = lossyTransport(APPLY, undefined, 1);
+    const mark: Held = { raw: "M-1", text: true };
+    const world = await boot({ mark }, loss);
+    const first = await host.run(writing, [{ key: APPLY, edits: [world.editOf("mark", "M-2")] }]);
+    if (unread) mark.unread = true;
+    const back = await world.putBack([{ receipt: first.id, uniqueId: "mark" }]);
+    expect(back.state).toBe("unknown");
+    await world.restart();
+    loss.prove();
+    await settle(host.journal.reconcile());
+    const receipt = await settle(host.journal.wait(back.id));
+    expect(receipt.targets?.map((t) => t.state)).toEqual([unread ? "unknown" : "committed"]);
+    expect(Boolean((await host.doc()).putBack.edit)).toBe(unread);
+    expect(mark.raw).toBe("M-1");
+    expect(world.sent).toHaveLength(2);
+    expect(await world.written()).toEqual([]);
+  });

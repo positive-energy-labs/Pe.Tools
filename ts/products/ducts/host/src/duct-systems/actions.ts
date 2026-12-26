@@ -7,8 +7,6 @@ import { fanOf } from "@pe/ducts-domain/duct-systems/action-targets";
 
 import { productRefusal } from "@pe/host-internal/product-command";
 
-import type { DuctsHeal } from "@pe/host-contracts/generated";
-
 import {
   ductActionBody,
   type DuctActionPreparation,
@@ -35,27 +33,6 @@ const healSnapshot = Effect.fn("Ducts.healSnapshot")(function* (
     );
   return yield* read({ kind: "systems", systemIds });
 });
-
-function healedCellPaths(
-  input: Record<string, unknown>,
-  value: DuctsHeal.Res.Response,
-): string[][] {
-  if (value.previewOnly) return [];
-  const requested = input.groups as DuctsHeal.Req.DuctHealGroup[];
-  return requested?.length &&
-    requested.every((group) => {
-      const result = value.groups.find((item) => item.group === group.group);
-      return (
-        result?.outcome === "healed" &&
-        group.items.length > 0 &&
-        group.items.every((item) =>
-          result.items.some((outcome) => outcome.key === item.key && outcome.outcome === "healed"),
-        )
-      );
-    })
-    ? [["writeIntent"]]
-    : [];
-}
 
 const prepareHeal = Effect.fn("Ducts.prepareHeal")(function* ({
   intent,
@@ -105,7 +82,7 @@ export const heal = ductActionBody(
       rehearsalPlan: "ducts.plan-heal",
       intentPath: ["writeIntent"],
       refusePlan: null,
-      retires: (input, value) => healedCellPaths(input, value as DuctsHeal.Res.Response),
+      proof: () => "heal",
     },
   },
   ductSystems.tool,
@@ -124,7 +101,6 @@ export const assignFan = ductActionBody(
       native: "ducts.assign-fan.preview",
       rehearsalPlan: "ducts.plan-assign-fan",
       refusePlan: null,
-      retires: () => [],
     },
   },
   ductSystems.tool,

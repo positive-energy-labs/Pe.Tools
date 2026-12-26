@@ -2,9 +2,8 @@ import { workElementId } from "./work-subject.ts";
 import { decode } from "@pe/host-contracts/agent/subject-ref";
 import { fanWriteSegments, type FanWriteCell } from "@pe/ducts-contract/work-cells.neutral";
 import type { DuctsApplyInput, DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
-import type { WorkPath, Immutable } from "@pe/host-contracts/agent/route-types";
+import type { Immutable } from "@pe/host-contracts/agent/route-types";
 import type { FansDocument } from "@pe/ducts-contract/fans/fans";
-import type { DuctApplyResult } from "./types.ts";
 
 import type { DuctSnapshot } from "./types.ts";
 
@@ -50,26 +49,6 @@ const stagedCells = (doc: DuctsDesign | null) =>
   );
 
 export const pendingCount = (doc: DuctsDesign | null) => stagedCells(doc).length;
-
-export function appliedCellPaths(
-  input: DuctsApplyInput,
-  response: DuctApplyResult,
-  subjects: Readonly<Record<string, string>>,
-  cells: readonly (readonly [string, string])[],
-): WorkPath[] {
-  if (response.previewOnly) return [];
-  const succeeded = response.writes.filter(
-    (write) => write.outcome === "written" || write.outcome === "unchanged",
-  );
-  const has = (kind: string, id: number) =>
-    succeeded.some((write) => write.kind === kind && write.id === id);
-  const paths: WorkPath[] = [];
-  for (const { cell, rows, kind } of fanApplyRows)
-    for (const row of input[rows])
-      if (has(kind, row.id))
-        paths.push(...cells.filter(([s, key]) => s === cell && subjects[key] === String(row.id)));
-  return paths;
-}
 
 export function scopeApplyRequest(
   request: DuctsApplyInput,

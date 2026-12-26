@@ -22,6 +22,10 @@ import { bootHost, DOC_FENCE, DOC_KEY, jsonReply, SESSION_ID } from "./action-ho
 import { sheetExecutors } from "../src/slots/sheet.ts";
 import { settle } from "./effect-test.ts";
 
+import { lossyTransport } from "./late-reply.ts";
+import { latestWritten } from "@pe/host-contracts/put-back";
+import { writtenCells } from "@pe/host-internal/put-back";
+
 type Request = RevitApplyParameterValues.Req.Request;
 const targetOf = (stableTargetId: string) =>
   ({
@@ -38,7 +42,7 @@ const identity = {
   readOnly: false,
 } as const;
 
-async function open() {
+async function open(loss?: ReturnType<typeof lossyTransport>, isolatedRoot?: string) {
   const calls: Request[] = [];
   const wet: Request[] = [];
   const model = {
@@ -48,7 +52,8 @@ async function open() {
     onWrite: async () => {},
   };
   const host = await bootHost({
-    exchange: (_, req) => {
+    isolatedRoot,
+    exchange: (loss?.wrap ?? ((base) => base))((_, req) => {
       const { requestId, key, body, target } = JSON.parse(req.body || "{}");
       const dryRun = key === "revit.detail.parameter-values";
       const request: Request = body;
@@ -97,9 +102,9 @@ async function open() {
         },
       });
       return dryRun ? reply : Effect.promise(model.onWrite).pipe(Effect.as(reply));
-    },
+    }),
   });
-  onTestFinished(() => host.close());
+  if (!loss) onTestFinished(() => host.close());
   const by = await settle(writer(identity).pipe(Effect.provideContext(host.services)));
   const read = () =>
     settle(Context.get(host.services, WorkRead).get(key).pipe(Effect.provide(FeedDepsNoopLayer)));
@@ -242,6 +247,15 @@ test("only confirmed cells retire, leaving failed, unread and concurrently repla
     state: "succeeded",
     retirements: [{ paths: [["targets", targetKey("a"), "edit"]] }],
   });
+  expect(applied.targets?.map((t) => t.state)).toEqual([
+    "committed",
+    "refused",
+    "unknown",
+    "committed",
+  ]);
+  expect(applied.retirements).toMatchObject([
+    { changed: [["targets", targetKey("newer"), "edit"]] },
+  ]);
   expect(h.wet[0]?.edits[0]).toMatchObject({ clear: true });
   expect(h.wet[0]?.edits[0]).not.toHaveProperty("value");
   const after = await h.staged();
@@ -250,96 +264,158 @@ test("only confirmed cells retire, leaving failed, unread and concurrently repla
     expect(after[targetKey(id)]?.edit?.value).toMatchObject({ value });
 });
 
-test("an incomplete two-Work receipt leaves only the pending setting to undo in SQLite", async () => {
-  const { host, by, run, staged } = await open();
-  const settings = bindFile({ home: "firm", path: "Settings/ducts.json" });
-  const reader = Context.get(host.services, WorkRead);
-  const writer = Context.get(host.services, WorkWrite);
-  const press = "paste";
-  const path = ["fields", "/designFriction", "edit"];
-  const update = { expectedRevision: 0, press, label: "Paste airflow and friction" };
-  const [, file] = await settle(
-    writer.putAll(
-      [
+test("late sheet.apply proof after restart distinguishes refusals, unread values and a newer draft", async () => {
+  const loss = lossyTransport("revit.apply.parameter-values");
+  let h = await open(loss);
+  try {
+    const revision = await h.stage({ a: "450", locked: "440", unread: "430", newer: "420" });
+    const ids = ["a", "locked", "unread", "newer"];
+    const plan = await h.run("sheet.plan", revision, ids);
+    const apply = await h.run("sheet.apply", revision, ids, plan.id);
+    expect(apply.state).toBe("unknown");
+    expect(apply.targets?.map((t) => t.state)).toEqual(ids.map(() => "unknown"));
+    await h.stage({ newer: "410" });
+    const root = h.host.isolatedRoot;
+    await h.host.close();
+    h = await open(loss, root);
+    loss.prove();
+    await settle(h.host.journal.reconcile());
+    const rows = await settle(h.host.journal.read({ id: apply.id }));
+    expect(rows[0]).toMatchObject({
+      state: "succeeded",
+      steps: [{ state: "succeeded" }],
+      retirements: [
         {
-          key,
-          update: {
-            ...update,
-            doc: {
-              targets: {
-                [targetKey("a")]: {
-                  target: targetOf("a"),
-                  name: "Flow",
-                  edit: { value: { value: "450", unit: "CFM" }, by: "human" },
+          paths: [["targets", targetKey("a"), "edit"]],
+          changed: [["targets", targetKey("newer"), "edit"]],
+        },
+      ],
+    });
+    expect(rows[0]?.targets?.map((t) => t.state)).toEqual([
+      "committed",
+      "refused",
+      "unknown",
+      "committed",
+    ]);
+    const staged = await h.staged();
+    expect(staged[targetKey("a")]?.edit).toBeUndefined();
+    for (const [id, value] of Object.entries({ locked: "440", unread: "430", newer: "410" }))
+      expect(staged[targetKey(id)]?.edit?.value).toMatchObject({ value });
+    expect(
+      latestWritten(rows, writtenCells({ write: "sheet.apply", putBack: "sheet.put-back" })).map(
+        (r) => r.value.wrote.uniqueId,
+      ),
+    ).toEqual(["a", "newer"]);
+    expect(h.wet).toHaveLength(0);
+  } finally {
+    await h.host.close();
+  }
+});
+
+test.each([false, true])(
+  "an incomplete two-Work receipt leaves only the pending setting to undo in SQLite, late=%s",
+  async (late) => {
+    const loss = late ? lossyTransport("revit.apply.parameter-values") : undefined;
+    const { host, by, run, staged } = await open(loss);
+    if (loss) onTestFinished(() => host.close());
+    const settings = bindFile({ home: "firm", path: "Settings/ducts.json" });
+    const reader = Context.get(host.services, WorkRead);
+    const writer = Context.get(host.services, WorkWrite);
+    const press = "paste";
+    const path = ["fields", "/designFriction", "edit"];
+    const update = { expectedRevision: 0, press, label: "Paste airflow and friction" };
+    const [, file] = await settle(
+      writer.putAll(
+        [
+          {
+            key,
+            update: {
+              ...update,
+              doc: {
+                targets: {
+                  [targetKey("a")]: {
+                    target: targetOf("a"),
+                    name: "Flow",
+                    edit: { value: { value: "450", unit: "CFM" }, by: "human" },
+                  },
                 },
               },
             },
           },
-        },
-        {
-          key: settings,
-          update: { ...update, patches: [{ path, value: { value: 0.12, by: "human" } }] },
-        },
-      ],
-      by,
-    ),
-  );
-  const plan = await run("sheet.plan", 1, ["a"]);
-  const sheet = sheetExecutors(host.fleet, {})["sheet.apply"]!;
-  const composite = defineCommand(
-    { key: sheet.key },
-    {
-      bind: (input, ctx) =>
-        Effect.gen(function* () {
-          const bound = yield* sheet.bind(input, ctx);
-          const subset = yield* consumedWorkSubset(
-            { key: settings, revision: file!.revision },
-            file!.doc,
-            [path],
-            file!.revision,
-          );
-          return {
-            ...bound,
-            consumes: [...bound.consumes, subset.consumed],
-            retirementCells: [...bound.retirementCells!, ...subset.cells],
-          };
-        }),
-      run: (prepared, step) =>
-        Effect.gen(function* () {
-          yield* sheet.run(prepared, step);
-          return yield* new Refused({
-            problem: "settings.failed",
-            message: "File locked",
-            status: 409,
-          });
-        }),
-    },
-  );
-  const receipt = await settle(
-    host.journal
-      .execute(composite, { work: { key, revision: 1 }, targets: [targetKey("a")] }, by, {
-        target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-        previewRef: plan.id,
-      })
-      .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provideContext(host.services)),
-  );
-  expect(receipt).toMatchObject({
-    state: "incomplete",
-    retirements: [{ work: key, paths: [["targets", targetKey("a"), "edit"]] }],
-  });
-  const { undo } = await settle(reader.timeline([key, settings], workAuthor(by.caller)!.key));
-  expect(undo).toMatchObject({ refusal: null, plan: [{ key: settings, head: 1, revisions: [1] }] });
-  await settle(
-    writer.undoAll(
-      undo!.plan!.map(({ key, head, revisions }) => ({ key, expectedRevision: head, revisions })),
-      by,
-    ),
-  );
-  expect((await staged())[targetKey("a")]?.edit).toBeUndefined();
-  expect(
-    (await settle(reader.get(settings).pipe(Effect.provide(FeedDepsNoopLayer)))).doc,
-  ).toMatchObject({ fields: {} });
-});
+          {
+            key: settings,
+            update: { ...update, patches: [{ path, value: { value: 0.12, by: "human" } }] },
+          },
+        ],
+        by,
+      ),
+    );
+    const plan = await run("sheet.plan", 1, ["a"]);
+    const sheet = sheetExecutors(host.fleet, {})["sheet.apply"]!;
+    const composite = defineCommand(
+      { key: sheet.key },
+      {
+        bind: (input, ctx) =>
+          Effect.gen(function* () {
+            const bound = yield* sheet.bind(input, ctx);
+            const subset = yield* consumedWorkSubset(
+              { key: settings, revision: file!.revision },
+              file!.doc,
+              [path],
+              file!.revision,
+            );
+            return {
+              ...bound,
+              consumes: [...bound.consumes, subset.consumed],
+              retirementCells: [...bound.retirementCells!, ...subset.cells],
+            };
+          }),
+        run: (prepared, step) =>
+          Effect.gen(function* () {
+            yield* sheet.run(prepared, step);
+            return yield* new Refused({
+              problem: "settings.failed",
+              message: "File locked",
+              status: 409,
+            });
+          }),
+      },
+    );
+    let receipt = await settle(
+      host.journal
+        .execute(composite, { work: { key, revision: 1 }, targets: [targetKey("a")] }, by, {
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          previewRef: plan.id,
+        })
+        .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provideContext(host.services)),
+    );
+    if (loss) {
+      expect(receipt.state).toBe("unknown");
+      loss.prove();
+      await settle(host.journal.reconcile());
+      receipt = await settle(host.journal.wait(receipt.id));
+    }
+    expect(receipt).toMatchObject({
+      state: "incomplete",
+      retirements: [{ work: key, paths: [["targets", targetKey("a"), "edit"]] }],
+    });
+    const { undo } = await settle(reader.timeline([key, settings], workAuthor(by.caller)!.key));
+    expect(undo).toMatchObject({
+      refusal: null,
+      plan: [{ key: settings, head: 1, revisions: [1] }],
+    });
+    await settle(
+      writer.undoAll(
+        undo!.plan!.map(({ key, head, revisions }) => ({ key, expectedRevision: head, revisions })),
+        by,
+      ),
+    );
+    expect((await staged())[targetKey("a")]?.edit).toBeUndefined();
+    expect(
+      (await settle(reader.get(settings).pipe(Effect.provide(FeedDepsNoopLayer)))).doc,
+    ).toMatchObject({ fields: {} });
+  },
+);
 
 test("sheet writes require explicit targets on both plan and apply", async () => {
   const h = await open();

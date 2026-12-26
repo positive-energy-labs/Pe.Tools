@@ -581,10 +581,8 @@ test("Rooms retires only unchanged cells with exact native readback and retains 
       previewRef: planned.id,
       retirements: [
         {
-          paths: [
-            ["name", nameA, "edit"],
-            ["people", nameA, "edit"],
-          ],
+          paths: [["name", nameA, "edit"]],
+          changed: [["people", nameA, "edit"]],
         },
       ],
     });

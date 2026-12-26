@@ -445,7 +445,9 @@ function formatDoOutcome(key: string, outcome: Agent.CapabilityActOutcome) {
   if (outcome.result.kind === "immediate") return { ok: true, key, result: outcome.result.data };
   const receipt = outcome.result.receipt;
   return {
-    ok: receipt.state === "succeeded" || Object.hasOwn(Agent.actionControls, key.slice(3)),
+    ok:
+      (receipt.state === "succeeded" && !receipt.targets?.some((t) => t.state !== "committed")) ||
+      Object.hasOwn(Agent.actionControls, key.slice(3)),
     key,
     target: {
       session: receipt.target.kind === "session" ? receipt.target.session : null,
