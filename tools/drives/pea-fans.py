@@ -117,13 +117,14 @@ def _transcript_paths(pinned: dict | None):
                 yield path
 
 
-with Drive("pea-fans") as d:
+with Drive("pea-fans", needs="windows") as d:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--sonnet", choices=SONNET_MODELS, help="Pin Sonnet in the disposable Pea home")
     group.add_argument("--codex", nargs="?", const="gpt-6.2-sol", choices=CODEX_MODELS,
                        help="Pin Codex in the disposable Pea home (default: gpt-6.2-sol)")
     args = parser.parse_args()
+    d.require_cli("codex" if args.codex else "claude")
     d.setup("--web", "--model", "snowdon-26=A.rvt")
     pinned = (pin_model(d, "claudeAgent", args.sonnet) if args.sonnet
               else pin_model(d, "codex", args.codex) if args.codex else None)

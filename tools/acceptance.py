@@ -740,15 +740,26 @@ def admission_refusal(kind: str) -> str | None:
     return None
 
 
-def build_host(web: bool, t3_dir, *, reuse: bool = False) -> None:
-    # A pinned checkout can still have workspace links from the previous tip.
-    code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
-    if code:
-        sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
+def build_source_digest() -> str:
+    paths = ("ts", "dotnet", "Directory.Build.props", "global.json", ":!dotnet/*Tests/*")
+    digest = hashlib.sha256()
+    digest.update(git("rev-parse", "HEAD").encode("utf-8"))
+    digest.update(b"\0diff\0")
+    digest.update(git("diff", "HEAD", "--", *paths).encode("utf-8"))
+    digest.update(b"\0untracked\0")
+    for rel in sorted(git("ls-files", "--others", "--exclude-standard", "--", *paths).splitlines()):
+        file = CHECKOUT / rel
+        if file.is_file():
+            digest.update(rel.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(sha256_file(file).encode("utf-8"))
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str | None = None) -> None:
     receipt = CHECKOUT / ".artifacts" / "accept" / "host-build.json"
-    commit = git("rev-parse", "HEAD")
-    clean = not git("status", "--porcelain")
-    identity = {"commit": commit, "web": web, "t3Dir": str(t3_dir or os.environ.get("T3CODE_PE_DIR") or "")}
+    t3_dir_key = str(t3_dir or os.environ.get("T3CODE_PE_DIR") or "")
     paths = ["packages/ui/dist/pe-ui.css", "packages/ui/dist/pe-ui.js"]
     if web:
         paths.extend(["apps/host/dist/pe-plugin.mjs", "apps/web/dist/client/pe-web-build.json"])
@@ -756,11 +767,33 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False) -> None:
     def fingerprints() -> dict[str, str]:
         return {path: sha256_file(file) for path in paths if (file := CHECKOUT / "ts" / path).is_file()}
 
-    if reuse and clean and receipt.is_file():
+    if reuse and receipt.is_file() and (CHECKOUT / "ts" / "node_modules").is_dir():
+        commit = git("rev-parse", "HEAD")
+        source_digest = build_source_digest()
+        try:
+            cached = json.loads(receipt.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cached = {}
         built = fingerprints()
-        if len(built) == len(paths) and receipt.read_text(encoding="utf-8") == json.dumps(identity | {"assets": built}):
+        cached_assets = cached.get("assets") if isinstance(cached, dict) else None
+        if (isinstance(cached, dict) and isinstance(cached_assets, dict)
+                and cached.get("commit") == commit
+                and cached.get("sourceDigest") == source_digest
+                and cached.get("t3Dir") == t3_dir_key
+                and (not web or bool(cached.get("web")))
+                and len(built) == len(paths)
+                and all(cached_assets.get(path) == digest for path, digest in built.items())):
             print(f"Reusing the acceptance Host build at {commit[:9]}", flush=True)
             return
+    if web and forbid_fresh_web:
+        sys.exit(forbid_fresh_web)
+    # A pinned checkout can still have workspace links from the previous tip.
+    code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
+    if code:
+        sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
+    commit = git("rev-parse", "HEAD")
+    source_digest = build_source_digest()
+    identity = {"commit": commit, "sourceDigest": source_digest, "web": web, "t3Dir": t3_dir_key}
     receipt.unlink(missing_ok=True)
     # Source launches bypass the package build that normally refreshes these ignored projections.
     if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts"):
@@ -776,10 +809,11 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False) -> None:
         if run_command("pnpm", "--filter", "@pe/web", "build", cwd=CHECKOUT / "ts",
                        env=os.environ | {"PE_WEB_CHECKOUT_HOST": "1"}):
             sys.exit("Pe web build failed; setup did not acquire resources.")
-    if clean and git("rev-parse", "HEAD") == commit and not git("status", "--porcelain"):
+    built = fingerprints()
+    if len(built) == len(paths) and build_source_digest() == source_digest:
         receipt.parent.mkdir(parents=True, exist_ok=True)
         pending = receipt.with_suffix(f".{os.getpid()}.tmp")
-        pending.write_text(json.dumps(identity | {"assets": fingerprints()}), encoding="utf-8")
+        pending.write_text(json.dumps(identity | {"assets": built}), encoding="utf-8")
         pending.replace(receipt)
 
 
@@ -831,7 +865,15 @@ def restart_host(run: str, web: bool = False, *, reuse_build: bool = False) -> N
     state = load(run)
     if state.get("lane") == "installed":
         sys.exit("Only a dev run can restart its Host")
-    build_host(bool(web or state["web"]), state.get("t3Dir"), reuse=reuse_build)
+    need_web = bool(web or state["web"])
+    owned_revit = [pid for pid in state.get("revitPids", []) if pid_alive(pid)]
+    forbid = (
+        f"Refusing a fresh web build while owned Revit PID(s) {owned_revit} hold memory; "
+        "build with `acceptance.py setup --web` before Revit launches."
+        if need_web and owned_revit
+        else None
+    )
+    build_host(need_web, state.get("t3Dir"), reuse=reuse_build or bool(owned_revit), forbid_fresh_web=forbid)
     old, svc = state["host"] or {}, service(state)
     if svc and svc["pid"] == old.get("pid") and pid_alive(svc["pid"]):
         stop_host(run, state, svc)

@@ -570,20 +570,23 @@ def partner_rows(threads, run_dir, tip):
     return rows
 
 
-def branch_rows(tip, base, threads):
+def branch_rows(tip, base, threads, branch=None):
     names = git('for-each-ref', '--format=%(refname:short)', '--no-merged=' + tip, 'refs/heads').splitlines()
-    merged = git('log', '--first-parent', '--merges', '--format=%s', base + '..' + tip if base != tip else tip)
-    prefixes = collections.Counter()
-    for line in merged.splitlines():
-        # The implementor's merge subject names its slice, including deleted refs.
-        match = re.match(r"Merge\s+(?:branch\s+)?['\"]?([\w.-]+/)[\w./-]+", line, re.I)
-        if match:
-            prefixes[match[1]] += 1
-    if not prefixes:
-        raise ValueError('no run branch prefix in merge subjects')
-    # Once main contains the run, its merge-base is the tip: use the latest slice,
-    # not a larger, older campaign elsewhere in the integration branch's history.
-    prefix = next(iter(prefixes)) if base == tip else prefixes.most_common(1)[0][0]
+    if branch and branch not in ('main', 'master'):
+        prefix = branch + '-'
+    else:
+        merged = git('log', '--first-parent', '--merges', '--format=%s', base + '..' + tip if base != tip else tip)
+        prefixes = collections.Counter()
+        for line in merged.splitlines():
+            # The implementor's merge subject names its slice, including deleted refs.
+            match = re.match(r"Merge\s+(?:branch\s+)?['\"]?([\w.-]+/)[\w./-]+", line, re.I)
+            if match:
+                prefixes[match[1]] += 1
+        if not prefixes:
+            raise ValueError('no run branch prefix in merge subjects')
+        # Once main contains the run, its merge-base is the tip: use the latest slice,
+        # not a larger, older campaign elsewhere in the integration branch's history.
+        prefix = next(iter(prefixes)) if base == tip else prefixes.most_common(1)[0][0]
     rows = []
     for name in names:
         if not name.startswith(prefix):
@@ -681,7 +684,7 @@ def main(argv=None, now=None):
     refs = optional(lambda: git('for-each-ref', '--format=%(refname:short)').splitlines())
     # Prefix inference needs the whole run, even when this cycle has no new merges.
     base = optional(lambda: git('rev-parse', args.base + '^{commit}') if args.base else git('merge-base', args.branch, 'main'))
-    branches = optional(lambda: branch_rows(tip, base, threads if isinstance(threads, list) else []))
+    branches = optional(lambda: branch_rows(tip, base, threads if isinstance(threads, list) else [], branch=args.branch))
     subjects = optional(lambda: git('log', '--first-parent', '--merges', '--format=%s', base + '..' + tip))
     if isinstance(estimates, list) and isinstance(refs, list):
         done = subjects if isinstance(subjects, str) and not subjects.startswith('unknown:') else ''

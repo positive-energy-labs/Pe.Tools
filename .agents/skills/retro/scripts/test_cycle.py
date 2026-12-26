@@ -185,6 +185,55 @@ class CycleTests(unittest.TestCase):
                 rows = branch_rows(tip, tip, [])
             self.assertEqual([r['name'] for r in rows], ['pp/open'])
 
+    def test_branch_rows_scopes_to_specific_run_prefix_in_real_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TempGitRepo(Path(tmp) / 'repo')
+            base = repo.commit({'a.ts': 'export const a = 1;\n'}, 'base', '2026-12-25T06:00:00+00:00')
+            run_branch = 'crusade/prove-routes-20261225'
+            repo.git('checkout', '-b', run_branch)
+            # Merge one slice on the run branch so merge history contains `crusade/...` subjects.
+            repo.git('checkout', '-b', run_branch + '-merged')
+            repo.commit({'m.ts': 'export const m = 1;\n'}, 'merged slice', '2026-12-25T06:30:00+00:00')
+            repo.git('checkout', run_branch)
+            repo.git('merge', '--no-ff', run_branch + '-merged', '-m', "Merge branch '%s-merged'" % run_branch)
+            tip = repo.git('rev-parse', 'HEAD')
+
+            for name, fname in (
+                (run_branch + '-driver-a', 'da.ts'),
+                (run_branch + '-fix-b', 'fb.ts'),
+                ('crusade/other-20261224-driver-x', 'ox.ts'),
+                ('crusade/other-slice', 'os.ts'),
+                (run_branch + '2-extra', 'ex.ts'),
+            ):
+                repo.git('checkout', '-b', name, tip)
+                repo.commit({fname: 'export const x = 1;\n'}, name, '2026-12-25T07:00:00+00:00')
+            repo.git('checkout', run_branch)
+
+            with in_dir(repo.root):
+                rows = branch_rows(tip, base, [], branch=run_branch)
+            self.assertEqual(
+                sorted(r['name'] for r in rows),
+                [run_branch + '-driver-a', run_branch + '-fix-b'],
+            )
+
+            run_dir = repo.root / '.artifacts' / 'runs' / 'prove-routes'
+            run_dir.mkdir(parents=True)
+            (run_dir / 'base.sha').write_text(base + '\n', encoding='utf-8')
+            (run_dir / 'ROWS.md').write_text('## Journey rows\n| Row | Stamp | Route folders | SHA |\n|---|---|---|---|\n', encoding='utf-8')
+            (run_dir / 'BACKLOG.md').write_text('', encoding='utf-8')
+            report = repo.run_cycle(run_dir, run_branch, now=dt.datetime(2026, 12, 25, 8, 0, tzinfo=dt.timezone.utc))
+            section = report.split('## Checked and unmerged\n\n', 1)[1].split('\n\n## ', 1)[0]
+            self.assertEqual(
+                section.splitlines(),
+                [
+                    '2',
+                    '- %s-driver-a (thread unknown)' % run_branch,
+                    '- %s-fix-b (thread unknown)' % run_branch,
+                ],
+            )
+            self.assertNotIn('crusade/other-', section)
+            self.assertNotIn(run_branch + '2-extra', section)
+
     def test_own_start_in_real_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = TempGitRepo(Path(tmp) / 'repo', with_origin=True)

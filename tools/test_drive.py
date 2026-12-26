@@ -1,5 +1,5 @@
 """drive.py against real processes: it stops at the first failure, says why, and exits 1. No Revit; one real Host."""
-import json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, uuid
+import json, os, re, shutil, socket, stat, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -33,6 +33,59 @@ class DriveTest(unittest.TestCase):
         self.assertEqual((passed["verdict"], passed["steps"][0]["name"], passed["reusedRevit"]), ("PASS", "good", False))
         self.assertEqual((failed["verdict"], failed["steps"][0]["ok"]), ("FAIL", False))
         self.assertIn("step 1 (bad)", failed["failure"])
+        for row in (passed, failed):
+            self.assertEqual(row["host"], socket.gethostname())
+            self.assertEqual(row["checkout"], str(acceptance.CHECKOUT))
+            self.assertEqual(row["runDir"], str(acceptance.run_dir(row["run"])))
+            self.assertEqual(row["teardown"], "none")
+
+    def test_require_cli_preflights_real_executables_before_setup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bin_dir = Path(folder)
+            if os.name == "nt":
+                good = bin_dir / "good-cli.cmd"
+                good.write_text("@echo off\necho 1.2.3\nexit /b 0\n", encoding="utf-8")
+                bad = bin_dir / "bad-cli.cmd"
+                bad.write_text("@echo off\necho blocked 1>&2\nexit /b 5\n", encoding="utf-8")
+            else:
+                good = bin_dir / "good-cli"
+                good.write_text("#!/bin/sh\necho 1.2.3\n", encoding="utf-8")
+                good.chmod(0o755)
+                bad = bin_dir / "bad-cli"
+                bad.write_text("#!/bin/sh\necho blocked >&2\nexit 5\n", encoding="utf-8")
+                bad.chmod(0o755)
+                blocked = bin_dir / "blocked-cli"
+                blocked.write_text("#!/nonexistent/blocked-by-policy\n", encoding="utf-8")
+                blocked.chmod(0o755)
+            path = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+            with unittest.mock.patch.dict(os.environ, PATH=path):
+                self.assertEqual(Path(drive.require_cli("good-cli")).resolve(), good.resolve())
+                with self.assertRaises(drive.Failed) as missing:
+                    drive.require_cli("definitely-missing-cli-xyz")
+                self.assertIn("--needs windows", str(missing.exception))
+                self.assertIn("not found on PATH", str(missing.exception))
+                with self.assertRaises(drive.Failed) as nonzero:
+                    drive.require_cli("bad-cli")
+                self.assertIn("--needs windows", str(nonzero.exception))
+                self.assertIn("exited 5", str(nonzero.exception))
+                self.assertIn("blocked", nonzero.exception.output)
+                if os.name != "nt":
+                    with self.assertRaises(drive.Failed) as denied:
+                        drive.require_cli("blocked-cli")
+                    self.assertIn("--needs windows", str(denied.exception))
+                done, verdict = self.drive("d.require_cli('good-cli')")
+                self.assertEqual((done.returncode, verdict["verdict"]), (0, "PASS"), done.stdout)
+                done, verdict = self.drive("d.require_cli('bad-cli')", "d.check('never', True)")
+                self.assertEqual((done.returncode, [s["name"] for s in verdict["steps"]]), (1, ["bad-cli CLI is runnable"]))
+                self.assertIn("--needs windows", verdict["failure"])
+
+    @unittest.skipIf(os.name == "nt", "Windows runs the drive")
+    def test_pea_fans_asks_for_windows_on_linux(self):
+        given = ["tools/drives/pea-fans.py", "--codex"]
+        done = subprocess.run([sys.executable, *given], cwd=acceptance.CHECKOUT, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (5, ""), done.stdout)
+        self.assertEqual(json.loads(done.stdout.removeprefix("NEEDS ")),
+                         {"capability": "windows", "ref": acceptance.git("rev-parse", "HEAD"), "argv": ["python", *given]})
 
     def test_stops_at_the_first_failure(self):
         for why, line in {
@@ -128,7 +181,8 @@ if verb == "setup":
     if Path("slow-setup.txt").exists(): time.sleep(float(Path("slow-setup.txt").read_text() or 90))
 elif verb == "teardown":
     time.sleep(1.1)  # run names count seconds, and a real teardown takes several
-    out("teardown.json", {"hostAlive": False, "livePids": [], "sourceModelsUnchanged": True})
+    dirty = Path("dirty-teardown.txt").exists()
+    out("teardown.json", {"hostAlive": dirty, "livePids": [999] if dirty else [], "sourceModelsUnchanged": True})
 elif verb == "sdk":
     name, action, code = rest[0], rest[2], Path("refuse.txt").read_text() if Path("refuse.txt").exists() else ""
     if action == "list": answer = {"result": {"documents": [{"openId": "one"}]}}
@@ -492,6 +546,83 @@ class StandInTest(unittest.TestCase):
         self.assertNotIn("LEFT OPEN", done.stdout)
         kept = self.checkout / ".artifacts/accept" / calls[0][1] / "ev/Revit-journal.0001.txt"
         self.assertEqual(kept.read_text(), "last words")
+
+    def test_idle_deferral_exits_75_without_writing_job_result_on_queued_jobs(self):
+        quiet = "import drive; drive.seconds_since_input = lambda: 3 * 60; d.setup('--model', 'source.rvt')"
+        results = self.checkout / "defer-results.jsonl"
+        log = self.checkout / "calls.txt"
+        with unittest.mock.patch.dict(os.environ, JOB_REVIT_SEAT="1", JOB_THREAD="crusade-1",
+                                      JOB_ENDS=str(time.time() + 900), JOB_RESULT_FILE=str(results)):
+            process = self.start("d.check('never', True)", setup=quiet, flags=("--when-idle", "20"))
+            out = "".join(process.communicate(timeout=60))
+        self.assertEqual((process.returncode, log.exists(), results.exists()), (75, False, False), out)
+        self.assertIn("DEFER", out)
+        self.assertIn("exit 75", out)
+        self.assertIn("3.0 minutes ago", out)
+
+        # Standalone local run (JOB_REVIT_SEAT unset) keeps existing exit 1 behavior.
+        with unittest.mock.patch.dict(os.environ, JOB_RESULT_FILE=str(results)):
+            process = self.start("d.check('never', True)", setup=quiet, flags=("--when-idle", "20"))
+            out = "".join(process.communicate(timeout=60))
+        self.assertEqual((process.returncode, log.exists(), results.exists()), (1, False, True), out)
+        [row] = map(json.loads, results.read_text(encoding="utf-8").splitlines())
+        self.assertEqual((row["verdict"], row["teardown"]), ("FAIL", "none"))
+
+    def test_queued_revit_seat_always_tears_down_on_failure_dialog_stop_and_keep(self):
+        results = self.checkout / "seat-results.jsonl"
+        env = {"JOB_REVIT_SEAT": "1", "JOB_THREAD": "crusade-1", "JOB_ENDS": str(time.time() + 900),
+               "JOB_RESULT_FILE": str(results)}
+        journal = "j = d.root / 'home/Revit/Journals/journal.0001.txt'; j.parent.mkdir(parents=True); j.write_text('last words')"
+        setup = "import drive; drive.LOOK_EVERY = 0.2; drive.desktop_locked = lambda: True; drive.seconds_since_input = lambda: 0; d.setup('--model', 'source.rvt')"
+        cases = (
+            ("step failure", (journal, "d.check('bad', False)"), (), 1, "FAIL", True),
+            ("dialog stop", (journal, "d.until('wait', lambda: False, 30)"), (), 1, "FAIL", True),
+            ("pass with --keep", ("d.check('good', True)",), ("--keep",), 0, "PASS", False),
+            ("pass with --session", ("d.check('good', True)",), ("--session", "s"), 0, "PASS", False),
+        )
+        for label, lines, flags, code, verdict, expect_journal in cases:
+            with self.subTest(label), unittest.mock.patch.dict(os.environ, env):
+                results.unlink(missing_ok=True)
+                shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
+                self.dialogs[:] = ["7"] if label == "dialog stop" else []
+                done, calls = self.drive(*lines, setup=setup, flags=flags)
+                self.dialogs.clear()
+                self.assertEqual((done.returncode, [c[0] for c in calls]), (code, ["setup", "teardown"]), done.stdout + done.stderr)
+                self.assertNotIn("LEFT OPEN", done.stdout)
+                self.assertIn("CLOSING", done.stdout)
+                kept = self.checkout / ".artifacts/accept" / calls[0][1] / "ev/Revit-journal.0001.txt"
+                self.assertEqual(kept.is_file(), expect_journal)
+                [row] = map(json.loads, results.read_text(encoding="utf-8").splitlines())
+                self.assertEqual((row["verdict"], row["teardown"], row["host"], row["checkout"], row["runDir"]),
+                                 (verdict, "clean", socket.gethostname(), str(self.checkout),
+                                  str(self.checkout / ".artifacts/accept" / calls[0][1])))
+
+    def test_job_result_reports_left_and_failed_teardown_states(self):
+        results = self.checkout / "teardown-states.jsonl"
+        with unittest.mock.patch.dict(os.environ, JOB_RESULT_FILE=str(results)):
+            done, calls = self.drive("d.check('bad', False)")
+            self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup"]), done.stdout + done.stderr)
+            [left_row] = map(json.loads, results.read_text(encoding="utf-8").splitlines())
+            self.assertEqual((left_row["verdict"], left_row["teardown"]), ("FAIL", "left"))
+            results.unlink()
+            shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
+            (self.checkout / "dirty-teardown.txt").touch()
+            try:
+                done, calls = self.drive("d.check('good', True)")
+            finally:
+                (self.checkout / "dirty-teardown.txt").unlink(missing_ok=True)
+            self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+            [failed_row] = map(json.loads, results.read_text(encoding="utf-8").splitlines())
+            self.assertEqual((failed_row["verdict"], failed_row["teardown"]), ("FAIL", "failed"))
+
+    def test_typescript_edit_on_web_run_tears_down_revit_before_rebuilding_web(self):
+        self.drive("d.check('bad', False)", setup="d.setup('--web', '--model', 'source.rvt')")
+        run_json = next((self.checkout / ".artifacts/accept").glob("x-*/run.json"))
+        run_json.write_text(json.dumps(json.loads(run_json.read_text()) | {"web": True}))
+        (self.checkout / "ts/a.ts").write_text("edited-web", encoding="utf-8")
+        done, calls = self.drive("d.check('good', True)", setup="d.setup('--web', '--model', 'source.rvt')")
+        self.assertEqual((done.returncode, [c[0] for c in calls]), (0, ["teardown", "setup", "teardown"]), done.stdout + done.stderr)
+        self.assertIn("rebuilding the web app needs Revit closed first", done.stdout)
 
     def test_a_queued_revit_job_without_the_idle_flag_leaves_a_person_alone(self):
         ago = lambda minutes: f"import drive; drive.seconds_since_input = lambda: {minutes} * 60; drive.desktop_locked = lambda: False"

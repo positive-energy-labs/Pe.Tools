@@ -863,6 +863,98 @@ class DevSessionStartupTests(unittest.TestCase):
                         self.assertEqual(driver.OwnedDrive("fixture", "j5").process["pid"], 42)
 
 
+class BuildBeforeRevitTests(unittest.TestCase):
+    """Real temp git repo checks for host-build reuse (including dirty checkouts) and refusing fresh web builds while Revit is open."""
+
+    def make_repo(self) -> Path:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        repo = Path(folder.name).resolve()
+        (repo / ".gitignore").write_text(".artifacts/\nts/node_modules/\nts/packages/ui/dist/\nts/apps/host/dist/\nts/apps/web/dist/\n", encoding="utf-8")
+        (repo / "ts/src/app.ts").parent.mkdir(parents=True, exist_ok=True)
+        (repo / "ts/src/app.ts").write_text("export const v = 1;\n", encoding="utf-8")
+        (repo / "ts/node_modules").mkdir(parents=True, exist_ok=True)
+        for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]):
+            subprocess.run(["git", *args], cwd=repo, check=True)
+        return repo
+
+    def write_dist(self, repo: Path, web: bool) -> None:
+        outputs = ["ts/packages/ui/dist/pe-ui.css", "ts/packages/ui/dist/pe-ui.js"]
+        if web:
+            outputs.extend(["ts/apps/host/dist/pe-plugin.mjs", "ts/apps/web/dist/client/pe-web-build.json"])
+        for rel in outputs:
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"built:{rel}", encoding="utf-8")
+
+    def test_dirty_checkout_reuses_web_build_without_reinstalling_and_forbids_fresh_web_while_revit_lives(self):
+        repo = self.make_repo()
+        # Dirty the checkout before the initial setup build.
+        (repo / "ts/src/app.ts").write_text("export const v = 2;\n", encoding="utf-8")
+        commands = []
+
+        def fake_run_command(*argv, **kwargs):
+            commands.append(argv)
+            if argv[:4] == ("pnpm", "--filter", "@pe/ui", "build"):
+                self.write_dist(repo, web=False)
+            elif argv[:4] == ("pnpm", "--filter", "@pe/web", "build"):
+                self.write_dist(repo, web=True)
+            return 0
+
+        run_root = repo / ".artifacts/accept/run1"
+        run_root.mkdir(parents=True, exist_ok=True)
+        state = {"run": "run1", "lane": "dev", "web": True, "t3Dir": None, "host": None, "revitPids": [4242], "home": str(repo / "home")}
+        (run_root / "run.json").write_text(json.dumps(state), encoding="utf-8")
+
+        with (patch.object(a, "CHECKOUT", repo),
+              patch.object(a, "run_dir", return_value=run_root),
+              patch.object(a, "run_command", side_effect=fake_run_command),
+              patch.object(a, "pid_alive", side_effect=lambda pid: pid == 4242),
+              patch.object(a, "service", return_value=None),
+              patch.object(a, "launch_host") as launch_host):
+            # 1. Fresh web build before Revit launches writes host-build.json even on a dirty checkout.
+            a.build_host(True, None, reuse=False)
+            self.assertTrue(commands)
+            self.assertTrue((repo / ".artifacts/accept/host-build.json").is_file())
+            commands.clear()
+
+            # 2. Same-run Host restart while owned Revit PID lives reuses the dirty build with ZERO commands (no pnpm install, no Vite).
+            a.restart_host("run1", web=True, reuse_build=False)
+            self.assertEqual(commands, [])
+            launch_host.assert_called_once()
+
+            # 3. Editing TS invalidates the receipt; restart_host refuses a fresh web build while owned Revit PID holds memory.
+            (repo / "ts/src/app.ts").write_text("export const v = 3;\n", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "Refusing a fresh web build while owned Revit PID"):
+                a.restart_host("run1", web=True, reuse_build=True)
+            self.assertEqual(commands, [])
+
+    def test_restart_host_refuses_first_time_web_build_when_revit_was_started_without_web(self):
+        repo = self.make_repo()
+        commands = []
+
+        def fake_run_command(*argv, **kwargs):
+            commands.append(argv)
+            if argv[:4] == ("pnpm", "--filter", "@pe/ui", "build"):
+                self.write_dist(repo, web=False)
+            return 0
+
+        run_root = repo / ".artifacts/accept/run-noweb"
+        run_root.mkdir(parents=True, exist_ok=True)
+        state = {"run": "run-noweb", "lane": "dev", "web": False, "t3Dir": None, "host": None, "revitPids": [5151], "home": str(repo / "home")}
+        (run_root / "run.json").write_text(json.dumps(state), encoding="utf-8")
+
+        with (patch.object(a, "CHECKOUT", repo),
+              patch.object(a, "run_dir", return_value=run_root),
+              patch.object(a, "run_command", side_effect=fake_run_command),
+              patch.object(a, "pid_alive", side_effect=lambda pid: pid == 5151)):
+            a.build_host(False, None, reuse=False)
+            commands.clear()
+            with self.assertRaisesRegex(SystemExit, "Refusing a fresh web build while owned Revit PID"):
+                a.restart_host("run-noweb", web=True, reuse_build=True)
+            self.assertEqual(commands, [])
+
+
 class Acquired(Exception):
     pass
 

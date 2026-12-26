@@ -54,9 +54,9 @@ SDK version, an embedded file. End it with the teardown command it prints. One d
 name of a session in use fails at once and says which drive has it. A drive outside the session that has to set up ends
 every idle run of its owner in this checkout, an idle session too, and the session's next drive then starts a new Revit.
 `--when-idle <minutes>` is for a desk a person also uses: the drive starts only when nobody has touched its keyboard or mouse for that
-long. At the first touch after that it lets the current step end, starts no other, and closes this run's Revit. Any other failure closes it too,
+long. On a queued job (`JOB_REVIT_SEAT` set), starting while the desk is active writes no `FAIL` line to `JOB_RESULT_FILE` and exits 75 so fleet retries later. At the first touch after that it lets the current step end, starts no other, and closes this run's Revit. Any other failure closes it too,
 also with --session or --keep, and its Revit journals stay in the evidence folder. A step that waits in Python stops at once; a program it runs is left to end, so a setup that has begun can still show Revit.
-A queued job that holds a Revit seat but lacks the flag refuses to start when the last input is less than 20 minutes old
+A queued job that holds a Revit seat (`JOB_REVIT_SEAT` set and not `none`) always closes its own Revit at the end (on failure, dialog stop, or `--keep`/`--session`) so it never lingers on the seat, and without `--when-idle` refuses to start when the last input is less than 20 minutes old
 and the desktop is not locked.
 `Drive(name, needs="windows")` is for a drive that only the PC with private files, older Revit years and cloud models can run: started
 on Linux it asks for that PC and exits 5. It cannot tell two Windows PCs apart.
@@ -68,7 +68,7 @@ dialog's words and buttons instead of using up its limit. The next run then sets
 A command over its limit is stopped; programs it started can go on until the job ends, since the SDK owns Revit.
 """
 
-import copy, json, os, re, shutil, subprocess, sys, threading, time, traceback, uuid
+import copy, json, os, re, shutil, socket, subprocess, sys, threading, time, traceback, uuid
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import quote, unquote, urlencode
@@ -88,6 +88,27 @@ class Failed(Exception):
     def __init__(self, why: str, did: str = "", output: str = "", codes: tuple = ()):
         super().__init__(why)
         self.did, self.output, self.codes = did, output, codes
+
+
+class Deferred(Exception):
+    """Nothing was started because the desk is not idle yet; fleet retries on exit 75."""
+
+
+def require_cli(name: str, *, timeout: float = 10) -> str:
+    """Resolve `name` on PATH and verify `[exe, '--version']` runs. Fails fast before Revit starts if missing or blocked."""
+    exe = shutil.which(name)
+    hint = f"{name} CLI is unavailable or blocked on this host; Pea live drives must target `--needs windows` (kp-pc)"
+    if not exe:
+        raise Failed(f"{hint} ({name} not found on PATH)")
+    try:
+        done = subprocess.run([exe, "--version"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Failed(f"{hint} ({exe}: {error})") from None
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip()
+        raise Failed(f"{hint} ({exe} --version exited {done.returncode})", output=detail)
+    return exe
 
 
 def text_of(value) -> str:
@@ -321,17 +342,33 @@ class Drive:
     def end(self, error, trace) -> None:
         if isinstance(error, SystemExit) and not error.code and not self.steps and {"-h", "--help"} & set(sys.argv[1:]):
             return  # only the help was asked for; any other end before the first step is a drive that proved nothing
+        if isinstance(error, Deferred):
+            self.watch["since"] = None
+            for run in [None, *self.peers]:
+                if (acceptance.run_dir(run or self.run) / "run.json").is_file():
+                    try:
+                        self.teardown(run)
+                    except Failed as stuck:
+                        print(f"  teardown during defer failed: {stuck}", flush=True)
+            self.keep(self.verdict, {"verdict": "DEFER", "failure": None, "reason": str(error), "run": self.run,
+                                     "commit": self.commit, "reused": self.reused, "edited": self.edited,
+                                     "knownFaults": [], "steps": self.steps}, numbered=False)
+            print(f"DEFER {self.run}: {error} (exit 75, retry later)", flush=True)
+            sys.exit(75)
         failure = None
         if error is None and not self.steps:
             failure = "no step ran"
         elif error is not None:
             failure = str(error) if isinstance(error, Failed) else self.between_steps(error, trace)
-        # No failed Revit waits on a desk its person comes back to, in a job that is over, or for an owner nobody knows.
-        shared = failure and (self.watch["minutes"] is not None or self.watch["late"] or self.alone)
-        wanted = self.opened().get("ready") and (failure or self.keep_open or self.session)
-        left = wanted and not shared and not self.alone
+        queued_seat = os.environ.get("JOB_REVIT_SEAT", "none") not in ("", "none")
+        # No failed Revit waits on a desk its person comes back to, in a job that is over, for an owner nobody knows, or on a queued Revit seat.
+        shared = bool(failure) and (self.watch["minutes"] is not None or self.watch["late"] or self.alone or queued_seat)
+        wanted = bool(self.opened().get("ready")) and (bool(failure) or self.keep_open or bool(self.session))
+        left = wanted and not shared and not self.alone and not queued_seat
         if wanted and self.alone:
             print(f"CLOSING {self.run}: fleet did not say which thread queued this job (JOB_THREAD), so nobody could take its Revit over", flush=True)
+        elif wanted and queued_seat:
+            print(f"CLOSING {self.run}: queued Revit seat ({os.environ.get('JOB_REVIT_SEAT')}) cannot leave an owned Revit open", flush=True)
         self.watch["since"] = None  # closing our own Revit is never held back
         if shared and (self.root / "run.json").is_file() and (home := acceptance.load(self.run).get("home")):
             for journal in Path(home).rglob("journal*.txt"):  # teardown deletes them
@@ -344,22 +381,28 @@ class Drive:
                                                if self.session else "fix it and run the same command again. To stop here instead: ") +
                   f"python tools/acceptance.py teardown {self.run}", flush=True)
         # This run first: a Revit it restarted would read as one the peer started.
+        teardown_ran, teardown_failed = False, False
         for run in ([] if left else [None]) + self.peers:
             if not (acceptance.run_dir(run or self.run) / "run.json").is_file():
                 continue
+            teardown_ran = True
             try:
                 self.teardown(run)
             except Failed as stuck:
+                teardown_failed = True
                 failure = f"{failure}; then teardown: {stuck}" if failure else f"teardown: {stuck}"
+        teardown_state = "failed" if teardown_failed else "left" if left else "clean" if teardown_ran else "none"
         verdict = "FAIL" if failure else "PASS"
         known = [{"fault": step["known"], "step": step["step"], "name": step["name"]} for step in self.steps if "known" in step]
         self.keep(self.verdict, {"verdict": verdict, "failure": failure, "run": self.run, "commit": self.commit, "reused": self.reused,
-                              "edited": self.edited, "knownFaults": known, "steps": self.steps}, numbered=False)
+                              "edited": self.edited, "knownFaults": known, "teardown": teardown_state, "steps": self.steps}, numbered=False)
         seconds = sum(step["seconds"] for step in self.steps)
         if results := os.environ.get("JOB_RESULT_FILE"):
             with open(results, "a", encoding="utf-8") as lines:
                 lines.write(json.dumps({"check": self.given, "run": self.run, "commit": self.commit, "edited": bool(self.edited), "verdict": verdict,
                                         "failure": failure, "knownFaults": known, "reusedRevit": self.reused, "seconds": round(seconds),
+                                        "host": socket.gethostname(), "checkout": str(acceptance.CHECKOUT),
+                                        "runDir": str(acceptance.run_dir(self.run)), "teardown": teardown_state,
                                         "steps": [{key: step[key] for key in ("name", "ok", "seconds")} for step in self.steps]}) + "\n")
         print(f"{verdict} {self.run}: {len(self.steps)} steps, {seconds:.0f} s, {self.evidence}"
               + (f"\n  {short(failure)}" if failure else "")
@@ -399,7 +442,10 @@ class Drive:
             self.watch["back"] = True  # until shown otherwise, so a Revit an earlier drive left open is closed
             quiet = seconds_since_input()
             if quiet < self.watch["minutes"] * 60:
-                raise Failed(f"the last input was {quiet / 60:.1f} minutes ago, so nothing was started")
+                why = f"the last input was {quiet / 60:.1f} minutes ago, so nothing was started"
+                if os.environ.get("JOB_REVIT_SEAT"):
+                    raise Deferred(why)
+                raise Failed(why)
             self.watch.update(since=time.monotonic(), back=False)
             print(f"  the last input was {quiet / 60:.1f} minutes ago", flush=True)
 
@@ -447,15 +493,22 @@ class Drive:
             self.yield_to_person()
             yield row
             row["ok"] = True
+        except Deferred as deferred:
+            row["deferred"] = str(deferred)
+            raise
         except Exception as error:
             shown = error if isinstance(error, Failed) else Failed(f"{type(error).__name__}: {error}")
             row["failure"] = str(shown)
             raise Failed(f"step {row['step']} ({name}): {shown}", shown.did, shown.output, shown.codes) from None
         finally:
             row["seconds"] = round(time.monotonic() - began, 1)
-            said = "FAIL" if not row["ok"] else f"KNOWN FAULT {row['known']}" if "known" in row else "REFUSED (expected)" if row.get("refused") else "PASS"
+            said = ("DEFER" if "deferred" in row else "FAIL" if not row["ok"]
+                    else f"KNOWN FAULT {row['known']}" if "known" in row
+                    else "REFUSED (expected)" if row.get("refused") else "PASS")
             print(f"{said} {row['step']} {name} {row['seconds']} s", flush=True)
-            if "failure" in row:
+            if "deferred" in row:
+                print(f"  why: {short(row['deferred'])}", flush=True)
+            elif "failure" in row:
                 print(f"  why: {short(str(shown))}" + (f"\n  did: {short(shown.did)}" if shown.did else "")
                       + (f"\n  evidence: {row['evidence']}" if row["evidence"] else "")
                       + (f"\n  output ends:\n{tail(shown.output)}" if shown.output.strip() else ""), flush=True)
@@ -587,6 +640,8 @@ class Drive:
         # Revit loaded these contracts too, and new packages cannot replace files the running Host holds.
         if now["contracts"] != started["contracts"]:
             return "the Host's contracts or packages changed"
+        if not state.get("hostOnly") and state.get("web") and now["ts"] != started["ts"]:
+            return "TypeScript changed and rebuilding the web app needs Revit closed first"
         # Hot reload reads C# only, and calls any other change no change.
         return ("a file Revit is built from changed, and it is not C#"
                 if not state.get("hostOnly") and now["build"] != started.get("build") else None)
@@ -794,6 +849,8 @@ Result(new { made = true });
         args = [str(arg) for arg in args]
         if "--host-only" not in args:
             raise Failed(f"peer {name}: a peer is --host-only; one desktop drives one Revit at a time")
+        if "--reuse-build" not in args:
+            args = [*args, "--reuse-build"]
         self.end_idle_runs()
         peer = copy.copy(self)
         peer.name = f"{self.name}-peer-{name}"
@@ -866,10 +923,15 @@ Result(new { made = true });
     def origin(self) -> str:
         return f"http://127.0.0.1:{acceptance.service(acceptance.load(self.run))['port']}"
 
+    def require_cli(self, name: str, *, timeout: float = 10) -> str:
+        """Fail fast before setup/Revit if `name` is missing or blocked on this host."""
+        with self.step(f"{name} CLI is runnable"):
+            return require_cli(name, timeout=timeout)
+
     def serve_pages(self) -> None:
         """Make this run's Host serve its pages. A kept Revit stays open; a Host that serves them already is left alone."""
         if not acceptance.load(self.run).get("t3Port"):
-            self.command("serve the pages", "python", "tools/acceptance.py", "host", self.run, "--web", limit=1200)
+            self.command("serve the pages", "python", "tools/acceptance.py", "host", self.run, "--web", "--reuse-build", limit=1200)
 
     def install_example_pod(self, name: str) -> None:
         """Use the checkout's example Pod in the isolated run home."""
