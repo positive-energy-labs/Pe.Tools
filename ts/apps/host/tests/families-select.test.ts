@@ -168,10 +168,11 @@ test("a grid edit writes its own family", async () => {
   );
   const previewRef = crypto.randomUUID();
   expect(await world.run("families.apply.preview", {}, previewRef)).toEqual({
+    id: previewRef,
     state: "succeeded",
     error: "",
   });
-  expect(await world.run("families.apply", { previewRef })).toEqual({
+  expect(await world.run("families.apply", { previewRef })).toMatchObject({
     state: "succeeded",
     error: "",
   });

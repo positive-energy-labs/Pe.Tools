@@ -167,7 +167,6 @@ const targetOutcome = z.strictObject({
   path: workPathSchema,
   state: z.enum(["committed", "refused", "unknown"]),
 });
-export type TargetOutcome = z.infer<typeof targetOutcome>;
 const boundRetirementOf = <W extends z.ZodType>(work: W) =>
   z.strictObject({
     mode: z.enum(["tokens", "legacy-plan"]),
