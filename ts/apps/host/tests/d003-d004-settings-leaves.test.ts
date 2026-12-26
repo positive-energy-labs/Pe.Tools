@@ -191,7 +191,14 @@ const makeFakeRevitTransport = (options: {
                         categoryName: "Air Terminals",
                         typeCount: 1,
                         placedInstanceCount: 2,
-                        types: [{ typeId: 2001, typeName: "24x24" }],
+                        types: [
+                          {
+                            typeId: 2001,
+                            typeUniqueId: "type-2001",
+                            typeName: "24x24",
+                            placedInstanceCount: 2,
+                          },
+                        ],
                       },
                     ],
                     issues: [],
@@ -990,7 +997,14 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     ...rowOf(name),
     typeCount: 1,
     placedInstanceCount: 0,
-    types: [{ typeId: idOf(name) + 10, typeName: "Standard" }],
+    types: [
+      {
+        typeId: idOf(name) + 10,
+        typeUniqueId: `type-${idOf(name) + 10}`,
+        typeName: "Standard",
+        placedInstanceCount: 0,
+      },
+    ],
   }));
   const authored = (selected: string[]) =>
     selected.map((name) => ({
@@ -1269,7 +1283,14 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
       ...rowOf(name),
       typeCount: 1,
       placedInstanceCount: 0,
-      types: [{ typeId: idOf(name) + 10, typeName: "Standard" }],
+      types: [
+        {
+          typeId: idOf(name) + 10,
+          typeUniqueId: `type-${idOf(name) + 10}`,
+          typeName: "Standard",
+          placedInstanceCount: 0,
+        },
+      ],
     }));
     const authored = (selected: string[]) =>
       selected.map((name) => ({
