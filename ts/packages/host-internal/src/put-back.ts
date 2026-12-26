@@ -1,15 +1,18 @@
 import {
   latestWritten,
+  writtenTargetKey,
   RECEIPTS_STAY,
   type CellsOf,
   type WrittenCell,
 } from "@pe/host-contracts/put-back";
 import { putBackInput } from "@pe/host-contracts/put-back-input";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import type { RevitDetailParameterValues } from "@pe/host-contracts/generated";
 import type { ActionReceipt } from "@pe/host-contracts/agent";
+import { RevitRead } from "@pe/host-core";
 import type { Refused, RetirementCellSpec, StepDispatched, StepRunner } from "@pe/host-core";
 import { Effect } from "effect";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   openProductDocument,
   productDecode,
@@ -33,6 +36,7 @@ export const takeWritten = <V extends WrittenCell>(
   asked: z.output<typeof putBackInput>["values"],
 ): Effect.Effect<V[], Refused> => {
   const written = latestWritten(receipts, cellsOf);
+  const seen = new Set<string>();
   return Effect.forEach(asked, (want) => {
     const row = written.find(
       ({ receipt, value: { wrote } }) =>
@@ -40,6 +44,12 @@ export const takeWritten = <V extends WrittenCell>(
         wrote.uniqueId === want.uniqueId &&
         wrote.parameterId === want.parameterId,
     );
+    if (row) {
+      const key = writtenTargetKey(row.value.wrote);
+      if (seen.has(key))
+        return Effect.fail(productRefusal("Choose each parameter once.", "put-back.duplicate"));
+      seen.add(key);
+    }
     if (row?.stays)
       return Effect.fail(
         productRefusal(
@@ -62,6 +72,80 @@ export const takeWritten = <V extends WrittenCell>(
         );
   });
 };
+
+const restoreEdits = (values: readonly WrittenCell[]) =>
+  values.map(({ was, wrote }) => ({
+    elementId: wrote.elementId,
+    uniqueId: wrote.uniqueId,
+    parameterId: wrote.parameterId,
+    expected: wrote,
+    ...(was.hasValue || was.storageType === "String"
+      ? { value: was.rawValue ?? "", rawInternal: true }
+      : { clear: true }),
+  }));
+
+const DETAIL = "revit.detail.parameter-values";
+const putBackAnswers = z.object({ values: z.array(z.object({ putBack: z.boolean() })) });
+
+export const planParameterValues = Effect.fn("Product.planParameterValues")(function* (
+  target: Opening["target"],
+  command: string,
+  edits: RevitDetailParameterValues.Req.Request["edits"],
+) {
+  const { body } = yield* (yield* RevitRead).native(DETAIL, {
+    request: { edits, expectedDocumentKey: target.key },
+    target,
+    via: command,
+  });
+  const read = yield* productDecode(nativeResponseSchema(DETAIL), body, "sheet.plan-invalid");
+  if (!read.dryRun || (read.documentKey != null && read.documentKey !== target.key))
+    return yield* productRefusal(
+      "Parameter plan did not confirm the selected document.",
+      "document.stale",
+    );
+  if (read.results.length !== edits.length)
+    return yield* productRefusal(
+      `Parameter plan returned ${read.results.length} result(s) for ${edits.length} edit(s).`,
+      "sheet.plan-invalid",
+      502,
+    );
+  const before = [];
+  for (const [i, edit] of edits.entries()) {
+    const { index, ok, current, error } = read.results[i]!;
+    const expected = edit.expected;
+    const label = `${edit.parameterName ?? expected?.parameterName ?? edit.parameterId} on ${edit.uniqueId}`;
+    if (!ok)
+      return yield* productRefusal(
+        `${label}: ${error ?? "Revit refused this edit."}`,
+        "sheet.plan-refused",
+      );
+    if (index !== i || !current)
+      return yield* productRefusal(
+        `Parameter plan omitted current value for edit #${i}.`,
+        "sheet.plan-invalid",
+        502,
+      );
+    if (
+      current.isReadOnly ||
+      (current.documentKey != null && current.documentKey !== target.key) ||
+      (expected &&
+        ((expected.documentKey != null && expected.documentKey !== target.key) ||
+          current.uniqueId !== expected.uniqueId ||
+          current.parameterId !== expected.parameterId ||
+          current.scope !== expected.scope ||
+          current.storageType !== expected.storageType ||
+          current.hasValue !== expected.hasValue ||
+          current.rawValue !== expected.rawValue ||
+          (expected.identity && current.identity?.key !== expected.identity.key)))
+    )
+      return yield* productRefusal(
+        `${label}: The written value changed or the owner no longer exists.`,
+        "preview.stale",
+      );
+    before.push(current);
+  }
+  return { before, types: read.types };
+});
 
 export const putBackWrite = <D, V extends WrittenCell>({
   contract,
@@ -96,7 +180,8 @@ export const putBackWrite = <D, V extends WrittenCell>({
         );
       const receipts = yield* ctx.readReceipts({ document: ctx.act.key });
       const values = yield* takeWritten(work.route, receipts, cellsOf, asked.values);
-      return { request: { values }, staged: ctx.bindEdit(["putBack"]) };
+      const evidence = yield* planParameterValues(ctx.target, contract.key, restoreEdits(values));
+      return { request: { values }, evidence, staged: ctx.bindEdit(["putBack"]) };
     }),
     restore &&
       (({ request, staged }, opening, step) =>
@@ -104,7 +189,9 @@ export const putBackWrite = <D, V extends WrittenCell>({
           const answer = yield* restore.send(request, opening, step);
           const value = yield* stepResult(answer);
           yield* restore.settled(opening);
-          if (staged) yield* step.retire([staged], { kind: "op-attempt", stepId: answer.stepId });
+          const { values } = yield* productDecode(putBackAnswers, value, "native.result");
+          if (staged && values.length === request.values.length && values.every((v) => v.putBack))
+            yield* step.retire([staged], { kind: "op-attempt", stepId: answer.stepId });
           return { value };
         })),
   );
@@ -142,22 +229,22 @@ export const putBackParameterValues =
     step: StepRunner,
   ): Effect.Effect<StepDispatched, Refused> =>
     Effect.gen(function* () {
-      const edits = values.map(({ was, wrote }) => ({
-        elementId: wrote.elementId,
-        uniqueId: wrote.uniqueId,
-        parameterId: wrote.parameterId,
-        expected: wrote,
-        ...(was.hasValue || was.storageType === "String"
-          ? { value: was.rawValue ?? "", rawInternal: true }
-          : { clear: true }),
-      }));
-      const body = { edits, transactionName };
+      const edits = restoreEdits(values);
+      const body = { edits, transactionName, expectedDocumentKey: act.key };
       const sent = yield* step.native({ key: APPLY, body, sessionId, target: act });
       if (sent.outcome.kind !== "succeeded") return sent;
       const schema = nativeResponseSchema(APPLY);
-      const { results } = yield* productDecode(schema, sent.outcome.result, "native.result");
+      const { results, dryRun, documentKey } = yield* productDecode(
+        schema,
+        sent.outcome.result,
+        "native.result",
+      );
+      if (dryRun || (documentKey != null && documentKey !== act.key))
+        return yield* productRefusal("Revit did not confirm the write document.", "document.stale");
       const answers = values.map((value, index) => {
-        const { ok = false, error, current, kept } = results[index] ?? {};
+        const result = results[index];
+        const ok = result?.index === index && result.ok;
+        const { error, current, kept } = result ?? {};
         const now = (ok ? kept : current) ?? null;
         return { ...value, putBack: ok, reason: error ?? null, current: now };
       });
