@@ -19,6 +19,7 @@
   },
   "scripts": {
     "build": "vp build",
+    "test": "vp test run",
     "check": "vp check"
   },
   "dependencies": {
