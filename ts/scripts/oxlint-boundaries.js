@@ -189,7 +189,6 @@ const HOST_DOOR_INFRASTRUCTURE = new Set([
   "apps/web/src/host/pe-client.ts",
   "apps/web/src/host/install.ts",
   "apps/web/src/host/machine.ts",
-  "apps/web/src/host/measured-parse.ts",
   "apps/web/src/navigation/navigation-client.ts",
   "apps/web/src/scene/scene-source.ts",
   "apps/web/src/frame/host-call.ts",

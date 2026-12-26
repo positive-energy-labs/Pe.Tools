@@ -7,32 +7,6 @@ export const measuredValueSchema = z.object({
   unit: z.string(),
   display: z.string().optional(),
 });
-export type MeasuredValue = z.infer<typeof measuredValueSchema>;
-
-const unitLabel = (unit: string): string => {
-  const name = /^autodesk\.unit\.unit:([^-]+)-[\d.]+$/.exec(unit)?.[1];
-  if (!name) return unit;
-  return name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
-};
-
-export const showCellValue = (value: unknown): string => {
-  if (typeof value === "string") return value;
-  if (value === undefined) return "(absent)";
-  if (
-    value !== null &&
-    typeof value === "object" &&
-    "value" in value &&
-    typeof value.value === "string"
-  ) {
-    const cell = value as { value: string; unit?: unknown; display?: unknown };
-    return typeof cell.display === "string"
-      ? cell.display
-      : typeof cell.unit === "string"
-        ? `${cell.value} ${unitLabel(cell.unit)}`
-        : cell.value;
-  }
-  return JSON.stringify(value);
-};
 
 export const measuredDisplayUnitSchema = z.object({
   specTypeId: z.string(),
@@ -41,7 +15,6 @@ export const measuredDisplayUnitSchema = z.object({
   symbol: z.string().nullish(),
   refusal: z.string().nullish(),
 });
-export type MeasuredDisplayUnit = z.infer<typeof measuredDisplayUnitSchema>;
 
 const scheduleColumnSchema = z.object({
   columnNumber: z.number().int(),

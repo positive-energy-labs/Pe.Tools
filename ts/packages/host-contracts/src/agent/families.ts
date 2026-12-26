@@ -4,7 +4,6 @@ import { authorSchema } from "./author.ts";
 import { documentChangeSpanSchema, documentKeySchema, documentMarkSchema } from "./document-key.ts";
 import { familiesReadProgressSchema } from "./families-progress.ts";
 import { workKeySchema, type RouteStateSpec } from "./route-state.ts";
-import { showCellValue } from "./schedule-grid-data.ts";
 import { decode, subjectCode, type SubjectRefCode } from "./subject-ref.ts";
 import { writeIntentSchema } from "./write-intent.ts";
 export { familiesReadProgressSchema } from "./families-progress.ts";
@@ -134,16 +133,9 @@ export const familyCellValueSchema = z
     storageType: z.enum(["String", "Integer", "Double", "ElementId", "None"]),
   })
   .strict();
-export type FamilyCellValue = z.infer<typeof familyCellValueSchema>;
-
-export const showFamilyCell = (value: unknown): string => {
-  const cell = familyCellValueSchema.parse(value);
-  return showCellValue(cell);
-};
 const familyCellStateSchema = draftCellSchema(familyCellValueSchema);
-export type FamilyCellState = z.infer<typeof familyCellStateSchema>;
 
-export interface FamilyCellAddress {
+interface FamilyCellAddress {
   familyName: string;
   typeName: string;
   parameter: string;

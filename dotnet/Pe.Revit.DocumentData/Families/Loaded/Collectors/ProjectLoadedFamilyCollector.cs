@@ -1,3 +1,4 @@
+using System.Globalization;
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
@@ -41,10 +42,10 @@ public static class ProjectLoadedFamilyCollector {
         if (context == null)
             throw new ArgumentNullException(nameof(context));
 
-        var placedInstanceCounts = GetPlacedInstanceCounts(context.ProjectDocument);
+        var (placedByFamily, placedBySymbol) = LoadedFamiliesCollectorSupport.GetPlacedInstanceCounts(context.ProjectDocument);
         var records = context.Families.ToDictionary(
             family => family.Id.Value(),
-            family => CreateFamilyRecord(family, placedInstanceCounts)
+            family => CreateFamilyRecord(family, placedByFamily, placedBySymbol)
         );
 
         foreach (var family in context.Families) {
@@ -80,24 +81,17 @@ public static class ProjectLoadedFamilyCollector {
             .ToList();
     }
 
-    private static Dictionary<long, int> GetPlacedInstanceCounts(Document doc) =>
-        new FilteredElementCollector(doc)
-            .OfClass(typeof(FamilyInstance))
-            .Cast<FamilyInstance>()
-            .Where(instance => instance.Symbol?.Family != null)
-            .GroupBy(instance => instance.Symbol.Family.Id.Value())
-            .ToDictionary(group => group.Key, group => group.Count());
-
     private static ProjectLoadedFamilyRecord CreateFamilyRecord(
         Family family,
-        IReadOnlyDictionary<long, int> placedInstanceCounts
+        IReadOnlyDictionary<long, int> placedByFamily,
+        IReadOnlyDictionary<long, int> placedBySymbol
     ) {
         var types = GetAllSymbols(family)
             .Select(symbol => new ProjectLoadedFamilyType(
                 symbol.Id.Value(),
                 symbol.UniqueId,
-                symbol.Name
-            ))
+                symbol.Name,
+                placedBySymbol.TryGetValue(symbol.Id.Value(), out var symbolCount) ? symbolCount : 0))
             .OrderBy(type => type.TypeName, StringComparer.Ordinal)
             .ToList();
 
@@ -106,7 +100,7 @@ public static class ProjectLoadedFamilyCollector {
             FamilyUniqueId = family.UniqueId,
             FamilyName = family.Name,
             CategoryName = family.FamilyCategory?.Name,
-            PlacedInstanceCount = placedInstanceCounts.TryGetValue(family.Id.Value(), out var count) ? count : 0,
+            PlacedInstanceCount = placedByFamily.TryGetValue(family.Id.Value(), out var count) ? count : 0,
             Types = types
         };
     }
@@ -124,12 +118,9 @@ public static class ProjectLoadedFamilyCollector {
 
         if (context.SymbolsByFamilyId.TryGetValue(family.Id.Value(), out var symbols)) {
             foreach (var symbol in symbols) {
-                CollectTypeParameters(symbol, familyRecord, familyTypeNames, parameterIndex);
-
-                if (!context.TempPlacementsBySymbolId.TryGetValue(symbol.Id.Value(), out var placement))
-                    continue;
-
-                CollectInstanceParameters(placement.Instance, familyRecord, familyTypeNames, parameterIndex);
+                CollectElementParameters(symbol, symbol, false, familyRecord, familyTypeNames, parameterIndex);
+                if (context.TempPlacementsBySymbolId.TryGetValue(symbol.Id.Value(), out var placement))
+                    CollectElementParameters(placement.Instance, symbol, true, familyRecord, familyTypeNames, parameterIndex);
             }
         }
 
@@ -142,44 +133,40 @@ public static class ProjectLoadedFamilyCollector {
             .ToList();
     }
 
-    private static void CollectTypeParameters(
+    private static void CollectElementParameters(
+        Element source,
         FamilySymbol symbol,
+        bool isInstance,
         ProjectLoadedFamilyRecord familyRecord,
         IReadOnlyList<string> familyTypeNames,
         Dictionary<string, ProjectLoadedFamilyParameter> parameterIndex
     ) {
-        foreach (var parameter in symbol.Parameters.OfType<Parameter>()
-                     .Where(parameter => parameter.Definition != null)) {
-            var collectedParameter = GetOrCreateCollectedParameter(
-                parameter,
-                false,
-                familyRecord,
-                familyTypeNames,
-                parameterIndex
-            );
-            collectedParameter.ValuesByType[symbol.Name] = GetParameterValueString(parameter, symbol.Document);
+        var projectUnits = source.Document.GetUnits();
+        foreach (var parameter in source.Parameters.OfType<Parameter>().Where(p => p.Definition != null)) {
+            var collected = GetOrCreateCollectedParameter(parameter, isInstance, familyRecord, familyTypeNames, parameterIndex);
+            var displayValue = GetParameterValueString(parameter, source.Document);
+            var spec = parameter.Definition.GetDataType();
+            collected.ValuesByType[symbol.Name] = displayValue;
+            collected.CellsByTypeUniqueId[symbol.UniqueId] = new LoadedFamilyCellSnapshot(
+                parameter.Id.Value(),
+                GetRawValue(parameter),
+                parameter.IsReadOnly,
+                parameter.HasValue,
+                displayValue,
+                MeasuredUnitReader.Read(projectUnits, spec),
+                NormalizeForgeTypeId(spec),
+                ParameterIdentityFactory.FromParameter(parameter));
         }
     }
 
-    private static void CollectInstanceParameters(
-        FamilyInstance instance,
-        ProjectLoadedFamilyRecord familyRecord,
-        IReadOnlyList<string> familyTypeNames,
-        Dictionary<string, ProjectLoadedFamilyParameter> parameterIndex
-    ) {
-        foreach (var parameter in instance.Parameters.OfType<Parameter>()
-                     .Where(parameter => parameter.Definition != null)) {
-            var collectedParameter = GetOrCreateCollectedParameter(
-                parameter,
-                true,
-                familyRecord,
-                familyTypeNames,
-                parameterIndex
-            );
-            collectedParameter.ValuesByType[instance.Symbol.Name] =
-                GetParameterValueString(parameter, instance.Document);
-        }
-    }
+    private static string? GetRawValue(Parameter parameter) =>
+        parameter.StorageType switch {
+            StorageType.String => parameter.AsString(),
+            StorageType.Integer => parameter.AsInteger().ToString(CultureInfo.InvariantCulture),
+            StorageType.Double => parameter.AsDouble().ToString("G17", CultureInfo.InvariantCulture),
+            StorageType.ElementId => parameter.AsElementId()?.Value().ToString(CultureInfo.InvariantCulture),
+            _ => null
+        };
 
     private static ProjectLoadedFamilyParameter GetOrCreateCollectedParameter(
         Parameter parameter,

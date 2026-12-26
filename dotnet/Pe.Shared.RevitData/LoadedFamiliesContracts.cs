@@ -113,7 +113,9 @@ public record LoadedFamiliesFilter {
 
 public record LoadedFamilyTypeEntry(
     string TypeName,
-    long TypeId
+    long TypeId,
+    string TypeUniqueId = "",
+    int PlacedInstanceCount = 0
 );
 
 public record LoadedFamilyCatalogEntry(

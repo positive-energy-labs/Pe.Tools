@@ -80,9 +80,10 @@ const familiesCaptureEvidenceSchema = z.object({
   ),
 });
 
+type FamilyCellState = Agent.FamiliesRouteDocument["cells"][string];
 const patchValue = (
   text: string,
-  storageType: Agent.FamilyCellValue["storageType"],
+  storageType: NonNullable<FamilyCellState["edit"]>["value"]["storageType"],
 ): string | number | boolean => {
   if (storageType === "Integer" && (text === "true" || text === "false")) return text === "true";
   if (
@@ -95,7 +96,7 @@ const patchValue = (
 };
 
 function familyStagedPatch(
-  cells: Record<string, Agent.FamilyCellState>,
+  cells: Record<string, FamilyCellState>,
   familyName: string,
 ): {
   familyName: string;

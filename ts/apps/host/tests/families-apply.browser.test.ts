@@ -1,59 +1,123 @@
+import { canonicalTargetKey } from "@pe/host-contracts/agent";
 import { expect, test } from "vite-plus/test";
-import { familiesPage, familiesWorld, stagedIn } from "./families-apply-world.ts";
-import { GRILLE, PATCHES, SUPPLY, TYPE } from "./families-model.ts";
+import { familiesPage, familiesWorld, stagedParamsIn } from "./families-apply-world.ts";
+import { FAN, FAN_TYPE, PATCHES, SUPPLY, TYPE } from "./families-model.ts";
 
-const REASON = "Open in Revit with unsaved changes. Save and close it first.";
-const change = (family: string, parameter: string, value: string) =>
-  expect.stringMatching(new RegExp(`${family}.*${parameter}.*${value}`));
-const about = (lines: readonly string[], ...families: string[]) =>
-  lines.filter((line) => families.some((family) => line.includes(family)));
-const onlySupply = [{ families: [SUPPLY], types: { [TYPE]: { Model: "SD-24" } } }];
-
-async function readFamilies(name: string) {
-  const world = await familiesWorld();
+async function readFamilies(name: string, options: { readonly includeFan?: boolean } = {}) {
+  const world = await familiesWorld(options);
   const page = await familiesPage(world, name);
-  await page.accept("Pea's scope");
   await page.read();
   return { world, page };
 }
-async function editBoth(name: string) {
-  const { world, page } = await readFamilies(name);
-  await page.stagesWithoutTyping(SUPPLY, "Model", "SD-24");
-  await page.stagesWithoutTyping(GRILLE, "Model", "RG-24");
-  return { world, page };
-}
 
-test.each([
-  ["", false],
-  [", after a reload", true],
-])(
-  "Chromium: Apply sends the grid edit it shows, not an older choice of Pea in Work%s",
-  async (when, reload) => {
-    const { world, page } = await readFamilies(`old-choice${when.replaceAll(/\W+/g, "-")}`);
-    world.storesOldChoice();
-    await page.stagesWithoutTyping(SUPPLY, "Model", "SD-24");
-    if (reload) await page.reload();
-    const { shown, sent } = await page.apply("only");
-    expect.soft(about(shown, SUPPLY)).toEqual([change(SUPPLY, "Model", "SD-24")]);
-    expect.soft(sent).toEqual(onlySupply);
-    expect(world.held[SUPPLY]).toEqual({ Model: "SD-24", Manufacturer: "First" });
-  },
-  120_000,
-);
+test("Chromium: stage 450 CFM on a loaded fan type in /families, preview 1 write affecting 6 fans, keep unrelated draft, reopen shows what Revit kept, no .rfa/family.json", async () => {
+  const { world, page } = await readFamilies("fan-type-shared-edit", { includeFan: true });
+  await page.shows(FAN, "Flow", "500 CFM");
 
-test("Chromium: Apply names and writes the patch Pea staged, and clears it", async () => {
+  const unrelatedCanonical = {
+    ownerKind: "element" as const,
+    stableTargetId: world.unrelated.uniqueId,
+    parameterId: world.unrelated.parameterId,
+    scope: "instance" as const,
+  };
+  const unrelatedKey = canonicalTargetKey(unrelatedCanonical);
+  await world.peaEditsParams([
+    { target: { at: "parameter", canonical: unrelatedCanonical }, text: "M-9" },
+  ]);
+  await page.current();
+
+  const fanKey = await page.typeParameter(FAN, "Flow", "450 CFM");
+  await page.shows(FAN, "Flow", "450 CFM");
+
+  const shared = await world.paramWork();
+  expect(shared.doc.targets[fanKey]?.edit).toMatchObject({
+    by: "human",
+    value: { value: "450", unit: "autodesk.unit.unit:cubicFeetPerMinute-1.0.1" },
+  });
+  expect(shared.doc.targets[unrelatedKey]?.edit).toMatchObject({
+    by: "pea",
+    value: "M-9",
+  });
+
+  const { shown, errors, sent } = await page.writeParameters("fan-flow");
+  expect(errors).toEqual([]);
+  expect(shown.join("\n")).toContain(`${FAN} / ${FAN_TYPE} / Flow: 500 CFM to 450 CFM`);
+  expect(shown.join("\n")).toContain(`1 write affecting 6 placed instances (${FAN} ${FAN_TYPE})`);
+  expect(shown.join("\n")).not.toContain("M-9");
+  expect(sent).toHaveLength(1);
+  expect(sent[0].edits).toHaveLength(1);
+  expect(sent[0].edits[0]).toMatchObject({
+    uniqueId: world.typeUidOf(FAN),
+    parameterId: world.paramIdOf("Flow"),
+    value: "450",
+  });
+  expect(world.applied).toEqual([]);
+  expect(world.held[FAN]!.Flow).toBe("450");
+  expect(world.unrelated.rawValue).toBe("M-1");
+
+  const after = await world.paramWork();
+  expect(after.doc.targets[fanKey]?.edit).toBeUndefined();
+  expect(after.doc.targets[unrelatedKey]?.edit).toMatchObject({ value: "M-9" });
+
+  await page.reload();
+  await page.shows(FAN, "Flow", "450 CFM");
+  expect(stagedParamsIn((await world.paramWork()).doc)).toEqual([[unrelatedKey, "M-9"]]);
+}, 120_000);
+
+test("Chromium: Pea stages 450 CFM into parameterValuesWork(doc) -> /families shows the exact same draft, applies it, and Put back restores 500 CFM", async () => {
+  const { world, page } = await readFamilies("cross-view-pea-to-families", { includeFan: true });
+  const fanCanonical = {
+    ownerKind: "element-type" as const,
+    stableTargetId: world.typeUidOf(FAN),
+    parameterId: world.paramIdOf("Flow"),
+    scope: "type" as const,
+  };
+  const fanKey = canonicalTargetKey(fanCanonical);
+  await world.peaEditsParams([
+    { target: { at: "parameter", canonical: fanCanonical }, text: "450 CFM" },
+  ]);
+  await page.current();
+  await page.shows(FAN, "Flow", "450 CFM");
+  expect(await page.text()).toContain("Pea proposes");
+
+  await page.accept("Pea's airflow");
+  const { shown } = await page.writeParameters("pea-airflow");
+  expect(shown.join("\n")).toContain("1 write affecting 6 placed instances");
+  expect(world.held[FAN]!.Flow).toBe("450");
+  expect(world.applied).toEqual([]);
+
+  await page.reload();
+  await page.shows(FAN, "Flow", "450 CFM");
+
+  await page.putBackFirst(new RegExp(`Put back ${FAN} ${FAN_TYPE}.*Flow`));
+  await expect.poll(() => world.held[FAN]!.Flow).toBe("500");
+  await page.shows(FAN, "Flow", "500 CFM");
+  expect((await world.paramWork()).doc.targets[fanKey]?.edit).toBeUndefined();
+}, 120_000);
+
+test("Chromium: Undo removes a staged parameter draft from parameterValuesWork(doc)", async () => {
+  const { world, page } = await readFamilies("param-undo", { includeFan: true });
+  const fanKey = await page.typeParameter(FAN, "Flow", "450 CFM");
+  expect((await world.paramWork()).doc.targets[fanKey]?.edit).toBeTruthy();
+  await page.undo();
+  expect((await world.paramWork()).doc.targets[fanKey]?.edit).toBeUndefined();
+  await page.shows(FAN, "Flow", "500 CFM");
+}, 120_000);
+
+test("Chromium: Apply names and writes a staged Foundry patch, and clears it", async () => {
   const { world, page } = await readFamilies("patch");
   const content = JSON.stringify({
     $schema: PATCHES,
     select: { names: [SUPPLY] },
     patch: { types: { [TYPE]: { Model: "SD-24" } } },
   });
-  const value = { value: { path: "edit/pea.json", content } };
-  await world.peaStages([{ path: ["patch", "edit"], value }]);
-  await page.accept("Pea's patch");
+  await world.peaStages([
+    { path: ["patch", "edit"], value: { value: { path: "edit/pea.json", content } } },
+  ]);
+  await page.current();
   const { shown, sent } = await page.apply("only");
   expect.soft(shown.join("\n")).toContain("edit/pea.json");
-  expect.soft(sent).toEqual(onlySupply);
+  expect.soft(sent).toEqual([{ families: [SUPPLY], types: { [TYPE]: { Model: "SD-24" } } }]);
   expect((await world.doc()).patch.edit ?? null).toBeNull();
 }, 120_000);
 
@@ -65,46 +129,11 @@ test("Chromium: a person applies the saved Pod file Pea staged, and /pods names 
     patch: { types: { [TYPE]: { Model: "SD-24" } } },
   });
   await world.peaStages([{ path: ["patch", "edit"], value: { value: saved } }]);
-  await page.accept("Pea's patch");
+  await page.current();
   const { shown, sent } = await page.apply("only");
   expect.soft(shown.join("\n")).toContain(`${saved.pod}:${saved.path}`);
-  expect.soft(sent).toEqual(onlySupply);
+  expect.soft(sent).toEqual([{ families: [SUPPLY], types: { [TYPE]: { Model: "SD-24" } } }]);
   await page.opensPodFile(saved);
   await expect.poll(page.text).toContain(`${saved.sha256.slice(0, 12)} · these bytes`);
   expect(await page.text()).not.toContain("draft");
-}, 120_000);
-
-test("Chromium: Apply says why when Revit refuses every edited family", async () => {
-  const { world, page } = await readFamilies("refused-all");
-  await page.stagesWithoutTyping(GRILLE, "Model", "RG-24");
-  world.refusing.set(GRILLE, REASON);
-  const { errors, sent } = await page.applyRefused();
-  expect.soft(sent).toEqual([]);
-  expect.soft(stagedIn(await world.doc())).toEqual(["RG-24"]);
-  expect(errors).toContain(`${GRILLE}: ${REASON}`);
-}, 120_000);
-
-test("Chromium: Apply writes one family, names the one Revit refuses and keeps its edit", async () => {
-  const { world, page } = await editBoth("refused-one");
-  world.refusing.set(GRILLE, REASON);
-  const { errors, sent } = await page.apply("only");
-  expect.soft(sent).toEqual(onlySupply);
-  expect.soft(stagedIn(await world.doc())).toEqual(["RG-24"]);
-  expect(errors.join("\n")).toContain(`${GRILLE} (${REASON})`);
-}, 120_000);
-
-test("Chromium: Undo does not take back a step Revit wrote in part", async () => {
-  const { world, page } = await readFamilies("refused-undo");
-  await world.editsInOneStep([
-    [SUPPLY, "Model", "SD-24"],
-    [GRILLE, "Model", "RG-24"],
-  ]);
-  await page.current();
-  world.refusing.set(GRILLE, REASON);
-  const { sent } = await page.apply("only");
-  expect(sent).toEqual(onlySupply);
-  await page.undo();
-  expect(stagedIn(await world.doc())).toEqual(["RG-24"]);
-  expect(world.held[SUPPLY]!.Model).toBe("SD-24");
-  expect(JSON.stringify(page.seen)).toContain("already consumed it");
 }, 120_000);

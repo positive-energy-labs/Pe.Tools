@@ -5,7 +5,8 @@ namespace Pe.Shared.RevitData.Families;
 public sealed record ProjectLoadedFamilyType(
     long TypeId,
     string TypeUniqueId,
-    string TypeName
+    string TypeName,
+    int PlacedInstanceCount = 0
 );
 
 public enum ProjectLoadedFamilyIssueSeverity {
@@ -28,6 +29,8 @@ public sealed record ProjectLoadedFamilyParameter {
     public RequestedParameterStorageType StorageType { get; init; }
     public List<string> TypeNames { get; init; } = [];
     public Dictionary<string, string?> ValuesByType { get; init; } = new(StringComparer.Ordinal);
+    public Dictionary<string, LoadedFamilyCellSnapshot> CellsByTypeUniqueId { get; init; } =
+        new(StringComparer.Ordinal);
 
     public ParameterIdentity Identity => this.Definition.Identity;
     public bool? IsInstance => this.Definition.IsInstance;

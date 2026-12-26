@@ -157,7 +157,10 @@ export function familiesAdmission(run: RunAdmission): RouteWriteAdmission {
     const types = new Map<string, Set<string>>();
     for (const family of families) {
       const known = types.get(family.familyName) ?? new Set<string>();
-      for (const type of family.types) known.add(type.typeName);
+      for (const type of family.types) {
+        known.add(type.typeName);
+        if (type.typeUniqueId) known.add(type.typeUniqueId);
+      }
       types.set(family.familyName, known);
     }
     const bad = staged.filter((key) => {
