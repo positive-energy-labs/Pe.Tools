@@ -3,7 +3,6 @@ import {
   canonicalTargetSchema,
   isRecord,
   measuredValueSchema,
-  showCellValue,
   unreviewed,
   type CanonicalTarget,
   type Change,
@@ -26,10 +25,20 @@ export interface CellWords {
   readonly kind: (path: Path) => CellKind;
 }
 
+const unitLabel = (unit: string): string => {
+  const name = /^autodesk\.unit\.unit:([^-]+)-[\d.]+$/.exec(unit)?.[1];
+  if (!name) return unit;
+  return name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
+};
+
 const parameterValueKind: CellKind = {
   display: (value) => {
     if (value === null || value === undefined || value === "") return "blank";
-    if (measuredValueSchema.safeParse(value).success) return showCellValue(value);
+    const measured = measuredValueSchema.safeParse(value);
+    if (measured.success) {
+      const { display, value: raw, unit } = measured.data;
+      return display ?? (unit ? `${raw} ${unitLabel(unit)}` : raw);
+    }
     return sayValue(value);
   },
   parse: (text) => ({ ok: true, value: text }),
