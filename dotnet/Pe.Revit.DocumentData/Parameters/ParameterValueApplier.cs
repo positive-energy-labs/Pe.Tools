@@ -56,20 +56,21 @@ public static class ParameterValueApplier {
         return new ParameterValueApplyData(applied, false, results, DocumentKey: key);
     }
 
-    internal static string? Commit(DocumentTx transaction, ICollection<(bool IsError, string Message)> diagnostics, List<string>? warnings = null) {
+    internal static ParameterEditPlan.Refusal? Commit(DocumentTx transaction, ICollection<(bool IsError, string Message)> diagnostics, List<string>? warnings = null) {
         try {
             var kept = transaction.CommitOrThrow(diagnostics);
             warnings?.AddRange(kept.Warnings());
             return null;
-        } catch (InvalidOperationException refused) when (refused.InnerException is TxNotCommittedException) {
-            return refused.Message;
+        } catch (InvalidOperationException refused) when (refused.InnerException is TxNotCommittedException failure) {
+            var locked = failure.Result.Failures.Any(item => item.Definition == BuiltInFailures.GroupFailures.AtomViolationWhenMultiPlacedInstances.Guid);
+            return new(locked ? EditRefusalCode.LockedGroup : EditRefusalCode.RevitRejected, refused.Message);
         }
     }
 
     internal static IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> NotKept(
-        IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> groups, string reason
+        IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> groups, ParameterEditPlan.Refusal reason
     ) => groups.Select(group => (IReadOnlyList<ParameterValueEditResult>)group
-        .Select(result => result.Ok ? result with { Ok = false, Error = reason, Code = EditRefusalCode.RevitRejected } : result).ToList()).ToList();
+        .Select(result => result.Ok ? result with { Ok = false, Error = reason.Message, Code = reason.Code } : result).ToList()).ToList();
 
     internal static IReadOnlyList<ParameterValueEditResult> WithKept(Document document, IReadOnlyList<ParameterValueEditResult> results) =>
         results.Select(result => result is { Ok: true, Current: { } was } ? result with { Kept = ReadKept(document, was) } : result).ToList();
@@ -130,7 +131,7 @@ public static class ParameterValueApplier {
         var resolved = flat.Select(item => Resolve(document, item.Edit, dryRun)).ToList();
         var plan = ParameterEditPlan.Build(
             flat.Select((item, i) => new ParameterEditPlan.Edit(item.Group,
-                item.Edit with { Value = resolved[i].Result.ParsedRaw, Unit = null, RawInternal = false },
+                item.Edit with { Value = AliasValue(resolved[i].Result, item.Edit), Unit = null, RawInternal = false },
                 resolved[i].Result.Current, resolved[i].Result.Error)).ToList(),
             evidence);
         if (plan.Writes.Count > ParameterValueApplyBounds.MaxEditsPerCall)
@@ -175,6 +176,11 @@ public static class ParameterValueApplier {
         }
         return results;
     }
+
+    private static string? AliasValue(ParameterValueEditResult result, ParameterValueEdit edit) =>
+        !edit.RawInternal && result is { Current.StorageType: RequestedParameterStorageType.Double, ParsedRaw: { Length: > 0 } raw }
+            ? double.Parse(raw, CultureInfo.InvariantCulture).ToString("G15", CultureInfo.InvariantCulture)
+            : result.ParsedRaw;
 
     private static ParameterValueEditResult GroupRefusal(ParameterValueEditResult result, ParameterValueEditResult cause) =>
         result with { Ok = false, Error = ParameterEditPlan.GroupRefused + cause.Error, Code = EditRefusalCode.AdmissionGroupRefused, CauseCode = cause.Code };
@@ -326,7 +332,8 @@ public static class ParameterValueApplier {
         }
 
         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var bare)) {
-            if (edit.RawInternal || !isMeasurable || !ParameterUnitResolver.HasUnit(dataType!))
+            if (edit.RawInternal || !isMeasurable || !ParameterUnitResolver.HasUnit(dataType!) ||
+                dataType == SpecTypeId.Number && document.GetUnits().GetFormatOptions(dataType).GetUnitTypeId() == UnitTypeId.General)
                 return bare;
 
             throw new Refused(EditRefusalCode.AmbiguousBareNumber,

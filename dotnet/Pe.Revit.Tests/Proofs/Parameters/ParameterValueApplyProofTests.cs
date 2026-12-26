@@ -109,13 +109,26 @@ public sealed class ParameterValueApplyProofTests {
             Assert.That(result.Results.Select(r => r.Ok), Is.All.True, string.Join(" / ", result.Results.Select(r => r.Error)));
             Assert.That(first.LookupParameter(LengthParameterName)!.AsDouble(), Is.EqualTo(2.5));
             Assert.That(ReadInstanceMark(doc, fixture.InstanceIds[1]), Is.EqualTo("Changed"));
-            Commit(doc, () => doc.Create.NewGroup([first.Id, second.Id]));
+            Commit(doc, () => {
+                var group = doc.Create.NewGroup([first.Id]);
+                doc.Regenerate();
+                _ = doc.Create.PlaceGroup(new XYZ(60, 0, 0), group.GroupType);
+                second.Pinned = true;
+            });
+            var allowed = ApplyReviewed(doc,
+                new ParameterValueEdit(first.Id.Value(), MarkParameterId, Value: "Allowed"),
+                new ParameterValueEdit(second.Id.Value(), (long)BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS, Value: "Pinned"));
+            Assert.That(allowed.Applied, Is.EqualTo(2), string.Join(" / ", allowed.Results.Select(r => r.Error)));
+            Assert.That(ReadInstanceMark(doc, first.Id.Value()), Is.EqualTo("Allowed"));
+            Assert.That(second.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)!.AsString(), Is.EqualTo("Pinned"));
             var type = doc.GetElement(fixture.SymbolId.ToElementId());
             var comments = type.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!;
             var valid = new ParameterValueEdit(fixture.SymbolId, TypeCommentsParameterId, Value: "Must not write", Expected: ParameterTargets.Read(type, comments));
-            var locked = edit with { Value = "3 ft", Expected = ParameterTargets.Read(first, first.LookupParameter(LengthParameterName)!) };
+            var member = first.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)!;
+            var locked = new ParameterValueEdit(first.Id.Value(), member.Id.Value(), Value: "Must not write", Expected: ParameterTargets.Read(first, member));
             var refused = ParameterValueApplier.Apply(doc, new([valid, locked], Atomic: true));
             Assert.That(refused.Applied, Is.Zero);
+            Assert.That(member.AsString(), Is.Null.Or.Empty);
             Assert.That(refused.Results[0].CauseCode, Is.EqualTo(EditRefusalCode.LockedGroup));
             Assert.That(refused.Results[1].Code, Is.EqualTo(EditRefusalCode.LockedGroup));
             Assert.That(type.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!.AsString(), Is.EqualTo(TypeComment));
@@ -339,8 +352,7 @@ public sealed class ParameterValueApplyProofTests {
                     ApplyReviewed(projectDocument, new ParameterValueEdit(fixture.InstanceIds[0], Probe(name).Id.Value(), Value: value)).Results.Single();
 
                 var (numberName, _) = BareProbes()[0];
-                Assert.That(UnitUtils.GetValidUnits(SpecTypeId.Number).Select(unit => unit.TypeId), Is.EqualTo(new[] { UnitTypeId.General.TypeId }),
-                    "Revit offers only General for Number");
+                Assert.That(projectDocument.GetUnits().GetFormatOptions(SpecTypeId.Number).GetUnitTypeId(), Is.EqualTo(UnitTypeId.General));
                 Assert.That(UnitUtils.GetValidUnits(BareProbes()[1].Spec).Select(unit => unit.TypeId), Does.Contain(UnitTypeId.Percentage.TypeId), "the percent probe can mean 7 or 7%");
                 foreach (var (value, expected) in new[] { ("7", 7.0), ("0.5", 0.5) }) {
                     var written = Write(numberName, value);
@@ -623,6 +635,7 @@ public sealed class ParameterValueApplyProofTests {
             Assert.That(plan.Select(result => result.Current!.HasValue), Is.All.False, "Fixture precondition: new shared numbers have no value.");
             Assert.That(plan.Select(result => result.CanPutBack), Is.EqualTo(new bool?[] { true, false }));
             var written = ApplyReviewed(doc, edits).Results;
+            Assert.That(written.Select(result => result.Ok), Is.All.True, string.Join(" / ", written.Select(result => result.Error)));
             var empty = ApplyReviewed(doc, new ParameterValueEdit(fixture.InstanceIds[0], hidden, Value: "")).Results.Single();
             var back = written.Select(result => PutBack(doc, result)).ToList();
             Assert.Multiple(() => {

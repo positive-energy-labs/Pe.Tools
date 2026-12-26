@@ -19,6 +19,31 @@ public sealed class ScheduleCellBindingProofTests {
     private const string TypeComment = "TC-1";
 
     [Test]
+    public void Blank_marks_distinguish_owners_and_type_bindings_preview_full_reach(UIApplication uiApplication) {
+        RunWithBoundSchedule(uiApplication, "Blank Marks", "BlankMarks", false, (doc, fixture, before) => {
+            var blank = doc.GetElement(fixture.InstanceIds[1].ToElementId());
+            var type = doc.GetElement(fixture.SymbolId.ToElementId());
+            using (var tx = new Transaction(doc, "Blank mark and type manufacturer")) {
+                _ = tx.Start();
+                _ = blank.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.Set("");
+                _ = type.get_Parameter(BuiltInParameter.ALL_MODEL_MANUFACTURER)!.Set("Factory");
+                _ = AddSchedulableField((ViewSchedule)doc.GetElement(before.ScheduleUniqueId), "Manufacturer");
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            var entry = CollectEntry(doc, before.ScheduleId);
+            var row = BoundDataRows(entry).Single(item => item.Values[0].Length == 0);
+            Assert.That(BindingFor(entry, row, "Mark").Targets.Single().UniqueId, Is.EqualTo(blank.UniqueId));
+            var owner = BindingFor(entry, row, "Manufacturer").Targets.Single();
+            Assert.That(owner.UniqueId, Is.EqualTo(type.UniqueId));
+            var preview = ParameterValueApplier.Apply(doc, new([new(owner.ElementId, owner.ParameterId, Value: "Other",
+                Expected: owner, UniqueId: owner.UniqueId)], DryRun: true));
+            Assert.That(preview.Results.Single().Ok, Is.True, preview.Results.Single().Error);
+            Assert.That(preview.Types!.Single().AffectedCount, Is.EqualTo(2));
+            Assert.That(preview.Types!.Single().PlacedUniqueIds, Is.EquivalentTo(fixture.InstanceIds.Select(id => doc.GetElement(id.ToElementId()).UniqueId)));
+        });
+    }
+
+    [Test]
     public void Identical_room_rows_have_distinct_owners_and_write_to_the_reviewed_room(UIApplication uiApplication) {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
@@ -97,12 +122,16 @@ public sealed class ScheduleCellBindingProofTests {
         RunWithBoundSchedule(uiApplication, "Mixed Lock", "MixedLock", false, (doc, fixture, before) => {
             using (var tx = new Transaction(doc, "Lock two fans")) {
                 _ = tx.Start();
-                _ = doc.Create.NewGroup(fixture.InstanceIds.Take(2).Select(id => id.ToElementId()).ToList());
+                var group = doc.Create.NewGroup([fixture.InstanceIds[0].ToElementId()]);
+                doc.Regenerate();
+                _ = doc.Create.PlaceGroup(new XYZ(60, 0, 0), group.GroupType);
+                _ = AddSchedulableField((ViewSchedule)doc.GetElement(before.ScheduleUniqueId), "Comments");
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
             var entry = CollectEntry(doc, before.ScheduleId);
             var row = BoundDataRows(entry).Single();
-            var mark = BindingFor(entry, row, "Mark");
+            Assert.That(BindingFor(entry, row, "Mark").IsEditable, Is.True);
+            var mark = BindingFor(entry, row, "Comments");
             Assert.That(mark.Targets.Count(target => target.IsReadOnly), Is.EqualTo(2));
             Assert.That(mark.IsEditable, Is.False);
             Assert.That(mark.Blocker, Is.EqualTo(ScheduleCellBindingBlocker.ReadOnlyParameter));
@@ -110,8 +139,9 @@ public sealed class ScheduleCellBindingProofTests {
                 [new(row.RowNumber, mark.ColumnNumber, mark, "Must not write")]));
             Assert.That(result.AppliedParameterWrites, Is.Zero);
             Assert.That(result.Results.Single().Error, Does.Contain(fixture.InstanceIds[0].ToString()));
-            Assert.That(Marks(doc, fixture), Is.EqualTo(new[] { MarkA, MarkB, "PE-003" }));
-        }, instanceCount: 3, groupedRows: true);
+            Assert.That(mark.Targets.Select(target => doc.GetElement(target.UniqueId)
+                .get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)!.AsString() ?? ""), Is.All.Empty);
+        }, groupedRows: true);
     }
 
     [Test]
@@ -761,6 +791,7 @@ public sealed class ScheduleCellBindingProofTests {
         var data = ScheduleQueryCollector.Collect(projectDocument, query);
         RecordNative("revit.detail.schedules", new ScheduleQueryRequest(query), data, projectDocument);
         RecordNative("revit.catalog.schedules", new ScheduleCatalogRequest(), ScheduleCatalogCollector.Collect(projectDocument), projectDocument);
+        Assert.That(data.Entries, Has.Count.EqualTo(1), string.Join(" / ", data.Issues.Select(issue => issue.Message)));
         return data.Entries.Single();
     }
 

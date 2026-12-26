@@ -23,7 +23,11 @@ public static class ParameterTargets {
     }
 
     internal static bool Locked(Element source, Parameter parameter) =>
-        source.GroupId != ElementId.InvalidElementId && parameter.Definition is not InternalDefinition { VariesAcrossGroups: true };
+        source.GroupId != ElementId.InvalidElementId &&
+        parameter.Definition is InternalDefinition { VariesAcrossGroups: false } definition &&
+        (definition.BuiltInParameter == BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS ||
+            definition.BuiltInParameter == BuiltInParameter.INVALID && source.Document.ParameterBindings.Contains(definition)) &&
+        source.Document.GetElement(source.GroupId) is Group group && group.GroupType.Groups.Size > 1;
 
     private static string ReviewLabel(Element source) {
         string? Text(Parameter? p) => p is { HasValue: true, StorageType: StorageType.String } ? p.AsString() : null;

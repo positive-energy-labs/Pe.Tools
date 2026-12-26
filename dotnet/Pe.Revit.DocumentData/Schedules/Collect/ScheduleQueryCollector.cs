@@ -270,7 +270,10 @@ public static class ScheduleQueryCollector {
                     () => CollectRows(schedule, bodySection, contexts, contextByColumnNumber, subjectContexts),
                     out rowsMs
                 );
-            VerifyMembership(schedule, collectedRows, subjectElements, issues);
+            if (VerifyMembership(schedule, collectedRows, subjectElements, issues)) {
+                contexts = CollectColumnContexts(doc, schedule, schedule.GetTableData().GetSectionData(SectionType.Body));
+                resolutionCache = new ScheduleParameterResolutionCache(doc);
+            }
             var rows = collectedRows.Select(item => item.Row).ToList();
             var bindingSummary = SummarizeBinding(collectedRows);
             var projection = query.Projection ?? new ScheduleQueryProjection();
@@ -598,7 +601,7 @@ public static class ScheduleQueryCollector {
                     var comparableValue = ScheduleCollectorSupport.ReadFieldComparableValue(
                         doc,
                         element,
-                        parameterSources,
+                        context.Field.FieldType == ScheduleFieldType.ElementType ? parameterSources.OfType<ElementType>().Cast<Element>().ToList() : parameterSources,
                         context.Field,
                         context.FieldName,
                         context.SpecTypeId,
@@ -606,7 +609,7 @@ public static class ScheduleQueryCollector {
                         resolutionCache
                     );
                     if (comparableValue.TextValues.Count == 0 && comparableValue.RawDoubleValue == null)
-                        continue;
+                        comparableValue.TextValues.Add(string.Empty);
 
                     valuesByColumn[context.Column.ColumnNumber] =
                         new SubjectComparableValue(comparableValue.TextValues, comparableValue.RawDoubleValue);
@@ -646,7 +649,7 @@ public static class ScheduleQueryCollector {
             }
 
             var rowKind = ClassifyRowKind(bodySection, contexts, rowNumber);
-            var binding = BindRow(values, contexts, contextByColumnNumber, subjectContexts, rowKind);
+            var binding = BindRow(values, contexts, contextByColumnNumber, subjectContexts, rowKind, schedule.Definition.IsItemized);
             var mismatchIssues = binding.ResolutionStatus == ScheduleRenderedRowSubjectResolutionStatus.Unbound
                 ? ExplainRowMismatch(rowNumber, values, contexts, contextByColumnNumber, subjectContexts)
                 : null;
@@ -668,14 +671,14 @@ public static class ScheduleQueryCollector {
         return rows;
     }
 
-    private static void VerifyMembership(ViewSchedule schedule, List<CollectedRow> rows, List<Element> subjects, List<RevitDataIssue> issues) {
+    private static bool VerifyMembership(ViewSchedule schedule, List<CollectedRow> rows, List<Element> subjects, List<RevitDataIssue> issues) {
         var data = rows.Where(item => item.Row.Kind == ScheduleRenderedRowKind.Data).Select(item => item.Row).ToList();
-        if (data.Count == 0 || subjects.Count == 0) return;
+        if (data.Count == 0 || subjects.Count == 0) return false;
         var itemized = schedule.Definition.IsItemized;
         var ids = subjects.Select(element => element.Id.Value()).ToList();
         var assigned = data.SelectMany(row => row.SubjectIds).ToList();
         if (data.All(row => row.SubjectIds.Count > 0 && (!itemized || row.SubjectIds.Count == 1))
-            && assigned.Count == ids.Count && ids.ToHashSet().SetEquals(assigned)) return;
+            && assigned.Count == ids.Count && ids.ToHashSet().SetEquals(assigned)) return false;
 
         Dictionary<int, long>? owners = null;
         if (itemized && data.Count == ids.Count) {
@@ -699,6 +702,7 @@ public static class ScheduleQueryCollector {
                 Issues = members.Count == 0 ? row.Issues : null
             }, status);
         }
+        return itemized;
     }
 
     private static Dictionary<int, long>? ReadIdentityColumn(ViewSchedule schedule, List<ScheduleRenderedRow> rows, List<Element> subjects) {
@@ -793,7 +797,8 @@ public static class ScheduleQueryCollector {
         IReadOnlyList<ColumnContext> contexts,
         IReadOnlyDictionary<int, ColumnContext> contextByColumnNumber,
         IReadOnlyList<SubjectContext> subjectContexts,
-        ScheduleRenderedRowKind rowKind
+        ScheduleRenderedRowKind rowKind,
+        bool itemized
     ) {
         if (rowKind != ScheduleRenderedRowKind.Data) {
             return new RowBindingResult(
@@ -833,10 +838,10 @@ public static class ScheduleQueryCollector {
                     normalizedValue,
                     contexts[index].IsComparable
                     && subjectValueColumns.Contains(contexts[index].Column.ColumnNumber)
-                    && !contexts[index].MultipleValueTexts.Contains(normalizedValue)
+                    && (normalizedValue.Length == 0 ? itemized : !contexts[index].MultipleValueTexts.Contains(normalizedValue))
                 );
             })
-            .Where(value => value.IsComparable && !string.IsNullOrWhiteSpace(value.Value))
+            .Where(value => value.IsComparable)
             .ToList();
         if (comparableValues.Count == 0) {
             return new RowBindingResult(

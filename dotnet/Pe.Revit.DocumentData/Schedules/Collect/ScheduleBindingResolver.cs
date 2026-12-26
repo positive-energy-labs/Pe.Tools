@@ -38,6 +38,7 @@ internal static class ScheduleBindingResolver {
         var resolved = new List<(Element Source, Parameter Parameter)>();
         foreach (var element in boundElements) {
             foreach (var source in ScheduleCollectorSupport.CollectParameterSourceElements(doc, element)) {
+                if (column.Field.FieldType == ScheduleFieldType.ElementType && source is not ElementType) continue;
                 var parameter = resolutionCache.Resolve(source, parameterId, column.FieldName);
                 if (parameter == null || parameter.Id != parameterId)
                     continue;

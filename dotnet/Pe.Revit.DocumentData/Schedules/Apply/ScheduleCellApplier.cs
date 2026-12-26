@@ -37,7 +37,7 @@ public static class ScheduleCellApplier {
             ? result with {
                 AppliedCells = 0, AppliedParameterWrites = 0,
                 Results = result.Results.Select(cell => cell.Ok ? cell with {
-                    Ok = false, Error = reason, Code = EditRefusalCode.RevitRejected, ParameterResults = ParameterValueApplier.NotKept([cell.ParameterResults], reason)[0]
+                    Ok = false, Error = reason.Message, Code = reason.Code, ParameterResults = ParameterValueApplier.NotKept([cell.ParameterResults], reason)[0]
                 } : cell).ToList()
             }
             : result with { Results = result.Results.Select(cell => cell with {
