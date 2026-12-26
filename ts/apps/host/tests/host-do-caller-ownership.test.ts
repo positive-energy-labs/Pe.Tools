@@ -653,7 +653,7 @@ describe("Host action ownership", () => {
         ],
       });
       await web(
-        text.map(({ target }) => ({ target, clear: true })),
+        text.map(({ target }) => ({ target, drop: true })),
         byWeb.revisions,
       );
       expect((await staged()).cells).toEqual([null, null]);
