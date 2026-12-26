@@ -1,3 +1,4 @@
+import { HOST_RUNTIME_SERVICE_QUERY } from "@pe/host-contracts/contracts";
 import {
   citationPlaceSchema,
   decisionSetIdSchema,
@@ -10,6 +11,7 @@ import {
   type LastPerson,
   regionHasPlace,
   sha256Schema,
+  sourceRevisionsOf,
 } from "@pe/host-contracts/agent";
 import {
   ContentStore,
@@ -102,7 +104,14 @@ type ReadInput = z.output<(typeof decisionsCommands)["decisions.read"]["input"]>
 type RecordInput = z.output<(typeof decisionsCommands)["decisions.record"]["input"]>;
 
 export const readDecisionsVerb = (input: ReadInput, document?: Targeted) =>
-  Effect.flatMap(placeOf(input, document), (place) => readDecisions(place, input.key));
+  Effect.flatMap(placeOf(input, document), (place) =>
+    Effect.gen(function* () {
+      const reading = yield* readDecisions(place, input.key);
+      const full = input.key ? yield* readDecisions(place) : reading;
+      const sourceRevisions = sourceRevisionsOf(full.decisions);
+      return sourceRevisions.length ? { ...reading, sourceRevisions } : reading;
+    }),
+  );
 
 const SHOWN_MEDIA: Readonly<Record<string, string>> = {
   ".pdf": "application/pdf",
@@ -214,7 +223,11 @@ export const openCitationVerb = Effect.fn("decisions.openCitation")(function* (
       "A cited document is opened by its sha256: 64 lowercase hex digits.",
       400,
     );
-  const { document, ...at } = citationPlaceSchema.parse(query);
+  const {
+    document,
+    [HOST_RUNTIME_SERVICE_QUERY]: _service,
+    ...at
+  } = citationPlaceSchema.parse(query);
   const place = yield* placeOf(at, document && { key: document });
   const { files } = yield* foldDecisions(place);
   const cited = files
