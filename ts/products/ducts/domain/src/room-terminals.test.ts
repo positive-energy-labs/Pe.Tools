@@ -1,4 +1,4 @@
-import type { DecisionsReading } from "@pe/host-contracts/agent/decision";
+import { standing, type DecisionsReading } from "@pe/host-contracts/agent/decision";
 import { decisionSubjectSchema } from "@pe/host-contracts/agent/decision-key";
 import { expect, test } from "vite-plus/test";
 import { resolveFlow } from "./calc/inputs.ts";
@@ -67,7 +67,7 @@ const recorded = (
                 label,
                 value: value.map((part) => ({ ...part })),
                 why: "",
-                proposedBy: { kind: "pea" as const },
+                proposedBy: { kind: "person" as const, key: "ana@firm" as never },
                 recordedBy: "ana@firm" as never,
                 recordedAt: "2026-12-24T00:00:00.000Z",
                 replaces: [],
@@ -249,4 +249,25 @@ test("a room with no accepted airflow says so and keeps the Revit value", () => 
     notes: [expect.stringContaining("No airflow is accepted")],
   });
   expect(flowOf(reading, rooms, 1)).toMatchObject({ value: 77, source: "model" });
+});
+
+test("a terminal assignment Pea recorded contributes no flow until accepted and retains its author", () => {
+  const reading = recorded([["Kitchen", PAIR]]);
+  const rooms = reads(row("Kitchen", 120, 0));
+  const entry = reading.decisions[0]!;
+  const source = entry.open[0]!;
+  const proposal = {
+    ...source,
+    decision: { ...source.decision, proposedBy: { kind: "pea" as const } },
+  };
+  const waiting = { ...reading, decisions: [{ key: entry.key, ...standing([proposal]) }] };
+  expect(roomRows(waiting, rooms)).toEqual([]);
+  expect(flowOf(waiting, rooms, 1)).toMatchObject({ value: 77, source: "model" });
+  const accepted = {
+    ...proposal,
+    decision: { ...proposal.decision, acceptedBy: source.decision.recordedBy },
+  };
+  const settled = { ...reading, decisions: [{ key: entry.key, ...standing([accepted]) }] };
+  expect(roomRows(settled, rooms)).toMatchObject([{ author: "pea" }]);
+  expect(flowOf(settled, rooms, 1)).toMatchObject({ value: 60, source: "Work" });
 });

@@ -53,7 +53,7 @@ export function reviewWrites(
   return items.map((item) => ({
     target: reviewTarget(key, item),
     review,
-    expectedVersion: cellEditVersion(item.edit),
+    expectedVersion: cellEditVersion(item.suggestion),
   }));
 }
 
@@ -66,18 +66,20 @@ export function ReviewList({
   work,
   words,
   current,
+  scope,
   readOnly,
   onOutcome,
 }: {
   readonly work: WorkDoor;
   readonly words: CellWords;
+  readonly scope?: unknown;
   readonly current: (path: Proposal["path"]) => unknown;
   readonly readOnly?: string | null;
   readonly onOutcome: (outcome: WorkOutcome) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const { key } = work;
-  const groups = proposals(work.doc);
+  const groups = proposals(scope ?? work.doc);
   if (!key || !groups.length) return null;
   const verdicts = (items: readonly Proposal[], name: string, all = "") =>
     (["accept", "reject"] as const).map((review) => {
@@ -102,9 +104,9 @@ export function ReviewList({
   return (
     <section aria-label="Pea's values to review" className="grid gap-gutter p-gutter">
       {groups.map((items) => {
-        const at = items[0]!.edit.at;
+        const at = items[0]!.suggestion.at;
         return (
-          <div key={items[0]!.edit.gesture ?? at} data-review-group className="grid gap-1">
+          <div key={items[0]!.suggestion.gesture ?? at} data-review-group className="grid gap-1">
             <div className="flex flex-wrap items-baseline gap-1">
               <span className="flex-1">
                 <span data-tone="pea">Pea</span> proposes {count(items.length)}
@@ -114,14 +116,13 @@ export function ReviewList({
             </div>
             <ul className="grid gap-1">
               {items.map((item) => {
-                const { path, edit, parameterName } = item;
+                const { path, edit, suggestion, parameterName } = item;
                 const kind = words.kind(path);
                 const label = words.label(path, parameterName ? [parameterName] : []);
-                const { prior } = edit;
-                const before = prior ? (prior.delete ? null : prior.value) : current(path);
-                const after = edit.delete ? undefined : edit.value;
+                const before = edit ? (edit.delete ? null : edit.value) : current(path);
+                const after = suggestion.delete ? undefined : suggestion.value;
                 const changes =
-                  edit.delete && before === undefined
+                  suggestion.delete && before === undefined
                     ? [{ path: [] }]
                     : diffCell(kind, before, after);
                 return (
@@ -138,13 +139,13 @@ export function ReviewList({
                           {change.path.length > 0 && `${change.path.join(" · ")}: `}
                           <ValueDiff
                             from={change.before ?? (before === undefined ? "not read" : "none")}
-                            to={change.after ?? (edit.delete ? "cleared" : "removed")}
+                            to={change.after ?? (suggestion.delete ? "cleared" : "removed")}
                           />
                         </span>
                       ))}
-                      {edit.prior && (
+                      {edit && (
                         <span className="text-ink-2">
-                          {edit.prior.by === "pea"
+                          {edit.acceptedBy
                             ? "Replaces a value you accepted"
                             : "Replaces your draft"}
                         </span>

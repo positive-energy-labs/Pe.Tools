@@ -18,6 +18,7 @@ import { Effect } from "effect";
 import { settle } from "./effect-test.ts";
 import {
   bindWork,
+  cellEditVersion,
   executionTargetSchema,
   subjectCode,
   uniqueIdSchema,
@@ -374,9 +375,9 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
       headers: headersOf(by),
       body: JSON.stringify(body),
     });
-  const act = async (key: string, input: object = {}) => {
+  const act = async (key: string, input: object = {}, by = context) => {
     const id = randomUUID();
-    const sent = await post("/actions", { id, key, target, input });
+    const sent = await post("/actions", { id, key, target, input }, by);
     if (sent.status !== 202) return { id, state: "refused", error: sent.text, result: null };
     const receipt = await settle(host.journal.wait(id));
     return {
@@ -393,7 +394,7 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
   const work = async () => ({
     work: { key: bindWork("fans", DOC_KEY), revision: (await view()).revision as number },
   });
-  const send = async (label: string, patches: unknown, product: string, by = context) =>
+  const send = async (label: string, patches: unknown, product: string, by = context, extra = {}) =>
     post(
       `/pe/route-state/${product}/apply${at}`,
       {
@@ -401,6 +402,7 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
         press: randomUUID(),
         label,
         patches,
+        ...extra,
       },
       by,
     );
@@ -416,14 +418,20 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
   const key = bindWork("fans", DOC_KEY);
   const asked = { person: context, pea };
   type By = keyof typeof asked;
-  async function edit(by: By, edits: CellWrite[], label: string, product = "fans") {
+  async function edit(by: By, edits: CellWrite[], label: string, product = "fans", extra = {}) {
     const key = bindWork(product, DOC_KEY);
-    const { revision } = await view(product);
+    const { revision, doc } = await view(product);
     const answer = await post(
       "/pe/cells/edit",
       {
         product,
-        edits,
+        ...extra,
+        edits: edits.map((e) => {
+          if (!("review" in e) || e.expectedVersion || e.target.at !== "cell") return e;
+          const { cell, subject } = e.target;
+          const held = subject ? doc[cell][subject] : doc[cell];
+          return { ...e, expectedVersion: cellEditVersion(held.suggestion) };
+        }),
         seen: [{ key, revision }],
         meta: { surface: { kind: "route", id: product }, gestureId: randomUUID() },
         label,
@@ -458,8 +466,14 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
     places: async (): Promise<readonly Place[]> =>
       JSON.parse((await rawHttp(`${host.baseUrl}/pe/places`, { headers })).text).places,
     stage,
-    peaStages: (label: string, patches: unknown, product: string) =>
-      send(label, patches, product, pea),
+    root: host.isolatedRoot,
+    workInput: work,
+    documentChanged: host.emitDocumentChanged,
+    receipts: async (key: string) =>
+      (await settle(host.journal.read({ document: DOC_KEY }))).filter((r) => r.key === key),
+    peaActs: (key: string, input: object) => act(key, input, pea),
+    peaStages: (label: string, patches: unknown, product: string, extra = {}) =>
+      send(label, patches, product, pea, extra),
     edit,
     timeline,
     undo,
@@ -496,19 +510,22 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
     baseUrl: host.baseUrl,
     stateDir: host.stateDir,
     act,
-    async putBack(rows: readonly WrittenFanValue[]) {
+    async putBack(rows: readonly WrittenFanValue[], between?: () => Promise<void>) {
       await stage("Put back", [
         { path: ["putBack", "edit"], value: { value: { values: rows.map(named) } } },
       ]);
       const plan = await act("fans.plan-put-back", await work());
-      return plan.state === "succeeded" ? act("fans.put-back", await work()) : plan;
+      await between?.();
+      return plan.state === "succeeded"
+        ? act("fans.put-back", { ...(await work()), previewRef: plan.id })
+        : plan;
     },
     written: async () => (await act("fans.written")).result.values as WrittenFanValue[],
     async write(cfm: number) {
       await stageFlow(cfm);
       const plan = await act("sheet.plan", await work());
       expect(plan, plan.error).toMatchObject({ state: "succeeded" });
-      const applied = await act("sheet.apply", await work());
+      const applied = await act("sheet.apply", { ...(await work()), previewRef: plan.id });
       expect(applied, applied.error).toMatchObject({ state: "succeeded" });
       expect(applied.result.value.warnings).toEqual([
         "Elements have duplicate 'Mark' values. (element 100, 4)",

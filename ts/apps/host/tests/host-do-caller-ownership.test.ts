@@ -693,7 +693,7 @@ describe("Host action ownership", () => {
       expect(patched.text).toContain("send payload {edits:");
       expect((await staged()).revisions).toEqual([2, 2]);
 
-      const done = await edit({ edits: text, seen: [{ key: firm, revision: 2 }] });
+      const done = await edit({ asked: true, edits: text, seen: [{ key: firm, revision: 2 }] });
       expect(done.parsed, done.text).toMatchObject({ ok: true, result: { ok: true } });
       const byPea = await staged();
       expect(byPea.cells.map((cell) => cell.value)).toEqual(byWeb.cells.map((cell) => cell.value));
@@ -786,7 +786,9 @@ describe("Host action ownership", () => {
         headers: { [HOST_CONTEXT_HEADER]: reveal(human) },
       });
       const { doc } = JSON.parse(read.text);
-      expect(Object.keys(doc.edits).filter((id) => doc.edits[id].edit)).toEqual(["agent", "blair"]);
+      expect(
+        Object.keys(doc.edits).filter((id) => doc.edits[id].edit || doc.edits[id].suggestion),
+      ).toEqual(["agent", "blair"]);
       signIn("blair");
       expect(await undo()).toMatchObject({ label: expect.any(String) });
       expect((await timeline()).undo).toBeNull();

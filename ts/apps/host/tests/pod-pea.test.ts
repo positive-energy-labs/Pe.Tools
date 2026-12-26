@@ -80,7 +80,7 @@ test("Pea's catalog lists a Pod's Work, and Pea reads and edits it with its own 
       ok: true,
       result: {
         revision: 1,
-        doc: { overrides: { [subject]: { edit: { value: { length: "120" }, by: "pea" } } } },
+        doc: { overrides: { [subject]: { suggestion: { value: { length: "120" }, by: "pea" } } } },
       },
     });
 

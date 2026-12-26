@@ -34,7 +34,11 @@ const network = {
   ),
 };
 export async function bootRoomsToDucts(
-  options: { readonly webRoot?: string; readonly fan?: true } = {},
+  options: {
+    readonly webRoot?: string;
+    readonly fan?: true;
+    native?: Record<string, (body: any) => unknown>;
+  } = {},
 ) {
   const model = options.fan ? fanWalk : network;
   const roster = { ...model, nodes: model.nodes.map((node) => ({ ...node, point: null })) };
@@ -63,6 +67,7 @@ export async function bootRoomsToDucts(
           storeRevision: 1,
         };
       },
+      ...options.native,
     },
   });
   const path = join(host.isolatedRoot, "clinic.r10");

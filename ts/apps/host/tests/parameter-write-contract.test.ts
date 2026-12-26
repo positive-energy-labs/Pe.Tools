@@ -128,7 +128,12 @@ async function open() {
     );
     return next;
   }
-  async function run(command: "sheet.plan" | "sheet.apply", revision: number, ids?: string[]) {
+  async function run(
+    command: "sheet.plan" | "sheet.apply",
+    revision: number,
+    ids?: string[],
+    previewRef?: string,
+  ) {
     const id = randomUUID();
     const res = await host.inProc.fetch({ ...identity, requestId: id })("/actions", {
       method: "POST",
@@ -137,7 +142,7 @@ async function open() {
         id,
         key: command,
         target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-        input: { work: { key, revision }, targets: ids?.map(targetKey) },
+        input: { work: { key, revision }, targets: ids?.map(targetKey), previewRef },
       }),
     });
     if (res.status !== 202) throw Error(await res.text());
@@ -163,11 +168,11 @@ test("a reviewed subset survives an unrelated edit in the same Work and writes o
       },
     },
   });
-  await expect(h.run("sheet.apply", revision, ["b"])).rejects.toThrow(
+  await expect(h.run("sheet.apply", revision, ["b"], plan.id)).rejects.toThrow(
     "Choose each staged target once",
   );
   await h.stage({ b: "750" });
-  const applied = await h.run("sheet.apply", revision);
+  const applied = await h.run("sheet.apply", revision, ["a"], plan.id);
   expect(applied).toMatchObject({
     state: "succeeded",
     retirements: [{ paths: [["targets", targetKey("a"), "edit"]] }],
@@ -192,40 +197,47 @@ test("a reviewed subset survives an unrelated edit in the same Work and writes o
 test("changed value, reach, wrong document or document mark each prevent dispatch", async () => {
   const h = await open();
   const rev = await h.stage({ a: "450" });
-  await h.run("sheet.plan", rev);
+  const ids = ["a"];
+  const plan = await h.run("sheet.plan", rev, ids);
   h.model.raw = "501";
-  await expect(h.run("sheet.apply", rev)).rejects.toThrow("Plan changed");
+  await expect(h.run("sheet.apply", rev, ids, plan.id)).rejects.toThrow("Plan changed");
   h.model.raw = "500";
   h.model.placed.push("fan-3");
-  await expect(h.run("sheet.apply", rev)).rejects.toThrow("Plan changed");
+  await expect(h.run("sheet.apply", rev, ids, plan.id)).rejects.toThrow("Plan changed");
   h.model.placed.pop();
   h.model.documentKey = "other-project";
-  await expect(h.run("sheet.apply", rev)).rejects.toThrow("selected document");
+  await expect(h.run("sheet.apply", rev, ids, plan.id)).rejects.toThrow("selected document");
   h.model.documentKey = DOC_KEY;
   await h.host.emitDocumentChanged(2);
-  await expect(h.run("sheet.apply", rev)).rejects.toThrow("documentMark");
+  await expect(h.run("sheet.apply", rev, ids, plan.id)).rejects.toThrow("documentMark");
   expect(h.wet).toHaveLength(0);
 });
 
 test("a changed draft invalidates its plan even when restored to the same value", async () => {
   const h = await open();
   const rev = await h.stage({ a: "450" });
-  await h.run("sheet.plan", rev);
+  const ids = ["a"];
+  const plan = await h.run("sheet.plan", rev, ids);
   const changed = await h.stage({ a: "475" });
-  await expect(h.run("sheet.apply", changed)).rejects.toThrow("reviewed cell changed");
+  await expect(h.run("sheet.apply", changed, ids, plan.id)).rejects.toThrow(
+    "reviewed cell changed",
+  );
   const restored = await h.stage({ a: "450" });
-  await expect(h.run("sheet.apply", restored)).rejects.toThrow("reviewed cell changed");
+  await expect(h.run("sheet.apply", restored, ids, plan.id)).rejects.toThrow(
+    "reviewed cell changed",
+  );
   expect(h.wet).toHaveLength(0);
 });
 
 test("only confirmed cells retire, leaving failed, unread and concurrently replaced drafts staged", async () => {
   const h = await open();
   const rev = await h.stage({ a: null, locked: "440", unread: "430", newer: "420" });
-  await h.run("sheet.plan", rev);
+  const ids = ["a", "locked", "unread", "newer"];
+  const plan = await h.run("sheet.plan", rev, ids);
   h.model.onWrite = async () => {
     await h.stage({ newer: "410" });
   };
-  const applied = await h.run("sheet.apply", rev);
+  const applied = await h.run("sheet.apply", rev, ids, plan.id);
   expect(applied).toMatchObject({
     state: "succeeded",
     retirements: [{ paths: [["targets", targetKey("a"), "edit"]] }],
@@ -272,7 +284,7 @@ test("an incomplete two-Work receipt leaves only the pending setting to undo in 
       by,
     ),
   );
-  const plan = await run("sheet.plan", 1);
+  const plan = await run("sheet.plan", 1, ["a"]);
   const sheet = sheetExecutors(host.fleet, {})["sheet.apply"]!;
   const composite = defineCommand(
     { key: sheet.key },
@@ -305,7 +317,7 @@ test("an incomplete two-Work receipt leaves only the pending setting to undo in 
   );
   const receipt = await settle(
     host.journal
-      .execute(composite, { work: { key, revision: 1 } }, by, {
+      .execute(composite, { work: { key, revision: 1 }, targets: [targetKey("a")] }, by, {
         target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
         previewRef: plan.id,
       })
@@ -327,4 +339,16 @@ test("an incomplete two-Work receipt leaves only the pending setting to undo in 
   expect(
     (await settle(reader.get(settings).pipe(Effect.provide(FeedDepsNoopLayer)))).doc,
   ).toMatchObject({ fields: {} });
+});
+
+test("sheet writes require explicit targets on both plan and apply", async () => {
+  const h = await open();
+  const revision = await h.stage({ a: "450", b: "600" });
+  const plan = await h.run("sheet.plan", revision, ["a"]);
+  for (const ids of [undefined, []]) {
+    await expect(h.run("sheet.plan", revision, ids)).rejects.toThrow("sheet.empty");
+    await expect(h.run("sheet.apply", revision, ids, plan.id)).rejects.toThrow("sheet.empty");
+  }
+  expect(h.wet).toHaveLength(0);
+  expect(Object.keys(await h.staged())).toHaveLength(2);
 });

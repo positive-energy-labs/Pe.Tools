@@ -284,11 +284,11 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
       { kind: "pea", context: "t3:t1:u1", thread: "t1" },
     ),
   );
-  expect(byPea.standing.inEffect?.decision).toMatchObject({
+  expect(byPea.standing.waiting?.decision).toMatchObject({
     recordedBy: "ben@firm",
     proposedBy: { kind: "pea" },
   });
-  expect(byPea.standing.inEffect?.decision.acceptedBy).toBeUndefined();
+  expect(byPea.standing.waiting?.decision.acceptedBy).toBeUndefined();
 
   await sleep(5);
   const withdrawn = ok(
@@ -373,7 +373,7 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
     }),
   );
   expect(diverged.recorded).toBe(true);
-  expect(ok(await a.read(SET_A, JOIN)).decisions[0]!.inEffect?.decision).toMatchObject({
+  expect(ok(await a.read(SET_A, JOIN)).decisions[0]!.waiting?.decision).toMatchObject({
     value: "connect",
   });
   expect(ok(await a.read(SET_B, JOIN)).decisions[0]!.inEffect?.decision).toMatchObject({
@@ -419,7 +419,7 @@ test("A decision recorded on one computer is read on a coworker's, with its auth
   const rerun = ok(await b.read(SET_B));
   expect(rerun.unusable).toBe(0);
   expect(
-    rerun.decisions.map((d) => d.inEffect?.decision.kind === "value" && d.inEffect.decision.value),
+    rerun.decisions.map((d) => d.waiting?.decision.kind === "value" && d.waiting.decision.value),
   ).toContain(310);
   expect(ok(await b.read(SET_B, JOIN)).decisions[0]).toMatchObject({
     contested: false,

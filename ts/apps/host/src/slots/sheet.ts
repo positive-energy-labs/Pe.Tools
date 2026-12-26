@@ -219,12 +219,22 @@ function parameterExecutor(
               "action.stale_revision",
             );
           const shared = route === PARAMETER_VALUES_ROUTE;
+          const targets = admission.targets;
+          if (!targets?.length)
+            return yield* productRefusal(
+              "Choose staged parameter targets explicitly.",
+              "sheet.empty",
+            );
           const sheet = deps.workspace?.sheet(route);
           let all: readonly SheetWrite[];
           if (shared) {
-            all = sharedWrites(
-              yield* productDecode(parameterValuesDocSchema, live.doc, "work.invalid"),
-            );
+            const doc = yield* productDecode(parameterValuesDocSchema, live.doc, "work.invalid");
+            if (targets.some((key) => doc.targets[key]?.suggestion))
+              return yield* productRefusal(
+                "Review Pea’s parameter suggestions before writing.",
+                "work.suggestions-waiting",
+              );
+            all = sharedWrites(doc);
           } else {
             const workSpec =
               deps.workspace?.spec(route) ??
@@ -235,7 +245,7 @@ function parameterExecutor(
                 "sheet.undeclared",
               );
             const places = Object.values(sheet.bindings).map(({ home }) => home.at);
-            if (places.includes("store") || !places.includes("parameter") || admission.targets)
+            if (places.includes("store") || !places.includes("parameter"))
               return yield* productRefusal(
                 `No sheet executor for Work route ${route} and selection`,
                 "sheet.executor-unknown",
@@ -258,17 +268,14 @@ function parameterExecutor(
               "settings.apply"
             ].bind(commands["settings.apply"].input.parse({ work: admission.settings.work }), ctx));
           const draft = shared || !!sheet?.draft;
-          const targets = admission.targets;
+
           const reviewed = prior && new Set(prior.paths.map((path) => JSON.stringify(path)));
           const writes = all.filter(
             (write) =>
-              (!targets || targets.includes(write.subject)) &&
+              targets.includes(write.subject) &&
               (!reviewed || reviewed.has(JSON.stringify(pathOf(write, draft)))),
           );
-          if (
-            (targets && targets.length !== writes.length) ||
-            (prior && prior.paths.length !== writes.length)
-          )
+          if (targets.length !== writes.length || (prior && prior.paths.length !== writes.length))
             return yield* productRefusal(
               "Choose each staged target once and plan again.",
               "preview.stale",

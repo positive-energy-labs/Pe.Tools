@@ -535,7 +535,7 @@ test("Rooms retires only unchanged cells with exact native readback and retains 
       state: "succeeded",
       result: { evidence: { regions: replacement } },
     });
-    const drawn = await client.execute("rooms.draw", input);
+    const drawn = await client.execute("rooms.draw", { ...input, previewRef: preview.id });
     expect(drawn).toMatchObject({ state: "succeeded", previewRef: preview.id });
     expect(drawBody).toMatchObject({ replacing: replacement });
     broken = false;
@@ -556,7 +556,7 @@ test("Rooms retires only unchanged cells with exact native readback and retains 
       work: { key: ductKey, revision: ductWork.revision },
     });
     expect(ductPlan).toMatchObject({ state: "succeeded", target: planned.target });
-    const apply = await client.admit("sheet.apply", sheetInput);
+    const apply = await client.admit("sheet.apply", { ...sheetInput, previewRef: planned.id });
     expect(apply.state, JSON.stringify(apply)).toBe("running");
     await Promise.race([
       held.promise,
@@ -837,7 +837,7 @@ test("RHVAC local writes reach one journal-owned contribution and act on real te
     const input = { work: { key: work, revision: staged.revision } };
     const plan = await client.execute("takeoffs.sync.preview", input);
     expect(plan).toMatchObject({ state: "succeeded" });
-    const applied = await client.execute("takeoffs.sync", input);
+    const applied = await client.execute("takeoffs.sync", { ...input, previewRef: plan.id });
     expect(applied).toMatchObject({
       state: "succeeded",
       previewRef: plan.id,
@@ -1167,7 +1167,7 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     const preview = await client.execute("families.apply.preview", input);
     expect(preview).toMatchObject({ state: "succeeded" });
     expect(nativeInputs).toHaveLength(0);
-    const applied = await peaClient.execute("families.apply", input);
+    const applied = await peaClient.execute("families.apply", { ...input, previewRef: preview.id });
     expect(applied).toMatchObject({
       caller: planner,
       claims: [{ kind: "receipt", id: preview.id }],
@@ -1221,10 +1221,13 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     );
     const patchInput = await readScope(patched.revision);
     convergedPatch = false;
-    expect(await client.execute("families.apply.preview", patchInput)).toMatchObject({
+    const patchPlan = await client.execute("families.apply.preview", patchInput);
+    expect(patchPlan).toMatchObject({
       state: "succeeded",
     });
-    expect(await client.execute("families.apply", patchInput)).toMatchObject({
+    expect(
+      await client.execute("families.apply", { ...patchInput, previewRef: patchPlan.id }),
+    ).toMatchObject({
       state: "succeeded",
       retirements: [],
     });
@@ -1250,7 +1253,9 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
       result: { seal: { caller: planner } },
     });
     const author = { kind: "human", via: "cli" };
-    expect(await client.execute("families.apply", namedRequest)).toMatchObject({
+    expect(
+      await client.execute("families.apply", { ...namedRequest, previewRef: shared.id }),
+    ).toMatchObject({
       state: "succeeded",
       caller: author,
       result: { seal: { caller: author } },
@@ -1492,10 +1497,11 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
       const { envelope } = familiesObservationSummarySchema.parse(reading.result);
       assert(envelope);
       const input = { work: { key: work, revision: envelope.revision } };
-      expect(await client.execute("families.apply.preview", input)).toMatchObject({
+      const plan = await client.execute("families.apply.preview", input);
+      expect(plan).toMatchObject({
         state: "succeeded",
       });
-      const apply = await client.execute("families.apply", input);
+      const apply = await client.execute("families.apply", { ...input, previewRef: plan.id });
       const store = makeFamiliesHeavyStore(Context.get(host.serviceContext, HeavyReadCache));
       const after = familiesRouteState.schema.parse(
         (

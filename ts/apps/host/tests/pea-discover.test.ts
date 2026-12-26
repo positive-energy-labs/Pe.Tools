@@ -106,7 +106,7 @@ test("Pea finds a tool's edit and stages an airflow from an element number with 
     expect((await read()).parsed).toMatchObject({
       result: {
         revision: 1,
-        doc: { flows: { [`UniqueId:${UNIQUE_ID}`]: { edit: { value: 150, by: "pea" } } } },
+        doc: { flows: { [`UniqueId:${UNIQUE_ID}`]: { suggestion: { value: 150, by: "pea" } } } },
       },
     });
 

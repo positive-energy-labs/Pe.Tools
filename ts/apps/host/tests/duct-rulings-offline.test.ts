@@ -158,8 +158,8 @@ async function boot(isolatedRoot?: string, stamp: { state?: string; unread?: boo
     });
     expect(staged.status, staged.text).toBe(200);
   };
-  const run = async (command: string) =>
-    act(command, { work: { key, revision: await revision() } }, model);
+  const run = async (command: string, previewRef?: string) =>
+    act(command, { previewRef, work: { key, revision: await revision() } }, model);
   let last = "";
   return {
     last: () => last,
@@ -190,7 +190,7 @@ async function boot(isolatedRoot?: string, stamp: { state?: string; unread?: boo
       const plan = await run("ducts.plan-heal");
       expect(plan, plan.error).toMatchObject({ state: "succeeded" });
       between?.();
-      const applied = await run("ducts.apply-heal");
+      const applied = await run("ducts.apply-heal", plan.id);
       expect(applied, applied.error).toMatchObject({ state: "succeeded" });
       last = applied.id;
       return {
@@ -245,8 +245,9 @@ test("With the project folder offline a heal still runs on the last rulings this
     });
     expect(await host.record("ana@firm", 5)).toMatchObject({ state: "failed", status: 503 });
     await host.scope({ fan: { unitId: 100, systemId: 900 } });
-    for (const command of ["ducts.plan-assign-fan", "ducts.apply-assign-fan"])
-      expect(await host.run(command)).toMatchObject({
+    const plan = await host.run("ducts.plan-assign-fan");
+    for (const answer of [plan, await host.run("ducts.apply-assign-fan", plan.id)])
+      expect(answer).toMatchObject({
         state: "succeeded",
         result: { note: expect.stringContaining(LAST) },
       });

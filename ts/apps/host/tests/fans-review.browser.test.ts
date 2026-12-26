@@ -138,7 +138,7 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
         {
           target: flow,
           review: "accept",
-          expectedVersion: cellEditVersion(proposed.equipmentFlows[FAN].edit),
+          expectedVersion: cellEditVersion(proposed.equipmentFlows[FAN].suggestion),
         },
       ],
       "Accept",
@@ -331,17 +331,17 @@ test("Chromium: Restore recorded Work stays under the pointer while the History 
           {
             target: flow,
             review: "accept",
-            expectedVersion: cellEditVersion(staged.equipmentFlows[FAN].edit),
+            expectedVersion: cellEditVersion(staged.equipmentFlows[FAN].suggestion),
           },
           {
             target: esp,
             review: "accept",
-            expectedVersion: cellEditVersion(staged.ratedEsp[FAN].edit),
+            expectedVersion: cellEditVersion(staged.ratedEsp[FAN].suggestion),
           },
           {
             target: terminal,
             review: "accept",
-            expectedVersion: cellEditVersion(staged.terminalDrops[TERMINAL].edit),
+            expectedVersion: cellEditVersion(staged.terminalDrops[TERMINAL].suggestion),
           },
         ],
         "Accept all 3",

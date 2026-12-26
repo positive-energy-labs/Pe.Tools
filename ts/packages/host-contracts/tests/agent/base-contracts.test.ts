@@ -324,6 +324,7 @@ test("two unreplaced values contest, the later is used, and a file naming both c
   const closed = standing([merge, early, late]);
   expect(closed).toEqual({
     open: [merge],
+    waiting: null,
     replaces: [merge.sha256],
     contested: false,
     inEffect: merge,
@@ -341,6 +342,7 @@ test("two unreplaced values contest, the later is used, and a file naming both c
   const withdrawn = file({ ...bare, kind: "withdrawal", replaces: [merge.sha256] });
   expect(standing([merge, early, late, withdrawn])).toEqual({
     open: [withdrawn],
+    waiting: null,
     replaces: [withdrawn.sha256],
     contested: false,
     inEffect: null,

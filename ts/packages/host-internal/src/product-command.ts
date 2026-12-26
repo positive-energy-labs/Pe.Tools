@@ -1,8 +1,10 @@
 import { Effect } from "effect";
 import { z } from "zod";
+import type { workAdmissionSchema } from "@pe/host-contracts/agent/write-intent";
 import {
   bindWork,
   workKey,
+  suggestionsWaiting,
   type WorkPath,
   type WorkHandle,
   type Consumed,
@@ -218,7 +220,7 @@ type ProductWriteContext<D> = BindContext &
     readonly previewId: string;
     readonly bindEdit: (path: WorkPath) => RetirementCellSpec | undefined;
   };
-type WorkAdmission = { work: WorkHandle; readWorks?: Record<string, WorkHandle> };
+type WorkAdmission = z.output<typeof workAdmissionSchema>;
 type ProductPrepared = {
   readonly request: unknown;
   readonly evidence?: unknown;
@@ -230,7 +232,7 @@ type ProductPrepared = {
 
 export function productWorkWrite<D, P extends ProductPrepared>(
   contract: { key: string; input: z.ZodType<WorkAdmission>; writeBoundary: WriteBoundaryBinding },
-  work: { route: string; schema: z.ZodType<D>; editable: readonly WorkPath[] },
+  work: { route: string; schema: z.ZodType<D>; editable: readonly WorkPath[]; consumes?: WorkPath },
   mark: ProductDocumentMark | undefined,
   prepare: (ctx: ProductWriteContext<D>) => Effect.Effect<P, Refused, ProductBindR>,
   run?: (prepared: P, opening: Opening, step: StepRunner) => Effect.Effect<unknown, Refused>,
@@ -248,6 +250,13 @@ export function productWorkWrite<D, P extends ProductPrepared>(
             "work.target",
           );
         const doc = yield* readProductWork(work.schema, handle);
+        const paths = work.consumes ? [work.consumes] : [];
+        const waiting = suggestionsWaiting(work.consumes ? workValue(doc, work.consumes) : doc);
+        if (!previewOnly && waiting)
+          return yield* productRefusal(
+            `Review ${waiting} ${waiting === 1 ? "value" : "values"} from Pea before writing.`,
+            "work.suggestions-waiting",
+          );
         const selected = previewOnly
           ? undefined
           : yield* selectPreviewReceipt(ctx, previewKey, opening, handle);
@@ -271,7 +280,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
             return cell;
           },
         });
-        const consumes = [consumedWork(handle, doc, [], work.editable), ...(p.consumes ?? [])];
+        const consumes = [consumedWork(handle, doc, paths, work.editable), ...(p.consumes ?? [])];
         yield* verifyDocumentMark(opening, mark);
         const input = {
           ...(authored && typeof authored === "object" ? authored : {}),

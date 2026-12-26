@@ -48,8 +48,8 @@ import { acquireFreshDuctWalk, type WalkRequest } from "./walk-owner.ts";
 
 import type { DuctsApply } from "@pe/host-contracts/generated";
 import { ROOMS_CFM } from "@pe/ducts-contract/duct-systems/ducts-read";
-import { recordedRooms, roomRows } from "@pe/ducts-domain/room-terminals";
-import { rulesRequest, rulingsNote, withRecorded } from "@pe/ducts-domain/rulings";
+import { recordedRooms, roomRows, isRoomTerminals } from "@pe/ducts-domain/room-terminals";
+import { rulesRequest, rulingsNote, withRecorded, decidedRuling } from "@pe/ducts-domain/rulings";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 import { ductWriteExpect } from "@pe/ducts-domain/write-expect";
 
@@ -218,8 +218,23 @@ export function ductActionBody(
               .pipe(Effect.ignore);
             ({ projectHome } = (yield* resolveOpenDocument(ctx.target)).openDoc);
           }
-          const decisions = action.ruled ? yield* (yield* HomeRead).decisions(ctx.act.key) : null;
-          const rooms = recordedRooms(decisions).length
+          const journal = action.ruled ? yield* (yield* HomeRead).decisions(ctx.act.key) : null;
+          const recorded = recordedRooms(journal);
+          const rulings = journal?.decisions.filter(
+            ({ key }) =>
+              decidedRuling(key) ||
+              isRoomTerminals(key) ||
+              (key.product === "rooms" &&
+                key.cell === "supply-cfm" &&
+                recorded.some((row) => row.key.subject === key.subject)),
+          );
+          if (isApply && rulings?.some((row) => row.waiting))
+            return yield* productRefusal(
+              "Review Pea’s proposed decisions before writing.",
+              "work.suggestions-waiting",
+            );
+          const decisions = journal && rulings ? { ...journal, decisions: rulings } : null;
+          const rooms = recorded.length
             ? roomRows(
                 decisions,
                 deps.readings

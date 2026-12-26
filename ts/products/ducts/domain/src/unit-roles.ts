@@ -47,7 +47,7 @@ export function unitRoles(
     const node = nodes.get(id);
     const ruling = node ? edit[elementSubject(node)]?.role : undefined;
     if (ruling) {
-      out.set(id, { role: ruling, why: "ruled", reason: "ruled by a person" });
+      out.set(id, { role: ruling, why: "ruled", reason: "role set in Work" });
       continue;
     }
     const base = baseOf.get(id);

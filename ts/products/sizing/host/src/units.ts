@@ -4,7 +4,6 @@ import {
   subjectOf,
   subjectRefCodeSchema,
   uniqueIdSchema,
-  unreviewed,
   type CellLike,
   type Citation,
   type DecisionFile,
@@ -120,7 +119,7 @@ const staged = (doc: unknown, cell: string, subject: string) => {
   const cells = (doc as Record<string, Record<string, CellLike>>)[cell];
   const edit = cells?.[subject]?.edit;
   return edit && "value" in edit
-    ? { value: edit.value, by: unreviewed(edit) ? ("pea" as const) : ("human" as const) }
+    ? { value: edit.value, by: edit.by === "pea" ? ("pea" as const) : ("human" as const) }
     : null;
 };
 

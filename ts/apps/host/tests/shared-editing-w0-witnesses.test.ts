@@ -115,13 +115,17 @@ async function bootSheetHarness(exchange: ExchangeFn) {
     );
     expect(published, JSON.stringify(published)).toMatchObject({ ok: true });
     const next = await workspace.view(key, "param-sheet");
-    return { key, revision: next!.revision };
+    return { key, revision: next!.revision, targets: Object.keys(rows) };
   };
 
-  const runCmd = (name: "sheet.plan" | "sheet.apply", handle: WorkHandle, previewRef?: string) =>
+  const runCmd = (
+    name: "sheet.plan" | "sheet.apply",
+    { targets, ...handle }: WorkHandle & { targets: string[] },
+    previewRef?: string,
+  ) =>
     settle(
       host.journal
-        .execute(cmds[name]!, { work: handle }, by, {
+        .execute(cmds[name]!, { work: handle, targets }, by, {
           target: { ...docTarget, session: SESSION_ID },
           ...(previewRef ? { previewRef } : {}),
         })
@@ -492,7 +496,7 @@ describe("Wave 0 shared-editing baseline witnesses", () => {
     expect(planA.state).toBe("succeeded");
 
     const handleWithB = await h.stageRows({ [subjB]: { edit: { value: 750, by: "human" } } });
-    const applyA = await h.runCmd("sheet.apply", handleWithB, planA.id);
+    const applyA = await h.runCmd("sheet.apply", { ...handleWithB, targets: [subjA] }, planA.id);
     expect(applyA.state).toBe("succeeded");
 
     const after = await h.workspace.view(h.key, "param-sheet");

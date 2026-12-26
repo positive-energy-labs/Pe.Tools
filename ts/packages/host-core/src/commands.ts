@@ -105,6 +105,10 @@ export function computeWriteSeal(a: {
   consumed: ReadonlyArray<Exclude<A.Consumed, { kind: "document-mark" }>>;
   evidence: unknown;
 }): WriteSeal {
+  const input =
+    a.input && typeof a.input === "object" && !Array.isArray(a.input)
+      ? Object.fromEntries(Object.entries(a.input).filter(([key]) => key !== "previewRef"))
+      : a.input;
   const deps = uniq(
     a.consumed.map((i) =>
       i.kind !== "work"
@@ -121,9 +125,7 @@ export function computeWriteSeal(a: {
     work: { handle: a.work, consumed: deps.filter((i) => i.kind === "work") },
     documentMark: a.documentMark,
     incarnation: a.incarnation,
-    dependencies: sha256Hex(
-      canonicalJson({ input: a.input, dependencies: deps, evidence: a.evidence }),
-    ),
+    dependencies: sha256Hex(canonicalJson({ input, dependencies: deps, evidence: a.evidence })),
   };
 }
 
@@ -202,21 +204,28 @@ export const selectPreviewReceipt = Effect.fn("Command.selectPreviewReceipt")(fu
   { act, sessionId }: { act: A.DocumentActTarget; sessionId: string },
   work: A.WorkHandle,
 ) {
-  const rows = yield* readReceipts({ id: previewRef, document: act.key });
-  const preview = rows.find((r) => {
-    if (
-      r.key !== previewKey ||
-      r.target.kind !== "document" ||
-      !("fence" in r.target) ||
-      !sameOpenFence(r.target.fence, act.fence) ||
-      (r.target.session && r.target.session !== sessionId)
-    )
-      return false;
-    const handle = workHandleSchema.safeParse(r.input.work).data;
-    return handle && workKey(handle.key) === workKey(work.key);
-  });
+  if (!previewRef)
+    return yield* refuse(
+      "preview.missing",
+      "Pass previewRef with the receipt ID of the plan you reviewed.",
+    );
+  const [preview] = yield* readReceipts({ id: previewRef, document: act.key });
+  const handle = workHandleSchema.safeParse(preview?.input.work).data;
   const plan = preview?.state === "succeeded" && reviewedPlan.safeParse(preview.result).data;
-  if (!preview || !plan) return yield* refuse("preview.stale", "Plan the current Work first");
+  if (
+    !preview ||
+    !plan ||
+    preview.id !== previewRef ||
+    preview.key !== previewKey ||
+    preview.target.kind !== "document" ||
+    preview.target.key !== act.key ||
+    !("fence" in preview.target) ||
+    !sameOpenFence(preview.target.fence, act.fence) ||
+    preview.target.session !== sessionId ||
+    !handle ||
+    workKey(handle.key) !== workKey(work.key)
+  )
+    return yield* refuse("preview.stale", "Plan the current Work first");
   if (plan.planRefusal)
     return yield* refuse(plan.planRefusalCode ?? "preview.refused", plan.planRefusal);
   return { preview, seal: plan.seal };

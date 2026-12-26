@@ -3,7 +3,6 @@ import {
   cellTargetId,
   type Author,
   settingsFieldPointer,
-  unreviewed,
   type CellTarget,
   type CellWrite,
   type JsonValue,
@@ -356,7 +355,7 @@ export function Sheet({
       hint:
         lock ??
         (by &&
-          `${cleared ? "Cleared" : "Staged"} by ${authorLabel[by]}${unreviewed(edit) ? ", not reviewed" : edit?.acceptedBy ? ", accepted" : ""} · Delete drops draft, Shift+Delete clears value`),
+          `${cleared ? "Cleared" : "Staged"} by ${authorLabel[by]}${edit?.acceptedBy ? ", accepted" : ""} · Delete drops draft, Shift+Delete clears value`),
       drift:
         cell.drift.modelDrift === true
           ? { value: model || "blank", ...(cell.home.at === "store" ? { holder: "Store" } : {}) }

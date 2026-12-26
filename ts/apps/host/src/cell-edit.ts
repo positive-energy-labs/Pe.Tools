@@ -187,6 +187,7 @@ async function parameterValue(
 }
 
 export interface CellEditDeps {
+  readonly standing?: (route: string) => boolean;
   readonly parameters?: (document: DocumentKey, writer: Writer) => Promise<ParameterReads | null>;
   readonly workspace: RouteWorkspace;
   readonly documents?: () => Promise<Documents>;
@@ -520,9 +521,11 @@ export function cellEditor(deps: CellEditDeps) {
         basis = (stored) => {
           const { basis: prior, fields = {} } = stored as {
             basis?: unknown;
-            fields?: Record<string, { edit?: unknown } | undefined>;
+            fields?: Record<string, { edit?: unknown; suggestion?: unknown } | undefined>;
           };
-          return prior && Object.values(fields).some((f) => f?.edit != null) ? undefined : read;
+          return prior && Object.values(fields).some((f) => f?.edit != null || f?.suggestion)
+            ? undefined
+            : read;
         };
       } catch (error) {
         return message(error);
@@ -572,6 +575,8 @@ export function cellEditor(deps: CellEditDeps) {
       writer,
       {
         id: request.meta.gestureId,
+        asked: request.asked,
+        standing: deps.standing,
         label: request.label ?? `Edit ${said.size === 1 ? "1 cell" : `${said.size} cells`}`,
       },
       into && { id: into.id },

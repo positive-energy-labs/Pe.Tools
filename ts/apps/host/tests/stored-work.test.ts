@@ -235,7 +235,9 @@ test("a Page click belongs to the person with the Page as its surface, and their
     expect(await h.write(agent, "branch", 50)).toMatchObject({ ok: true, write: { by: "pea" } });
     expect(await h.undo(me)).toMatchObject({ ok: true });
     expect((await h.view()).doc).toEqual({
-      size: { branch: { edit: expect.objectContaining({ value: 50, by: "pea" }) } },
+      size: {
+        branch: { edit: null, suggestion: expect.objectContaining({ value: 50, by: "pea" }) },
+      },
     });
   } finally {
     await h.close();

@@ -245,6 +245,11 @@ test("One native read lists the house, and a report chosen for the project is ma
       expect(Object.keys(input)).toEqual(expect.arrayContaining(schema.required));
       const done = await pea.callTool("pe_do", { key, ...on, input });
       expect(done.parsed, done.text).toMatchObject({ ok: true });
+      const row = ((await a.decisions()) as any).decisions.find((d: any) => d.waiting);
+      expect(row.inEffect).toBeNull();
+      expect(await a.act(verb, { ...input, saw: row.replaces })).toMatchObject({
+        state: "succeeded",
+      });
     };
     house = await readHouse();
     const store = room(house, "Store");

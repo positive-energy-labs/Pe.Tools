@@ -171,6 +171,7 @@ const roomTerminals = z.object({
   level: z.string().nullable(),
   cfm: numberOrNull,
   decision: sha256Schema.nullable(),
+  author: z.enum(["human", "pea"]).optional(),
   review: z.string().nullable(),
   terminals: z.array(
     z.object({

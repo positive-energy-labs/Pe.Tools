@@ -169,7 +169,7 @@ export const putBackWrite = <D, V extends WrittenCell>({
 }) =>
   productWorkWrite<D, Prepared<V>>(
     contract,
-    work,
+    { ...work, consumes: ["putBack"] },
     mark,
     Effect.fn("Product.bindPutBack")(function* (ctx) {
       const asked = yield* productDecode(putBackInput, ctx.authored);

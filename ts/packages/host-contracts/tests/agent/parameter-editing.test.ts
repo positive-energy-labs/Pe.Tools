@@ -115,7 +115,7 @@ test("sheet selects the same keys for plan and apply and preserves zero versus u
   }
   for (const command of [sheetCommands["sheet.plan"], sheetCommands["sheet.apply"]]) {
     expect(command.input.parse({ work, targets: [key] }).targets).toEqual([key]);
-    expect(command.input.safeParse({ work, targets: [] }).success).toBe(false);
+    expect(command.input.parse({ work, targets: [] }).targets).toEqual([]);
     expect(command.input.parse({ work })).toEqual({ work });
   }
   const types = [

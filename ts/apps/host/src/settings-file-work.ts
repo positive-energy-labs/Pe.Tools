@@ -4,7 +4,7 @@ import {
   canonicalRouteInput,
   HOME_SETTINGS_FILE,
   settingsCandidate,
-  unreviewed,
+  suggestionsWaiting,
   type Caller,
   type FileAddress,
   type SettingTier,
@@ -184,7 +184,10 @@ export function settingsFileExecutors(
             return yield* productRefusal(
               "The settings file changed; read it and adopt the current bytes",
             );
-          if (!input.replaceEdits && Object.values(doc.fields).some((cell) => cell.edit))
+          if (
+            !input.replaceEdits &&
+            Object.values(doc.fields).some((cell) => cell.edit || cell.suggestion)
+          )
             return yield* productRefusal(
               "Pending edits retain their original basis; explicitly replace edits to adopt another baseline",
             );
@@ -228,6 +231,11 @@ export function settingsFileExecutors(
         Effect.gen(function* () {
           const handle = yield* fileHandleOf(input.work);
           const live = yield* readProductWork(tools.settings.work.schema, handle);
+          if (suggestionsWaiting(fields ? fields.map((field) => live.fields[field]) : live.fields))
+            return yield* productRefusal(
+              "Review Pea’s settings before writing.",
+              "work.suggestions-waiting",
+            );
           if (
             fields &&
             (new Set(fields).size !== fields.length ||
@@ -253,7 +261,10 @@ export function settingsFileExecutors(
             return yield* productRefusal(
               `${at.owner} settings are managed through ${owner.managedBy}; apply them there.`,
             );
-          if (owner.personOnly && Object.values(doc.fields).some(({ edit }) => unreviewed(edit)))
+          if (
+            owner.personOnly &&
+            Object.values(doc.fields).some(({ edit }) => edit?.by === "pea" && !edit.acceptedBy)
+          )
             return yield* productRefusal(
               "Pea staged a change to its own permission, so nothing was saved. Discard the staged edits, then choose the value yourself.",
             );

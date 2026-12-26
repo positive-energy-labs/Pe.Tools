@@ -3,6 +3,9 @@ import { z } from "zod";
 import {
   canonicalRouteInput,
   cellPatches,
+  cellEditVersion,
+  suggestionsWaiting,
+  type CellWrite,
   type RouteStatePatch,
   type WorkKey,
   type writePreviewSchema,
@@ -80,6 +83,10 @@ interface TakeoffsScreenProps {
   readonly work: {
     readonly doc: z.output<typeof takeoffsWork.schema> | undefined;
     readonly key: WorkKey | null;
+    readonly edit: (
+      edits: readonly CellWrite[],
+      label: string,
+    ) => Promise<{ ok: boolean; error?: string }>;
     readonly apply: (
       patches: readonly RouteStatePatch[],
       edit: { readonly label: string },
@@ -219,8 +226,52 @@ export function TakeoffsScreen({
             captures.refresh();
           }}
         />
+        {rows.map((row) => {
+          const waiting = (["adopt", "adoptName", "adoptSystemTag"] as const).flatMap((cell) => {
+            const proposal = work.doc?.[cell][row.key]?.suggestion;
+            return proposal
+              ? [
+                  {
+                    target: { at: "cell" as const, product: "takeoffs", cell, subject: row.key },
+                    expectedVersion: cellEditVersion(proposal),
+                    caption: `${cell}: ${proposal.value}`,
+                  },
+                ]
+              : [];
+          });
+          return waiting.length ? (
+            <div key={row.key}>
+              Pea suggests {waiting.map((p) => p.caption).join(", ")} for {row.name}
+              {(["accept", "reject"] as const).map((review) => (
+                <Button
+                  key={review}
+                  kind="quiet"
+                  refusal={readOnly}
+                  label={`${review === "accept" ? "Accept" : "Reject"} Pea's values for ${row.name}`}
+                  onPress={async () => {
+                    const outcome = await work.edit(
+                      waiting.map(({ target, expectedVersion }) => ({
+                        target,
+                        expectedVersion,
+                        review,
+                      })),
+                      review,
+                    );
+                    if (!outcome.ok) say(outcome.error ?? "Review failed");
+                  }}
+                />
+              ))}
+            </div>
+          ) : null;
+        })}
         {adopt({
-          refusal: readOnly ?? (rows.some((row) => row.checked) ? null : "Select regions to adopt"),
+          refusal:
+            readOnly ??
+            (suggestionsWaiting(work.doc)
+              ? "Review Pea’s values before adopting"
+              : rows.some((row) => row.checked)
+                ? null
+                : "Select regions to adopt"),
           prepare: async () => {
             const request = adoptRequest(rows);
             if (!request) throw Error("Select regions to adopt");

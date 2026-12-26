@@ -820,6 +820,7 @@ describe("Desktop actions and reads", () => {
           target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
           input: {
             work: { key: ductsWorkKey, revision: ductsViewed!.revision },
+            previewRef: planId,
           },
         }),
       });
@@ -1371,7 +1372,12 @@ describe("Desktop actions and reads", () => {
       expect(res.status).toBe(200);
       return JSON.parse(res.text) as {
         revision: number;
-        doc: { rules?: Record<string, { edit?: { value?: unknown } | null } | undefined> };
+        doc: {
+          rules?: Record<
+            string,
+            { edit?: { value?: unknown } | null; suggestion?: { value: unknown } } | undefined
+          >;
+        };
       };
     };
     const stage = async (
@@ -1394,7 +1400,11 @@ describe("Desktop actions and reads", () => {
       expect(written.ok, res.text).toBe(true);
       return written.revision;
     };
-    const sheetAction = async (key: "sheet.plan" | "sheet.apply", revision: number) => {
+    const sheetAction = async (
+      key: "sheet.plan" | "sheet.apply",
+      revision: number,
+      previewRef?: string,
+    ) => {
       const id = randomUUID();
       const res = await send(human, `${host.baseUrl}/actions`, {
         method: "POST",
@@ -1402,7 +1412,7 @@ describe("Desktop actions and reads", () => {
           id,
           key,
           target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-          input: { work: { key: ductsKey, revision } },
+          input: { work: { key: ductsKey, revision }, previewRef },
         }),
       });
       expect(res.status, `${key}: ${res.text}`).toBe(202);
@@ -1496,6 +1506,7 @@ describe("Desktop actions and reads", () => {
       const pageEdit = await ws.write(ductsKey, ductsKey.route, page, {
         kind: "apply",
         press: "page",
+        asked: true,
         expectedRevision: (await current()).revision,
         patches: [{ path: A, value: { value: { table: "CD3-21" } } }],
       });
@@ -1519,7 +1530,7 @@ describe("Desktop actions and reads", () => {
       let release = () => {};
       applyGate = new Promise<void>((resolve) => (release = resolve));
       const reached = new Promise<void>((resolve) => (applyReached = resolve));
-      const applyId = await sheetAction("sheet.apply", staged);
+      const applyId = await sheetAction("sheet.apply", staged, planId);
       await reached;
       const later = await stage(pea, "press-w5-later", [
         { path: B, value: { value: { table: "CD3-12" } } },
@@ -1535,11 +1546,14 @@ describe("Desktop actions and reads", () => {
 
       const after = await current();
       expect(after.doc.rules?.["elbow-round-smooth"]?.edit ?? null).toBeNull();
-      expect(after.doc.rules?.["elbow-rect-smooth"]?.edit?.value).toEqual({ table: "CD3-12" });
+      expect(after.doc.rules?.["elbow-rect-smooth"]?.suggestion?.value).toEqual({
+        table: "CD3-12",
+      });
+      expect(after.doc.rules?.["elbow-rect-smooth"]?.edit).toBeUndefined();
       const rows = edits();
       const retire = rows.findLast((row) => row.record.kind === "retire")!;
       expect(retire.record.receipt).toBe(applyId);
-      expect(retire.record.changes.map((change) => change.path)).toEqual([A]);
+      expect(retire.record.changes.map((change) => change.path)).toEqual([A, B]);
 
       const stagedEdit = rows.find((row) => row.record.press === "press-w5-stage")!;
       expect(stagedEdit.revision).toBe(staged);
@@ -1568,6 +1582,7 @@ describe("Desktop actions and reads", () => {
       expect((await current()).revision).toBe(after.revision);
 
       const restaged = await stage(human, "press-w5-restage", [
+        { path: B, value: null },
         { path: A, value: { value: { table: "CD3-21" } } },
       ]);
       const replanId = await sheetAction("sheet.plan", restaged);
@@ -1576,7 +1591,7 @@ describe("Desktop actions and reads", () => {
       let resume = () => {};
       applyGate = new Promise<void>((resolve) => (resume = resolve));
       const arrived = new Promise<void>((resolve) => (applyReached = resolve));
-      const abortedId = await sheetAction("sheet.apply", restaged);
+      const abortedId = await sheetAction("sheet.apply", restaged, replanId);
       await arrived;
       db.exec(`CREATE TRIGGER w5_abort_retire BEFORE INSERT ON work_edit
         WHEN json_extract(NEW.record_json, '$.kind') = 'retire'
