@@ -71,6 +71,36 @@ public sealed class ScheduleCellBindingProofTests {
     }
 
     [Test]
+    public void An_unset_airflow_and_an_explicit_zero_bind_to_different_owners(UIApplication uiApplication) {
+        RunWithBoundSchedule(uiApplication, "Unset Airflow", "UnsetAirflow", false, (doc, fixture, before) => {
+            var flowId = Guid.NewGuid();
+            var definition = RevitFamilyFixtureHarness.CreateSharedParameterDefinition(doc,
+                new SharedDefinitionSpec("PE Flow", SpecTypeId.AirFlow, Guid: flowId));
+            _ = RevitFamilyFixtureHarness.AddOrUpdateProjectParameterBinding(doc, definition, true, GroupTypeId.Data,
+                BuiltInCategory.OST_MechanicalEquipment);
+            var unset = doc.GetElement(fixture.InstanceIds[0].ToElementId());
+            var zero = doc.GetElement(fixture.InstanceIds[1].ToElementId());
+            using (var tx = new Transaction(doc, "Set only the second airflow")) {
+                _ = tx.Start();
+                _ = unset.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.Set("");
+                _ = zero.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!.Set("");
+                _ = zero.get_Parameter(flowId)!.Set(0.0);
+                _ = AddSchedulableField((ViewSchedule)doc.GetElement(before.ScheduleUniqueId), "PE Flow");
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            Assert.That(unset.get_Parameter(flowId)!.HasValue, Is.False);
+            Assert.That(zero.get_Parameter(flowId)!.HasValue, Is.True);
+            var entry = CollectEntry(doc, before.ScheduleId);
+            var rows = BoundDataRows(entry);
+            Assert.That(rows, Has.Count.EqualTo(2));
+            var emptyRow = rows.Single(row => row.Values[2].Length == 0);
+            var zeroRow = rows.Single(row => row.Values[2].Length != 0);
+            Assert.That(BindingFor(entry, emptyRow, "PE Flow").Targets.Single().UniqueId, Is.EqualTo(unset.UniqueId));
+            Assert.That(BindingFor(entry, zeroRow, "PE Flow").Targets.Single().UniqueId, Is.EqualTo(zero.UniqueId));
+        });
+    }
+
+    [Test]
     public void Blank_marks_distinguish_owners_and_type_bindings_preview_full_reach(UIApplication uiApplication) {
         RunWithBoundSchedule(uiApplication, "Blank Marks", "BlankMarks", false, (doc, fixture, before) => {
             var blank = doc.GetElement(fixture.InstanceIds[1].ToElementId());

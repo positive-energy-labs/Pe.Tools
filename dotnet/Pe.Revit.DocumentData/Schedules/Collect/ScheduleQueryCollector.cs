@@ -597,10 +597,18 @@ public static class ScheduleQueryCollector {
                 var parameterSources = ScheduleCollectorSupport.CollectParameterSourceElements(doc, element);
                 var valuesByColumn = new Dictionary<int, ScheduleCollectorSupport.ComparableFieldValue>();
                 foreach (var context in contexts) {
+                    var parameterId = context.Field.GetSchedulableField().ParameterId;
+                    var sources = parameterSources.Where(source => {
+                        if (context.Field.FieldType == ScheduleFieldType.ElementType && source is not ElementType)
+                            return false;
+                        var parameter = resolutionCache.Resolve(source, parameterId, context.FieldName);
+                        return parameter is { HasValue: true } && parameter.Id == parameterId
+                            && (parameter.StorageType != StorageType.ElementId || parameter.AsElementId() != ElementId.InvalidElementId);
+                    }).ToList();
                     var comparableValue = ScheduleCollectorSupport.ReadFieldComparableValue(
                         doc,
                         element,
-                        context.Field.FieldType == ScheduleFieldType.ElementType ? parameterSources.OfType<ElementType>().Cast<Element>().ToList() : parameterSources,
+                        sources,
                         context.Field,
                         context.FieldName,
                         context.SpecTypeId,
