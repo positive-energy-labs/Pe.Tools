@@ -491,23 +491,31 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     seq: () => facts.last,
     readGraph: (raw, headers, identity) =>
       runRouteEffect(
-        serveReadDoorValue(readDoor, history, raw, headers).pipe(
-          Effect.provideService(RequestIdentity, identity),
-        ),
+        serveReadDoorValue(readDoor, history, raw, headers, ({ target, run, requestId }) =>
+          telemetry
+            .recordEffect(
+              { kind: "document-read", target, run },
+              { requestId, ...telemetry.callerReceiptJoin(identity.caller) },
+            )
+            .pipe(Effect.asVoid, Effect.ignore),
+        ).pipe(Effect.provideService(RequestIdentity, identity)),
       ),
     turnElementNames: (request, identity) =>
       runRouteEffect(
-        readJournalTurnElementNames(request, (operation, req, target) =>
-          revitRead
-            .native(operation, {
-              via: null,
-              request: req,
-              target: { kind: "document", key: target.key, fence: target.fence },
-            })
-            .pipe(
-              Effect.map((value) => ({ value, target: { ranOn: target } })),
-              Effect.provide(FeedDepsNoopLayer),
-            ),
+        readJournalTurnElementNames(
+          request,
+          (operation, req, target) =>
+            revitRead
+              .native(operation, {
+                via: null,
+                request: req,
+                target: { kind: "document", key: target.key, fence: target.fence },
+              })
+              .pipe(
+                Effect.map((value) => ({ value, target: { ranOn: target } })),
+                Effect.provide(FeedDepsNoopLayer),
+              ),
+          () => fleet.roster.pipe(Effect.map((roster) => roster.documents.map((doc) => doc.act))),
         ).pipe(
           Effect.provideService(ActionJournal, journal),
           Effect.provideService(AuthorityDb, authorityDb),

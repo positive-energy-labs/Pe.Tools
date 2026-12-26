@@ -33,9 +33,11 @@ try {
   await page.keyboard.type("worktree");
   await pane.getByText("No matches", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  await pane.getByRole("link", { name: "Pea settings" }).click();
+  await pane.getByRole("button", { name: "Toggle main sidebar" }).click();
+  await pane.getByRole("button", { name: "Settings", exact: true }).click();
   const tabs = pane.getByRole("navigation", { name: "Settings", exact: true });
   await tabs.waitFor();
+  await pane.getByRole("combobox", { name: "Search settings" }).waitFor();
   assert.deepEqual(await tabs.getByRole("link").allTextContents(), [
     "Chat",
     "Voice",

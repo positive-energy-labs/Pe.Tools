@@ -3,6 +3,7 @@ import {
   executionTargetSchema,
   historyPoseSchema,
   statelessReadRequest,
+  type DocumentActTarget,
   type DocumentKey,
   type StatelessRead,
 } from "@pe/host-contracts/agent";
@@ -44,6 +45,11 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
   history: CheckpointHistory["Service"] | undefined,
   rawRequest: unknown,
   headers?: HeaderBag,
+  recordDocumentRead?: (input: {
+    readonly target: DocumentActTarget;
+    readonly run: { readonly thread: string; readonly turn: string };
+    readonly requestId: string;
+  }) => Effect.Effect<void>,
 ): Effect.fn.Return<StatelessRead, InvalidRead, RequestIdentity> {
   const parsed = statelessReadRequest.safeParse(rawRequest);
   if (!parsed.success) {
@@ -98,6 +104,20 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
         yield* keepHistoryPose(history, docKey, parsedPose.data);
       }
     }
+  }
+
+  if (
+    recordDocumentRead &&
+    identity.caller.kind === "pea" &&
+    identity.caller.run &&
+    answer.ranOn.kind === "live" &&
+    answer.ranOn.document
+  ) {
+    yield* recordDocumentRead({
+      target: answer.ranOn.document,
+      run: identity.caller.run,
+      requestId: identity.requestId,
+    }).pipe(Effect.ignore);
   }
 
   return answer;
