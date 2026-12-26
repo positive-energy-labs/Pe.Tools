@@ -109,6 +109,16 @@
   color: var(--ink-2);
 }
 
+.pe-grid-row[data-grid-revealed] {
+  background-color: var(--select);
+}
+
+.pe-grid-cell[data-grid-revealed] {
+  background-color: var(--select);
+  outline: 1px dashed var(--ink-2);
+  outline-offset: -1px;
+}
+
 .pe-grid-cell {
   position: relative;
   display: flex;

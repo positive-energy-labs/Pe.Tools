@@ -36,6 +36,9 @@ export type ElementTarget = {
   scope: RevitObservationScope | null;
 };
 
+export const revitScope = (scope: RevitObservationScope | null | undefined) => ({
+  "data-revit-scope": JSON.stringify(scope ?? null),
+});
 export const revitReferences = (refs: readonly RevitElementReference[]) => revitTarget(null, refs);
 export const revitFamily = (family: FamilyPlacementTarget) => ({
   "data-revit-family": JSON.stringify({

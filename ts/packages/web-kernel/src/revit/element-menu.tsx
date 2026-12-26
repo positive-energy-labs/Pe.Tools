@@ -12,6 +12,7 @@ import {
 import {
   elementTargetOf as targetOf,
   prepareElements,
+  revitScope,
   revitTarget,
   prepareFamilyPlacements,
   showElementsMessage,
@@ -19,9 +20,6 @@ import {
   type ShowElementsResult,
 } from "./element-target.ts";
 import { observedElements, readFamilyPlacements, useNativeObservation } from "./observation.tsx";
-const revitScope = (scope: Target["scope"] | undefined) => ({
-  "data-revit-scope": JSON.stringify(scope ?? null),
-});
 
 export type { ShowElementsResult } from "./element-target.ts";
 
@@ -45,6 +43,7 @@ export function useRevitSubjectProps() {
   );
 }
 const SELECTION_BOX_LABEL = "Selection Box in Revit";
+const SELECT_IN_REVIT_LABEL = "Select in Revit";
 const SECTION_BOX_LABEL = "Section Box";
 
 export async function showInRevit(
@@ -276,11 +275,19 @@ export function ElementMenu() {
   );
 }
 
-export function SelectionBoxButton({ target }: { target: Target }) {
+function RevitShowButton({
+  target,
+  selectOnly,
+  label,
+}: {
+  target: Target;
+  selectOnly: boolean;
+  label: string;
+}) {
   const show = useShowInRevit();
   const [result, setResult] = useState<ShowElementsResult | null>(null);
   const [busy, setBusy] = useState(false);
-  const prepared = prepareElements(target, false);
+  const prepared = prepareElements(target, selectOnly);
   return (
     <span
       className="inline-flex min-w-0 items-center gap-1"
@@ -291,21 +298,29 @@ export function SelectionBoxButton({ target }: { target: Target }) {
         kind="quiet"
         busy={busy}
         refusal={prepared.kind === "refused" ? prepared.message : null}
-        label={SELECTION_BOX_LABEL}
-        hint={SELECTION_BOX_LABEL}
+        label={label}
+        hint={label}
         onPress={() => {
           setResult(null);
           setBusy(true);
-          void show(target, false)
+          void show(target, selectOnly)
             .then(setResult)
             .finally(() => setBusy(false));
         }}
       >
-        <SelectionBox />
+        {selectOnly ? <Select /> : <SelectionBox />}
       </Button>
       {result ? (
         <Chip hint="what revit.context.show-elements answered">{showElementsMessage(result)}</Chip>
       ) : null}
     </span>
   );
+}
+
+export function SelectionBoxButton({ target }: { target: Target }) {
+  return <RevitShowButton target={target} selectOnly={false} label={SELECTION_BOX_LABEL} />;
+}
+
+export function SelectInRevitButton({ target }: { target: Target }) {
+  return <RevitShowButton target={target} selectOnly label={SELECT_IN_REVIT_LABEL} />;
 }
