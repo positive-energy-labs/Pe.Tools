@@ -16,7 +16,8 @@ const parameterIdentitySchema =
     "ParameterIdentity",
   );
 
-const loadedFamilyCellSchema = z.object({
+export const loadedFamilyCellSchema = z.object({
+  scope: z.enum(["type", "instance"]),
   parameterId: z.int(),
   rawValue: z.string().nullable(),
   isReadOnly: z.boolean(),

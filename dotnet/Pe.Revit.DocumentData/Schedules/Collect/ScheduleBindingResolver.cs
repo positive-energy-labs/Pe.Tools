@@ -17,22 +17,25 @@ internal static class ScheduleBindingResolver {
         Document doc,
         IReadOnlyList<BindingColumn> columns,
         IReadOnlyList<Element> boundElements,
-        ScheduleParameterResolutionCache resolutionCache,
-        bool ambiguous
+        ScheduleParameterResolutionCache resolutionCache
     ) => columns
-        .Select(column => ResolveCell(doc, column, boundElements, resolutionCache, ambiguous))
+        .Select(column => ResolveCell(doc, column, boundElements, resolutionCache))
         .ToList();
 
     private static ScheduleCellBinding ResolveCell(
         Document doc,
         BindingColumn column,
         IReadOnlyList<Element> boundElements,
-        ScheduleParameterResolutionCache resolutionCache,
-        bool ambiguous
+        ScheduleParameterResolutionCache resolutionCache
     ) {
         var blocker = ClassifyBlocker(column.Field);
         if (blocker != ScheduleCellBindingBlocker.None)
-            return Blocked(column.ColumnNumber, blocker);
+            return Blocked(column.ColumnNumber, blocker, blocker == ScheduleCellBindingBlocker.RelatedElementField
+                ? $"The {column.Field.FieldType} field does not belong to the scheduled element."
+                : null);
+        if (boundElements.Count == 0)
+            return Blocked(column.ColumnNumber, ScheduleCellBindingBlocker.AmbiguousMembership,
+                "This row does not uniquely identify its owners. Add a distinguishing column.");
 
         var parameterId = column.Field.GetSchedulableField().ParameterId;
         var resolved = new List<(Element Source, Parameter Parameter)>();
@@ -55,12 +58,11 @@ internal static class ScheduleBindingResolver {
             .Distinct().OrderBy(item => item.ElementId).ThenBy(item => item.ParameterId).ToList();
         var first = resolved[0].Parameter;
         var rawValues = targets.Select(item => item.RawValue).ToList();
-        if (ambiguous && targets.Count > 1)
-            targets = targets.Select(target => target with {
-                IsReadOnly = true,
-                ReadOnlyReason = $"This itemized schedule cannot distinguish {boundElements.Count} possible owners. Add a unique column."
-            }).ToList();
-        var isReadOnly = targets.Any(item => item.IsReadOnly);
+        var scopes = targets.Select(target => target.Scope).Distinct().ToList();
+        if (scopes.Count != 1 || scopes[0] is not ("type" or "instance"))
+            return Blocked(column.ColumnNumber, ScheduleCellBindingBlocker.MixedScope,
+                "The grouped elements do not share one parameter scope. Itemize the schedule to edit them.");
+        var locked = targets.FirstOrDefault(item => item.IsReadOnly);
         return new ScheduleCellBinding(
             column.ColumnNumber,
             targets.Select(item => item.ElementId).Distinct().ToList(),
@@ -70,12 +72,13 @@ internal static class ScheduleBindingResolver {
             rawValues[0],
             ScheduleCollectorSupport.NullIfWhiteSpace(first.AsValueString())
                 ?? ScheduleCollectorSupport.NullIfWhiteSpace(first.AsString()),
-            IsTypeSource(resolved[0].Source, boundElements),
-            !isReadOnly,
+            scopes[0] == "type",
+            locked == null,
             targets,
-            isReadOnly ? ScheduleCellBindingBlocker.ReadOnlyParameter : ScheduleCellBindingBlocker.None,
+            locked != null ? ScheduleCellBindingBlocker.ReadOnlyParameter : ScheduleCellBindingBlocker.None,
             HasMixedValues: rawValues.Distinct(StringComparer.Ordinal).Count() > 1,
-            DisplayUnit: column.DisplayUnit
+            DisplayUnit: column.DisplayUnit,
+            BlockerReason: locked?.ReadOnlyReason
         );
     }
 
@@ -84,6 +87,8 @@ internal static class ScheduleBindingResolver {
             return ScheduleCellBindingBlocker.CalculatedField;
         if (field.IsCombinedParameterField)
             return ScheduleCellBindingBlocker.CombinedParameterField;
+        if (!ScheduleCollectorSupport.IsSubjectField(field))
+            return ScheduleCellBindingBlocker.RelatedElementField;
         if (field.DisplayType != ScheduleFieldDisplayType.Standard)
             return ScheduleCellBindingBlocker.NonStandardDisplay;
         if (!field.HasSchedulableField)
@@ -91,7 +96,7 @@ internal static class ScheduleBindingResolver {
         return ScheduleCellBindingBlocker.None;
     }
 
-    private static ScheduleCellBinding Blocked(int columnNumber, ScheduleCellBindingBlocker blocker) =>
+    private static ScheduleCellBinding Blocked(int columnNumber, ScheduleCellBindingBlocker blocker, string? reason = null) =>
         new(
             columnNumber,
             [],
@@ -103,9 +108,7 @@ internal static class ScheduleBindingResolver {
             IsTypeParameter: false,
             IsEditable: false,
             Targets: [],
-            blocker
+            blocker,
+            BlockerReason: reason
         );
-
-    private static bool IsTypeSource(Element source, IReadOnlyList<Element> boundElements) =>
-        boundElements.All(element => element.Id.Value() != source.Id.Value());
 }

@@ -253,14 +253,11 @@ public static class ScheduleQueryCollector {
                     () => CollectColumnContexts(doc, schedule, bodySection),
                     out columnContextsMs
                 );
-            var comparableContexts = contexts
-                .Where(context => context.IsComparable)
-                .ToList();
             var resolutionCache = new ScheduleParameterResolutionCache(doc);
             var subjectContexts = bodySection == null
                 ? []
                 : Measure(
-                    () => CollectSubjectContexts(doc, comparableContexts, subjectElements, subjects, resolutionCache),
+                    () => CollectSubjectContexts(doc, contexts, subjectElements, subjects, resolutionCache),
                     out subjectContextsMs
                 );
             var collectedRows = bodySection == null
@@ -286,7 +283,7 @@ public static class ScheduleQueryCollector {
             );
             if (projection.IncludeBindings && contexts.Count != 0) {
                 projectedRows = Measure(
-                    () => ResolveRowBindings(doc, projectedRows, selectedContexts, subjectElements, resolutionCache, schedule.Definition.IsItemized),
+                    () => ResolveRowBindings(doc, projectedRows, selectedContexts, subjectElements, resolutionCache),
                     out bindingsMs
                 );
             }
@@ -550,8 +547,7 @@ public static class ScheduleQueryCollector {
         IReadOnlyList<ScheduleRenderedRow> rows,
         IReadOnlyList<ColumnContext> contexts,
         IReadOnlyList<Element> subjectElements,
-        ScheduleParameterResolutionCache resolutionCache,
-        bool itemized
+        ScheduleParameterResolutionCache resolutionCache
     ) {
         var bindingColumns = contexts
             .Select(context => new ScheduleBindingResolver.BindingColumn(
@@ -564,7 +560,7 @@ public static class ScheduleQueryCollector {
         var subjectElementsById = subjectElements.ToDictionary(element => element.Id.Value());
         return rows
             .Select(row => {
-                if (row.ResolutionStatus != ScheduleRenderedRowSubjectResolutionStatus.Bound)
+                if (row.Kind != ScheduleRenderedRowKind.Data)
                     return row;
 
                 var boundElements = row.SubjectIds
@@ -572,11 +568,9 @@ public static class ScheduleQueryCollector {
                     .Where(element => element != null)
                     .Cast<Element>()
                     .ToList();
-                return boundElements.Count == 0
-                    ? row
-                    : row with {
-                        Bindings = ScheduleBindingResolver.ResolveRow(doc, bindingColumns, boundElements, resolutionCache, itemized && boundElements.Count > 1)
-                    };
+                return row with {
+                    Bindings = ScheduleBindingResolver.ResolveRow(doc, bindingColumns, boundElements, resolutionCache)
+                };
             })
             .ToList();
     }
@@ -588,6 +582,7 @@ public static class ScheduleQueryCollector {
         IReadOnlyList<ScheduleRenderedSubject> subjects,
         ScheduleParameterResolutionCache resolutionCache
     ) {
+        var comparable = contexts.Where(context => context.IsComparable).ToList();
         var subjectsById = subjects.ToDictionary(subject => subject.SubjectId);
         return subjectElements
             .Select(element => {
@@ -596,7 +591,7 @@ public static class ScheduleQueryCollector {
 
                 var parameterSources = ScheduleCollectorSupport.CollectParameterSourceElements(doc, element);
                 var valuesByColumn = new Dictionary<int, ScheduleCollectorSupport.ComparableFieldValue>();
-                foreach (var context in contexts) {
+                foreach (var context in comparable) {
                     var parameterId = context.Field.GetSchedulableField().ParameterId;
                     var sources = parameterSources.Where(source => {
                         if (context.Field.FieldType == ScheduleFieldType.ElementType && source is not ElementType)
@@ -679,22 +674,18 @@ public static class ScheduleQueryCollector {
         if (data.Count == 0 || subjects.Count == 0) return false;
         var itemized = schedule.Definition.IsItemized;
         var ids = subjects.Select(element => element.Id.Value()).ToList();
-        var assigned = data.SelectMany(row => row.SubjectIds).ToList();
-        if (data.All(row => row.SubjectIds.Count > 0 && (!itemized || row.SubjectIds.Count == 1))
-            && assigned.Count == ids.Count && ids.ToHashSet().SetEquals(assigned)) return false;
-
-        Dictionary<int, long>? owners = null;
-        if (itemized && data.Count == ids.Count) {
-            try { owners = ReadIdentityColumn(schedule, data, subjects); }
+        var singleGroup = !itemized && data.Count == 1 && schedule.Definition.GetSortGroupFieldCount() == 0;
+        var proven = ScheduleMembership.Prove(data, itemized);
+        var probe = itemized && proven.Count < data.Count;
+        if (probe) {
+            try { proven = ScheduleMembership.Prove(data, itemized, ReadIdentityColumn(schedule, data, subjects)); }
             catch (Exception ex) { issues.Add(ScheduleCollectorSupport.Warning("ScheduleIdentityUnavailable", ex.Message, schedule.Name)); }
         }
-        var singleGroup = !itemized && data.Count == 1 && schedule.Definition.GetSortGroupFieldCount() == 0;
-        var complete = itemized && data.Count == ids.Count && ids.ToHashSet().SetEquals(assigned);
         for (var i = 0; i < rows.Count; i++) {
             var row = rows[i].Row;
             if (row.Kind != ScheduleRenderedRowKind.Data) continue;
-            List<long> members = singleGroup ? ids : owners != null ? [owners[row.RowNumber]] : complete ? row.SubjectIds : [];
-            if (members.Count == 0 || itemized && members.Count > 1)
+            List<long> members = singleGroup ? ids : proven.GetValueOrDefault(row.RowNumber) ?? [];
+            if (members.Count == 0)
                 issues.Add(ScheduleCollectorSupport.Warning("ScheduleRowAmbiguous",
                     $"Row {row.RowNumber} has no unique membership. Add a distinguishing column to edit individual elements.", schedule.Name));
             var status = members.Count == 0 ? ScheduleRenderedRowSubjectResolutionStatus.Unbound : ScheduleRenderedRowSubjectResolutionStatus.Bound;
@@ -705,20 +696,19 @@ public static class ScheduleQueryCollector {
                 Issues = members.Count == 0 ? row.Issues : null
             }, status);
         }
-        return itemized;
+        return probe;
     }
 
     private static Dictionary<int, long>? ReadIdentityColumn(ViewSchedule schedule, List<ScheduleRenderedRow> rows, List<Element> subjects) {
         var doc = schedule.Document;
         if (doc.IsReadOnly) return null;
-        var parameter = schedule.Definition.CategoryId == BuiltInCategory.OST_Rooms.ToElementId()
+        var category = schedule.Definition.CategoryId;
+        var parameter = category == BuiltInCategory.OST_Rooms.ToElementId() || category == BuiltInCategory.OST_MEPSpaces.ToElementId()
             ? BuiltInParameter.ROOM_NUMBER : BuiltInParameter.ALL_MODEL_MARK;
-        var byValue = new Dictionary<string, long>(StringComparer.Ordinal);
-        foreach (var element in subjects) {
-            var value = element.get_Parameter(parameter)?.AsString();
-            if (string.IsNullOrEmpty(value) || byValue.ContainsKey(value!)) return null;
-            byValue.Add(value!, element.Id.Value());
-        }
+        var byValue = subjects.GroupBy(element => element.get_Parameter(parameter)?.AsString(), StringComparer.Ordinal)
+            .Where(group => !string.IsNullOrWhiteSpace(group.Key) && group.Count() == 1)
+            .ToDictionary(group => group.Key!, group => group.Single().Id.Value(), StringComparer.Ordinal);
+        if (byValue.Count == 0) return null;
         using var sandbox = doc.IsModifiable ? null : DocumentSandbox.BeginRollback(doc, "Read schedule owners");
         using var probe = new SubTransaction(doc);
         _ = probe.Start();
@@ -726,7 +716,7 @@ public static class ScheduleQueryCollector {
             var view = (ViewSchedule)doc.GetElement(schedule.Duplicate(ViewDuplicateOption.Duplicate));
             var definition = view.Definition;
             var id = ((long)parameter).ToElementId();
-            var field = definition.GetFieldOrder().Select(key => definition.GetField(key)).FirstOrDefault(candidate => candidate.ParameterId == id)
+            var field = definition.GetFieldOrder().Select(key => definition.GetField(key)).FirstOrDefault(candidate => candidate.FieldType == ScheduleFieldType.Instance && candidate.ParameterId == id)
                 ?? definition.AddField(ScheduleFieldType.Instance, id);
             field.IsHidden = false;
             doc.Regenerate();
@@ -736,9 +726,8 @@ public static class ScheduleQueryCollector {
             var owners = new Dictionary<int, long>();
             foreach (var row in rows) {
                 var value = view.GetCellText(SectionType.Body, row.RowNumber, column);
-                if (!byValue.TryGetValue(value, out var owner) || row.SubjectIds.Count > 0 && !row.SubjectIds.Contains(owner)) return null;
-                owners.Add(row.RowNumber, owner);
-                byValue.Remove(value);
+                if (byValue.TryGetValue(value, out var owner))
+                    owners.Add(row.RowNumber, owner);
             }
             return owners;
         } finally {
