@@ -1,20 +1,23 @@
 import { describe, expect, test } from "vite-plus/test";
-import * as gridCore from "../src/grid/grid-core.ts";
 import {
   afterCommit,
   boundsOf,
+  canTriggerGridUndo,
   clampCell,
+  clearIntentOf,
   edgesOf,
   fromTsv,
   inBounds,
   initialGridState,
+  planGridReveal,
+  planPaste,
   reduceGrid,
+  resolveGridSelection,
   toTsv,
-  type GridBounds,
-  type GridCellCoord,
   type GridSize,
   type GridState,
 } from "../src/grid/grid-core.ts";
+import { gridRefusalOf } from "../src/grid/grid.tsx";
 
 const size: GridSize = { rows: 5, cols: 4, pageSize: 3 };
 
@@ -26,21 +29,6 @@ const stepKey = (state: GridState, key: string, opts: { shift?: boolean; ctrl?: 
     ctrl: opts.ctrl ?? false,
     size,
   });
-
-type PastePlanCell = {
-  readonly coord: GridCellCoord;
-  readonly value: string;
-};
-
-type PlanPaste = (args: {
-  readonly bounds: GridBounds;
-  readonly matrix: readonly (readonly string[])[];
-  readonly size: GridSize;
-  readonly isLocked?: (coord: GridCellCoord) => boolean;
-}) => {
-  readonly cells: readonly PastePlanCell[];
-  readonly locked: readonly GridCellCoord[];
-};
 
 describe("grid-core baseline navigation and range bounds", () => {
   test("arrow keys move active cell and clamp at grid boundaries", () => {
@@ -120,10 +108,8 @@ describe("grid-core baseline navigation and range bounds", () => {
 });
 
 describe("Wave 0 grid paste witnesses", () => {
-  test.fails("W0-7a: single-cell paste onto a multi-cell range fills every cell in bounds", () => {
-    const planPaste = (gridCore as Record<string, unknown>).planPaste as PlanPaste | undefined;
-    expect(planPaste).toBeTypeOf("function");
-    const planned = planPaste!({
+  test("W0-7a: single-cell paste onto a multi-cell range fills every cell in bounds", () => {
+    const planned = planPaste({
       bounds: { top: 0, left: 1, bottom: 2, right: 2 },
       matrix: fromTsv("450"),
       size,
@@ -139,15 +125,159 @@ describe("Wave 0 grid paste witnesses", () => {
     ]);
   });
 
-  test.fails("W0-7b: paste onto a locked or read-only cell reports the locked cell rather than silently skipping it", () => {
-    const planPaste = (gridCore as Record<string, unknown>).planPaste as PlanPaste | undefined;
-    expect(planPaste).toBeTypeOf("function");
-    const planned = planPaste!({
+  test("W0-7b: paste onto a locked or read-only cell reports the locked cell rather than silently skipping it", () => {
+    const planned = planPaste({
       bounds: { top: 0, left: 0, bottom: 1, right: 0 },
       matrix: fromTsv("450\n500"),
       size,
       isLocked: (coord) => coord.row === 1 && coord.col === 0,
     });
     expect(planned.locked).toEqual([{ row: 1, col: 0 }]);
+    expect(planned.cells).toEqual([
+      { coord: { row: 0, col: 0 }, value: "450" },
+      { coord: { row: 1, col: 0 }, value: "500" },
+    ]);
+  });
+});
+
+describe("Wave 2 grid editing, undo, reveal, and selection restore", () => {
+  test("planPaste clips multi-cell paste at grid edges and reports locked cells in single-cell fills", () => {
+    const clipped = planPaste({
+      bounds: { top: 4, left: 3, bottom: 4, right: 3 },
+      matrix: fromTsv("1\t2\n3\t4"),
+      size,
+    });
+    expect(clipped.cells).toEqual([{ coord: { row: 4, col: 3 }, value: "1" }]);
+    expect(clipped.locked).toEqual([]);
+
+    const filledWithLock = planPaste({
+      bounds: { top: 0, left: 1, bottom: 1, right: 2 },
+      matrix: fromTsv("450"),
+      size,
+      isLocked: (coord) => coord.row === 1 && coord.col === 2,
+    });
+    expect(filledWithLock.cells).toHaveLength(4);
+    expect(filledWithLock.locked).toEqual([{ row: 1, col: 2 }]);
+  });
+
+  test("clearIntentOf distinguishes dropping a staged draft from clearing a Revit value", () => {
+    expect(clearIntentOf(true, false)).toBe("drop-draft");
+    expect(clearIntentOf(false, false)).toBe("clear");
+    expect(clearIntentOf(true, true)).toBe("clear");
+    expect(clearIntentOf(false, true)).toBe("clear");
+  });
+
+  test("canTriggerGridUndo fires only with a handler when not editing or in a text control", () => {
+    expect(
+      canTriggerGridUndo({
+        hasHandler: true,
+        editing: false,
+        shiftKey: false,
+        inTextControl: false,
+      }),
+    ).toBe(true);
+    expect(
+      canTriggerGridUndo({
+        hasHandler: false,
+        editing: false,
+        shiftKey: false,
+        inTextControl: false,
+      }),
+    ).toBe(false);
+    expect(
+      canTriggerGridUndo({
+        hasHandler: true,
+        editing: true,
+        shiftKey: false,
+        inTextControl: false,
+      }),
+    ).toBe(false);
+    expect(
+      canTriggerGridUndo({
+        hasHandler: true,
+        editing: false,
+        shiftKey: true,
+        inTextControl: false,
+      }),
+    ).toBe(false);
+    expect(
+      canTriggerGridUndo({
+        hasHandler: true,
+        editing: false,
+        shiftKey: false,
+        inTextControl: true,
+      }),
+    ).toBe(false);
+  });
+
+  test("resolveGridSelection restores exact (rowId, columnKey) across row reordering", () => {
+    const rowIndexById = new Map([
+      ["fan-3", 0],
+      ["fan-1", 1],
+      ["fan-2", 2],
+    ]);
+    const colIndexByKey = new Map([
+      ["mark", 0],
+      ["cfm", 1],
+      ["esp", 2],
+    ]);
+    expect(
+      resolveGridSelection({ rowId: "fan-2", columnKey: "cfm" }, rowIndexById, colIndexByKey),
+    ).toEqual({ row: 2, col: 1 });
+    expect(
+      resolveGridSelection({ rowId: "missing", columnKey: "cfm" }, rowIndexById, colIndexByKey),
+    ).toBeNull();
+    expect(resolveGridSelection(null, rowIndexById, colIndexByKey)).toBeNull();
+  });
+
+  test("planGridReveal defaults to focus-free reveal and only claims focus when focus: true", () => {
+    const rowIndexById = new Map([
+      ["fan-1", 0],
+      ["fan-2", 1],
+    ]);
+    const colIndexByKey = new Map([
+      ["mark", 0],
+      ["cfm", 1],
+    ]);
+    expect(planGridReveal({ rowId: "fan-2" }, rowIndexById, colIndexByKey, 1)).toEqual({
+      row: 1,
+      focus: false,
+      focusCoord: null,
+    });
+    expect(
+      planGridReveal(
+        { rowId: "fan-2", columnKey: "cfm", focus: false },
+        rowIndexById,
+        colIndexByKey,
+      ),
+    ).toEqual({
+      row: 1,
+      col: 1,
+      focus: false,
+      focusCoord: null,
+    });
+    expect(planGridReveal({ rowId: "fan-2", focus: true }, rowIndexById, colIndexByKey, 1)).toEqual(
+      {
+        row: 1,
+        focus: true,
+        focusCoord: { row: 1, col: 1 },
+      },
+    );
+    expect(
+      planGridReveal({ rowId: "fan-2", columnKey: "missing" }, rowIndexById, colIndexByKey),
+    ).toBeNull();
+  });
+
+  test("gridRefusalOf summarizes multiple refused locked cells", () => {
+    const refused = gridRefusalOf([
+      { rowId: "fan-2", columnKey: "cfm", text: "450", reason: "Grouped member is locked" },
+      { rowId: "fan-3", columnKey: "cfm", text: "450", reason: "Grouped member is locked" },
+    ]);
+    expect(refused).toMatchObject({
+      rowId: "fan-2",
+      columnKey: "cfm",
+      text: "450",
+      reason: "Grouped member is locked · 1 more cell refused the same way",
+    });
   });
 });
