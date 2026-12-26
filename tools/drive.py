@@ -53,11 +53,10 @@ such as the year, sets up again, and so does a change to anything Revit is built
 SDK version, an embedded file. End it with the teardown command it prints. One drive at a time: a second one given the
 name of a session in use fails at once and says which drive has it. A drive outside the session that has to set up ends
 every idle run of its owner in this checkout, an idle session too, and the session's next drive then starts a new Revit.
-`--when-idle <minutes>` is for a desk a person also uses: the drive starts only when nobody has touched its keyboard or mouse for that
+Desktop input does not block a drive by default. With `--when-idle <minutes>`, the drive starts only when nobody has touched the keyboard or mouse for that
 long. On a queued job (`JOB_REVIT_SEAT` set), starting while the desk is active writes no `FAIL` line to `JOB_RESULT_FILE` and exits 75 so fleet retries later. At the first touch after that it lets the current step end, starts no other, and closes this run's Revit. Any other failure closes it too,
 also with --session or --keep, and its Revit journals stay in the evidence folder. A step that waits in Python stops at once; a program it runs is left to end, so a setup that has begun can still show Revit.
-A queued job that holds a Revit seat (`JOB_REVIT_SEAT` set and not `none`) always closes its own Revit at the end (on failure, dialog stop, or `--keep`/`--session`) so it never lingers on the seat, and without `--when-idle` refuses to start when the last input is less than 20 minutes old
-and the desktop is not locked.
+A queued job that holds a Revit seat (`JOB_REVIT_SEAT` set and not `none`) always closes its own Revit at the end (on failure, dialog stop, or `--keep`/`--session`) so it never lingers on the seat.
 `Drive(name, needs="windows")` is for a drive that only the PC with private files, older Revit years and cloud models can run: started
 on Linux it asks for that PC and exits 5. It cannot tell two Windows PCs apart.
 A pass on a reused Revit says so, in a session too: run the drive once more before landing, on a new Revit.
@@ -198,17 +197,6 @@ def seconds_since_input() -> float:
     return ((kernel.GetTickCount() - seen[1]) & 0xFFFFFFFF) / 1000
 
 
-def desktop_locked() -> bool:
-    """Whether this Windows session shows its lock screen, by the session's own record: 0 is locked, 1 is not."""
-    import ctypes
-    wts, buffer, size = ctypes.WinDLL("wtsapi32"), ctypes.c_void_p(), ctypes.c_uint32()
-    if not wts.WTSQuerySessionInformationW(None, -1, 25, ctypes.byref(buffer), ctypes.byref(size)):  # this session, WTSSessionInfoEx
-        return False
-    flags = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_uint32))[4]  # level, padding, session id, state, flags
-    wts.WTSFreeMemory(buffer)
-    return flags == 0
-
-
 class Drive:
     def __init__(self, name: str, needs: str | None = None):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -227,7 +215,7 @@ class Drive:
             at = sys.argv.index("--session")
             _, self.session = sys.argv[at:at + 2]
             del sys.argv[at:at + 2]
-        self.watch = {"minutes": None, "since": None, "back": False, "asked": False,  # peers share it
+        self.watch = {"minutes": None, "since": None, "back": False,  # peers share it
                       "ending": threading.Lock(), "late": None, "running": None}
         if "--when-idle" in sys.argv:
             at = sys.argv.index("--when-idle")
@@ -423,19 +411,6 @@ class Drive:
         return f"{after}: {why}"
 
     def wait_for_idle(self) -> None:
-        if self.watch["minutes"] is None and not self.watch["asked"] and os.environ.get("JOB_REVIT_SEAT", "none") != "none":
-            self.watch["asked"] = True  # once: a drive's own key presses count as input too
-            if "JOB_ENDS" not in os.environ:
-                with self.step("this job says when it ends"):
-                    raise Failed("fleet did not say when it ends this job (JOB_ENDS), so its Revit could be left open and nothing was started. "
-                                 "An older fleet does not say it: update fleet, then queue the job again")
-            try:
-                quiet = seconds_since_input()
-            except Failed as unknown:
-                return print(f"starting without knowing whether a person is here: {unknown}", flush=True)
-            if quiet < 20 * 60 and not desktop_locked():
-                with self.step("nobody is using this computer"):
-                    raise Failed(f"someone used this PC {quiet / 60:.1f} minutes ago, so nothing was started. On a PC that a person also uses, queue the job with --when-idle 20")
         if self.watch["minutes"] is None or self.watch["since"]:
             return
         with self.step(f"nobody has used this computer for {self.watch['minutes']:g} minutes"):
@@ -606,6 +581,10 @@ class Drive:
         return acceptance.env(state) if state["home"] else dict(os.environ)
 
     def setup(self, *args, limit: float = 1800) -> None:
+        if self.watch["minutes"] is None and os.environ.get("JOB_REVIT_SEAT", "none") != "none" and "JOB_ENDS" not in os.environ:
+            with self.step("this job says when it ends"):
+                raise Failed("fleet did not say when it ends this job (JOB_ENDS), so its Revit could be left open and nothing was started. "
+                             "An older fleet does not say it: update fleet, then queue the job again")
         self.wait_for_idle()
         args = [str(arg) for arg in args]
         if self.reused:

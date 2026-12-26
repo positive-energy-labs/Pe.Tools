@@ -573,7 +573,7 @@ class StandInTest(unittest.TestCase):
         env = {"JOB_REVIT_SEAT": "1", "JOB_THREAD": "crusade-1", "JOB_ENDS": str(time.time() + 900),
                "JOB_RESULT_FILE": str(results)}
         journal = "j = d.root / 'home/Revit/Journals/journal.0001.txt'; j.parent.mkdir(parents=True); j.write_text('last words')"
-        setup = "import drive; drive.LOOK_EVERY = 0.2; drive.desktop_locked = lambda: True; drive.seconds_since_input = lambda: 0; d.setup('--model', 'source.rvt')"
+        setup = "import drive; drive.LOOK_EVERY = 0.2; d.setup('--model', 'source.rvt')"
         cases = (
             ("step failure", (journal, "d.check('bad', False)"), (), 1, "FAIL", True),
             ("dialog stop", (journal, "d.until('wait', lambda: False, 30)"), (), 1, "FAIL", True),
@@ -624,26 +624,12 @@ class StandInTest(unittest.TestCase):
         self.assertEqual((done.returncode, [c[0] for c in calls]), (0, ["teardown", "setup", "teardown"]), done.stdout + done.stderr)
         self.assertIn("rebuilding the web app needs Revit closed first", done.stdout)
 
-    def test_a_queued_revit_job_without_the_idle_flag_leaves_a_person_alone(self):
-        ago = lambda minutes: f"import drive; drive.seconds_since_input = lambda: {minutes} * 60; drive.desktop_locked = lambda: False"
-        unknown = "import drive\n    def unknown(): raise drive.Failed('cannot tell')\n    drive.seconds_since_input = unknown"
-        log = self.checkout / "calls.txt"
-        for name, seat, input, flags, code, says in (
-            ("input just now", "1", ago(3), (), 1, "so nothing was started. On a PC that a person also uses, queue the job with --when-idle 20"),
-            ("input just now, then locked", "1", ago(3) + "; drive.desktop_locked = lambda: True", (), 0, "PASS"),
-            ("input long ago", "1", ago(25), (), 0, "PASS"),
-            ("input unreadable", "1", unknown, (), 0, "starting without knowing whether a person is here: cannot tell"),
-            ("flag present", "1", ago(3), ("--when-idle", "2"), 0, "the last input was 3.0 minutes ago\n"),
-            ("a job without a Revit seat", "none", ago(3), (), 0, "PASS"),
-            ("not a queued job", None, ago(3), (), 0, "PASS"),
-        ):
-            with self.subTest(name), unittest.mock.patch.dict(os.environ, {"JOB_REVIT_SEAT": seat, "JOB_ENDS": str(time.time() + 900)} if seat else {}):
-                process = self.start("d.check('good', True)", setup=input + "\n    d.setup('--model', 'source.rvt')", flags=flags)
-                out = "".join(process.communicate(timeout=120))
-                self.assertEqual((process.returncode, log.exists()), (code, code == 0), out)
-                self.assertIn(says, out)
-                self.assertEqual("without knowing" in out, name == "input unreadable")
-                log.unlink(missing_ok=True)
+    def test_a_queued_revit_drive_ignores_desktop_input_by_default(self):
+        with unittest.mock.patch.dict(os.environ, JOB_REVIT_SEAT="1", JOB_THREAD="driver", JOB_ENDS=str(time.time() + 900)):
+            process = self.start("d.check('good', True)", setup="import drive; del drive.seconds_since_input; d.setup('--model', 'source.rvt')")
+            out = "".join(process.communicate(timeout=60))
+        self.assertEqual(process.returncode, 0, out)
+        self.assertIn("PASS", out)
 
     def test_a_drive_closes_its_revit_before_fleet_ends_its_job(self):
         sleep = [sys.executable, "-c", "import time; time.sleep(90)"]
@@ -673,8 +659,7 @@ class StandInTest(unittest.TestCase):
     def test_a_job_with_a_revit_seat_says_when_it_ends(self):
         for given, code in (({}, 1), ({"JOB_ENDS": str(time.time() + 900)}, 0)):
             with self.subTest(given), unittest.mock.patch.dict(os.environ, given, JOB_REVIT_SEAT="1"):
-                process = self.start("d.check('good', True)", setup="import drive; drive.desktop_locked = lambda: True; drive.seconds_since_input = lambda: 0; "
-                                                                    "d.setup('--model', 'source.rvt')")
+                process = self.start("d.check('good', True)")
                 said, log = "".join(process.communicate(timeout=60)), self.checkout / "calls.txt"
                 self.assertEqual((process.returncode, log.exists()), (code, code == 0), said)
                 self.assertEqual("fleet did not say when it ends this job" in said, code == 1, said)
