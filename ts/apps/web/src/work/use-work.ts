@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
+  PARAMETER_VALUES_ROUTE,
   bindFile,
   bindWork,
   feedDep,
+  parameterValuesWork,
   refusalText,
   staleUnder,
   workKey,
@@ -38,7 +40,12 @@ export type WorkBinding =
 export function resolveWorkKey(binding: WorkBinding, route: string): WorkKey | null {
   if (binding === null) return null;
   if ("binding" in binding) return binding;
-  return "target" in binding ? bindWork(route, binding.target) : bindFile(binding.file);
+  if ("target" in binding) {
+    return route === PARAMETER_VALUES_ROUTE
+      ? parameterValuesWork(binding.target)
+      : bindWork(route, binding.target);
+  }
+  return bindFile(binding.file);
 }
 
 export interface WorkTool<TSchema extends z.ZodType = z.ZodType> {
