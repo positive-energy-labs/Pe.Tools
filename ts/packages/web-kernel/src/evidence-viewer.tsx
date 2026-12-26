@@ -174,7 +174,8 @@ export function EvidenceViewer({
       data-ground="page"
       aria-labelledby={headingId}
       {...{ closedby: "any" }}
-      className="fixed inset-y-0 right-0 m-0 ml-auto h-dvh max-h-none w-[min(44rem,92vw)] max-w-none flex-col border-l border-line bg-(--page) text-ink shadow-(--shadow-modal) overscroll-contain open:flex backdrop:overscroll-contain"
+      style={{ width: "min(44rem, 92vw)" }}
+      className="fixed inset-y-0 right-0 m-0 ml-auto h-dvh max-h-none max-w-none flex-col border-l border-line bg-(--page) text-ink shadow-(--shadow-modal) overscroll-contain open:flex backdrop:overscroll-contain"
       onClose={(event) => {
         event.currentTarget.returnValue = "";
         if (!closingByProp.current) onClose(cell);
@@ -243,7 +244,10 @@ export function EvidenceViewer({
                 <Chip tone="caution">{discrepancyLabel(discrepancy.kind)}</Chip>
                 <span className="text-small text-ink">{discrepancy.summary}</span>
               </div>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-small text-ink">
+              <dl
+                style={{ gridTemplateColumns: "auto 1fr" }}
+                className="grid gap-x-2 gap-y-0.5 text-small text-ink"
+              >
                 <dt className="text-ink-2">Cited basis</dt>
                 <dd className="font-mono">{discrepancy.citedBasis}</dd>
                 <dt className="text-ink-2">Revised source</dt>
@@ -279,7 +283,8 @@ export function EvidenceViewer({
                   src={activeUrl}
                   alt={active.label ?? "Cited image"}
                   data-evidence-frame="image"
-                  className="block max-h-[75dvh] max-w-full object-contain"
+                  style={{ maxHeight: "75dvh" }}
+                  className="block max-w-full object-contain"
                 />
                 {active.region && (
                   <RegionHighlight
