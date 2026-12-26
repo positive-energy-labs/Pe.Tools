@@ -15,6 +15,7 @@
     "./teach": "./src/teach/index.tsx",
     "./editor": "./src/editor/index.tsx",
     "./tactile": "./src/tactile/index.tsx",
+    "./parameters": "./src/grid/parameters.tsx",
     "./grid": "./src/grid/index.tsx"
   },
   "scripts": {

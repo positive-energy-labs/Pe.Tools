@@ -23,8 +23,9 @@ import { cellWords, proposals, workRows } from "../src/work/cell-words";
 import { FeedClient } from "../src/work/feed";
 import type { HistorySnapshot } from "../src/work/history";
 import { recordedPointRows } from "../src/work/history-rail";
-import { reviewTarget, reviewWrites } from "../src/work/review-list";
-import { planSheetCommit, stageGridEdits, type SheetRow } from "../src/work/sheet";
+import { reviewTarget, reviewWrites } from "@pe/ui/parameters";
+import { stageGridEdits } from "@pe/ui/parameters";
+import { planSheetCommit, type SheetRow } from "../src/work/sheet";
 import { timelineDestination, timelineMarkLabel } from "../src/work/shell-timeline";
 import { openWork, openWorkSet, resolveWorkKey, type WorkDoor } from "../src/work/use-work";
 import {

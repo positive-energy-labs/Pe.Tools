@@ -1,18 +1,19 @@
 import { useState } from "react";
-import {
-  HOME_SETTINGS_FILE,
-  PARAMETER_VALUES_ROUTE,
-  cellEditVersion,
-  type CellTarget,
-  type CellWrite,
-  type SettingTier,
-  type WorkKey,
-} from "@pe/host-contracts/agent";
+import type { CellTarget, CellWrite, SettingTier, WorkKey } from "@pe/host-contracts/agent";
 import { diffCell } from "@pe/host-contracts/agent/cell-kind";
-import { Button, ValueDiff } from "@pe/ui/write";
-import { workCell } from "./cell-handle";
-import { proposals, type CellWords, type Proposal } from "./cell-words";
-import type { WorkDoor, WorkOutcome } from "./use-work";
+import { Button, ValueDiff } from "../write/index.tsx";
+import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
+import { PARAMETER_VALUES_ROUTE } from "@pe/host-contracts/agent/canonical-target";
+import { cellEditVersion } from "@pe/host-contracts/agent/draft";
+import { proposals, type CellWords, type Proposal } from "./cell-words.ts";
+import type { EditWork, WorkOutcome } from "./staging.ts";
+export const workCell = (
+  product: string,
+  path: readonly [string, ...string[]],
+): Extract<CellTarget, { at: "cell" }> =>
+  path.length === 1 || path.at(-1) === ""
+    ? { at: "cell", product, cell: path.join(".") }
+    : { at: "cell", product, cell: path.slice(0, -1).join("."), subject: path.at(-1)! };
 
 const count = (n: number) => `${n} ${n === 1 ? "value" : "values"}`;
 
@@ -70,7 +71,7 @@ export function ReviewList({
   readOnly,
   onOutcome,
 }: {
-  readonly work: WorkDoor;
+  readonly work: EditWork;
   readonly words: CellWords;
   readonly scope?: unknown;
   readonly current: (path: Proposal["path"]) => unknown;

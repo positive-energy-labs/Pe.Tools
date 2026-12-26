@@ -13,6 +13,13 @@ import {
 import { createRoot } from "react-dom/client";
 import { Code } from "../src/editor/index.tsx";
 import { Grid, gridRefusalOf, fromTsv, toTsv } from "../src/grid/index.tsx";
+import {
+  scheduleCell,
+  useParameterTable,
+  targetOutcome,
+  restored,
+  PutBackList,
+} from "../src/grid/parameters.tsx";
 import { List, useCollection } from "../src/list/index.tsx";
 import { HintHost } from "../src/overlay/index.tsx";
 import { Popover } from "../src/overlay/popover.tsx";
@@ -39,6 +46,11 @@ page.ui = {
   ArtifactFrame,
   HintHost,
   Grid,
+  useParameterTable,
+  targetOutcome,
+  restored,
+  PutBackList,
+  scheduleCell,
   gridRefusalOf,
   fromTsv,
   toTsv,

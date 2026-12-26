@@ -612,13 +612,13 @@ export async function familiesHost(
       const read = await pea.callTool("pe_read", { key: "route:parameter-values", ...at });
       return read.parsed.result as { doc: any; revision: number; handle: any };
     },
-    async peaEditsParams(edits: object[]) {
+    async peaEditsParams(edits: object[], asked = false) {
       const { revision: expectedRevision } = await this.paramWork();
       const said = await pea.callTool("pe_do", {
         key: "route:parameter-values.edit",
         ...at,
         expectedRevision,
-        input: { edits },
+        input: { edits, ...(asked && { asked }) },
       });
       expect(said.parsed, said.text).toMatchObject({ ok: true });
       return said.parsed.result;

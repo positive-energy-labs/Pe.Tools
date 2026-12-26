@@ -44,8 +44,8 @@ test("Chromium: stage 450 CFM on a loaded fan type in /families, preview 1 write
 
   const { shown, errors, sent } = await page.writeParameters("fan-flow");
   expect(errors).toEqual([]);
-  expect(shown.join("\n")).toContain(`${FAN} / ${FAN_TYPE} / Flow: 500 CFM to 450 CFM`);
-  expect(shown.join("\n")).toContain(`1 write affecting 6 placed instances (${FAN} ${FAN_TYPE})`);
+  expect(shown.join("\n")).toContain(`${FAN} / ${FAN_TYPE} / Flow: 500 CFM → 450 CFM`);
+  expect(shown.join("\n")).toContain(`${FAN} ${FAN_TYPE} (type): affects 6 placed`);
   expect(shown.join("\n")).not.toContain("M-9");
   expect(sent).toHaveLength(1);
   expect(sent[0].edits).toHaveLength(1);
@@ -72,7 +72,7 @@ test("Chromium: stage 450 CFM on a loaded fan type in /families, preview 1 write
   });
 }, 120_000);
 
-test("Chromium: Pea stages 450 CFM into parameterValuesWork(doc) -> /families shows the exact same draft, applies it, and Put back restores 500 CFM", async () => {
+test("Chromium: Pea proposes 450 CFM beside the 500 CFM reading, Families accepts and writes it, and Put back restores 500 CFM", async () => {
   const { world, page } = await readFamilies("cross-view-pea-to-families", { includeFan: true });
   const fanCanonical = {
     ownerKind: "element-type" as const,
@@ -86,11 +86,11 @@ test("Chromium: Pea stages 450 CFM into parameterValuesWork(doc) -> /families sh
   ]);
   await page.current();
   await page.shows(FAN, "Flow", "500 CFM");
+  expect(await page.text()).toContain("Pea proposes");
   expect((await world.paramWork()).doc.targets[fanKey]).toMatchObject({
     edit: null,
     suggestion: { by: "pea", value: { value: "450" } },
   });
-  expect(await page.text()).toContain("Pea proposes");
 
   await page.accept("Pea's airflow");
   await page.shows(FAN, "Flow", "450 CFM");
@@ -98,7 +98,7 @@ test("Chromium: Pea stages 450 CFM into parameterValuesWork(doc) -> /families sh
   expect(accepted?.edit).toMatchObject({ by: "pea", acceptedBy: "human", value: { value: "450" } });
   expect(accepted?.suggestion).toBeUndefined();
   const { shown } = await page.writeParameters("pea-airflow");
-  expect(shown.join("\n")).toContain("1 write affecting 6 placed instances");
+  expect(shown.join("\n")).toContain("1 write affecting 6 placed elements");
   expect(world.held[FAN]!.Flow).toBe("450");
   expect(world.applied).toEqual([]);
 
@@ -130,7 +130,7 @@ test("Chromium: project-bound Type parameter (ProjectBindingOnly) is editable an
   await page.shows(FAN, "Flow", "450 CFM");
   const { shown, errors, sent } = await page.writeParameters("project-bound-flow");
   expect(errors).toEqual([]);
-  expect(shown.join("\n")).toContain(`${FAN} / ${FAN_TYPE} / Flow: 500 CFM to 450 CFM`);
+  expect(shown.join("\n")).toContain(`${FAN} / ${FAN_TYPE} / Flow: 500 CFM → 450 CFM`);
   expect(sent).toHaveLength(1);
   expect(world.held[FAN]!.Flow).toBe("450");
 }, 120_000);

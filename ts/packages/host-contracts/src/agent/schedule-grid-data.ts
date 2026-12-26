@@ -2,11 +2,7 @@ import { z } from "zod";
 import type { RevitDetailParameterValues } from "../../generated/host-ops.generated.ts";
 import { nativeResponseDefinitionSchema } from "../native-schemas.ts";
 
-export const measuredValueSchema = z.object({
-  value: z.string(),
-  unit: z.string(),
-  display: z.string().optional(),
-});
+export { measuredValueSchema } from "./canonical-target.ts";
 
 export const measuredDisplayUnitSchema = z.object({
   specTypeId: z.string(),

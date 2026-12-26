@@ -22,7 +22,7 @@ import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { cellWords } from "#/work/cell-words";
 import { WorkPutBack } from "#/work/parameter-work";
-import { ReviewList, unreviewedNote } from "#/work/review-list";
+import { ReviewList, unreviewedNote } from "@pe/ui/parameters";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";

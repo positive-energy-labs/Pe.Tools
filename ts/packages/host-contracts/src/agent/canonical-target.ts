@@ -16,3 +16,11 @@ export type CanonicalTarget = z.infer<typeof canonicalTargetSchema>;
 
 export const canonicalTargetKey = (target: CanonicalTarget): string =>
   canonicalRouteInput([target.ownerKind, target.stableTargetId, target.parameterId, target.scope]);
+
+export const PARAMETER_VALUES_ROUTE = "parameter-values";
+
+export const measuredValueSchema = z.object({
+  value: z.string(),
+  unit: z.string(),
+  display: z.string().optional(),
+});
