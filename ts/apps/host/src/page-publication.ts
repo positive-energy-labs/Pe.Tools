@@ -1,5 +1,11 @@
-import { pageKeyOf, type Caller } from "@pe/host-contracts/agent";
+import { pageAddress, pageKeyOf, type Caller } from "@pe/host-contracts/agent";
 import { pagePublicationSchema } from "@pe/host-contracts/pe-api";
+import type { PictureCaptures } from "./captures-route.ts";
+import {
+  captureScratchPageHtml,
+  PageCaptureUnavailableError,
+  type PageCaptureArtifact,
+} from "./page-capture.ts";
 
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { defineCommand, Refused, type RequestIdentityValue } from "@pe/host-core";
@@ -23,6 +29,7 @@ import {
 
 export const pageRefusalCodes = {
   check: "page.check",
+  capture: "page.capture",
   changed: "page.changed",
   claimed: "page.claimed",
 } as const;
@@ -76,7 +83,7 @@ async function ordinaryPath(path: string) {
   }
 }
 
-async function refusedIn<A>(phase: "check", run: () => Promise<A>) {
+async function refusedIn<A>(phase: "check" | "capture", run: () => Promise<A>) {
   try {
     return await run();
   } catch (error) {
@@ -105,11 +112,19 @@ async function pageHomeRoot(source: PagesSource, slug: string): Promise<string> 
   });
 }
 
+export type ScratchPageCapturer = (input: {
+  readonly slug: string;
+  readonly html: string;
+  readonly origin: string;
+  readonly library: (path: string) => string | null;
+}) => Promise<PageCaptureArtifact>;
+
 export async function preparePagePublication(
   source: PagesSource,
   raw: unknown,
   origin: string,
   library: (path: string) => string | null,
+  capture?: ScratchPageCapturer,
 ) {
   const input = pagePublicationSchema.parse(raw);
   await refusedIn("check", async () => {
@@ -126,7 +141,22 @@ export async function preparePagePublication(
     )
       throw Error("Page folder differs only by case from an existing Page");
   });
-  return { input, origin };
+  let artifact: PageCaptureArtifact | undefined;
+  let captureError: string | undefined;
+  if (capture) {
+    try {
+      artifact = await refusedIn("capture", () =>
+        capture({ slug: input.slug, html: input.html, origin, library }),
+      );
+    } catch (error) {
+      if (error instanceof PageCaptureUnavailableError) {
+        captureError = error.message;
+      } else {
+        throw error;
+      }
+    }
+  }
+  return { input, origin, artifact, captureError };
 }
 
 async function pageVersion(source: PagesSource, slug: string): Promise<string | null> {
@@ -150,7 +180,7 @@ async function commitPagePublication(
     readonly homesServices?: Context.Context<HomesServices>;
   },
 ) {
-  const { input, origin } = prepared;
+  const { input, origin, artifact, captureError } = prepared;
   const key = pageKeyOf(input.slug);
   const openUrl = key && pageOpenUrl(key);
   if (!key || !openUrl) throw Error(`Invalid Page slug '${input.slug}'`);
@@ -190,6 +220,16 @@ async function commitPagePublication(
     slug: input.slug,
     title: input.title,
     openUrl: new URL(openUrl, origin).href,
+    openPath: `/pe${pageAddress(input.slug, null)}`,
+    ...(artifact
+      ? {
+          capturePath: artifact.capturePath,
+          captureUrl: artifact.captureUrl,
+          width: artifact.width,
+          height: artifact.height,
+        }
+      : {}),
+    ...(captureError ? { captureError } : {}),
   };
 }
 
@@ -200,9 +240,21 @@ export const pagePublicationExecutor = (
   options?: {
     readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
     readonly homesServices?: Context.Context<HomesServices>;
+    readonly captures?: PictureCaptures;
+    readonly capturePage?: ScratchPageCapturer;
   },
-) =>
-  defineCommand(
+) => {
+  const capturer: ScratchPageCapturer | undefined =
+    options?.capturePage ??
+    (options?.captures
+      ? (args) =>
+          captureScratchPageHtml({
+            ...args,
+            withPageKey,
+            captures: options.captures!,
+          })
+      : undefined);
+  return defineCommand(
     { key: "page.publish", input: pagePublicationSchema },
     {
       bind: (input, ctx) =>
@@ -223,6 +275,7 @@ export const pagePublicationExecutor = (
                 input,
                 typeof origin === "string" ? origin : origin(),
                 library,
+                capturer,
               ),
             })),
           );
@@ -260,3 +313,4 @@ export const pagePublicationExecutor = (
         ),
     },
   );
+};

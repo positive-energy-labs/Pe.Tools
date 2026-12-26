@@ -160,6 +160,13 @@ interface PeRoutesOptions {
   workspace: RouteWorkspace;
   seq: () => number;
   openDocuments: () => Promise<unknown>;
+  listDocuments?: () => Promise<Agent.ComposerDocumentsResponse>;
+  capturePage?: (input: {
+    readonly key: string;
+    readonly documentKey?: string;
+    readonly width?: number;
+    readonly origin: string;
+  }) => Promise<unknown>;
   projectFolders?: Parameters<typeof fileHomes>[2];
   turnElementNames: (
     request: TurnElementNamesRequest,
@@ -530,6 +537,24 @@ export function createPeRoutes(options: PeRoutesOptions) {
         return json(await readThreadWork(work, options.openDocuments));
       } catch (error) {
         return json({ error: message(error) }, 502);
+      }
+    },
+
+    "documents.list": async () => {
+      try {
+        if (!options.listDocuments) return json({ documents: [], cloudStatus: "disabled" });
+        return json(await options.listDocuments());
+      } catch (error) {
+        return json({ error: message(error) }, 502);
+      }
+    },
+
+    "pages.capture": async ({ body, url }) => {
+      try {
+        if (!options.capturePage) return json({ error: "Page capture is unavailable." }, 503);
+        return json(await options.capturePage({ ...body, origin: url.origin }));
+      } catch (error) {
+        return json({ error: message(error) }, 422);
       }
     },
 

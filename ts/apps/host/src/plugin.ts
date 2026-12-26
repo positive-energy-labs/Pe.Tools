@@ -120,6 +120,8 @@ export const peaDroppedT3Tools = [
   "t3_theme_read",
   "t3_theme_set",
   "t3_feedback",
+  "html_preview",
+  "html_render",
 ] as const;
 
 export interface T3PluginHost {

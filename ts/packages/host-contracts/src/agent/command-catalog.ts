@@ -11,6 +11,8 @@ import { hostDescriptorSchema } from "../host-descriptor.ts";
 import { nativeResponseDefinitionSchema } from "../native-schemas.ts";
 import {
   definePeRouteApi,
+  pageCaptureRequestSchema,
+  pageCaptureResultSchema,
   pagePublicationResultSchema,
   pagePublicationSchema,
   pageSeenSchema,
@@ -63,6 +65,7 @@ import { workWriteSchema } from "./route-state.ts";
 import { routeViewOpenSchema, routeViewSetSchema } from "./route-view.ts";
 import { shellActResultSchema, shellActSchema } from "./shell-state.ts";
 import { spacePinInputSchema, spacePinReadSchema, spacePinSchema } from "./space-pin.ts";
+import { composerDocumentsResponseSchema } from "./documents.ts";
 import { threadWorkSnapshotSchema } from "./thread-work.ts";
 import {
   turnElementNamesObservationSchema,
@@ -292,6 +295,14 @@ export const httpRoutes = {
     axes("None", "SessionWrite", "Mutation"),
   ),
   "thread-work.get": pe("GET", "/pe/thread-work", none, threadWorkSnapshotSchema, sessionRead),
+  "documents.list": pe("GET", "/pe/documents", none, composerDocumentsResponseSchema, sessionRead),
+  "pages.capture": pe(
+    "POST",
+    "/pe/pages/capture",
+    pageCaptureRequestSchema,
+    pageCaptureResultSchema,
+    axes("None", "SessionWrite", "Expensive"),
+  ),
   "turn.element-names": pe(
     "POST",
     "/pe/turn-element-names",

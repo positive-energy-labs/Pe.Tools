@@ -172,6 +172,7 @@ const transportAdmission = HttpRouter.middleware(
             "/pe/reads/value",
             "/pe/targets/resolve",
             "/pe/turn-element-names",
+            "/pe/pages/capture",
             "/family/readings",
             "/schedules/readings",
           ].includes(path));

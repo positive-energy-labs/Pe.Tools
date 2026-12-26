@@ -281,6 +281,7 @@ export function bindCommandRuntime(
     "page.publish": pagePublicationExecutor(productPagesRoots, origin, pageLibrary, {
       config: deps.config,
       homesServices: deps.homesServices,
+      captures: deps.pictures,
     }),
   };
   for (const group of [

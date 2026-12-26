@@ -62,6 +62,9 @@ import { unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
+import { createDocumentsCatalog } from "./documents-catalog.ts";
+import { captureLivePage } from "./page-capture.ts";
+import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { publishFeedSources } from "./feed.ts";
 import { openedProjectFolders } from "./file-homes.ts";
@@ -481,11 +484,35 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     openDocuments,
     createHomeWriteTimelineSource(homesServices),
   );
+  const hostConfig = yield* DesktopHostConfig;
+  const documentsCatalog = createDocumentsCatalog({
+    machine: machine.current,
+    readRecents: () => runRouteEffect(readRecents),
+    readCloudSearch: (selector) =>
+      runRouteEffect(
+        runPeRevitCliWithConfig(hostConfig, [
+          "doc",
+          "list",
+          "--cloud",
+          "--search",
+          ...(selector.sessionId ? ["--id", selector.sessionId] : []),
+          ...(selector.pid ? ["--pid", String(selector.pid)] : []),
+          "--json",
+        ]).pipe(Effect.map((stdout) => JSON.parse(stdout) as unknown)),
+      ),
+  });
   const routes = createPeRoutes({
     shell,
     timeline,
     runRouteEffect,
     workspace: hostWork.workspace,
+    listDocuments: () => documentsCatalog.list(),
+    capturePage: (input) =>
+      captureLivePage({
+        ...input,
+        runtimeService: hostConfig.serviceName,
+        captures: pictures,
+      }),
     openCitation: (...cited) => runPort(openCitation(decisionServices)(...cited)),
     runSpace: (work) => runPort(Effect.provideContext(work, space)),
     seq: () => facts.last,
