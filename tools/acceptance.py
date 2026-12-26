@@ -574,7 +574,7 @@ def service(state: dict) -> dict | None:
         return dict(data, file=str(file))
     for file in folder.glob("host-source-*.json"):
         data = json.loads(file.read_text(encoding="utf8"))
-        if "port" in data and Path(data.get("sourceRoot") or "/").resolve() == CHECKOUT:
+        if "port" in data and Path(data.get("sourceRoot") or "/").resolve() == CHECKOUT.resolve():
             return dict(data, file=str(file))
     return None
 
