@@ -572,6 +572,21 @@ class StandInTest(unittest.TestCase):
             done, calls = self.drive("d.check('bad', False)")
             self.assertEqual(any("--restart" in c for c in calls), restarts, file + done.stdout + done.stderr)
 
+    def test_snapshot_reuse_skips_hr_without_csharp_edits_and_restarts_when_edited(self):
+        shared = {"flags": ("--session", "a")}
+        self.drive("d.check('good', True)", **shared)
+        run_json = next((self.checkout / ".artifacts/accept").glob("a-*/run.json"))
+        run_json.write_text(json.dumps(json.loads(run_json.read_text()) | {"snapshot": True}))
+        done, calls = self.drive("d.check('good', True)", **shared)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(any(c[0] == "sdk" and "hr" in c for c in calls), calls)
+        (self.checkout / "dotnet/Pe.App/A.cs").write_text("2")
+        done, calls = self.drive("d.check('good', True)", **shared)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        hr_calls = [c for c in calls if c[0] == "sdk" and "hr" in c]
+        self.assertEqual(len(hr_calls), 1, calls)
+        self.assertIn("--restart", hr_calls[0])
+
     def test_anything_else_the_revit_build_reads_sets_up_again(self):
         def edit(name, content):
             path = self.checkout / name

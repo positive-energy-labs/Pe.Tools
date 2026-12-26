@@ -617,8 +617,8 @@ class DevSessionStartupTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "requested add-ins policy"):
                         a.dev_session("fixture", state, ["--all-addins"])
                 sdk.assert_called_once_with("fixture", "session-start-plan", [
-                    "session", "start", "--id", "acc-fixture", "--year", "2026", "--project", a.ADDIN, "--all-addins",
-                    "--background", "--plan",
+                    "session", "start", "--id", "acc-fixture", "--year", "2026", "--project", a.ADDIN, "--snapshot",
+                    "--all-addins", "--background", "--plan",
                 ])
                 self.assertEqual(state["sessions"], [])
                 save.assert_not_called()
@@ -674,7 +674,7 @@ class DevSessionStartupTests(unittest.TestCase):
             a.dev_session("fixture", state, ["--all-addins", "--configuration", "release.r25"])
         expected_start = [
             "session", "start", "--id", "acc-fixture", "--year", "2025", "--project", a.ADDIN,
-            "--configuration", "release.r25", "--all-addins", "--background",
+            "--configuration", "release.r25", "--snapshot", "--all-addins", "--background",
         ]
         self.assertEqual(sdk.call_args_list[0].args[2], [*expected_start, "--plan"])
         self.assertEqual(sdk.call_args_list[1].args[2], expected_start)
@@ -721,6 +721,125 @@ class DevSessionStartupTests(unittest.TestCase):
             with self.subTest(args=bad), patch.object(a, "require_setup_admission"):
                 with self.assertRaisesRegex(SystemExit, "--configuration requires"):
                     a.setup("cfg-bad", bad)
+
+    def test_snapshot_default_and_hot_reload_opt_in(self):
+        for args, expected_snapshot, expected_reload in (
+            ([], True, "none"),
+            (["--snapshot"], True, "none"),
+            (["--hot-reload"], False, "hot"),
+        ):
+            with self.subTest(args=args):
+                plan = {"exitCode": 0, "result": {
+                    "phase": "planned", "shape": {"quarantine": True, "reload": expected_reload},
+                }}
+                started = {"exitCode": 0, "result": {"session": {
+                    "case": "controlled-active", "shape": {"quarantine": True, "reload": expected_reload},
+                }}}
+                state = {"docs": ["sample.rvt"], "sessions": []}
+                with (patch.object(a, "sdk", side_effect=[plan, started, {"exitCode": 0}]) as sdk,
+                      patch.object(a, "save"), patch.object(a, "census")):
+                    a.dev_session("fixture", state, args)
+                start_argv = sdk.call_args_list[1].args[2]
+                self.assertEqual("--snapshot" in start_argv, expected_snapshot)
+                self.assertEqual(sdk.call_args_list[0].args[2], [*start_argv, "--plan"])
+
+        wrong_plan = {"exitCode": 0, "result": {
+            "phase": "planned", "shape": {"quarantine": True, "reload": "hot"},
+        }}
+        with patch.object(a, "sdk", side_effect=[wrong_plan]), patch.object(a, "save") as save:
+            with self.assertRaisesRegex(SystemExit, "reload mode 'none'"):
+                a.dev_session("fixture", {"docs": ["sample.rvt"], "sessions": []}, [])
+        save.assert_not_called()
+
+        good_plan = {"exitCode": 0, "result": {
+            "phase": "planned", "shape": {"quarantine": True, "reload": "none"},
+        }}
+        wrong_started = {"exitCode": 0, "result": {"session": {
+            "case": "controlled-active", "shape": {"quarantine": True, "reload": "hot"},
+        }}}
+        with patch.object(a, "sdk", side_effect=[good_plan, wrong_started]), patch.object(a, "save"):
+            with self.assertRaisesRegex(SystemExit, "reload mode 'none'"):
+                a.dev_session("fixture", {"docs": ["sample.rvt"], "sessions": []}, [])
+
+    def test_setup_validates_snapshot_and_hot_reload_options(self):
+        cases = (
+            (["--snapshot", "--hot-reload"], "mutually exclusive"),
+            (["--installed", "--snapshot"], "dev Revit setup"),
+            (["--installed", "--hot-reload"], "dev Revit setup"),
+            (["--host-only", "--snapshot"], "dev Revit setup"),
+            (["--host-only", "--hot-reload"], "dev Revit setup"),
+            (["--configuration", "Release.R26", "--hot-reload"], "non-Debug configuration"),
+        )
+        for bad, pattern in cases:
+            with self.subTest(args=bad), patch.object(a, "require_setup_admission"):
+                with self.assertRaisesRegex(SystemExit, pattern):
+                    a.setup("snap-bad", bad)
+
+    def test_setup_starts_host_after_plan_and_adopts_before_census(self):
+        events = []
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            model = root / "sample.rvt"
+            model.write_bytes(b"rvt")
+            run_root = root / "run"
+
+            class FakeProc:
+                pid = 777
+                def poll(self):
+                    return None
+
+            def fake_sdk(run, name, argv):
+                events.append(("sdk", name))
+                if name == "session-start-plan":
+                    return {"exitCode": 0, "result": {"phase": "planned", "shape": {"quarantine": True, "reload": "none"}}}
+                if name == "session-start":
+                    current = a.load(run)
+                    current["revitPids"] = [999]
+                    a.save(run, current)
+                    return {"exitCode": 0, "result": {"session": {
+                        "case": "controlled-active", "shape": {"quarantine": True, "reload": "none"},
+                    }}}
+                return {"exitCode": 0}
+
+            def fake_start_host(run, state):
+                events.append(("start_host", state["sessions"][:]))
+                state["host"] = {"launcher": FakeProc.pid}
+                a.save(run, state)
+                return FakeProc()
+
+            def fake_adopt(run, state, launcher, alive, patience=180):
+                events.append(("adopt_host", launcher, list(state.get("sessions", [])), list(state.get("revitPids", []))))
+                state["host"] = {"launcher": launcher, "pid": 888, "port": 12345, "service": "host.json"}
+                a.save(run, state)
+
+            def fake_census(run, label):
+                current = a.load(run)
+                events.append(("census", label, current["host"]["pid"], current["sessions"], current["revitPids"]))
+
+            with (patch.object(a, "require_setup_admission"), patch.object(a, "build_host"),
+                  patch.object(a, "owner_home", return_value=root / "owner"),
+                  patch.object(a, "run_dir", return_value=run_root),
+                  patch.object(a, "listeners", return_value=[]), patch.object(a, "processes", return_value=[]),
+                  patch.object(a, "owner_files", return_value={}), patch.object(a, "git", return_value="head"),
+                  patch.object(a, "sdk", side_effect=fake_sdk),
+                  patch.object(a, "start_host_process", side_effect=fake_start_host),
+                  patch.object(a, "adopt_host", side_effect=fake_adopt),
+                  patch.object(a, "census", side_effect=fake_census)):
+                (root / "owner").mkdir()
+                a.setup("parallel", ["--model", str(model)])
+                state = a.load("parallel")
+            shutil.rmtree(Path(state["home"]).parent, ignore_errors=True)
+        self.assertEqual(events, [
+            ("sdk", "session-start-plan"),
+            ("start_host", []),
+            ("sdk", "session-start"),
+            ("sdk", "doc-open-0"),
+            ("adopt_host", 777, ["acc-parallel"], [999]),
+            ("census", "setup", 888, ["acc-parallel"], [999]),
+        ])
+        self.assertTrue(state["snapshot"])
+        self.assertEqual(state["host"]["pid"], 888)
+        self.assertEqual(state["revitPids"], [999])
 
     def test_driver_requires_effective_quarantine_off_in_plan_and_session(self):
         with patch.object(sys, "path", [str(a.CHECKOUT / "ts" / "tests" / "e2e"), *sys.path]):

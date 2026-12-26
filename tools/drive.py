@@ -658,24 +658,31 @@ class Drive:
         loaded = self.root / "loaded.diff"
         restart = statics != (seen.read_text(encoding="utf-8") if seen.exists() else "")
         edited = edits != (loaded.read_text(encoding="utf-8") if loaded.exists() else "")
-        with self.step("restart Revit for a static field" if restart else "hot reload") as row:
-            answer = self.path("hot-reload", "")
-            sdk = ["python", "tools/acceptance.py", "sdk", self.run, answer.name, "session", "hr", "--id", session]
-            receipt = answer.with_name(answer.name + ".json")
-            self.execute(row, [*sdk, *(["--restart"] if restart else [])], 600)
-            try:
-                answered = self.envelope(row, receipt, "pe-revit session hr")
-                # The SDK called a checkout moved to another commit "identical source" and Revit kept the old code (2026-12-23).
-                if edited and not restart and answered.get("phase") == "no-change":
-                    raise Failed("the SDK saw no change, but the C# differs from what this Revit loaded")
-            except Failed as refused:
-                receipt.replace(answer.with_name(answer.name + "-refused.json"))
-                print(f"  cannot hot reload, so restarting Revit: {str(refused)[:300]}", flush=True)
-                row["name"] = "restart Revit"
-                self.execute(row, [*sdk, "--restart"], 600)
-                self.envelope(row, receipt, "pe-revit session hr --restart")
-            seen.write_text(statics, encoding="utf-8")
-            loaded.write_text(edits, encoding="utf-8")
+        snapshot = bool(state.get("snapshot"))
+        if not snapshot or edited or restart:
+            cold = restart or snapshot
+            step_name = ("restart Revit for a static field" if restart
+                         else "restart Revit for C# edits" if snapshot else "hot reload")
+            with self.step(step_name) as row:
+                answer = self.path("hot-reload", "")
+                sdk = ["python", "tools/acceptance.py", "sdk", self.run, answer.name, "session", "hr", "--id", session]
+                receipt = answer.with_name(answer.name + ".json")
+                self.execute(row, [*sdk, *(["--restart"] if cold else [])], 600)
+                try:
+                    answered = self.envelope(row, receipt, "pe-revit session hr")
+                    # The SDK called a checkout moved to another commit "identical source" and Revit kept the old code (2026-12-23).
+                    if edited and not cold and answered.get("phase") == "no-change":
+                        raise Failed("the SDK saw no change, but the C# differs from what this Revit loaded")
+                except Failed as refused:
+                    if cold:
+                        raise
+                    receipt.replace(answer.with_name(answer.name + "-refused.json"))
+                    print(f"  cannot hot reload, so restarting Revit: {str(refused)[:300]}", flush=True)
+                    row["name"] = "restart Revit"
+                    self.execute(row, [*sdk, "--restart"], 600)
+                    self.envelope(row, receipt, "pe-revit session hr --restart")
+                seen.write_text(statics, encoding="utf-8")
+                loaded.write_text(edits, encoding="utf-8")
         if self.opened()["args"] != args:
             state = self.swap_models(args)
         for number, model in enumerate((m for m in state["modelCopies"] if not (m.get("central") or m.get("replaced"))), 1):

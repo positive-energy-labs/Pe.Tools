@@ -1,6 +1,6 @@
 """Native acceptance harness: dev or installed runtime, one controlled Revit on model copies.
 
-    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--model ALIAS|PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--snapshot | --hot-reload] [--model ALIAS|PATH[=NAME]]... [--wait-admission MINUTES]
     python tools/acceptance.py models                                   the models this machine has, by alias
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
@@ -17,6 +17,7 @@ The catalog is .private/fixtures/models/catalog.json (or under PE_PRIVATE_FIXTUR
 Dev copies the product home. Installed uses the actual MSI and product home; its writes are censused.
 Dev defaults to 2026. For native 2025 fixtures pass --year 2025 --all-addins since private startup is unproven there.
 --configuration selects a checkout build configuration (e.g. Release.R25); non-Debug implies snapshot.
+Dev sessions start with --snapshot (no hot-reload emitter) by default; pass --hot-reload to keep the emitter.
 --host-only starts a dev host with an empty isolated home and no pre-launched Revit or models.
 --web uses the pinned T3 runtime and Pe plugin on one listener, with private T3 state.
 --t3-dir overrides the pin with a built p3 checkout for co-development.
@@ -790,7 +791,7 @@ def host_command(state: dict) -> list[str]:
             *(["--port", str(state["t3Port"])] if state.get("t3Port") else ["--no-web"])]
 
 
-def launch_host(run: str, state: dict) -> None:
+def start_host_process(run: str, state: dict) -> subprocess.Popen:
     with (run_dir(run) / "host.log").open("ab") as host_log:
         process = subprocess.Popen(
             host_command(state), cwd=CHECKOUT / "ts" / "apps" / "host", env=env(state) | {"PE_LANE": "dev"},
@@ -800,6 +801,13 @@ def launch_host(run: str, state: dict) -> None:
             # is inherited by the whole tree, and Popen takes no job, so the host still outlives us.
             creationflags=QUIET | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
         )
+    state["host"] = {"launcher": process.pid}
+    save(run, state)
+    return process
+
+
+def launch_host(run: str, state: dict) -> None:
+    process = start_host_process(run, state)
     adopt_host(run, state, process.pid, lambda: process.poll() is None)
 
 
@@ -860,6 +868,13 @@ def setup(run: str, args: list[str]) -> None:
                                       or not configs or not configs[0].strip() or configs[0].startswith("-")):
         sys.exit("--configuration requires one non-empty dev build configuration (e.g. Release.R25)")
     configuration = configs[0].strip() if configs else None
+    if "--snapshot" in args and "--hot-reload" in args:
+        sys.exit("--snapshot and --hot-reload are mutually exclusive")
+    if ("--snapshot" in args or "--hot-reload" in args) and (installed or host_only):
+        sys.exit("--snapshot and --hot-reload require a dev Revit setup")
+    if "--hot-reload" in args and configuration and not configuration.lower().startswith("debug"):
+        sys.exit(f"--hot-reload cannot be combined with non-Debug configuration {configuration}")
+    snapshot = "--hot-reload" not in args
     t3_dirs = value_list(args, "--t3-dir")
     if "--t3-dir" in args and (len(t3_dirs) != 1 or installed):
         sys.exit("--t3-dir requires one built T3 directory and a dev setup")
@@ -884,6 +899,8 @@ def setup(run: str, args: list[str]) -> None:
                 sys.exit("Resume with the same Revit year as the original run")
             if (prior.get("configuration") or "").lower() != (configuration or "").lower():
                 sys.exit("Resume with the same --configuration setting as the original run")
+            if not host_only and prior.get("snapshot", True) != snapshot:
+                sys.exit("Resume with the same --snapshot/--hot-reload setting as the original run")
             if prior.get("hostOnly", False) != host_only:
                 sys.exit("Resume with the same --host-only setting as the original run")
             if bool(prior.get("t3Port")) != web:
@@ -952,6 +969,7 @@ def setup(run: str, args: list[str]) -> None:
     state["t3Dir"] = str(t3_dir) if t3_dir else None
     if not installed and not host_only:
         state["devYear"] = year
+        state["snapshot"] = snapshot
         if configuration:
             state["configuration"] = configuration
     save(run, state)
@@ -961,9 +979,32 @@ def setup(run: str, args: list[str]) -> None:
         setup_installed(run, state, args)
         return
 
-    launch_host(run, state)
-    if not host_only:
-        dev_session(run, state, args)
+    if host_only:
+        launch_host(run, state)
+        return
+
+    host_process: list[subprocess.Popen] = []
+    host_adopted = False
+
+    def start_host_after_plan(current_state: dict) -> None:
+        host_process.append(start_host_process(run, current_state))
+
+    def adopt_started_host(patience: int = 180) -> None:
+        nonlocal host_adopted
+        if host_process:
+            host_adopted = True
+            process = host_process[0]
+            adopt_host(run, load(run), process.pid, lambda: process.poll() is None, patience=patience)
+
+    try:
+        dev_session(run, state, args, on_planned=start_host_after_plan, before_census=adopt_started_host)
+    except BaseException:
+        if host_process and not host_adopted:
+            try:
+                adopt_started_host(patience=60)
+            except BaseException:
+                pass
+        raise
 
 
 def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: int = 180) -> None:
@@ -1007,7 +1048,7 @@ def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: i
     log(run, f"host pid {svc['pid']} port {svc['port']} ({'t3-pe' if t3_port else 'start'}), frontend {state['web']}")
 
 
-def dev_session(run: str, state: dict, args: list[str]) -> None:
+def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, before_census=None) -> None:
     docs = state["docs"]
     session = f"acc-{run}"
     window = [] if "--foreground" in args else ["--background"]
@@ -1015,10 +1056,18 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
     private_addins = not all_addins
     configs = value_list(args, "--configuration")
     configuration = configs[0].strip() if configs else state.get("configuration")
+    if "--hot-reload" in args:
+        snapshot = False
+    elif "--snapshot" in args:
+        snapshot = True
+    else:
+        snapshot = state.get("snapshot", True)
+    expected_reload = "none" if (snapshot or (configuration and not configuration.lower().startswith("debug"))) else "hot"
     # Revit 2026 is the SDK's proven year for private startup.
     start = ["session", "start", "--id", session, "--year", state.get("devYear", DEV_REVIT_YEAR),
              "--project", ADDIN,  # without it the SDK reads every project in the checkout, twice
              *(["--configuration", configuration] if configuration else []),
+             *(["--snapshot"] if snapshot else []),
              *(["--all-addins"] if all_addins else []), *window]
     plan = sdk(run, "session-start-plan", [*start, "--plan"])
     result = plan.get("result") or {}
@@ -1029,10 +1078,15 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
         )
         suffix = f": {detail}" if detail else ""
         sys.exit(f"The start plan must confirm the requested add-ins policy before launch{suffix}")
+    planned_reload = (result.get("shape") or {}).get("reload")
+    if planned_reload is not None and planned_reload != expected_reload:
+        sys.exit(f"The start plan must confirm reload mode {expected_reload!r} before launch (got {planned_reload!r})")
     if configuration:
         planned_config = result.get("configuration")
         if not isinstance(planned_config, str) or planned_config.lower() != configuration.lower():
             sys.exit(f"The start plan must confirm requested configuration {configuration} before launch")
+    if on_planned is not None:
+        on_planned(state)
     state["sessions"].append(session)
     save(run, state)
     started = sdk(run, "session-start", start)
@@ -1042,6 +1096,9 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
         sys.exit("Start did not establish a controlled-active session; inspect receipts and use acceptance teardown")
     if (session_row.get("shape") or {}).get("quarantine") is not private_addins:
         sys.exit("The session did not start with the requested add-ins policy; use acceptance teardown")
+    actual_reload = (session_row.get("shape") or {}).get("reload")
+    if actual_reload is not None and actual_reload != expected_reload:
+        sys.exit(f"The session did not start with reload mode {expected_reload!r} (got {actual_reload!r}); use acceptance teardown")
     if configuration:
         actual_config = (session_row.get("receipt") or {}).get("configuration")
         if not isinstance(actual_config, str) or actual_config.lower() != configuration.lower():
@@ -1053,6 +1110,8 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
                                 ["--window", "headless"] if window else [])
         if not sdk_ok(opened):
             sys.exit(f"Model open failed; inspect {label} receipts and use acceptance teardown")
+    if before_census is not None:
+        before_census()
     census(run, "setup")
 
 
@@ -1160,7 +1219,7 @@ def teardown_owned(run: str) -> None:
                 # browser.close() / host shutdown; wait up to 30 s (matching host
                 # shutdown) so fast runs do not race teardown_receipt while genuinely leaked
                 # processes still fail past the bound.
-                checkout_key = str(Path(state.get("checkout", CHECKOUT))).lower()
+                checkout = Path(state.get("checkout", CHECKOUT))
                 host_info = state.get("host") or {}
                 tracked_pids = browser_pids | {host_info.get("launcher"), host_info.get("pid")} - {None}
                 deadline = time.time() + 30
@@ -1168,7 +1227,7 @@ def teardown_owned(run: str) -> None:
                     active = processes()
                     live = {p["ProcessId"] for p in active}
                     has_tracked = bool(live & tracked_pids)
-                    has_residue = any(checkout_key in (p.get("CommandLine") or "").lower() for p in active)
+                    has_residue = bool(checkout_residue(active, checkout))
                     if not has_tracked and not has_residue:
                         break
                     time.sleep(0.5)
@@ -1201,7 +1260,7 @@ def teardown_receipt(run: str, state: dict, sessions_stopped: list[str],
     ports = browser_ports | {host.get("port"), web_port}
     active = processes()
     live_pids = {p["ProcessId"] for p in active}
-    residue_rows = [p for p in active if str(checkout).lower() in (p.get("CommandLine") or "").lower()]
+    residue_rows = checkout_residue(active, checkout)
     if residue_rows:
         for row in residue_rows:
             log(run, f"teardown residue pid={row['ProcessId']} name={row.get('Name')} cmd={row.get('CommandLine')}")
@@ -1253,8 +1312,27 @@ def powershell_rows(query: str) -> list[dict]:
     return json.loads(out)
 
 
+def ancestor_pids(rows: list[dict], pid: int | None = None) -> set[int]:
+    parents = {p["ProcessId"]: p.get("ParentProcessId") for p in rows if "ProcessId" in p}
+    seen, current = set(), os.getpid() if pid is None else pid
+    while current and current not in seen:
+        seen.add(current)
+        parent = parents.get(current)
+        if parent is None and current == os.getpid():
+            parent = os.getppid()
+        current = parent if isinstance(parent, int) and parent > 0 else None
+    return seen
+
+
+def checkout_residue(active: list[dict], checkout: Path) -> list[dict]:
+    key = str(checkout).lower()
+    ancestors = ancestor_pids(active)
+    return [p for p in active
+            if p.get("ProcessId") not in ancestors and key in (p.get("CommandLine") or "").lower()]
+
+
 def processes() -> list[dict]:
-    rows = powershell_rows("Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine")
+    rows = powershell_rows("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine")
     return [p for p in rows if p["ProcessId"] != os.getpid()]
 
 
