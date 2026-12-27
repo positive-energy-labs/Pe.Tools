@@ -1,13 +1,17 @@
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Loader.Documents;
 using Pe.Shared.StorageRuntime;
 using Pe.Shared.StorageRuntime.Json;
-using Newtonsoft.Json;
 using Serilog;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows.Media;
 using WpfColor = System.Windows.Media.Color;
 
 namespace Pe.Revit.Global.Services.Document;
+
+[JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(DocumentColorLedgerData))]
+internal sealed partial class DocumentColorLedgerJsonContext : JsonSerializerContext;
 
 public static class DocumentColorLedger {
     private static readonly (string Slot, WpfColor Color)[] Palette = [
@@ -45,7 +49,7 @@ public static class DocumentColorLedger {
 
     internal static DocumentColorLedgerData? ReadData(string path) =>
         StoredFile.Read(path, StoredPolicy.Keep, "Document colors", text => {
-            var data = JsonConvert.DeserializeObject<DocumentColorLedgerData>(text);
+            var data = JsonSerializer.Deserialize(text, DocumentColorLedgerJsonContext.Default.DocumentColorLedgerData);
             return data is { SchemaVersion: 1, Assignments: not null } ? data
                 : throw new InvalidDataException("Invalid document color ledger");
         });
@@ -69,7 +73,7 @@ public static class DocumentColorLedger {
     public static WpfColor GetColor(Autodesk.Revit.DB.Document? document) {
         if (document == null || !document.IsValidObject) return Colors.Gray;
 
-        var key = PeDocumentIdentity.SourceOf(document).Value;
+        var key = document.DocumentSourceKey();
         if (Data.Assignments.TryGetValue(key, out var slot)) {
             foreach (var entry in Palette) {
                 if (entry.Slot == slot)
@@ -99,7 +103,8 @@ public static class DocumentColorLedger {
     private static void Save() {
         if (_kept) return;
         try {
-            StoredFile.WriteAtomic(File.FilePath, System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(Data)), overwrite: true);
+            var json = JsonSerializer.Serialize(Data, DocumentColorLedgerJsonContext.Default.DocumentColorLedgerData);
+            StoredFile.WriteAtomic(File.FilePath, Encoding.UTF8.GetBytes(json), overwrite: true);
         } catch (Exception exception) {
             Log.Warning(exception, "Could not save document colors at {Path}", File.FilePath);
         }

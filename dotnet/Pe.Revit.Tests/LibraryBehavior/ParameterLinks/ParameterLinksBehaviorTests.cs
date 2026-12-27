@@ -3,7 +3,9 @@ using Pe.Shared.RevitData.Serialization;
 using Pe.Revit.DocumentData.ParameterLinks;
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.Global.Services.ParameterLinks;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Operations;
 
 namespace Pe.Revit.Tests;
@@ -218,10 +220,10 @@ public sealed class ParameterLinksBehaviorTests {
     private static void CheckProfilePreview(UIApplication ui, Document document, ParameterLinkProfile profile,
         Element source, Element target, Guid input, Guid output) {
         var service = ParameterLinksService.Instance;
-        using var tracker = new DocumentTracker(ui);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(ui);
         OperationMonitor.Attach(ui.Application);
         var ownUpdater = !service.Detail(document, false).Status.UpdaterRegistered;
-        if (ownUpdater) service.Initialize(ui.ActiveAddInId, tracker);
+        if (ownUpdater) service.Initialize(ui.ActiveAddInId, scope.Tracker);
         try {
             Assert.That(service.Detail(document, false).Status.ActiveAssignmentCount, Is.Positive);
             using (var watch = OperationMonitor.Watch(idsOf: document)) {

@@ -1,14 +1,15 @@
-using Newtonsoft.Json;
 using Pe.Shared.StorageRuntime.Json;
+using System.Text.Json;
 
 namespace Pe.Revit.Global.Services.Aps;
 
 public class Parameters(HttpClient httpClient, IParametersTokenProvider tokenProvider) {
     private const string Suffix = "parameters/v1/accounts/";
+    internal static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     private static async Task<T?> DeserializeToType<T>(HttpResponseMessage res) {
         var asString = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
-        return JsonConvert.DeserializeObject<T>(asString);
+        return JsonSerializer.Deserialize<T>(asString, JsonOptions);
     }
 
     private static string Clean(string v) => v.Replace("b.", "").Replace("-", "");

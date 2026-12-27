@@ -1,5 +1,5 @@
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Pe.Revit.Global.Services.Aps;
 
@@ -68,7 +68,19 @@ public class ParametersApi {
 
             [JsonIgnore]
             public bool IsArchived =>
-                this.Metadata?.Any(m => m.Id == "isArchived" && m.Value is bool v && v) == true;
+                this.Metadata?.Any(m => m.Id == "isArchived" && IsTrue(m.Value)) == true;
+
+            private static bool IsTrue(object? value) => value switch {
+                bool b => b,
+                JsonElement { ValueKind: JsonValueKind.True } => true,
+                _ => false
+            };
+
+            private static string? AsString(object? value) => value switch {
+                string s => s,
+                JsonElement { ValueKind: JsonValueKind.String } el => el.GetString(),
+                _ => null
+            };
 
             [JsonIgnore]
             public ParameterDownloadOpts DownloadOptions => this._downloadOptions ??= new ParameterDownloadOpts(this);
@@ -99,9 +111,9 @@ public class ParametersApi {
                     if (parent.Metadata != null) {
                         foreach (var item in parent.Metadata) {
                             _ = item.Id switch {
-                                "isHidden" => this.Visible = !(item.Value is bool v && v),
+                                "isHidden" => this.Visible = !IsTrue(item.Value),
                                 "instanceTypeAssociation" => this.IsInstance =
-                                    item.Value is not string s ||
+                                    AsString(item.Value) is not { } s ||
                                     s.Equals("INSTANCE", StringComparison.OrdinalIgnoreCase),
                                 "categories" => this._categories = ReadMetadataBindings(item.Value),
                                 "group" => this._groupId = ReadMetadataBinding(item.Value)?.Id,
@@ -128,13 +140,15 @@ public class ParametersApi {
 
                 private static List<MetadataBinding>? ReadMetadataBindings(object? value) => value switch {
                     List<MetadataBinding> bindings => bindings,
-                    JArray array => array.ToObject<List<MetadataBinding>>(),
+                    JsonElement { ValueKind: JsonValueKind.Array } el =>
+                        JsonSerializer.Deserialize<List<MetadataBinding>>(el.GetRawText(), Aps.Parameters.JsonOptions),
                     _ => null
                 };
 
                 private static MetadataBinding? ReadMetadataBinding(object? value) => value switch {
                     MetadataBinding binding => binding,
-                    JObject obj => obj.ToObject<MetadataBinding>(),
+                    JsonElement { ValueKind: JsonValueKind.Object } el =>
+                        JsonSerializer.Deserialize<MetadataBinding>(el.GetRawText(), Aps.Parameters.JsonOptions),
                     _ => null
                 };
 

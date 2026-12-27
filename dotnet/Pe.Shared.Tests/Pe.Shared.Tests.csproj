@@ -2,6 +2,7 @@
 
     <PropertyGroup>
         <PeProjectKind>Explicit</PeProjectKind>
+        <PeRevitDisableFacade>false</PeRevitDisableFacade>
     </PropertyGroup>
     <PropertyGroup>
         <TargetFramework>net8.0-windows</TargetFramework>
@@ -15,9 +16,6 @@
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
         <PackageReference Include="NUnit" Version="3.13.3" />
         <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
-        <PackageReference Include="Pe.Revit.Versioning" Version="$(PeSdkCompanionVersion)" />
-        <!-- IPePayload / PePayloadContext: the payload contract Pe.App's entry point is typed against. -->
-        <PackageReference Include="Pe.Revit.Loader" Version="$(PeSdkCompanionVersion)" />
     </ItemGroup>
 
     <ItemGroup>

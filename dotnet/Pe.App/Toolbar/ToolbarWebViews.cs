@@ -3,14 +3,14 @@ using Autodesk.Revit.UI.Events;
 using Autodesk.Windows;
 using Microsoft.Web.WebView2.Core;
 using Pe.App.Find;
+using Pe.App.Shell;
 using Pe.Revit.WebView;
-using Newtonsoft.Json.Linq;
 using Pe.App.Host;
-using Pe.Revit.Global.Services.Host;
 using Pe.Shared.Product;
 using Serilog;
 using System.IO;
 using System.Net.Http;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Threading;
@@ -113,7 +113,7 @@ internal sealed class ToolbarWebViews : IDisposable {
             this.Find ??= new(this);
             this.Find.Prewarm();
             var target = CapabilityTarget.Capture(app);
-            var generation = HostRuntime.ConnectionGeneration;
+            var generation = PeAppShell.ConnectionGeneration;
             var renew = generation != this._bridgeGeneration;
             this._bridgeGeneration = generation;
             this._content.Observe(app, target, renew);
@@ -190,8 +190,8 @@ internal sealed class ToolbarPageView : HostedPageControl {
     private void OnPaneMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
         try {
             if (this._view is not { } view || !this.IsCurrentPane(sender, view, args.Source, this.NavigationVersion) ||
-                JToken.Parse(args.WebMessageAsJson) is not JObject message) return;
-            if ((string?)message["kind"] == "pe.focus-return") this._owner.Focus.Restore(this.Handle);
+                JsonNode.Parse(args.WebMessageAsJson) is not JsonObject message) return;
+            if (message["kind"]?.GetValue<string>() == "pe.focus-return") this._owner.Focus.Restore(this.Handle);
         } catch (Exception error) {
             Log.Debug(error, "Could not handle a Revit pane message");
         }
@@ -199,7 +199,7 @@ internal sealed class ToolbarPageView : HostedPageControl {
 
     private bool IsCurrentPane(object? sender, Navigation view, string source, ulong navigation) =>
         !this._disposed && this.IsVisible && this.IsEnabled &&
-        this._view == view && view.Generation == HostRuntime.ConnectionGeneration &&
+        this._view == view && view.Generation == PeAppShell.ConnectionGeneration &&
         this._page is { Ready: true } page && page.IsCurrent(sender, source, navigation);
 
     private async void NavigateToDestination(Uri destination) {
@@ -210,7 +210,7 @@ internal sealed class ToolbarPageView : HostedPageControl {
         try {
             if (this._owner.Opening?.Target is not { Session: { } session } target)
                 throw new InvalidOperationException("No Revit session is connected.");
-            var generation = HostRuntime.ConnectionGeneration;
+            var generation = PeAppShell.ConnectionGeneration;
             var view = this._view;
             if (view is null || view.Session != session || view.Generation != generation) {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -219,7 +219,7 @@ internal sealed class ToolbarPageView : HostedPageControl {
                 view = new(host, frontend, session, generation);
             }
             if (this._disposed || version != this.NavigationVersion || this._owner.Opening?.Target.Session != session ||
-                (this.IsStrip && !this._owner.IsContentTarget(target)) || generation != HostRuntime.ConnectionGeneration) return;
+                (this.IsStrip && !this._owner.IsContentTarget(target)) || generation != PeAppShell.ConnectionGeneration) return;
             if (!this.IsStrip) {
                 if (!view.Allows(destination))
                     destination = ToolbarPageNavigation.SameOrigin(view.Host, destination.PathAndQuery + destination.Fragment)
@@ -257,7 +257,7 @@ internal sealed class ToolbarPageView : HostedPageControl {
             if (this._disposed) return;
             var core = this.CoreWebView2;
             this._page = new(core, uri =>
-                this._view is { } view && view.Generation == HostRuntime.ConnectionGeneration &&
+                this._view is { } view && view.Generation == PeAppShell.ConnectionGeneration &&
                 view.Allows(uri) &&
                 (!this.IsStrip || this.MatchesCurrentPage(uri)), this.IsStrip ? null : this.OnPaneMessage);
             this._page.NavigationAccepted += () => {

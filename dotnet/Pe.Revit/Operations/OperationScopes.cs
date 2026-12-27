@@ -2,8 +2,7 @@ using Pe.Shared.RevitData;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Events;
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Tasks;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
 
 namespace Pe.Revit.Operations;
 
@@ -54,7 +53,7 @@ public abstract class OperationScope(Document? document) {
 
 public sealed class TransactRead(Document? document) : OperationScope(document) {
     public T Run<T>(string name, Func<T> work) => this.Discarding(this.Document, () =>
-        OperationMonitor.Group(this.Document, DocumentSandbox.TransactionNamePrefix + name, work, this));
+        OperationMonitor.Group(this.Document, DocumentSandbox.SandboxTransactionPrefix + name, work, this));
 
     public T InDisposable<T>(Document owned, string name, Func<T> work) {
         if (owned is null) throw new ArgumentNullException(nameof(owned));
@@ -84,7 +83,7 @@ public sealed class SessionWrite(Document? document) : OperationScope(document) 
 
     public T Temporarily<T>(View view, ViewTemporary what, string name, Action set, Func<T> use, Action undo,
         Func<T, T>? whenLeft = null) {
-        var (documentKey, uniqueId, viewId) = (PeDocumentIdentity.KeyOf(this.Document).Value, view.UniqueId, view.Id.Value());
+        var (documentKey, uniqueId, viewId) = (this.Document.DocumentKeyId(), view.UniqueId, view.Id.Value());
         void Record(bool held) => this.Restores.Add(new ScopeRestore(documentKey, uniqueId, viewId, what, held));
         _ = this.Own.Add($"PE temporary {name}");
         _ = this.Own.Add($"PE restore {name}");
@@ -180,10 +179,20 @@ public static class OperationMonitor {
         }
     }
 
-    public static bool Raised(TxResult result) {
-        var failures = result.Failures.Select(failure => new WriteFailure(failure.Definition, failure.Severity.ToString(), failure.Message,
-            failure.Elements.Select(element => new WriteElement(element.Id, element.UniqueId)).ToList(),
-            (WriteFailureFate)Enum.Parse(typeof(WriteFailureFate), failure.Fate.ToString()), failure.Resolution?.ToString())).ToList();
+    public static bool Raised(DocumentTxResult result) {
+        var failures = result.Failures.Select(failure => {
+            var ids = failure.FailingElementIds ?? [];
+            var uids = failure.FailingElementUniqueIds ?? [];
+            var elems = new List<WriteElement>(ids.Count);
+            for (var i = 0; i < ids.Count; i++)
+                elems.Add(new WriteElement(ids[i], i < uids.Count ? uids[i] : null));
+            var fate = failure.ResolutionFate switch {
+                FailureResolutionFate.Dismissed => WriteFailureFate.Dismissed,
+                FailureResolutionFate.Resolved => WriteFailureFate.Resolved,
+                _ => WriteFailureFate.Rejected
+            };
+            return new WriteFailure(failure.FailureDefinitionId ?? Guid.Empty, failure.Severity, failure.Description, elems, fate, null);
+        }).ToList();
         lock (Gate) {
             foreach (var window in Open) window.Failures.AddRange(failures);
             return Open.Count != 0;
@@ -194,7 +203,7 @@ public static class OperationMonitor {
         try {
             if (document is not { IsValidObject: true }) return null;
             using var version = Document.GetDocumentVersion(document);
-            return new(PeDocumentIdentity.Observe(document).ToWire(), version.VersionGUID, version.NumberOfSaves);
+            return new(document.CaptureBasis().ToWire(), version.VersionGUID, version.NumberOfSaves);
         } catch (Exception exception) {
             Serilog.Log.Warning(exception, "Model state could not be read for a write record");
             return null;
@@ -206,6 +215,15 @@ public static class OperationMonitor {
             if (_attached != null) return;
             application.DocumentChanged += OnDocumentChanged;
             _attached = application;
+        }
+    }
+
+    public static void Detach() {
+        lock (Gate) {
+            if (_attached == null) return;
+            try { _attached.DocumentChanged -= OnDocumentChanged; }
+            catch { }
+            _attached = null;
         }
     }
 
@@ -232,7 +250,7 @@ public static class OperationMonitor {
     private static void OnDocumentChanged(object? sender, DocumentChangedEventArgs args) {
         lock (Gate) if (Open.Count == 0) return;
         var document = args.GetDocument();
-        var openId = document != null && PeDocumentIdentity.TryGetOpenId(document, out var id) ? id : null;
+        var openId = document != null && document.TryGetOpenId(out var id) ? id : null;
         if (args.Operation == UndoOperation.TransactionGroupRolledBack) {
             lock (Gate) {
                 var order = ++_commits;
@@ -245,9 +263,9 @@ public static class OperationMonitor {
             deleted = args.GetDeletedElementIds().Count;
         if (added == 0 && modified == 0 && deleted == 0) return;
         var names = args.GetTransactionNames().ToList();
-        var sandbox = DocumentSandbox.RollbackScopeActive || DocumentSandbox.IsSandboxTransaction(names);
+        var sandbox = DocumentSandbox.IsInsideRollbackSandbox || DocumentSandbox.IsSandboxTransaction(names);
         var title = document?.Title ?? "<unknown>";
-        var key = PeDocumentIdentity.TryGetKey(openId, out var identity) ? identity : null;
+        var key = DocumentIdentityExtensions.TryGetDocumentKeyByIdentifier(openId, out var identity) ? identity : null;
         ObservedIds? ids = null;
         List<WriteElement> Live(ICollection<ElementId> elementIds) =>
             elementIds.Select(id => new WriteElement(id.Value(), document!.GetElement(id)?.UniqueId)).ToList();
@@ -279,12 +297,12 @@ public static class OperationMonitor {
             var target = this.IdsOf ?? this.Scope?.Target;
             var after = State(target);
             var feed = this._before is { } before && after is not null
-                ? PeDocumentIdentity.ChangesSince(target!, before.Basis.ToSdk()).ToPortable() : null;
+                ? target!.ChangesSince(before.Basis.ToSdk()).ToPortable() : null;
             var own = counted.Where(change => change.Ids != null).ToList();
             var (added, modified, deleted, gap) = WriteReceipts.Net(own.Select(change => change.Ids!), feed);
             var uncertain = this.Unconfirmed || this.Overlapped;
             var others = WriteReceipts.Others(counted.Where(change => change.Ids == null),
-                openId => uncertain || openId == null || !PeDocumentIdentity.TryGetKey(openId, out _) ? null : true);
+                openId => uncertain || openId == null || !DocumentIdentityExtensions.TryGetDocumentKeyByIdentifier(openId, out _) ? null : true);
             List<WriteFailure> failures;
             lock (Gate) failures = this.Failures.ToList();
             var text = summary($"{added.Total} added, {modified.Total} modified, {deleted.Total} deleted");
@@ -304,7 +322,7 @@ public static class OperationMonitor {
         public T Preview<T>(Func<T> work) {
             var document = this.IdsOf ?? throw new InvalidOperationException("A preview requires its observed document.");
             var scope = new TransactRead(document);
-            this.PreviewOpenId = PeDocumentIdentity.TryGetOpenId(document, out var id) ? id : null;
+            this.PreviewOpenId = document.TryGetOpenId(out var id) ? id : null;
             try { return scope.Run("Script preview", work); }
             finally {
                 this.PreviewOpenId = null;

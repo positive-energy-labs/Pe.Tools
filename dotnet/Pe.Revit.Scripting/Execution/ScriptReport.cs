@@ -1,7 +1,7 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Events;
 using Pe.Revit.Compat;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Operations;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData;
@@ -21,7 +21,7 @@ internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDi
     public void Observe(FailuresAccessor accessor, bool dismissWarnings, FailureMessageAccessor? only = null) {
         try {
             var before = window.Changes.Count;
-            var key = PeDocumentIdentity.TryGetKey(accessor.GetDocument(), out var identity) ? identity.Value : null;
+            var key = accessor.GetDocument().TryGetDocumentKey(out var identity) ? identity.Id : null;
             var transaction = accessor.GetTransactionName();
             foreach (var message in only is null ? accessor.GetFailureMessages() : [only]) {
                 var ids = new SortedSet<long>();

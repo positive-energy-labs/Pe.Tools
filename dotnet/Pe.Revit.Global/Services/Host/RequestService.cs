@@ -8,9 +8,8 @@ using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.SettingsStorage;
 using Pe.Shared.StorageRuntime.Capabilities;
 using Pe.Shared.StorageRuntime.Modules;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Ui;
 using Serilog;
-using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Global.Services.Host;
 
@@ -38,7 +37,7 @@ public class RequestService {
         CancellationToken cancellationToken
     ) {
         var context = request.Context ?? [];
-        var throttleKey = $"field-options:{PeDocumentIdentity.KeyOf(document.Value).Value}:{request.Key}:" + string.Join(
+        var throttleKey = $"field-options:{document.Value.DocumentKeyId()}:{request.Key}:" + string.Join(
 
             "&",
             context.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}")
@@ -115,8 +114,8 @@ public class RequestService {
     private async Task<T> EnqueueAsync<T>(Func<T> action, CancellationToken cancellationToken) {
         var queueStopwatch = Stopwatch.StartNew();
         Log.Information("Host request queue starting: ResultType={ResultType}", typeof(T).Name);
-        var result = await this._revitTaskQueue.Run(context => {
-            context.Cancellation.ThrowIfCancellationRequested();
+        var result = await this._revitTaskQueue.InvokeAsync((_, ct) => {
+            ct.ThrowIfCancellationRequested();
             Log.Information(
                 "Host request queue running on Revit thread after {ElapsedMs} ms: ResultType={ResultType}",
                 queueStopwatch.ElapsedMilliseconds,
@@ -124,7 +123,7 @@ public class RequestService {
             );
             var value = action();
             return value;
-        }, new RevitRunOptions { Label = typeof(T).Name, Timeout = TimeSpan.FromMinutes(2) }, cancellationToken);
+        }, TimeSpan.FromMinutes(2), cancellationToken);
 
         Log.Information(
             "Host request queue completed in {ElapsedMs} ms: ResultType={ResultType}",

@@ -1,6 +1,5 @@
 using Pe.Revit.DocumentData.Families.Extraction;
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Loader.Documents;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
 using RevitDocument = Pe.Revit.Operations.RevitDocument;
@@ -29,8 +28,8 @@ internal static class DocumentChangeOps {
                 && families.Span.Before == families.Span.After;
             return new DocumentChangesData(unchanged, verdict, families.Span, families.Reason);
         }
-        var interval = PeDocumentIdentity.ChangesSince(document.Value, since);
-        var after = PeDocumentIdentity.Observe(document.Value);
+        var interval = document.Value.ChangesSince(since);
+        var after = document.Value.CaptureBasis();
         return DocumentIntervalEvaluator.EvaluateAny(interval.ToPortable(), since.ToWire(), after.ToWire());
     }
 }

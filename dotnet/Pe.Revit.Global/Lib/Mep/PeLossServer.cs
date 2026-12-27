@@ -46,7 +46,9 @@ public sealed class PeLossServer : IDuctFittingAndAccessoryPressureDropServer {
     public Schema GetDataSchema() => Schema();
     public bool IsApplicable(DuctFittingAndAccessoryPressureDropData data) => true;
 
-    public bool Calculate(DuctFittingAndAccessoryPressureDropData data) {
+    public bool Calculate(DuctFittingAndAccessoryPressureDropData data) => CalculateStatic(data);
+
+    public static bool CalculateStatic(DuctFittingAndAccessoryPressureDropData data) {
         var entity = data.GetDuctFittingAndAccessoryData().GetEntity();
         if (!entity.IsValid()) return false;
         var results = DuctLossResult.Decode(entity.Get<string>(ResultsField));

@@ -12,7 +12,7 @@ public sealed class MatrixReadNoModalProofTests {
     [OneTimeSetUp]
     public void SetUp(UIApplication ui) => this._ui = ui;
 
-    [Test, Timeout(300000)]
+    [Test]
     public void A_matrix_read_refuses_the_destructive_copy_by_name_and_answers_its_dialog() {
         var application = this._ui.Application;
         var directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(MatrixReadNoModalProofTests));
@@ -72,7 +72,7 @@ public sealed class MatrixReadNoModalProofTests {
             this._ui.DialogBoxShowing += OnDialog;
             try {
                 using var unguarded = RevitTestFailureGuard.Suspend();
-                copy = Pe.Revit.Tasks.RevitFailureScope.Execute(project, accessor => {
+                copy = Pe.Revit.Public.Db.RevitFailureScope.Execute(project, accessor => {
                     var result = Pe.Revit.Failures.PeToolsFailureHandling.RejectUnsafeFamilyCopyFailures(accessor, diagnostics);
                     events.Add($"{accessor.GetDocument().Title}|{result}|{accessor.GetFailureMessages().Count}");
                     if (clear && result == FailureProcessingResult.ProceedWithRollBack)

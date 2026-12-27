@@ -1,7 +1,9 @@
 using System.IO;
 using System.Threading;
 using Newtonsoft.Json;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using Pe.Space;
@@ -23,7 +25,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 tx.Commit();
             }
 
-            var key = PeDocumentIdentity.KeyOf(doc).Value;
+            var key = doc.DocumentKeyId();
             var request = new SceneRequest([focus.Id.Value()], ContextPaddingFt: 50,
                 ContextRepresentation: SceneContextRepresentation.Meshes, SliceMaxElements: 3, YieldOnLimit: true);
             var first = Scene.ReadSlice(doc, request, default);
@@ -72,7 +74,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
         } finally {
             SpaceStaging.WriteFault = null;
             SpaceStaging.RootOverride = null;
-            var key = PeDocumentIdentity.KeyOf(doc).Value;
+            var key = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(key);
             GeometryLedger.Closed(key);
             if (Directory.Exists(root)) Directory.Delete(root, true);
@@ -161,7 +163,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(totalNativeCalls, Is.EqualTo(13 * nativeCallsPerCube),
                 "Across all 5 slices, every element must be tessellated natively exactly once.");
 
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             using var unboundedBytes = new MemoryStream();
             var unbounded = Scene.Write(doc, request with { SliceMaxElements = null }, unboundedBytes);
@@ -170,7 +172,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(finalSliceBytes, Is.EqualTo(unboundedBytes.ToArray()),
                 "Final sliced scene bytes must equal a single unbounded acquisition.");
         } finally {
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);
@@ -252,7 +254,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 Assert.That(elRef.ChunkSha256, Is.Not.Null);
             }
 
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             using var unboundedBytes = new MemoryStream();
             var unbounded = Scene.Write(doc, request with { SliceMaxElements = null }, unboundedBytes);
@@ -264,7 +266,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
         } finally {
             SpaceStaging.RootOverride = null;
             if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);
@@ -314,7 +316,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
         } finally {
             SpaceStaging.RootOverride = null;
             if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);
@@ -370,7 +372,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(result.Completeness.LimitReason, Is.Null);
             Assert.That(result.Elements, Has.Count.EqualTo(5));
         } finally {
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);
@@ -423,7 +425,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(resumed.Work.ContextGeometryCalls, Is.EqualTo(4),
                 "Only the 4 elements not yet acquired before cancel may read native geometry.");
 
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             using var freshBytes = new MemoryStream();
             var fresh = Scene.Write(doc, request, freshBytes);
@@ -433,7 +435,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
         } finally {
             SpaceStaging.RootOverride = null;
             if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);
@@ -476,7 +478,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 "Slice 2 must replay the first 64 overview elements from SpaceAcquisitionStore without re-reading Revit.");
             Assert.That(slice2.Elements, Has.Count.EqualTo(76));
         } finally {
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);
@@ -551,7 +553,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
         } finally {
             SpaceStaging.RootOverride = null;
             if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);

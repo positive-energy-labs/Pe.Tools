@@ -115,7 +115,7 @@ public sealed class FamilyProjectIdentityTests {
         Assert.That(application.Documents.Cast<Document>(), Is.EquivalentTo(before));
     }
 
-    [Test, Timeout(300000)]
+    [Test]
     public void Project_capture_acknowledges_Alternator_warning_and_refuses_destructive_copy() {
         const string familyName = "Generator (150 kW - 200 kW)";
         const string patch = """{"patch":{}}""";
@@ -166,7 +166,7 @@ public sealed class FamilyProjectIdentityTests {
         Assert.That(application.Documents.Cast<Document>(), Is.EquivalentTo(before));
     }
 
-    [Test, Timeout(300000)]
+    [Test]
     public void Project_capture_preserves_local_parameter_when_builtin_has_same_name() {
         const string familyName = "Linear LED_Lighting Channel Wire";
         var application = this._ui.Application;

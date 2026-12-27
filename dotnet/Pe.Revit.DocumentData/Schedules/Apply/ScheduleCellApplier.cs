@@ -1,6 +1,6 @@
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.DocumentData.Schedules.Collect;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Schedules;
 
@@ -25,10 +25,10 @@ public static class ScheduleCellApplier {
         if (request.DryRun)
             return ApplyCore(document, schedule, request, cancellationToken);
 
-        using var transaction = DocumentSandbox.BeginCommit(document,
+        using var transaction = DocumentTx.Begin(document,
             string.IsNullOrWhiteSpace(request.TransactionName) ? "Pe Apply Reviewed Schedule Cells" : request.TransactionName!,
             DocumentTx.RejectErrors,
-            edits.SelectMany(edit => edit.ExpectedBinding.Targets ?? []).Select(target => document.GetElement(target.UniqueId)?.Id).OfType<ElementId>());
+            edits.SelectMany(edit => edit.ExpectedBinding.Targets ?? []).Select(target => document.GetElement(target.UniqueId)?.Id).OfType<ElementId>().ToList());
 
         var result = ApplyCore(document, schedule, request, cancellationToken);
         if (result.AppliedParameterWrites == 0) return result;

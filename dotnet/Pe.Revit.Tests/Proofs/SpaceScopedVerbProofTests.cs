@@ -1,7 +1,9 @@
 using System.IO;
 using Newtonsoft.Json;
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Space;
@@ -46,8 +48,8 @@ public sealed class SpaceScopedVerbProofTests {
 
     [Test]
     public void SpaceRoutePinnedDetourCertifiesClearWaypointsAndRefusesBlockedObstacle(UIApplication uiApplication) {
-        using var tracker = new DocumentTracker(uiApplication);
-        SpaceWorld.Wire(tracker);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        using var wired = SpaceWorld.Wire(scope.Tracker);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             DirectShape centerObstacle, blockedWaypointObstacle;
@@ -100,8 +102,8 @@ public sealed class SpaceScopedVerbProofTests {
 
     [Test]
     public void SpaceRouteRefusesFalseClearanceAcrossUnseenCornerAndUnloadedLink(UIApplication uiApplication) {
-        using var tracker = new DocumentTracker(uiApplication);
-        SpaceWorld.Wire(tracker);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        using var wired = SpaceWorld.Wire(scope.Tracker);
         var linkPath = Path.Combine(Path.GetTempPath(), $"space-route-unloaded-{Guid.NewGuid():N}.rvt");
         var sourceDoc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
@@ -166,8 +168,8 @@ public sealed class SpaceScopedVerbProofTests {
 
     [Test]
     public void SharedAcquisitionReusesBetweenPictureAndVerbsAndReacquiresAfterEdit(UIApplication uiApplication) {
-        using var tracker = new DocumentTracker(uiApplication);
-        SpaceWorld.Wire(tracker);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        using var wired = SpaceWorld.Wire(scope.Tracker);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             DirectShape obstacle;
@@ -234,7 +236,7 @@ public sealed class SpaceScopedVerbProofTests {
                 ElementTransformUtils.MoveElement(doc, obstacle.Id, new XYZ(0, 10, 0));
                 _ = tx.Commit();
             }
-            var revisionAfterEdit = PeDocumentIdentity.Observe(doc).Revision;
+            var revisionAfterEdit = doc.CaptureBasis().Revision;
             Assert.That(revisionAfterEdit, Is.GreaterThan(revisionBeforeEdit));
 
             var routeAfter = Routing.Route(doc, corridorRequest);
@@ -250,8 +252,8 @@ public sealed class SpaceScopedVerbProofTests {
 
     [Test]
     public void SpaceRouteRebasesOutsideReachAndNamesFamilyInstanceEntrant(UIApplication uiApplication) {
-        using var tracker = new DocumentTracker(uiApplication);
-        SpaceWorld.Wire(tracker);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        using var wired = SpaceWorld.Wire(scope.Tracker);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var familyDoc = RevitFamilyFixtureHarness.CreateFamilyDocument(uiApplication.Application, BuiltInCategory.OST_GenericModel, "Space entrant fixture");
         try {
@@ -293,14 +295,14 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(initial.Certified, Has.Count.EqualTo(1));
             Assert.That(initial.Certified.Single().Polyline, Is.EqualTo(straight));
             Assert.That(initial.Evidence.Reused, Is.False);
-            var basisBeforeOutside = PeDocumentIdentity.Observe(doc).ToWire();
+            var basisBeforeOutside = doc.CaptureBasis().ToWire();
 
             using (var tx = new Transaction(doc, "Place family instance outside reach")) {
                 _ = tx.Start();
                 _ = doc.Create.NewFamilyInstance(new XYZ(2000, 2000, 0), symbol, Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
                 _ = tx.Commit();
             }
-            var basisAfterOutside = PeDocumentIdentity.Observe(doc).ToWire();
+            var basisAfterOutside = doc.CaptureBasis().ToWire();
             Assert.That(basisAfterOutside.Revision, Is.GreaterThan(basisBeforeOutside.Revision));
 
             var outsideRoute = Routing.Route(doc, corridorRequest);
@@ -312,7 +314,7 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(outsideRoute.Evidence.Rebase!.Kind, Is.EqualTo(RegionRebaseKind.OutsideReach));
             Assert.That(outsideRoute.Evidence.Rebase.Spans.Single().Span,
                 Is.EqualTo(new DocumentChangeSpan(basisBeforeOutside, basisAfterOutside)));
-            Assert.That(outsideRoute.Evidence.Rebase.Spans.Single().Span.After, Is.EqualTo(PeDocumentIdentity.Observe(doc).ToWire()));
+            Assert.That(outsideRoute.Evidence.Rebase.Spans.Single().Span.After, Is.EqualTo(doc.CaptureBasis().ToWire()));
 
             Assert.That(outsideRoute.Evidence.ObservedAt, Is.EqualTo(initial.Evidence.ObservedAt));
             var repeat = Routing.Route(doc, corridorRequest);
@@ -326,7 +328,7 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(again.Evidence.Reused, Is.True);
             Assert.That(again.Evidence.ObservedAt, Is.EqualTo(initial.Evidence.ObservedAt));
             Assert.That(again.Evidence.Rebase!.Spans.Single().Span,
-                Is.EqualTo(new DocumentChangeSpan(basisBeforeOutside, PeDocumentIdentity.Observe(doc).ToWire())));
+                Is.EqualTo(new DocumentChangeSpan(basisBeforeOutside, doc.CaptureBasis().ToWire())));
 
             FamilyInstance entrant;
             using (var tx = new Transaction(doc, "Place family instance inside empty route")) {
@@ -334,7 +336,7 @@ public sealed class SpaceScopedVerbProofTests {
                 entrant = doc.Create.NewFamilyInstance(new XYZ(1019, 1013, 5), symbol, Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
                 _ = tx.Commit();
             }
-            var basisAfterEntrant = PeDocumentIdentity.Observe(doc).ToWire();
+            var basisAfterEntrant = doc.CaptureBasis().ToWire();
             Assert.That(basisAfterEntrant.Revision, Is.GreaterThan(basisAfterOutside.Revision));
 
             var withdrawn = Routing.Route(doc, corridorRequest with { CheckPolyline = straight });
@@ -348,7 +350,7 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(withdrawn.Evidence.Rebase.Entrants.Any(e => e.UniqueId == entrant.UniqueId && e.ElementId == entrant.Id.Value()), Is.True);
             Assert.That(withdrawn.Evidence.Rebase.Spans.Single().Span,
                 Is.EqualTo(new DocumentChangeSpan(basisBeforeOutside, basisAfterEntrant)));
-            Assert.That(withdrawn.Evidence.Rebase.Spans.Single().Span.After, Is.EqualTo(PeDocumentIdentity.Observe(doc).ToWire()));
+            Assert.That(withdrawn.Evidence.Rebase.Spans.Single().Span.After, Is.EqualTo(doc.CaptureBasis().ToWire()));
 
             var detoured = Routing.Route(doc, corridorRequest);
             Assert.That(detoured.Evidence.Reused, Is.True);

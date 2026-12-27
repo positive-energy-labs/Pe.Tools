@@ -1,7 +1,7 @@
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.Failures;
 using Pe.Revit.Parameters;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Ducts;
 using Serilog;
@@ -58,7 +58,7 @@ public static class DuctPutBack {
         };
         if (next.Terminals.Count == stored.Terminals.Count && next.TerminalFlows.Count == stored.TerminalFlows.Count
             && next.EquipmentFlows.Count == stored.EquipmentFlows.Count) return;
-        using var transaction = DocumentSandbox.BeginCommit(doc, "Pe Forget Put Back Duct Values", DocumentTx.RejectErrors, [doc.ProjectInformation.Id]);
+        using var transaction = DocumentTx.Begin(doc, "Pe Forget Put Back Duct Values", DocumentTx.RejectErrors, [doc.ProjectInformation.Id]);
         _ = OwnerBlobStore.Write(doc, DuctLossStore.Owner, next.ToData());
         warnings.AddRange(transaction.CommitOrThrow().Warnings());
     }

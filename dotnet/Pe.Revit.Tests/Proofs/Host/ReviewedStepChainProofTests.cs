@@ -3,12 +3,15 @@ using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Global.Services.Host;
-using Pe.Revit.Loader;
-using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Operations;
+using Pe.Revit.Public.Ui;
+using Pe.Revit.Public.Wire;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
+using Pe.Shared.RevitData.Serialization;
+using System.Text.Json.Nodes;
 
 namespace Pe.Revit.Tests.Proofs;
 
@@ -23,38 +26,48 @@ public sealed class ReviewedStepChainProofTests {
 
     [Test]
     public void A_second_write_chains_on_the_basis_the_first_returned(UIApplication ui) {
-        using var tracker = new DocumentTracker(ui);
+        using var tracker = new UiDocumentTracker();
         var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
         try {
+            tracker.SyncWithUiApplication(ui);
             var info = document.ProjectInformation.Id.Value();
             var detail = _ops["revit.detail.parameter-values"];
             var apply = _ops["revit.apply.parameter-values"];
-            using var queue = new RevitTaskQueue(ui);
-            var serializer = JsonSerializer.Create(SdkOperations.Json);
+            using var queue = new InlineRevitTaskQueue(ui);
+            var serializer = JsonSerializer.Create(RevitDataJson.Wire);
 
             (ParameterTarget? Current, DocumentBasisRef? After) Run(
-                Op op, DocumentBasisRef reviewed, ParameterValueApplyRequest request, string? expectedRefusal = null) {
-                var target = new JObject {
+                Op op, DocumentBasisRef reviewed, ParameterValueApplyRequest request, string? expectedRefusalCode = null) {
+                var metadataJson = new JsonObject {
+                    ["via"] = "test-reviewed-chain",
                     ["key"] = reviewed.Key,
-                    ["fence"] = JObject.FromObject(reviewed.Fence, serializer),
                     ["changeRevision"] = reviewed.Revision,
                     ["source"] = reviewed.Source
-                }.ToString(Formatting.None);
-                var reply = ProductOpDispatcher.RunSdkAsync(op, ui, Guid.NewGuid().ToString(),
-                    JsonConvert.SerializeObject(request, SdkOperations.Json), target, "test-reviewed-chain",
-                    (_, _, _, _, _, _) => { }, CancellationToken.None, queue);
-                Assert.That(reply.IsCompleted, Is.True, "The SDK must dispatch inline in this Revit API context.");
-                var (verdict, code, message, result, _, evidence) = reply.GetAwaiter().GetResult();
-                var diagnostic = $"{op.Key} returned verdict={verdict}, code={code}, message={message}";
-                if (verdict != BridgeWire.Verdicts.Ok) TestContext.WriteLine(diagnostic);
-                var expectedVerdict = expectedRefusal is null ? BridgeWire.Verdicts.Ok : BridgeWire.Verdicts.Refused;
-                Assert.That((verdict, code), Is.EqualTo((expectedVerdict, expectedRefusal)), diagnostic);
-                if (expectedRefusal is not null) return default;
+                }.ToJsonString();
+                var tracked = tracker.TryGet(document);
+                var expectedFence = tracked?.Fence;
+                var context = new PeBasicOperationContext(
+                    Guid.NewGuid().ToString("D"),
+                    op.Key,
+                    JsonConvert.SerializeObject(request, RevitDataJson.Wire),
+                    expectedFence,
+                    CancellationToken.None,
+                    metadataJson);
+                var reply = ProductOpDispatcher.ExecuteSdkAsync(op, context, queue, tracker);
+                Assert.That(reply.IsCompleted, Is.True);
+                var outcome = reply.GetAwaiter().GetResult();
+                var diagnostic = $"{op.Key} returned verdict={outcome.Verdict}, code={outcome.Error?.Code}, message={outcome.Error?.Message}";
+                if (outcome.Verdict != OpVerdict.Committed) TestContext.WriteLine(diagnostic);
+                var expectedVerdict = expectedRefusalCode is null ? OpVerdict.Committed : OpVerdict.Rejected;
+                Assert.That((outcome.Verdict, outcome.Error?.Code), Is.EqualTo((expectedVerdict, expectedRefusalCode)), diagnostic);
+                if (expectedRefusalCode is not null) return default;
 
-                var data = JsonConvert.DeserializeObject<ParameterValueApplyData>(result!, SdkOperations.Json)!;
+                var data = JsonConvert.DeserializeObject<ParameterValueApplyData>(outcome.ResultJson!, RevitDataJson.Wire)!;
                 var edit = data.Results.Single();
                 Assert.That(edit.Ok, Is.True, $"{op.Key} edit failed ({edit.Code}): {edit.Error}");
-                var after = evidence is null ? null : JObject.Parse(evidence)["after"]?.ToObject<DocumentBasisRef>(serializer);
+                var after = outcome.MetadataJson is null
+                    ? null
+                    : JObject.Parse(outcome.MetadataJson)["nativeEvidence"]?["after"]?.ToObject<DocumentBasisRef>(serializer);
                 return (edit.Current, after);
             }
 
@@ -67,9 +80,9 @@ public sealed class ReviewedStepChainProofTests {
             ParameterValueApplyRequest Write(ParameterTarget current, string value) =>
                 new([new(info, ParameterId: current.ParameterId, Value: value, Expected: current)]);
 
-            var sealedBasis = PeDocumentIdentity.Observe(document).ToWire();
+            var sealedBasis = tracker.CaptureBasis(document)!.ToWire();
             var first = Run(apply, sealedBasis, Write(Review(sealedBasis, "First"), "First"));
-            var afterFirst = PeDocumentIdentity.Observe(document).ToWire();
+            var afterFirst = tracker.CaptureBasis(document)!.ToWire();
             Assert.Multiple(() => {
                 Assert.That(document.ProjectInformation.ClientName, Is.EqualTo("First"));
                 Assert.That(first.After, Is.EqualTo(afterFirst), "The step reports the basis it left, read in its own API turn.");
@@ -77,16 +90,16 @@ public sealed class ReviewedStepChainProofTests {
             });
 
             var reviewed = Review(first.After!, "Second");
-            _ = Run(apply, sealedBasis, Write(reviewed, "Second"), expectedRefusal: "stale-fence");
+            _ = Run(apply, sealedBasis, Write(reviewed, "Second"), expectedRefusalCode: PeErrorCodes.DocFenceMismatch);
 
             var second = Run(apply, first.After!, Write(reviewed, "Second"));
             Assert.Multiple(() => {
-                Assert.That(second.After, Is.EqualTo(PeDocumentIdentity.Observe(document).ToWire()));
+                Assert.That(second.After, Is.EqualTo(tracker.CaptureBasis(document)!.ToWire()));
                 Assert.That(document.ProjectInformation.ClientName, Is.EqualTo("Second"));
             });
 
             _ = Run(apply, second.After! with { Source = "other-source" }, Write(Review(second.After!, "Third"), "Third"),
-                expectedRefusal: "stale-fence");
+                expectedRefusalCode: PeErrorCodes.DocFenceMismatch);
 
             var third = Review(second.After!, "Third");
             using (var foreign = new Transaction(document, "foreign edit")) {
@@ -94,7 +107,7 @@ public sealed class ReviewedStepChainProofTests {
                 document.ProjectInformation.ClientName = "Foreign";
                 _ = foreign.Commit();
             }
-            _ = Run(apply, second.After!, Write(third, "Third"), expectedRefusal: "stale-fence");
+            _ = Run(apply, second.After!, Write(third, "Third"), expectedRefusalCode: PeErrorCodes.DocFenceMismatch);
             Assert.That(document.ProjectInformation.ClientName, Is.EqualTo("Foreign"));
         } finally {
             document.Close(false);

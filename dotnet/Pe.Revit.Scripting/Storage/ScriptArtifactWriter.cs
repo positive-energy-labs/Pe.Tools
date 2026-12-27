@@ -1,8 +1,9 @@
-using Newtonsoft.Json;
+using Pe.Bcl.Compat;
 using Pe.Revit.Scripting.Pods;
 using Pe.Shared.HostContracts.Scripting;
-using Pe.Bcl.Compat;
 using Pe.Shared.StorageRuntime;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Pe.Revit.Scripting.Storage;
 
@@ -24,10 +25,22 @@ public sealed class ScriptArtifactWriter {
 
     internal void WriteSource(PodReceipt receipt, string executionId, string? name) {
         var source = receipt.MemberPath is { } path
-            ? (object)new { kind = "pod-bundle", pod = receipt.PodId, path, sha256 = receipt.MemberSha256 }
-            : new { kind = "operation", name };
-        var json = JsonConvert.SerializeObject(new { operation = "scripting.execute", executionId, source });
-        StoredFile.WriteAtomic(Path.Combine(this.RunRoot, "input.json"), System.Text.Encoding.UTF8.GetBytes(json));
+            ? new JsonObject {
+                ["kind"] = "pod-bundle",
+                ["pod"] = receipt.PodId,
+                ["path"] = path,
+                ["sha256"] = receipt.MemberSha256
+            }
+            : new JsonObject {
+                ["kind"] = "operation",
+                ["name"] = name
+            };
+        var payload = new JsonObject {
+            ["operation"] = "scripting.execute",
+            ["executionId"] = executionId,
+            ["source"] = source
+        };
+        StoredFile.WriteAtomic(Path.Combine(this.RunRoot, "input.json"), System.Text.Encoding.UTF8.GetBytes(payload.ToJsonString()));
     }
 
     internal ScriptArtifactData WriteReceipt(PodReceipt receipt) {
@@ -41,7 +54,7 @@ public sealed class ScriptArtifactWriter {
     public ScriptArtifactData WriteJson<T>(string relativePath, T value) =>
         this.WriteArtifact(
             EnsureExtension(relativePath, ".json"),
-            JsonConvert.SerializeObject(value, Formatting.Indented),
+            JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }),
             "application/json"
         );
 

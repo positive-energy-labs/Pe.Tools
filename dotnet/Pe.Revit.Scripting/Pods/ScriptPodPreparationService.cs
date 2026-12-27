@@ -49,8 +49,14 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
 
     public PodCaptureResult Capture(string podId) {
         try {
-            var capture = this.ReadAdmission("pod.capture", new { pod = podId }).ToObject<PodCapture>()
-                ?? throw new InvalidDataException("Host returned no package capture.");
+            var payload = this.ReadAdmission("pod.capture", new JObject { ["pod"] = podId });
+            var id = payload.Value<string>("id");
+            var folder = payload.Value<string>("folder");
+            var directory = payload.Value<string>("directory");
+            var bundle = payload["memberBundle"]?.ToObject<ScriptPodSourceBundle>();
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(directory) || bundle is null)
+                throw new InvalidDataException("Host returned no package capture.");
+            var capture = new PodCapture(id!, folder!, directory!, bundle);
             if (capture.Id != podId || !Path.IsPathRooted(capture.Directory)
                 || !string.Equals(Path.GetFileName(Path.GetFullPath(capture.Directory)), capture.Folder, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Host package capture identity or local folder disagrees.");
@@ -68,7 +74,7 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
     }
 
     public string ResolveBootstrapFolder(string workspaceKey) {
-        var ids = (this.ReadAdmission("pod.list", new { })["pods"] ?? new JArray())
+        var ids = (this.ReadAdmission("pod.list", new JObject())["pods"] ?? new JArray())
             .Where(row => string.Equals(row.Value<string>("folder"), workspaceKey, StringComparison.OrdinalIgnoreCase)
                           || row.Value<string>("id") == workspaceKey)
             .Select(row => row.Value<string>("id")!).Distinct(StringComparer.Ordinal).ToList();

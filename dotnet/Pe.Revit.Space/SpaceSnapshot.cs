@@ -1,5 +1,5 @@
 using System.IO;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Shared.Product;
 
 namespace Pe.Revit.Space;
@@ -88,7 +88,7 @@ internal static class SpaceSnapshot {
                     hostBox, category ?? local.Rows[0].Category, categoryId, heightRole, run, orientedBox));
             }
             sources.Add(new PlacedSourceSnapshot(index, partition.Kind, observed.Placement, partition.DocumentKey, elements,
-                partition.LinkInstanceId, partition.Doc.Title, PeDocumentIdentity.SourceOf(partition.Doc).Value));
+                partition.LinkInstanceId, partition.Doc.Title, partition.Doc.DocumentSourceKey()));
         }
         var chunks = byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
         var readings = focusReadings is { Count: > 0 } ? focusReadings : null;

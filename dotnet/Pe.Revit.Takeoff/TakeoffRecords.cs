@@ -47,9 +47,14 @@ public sealed record RoomFields(
     double? VentilationCfm = null);
 
 internal sealed record RegionRow(
-    [property: JsonProperty(Required = Required.Always)] string Role,
-    [property: JsonProperty(Required = Required.Always)] RoomFields Fields,
-    [property: JsonProperty(Required = Required.Always)] RegionProvenance Provenance);
+    string Role,
+    RoomFields Fields,
+    RegionProvenance Provenance);
+
+internal sealed record RoomsRegionData(
+    string TraceId,
+    Dictionary<string, RegionRow> Regions,
+    Dictionary<string, RoomsTraceRun> Runs);
 
 public sealed class RoomsRegionRecord
 {
@@ -88,14 +93,17 @@ public sealed class RoomsRegionRecord
         if (!Guid.TryParseExact(traceId, "N", out var id) || id == Guid.Empty)
             throw new InvalidOperationException("Rooms data needs a stable trace id");
         var result = new RoomsRegionRecord { TraceId = traceId!,
-            Runs = data["runs"]?.ToObject<Dictionary<string, RoomsTraceRun>>() ?? new(StringComparer.Ordinal) };
+            Runs = data["runs"] is { } runsToken
+                ? TakeoffJson.Deserialize<Dictionary<string, RoomsTraceRun>>(runsToken.ToString(Formatting.None)) ?? new(StringComparer.Ordinal)
+                : new(StringComparer.Ordinal) };
         if (result.Runs.Any(pair => pair.Value is not { RunId.Length: > 0, Zones: >= 0 } run
             || run.View != pair.Key || !Guid.TryParseExact(run.Attempt, "N", out _)))
             throw new InvalidOperationException("Invalid Rooms view run reference");
         foreach (var property in regions.Properties())
         {
-            var row = property.Value.ToObject<RegionRow>();
-            if (row?.Role is not (TakeoffRecords.RoleZoningRegion or TakeoffRecords.RoleRoomRegion or TakeoffRecords.RoleHeldResidue)
+            var row = TakeoffJson.Deserialize<RegionRow>(property.Value.ToString(Formatting.None));
+            if (row is null || row.Fields is null || row.Provenance is null
+                || row.Role is not (TakeoffRecords.RoleZoningRegion or TakeoffRecords.RoleRoomRegion or TakeoffRecords.RoleHeldResidue)
                 || string.IsNullOrWhiteSpace(row.Provenance.RunId) || row.Provenance.Flags is null
                 || row.Provenance.Partition is not null)
                 throw new InvalidOperationException($"Invalid Rooms row '{property.Name}'");
@@ -141,7 +149,7 @@ public sealed class RoomsRegionRecord
             this.Regions.Remove(id);
     }
 
-    internal JObject ToData() => TakeoffJson.Object(new { this.TraceId, this.Regions, this.Runs });
+    internal JObject ToData() => TakeoffJson.Object(new RoomsRegionData(this.TraceId, this.Regions, this.Runs));
 
     internal T BeforeMutation<T>(Func<T> begin, IEnumerable<RegionRow>? additions = null)
     {

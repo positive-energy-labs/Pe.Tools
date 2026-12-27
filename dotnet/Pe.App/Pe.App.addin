@@ -4,7 +4,7 @@
     <Name>Pe.App</Name>
     <Assembly>Pe.App\Pe.App.dll</Assembly>
     <AddInId>43B12CEC-8FCF-4E33-AF86-904DCF056087</AddInId>
-    <FullClassName>Pe.Revit.Generated.Application</FullClassName>
+    <FullClassName>Pe.App.PeToolsRevitApplication</FullClassName>
     <VendorId>Development</VendorId>
     <VendorDescription>Positive Energy</VendorDescription>
     <AllowLoadingIntoExistingSession>No</AllowLoadingIntoExistingSession>

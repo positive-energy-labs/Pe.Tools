@@ -1,5 +1,5 @@
 using Pe.Revit.Failures;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Operations;
 using Pe.Revit.Parameters;
@@ -49,7 +49,7 @@ internal static class ProjectHomeOps {
         if (document.IsReadOnly || document.ProjectInformation is null)
             throw BridgeOperationExceptions.Conflict("This project cannot write Project Information.");
         if (next.Stamp is not { } stamp) throw BridgeOperationExceptions.BadRequest(next.Error!);
-        using var transaction = DocumentSandbox.BeginCommit(document, name, DocumentTx.RejectErrors, [document.ProjectInformation.Id]);
+        using var transaction = DocumentTx.Begin(document, name, DocumentTx.RejectErrors, [document.ProjectInformation.Id]);
         OwnerBlobStore.WriteWithoutPreview(document, ProjectStamp.Owner, stamp.ToData());
         var saved = Report(document);
         if (saved.Path != stamp.Path || saved.Set != stamp.Set)

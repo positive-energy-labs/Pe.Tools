@@ -1,7 +1,9 @@
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using System.IO;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 
 namespace Pe.Revit.Tests;
 
@@ -35,7 +37,7 @@ public sealed class SpaceHostContextCacheProofTests {
             }
             SpaceWorld.Prepare(document);
             var scope = SpaceAcquisitionStore.ScopeOf(document);
-            Assert.That(SpaceAcquisitionStore.TryGet(scope, SpaceAcquisitionStore.KeyOf(PeDocumentIdentity.KeyOf(document).Value, compound, includeCurves: true), out var prepared),
+            Assert.That(SpaceAcquisitionStore.TryGet(scope, SpaceAcquisitionStore.KeyOf(document.DocumentKeyId(), compound, includeCurves: true), out var prepared),
                 Is.True, "Uncropped compound geometry must already be in session memory.");
             Assert.That(prepared.Triangles.Length, Is.EqualTo(24));
             using var scopedBytes = new MemoryStream();
@@ -50,11 +52,11 @@ public sealed class SpaceHostContextCacheProofTests {
             var triangles = new List<Tri>();
             var rows = new List<PrimRow>();
             Ingest.Element(interior, 0, 0, triangles, Transform.Identity, rows, new GeometryRead(), false);
-            SpaceAcquisitionStore.Record(scope, SpaceAcquisitionStore.KeyOf(PeDocumentIdentity.KeyOf(document).Value, interior, includeCurves: false),
+            SpaceAcquisitionStore.Record(scope, SpaceAcquisitionStore.KeyOf(document.DocumentKeyId(), interior, includeCurves: false),
                 new SpaceAcquisitionStore.LocalGeometry(rows.Select(row => row with { Category = "cached-interior-proof" }).ToArray(), triangles.ToArray(),
                     AcquisitionOutcome.Acquired, AcquisitionReason.None));
-            var partition = new Pe.Revit.Space.Partition(0, document, SourceKind.Host, null, Transform.Identity, PeDocumentIdentity.Observe(document).Revision);
-            partition.Build(PeDocumentIdentity.Observe(document).Revision, [interior], includeCurves: false);
+            var partition = new Pe.Revit.Space.Partition(0, document, SourceKind.Host, null, Transform.Identity, document.CaptureBasis().Revision);
+            partition.Build(document.CaptureBasis().Revision, [interior], includeCurves: false);
             Assert.That(partition.Prims.Single().Category, Is.EqualTo("cached-interior-proof"),
                 "A fully enclosed native element box retains session reuse for contextual reads.");
         } finally {

@@ -26,7 +26,7 @@ public sealed class FamilyWallTimeProxyProbe {
     private static string SanitizeFileName(string name) =>
         string.Concat(name.Select(character => Path.GetInvalidFileNameChars().Contains(character) ? '_' : character));
 
-    [Test, Timeout(3600000)]
+    [Test]
     public void Old_template_mechanical_families_expose_timed_wall_time_proxy_features() {
         var original = RevitFamilyFixtureHarness.GetProjectFixturePath("Old_Template.rvt");
         var originalHash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original));

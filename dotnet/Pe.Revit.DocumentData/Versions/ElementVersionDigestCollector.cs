@@ -1,5 +1,5 @@
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 namespace Pe.Revit.DocumentData.Versions;
 
 public static class ElementVersionDigestCollector {
@@ -15,7 +15,7 @@ public static class ElementVersionDigestCollector {
             .ToList();
 
         return new ElementVersionDigest(
-            PeDocumentIdentity.KeyOf(document).Value,
+            document.DocumentKeyId(),
             document.Title,
             document.GetDocumentPath(),
             version.VersionGUID,
@@ -23,7 +23,7 @@ public static class ElementVersionDigestCollector {
             document.IsModified,
             rows,
             physicalOnly ? ElementVersionDigests.PhysicalScope : ElementVersionDigests.AllElementsScope,
-            PeDocumentIdentity.SourceOf(document).Value
+            document.DocumentSourceKey()
         );
     }
 }

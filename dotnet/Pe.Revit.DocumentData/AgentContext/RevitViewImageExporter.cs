@@ -3,7 +3,7 @@ using System.IO;
 using System.Windows.Media.Imaging;
 using Pe.Revit.Operations;
 using Pe.Shared.RevitData;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 
 namespace Pe.Revit.DocumentData.AgentContext;
 
@@ -154,7 +154,7 @@ public static class RevitViewImageExporter {
             && filter.GetPhaseStatusPresentation(status) == PhaseStatusPresentation.DontShow);
 
     public static RevitViewImageData Refused(Document document, View view, IReadOnlyList<RevitViewImageNotDrawn> reasons) =>
-        new(new(RevitAgentContextHandleKind.View, PeDocumentIdentity.KeyOf(document).Value, view.Id.Value(), view.UniqueId, view.Name),
+        new(new(RevitAgentContextHandleKind.View, document.DocumentKeyId(), view.Id.Value(), view.UniqueId, view.Name),
             null, 0, 0, 0, new(LensBasis.UserView, view.Id.Value()), ReadHidden(document, view)) {
             Refused = true, NotDrawn = reasons
         };
@@ -369,7 +369,7 @@ public static class RevitViewImageExporter {
         };
         var handle = new RevitAgentContextHandle(
             kind,
-            PeDocumentIdentity.KeyOf(document).Value,
+            document.DocumentKeyId(),
             view.Id.Value(),
             view.UniqueId,
             view.Name

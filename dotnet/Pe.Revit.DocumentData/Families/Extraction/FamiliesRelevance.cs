@@ -1,5 +1,6 @@
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
 using Pe.Shared.RevitData;
 
 namespace Pe.Revit.DocumentData.Families.Extraction;
@@ -20,12 +21,12 @@ public static class FamiliesRelevance {
     public const int OversizedChangeThreshold = 512;
 
     public static LoadedFamiliesRelevance Check(Document document, DocumentBasis since) {
-        var interval = PeDocumentIdentity.ChangesSince(document, since);
-        var after = PeDocumentIdentity.Observe(document);
+        var interval = document.ChangesSince(since);
+        var after = document.CaptureBasis();
         return Classify(interval, since, after, id => ClassifyElement(document, id));
     }
 
-    public static LoadedFamiliesRelevance Classify(DocumentInterval interval, DocumentBasis since, DocumentBasis after,
+    public static LoadedFamiliesRelevance Classify(DocumentChangeInterval interval, DocumentBasis since, DocumentBasis after,
         Func<long, DeltaImpact> classify) {
         var span = new DocumentChangeSpan(since.ToWire(), after.ToWire());
         LoadedFamiliesRelevance Unknown(string reason) => new(FamiliesRelevanceVerdict.Unknown, [], span, reason);
@@ -35,18 +36,18 @@ public static class FamiliesRelevance {
         var authored = new SortedSet<long>();
         var counts = false;
         var ids = 0;
-        foreach (var change in interval.Changes.Where(change => change.Kind == DocumentChangeKind.Edit)) {
-            var changeIds = change.Added.Count + change.Modified.Count + change.Deleted.Count;
+        if (interval.Verdict == DocumentChangeIntervalVerdict.HasDelta && interval.ToPortableKind() == DocumentIntervalKind.Edit) {
+            var changeIds = interval.AddedElementIds.Count + interval.ModifiedElementIds.Count + interval.DeletedElementIds.Count;
             if ((ids += changeIds) > OversizedChangeThreshold)
                 return Unknown($"Too many elements changed ({ids}).");
-            foreach (var id in change.Added.Concat(change.Modified)) {
+            foreach (var id in interval.AddedElementIds.Concat(interval.ModifiedElementIds)) {
                 var impact = classify(id);
                 if (impact.Unresolved) return Unknown("A changed element could not be read.");
                 if (impact.EvictFamilyId is { } familyId) _ = authored.Add(familyId);
                 counts |= impact.AffectsProjectValues;
             }
 
-            counts |= change.Deleted.Count > 0;
+            counts |= interval.DeletedElementIds.Count > 0;
         }
 
         return authored.Count > 0 ? new LoadedFamiliesRelevance(FamiliesRelevanceVerdict.Authored, [.. authored], span)

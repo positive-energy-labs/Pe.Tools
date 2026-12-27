@@ -8,10 +8,11 @@ internal static class HostOpsCatalogOperations {
         NoRequest request,
         CancellationToken cancellationToken
     ) {
-        var keys = OpRegistry.All
-            .Select(op => op.Definition.Key)
-            .OrderBy(key => key, StringComparer.Ordinal)
-            .ToArray();
+        var keys = OpRegistry.BoundKeys
+            ?? OpRegistry.All
+                .Select(op => op.Definition.Key)
+                .OrderBy(key => key, StringComparer.Ordinal)
+                .ToArray();
         return Task.FromResult(new HostOpsCatalogData(HostProtocol.ContractVersion, keys));
     }
 }

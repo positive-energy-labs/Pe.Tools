@@ -1,6 +1,8 @@
-using Pe.Revit.Loader.Documents;
 using Pe.Revit.DocumentData.Families.Extraction;
 using Pe.Revit.Global.Services.Host;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Wire;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 
@@ -20,16 +22,28 @@ public sealed class DocShadowTests {
         IsPartial: isPartial
     );
 
-    private static readonly DocumentBasis Basis = new(new("file"), new("central"), new("session", "open", 0), 1);
+    private static readonly DocumentKey Key = new("file", DocumentKind.Project, "file", "central", Title: "file");
+    private static readonly DocumentOpening Opening = new("file", "session", 1, Title: "file", PathName: "file");
+    private static readonly OpenFence FenceAfter = new("file", "session", 1, 2);
+    private static readonly DocumentBasis BasisAfter = DocumentBasis.Create(Opening, FenceAfter);
+    private static readonly TrackedDocumentSummary SummaryAfter = new(Key, FenceAfter, true, DateTimeOffset.UtcNow, BasisAfter);
 
     private static DocumentChange Delta(
         long[]? added = null,
         long[]? modified = null,
-        long[]? deleted = null
-    ) => new(Basis, Basis with { Revision = 2 }, DocumentChangeKind.Edit, null, "TransactionCommitted",
-        [], added ?? [], modified ?? [], deleted ?? [], Unknown(added), Unknown(modified), Unknown(deleted), true);
-
-    private static string?[] Unknown(long[]? ids) => new string?[ids?.Length ?? 0];
+        long[]? deleted = null,
+        DocumentSaveKind? saveKind = null,
+        bool isOpaque = false
+    ) => new(
+        SummaryAfter,
+        added ?? [],
+        modified ?? [],
+        deleted ?? [],
+        [],
+        saveKind,
+        Synchronized: false,
+        IsOpaque: isOpaque,
+        Revision: 2);
 
     [Test]
     public void Symbol_change_evicts_only_its_family() {
@@ -90,7 +104,7 @@ public sealed class DocShadowTests {
         var shadow = new DocShadow();
         shadow.Store(Record(1));
 
-        shadow.Apply(Delta() with { Kind = DocumentChangeKind.Saved }, _ => throw new InvalidOperationException("classify must not run for empty deltas"));
+        shadow.Apply(Delta(saveKind: DocumentSaveKind.Save), _ => throw new InvalidOperationException("classify must not run for empty deltas"));
 
         Assert.That(shadow.TryGet(1, out _), Is.True);
     }
@@ -100,7 +114,7 @@ public sealed class DocShadowTests {
     public void Empty_rollback_or_incomplete_capture_invalidates(bool complete) {
         var shadow = new DocShadow();
         shadow.Store(Record(1));
-        var change = Delta() with { Complete = complete, Operation = "TransactionGroupRolledBack" };
+        var change = Delta(isOpaque: !complete);
         shadow.Apply(change, _ => throw new InvalidOperationException());
         Assert.That(shadow.CachedFamilyCount, Is.Zero);
     }
@@ -128,14 +142,15 @@ public sealed class DocShadowTests {
 
 [TestFixture]
 public sealed class FamiliesRelevanceClassifyTests {
-    private static readonly DocumentBasis Since = new(new("file"), new("central"), new("session", "open", 0), 1);
-    private static readonly DocumentBasis After = Since with { Revision = 2 };
+    private static readonly DocumentOpening Opening = new("file", "session", 1, Title: "file", PathName: "file");
+    private static readonly DocumentBasis Since = DocumentBasis.Create(Opening, new OpenFence("file", "session", 1, 1));
+    private static readonly DocumentBasis After = DocumentBasis.Create(Opening, new OpenFence("file", "session", 1, 2));
 
-    private static LoadedFamiliesRelevance Classify(DocumentChange change, Func<long, DeltaImpact> classify) =>
-        FamiliesRelevance.Classify(new DocumentInterval(true, [change]), Since, After, classify);
+    private static LoadedFamiliesRelevance Classify(DocumentChangeInterval interval, Func<long, DeltaImpact> classify) =>
+        FamiliesRelevance.Classify(interval, Since, After, classify);
 
-    private static DocumentChange Edit(params long[] modified) =>
-        new(Since, After, DocumentChangeKind.Edit, null, "TransactionCommitted", [], [], modified, [], [], new string?[modified.Length], [], true);
+    private static DocumentChangeInterval Edit(params long[] modified) =>
+        new(DocumentChangeIntervalVerdict.HasDelta, Since, After, [], modified, [], []);
 
     [Test]
     public void Geometry_only_edit_is_unaffected() =>
@@ -152,6 +167,6 @@ public sealed class FamiliesRelevanceClassifyTests {
 
     [Test]
     public void Save_moves_the_revision_without_content() =>
-        Assert.That(Classify(Edit() with { Kind = DocumentChangeKind.Saved }, _ => throw new InvalidOperationException()).Verdict,
+        Assert.That(Classify(Edit() with { SaveKind = DocumentSaveKind.Save }, _ => throw new InvalidOperationException()).Verdict,
             Is.EqualTo(FamiliesRelevanceVerdict.Unaffected));
 }

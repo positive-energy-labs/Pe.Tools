@@ -20,6 +20,24 @@ internal interface IScriptRuntimeScope : IDisposable {
 }
 
 public sealed class ScriptAssemblyLoadService {
+    private static readonly object ActiveScopesGate = new();
+    private static readonly List<WeakReference<ResolverSubscription>> ActiveScopes = new();
+
+    public static void UnloadAll() {
+        List<ResolverSubscription> live;
+        lock (ActiveScopesGate) {
+            live = new List<ResolverSubscription>(ActiveScopes.Count);
+            foreach (var weak in ActiveScopes) {
+                if (weak.TryGetTarget(out var scope))
+                    live.Add(scope);
+            }
+            ActiveScopes.Clear();
+        }
+        foreach (var scope in live) {
+            try { scope.Dispose(); } catch { }
+        }
+    }
+
 #if NET5_0_OR_GREATER
     private readonly AssemblyLoadContext _hostLoadContext;
 
@@ -82,7 +100,12 @@ public sealed class ScriptAssemblyLoadService {
             }
         }
 
-        return new RuntimeReferenceScope(metadataReferences, new ResolverSubscription(this, runtimeMap, directories, runtimeDirectory));
+        var subscription = new ResolverSubscription(this, runtimeMap, directories, runtimeDirectory);
+        lock (ActiveScopesGate) {
+            ActiveScopes.RemoveAll(weak => !weak.TryGetTarget(out _));
+            ActiveScopes.Add(new WeakReference<ResolverSubscription>(subscription));
+        }
+        return new RuntimeReferenceScope(metadataReferences, subscription);
     }
 
     private static void TryAddFrameworkAssembly(

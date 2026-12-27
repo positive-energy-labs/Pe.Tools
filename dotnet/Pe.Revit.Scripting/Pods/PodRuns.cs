@@ -45,9 +45,13 @@ public static class PodRuns {
         try { run = NewRunFolder(source.Root.Id); }
         catch (ArgumentException exception) { throw new InvalidDataException(exception.Message, exception); }
         var input = WithReviewBasis(metadata, planActionId);
-        input["source"] = JObject.FromObject(new {
-            kind = "pod-composition", origin = source.Root.Origin.ToString(), pod = source.Root.Id, path = source.Root.Path, sha256 = source.Root.Sha256
-        }, Serializer);
+        input["source"] = new JObject {
+            ["kind"] = "pod-composition",
+            ["origin"] = source.Root.Origin.ToString(),
+            ["pod"] = source.Root.Id,
+            ["path"] = source.Root.Path,
+            ["sha256"] = source.Root.Sha256
+        };
         return (run, WriteInputIn(run, input, files));
     }
 
@@ -101,10 +105,14 @@ public static class PodRuns {
                 StoredFile.WriteAtomic(path, file.Bytes);
                 written.Add(file.File);
             }
-            var input = JObject.FromObject(metadata, Serializer);
-            input["files"] = JArray.FromObject(files.Select(file => new {
-                file.Role, file.Pod, file.Address, Sha256 = ScriptPodPreparationService.Sha256(file.Bytes), file.File
-            }), Serializer);
+            var input = metadata is JObject existing ? (JObject)existing.DeepClone() : JObject.FromObject(metadata, Serializer);
+            input["files"] = new JArray(files.Select(file => new JObject {
+                ["role"] = file.Role,
+                ["pod"] = file.Pod,
+                ["address"] = file.Address,
+                ["sha256"] = ScriptPodPreparationService.Sha256(file.Bytes),
+                ["file"] = file.File
+            }));
             StoredFile.WriteAtomic(Path.Combine(runFolder, "input.json"), Encoding.UTF8.GetBytes(input.ToString(Formatting.Indented)));
             written.Insert(0, "input.json");
             return written;

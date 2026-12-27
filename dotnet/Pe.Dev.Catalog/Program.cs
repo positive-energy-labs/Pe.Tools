@@ -57,11 +57,17 @@ internal static class Program {
     }
 
     private static (IReadOnlyList<HostOperationDefinition>, Dictionary<string, Dictionary<string, string>>, string[]) ReadCatalog() {
-        var inputs = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "catalog-metadata-inputs.txt"));
+        var rawInputs = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "catalog-metadata-inputs.txt"));
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var inputs = new List<string>(rawInputs.Length);
+        foreach (var path in rawInputs) {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) continue;
+            var fileName = Path.GetFileName(path);
+            if (seenNames.Add(fileName)) inputs.Add(path);
+        }
         using var context = new MetadataLoadContext(new PathAssemblyResolver(inputs), coreAssemblyName: "System.Runtime");
         var assemblies = inputs
             .Where(path => Path.GetFileName(path).StartsWith("Pe.", StringComparison.Ordinal))
-            .Distinct(StringComparer.Ordinal)
             .Select(context.LoadFromAssemblyPath)
             .ToArray();
         var definitions = new Dictionary<string, HostOperationDefinition>(StringComparer.Ordinal);

@@ -1,12 +1,17 @@
-using Newtonsoft.Json;
-using Pe.Revit.Loader;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Pe.App.Host;
+
+[JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(TsHostLauncher.DevWatcherReceipt))]
+internal sealed partial class TsHostLauncherJsonContext : JsonSerializerContext;
 
 internal static class TsHostLauncher {
     private const string SourceRootEnvironmentVariable = "PE_TOOLS_SOURCE_ROOT";
@@ -17,11 +22,11 @@ internal static class TsHostLauncher {
 
     private static ProductRuntimeLayout Runtime => ProductRuntimeLayout.Current;
 
-    public static void Capture(PePayloadContext context) {
+    public static void Capture(PeProductStartupContext context) {
         var (lane, root) = Owner(context.Lane, context.InstallRoot, context.SourceRoot);
         ProductRuntimeLayout.Configure(lane, root);
         HostEndpoint.InstalledExecutablePath = lane == ProductLane.Installed
-            ? InstalledProduct.Open(root)?.Resolve(HostEndpoint.ServiceName)?.EntryPath
+            ? InstalledProduct.Open(root)?.ResolvePayloadPath(HostEndpoint.ServiceName)
             : null;
     }
 
@@ -38,16 +43,13 @@ internal static class TsHostLauncher {
     public static TsHostLaunchResult EnsureRunning() {
         try {
             if (DevWatcherOwnsHost(Runtime)) {
-                // FOOTGUN: A Revit process started by the host inherits its URL. After a host restart that URL can point to the wrong server.
                 Environment.SetEnvironmentVariable(HostEndpoint.HostBaseUrlVariable, null);
                 return new TsHostLaunchResult(false, false, false, "The checkout's dev watcher is responsible for starting its host.", WatcherOwnsStartup: true);
             }
-            var result = Runtime.Lane == ProductLane.Installed ? EnsureInstalled() : EnsureDev();
-            return result.State switch {
-                ServiceRunState.Running => new TsHostLaunchResult(true, true, false, $"Sharing the running host: {Describe(result.File!)}"),
-                ServiceRunState.Started => new TsHostLaunchResult(true, false, true, $"Started {Lane} host: {Describe(result.File!)}"),
-                _ => new TsHostLaunchResult(false, false, false, result.Reason ?? "The host could not be started.")
-            };
+            var endpoint = Runtime.Lane == ProductLane.Installed ? EnsureInstalled() : EnsureDev();
+            return endpoint.AlreadyRunning
+                ? new TsHostLaunchResult(true, true, false, $"Sharing the running host: {Describe(endpoint.Service)}")
+                : new TsHostLaunchResult(true, false, true, $"Started {Lane} host: {Describe(endpoint.Service)}");
         } catch (Exception ex) {
             return new TsHostLaunchResult(false, false, false, ex.Message);
         }
@@ -59,10 +61,15 @@ internal static class TsHostLauncher {
 
     internal static string ServiceAppBase => Runtime.RootPath;
 
-    private static ServiceResult EnsureInstalled() {
+    private static PeServiceEndpoint EnsureInstalled() {
         var product = InstalledProduct.Open(Runtime.OwnerRoot)
             ?? throw new InvalidOperationException($"No product manifest at '{Runtime.OwnerRoot}'; reinstall Pe.Tools.");
-        return product.EnsureRunning(HostEndpoint.ServiceName);
+        return product.EnsureServiceRunning(HostEndpoint.ServiceName, new ServiceEnsureOptions {
+            StateRoot = ServiceAppBase,
+            ServiceName = ServiceName,
+            Lane = Lane,
+            Timeout = DevStartupTimeout
+        });
     }
 
     private static bool DevWatcherOwnsHost(ProductRuntimeLayout runtime) {
@@ -70,7 +77,7 @@ internal static class TsHostLauncher {
 
         var path = Path.Combine(runtime.OwnerRoot, ".artifacts", "dev-tray", "supervisor.json");
         try {
-            var watcher = JsonConvert.DeserializeObject<DevWatcherReceipt>(File.ReadAllText(path));
+            var watcher = JsonSerializer.Deserialize(File.ReadAllText(path), TsHostLauncherJsonContext.Default.DevWatcherReceipt);
             if (watcher is not { SchemaVersion: 1, Pid: > 0 }
                 || !PathsEqual(watcher.SourceRoot, runtime.OwnerRoot)
                 || !PathsEqual(watcher.WatchedHostRoot, runtime.RootPath))
@@ -83,9 +90,9 @@ internal static class TsHostLauncher {
         }
     }
 
-    private sealed record DevWatcherReceipt(int SchemaVersion, string? SourceRoot, string? WatchedHostRoot, int Pid, DateTimeOffset ProcessStartUtc);
+    internal sealed record DevWatcherReceipt(int SchemaVersion, string? SourceRoot, string? WatchedHostRoot, int Pid, DateTimeOffset ProcessStartUtc);
 
-    private static ServiceResult EnsureDev() {
+    private static PeServiceEndpoint EnsureDev() {
         var sourceRoot = Runtime.OwnerRoot;
         var workingDirectory = Path.Combine(sourceRoot, TsWorkspaceDirectory);
         if (!Directory.Exists(Path.Combine(workingDirectory, "node_modules")))
@@ -93,18 +100,25 @@ internal static class TsHostLauncher {
 
         var manifest = InstalledProduct.Open(sourceRoot)
             ?? throw new InvalidOperationException($"No product.payloads.json at '{sourceRoot}'.");
-        var spec = manifest.Service(HostEndpoint.ServiceName)
-            ?? throw new InvalidOperationException("The checkout manifest declares no host service block.");
-        var command = manifest.DevCommand(HostEndpoint.ServiceName, sourceRoot)
+        var payload = manifest.Resolve(HostEndpoint.ServiceName)
+            ?? throw new InvalidOperationException("The checkout manifest declares no host payload block.");
+        var command = payload.DevCommand
             ?? throw new InvalidOperationException("The checkout manifest declares no host dev command.");
         var start = CreateDevStartInfo(command, workingDirectory);
         start.EnvironmentVariables[HostEndpoint.ServiceNameVariable] = ServiceName;
         start.EnvironmentVariables[SourceRootEnvironmentVariable] = sourceRoot;
 
-        return InstalledProduct.EnsureRunning(
-            ServiceAppBase, ServiceName, spec, start, Lane, null,
-            file => file.Lane == "dev" && PathsEqual(file.SourceRoot, sourceRoot),
-            DevStartupTimeout);
+        return InstalledProduct.EnsureServiceRunning(
+            ServiceAppBase,
+            ServiceName,
+            start,
+            new ServiceEnsureOptions {
+                StateRoot = ServiceAppBase,
+                ServiceName = ServiceName,
+                Lane = Lane,
+                Timeout = DevStartupTimeout,
+                Predicate = file => file.Lane == "dev" && PathsEqual(file.SourceRoot, sourceRoot)
+            });
     }
 
     internal static ProcessStartInfo CreateDevStartInfo(string command, string workingDirectory) {
@@ -147,7 +161,7 @@ internal static class TsHostLauncher {
         return File.Exists(cmd) ? cmd : null;
     }
 
-    private static string Describe(ServiceFile file) =>
+    private static string Describe(DiscoveredService file) =>
         $"{file.Lane} host '{file.ExecutablePath ?? "unknown executable"}' (pid {file.Pid}) on http://127.0.0.1:{file.Port}";
 
     private static bool PathsEqual(string? left, string right) =>

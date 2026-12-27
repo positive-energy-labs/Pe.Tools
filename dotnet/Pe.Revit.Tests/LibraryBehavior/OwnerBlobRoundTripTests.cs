@@ -9,7 +9,9 @@ using System.Text;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Serialization;
 using Pe.Shared.RevitData.Takeoffs;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 
 namespace Pe.Revit.Tests;
 

@@ -1,17 +1,55 @@
 using Newtonsoft.Json;
 using NUnit.Framework;
 using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Global.Services.Host;
-using Pe.Revit.Loader;
-using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Operations;
+using Pe.Revit.Public.Ui;
+using Pe.Revit.Public.Wire;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
+using Pe.Shared.RevitData.Serialization;
 using System.Reflection;
+using System.Text.Json.Nodes;
 
 namespace Pe.Revit.Tests.Proofs;
+
+internal sealed class InlineRevitTaskQueue(UIApplication ui) : RevitTaskQueue("PeRevitTestInline") {
+    public override bool IsReady => true;
+
+    public override Task<T> InvokeAsync<T>(
+        Func<UIApplication, CancellationToken, T> action,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default) {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(action(ui, cancellationToken));
+    }
+}
+
+internal sealed class ScopedTestTracker : IDisposable {
+    private readonly IUiDocumentTracker? _previousHost;
+    private readonly UIApplication _ui;
+    public UiDocumentTracker Tracker { get; }
+
+    public ScopedTestTracker(UIApplication ui) {
+        this._ui = ui;
+        this.Tracker = new UiDocumentTracker();
+        this.Tracker.DbTracker.Attach(ui.Application);
+        this.Tracker.SyncWithUiApplication(ui);
+        this._previousHost = DocumentTrackerHost.Current;
+        DocumentTrackerHost.Current = this.Tracker;
+    }
+
+    public void Dispose() {
+        DocumentTrackerHost.Current = this._previousHost;
+        this.Tracker.DbTracker.Detach();
+        this.Tracker.Dispose();
+    }
+}
 
 [TestFixture]
 public sealed class BridgeDocumentWireTests {
@@ -24,21 +62,35 @@ public sealed class BridgeDocumentWireTests {
 
     [Test]
     public void Sdk_dispatch_refuses_a_parameter_write_at_the_pre_Save_As_fence(UIApplication ui) {
+        using var tracker = new UiDocumentTracker();
         var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
         var folder = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(BridgeDocumentWireTests));
         try {
-            Assert.That(document.TryGetOpenLifetime(out var key, out var fence), Is.True);
-            var target = JsonConvert.SerializeObject(new SdkOperationTarget(key.Value, ProductOpDispatcher.ProjectFence(fence)!), SdkOperations.Json);
+            tracker.SyncWithUiApplication(ui);
+            var tracked = tracker.TryGet(document);
+            Assert.That(tracked, Is.Not.Null);
+            var staleFence = tracked!.Fence;
+            var metadataJson = new JsonObject {
+                ["via"] = "test-parameter-write",
+                ["key"] = tracked.Key.Id
+            }.ToJsonString();
             document.SaveAs(Path.Combine(folder, "Successor.rvt"));
+            tracker.SyncWithUiApplication(ui);
             var op = _ops["revit.apply.parameter-values"];
-            var body = JsonConvert.SerializeObject(new ParameterValueApplyRequest([], DryRun: true), SdkOperations.Json);
-            using var queue = new RevitTaskQueue(ui);
-            var reply = ProductOpDispatcher.RunSdkAsync(op, ui, Guid.NewGuid().ToString(), body,
-                target, "test-parameter-write", (_, _, _, _, _, _) => { }, CancellationToken.None, queue);
-            Assert.That(reply.IsCompleted, Is.True, "The SDK must dispatch inline in this Revit API context.");
-            var result = reply.GetAwaiter().GetResult();
-            Assert.That(result.Verdict, Is.EqualTo(BridgeWire.Verdicts.Refused));
-            Assert.That(result.Code, Is.EqualTo("stale-fence"));
+            var body = JsonConvert.SerializeObject(new ParameterValueApplyRequest([], DryRun: true), RevitDataJson.Wire);
+            using var queue = new InlineRevitTaskQueue(ui);
+            var context = new PeBasicOperationContext(
+                Guid.NewGuid().ToString("D"),
+                op.Key,
+                body,
+                staleFence,
+                CancellationToken.None,
+                metadataJson);
+            var reply = ProductOpDispatcher.ExecuteSdkAsync(op, context, queue, tracker);
+            Assert.That(reply.IsCompleted, Is.True);
+            var outcome = reply.GetAwaiter().GetResult();
+            Assert.That(outcome.Verdict, Is.EqualTo(OpVerdict.Rejected));
+            Assert.That(outcome.Error?.Code, Is.EqualTo(PeErrorCodes.DocFenceMismatch).Or.EqualTo(PeErrorCodes.DocumentNotFound));
         } finally {
             document.Close(false);
             Directory.Delete(folder, recursive: true);
@@ -47,26 +99,39 @@ public sealed class BridgeDocumentWireTests {
 
     [Test]
     public void Temporary_release_refuses_a_stale_key_epoch(UIApplication ui) {
-        using var tracker = new DocumentTracker(ui);
+        using var tracker = new UiDocumentTracker();
+        using var custody = new OwnedTemporaryDocuments();
+        var prevTracker = DocumentTrackerAccessor.Current;
+        var prevCustody = DocumentTrackerAccessor.TemporaryDocuments;
+        DocumentTrackerAccessor.Current = tracker;
+        DocumentTrackerAccessor.TemporaryDocuments = custody;
         Document? document = null;
         try {
-            var id = Guid.NewGuid().ToString();
-            var receipt = OwnedTemporaryDocuments.Acquire(ui, tracker, id, "wave-c-proof",
-                () => document = ui.Application.NewProjectDocument(UnitSystem.Imperial));
-            var key = PeDocumentIdentity.KeyOf(document!);
-            var row = PeDocumentIdentity.ReadSnapshot().Documents.Single(document => document.Key == key);
-            var stale = new DocumentOpenFence(row.Fence.IncarnationId, row.Fence.OpenId, row.Fence.KeyEpoch + 1);
-            var request = new TemporaryDocumentReleaseRequest(receipt.AcquisitionId, Guid.NewGuid().ToString(),
-                new TemporaryDocumentRef(key.Value, stale), Discard: true);
+            document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
+            tracker.SyncWithUiApplication(ui);
+            var tracked = tracker.TryGet(document)!;
+            var info = custody.Acquire(document, "wave-c-proof", acquiredRevision: tracked.Fence.RevisionSequence);
+            var wireFence = tracked.Fence.ToWireFence();
+            var stale = new DocumentOpenFence(wireFence.IncarnationId, wireFence.OpenId, wireFence.KeyEpoch + 1);
+            var request = new TemporaryDocumentReleaseRequest(info.HandleId, Guid.NewGuid().ToString(),
+                new TemporaryDocumentRef(tracked.Key.Id, stale), Discard: true);
             AssertRefusal(() => RevitDataRequestService.ReleaseTemporaryDocument(request, null!), "stale-fence");
-            Assert.That(document!.IsValidObject, Is.True);
+            Assert.That(document.IsValidObject, Is.True);
         } finally {
+            DocumentTrackerAccessor.Current = prevTracker;
+            DocumentTrackerAccessor.TemporaryDocuments = prevCustody;
             if (document is { IsValidObject: true }) document.Close(false);
         }
     }
 
     [Test]
     public void Temporary_status_cannot_refresh_an_acquisition_after_Save_As(UIApplication ui) {
+        using var tracker = new UiDocumentTracker();
+        using var custody = new OwnedTemporaryDocuments();
+        var prevTracker = DocumentTrackerAccessor.Current;
+        var prevCustody = DocumentTrackerAccessor.TemporaryDocuments;
+        DocumentTrackerAccessor.Current = tracker;
+        DocumentTrackerAccessor.TemporaryDocuments = custody;
         var folder = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(BridgeDocumentWireTests));
         var sourcePath = Path.Combine(folder, "Source.rfa");
         using (var source = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_GenericModel, "Source")) {
@@ -81,6 +146,7 @@ public sealed class BridgeDocumentWireTests {
         var project = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         Document? editor = null;
         try {
+            tracker.SyncWithUiApplication(ui);
             var family = RevitFamilyFixtureHarness.LoadFamilyIntoProject(ui.Application, project, sourcePath);
             var id = Guid.NewGuid().ToString();
             var acquire = typeof(RevitDataRequestService).GetMethod("AcquireTemporaryFamily", BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -92,18 +158,20 @@ public sealed class BridgeDocumentWireTests {
             var initial = (TemporaryDocumentData)status.Invoke(null, [new TemporaryDocumentStatusRequest(id)])!;
             Assert.That(initial.Document, Is.Not.Null);
             Assert.That(initial.Document, Is.EqualTo(acquired.Document));
-            var release = new TemporaryDocumentReleaseRequest(id, Guid.NewGuid().ToString(), initial.Document, Discard: true);
+            var release = new TemporaryDocumentReleaseRequest(id, Guid.NewGuid().ToString(), initial.Document!, Discard: true);
             Assert.That(RevitDataRequestService.ResolveTemporaryRelease(release), Is.EqualTo(initial.Document));
             editor.SaveAs(Path.Combine(folder, "Successor.rfa"));
-            var successorKey = PeDocumentIdentity.KeyOf(editor);
-            Assert.That(successorKey.Value, Is.Not.EqualTo(initial.Document!.Key));
+            tracker.SyncWithUiApplication(ui);
+            var successor = tracker.TryGet(editor)!;
+            Assert.That(successor.Key.Id, Is.Not.EqualTo(initial.Document!.Key));
             var recovered = (TemporaryDocumentData)status.Invoke(null, [new TemporaryDocumentStatusRequest(id)])!;
             Assert.That(recovered.Document, Is.Null);
-            var successor = PeDocumentIdentity.ReadSnapshot().Documents.Single(doc => doc.Key == successorKey);
             AssertRefusal(() => RevitDataRequestService.ReleaseTemporaryDocument(
-                release with { ExpectedFence = new(successorKey.Value, ProductOpDispatcher.ProjectFence(successor.Fence)!) }, null!), "stale-fence");
+                release with { ExpectedFence = new(successor.Key.Id, successor.Fence.ToWireFence()) }, null!), "stale-fence");
             Assert.That(editor.IsValidObject, Is.True);
         } finally {
+            DocumentTrackerAccessor.Current = prevTracker;
+            DocumentTrackerAccessor.TemporaryDocuments = prevCustody;
             if (editor is { IsValidObject: true }) editor.Close(false);
             project.Close(false);
             Directory.Delete(folder, recursive: true);

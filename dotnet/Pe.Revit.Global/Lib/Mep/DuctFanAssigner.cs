@@ -2,7 +2,7 @@ using Autodesk.Revit.DB.Mechanical;
 using Pe.Revit.Failures;
 using Pe.Revit.Operations;
 using Pe.Revit.Rehearsal;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Rehearsal;
 using Serilog;
@@ -68,7 +68,7 @@ public static class DuctFanAssigner {
             string check;
             DuctSystem after;
             IReadOnlyList<string> warnings;
-            using (var transaction = DocumentSandbox.BeginCommit(doc, (preview ? DocumentSandbox.TransactionNamePrefix : "") + $"Pe Assign Fan ({system.Name})",
+            using (var transaction = DocumentTx.Begin(doc, (preview ? DocumentSandbox.SandboxTransactionPrefix : "") + $"Pe Assign Fan ({system.Name})",
                        DocumentTx.RejectErrors, [system.Id, port.Owner.Id])) {
                 check = Write(doc, system, port, label, out after);
                 warnings = transaction.CommitOrThrow().Warnings();

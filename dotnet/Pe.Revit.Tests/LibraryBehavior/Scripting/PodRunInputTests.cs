@@ -108,14 +108,15 @@ public sealed class PodRunInputTests {
             var input = JObject.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(result.ReceiptPath!)!, "input.json")));
             var target = (JObject)input.GetValue("target", StringComparison.OrdinalIgnoreCase)!;
             Assert.That(document.TryGetOpenLifetime(out var key, out var fence), Is.True);
+            var wireFence = fence.ToWireFence();
             Assert.Multiple(() => {
-                Assert.That(target.GetValue("key", StringComparison.OrdinalIgnoreCase)?.Value<string>(), Is.EqualTo(key.Value));
+                Assert.That(target.GetValue("key", StringComparison.OrdinalIgnoreCase)?.Value<string>(), Is.EqualTo(key.Id));
                 Assert.That(target.GetValue("openId", StringComparison.OrdinalIgnoreCase), Is.Null, "an open id is never the document's name");
                 var stored = target.GetValue("fence", StringComparison.OrdinalIgnoreCase) as JObject;
                 Assert.That((stored?.GetValue("incarnationId", StringComparison.OrdinalIgnoreCase)?.Value<string>(),
                     stored?.GetValue("openId", StringComparison.OrdinalIgnoreCase)?.Value<string>(),
                     stored?.GetValue("keyEpoch", StringComparison.OrdinalIgnoreCase)?.Value<int>()),
-                    Is.EqualTo((fence.IncarnationId, fence.OpenId, (int?)fence.KeyEpoch)));
+                    Is.EqualTo((wireFence.IncarnationId, wireFence.OpenId, (int?)wireFence.KeyEpoch)));
                 Assert.That(target.GetValue("process", StringComparison.OrdinalIgnoreCase), Is.Not.Null, "process evidence stays separate");
             });
         } finally {

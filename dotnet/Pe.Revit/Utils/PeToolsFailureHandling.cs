@@ -1,4 +1,4 @@
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Shared.RevitData.Families;
 using Serilog;
 
@@ -56,38 +56,46 @@ public static class PeToolsFailureHandling {
             : $"{description} [{identity}]";
     }
 
-    internal static string DescribeFailure(TxFailure failure) {
-        var elements = string.Join(", ", failure.Elements.Select(e => e.UniqueId is { } uniqueId ? $"{uniqueId} (id {e.Id})" : $"id {e.Id}"));
-        var identity = elements.Length == 0 ? failure.Definition.ToString() : $"{failure.Definition}; elements: {elements}";
-        return string.IsNullOrWhiteSpace(failure.Message) ? identity : $"{failure.Message} [{identity}]";
+    internal static string DescribeFailure(RevitFailureRecord failure) {
+        var ids = failure.FailingElementIds ?? [];
+        var uids = failure.FailingElementUniqueIds ?? [];
+        var parts = new List<string>(ids.Count);
+        for (var i = 0; i < ids.Count; i++) {
+            var uid = i < uids.Count ? uids[i] : null;
+            parts.Add(!string.IsNullOrEmpty(uid) ? $"{uid} (id {ids[i]})" : $"id {ids[i]}");
+        }
+        var elements = string.Join(", ", parts);
+        var def = failure.FailureDefinitionId?.ToString() ?? string.Empty;
+        var identity = elements.Length == 0 ? def : $"{def}; elements: {elements}";
+        return string.IsNullOrWhiteSpace(failure.Description) ? identity : $"{failure.Description} [{identity}]";
     }
 
-    public static IEnumerable<(bool IsError, string Message)> Diagnostics(this TxResult result) =>
-        result.Failures.Select(failure => (failure.Fate == TxFailureFate.Rejected, failure.Fate switch {
-            TxFailureFate.Rejected => $"Rejected {(failure.Severity == FailureSeverity.Warning ? "warning" : "error")}: {DescribeFailure(failure)}",
-            TxFailureFate.Resolved => $"Resolved failure with {failure.Resolution}: {DescribeFailure(failure)}",
+    public static IEnumerable<(bool IsError, string Message)> Diagnostics(this DocumentTxResult result) =>
+        result.Failures.Select(failure => (failure.ResolutionFate is FailureResolutionFate.Rejected or FailureResolutionFate.RolledBack, failure.ResolutionFate switch {
+            FailureResolutionFate.Rejected or FailureResolutionFate.RolledBack => $"Rejected {(string.Equals(failure.Severity, "Warning", StringComparison.OrdinalIgnoreCase) ? "warning" : "error")}: {DescribeFailure(failure)}",
+            FailureResolutionFate.Resolved => $"Resolved failure: {DescribeFailure(failure)}",
             _ => $"Acknowledged warning: {DescribeFailure(failure)}"
         }));
 
-    public static IReadOnlyList<string> Warnings(this TxResult result) => result.Failures
-        .Where(failure => failure.Fate != TxFailureFate.Rejected)
-        .Select(failure => (failure.Fate == TxFailureFate.Resolved ? $"Revit fixed this itself ({failure.Resolution}): " : "") + failure.Message
-            + (failure.Elements.Count == 0 ? "" : $" (element {string.Join(", ", failure.Elements.Select(element => element.Id))})"))
+    public static IReadOnlyList<string> Warnings(this DocumentTxResult result) => result.Failures
+        .Where(failure => failure.ResolutionFate is not (FailureResolutionFate.Rejected or FailureResolutionFate.RolledBack))
+        .Select(failure => (failure.ResolutionFate == FailureResolutionFate.Resolved ? "Revit fixed this itself: " : "") + failure.Description
+            + (failure.FailingElementIds is not { Count: > 0 } eids ? "" : $" (element {string.Join(", ", eids)})"))
         .Distinct().ToList();
 
-    public static string Reason(this TxNotCommittedException refused) => refused.Result.NewlyBorrowed is { Count: > 0 } borrowed
+    public static string Reason(this DocumentTxNotCommittedException refused) => refused.Result.NewlyBorrowedElementIds is { Count: > 0 } borrowed
         ? $"{refused.Message} This write borrowed and still holds: {string.Join(", ", borrowed)}."
         : refused.Message;
 
-    public static TxResult CommitOrThrow(this DocumentTx transaction, ICollection<(bool IsError, string Message)>? diagnostics = null) {
-        var result = transaction.TryComplete();
+    public static DocumentTxResult CommitOrThrow(this DocumentTxScope transaction, ICollection<(bool IsError, string Message)>? diagnostics = null) {
+        var result = transaction.TryCommit();
         var recorded = Pe.Revit.Operations.OperationMonitor.Raised(result);
         foreach (var diagnostic in result.Diagnostics()) {
             if (diagnostics is not null) diagnostics.Add(diagnostic);
             else if (!recorded) Log.Warning("Revit posted during a write: {Failure}", diagnostic.Message);
         }
-        try { return transaction.Complete(); }
-        catch (TxNotCommittedException refused) { throw new InvalidOperationException(refused.Reason(), refused); }
+        try { return transaction.Commit(); }
+        catch (DocumentTxNotCommittedException refused) { throw new InvalidOperationException(refused.Reason(), refused); }
     }
 
     internal static bool TryChooseResolution(FailuresAccessor accessor, FailureMessageAccessor failure) {
@@ -158,18 +166,18 @@ public sealed class FamilyFailurePolicy {
         return merged.Count == 0 ? Reject : new FamilyFailurePolicy(merged);
     }
 
-    public TxFailureFate Decide(FailuresAccessor accessor, FailureMessageAccessor failure) {
+    public FailureResolutionFate Decide(FailuresAccessor accessor, FailureMessageAccessor failure) {
         var isWarning = failure.GetSeverity() == FailureSeverity.Warning;
         var guid = failure.GetFailureDefinitionId().Guid;
         return this.ActionOn(guid) switch {
-            FailureAction.Resolve => PeToolsFailureHandling.TryChooseResolution(accessor, failure) ? TxFailureFate.Resolved : TxFailureFate.Rejected,
-            FailureAction.Delete => isWarning ? TxFailureFate.Dismissed : TxFailureFate.Rejected,
-            _ => isWarning && guid != KnownFailures["cantKeepJoined"] ? TxFailureFate.Dismissed : TxFailureFate.Rejected
+            FailureAction.Resolve => PeToolsFailureHandling.TryChooseResolution(accessor, failure) ? FailureResolutionFate.Resolved : FailureResolutionFate.Rejected,
+            FailureAction.Delete => isWarning ? FailureResolutionFate.Dismissed : FailureResolutionFate.Rejected,
+            _ => isWarning && guid != KnownFailures["cantKeepJoined"] ? FailureResolutionFate.Dismissed : FailureResolutionFate.Rejected
         };
     }
 
-    public IEnumerable<(bool IsError, string Message)> Diagnostics(TxResult result) =>
-        result.Failures.Select(f => this.Describe(f.Definition, f.Fate, f.Resolution, PeToolsFailureHandling.DescribeFailure(f)));
+    public IEnumerable<(bool IsError, string Message)> Diagnostics(DocumentTxResult result) =>
+        result.Failures.Select(f => this.Describe(f.FailureDefinitionId ?? Guid.Empty, f.ResolutionFate, null, PeToolsFailureHandling.DescribeFailure(f)));
 
     public FailureProcessingResult Apply(FailuresAccessor accessor, ICollection<(bool IsError, string Message)> diagnostics, bool suppressWarnings = true) {
         var reject = false;
@@ -177,12 +185,12 @@ public sealed class FamilyFailurePolicy {
         foreach (var failure in accessor.GetFailureMessages()) {
             var guid = failure.GetFailureDefinitionId().Guid;
             var fate = this.Decide(accessor, failure);
-            diagnostics.Add(this.Describe(guid, fate, fate == TxFailureFate.Resolved ? failure.GetCurrentResolutionType() : null,
+            diagnostics.Add(this.Describe(guid, fate, fate == FailureResolutionFate.Resolved ? failure.GetCurrentResolutionType() : null,
                 PeToolsFailureHandling.DescribeFailure(failure)));
-            reject |= fate == TxFailureFate.Rejected;
-            resolved |= fate == TxFailureFate.Resolved;
-            if (fate == TxFailureFate.Resolved) accessor.ResolveFailure(failure);
-            else if (fate == TxFailureFate.Dismissed && (suppressWarnings || this.ActionOn(guid) == FailureAction.Delete)) accessor.DeleteWarning(failure);
+            reject |= fate == FailureResolutionFate.Rejected;
+            resolved |= fate == FailureResolutionFate.Resolved;
+            if (fate == FailureResolutionFate.Resolved) accessor.ResolveFailure(failure);
+            else if (fate == FailureResolutionFate.Dismissed && (suppressWarnings || this.ActionOn(guid) == FailureAction.Delete)) accessor.DeleteWarning(failure);
         }
         return reject ? FailureProcessingResult.ProceedWithRollBack
             : resolved ? FailureProcessingResult.ProceedWithCommit
@@ -191,11 +199,13 @@ public sealed class FamilyFailurePolicy {
 
     private FailureAction ActionOn(Guid failure) => this._actions.TryGetValue(failure, out var named) ? named.Action : FailureAction.Reject;
 
-    private (bool IsError, string Message) Describe(Guid failure, TxFailureFate fate, FailureResolutionType? resolution, string text) =>
-        (fate == TxFailureFate.Rejected, (this.ActionOn(failure), fate) switch {
-            (FailureAction.Resolve, TxFailureFate.Resolved) => $"{ResolvedPrefix}{this._actions[failure].Name} with {resolution}: {text}",
+    private (bool IsError, string Message) Describe(Guid failure, FailureResolutionFate fate, FailureResolutionType? resolution, string text) =>
+        (fate is FailureResolutionFate.Rejected or FailureResolutionFate.RolledBack, (this.ActionOn(failure), fate) switch {
+            (FailureAction.Resolve, FailureResolutionFate.Resolved) => resolution.HasValue
+                ? $"{ResolvedPrefix}{this._actions[failure].Name} with {resolution}: {text}"
+                : $"{ResolvedPrefix}{this._actions[failure].Name}: {text}",
             (FailureAction.Resolve, _) => $"{this._actions[failure].Name} offers no permitted resolution: {text}",
-            (FailureAction.Delete, TxFailureFate.Dismissed) => $"Deleted {this._actions[failure].Name}: {text}",
+            (FailureAction.Delete, FailureResolutionFate.Dismissed) => $"Deleted {this._actions[failure].Name}: {text}",
             (FailureAction.Delete, _) => $"{this._actions[failure].Name} is an error and cannot be deleted: {text}",
             _ => text
         });
